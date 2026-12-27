@@ -1,10 +1,13 @@
 package update
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -51,7 +54,7 @@ func copied[T any](t *testing.T, v T) T {
 }
 
 // converted is conf, settings with the feeds in their groups, as the shared feeds that the upgrade makes of them: a feed for each row and
-// each Custom List, an entry for each country, and for the categories of a provider a group of its title.
+// each Custom List, a Whois feed as a Custom Source, an entry for each country, and for the categories of a provider a group of its title.
 func converted(t *testing.T, conf map[string]map[string]any) map[string]map[string]any {
 	t.Helper()
 	out := copied(t, conf)
@@ -82,6 +85,11 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 					continue
 				}
 				feed := map[string]any{"id": feedID(kind, str(row, "header")), "name": str(row, "header")}
+				if str(row, "format") == "whois" {
+					feed["typed"], feed["text"], feed["updateFrequency"] = true, str(row, "url"), "Weekly"
+					feeds, entries = append(feeds, feed), append(entries, map[string]any{"ref": feed["id"]})
+					continue
+				}
 				move(row, feed, "format", "url", "credentials", "credential", "preScript", "postScript")
 				if s := str(row, "state"); s != "disabled" {
 					feed["state"] = s
@@ -161,12 +169,20 @@ func (fx *loopFixture) result(t *testing.T) map[string]any {
 }
 
 // Scenario: the upgrade changes no list
-// GIVEN feeds, Custom Lists, countries, continents and categories in groups of every action, a feed that fails, and De-Duplication,
+// GIVEN feeds, Custom Lists, a Whois feed, countries, continents and categories in groups of every action, a feed that fails, and De-Duplication,
 // Suppression, DNSBLIP and the combined lists on
 // WHEN the same Updates run on today's settings and on the shared feeds made of them: the first one, one after a source changed, and one
 // after a group left
 // THEN the store, the DNSBL feeds, the lists and the failures are the same each time.
 func TestSharedFeedsGiveTheListsOfTodaysSettings(t *testing.T) {
+	old := loopLookup
+	t.Cleanup(func() { loopLookup = old })
+	loopLookup = func(_ context.Context, network, _ string) ([]netip.Addr, error) {
+		if network == "ip4" {
+			return []netip.Addr{netip.MustParseAddr("93.184.223.1")}, nil
+		}
+		return nil, &net.DNSError{IsNotFound: true}
+	}
 	results := map[bool][]map[string]any{}
 	for _, shared := range []bool{false, true} {
 		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
@@ -190,7 +206,7 @@ func TestSharedFeedsGiveTheListsOfTodaysSettings(t *testing.T) {
 			local := func(name string) string { return "file://" + filepath.Join(fx.src, name+".txt") }
 			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any),
 				map[string]any{"name": "Wide", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "suppressionCidr": 12, "customList": "22.0.0.0/8\n93.184.216.1",
-					"feeds": []any{row("W", "auto", local("W")), row("NL", "geoip", "NL"), row("Example", "asn", "AS64500 Example"), row("Lost", "auto", local("Lost"))}},
+					"feeds": []any{row("W", "auto", local("W")), row("NL", "geoip", "NL"), row("Example", "asn", "AS64500 Example"), row("Who", "whois", "www.example.com"), row("Lost", "auto", local("Lost"))}},
 				map[string]any{"name": "Leaves", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "customList": "23.1.1.1"})
 			permit := row("P", "auto", local("P"))
 			permit["action"] = "permit"
@@ -228,6 +244,9 @@ func TestSharedFeedsGiveTheListsOfTodaysSettings(t *testing.T) {
 			set()
 			update()
 		})
+	}
+	if got := results[true][0]["deny/Who_v4"]; got != "93.184.223.1\n" {
+		t.Errorf("the list of the Whois feed = %q: that both agree shows nothing", got)
 	}
 	for i, want := range results[false] {
 		got := results[true][i]

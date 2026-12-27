@@ -263,3 +263,16 @@ func TestTheModelOfSharedFeedsHasTheirOwnSchedules(t *testing.T) {
 		}
 	}
 }
+
+// An item moves to the ID that its feed has now, and never over the item that is there already.
+func TestAnItemMovesToTheIDOfItsFeed(t *testing.T) {
+	at := func(n int64) Item { return Item{LastSuccessfulCheck: &n} }
+	st := State{"a": at(1), "b": at(2), "c": at(3)}
+	got := st.Moved(map[string]string{"a": "new", "b": "c", "gone": "d"})
+	if want := (State{"new": at(1), "c": at(3)}); !reflect.DeepEqual(got, want) {
+		t.Errorf("moved = %v, want %v", got, want)
+	}
+	if len(st) != 3 {
+		t.Error("the state of before was changed")
+	}
+}

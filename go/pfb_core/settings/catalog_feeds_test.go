@@ -2,6 +2,8 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
@@ -98,6 +100,41 @@ func TestACatalogFeedIsNamedByAnID(t *testing.T) {
 		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": feed}})
 		if (err == nil) != valid {
 			t.Errorf("catalogFeed %q: %v", id, err)
+		}
+	}
+}
+
+// WHEN a shared feed has the ID of a feed of the catalog THEN Core's own reads give it the catalog's source and script, whatever was stored
+// (issue #6119); a variant, a Custom Source and a feed that the catalog does not have keep their own, and a feed whose URL the user fills in
+// keeps that.
+func TestASharedFeedFollowsTheCatalogByItsID(t *testing.T) {
+	id := func(n string) string { return strings.Repeat(n, 8) + "-1111-4111-8111-111111111111" }
+	st, err := Open(t.TempDir(), SharedFeeds())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Initialize(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	const saved = `"url":"https://old.example/list","credentials":"me:secret","preScript":"ip_pre_mine.star","updateFrequency":"EveryDay"`
+	feeds := `[{"id":"` + id("1") + `","name":"Followed",` + saved + `},{"id":"` + id("2") + `","name":"Filled",` + saved + `},
+		{"id":"` + id("3") + `","name":"Variant","catalogFeed":"` + id("1") + `",` + saved + `},{"id":"` + id("4") + `","name":"Gone",` + saved + `}]`
+	if _, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"feeds": json.RawMessage(feeds)}}); err != nil {
+		t.Fatal(err)
+	}
+	st.UseCatalog(feedbundle.Catalog{Feeds: map[string]map[string]feedbundle.Source{"ipv4": {
+		id("1"): {URL: "https://new.example/{key}", Credential: "acme", BasicUser: "user", BasicPassword: "pass", Headers: map[string]string{"X-A": "a"}, Script: "ip_pre_pfB_New.star"},
+		id("2"): {URL: "https://new.example/?key=_API_KEY_", Script: "ip_pre_pfB_New.star"},
+	}}})
+	values, err := st.GetClear("feeds/ipv4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://new.example/{key}  acme user pass 1 ip_pre_pfB_New.star", "https://old.example/list me:secret    0 ip_pre_pfB_New.star",
+		"https://old.example/list me:secret    0 ip_pre_mine.star", "https://old.example/list me:secret    0 ip_pre_mine.star"}
+	for i, f := range items(values, "feeds") {
+		if got := fmt.Sprintf("%s %s %s %s %s %d %s", f["url"], f["credentials"], f["credential"], f["basicUser"], f["basicPassword"], len(f["headers"].([]any)), f["preScript"]); got != want[i] {
+			t.Errorf("%s = %q, want %q", f["name"], got, want[i])
 		}
 	}
 }

@@ -199,6 +199,9 @@ func TestADueCustomSourceFollowsItsDomainNames(t *testing.T) {
 	answers["two.example"] = "93.184.220.3"
 	due("it answers again", 0)
 	wantOpen(t, fx, "it answers again")
+	fx.settings["ingest"]["suppression"] = false // on by default
+	fx.reply(t)
+	due("a changed setting", 1)
 }
 
 func openCodes(t *testing.T, fx *loopFixture) []string {

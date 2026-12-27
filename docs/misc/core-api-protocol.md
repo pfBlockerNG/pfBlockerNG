@@ -491,7 +491,8 @@ apply runs as root and refuses settings that Core made or changed.
 A read may answer `platform.feedIds` (issue #6119): the feeds and Custom Sources that have another ID than before, by `ipv4`, `ipv6` and
 `dnsbl`, each as `["before", "after"]` in the order in which they got it. `before` is the header that an earlier version had, without
 `_v4` or `_v6`, or the ID before a sync. Core gives the saved download, the lists, the times and the open failures of the one to the other,
-following a feed that moved twice, so the platform may keep every pair. It does nothing for a pair whose last ID is no feed of the settings,
+following a feed that moved twice, so the platform may keep every pair. Without a pair the object is empty or absent, never a list, as PHP
+writes an empty array: a list fails the read. Core does nothing for a pair whose last ID is no feed of the settings,
 or whose `before` still is one. A Core whose settings have the feeds in their groups ignores it.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
