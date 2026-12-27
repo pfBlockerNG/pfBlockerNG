@@ -78,3 +78,25 @@ func TestAShippedPreScriptsRowsAreNoCSV(t *testing.T) {
 		})
 	}
 }
+
+// WHEN a shipped pre-script is selected for a feed or removed from it THEN its list does not count as made with other settings: a
+// changed script waits for the feed's own time (issue #6095). WHEN a setting changes THEN it does.
+func TestAShippedPreScriptIsNoSettingOfTheParse(t *testing.T) {
+	stage, dir := testStage(t), t.TempDir()
+	writeFile(t, filepath.Join(dir, "dnsbl_pre_pfB_Test.star"), "def transform(text, family):\n    return text.splitlines()\n")
+	stage.Paths.ScriptDirs, stage.Config.ICANN = []string{dir}, icannOf(t, "com")
+	writeFile(t, filepath.Join(stage.Paths.FeedDir, "feed.orig"), "b.example.com\n")
+	feed := testFeed("dnsbl", "enabled", "auto", "")
+	for _, scripts := range [][2]string{{"dnsbl_pre_pfB_Test.star", ""}, {"", "dnsbl_pre_pfB_Test.star"}} {
+		feed.PreScript = scripts[0]
+		if got := run(stage, feed, "parse"); got.Disposition == "failed" || stage.SettingsChanged(feed) {
+			t.Fatalf("the parse with %q = %+v, changed %v", scripts[0], got, stage.SettingsChanged(feed))
+		}
+		if feed.PreScript = scripts[1]; stage.SettingsChanged(feed) {
+			t.Errorf("%q instead of %q: expected no change", scripts[1], scripts[0])
+		}
+	}
+	if stage.Config.Suppression = !stage.Config.Suppression; !stage.SettingsChanged(feed) {
+		t.Error("Suppression: expected a change")
+	}
+}

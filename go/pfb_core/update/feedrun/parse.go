@@ -160,8 +160,7 @@ func (s *Stage) ipConfig(l *feedset.List) feedparse.IPConfig {
 }
 
 func (s *Stage) dnsblConfig(l *feedset.List) feedparse.DNSBLConfig {
-	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, Suppression: s.Suppression, ICANN: s.ICANN,
-		ShippedScript: feedparse.ShippedDNSBLPreScript(l.PreScript)}
+	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, Suppression: s.Suppression, ICANN: s.ICANN}
 }
 
 func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feedparse.PostScript) Result {
@@ -281,6 +280,8 @@ func (r *run) noUsableEntry(read feedparse.Reading, strict int, postFailed bool)
 
 func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Result {
 	l, cfg := r.list, r.dnsblConfig(r.list)
+	// Not in dnsblConfig(), which is part of the record of a parse: a changed script waits for the list's own time (issue #6095).
+	cfg.ShippedScript = feedparse.ShippedDNSBLPreScript(l.PreScript)
 	// An Adblock list is parsed as Adblock (issue #4272): its kind is read from the whole list first.
 	var err error
 	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg.Custom); err == nil {

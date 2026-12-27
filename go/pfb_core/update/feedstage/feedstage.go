@@ -1044,7 +1044,7 @@ func (s *Stage) ipConfig(f Feed) feedparse.IPConfig {
 
 func (s *Stage) dnsblConfig(f Feed) feedparse.DNSBLConfig {
 	return feedparse.DNSBLConfig{DNSBLIP: s.Config.DNSBLIP, ParseMode: s.Config.ParseMode, Custom: f.Custom, Suppression: s.Config.Suppression,
-		ICANN: s.Config.ICANN, ShippedScript: feedparse.ShippedDNSBLPreScript(f.PreScript)}
+		ICANN: s.Config.ICANN}
 }
 
 func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input io.Reader, probePath string,
@@ -1172,6 +1172,8 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
 	}
 	cfg.ABPFeed = abp
+	// Not in dnsblConfig(), which is part of the record of a parse: a changed script waits for the list's own time (issue #6095).
+	cfg.ShippedScript = feedparse.ShippedDNSBLPreScript(f.PreScript)
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(feed, ".parsed.ndjson")}
 	regex := &regexRowCount{w: rows, measure: !f.Permit, capped: s.Config.RegexCap}

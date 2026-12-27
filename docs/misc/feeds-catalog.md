@@ -46,6 +46,7 @@ fails without one while **Require Converter Scripts** is on:
 - pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it for a feed that has
   none. An administrator's own script is a file of one firewall and is never sent.
 - A script comes with the catalog, in the feeds bundle (above). A new one is named `<type>_pre_pfB_<Name>.star`.
+  Core looks for no CSV in what a `dnsbl_pre_pfB_` script returns (#6138): it returns one address, domain or rule per row, never the rows of a CSV list.
 
 When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
 present and does not offer it again. A row that does not take its source from the catalog (below) keeps the URL it has, until an administrator changes it.
