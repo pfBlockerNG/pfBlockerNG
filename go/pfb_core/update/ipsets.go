@@ -22,6 +22,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -48,8 +49,9 @@ type IPSets struct {
 // IPInput is what one Update hands the IP sets.
 type IPInput struct {
 	// Settings are the snapshot's projections: feeds/ipv4, feeds/ipv6, policy/ip and ingest.
+	// With shared feeds (issue #6119), feeds/ipv4 and feeds/ipv6 are of the schema settings.SharedFeeds.
 	Settings map[string]map[string]any
-	// Changed are the feeds (their file stems) the per-feed stage parsed this Update.
+	// Changed are the feeds the per-feed stage parsed this Update: their file stems, which are those of feedset.List with shared feeds.
 	Changed map[string]bool
 	GeoSets []GeoSet // stage 11's continent sets
 	// DNSBLIP are the DNSBLIP_v4 and _v6 lists (sub-slice 9g fills it), each a set the loop builds and a list like a feed's:
@@ -78,9 +80,13 @@ type IPOut struct {
 	Countries bool          // no list rests on a Reputation step that had no country lookup; false for DNSBLIPOnly, which reads none
 }
 
-// ipList is one list of a set: its file stem, its text, whether the GeoIP stage built it, and whether it changed.
+// ipList is one list of a set: its names, its text, whether the GeoIP stage built it, and whether it changed.
 type ipList struct {
+	// name is the list's in the state and in the class folders. With shared feeds it is <group>.<feed>_v4 or _v6, as each group has a list
+	// of its own of a feed: no other list has a dot in its name.
 	name, text      string
+	stem            string // names the files of the parsed list, which every group reads
+	cidr            int    // the CIDR limit of its group (issue #6119), 0 for none
 	geo, changed    bool
 	custom, dnsblip bool
 	resolved        bool // a custom list with Enable Domain/AS
@@ -250,7 +256,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		return out, err
 	}
 	if !in.DNSBLIPOnly {
-		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
+		if err := s.pruneOriginals(final, feedset.Read(in.Settings, ""), in.DNSBLIP != nil); err != nil {
 			return out, err
 		}
 		if err := s.writeMatchLists(matches); err != nil {
@@ -421,7 +427,7 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				if kind == "ipv6" { // a list an earlier parse wrote, which an ip Update reuses, may still hold '::' (issue #4469)
 					text = withoutUnspecified(text)
 				}
-				text = dnsblipClamped(text, kind, in.Settings["ingest"])
+				text = cidrLimited(text, cidrLimit(in.Settings["ingest"], kind))
 			}
 			group := generatedGroup(g)
 			text, group.refused = withoutRefused(text, kind)
@@ -453,12 +459,12 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 						Message: "a set the Core Updater builds itself owns this list's name; the feed is left out of its group"})
 					continue
 				}
-				text, err := readList(filepath.Join(s.FeedDirs[kind], l.name+".parsed.ip"))
+				text, err := readList(filepath.Join(s.FeedDirs[kind], l.stem+".parsed.ip"))
 				if err != nil {
 					return nil, err
 				}
-				text, refused := withoutRefused(text, kind)
-				l.text, l.changed = text, in.Changed[l.name]
+				text, refused := withoutRefused(cidrLimited(text, l.cidr), kind)
+				l.text, l.changed = text, in.Changed[l.stem]
 				g.refused = append(g.refused, refused...)
 				g.lists = append(g.lists, l)
 			}
@@ -506,6 +512,9 @@ func generatedGroup(g GeoSet) ipGroup {
 // rows, then its custom list. A group that is Disabled, has no list class or has neither a feed row nor a custom list
 // builds no set.
 func configuredGroups(settings map[string]map[string]any, family string) []ipGroup {
+	if _, shared := settings["feeds/"+family]["feeds"]; shared {
+		return sharedGroups(settings, family)
+	}
 	var out []ipGroup
 	suffix := "_" + short(family)
 	for _, group := range rows(settings["feeds/"+family]["groups"]) {
@@ -516,11 +525,11 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 		}
 		for _, row := range rows(group["feeds"]) {
 			if str(row, "state") != "disabled" && str(row, "url") != "" {
-				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, country: str(row, "format") == "geoip"})
+				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, stem: str(row, "header") + suffix, country: str(row, "format") == "geoip"})
 			}
 		}
 		if str(group, "customList") != "" {
-			g.lists = append(g.lists, ipList{name: g.group + "_custom" + suffix, custom: true, resolved: flag(group, "whoisConvert")})
+			g.lists = append(g.lists, ipList{name: g.group + "_custom" + suffix, stem: g.group + "_custom" + suffix, custom: true, resolved: flag(group, "whoisConvert")})
 		}
 		if len(g.lists) > 0 {
 			out = append(out, g)
@@ -528,6 +537,42 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 	}
 	return out
 }
+
+// sharedGroups are the configuredGroups of shared feeds (issue #6119). The Custom Sources of a group come after its other lists.
+func sharedGroups(settings map[string]map[string]any, family string) []ipGroup {
+	var out []ipGroup
+	for _, group := range feedset.Read(settings, "").Groups {
+		if group.Kind != family || !slices.Contains(classes, group.ListClass) || len(group.Uses) == 0 {
+			continue
+		}
+		g := ipGroup{group: group.Name, family: family, class: group.ListClass, action: group.Action, keepsStates: group.KeepsStates}
+		limit := cidrLimit(settings["ingest"], family)
+		if group.SuppressionCIDR > 0 && flag(settings["ingest"], "suppression") {
+			limit = group.SuppressionCIDR
+		}
+		var typed []ipList
+		for _, u := range group.Uses {
+			l := ipList{name: g.group + "." + u.Name + "_" + short(family), stem: u.List.Stem}
+			switch u.List.Origin {
+			case feedset.Typed:
+				l.custom, l.resolved = true, u.List.Names
+				typed = append(typed, l)
+				continue
+			case feedset.Country:
+				l.country = true
+			case feedset.Download: // an AS number is blocked whole, as a country is (issue #6124)
+				l.cidr = limit
+			}
+			g.lists = append(g.lists, l)
+		}
+		g.lists = append(g.lists, typed...)
+		out = append(out, g)
+	}
+	return out
+}
+
+// feedName is the name of the feed that the list name of a set was made from, with its family.
+func feedName(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
 
 // prune deletes each list of a class folder that no list of that class names now, as today's orphan prune does
 // (pfblockerng_apply.inc:1962-2035, the <folder>/<name>.txt of a header $pfb['existing'] no longer holds). A continent's list
@@ -558,8 +603,8 @@ func matchLists(rep map[string]string, exempt string) map[string]string {
 	if exempt != "" {
 		lists["pfB_Match_Exempt_v4.txt"] = exempt
 	}
-	for feed, text := range rep {
-		lists["pfB_Match_Rep_"+feed+".txt"] = text
+	for _, list := range slices.Sorted(maps.Keys(rep)) { // the lists that the groups of one feed have of it are one file
+		lists["pfB_Match_Rep_"+feedName(list)+".txt"] += rep[list]
 	}
 	return lists
 }
@@ -601,7 +646,7 @@ func otherStages(name string, dnsblip bool) bool {
 // back after a reboot has no download, issue #5002) and whose name no list of any class holds now is removed. It keys on
 // the configuration, never on whether a list exists: a configured feed may hold nothing this Update and keeps its download.
 // A <name>.md5.orig is its feed's change-detect probe. Another stage's baseline is left to it, as prune() does.
-func (s IPSets) pruneOriginals(final map[string]map[string]string, dnsblip bool) error {
+func (s IPSets) pruneOriginals(final map[string]map[string]string, shared feedset.Set, dnsblip bool) error {
 	for _, dir := range uniqueDirs(s.FeedDirs) {
 		downloads, err := filepath.Glob(filepath.Join(dir, "*.orig"))
 		if err != nil {
@@ -614,7 +659,8 @@ func (s IPSets) pruneOriginals(final map[string]map[string]string, dnsblip bool)
 		for _, d := range append(downloads, lists...) {
 			name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5"), ".parsed.ip")
 			// a name that is no feed name is never joined into a glob
-			if !feedstage.ValidName(name) || otherStages(name, dnsblip) ||
+			if !feedstage.ValidName(name) && !feedset.ValidStem(name) || otherStages(name, dnsblip) ||
+				slices.ContainsFunc(slices.Concat(shared.Lists, shared.Held), func(l *feedset.List) bool { return l.Stem == name }) ||
 				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
 				continue
 			}
@@ -701,12 +747,18 @@ func (s IPSets) saveState(st ipState) error {
 }
 
 // writeList replaces path with text by a rename, unless it holds text already.
-// dnsblipClamped is DNSBLIP's list with the Suppression CIDR Limit of its family applied, as today's pass applies it
-// when it parses DNSBLIP_<v4|v6>.txt as an IP feed: a range wider than the limit becomes its bare address (issue #3413),
-// and an IP Update applies a changed limit. The DNSBL parse that wrote the list already ran the rest of that parse.
-func dnsblipClamped(text, kind string, ingest map[string]any) string {
-	limit := num(ingest, map[string]string{"ipv4": "suppressionCidrV4", "ipv6": "suppressionCidrV6"}[kind])
-	if limit <= 0 || !flag(ingest, "suppression") {
+// cidrLimit is the Suppression CIDR Limit of a family, 0 for none.
+func cidrLimit(ingest map[string]any, family string) int {
+	if !flag(ingest, "suppression") {
+		return 0
+	}
+	return num(ingest, map[string]string{"ipv4": "suppressionCidrV4", "ipv6": "suppressionCidrV6"}[family])
+}
+
+// cidrLimited is a list with a CIDR limit applied: a range wider than the limit becomes its bare address (issue #3413). The parse that
+// wrote the list ran the rest of what Suppression asks for.
+func cidrLimited(text string, limit int) string {
+	if limit <= 0 {
 		return text
 	}
 	var b strings.Builder
@@ -736,7 +788,11 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) err
 			continue
 		}
 		for _, l := range g.lists {
-			aliases[c.set.Name] = append(aliases[c.set.Name], g.class+"/"+l.name)
+			list := g.class + "/" + l.name
+			if l.custom && l.name != l.stem { // the name of a Custom Source does not say that it is one
+				list += " typed"
+			}
+			aliases[c.set.Name] = append(aliases[c.set.Name], list)
 		}
 	}
 	if only {

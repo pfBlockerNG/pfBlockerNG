@@ -41,7 +41,7 @@ func (x *index) readReputation(path string) error {
 		a, r := aliases[alias], repAlias{alias, &table{}}
 		for _, feed := range slices.Sorted(maps.Keys(a.Entries)) {
 			list := uint32(len(r.read.names))
-			r.read.names = append(r.read.names, feed)
+			r.read.names = append(r.read.names, feedName(feed))
 			for _, entry := range a.Entries[feed] {
 				r.read.add(entry, list)
 			}
@@ -69,9 +69,14 @@ func (x *index) reputationOf(action firewall.Action, list string, addr netip.Add
 		return now, nil
 	}
 	holder, _, in := x.find(action, list, addr)
+	own := false // a list of the rule's own group has it
+	if g, ok := x.groups[list]; ok {
+		name, _ := g.table.find(addr, g.lists)
+		own = name != ""
+	}
 	for _, r := range here {
 		g := x.groups[r.alias]
-		if (r.alias == list || now.Alias == "" && !ofContinent(list)) && g.table == in && slices.ContainsFunc(g.lists, func(l uint32) bool { return in.names[l] == holder }) {
+		if (r.alias == list || now.Alias == "" && !own && !ofContinent(list)) && g.table == in && slices.ContainsFunc(g.lists, func(l uint32) bool { held, _ := in.find(addr, []uint32{l}); return held == holder }) {
 			now.Alias, read = r.alias, r.read
 		}
 	}

@@ -488,6 +488,13 @@ it in memory, never looks inside and hands it back in the apply's request (`sett
 it, and it is not part of the revision. Its first 32 bytes are an HMAC-SHA-256 of the rest, made with the Outpost's revision key: the
 apply runs as root and refuses settings that Core made or changed.
 
+A read may answer `platform.feedIds` (issue #6119): the feeds and Custom Sources that have another ID than before, by `ipv4`, `ipv6` and
+`dnsbl`, each as `["before", "after"]` in the order in which they got it. `before` is the header that an earlier version had, without
+`_v4` or `_v6`, or the ID before a sync. Core gives the saved download, the lists, the times and the open failures of the one to the other,
+following a feed that moved twice, so the platform may keep every pair. Without a pair the object is empty or absent, never a list, as PHP
+writes an empty array: a list fails the read. Core does nothing for a pair whose last ID is no feed of the settings,
+or whose `before` still is one. A Core whose settings have the feeds in their groups ignores it.
+
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the configuration, so a change
 marked meanwhile stays pending. It is not a setting and not part of the revision. Core keeps its JSON value as the adapter wrote
@@ -687,6 +694,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
+| `entry_reference` | `kind` (string) | `does not name a {kind}` |
 | `geoip_hold` | | `a GeoIP feed cannot be on hold: MaxMind requires current data` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
@@ -709,6 +717,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `left_out_reserved` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which pfBlockerNG reserves` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_path` | | `a local file is a file:// url` |
+| `lookup_frequency` | | `the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly` |
 | `missing_alias` | `alias` (string) | `there is no Host or Network alias "{alias}"` |
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
@@ -722,6 +731,10 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `not_allowed` | `allowed` (list of strings) | `must be one of {allowed}` |
 | `not_an_integer` | | `must be a whole number` |
 | `not_an_object` | | `must be an object` |
+| `no_country_data` | `country` (string) | `there is no GeoIP data to take the country "{country}" from: download it first` |
+| `not_of_a_download` | | `a feed that is downloaded has no typed content` |
+| `not_of_a_feed_entry` | | `only a country and an AS number have one in a group: it belongs to the feed` |
+| `not_of_a_typed_feed` | | `a feed whose content is typed has no such setting: it downloads nothing` |
 | `pattern_mismatch` | `pattern` (string) | `must match {pattern}` |
 | `permitted_too` | | `the policy permits it too` |
 | `platform_refused` | `detail` (string) | `{detail}` |
@@ -739,8 +752,15 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
+| `typed_as_number` | `line` (number), `value` (string) | `line {line} is an AS number, which is an entry of its own in a group: "{value}"` |
+| `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
+| `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
+| `unknown_asn` | `asn` (string) | `the ASN data has no AS number "{asn}"` |
+| `unknown_category` | `category` (string) | `the DNSBL Category provider has no category "{category}"` |
+| `unknown_country` | `country` (string) | `the GeoIP data has no country "{country}"` |
 | `unknown_credential_set` | `set` (string) | `there is no credential set "{set}"` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
+| `unknown_feed` | `feed` (string) | `there is no feed "{feed}" of this type` |
 | `unknown_field` | | `no such field` |
 | `unknown_list_script` | `script` (string) | `there is no list script "{script}" for this group type and slot` |
 | `unknown_projection` | | `no such projection` |
@@ -749,6 +769,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `unsupported_type` | `type` (string) | `field type "{type}" is not supported` |
 | `url_required` | | `required unless the feed is disabled` |
 | `user_groups_required` | | `needs at least one User Group` |
+| `variant_of_itself` | | `names the feed itself: only a variant has it` |
 
 ### Projection `dns`
 
@@ -1110,6 +1131,46 @@ Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSetti
 the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and the
 suppression files, removed by #4450) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
+
+### Shared feeds (not in use yet)
+
+The format that takes the place of `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl` once the Update reads it (issue #6119); `SharedFeeds()` in
+`go/pfb_core/settings/sharedfeeds.go`. A feed exists once per type, and groups refer to it. The projections keep their IDs. Each has two lists.
+
+**`feeds`**, keyed by `id`:
+
+| Field | Type, default | Meaning |
+| --- | --- | --- |
+| `id` | UUID in lower case | the feeds catalog's for a feed of the catalog, else a random one |
+| `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
+| `name` | `[A-Za-z0-9_]+` | unique in the type, not a reserved name; what logs and reports show |
+| `typed`, `text` | bool, `false`; string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content |
+| `state` | `enabled`, `hold`, `flex`; `enabled` | of a feed that is downloaded only. On and off belong to the group |
+| `updateFrequency` | as a group's before; `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has one, `Never` is refused; else it says nothing |
+| `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in `schedule` | a time of its own instead of the Default Schedule |
+| `url`, `credentials`, `credential`, `basicUser`, `basicPassword`, `headers`, `bindAddress`, `bindAddressV6` | as before | of a feed that is downloaded only. For a feed of the catalog, the copy for a catalog without its `id` |
+| `format` | `auto`, `rsync`, and `regex` in an IP type; `auto` | of a feed that is downloaded only |
+| `preScript`, `postScript` | as before | |
+
+**`groups`**, keyed by `name`: `name`, `action`, `suppressionCidr`, `listClass` and `statesRemoval` as before, and `entries`, an ordered list
+keyed by `ref`:
+
+| `kind` | In | `ref` | Other fields |
+| --- | --- | --- | --- |
+| `feed` | every type | the `id` of a feed of the same type | |
+| `country` | IP types | a code of the GeoIP data, such as `NL` or `NL_rep` | `name`, `preScript`, `postScript` |
+| `asn` | IP types | `AS64500` | `name`, `preScript`, `postScript` |
+| `category` | DNSBL | `<provider id>/<category>`, such as `ut1/adult` (issue #6102) | |
+
+Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
+name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`.
+
+A save that changes `text` is refused for each line that the type cannot use, with the line's number: an address of the other family, an AS
+number, or anything else (`go/pfb_core/customsource`). A comment starts with `#`.
+
+What goes with the switch: `customList`, `whoisConvert`, `updateFrequency` and the bind addresses of a group; `catalogSource` and
+`catalogScript` of a feed; the formats `geoip`, `asn` and `whois`; `groups` and a provider's `categories` in `schedule`; and
+`blacklistLogging` in `policy/dnsbl`.
 
 ### Projection `feeds/geoip`
 
@@ -1692,6 +1753,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `code` | `stage` | Meaning |
 |---|---|---|
 | `archive_not_publishable` | download | a download of the Extras is no archive Core can publish |
+| `asn_data_missing` | download | Core has no ASN data to take the AS number from; the last list stays |
+| `asn_not_in_data` | download | the ASN data does not have the AS number; the last list stays. One that it has with ranges of the other family alone is no failure: its list is empty |
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
@@ -1700,6 +1763,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
 | `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |
+| `category_not_in_data` | download | the DNSBL Category provider's download does not have the category; the last list stays |
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
@@ -1708,6 +1772,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `country_data_old` | download | the MaxMind country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or `updates_off` while `scheduledWorkDisabled` is true, which stops the daily check (Scheduled Feed Updates off does not); none when no reason is known |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
+| `country_not_in_data` | download | the GeoIP data has no list of the country for the group's type; the last list stays |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a custom list could not be stored |
@@ -1755,6 +1820,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `local_too_large` | download | the local file of the feed is over the size limit |
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
 | `mime_not_allowed` | download | the body is a file of a type that is no list |
+| `names_unanswered` | download | a domain name of the Custom Source has no answer, and Core has only the parsed list of before a restart, which does not say which addresses are those of the name; that list stays |
 | `no_database` | download | the GeoIP archive holds no database |
 | `no_usable_entry` | parse | the list has content, and none of it is an entry Core can use, such as a changed format, or a web page while `requireConverterScripts` is off; the last list stays; params: `lines`, the lines that Core could not read (no comment, no header that opens the list, no line without a letter or digit), and `skipped`, those of them that the Feed Line Parsing setting skipped |
 | `normalized_feed_unavailable` | parse | the downloaded list could not be read again for its parse |

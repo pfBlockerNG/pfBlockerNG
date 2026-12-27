@@ -51,7 +51,7 @@ func (l *Log) Check(row Logged) Current {
 		custom := strings.TrimSuffix(strings.TrimPrefix(now.Alias, "pfB_"), "_v4") + "_custom_v4"
 		now.Custom = slices.ContainsFunc(g.lists, func(l uint32) bool {
 			held, _ := g.table.find(row.Address, []uint32{l})
-			return held == custom
+			return held == custom || held != "" && slices.Contains(g.typed, l)
 		})
 		if et && now.Feed != reputationFeed {
 			own = x.et
@@ -82,7 +82,7 @@ func (l *Log) Check(row Logged) Current {
 			return p.table == in && held == now.Feed
 		}
 		if ofContinent(row.List) && in == x.country() { // a country's list is no alias's, but a continent's holds its entries
-			holds = func(p published) bool { return p.table.names[p.list] == p.alias && p.table.has(p.alias, now.Entry) }
+			holds = func(p published) bool { return p.table.files[p.list] == p.alias && p.table.has(p.alias, now.Entry) }
 		}
 	}
 	if now.Feed != "" {

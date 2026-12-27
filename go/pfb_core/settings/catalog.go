@@ -34,23 +34,31 @@ func fromCatalog(id string, values map[string]any, catalog feedbundle.Catalog) {
 	for _, group := range items(values, "groups") {
 		for _, feed := range items(group, "feeds") {
 			id, _ := feed["catalogFeed"].(string)
-			source, ok := catalog.Feeds[kind][id]
-			if !ok {
-				continue
+			if source, ok := catalog.Feeds[kind][id]; ok {
+				follow(feed, source, feed["catalogSource"] == true && !slices.Contains(formatsWithoutSet, feed["format"]), feed["catalogScript"] == true)
 			}
-			if feed["catalogScript"] == true {
-				feed["preScript"] = source.Script
-			}
-			// a URL with the placeholder is one the user fills in
-			if feed["catalogSource"] != true || slices.Contains(formatsWithoutSet, feed["format"]) || strings.Contains(source.URL, apiKeyMark) {
-				continue
-			}
-			headers := []any{}
-			for _, name := range slices.Sorted(maps.Keys(source.Headers)) {
-				headers = append(headers, map[string]any{"name": name, "value": source.Headers[name]})
-			}
-			maps.Copy(feed, map[string]any{"url": source.URL, "credentials": "", "credential": source.Credential,
-				"basicUser": source.BasicUser, "basicPassword": source.BasicPassword, "headers": headers})
 		}
 	}
+	for _, feed := range items(values, "feeds") { // a shared feed is the catalog's by its own ID (issue #6119)
+		id, _ := feed["id"].(string)
+		if source, ok := catalog.Feeds[kind][id]; ok {
+			follow(feed, source, true, true)
+		}
+	}
+}
+
+// follow gives feed the address or the script of the catalog's source, or both.
+func follow(feed map[string]any, source feedbundle.Source, address, script bool) {
+	if script {
+		feed["preScript"] = source.Script
+	}
+	if !address || strings.Contains(source.URL, apiKeyMark) { // a URL with the placeholder is one the user fills in
+		return
+	}
+	headers := []any{}
+	for _, name := range slices.Sorted(maps.Keys(source.Headers)) {
+		headers = append(headers, map[string]any{"name": name, "value": source.Headers[name]})
+	}
+	maps.Copy(feed, map[string]any{"url": source.URL, "credentials": "", "credential": source.Credential,
+		"basicUser": source.BasicUser, "basicPassword": source.BasicPassword, "headers": headers})
 }

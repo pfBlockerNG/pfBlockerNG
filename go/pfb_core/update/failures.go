@@ -39,8 +39,8 @@ type openWork struct {
 
 // failureCodes are the codes a Failure has: the protocol document explains each, and a test holds both to the sources.
 var failureCodes = []string{
-	"archive_not_publishable", "baseline_commit_failed", "baseline_unavailable", "below_min_content", "bind_address_family_missing", "bind_address_unspecified", "blacklist_not_archive", "bypass_migration_refused", "cancelled",
-	"compressed_mime_not_allowed", "continent_set_failed", "converter_script_needed", "country_conversion_failed", "country_data_missing", "country_data_old", "country_database_missing", "country_lookup_failed",
+	"archive_not_publishable", "asn_data_missing", "asn_not_in_data", "baseline_commit_failed", "baseline_unavailable", "below_min_content", "bind_address_family_missing", "bind_address_unspecified", "blacklist_not_archive", "bypass_migration_refused", "cancelled", "category_not_in_data",
+	"compressed_mime_not_allowed", "continent_set_failed", "converter_script_needed", "country_conversion_failed", "country_data_missing", "country_data_old", "country_database_missing", "country_lookup_failed", "country_not_in_data",
 	"credential_missing", "curl_incomplete", "custom_source_unavailable", "dnsbl_parse_failed", "dnsbl_snapshot_failed",
 	"dnsbl_unlocks_unreadable", "download_too_large", "et_reprocess_failed", "extra_failed", "extraction_failed", "fail_marker_publish_failed",
 	"fail_marker_remove_failed", "feed_directory_invalid", "feed_directory_missing", "feed_directory_unavailable", "feed_failed",
@@ -49,7 +49,7 @@ var failureCodes = []string{
 	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "feed_state_invalid", "fetcher_missing", "force_invalid",
 	"foreign_member", "geoip_directory_invalid", "geoip_directory_missing", "html_error_page", "http_status", "inner_mime_not_allowed",
 	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_name_taken", "list_script_refused", "local_feed_failed",
-	"local_too_large", "member_refused", "mime_not_allowed", "no_database", "no_usable_entry", "normalized_feed_unavailable", "not_a_maxmind_db",
+	"local_too_large", "member_refused", "mime_not_allowed", "names_unanswered", "no_database", "no_usable_entry", "normalized_feed_unavailable", "not_a_maxmind_db",
 	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "policy_group_missing", "policy_top1m_missing", "probe_failed", "probe_record_remove_failed", "probe_source_write_failed",
 	"probe_unavailable", "proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "reputation_not_recorded", "rows_left_out", "rsync_failed",
 	"rsync_too_large", "rsync_unavailable", "run_folder_failed", "run_folder_unrecoverable", "safesearch_row_refused", "script_directory_invalid",
@@ -197,11 +197,17 @@ func (u *updater) buildFailures(issues []apply.Issue) []Failure {
 		return nil
 	}
 	feeds := map[string]feedstage.Feed{}
-	for _, f := range u.enabledFeeds() {
+	for _, f := range u.enabledFeeds() { // none with shared feeds
 		feeds["feed/"+f.Kind+":"+f.Name] = f
 	}
 	var out []Failure
 	for _, issue := range issues {
+		if u.shared != nil && issue.Code != "feed_files_removed" { // whose name is that of files that no list has
+			if l := u.shared.find(issue.Resource); l != nil {
+				out = append(out, listFailure(u.shared.set, l, issue))
+				continue
+			}
+		}
 		f, ok := feeds[issue.Resource]
 		if !ok { // a set, one of the DNSBL's own resources, or a feed no longer configured
 			kind, name, _ := strings.Cut(strings.TrimPrefix(issue.Resource, "feed/"), ":")
@@ -225,6 +231,9 @@ func setGroup(id string) string {
 }
 
 func (u *updater) enabledFeeds() []feedstage.Feed {
+	if u.shared != nil {
+		return nil
+	}
 	return worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, "both")
 }
 
@@ -295,6 +304,12 @@ func (u *updater) configured() func(work string) bool {
 	for _, f := range u.enabledFeeds() {
 		feeds["feed/"+f.ID], feeds["reload/"+f.ID] = true, true
 		feeds[scriptWork(f)] = f.PreScript != "" || f.PostScript != ""
+	}
+	if u.shared != nil {
+		for _, l := range u.shared.set.Lists {
+			feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = true, true
+			feeds["scripts/"+l.ID()] = l.PreScript != "" || l.PostScript != ""
+		}
 	}
 	x := Extras{Settings: extrasSettings(u.snap)}
 	policies := map[string]bool{}

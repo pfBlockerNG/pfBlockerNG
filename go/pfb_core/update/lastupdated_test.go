@@ -120,7 +120,7 @@ func TestAStampWithoutItsCopyReadsNoneYet(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "F.orig.changed"), "2000000000")
 	touch(t, filepath.Join(dir, "F.orig.lastmod"), "1900000000")
-	rows := section(t, lastUpdatedSummary("IPv4/6", dir, []string{"F"}, time.UTC)+"\n", "IPv4/6 Last Updated List Summary")
+	rows := section(t, lastUpdatedSummary("IPv4/6", dir, []summaryFeed{{"F", "F"}}, time.UTC)+"\n", "IPv4/6 Last Updated List Summary")
 	if len(rows) != 1 || !slices.Equal(strings.Fields(rows[0]), []string{"F", "none", "yet", "-"}) {
 		t.Errorf("the summary of a stamp and a server date without their copy = %q, want F, none yet and -", rows)
 	}

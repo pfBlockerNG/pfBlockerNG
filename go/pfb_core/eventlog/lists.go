@@ -45,16 +45,18 @@ type published struct {
 type group struct {
 	table *table
 	lists []uint32 // sorted, never empty
+	typed []uint32 // those of them that are Custom Sources
 }
 
 // groupsFile, beside the list folders, is what each alias of a group was made from, as the Update that published the lists wrote it
-// (update.IPSets): {"pfB_A_v4": ["deny/A1_v4"]}. An alias that is not there is of no group: a combined list's.
+// (update.IPSets): {"pfB_A_v4": ["deny/A.A1_v4", "deny/A.Mine_v4 typed"]}, typed naming a Custom Source. An alias that is not there is of no group: a combined list's.
 const groupsFile = "ip_lists.groups"
 
 // table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 20; a prefix trie (bart) took
 // eight times the memory.
 type table struct {
 	names []string     // the lists' names, by the number an entry keeps
+	files []string     // their files, without .txt: a feed's list has one for each group, "<group>.<name>" (issue #6119)
 	v4    [34][]uint64 // by prefix length, a bare address after /32: the network and, in the low half, the list's number; sorted
 	v6    [130][]entry6
 }
@@ -117,9 +119,13 @@ func (x *index) readGroups(path string) error {
 	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
 		var g group
 		for _, l := range aliases[alias] { // all of one folder
+			l, typed := strings.CutSuffix(l, " typed")
 			folder, name, _ := strings.Cut(l, "/")
 			if t := x.folder(folder); t != nil {
-				if i := slices.Index(t.names, name); i >= 0 {
+				if i := slices.Index(t.files, name); i >= 0 {
+					if typed {
+						g.typed = append(g.typed, uint32(i))
+					}
 					x.published = append(x.published, published{alias, t, uint32(i)})
 					if name != alias || !ofContinent(alias) {
 						g.table, g.lists = t, append(g.lists, uint32(i))
@@ -197,6 +203,9 @@ func (t *table) sort() {
 	}
 }
 
+// feedName is the name of the feed whose list for one group is in file.
+func feedName(file string) string { return file[strings.LastIndexByte(file, '.')+1:] }
+
 // read adds one list's entries; a line that is no address or network is none.
 func (t *table) read(path, name string) error {
 	f, err := os.Open(path)
@@ -205,7 +214,7 @@ func (t *table) read(path, name string) error {
 	}
 	defer f.Close()
 	list := uint32(len(t.names))
-	t.names = append(t.names, name)
+	t.names, t.files = append(t.names, feedName(name)), append(t.files, name)
 	lines := bufio.NewScanner(f)
 	for lines.Scan() {
 		t.add(strings.TrimSpace(lines.Text()), list)

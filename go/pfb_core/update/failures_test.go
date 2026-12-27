@@ -940,7 +940,7 @@ func TestTheListOfCodesIsComplete(t *testing.T) {
 	t.Parallel()
 	code := regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)+$`)
 	named := map[string]string{"cancelled": ""}
-	for _, dir := range []string{".", "feedstage", "worklist", "../feedfetch"} {
+	for _, dir := range []string{".", "feedrun", "feedstage", "worklist", "../feedfetch"} {
 		eachLiteral(t, dir, func(path, text string) {
 			if code.MatchString(text) && !slices.Contains(notCodes, text) {
 				named[text] = path

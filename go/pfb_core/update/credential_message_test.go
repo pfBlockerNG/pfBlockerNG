@@ -13,7 +13,7 @@ func TestOnlyARefusedAccessNamesTheCredentialSet(t *testing.T) {
 	for _, c := range []struct{ credential, reason, want string }{
 		{"s", "401 Unauthorized", named}, {"s", "403 Forbidden", named}, {"s", "404 Not Found", ""}, {"", "401 Unauthorized", ""},
 	} {
-		if got := refusedAccess(feedstage.Feed{Credential: c.credential}, c.reason); got != c.want {
+		if got := refusedAccess(c.credential, c.reason); got != c.want {
 			t.Errorf("refusedAccess(%q, %q) = %q, want %q", c.credential, c.reason, got, c.want)
 		}
 	}

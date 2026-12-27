@@ -120,8 +120,10 @@ type Feed struct{ Dir, Name string }
 
 func (f Feed) path(suffix string) string { return filepath.Join(f.Dir, f.Name+suffix) }
 
-// valid holds the name to a word, as the former PHP pfb_update_check() held the feed header (PFB_FILTER_WORD).
-func (f Feed) valid() bool { return f.Name != "" && allIn(f.Name, wordChars) }
+// valid holds the name to a word, as the former PHP pfb_update_check() held the feed header (PFB_FILTER_WORD), or an ID, which has dashes in it.
+func (f Feed) valid() bool {
+	return f.Name != "" && f.Name[0] != '-' && allIn(f.Name, wordChars+"-")
+}
 
 // Decision is a probe's verdict; the zero Decision is Failed, so an unset verdict fails closed.
 type Decision int

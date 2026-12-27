@@ -1,0 +1,222 @@
+package feedrun
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
+)
+
+// A transfer that fails drops the validators: kept, they would let the next probe answer 304 for a body that was never
+// published (#2820).
+func TestFailedIngestDropsTheValidators(t *testing.T) {
+	var fail atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if fail.Load() {
+			http.Error(w, "rejected", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = w.Write([]byte("203.0.113.1\n"))
+	}))
+	defer server.Close()
+	stage := testStage(t)
+	feed := testFeed("ipv4", "enabled", "auto", server.URL+"/feed")
+	etag := filepath.Join(stage.Dirs["ipv4"], "feed_v4.orig.etag")
+	writeFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.orig"), "203.0.113.2\n") // so that stage 6's probe keeps the body
+	if got := runs(stage, feed, "none"); got.Outcome != "changed" || !regularExists(etag) {
+		t.Fatalf("the first run = %+v (ETag kept: %v), want changed with its ETag", got, regularExists(etag))
+	}
+	fail.Store(true)
+	if got := stage.Run(context.Background(), &feed, Job{Ask: Anew}); got.Outcome != "failed" || got.Stage != "fetch" {
+		t.Fatalf("the failing transfer = %+v, want failed at the fetch", got)
+	}
+	if regularExists(etag) {
+		t.Fatal("a failed transfer put the ETag back, want it dropped")
+	}
+	if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.orig")); got != "203.0.113.1\n" {
+		t.Fatalf("the download after a failed transfer = %q, want the last one", got)
+	}
+}
+
+// A custom list whose run fails, as its pre-script fails or is missing (issue #4381), puts its last text back as the download.
+func TestCustomListFailureKeepsTheLastList(t *testing.T) {
+	for _, script := range []string{"ip_pre_fails.sh", "ip_pre_gone.sh"} {
+		t.Run(script, func(t *testing.T) { customListFailure(t, script) })
+	}
+}
+
+func customListFailure(t *testing.T, script string) {
+	stage := testStage(t)
+	scripts := t.TempDir()
+	stage.ScriptDirs = []string{scripts}
+	if err := os.WriteFile(filepath.Join(scripts, "ip_pre_fails.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	feed := typedFeed("203.0.113.21\n")
+	if got := stage.Run(context.Background(), &feed, Job{}); got.Outcome != "changed" {
+		t.Fatalf("the first run = %+v", got)
+	}
+	feed.Text, feed.PreScript = "203.0.113.22\n", script
+	if got := stage.Run(context.Background(), &feed, Job{}); got.Outcome != "failed" {
+		t.Fatalf("the run with %s = %+v", script, got)
+	}
+	if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], "Test_custom_v4.orig")); got != "203.0.113.21\n" {
+		t.Fatalf("the download after a failed custom run = %q, want the last list kept", got)
+	}
+}
+
+// A custom list replaces the download, so the digest of the last transfer, which no longer describes it, goes.
+func TestCustomListDropsTheTransferDigest(t *testing.T) {
+	stage := testStage(t)
+	dir := stage.Dirs["ipv4"]
+	writeFile(t, filepath.Join(dir, "Test_custom_v4.orig"), "203.0.113.1\n")
+	writeFile(t, filepath.Join(dir, "Test_custom_v4.orig.xxhash128"), "0123456789abcdef0123456789abcdef")
+	got := stage.Run(context.Background(), typedList("203.0.113.21\n"), Job{})
+	if got.Outcome != "changed" {
+		t.Fatalf("run = %+v", got)
+	}
+	if regularExists(filepath.Join(dir, "Test_custom_v4.orig.xxhash128")) {
+		t.Fatal("the custom list kept the digest of the last transfer")
+	}
+}
+
+// A transfer answered 304 published nothing new: the source did not change, and the feed is parsed again from its download.
+func TestNotModifiedTransferIsNoSourceChange(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	}))
+	defer server.Close()
+	stage := testStage(t)
+	writeFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.orig"), "203.0.113.1\n")
+	got := runs(stage, testFeed("ipv4", "enabled", "auto", server.URL+"/feed"), "none")
+	if got.Outcome != "reparsed" || got.SourceChanged {
+		t.Fatalf("a run whose transfer is answered 304 = %+v, want reparsed without a source change", got)
+	}
+}
+
+// A failure reason reaches the result only when it is short printable text that names no path or credential.
+func TestFailureReasonsNameNoPathOrCredential(t *testing.T) {
+	stage := testStage(t)
+	stage.Fetcher.Proxy = &url.URL{Scheme: "http", Host: "proxy.example:3128", User: url.UserPassword("proxyuser", "proxypass")}
+	feed := testFeed("ipv4", "enabled", "auto", "http://feed.example/list")
+	feed.Username, feed.Password = "feeduser", "feedpass"
+	for reason, want := range map[string]string{
+		"404 Not Found":                   "404 Not Found",
+		"open /var/db/feed: no such file": "feed_fetch_failed",
+		`open C:\feed`:                    "feed_fetch_failed",
+		"denied for feeduser":             "feed_fetch_failed",
+		"denied: feedpass":                "feed_fetch_failed",
+		"proxy proxyuser refused":         "feed_fetch_failed",
+		"proxy said proxypass":            "feed_fetch_failed",
+		"bad\x01byte":                     "feed_fetch_failed",
+		strings.Repeat("a", 65):           "feed_fetch_failed",
+		"":                                "feed_fetch_failed",
+	} {
+		if got := (&run{Stage: stage, list: &feed}).safeReason(reason, "feed_fetch_failed"); got != want {
+			t.Errorf("the reason %q = %q, want %q", reason, got, want)
+		}
+	}
+
+	set := testFeed("ipv4", "enabled", "auto", "http://feed.example/list")
+	set.Request = &feedcred.Request{Username: "setuser", Password: "setpass", Headers: []string{"X-Key: setheader", "Authorization: Bearer settoken"}}
+	for _, secret := range []string{"setuser", "setpass", "setheader", "settoken"} {
+		if got := (&run{Stage: stage, list: &set}).safeReason("denied: "+secret, "feed_fetch_failed"); got != "feed_fetch_failed" {
+			t.Errorf("the reason with a value of a credential set = %q", got)
+		}
+	}
+
+	// The probe of a missing local file and the transfer of a refused remote one, through stage 6 and the stage.
+	dir := t.TempDir()
+	local := testStage(t)
+	local.Fetcher.Policy.LocalDirs = []string{dir}
+	source := "file://" + filepath.Join(dir, "missing-feed")
+	got := runs(local, testFeed("ipv4", "enabled", "auto", source), "none")
+	if raw, _ := json.Marshal(got); got.Reason != "feed_fetch_failed" || strings.Contains(string(raw), dir) {
+		t.Fatalf("the failure of a missing local feed = %s, want feed_fetch_failed naming no path", raw)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "missing", http.StatusNotFound)
+	}))
+	defer server.Close()
+	remote := testStage(t)
+	var log strings.Builder
+	remote.Log = &log
+	feed = testFeed("ipv4", "enabled", "auto", server.URL+"/feed")
+	feed.Username, feed.Password = "user", "feed-secret-never-return"
+	got = runs(remote, feed, "download")
+	raw, _ := json.Marshal(got)
+	if got.Stage != "fetch" || got.Reason != "404 Not Found" {
+		t.Fatalf("a refused transfer = %s, want feedfetch's status reason at the fetch", raw)
+	}
+	// feed.Source is the URL Run receives: testFeed names the host feed.example, so server.URL is not it.
+	for _, private := range []string{feed.Password, feed.Source} {
+		if strings.Contains(string(raw), private) || strings.Contains(log.String(), private) {
+			t.Fatalf("a refused transfer exposed %q: result %s, log %q", private, raw, log.String())
+		}
+	}
+}
+
+// A feed name is a file stem in the feed folder: anything but letters, digits, underscores and dashes, a dash first, is refused before the folder is touched.
+func TestHostileFeedNamesAreRefused(t *testing.T) {
+	stage := testStage(t)
+	for _, name := range []string{"a/b", "..", "a\x00b", ".hidden", "-x", "", "a.b"} {
+		got := stage.Run(context.Background(), &feedset.List{Kind: "ipv4", Stem: name, Origin: feedset.Typed, Text: "203.0.113.21\n"}, Job{})
+		if got.Outcome != "failed" || got.Stage != "settings" || got.Reason != "feed_name_invalid" {
+			t.Errorf("feed name %q: run = %+v, want feed_name_invalid", name, got)
+		}
+	}
+	if entries, _ := os.ReadDir(stage.Dirs["ipv4"]); len(entries) != 0 {
+		t.Fatalf("refused names left %d files in the feed folder", len(entries))
+	}
+}
+
+// The empty check reads what the parse read after a pre-script, its output, not the download (#1925): a pre-script that
+// leaves only a comment of a download with content leaves no content line, so the list is replaced by the empty placeholder.
+func TestEmptyCheckReadsThePreScriptOutput(t *testing.T) {
+	stage, feed, source := localStage(t)
+	if err := os.WriteFile(filepath.Join(stage.ScriptDirs[0], "ip_pre_comments.sh"), []byte("#!/bin/sh\nprintf '# nothing listed\\n' > \"$1\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, source, "203.0.113.1\n")
+	feed.PreScript = "ip_pre_comments.sh"
+	got := runs(stage, feed, "none")
+	if got.Outcome != "changed" {
+		t.Fatalf("a pre-script that leaves only a comment = %+v, want the empty placeholder", got)
+	}
+	if list := readFile(t, filepath.Join(stage.Dirs["ipv4"], "feed_v4.parsed.ip")); list != "" {
+		t.Fatalf("the list = %q, want it empty", list)
+	}
+}
+
+// A caller's cancellation while the DNSBL post-script runs fails the feed as cancelled and publishes nothing.
+func TestCancelDuringTheDNSBLPostScriptIsReportedCancelled(t *testing.T) {
+	ctx, script := cancelWhenScriptStarts(t)
+	stage, _, source := localStage(t)
+	if err := os.WriteFile(filepath.Join(stage.ScriptDirs[0], "dnsbl_post_blocks.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, source, "example.test\n")
+	feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
+	feed.PostScript = "dnsbl_post_blocks.sh"
+	got := stage.Run(ctx, &feed, Job{Ask: Anew})
+	if cause := context.Cause(ctx); !errors.Is(cause, errScriptStarted) {
+		t.Fatalf("the run = %+v ended with cause %v, want it cancelled once the script started", got, cause)
+	}
+	if got.Outcome != "failed" || got.Stage != "post-script" || got.Reason != "cancelled" {
+		t.Fatalf("a run cancelled in its DNSBL post-script = %+v, want failed/post-script/cancelled", got)
+	}
+	if regularExists(filepath.Join(stage.Dirs["ipv4"], "feed.parsed.ndjson")) {
+		t.Fatal("a cancelled run published its rows")
+	}
+}

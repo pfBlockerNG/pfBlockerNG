@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -115,7 +116,11 @@ func removeDNSBLOrigSources(src func(string) string) error {
 // tries once more: an error a retry never clears (a directory at a sidecar name, EXDEV, EACCES) fails each Update visibly.
 func (u *updater) moveDNSBLOrig() error {
 	if info, err := os.Lstat(u.db("dnsbl")); err == nil && info.IsDir() {
-		if err := feedstage.Recover(u.db("dnsbl")); err != nil {
+		recover := feedstage.Recover
+		if u.shared != nil {
+			recover = feedrun.Recover
+		}
+		if err := recover(u.db("dnsbl")); err != nil {
 			return fmt.Errorf("the DNSBL feed folder cannot be recovered before PHP's downloads in dnsblorig move into it: %w", err)
 		}
 	}

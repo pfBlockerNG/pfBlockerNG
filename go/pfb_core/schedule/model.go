@@ -18,6 +18,7 @@ type Model struct {
 	Scheduled  bool
 	Default    Schedule
 	Entries    []Entry
+	Moved      map[string]string // the ID that an item of the state had before, to the one of its entry now (issue #6119)
 }
 
 // BL is the extra:bl job; DCC and BL together are what RuntimeModel takes as the Extras.

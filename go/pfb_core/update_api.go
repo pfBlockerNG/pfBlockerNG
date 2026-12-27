@@ -19,6 +19,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -287,7 +288,14 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 				feeds[id] = p.Value
 			}
 		}
-		return schedule.ModelFromSettings(sched, feeds)
+		m, err := schedule.ModelFromSettings(sched, feeds)
+		for _, move := range feedset.Moves(st.FeedIDs(), feeds) {
+			if m.Moved == nil {
+				m.Moved = map[string]string{}
+			}
+			m.Moved[move.FromID] = move.ToID
+		}
+		return m, err
 	}
 }
 

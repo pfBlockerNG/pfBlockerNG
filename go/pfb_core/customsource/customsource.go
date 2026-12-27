@@ -1,0 +1,110 @@
+// Package customsource reads the typed content of a Custom Source (issue #6130), a feed that has text instead of an address.
+package customsource
+
+import (
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+)
+
+// Kind is what a line of the text is.
+type Kind int
+
+const (
+	Invalid     Kind = iota
+	Address          // an address, a network or a range of the source's family
+	Name             // a domain name, which is looked up
+	Rule             // a line of a DNSBL source, which is matched as it is
+	OtherFamily      // an address of the other family
+	ASNumber         // which has an entry of its own in a group
+)
+
+// Line is one line that says something. Value is it without its comment, a name in lower case and as punycode.
+type Line struct {
+	Number int // counted from 1
+	Kind   Kind
+	Value  string
+}
+
+var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
+
+// Read is every line of text but the blank ones and the comments, for a source of the type kind (ipv4, ipv6 or dnsbl).
+func Read(text, kind string) []Line {
+	var out []Line
+	number := 0
+	// Under an Adblock header the parser takes a hostname by the public suffix list, which a run has: such a line is known by the row that the
+	// plain rules give, and an address, which the parser takes none of there, is refused.
+	// shortcut: a name under an unknown top-level domain is not told, load the suffix list here if users miss it
+	plain := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
+	adblock := plain
+	if kind == "dnsbl" {
+		adblock.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
+	}
+	for raw := range strings.SplitSeq(text, "\n") {
+		number++
+		value, _, _ := strings.Cut(raw, "#")
+		if kind == "dnsbl" { // a # may be a part of a rule: the parser decides
+			value = raw
+		}
+		if value = strings.TrimSpace(value); value == "" || strings.HasPrefix(value, "#") {
+			continue
+		}
+		l := Line{Number: number, Value: value}
+		if kind == "dnsbl" {
+			if len(feedparse.NewDNSBLParser(plain).Line(value+"\n").Rows) > 0 || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
+				l.Kind = Rule
+			}
+		} else {
+			l.Kind, l.Value = ipLine(value, kind == "ipv6")
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// HasNames reports whether the text of a source of the type kind has a domain name to look up.
+func HasNames(text, kind string) bool {
+	return kind != "dnsbl" && slices.ContainsFunc(Read(text, kind), func(l Line) bool { return l.Kind == Name })
+}
+
+func ipLine(value string, ipv6 bool) (Kind, string) {
+	if v6, ok := addressFamily(value); ok {
+		if v6 != ipv6 {
+			return OtherFamily, value
+		}
+		return Address, value
+	}
+	if asNumber.MatchString(value) {
+		return ASNumber, value
+	}
+	name, ok := feedparse.IDNToASCII(value)
+	last := name[strings.LastIndexByte(name, '.')+1:]
+	if !ok || strings.HasPrefix(name, ".") || !feedparse.DomainOK(name) || strings.Trim(last, "0123456789") == "" && last != "" {
+		return Invalid, value
+	}
+	return Name, name
+}
+
+// addressFamily is whether value, an address, a network or a range, is IPv6; ok is false for anything else, a range with blanks in it
+// included, of which the parser of the lists reads the first address alone. An IPv4-mapped address never
+// matches a packet.
+func addressFamily(value string) (v6, ok bool) {
+	if p, err := netip.ParsePrefix(value); err == nil {
+		return p.Addr().Is6(), !p.Addr().Is4In6()
+	}
+	first, last, ranged := strings.Cut(value, "-")
+	from, err := netip.ParseAddr(first)
+	if err != nil || from.Zone() != "" || from.Is4In6() {
+		return false, false
+	}
+	if ranged {
+		to, err := netip.ParseAddr(last)
+		if err != nil || to.Zone() != "" || to.BitLen() != from.BitLen() || to.Less(from) {
+			return false, false
+		}
+	}
+	return from.Is6(), true
+}

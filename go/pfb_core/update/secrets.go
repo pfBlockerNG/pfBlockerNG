@@ -9,7 +9,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 const redacted = "[redacted]"
@@ -33,10 +33,10 @@ func secrets(st *settings.Store) map[string]string {
 				hide(found, value)
 				user, password, _ := strings.Cut(value, ":")
 				hideLogin(found, user, password)
-				user, password = worklist.Credentials(value)
+				user, password = feedset.Credentials(value)
 				hideLogin(found, user, password)
 			case f.Name == "credential": // the set's values go with its projection; here, what a feed makes of them
-				request, _ := worklist.Rendered(values, sets)
+				request, _ := feedset.Rendered(values, sets)
 				hideLogin(found, request.Username, request.Password)
 				filledIn(found, request.URL, str(values, "url"))
 				for i, header := range rows(values["headers"]) {

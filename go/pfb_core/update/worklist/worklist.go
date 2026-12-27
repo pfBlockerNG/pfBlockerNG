@@ -16,16 +16,15 @@ import (
 	"io"
 	"io/fs"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
@@ -855,10 +854,10 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 		Source: text(row, "url"), PreScript: text(row, "preScript"), PostScript: text(row, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr"), Permit: kind == "dnsbl" && text(row, "action") == "permit"}
 	if set := text(row, "credential"); set != "" {
-		request, missing := Rendered(row, credentialSets)
-		f.Credential, f.Template, f.Request, f.Missing = set, template(row), &request, missing
+		request, missing := feedset.Rendered(row, credentialSets)
+		f.Credential, f.Template, f.Request, f.Missing = set, feedset.Template(row), &request, missing
 	} else {
-		f.Username, f.Password = Credentials(text(row, "credentials"))
+		f.Username, f.Password = feedset.Credentials(text(row, "credentials"))
 	}
 	if addr, err := netip.ParseAddr(text(group, "bindAddress")); err == nil {
 		f.BindAddress = addr
@@ -876,53 +875,6 @@ func customFeedFor(kind string, group map[string]any, custom string) feedstage.F
 	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind), Group: name,
 		State: "enabled", Format: "auto", Custom: true, CustomText: custom, WhoisConvert: whois,
 		Resolved: whois && text(group, "listClass") == "deny", SuppressionCIDR: number(group, "suppressionCidr")}
-}
-
-// Rendered is the request of a feed row that names a credential set, the set's values in place, and the fields without a usable value:
-// with any, or with a set that does not exist (none, not nil), there is no request.
-func Rendered(row, credentialSets map[string]any) (feedcred.Request, []string) {
-	values, found := setValues(credentialSets, text(row, "credential"))
-	request, missing := feedcred.Render(template(row), values)
-	if !found {
-		missing = []string{}
-	}
-	return request, missing
-}
-
-// template is how a feed row that names a credential set sends its values.
-func template(row map[string]any) feedcred.Template {
-	t := feedcred.Template{URL: text(row, "url"), BasicUser: text(row, "basicUser"), BasicPassword: text(row, "basicPassword")}
-	for _, h := range list(row, "headers") {
-		t.Headers = append(t.Headers, feedcred.Header{Name: text(h, "name"), Value: text(h, "value")})
-	}
-	return t
-}
-
-// setValues are the values of the credential set id, by field, and whether the settings hold the set.
-func setValues(sets map[string]any, id string) (values map[string]string, found bool) {
-	values = map[string]string{}
-	for _, set := range list(sets, "sets") {
-		if text(set, "id") == id {
-			found = true
-			for _, v := range list(set, "values") {
-				values[text(v, "name")] = text(v, "value")
-			}
-		}
-	}
-	return values, found
-}
-
-// Credentials splits a URL's userinfo as cURL reads it: percent-decoded, the password after the first colon.
-func Credentials(userinfo string) (string, string) {
-	if userinfo == "" {
-		return "", ""
-	}
-	if u, err := url.Parse("http://" + userinfo + "@h"); err == nil && u.User != nil {
-		password, _ := u.User.Password()
-		return u.User.Username(), password
-	}
-	user, password, _ := strings.Cut(userinfo, ":")
-	return user, password
 }
 
 func suffix(kind string) string { return map[string]string{"ipv4": "_v4", "ipv6": "_v6"}[kind] }
