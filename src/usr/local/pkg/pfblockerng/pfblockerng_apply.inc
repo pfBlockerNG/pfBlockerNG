@@ -167,15 +167,15 @@ function pfb_ip_parse_line_replay(string $raw_line, array $config, int $line_num
 
 /**
  * The IPv4 and IPv6 Suppression CIDR Limit in effect for one row of $list (issue #3413): the list's own numeric IPv4
- * limit, else the IP tab's global one; IPv6 is global only. A GeoIP row ignores the global limits but keeps an
- * explicit own IPv4 limit. Anything that is not numeric is 'Disabled'.
+ * limit, else the IP tab's global one; IPv6 is global only. A GeoIP or ASN row holds whole networks on purpose: it ignores
+ * the global limits but keeps an explicit own IPv4 limit. Anything that is not numeric is 'Disabled'.
  *
  * @return array{0:string,1:string}
  */
 function pfb_list_cidr_floors(array $list, string $format, string $global_v4, string $global_v6): array {
 	$numeric = static fn(mixed $limit): string => is_numeric($limit) ? "{$limit}" : 'Disabled';
 	$own_v4 = $numeric($list['suppression_cidr'] ?? NULL);
-	if ($format === 'geoip') {
+	if ($format === 'geoip' || $format === 'asn') {
 		return [$own_v4, 'Disabled'];
 	}
 	return [$own_v4 !== 'Disabled' ? $own_v4 : $numeric($global_v4), $numeric($global_v6)];
