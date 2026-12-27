@@ -2584,8 +2584,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						}
 					}
 
+					// The lists are built again below; an update that waits for a configured feed keeps its marker (issue #4090).
+					$pfb_waiting = array_intersect(
+						array_map(static fn(string $mark): string => basename($mark, '.update'), glob("{$pfb['dnsdir']}/*.update") ?: array()),
+						$pfb['existing']['dnsbl'] ?? array());
 					rmdir_recursive("{$pfb['dnsdir']}");
 					safe_mkdir("{$pfb['dnsdir']}");
+					foreach ($pfb_waiting as $pfb_result) {
+						touch("{$pfb['dnsdir']}/{$pfb_result}.update");
+					}
 
 					pfb_logger("\n ** DNSBL Changes found, Reloading...\n", 1);
 					$pfb['reuse_dnsbl'] = 'on';
@@ -3401,8 +3408,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// a local '.orig' baseline reuses it (Reload, never a network
 								// refetch).
 								// A Hold row with nothing staged is rebuilt from its previous download; with none it has no copy left to hold and is fetched below.
-								$pfbreuse_effective = $pfbreuse == 'on' || $stale_generation_rebuild ||
-									$pfb_dnsbl_script_reparse || $pfb_unstaged_not_due || (!$txt_exists && $row['state'] == 'Hold');
+								// issue #4090: with an '.update' marker the last download is out of date, so a rebuild of all lists fetches this one.
+								$pfbreuse_effective = (($pfbreuse == 'on' || $pfb_unstaged_not_due) && !file_exists("{$pfbfolder}/{$header}.update")) ||
+									$stale_generation_rebuild || $pfb_dnsbl_script_reparse || (!$txt_exists && $row['state'] == 'Hold');
 								if (!$txt_exists && !empty($pfb['scheduled_runtime_cron']) && !$custom
 								    && !file_exists("{$pfborig}/{$header}.orig")
 								    && pfb_unstaged_fetch_skipped($header, $logtab, $pfb_feed_due)) {
@@ -3512,11 +3520,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// issue #1797: normalize once per file; the parse below reads .norm
 								// (raw .orig on normalize failure). A fresh download whose NORMALIZED
 								// content is byte-identical to the previous pass reuses the staged
-								// '.txt' the same way the verbatim-reuse branch does.
+								// '.txt' the same way the verbatim-reuse branch does. Not in a
+								// rebuild of all lists: it needs every group's count.
 								$pfb_norm = pfb_feed_normalize("{$file_dwn}.orig", NULL, TRUE);
 								if (pfb_dnsbl_norm_reuse_skip($downloaded_fresh, (bool) $custom, $orig_content_stale,
 								    $pfb_norm['changed'], file_exists("{$pfbfolder}/{$header}.txt"), $staging_current_generation,
-								    $pfb_dnsbl_user_script)) {
+								    $pfb_dnsbl_user_script) && $reuse_unset) {
 									pfb_logger("\n[ {$header} ]{$logtab} unchanged after normalization.", 1);
 									$lists_dnsbl_all[]	= "{$row['header']}.txt";
 									// ADR-31: same manifest-row shape as the verbatim-reuse branch above.
@@ -5326,7 +5335,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// issue #1278: OR in the script-reparse route -- a scripted row with a
 							// local '.orig' baseline reuses it (never a network refetch).
 							// A Hold row with nothing staged is rebuilt from its previous download; with none it has no copy left to hold and is fetched below.
-							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse || $pfb_unstaged_not_due || ($pfb_unstaged && $row['state'] == 'Hold')
+							// issue #4090: with an '.update' marker the last download is out of date, so a rebuild of all lists fetches this one.
+							$pfbreuse_on = (($pfbreuse == 'on' || $pfb_unstaged_not_due) && !file_exists("{$pfbfolder}/{$header}.update"))
+							    || $pfb_script_reparse || ($pfb_unstaged && $row['state'] == 'Hold')
 							    || ($pfb_unfinished && (!$pfb_feed_due || !file_exists("{$pfbfolder}/{$header}.update")))
 							    || $pfb_seed_reparse;
 							if ($pfb_unstaged && !empty($pfb['scheduled_runtime_cron']) && !$custom
@@ -5557,9 +5568,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// (raw .orig on normalize failure). A fresh download whose NORMALIZED
 							// content is byte-identical to the previous pass keeps the staged
 							// '.txt' untouched; any pre-script (below) runs on a staged copy of
-							// this normalized output, never on the raw download.
+							// this normalized output, never on the raw download. A
+							// rebuild of all lists parses every feed.
 							$pfb_norm = pfb_feed_normalize("{$file_dwn}.orig", NULL, TRUE);
-							if (!$pfb_unfinished && pfb_ip_norm_reuse_skip($downloaded_fresh, (bool) $custom, $orig_content_stale,
+							if (!$pfb_unfinished && $pfbreuse == '' && pfb_ip_norm_reuse_skip($downloaded_fresh, (bool) $custom, $orig_content_stale,
 							    $pfb_norm['changed'], file_exists("{$pfbfolder}/{$header}.txt"), $pfb_user_script,
 							    $pfbreuse_on, isset($list['dnsblip']))) {
 								pfb_logger("\n[ {$header} ]{$logtab} unchanged after normalization.\n", 1);
