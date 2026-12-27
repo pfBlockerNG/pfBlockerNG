@@ -20,6 +20,9 @@ type Stored struct {
 	// FileToken names the change a PlatformFile's document holds for an apply ("": none). Core records the one it applied, and
 	// the change waits while the two differ (issue #5713). TokenFault says why it is not the document's own ("": it is).
 	FileToken, TokenFault string
+	// FeedIDs are, for ipv4, ipv6 and dnsbl, the feeds that have another ID than before, as [before, after] in the order in which they got it
+	// (issue #6119): what Core holds of the one before is the other's.
+	FeedIDs map[string][][2]string
 	// Lifecycle and PkgOp: the install lifecycle a package resync could not hand Core (#3977), which waits for the apply that
 	// carries it (issue #4599); empty for none.
 	Lifecycle, PkgOp string

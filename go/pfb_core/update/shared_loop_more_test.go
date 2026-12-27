@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
@@ -387,5 +388,96 @@ func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
 			t.Fatalf("the feed was downloaded with %s %t", off.field, off.value)
 		}
 		fx.settings[off.projection][off.field] = !off.value
+	}
+}
+
+// Scenario: the upgrade downloads nothing
+// GIVEN the lists that today's settings made, one feed on Hold, one that fails, sources that changed since, and a move that was cut off
+// WHEN the settings have shared feeds, and the platform says which header has which ID, one feed having moved on to a third
+// THEN the next apply serves the same lists from the copies, under the new names alone, and the failure is open since it began; and an Update
+// after a restart of the box still puts those lists back.
+func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
+	fx := newLoopFixture(t)
+	group := fx.group("ipv4")
+	group["feeds"].([]any)[1].(map[string]any)["state"] = "hold"
+	group["feeds"] = append(group["feeds"].([]any), map[string]any{"header": "Lost", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "Lost.txt")})
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	want := fx.result(t)
+	for _, f := range []string{"A", "B", "D"} {
+		touch(t, filepath.Join(fx.src, f+".txt"), "93.184.250.1\nchanged.example\n")
+	}
+	original := filepath.Join(fx.db, "original")
+	const before = "0f5e2c1a-1111-4111-8111-111111111111"
+	if err := os.Rename(filepath.Join(original, "B_v4.parsed.ip"), filepath.Join(original, feedID("ipv4", "B")+".parsed.ip")); err != nil {
+		t.Fatal(err)
+	}
+	fx.useShared(t)
+	fx.moved(t, map[string]any{"dnsbl": [][]string{{"D", feedID("dnsbl", "D")}},
+		"ipv4": [][]string{{"A", before}, {"B", feedID("ipv4", "B")}, {"Lost", feedID("ipv4", "Lost")}, {before, feedID("ipv4", "A")}}})
+	must(t, fx, Request{Trigger: "apply"}, 2000, false)
+	if got := fx.result(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("after the upgrade:\n got  %v\n want %v", got, want)
+	}
+	failures, err := ReadFailures(fx.state)
+	if err != nil || len(failures) != 1 || failures[0].Since != 1000 {
+		t.Errorf("open = %+v, %v; want the one of before, since 1000", failures, err)
+	}
+	for _, dir := range []string{original, filepath.Join(fx.db, "dnsbl"), filepath.Join(fx.state, KeptListsDir, "ip"), filepath.Join(fx.state, KeptListsDir, "dnsbl")} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if stem, _, _ := strings.Cut(e.Name(), "."); slices.Contains([]string{"A_v4", "B_v4", "Lost_v4", "D", before}, stem) {
+				t.Errorf("%s has %s", filepath.Base(dir), e.Name())
+			}
+		}
+	}
+	for _, f := range []string{"original/" + feedID("ipv4", "A"), "original/" + feedID("ipv4", "B"), "dnsbl/" + feedID("dnsbl", "D")} {
+		if _, err := os.Stat(filepath.Join(fx.db, f+".orig")); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// moved is reply with the feeds that have another ID than before.
+func (fx *loopFixture) moved(t *testing.T, ids map[string]any) {
+	t.Helper()
+	fx.reply(t)
+	path := filepath.Join(fx.adapterDir, "reply")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["platform"].(map[string]any)["feedIds"] = ids
+	if b, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, path, string(b))
+}
+
+// A list that was kept for a restart moves too, and files that the list of the new name has already are not replaced.
+func TestTheFilesOfAFeedMoveOnce(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name string) string { b, _ := os.ReadFile(filepath.Join(dir, name)); return string(b) }
+	for name, text := range map[string]string{"A_v4.parsed.ip": "a", "A_v4.orig": "a", "A_v4.fail": "", "AB_v4.orig": "ab", "u.parsed.ip": "u", "x.orig": "x", "Y.orig": "y"} {
+		touch(t, filepath.Join(dir, name), text)
+	}
+	for _, m := range [][2]string{{"A_v4", "u"}, {"Y", "x"}, {"None", "z"}} {
+		if err := moveFiles(dir, m[0], m[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if file("u.orig") != "a" || file("u.parsed.ip") != "u" || !exists(filepath.Join(dir, "u.fail")) || file("AB_v4.orig") != "ab" || file("x.orig") != "x" || file("Y.orig") != "y" {
+		entries, _ := os.ReadDir(dir)
+		t.Errorf("the folder has %v", entries)
+	}
+	if err := moveFiles(filepath.Join(dir, "none"), "a", "b"); err != nil {
+		t.Errorf("a folder that is not there yet: %v", err)
 	}
 }

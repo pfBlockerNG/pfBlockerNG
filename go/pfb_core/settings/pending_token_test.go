@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -188,5 +189,14 @@ func TestTheStoreCarriesTheApplySettingsOfTheLastRead(t *testing.T) {
 	}
 	if got := st.ApplySettings(); got != nil {
 		t.Errorf("after a read without them ApplySettings = %s, want none", got)
+	}
+}
+
+// GIVEN a platform that says which feeds have another ID than before THEN the Store has the pairs of the last read, in their order.
+func TestTheStoreCarriesTheFeedIDsOfTheLastRead(t *testing.T) {
+	f := newFakeAdapter(t, tokenReply(t, 7, `{"feedIds":{"ipv4":[["A","one"],["one","two"]],"dnsbl":[]}}`))
+	st := loadFake(t, f, 0)
+	if got, want := st.FeedIDs(), (map[string][][2]string{"ipv4": {{"A", "one"}, {"one", "two"}}, "dnsbl": {}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("FeedIDs = %v, want %v", got, want)
 	}
 }

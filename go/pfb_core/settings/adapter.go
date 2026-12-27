@@ -65,9 +65,10 @@ type reply struct {
 	Revision uint64                                `json:"revision"`
 	Settings map[string]map[string]json.RawMessage `json:"settings"`
 	Platform *struct {
-		PendingToken  json.RawMessage `json:"pendingToken"`
-		PendingApply  json.RawMessage `json:"pendingApply"`  // absent is false; present, a JSON bool (null is no bool)
-		ApplySettings []byte          `json:"applySettings"` // base64 in the reply
+		PendingToken  json.RawMessage        `json:"pendingToken"`
+		PendingApply  json.RawMessage        `json:"pendingApply"`  // absent is false; present, a JSON bool (null is no bool)
+		ApplySettings []byte                 `json:"applySettings"` // base64 in the reply
+		FeedIDs       map[string][][2]string `json:"feedIds"`       // absent: no feed has another ID than before
 		Lifecycle     *struct {
 			Lifecycle string `json:"lifecycle"`
 			PkgOp     string `json:"pkgOp"`
@@ -90,6 +91,7 @@ func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 	stored := Stored{Initialized: true, Revision: r.Revision, Projections: r.Settings}
 	if r.Platform != nil {
 		stored.PendingToken, stored.ApplySettings = r.Platform.PendingToken, r.Platform.ApplySettings
+		stored.FeedIDs = r.Platform.FeedIDs
 		switch string(r.Platform.PendingApply) {
 		case "", "false":
 		case "true":

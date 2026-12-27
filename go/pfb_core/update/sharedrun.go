@@ -3,10 +3,13 @@ package update
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,6 +35,7 @@ type sharedLists struct {
 	set   feedset.Set
 	stage *feedrun.Stage
 	plan  feedplan.Plan
+	moves []feedset.Move
 	owes  bool // this Update recorded the apply that it owes until it has applied its lists
 }
 
@@ -46,6 +50,71 @@ func readShared(snap map[string]map[string]any, dbDir string) *sharedLists {
 // scheduledOff reports whether no feed is downloaded by itself: an Extra starts an Update then too.
 func scheduledOff(snap map[string]map[string]any) bool {
 	return snap["schedule"]["scheduledUpdates"] == false || snap["ingest"]["scheduledWorkDisabled"] == true
+}
+
+// moveLists gives the files of each feed that has another ID than before the name they have by the one it has now, so that nothing is
+// downloaded for the change: a feed on Hold keeps its copy. The copy goes last, so that a move that was cut off is finished by the next Update.
+// A feed that has its copy already keeps its files. The counts of today's failed downloads start anew.
+func (u *updater) moveLists() error {
+	s := u.shared
+	s.moves = feedset.Moves(u.settings.FeedIDs(), u.snap)
+	kept := filepath.Join(u.stateDir, KeptListsDir)
+	recovered := map[string]bool{}
+	for _, m := range s.moves {
+		live, held := u.loop.listDirs()[m.Kind], filepath.Join(kept, "ip")
+		if m.Kind == "dnsbl" {
+			held = filepath.Join(kept, "dnsbl")
+		}
+		if !recovered[live] { // what cannot be recovered is reported once the work is planned
+			_, recovered[live] = feedrun.Recover(live), true
+		}
+		for _, dir := range []string{live, held} {
+			if err := moveFiles(dir, m.FromStem, m.ToStem); err != nil {
+				return fmt.Errorf("the files of the feed %s could not be given its new name %s: %w", m.FromID, m.ToID, err)
+			}
+		}
+	}
+	return nil
+}
+
+// moveFiles renames the files of the list from in dir to those of the list to, but for those that it has.
+func moveFiles(dir, from, to string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && exists(filepath.Join(dir, to+".orig")) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var suffixes []string
+	for _, e := range entries {
+		if suffix, ok := strings.CutPrefix(e.Name(), from+"."); ok && suffix != "orig" {
+			suffixes = append(suffixes, suffix)
+		}
+	}
+	for _, suffix := range append(suffixes, "orig") {
+		old, now := filepath.Join(dir, from+"."+suffix), filepath.Join(dir, to+"."+suffix)
+		if !exists(old) || exists(now) {
+			continue
+		}
+		if err := os.Rename(old, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// moveFailures gives the open failures of each feed that moved the ID it has now, so that they are known since they began.
+func (s *sharedLists) moveFailures(open []openWork) {
+	for _, m := range s.moves {
+		for i := range open {
+			for _, name := range []*string{&open[i].Work, &open[i].Resource} {
+				if kind, id, _ := strings.Cut(*name, "/"); id == m.FromID {
+					*name = kind + "/" + m.ToID
+				}
+			}
+		}
+	}
 }
 
 // listDirs is the folder of the lists of each type.

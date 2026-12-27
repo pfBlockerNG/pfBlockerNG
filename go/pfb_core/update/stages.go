@@ -219,7 +219,11 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
-	u.shared = readShared(u.snap, u.loop.DBDir)
+	if u.shared = readShared(u.snap, u.loop.DBDir); u.shared != nil {
+		if err := u.moveLists(); err != nil {
+			return err
+		}
+	}
 	u.did("bypass-list")
 	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
 	case err != nil:
@@ -231,6 +235,9 @@ func (u *updater) workList() error {
 		u.snap["policy/clients"], u.migrates = clients, settingText(rows(clients["policies"])[0], "name")
 	}
 	u.state, u.stateErr = loadUpdaterState(u.stateDir)
+	if u.shared != nil {
+		u.shared.moveFailures(u.state.OpenWork)
+	}
 	u.pending = u.state.PendingFeeds
 	u.begin()
 	u.geoMarker = exists(u.db("geoip.update"))

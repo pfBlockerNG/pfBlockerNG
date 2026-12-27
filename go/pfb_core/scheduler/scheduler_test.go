@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -450,5 +452,35 @@ func TestViewHasAnEmptyLastSuccessfulCheckObjectNotNullWhenNothingSucceeded(t *t
 
 	if got := viewJSON(t, f); !strings.Contains(got, `"lastSuccessfulCheck":{}`) {
 		t.Errorf("view = %s, want lastSuccessfulCheck to be an empty object", got)
+	}
+}
+
+// GIVEN a state of a feed under its header, and a model that has it by an ID now (issue #6119)
+// THEN the feed is not due again before its time, and the view has its last check under the ID alone.
+func TestAFeedKeepsItsTimesUnderItsNewID(t *testing.T) {
+	const id = "ipv4:0f5e2c1a-1111-4111-8111-111111111111"
+	m := schedule.Model{Scheduled: true, Default: schedule.Schedule{Weekday: 7}, Entries: []schedule.Entry{{ID: id, Cadence: "Weekly", Enabled: true}},
+		Moved: map[string]string{"ipv4:A_v4": id}}
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC).Unix()
+	last := now - 3600
+	st := schedule.State{"ipv4:A_v4": {LastSuccessfulCheck: &last, LastCompletedOccurrence: &last, CompletionOutcome: schedule.Success}}
+	if due := schedule.FeedPlan(m, st, now, time.UTC).Occurrences; len(due) != 1 {
+		t.Fatalf("due without the move = %v, want the feed: this test shows nothing", due)
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := writeState(path, st); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{Model: func() (schedule.Model, error) { return m, nil }, StatePath: path, Loc: time.UTC, Now: func() time.Time { return time.Unix(now, 0) }})
+	s.Bind(func(req update.Request, _ func() (map[string]int64, error)) error {
+		t.Errorf("an Update started: %+v", req)
+		return nil
+	})
+	if err := s.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.View()
+	if err != nil || !maps.Equal(v.LastSuccessfulCheck, map[string]int64{id: last}) {
+		t.Errorf("last checks = %v, %v; want the one of the ID", v.LastSuccessfulCheck, err)
 	}
 }

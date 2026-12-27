@@ -77,6 +77,7 @@ type Store struct {
 	pendingToken json.RawMessage           // Stored.PendingToken of the last read
 	pendingApply bool                      // Stored.PendingApply of the last read
 	fileToken    string                    // Stored.FileToken of the last read
+	feedIDs      map[string][][2]string    // Stored.FeedIDs of the last read
 	lifecycle    [2]string                 // Stored.Lifecycle and Stored.PkgOp of the last read
 	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
 	notifier     Notifier                  // nil: no one is told
@@ -167,6 +168,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	s.pendingToken, s.pendingApply, s.renamed = stored.PendingToken, stored.PendingApply, nil
 	s.applySettings = stored.ApplySettings
 	s.lifecycle = [2]string{stored.Lifecycle, stored.PkgOp}
+	s.feedIDs = stored.FeedIDs
 	if len(r.renamed) > 0 {
 		s.renamed = r.renamed
 	}
@@ -502,6 +504,13 @@ func (s *Store) PendingApply() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.pendingApply
+}
+
+// FeedIDs are the feeds that had another ID than now at the last backend read (Stored.FeedIDs); the caller changes nothing in it.
+func (s *Store) FeedIDs() map[string][][2]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.feedIDs
 }
 
 // RecordedLifecycle is the install lifecycle and package operation the platform recorded for the next apply at the last backend

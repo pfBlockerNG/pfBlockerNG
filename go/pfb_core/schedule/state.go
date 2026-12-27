@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 )
@@ -257,6 +258,25 @@ func applyOutcome(it Item, outcome Outcome, stamp, expected *int64) (Item, bool)
 		it.PendingOccurrence, it.PendingAttempted = nil, false
 	}
 	return it, true
+}
+
+// Moved is st with each item that moved names by its ID of before under the one it has now. An item that is there already stays.
+func (st State) Moved(moved map[string]string) State {
+	if len(moved) == 0 {
+		return st
+	}
+	out := maps.Clone(st)
+	for _, from := range slices.Sorted(maps.Keys(moved)) {
+		it, held := st[from]
+		if !held {
+			continue
+		}
+		delete(out, from)
+		if _, there := out[moved[from]]; !there {
+			out[moved[from]] = it
+		}
+	}
+	return out
 }
 
 // RecordOutcome records a terminal source check. Without a pending occurrence a success only stamps the check and a

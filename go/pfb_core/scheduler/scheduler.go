@@ -217,6 +217,7 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.st = s.st.Moved(m.Moved)
 	now := cfg.Now().Unix()
 	// The cache is recomputed first, as the PHP tick refreshed its own before planning.
 	nextDue := map[string]int64{}
@@ -522,6 +523,7 @@ func (s *Scheduler) View() (View, error) {
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.st = s.st.Moved(m.Moved)
 	v := View{Scheduled: m.Scheduled, Extras: map[string]Entry{}, LastSuccessfulCheck: map[string]int64{}, Model: m}
 	for id, it := range s.st {
 		if it.LastSuccessfulCheck != nil {
