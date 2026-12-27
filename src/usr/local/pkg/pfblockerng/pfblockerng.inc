@@ -31015,10 +31015,12 @@ function pfb_stats_db_create(string $path, ?string $from = NULL, array $ops = ar
 			$named = pfb_stats_db_set_aside_held($path, $from, $ops);
 		} else {
 			// -wal, -shm and -journal go before the name: afterwards they would be the module's.
-			// A -journal beside .invalid, with no .invalid.journal yet, belongs to that kept database.
+			// A -journal beside .invalid belongs to that kept database when its mtime is not after the
+			// ctime the rename gave .invalid, and no .invalid.journal is there yet.
 			$beside = pfb_stats_db_stat($path . '-journal');
+			$kept = pfb_stats_db_stat($path . '.invalid');
 			$keep_journal = $beside !== FALSE && $beside['size'] > 0
-				&& pfb_stats_db_stat($path . '.invalid') !== FALSE
+				&& $kept !== FALSE && (int) $beside['mtime'] <= (int) $kept['ctime']
 				&& pfb_stats_db_stat($path . '.invalid.journal') === FALSE;
 			if ($what === 'empty') {
 				if ($keep_journal) {
@@ -31315,16 +31317,20 @@ function pfb_open_sqlite($table, $message) {
 
 	// SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
 	// $deadline covers both tries, so a hot journal is waited for 5 seconds in all.
-	// One that refused this process is not waited for again until a minute after that first refusal.
+	// Within a minute of a refusal the wait is 100 ms, so another page's short journal does not refuse this open.
 	static $refused_hot = array();
 	$aside_inode = FALSE;
 	$aside_once = FALSE;
-	$mark = (int) hrtime(TRUE);
-	$refused_at = $refused_hot[$database] ?? 0;
-	if ($stats && $refused_at !== 0 && ($mark - $refused_at) < 60 * 1000000000) {
-		$deadline = $mark;
-	} else {
-		$deadline = $mark + min(5000, (int) $pfb['sqlite_timeout']) * 1000000;
+	$deadline = 0;
+	$refused_at = 0;
+	if ($stats) {
+		$mark = (int) hrtime(TRUE);
+		$refused_at = $refused_hot[$database] ?? 0;
+		if ($refused_at !== 0 && ($mark - $refused_at) < 60 * 1000000000) {
+			$deadline = $mark + 100 * 1000000;
+		} else {
+			$deadline = $mark + min(5000, (int) $pfb['sqlite_timeout']) * 1000000;
+		}
 	}
 	$open = static function () use ($database, $pfb, $stats, &$aside_inode, &$aside_once, $deadline): SQLite3 {
 		if ($stats) {
