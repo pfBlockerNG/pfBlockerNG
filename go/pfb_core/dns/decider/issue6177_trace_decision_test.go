@@ -52,3 +52,27 @@ func TestATraceNamesWhatDecidedATarget(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6177): a policy's feed both blocks and permits tracker.example, the target of shop.example. The trace names that Permit, which
+// decides whether or not an unlock would too, and names none where a lock of the name asked has the target blocked.
+func TestATraceNamesAPolicysPermitOnlyWhereItDecides(t *testing.T) {
+	b := baseline().with(kid, layer("p.kid", []string{"||tracker.example^", "@@||tracker.example^"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
+	f := b.open(t)
+	for _, c := range []struct {
+		unlock dnsbl.Unlock
+		want   NameTrace // without Match
+	}{
+		{dnsbl.Unlock{Domain: "tracker.example"}, NameTrace{Permit: ".tracker.example", Strength: StrengthFeed, StrengthName: "feed"}},
+		{dnsbl.Unlock{Domain: "shop.example", Lock: true}, NameTrace{Blocked: true, Strength: StrengthFeed, StrengthName: "feed", Temporary: "lock", Lock: "shop.example"}},
+	} {
+		f.SetUnlocks([]dnsbl.Unlock{c.unlock})
+		tr := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, upstream(t), func([]byte, netip.Addr) []string { return b.of[kid] })
+		if len(tr.Aliases) != 1 {
+			t.Fatalf("%+v: %s, want one target judged", c.unlock, said(tr))
+		}
+		got := tr.Aliases[0].NameTrace
+		if got.Match = nil; got != c.want {
+			t.Errorf("%+v:\n got %+v\nwant %+v", c.unlock, got, c.want)
+		}
+	}
+}

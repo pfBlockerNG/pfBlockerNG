@@ -423,7 +423,14 @@ func TestATraceIsBounded(t *testing.T) {
 // Scenario (#6177): the decider panics during a trace. The trace is an error, not an answer, and the next one is answered.
 func TestATraceInWhichTheDeciderPanicsIsAnError(t *testing.T) {
 	r := newTraceRig(t, nil)
-	q := TraceQuery{Name: "free.example", Client: netip.MustParseAddr(tracedKid), Clients: func([]byte, netip.Addr) clientpolicy.Explanation { panic("no clients") }}
+	panicked := false
+	q := TraceQuery{Name: "free.example", Client: netip.MustParseAddr(tracedKid), Clients: func(text []byte, a netip.Addr) clientpolicy.Explanation {
+		if !panicked { // only in the decider: the trace asks again after it
+			panicked = true
+			panic("no clients")
+		}
+		return r.clients(text, a)
+	}}
 	if tr, err := r.g.Trace(t.Context(), q); err == nil || len(tr.Segments) != 0 {
 		t.Errorf("the trace is %+v with error %v, want an error alone", tr, err)
 	}

@@ -58,3 +58,29 @@ func TestATraceCanIgnoreWhatIsTemporary(t *testing.T) {
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "free.example"}}) // a new generation keeps blocking off
 	check("blocking off still", other, "ads.example", "allowed", "block")
 }
+
+// Scenario (#6177): DNSBL Control turned blocking off while there was no list yet, and the first Update then brings one. A trace that
+// ignores what is temporary says what the client gets once blocking is on again.
+func TestATraceThatIgnoresADisableKnowsTheListsOfAnUpdateSince(t *testing.T) {
+	b := baseline()
+	b.dns["control"] = true
+	f := b.open(t)
+	if ok, text, err := f.Control("disable"); !ok || err != nil {
+		t.Fatal(text, err)
+	}
+	b.set.Feeds = baseline("ads.example").set.Feeds
+	b.write(t)
+	if err := f.Reload(nil); err != nil {
+		t.Fatal(err)
+	}
+	noPolicy := func([]byte, netip.Addr) []string { return nil }
+	if tr := f.Trace(qtypeWire(t, "ads.example.", RR_TYPE_A), other, upstream(t), noPolicy, true); tr.Decided.Action != "block" {
+		t.Errorf("ignoring the disable: %+v, want a block", tr.Decided)
+	}
+	if ok, text, err := f.Control("enable"); !ok || err != nil {
+		t.Fatal(text, err)
+	}
+	if got := asks(t, f, other, "ads.example", RR_TYPE_A); got != "block" {
+		t.Errorf("once enabled the client gets %s, want a block", got)
+	}
+}
