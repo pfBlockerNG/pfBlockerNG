@@ -37,6 +37,7 @@ type List struct {
 	Stem   string // names its files: a feed's id, or its data and scripts, with -v6 for ipv6, whose folder is that of ipv4
 	Name   string // what the log calls it: a feed's name, or that of its first use
 	Origin Origin
+	Base   string // the stem of the catalog feed that a variant was made from, "" for none
 	Ref    string // a feed's id, a country's code, an AS number, or <provider>/<category>
 
 	State  string // enabled, hold or flex
@@ -112,6 +113,9 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 				}
 				if kind == "ipv6" {
 					l.Stem += "-v6"
+					if l.Base != "" {
+						l.Base += "-v6"
+					}
 				}
 				use := Use{Name: l.Name, Permit: text(e, "action") == "permit"}
 				if known := byID[l.ID()]; known != nil {
@@ -173,7 +177,7 @@ func categoryTitle(schedule map[string]any, id string) string {
 }
 
 func feedList(kind string, f, credentialSets map[string]any) *List {
-	l := &List{Kind: kind, Stem: text(f, "id"), Name: text(f, "name"), Origin: Download, Ref: text(f, "id"), State: text(f, "state"), Format: text(f, "format"),
+	l := &List{Kind: kind, Stem: text(f, "id"), Base: text(f, "catalogFeed"), Name: text(f, "name"), Origin: Download, Ref: text(f, "id"), State: text(f, "state"), Format: text(f, "format"),
 		Source: text(f, "url"), PreScript: text(f, "preScript"), PostScript: text(f, "postScript")}
 	if f["typed"] == true {
 		l.Origin, l.Text = Typed, text(f, "text")

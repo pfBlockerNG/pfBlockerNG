@@ -73,6 +73,10 @@ var (
 	typedLine              = reason.New("typed_line", "line %d is nothing this type can use: %q", "line", "value")
 	typedOtherFamily       = reason.New("typed_other_family", "line %d is an address of the other family: %q", "line", "value")
 	typedASNumber          = reason.New("typed_as_number", "line %d is an AS number, which is an entry of its own in a group: %q", "line", "value")
+	noCountryData          = reason.New("no_country_data", "there is no GeoIP data to take the country %q from: download it first", "country")
+	unknownCountry         = reason.New("unknown_country", "the GeoIP data has no country %q", "country")
+	unknownASN             = reason.New("unknown_asn", "the ASN data has no AS number %q", "asn")
+	unknownCategory        = reason.New("unknown_category", "the DNSBL Category provider has no category %q", "category")
 	unknownListScript      = reason.New("unknown_list_script", "there is no list script %q for this group type and slot", "script")
 )
 

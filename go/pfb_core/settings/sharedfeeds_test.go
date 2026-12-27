@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 )
 
 const (
@@ -191,5 +194,77 @@ func TestSharedFeedsTypedLines(t *testing.T) {
 	stores(t, st, map[string]map[string]any{"feeds/ipv4": values})
 	if errs := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"feeds": [{"id": %q, "name": "Renamed"}]}`, typed)); errs != nil {
 		t.Errorf("renaming a feed whose stored text has a bad line: %v, want none", errs)
+	}
+}
+
+// Scenario: a new entry is one that Core's data has (issues #6119, #6124)
+// GIVEN settings with a country that the data lost, and a check of the data
+// WHEN a save adds entries THEN the new one that the data lacks is refused alone; the one of before stays valid, in another group too;
+// without data a new country is refused and a new AS number or category is not.
+func TestANewEntryIsOneThatTheDataHas(t *testing.T) {
+	groups := func(entries ...string) string {
+		return `{"groups": [{"name": "One", "action": "Deny_Both", "entries": [{"kind": "country", "ref": "SU", "name": "nSU"}]},
+			{"name": "Two", "action": "Deny_Both", "entries": [` + strings.Join(entries, ",") + `]}]}`
+	}
+	entry := func(kind, ref string) string {
+		return fmt.Sprintf(`{"kind": %q, "ref": %q, "name": %q}`, kind, ref, "n"+ref)
+	}
+	st := sharedStore(t)
+	if got := saveShared(t, st, "feeds/ipv4", groups()); got != nil {
+		t.Fatalf("without a check: %q", got)
+	}
+	loaded := true
+	st.UseData(func(_, ref string) (bool, bool) {
+		return loaded && slices.Contains([]string{"NL", "AS13", "ut1/games"}, ref), loaded
+	})
+	for _, c := range []struct {
+		projection, value string
+		loaded            bool
+		want              []string
+	}{
+		{"feeds/ipv4", groups(entry("country", "NL"), entry("asn", "AS14"), entry("country", "SU")), true, []string{"groups[1].entries[1].ref unknown_asn"}},
+		{"feeds/ipv4", groups(entry("country", "XX")), true, []string{"groups[1].entries[0].ref unknown_country"}},
+		{"feeds/ipv6", groups(entry("asn", "AS13")), true, []string{"groups[0].entries[0].ref unknown_country"}}, // new to this type
+		{"feeds/dnsbl", `{"groups": [{"name": "D", "action": "unbound", "entries": [{"kind": "category", "ref": "ut1/none"}]}]}`, true, []string{"groups[0].entries[0].ref unknown_category"}},
+		{"feeds/ipv4", groups(entry("country", "NL"), entry("asn", "AS14")), false, []string{"groups[1].entries[0].ref no_country_data"}},
+		{"feeds/dnsbl", `{"groups": [{"name": "D", "action": "unbound", "entries": [{"kind": "category", "ref": "ut1/none"}]}]}`, false, nil},
+		{"feeds/ipv4", groups(entry("country", "NL"), entry("asn", "AS13")), true, nil},
+	} {
+		loaded = c.loaded
+		if got := saveShared(t, st, c.projection, c.value); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s with data %t = %q, want %q", c.value, c.loaded, got, c.want)
+		}
+	}
+}
+
+// GIVEN shared feeds with a credential set or a list script that does not exist
+// THEN the check of a document refuses those of a feed that a group which is on uses, once however many do, and of a country; no other.
+func TestTheReferencesOfSharedFeedsAreChecked(t *testing.T) {
+	doc := changes(t, `{"feeds/ipv4": {
+		"feeds": [`+strings.Join([]string{
+		feedJSON("11111111-1111-4111-8111-111111111111", "Used", `, "url": "https://a.example/{key}", "credential": "gone", "preScript": "ip_pre_gone.sh"`),
+		feedJSON("22222222-2222-4222-8222-222222222222", "Off", `, "url": "https://b.example/", "preScript": "ip_pre_gone.sh"`),
+		feedJSON("33333333-3333-4333-8333-333333333333", "Fine", `, "url": "https://c.example/", "preScript": "ip_pre_here.sh"`)}, ",")+`],
+		"groups": [
+			{"name": "One", "action": "Deny_Both", "entries": [{"ref": "11111111-1111-4111-8111-111111111111"}, {"ref": "33333333-3333-4333-8333-333333333333"},
+				{"ref": "22222222-2222-4222-8222-222222222222", "enabled": false}, {"kind": "country", "ref": "NL", "name": "NL", "postScript": "ip_post_gone.sh"}]},
+			{"name": "Two", "action": "Deny_Both", "entries": [{"ref": "11111111-1111-4111-8111-111111111111"}]},
+			{"name": "Three", "action": "Disabled", "entries": [{"ref": "22222222-2222-4222-8222-222222222222"}]}]}}`)
+	schema := SharedFeeds()
+	for _, p := range Production().Projections {
+		if p.ID == "credentials" {
+			schema.Projections = append(schema.Projections, p)
+		}
+	}
+	errs, _, _ := CheckReferences(schema, doc, nil, feedbundle.Catalog{}, func(name, _, _ string) bool { return name == "ip_pre_here.sh" })
+	var got []string
+	for _, e := range errs {
+		got = append(got, e.Field+" "+e.Code)
+	}
+	slices.Sort(got)
+	want := []string{"feeds/ipv4.feeds[0].credential unknown_credential_set", "feeds/ipv4.feeds[0].preScript unknown_list_script",
+		"feeds/ipv4.groups[0].entries[3].postScript unknown_list_script"}
+	if !slices.Equal(got, want) {
+		t.Errorf("refused %q, want %q", got, want)
 	}
 }

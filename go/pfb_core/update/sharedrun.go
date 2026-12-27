@@ -53,32 +53,41 @@ func scheduledOff(snap map[string]map[string]any) bool {
 }
 
 // moveLists gives the files of each feed that has another ID than before the name they have by the one it has now, so that nothing is
-// downloaded for the change: a feed on Hold keeps its copy. The copy goes last, so that a move that was cut off is finished by the next Update.
-// A feed that has its copy already keeps its files. The counts of today's failed downloads start anew.
+// downloaded for the change: a feed on Hold keeps its copy. A feed that has its copy already keeps its files. The counts of today's failed
+// downloads start anew. A new variant of a catalog feed starts with the files of that feed, for the same reason.
 func (u *updater) moveLists() error {
 	s := u.shared
 	s.moves = feedset.Moves(u.settings.FeedIDs(), u.snap)
-	kept := filepath.Join(u.stateDir, KeptListsDir)
-	recovered := map[string]bool{}
+	dirs := func(kind string) []string {
+		return []string{u.loop.listDirs()[kind], filepath.Join(u.stateDir, KeptListsDir, map[bool]string{true: "dnsbl", false: "ip"}[kind == "dnsbl"])}
+	}
+	for _, kind := range []string{"ipv4", "dnsbl"} { // ipv6 has the folder of ipv4
+		_ = feedrun.Recover(dirs(kind)[0]) // what cannot be recovered is reported once the work is planned
+	}
 	for _, m := range s.moves {
-		live, held := u.loop.listDirs()[m.Kind], filepath.Join(kept, "ip")
-		if m.Kind == "dnsbl" {
-			held = filepath.Join(kept, "dnsbl")
-		}
-		if !recovered[live] { // what cannot be recovered is reported once the work is planned
-			_, recovered[live] = feedrun.Recover(live), true
-		}
-		for _, dir := range []string{live, held} {
-			if err := moveFiles(dir, m.FromStem, m.ToStem); err != nil {
+		for _, dir := range dirs(m.Kind) {
+			if err := takeFiles(dir, m.FromStem, m.ToStem, os.Rename); err != nil {
 				return fmt.Errorf("the files of the feed %s could not be given its new name %s: %w", m.FromID, m.ToID, err)
 			}
+		}
+	}
+	for _, l := range s.set.Lists {
+		if l.Base == "" || slices.ContainsFunc(dirs(l.Kind), func(dir string) bool {
+			return exists(filepath.Join(dir, l.Stem+".orig")) || exists(filepath.Join(dir, feedrun.ListFiles(l)[0]))
+		}) {
+			continue
+		}
+		// a run replaces files, and writes into none: a link is a copy
+		if err := takeFiles(dirs(l.Kind)[0], l.Base, l.Stem, os.Link); err != nil {
+			return fmt.Errorf("the feed %s could not start with the files of the one it was made from: %w", l.ID(), err)
 		}
 	}
 	return nil
 }
 
-// moveFiles renames the files of the list from in dir to those of the list to, but for those that it has.
-func moveFiles(dir, from, to string) error {
+// takeFiles has take give the files of the list from in dir to the list to, but for those that it has. The saved copy goes last, so that what
+// was cut off is finished by the next Update.
+func takeFiles(dir, from, to string, take func(from, to string) error) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && exists(filepath.Join(dir, to+".orig")) {
 		return nil
@@ -97,7 +106,7 @@ func moveFiles(dir, from, to string) error {
 		if !exists(old) || exists(now) {
 			continue
 		}
-		if err := os.Rename(old, now); err != nil {
+		if err := take(old, now); err != nil {
 			return err
 		}
 	}

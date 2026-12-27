@@ -202,7 +202,7 @@ func (u *updater) buildFailures(issues []apply.Issue) []Failure {
 	}
 	var out []Failure
 	for _, issue := range issues {
-		if u.shared != nil {
+		if u.shared != nil && issue.Code != "feed_files_removed" { // whose name is that of files that no list has
 			if l := u.shared.find(issue.Resource); l != nil {
 				out = append(out, listFailure(u.shared.set, l, issue))
 				continue

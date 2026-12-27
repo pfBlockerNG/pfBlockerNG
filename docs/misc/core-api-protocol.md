@@ -724,6 +724,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `not_allowed` | `allowed` (list of strings) | `must be one of {allowed}` |
 | `not_an_integer` | | `must be a whole number` |
 | `not_an_object` | | `must be an object` |
+| `no_country_data` | `country` (string) | `there is no GeoIP data to take the country "{country}" from: download it first` |
 | `not_of_a_download` | | `a feed that is downloaded has no typed content` |
 | `not_of_a_feed_entry` | | `only a country and an AS number have one in a group: it belongs to the feed` |
 | `not_of_a_typed_feed` | | `a feed whose content is typed has no such setting: it downloads nothing` |
@@ -747,6 +748,9 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `typed_as_number` | `line` (number), `value` (string) | `line {line} is an AS number, which is an entry of its own in a group: "{value}"` |
 | `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
 | `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
+| `unknown_asn` | `asn` (string) | `the ASN data has no AS number "{asn}"` |
+| `unknown_category` | `category` (string) | `the DNSBL Category provider has no category "{category}"` |
+| `unknown_country` | `country` (string) | `the GeoIP data has no country "{country}"` |
 | `unknown_credential_set` | `set` (string) | `there is no credential set "{set}"` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
 | `unknown_feed` | `feed` (string) | `there is no feed "{feed}" of this type` |

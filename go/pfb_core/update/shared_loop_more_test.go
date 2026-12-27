@@ -469,7 +469,7 @@ func TestTheFilesOfAFeedMoveOnce(t *testing.T) {
 		touch(t, filepath.Join(dir, name), text)
 	}
 	for _, m := range [][2]string{{"A_v4", "u"}, {"Y", "x"}, {"None", "z"}} {
-		if err := moveFiles(dir, m[0], m[1]); err != nil {
+		if err := takeFiles(dir, m[0], m[1], os.Rename); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -477,7 +477,40 @@ func TestTheFilesOfAFeedMoveOnce(t *testing.T) {
 		entries, _ := os.ReadDir(dir)
 		t.Errorf("the folder has %v", entries)
 	}
-	if err := moveFiles(filepath.Join(dir, "none"), "a", "b"); err != nil {
+	if err := takeFiles(filepath.Join(dir, "none"), "a", "b", os.Rename); err != nil {
 		t.Errorf("a folder that is not there yet: %v", err)
 	}
+}
+
+// Scenario: a variant starts with the list of the feed it was made from
+// GIVEN a feed that has a list, and whose source changed since
+// WHEN the group has a variant of it instead, on Hold, with another name and format
+// THEN the next apply asks no source: the group has the list of before, and the variant files of its own.
+func TestAVariantStartsWithTheFilesOfItsFeed(t *testing.T) {
+	fx := sharedFixture(t)
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
+	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
+	variant := copied(t, feeds[0].(map[string]any))
+	variant["id"], variant["catalogFeed"], variant["name"], variant["state"], variant["format"] = feedID("ipv4", "variant"), feedID("ipv4", "A"), "A2", "hold", "regex"
+	fx.settings["feeds/ipv4"]["feeds"] = append(feeds, variant)
+	rows(fx.group("ipv4")["entries"])[0]["ref"] = variant["id"]
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+	if _, err := os.Stat(filepath.Join(fx.db, "original", variant["id"].(string)+".orig")); err != nil {
+		t.Error(err)
+	}
+	wantOpen(t, fx, "with the variant")
+}
+
+// GIVEN files that no list has, whose name is that of a feed now THEN they are removed and no failure of that feed is open.
+func TestTheRemovalOfUnknownFilesIsNoFailureOfAFeed(t *testing.T) {
+	fx := sharedFixture(t)
+	left := filepath.Join(fx.db, "dnsbl", "D.parsed.ndjson")
+	touch(t, left, "")
+	fx.mustRun(t, manual())
+	if exists(left) {
+		t.Error("the files are still there: this test shows nothing")
+	}
+	wantOpen(t, fx, "after the removal")
 }

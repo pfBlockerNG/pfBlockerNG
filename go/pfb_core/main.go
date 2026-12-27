@@ -614,6 +614,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if countriesDir == "" && geoipDir != "" {
 		countriesDir = filepath.Join(geoipDir, "cc")
 	}
+	store.UseData(entryData(countriesDir, asnTable, dbDir))
 	var events *eventlog.Log // nil without --firewall-events
 	if *firewallLogs {
 		// not ctx: it ends with Stop, once nothing sends it events any more
