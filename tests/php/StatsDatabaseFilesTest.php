@@ -159,26 +159,164 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame('fifo', filetype($GLOBALS['pfb'][$key]));
 	}
 
-	/** A journal left beside the database means that a transaction was cut off: the database is kept as it is, and a new one is made. */
-	#[DataProvider('databases')]
-	public function testADatabaseWithAJournalLeftBesideItIsSetAside(int $table, string $key): void
+	/** SQLite does not read a journal whose first byte is 0, or an empty one: nothing of the database was changed yet. */
+	public static function journalsThatDoNotMatter(): array
 	{
-		$path = $GLOBALS['pfb'][$key];
+		$cases = [];
+		foreach (['DELETE', 'WAL'] as $mode) {
+			foreach (['zeroed', 'empty'] as $kind) {
+				$cases["{$mode}, {$kind}"] = [$mode, $kind];
+			}
+		}
+		return $cases;
+	}
+
+	#[DataProvider('journalsThatDoNotMatter')]
+	public function testADatabaseOpensBesideAJournalSqliteDoesNotRead(string $mode, string $kind): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path, FALSE);
+		$journal = (string) file_get_contents("{$path}-journal");
+		$this->assertSame("\0", $journal[0], 'fixture: the first byte must be 0');
+		if ($kind === 'empty') {
+			$journal = '';
+		}
+		if ($mode === 'WAL') {
+			unlink("{$path}-journal");
+			$db = new SQLite3($path);
+			$this->assertSame('wal', $db->querySingle('PRAGMA journal_mode = WAL'));
+			$db->close();
+		}
+		file_put_contents("{$path}-journal", $journal);
+		$inode = fileinode($path);
+
+		foreach (['first', 'second'] as $which) {
+			$handle = pfb_open_sqlite(1, $which);
+			$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+			$this->assertSame('ok', $handle->querySingle('PRAGMA integrity_check'));
+			$this->assertSame(7, $handle->querySingle('SELECT n FROM kept'));
+			$handle->close();
+		}
+
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path));
+		$this->assertFileDoesNotExist("{$path}.invalid");
+		$this->assertSame('', $this->errors());
+	}
+
+	/** The module undoes the transaction at its next access. Until then the database is in use, and nothing is changed. */
+	#[DataProvider('databases')]
+	public function testADatabaseWithTheJournalOfACutOffTransactionIsLeftToTheModule(int $table, string $key): void
+	{
+		$path = $this->database($GLOBALS['pfb'][$key]);
 		$this->interruptedTransaction($path);
-		$cut = (string) md5_file($path);
+		$before = $this->names($path);
 		$GLOBALS['pfb']['sqlite_timeout'] = 100;
 
-		$handle = pfb_open_sqlite($table, 'journal left');
+		$this->assertRefused($table);
+
+		$this->assertStringContainsString('-journal', $this->errors());
+		$this->assertSame($before, $this->names($path));
+
+		$module = new SQLite3($path); // any writer of the folder's user
+		$this->assertSame(7, $module->querySingle('SELECT n FROM kept'));
+		$module->close();
+		$handle = pfb_open_sqlite($table, 'after the module');
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$this->assertSame(7, $handle->querySingle('SELECT n FROM kept'));
+		$handle->close();
+	}
+
+	/** The wait for such a journal is short, whatever the busy timeout is (100 seconds on a real system). */
+	public function testAPageDoesNotWaitTheBusyTimeoutForACutOffTransaction(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$before = $this->names($path);
+
+		$this->assertSame("refused\n", $this->page(100000));
+
+		$this->assertSame($before, $this->names($path));
+	}
+
+	/** A journal that nobody has touched for an hour is one the module cannot use. Both files are kept, and together they are complete. */
+	#[DataProvider('databases')]
+	public function testADatabaseWhoseJournalNobodyTouchedForAnHourIsReplaced(int $table, string $key): void
+	{
+		$path = $this->database($GLOBALS['pfb'][$key]);
+		$this->interruptedTransaction($path);
+		$this->assertTrue(touch("{$path}-journal", time() - 3700));
+		$names = $this->names($path);
+
+		$handle = pfb_open_sqlite($table, 'left for an hour');
 
 		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
 		$this->assertSame('ok', $handle->querySingle('PRAGMA integrity_check'));
-		$this->assertFalse(@$handle->querySingle('SELECT count(*) FROM a'), 'expected a new database');
+		$this->assertFalse(@$handle->querySingle('SELECT n FROM kept'), 'expected a new database');
 		$handle->close();
-		$this->assertSame($cut, md5_file("{$path}.invalid"));
+		$this->assertSame([$names[''], $names['-journal']], [md5_file("{$path}.invalid"), md5_file("{$path}.invalid.journal")]);
 		$this->assertOnlyDatabaseNames();
+
+		$again = "{$this->dir}/again";
+		$this->assertTrue(rename("{$path}.invalid", $again) && rename("{$path}.invalid.journal", "{$again}-journal"));
+		$db = new SQLite3($again);
+		$this->assertSame('ok', $db->querySingle('PRAGMA integrity_check'));
+		$this->assertSame([7, 0], [$db->querySingle('SELECT n FROM kept'), $db->querySingle('SELECT count(*) FROM a')]);
+		$db->close();
 	}
 
-	/** A slow transaction is not one that was cut off: its journal goes away when it ends, and nothing of it is lost. */
+	/** A clock that was set back must not make a new journal old. */
+	public function testAJournalFromTheFutureIsNotOld(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$this->assertTrue(touch("{$path}-journal", time() + 86400));
+		$before = $this->names($path);
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+
+		$this->assertRefused(1);
+
+		$this->assertSame($before, $this->names($path));
+	}
+
+	public function testAnOldJournalWaitsForTheProcessThatMakesADatabase(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$this->assertTrue(touch("{$path}-journal", time() - 3700));
+		$before = $this->names($path);
+		$maker = $this->maker();
+		$GLOBALS['pfb']['sqlite_timeout'] = 1;
+
+		$this->assertRefused(1);
+
+		$this->assertSame($before, $this->names($path));
+		fclose($maker);
+	}
+
+	/** A long transaction of the module keeps its database and its journal, also when PHP gives up waiting. */
+	public function testAWriterThatTakesLongerThanTheWaitLosesNothing(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$inode = fileinode($path);
+		$writer = $this->writer($path, 1500000, 'IMMEDIATE; CREATE TABLE big (x)', TRUE);
+		$this->assertNotSame("\0", file_get_contents("{$path}-journal", FALSE, NULL, 0, 1), 'fixture: a journal that is in use');
+		$GLOBALS['pfb']['sqlite_timeout'] = 200;
+
+		$this->assertRefused(1);
+
+		$this->assertSame("saved\n", stream_get_contents($writer['pipes'][1]));
+		proc_close($writer['process']);
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path));
+		$this->assertFileDoesNotExist("{$path}.invalid");
+		$handle = pfb_open_sqlite(1, 'after the writer');
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$this->assertSame(8, $handle->querySingle('SELECT n FROM kept'));
+		$handle->close();
+	}
+
+	/** A slow transaction that has written nothing yet is waited for like any busy database. */
 	#[TestWith(['IMMEDIATE'])]
 	#[TestWith(['EXCLUSIVE'])]
 	public function testATransactionThatTakesLongIsWaitedFor(string $kind): void
@@ -200,16 +338,7 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertFileDoesNotExist("{$path}.invalid");
 	}
 
-	/** Nobody ends the transaction of a process that is gone: a page does not wait for it until the busy timeout of 100 seconds. */
-	public function testATransactionThatWasCutOffIsNotWaitedForUntilTheTimeout(): void
-	{
-		$path = $GLOBALS['pfb']['dnsbl_info'];
-		$this->interruptedTransaction($path);
-		$this->assertSame("opened\n", $this->page(100000));
-		$this->assertFileExists("{$path}.invalid");
-	}
-
-	/** Before SQLite is asked about the journal, the names are looked at like before any other open. */
+	/** The names are looked at before anything is read, the journal as well. */
 	public function testAPipeWithAJournalBesideItIsNotOpened(): void
 	{
 		$path = $GLOBALS['pfb']['dnsbl_info'];
@@ -241,10 +370,51 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertFileDoesNotExist("{$path}.invalid");
 	}
 
+	/** The metrics only read: what they find stays as it is. */
+	public function testAReaderLeavesADatabaseWithAJournalAsItIs(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$this->assertTrue(touch("{$path}-journal", time() - 3700));
+		$before = $this->names($path);
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+
+		$this->assertNull(pfb_metrics_sqlite_snapshot($path, 'SELECT n FROM kept', 'absent', 'SELECT 1'));
+
+		$this->assertSame($before, $this->names($path));
+	}
+
+	public function testAReaderSkipsADatabaseThatIsJustBeingMade(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		touch($path);
+
+		$this->assertNull(pfb_metrics_sqlite_snapshot($path, 'SELECT 1 AS one', 'absent', 'SELECT 1'));
+
+		$this->assertSame([''], array_keys($this->names($path)));
+		$this->assertSame(0, filesize($path));
+	}
+
+	/** The connection opens no file through a link, whatever a later statement asks for. */
+	public function testTheConnectionItselfOpensNoLink(): void
+	{
+		$other = $this->database("{$this->dir}/elsewhere");
+		$this->assertTrue(symlink($other, "{$this->dir}/linked"));
+		$handle = pfb_open_sqlite(1, 'connection');
+		$this->assertInstanceOf(SQLite3::class, $handle);
+
+		$this->assertTrue($handle->exec("ATTACH '{$other}' AS plain"));
+		$this->assertFalse(@$handle->exec("ATTACH '{$this->dir}/linked' AS linked"));
+		$handle->close();
+	}
+
 	/** SQLite removes -wal and -shm when the last connection closes. Another process can look at them in that moment. */
 	public function testManyPagesAtOnceOpenAHealthyDatabase(): void
 	{
-		$this->database($GLOBALS['pfb']['dnsbl_info']);
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$db = new SQLite3($path);
+		$this->assertSame('wal', $db->querySingle('PRAGMA journal_mode = WAL'));
+		$db->close();
 		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
 		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
 			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
@@ -264,34 +434,6 @@ final class StatsDatabaseFilesTest extends TestCase
 
 		$this->assertSame(str_repeat("done\n", 8), $output);
 		$this->assertSame('', $this->errors());
-	}
-
-	/** The connection opens no file through a link, whatever a later statement asks for. */
-	public function testTheConnectionItselfOpensNoLink(): void
-	{
-		$other = $this->database("{$this->dir}/elsewhere");
-		$this->assertTrue(symlink($other, "{$this->dir}/linked"));
-		$handle = pfb_open_sqlite(1, 'connection');
-		$this->assertInstanceOf(SQLite3::class, $handle);
-
-		$this->assertTrue($handle->exec("ATTACH '{$other}' AS plain"));
-		$this->assertFalse(@$handle->exec("ATTACH '{$this->dir}/linked' AS linked"));
-		$handle->close();
-	}
-
-	/** The metrics only read: what they find stays as it is, for the next open that writes. */
-	public function testAReaderLeavesADatabaseWithAJournalAsItIs(): void
-	{
-		$path = $GLOBALS['pfb']['dnsbl_info'];
-		$this->interruptedTransaction($path);
-		$before = [md5_file($path), md5_file("{$path}-journal")];
-		$GLOBALS['pfb']['sqlite_timeout'] = 100;
-
-		$this->assertNull(pfb_metrics_sqlite_snapshot($path, 'SELECT count(*) AS n FROM a', 'absent', 'SELECT 1'));
-
-		clearstatcache();
-		$this->assertSame($before, [md5_file($path), @md5_file("{$path}-journal")]);
-		$this->assertFileDoesNotExist("{$path}.invalid");
 	}
 
 	/** The setting is not lost on the way: it is written into the database that stays, or the caller is told. */
@@ -468,16 +610,21 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertIsString($copy);
 		$this->assertStringStartsWith('.pfbinvalid_', basename($copy));
 
+		$left = "{$this->dir}/unbound/.pfbinvalid_left";
+		file_put_contents($left, 'of a process that was stopped');
+		$this->assertTrue(touch($left, time() - 3700));
+
 		$this->assertTrue(pfb_stats_db_create($GLOBALS['pfb']['dnsbl_resolver']));
 
 		$this->assertFileExists($copy);
+		$this->assertFileDoesNotExist($left, 'expected the one that nobody has written to for an hour to go');
 	}
 
 	/** Without the settings nothing of the databases stays. */
 	public function testTheRemovalOfThePackageTakesEverything(): void
 	{
 		foreach (['dnsbl_info', 'dnsbl_resolver'] as $key) {
-			foreach (['', '-wal', '-shm', '-journal', '.invalid'] as $suffix) {
+			foreach (['', '-wal', '-shm', '-journal', '.invalid', '.invalid.journal'] as $suffix) {
 				touch($GLOBALS['pfb'][$key] . $suffix);
 			}
 		}
@@ -534,25 +681,24 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertStringContainsString('unreadable', $this->errors());
 	}
 
-	/** The journal of the next transaction is not the one that was waited for. */
-	public function testAJournalThatChangedSinceTheWaitSetsNothingAside(): void
+	/** The journal of the next transaction is not the one that was looked at. */
+	public function testAJournalThatChangedSinceSetsNothingAside(): void
 	{
 		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$this->assertTrue(touch("{$path}-journal", time() - 3700));
 		$inode = fileinode($path);
-		touch("{$path}-journal");
 		$journal = fileinode("{$path}-journal");
+		$before = $this->names($path);
 
-		$this->assertFalse(pfb_stats_db_set_aside($path, $inode, $journal + 1));
-		$this->assertFileExists($path);
-		$this->assertFileExists("{$path}-journal");
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode, $journal + 1), 'another journal');
+		$this->assertTrue(touch("{$path}-journal"));
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode, $journal), 'the journal is in use again');
+		$this->assertSame($before, $this->names($path));
 
-		unlink("{$path}-journal");
-		$this->assertFalse(pfb_stats_db_set_aside($path, $inode, $journal), 'the transaction has ended');
-		$this->assertFileExists($path);
-
-		touch("{$path}-journal");
-		$this->assertTrue(pfb_stats_db_set_aside($path, $inode, (int) fileinode("{$path}-journal")));
-		$this->assertSame(["{$path}.invalid"], glob("{$path}*"));
+		$this->assertTrue(touch("{$path}-journal", time() - 3700));
+		$this->assertTrue(pfb_stats_db_set_aside($path, $inode, $journal));
+		$this->assertSame(['', '.invalid', '.invalid.journal'], array_keys($this->names($path)));
 	}
 
 	/** Two processes can meet the same unreadable file; the second one must not set aside what the first one made since. */
@@ -560,23 +706,104 @@ final class StatsDatabaseFilesTest extends TestCase
 	{
 		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
 		$inode = fileinode($path);
-
 		file_put_contents("{$path}-wal", 'earlier');
-		$this->assertFalse(pfb_stats_db_set_aside($path, $inode + 1));
-		$this->assertFileExists($path);
-		$this->assertFileExists("{$path}-wal");
-		$this->assertFileDoesNotExist("{$path}.invalid");
+		$before = $this->names($path);
 
-		$maker = fopen("{$this->dir}/run/pfb_stats_db.lock", 'ce');
-		$this->assertIsResource($maker);
-		$this->assertTrue(flock($maker, LOCK_EX | LOCK_NB));
+		$this->assertFalse(pfb_stats_db_set_aside($path, $inode + 1));
+		$this->assertSame($before, $this->names($path));
+
+		$maker = $this->maker();
 		$GLOBALS['pfb']['sqlite_timeout'] = 1;
 		$this->assertFalse(pfb_stats_db_set_aside($path, $inode), 'expected no change while another process makes a database');
-		$this->assertFileExists($path);
+		$this->assertSame($before, $this->names($path));
 		fclose($maker);
 
 		$this->assertTrue(pfb_stats_db_set_aside($path, $inode));
-		$this->assertSame(["{$path}.invalid"], glob("{$path}*"), 'expected the files beside it to go with it');
+		$this->assertSame(['' => md5(''), '.invalid' => $before['']], $this->names($path), 'expected an empty new database, and nothing of the earlier one beside it');
+	}
+
+	public function testADatabaseThatCannotBeRenamedStaysWithAllItsFiles(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		file_put_contents("{$path}-wal", 'earlier');
+		file_put_contents("{$path}-journal", 'earlier journal');
+		file_put_contents("{$path}.invalid.journal", 'of the one before');
+		$before = $this->names($path);
+
+		$this->assertFalse(pfb_stats_db_set_aside($path, (int) fileinode($path), NULL, ['rename' => static fn (): bool => FALSE]));
+
+		$this->assertSame($before, $this->names($path));
+		$this->assertSame([], glob("{$this->dir}/unbound/.pfb*"));
+	}
+
+	/** As soon as the name is free the module can make its database. Then the files beside it are the module's. */
+	public function testADatabaseTheModuleMadeMeanwhileIsLeftAlone(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$earlier = md5_file($path);
+		$module = static function (string $new, string $name): bool {
+			file_put_contents($name, 'of the module');
+			foreach (['-wal', '-shm', '-journal'] as $suffix) {
+				file_put_contents($name . $suffix, "of the module {$suffix}");
+			}
+			return FALSE;
+		};
+
+		$this->assertTrue(pfb_stats_db_set_aside($path, (int) fileinode($path), NULL, ['link' => $module]));
+
+		$this->assertSame(['' => md5('of the module'), '-journal' => md5('of the module -journal'), '-shm' => md5('of the module -shm'), '-wal' => md5('of the module -wal'),
+			'.invalid' => $earlier], $this->names($path));
+		$this->assertSame([], glob("{$this->dir}/unbound/.pfb*"));
+	}
+
+	/** For another reason than a taken name, the open fails and says why. The next one makes the database. */
+	public function testANameThatCannotBeGivenLeavesTheDatabaseToTheNextOpen(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+
+		$this->assertFalse(pfb_stats_db_set_aside($path, (int) fileinode($path), NULL, ['link' => static fn (): bool => FALSE]));
+
+		$this->assertSame(['.invalid'], array_keys($this->names($path)));
+		$this->assertSame([], glob("{$this->dir}/unbound/.pfb*"));
+		$handle = pfb_open_sqlite(1, 'the next open');
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$handle->close();
+	}
+
+	/** While the new file gets its name, the earlier database is kept already and the files beside it are still there. */
+	public function testTheFilesBesideTheDatabaseGoOnlyOnceTheNewOneHasTheName(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		file_put_contents("{$path}-wal", 'earlier');
+		file_put_contents("{$path}-journal", 'earlier journal');
+		$seen = NULL;
+		$link = function (string $new, string $name) use (&$seen): bool {
+			$seen = array_keys($this->names($name));
+			return link($new, $name);
+		};
+
+		$this->assertTrue(pfb_stats_db_set_aside($path, (int) fileinode($path), NULL, ['link' => $link]));
+
+		$this->assertSame(['-journal', '-wal', '.invalid'], $seen);
+		$this->assertSame(['', '.invalid', '.invalid.journal'], array_keys($this->names($path)));
+	}
+
+	/** A name that an interrupted creation left: what lies beside it goes first, because the module can take the name as soon as it is free. */
+	public function testLeftoversGoBeforeTheNameOfAnUnfinishedDatabase(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		touch($path);
+		file_put_contents("{$path}-wal", 'earlier');
+		$seen = NULL;
+		$link = function (string $new, string $name) use (&$seen): bool {
+			$seen = array_keys($this->names($name));
+			return link($new, $name);
+		};
+
+		$this->assertTrue(pfb_stats_db_create($path, NULL, ['link' => $link]));
+
+		$this->assertSame([], $seen);
+		$this->assertSame([''], array_keys($this->names($path)));
 	}
 
 	/** The first PHP process that stopped between naming the empty file and handing it over leaves it like this. */
@@ -961,21 +1188,15 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame([], $this->found('/unlink_if_exists\([^)]*dnsbl_(?:info|resolver)\'\]\}?"?\)/', $all), 'a removal');
 	}
 
-	/** What was left beside the name goes before the module can open the new file; the group and the owner come last. */
-	public function testANewDatabaseIsFinishedInOrder(): void
+	/** The group comes before the owner, and both only once. */
+	public function testTheOwnerOfANewDatabaseIsSetLast(): void
 	{
 		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
-		$this->assertSame(1, preg_match('/function pfb_stats_db_create\(.*?(?=function pfb_)/s', $source, $function));
-		$name = strpos($function[0], '@link(');
-		$leftovers = strpos($function[0], '@unlink($path . $suffix)');
-		$this->assertIsInt($name);
-		$this->assertIsInt($leftovers);
+		$this->assertSame(1, preg_match('/function pfb_stats_db_name\(.*?(?=function pfb_)/s', $source, $function));
 		$group = strpos($function[0], 'lchgrp(');
 		$owner = strpos($function[0], 'lchown(');
 		$this->assertIsInt($group);
 		$this->assertIsInt($owner);
-		$this->assertLessThan($leftovers, $name);
-		$this->assertLessThan($group, $leftovers);
 		$this->assertLessThan($owner, $group);
 		$this->assertSame(1, substr_count($function[0], 'lchown('));
 	}
@@ -1009,7 +1230,7 @@ final class StatsDatabaseFilesTest extends TestCase
 	{
 		$extra = array_filter(
 			array_diff(scandir("{$this->dir}/unbound") ?: [], ['.', '..']),
-			static fn (string $name): bool => preg_match('/^pfb_py_(?:dnsbl|resolver)\.sqlite(?:\.invalid)?$/', $name) !== 1
+			static fn (string $name): bool => preg_match('/^pfb_py_(?:dnsbl|resolver)\.sqlite(?:\.invalid(?:\.journal)?)?$/', $name) !== 1
 		);
 		$this->assertSame([], array_values($extra));
 	}
@@ -1087,26 +1308,51 @@ final class StatsDatabaseFilesTest extends TestCase
 	}
 
 	/** @return array{process: resource, pipes: array<int, resource>} a process within a transaction, which it ends after $hold microseconds */
-	private function writer(string $path, int $hold, string $kind = 'IMMEDIATE'): array
+	private function writer(string $path, int $hold, string $kind = 'IMMEDIATE', bool $written = FALSE): array
 	{
-		$code = '$d = new SQLite3($argv[1]); $d->exec("BEGIN $argv[3]; UPDATE kept SET n = 8;"); echo file_exists("$argv[1]-journal") ? "writing\n" : "no journal\n";'
+		// With $written the transaction is larger than the cache, and SQLite has begun to write it into the database.
+		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = " . ($argv[4] ? 2 : 2000) . "; BEGIN $argv[3]; UPDATE kept SET n = 8;");'
+			. ' if ($argv[4]) { for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO big VALUES (hex(randomblob(200)))"); } }'
+			. ' echo file_exists("$argv[1]-journal") ? "writing\n" : "no journal\n";'
 			. ' fflush(STDOUT); usleep((int) $argv[2]); echo $d->exec("COMMIT") ? "saved\n" : $d->lastErrorMsg();';
-		$process = proc_open([PHP_BINARY, '-r', $code, $path, (string) $hold, $kind], [1 => ['pipe', 'w']], $pipes);
+		$process = proc_open([PHP_BINARY, '-r', $code, $path, (string) $hold, $kind, $written ? '1' : ''], [1 => ['pipe', 'w']], $pipes);
 		$this->assertIsResource($process);
 		$this->assertSame("writing\n", fgets($pipes[1]));
 		return ['process' => $process, 'pipes' => $pipes];
 	}
 
-	/** A process that ended within a transaction leaves its journal. */
-	private function interruptedTransaction(string $path): void
+	/** A process that ended within a transaction leaves its journal. With $written, parts of it are in the database already. */
+	private function interruptedTransaction(string $path, bool $written = TRUE): void
 	{
-		$code = '$d = new SQLite3($argv[1]); $d->exec("PRAGMA cache_size = 2; CREATE TABLE a (x); INSERT INTO a VALUES (1); BEGIN; UPDATE a SET x = 2;");'
-			. ' for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO a VALUES (hex(randomblob(200)))"); } posix_kill(getmypid(), SIGKILL);';
-		$process = proc_open([PHP_BINARY, '-r', $code, $path], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$code = '$d = new SQLite3($argv[1]); $d->exec("CREATE TABLE IF NOT EXISTS kept (n INTEGER); CREATE TABLE a (x)");'
+			. ' $d->exec("PRAGMA cache_size = " . ($argv[2] ? 2 : 2000) . "; BEGIN IMMEDIATE; UPDATE kept SET n = 99");'
+			. ' if ($argv[2]) { for ($i = 0; $i < 3000; $i++) { $d->exec("INSERT INTO a VALUES (hex(randomblob(200)))"); } } posix_kill(getmypid(), SIGKILL);';
+		$process = proc_open([PHP_BINARY, '-r', $code, $path, $written ? '1' : ''], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
 		$this->assertIsResource($process);
 		proc_close($process);
 		clearstatcache();
 		$this->assertGreaterThan(512, (int) @filesize("{$path}-journal"), 'fixture: a journal must be left');
+		$this->assertSame($written, file_get_contents("{$path}-journal", FALSE, NULL, 0, 1) !== "\0", 'fixture: the first byte of the journal');
+	}
+
+	/** @return array<string, string> what follows the name of the database => content */
+	private function names(string $path): array
+	{
+		clearstatcache();
+		$found = [];
+		foreach (glob("{$path}*") ?: [] as $file) {
+			$found[substr($file, strlen($path))] = is_file($file) ? (string) md5_file($file) : (string) filetype($file);
+		}
+		return $found;
+	}
+
+	/** @return resource the lock of a process that makes a database */
+	private function maker()
+	{
+		$maker = fopen("{$this->dir}/run/pfb_stats_db.lock", 'ce');
+		$this->assertIsResource($maker);
+		$this->assertTrue(flock($maker, LOCK_EX | LOCK_NB));
+		return $maker;
 	}
 
 	/** Runs the installer's own block, its folder rebased to the test's. Returns whether it asks for a restart. */
