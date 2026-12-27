@@ -291,8 +291,8 @@ class _FakeVM:
     """A guest filesystem (``{path: text}``) answering the guard's two ssh calls.
 
     The guard shells out only for ``stat -f %z <path>`` (byte size, rc 1 when the
-    file is absent) and ``tail -c <n> <path>`` (the bytes appended since the
-    snapshot), so a dict of file bodies is a faithful stand-in -- and keeps this
+    file is absent) and ``tail -c +<n> <path>`` (the bytes from the ``n``-th on; without
+    the ``+``, the last ``n``), so a dict of file bodies is a faithful stand-in -- and keeps this
     proof off-box, where it can run on every push instead of only on a leased VM.
     """
 
@@ -306,7 +306,8 @@ class _FakeVM:
             return _FakeSSHResult(0, str(len(body.encode()))) if body is not None else _FakeSSHResult(1, "")
         if argv[0] == "/usr/bin/tail":
             assert body is not None, f"tail on an absent guest file: {path}"
-            return _FakeSSHResult(0, body.encode()[-int(argv[2]) :].decode())
+            start = int(argv[2]) - 1 if argv[2].startswith("+") else -int(argv[2])
+            return _FakeSSHResult(0, body.encode()[start:].decode())
         if argv[0].startswith("grep -F"):
             # The post-mortem dump the guard prints alongside a failure: a deduped view of
             # the same file. Answer it so the fake stays a faithful guest, but keep every
@@ -338,6 +339,33 @@ def test_pfblockerng_undefined_variable_gates_the_sweep() -> None:
     """
     with pytest.raises(AssertionError, match="Undefined variable"):
         _guard_after_appending(PFB_PAGE_UNDEF_VAR).assert_no_growth()
+
+
+def test_a_line_logged_while_the_guard_reads_does_not_hide_ours() -> None:
+    """(d) a line that reaches the log between the guard's size check and its read costs none before it (#6172)."""
+
+    class _BusyVM(_FakeVM):
+        def ssh(self, *argv: str, timeout: float = 30.0) -> _FakeSSHResult:
+            if argv[0] == "/usr/bin/tail":
+                self.files[_LOG] += CORE_WARNING
+            return super().ssh(*argv, timeout=timeout)
+
+    vm = _BusyVM({_LOG: _SEEDED})
+    guard = PhpErrorLogGuard(cast("SmokeVM", vm), candidates=(_LOG,))
+    guard.snapshot()
+    vm.files[_LOG] += PFB_PAGE_UNDEF_VAR
+    with pytest.raises(AssertionError, match="Undefined variable"):
+        guard.assert_no_growth()
+
+
+def test_a_log_rotated_during_the_sweep_is_read_from_its_start() -> None:
+    """(d) a log smaller than at the snapshot is a new one: all of it counts."""
+    vm = _FakeVM({_LOG: _SEEDED + "x" * 5000})
+    guard = PhpErrorLogGuard(cast("SmokeVM", vm), candidates=(_LOG,))
+    guard.snapshot()
+    vm.files[_LOG] = PFB_PAGE_UNDEF_VAR
+    with pytest.raises(AssertionError, match="Undefined variable"):
+        guard.assert_no_growth()
 
 
 def test_pfblockerng_null_to_string_parameter_gates_the_sweep() -> None:

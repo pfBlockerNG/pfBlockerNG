@@ -137,7 +137,12 @@ def test_the_rows_labels_follow_their_numbers_after_a_delete_alone(
     page = browser_page
     _open(page, webui, DNS_GENERAL_PAGE)
     page.locator("#deleterow0").click()
-    page.wait_for_function("() => document.querySelectorAll('.repeatable').length === 1", timeout=JS_TIMEOUT_MS)
+    # The page numbers the rows again after pfSense removed one, the Delete button last (#6172).
+    page.wait_for_function(
+        """() => document.querySelectorAll('.repeatable').length === 1 &&
+            document.querySelector('.repeatable [id^="deleterow"]').getAttribute('aria-label') === 'Delete server 1'""",
+        timeout=JS_TIMEOUT_MS,
+    )
     labels = page.evaluate(
         """() => Array.from(document.querySelector('.repeatable').querySelectorAll('[aria-label]'))
             .map(el => el.getAttribute('aria-label'))"""
