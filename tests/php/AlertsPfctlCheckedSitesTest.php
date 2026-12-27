@@ -159,7 +159,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		// overriding them, so tearDown() can restore them once $this->tmp (which
 		// most of them point inside) is deleted.
 		foreach (['pfctl', 'aliasdir', 'dbdir', 'permitdir', 'ip_unlock', 'dnsbl_unlock', 'supptxt',
-			  'supptxt_v6', 'ipconfig', 'logdir', 'log', 'errlog'] as $k) {
+			  'supptxt_v6', 'ipconfig', 'logdir', 'log', 'errlog', 'pending_marker'] as $k) {
 			$this->hadPfb[$k]   = array_key_exists($k, $GLOBALS['pfb'] ?? []);
 			$this->savedPfb[$k] = $GLOBALS['pfb'][$k] ?? NULL;
 		}
@@ -167,6 +167,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 
 		$pfb['pfctl']     = $this->shim;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
 		$pfb['aliasdir']  = "{$this->tmp}/alias";
 		$pfb['dbdir']     = "{$this->tmp}/db";
 		$pfb['permitdir'] = "{$this->tmp}/permit";
@@ -436,6 +437,51 @@ SH
 			$this->lastLogRow(),
 			'the re-add must reach pfctl as -t pfB_Deny_v4 -T add 198.51.100.5'
 		);
+	}
+
+	/** @return array<string, array{string, string, string, string}> list, table, Suppression entry, clicked host */
+	public static function suppressionEntriesWiderThanAHost(): array
+	{
+		return [
+			'IPv4 /16' => ['ipsuppression', 'pfB_Deny_v4', '198.51.0.0/16', '198.51.100.5'],
+			'IPv6 /48' => ['ipsuppression_v6', 'pfB_Deny_v6', '2001:db8:aa::/48', '2001:db8:aa::5'],
+		];
+	}
+
+	/**
+	 * Given a Suppression entry wider than one host, When the trash icon of a row for a host inside it is clicked, Then the
+	 * entry is deleted and the table gets that host alone: no list need hold the rest of the range. Listed addresses the
+	 * entry had kept out come back with the next Update, so the change is pending, as after a delete on the IP page.
+	 */
+	#[DataProvider('suppressionEntriesWiderThanAHost')]
+	public function testDeleteIpOfAWiderEntryBlocksOnlyTheClickedHost(string $list, string $table, string $entry, string $host): void
+	{
+		$clists = [$list => ['data' => [$entry => "{$entry}\r\n"]]];
+		$this->assertFalse(pfb_pending_changes(), 'before: nothing is pending');
+
+		$result = pfb_alerts_oracle_delete_ip("'{$host}'", "'{$table}'", $clists);
+
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertSame([], $clists[$list]['data'], 'the entry is deleted');
+		$this->assertSame([['add', $table, $host]], $this->logRows(), 'only the clicked host goes into the table');
+		$this->assertStringContainsString("Removed [ {$entry} ]", $result['savemsg']);
+		$this->assertStringContainsString("[ {$host} ]", $result['savemsg'], 'the page names the address it blocked again');
+		$this->assertTrue(pfb_pending_changes(), 'the deleted entry waits for the next Update');
+	}
+
+	/** Given a wider entry, When config.xml refuses its delete, Then only the clicked host's add is undone and nothing is pending. */
+	#[DataProvider('suppressionEntriesWiderThanAHost')]
+	public function testDeleteIpOfAWiderEntryNotSavedTakesTheHostOutAgain(string $list, string $table, string $entry, string $host): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$clists = [$list => ['data' => [$entry => "{$entry}\r\n"]]];
+
+		$result = pfb_alerts_oracle_delete_ip("'{$host}'", "'{$table}'", $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertSame([$entry], array_keys($clists[$list]['data']), 'the entry is kept');
+		$this->assertSame([['add', $table, $host], ['delete', $table, $host]], $this->logRows());
+		$this->assertFalse(pfb_pending_changes());
 	}
 
 	public function testDeleteIpV6FailureKeepsSuppressionEntryAndSkipsWrite(): void

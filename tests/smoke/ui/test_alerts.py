@@ -1174,8 +1174,8 @@ def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
 # and the entry_delete VALIDATION GATE itself was PFB_FILTER_IPV4, so an IPv6
 # domain was rejected before ever reaching the handler. pfb_ip_suppressed_match()
 # (longest-prefix, any mask, either family) fixes both: it resolves the ALERTED
-# HOST to its covering customlist entry, removes that entry, and re-adds it to
-# the live pf table -- restoring exactly the coverage it had carved out.
+# HOST to its covering customlist entry, removes that entry, and adds the host --
+# not the entry's whole range -- to the live pf table.
 # --------------------------------------------------------------------------- #
 
 
@@ -1196,12 +1196,13 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
     '198.51.100.0/28' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the ALERTED HOST (not the
     customlist entry itself -- the handler must resolve host -> covering /28).
-    Then: the /28 entry is gone from v4suppression, and the host now matches the
-    pf table (the removed entry was re-added, restoring the block it carved out).
+    Then: the /28 entry is gone from v4suppression, the host now matches the pf
+    table, and another address of the /28, which no feed lists, does not.
     """
     vm = smoke_vm
     target = "198.51.100.5"  # inside the /28 hole below (RFC 5737 TEST-NET-2)
     supp_entry = "198.51.100.0/28"  # broader than the retired /32|/24-only lookup
+    unlisted = "198.51.100.9"  # also inside the /28, in no feed
     sibling = "198.51.100.200"  # outside the /28 -- feeds the table so it EXISTS
 
     feed_url = helpers.write_local_feed(vm, "ui_unsupp4.txt", f"{sibling}/32\n")
@@ -1245,13 +1246,14 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v4suppression after entry_delete=delete_ip; entries={entries}"
         )
-        # ... and the host now matches the pf table again -- the removed entry
-        # was re-added, restoring exactly the block it had carved out.
+        # ... and the host now matches the pf table again, the rest of the /28 does not.
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
         assert matched, (
             f"{target} does not match pf table {table} after un-suppressing the covering /28 -- "
             f"the block was not restored; pfctl said: {raw!r}"
         )
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, unlisted)
+        assert not matched, f"{unlisted} is in no feed but matches pf table {table}; pfctl said: {raw!r}"
     finally:
         helpers.php_eval(
             vm,
@@ -1277,12 +1279,13 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
     Given: a live Deny v6 pf table, plus a manually-seeded v6suppression entry
     '2001:db8:aa::/64' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the host.
-    Then: the /64 entry is gone from v6suppression, and the host now matches the
-    pf table again (the block is restored).
+    Then: the /64 entry is gone from v6suppression, the host now matches the pf
+    table again, and another address of the /64, which no feed lists, does not.
     """
     vm = smoke_vm
     target = "2001:db8:aa::5"  # inside the suppressed /64 (RFC 3849)
     supp_entry = "2001:db8:aa::/64"
+    unlisted = "2001:db8:aa::9"  # also inside the /64, in no feed
     sibling = "2001:db8:bb::1"  # a SEPARATE /64 -- feeds the table so it EXISTS
 
     feed_url = helpers.write_local_feed(vm, "ui_unsupp6.txt", f"{sibling}/128\n")
@@ -1331,6 +1334,8 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
             f"{target} does not match pf table {table} after un-suppressing the covering /64 -- "
             f"the block was not restored; pfctl said: {raw!r}"
         )
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, unlisted)
+        assert not matched, f"{unlisted} is in no feed but matches pf table {table}; pfctl said: {raw!r}"
     finally:
         helpers.php_eval(
             vm,
