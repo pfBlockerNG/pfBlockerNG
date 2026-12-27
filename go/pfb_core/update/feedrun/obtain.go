@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
@@ -58,6 +59,9 @@ func refuse(stage, reason string) *Result {
 // download asks the source of a feed. A check asks first whether anything changed, and downloads only then.
 func (r *run) download() *Result {
 	request, reason := r.Request(r.list)
+	if reason == "credential_missing" {
+		r.mark() // the quarter hour after the value is there makes up for it (issue #4983)
+	}
 	if reason != "" {
 		return refuse("settings", reason)
 	}
@@ -88,7 +92,6 @@ func (r *run) download() *Result {
 		r.keep = []string{failMark} // the download is made whatever its script or its parse does: the mark goes
 		return nil
 	}
-	r.keep = append(feedfetch.ValidatorSuffixes(), failMark)
 	if cancelled(r.ctx) { // which is no failure of the feed: its mark stays as it is
 		r.keep = feedfetch.ValidatorSuffixes()
 		return refuse("fetch", "cancelled")
@@ -101,23 +104,54 @@ func (r *run) download() *Result {
 		r.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",
 			controlToSpace(r.list.Name), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason), controlToSpace(ingested.Detected))
 	}
-	if !r.job.NoRetry {
-		file, err := create(feedPath(r.files, failMark))
-		if err != nil {
-			r.say(r.list, false, "the mark of its failed download could not be made: %v", err)
-			r.keep = feedfetch.ValidatorSuffixes()
-		} else {
-			_ = file.Close()
-		}
-	}
+	r.mark()
 	return refuse("fetch", r.safeReason(ingested.Reason, "feed_fetch_failed"))
+}
+
+// mark leaves the mark of a failed download, unless the job wants none: a mark of before goes then.
+func (r *run) mark() {
+	r.keep = append(feedfetch.ValidatorSuffixes(), failMark)
+	if r.job.NoRetry {
+		return
+	}
+	file, err := create(feedPath(r.files, failMark))
+	if err != nil {
+		r.say(r.list, false, "the mark of its failed download could not be made: %v", err)
+		r.keep = feedfetch.ValidatorSuffixes()
+		return
+	}
+	_ = file.Close()
+}
+
+// data is the file of Core's own data that l is made of, "" for a feed.
+func (s *Stage) data(l *feedset.List) string {
+	switch l.Origin {
+	case feedset.Country:
+		return filepath.Join(s.CountryDir, l.Ref+familySuffix(l.Kind)+".txt")
+	case feedset.ASN:
+		return s.Fetcher.ASNCSV
+	case feedset.Category:
+		return l.Source
+	}
+	return ""
+}
+
+// Stale reports whether l is to be made of Core's own data, which is there, as it was never made of it or the data is new since.
+func (s *Stage) Stale(l *feedset.List) bool {
+	path := s.data(l)
+	if path == "" || !regularExists(path) {
+		return false
+	}
+	recorded, err := os.ReadFile(filepath.Join(s.Dirs[l.Kind], l.Stem+sourceRecord))
+	source, _ := s.sourceIdentity(l)
+	return err != nil || string(recorded) != source || !s.HasCopy(l)
 }
 
 // localFile takes a country or a category from the data that Core downloaded.
 func (r *run) localFile() *Result {
-	path, missing := r.list.Source, "category_not_in_data"
+	path, missing := r.data(r.list), "category_not_in_data"
 	if r.list.Origin == feedset.Country {
-		path, missing = filepath.Join(r.CountryDir, r.list.Ref+familySuffix(r.list.Kind)+".txt"), "country_not_in_data"
+		missing = "country_not_in_data"
 	}
 	if !regularExists(path) {
 		return refuse("data", missing)
@@ -175,6 +209,10 @@ func (r *run) typed() *Result {
 	if cancelled(r.ctx) {
 		r.failedNames = nil
 		return refuse("fetch", "cancelled")
+	}
+	if err != nil && len(r.failedNames) > 0 && r.Published(r.list) {
+		// Its list was put back without its saved copy, after a reboot: nothing says which addresses in it are those of the name.
+		return refuse("names", "names_unanswered")
 	}
 	if len(r.failedNames) > 0 {
 		r.say(r.list, true, "no answer for %s: the last addresses, if any, stay", strings.Join(r.failedNames, ", "))
@@ -292,7 +330,8 @@ func (s *Stage) Request(l *feedset.List) (feedfetch.Request, string) {
 
 // sourceIdentity names the source of l by a digest: a download's URL, user and rsync flag. The password is no part of it, nor any value of a
 // credential set: what the same URL gave the same user is that source's content whatever the password. A feed with a credential set is named
-// by its template and its set. A typed list has none, nor a download that cannot ask.
+// by its template and its set. Core's own data is named with its size and its time, so that new data is another source. A typed list has none,
+// nor a download that cannot ask.
 func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 	var parts []string
 	switch l.Origin {
@@ -309,7 +348,11 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 			parts = []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
 		}
 	default:
-		parts = []string{string(l.Origin), l.Ref}
+		info, err := os.Stat(s.data(l))
+		if err != nil {
+			return "", false
+		}
+		parts = []string{string(l.Origin), l.Ref, strconv.FormatInt(info.Size(), 10), info.ModTime().UTC().Format(time.RFC3339Nano)}
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:]), true

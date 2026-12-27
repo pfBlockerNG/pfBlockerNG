@@ -186,6 +186,26 @@ func TestTheNamesOfACustomSourceAreLookedUp(t *testing.T) {
 	}
 }
 
+// GIVEN a list that was put back after a reboot, without its saved copy
+// WHEN a name of it has no answer THEN the list stays whole, as nothing says which of its addresses are the name's; WHEN it has THEN it is made.
+func TestAPutBackListStaysUntilItsNamesAnswer(t *testing.T) {
+	hosts := map[string][]string{}
+	stage, _ := names(t, hosts)
+	l := namesFeed("198.51.100.1\none.example\n")
+	list := filepath.Join(stage.Dirs["ipv4"], uuid+".parsed.ip")
+	writeFile(t, list, "198.51.100.1\n203.0.113.1\n")
+	if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Failed || got.Reason != "names_unanswered" || !slices.Equal(got.FailedNames, []string{"one.example"}) {
+		t.Fatalf("the run without an answer = %+v, want names_unanswered", got)
+	}
+	if got := readFile(t, list); got != "198.51.100.1\n203.0.113.1\n" || stage.HasCopy(l) {
+		t.Fatalf("the list = %q, with a copy %v; want it as it was", got, stage.HasCopy(l))
+	}
+	hosts["one.example"] = []string{"203.0.113.2"}
+	if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed || parsedList(t, stage, l) != "198.51.100.1\n203.0.113.2\n" {
+		t.Errorf("the run with an answer = %+v, the list %q", got, parsedList(t, stage, l))
+	}
+}
+
 // GIVEN Suppression, which takes private addresses from a list
 // WHEN a Custom Source has one that the user typed and a name that resolves to another THEN the typed one stays and the other goes.
 func TestSuppressionTakesThePrivateAddressesOfANameOnly(t *testing.T) {
