@@ -7831,7 +7831,7 @@ def find_zone_match(q_name: str, zone_db: dict[str, Any]) -> tuple[str, dict] | 
 
 def find_noaaaa_wildcard_parent(q_name: str, noaaaa_db: dict[str, Any]) -> str | None:
     q = q_name.split(".", 1)[-1]
-    for _ in range(q.count("."), 0, -1):
+    for _ in range(q.count(".") + 1, 0, -1):  # to the last label: a row can be '.lan' (issue #4094)
         if noaaaa_db.get(q):
             return q
         q = q.split(".", 1)[-1]

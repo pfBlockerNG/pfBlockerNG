@@ -5067,10 +5067,12 @@ class TestFindNoaaaaWildcardParent:
         result = find_noaaaa_wildcard_parent("sub.example.com", noaaaa_db)
         assert result is None, f"expected None, got {result!r}"
 
-    def test_single_label_parent_not_checked(self) -> None:
-        # "sub.com": parent = "com", but loop range(0, 0, -1) is empty → no check
-        noaaaa_db: dict = {"com": True}
-        result = find_noaaaa_wildcard_parent("sub.com", noaaaa_db)
+    @pytest.mark.parametrize("q_name", ["nas.lan", "printer.floor2.lan"])
+    def test_single_label_parent_matched(self, q_name: str) -> None:
+        # Issue #4094: a '.lan' row covers every name below it, as the No-AAAA help text says.
+        result = find_noaaaa_wildcard_parent(q_name, {"lan": True})
+        assert result == "lan", f"expected 'lan', got {result!r}"
+        result = find_noaaaa_wildcard_parent(q_name, {"lan": False, "an": True})
         assert result is None, f"expected None, got {result!r}"
 
 
@@ -5421,16 +5423,9 @@ class TestPureMatcherProperties:
             # Exact branch: presence check (is not None) — wildcard flag irrelevant
             if noaaaa_db.get(q) is not None:
                 return True
-            # Wildcard-parent branch mirrors find_noaaaa_wildcard_parent exactly:
-            #   start from immediate parent; walk while parent still has a dot;
-            #   truthy check (wildcard=False is falsy → not matched);
-            #   stops before single-label (TLD) suffix.
-            parent = q.split(".", 1)[-1]
-            for _ in range(parent.count("."), 0, -1):
-                if noaaaa_db.get(parent):
-                    return True
-                parent = parent.split(".", 1)[-1]
-            return False
+            # Wildcard-parent branch: any parent, the last label included; wildcard=False does not match.
+            labels = q.split(".")
+            return any(noaaaa_db.get(".".join(labels[i:])) for i in range(1, len(labels)))
 
         for _ in range(self.N_QUERIES):
             q = self._rand_domain(rng)
