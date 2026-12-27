@@ -9,10 +9,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #3937: freezes today's PHP behaviour for Core's feed projections `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl` as the parity
  * fixture tests/core/fixtures/settings_feeds_parity.json; go/pfb_core/settings passes the same file.
- *   - A `stored` case is one group as config.xml holds it: the settings adapter's read answers `native` for it (NULL: the group does
- *     not project), and the adapter's own write validation accepts what the read answered.
+ *   - A `stored` case is a type's feeds and groups as config.xml holds them: the settings adapter's read answers `native` for them, and the adapter's own write validation accepts what the read answered.
  *   - A `posted` case is a Groups editor save: the page's own validation, run as shipped, decides `valid`, and the adapter's write
- *     validation gives the same verdict on the case's `input` filled with the native defaults.
+ *     validation gives the same verdict on the case's `input` filled with the native defaults (the editor's group is a group and its feeds).
  *   - A `scriptNames` entry is a preScript/postScript name with the verdict both the adapter and Core give it (issue #3961).
  *   - A `listClasses` row (issue #4031) is an IP group's action and Advanced Inversions as config.xml holds them: `folder` is where
  *     today's apply pass builds the group's list (NULL: nowhere), `listClass` the derived field the adapter reads for it.
@@ -25,12 +24,13 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	private const PAGE = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 	private const PROJECTIONS = ['feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl'];
 
-	/** The projection => its config.xml section, the Groups editor's $gtype and $type. */
+	/** The projection => its config.xml sections of feeds and of groups, the Groups editor's $gtype and $type. */
 	private const SECTION = [
-		'feeds/ipv4'  => ['pfblockernglistsv4', 'ipv4', 'IPv4'],
-		'feeds/ipv6'  => ['pfblockernglistsv6', 'ipv6', 'IPv6'],
-		'feeds/dnsbl' => ['pfblockerngdnsbl', 'dnsbl', 'DNSBL'],
+		'feeds/ipv4'  => ['pfblockerngfeedsv4', 'pfblockernggroupsv4', 'ipv4', 'IPv4'],
+		'feeds/ipv6'  => ['pfblockerngfeedsv6', 'pfblockernggroupsv6', 'ipv6', 'IPv6'],
+		'feeds/dnsbl' => ['pfblockerngfeedsdnsbl', 'pfblockernggroupsdnsbl', 'dnsbl', 'DNSBL'],
 	];
+	private const ID = '00000001-1111-4111-8111-000000000001';
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -118,7 +118,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$this->assertSame($valid, pfb_core_script_name_valid($name), json_encode($name));
 		foreach (self::PROJECTIONS as $projection) {
 			foreach (['preScript', 'postScript'] as $field) {
-				$this->assertAdapterVerdict($valid, $projection, self::filled(['name' => 'G', 'feeds' => [['header' => 'F', 'state' => 'disabled', $field => $name]]], $projection), "{$field} " . json_encode($name));
+				$this->assertAdapterVerdict($valid, $projection, self::filled(['feeds' => [['id' => self::ID, 'name' => 'F', $field => $name]], 'groups' => []], $projection), "{$field} " . json_encode($name));
 			}
 		}
 	}
@@ -128,7 +128,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	public function testTodaysPhpGivesTheFixturesVerdictAndNativeValue(array $case): void
 	{
 		$projection = $case['projection'];
-		[$section, $gtype, $type] = self::SECTION[$projection];
+		[$feeds, $groups, $gtype, $type] = self::SECTION[$projection];
 		if ($case['source'] === 'posted') {
 			$this->assertSame($case['valid'], $this->pageAccepts($case['posted'], $gtype, $type), "{$case['id']}: the Groups editor's verdict on " . json_encode($case['posted']));
 			$this->assertAdapterVerdict($case['valid'], $projection, self::filled($case['input'], $projection), $case['id']);
@@ -136,14 +136,14 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		}
 		$this->assertSame('stored', $case['source']);
 		$this->assertTrue($case['valid'], "{$case['id']}: PHP refuses no stored value");
-		config_set_path("installedpackages/{$section}/config/0", $case['stored']);
+		config_set_path("installedpackages/{$feeds}/config", $case['stored']['feeds']);
+		config_set_path("installedpackages/{$groups}/config", $case['stored']['groups']);
 
 		$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'read']);
 
 		$this->assertArrayHasKey('settings', $reply, "{$case['id']}: the read answered " . json_encode($reply));
 		$this->assertArrayHasKey($projection, $reply['settings'], "{$case['id']}: the read answers {$projection}");
-		$expected = $case['native'] === NULL ? [] : [$case['native']];
-		$this->assertSame(['groups' => $expected], $reply['settings'][$projection], "{$case['id']}: the projection of the stored group");
+		$this->assertSame($case['native'], $reply['settings'][$projection], "{$case['id']}: the projection of what is stored");
 		// What the read answers, the write takes back: Core never holds a value its own backend refuses
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $reply['revision'], 'settings' => $reply['settings']]),
 			"{$case['id']}: the adapter's write validation accepts what its read answered");
@@ -155,7 +155,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	#[DataProvider('listClasses')]
 	public function testTodaysPhpKeepsAnIpGroupsListInTheFolderTheFixtureNames(array $row, string $projection): void
 	{
-		[$section, $gtype] = self::SECTION[$projection];
+		[, $section, $gtype] = self::SECTION[$projection];
 		config_set_path("installedpackages/{$section}/config/0", ['aliasname' => 'G'] + $row['stored']);
 		$action = $row['stored']['action'];
 
@@ -171,7 +171,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	#[DataProvider('listClasses')]
 	public function testTheAdapterProjectsTheFixturesListClassOfAnIpGroup(array $row, string $projection): void
 	{
-		[$section] = self::SECTION[$projection];
+		[, $section] = self::SECTION[$projection];
 		config_set_path("installedpackages/{$section}/config/0", ['aliasname' => 'G'] + $row['stored']);
 
 		$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'read']);
@@ -180,18 +180,18 @@ final class CoreSettingsFeedsParityTest extends TestCase
 	}
 
 	/**
-	 * The adapter's verdict on one group of $projection: valid is no refusal; invalid is invalid_argument naming a field of that group.
+	 * The adapter's verdict on a value of $projection: valid is no refusal; invalid is invalid_argument naming a field of its feed or group.
 	 *
-	 * @param array<string, mixed> $group
+	 * @param array<string, mixed> $value
 	 */
-	private function assertAdapterVerdict(bool $valid, string $projection, array $group, string $id): void
+	private function assertAdapterVerdict(bool $valid, string $projection, array $value, string $id): void
 	{
 		$settings = ['dns' => pfb_core_dns_settings()];
 		foreach (self::PROJECTIONS as $other) {
-			$settings[$other] = ['groups' => []];
+			$settings[$other] = ['feeds' => [], 'groups' => []];
 		}
-		$settings[$projection]['groups'] = [$group];
-		$settings['schedule'] = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'groups' => [], 'categoryUpdates' => FALSE,
+		$settings[$projection] = $value;
+		$settings['schedule'] = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'categoryUpdates' => FALSE,
 			'categoryFrequency' => 'Never', 'categoryProviders' => []];
 		$settings['ingest'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_ingest_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$settings['ingest']['requireConverterScripts'] = FALSE;	// issue #5136: absent is off on pfSense, where Core's default is on
@@ -211,37 +211,31 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$refusal = pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => 1, 'settings' => $settings]);
 
 		if ($valid) {
-			$this->assertNull($refusal, "{$id}: the adapter refused " . json_encode($group) . ': ' . json_encode($refusal));
+			$this->assertNull($refusal, "{$id}: the adapter refused " . json_encode($value) . ': ' . json_encode($refusal));
 			return;
 		}
 		$this->assertSame('invalid_argument', $refusal['error']['code'] ?? NULL, "{$id}: " . json_encode($refusal));
 		$fields = array_column($refusal['error']['fieldErrors'] ?? [], 'field');
-		$named = array_filter($fields, static fn(string $field): bool => str_starts_with($field, "{$projection}.groups[0]."));
-		$this->assertNotSame([], $named, "{$id}: the refusal names a field of the group: " . json_encode($fields));
+		$named = array_filter($fields, static fn(string $field): bool => preg_match('/^' . preg_quote($projection, '/') . '\.(?:feeds|groups)\[0\]\./', $field) === 1);
+		$this->assertNotSame([], $named, "{$id}: the refusal names a field of the feed or group: " . json_encode($fields));
 	}
 
 	/**
-	 * A fixture `input` with every field it leaves out at its native default: action Disabled, updateFrequency Never, bindAddress,
-	 * and customList '', suppressionCidr 0 (IPv4), whoisConvert false (IP); a feed enabled, auto, url, credentials,
-	 * preScript, postScript and catalogFeed '', catalogSource and catalogScript FALSE, action deny (DNSBL); listClass none (IP).
+	 * A fixture `input` with every field it leaves out at its native default.
 	 *
-	 * @param array<string, mixed> $input
-	 * @return array<string, mixed>
+	 * @param array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>} $input
+	 * @return array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>}
 	 */
 	private static function filled(array $input, string $projection): array
 	{
-		$group = ['action' => 'Disabled', 'updateFrequency' => 'Never', 'bindAddress' => '', 'bindAddressV6' => '', 'customList' => ''];
-		if ($projection === 'feeds/ipv4') {
-			$group['suppressionCidr'] = 0;
-		}
-		if ($projection !== 'feeds/dnsbl') {
-			$group['whoisConvert'] = FALSE;
-			$group['listClass'] = 'none';
-		}
-		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
-		$group = array_merge($group, $input);
-		$group['feeds'] = array_map(static fn(array $posted): array => array_merge($feed, $posted), $input['feeds'] ?? []);
-		return $group;
+		$ip = $projection !== 'feeds/dnsbl';
+		$feed = ['typed' => FALSE, 'text' => '', 'updateFrequency' => 'Never', 'ownTime' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'preScript' => '', 'postScript' => '',
+			'catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '',
+			'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''];
+		$group = ['action' => 'Disabled'] + ($projection === 'feeds/ipv4' ? ['suppressionCidr' => 0] : []) + ($ip ? ['listClass' => 'none'] : []);
+		$entry = ['kind' => 'feed'] + ($ip ? ['name' => '', 'preScript' => '', 'postScript' => ''] : ['action' => 'deny']);
+		return ['feeds' => array_map(static fn(array $f): array => $f + $feed, $input['feeds']),
+			'groups' => array_map(static fn(array $g): array => ['entries' => array_map(static fn(array $e): array => $e + $entry, $g['entries'])] + $g + $group, $input['groups'])];
 	}
 
 	/**

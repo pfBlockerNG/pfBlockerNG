@@ -33,10 +33,10 @@ final class CoreSettingsBackendTest extends TestCase
 	private const ENTRY = __DIR__ . '/bin/cli_dispatch_entry.php';
 
 	/** The feed projections of a config.xml with no group (issue #3937): every read and write carries them beside `dns`. */
-	private const FEEDS = ['feeds/ipv4' => ['groups' => []], 'feeds/ipv6' => ['groups' => []], 'feeds/dnsbl' => ['groups' => []]];
+	private const FEEDS = ['feeds/ipv4' => ['feeds' => [], 'groups' => []], 'feeds/ipv6' => ['feeds' => [], 'groups' => []], 'feeds/dnsbl' => ['feeds' => [], 'groups' => []]];
 
 	/** The `schedule` projection of a config.xml that holds nothing of it (issue #3941): every field its default, after the feed projections. */
-	private const SCHEDULE = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'groups' => [], 'categoryUpdates' => FALSE,
+	private const SCHEDULE = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'categoryUpdates' => FALSE,
 		'categoryFrequency' => 'Never', 'categoryProviders' => []];
 
 	/** The native field => [registry key, default native, default stored, other native, other stored]: the table the adapter must honour. */
@@ -189,7 +189,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$geoip = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_feeds_geoip_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$policyDnsbl = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_dnsbl_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		// A DNSBL section that holds a key but no global_log_mode is a box saved before the mode: its logging is the legacy VIP response
-		$policyDnsbl['logging'] = $policyDnsbl['blacklistLogging'] = $logging ?? pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), [])['mechanism'];
+		$policyDnsbl['logging'] = $logging ?? pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), [])['mechanism'];
 		return ['dns' => $dns] + self::FEEDS + ['schedule' => self::SCHEDULE, 'ingest' => $ingest, 'policy/ip' => $policyIp, 'feeds/geoip' => $geoip, 'policy/dnsbl' => $policyDnsbl,
 			'extras' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'hooks' => ['rows' => []], 'maintenance' => $maintenance,
 			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],

@@ -159,30 +159,4 @@ final class DnsblGroupInPolicyTest extends TestCase
 		$this->assertCount(1, $result['writes']);
 		$this->assertSame([['Bravo'], ['Alpha', 'Bravo']], self::references($result['disk']));
 	}
-
-	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: bool}> the category the policy uses, the posted form, whether it is refused */
-	public static function categories(): array
-	{
-		return [
-			'the category is deselected'     => ['UT1', ['post' => ['blacklist_selected' => ['other']]], TRUE],
-			'all categories are disabled'    => ['UT1', ['post' => ['blacklist_enable' => 'Disable']], TRUE],
-			'disabled by the auto-submit'    => ['UT1', ['arm' => 'auto', 'post' => ['blacklist_enable' => 'Disable']], TRUE],
-			'the category stays'             => ['UT1', ['post' => ['blacklist_selected' => ['ut1', 'other']]], FALSE],
-			'one no policy uses goes'        => ['Alpha', ['post' => ['blacklist_selected' => ['other']]], FALSE],
-		];
-	}
-
-	#[DataProvider('categories')]
-	public function testACategoryThatAPolicyUsesStaysOn(string $used, array $case, bool $refused): void
-	{
-		$result = $this->worker('blacklist', $used, $case + ['config' => ['installedpackages/pfblockerngblacklist' => ['blacklist_enable' => 'Enable', 'blacklist_lang' => 'EN',
-			'blacklist_selected' => 'ut1', 'blacklist_freq' => 'Never', 'blacklist_logging' => 'default',
-			'item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.invalid/ut1.tgz', 'selected' => 'adult'], ['xml' => 'other', 'title' => 'Other', 'feed' => 'https://example.invalid/other.tgz', 'selected' => '']]]]]);
-		if ($refused) {
-			$this->assertRefused($result, implode("\n", $result['inputErrors']));
-		} else {
-			$this->assertSame([], $result['inputErrors']);
-			$this->assertCount(1, $result['writes']);
-		}
-	}
 }

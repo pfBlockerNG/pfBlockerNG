@@ -206,7 +206,7 @@ final class CrowdsecTriggersTest extends TestCase
 	/** @return iterable<string, array{array<string, string>, bool}> the Sync section, whether the save sends to the peer */
 	public static function syncs(): iterable
 	{
-		yield 'manual, scope policy' => [['varsynconchanges' => 'manual', 'syncscope' => 'policy'], TRUE];
+		yield 'manual, with the settings of the policy sync' => [['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY], TRUE];
 		yield 'manual, scope all, which carries no CrowdSec setting'   => [['varsynconchanges' => 'manual', 'syncscope' => 'all'], FALSE];
 		yield 'manual, scope lists, which carries none either' => [['varsynconchanges' => 'manual', 'syncscope' => 'lists'], FALSE];
 		yield 'auto, which pfSense sends itself' => [['varsynconchanges' => 'auto', 'syncscope' => 'policy'], FALSE];

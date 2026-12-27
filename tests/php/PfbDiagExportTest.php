@@ -54,10 +54,10 @@ final class PfbDiagExportTest extends TestCase
 	private function core(): array
 	{
 		$projections = [
-			'feeds/ipv4' => ['groups' => [['name' => 'PRI1', 'action' => 'Deny_Both', 'customList' => "192.168.7.20 # my private note\n198.51.100.9",
-				'feeds' => [['header' => 'Mine', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://lists.example.net/' . self::SECRET . '/x.txt',
+			'feeds/ipv4' => ['groups' => [['name' => 'PRI1', 'action' => 'Deny_Both']], 'feeds' => [['name' => 'Own', 'text' => "192.168.7.20 # my private note\n198.51.100.9"],
+				['name' => 'Mine', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://lists.example.net/' . self::SECRET . '/x.txt',
 					'credentials' => ['present' => TRUE], 'basicUser' => self::SECRET, 'basicPassword' => self::SECRET, 'credential' => 'acme',
-					'headers' => [['name' => 'X-Api', 'value' => self::SECRET]]]]]]],
+					'headers' => [['name' => 'X-Api', 'value' => self::SECRET]]]]],
 			'policy/clients' => $this->clients(),
 			'ingest' => ['proxyUrl' => 'http://proxy.corp.example:3128', 'proxyUser' => self::SECRET, 'proxyPassword' => ['present' => TRUE],
 				'suppressionCidrV4' => 12, 'selfAddresses' => [['address' => '203.0.113.77'], ['address' => '198.51.200.9']]],
@@ -174,10 +174,34 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame(12, $core['ingest']['suppressionCidrV4']);
 		$this->assertSame('pt-BR', $core['extras']['maxmindLocale']);
 		$this->assertSame(['surprise' => 'REDACTED', 'count' => 7], $core['futures']);
-		$this->assertSame('X-Api', $core['feeds/ipv4']['groups'][0]['feeds'][0]['headers'][0]['name']);
+		$this->assertSame('X-Api', $core['feeds/ipv4']['feeds'][1]['headers'][0]['name']);
 		$this->assertStringContainsString('dot 9.9.9.9 REDACTED', $core['pfbdns']['customServers']);
 		$this->assertStringContainsString('198.51.100.9', (string) $this->value($xml, 'v4suppression'), 'a public address of a list stays');
 		$this->assertStringContainsString('.example.com', (string) $this->value($xml, 'whitelist'));
+	}
+
+	/** Issue #6119: a feed once, and groups whose entries refer to it; what is typed is a list of the user's own. */
+	#[DataProvider('states')]
+	public function testTheStoredFeedsAndGroups(bool $standIns, bool $cdata): void
+	{
+		$x = static fn(string $name, string $value): string => self::xml($name, $value, $cdata);
+		[$id, $typed] = ['aaaaaaaa-1111-4111-8111-111111111111', 'bbbbbbbb-2222-4222-8222-222222222222'];
+		$text = "192.168.7.20 # my private note\nexample.com";
+		$entry = ['kind' => 'country', 'ref' => 'NL_rep', 'enabled' => TRUE, 'name' => 'NL', 'preScript' => '', 'postScript' => ''];
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['initialized' => TRUE, 'revision' => 1, 'projections' => [
+			['resourceId' => 'settings/feeds/ipv4', 'value' => ['feeds' => [['id' => $typed, 'name' => 'Own', 'typed' => TRUE, 'text' => $text]], 'groups' => [['name' => 'PRI1', 'entries' => [$entry]]]]]]]];
+		$xml = $this->export($standIns, $cdata, '<pfsense><installedpackages><pfblockerngfeedsv4><config>' . $x('id', $id) . $x('name', 'Mine')
+			. $x('url', 'https://p.example.net/' . self::SECRET) . '</config><config>' . $x('id', $typed) . $x('name', 'Own') . $x('text', base64_encode($text)) . '</config></pfblockerngfeedsv4>'
+			. '<pfblockernggroupsv4><config>' . $x('aliasname', 'PRI1') . '<item>' . $x('kind', 'feed') . $x('feed', $id) . '</item><item>' . $x('kind', 'country') . $x('code', 'NL_rep')
+			. $x('name', 'NL') . '</item><item>' . $x('kind', 'asn') . $x('asn', 'AS64500') . '</item></config></pfblockernggroupsv4><pfblockernggroupsdnsbl><config><item>'
+			. $x('provider', 'ut1') . $x('category', 'adult') . '</item></config></pfblockernggroupsdnsbl></installedpackages></pfsense>');
+		$this->assertStringNotContainsString(self::SECRET, $xml);
+		$list = $this->value($xml, 'text');
+		$this->assertMatchesRegularExpression($standIns ? "/^192\\.168\\.\\d+\\.\\d+ # REDACTED\nexample\\.com$/" : '/^' . preg_quote($text, '/') . '$/', (string) $list);
+		$names = array_map(fn(int $i): ?string => $this->value($xml, 'name', $i), [0, 1, 2]);
+		$this->assertSame([$id, ['Mine', 'Own', 'NL'], 'feed', $id, 'NL_rep', 'AS64500', 'ut1', 'adult'], [$this->value($xml, 'id'), $names, $this->value($xml, 'kind'),
+			$this->value($xml, 'feed'), $this->value($xml, 'code'), $this->value($xml, 'asn'), $this->value($xml, 'provider'), $this->value($xml, 'category')]);
+		$this->assertSame(['feeds' => [['id' => $typed, 'name' => 'Own', 'typed' => TRUE, 'text' => $list]], 'groups' => [['name' => 'PRI1', 'entries' => [$entry]]]], $this->coreOf($xml)['feeds/ipv4']);
 	}
 
 	public function testStandInsNameNoUserOrDevice(): void

@@ -124,12 +124,11 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 	if ($binary === NULL) {
 		return [gettext('The change could not be checked, so nothing was saved: a pfBlockerNG program is missing. Reinstall the package.')];
 	}
-	$groups = array_map(static fn(array $g): array => ['name' => $g['name'], 'action' => $g['action']], pfb_core_feed_groups('feeds/dnsbl', 'pfb_core_interface_addresses'));
-	$schedule = pfb_policy_category_settings();
+	$groups = array_map(static fn(array $g): array => ['name' => $g['name'], 'action' => $g['action']], pfb_core_shared_feeds('feeds/dnsbl', 'pfb_core_interface_addresses')['groups']);
 	$files = [];
 	foreach ([$now, $wanted] as $clients) {
 		$file = tmpfile();
-		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'schedule' => $schedule, 'policy/clients' => $clients,
+		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'policy/clients' => $clients,
 			'dns' => ['regexCap' => PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On]], JSON_UNESCAPED_UNICODE);
 		if ($file === FALSE || $json === FALSE || fwrite($file, $json) !== strlen($json)) {
 			return [gettext('The change could not be checked, so nothing was saved: there is no room for a temporary file.')];
@@ -165,25 +164,10 @@ function pfb_policy_error_text(string $field, string $message, array $clients): 
 	return "{$text}: {$message}";
 }
 
-/** The Blacklist categories of `schedule`, with no more than which are on. @return array<string, mixed> */
-function pfb_policy_category_settings(): array {
-	$blacklist = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
-	return ['categoryUpdates' => !empty($blacklist['blacklist_enable']) && $blacklist['blacklist_enable'] !== 'Disable',
-		'categoryProviders' => array_values(array_map(static fn(array $p): array => ['id' => $p['id'], 'title' => $p['title'], 'selected' => $p['selected']],
-			pfb_core_schedule_providers($blacklist)))];
-}
-
-/** The DNSBL groups a policy can name, the Blacklist categories last, and whether each is on. @return array<string, bool> */
+/** The DNSBL groups a policy can name, and whether each is on. @return array<string, bool> */
 function pfb_policy_dnsbl_groups(): array {
-	$groups = array_map(static fn(string $action): bool => $action === 'unbound',
-		array_column(pfb_core_feed_groups('feeds/dnsbl', 'pfb_core_interface_addresses'), 'action', 'name'));
-	$categories = pfb_policy_category_settings();
-	foreach ($categories['categoryProviders'] as $provider) {
-		if ($provider['title'] !== '') {
-			$groups[$provider['title']] = !empty($groups[$provider['title']]) || ($categories['categoryUpdates'] && $provider['selected']); // a feed group may have its name
-		}
-	}
-	return $groups;
+	return array_map(static fn(string $action): bool => $action === 'unbound',
+		array_column(pfb_core_shared_feeds('feeds/dnsbl', 'pfb_core_interface_addresses')['groups'], 'action', 'name'));
 }
 
 /**

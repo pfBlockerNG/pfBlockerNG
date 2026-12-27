@@ -9,14 +9,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3941: the settings adapter reads and writes Core's `schedule` projection (the scheduler's inputs: General's schedule, each
- * group's override slot, the Blacklist's updates) in config.xml by merging, never by rewriting:
+ * Issue #3941: the settings adapter reads and writes Core's `schedule` projection (the scheduler's inputs: General's schedule and
+ * the Blacklist's updates) in config.xml by merging, never by rewriting:
  *   - only the config.xml keys whose native value differs from what the read gives are written, in the one write_config() of the
  *     other projections; an unchanged write is a no-op;
- *   - a group or provider is matched by id; one Core leaves out of its list is left as it is, and one that names no group or provider
+ *   - a provider is matched by id; one Core leaves out of its list is left as it is, and one that names no provider
  *     of config.xml is invalid_argument naming the field, changing nothing: Core cannot create them here;
- *   - a provider's `selected` adds its id to blacklist_selected (appended) or removes it, keeping the order of the others;
- *   - a group the feed projections delete in the same write is not patched.
+ *   - a provider's `selected` adds its id to blacklist_selected (appended) or removes it, keeping the order of the others.
  */
 #[CoversFunction('pfb_core_settings_backend')]
 #[CoversFunction('pfb_core_settings_request_refusal')]
@@ -27,9 +26,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	use ConfigXmlDiskTrait;
 
 	private const GEN = 'installedpackages/pfblockerng/config/0';
-	private const V4 = 'installedpackages/pfblockernglistsv4/config';
-	private const V6 = 'installedpackages/pfblockernglistsv6/config';
-	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
 	private const BLACKLIST = 'installedpackages/pfblockerngblacklist';
 	private const MESSAGE = '[pfBlockerNG] pfBlockerNG Core saved the settings';
 
@@ -63,21 +59,11 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** A group as the Groups editor stores it: keys no schedule field maps to beside the override and its slot. */
-	private static function group(string $name, array $extra = []): array
-	{
-		return $extra + ['aliasname' => $name, 'description' => 'kept', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'schedule_override' => '',
-			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => "https://example.org/{$name}.txt", 'header' => "{$name}_f"]]];
-	}
-
-	/** config.xml: the groups of the three types and a Blacklist whose provider ut1 and ut2 are selected, in that order of the list. */
+	/** config.xml: General's schedule and a Blacklist whose provider ut1 and ut2 are selected, in that order of the list. */
 	private function arrange(array $over = []): void
 	{
 		$sections = $over + [
 			self::GEN => ['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '3', 'pfb_schedule_hour' => '2', 'pfb_schedule_minute' => '15'],
-			self::V4 => [self::group('A', ['schedule_override' => 'on', 'schedule_weekday' => '5', 'schedule_hour' => '13', 'schedule_minute' => '45']), self::group('B')],
-			self::V6 => [self::group('Six')],
-			self::DNSBL => [self::group('Ads', ['action' => 'unbound', 'cron' => 'Weekly'])],
 			self::BLACKLIST => ['blacklist_enable' => 'Enable', 'blacklist_freq' => 'EveryDay', 'blacklist_selected' => 'ut2,ut1', 'blacklist_lang' => 'EN', 'item' => [
 				['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult', 'size' => '1'],
 				['xml' => 'ut2', 'title' => 'UT2', 'feed' => 'https://example.org/ut2', 'selected' => 'phishing'],
@@ -165,17 +151,11 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events', 'spoa', 'credentials', 'policy/clients'], array_keys($read['settings']));
 		$this->assertSame([
 			'scheduledUpdates' => TRUE, 'weekday' => 3, 'hour' => 2, 'minute' => 15,
-			'groups' => [
-				['id' => 'ipv4/A', 'override' => TRUE, 'weekday' => 5, 'hour' => 13, 'minute' => 45],
-				['id' => 'ipv4/B', 'override' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0],
-				['id' => 'ipv6/Six', 'override' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0],
-				['id' => 'dnsbl/Ads', 'override' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0],
-			],
 			'categoryUpdates' => TRUE, 'categoryFrequency' => 'EveryDay',
 			'categoryProviders' => [
-				['id' => 'ut1', 'selected' => TRUE, 'categories' => 'adult', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'username' => '', 'password' => ''],
-				['id' => 'ut2', 'selected' => TRUE, 'categories' => 'phishing', 'title' => 'UT2', 'feed' => 'https://example.org/ut2', 'username' => '', 'password' => ''],
-				['id' => 'ut3', 'selected' => FALSE, 'categories' => '', 'title' => 'UT3', 'feed' => 'https://example.org/ut3', 'username' => '', 'password' => ''],
+				['id' => 'ut1', 'selected' => TRUE, 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'username' => '', 'password' => ''],
+				['id' => 'ut2', 'selected' => TRUE, 'title' => 'UT2', 'feed' => 'https://example.org/ut2', 'username' => '', 'password' => ''],
+				['id' => 'ut3', 'selected' => FALSE, 'title' => 'UT3', 'feed' => 'https://example.org/ut3', 'username' => '', 'password' => ''],
 			],
 		], $read['settings']['schedule'], 'the Shallalist provider is not projected');
 		foreach ([['weekday', 4], ['scheduledUpdates', FALSE], ['categoryFrequency', 'Weekly']] as [$field, $value]) {
@@ -192,7 +172,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	{
 		$this->arrange([self::BLACKLIST => ['item' => [
 			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult'],
-			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'other'],
+			['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/second', 'selected' => 'other'],
 			['xml' => 'a,b', 'title' => 'Comma', 'feed' => 'https://example.org/c', 'selected' => ''],
 			['xml' => '0', 'title' => 'Zero', 'feed' => 'https://example.org/z', 'selected' => ''],
 			['xml' => 'markup', 'title' => 'Markup', 'feed' => 'https://example.org/m', 'selected' => 'a<b'],
@@ -208,9 +188,9 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 
 		$providers = $this->read()['settings']['schedule']['categoryProviders'];
 
-		$this->assertSame(['ut1', 'ut4', 'format'], array_column($providers, 'id'),
+		$this->assertSame(['ut1', 'markup', 'ut4', 'format'], array_column($providers, 'id'),
 			'a title, feed, username or password holding a control character, a BOM or invalid UTF-8 leaves its provider out; the GUI\'s format and private-use characters do not (#1723)');
-		$this->assertSame('adult', $providers[0]['categories'], 'the first of a repeated id');
+		$this->assertSame('https://example.org/ut1', $providers[0]['feed'], 'the first of a repeated id');
 	}
 
 	// ----- the write -----
@@ -228,8 +208,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 
 	public function testAStoredValueTheReadNormalizesStaysUntilCoreChangesIt(): void
 	{
-		$this->arrange([self::V4 => [self::group('A', ['schedule_override' => 'on', 'schedule_weekday' => '8', 'schedule_hour' => '05', 'schedule_minute' => '20'])],
-			self::GEN => ['pfb_schedule_weekday' => 'x']]);
+		$this->arrange([self::GEN => ['pfb_schedule_weekday' => 'x']]);
 		$before = $GLOBALS['config'];
 
 		$reply = $this->writeSchedule(static fn(array $s): array => $s);
@@ -278,98 +257,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertWrittenOnly([self::GEN . '/pfb_scheduled_feed_updates' => ['', 'on']], $before, $reply);
 	}
 
-	public function testAGroupsSlotAndOverrideReachItsKeysOnly(): void
-	{
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static function (array $s): array {
-			$s['groups'][1] = ['id' => 'ipv4/B', 'override' => TRUE, 'weekday' => 1, 'hour' => 23, 'minute' => 30];
-			$s['groups'][0]['override'] = FALSE;
-			return $s;
-		});
-
-		$this->assertWrittenOnly([
-			self::V4 . '/0/schedule_override' => ['on', ''],
-			self::V4 . '/1/schedule_override' => ['', 'on'],
-			self::V4 . '/1/schedule_weekday' => [NULL, '1'],
-			self::V4 . '/1/schedule_hour' => [NULL, '23'],
-			self::V4 . '/1/schedule_minute' => [NULL, '30'],
-		], $before, $reply);
-	}
-
-	public function testAGroupsSlotChangesWithoutTouchingItsOverride(): void
-	{
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static function (array $s): array {
-			$s['groups'][3]['hour'] = 6;
-			$s['groups'][0]['minute'] = 0;
-			return $s;
-		});
-
-		$this->assertWrittenOnly([self::V4 . '/0/schedule_minute' => ['45', '0'], self::DNSBL . '/0/schedule_hour' => [NULL, '6']], $before, $reply);
-	}
-
-	public function testAGroupLeftOutOfTheListIsLeftAsItIs(): void
-	{
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static function (array $s): array {
-			$s['groups'] = [['id' => 'ipv6/Six', 'override' => TRUE, 'weekday' => 2, 'hour' => 2, 'minute' => 15]];
-			return $s;
-		});
-
-		$this->assertWrittenOnly([
-			self::V6 . '/0/schedule_override' => ['', 'on'], self::V6 . '/0/schedule_weekday' => [NULL, '2'],
-			self::V6 . '/0/schedule_hour' => [NULL, '2'], self::V6 . '/0/schedule_minute' => [NULL, '15'],
-		], $before, $reply);
-		$this->assertSame('on', config_get_path(self::V4 . '/0/schedule_override'), 'ipv4/A, left out of the list, keeps its override');
-	}
-
-	/** @return array<string, array{0: string}> */
-	public static function unknownGroupIds(): array
-	{
-		return [
-			'a group of no section'          => ['ipv4/Nope'],
-			'the right name in another type' => ['dnsbl/B'],
-			'a name too long for an IP group, which does not project' => ['ipv4/ABCDEFGHIJKLMNOPQRSTUVWXY'],
-		];
-	}
-
-	#[DataProvider('unknownGroupIds')]
-	public function testAGroupThatNamesNoGroupIsRefusedAndNothingIsWritten(string $id): void
-	{
-		config_set_path(self::V4, array_merge(config_get_path(self::V4), [self::group('ABCDEFGHIJKLMNOPQRSTUVWXY')]));
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static function (array $s) use ($id): array {
-			$s['groups'][] = ['id' => $id, 'override' => TRUE, 'weekday' => 1, 'hour' => 1, 'minute' => 0];
-			return $s;
-		});
-
-		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertContains('schedule.groups[4].id', array_column($reply['error']['fieldErrors'] ?? [], 'field'), json_encode($reply));
-		$this->assertNothingWritten($before, 'a group config.xml does not hold');
-	}
-
-	public function testAGroupTheFeedProjectionDeletesIsNotPatchedAndOneItKeepsIs(): void
-	{
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'] = [$settings['feeds/ipv4']['groups'][1]];	// Core deletes ipv4/A
-		$settings['schedule']['groups'][0]['weekday'] = 2;	// and still lists it
-		$settings['schedule']['groups'][1]['override'] = TRUE;	// ipv4/B, which stays
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
-		$this->assertSame(['B'], array_column(config_get_path(self::V4), 'aliasname'), 'ipv4/A is deleted');
-		$this->assertSame('on', config_get_path(self::V4 . '/0/schedule_override'), 'ipv4/B takes its override on top of the feed merge');
-		$this->assertSame($this->disk, $GLOBALS['config']);
-		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config()');
-	}
-
 	public function testProviderSelectionAddsAndRemovesItsIdKeepingTheOrderOfTheOthers(): void
 	{
 		$before = $GLOBALS['config'];
@@ -402,18 +289,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 			return $s;
 		});
 		$this->assertWrittenOnly([self::BLACKLIST . '/blacklist_selected' => ['ut1', '']], $before, $reply);
-	}
-
-	public function testAProvidersCategoriesReachItsItemOnly(): void
-	{
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static function (array $s): array {
-			$s['categoryProviders'][2]['categories'] = 'adult,porn';
-			return $s;
-		});
-
-		$this->assertWrittenOnly([self::BLACKLIST . '/item/2/selected' => ['', 'adult,porn']], $before, $reply);
 	}
 
 	public function testAProvidersUsernameAndPasswordReachItsItemOnly(): void
@@ -463,7 +338,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$before = $GLOBALS['config'];
 
 		$reply = $this->writeSchedule(static function (array $s) use ($id): array {
-			$s['categoryProviders'][] = ['id' => $id, 'selected' => TRUE, 'categories' => 'adult'];
+			$s['categoryProviders'][] = ['id' => $id, 'selected' => TRUE];
 			return $s;
 		});
 
@@ -478,104 +353,12 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 
 		$reply = $this->writeSchedule(static function (array $s): array {
 			$s['minute'] = 20;
-			$s['groups'][0]['minute'] = 10;
 			return $s;
 		});
 
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertEqualsCanonicalizing(['schedule.minute', 'schedule.groups[0].minute'], array_column($reply['error']['fieldErrors'] ?? [], 'field'), json_encode($reply));
+		$this->assertSame(['schedule.minute'], array_column($reply['error']['fieldErrors'] ?? [], 'field'), json_encode($reply));
 		$this->assertNothingWritten($before, 'a minute off the quarter hour');
-	}
-
-	// ----- an override keeps a whole slot (Core's schedule model rejects an override on with a partial one) -----
-
-	/** @return array<string, array{0: int, 1: int, 2: int}> */
-	public static function slots(): array
-	{
-		return ['3/0/0' => [3, 0, 0], '7/0/0, the default' => [7, 0, 0], '1/23/45' => [1, 23, 45]];
-	}
-
-	/** The override slot of group $index as the next read answers it: what Core builds its schedule model from. @return array<string, mixed> */
-	private function readSlot(int $index): array
-	{
-		return array_intersect_key($this->read()['settings']['schedule']['groups'][$index], array_flip(['id', 'override', 'weekday', 'hour', 'minute']));
-	}
-
-	#[DataProvider('slots')]
-	public function testAnOverrideTurnedOnOnAGroupWithNoStoredSlotReadsBackWithThatSlot(int $weekday, int $hour, int $minute): void
-	{
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static function (array $s) use ($weekday, $hour, $minute): array {
-			$s['groups'][1] = ['id' => 'ipv4/B', 'override' => TRUE, 'weekday' => $weekday, 'hour' => $hour, 'minute' => $minute];
-			return $s;
-		});
-
-		$this->assertWrittenOnly([
-			self::V4 . '/1/schedule_override' => ['', 'on'],
-			self::V4 . '/1/schedule_weekday' => [NULL, (string) $weekday],
-			self::V4 . '/1/schedule_hour' => [NULL, (string) $hour],
-			self::V4 . '/1/schedule_minute' => [NULL, (string) $minute],
-		], $before, $reply);
-		$this->assertSame(['id' => 'ipv4/B', 'override' => TRUE, 'weekday' => $weekday, 'hour' => $hour, 'minute' => $minute], $this->readSlot(1),
-			'the next read answers the override with the slot Core wrote');
-	}
-
-	public function testChangingOneFieldOfAnOverrideWritesTheWholeSlotAndRepairsAPartialOne(): void
-	{
-		$this->arrange([self::V4 => [self::group('A', ['schedule_override' => 'on', 'schedule_weekday' => '5'])]]);
-		$before = $GLOBALS['config'];
-		$this->assertSame(['weekday' => 5, 'hour' => 0, 'minute' => 0],
-			array_intersect_key($this->read()['settings']['schedule']['groups'][0], array_flip(['weekday', 'hour', 'minute'])), 'a stored partial slot reads with defaults');
-
-		$reply = $this->writeSchedule(static function (array $s): array {
-			$s['groups'][0]['hour'] = 6;
-			return $s;
-		});
-
-		$this->assertWrittenOnly([self::V4 . '/0/schedule_hour' => [NULL, '6'], self::V4 . '/0/schedule_minute' => [NULL, '0']], $before, $reply);
-		$this->assertSame(['id' => 'ipv4/A', 'override' => TRUE, 'weekday' => 5, 'hour' => 6, 'minute' => 0], $this->readSlot(0));
-	}
-
-	public function testAnOverrideThatDoesNotChangeIsLeftWithItsStoredSlotWhateverItIs(): void
-	{
-		$this->arrange([self::V4 => [self::group('A', ['schedule_override' => 'on', 'schedule_weekday' => '5'])]]);
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writeSchedule(static fn(array $s): array => $s);
-
-		$this->assertSame(['version' => 1, 'revision' => $this->read()['revision']], $reply);
-		$this->assertNothingWritten($before, 'a group that did not change');
-	}
-
-	// ----- a group name that three types hold -----
-
-	/** @return array<string, array{0: string, 1: string}> */
-	public static function families(): array
-	{
-		return ['ipv4' => ['ipv4', self::V4], 'ipv6' => ['ipv6', self::V6], 'dnsbl' => ['dnsbl', self::DNSBL]];
-	}
-
-	#[DataProvider('families')]
-	public function testAGroupNameThatAllThreeTypesHoldIsPatchedInTheTypeItsIdNames(string $type, string $path): void
-	{
-		$this->arrange([self::V4 => [self::group('X')], self::V6 => [self::group('X')], self::DNSBL => [self::group('X', ['action' => 'unbound'])]]);
-		$before = $GLOBALS['config'];
-		$this->assertSame(['ipv4/X', 'ipv6/X', 'dnsbl/X'], array_column($this->read()['settings']['schedule']['groups'], 'id'));
-
-		$reply = $this->writeSchedule(static function (array $s) use ($type): array {
-			foreach ($s['groups'] as $i => $group) {
-				if ($group['id'] === "{$type}/X") {
-					$s['groups'][$i] = ['id' => "{$type}/X", 'override' => TRUE, 'weekday' => 2, 'hour' => 3, 'minute' => 15];
-				}
-			}
-			return $s;
-		});
-
-		$this->assertWrittenOnly([
-			"{$path}/0/schedule_override" => ['', 'on'], "{$path}/0/schedule_weekday" => [NULL, '2'],
-			"{$path}/0/schedule_hour" => [NULL, '3'], "{$path}/0/schedule_minute" => [NULL, '15'],
-		], $before, $reply);
 	}
 
 	// ----- what the read normalizes -----
@@ -648,32 +431,28 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertWrittenOnly([self::BLACKLIST . '/blacklist_enable' => [NULL, 'Enable']], $before, $reply);
 	}
 
-	public function testAnOddOverrideTokenReadsAsNoOverrideAndADailyFrequencyAsNever(): void
+	public function testADailyFrequencyReadsAsNever(): void
 	{
-		$this->arrange([self::V4 => [self::group('A', ['schedule_override' => 'yes', 'schedule_weekday' => '1', 'schedule_hour' => '1', 'schedule_minute' => '0'])],
-			self::BLACKLIST => array_merge(self::blacklist('Enable'), ['blacklist_freq' => 'Daily'])]);
+		$this->arrange([self::BLACKLIST => array_merge(self::blacklist('Enable'), ['blacklist_freq' => 'Daily'])]);
 
 		$schedule = $this->read()['settings']['schedule'];
 
-		$this->assertSame(['id' => 'ipv4/A', 'override' => FALSE, 'weekday' => 1, 'hour' => 1, 'minute' => 0], $schedule['groups'][0]);
 		$this->assertSame('Never', $schedule['categoryFrequency']);
 	}
 
 	// ----- the functions work from the current schedule they are given -----
 
-	public function testTheFaultsKnowTheGroupsAndProvidersOfTheCurrentScheduleTheyAreGiven(): void
+	public function testTheFaultsKnowTheProvidersOfTheCurrentScheduleTheyAreGiven(): void
 	{
 		$current = $this->read()['settings']['schedule'];
 		$value = $current;
-		$value['groups'][] = ['id' => 'ipv4/OnlyInCurrent', 'override' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0];
-		$value['categoryProviders'][] = ['id' => 'only', 'selected' => FALSE, 'categories' => '', 'title' => 'Only', 'feed' => 'https://example.org/only',
+		$value['categoryProviders'][] = ['id' => 'only', 'selected' => FALSE, 'title' => 'Only', 'feed' => 'https://example.org/only',
 			'username' => '', 'password' => ''];
 		$known = $current;
-		$known['groups'][] = $value['groups'][4];
 		$known['categoryProviders'][] = $value['categoryProviders'][3];
 
 		$this->assertSame([], pfb_core_schedule_faults($value, $known), 'the ids of the given current schedule are the ones that exist');
-		$this->assertSame(['schedule.groups[4].id', 'schedule.categoryProviders[3].id'], array_column(pfb_core_schedule_faults($value, $current), 'field'),
+		$this->assertSame(['schedule.categoryProviders[3].id'], array_column(pfb_core_schedule_faults($value, $current), 'field'),
 			'an id the given current schedule lacks is refused');
 	}
 

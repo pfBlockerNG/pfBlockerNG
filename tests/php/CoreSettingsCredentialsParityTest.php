@@ -12,16 +12,17 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * Issue #4983: the settings adapter's read-only `credentials` projection and the feed fields that use a credential set, held to the
  * parity fixture tests/core/fixtures/settings_credentials_parity.json, which go/pfb_core/settings passes too.
  *   - `sets`: the sets config.xml holds (`stored`) and what the adapter answers for them (`native`).
- *   - `rows`: a group's stored row and the feed the adapter answers for it (NULL: the row does not project).
+ *   - `rows`: a stored feed and what the adapter answers for it (NULL: the feed does not project).
  *   - `feeds`: a native feed and whether a write may hold it.
  */
 #[CoversFunction('pfb_core_credentials_settings')]
 #[CoversFunction('pfb_core_feed_credential_fault')]
-#[CoversFunction('pfb_core_feed_group_patch')]
+#[CoversFunction('pfb_core_shared_feeds_merge')]
 final class CoreSettingsCredentialsParityTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_credentials_parity.json';
 	private const SETS = 'installedpackages/pfblockerngcredentials/config';
+	private const FEEDS = 'installedpackages/pfblockerngfeedsv4/config';
 	private const GROUPS = 'installedpackages/pfblockernglistsv4/config';
 
 	private array $priorConfig;
@@ -101,43 +102,44 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 	#[DataProvider('rows')]
 	public function testTheAdapterReadsTheFixturesRow(array $case): void
 	{
-		config_set_path(self::GROUPS, [['aliasname' => 'G', 'row' => [$case['stored']]]]);
+		config_set_path(self::FEEDS, [$case['stored']]);
 
-		$this->assertSame($case['native'] === NULL ? [] : [$case['native']], $this->read()['settings']['feeds/ipv4']['groups'][0]['feeds']);
+		$this->assertSame($case['native'] === NULL ? [] : [$case['native']], $this->read()['settings']['feeds/ipv4']['feeds']);
 	}
 
 	/** @param array<string, mixed> $case */
 	#[DataProvider('feeds')]
 	public function testTheAdapterGivesTheFixturesVerdictOnAFeed(array $case): void
 	{
-		$faults = pfb_core_feed_faults($case['feed'], 'ipv4', 'f');
-		$this->assertSame($case['valid'], $faults === [], json_encode($faults));
+		foreach ([[], [$case['feed']['id'] => TRUE]] as $on) {
+			$faults = pfb_shared_feed_faults($case['feed'], 'ipv4', 'f', static fn(): array => [], $on);
+			$this->assertSame($case['valid'], $faults === [], json_encode($faults));
+		}
 	}
 
-	/** A write stores a feed's credential fields in its row, and a later one that takes the set away clears them. */
+	/** A write stores a feed's credential fields, and a later one that takes the set away clears them. */
 	public function testAWriteStoresAndClearsAFeedsCredentialFields(): void
 	{
-		config_set_path(self::GROUPS, [['aliasname' => 'G', 'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => 'F', 'own' => 'x']]]]);
+		$feed = ['id' => '00000001-1111-4111-8111-000000000001', 'name' => 'F', 'format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'cron' => 'Never', 'own' => 'x'];
+		config_set_path(self::FEEDS, [$feed]);
 		$write = function (array $fields): void {
 			$read = $this->read();
 			$settings = $read['settings'];
-			$settings['feeds/ipv4']['groups'][0]['feeds'][0] = array_replace($settings['feeds/ipv4']['groups'][0]['feeds'][0], $fields);
+			$settings['feeds/ipv4']['feeds'][0] = array_replace($settings['feeds/ipv4']['feeds'][0], $fields);
 			$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
 			$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
 			$this->assertSame($settings['feeds/ipv4'], $this->read()['settings']['feeds/ipv4'], 'what was written reads back');
 		};
-		$row = static fn(): array => config_get_path(self::GROUPS . '/0/row/0');
+		$row = static fn(): array => config_get_path(self::FEEDS . '/0');
 
 		$write(['credential' => 's', 'basicUser' => 'username', 'basicPassword' => 'password', 'headers' => [['name' => 'X-Key', 'value' => '{key}']]]);
-		$this->assertSame(['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => 'F', 'own' => 'x', 'credential' => 's',
-			'basic_user' => 'username', 'basic_password' => 'password', 'headers' => ['item' => [['name' => 'X-Key', 'value' => '{key}']]]], $row());
+		$this->assertSame($feed + ['credential' => 's', 'basic_user' => 'username', 'basic_password' => 'password', 'headers' => ['item' => [['name' => 'X-Key', 'value' => '{key}']]]], $row());
 
 		$write(['credential' => '0', 'basicUser' => '0', 'basicPassword' => '0', 'headers' => []]);
-		$this->assertSame(['0', '0', '0', ''], [$row()['credential'], $row()['basic_user'], $row()['basic_password'], $row()['headers']], '0 is a name like any other');
+		$this->assertSame($feed + ['credential' => '0', 'basic_user' => '0', 'basic_password' => '0'], $row(), '0 is a name like any other');
 
 		$write(['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []]);
-		$this->assertSame(['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => 'F', 'own' => 'x', 'credential' => '',
-			'basic_user' => '', 'basic_password' => '', 'headers' => ''], $row());
+		$this->assertSame($feed, $row());
 	}
 
 	/** A value that is not UTF-8 reads as none: one such byte would leave the whole reply without its JSON. */

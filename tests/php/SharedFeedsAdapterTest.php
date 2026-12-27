@@ -235,10 +235,17 @@ final class SharedFeedsAdapterTest extends TestCase
 		$this->assertSame([self::A, 'NL'], array_column(self::read('ipv4')['groups'][0]['entries'], 'ref'));
 	}
 
-	#[TestWith([''])]
+	/** Core cleans a name (issue #3977), and leaves a stored one alone that is reserved now (issue #4593). */
 	#[TestWith(['A B'])]
+	#[TestWith(['Europe'])]
+	public function testAGroupNameThatIsNoneTodayIsGivenAsStored(string $name): void
+	{
+		self::store('ipv4', [], [self::group('First', []), self::group($name, [])]);
+		$this->assertSame(['First', $name], array_column(self::read('ipv4')['groups'], 'name'));
+	}
+
+	#[TestWith([''])]
 	#[TestWith(['First'])]
-	#[TestWith(['DNSBLIP'])]
 	#[TestWith(['A234567890123456789012345'])]
 	public function testAGroupThatCoreCannotUseIsLeftOut(string $name): void
 	{
@@ -319,6 +326,30 @@ final class SharedFeedsAdapterTest extends TestCase
 		$this->assertSame([''], array_column(config_get_path('installedpackages/pfblockernggroupsv4/config'), 'aliasname'));
 	}
 
+	/** The second feed with an ID or a name never reaches Core; the first one's ID and name are still its own. */
+	#[TestWith([['id' => self::A, 'name' => 'Other']])]
+	#[TestWith([['id' => self::B, 'name' => 'A']])]
+	public function testASaveWhileAFeedIsStoredTwice(array $second): void
+	{
+		self::store('ipv4', [self::feed(self::A, 'A'), $second + self::feed(self::B, 'B')], [self::group('G', [self::ref(self::A)])]);
+		$wanted = self::wire(self::read('ipv4'));
+		$wanted['groups'][0]['suppressionCidr'] = 24;
+		$this->save('ipv4', $wanted);
+		$this->assertSame($second, array_intersect_key(config_get_path('installedpackages/pfblockerngfeedsv4/config/1'), $second), 'the second one stays');
+	}
+
+	/** Core names each group whose name it cleaned, with '' for one it left out: that one stays as it is, and so do its cells. */
+	public function testGroupsThatCoreCleaned(): void
+	{
+		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('A B', [self::ref(self::A)], ['description' => 'kept']), self::group('!!', [], ['description' => 'left']), self::group('-5', [])]);
+		$wanted = self::wire(self::read('ipv4'));
+		$wanted['groups'] = [['name' => 'AB'] + $wanted['groups'][0], ['name' => '5'] + $wanted['groups'][2]];
+		$this->assertSame([], pfb_core_shared_feeds_faults($wanted, 'feeds/ipv4', self::interfaces()));
+		$merged = pfb_core_shared_feeds_merge('feeds/ipv4', $wanted, self::interfaces(), json_decode('{"A B": "AB", "!!": "", "-5": "5"}', TRUE));
+		$this->assertSame([['AB', 'kept'], ['!!', 'left'], ['5', NULL]],
+			array_map(static fn(array $g): array => [$g['aliasname'], $g['description'] ?? NULL], $merged['installedpackages/pfblockernggroupsv4/config']));
+	}
+
 	/** Core cannot store a feed's list class, so a value of its own is not taken for a change. */
 	public function testTheListClassIsNeverStored(): void
 	{
@@ -357,8 +388,8 @@ final class SharedFeedsAdapterTest extends TestCase
 			'a time that is no quarter hour' => ['feeds[0].minute', $feed(['minute' => 7])],
 			'a stored feed that Core does not have, by its ID' => ['feeds[0].id', $feed(['id' => self::B])],
 			'the same, by its name'          => ['feeds[0].name', $feed(['name' => 'Hidden'])],
-			'the same, for a group'          => ['groups[0].name', static function (array $w): array {
-				$w['groups'][0]['name'] = 'Hidden group';
+			'a group name that is no word'   => ['groups[0].name', static function (array $w): array {
+				$w['groups'][0]['name'] = 'A B';
 				return $w;
 			}],
 			'an entry of a feed that is not there' => ['groups[0].entries[0].ref', $entry(['ref' => self::C])],
@@ -372,7 +403,7 @@ final class SharedFeedsAdapterTest extends TestCase
 	public function testASaveThatIsRefused(string $field, Closure $change): void
 	{
 		self::store('ipv4', [self::feed(self::A, 'A'), self::feed(self::D, 'Draft', ['url' => '']), self::feed(self::B, 'Hidden', ['srcint' => 'em9'])],
-			[self::group('G', [self::ref(self::A), self::ref(self::D, ['state' => 'Disabled'])]), self::group('Hidden group', [])]);
+			[self::group('G', [self::ref(self::A), self::ref(self::D, ['state' => 'Disabled'])])]);
 		$wanted = self::wire(self::read('ipv4'));
 		$this->assertSame([], pfb_core_shared_feeds_faults($wanted, 'feeds/ipv4', self::interfaces()));
 		$this->assertContains("feeds/ipv4.{$field}", array_column(pfb_core_shared_feeds_faults($change($wanted), 'feeds/ipv4', self::interfaces()), 'field'));

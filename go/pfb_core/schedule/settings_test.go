@@ -11,23 +11,16 @@ import (
 )
 
 // The schedule projection's parity fixture (issue #3941), tests/core/fixtures/settings_schedule_parity.json, frozen against
-// today's PHP by tests/php/CoreSettingsScheduleParityTest.php. A case holds the config.xml sections, the projection values
-// the adapter reads from them, and the model PHP's pfb_schedule_runtime_config() computed from them (null: PHP rejected the
-// config), frozen when that function was removed (#4614, after the tick retired in #4599). Core builds its model from the projections: it must be
+// today's PHP by tests/php/CoreSettingsScheduleParityTest.php. A case holds the config.xml sections, which only the PHP
+// test reads, the projection values the adapter reads from them, and the model PHP's pfb_schedule_runtime_config() computed from the
+// configuration (null: PHP rejected it), frozen when that function was removed (#4614), each entry under its feed's ID since #6119. Core builds its model from the projections: it must be
 // that model, config_hash included.
 type settingsFixtureCase struct {
-	ID          string `json:"id"`
-	Description string `json:"description"`
-	Config      struct {
-		Gen       map[string]any `json:"gen"`
-		IPv4      []any          `json:"ipv4"`
-		IPv6      []any          `json:"ipv6"`
-		DNSBL     []any          `json:"dnsbl"`
-		Blacklist map[string]any `json:"blacklist"`
-	} `json:"config"`
-	Schedule map[string]any            `json:"schedule"`
-	Feeds    map[string]map[string]any `json:"feeds"`
-	Model    *struct {
+	ID          string                    `json:"id"`
+	Description string                    `json:"description"`
+	Schedule    map[string]any            `json:"schedule"`
+	Feeds       map[string]map[string]any `json:"feeds"`
+	Model       *struct {
 		ConfigHash string   `json:"config_hash"`
 		Scheduled  bool     `json:"scheduled"`
 		Default    Schedule `json:"default"`
@@ -55,54 +48,22 @@ func loadSettingsFixture(t *testing.T) []settingsFixtureCase {
 	return doc.Cases
 }
 
-// runtimeModelOfConfig is RuntimeModel and BlacklistExtra over the case's config.xml sections, with the registry's defaults
-// (on, Sunday 00:00) for the General keys it leaves out, as pfb_schedule_runtime_config() read them.
-func (c settingsFixtureCase) runtimeModelOfConfig(t *testing.T) (Model, error) {
-	t.Helper()
-	general := map[string]any{"pfb_scheduled_feed_updates": "on", "pfb_schedule_weekday": "7", "pfb_schedule_hour": "0", "pfb_schedule_minute": "0"}
-	for k, v := range c.Config.Gen {
-		general[k] = v
-	}
-	list := func(groups []any) any {
-		if groups == nil {
-			return []any{}
-		}
-		return groups
-	}
-	sections := map[string]any{"ipv4": list(c.Config.IPv4), "ipv6": list(c.Config.IPv6), "dnsbl": list(c.Config.DNSBL)}
-	bl, err := BlacklistExtra(c.Config.Blacklist)
-	if err != nil {
-		t.Fatalf("%s: %v", c.ID, err)
-	}
-	return RuntimeModel(general, sections, &Extras{DCC: true, BL: bl})
-}
-
 func TestModelFromSettingsIsTheFrozenModelOnEveryFixtureCase(t *testing.T) {
 	for _, c := range loadSettingsFixture(t) {
 		t.Run(c.ID, func(t *testing.T) {
-			viaConfig, configErr := c.runtimeModelOfConfig(t)
 			got, err := ModelFromSettings(c.Schedule, c.Feeds)
 			if err != nil {
 				t.Fatalf("%s\nModelFromSettings: %v", c.Description, err)
 			}
 			if c.Model == nil {
 				// PHP rejected the whole config; the projections carry what the adapter reads, so Core has a model of them
-				if configErr == nil {
-					t.Fatalf("%s\nRuntimeModel accepts a config PHP rejected", c.Description)
-				}
 				slot := Schedule{Weekday: int(c.Schedule["weekday"].(float64)), Hour: int(c.Schedule["hour"].(float64)), Minute: int(c.Schedule["minute"].(float64))}
 				if got.Default != slot {
 					t.Errorf("%s\ndefault slot %+v, want what the projection reads: %+v", c.Description, got.Default, slot)
 				}
 				return
 			}
-			if configErr != nil {
-				t.Fatalf("%s\nRuntimeModel rejects the config: %v", c.Description, configErr)
-			}
 			want := Model{ConfigHash: c.Model.ConfigHash, Scheduled: c.Model.Scheduled, Default: c.Model.Default, Entries: c.Model.Entries}
-			if !reflect.DeepEqual(viaConfig, want) {
-				t.Errorf("%s\nRuntimeModel of the config\n %+v\nfrozen PHP model\n %+v", c.Description, viaConfig, want)
-			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("%s\nModelFromSettings\n %+v\nfrozen PHP model\n %+v", c.Description, got, want)
 			}

@@ -58,7 +58,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'pfctl' => 'true'] + $this->priorPfb; // it lists no table
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['config'] = ['schedules' => ['schedule' => [['name' => 'School']]]];
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'Ads', 'action' => 'unbound'], ['aliasname' => 'Off', 'action' => 'Disabled']]);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'Ads', 'action' => 'unbound'], ['aliasname' => 'Off', 'action' => 'Disabled']]);
 		config_set_path('installedpackages/pfblockerngblacklist', ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'ut1',
 			'item' => [['title' => 'UT1', 'xml' => 'ut1', 'feed' => 'https://example.com/b.tgz', 'selected' => 'ut1_adult', 'password' => 's3cret']]]);
 		$this->core(0, []);
@@ -262,7 +262,6 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame('Evening', $this->given('after')['policy/clients']['policies'][0]['name']);
 		$this->assertSame($id, $this->given('after')['policy/clients']['userGroups'][0]['id']);
 		$this->assertEquals([['name' => 'Ads', 'action' => 'unbound'], ['name' => 'Off', 'action' => 'Disabled']], $this->given('after')['feeds/dnsbl']['groups']);
-		$this->assertEquals(['categoryUpdates' => TRUE, 'categoryProviders' => [['id' => 'ut1', 'title' => 'UT1', 'selected' => TRUE]]], $this->given('after')['schedule']);
 		$this->assertStringNotContainsString('s3cret', (string) file_get_contents("{$this->dir}/after"));
 	}
 
@@ -425,22 +424,10 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame('The Group Policy was removed by another save, so nothing was saved.', pfb_policy_move('gone', 1, $this->coreDir()), 'the list has no form to save again');
 	}
 
-	/** The groups a policy can name are the DNSBL groups and the Blacklist categories, and whether each is on. */
+	/** The groups a policy can name, and whether each is on: a category is an entry of a group (issue #6102). */
 	public function testTheDnsblGroupsAPolicyCanName(): void
 	{
-		$this->assertSame(['Ads' => TRUE, 'Off' => FALSE, 'UT1' => TRUE], pfb_policy_dnsbl_groups());
-		config_set_path('installedpackages/pfblockerngblacklist/blacklist_enable', 'Disable');
-		$this->assertSame(['Ads' => TRUE, 'Off' => FALSE, 'UT1' => FALSE], pfb_policy_dnsbl_groups());
-	}
-
-	/** Core knows a group by its name alone: one name of a feed group and a category is on when either is. */
-	public function testADnsblGroupAndACategoryOfOneName(): void
-	{
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'UT1', 'action' => 'Disabled']]);
-		$this->assertSame(['UT1' => TRUE], pfb_policy_dnsbl_groups(), 'only the category is on');
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'UT1', 'action' => 'unbound']]);
-		config_set_path('installedpackages/pfblockerngblacklist/blacklist_enable', 'Disable');
-		$this->assertSame(['UT1' => TRUE], pfb_policy_dnsbl_groups(), 'only the feed group is on');
+		$this->assertSame(['Ads' => TRUE, 'Off' => FALSE], pfb_policy_dnsbl_groups());
 	}
 
 	/** Renaming a DNSBL group takes its policies along; a policy's group cannot go; the caller writes config.xml. */
@@ -589,7 +576,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $missing());
 		config_set_path('aliases/alias', []);
 		config_set_path('schedules/schedule', []);
-		config_set_path('installedpackages/pfblockerngdnsbl/config/0/action', 'Disabled');
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/0/action', 'Disabled');
 		$this->assertSame(['the alias "Tablets" of the User Group "Kids" does not exist', 'the Schedule "School" does not exist',
 			'the DNSBL group "Ads" does not exist or is disabled'], $missing());
 	}

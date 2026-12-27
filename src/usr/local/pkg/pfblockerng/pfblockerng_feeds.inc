@@ -161,7 +161,11 @@ final class PfbFeedsConversion
 				$usable += isset($native[$r]) ? [$name => TRUE] : [];
 			}
 		}
-		foreach ($groups as $n => $group) {
+		foreach ($this->groupNames($groups) as $n => [$name, $ran]) {
+			$group = ['aliasname' => $name] + ($ran ? [] : ['action' => 'Disabled']) + $groups[$n];
+			if (!$ran) {
+				$this->notes['groups'][] = $name;
+			}
 			$items = [];
 			$runs = pfb_group_action_valid($group['action'] ?? NULL, $this->gtype) && $group['action'] !== 'Disabled';
 			foreach (self::rows($group) as $r => $row) {
@@ -172,8 +176,8 @@ final class PfbFeedsConversion
 				}
 				$format = strtolower(is_string($row['format'] ?? NULL) ? $row['format'] : '');
 				$row['format'] = in_array($format, pfb_core_feed_formats($this->gtype), TRUE) ? $format : 'auto';
-				$second = $name !== '' && $has[$name] !== [$n, $r];
-				$row['header'] = $second ? $this->freeName($name) : $name;
+				$second = $name === '' || $has[$name] !== [$n, $r] || pfb_header_reserved_error($name) !== '';	// and a name that Core takes from no feed
+				$row['header'] = $second ? $this->freeName($name === '' ? 'Feed' : $name) : $name;
 				if ($second) {
 					$row['state'] = 'Disabled';
 					$this->notes['renamed'][] = $row['header'];
@@ -185,13 +189,47 @@ final class PfbFeedsConversion
 				};
 			}
 			$this->customList($items, $group, $runs);
-			$made[] = ['aliasname' => self::word($group['aliasname'] ?? '')] + array_diff_key($group, array_flip(PFB_FEEDS_FORMER_GROUP_CELLS)) + ['item' => $items];
+			$made[] = array_diff_key($group, array_flip(PFB_FEEDS_FORMER_GROUP_CELLS)) + ['item' => $items];
 		}
 		foreach ($this->stored as $feed) {	// a feed that no converted row is
 			$feed['name'] = isset(array_column($this->feeds, NULL, 'name')[$feed['name']]) ? $this->freeName($feed['name']) : $feed['name'];
 			$this->feeds[] = $feed;
 		}
 		return $made;
+	}
+
+	/**
+	 * The name of each group and whether Core used the group: of those with one name, the first that is stored as Core reads it. Any other one
+	 * gets a name that is free.
+	 *
+	 * @return array<int, array{0: string, 1: bool}>
+	 */
+	private function groupNames(array $groups): array
+	{
+		$most = $this->gtype === 'dnsbl' ? PHP_INT_MAX : 24;
+		$names = array_map(static fn(array $g): string => self::word($g['aliasname'] ?? ''), $groups);
+		$first = [];
+		foreach ($names as $n => $name) {
+			if ($name !== '' && strlen($name) <= $most && (!isset($first[$name]) || $groups[$first[$name]]['aliasname'] !== $name && $groups[$n]['aliasname'] === $name)) {
+				$first[$name] = $n;
+			}
+		}
+		$taken = $first;
+		$result = [];
+		foreach ($names as $n => $name) {
+			$free = $name;
+			$used = ($first[$name] ?? NULL) === $n;
+			if (!$used) {
+				$name = $name === '' ? 'Group' : $name;
+				$free = substr($name, 0, $most);
+				for ($i = 2; isset($taken[$free]); $i++) {
+					$free = substr($name, 0, $most - strlen("_{$i}")) . "_{$i}";
+				}
+				$taken[$free] = $n;
+			}
+			$result[$n] = [$free, $used];
+		}
+		return $result;
 	}
 
 	/** @return array<int, array<string, mixed>> */
@@ -529,6 +567,7 @@ function pfb_feeds_convert_notices(array $notes): array {
 			'merged'    => pfb_text('feeds.convert.merged', ['names' => $list]),
 			'variants'  => pfb_text('feeds.convert.variants', ['names' => $list]),
 			'renamed'   => pfb_text('feeds.convert.renamed', ['names' => $list]),
+			'groups'    => pfb_text('feeds.convert.groups', ['names' => $list]),
 			'weekly'    => pfb_text('feeds.convert.weekly', ['names' => $list]),
 			'followed'  => pfb_text('feeds.convert.followed', ['names' => $list]),
 			'commented' => pfb_text('feeds.convert.commented', ['names' => $list]),
@@ -695,11 +734,6 @@ function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, ar
 	return pfb_core_object_faults($entry, $fields, $prefix);
 }
 
-/** Whether $name is one that a $gtype group can have. */
-function pfb_shared_group_name_valid(mixed $name, string $gtype): bool {
-	return pfb_core_feed_name_valid($name, $gtype) && ($gtype === 'dnsbl' || pfb_header_reserved_error($name) === '' && pfb_header_reserved_error("pfB_{$name}") === '');
-}
-
 /** @return list<mixed> the stored feeds ($what 0) or groups ($what 1) of $projection */
 function pfb_shared_feeds_stored(string $projection, int $what): array {
 	$section = config_get_path('installedpackages/' . [PFB_FEEDS_SECTIONS, PFB_GROUPS_SECTIONS][$what][substr($projection, 6)] . '/config', []);
@@ -733,7 +767,8 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 	}
 	foreach (pfb_shared_feeds_stored($projection, 1) as $n => $stored) {
 		$name = $stored['aliasname'] ?? NULL;
-		if (!is_array($stored) || !pfb_shared_group_name_valid($name, $gtype) || isset($taken[$name])) {
+		// Core strips what is no word character from a name (issue #3977), and a reserved name of before stays (issue #4593)
+		if (!is_array($stored) || !is_string($name) || $name === '' || ($gtype !== 'dnsbl' && strlen($name) > 24) || isset($taken[$name])) {
 			continue;
 		}
 		$taken[$name] = TRUE;
@@ -759,8 +794,8 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 }
 
 /**
- * The faults of Core's $value for a feed projection: exactly `feeds` and `groups` within the rules that the read keeps, and no feed with the
- * ID or name of a stored one that the read left out, which would then be there twice.
+ * The faults of Core's $value for a feed projection: exactly `feeds` and `groups` within the rules that the read keeps, and no feed that takes
+ * the ID or name of a stored one that the read left out, which would then be there twice.
  *
  * @param callable(): array<string, array{string, string}> $interfaces
  * @return list<array{field: string, message: string}>
@@ -772,7 +807,8 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 	if ($faults !== [] || !is_array($value)) {
 		return $faults;
 	}
-	$hidden = array_filter(array_diff_key(pfb_shared_feeds_stored($projection, 0), pfb_core_shared_feeds($projection, $interfaces)['feeds']), 'is_array');
+	$now = pfb_core_shared_feeds($projection, $interfaces)['feeds'];
+	$hidden = array_filter(array_diff_key(pfb_shared_feeds_stored($projection, 0), $now), 'is_array');
 	$on = pfb_shared_feeds_on(array_merge([], ...array_map(static fn(mixed $g): array => is_array($g) && is_array($g['entries'] ?? NULL) ? array_values($g['entries']) : [], $value['groups'])));
 	$names = $taken = [];
 	foreach ($value['feeds'] as $i => $feed) {
@@ -783,14 +819,14 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 			continue;
 		}
 		foreach (['id' => isset($names[$feed['id']]), 'name' => in_array($feed['name'], $names, TRUE)] as $field => $twice) {
-			if ($twice || in_array($feed[$field], array_column($hidden, $field), TRUE)) {
+			if ($twice || in_array($feed[$field], array_diff(array_column($hidden, $field), array_column($now, $field)), TRUE)) {
 				$faults[] = ['field' => "{$prefix}.{$field}", 'message' => $twice ? 'not unique' : 'a stored feed that Core cannot use has it: edit or remove that one on the Feeds page'];
 			}
 		}
 		$names[$feed['id']] = $feed['name'];
 	}
 	$fields = [
-		'name'    => static fn(mixed $v): ?string => pfb_shared_group_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group), or reserved',
+		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
 		'action'  => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'entries' => $list,
 	] + ($gtype === 'ipv4' ? ['suppressionCidr' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
@@ -839,9 +875,10 @@ function pfb_shared_cells_patch(array $stored, array $was, array $wanted, array 
  *
  * @param array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>} $wanted a value pfb_core_shared_feeds_faults() accepts
  * @param callable(): array<string, array{string, string}> $interfaces
+ * @param array<string, string> $renamed stored group name => the name Core sanitised it to, '' for a group it left out (issue #3977)
  * @return ?array<string, list<mixed>> the sections that change, by path; NULL for none
  */
-function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable $interfaces): ?array {
+function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable $interfaces, array $renamed = []): ?array {
 	$gtype = substr($projection, 6);
 	[$feeds, $groups] = [pfb_shared_feeds_stored($projection, 0), pfb_shared_feeds_stored($projection, 1)];
 	$now = pfb_core_shared_feeds($projection, $interfaces);
@@ -883,7 +920,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 		});
 		$merged = array_map(static fn(mixed $item): mixed => is_array($item) ? array_diff_key($item, ['ref' => '']) : $item, $merged);
 		return $merged === array_values($items) ? $stored : ['item' => $merged] + $stored;
-	});
+	}, $renamed);
 	$changed = [];
 	foreach ([[PFB_FEEDS_SECTIONS, $feeds, $merged_feeds], [PFB_GROUPS_SECTIONS, $groups, $merged_groups]] as [$sections, $stored, $merged]) {
 		if ($merged !== $stored) {

@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  *   - a text area that changes its entries keeps the lines it does not own (comments, blank lines, lines holding no valid entry) and the
  *     comments of the entries that stay, drops the lines of the entries that went, and appends each new entry; a reorder alone writes nothing;
  *     each text area is read as its consumer reads it (the whitelist's IDN lines, the Regex list's raw lines);
- *   - the derived fields (logging, blacklistLogging, groups) are accepted and never stored, and the revision follows them;
+ *   - the derived fields (logging, groups) are accepted and never stored, and the revision follows them;
  *   - a malformed projection is invalid_argument naming policy/dnsbl.<field>, changing nothing.
  */
 #[CoversFunction('pfb_core_settings_backend')]
@@ -32,7 +32,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
 	private const SS = 'installedpackages/pfblockerngsafesearch';
-	private const GROUPS = 'installedpackages/pfblockerngdnsbl/config';
+	private const GROUPS = 'installedpackages/pfblockernggroupsdnsbl/config';
 	private const MESSAGE = '[pfBlockerNG] pfBlockerNG Core saved the settings';
 	private const WHITELIST = "example.com # mine\n# keep me\nbogus line!\nexample.org\n\nOld.example # x\n";
 	private const TLDS = "xyz # bad\nzip\n";
@@ -227,7 +227,6 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 
 		$reply = $this->writePolicy(static function (array $policy): array {
 			$policy['logging'] = 'nxdomain';
-			$policy['blacklistLogging'] = 'nodata';
 			$policy['groups'] = [['name' => 'other', 'logging' => 'disabled', 'primary' => FALSE, 'top1mFilter' => FALSE]];
 			return $policy;
 		});

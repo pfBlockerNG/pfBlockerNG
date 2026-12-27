@@ -347,6 +347,37 @@ final class FeedsConvertTest extends TestCase
 		$this->assertStringContainsString('A_3', implode("\n", pfb_feeds_convert_notices($result['notes'])));
 	}
 
+	/** Core uses no feed without a name or with one of pfBlockerNG's own: it gets a name that Core takes, and starts blocking nothing. */
+	public function testAFeedWithoutAUsableNameGetsOneAndIsOff(): void
+	{
+		$result = self::convert(['ipv4' => [self::group('G', [self::row('', 'https://a.example/'), self::row('DNSBLIP', 'https://b.example/'), self::row('pfB_Europe', 'https://c.example/'),
+			self::row('--', 'NL [ Netherlands ]', ['format' => 'geoip'])])]]);
+		$this->assertSame(['G' => ['!Feed', '!DNSBLIP_2', '!pfB_Europe_2', '!NL Feed_2']], self::entries($result));
+		$this->assertSame(['Feed', 'DNSBLIP_2', 'pfB_Europe_2', 'Feed_2'], $result['notes']['renamed']);
+		$this->assertSame([], $result['ids'], 'none had files');
+	}
+
+	/** Core left out a group whose name it could not use, or that another group has once cleaned: it gets a name of its own, and is off. */
+	public function testAGroupWithoutAUsableNameGetsOneAndIsOff(): void
+	{
+		$long = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+		$groups = [self::group('A-B', [self::row('A', 'https://a.example/')]), self::group('AB', [self::row('B', 'https://b.example/')]), self::group('', []), self::group('AB', []),
+			self::group($long, []), self::group("{$long}x", []), self::group('C D', [])];
+		$result = self::convert(['ipv4' => $groups]);
+		$names = ['AB_2', 'AB', 'Group', 'AB_3', substr($long, 0, 24), substr($long, 0, 22) . '_2', 'CD'];
+		$this->assertSame($names, array_column(self::storedGroups($result, 'ipv4'), 'aliasname'));
+		$this->assertSame(['Disabled', 'Deny_Both', 'Disabled', 'Disabled', 'Disabled', 'Disabled', 'Deny_Both'], array_column(self::storedGroups($result, 'ipv4'), 'action'));
+		$this->assertSame(['AB_2', 'Group', 'AB_3', $names[4], $names[5]], $result['notes']['groups']);
+		$this->assertStringContainsString('AB_2, Group', implode("\n", pfb_feeds_convert_notices($result['notes'])));
+	}
+
+	public function testADnsblGroupMayHaveALongName(): void
+	{
+		$long = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+		$this->assertSame([[$long, 'unbound']], array_map(static fn(array $g): array => [$g['aliasname'], $g['action']],
+			self::storedGroups(self::convert(['dnsbl' => [self::dnsbl($long, [])]]), 'dnsbl')));
+	}
+
 	// --- countries and AS numbers ---
 
 	public function testGeoipAndAsnRowsBecomeCountriesAndAsNumbers(): void
