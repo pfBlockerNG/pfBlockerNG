@@ -3,7 +3,7 @@
 # pfblockerng.sh dnsbl_cache save and restore: what the RAM-disk archive takes, and what the caller is told.
 #
 # The module refuses every list when one file the manifest names is missing. So a save that cannot take something in use
-# writes no archive, and the last good one stays for the next boot.
+# writes no archive. The last good one stays for the next boot, as .old: that name tells the next Update to save again.
 
 Describe 'pfblockerng.sh dnsbl_cache archive (RAM disk)'
   BeforeAll 'pfb_source'
@@ -46,18 +46,21 @@ Describe 'pfblockerng.sh dnsbl_cache archive (RAM disk)'
     "${pathtar}" -tf "${dnsblarchive}.zst" 2>/dev/null | sed -e "s#^${sandbox}/##" -e 's#/$##' | LC_ALL=C sort
   }
 
+  # Every file with the archive's name: a new archive, or the last good one of the test.
+  archives() {
+    _found=''
+    for _e in "${dnsblarchive}".*; do
+      [ -f "${_e}" ] || continue
+      if grep -qx 'LAST-GOOD' "${_e}"; then _found="${_found} ${_e##*.}=last"; else _found="${_found} ${_e##*.}=new"; fi
+    done
+    echo "archive:${_found# }"
+  }
+
   save_and_tell() {
     dnsbl_cache save 2>/dev/null >/dev/null
     echo "status:$?"
     unset -f find 2>/dev/null
-    if [ -f "${dnsblarchive}.zst" ] && grep -qx 'LAST-GOOD' "${dnsblarchive}.zst"; then
-      echo 'archive:the last good one'
-    elif [ -f "${dnsblarchive}.zst" ]; then
-      echo 'archive:new'
-    else
-      echo 'archive:none'
-    fi
-    echo "other files there:$(find "${sandbox}/etc" -type f ! -name '*.zst' | wc -l | tr -d ' ')"
+    archives
     echo "log:$(sed "s#${sandbox}/##g" "${errorlog}")"
   }
 
@@ -82,8 +85,7 @@ Describe 'pfblockerng.sh dnsbl_cache archive (RAM disk)'
   It "save takes regular files with one name and root's folders, and leaves the rest out without a word"
     When call other_kinds
     The output should equal "status:0
-archive:new
-other files there:0
+archive:zst=new
 log:
 chroot/pfb_py_count
 chroot/${USED}
@@ -105,8 +107,7 @@ db/top-1m.csv.zip.orig"
   It "save takes a list in root's folder that has a second name"
     When call held_list
     The output should equal "status:0
-archive:new
-other files there:0
+archive:zst=new
 log:
 chroot/${USED}
 chroot/${USED}/feed.raw
@@ -114,10 +115,10 @@ chroot/pfb_py_sources.json
 chroot/pfb_unbound.ini"
   End
 
-  # $1: owner (the folder is another user's) or link; $2: whether there is an archive; $3: how the manifest writes a slash.
+  # $1: owner (the folder is another user's) or link; $2: the archive there is, or none; $3: how the manifest writes a slash.
   folder_in_use() (
     setup_archive
-    [ "$2" = none ] || echo 'LAST-GOOD' > "${dnsblarchive}.zst"
+    [ "$2" = none ] || echo 'LAST-GOOD' > "${dnsblarchive}.$2"
     [ "$3" = plain ] || echo "{\"feeds\":[{\"raw\":\"${USED}\\/feed.raw\"}]}" > "${pfbchroot}/pfb_py_sources.json"
     if [ "$1" = link ]; then
       mv "${pfbchroot}/${USED}" "${sandbox}/outside/lists"
@@ -131,19 +132,44 @@ chroot/pfb_unbound.ini"
 
   Describe "a folder the manifest names that is not root's"
     Parameters
-      owner present plain 'the last good one'
-      link  present plain 'the last good one'
-      owner present escaped 'the last good one'
-      owner none    plain none
+      owner zst  plain   old=last
+      link  zst  plain   old=last
+      owner zst  escaped old=last
+      owner bz2  plain   old=last
+      owner old  plain   old=last
+      owner none plain   ''
     End
 
-    It "save writes no archive, keeps the last good one and names the folder ($1, $2, $3)"
+    It "save writes no archive, keeps the last good one as .old and names the folder ($1, $2, $3)"
       When call folder_in_use "$1" "$2" "$3"
       The output should equal "status:1
 archive:$4
-other files there:0
 log:The DNSBL archive for the RAM disk was not written: chroot/${USED} is in use and cannot be saved"
     End
+  End
+
+  save_after_the_cause() (
+    setup_archive
+    echo 'LAST-GOOD' > "${dnsblarchive}.zst"
+    other_owner_of "${USED}"
+    save_and_tell | head -2
+    unset -f find
+    save_and_tell
+    members
+    rm -rf "${sandbox}"
+  )
+
+  It "the next save writes a new archive once the folder is root's again, and retires the .old one"
+    When call save_after_the_cause
+    The output should equal "status:1
+archive:old=last
+status:0
+archive:zst=new
+log:The DNSBL archive for the RAM disk was not written: chroot/${USED} is in use and cannot be saved
+chroot/${USED}
+chroot/${USED}/feed.raw
+chroot/pfb_py_sources.json
+chroot/pfb_unbound.ini"
   End
 
   # The settings, the manifest and TOP1M get one name of root's first, as before each start of the Resolver.
@@ -159,8 +185,7 @@ log:The DNSBL archive for the RAM disk was not written: chroot/${USED} is in use
   It "save takes the settings when they had a second name"
     When call data_file_with_second_name
     The output should equal "status:0
-archive:new
-other files there:0
+archive:zst=new
 log:
 chroot/${USED}
 chroot/${USED}/feed.raw
@@ -182,8 +207,7 @@ SETTINGS"
   It "save writes no archive without the settings when they keep a second name"
     When call data_file_not_copied
     The output should equal 'status:1
-archive:the last good one
-other files there:0
+archive:old=last
 log:The DNSBL archive for the RAM disk was not written: chroot/pfb_unbound.ini is in use and cannot be saved'
   End
 
@@ -201,8 +225,7 @@ log:The DNSBL archive for the RAM disk was not written: chroot/pfb_unbound.ini i
   It "save writes no archive without the settings when they had to be removed"
     When call data_file_of_another
     The output should equal 'status:1
-archive:the last good one
-other files there:0
+archive:old=last
 log:The DNSBL archive for the RAM disk was not written: chroot/pfb_unbound.ini is in use and cannot be saved
 removed:yes'
   End

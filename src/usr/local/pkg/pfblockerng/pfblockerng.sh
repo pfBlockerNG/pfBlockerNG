@@ -327,6 +327,15 @@ pfb_list_orig_by_mtime() {
 # prior install still restores. Single source of truth for compress/extract so the
 # two callers stay identical.
 
+# The last good archive stays for a restore (issue #4949), but under a name that says it is out of
+# date: the next pass and the rc stop save again only while there is no .zst and no .bz2.
+# Args: <base>.
+pfb_archive_retire() {
+	for _last in "$1.bz2" "$1.zst"; do
+		[ ! -f "${_last}" ] || mv -f "${_last}" "$1.old"
+	done
+}
+
 # Compress <files...> into "<base>.zst".
 # The helper owns the extension + compressor; callers pass the extension-less <base>.
 # On a verified write, retire the older "<base>.bz2" and "<base>.old".
@@ -345,11 +354,7 @@ pfb_archive_compress() {
 		return 0
 	fi
 	[ -z "${_tmp}" ] || rm -f "${_tmp}"
-	# The last good archive stays for a restore (issue #4949), but under a name that says it is out of
-	# date: the next pass and the rc stop save again only while there is no .zst and no .bz2.
-	for _last in "${_base}.bz2" "${_base}.zst"; do
-		[ ! -f "${_last}" ] || mv -f "${_last}" "${_base}.old"
-	done
+	pfb_archive_retire "${_base}"
 	return 1
 }
 
@@ -621,7 +626,9 @@ dnsbl_cache() {
 		[ -n "$(find "${1}" -prune \( -type f -links 1 -o -type d -user "${pfbowner:-0}" \) 2>/dev/null)" ]
 	}
 
+	# $1 is in use and cannot be saved: no new archive, and the next pass tries again.
 	dnsbl_cache_unsaved() {
+		pfb_archive_retire "${dnsblarchive}"
 		log="The DNSBL archive for the RAM disk was not written: ${1} is in use and cannot be saved"
 		echo "${log}" | tee -a "${errorlog}"
 	}
@@ -672,7 +679,7 @@ dnsbl_cache() {
 			# /usr/local on restore, so archiving them would reinstate stale code (e.g.
 			# pfb_py_hsts.txt matches the pfb_py_* glob but is shipped, not generated).
 			# The module loads no list when one the manifest names is missing. So without something in use there
-			# is no new archive: the last one stays, and the status is 1. Anything else that is no plain file is left out.
+			# is no new archive: the last one stays as .old, and the status is 1. Anything else that is no plain file is left out.
 			for _n in ${PFB_PY_DATA}; do
 				_g="${pfbchroot}/${_n}"
 				[ -e "${_g}" ] || [ -L "${_g}" ] || continue

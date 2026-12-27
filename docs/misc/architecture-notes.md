@@ -424,7 +424,7 @@ approximately the old raw bytes plus the staged/new raw bytes (about 2× for sim
 plus small per-feed metadata and the manifest. RAM-disk save archives final generations with the
 manifest and excludes stages; legacy fixed `pfb_py_raw/` manifests remain readable during upgrade.
 The archive takes regular files with one name and root's folders. When something in use is not one of these, there is no new
-archive: the last one stays, and the error log names it.
+archive: the last one stays as `.old`, the error log names what it is, and each Update tries again.
 
 - **Data = swap; config = restart:** feed/cron updates AND the user custom-list edits (alerts
   Lock/Unlock + "add to whitelist" + customlist add/delete, #51) take the no-restart fast path;
