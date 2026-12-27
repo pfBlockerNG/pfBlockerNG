@@ -96,6 +96,19 @@ function pfb_python_mount($python_mode, $verbose, $type_mount, $type_umount, $ty
 				safe_mkdir("{$unbound_chroot_path}/{$folder}");
 			}
 
+			// A link on the way would put the mount on another folder. The Resolver starts without these four mounts.
+			clearstatcache(TRUE);
+			$root = realpath($unbound_chroot_path);
+			$place = realpath("{$unbound_chroot_path}/{$folder}");
+			if ($root !== FALSE && $place !== FALSE && $place !== "{$root}/{$folder}") {
+				$log_err = "Not mounted: {$unbound_chroot_path}/{$folder} is not at its own place, it is {$place}";
+				log_error("[Unbound-pymod]: {$log_err}");
+				if ($verbose) {
+					pfb_logger("\n   {$log_err}", 1);
+				}
+				return $found;
+			}
+
 			$output = $retval = '';
 			if ($type_mount == 'nullfs') {
 				exec("/sbin/mount_nullfs -o {$type_perms} '/{$folder}' '{$unbound_chroot_path}/{$folder}' 2>&1", $output, $retval);

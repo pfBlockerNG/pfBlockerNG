@@ -21602,13 +21602,24 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	$base_py = '/usr/local';
 
 	$log = '';
+	$prepared = FALSE;
 	foreach (array('/bin', '/lib') as $dir) {
 		$validate = exec("/sbin/mount | {$pfb['grep']} " . escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1");
 
 		if (($module || $observer) && empty($validate)) {
+			if (!$prepared) {
+				// The stage comes later in the pass, so it cannot make the folders for these two mounts
+				exec(escapeshellarg($pfb['script']) . ' dnsbl_cache mounts >/dev/null 2>&1');
+				clearstatcache(TRUE);
+				$prepared = TRUE;
+			}
 			if (!is_dir("{$pfb['dnsbldir']}{$base_py}{$dir}")) {
 				$log .= "\n  Creating: {$pfb['dnsbldir']}{$base_py}{$dir}";
 				safe_mkdir("{$pfb['dnsbldir']}{$base_py}{$dir}");
+			}
+			// Mounted in every case: without the Python library the Resolver does not start
+			if (realpath("{$pfb['dnsbldir']}{$base_py}{$dir}") !== realpath($pfb['dnsbldir']) . "{$base_py}{$dir}") {
+				$log .= "\n  [ {$pfb['dnsbldir']}{$base_py}{$dir} ] is not at its own place";
 			}
 			$pfbpython = TRUE;
 			$log .= "\n  Mounting: /usr/local{$dir}";
