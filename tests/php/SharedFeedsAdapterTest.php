@@ -117,6 +117,28 @@ final class SharedFeedsAdapterTest extends TestCase
 			[$feed['typed'], $feed['text'], $feed['updateFrequency'], $feed['ownTime'], $feed['weekday'], $feed['hour'], $feed['minute'], $feed['url'], $feed['format']]);
 	}
 
+	/** Core refuses all of its settings over names that are never looked up. */
+	#[DataProvider('textsWithoutALookup')]
+	public function testACustomSourceThatIsNeverLookedUp(string $gtype, string $text, string $frequency): void
+	{
+		self::store($gtype, [['id' => self::A, 'name' => 'Mine', 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Never']], []);
+		$this->assertSame($frequency, self::read($gtype)['feeds'][0]['updateFrequency']);
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: string}> */
+	public static function textsWithoutALookup(): array
+	{
+		return [
+			'a name'               => ['ipv4', "192.0.2.1\nwww.example.com # mail", 'Weekly'],
+			'a name of digits'     => ['ipv6', '1.2.3.example', 'Weekly'],
+			'a name in Unicode'    => ['ipv4', 'пример.рф', 'Weekly'],
+			'addresses'            => ['ipv4', "192.0.2.0/24\r\n192.0.2.1 - 192.0.2.9 # www.example.com\n# www.example.com", 'Never'],
+			'IPv6 addresses'       => ['ipv6', "2001:db8::a\nfe80::/10", 'Never'],
+			'an AS number'         => ['ipv4', 'AS64500', 'Never'],
+			'the names of a DNSBL' => ['dnsbl', 'www.example.com', 'Never'],
+		];
+	}
+
 	public function testAnIpGroupAndItsEntries(): void
 	{
 		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('G', [self::ref(self::A, ['state' => 'Disabled']),

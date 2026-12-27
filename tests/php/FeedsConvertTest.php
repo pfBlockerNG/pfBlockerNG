@@ -173,6 +173,12 @@ final class FeedsConvertTest extends TestCase
 		$this->assertTrue(array_is_list(self::storedGroups(self::convert(['ipv4' => [self::group('Mine', [self::row('A', 'https://a.example/')])]]))[0]['item']));
 	}
 
+	/** Core takes a name without the characters that are none of a word, so its alias has that name already. */
+	public function testAGroupHasTheNameThatCoreReads(): void
+	{
+		$this->assertSame('MyGroup', self::storedGroups(self::convert(['ipv4' => [self::group('My Group', [self::row('A', 'https://a.example/l')])]]))[0]['aliasname']);
+	}
+
 	/** The empty row that the editor stores for a group that has only a Custom List holds nothing. */
 	public function testAnEmptyRowIsNoFeed(): void
 	{
@@ -314,6 +320,15 @@ final class FeedsConvertTest extends TestCase
 			self::row('C', $url, ['action' => 'Permit']), self::row('D', $url, ['action' => 'Permit'])])]]);
 		$this->assertSame(['G' => ['A', 'C permit']], self::entries($result, 'dnsbl'));
 		$this->assertCount(2, self::feeds($result, 'dnsbl'));
+	}
+
+	/** Of two rows with one name, Core had the first that it could use: that one keeps the name. */
+	public function testARowThatCoreCouldNotUseLeavesItsNameToTheOneThatRan(): void
+	{
+		$result = self::convert(['ipv4' => [self::group('G', [self::row('A', ''), self::row('A', 'https://a.example/l'), self::row('B', ''), self::row('B', '')])]]);
+		$this->assertSame(['G' => ['!A_2', 'A', 'B', '!B_2']], self::entries($result));
+		$this->assertSame('https://a.example/l', self::feed($result, 'A')['url']);
+		$this->assertSame(['A_2', 'B_2'], $result['notes']['renamed']);
 	}
 
 	public function testRowsWithoutAnAddressAreNotOneFeed(): void

@@ -147,31 +147,35 @@ final class PfbFeedsConversion
 	public function groups(array $groups): array
 	{
 		$groups = array_values(array_map('pfb_feed_group_scripts', array_filter($groups, static fn(mixed $g): bool => is_array($g) && $g !== [])));
-		foreach ($groups as $group) {
-			foreach (self::rows($group) as $row) {
-				$this->names[self::word($row['header'] ?? '')] = TRUE;
-			}
-		}
-		$made = $seen = [];
-		foreach ($groups as $group) {
-			$items = [];
-			$runs = pfb_group_action_valid($group['action'] ?? NULL, $this->gtype) && $group['action'] !== 'Disabled';
+		// Core takes the first feed of a name that it can use. Any other one has not run, and does not start to.
+		$has = $usable = $made = [];
+		foreach ($groups as $n => $group) {
 			$native = pfb_core_feed_rows_native($group, $this->gtype);
 			foreach (self::rows($group) as $r => $row) {
 				$name = self::word($row['header'] ?? '');
-				if ($name === '' && trim((string) ($row['url'] ?? '')) === '') {
+				$this->names[$name] = TRUE;
+				if (!isset($has[$name]) || isset($native[$r]) && !isset($usable[$name])) {
+					$has[$name] = [$n, $r];
+				}
+				$usable += isset($native[$r]) ? [$name => TRUE] : [];
+			}
+		}
+		foreach ($groups as $n => $group) {
+			$items = [];
+			$runs = pfb_group_action_valid($group['action'] ?? NULL, $this->gtype) && $group['action'] !== 'Disabled';
+			foreach (self::rows($group) as $r => $row) {
+				$name = self::word($row['header'] ?? '');
+				$row['url'] = is_scalar($row['url'] ?? NULL) ? (string) $row['url'] : '';
+				if ($name === '' && trim($row['url']) === '') {
 					continue;
 				}
 				$format = strtolower(is_string($row['format'] ?? NULL) ? $row['format'] : '');
 				$row['format'] = in_array($format, pfb_core_feed_formats($this->gtype), TRUE) ? $format : 'auto';
-				// Core takes the first feed of a name. A second one has not run, and does not start to.
-				$second = $name !== '' && isset($seen[$name]);
+				$second = $name !== '' && $has[$name] !== [$n, $r];
 				$row['header'] = $second ? $this->freeName($name) : $name;
 				if ($second) {
 					$row['state'] = 'Disabled';
 					$this->notes['renamed'][] = $row['header'];
-				} elseif (isset($native[$r])) {
-					$seen[$name] = TRUE;
 				}
 				match ($row['format']) {
 					'geoip'         => $this->dataEntry($items, 'country', $row, ['code' => strtok($row['url'], ' ') ?: '']),
@@ -180,7 +184,7 @@ final class PfbFeedsConversion
 				};
 			}
 			$this->customList($items, $group, $runs);
-			$made[] = array_diff_key($group, array_flip(PFB_FEEDS_FORMER_GROUP_CELLS)) + ['item' => $items];
+			$made[] = ['aliasname' => self::word($group['aliasname'] ?? '')] + array_diff_key($group, array_flip(PFB_FEEDS_FORMER_GROUP_CELLS)) + ['item' => $items];
 		}
 		foreach ($this->stored as $feed) {	// a feed that no converted row is
 			$feed['name'] = isset(array_column($this->feeds, NULL, 'name')[$feed['name']]) ? $this->freeName($feed['name']) : $feed['name'];
@@ -532,6 +536,8 @@ function pfb_feeds_convert_notices(array $notes): array {
 /** The form of a feed's ID, and of what an entry of each other kind refers to: Core's (sharedFeeds() in go/pfb_core/settings). */
 const PFB_FEED_ID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 const PFB_ENTRY_REFS = ['feed' => PFB_FEED_ID, 'country' => '/^[A-Za-z][A-Za-z0-9_]*$/D', 'asn' => '/^AS[1-9][0-9]{0,9}$/D', 'category' => '/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/D'];
+/** A line of a typed IP text that Core accepts and that is a domain name: an address with a letter has a colon. */
+const PFB_TYPED_NAME = '/^(?!\s*AS\d+\s*(?:#|$))[^#:\n]*\p{L}[^#:\n]*(?:#|$)/miu';
 /** Core's fields of a feed that is downloaded only, each with the value that a typed one has. */
 const PFB_FEED_DOWNLOAD_FIELDS = ['catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '',
 	'basicPassword' => '', 'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''];
@@ -561,6 +567,9 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 		'weekday' => pfb_core_schedule_token($stored['schedule_weekday'] ?? NULL, 1, 7, 7), 'hour' => pfb_core_schedule_token($stored['schedule_hour'] ?? NULL, 0, 23, 0),
 		'minute' => pfb_core_schedule_token($stored['schedule_minute'] ?? NULL, 0, 45, 0, 15), 'preScript' => $cell('script_pre'), 'postScript' => $cell('script_post')];
 	if ($native['typed']) {
+		if ($native['updateFrequency'] === 'Never' && $gtype !== 'dnsbl' && preg_match(PFB_TYPED_NAME, $native['text']) === 1) {
+			$native['updateFrequency'] = 'Weekly';	// Core refuses names that are never looked up
+		}
 		return $native + PFB_FEED_DOWNLOAD_FIELDS;
 	}
 	$format = strtolower($cell('format'));
