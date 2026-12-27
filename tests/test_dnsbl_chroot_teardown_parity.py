@@ -29,9 +29,11 @@ def _shipped_files() -> list[str]:
 
 def test_both_chroot_teardown_consumers_call_the_derived_shell_operation() -> None:
     source = INC.read_text()
-    for operation in ("teardown", "remove"):
-        call = f"exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache {operation} >/dev/null 2>&1'"
-        assert source.count(call) == 1, operation
+    for call, count in (
+        ("exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1'", 2),
+        ("exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache remove >/dev/null 2>&1'", 1),
+    ):
+        assert source.count(call) == count, call
     assert not re.search(
         r"""unlink_if_exists\("\{\$g\['unbound_chroot_path'\]\}/pfb_[^"]+"\)""",
         source,

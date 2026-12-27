@@ -8,9 +8,9 @@ from pathlib import Path
 PKG_DIR = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng"
 INC = PKG_DIR / "pfblockerng.inc"
 SHELL = PKG_DIR / "pfblockerng.sh"
-TEARDOWN_EXEC = "exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1'"
+TEARDOWN_EXEC = "exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1'"
 REMOVE_EXEC = "exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache remove >/dev/null 2>&1'"
-STAGE_EXEC = "exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1'"
+STAGE_EXEC = "exec(escapeshellarg($pfb['script']) . ' dnsbl_cache stage >/dev/null 2>&1'"
 STATIC_CHROOT_FILES = (
     "pfb_dnsbl_regex_rules.py",
     "pfb_unbound.py",
@@ -59,9 +59,11 @@ def _shipped_files(source: str) -> list[str]:
 
 def test_each_php_consumer_has_one_scoped_teardown_call() -> None:
     source = INC.read_text()
-    # DNSBL off keeps the two hooks in the chroot; only the package's removal takes them
+    # DNSBL off keeps the two hooks in the chroot; only the package's removal takes them.
+    # pfb_update_unbound() has the call for a pass whose unbound.conf named a script until then.
     for name, call_exec, other in (
         ("pfb_unbound_dnsbl", TEARDOWN_EXEC, REMOVE_EXEC),
+        ("pfb_update_unbound", TEARDOWN_EXEC, REMOVE_EXEC),
         ("pfblockerng_php_pre_deinstall_command", REMOVE_EXEC, TEARDOWN_EXEC),
     ):
         body = _php_function_body(source, name)
@@ -76,7 +78,8 @@ def test_each_php_consumer_has_one_scoped_teardown_call() -> None:
             branches = [
                 match
                 for match in re.finditer(
-                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL\) \{\n"
+                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL"
+                    r" \|\| pfb_unbound_conf_names_script\(\)\) \{\n"
                     r"(?P<enabled>.*?)[ \t]*\} else \{\n"
                     r"(?P<disabled>.*?)\n[ \t]*\}",
                     body,

@@ -16905,13 +16905,14 @@ function pfb_unbound_dnsbl($mode) {
 		write_config('pfBlockerNG: saving Unbound custom options');
 	}
 
-	if ($mode == 'enabled' || $script !== NULL) {
+	if ($mode == 'enabled' || $script !== NULL || pfb_unbound_conf_names_script()) {
 		// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
 		// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
-		// is given any python script: the observer's boot hook is a staged file too.
-		exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1', $output, $status);
+		// is given any python script: the observer's boot hook is a staged file too. And while the unbound.conf in use
+		// still names one: pfb_update_unbound() removes the files once a conf without it is in place.
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache stage >/dev/null 2>&1', $output, $status);
 	} else {
-		exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1', $output, $status);
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1', $output, $status);
 	}
 	if ($status === 1) {
 		pfb_logger("\nThe files of the DNS Resolver's folder could not all be written", 2);
@@ -18089,6 +18090,14 @@ function pfb_unbound_conf_read(string $path): string|false {
 		}
 	}
 	return FALSE;
+}
+
+/** TRUE while unbound.conf names a script of ours: Unbound does not start without that file and the Python folders. */
+function pfb_unbound_conf_names_script(): bool {
+	global $pfb;
+
+	$conf = (string) pfb_own_content("{$pfb['dnsbldir']}/unbound.conf");
+	return str_contains($conf, 'python-script: pfb_unbound.py') || str_contains($conf, 'python-script: ' . PFB_DNS_PROXY_OBSERVER . '.py');
 }
 
 /**
@@ -22763,6 +22772,10 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	if (!pfb_unbound_conf_publish()) {
 		pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
 	}
+	$conf_names_script = pfb_unbound_conf_names_script();
+	if ($mode != 'enabled' && !$conf_names_script) {
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1');
+	}
 
 	// When pfBlockerNG is disabled and 'keep blocklists' is disabled.
 	// Runtime values are PfbToggle enums; anything other than On is disabled.
@@ -22773,7 +22786,18 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// Disable DNSBL
 	if (($pfb['enable'] !== PfbToggle::On || $pfb['dnsbl'] !== PfbToggle::On) && !$pfb['install']) {
 
-		pfb_reload_unbound('disabled', $pfbpython);
+		// config.xml names no script of ours and unbound.conf still does: it could not be saved. The Python folders stay
+		// mounted, and a running Resolver is not stopped.
+		$conf_kept = $conf_names_script
+		    && !in_array(config_get_path('unbound/python_script', ''), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+		if ($conf_kept) {
+			$pfb['dnsbl_python_unmount'] = FALSE;
+			pfb_logger("\nDNSBL is not switched off yet. The DNS Resolver " . (is_process_running('unbound')
+			    ? 'is not restarted and still blocks with DNSBL' : 'starts with its earlier configuration'), 2);
+		}
+		if (!$conf_kept || !is_process_running('unbound')) {
+			pfb_reload_unbound('disabled', $pfbpython);
+		}
 		if (is_service_running('pfb_dnsbl')) {
 			pfb_logger("\nStop Service DNSBL", 1);
 			stop_service('pfb_dnsbl');
@@ -22785,7 +22809,9 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 			pfb_unbound_python_unmount();
 			unset($pfb['dnsbl_python_unmount']);
 		}
-		pfb_logger("\nDNSBL is disabled\n", 1);
+		if (!$conf_kept) {
+			pfb_logger("\nDNSBL is disabled\n", 1);
+		}
 		return;
 	}
 

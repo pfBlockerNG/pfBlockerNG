@@ -1957,4 +1957,120 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'auto');
 		$this->assertSame([], pfblockerng_plugin_xmlrpc_send(), 'the aborted apply of a received policy must not hand pfSense HA sync a pfBlockerNG path');
 	}
+
+	// ------------------------------------------------------------------------------------------
+	// DNSBL switched off while unbound.conf cannot be saved
+	// ------------------------------------------------------------------------------------------
+
+	private const RESOLVER_CONF = "server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n";
+
+	/** DNSBL was on, the Resolver runs with its module, and DNSBL is off in the settings now. The staging script is the real one. */
+	private function arrangeSwitchedOff(bool $up): void
+	{
+		$this->arrange(['save' => FALSE, 'dnsbl' => FALSE, 'up' => $up]);
+		$this->publishTo(TRUE);
+		$this->modelMountedModule();
+		$GLOBALS['pfb']['filter_configure_sync'] = '/bin/true';
+		$this->accountingDatabase()->close();
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound'];
+		file_put_contents("{$this->dir}/unbound.conf", self::RESOLVER_CONF);
+		foreach (['access_lists', 'host_entries', 'domainoverrides', 'remotecontrol'] as $name) {
+			touch("{$this->dir}/{$name}.conf");	// what pfSense writes beside it
+		}
+		touch("{$GLOBALS['pfb']['dnsbl_file']}.conf");	// lists were loaded: the pass asks for a reload
+		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
+		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\n"
+			. 'export pfbchroot=' . escapeshellarg($this->dir) . ' pfbpkgdir=' . escapeshellarg($package) . ' pfbowner=' . posix_geteuid()
+			. ' errorlog=' . escapeshellarg("{$this->dir}/stage.log") . "\nexec sh " . escapeshellarg("{$package}/pfblockerng.sh") . " \"\$@\"\n");
+		chmod("{$this->dir}/stage.sh", 0755);
+		$GLOBALS['pfb']['script'] = "{$this->dir}/stage.sh";
+		exec(escapeshellarg($GLOBALS['pfb']['script']) . ' dnsbl_cache stage 2>/dev/null');
+		$this->assertFileExists("{$this->dir}/pfb_unbound.py", 'before: the module is there');
+		@unlink((string) $GLOBALS['pfb_test_unbound_start_log']);
+	}
+
+	private function resolverStarts(): int
+	{
+		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
+		return is_file($log) ? count((array) file($log)) : 0;
+	}
+
+	/** Neither works for root either. */
+	private function refuseTheConf(string $where): void
+	{
+		if ($where === 'the new file') {
+			touch("{$this->dir}/resolver");		// no folder can be made there
+		} else {
+			mkdir("{$this->dir}/resolver/unbound.bk/in", 0700, TRUE);	// no file can be renamed over it
+		}
+	}
+
+	/** @return array<string,array{string}> */
+	public static function refusedConfRows(): array
+	{
+		return ['the new file cannot be written' => ['the new file'], 'the new file cannot be put in place' => ['the backup']];
+	}
+
+	/** The old unbound.conf names the module: a Resolver that is stopped then, or that loses the file, does not start again. */
+	#[DataProvider('refusedConfRows')]
+	public function testARunningResolverKeepsRunningWhenDnsblIsSwitchedOffAndItsConfCannotBeSaved(string $where): void
+	{
+		$this->arrangeSwitchedOff(TRUE);
+		$this->refuseTheConf($where);
+
+		$this->runPass();
+
+		$this->assertSame(self::RESOLVER_CONF, file_get_contents("{$this->dir}/unbound.conf"), 'the conf is the old one');
+		$this->assertSame(0, $this->resolverStarts(), 'the Resolver is not restarted');
+		$this->assertStringNotContainsString('Stopping Unbound', $this->passLog());
+		$this->assertStringNotContainsString('Unmounting', $this->passLog(), 'the Resolver needs its Python folders');
+		$this->assertFileExists("{$this->dir}/pfb_unbound.py", 'the conf still names the module');
+		$errors = (string) file_get_contents($GLOBALS['pfb']['errlog']);
+		$this->assertStringContainsString('The DNS Resolver configuration could not be saved', $errors);
+		$this->assertStringContainsString('The DNS Resolver is not restarted and still blocks with DNSBL', $errors);
+		$this->assertStringNotContainsString('DNSBL is disabled', $this->passLog(), 'it is not off yet');
+
+		// The next Update that can save the file switches DNSBL off.
+		rmdir_recursive("{$this->dir}/resolver");
+		@unlink("{$this->dir}/resolver");
+		$GLOBALS['pfb']['domain_clear'] = FALSE;	// a pass of its own process
+		$this->runPass();
+
+		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertGreaterThan(0, $this->resolverStarts(), 'the Resolver is restarted without the module');
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_unbound.py");
+		$this->assertStringContainsString('Unmounting', $this->passLog());
+		$this->assertStringContainsString('DNSBL is disabled', $this->passLog());
+	}
+
+	/** A Resolver that is down is started as before, and finds what its old conf names. */
+	#[DataProvider('refusedConfRows')]
+	public function testAStoppedResolverIsStartedWithWhatItsOldConfNames(string $where): void
+	{
+		$this->arrangeSwitchedOff(FALSE);
+		$this->refuseTheConf($where);
+
+		$this->runPass();
+
+		$this->assertGreaterThan(0, $this->resolverStarts());
+		$this->assertFileExists("{$this->dir}/pfb_unbound.py");
+		$this->assertStringNotContainsString('Unmounting', $this->passLog());
+	}
+
+	/** With a conf that can be saved, one pass does all of it, and the next one leaves the Resolver alone. */
+	public function testSwitchingDnsblOffTakesTheModuleAwayInOnePass(): void
+	{
+		$this->arrangeSwitchedOff(TRUE);
+
+		$this->runPass();
+
+		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertGreaterThan(0, $starts = $this->resolverStarts());
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_unbound.py");
+		$this->assertFileExists("{$this->dir}/pfb_unbound_include.inc", 'the hook stays');
+
+		$GLOBALS['pfb']['domain_clear'] = FALSE;	// a pass of its own process
+		$this->runPass();
+		$this->assertSame($starts, $this->resolverStarts());
+	}
 }

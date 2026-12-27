@@ -781,21 +781,29 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 	public function testModuleFilesAreStagedWhileTheModuleOrAnyPythonScriptIsInUnbound(): void
 	{
-		// The staging exec targets an absolute appliance path with no test seam, so the decision
-		// is pinned in the source: the proxy imports the staged module, and Unbound's boot hook
-		// (pfb_upstream_observer_include.inc) must stay staged while the observer is in Unbound.
-		$ref = new ReflectionFunction('pfb_unbound_dnsbl');
-		$body = implode('', array_slice(
-			(array) file((string) $ref->getFileName()),
-			$ref->getStartLine() - 1,
-			$ref->getEndLine() - $ref->getStartLine() + 1
-		));
+		// The proxy imports the staged module, and Unbound's boot hook (pfb_upstream_observer_include.inc) must stay
+		// staged while the observer is in Unbound.
+		$GLOBALS['pfb']['script'] = "{$this->tmp}/stage.sh";
+		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->tmp}/stage.log") . "\n");
+		chmod($GLOBALS['pfb']['script'], 0755);
+		$asked = function (string $mode): string {
+			@unlink("{$this->tmp}/stage.log");
+			pfb_unbound_dnsbl($mode);
+			return trim((string) @file_get_contents("{$this->tmp}/stage.log"));
+		};
+		$plain = "server:\nmodule-config: \"validator iterator\"\n";
 
-		$this->assertMatchesRegularExpression(
-			"/if \\(\\\$mode == 'enabled' \\|\\| \\\$script !== NULL\\) \\{\\s*(?:\\/\\/[^\\n]*\\n\\s*)*exec\\('[^']*dnsbl_cache stage/",
-			$body,
-			'staging must follow the mode or the script Unbound is given, never tear down under a snapshot'
-		);
+		$this->writeUnboundConf($plain);
+		$this->assertSame('dnsbl_cache stage', $asked('enabled'));
+		$this->assertSame('dnsbl_cache teardown', $asked('disabled'), 'nothing names a script');
+
+		$this->writeUnboundConf(self::CONF_WITH_OBSERVER);
+		$this->assertSame('dnsbl_cache stage', $asked('disabled'), 'the conf in use names one');
+
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		$this->writeUnboundConf($plain);
+		$this->assertSame('dnsbl_cache stage', $asked('disabled'), 'pfB-DNS owns the Resolver');
 	}
 
 	// -----------------------------------------------------------------------
