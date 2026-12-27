@@ -906,7 +906,7 @@ func TestSuffixPolicyOnAnExactAllow(t *testing.T) {
 		result := bld2371Build(t, []string{`@@/^github\.io$/`}, bld2371Options{privatePolicy: tc.policy})
 		row := bldRejectRow(result, "FEED", "GRP")
 		if band := whitelistLookupBand("github.io", result.whiteDB); band != tc.atSuffix || row["suffix_drop"] != tc.drop || row["suffix_demote"] != tc.demoted {
-			t.Errorf("%s: band %d, tally %v", tc.policy, band, row)
+			t.Errorf("%s: band %d, tally %v, want band %d, %d drops, %d demotes", tc.policy, band, row, tc.atSuffix, tc.drop, tc.demoted)
 		}
 		if whitelistCheckDomain("one.github.io", result.whiteDB) {
 			t.Errorf("%s: the exact allow covers a name below it", tc.policy)

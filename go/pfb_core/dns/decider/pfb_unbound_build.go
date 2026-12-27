@@ -549,7 +549,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					}
 					continue
 				}
-				// Insert as band-2 wildcard allow (@@||host^ shape) into whiteDB. Monotonic-widen on collision: never
+				// Insert as band-2 allow into whiteDB: a wildcard (@@||host^ shape), or exact where allowAtSuffix narrowed it. Monotonic-widen on collision: never
 				// downgrade an existing higher band (a user whitelist entry must not be narrowed to band 2).
 				wildcard, keep := allowAtSuffix(domain, true, feed, group)
 				if !keep {
