@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `de2e6828c`  core, www: the public-suffix settings cover the allows of a feed  (#6139) — not requested (owner); Leveret triaged, Codex clean on ed4f07989; only texts after
 - `0a5129de4`  www: show the field labels on every feed of a group, and keep its fields apart  (#6134) — reviewed acdba1773; only tests after
 - `f5649ae4b`  www, core: a saved setting waits for an Update, with few exceptions  (#6128) — not requested (owner); Leveret triaged, Codex clean on 7a289e591
 - `287335540`  core: download a feed whose saved download is missing at the next quarter hour  (#6129) — reviewed 4b8dc736c; one check for disabled work after
