@@ -235,10 +235,9 @@ unlink_if_exists('/var/unbound/pfb_py_tld.txt');
 unlink_if_exists('/var/unbound/pfb_dnsbl_lighty.conf');
 unlink_if_exists('/var/unbound/dnsbl_cert.pem');
 
-// issue #4843: 3.x wrote this file as root, and the Python module, which runs as unbound, cannot
-// write its count over it. lchown(): unbound could plant a link in its folder.
+// issue #4843: a count that is root's (from 3.x) is removed. The module writes a new one when it loads the lists.
 if (@fileowner('/var/unbound/pfb_py_count') === 0) {
-	@lchown('/var/unbound/pfb_py_count', 'unbound');
+	unlink_if_exists('/var/unbound/pfb_py_count');
 }
 
 // Former DNSBL debug copies of feeds that yielded no domains.

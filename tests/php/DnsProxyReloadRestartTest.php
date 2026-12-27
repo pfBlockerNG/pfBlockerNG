@@ -201,6 +201,103 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame([['restart_service', 'pfb_dns_proxy']], array_column($seen, 'call'));
 	}
 
+	/** @return array{string,?string} the package's number, the module's; NULL = no file */
+	private function numbers(): array
+	{
+		$applied = "{$this->dir}/pfb_py_reload.applied";
+		return [trim((string) file_get_contents("{$this->dir}/pfb_py_reload")), file_exists($applied) ? trim((string) file_get_contents($applied)) : NULL];
+	}
+
+	private function writeNumbers(string $package, string $module): void
+	{
+		file_put_contents("{$this->dir}/pfb_py_reload", "{$package}\n");
+		file_put_contents("{$this->dir}/pfb_py_reload.applied", "{$module}\n");
+	}
+
+	public function testTheCountStartsAgainBeforeTheProxyThatHostsTheModuleIsRestarted(): void
+	{
+		// Given a running proxy that hosts the module, and a number past the limit
+		$this->setProxyMode();
+		$this->seedSwapFixture();
+		$this->proxyServes();
+		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
+		$this->writeNumbers('5000000000000', '1');
+		$atRestart = [];
+		$GLOBALS['pfb_test_service_hook'] = function () use (&$atRestart): void {
+			$atRestart[] = $this->numbers();
+			$this->proxyServes();
+			$this->seedRunningGateway();
+		};
+
+		// When a data update comes
+		pfb_reload_unbound('enabled', FALSE, TRUE);
+
+		// Then the new proxy finds 1 and no number of the module
+		$this->assertSame([['1', NULL]], $atRestart);
+	}
+
+	/** @return array<string,array{bool,bool}> our block is in the Resolver, the proxy runs */
+	public static function hostsThatRestart(): array
+	{
+		return [
+			'the Resolver hosts the module'                       => [FALSE, FALSE],
+			'the Resolver hosts it, and a proxy runs beside it'   => [FALSE, TRUE],
+			'a proxy that is down hosts it, and has no snapshot' => [TRUE, FALSE],
+		];
+	}
+
+	/** The module takes the number when its host starts, so the count starts again before Unbound is even stopped. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('hostsThatRestart')]
+	public function testTheCountStartsAgainBeforeTheResolverIsRestarted(bool $block, bool $running): void
+	{
+		if ($block) {
+			config_set_path('unbound/custom_options', base64_encode(PFB_DNS_PROXY_MARKER . "\n"));
+		}
+		$this->seedSwapFixture();
+		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $running;
+		$this->writeNumbers('5000000000000', '5000000000000');
+		$atStop = NULL;
+		$GLOBALS['pfb_test_process_running']['unbound'] = function () use (&$atStop): bool {
+			if (in_array('pfb_stop_start_unbound', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
+				$atStop ??= $this->numbers();
+			}
+			return FALSE;
+		};
+
+		pfb_reload_unbound('enabled', TRUE);
+
+		$this->assertSame(['1', NULL], $atStop);
+	}
+
+	/** @return array<string,array{bool}> */
+	public static function reloads(): array
+	{
+		return ['a data update' => [TRUE], 'a changed configuration' => [FALSE]];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('reloads')]
+	public function testAProxyThatIsNotRestartedKeepsItsNumbers(bool $datapath): void
+	{
+		// Given our block in the Resolver without a snapshot: the running proxy hosts the module, and no reload restarts it
+		config_set_path('unbound/custom_options', base64_encode(PFB_DNS_PROXY_MARKER . "\n"));
+		$this->assertTrue(pfb_dns_proxy_recovery_required(), 'before: a repair by hand is needed');
+		$this->seedSwapFixture();
+		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_swap_wait_s'] = 1;
+		$this->writeNumbers('5000000000000', '5000000000000');
+
+		foreach (range(1, 2) as $update) {
+			// When an Update reloads
+			pfb_reload_unbound('enabled', !$datapath, $datapath);
+
+			// Then its number stays, and nothing waits for a lower one that the proxy would not take
+			$this->assertSame(['5000000000000', '5000000000000'], $this->numbers());
+		}
+		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
+		$this->assertStringNotContainsString('swap not confirmed', (string) file_get_contents($GLOBALS['pfb']['log']));
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'), 'and nothing counts as loaded');
+	}
+
 	public function testProxyModeZeroDowntimeSwapNeverRestartsTheProxyOrUnbound(): void
 	{
 		// Given a data update the live proxy applies in place

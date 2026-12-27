@@ -3487,9 +3487,8 @@ function pfb_dnsbl_has_loaded_feeds(array $pfb): bool {
 }
 
 /* Return a stable fingerprint of the given input-file set.
-   A missing/unreadable file contributes '-' so that all-missing == all-missing (equal),
-   and a first-seen file vs no-file produces a difference. Path list is sorted so
-   glob order differences never cause false positives. Pure (read-only fs). */
+   A missing or unreadable file, or a name that is not a regular file, contributes '-'.
+   Path list is sorted so order never changes the result. */
 function pfb_dnsbl_loaded_fingerprint(array $paths): string {
 	sort($paths, SORT_STRING);
 	$parts = array();
@@ -3501,7 +3500,7 @@ function pfb_dnsbl_loaded_fingerprint(array $paths): string {
 			$parts[] = $path;
 			continue;
 		}
-		$parts[] = $path . ':' . (@md5_file($path) ?: '-');
+		$parts[] = $path . ':' . (is_file($path) ? (@md5_file($path) ?: '-') : '-');
 	}
 	return md5(implode("\n", $parts));
 }
@@ -5108,6 +5107,11 @@ if (!defined('PFB_REENTRY_TIMEOUT_MAX')) {
 // subprocess and kills it on expiry, this bounds an in-process marker poll.
 if (!defined('PFB_DNSBL_SWAP_WAIT')) {
 	define('PFB_DNSBL_SWAP_WAIT', 1800);
+}
+
+// Highest number the module writes. A higher one reads as 0, and the next write is 1.
+if (!defined('PFB_UNBOUND_PY_APPLIED_MAX')) {
+	define('PFB_UNBOUND_PY_APPLIED_MAX', 1000000000000);
 }
 
 // The re-entry target. Single-sourced so no caller composes the child command itself.
@@ -8376,7 +8380,9 @@ function pfb_package_removal_recover(): array {
 			// The apply pass's own ini inputs, from the settings config.xml stores
 			pfb_dnsbl_ini_inputs();
 			pfb_metrics_client_apply();
-			@file_put_contents($pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled'), LOCK_EX);
+			if (!pfb_unbound_py_replace($pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled'))) {
+				$failed[] = "the DNSBL module's settings could not be written";
+			}
 		}
 
 		if ($why === NULL) {
@@ -16456,7 +16462,7 @@ function pfb_dnsbl_web_hold(): bool {
 	}
 	$conf_there	= file_exists($pfb['dnsbl_conf']);
 	$ready		= !empty($pfb['dnsbl_vip4']) && !empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl']);
-	$record		= @file_get_contents($pfb['unbound_py_vip']) === '1';
+	$record		= pfb_own_content($pfb['unbound_py_vip']) === '1';
 	if (!$conf_there && !($record && $ready)) {
 		return FALSE;
 	}
@@ -16778,15 +16784,15 @@ function pfb_ss_doh_list_yandex_migrate($stored) {
 
 // SafeSearch CNAME fallback freshness (issue #149). Light cron task: re-resolve each
 // CNAME target in the SafeSearch CSV and refresh its baked #2-fallback IPs in place.
-// On change, rewrite the CSV and touch the reload sentinel so pfb_unbound.py picks up
-// the new IPs without a full DNSBL rebuild. No-op when the CSV or its CNAME rows are
-// absent (or nothing changed). Pure row transform lives in pfb_ss_refresh_lines().
+// On change, the CSV is published as a whole and the reload is marked so pfb_unbound.py picks up
+// the new IPs without a full DNSBL rebuild. Nothing happens when the CSV is not this process's own
+// file (or its CNAME rows are absent, or nothing changed). Pure row transform lives in pfb_ss_refresh_lines().
 function pfblockerng_ss_refresh() {
 	global $pfb;
 	pfb_global();
 
 	$ss_file = $pfb['unbound_py_ss'];
-	if (!file_exists($ss_file)) {
+	if (!pfb_own_file($ss_file)) {
 		return;
 	}
 
@@ -16797,9 +16803,8 @@ function pfblockerng_ss_refresh() {
 
 	list($out, $changed) = pfb_ss_refresh_lines($lines, 'pfb_ss_resolve_target');
 
-	if ($changed) {
-		@file_put_contents($ss_file, implode("\n", $out) . "\n", LOCK_EX);
-		touch("{$pfb['dnsbl_file']}.reload");
+	if ($changed && pfb_unbound_py_replace($ss_file, implode("\n", $out) . "\n")) {
+		pfb_dnsbl_reload_mark();
 		pfb_logger("\n SafeSearch CNAME fallback IPs refreshed", 1);
 	}
 }
@@ -17009,7 +17014,10 @@ function pfb_unbound_python_whitelist($mode='') {
 	}
 
 	if ($mode == 'alerts') {
-		@file_put_contents($pfb['unbound_py_wh'], $dnsbl_whitelist, LOCK_EX);
+		if (!pfb_unbound_py_replace($pfb['unbound_py_wh'], $dnsbl_whitelist)) {
+			pfb_logger("\nDNSBL Whitelist could not be saved; the next Update writes it", 2);
+			pfb_mark_pending_changes();
+		}
 	} else {
 		return $dnsbl_whitelist;
 	}
@@ -17926,9 +17934,22 @@ function pfb_unbound_py_stream_sync($fh, string $content, $write_fn=NULL, $flush
 	return $written !== FALSE && $written === strlen($content) && $flush_fn($fh) && $fsync_fn($fh);
 }
 
+// tempnam() falls back to the system temporary folder when it cannot create the file in $dir.
+function pfb_unbound_py_tempnam(string $dir, string $prefix): string|false {
+	$tmp = @tempnam($dir, $prefix);
+	if ($tmp === FALSE) {
+		return FALSE;
+	}
+	if (realpath(dirname($tmp)) !== realpath($dir)) {
+		unlink_if_exists($tmp);
+		return FALSE;
+	}
+	return $tmp;
+}
+
 function pfb_unbound_py_atomic_write($path, $content, array $stream_ops=array()) {
 	$dir = dirname($path);
-	$tmp = @tempnam($dir, '.pfbpub_');
+	$tmp = pfb_unbound_py_tempnam($dir, '.pfbpub_');
 	if ($tmp === FALSE) {
 		pfb_logger("\nADR-10: failed to stage atomic write for [ {$path} ]", 2);
 		return FALSE;
@@ -17966,12 +17987,56 @@ function pfb_unbound_py_atomic_write($path, $content, array $stream_ops=array())
 }
 
 /**
+ * Write $content at $path as a whole. A folder (not a link) of that name is removed first.
+ */
+function pfb_unbound_py_replace(string $path, string $content, array $stream_ops=array()): bool {
+	if (is_dir($path) && !is_link($path)) {
+		pfb_remove_nofollow($path);
+	}
+	return pfb_unbound_py_atomic_write($path, $content, $stream_ops);
+}
+
+/**
  * $path is a regular file of this process's user, with one name.
  */
 function pfb_own_file(string $path): bool {
 	clearstatcache(TRUE, $path);
 	$stat = @lstat($path);
 	return $stat !== FALSE && ($stat['mode'] & 0170000) === 0100000 && $stat['uid'] === posix_geteuid() && $stat['nlink'] === 1;
+}
+
+/**
+ * The content when $path is this process's file with one name. Otherwise FALSE.
+ */
+function pfb_own_content(string $path): string|false {
+	if (!pfb_own_file($path)) {
+		return FALSE;
+	}
+	$content = @file_get_contents($path);
+	return is_string($content) ? $content : FALSE;
+}
+
+// A missing marker is made empty.
+// One that is this process's file, also one made at the same moment, keeps its content.
+// Anything else at the name is removed first, and only when something is there.
+function pfb_dnsbl_reload_mark(): void {
+	global $pfb;
+
+	$marker = "{$pfb['dnsbl_file']}.reload";
+	if (pfb_own_file($marker)) {
+		return;
+	}
+	if (file_exists($marker) || is_link($marker)) {
+		pfb_remove_nofollow($marker);
+	}
+	$tmp = pfb_unbound_py_tempnam(dirname($marker), '.pfbpub_');
+	if ($tmp !== FALSE) {
+		@link($tmp, $marker);	// link() fails when the name is in use
+		@unlink($tmp);
+	}
+	if (!pfb_own_file($marker)) {
+		pfb_unbound_py_atomic_write($marker, '');
+	}
 }
 
 /**
@@ -18090,7 +18155,7 @@ function pfb_unbound_py_top1m_atomic_copy(string $source, string $path, array $s
 		return FALSE;
 	}
 
-	$tmp = @tempnam(dirname($path), '.pfbtop1m_');
+	$tmp = pfb_unbound_py_tempnam(dirname($path), '.pfbtop1m_');
 	if ($tmp === FALSE) {
 		@fclose($source_h);
 		return FALSE;
@@ -18389,17 +18454,16 @@ function pfb_unbound_py_teardown_raw_set(): bool {
 				$ok = unlink_if_exists($artifact) && $ok;
 			}
 		}
-		foreach (array(
-			"{$pfb['dbdir']}/.pfbtop1m_*",
-			dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
-		) as $pattern) {
-			foreach (glob($pattern) ?: array() as $artifact) {
-				// A TOP1M stage or backup can hold archive member names such as '.*', which
-				// rmdir_recursive() would glob into the folder it sits in.
-				$ok = (is_dir($artifact) && !is_link($artifact)
-					? pfb_stage_publish_dir_remove($artifact)
-					: pfb_unbound_py_remove_raw_artifact($artifact)) && $ok;
-			}
+		foreach (glob("{$pfb['dbdir']}/.pfbtop1m_*") ?: array() as $artifact) {
+			// A TOP1M stage or backup can hold archive member names such as '.*', which
+			// rmdir_recursive() would glob into the folder it sits in.
+			$ok = (is_dir($artifact) && !is_link($artifact)
+				? pfb_stage_publish_dir_remove($artifact)
+				: pfb_unbound_py_remove_raw_artifact($artifact)) && $ok;
+		}
+		$resolver_top1m = dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt');
+		foreach (glob("{$resolver_top1m}/.pfbtop1m_*") ?: array() as $artifact) {
+			$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 		}
 		return $ok;
 	} finally {
@@ -18418,31 +18482,28 @@ function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 // (Unbound is chrooted at /var/unbound; the module opens it as the chroot-relative
 // "pfb_py_reload"). Its content is a monotonically NON-DECREASING
 // base-10 integer GENERATION on the FIRST LINE. The watcher swaps IFF the freshly-read
-// generation is a STRICT ADVANCE over its last-seen value, so we write current+1 (or 1
-// when the sentinel is absent/empty/non-integer). The write is atomic (stage -> fsync ->
-// rename via pfb_unbound_py_atomic_write) so the watcher's directory watch sees a clean
-// RENAME and never reads a half-written integer. Returns TRUE when the sentinel advanced.
+// generation is a STRICT ADVANCE over its last-seen value, so we write one more than the
+// higher of the sentinel and pfb_py_reload.applied (pfb_unbound_py_marker_generation()). The write is
+// pfb_unbound_py_replace(). When either number is already past the limit, nothing is written and this
+// returns FALSE. When only the next number would be past it, that number is written and this returns
+// FALSE, so every reader counts it as past the limit and nothing is reported as loaded.
 function pfb_unbound_py_flip_sentinel() {
 	global $pfb;
 
 	$sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
-
-	$cur = 0;
-	if (file_exists($sentinel)) {
-		$raw = @file_get_contents($sentinel);
-		if ($raw !== FALSE) {
-			$first = strtok($raw, "\n");
-			if ($first !== FALSE) {
-				$first = trim($first);
-				if ($first !== '' && ctype_digit($first)) {
-					$cur = (int) $first;
-				}
-			}
-		}
+	$sentinel_high = FALSE;
+	$applied_high = FALSE;
+	$applied = pfb_unbound_py_marker_generation("{$sentinel}.applied", $applied_high);
+	$cur = max(pfb_unbound_py_marker_generation($sentinel, $sentinel_high), $applied);
+	if ($sentinel_high || $applied_high) {
+		return FALSE;
 	}
-
 	$next = $cur + 1;
-	if (!pfb_unbound_py_atomic_write($sentinel, "{$next}\n")) {
+	$reported = $next;
+	if ($next > PFB_UNBOUND_PY_APPLIED_MAX) {
+		$reported = FALSE;
+	}
+	if (!pfb_unbound_py_replace($sentinel, "{$next}\n")) {
 		return FALSE;
 	}
 	$published_hook = $GLOBALS['pfb_test_unbound_py_sentinel_published'] ?? NULL;
@@ -18450,10 +18511,28 @@ function pfb_unbound_py_flip_sentinel() {
 		$published_hook($sentinel, $next);
 	}
 
-	// Return the generation just published (>= 1) so the caller can wait for the
-	// watcher's applied-generation marker to reach it -- the readiness handshake that
-	// replaces "wait for the Unbound restart" for a no-restart data update (ADR-10).
-	return $next;
+	// Return the generation just published (>= 1): the caller waits for the module to apply it.
+	// FALSE: the write failed, either number is already past the limit, or the next number
+	// was written past the limit, so nothing is reported as loaded.
+	return $reported;
+}
+
+// When either number is past the limit, write 1 and remove the module's file.
+// The module writes a new one when its host starts; until then 1 and no file differ.
+// A number within the limit is left alone, and a failed write leaves the module's file.
+function pfb_unbound_py_reset_generation(array $stream_ops=array()): void {
+	global $pfb;
+
+	$sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
+	$sentinel_high = FALSE;
+	$applied_high = FALSE;
+	pfb_unbound_py_marker_generation($sentinel, $sentinel_high);
+	pfb_unbound_py_marker_generation("{$sentinel}.applied", $applied_high);
+	if ((!$sentinel_high && !$applied_high)
+	    || !pfb_unbound_py_replace($sentinel, "1\n", $stream_ops)) {
+		return;
+	}
+	pfb_remove_nofollow("{$sentinel}.applied");
 }
 
 
@@ -18470,17 +18549,8 @@ function pfb_unbound_py_wait_marker($path, $target, $timeout_s, ?callable $alive
 	$next_alive = 0.0;
 
 	do {
-		if (file_exists($path)) {
-			$raw = @file_get_contents($path);
-			if ($raw !== FALSE) {
-				$first = strtok($raw, "\n");
-				if ($first !== FALSE) {
-					$first = trim($first);
-					if ($first !== '' && ctype_digit($first) && (int) $first >= $target) {
-						return TRUE;
-					}
-				}
-			}
+		if (pfb_unbound_py_marker_generation($path) >= $target) {
+			return TRUE;
 		}
 		// Marker-first: liveness is only consulted when this pass still needs the
 		// consumer. Throttled to ~1/s because the probe forks (pgrep) while this loop
@@ -18533,7 +18603,7 @@ function pfb_unbound_py_wait_control_applied($seq, $timeout_s = 5) {
 // PFBL-03: root-only DNSBL-control writer. Validates command + argument (bypass IP via
 // PFB_FILTER_IP, duration via PFB_FILTER_NUM clamped 1-3600), assembles a JSON record with a
 // monotonically-advancing SEQUENCE, and atomically publishes to the privileged command channel
-// (root:unbound 0640, pfb_unbound_py_atomic_write). pfb_unbound.py's control-watcher
+// (root:unbound 0640, pfb_unbound_py_replace). pfb_unbound.py's control-watcher
 // consumes a record only when its seq advances and re-validates every argument itself — writer
 // + reader form a dual-validation boundary. $cmd: disable|enable|addbypass|removebypass; $ip
 // required for add/removebypass; $duration optional 1-3600s. Returns the published sequence
@@ -18590,20 +18660,41 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 		return FALSE;
 	}
 
-	// Read the current sequence from the channel and advance it. A missing/unparseable
-	// record -> seq 0 -> next publish is 1.
+	// Read the channel only when it is a regular file and no link. A seq that is no int or below 0 counts as 0.
+	// One above the limit, or a number longer than an int, is kept apart from no number.
 	$channel = "{$pfb['dnsbldir']}/pfb_py_control";
 	$cur = 0;
-	if (file_exists($channel)) {
+	$seq_high = FALSE;
+	clearstatcache(TRUE, $channel);
+	if (!is_link($channel) && is_file($channel)) {
 		$raw = @file_get_contents($channel);
-		if ($raw !== FALSE && $raw !== '') {
+		if (is_string($raw) && $raw !== '') {
 			$prev = @json_decode($raw, TRUE);
-			if (is_array($prev) && isset($prev['seq']) && is_int($prev['seq'])) {
-				$cur = $prev['seq'];
+			if (is_array($prev) && isset($prev['seq'])) {
+				$seq = $prev['seq'];
+				if (is_int($seq) && $seq >= 0 && $seq <= PFB_UNBOUND_PY_APPLIED_MAX) {
+					$cur = $seq;
+				} elseif ((is_int($seq) || is_float($seq)) && $seq > PFB_UNBOUND_PY_APPLIED_MAX) {
+					// json_decode gives a float for a number longer than a PHP integer.
+					$seq_high = TRUE;
+				}
 			}
 		}
 	}
+	// One more than the higher of the channel and pfb_py_control.applied.
+	$applied_high = FALSE;
+	$applied_seq = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_control.applied", $applied_high);
+	if ($applied_seq > $cur) {
+		$cur = $applied_seq;
+	}
 	$record['seq'] = $cur + 1;
+	$restart = FALSE;
+	if ($record['seq'] > PFB_UNBOUND_PY_APPLIED_MAX || $seq_high || $applied_high) {
+		// Past the limit, or either number already past it: write 1, do not apply.
+		// The module may have taken that number and ignores every lower one until it starts again.
+		$record['seq'] = 1;
+		$restart = TRUE;
+	}
 	$record['ts']  = time();
 
 	$payload = json_encode($record);
@@ -18614,7 +18705,13 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 		return FALSE;
 	}
 
-	if (!pfb_unbound_py_atomic_write($channel, $payload . "\n")) {
+	if (!pfb_unbound_py_replace($channel, $payload . "\n")) {
+		@flock($lock, LOCK_UN);
+		@fclose($lock);
+		return FALSE;
+	}
+	if ($restart) {
+		pfb_logger("\nPFBL-03: control command [ {$cmd} ] was not applied; a restart of the DNS Resolver is needed", 2);
 		@flock($lock, LOCK_UN);
 		@fclose($lock);
 		return FALSE;
@@ -19439,7 +19536,12 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		? $publication_ops['top1m_atomic'] : array();
 	$top1m_restore_fn = $top1m_atomic_ops['restore'] ?? static fn($from, $to) => @rename($from, $to);
 	$top1m_backup = FALSE;
-	$top1m_had_previous = file_exists($top1m_target) || is_link($top1m_target);
+	if ($top1m_enabled) {
+		foreach (glob(dirname($top1m_target) . '/.pfbtop1m_prev_*') ?: array() as $top1m_prev) {
+			pfb_unbound_py_remove_raw_artifact($top1m_prev);
+		}
+	}
+	$top1m_had_previous = pfb_own_file($top1m_target);
 	$restore_top1m = static function () use (&$top1m_backup, $top1m_target, $top1m_had_previous, $top1m_restore_fn): void {
 		if ($top1m_backup === FALSE) {
 			return;
@@ -19457,20 +19559,28 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		$top1m_backup = FALSE;
 	};
 	if ($top1m_enabled) {
-		$top1m_backup = @tempnam(dirname($top1m_target), '.pfbtop1m_prev_');
-		if ($top1m_backup !== FALSE) {
-			@unlink($top1m_backup);
-		}
-		$top1m_backup_ok = $top1m_backup !== FALSE &&
-			(!$top1m_had_previous || @link($top1m_target, $top1m_backup) || @copy($top1m_target, $top1m_backup));
-		if (!$top1m_backup_ok) {
+		// A name that is not this process's file gets no backup. A folder is removed; the new list stays if the manifest cannot be written.
+		$top1m_other = !$top1m_had_previous && (file_exists($top1m_target) || is_link($top1m_target));
+		if ($top1m_other) {
+			if (is_dir($top1m_target) && !is_link($top1m_target)) {
+				pfb_remove_nofollow($top1m_target);
+			}
+		} else {
+			$top1m_backup = pfb_unbound_py_tempnam(dirname($top1m_target), '.pfbtop1m_prev_');
 			if ($top1m_backup !== FALSE) {
 				@unlink($top1m_backup);
 			}
-			$discard_unpublished_generation();
-			pfb_logger("\nTOP1M fixed-file staging failed: {$top1m_target}", 2);
-			pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
-			return FALSE;
+			$top1m_backup_ok = $top1m_backup !== FALSE &&
+				(!$top1m_had_previous || @link($top1m_target, $top1m_backup));
+			if (!$top1m_backup_ok) {
+				if ($top1m_backup !== FALSE) {
+					@unlink($top1m_backup);
+				}
+				$discard_unpublished_generation();
+				pfb_logger("\nTOP1M fixed-file staging failed: {$top1m_target}", 2);
+				pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
+				return FALSE;
+			}
 		}
 		if (!pfb_unbound_py_top1m_atomic_copy($top1m_source, $top1m_target, $top1m_atomic_ops)) {
 			if ($top1m_backup !== FALSE) {
@@ -19513,7 +19623,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		// after every manifest+raw file is in place), not here.
 		$manifest_atomic_ops = isset($publication_ops['manifest_atomic'])
 			&& is_array($publication_ops['manifest_atomic']) ? $publication_ops['manifest_atomic'] : array();
-		if (!pfb_unbound_py_atomic_write($pfb['unbound_py_sources'], $json, $manifest_atomic_ops)) {
+		if (!pfb_unbound_py_replace($pfb['unbound_py_sources'], $json, $manifest_atomic_ops)) {
 			$restore_top1m();
 			$discard_unpublished_generation();
 			// ADR-65: a swallowed publish failure left Python running on a stale/absent
@@ -19598,7 +19708,7 @@ function pfb_unbound_python_sources_patch_locked($key, $values) {
 	$json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
 	if ($json !== FALSE) {
 		// ADR-10: atomic publish (the sentinel flip is driven by the reload).
-		return pfb_unbound_py_atomic_write($pfb['unbound_py_sources'], $json);
+		return pfb_unbound_py_replace($pfb['unbound_py_sources'], $json);
 	}
 
 	pfb_logger("\nDNSBL manifest JSON encoding failed: " . json_last_error_msg(), 2);
@@ -21374,21 +21484,25 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 
 		// The pass's publication was refused for RAM (pfb_unbound_python_sources()): its whitelist and ini
 		// are not written in this pass. A later pass writes them, with or without a publication of its own.
+		// An ini that is no plain file is written also then: without it the module loads no list.
 		$held = !empty($pfb['dnsbl_publish_refused']);
 
 		// Create DNSBL Whitelist
 		$dnsbl_whitelist = pfb_unbound_python_whitelist();
 
 		// Compare previous DNSBL Whitelist to new Whitelist
-		$pfb_py_whitelist_ex = @file_get_contents($pfb['unbound_py_wh']);
+		$pfb_py_whitelist_ex = pfb_own_content($pfb['unbound_py_wh']);
 		if (!$held && $dnsbl_whitelist !== $pfb_py_whitelist_ex) {
-			$pfbpython = TRUE;
-			@file_put_contents($pfb['unbound_py_wh'], $dnsbl_whitelist, LOCK_EX);
+			if (pfb_unbound_py_replace($pfb['unbound_py_wh'], $dnsbl_whitelist)) {
+				$pfbpython = TRUE;
 
-			// ADR-06: keep the manifest's config.user_whitelist (the source for the
-			// query-time whiteDB) in sync with a settings-textarea whitelist edit, so
-			// the change applies even when no feed update rewrites the full manifest.
-			pfb_unbound_python_sources_whitelist();
+				// ADR-06: keep the manifest's config.user_whitelist (the source for the
+				// query-time whiteDB) in sync with a settings-textarea whitelist edit, so
+				// the change applies even when no feed update rewrites the full manifest.
+				pfb_unbound_python_sources_whitelist();
+			} else {
+				pfb_dnsbl_data_failed();
+			}
 		}
 
 		$now = date('Y-m-d H:i:s', time());
@@ -21397,12 +21511,20 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		$pfb_py_conf = pfb_unbound_python_ini($mode, $now);
 
 		// Compare previous ini file to new ini (bypass file timestamp string)
-		$pfb_py_conf_ex		= @file_get_contents($pfb['unbound_py_conf']);
-		$pfb_py_conf_ex2	= preg_replace("/File created:.* ]/", "File created: {$now} ]", $pfb_py_conf_ex);
+		$pfb_py_conf_ex = pfb_own_content($pfb['unbound_py_conf']);
+		$pfb_py_conf_ex2 = is_string($pfb_py_conf_ex)
+			? preg_replace("/File created:.* ]/", "File created: {$now} ]", $pfb_py_conf_ex)
+			: FALSE;
 
-		if (!$held && $pfb_py_conf !== $pfb_py_conf_ex2) {
-			$pfbpython = TRUE;
-			@file_put_contents($pfb['unbound_py_conf'], $pfb_py_conf, LOCK_EX);
+		$ini_path = $pfb['unbound_py_conf'];
+		clearstatcache(TRUE, $ini_path);
+		$ini_plain = !is_link($ini_path) && is_file($ini_path);
+		if ((!$held || !$ini_plain) && $pfb_py_conf !== $pfb_py_conf_ex2) {
+			if (pfb_unbound_py_replace($pfb['unbound_py_conf'], $pfb_py_conf)) {
+				$pfbpython = TRUE;
+			} else {
+				pfb_dnsbl_data_failed();
+			}
 		}
 
 		// issue #3125: a package upgrade re-stages the shipped python modules; signal a
@@ -21510,6 +21632,13 @@ function pfb_unbound_python_unmount() {
 }
 
 
+function pfb_dnsbl_data_failed(): void {
+	global $pfb;
+
+	$pfb['dnsbl_data_failed'] = TRUE;
+	pfb_mark_pending_changes();
+}
+
 function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 	global $pfb;
 
@@ -21517,7 +21646,7 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 	$pfb['dnsbl_accounting_failed'] = TRUE;
 	$retry = "{$pfb['dnsbl_file']}.reload";
 	$retry_recorded ??= ((pfb_own_file($retry) && @file_get_contents($retry) === 'accounting')
-		|| pfb_unbound_py_atomic_write($retry, 'accounting'));
+		|| pfb_unbound_py_replace($retry, 'accounting'));
 	if (!$retry_recorded) {
 		$notice = "DNSBL accounting retry could not be recorded [ {$retry} ]. Repair the marker or storage, then run Force Parse.";
 		pfb_logger("\n{$notice}", 2);
@@ -22077,16 +22206,19 @@ function pfb_unbound_py_ccache_flush($names) {
 }
 
 
-// Read a reload/applied marker's first-line generation with the IDENTICAL parsing
-// convention as pfb_unbound_py_flip_sentinel()/_wait_marker() (first line, trim,
-// ctype_digit) -- an absent/empty/non-integer file reads as 0, the shared "never
-// flipped yet" baseline pfb_dnsbl_converged() relies on for its 0 == 0 case.
-function pfb_unbound_py_marker_generation(string $path): int {
-	if (!file_exists($path)) {
+// A regular file that is no link, first line digits, not above PFB_UNBOUND_PY_APPLIED_MAX. Anything else is 0.
+// $too_high is TRUE only when those digits are above the limit, so that is not the same as no number.
+function pfb_unbound_py_marker_generation(string $path, ?bool &$too_high = NULL): int {
+	$too_high = FALSE;
+	if ($path === '') {
+		return 0;
+	}
+	clearstatcache(TRUE, $path);
+	if (is_link($path) || !is_file($path)) {
 		return 0;
 	}
 	$raw = @file_get_contents($path);
-	if ($raw === FALSE) {
+	if (!is_string($raw) || $raw === '') {
 		return 0;
 	}
 	$first = strtok($raw, "\n");
@@ -22097,34 +22229,89 @@ function pfb_unbound_py_marker_generation(string $path): int {
 	if ($first === '' || !ctype_digit($first)) {
 		return 0;
 	}
-	return (int) $first;
+	$digits = ltrim($first, '0');
+	if ($digits === '') {
+		return 0;
+	}
+	$max = (string) PFB_UNBOUND_PY_APPLIED_MAX;
+	if (strlen($digits) > strlen($max) || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+		$too_high = TRUE;
+		return 0;
+	}
+	return (int) $digits;
 }
 
-// ADR-65: the DNSBL health check re-keyed onto the manifest boundary -- TRUE iff the
-// per-feed manifest is absent, or the reload/applied marker generations disagree (a
-// stuck zero-downtime apply). Presence-only: manifest content validity is the ADR-61
-// parse ledger's job. Pure read, no writes.
-function pfb_dnsbl_manifest_missing(array $pfb): bool {
-	if (!file_exists($pfb['unbound_py_sources'])) {
+// The manifest has no file of this process, or TOP1M is on in it and that list has none.
+// No unbound_py_top1m path: the list is pfb_py_top1m.txt beside the manifest.
+// A manifest that cannot be decoded is not missing for the list.
+function pfb_dnsbl_lists_missing(array $pfb): bool {
+	$manifest = (string) ($pfb['unbound_py_sources'] ?? '');
+	if (!pfb_own_file($manifest)) {
 		return TRUE;
 	}
-	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
-	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied");
-	return $sentinel !== $applied;
+	$json = pfb_own_content($manifest);
+	$decoded = is_string($json) ? json_decode($json, TRUE) : NULL;
+	if (!is_array($decoded) || (($decoded['config']['top1m_enabled'] ?? FALSE) !== TRUE)) {
+		return FALSE;
+	}
+	if (!array_key_exists('unbound_py_top1m', $pfb)) {
+		$top1m = dirname($manifest) . '/pfb_py_top1m.txt';
+	} else {
+		$top1m = (string) $pfb['unbound_py_top1m'];
+	}
+	return !pfb_own_file($top1m);
+}
+
+// A DNSBL group is stored, or the Blacklist categories are enabled.
+function pfb_dnsbl_lists_configured(): bool {
+	return (config_get_path('installedpackages/pfblockerngdnsbl/config') != null)
+		|| (config_get_path('installedpackages/pfblockerngblacklist/blacklist_enable') == 'Enable');
+}
+
+// FALSE unless the package, DNSBL and the Resolver are on and Python mode is live: off publishes
+// nothing, so a missing file would retry every tick (issue #331: a manual VIP failure disables DNSBL at
+// runtime while the stored setting stays on). TRUE when configured lists lost a file, or settings are not this process's.
+function pfb_dnsbl_module_file_gone(array $pfb): bool {
+	if (($pfb['enable'] ?? PfbToggle::Off) !== PfbToggle::On
+	    || ($pfb['dnsbl'] ?? PfbToggle::Off) !== PfbToggle::On
+	    || ($pfb['unbound_state'] ?? PfbToggle::Off) !== PfbToggle::On
+	    || !pfb_unbound_py_mode_active()) {
+		return FALSE;
+	}
+	if (pfb_dnsbl_lists_configured() && pfb_dnsbl_lists_missing($pfb)) {
+		return TRUE;
+	}
+	$conf = $pfb['unbound_py_conf'] ?? '';
+	return is_string($conf) && $conf !== '' && !pfb_own_file($conf);
+}
+
+// Past the limit both markers read as 0, so equal numbers are not enough.
+function pfb_dnsbl_reload_markers_differ(array $pfb): bool {
+	$sentinel_high = FALSE;
+	$applied_high = FALSE;
+	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload", $sentinel_high);
+	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied", $applied_high);
+	return $sentinel_high || $applied_high || $sentinel !== $applied;
+}
+
+// ADR-65: a list file is gone, the reload and applied numbers differ, or either is past the limit.
+function pfb_dnsbl_manifest_missing(array $pfb): bool {
+	if (pfb_dnsbl_lists_missing($pfb)) {
+		return TRUE;
+	}
+	return pfb_dnsbl_reload_markers_differ($pfb);
 }
 
 // ADR-61: is DNSBL's live matcher state actually caught up with what it was told to
-// become? TRUE iff the sentinel/applied generations agree (or neither has ever been
-// written), the module host is running, and the module is wired in
+// become? TRUE when the sentinel and applied generations agree and neither is past the
+// limit (or neither has ever been written), the module host is running, and the module is wired in
 // (pfb_unbound_py_host_running(), pfb_unbound_py_module_wired()). Pure
 // read -- no writes, no waiting/polling. Reused by pfb_reload_unbound()'s own
 // apply-stage writer/clearer and by the tick reconciliation step.
 function pfb_dnsbl_converged(): bool {
 	global $pfb;
 
-	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
-	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied");
-	if ($sentinel !== $applied) {
+	if (pfb_dnsbl_reload_markers_differ($pfb)) {
 		return FALSE;
 	}
 
@@ -22242,10 +22429,6 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	    !file_exists(pfb_unbound_resolver_dir() . '/unbound.tmp')) {
 
 		if (pfb_unbound_py_swap_fits_ram()) {
-			// Suppress the DNSBL Queries daemon's control-socket use during the swap +
-			// flush (parity with pfb_update_unbound, which also touches this marker).
-			touch("{$pfb['dnsbl_file']}.sync");
-
 			$gen = pfb_unbound_py_flip_sentinel();
 			if ($gen !== FALSE) {
 				pfb_logger("\nReloading Unbound Resolver{$type} [ zero-downtime swap ]", 1);
@@ -22261,12 +22444,6 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 				// async swap. Queries keep flowing on the old snapshot during the wait.
 				if (pfb_unbound_py_wait_applied($gen, $swap_wait_s)) {
 					pfb_logger(" completed", 1);
-					// Clear the daemon-suppression marker before this early return: the
-					// alert/#51 path (pfb_reload_unbound called from pfblockerng_alerts.php)
-					// has no later clear_work_files, so '.sync' would otherwise leak and keep
-					// the DNSBL Queries daemon suppressed. The restart-fallback paths below
-					// reach the normal clear, so this is the only fast-path exit that needs it.
-					unlink_if_exists("{$pfb['dnsbl_file']}.sync");
 					// ADR-61: this swap just confirmed applied == sentinel -- a second,
 					// independent convergence point besides the restart path's completion.
 					$converged = $apply_ledger();
@@ -22280,9 +22457,6 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 				// in-flight from broken: a dead module host can never apply the generation.
 				if (pfb_unbound_py_host_running()) {
 					pfb_logger(" swap not confirmed within {$swap_wait_s}s -- swap still in flight, previous lists serving", 1);
-					// Same leak rationale as the flip-failure branch below (#713 bug 3):
-					// the alert/#51 caller has no later clear_work_files.
-					unlink_if_exists("{$pfb['dnsbl_file']}.sync");
 					// Open the pending (dnsbl,dnsbl,apply) entry NOW: no restart tail runs
 					// to write it, and tick reconciliation keys on this entry.
 					$converged = $apply_ledger();
@@ -22300,16 +22474,11 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 				// so fall through to the restart tail -- restarting is what brings DNS
 				// back with the new manifest.
 				pfb_logger("\nADR-10: swap unconfirmed -- the module host exited during the swap; recovering via restart", 2);
-				unlink_if_exists("{$pfb['dnsbl_file']}.sync");
 			}
 			else {
 				// Sentinel flip failed (could not stage/rename) -> fall back to the restart
 				// so the new lists still load (don't leave a flipped-but-no-op state).
 				pfb_logger("\nADR-10: sentinel flip failed -- falling back to Unbound restart", 2);
-				// Same rationale as the timeout branch above: the inline restart path
-				// below does not touch '.sync', and clearing it here only exists to stop
-				// the marker leaking to the alert/#51 caller (no later clear_work_files).
-				unlink_if_exists("{$pfb['dnsbl_file']}.sync");
 			}
 		}
 		else {
@@ -22326,6 +22495,17 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 
 		$log = "\nReloading Unbound Resolver{$type}";
 		pfb_logger($log, 1);
+	}
+
+	$proxy_saved = FALSE;
+	$proxy_restarts = FALSE;
+	if ($mode == 'enabled') {
+		$proxy_running = pfb_dns_proxy_running();
+		$proxy_saved = pfb_dns_proxy_saved() !== NULL;
+		$proxy_restarts = $proxy_saved && !(pfb_dns_proxy_restart_deferred() && $proxy_running);
+		if (!(pfb_dns_proxy_hosts_module() && $proxy_running && !$proxy_restarts)) {
+			pfb_unbound_py_reset_generation();
+		}
 	}
 
 	$final = pfb_stop_start_unbound($type);
@@ -22397,17 +22577,17 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	// issue #3515: the proxy hosts the module and re-reads lists and ini only when it boots, so it restarts with
 	// the Resolver (the zero-downtime swap returns above and never gets here). A disabled pass gives the Resolver back.
 	// restart_service() returns before the new proxy serves, which the ledger below depends on: wait for it to be READY,
-	// and a proxy that is not, unless it is still starting (issue #4671), rolls the activation back (the Resolver, the module and Unbound as before), which the
-	// reload that rollback runs does not repeat: the restore consumed the snapshot this condition reads.
+	// and a proxy that is not, unless it is still starting (issue #4671), rolls the activation back (the Resolver, the module and Unbound as before). The
+	// reload that rollback runs computes its own $proxy_restarts: the restore consumed the snapshot before that reload.
 	// Under a package operation a running proxy keeps serving and the restart is deferred to the next update (issue #3566); a dead one is started.
-	if ($mode == 'enabled' && pfb_dns_proxy_saved() !== NULL) {
-		if (pfb_dns_proxy_restart_deferred() && pfb_dns_proxy_running()) {
-			pfb_dns_proxy_defer_restart('the DNSBL module host must reload its lists');
-		} else {
+	if ($mode == 'enabled' && $proxy_saved) {
+		if ($proxy_restarts) {
 			pfb_logger("\nRestarting the DNS proxy", 1);
 			if (pfb_dns_proxy_restart()) {
 				pfb_logger(' completed: the DNS proxy is ready', 1);
 			}
+		} else {
+			pfb_dns_proxy_defer_restart('the DNSBL module host must reload its lists');
 		}
 	}
 
@@ -22439,6 +22619,8 @@ function pfb_unbound_clear_work_files() {
 			"{$pfb['dnsbl_file']}.bk",
 			"{$pfb['dnsbl_file']}.tsp",
 			"{$pfb['dnsbl_file']}.sync",
+			"{$pfb['dnsbldir']}/check.conf",
+			"{$pfb['dnsbldir']}/pfb_py_ss.raw",
 			"/tmp/dnsbl_remove*",
 			"/tmp/dnsbl_add*",
 			"/tmp/dnsbl_tld*",
@@ -22476,9 +22658,6 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 			}
 		}
 	}
-
-	// Create file marker to disable DNSBL Queries daemon to avoid unbound-control collisions
-	touch("{$pfb['dnsbl_file']}.sync");
 
 	// The marker counts, and is read, only when it is this process's own file. Anything else of that name is removed.
 	$reload = "{$pfb['dnsbl_file']}.reload";

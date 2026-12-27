@@ -113,6 +113,40 @@ final class DnsProxyKeepRunningPkgTest extends TestCase
 		$this->assertStringContainsString('deferred', $result['log']);
 	}
 
+	/** @return array<string,array{string,list<string>,list<string>}> the reload, the numbers before it, the numbers after it */
+	public static function tooHighNumbers(): array
+	{
+		return [
+			"the package's"              => ['reload', ['5000000000000', '1'], ['5000000000000', '1']],
+			"the module's"               => ['reload', ['1', '5000000000000'], ['1', '5000000000000']],
+			'both, a data update'        => ['datapath', ['5000000000000', '5000000000000'], ['5000000000000', '5000000000000']],
+			'at the limit, data update'  => ['datapath', ['1000000000000', '1000000000000'], ['1000000000001', '1000000000000']],
+		];
+	}
+
+	/** The proxy still serves the earlier lists, so they do not count as the new ones: not with 1, and not with equal numbers. */
+	#[DataProvider('tooHighNumbers')]
+	public function testADeferredRestartDoesNotStartTheCountAgain(string $op, array $before, array $after): void
+	{
+		$usable = $this->runUnderPkg(['op' => 'reload', 'numbers' => ['7', '7']]);
+		$this->assertSame(0, $usable['open'], 'before: with usable numbers nothing is reported');
+
+		$result = $this->runUnderPkg(['op' => $op, 'numbers' => $before]);
+
+		$this->assertSame([], $result['calls']);
+		$this->assertStringContainsString('deferred', $result['log']);
+		$this->assertSame($after, $result['numbers']);
+		$this->assertSame(1, $result['open'], 'the lists do not count as loaded');
+	}
+
+	public function testAProxyThatIsDownStartsTheCountAgainAlsoUnderAPackageOperation(): void
+	{
+		$result = $this->runUnderPkg(['op' => 'reload', 'proxy' => 'dead', 'numbers' => ['5000000000000', '1']]);
+
+		$this->assertSame(['restart_service pfb_dns_proxy'], $result['calls']);
+		$this->assertSame(['1', NULL], $result['numbers']);
+	}
+
 	public function testAChangedRcScriptIsDeferredWhileTheProxyKeepsRunning(): void
 	{
 		// Given a running proxy whose rc script the package changed
