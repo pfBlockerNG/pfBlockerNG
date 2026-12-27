@@ -793,6 +793,23 @@ final class StatsDatabaseFilesTest extends TestCase
 		$this->assertSame(str_repeat("refused\n", 15), $this->page(100000, 15));
 	}
 
+	/** A process that was refused a moment ago still replaces the database once the journal has become an old one. */
+	public function testAProcessThatWasRefusedStillReplacesADatabaseWithAnOldJournal(): void
+	{
+		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
+		$this->interruptedTransaction($path);
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+		$this->assertRefused(1);
+		$this->assertRefused(1);
+		$this->assertTrue(touch("{$path}-journal", time() - 3700));
+
+		$handle = pfb_open_sqlite(1, 'an hour later');
+
+		$this->assertInstanceOf(SQLite3::class, $handle, $this->errors());
+		$handle->close();
+		$this->assertFileExists("{$path}.invalid.journal");
+	}
+
 	/** As soon as the name is free the module can make its database. Then the files beside it are the module's. */
 	public function testADatabaseTheModuleMadeMeanwhileIsLeftAlone(): void
 	{
