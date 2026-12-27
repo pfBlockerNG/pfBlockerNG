@@ -127,6 +127,17 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertSame('star', pfb_edit_list_scripts_default_state()['new_lang']);
 	}
 
+	/** The Starlark template of every kind of list script names what a script can call (#6138). */
+	public function testTheStarlarkTemplateNamesTheBuiltins(): void
+	{
+		foreach (array_keys(pfb_list_script_groups()) as $group) {
+			$template = pfb_list_script_template($group, 'star');
+			foreach (['json', 'csv.read_row(', 'load()'] as $name) {
+				$this->assertStringContainsString($name, $template, $group);
+			}
+		}
+	}
+
 	/** The shell template keeps a feed's data rows, and succeeds on a feed that has none. */
 	public function testTheShellTemplateRunsOnAFeedWithoutDataRows(): void
 	{

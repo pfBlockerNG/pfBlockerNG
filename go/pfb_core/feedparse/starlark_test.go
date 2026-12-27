@@ -113,6 +113,49 @@ def transform(text, family):
 	}
 }
 
+// csv.read_row() gives a script the fields of one row (#6138), so a damaged row costs that row alone.
+func TestStarPreScriptReadsCSVRows(t *testing.T) {
+	const script = "def transform(text, family):\n    return [\"|\".join(csv.read_row(line)) for line in text.split(\"\\n\")]\n"
+	for row, want := range map[string]string{
+		"1,https://a.example/,x":     "1|https://a.example/|x",
+		`1,"https://a.example/,b",x`: "1|https://a.example/,b|x",
+		`1,"say ""a""",x`:            `1|say "a"|x`,
+		`1,say "a",x`:                `1|say "a"|x`,
+		`1,"say \"a\" b",x`:          `1|say \"a\" b|x`,
+		`1,"https://a.example/,x`:    "1|https://a.example/,x",
+		"1,,":                        "1||",
+		"a.example":                  "a.example",
+		"#1,2":                       "#1|2",
+		"1, a ,\xff\r":               "1| a |\xff",
+		"":                           "",
+	} {
+		dir, norm, staged := starFixture(t, row+"\n2,b.example,y", map[string]string{"dnsbl_pre_csv.star": script})
+		if r, log := runStar(t, context.Background(), dir, "dnsbl_pre_csv.star", norm, staged, "dnsbl"); !r.OK {
+			t.Errorf("read_row(%q) = %+v (log %q)", row, r, log)
+		} else if got := readText(t, staged); got != want+"\n2|b.example|y\n" {
+			t.Errorf("read_row(%q) = %q, want %q and the next row whole", row, got, want)
+		}
+	}
+}
+
+// csv.read_row() reads one row of up to 100,000 fields; more than that fails the script before it is read.
+func TestStarPreScriptCSVRowIsBounded(t *testing.T) {
+	for name, tc := range map[string]struct{ feed, call, want, logged string }{
+		"100000 fields":  {strings.Repeat(",", 99999), "len(csv.read_row(text))", "100000\n", ""},
+		"100001 fields":  {strings.Repeat(",", 100000), "len(csv.read_row(text))", "", "more than 100000 fields"},
+		"an empty row":   {"", "len(csv.read_row(text))", "0\n", ""},
+		"two rows":       {"a,b\nc,d\n", "len(csv.read_row(text))", "", "more than one row"},
+		"not a row":      {"a,b", "csv.read_row(1)", "", "csv.read_row"},
+		"a quoted break": {"a,\"b\nc\"\n", "len(csv.read_row(text))", "2\n", ""},
+	} {
+		dir, norm, staged := starFixture(t, tc.feed, map[string]string{"dnsbl_pre_csv.star": "def transform(text, family):\n    return [str(" + tc.call + ")]\n"})
+		r, log := runStar(t, context.Background(), dir, "dnsbl_pre_csv.star", norm, staged, "dnsbl")
+		if r.OK != (tc.logged == "") || !strings.Contains(log, tc.logged) || r.OK && readText(t, staged) != tc.want {
+			t.Errorf("%s = %+v (log %.300q), want %q, or the script failed saying %q", name, r, log, tc.want, tc.logged)
+		}
+	}
+}
+
 // A script that fails, returns something other than a list of strings, has no transform, or cannot be parsed fails the
 // pre-script stage: the staged copy is removed, the caller stays on the normalized feed, and the log says why.
 func TestStarPreScriptFailuresKeepTheNormalizedFeed(t *testing.T) {
