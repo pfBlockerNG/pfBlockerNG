@@ -13,7 +13,7 @@ import pytest
 
 from . import helpers as h
 from .conftest import SmokeVM, _StubDnsServer
-from .test_smoke_unbound_dir_owner import _sh
+from .test_smoke_unbound_dir_owner import _php, _sh
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(900)]
 
@@ -32,6 +32,7 @@ FOLDERS = " ".join(
 )
 HOST = "stat -f '%Su:%Sg %Mp%Lp %N' /lib /usr/local/bin /usr/local/lib /usr/local/share/GeoIP /var/log/pfblockerng"
 OUTSIDE = "/root/pfb_mounts_outside"
+ELSEWHERE = f"{ROOT}/pfb_elsewhere"  # in the chroot, so that Unbound can follow a relative link to it
 HOST_FOLDER = "/root/pfb_mounts_host"
 DATA_NAME = f"{ROOT}/pfb_py_ss.txt"  # SafeSearch is off, so no list needs it
 SCRIPT = "/usr/local/pkg/pfblockerng/pfblockerng.sh"
@@ -151,6 +152,56 @@ def test_a_link_in_place_of_a_folder_gives_way_to_a_folder(smoke_vm: SmokeVM, bl
         print(f"\n[mount-folders] {cleaned}", flush=True)
         _dnsbl(vm, True)
     assert cleaned == "0\nrc=1", cleaned
+
+
+def test_a_link_at_lib_gives_way_with_dnsbl_off_and_on(smoke_vm: SmokeVM, blocked: str) -> None:
+    """Unbound does not start without lib. Given a link at lib, first while DNSBL is off and then while Unbound runs
+    with lib mounted through the link, When DNSBL is switched on, and an Update runs, Then lib is root's folder each
+    time, every mount is at its own place, and the name is blocked."""
+    vm = smoke_vm
+    link = f"set -e; cd {ROOT}; /sbin/umount -t nullfs {ROOT}/lib; rmdir lib; ln -s pfb_elsewhere lib; stat -f %HT lib"
+    folder = f"stat -f '%Su %HT %Mp%Lp %l' {ELSEWHERE}; stat -f %HT {ROOT}/lib"
+    pid = "cat /var/run/unbound.pid"
+    try:
+        _dnsbl(vm, False)
+        made = _sh(vm, f"mkdir -m 0755 {ELSEWHERE}; {link}")
+        assert made == "Symbolic Link\nrc=0", made
+        _dnsbl(vm, True)
+        assert _sh(vm, f"stat -f %HT {ROOT}/lib; ls -A {ELSEWHERE}") == "Directory\nrc=0"
+        _assert_all_mounted(vm)
+        _assert_blocks(vm, blocked)
+
+        print(_sh(vm, f"/usr/local/sbin/unbound-control -c {ROOT}/unbound.conf stop"), flush=True)
+        h.wait_until(lambda: _sh(vm, "pgrep -x unbound").endswith("rc=1"), timeout=60.0, interval=2.0)
+        made = _sh(vm, link)
+        assert made == "Symbolic Link\nrc=0", made
+        started = _php(vm, "require_once('unbound.inc'); services_unbound_configure(false);")
+        _assert_blocks(vm, blocked)
+        through = _mounts(vm)
+        assert ("/lib", ELSEWHERE) in through and ("/lib", f"{ROOT}/lib") not in through, f"{through}\n{started}"
+        before = _sh(vm, pid)
+
+        h.reload(vm, "update")
+
+        _assert_blocks(vm, blocked)
+        assert _sh(vm, folder).endswith("\nDirectory\nrc=0")
+        after = _mounts(vm)
+        assert after == sorted([*MOUNTS.items(), ("/lib", ELSEWHERE)]), after
+        assert _sh(vm, pid) != before, "the Resolver runs with the new mount"
+    finally:
+        # Unbound stops first when it still uses the mount behind the link
+        cleaned = _sh(
+            vm,
+            f"if [ -L {ROOT}/lib ]; then /usr/local/sbin/unbound-control -c {ROOT}/unbound.conf stop; sleep 5; fi; "
+            f"! /sbin/mount | grep -q ' on {ELSEWHERE} (' || /sbin/umount -f {ELSEWHERE}; "
+            f"[ ! -L {ROOT}/lib ] || rm {ROOT}/lib; [ ! -d {ELSEWHERE} ] || rmdir {ELSEWHERE}; "
+            f"ls -d {ELSEWHERE}; /sbin/mount | grep -c ' on {ELSEWHERE} ('",
+        )
+        print(f"\n[mount-folders] {cleaned}", flush=True)
+        _dnsbl(vm, True)
+    assert cleaned.endswith("\n0\nrc=1"), cleaned
+    _assert_all_mounted(vm)
+    _assert_blocks(vm, blocked)
 
 
 def test_an_update_removes_nothing_through_a_mount(smoke_vm: SmokeVM, blocked: str) -> None:
