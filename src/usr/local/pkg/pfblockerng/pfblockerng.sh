@@ -621,10 +621,14 @@ dnsbl_cache() {
 		[ -n "$(find "${1}" -prune \( -type f -links 1 -o -type d -user "${pfbowner:-0}" \) 2>/dev/null)" ]
 	}
 
-	# Whether the module needs $1, a name in the folder: a file PHP writes for it, or a folder the manifest names.
+	dnsbl_cache_unsaved() {
+		log="The DNSBL archive for the RAM disk was not written: ${1} is in use and cannot be saved"
+		echo "${log}" | tee -a "${errorlog}"
+	}
+
+	# Whether the manifest names something in the folder $1.
 	dnsbl_cache_used() {
 		case "${1}" in *[!A-Za-z0-9._-]*) return 1 ;; esac
-		case " ${PFB_PY_DATA} " in *" ${1} "*) return 0 ;; esac
 		grep -qF -e "\"${1}/" -e "\"${1}\\/" "${pfbchroot}/pfb_py_sources.json" 2>/dev/null
 	}
 
@@ -670,7 +674,13 @@ dnsbl_cache() {
 			# The module loads no list when one the manifest names is missing. So without something in use there
 			# is no new archive: the last one stays, and the status is 1. Anything else that is no plain file is left out.
 			for _n in ${PFB_PY_DATA}; do
-				dnsbl_cache_data "${pfbchroot}/${_n}"
+				_g="${pfbchroot}/${_n}"
+				[ -e "${_g}" ] || [ -L "${_g}" ] || continue
+				dnsbl_cache_data "${_g}"
+				if ! dnsbl_cache_saves "${_g}"; then
+					dnsbl_cache_unsaved "${_g}"
+					return 1
+				fi
 			done
 			set --
 			for _g in "${pfbchroot}"/pfb_unbound* "${pfbchroot}"/pfb_py_*; do
@@ -686,8 +696,7 @@ dnsbl_cache() {
 				if dnsbl_cache_saves "${_g}"; then
 					set -- "$@" "${_g}"
 				elif dnsbl_cache_used "${_g##*/}"; then
-					log="The DNSBL archive for the RAM disk was not written: ${_g} is in use and cannot be saved"
-					echo "${log}" | tee -a "${errorlog}"
+					dnsbl_cache_unsaved "${_g}"
 					return 1
 				fi
 			done

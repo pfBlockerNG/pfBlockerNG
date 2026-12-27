@@ -46,6 +46,7 @@ final class RamDiskArchiveTest extends TestCase
 			pfbpkgdir=@PKG@
 			pfbdb=@DB@
 			dnsblarchive=@DNSBL@
+			pfbowner=$(id -u)
 			dnsbl_cache "$2" 2>/dev/null
 			;;
 		*) exit 2 ;;

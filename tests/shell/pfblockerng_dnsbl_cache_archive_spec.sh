@@ -187,6 +187,26 @@ other files there:0
 log:The DNSBL archive for the RAM disk was not written: chroot/pfb_unbound.ini is in use and cannot be saved'
   End
 
+  # A file that is neither root's nor the module's is removed, as before each start. The last good archive has a usable one.
+  data_file_of_another() (
+    setup_archive
+    echo 'LAST-GOOD' > "${dnsblarchive}.zst"
+    ln "${pfbchroot}/pfb_unbound.ini" "${sandbox}/outside/second"
+    chmod 0600 "${pfbchroot}/pfb_unbound.ini"
+    save_and_tell
+    echo "removed:$([ -e "${pfbchroot}/pfb_unbound.ini" ] || echo yes)"
+    rm -rf "${sandbox}"
+  )
+
+  It "save writes no archive without the settings when they had to be removed"
+    When call data_file_of_another
+    The output should equal 'status:1
+archive:the last good one
+other files there:0
+log:The DNSBL archive for the RAM disk was not written: chroot/pfb_unbound.ini is in use and cannot be saved
+removed:yes'
+  End
+
   files_and_times() { find "${pfbchroot}" -printf '%P %i %T@ %C@ %n\n' | LC_ALL=C sort; }
 
   save_changes_nothing() (
