@@ -130,9 +130,14 @@ function pfb_ip_regex_matches(string $family, string $line, array $config, ?stri
 			return $found;
 		}
 		$outside = array_flip(preg_match_all($pattern, $bare, $matches) ? $matches[0] : []);
+		// A column separator may be part of the URL, so an IPv4 network wider than /8 counts only outside the URL and all
+		// that follows it up to a blank or angle bracket (issue #5998).
+		$bare = $family === 'v4' ? (string) preg_replace('/' . PFB_IP_URL . '[^\s<>]*+/i', ' ', $row) : $bare;
+		$apart = array_flip(preg_match_all($pattern, $bare, $matches) ? $matches[0] : []);
 		foreach ($found as $i => $match) {
-			if (str_contains($match, '/') && !isset($outside[$match])) {
-				$found[$i] = explode('/', $match, 2)[0];
+			[$address, $bits] = explode('/', $match, 2) + [1 => NULL];
+			if ($bits !== NULL && !array_key_exists($match, (int) $bits < 8 ? $apart : $outside)) {
+				$found[$i] = $address;
 			}
 		}
 	}
