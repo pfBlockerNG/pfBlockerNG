@@ -63,6 +63,12 @@ var (
 	unknownDNSBLGroup      = reason.New("unknown_dnsbl_group", "there is no DNSBL group %q", "group")
 	unknownCredentialSet   = reason.New("unknown_credential_set", "there is no credential set %q", "set")
 	credentialLacksFields  = reason.New("credential_fields_missing", "the credential set %q has no usable value for %v", "set", "fields")
+	unknownFeed            = reason.New("unknown_feed", "there is no feed %q of this type", "feed")
+	entryReference         = reason.New("entry_reference", "does not name a %s", "kind")
+	notOfAFeedEntry        = reason.New("not_of_a_feed_entry", "only a country and an AS number have one in a group: it belongs to the feed")
+	notOfATypedFeed        = reason.New("not_of_a_typed_feed", "a feed whose content is typed has no such setting: it downloads nothing")
+	notOfADownload         = reason.New("not_of_a_download", "a feed that is downloaded has no typed content")
+	variantOfItself        = reason.New("variant_of_itself", "names the feed itself: only a variant has it")
 	unknownListScript      = reason.New("unknown_list_script", "there is no list script %q for this group type and slot", "script")
 )
 

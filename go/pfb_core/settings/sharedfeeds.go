@@ -1,0 +1,165 @@
+package settings
+
+import (
+	"fmt"
+	"reflect"
+	"regexp"
+	"slices"
+)
+
+// SharedFeeds is the schema of feeds that exist once and of groups that refer to them (issue #6119), which takes the place of
+// feeds/<type> in Production once the Update reads it.
+func SharedFeeds() Schema {
+	return Schema{Version: 1, Projections: []Projection{sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl")}}
+}
+
+const uuid = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
+
+// entryRefs are the forms of what an entry of each kind refers to. No text has the form of two kinds, so ref alone identifies an entry.
+var entryRefs = map[string]*regexp.Regexp{
+	"feed":     regexp.MustCompile(`^` + uuid + `$`),                   // the id of a feed of the type
+	"country":  regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`),          // a code of the GeoIP data, such as NL or NL_rep
+	"asn":      regexp.MustCompile(`^AS[1-9][0-9]{0,9}$`),              // an AS number
+	"category": regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`), // <provider id>/<category> of DNSBL Category (issue #6102)
+}
+
+// sharedFeeds is the projection feeds/<kind>: the feeds of the type, each once, and its groups, whose entries name feeds and data
+// that Core has already. A feed is downloaded, or typed: a Custom Source (issue #6130).
+func sharedFeeds(kind string) Projection {
+	ip := kind != "dnsbl"
+	name, actions, formats, kinds := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed", "category"}
+	if ip {
+		name = `^[A-Za-z0-9_]{1,24}$` // pfB_<name>_v4 within PF's 31 characters
+		actions, formats, kinds = ipActions, []string{"auto", "regex", "rsync"}, []string{"feed", "country", "asn"}
+	}
+	feed := []Field{
+		{Name: "id", Type: TypeString, Default: "", Pattern: `^` + uuid + `$`},               // the catalog's for a feed of the catalog, else a random one
+		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^(?:` + uuid + `)?$`}, // the catalog feed a variant was made from
+		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders, Sanitize: stripWord},
+		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "hold", "flex"}},
+		{Name: "typed", Type: TypeBool, Default: false},
+		{Name: "text", Type: TypeString, Default: ""},
+		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
+		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
+		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
+		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
+		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
+		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
+			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},
+		{Name: "ownTime", Type: TypeBool, Default: false}, // off: the Default Schedule
+		{Name: "bindAddress", Type: TypeString, Default: ""},
+		{Name: "bindAddressV6", Type: TypeString, Default: ""},
+	}
+	feed = slices.Concat(feed, slotFields(), credentialFields())
+	entry := []Field{
+		{Name: "kind", Type: TypeEnum, Default: "feed", Enum: kinds},
+		{Name: "ref", Type: TypeString, Default: ""},
+		{Name: "enabled", Type: TypeBool, Default: true},
+	}
+	group := []Field{
+		{Name: "name", Type: TypeString, Default: "", Pattern: name, Sanitize: stripWord},
+		{Name: "action", Type: TypeEnum, Default: "Disabled", Enum: actions},
+	}
+	if ip {
+		entry = append(entry, // a country's and an AS number's; a feed has its own
+			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders, Sanitize: stripWord},
+			Field{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
+			Field{Name: "postScript", Type: TypeString, Default: "", Pattern: script})
+		group = append(group, listClass(), statesRemoval())
+	} else {
+		entry = append(entry, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
+	}
+	if kind == "ipv4" {
+		group = append(group, Field{Name: "suppressionCidr", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(32))}) // 0: Disabled
+	}
+	group = append(group, Field{Name: "entries", Type: TypeList, Default: []any{}, Key: "ref", Items: entry, Check: checkEntry})
+	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group}
+	if ip {
+		groups.Admit = admitIPGroup
+	}
+	return Projection{ID: "feeds/" + kind, Check: checkSharedFeeds, Fields: []Field{
+		{Name: "feeds", Type: TypeList, Default: []any{}, Key: "id", Items: feed, Check: func(item map[string]any) []FieldError { return checkSharedFeed(feed, item) }},
+		groups,
+	}}
+}
+
+// typedFields are what a typed feed has; any other field is a download's.
+var typedFields = []string{"id", "name", "typed", "text", "preScript", "postScript", "updateFrequency", "ownTime", "weekday", "hour", "minute"}
+
+// checkSharedFeed checks one feed, which has fields.
+func checkSharedFeed(fields []Field, item map[string]any) []FieldError {
+	if item["name"] == "" {
+		return []FieldError{at("name", required.With())}
+	}
+	if item["typed"] == true {
+		for _, f := range fields {
+			if !slices.Contains(typedFields, f.Name) && !reflect.DeepEqual(item[f.Name], f.Default) {
+				return []FieldError{at(f.Name, notOfATypedFeed.With())}
+			}
+		}
+		return nil
+	}
+	switch {
+	case item["text"] != "":
+		return []FieldError{at("text", notOfADownload.With())}
+	case item["catalogFeed"] == item["id"]:
+		return []FieldError{at("catalogFeed", variantOfItself.With())}
+	}
+	if errs := checkGroup(item); errs != nil { // the addresses to bind
+		return errs
+	}
+	return checkFeed(item)
+}
+
+// checkEntry checks one entry of a group by its kind. Only a country and an AS number have a name and scripts of their own.
+func checkEntry(item map[string]any) []FieldError {
+	kind := item["kind"].(string)
+	if !entryRefs[kind].MatchString(item["ref"].(string)) {
+		return []FieldError{at("ref", entryReference.With(kind))}
+	}
+	if kind == "country" || kind == "asn" {
+		if item["name"] == "" {
+			return []FieldError{at("name", required.With())}
+		}
+		return nil
+	}
+	for _, field := range []string{"name", "preScript", "postScript"} {
+		if v, ok := item[field]; ok && v != "" {
+			return []FieldError{at(field, notOfAFeedEntry.With())}
+		}
+	}
+	return nil
+}
+
+// checkSharedFeeds refuses two feeds of one name, an entry whose feed is not there, and two entries of a group that have one name in the
+// logs.
+func checkSharedFeeds(values map[string]any) []FieldError {
+	var errs []FieldError
+	names, taken := map[string]string{}, map[string]bool{}
+	for i, f := range items(values, "feeds") {
+		name := f["name"].(string)
+		if taken[name] {
+			errs = append(errs, at(fmt.Sprintf("feeds[%d].name", i), duplicateKey.With()))
+		}
+		names[f["id"].(string)], taken[name] = name, true
+	}
+	for i, g := range items(values, "groups") {
+		used := map[string]bool{}
+		for j, e := range items(g, "entries") {
+			place, ref := fmt.Sprintf("groups[%d].entries[%d].", i, j), e["ref"].(string)
+			name, _ := e["name"].(string)
+			if e["kind"] == "feed" {
+				var ok bool
+				if name, ok = names[ref]; !ok {
+					errs = append(errs, at(place+"ref", unknownFeed.With(ref)))
+					continue
+				}
+			}
+			if name != "" && used[name] {
+				errs = append(errs, at(place+"name", duplicateKey.With()))
+			}
+			used[name] = true
+		}
+	}
+	return errs
+}
