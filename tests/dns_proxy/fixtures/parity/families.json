@@ -14,7 +14,7 @@
     "allow_band": "_resolve_numeric_allow: the six-band block/allow precedence (important_rules True)",
     "response": "evaluate_domain log_type shapes the operate block answer: VIP, null, NXDOMAIN, NODATA",
     "qtype": "operate: every q_type of a blocked name is decided; a blocked non-address type answers NODATA (NXDOMAIN in the NXDOMAIN modes)",
-    "in_addr_arpa": "operate: names under in-addr.arpa are left out of the DNSBL validation list",
+    "in_addr_arpa": "operate: PTR queries under in-addr.arpa are left out of the DNSBL validation list",
     "group_policy": "_load_gp_bypass_list and _gp_bypassed: a bypassed client is never DNSBL-checked",
     "cname": "operate: python_cname CNAME-chain validation in the MODDONE pass",
     "noaaaa": "evaluate_noaaaa and find_noaaaa_wildcard_parent: AAAA answered NODATA for listed names",

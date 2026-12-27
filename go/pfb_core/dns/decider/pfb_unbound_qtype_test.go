@@ -105,11 +105,14 @@ func TestOperateDnsblLeavesWhatIsNotBlockedToUnboundForEveryQueryType(t *testing
 	}{
 		{"an unlisted name", opEvil, nil, nil, "good.com."},
 		{"a whitelisted listed name", func(s *snapshot) { opEvil(s); s.whiteDB["evil.com"] = whiteEntry{legacy: true} }, nil, nil, "evil.com."},
-		{"a listed in-addr.arpa name", func(s *snapshot) { opBlockData(s, "1.0.0.10.in-addr.arpa", "1", 0); opFeed(s, 0, "F", "G") }, nil, nil, "1.0.0.10.in-addr.arpa."},
+		{"a reverse lookup of a listed in-addr.arpa name", func(s *snapshot) { opBlockData(s, "1.0.0.10.in-addr.arpa", "1", 0); opFeed(s, 0, "F", "G") }, nil, nil, "1.0.0.10.in-addr.arpa."},
 		// Loaded block data turns the gate on, so only the gate keeps the memoized block from being served.
 		{"the master gate off", nil, func(s *pfbSettings) { s.pythonBlacklist = false }, opBlockVerdict(nil), "evil.com."},
 	} {
 		for _, qt := range qtNonAddressTypes {
+			if strings.HasSuffix(tc.qname, ".in-addr.arpa.") && qt.qtype != RR_TYPE_PTR {
+				continue // blocked like any other listed name (issue #6021)
+			}
 			m := opDnsblModule(t, tc.fill, tc.set)
 			if tc.seed != nil {
 				opSeed(m, "evil.com", tc.seed)

@@ -274,7 +274,7 @@
     {
       "id": "listed-in-addr-arpa-ptr-is-relayed",
       "family": "in_addr_arpa",
-      "description": "an in-addr.arpa name is never DNSBL-checked, so a listed one still goes to Unbound (here NXDOMAIN)",
+      "description": "a PTR query under in-addr.arpa is never DNSBL-checked, so that of a listed name still goes to Unbound (here NXDOMAIN)",
       "query": {"name": "4.2.0.192.in-addr.arpa.", "type": "PTR"},
       "expect": {
         "decision": "relay",
