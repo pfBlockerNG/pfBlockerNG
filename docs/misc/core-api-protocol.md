@@ -1673,7 +1673,7 @@ But for `country_data_old`, which comes with time and goes with a change of the 
 when `update.finishedAt` appears or `update.startedAt` moves, and needs no other signal.
 
 ```json
-{"failures": [{"resource": "feed/ipv4:Abuse_v4", "stage": "download", "code": "http_status", "params": {"status": 404},
+{"failures": [{"resource": "feed/ipv4:2f1c7a52-6c1e-4b0e-9a57-3d8e5b7f9c10", "stage": "download", "code": "http_status", "params": {"status": 404},
   "message": "the feed failed at its fetch stage; its last list stays: 404 Not Found", "since": 1764849600, "feed": "Abuse", "group": "Bad_hosts"}]}
 ```
 
@@ -1685,8 +1685,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
-| `bind_address_family_missing` | download | the feed's host, a redirect's host or the proxy has no address of a family that the group's `bindAddress` or `bindAddressV6` has |
-| `bind_address_unspecified` | download | the group's `bindAddress` or `bindAddressV6` is `0.0.0.0` or `::`, which names no interface |
+| `bind_address_family_missing` | download | the feed's host, a redirect's host or the proxy has no address of a family that the feed's `bindAddress` or `bindAddressV6` has |
+| `bind_address_unspecified` | download | the feed's `bindAddress` or `bindAddressV6` is `0.0.0.0` or `::`, which names no interface |
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
 | `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |
@@ -2496,7 +2496,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 
 - An unlock lifts the block of its `address` in every Deny table whose set holds it through a feed, DNSBLIP included (a set
   whose `listClass` is `deny`, the Deny aggregate included), and in `table`, the one whose alert it was unlocked from (issue
-  #4716). A table that also holds the address through GeoIP or a Custom Source (the files its
+  #4716). A table that also holds the address through GeoIP (a continent; a country or an AS number that is an entry of a group opens as a feed does) or a Custom Source (the files its
   metadata `kept` names) keeps blocking it. With deduplication on, an entry an earlier feed also holds is
   that feed's, for both, if its action blocks at least the same directions (issue #5119). `table` matters for a Native one: the
   user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match one. In each table the range that holds the address is split on its own.
@@ -2753,7 +2753,7 @@ that appear twice in one object, the last is read:
                {"id": "geo-catalog", "generation": "3"}],
  "removed": ["ip-set/Old/ipv4"],
  "dnsbl": {"generation": "88", "groups": [{"name": "Ads", "entries": 120344, "changed": true}], "regexes": 12},
- "issues": [{"resource": "feed/ipv4:Foo_v4", "stage": "download", "code": "curl_incomplete", "message": "..."}]}
+ "issues": [{"resource": "feed/ipv4:2f1c7a52-6c1e-4b0e-9a57-3d8e5b7f9c10", "stage": "download", "code": "curl_incomplete", "message": "..."}]}
 ```
 
 The request is validated whole before anything runs. Anything it does not understand refuses it: the program logs the reason,
