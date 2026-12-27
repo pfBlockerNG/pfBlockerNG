@@ -4143,6 +4143,8 @@ function pfb_dnsbl_stale_vip_warning(PfbToggle $auto, ?string $vip4, ?string $vi
 		. 'This happens when a VIP is deleted and re-created.';
 }
 
+const PFB_DNSBL_VIP4_REQUIRED = 'an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page';
+
 // v6 stays OPTIONAL (ADR-13 §7 pivot): a missing v6 VIP never fails validation, even when
 // the resolver listens on IPv6 — pfb_global surfaces that as a non-blocking warning, not a
 // force-disable. The validator only checks the VIPs that ARE configured (existence,
@@ -4186,6 +4188,10 @@ function pfb_validate_vips(string $interface, string|null $vip4 = '', string|nul
 		} elseif ($enabled6 && count(where_is_ipaddr_configured(get_configured_vip_ipv6($vip6), '' , TRUE, TRUE, ''))) {
 			return [FALSE, gettext('IPv6 VIP overlaps with an existing subnet')];
 		}
+	}
+	// Last: a selected IPv6 VIP with a problem of its own is reported as that.
+	if (!$enabled4) {
+		return [FALSE, PFB_DNSBL_VIP4_REQUIRED];
 	}
 
 	return [TRUE, null];
@@ -5373,6 +5379,9 @@ function pfb_global() {
 				// manual reference must NOT force-disable DNSBL here, or the auto bootstrap
 				// can never run (mode would compute to 'disabled' and creation would be skipped).
 				$pfb['dnsbl_vip_finding'] = "DNSBL auto-VIP: VIP validation deferred to auto-create ({$vips_valid_result[1]})";
+			} elseif ($vips_valid_result[1] === PFB_DNSBL_VIP4_REQUIRED) {
+				// issue #4334: DNSBL goes on without the block page (pfb_dnsbl_vip_servable()).
+				$pfb['dnsbl_vip_finding'] = "DNSBL: {$vips_valid_result[1]}";
 			} else {
 				// Manual mode: a genuinely invalid/missing/mismatched VIP disables DNSBL.
 				$pfb['dnsbl'] = PfbToggle::Off;
@@ -16474,6 +16483,14 @@ function pfb_dnsbl_nat_enabled(string $iface, PfbToggle $nonat): bool {
 	return $iface !== 'lo0' && $nonat !== PfbToggle::On;
 }
 
+// issue #4096: the block page, its NAT and its rules all need the IPv4 VIP. Without one they are not made, and a name
+// that would be answered with the VIP gets the null address.
+function pfb_dnsbl_vip_servable(): bool {
+	global $pfb;
+
+	return !empty($pfb['dnsbl_vip_demand']) && !empty($pfb['dnsbl_vip4']);
+}
+
 // When the web server is held, a file already there stays and a missing one is made.
 // A running server is restarted only with both files there, because the rc script
 // stops it first.
@@ -16534,7 +16551,10 @@ function pfb_create_dnsbl($mode) {
 
 	// issue #3539: the web server, its NAT and certificate exist only while a block answers with the VIP; any other mode or
 	// no demand strips all of them, with or without ports or a VIP.
-	$serve = $mode == 'enabled' && !empty($pfb['dnsbl_vip_demand']);
+	$serve = $mode == 'enabled' && pfb_dnsbl_vip_servable();
+	if ($mode == 'enabled' && !$serve && !empty($pfb['dnsbl_vip_demand'])) {
+		pfb_logger("\nThe DNSBL block page is not served: there is no IPv4 VIP. Blocked names are answered with 0.0.0.0 and ::", 1);
+	}
 
 	if (!$serve || (!empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl']) && ($pfb['dnsbl'] === PfbToggle::On))) {
 
@@ -19917,13 +19937,16 @@ function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
 	$decisiondb_max = $pfb['dnsbl_decisiondb_max'] ?? '10000';
 	$forwarding = config_path_enabled('unbound', 'forwarding') ? 'on' : 'off';
 	$now ??= date('Y-m-d H:i:s', time());
+	$null_vips = !empty($pfb['dnsbl_vip_demand']) && !pfb_dnsbl_vip_servable();
+	$vip4 = $null_vips ? '0.0.0.0' : $pfb['dnsbl_vip4'];
+	$vip6 = $null_vips ? '::' : $pfb['dnsbl_vip6'];
 
 	$pfb_py_conf = <<<EOF
 ; pfBlockerNG DNSBL Unbound python configuration file
 ; pfb_unbound.ini [ File created: {$now} ]
 [MAIN]
-dnsbl_ipv4	= {$pfb['dnsbl_vip4']}
-dnsbl_ipv6	= {$pfb['dnsbl_vip6']}
+dnsbl_ipv4	= {$vip4}
+dnsbl_ipv6	= {$vip6}
 python_enable	= {$python_enable}
 metrics_client_ip	= {$metrics_client_ip}
 python_reply	= {$python_reply}

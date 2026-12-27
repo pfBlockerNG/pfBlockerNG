@@ -89,9 +89,9 @@ final class DnsblV6RequiredTest extends TestCase
 	{
 		// Full happy path: the seeded VIP list makes the id known (existence passes) and
 		// the default where_is_ipaddr_configured double reports no overlap -> [TRUE, null].
-		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_v6' => '2001:db8::10'];
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_v4' => '203.0.113.10', '_vip_test_v6' => '2001:db8::10'];
 		try {
-			[$ok, $err] = pfb_validate_vips('opt-double', '', '_vip_test_v6');
+			[$ok, $err] = pfb_validate_vips('opt-double', '_vip_test_v4', '_vip_test_v6');
 			$this->assertTrue($ok);
 			$this->assertNull($err);
 		} finally {

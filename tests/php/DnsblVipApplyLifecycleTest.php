@@ -2073,4 +2073,95 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->runPass();
 		$this->assertSame($starts, $this->resolverStarts());
 	}
+
+	// ------------------------------------------------------------------------------------------
+	// A block answers with the VIP, and there is no IPv4 VIP
+	// ------------------------------------------------------------------------------------------
+
+	private const NO_VIP4 = 'The DNSBL block page is not served: there is no IPv4 VIP';
+
+	/** @return array<string,array{bool}> */
+	public static function noIpv4VipRows(): array
+	{
+		return ['automatic VIPs, no IPv4 address is free' => [TRUE], 'manual VIPs, only an IPv6 one is selected' => [FALSE]];
+	}
+
+	/** DNSBL goes on blocking with the null address. Nothing is made with an empty address, and the log says why. */
+	#[DataProvider('noIpv4VipRows')]
+	public function testWithoutAnIpv4VipNothingIsServedAndDnsblGoesOnBlocking(bool $auto): void
+	{
+		// Before: served at the VIP
+		$this->arrange(['served' => TRUE, 'demand' => TRUE, 'up' => TRUE]);
+		$this->modelMountedModule();
+		$this->runPass();
+		$this->assertPortsAliasAndFloatingRules(TRUE, 'before');
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf']);
+		$this->assertSame(['172.16.53.1', ''], $this->moduleVips(), 'before: a blocked name gets the VIP');
+		$this->assertStringNotContainsString(self::NO_VIP4, $this->passLog());
+		$before = [config_get_path('virtualip/vip'), config_get_path(self::DNSBL . '/pfb_dnsvip4')];
+
+		// The IPv4 VIP goes, an IPv6 one is there
+		$v6 = ['mode' => 'ipalias', 'interface' => $auto ? 'opt1' : 'opt-double', 'type' => 'single', 'subnet' => 'fd00:53:53:53:53:53:53:1',
+			'subnet_bits' => '128', 'descr' => $auto ? PFB_AUTO_VIP_DESCR_V6 : 'my own', 'uniqid' => '_test_6'];
+		config_set_path('virtualip/vip', [$v6]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip4', '');
+		config_set_path(self::DNSBL . '/pfb_dnsvip6', '_vip_test_6');
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_6' => $v6['subnet']];
+		$GLOBALS['pfb_test_configured_subnets'] = ['172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8'];
+		if (!$auto) {
+			PfbConfig::write('dnsbl/pfb_dnsvip_auto', '');
+			PfbConfig::write('dnsbl/dnsbl_interface', 'opt-double');
+		}
+		file_put_contents($GLOBALS['pfb']['log'], '');
+		try {
+			$this->runPass();
+		} finally {
+			unset($GLOBALS['pfb_test_configured_subnets'], $GLOBALS['pfb_test_vip_list']);
+		}
+
+		$this->assertSame(PfbToggle::On, $GLOBALS['pfb']['dnsbl'], 'DNSBL stays on');
+		$this->assertSame('pfb_unbound', config_get_path('unbound/python_script'), 'the Resolver runs the module');
+		$this->assertSame(['0.0.0.0', '::'], $this->moduleVips(), 'a blocked name gets the null address');
+		$this->assertSame([], $this->dnsblNat());
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf'], 'no web server configuration without an address');
+		$this->assertSame([], array_slice($this->events('restart_service'), 1), 'the web server is not started again');
+		$this->assertNotSame([], $this->events('stop_service'));
+		$this->assertPortsAliasAndFloatingRules(FALSE, 'no IPv4 VIP');
+		$this->assertNotContains('pfB_DNSBL_VIPs', array_column(config_get_path('aliases/alias', []), 'name'));
+		$this->assertStringContainsString(self::NO_VIP4, $this->passLog());
+		if (!$auto) {
+			$this->assertStringContainsString('DNSBL: an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page', $this->passLog());
+		}
+
+		// The IPv4 VIP is back: served again
+		config_set_path('virtualip/vip', $before[0]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip4', $before[1]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip6', '');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+		PfbConfig::write('dnsbl/dnsbl_interface', 'opt1');
+		$this->runPass();
+		$this->assertSame(['172.16.53.1', ''], $this->moduleVips());
+		$this->assertPortsAliasAndFloatingRules(TRUE, 'after');
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf']);
+	}
+
+	/** @return array{string,string} what the module answers a blocked A and AAAA with, from its settings */
+	private function moduleVips(): array
+	{
+		$ini = (string) file_get_contents($GLOBALS['pfb']['unbound_py_conf']);
+		$this->assertSame(1, preg_match('/^dnsbl_ipv4\t= (.*)\ndnsbl_ipv6\t= (.*)$/m', $ini, $found), $ini);
+		return [$found[1], $found[2]];
+	}
+
+	/** A web server that is held for the lists still in use has no rule without an address either. */
+	public function testAHeldWebServerWhoseVipIsGoneHasNoRuleWithoutAnAddress(): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE, 'up' => FALSE]);
+		config_set_path('virtualip/vip', []);
+
+		$this->runPass();
+
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf'], 'the web server is held');
+		$this->assertPortsAliasAndFloatingRules(FALSE, 'held without a VIP');
+	}
 }
