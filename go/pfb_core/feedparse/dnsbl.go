@@ -190,10 +190,15 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	line = strBefore(line, " #")
 
 	var csvline []string
-	if p.csvParser {
+	columns := strings.Count(line, ",") >= 2
+	switch {
+	case p.csvParser:
 		csvline = phpStrGetCSV(line)
-	} else if !p.runOnce {
-		if strings.Count(line, ",") >= 2 && !strings.Contains(strBefore(line, ","), "/") { // else a web address with commas (issue #6138)
+	case p.runOnce:
+	case columns && !strings.Contains(line, " ") && strings.Contains(strBefore(line, ","), "/"):
+		// a web address that holds commas, as a list script may return (issue #6138): it does not tell whether the feed is CSV
+	default:
+		if columns {
 			csvline = phpStrGetCSV(line)
 			p.csvParser = true
 		}
