@@ -27,6 +27,7 @@ TOP1M_FIXED = "/var/unbound/pfb_py_top1m.txt"
 MANIFEST = "/var/unbound/pfb_py_sources.json"
 CACHE_BASE = "/usr/local/etc/pfb_dnsbl_cache.tar"
 LOCAL_FEED = f"{h.PFB_DBDIR}/top1m_fixed_file_feed.txt"
+FEED_UPDATE = f"{h.PFB_DBDIR}/dnsbl/top1mFixedFile.update"
 TEMP_PATHS = (
     f"{h.PFB_DBDIR}/.pfbtop1m_smoke_file",
     f"{h.PFB_DBDIR}/.pfbtop1m_smoke_dir",
@@ -442,6 +443,7 @@ def test_top1m_fixed_file_publish_reload_cache_and_teardown(top1m_fixed_file_vm:
     allowed = h.unique_domain("top1m-fixed-allow")
     sibling = h.unique_domain("top1m-fixed-sibling")
     replacement = h.unique_domain("top1m-fixed-replacement")
+    added = h.unique_domain("top1m-fixed-added")
 
     # Start from this test's own TOP1M state; the module fixture restores every path later.
     _remove_exact_paths(
@@ -471,11 +473,15 @@ def test_top1m_fixed_file_publish_reload_cache_and_teardown(top1m_fixed_file_vm:
     _assert_vip(vm, allowed, "before TOP1M")
     _assert_vip(vm, sibling, "before TOP1M")
     _assert_vip(vm, replacement, "before TOP1M")
+    _assert_stub_once(vm, added, "before the feed update")
 
     # Seed a provider-shaped local source plus the required detector baseline.  Their
     # presence makes pfb_top1m_refresh_needed() false, so no provider network runs.
     _configure_top1m(vm)
     _stage_top1m_source(vm, f"1,{allowed}\n2,{sibling}\n")
+    # Issue #4090: the feed has a new version too, which the change check has marked.
+    h.write_local_feed(vm, os.path.basename(LOCAL_FEED), f"{allowed}\n{sibling}\n{replacement}\n{added}\n")
+    h.force_dnsbl_refetch(vm, "top1mFixedFile")
     h.reload(vm, "update", data_path=True)
 
     first = _publication_state(vm)
@@ -493,6 +499,9 @@ def test_top1m_fixed_file_publish_reload_cache_and_teardown(top1m_fixed_file_vm:
     h.flush_unbound_name(vm, allowed)
     _assert_stub_once(vm, allowed, "TOP1M allow")
     _assert_vip(vm, sibling, "TOP1M sibling")
+    h.flush_unbound_name(vm, added)
+    _assert_vip(vm, added, "feed update in the Update that builds the TOP1M list")
+    assert _file_state(vm, (FEED_UPDATE,))[FEED_UPDATE] is None, "the feed update is in use, its marker is not gone"
 
     # A TOP1M-only source transition must replace fixed bytes and advance the
     # data reload while leaving the unrelated content-addressed feed generation intact.
