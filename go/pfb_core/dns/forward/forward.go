@@ -281,12 +281,13 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 }
 
 // refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
-// (dnswire.ParseQuery), or it asks for a zone transfer, which Unbound refuses.
+// (dnswire.ParseQuery), it asks for a zone transfer, which Unbound refuses, or the forwarder cannot match a reply to its question or
+// take the client's subnet out.
 func refuse(wire []byte) (reply []byte, refused bool) {
 	const ixfr, axfr = 251, 252
 	q, rcode, err := dnswire.ParseQuery(wire)
 	switch {
-	case err != nil:
+	case err != nil, rcode == 0 && (questionEnd(wire) == 0 || !optionsWhole(q)):
 		rcode = dnswire.RCODE_FORMERR
 	case rcode == 0 && (q.Questions[0].Qtype == axfr || q.Questions[0].Qtype == ixfr):
 		rcode = dnswire.RCODE_REFUSED
@@ -303,6 +304,20 @@ func refuse(wire []byte) (reply []byte, refused bool) {
 	}
 	reply, _ = dnswire.Encode(m) // what was parsed encodes; no reply would be a SERVFAIL
 	return reply, true
+}
+
+// optionsWhole is whether the EDNS options of q, if any, end where their record does.
+func optionsWhole(q *dnswire.Message) bool {
+	for _, rr := range q.Additional {
+		data := rr.Rdata
+		for len(data) >= 4 && len(data)-4 >= int(binary.BigEndian.Uint16(data[2:])) {
+			data = data[4+int(binary.BigEndian.Uint16(data[2:])):]
+		}
+		if len(data) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // optECS is EDNS Client Subnet's option code (RFC 7871).

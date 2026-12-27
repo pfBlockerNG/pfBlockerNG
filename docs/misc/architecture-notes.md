@@ -931,7 +931,7 @@ Outpost running that second regeneration stands until the next one. Pinned by `D
   record them: a truncated query, another opcode, answer or authority records, more than one additional record, a class
   other than IN or ANY, or an OPT other than EDNS version 0 (`dnswire.ParseQuery`). Only Unbound is sent these. Where
   pfB-DNS forwards by itself (Standalone, a domain override, the fallback), it refuses them, and zone transfers, with the
-  error Unbound gives.
+  error Unbound gives (NOTIFY aside: NOTIMP, not REFUSED).
 - The package removal's last write (`remove package config sections on deinstall`, `pfblockerng_php_pre_deinstall_command()`)
   is not checked: the hook can no longer abort there, since the teardown is done. With Keep Settings
   off, a refused write leaves the package's config sections (the pfB-DNS toggle included) in config.xml although the removal
