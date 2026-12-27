@@ -130,9 +130,9 @@ func TestTheChildTakesItsMemoryCeilingFromThePhysicalMemory(t *testing.T) {
 	}
 }
 
-// A CSV list of 200,000 rows (27 MB) goes through a script under a ceiling of four times its size. That was not enough while each row left
+// A CSV list of 200,000 rows (27 MB) goes through a script under a ceiling of 3.5 times its size. That was not enough while each row left
 // a buffer of its own and garbage could take as much as the list, so the largest list of the catalog failed on a box of 1 GB (issue #6138).
-func TestACSVListFitsInFourTimesItsSize(t *testing.T) {
+func TestACSVListFitsInThreeAndAHalfTimesItsSize(t *testing.T) {
 	dir := t.TempDir()
 	script, in, out := filepath.Join(dir, "x.star"), filepath.Join(dir, "in"), filepath.Join(dir, "out")
 	const body = "def transform(text):\n    return [\"%s\" % csv.read_row(line)[0] for line in text.splitlines()]\n"
@@ -146,7 +146,7 @@ func TestACSVListFitsInFourTimesItsSize(t *testing.T) {
 	}
 	req, _ := json.Marshal(Request{Script: script, Dirs: []string{dir}, Call: "transform", Args: json.RawMessage("[]"), Input: in, Output: out})
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), injectedPhysicalMemory+"="+strconv.Itoa(4*4*rows*len(row)))
+	cmd.Env = append(os.Environ(), injectedPhysicalMemory+"="+strconv.Itoa(4*rows*len(row)*7/2))
 	cmd.Stdin = bytes.NewReader(req)
 	log, err := cmd.CombinedOutput()
 	if got, _ := os.ReadFile(out); err != nil || string(got) != strings.Repeat("npkducctufgo.example\n", rows) {
