@@ -968,6 +968,21 @@ EOF
 	fi
 }
 
+# Write what a command prints to a file: pfb_write_whole <file> <command> [argument ...]. Returns the command's status, or
+# 74 when the output could not be written in full. The output goes through cat, which reports that: iprange ends with 0.
+pfb_write_whole() {
+	pww_file="${1}"; shift
+	pww_rc="$({ { "$@"; echo "$?" >&3; } | cat > "${pww_file}" || echo 74 >&3; } 3>&1)"
+	pww_rc="${pww_rc##*
+}"
+	pww_rc="${pww_rc:-74}"
+	if [ "${pww_rc}" -eq 74 ]; then
+		log="[ ${pww_file} ] could not be written in full. Is the disk full?"
+		echo "${log}" | tee -a "${errorlog}"
+	fi
+	return "${pww_rc}"
+}
+
 # Process to remove suppressed entries. Set-subtracts every suppression entry
 # from the deny member file via `iprange --except` (ADR-53): a single call
 # performs exact CIDR set subtraction and publishes the minimal covering-CIDR
@@ -1021,7 +1036,11 @@ suppress() {
 				fi
 				while IFS= read -r ip; do
 					if pfb_is_cidr_token "${ip}"; then
-						echo "${ip}" >> "${dupfile}"
+						if ! echo "${ip}" >> "${dupfile}"; then
+							log=" Suppression ${alias}: cannot write [ ${dupfile} ]; keeping previous list"
+							echo "${log}" | tee -a "${errorlog}"
+							return 1
+						fi
 					elif [ -n "${ip}" ]; then
 						log=" Suppression ${alias}: dropping malformed suppression entry [ ${ip} ]"
 						echo "${log}" | tee -a "${errorlog}"
@@ -1039,7 +1058,12 @@ EOF
 				# only, at most one '/', a non-empty digits-only mask when
 				# present, never a leading or trailing '/' -- do not tighten this
 				# to a stricter dotted-quad pattern, the function itself is lax.
-				grep -E '^[0-9.]+(/[0-9]+)?$' "${pfbfolder}${alias}.txt" > "${dedupfile}"
+				pfb_write_whole "${dedupfile}" grep -E '^[0-9.]+(/[0-9]+)?$' "${pfbfolder}${alias}.txt"
+				if [ "$?" -eq 74 ]; then
+					log=" Suppression ${alias}: keeping previous list"
+					echo "${log}" | tee -a "${errorlog}"
+					return 1
+				fi
 				countd="$(grep -c ^ "${dedupfile}")"
 				# The placeholder of an empty list is not a row beside the typed addresses it gets back.
 				if [ -n "${suppresstyped}" ] && pfb_holds_placeholder "${dedupfile}"; then true > "${dedupfile}"; fi
@@ -1056,29 +1080,28 @@ EOF
 				# "rc=1 = empty" quirk to special-case). Any other rc is a real
 				# error (e.g. a missing/unloadable file): keep the previous list
 				# intact and log, mirroring the #713 fail-safe pattern.
-				"${pathaggregate}" "${dedupfile}" --except "${dupfile}" > "${tempfile2}"
+				pfb_write_whole "${tempfile2}" "${pathaggregate}" "${dedupfile}" --except "${dupfile}"
 				irc=$?
 				if [ "${irc}" -eq 0 ] && [ -n "${suppresstyped}" ]; then
 					# The same filter for the typed rows. grep ends with 1 when it finds none, with 2 when it fails.
-					true > "${tempfile}" &&
-						{ grep -E '^[0-9.]+(/[0-9]+)?$' "${suppresstyped}" >> "${tempfile}" || [ "$?" -eq 1 ]; } &&
-						"${pathaggregate}" "${tempfile}" --common "${dupfile}" >> "${tempfile2}" &&
-						"${pathaggregate}" "${tempfile2}" > "${tempfile}" && mv -f "${tempfile}" "${tempfile2}"
+					{ pfb_write_whole "${tempfile}" grep -E '^[0-9.]+(/[0-9]+)?$' "${suppresstyped}" || [ "$?" -eq 1 ]; } &&
+						pfb_write_whole "${tempfile}.back" "${pathaggregate}" "${tempfile}" --common "${dupfile}" &&
+						pfb_write_whole "${tempfile}" "${pathaggregate}" "${tempfile2}" "${tempfile}.back" && mv -f "${tempfile}" "${tempfile2}"
 					irc=$?
 					# Nothing to take out or give back: the list keeps its file as it is, not regrouped.
 					if [ "${irc}" -eq 0 ] && "${pathaggregate}" "${dedupfile}" | cmp -s - "${tempfile2}"; then
 						cp -f "${pfbfolder}${alias}.txt" "${tempfile2}" || irc=1
 					fi
 				fi
-				if [ "${irc}" -eq 0 ]; then
-					# issue #3158: identical remainder must not move mtime.
-					if cmp -s "${tempfile2}" "${pfbfolder}${alias}.txt"; then
-						rm -f "${tempfile2}"
-					else
-						mv -f "${tempfile2}" "${pfbfolder}${alias}.txt"
-					fi
-				else
-					rm -f "${tempfile2}"
+				# issue #3158: identical remainder must not move mtime.
+				# The temp folder may be on another disk, where mv removes the old list and then copies: copy first, then rename.
+				if [ "${irc}" -eq 0 ] && ! cmp -s "${tempfile2}" "${pfbfolder}${alias}.txt"; then
+					pfb_write_whole "${pfbfolder}${alias}.txt.tmp" cat "${tempfile2}" && mv -f "${pfbfolder}${alias}.txt.tmp" "${pfbfolder}${alias}.txt"
+					irc=$?
+				fi
+				rm -f "${tempfile2}"
+				if [ "${irc}" -ne 0 ]; then
+					rm -f "${pfbfolder}${alias}.txt.tmp"
 					log="iprange error (rc=${irc}) suppressing [ ${alias} ]; keeping previous list"
 					echo "${log}" | tee -a "${errorlog}"
 					return 1
@@ -1127,7 +1150,15 @@ cidr_aggregate() {
 	fi
 
 	counto="$(grep -c ^ "${pfbfolder}${alias}.txt")"
-	"${pathaggregate}" "${pfbfolder}${alias}.txt" > "${tempfile}" && mv -f "${tempfile}" "${pfbfolder}${alias}.txt"
+	# Written next to the list, so that the move is a rename whatever disk the temp folder is on.
+	pfb_write_whole "${pfbfolder}${alias}.txt.tmp" "${pathaggregate}" "${pfbfolder}${alias}.txt" && mv -f "${pfbfolder}${alias}.txt.tmp" "${pfbfolder}${alias}.txt"
+	irc=$?
+	if [ "${irc}" -ne 0 ]; then
+		rm -f "${pfbfolder}${alias}.txt.tmp"
+		log="CIDR Aggregation [ ${alias} ]: iprange error (rc=${irc}); keeping previous list"
+		echo "${log}" | tee -a "${errorlog}"
+		return
+	fi
 
 	countf="$(grep -c ^ "${pfbfolder}${alias}.txt")"
 	if [ "${counto}" != "${countf}" ]; then
@@ -1215,14 +1246,15 @@ pfb_aggregate() {
 		echo "${log}" | tee -a "${errorlog}"
 		return
 	fi
+	agg_rc=0
 	while IFS= read -r agg_member; do
 		[ -z "${agg_member}" ] && continue
 		# issue #1263: awk 1 supplies a record terminator cat doesn't -- an
 		# unterminated member no longer welds onto the next member's first line.
-		[ -f "${agg_member}" ] && awk 1 "${agg_member}" >> "${tempfile}"
+		[ ! -f "${agg_member}" ] || awk 1 "${agg_member}" >> "${tempfile}" || agg_rc=1
 	done < "${agg_memberlist}"
-	if ! LC_ALL=C sort -u "${tempfile}" > "${dedupfile}"; then
-		log="aggregate [ ${agg_family} ]: union sort of [ ${tempfile} ] failed; keeping existing."
+	if [ "${agg_rc}" -ne 0 ] || ! LC_ALL=C sort -u "${tempfile}" > "${dedupfile}"; then
+		log="aggregate [ ${agg_family} ]: union sort of [ ${tempfile} ] failed; keeping existing. Is the disk full?"
 		echo "${log}" | tee -a "${errorlog}"
 		return
 	fi
@@ -1248,7 +1280,7 @@ pfb_aggregate() {
 	elif [ "${agg_family}" = 'v6' ] || [ "${agg_collapsed}" = 'on' ]; then
 		cp -f "${dedupfile}" "${agg_tmp}"
 	else
-		"${pathaggregate}" "${dedupfile}" > "${agg_tmp}"
+		pfb_write_whole "${agg_tmp}" "${pathaggregate}" "${dedupfile}"
 	fi
 	agg_rc="$?"
 	if [ "${agg_rc}" -ne 0 ] || ! mv -f "${agg_tmp}" "${agg_out}"; then
@@ -1265,7 +1297,13 @@ pfb_aggregate() {
 		cp -f "${agg_out}" "${agg_consumer}"
 	else
 		echo '#' > "${agg_consumer}"
-	fi
+	fi || {
+		# Without the recorded member set the next pass builds both files again.
+		rm -f "${agg_setsnap}"
+		log="aggregate [ ${agg_family} ]: [ ${agg_consumer} ] could not be written in full. Is the disk full?"
+		echo "${log}" | tee -a "${errorlog}"
+		return
+	}
 
 	# Record the member set that produced this aggregate so the NEXT pass's gate can detect a
 	# membership change (shrink/grow/empty), not just a newer member. Only reached on a real
