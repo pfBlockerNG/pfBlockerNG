@@ -24,7 +24,7 @@ import (
 // openAt is the failures open in fx's state, one line each: the resource, its stage, code and since.
 func openAt(t *testing.T, fx *loopFixture) []string {
 	t.Helper()
-	failures, err := ReadFailures(fx.state)
+	failures, err := fx.failures()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func failingFeeds(t *testing.T) *loopFixture {
 // THEN each is open under its own feed, with the names a text needs, though an IP feed's issue names the set of its group.
 func TestAnOpenFailureNamesTheFeedAndItsGroup(t *testing.T) {
 	fx := failingFeeds(t)
-	got, err := ReadFailures(fx.state)
+	got, err := fx.failures()
 	if err != nil || len(got) != 2 {
 		t.Fatalf("failures %+v, %v; want two", got, err)
 	}
@@ -117,7 +117,7 @@ func TestARefusedRsyncLoginIsAnRsyncFailureWithItsExitCode(t *testing.T) {
 	if _, err := fx.runLoop(t, loop, manual()); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ReadFailures(fx.state)
+	got, err := fx.failures()
 	if err != nil || len(got) != 1 {
 		t.Fatalf("failures %+v, %v; want one", got, err)
 	}
@@ -133,7 +133,7 @@ func TestARefusedRsyncLoginIsAnRsyncFailureWithItsExitCode(t *testing.T) {
 // WHEN an Update does not download them THEN they stay, with the time they opened at.
 func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
 	markers := func(fx *loopFixture) []string {
-		return []string{filepath.Join(fx.db, "original", "A_v4.fail"), filepath.Join(fx.db, "dnsbl", "D.fail")}
+		return []string{fx.file("original", "A_v4.fail"), fx.file("dnsbl", "D.fail")}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -255,7 +255,7 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 		t.Errorf("after the source answered: open %q, want the script's of A and not the download's", got)
 	}
 
-	baseline := filepath.Join(fx.db, "original", "A_v4.orig")
+	baseline := fx.file("original", "A_v4.orig")
 	if err := os.Rename(baseline, baseline+".held"); err != nil {
 		t.Fatal(err)
 	}
@@ -282,8 +282,7 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 
 // GIVEN a feed whose pre-script fails (issue #5337): on the copy Core has, or on a new download, which Core does not keep
 // WHEN a Reload parses the copy again and the script works
-// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again. An Update that leaves the feed
-// as it is before that closes neither.
+// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again.
 func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -312,25 +311,6 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 			wantOpen(t, fx, "after the script failed", "feed/ipv4:A_v4 script script_failed 1000")
 
 			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
-			// as a whois feed set to Never and without its saved copy, it is left as it is: nothing settles its failure (issue #5857)
-			group, baseline := groupOf(fx, "feeds/ipv4"), filepath.Join(fx.db, "original", "A_v4.orig")
-			feed := group["feeds"].([]any)[0].(map[string]any)
-			frequency, format, url := group["updateFrequency"], feed["format"], feed["url"]
-			group["updateFrequency"], feed["format"], feed["url"] = "Never", "whois", "feed.example"
-			fx.reply(t)
-			if err := os.Rename(baseline, baseline+".away"); err != nil {
-				t.Fatal(err)
-			}
-			for _, force := range []string{"none", "parse", "both"} {
-				must(t, fx, Request{Trigger: "manual", Scope: "both", Force: force}, 1500, false)
-				wantOpen(t, fx, "set to Never, force "+force, "feed/ipv4:A_v4 script script_failed 1000")
-			}
-			if err := os.Rename(baseline+".away", baseline); err != nil {
-				t.Fatal(err)
-			}
-			group["updateFrequency"], feed["format"], feed["url"] = frequency, format, url
-			fx.reply(t)
-
 			must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 2000, false)
 			wantOpen(t, fx, "after the Reload", tc.after...)
 			must(t, fx, onlyA, 3000, false)
@@ -403,7 +383,7 @@ func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
 	must(t, fx, manual(), 1000, true)
 	abuse, dnsblip := "ip-set/Abuse/ipv4 apply set_not_applied 1000", "ip-set/DNSBLIP/ipv4 apply set_not_read 1000"
 	wantOpen(t, fx, "after the failed apply", abuse, dnsblip)
-	if got, _ := ReadFailures(fx.state); len(got) != 2 || got[0].Group != "Abuse" || got[0].Message != "table limit" {
+	if got, _ := fx.failures(); len(got) != 2 || got[0].Group != "Abuse" || got[0].Message != "table limit" {
 		t.Errorf("failures %+v, want the group and the apply's message", got)
 	}
 	failApply(t, fx, "", "1")
@@ -465,7 +445,7 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 	}
 	t.Run("no secret", func(t *testing.T) {
 		fx, _ := setup(t)
-		got, _ := ReadFailures(fx.state)
+		got, _ := fx.failures()
 		if len(got) != 2 || got[0].Provider != "ut1" || fmt.Sprint(got[1].Params) != "map[status:401]" {
 			t.Errorf("failures of %d entries, want the provider and the HTTP status", len(got))
 		}
@@ -551,8 +531,8 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 		{"a continent set", func(t *testing.T, fx *loopFixture) {
 			europe(t, fx)
 			touch(t, filepath.Join(fx.geoip, "cc", ".geoip_isos"), "DE\n")
-			mkdirs(t, filepath.Join(fx.db, "original", "pfB_Europe_v4.orig")) // a folder where its baseline belongs
-		}, func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.db, "original", "pfB_Europe_v4.orig")) },
+			mkdirs(t, fx.file("original", "pfB_Europe_v4.orig")) // a folder where its baseline belongs
+		}, func(t *testing.T, fx *loopFixture) { lose(t, fx.file("original", "pfB_Europe_v4.orig")) },
 			[]string{"geoip parse continent_set_failed 1000"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -661,12 +641,13 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 			// a feed that holds the name of the selected category, which is not run then, but still asked for
 			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
 				"feeds": []any{map[string]any{"header": "UT1_ads", "postScript": "post.sh", "state": "enabled", "url": "https://lists.example/d"}}}}},
-			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
+			"policy/clients": {"userGroups": []any{map[string]any{"id": "g", "name": "G", "networks": []any{map[string]any{"network": "192.0.2.0/24"}}}}, "policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true, "userGroups": []any{map[string]any{"group": "g"}}, "dnsblGroups": []any{map[string]any{"group": "Ads"}}}}},
 		}
 	}
-	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "scripts/ipv4:A_v4", "extra/top1m", "extra/asn/asn.mmdb", "extra/geoip/GeoLite2-Country.tar.gz",
-		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/blacklist:ut1:ads", "dnsbl/top1m", "policy/p1",
-		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:UT1_ads"}
+	a, category := "ipv4:"+feedID("ipv4", "A"), "dnsbl:category-ut1-ads"
+	all := []string{"feed/" + a, "reload/" + a, "scripts/" + a, "extra/top1m", "extra/asn/asn.mmdb", "extra/geoip/GeoLite2-Country.tar.gz",
+		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/" + category, "dnsbl/top1m", "policy/p1",
+		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "scripts/dnsbl:" + feedID("dnsbl", "UT1_ads")}
 	for name, tc := range map[string]struct {
 		off  func(s map[string]map[string]any)
 		gone []string
@@ -686,7 +667,8 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 	} {
 		s := settings()
 		tc.off(s)
-		configured := (&updater{snap: s}).configured()
+		s = stored(t, s)
+		configured := (&updater{snap: s, shared: readShared(s, t.TempDir())}).configured()
 		if configured("group/ipv4:Abuse") {
 			t.Errorf("%s: a failure an earlier version filed for a group's scripts stays open", name)
 		}
@@ -708,7 +690,7 @@ func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	feed["url"], feed["credential"] = "https://lists.example/{key}", "vendor"
 	fx.reply(t)
 	must(t, fx, manual(), 1000, false)
-	got, err := ReadFailures(fx.state)
+	got, err := fx.failures()
 	if err != nil || len(got) != 1 || got[0].Code != "credential_missing" || got[0].Params["set"] != "vendor" || got[0].Params["fields"] == nil {
 		t.Errorf("failures %+v, %v; want credential_missing with the set", got, err)
 	}
@@ -726,7 +708,7 @@ func TestARefusedListScriptIsItsFeeds(t *testing.T) {
 		return []string{feed + " script list_script_refused 1000", feed + " script script_failed 1000"}
 	}
 	wantOpen(t, fx, "with the script", append(of("feed/ipv4:A_v4"), of("feed/ipv4:B_v4")...)...)
-	got, _ := ReadFailures(fx.state)
+	got, _ := fx.failures()
 	if len(got) != 4 || got[2].Code != "list_script_refused" || fmt.Sprintf("%v %s %s", got[2].Params, got[2].Feed, got[2].Group) != "map[script:gone.star slot:pre] B Abuse" {
 		t.Errorf("failures %+v, want the slot, the script, the feed and its group", got)
 	}
@@ -763,7 +745,7 @@ func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.state, updaterStateName),
 		`{"pendingFeeds":["ipv4:A_v4"],"openFailures":[{"facility":"ip","item":"ip-set/Abuse/ipv4","stage":"download"}]}`)
-	if got, err := ReadFailures(fx.state); err != nil || got == nil || len(got) != 0 {
+	if got, err := fx.failures(); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("failures %+v, %v; want an empty list", got, err)
 	}
 	if got := recordOf(t, fx.state).Open; len(got) != 1 {
@@ -772,7 +754,7 @@ func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
 	must(t, fx, manual(), 1000, false)
 	wantOpen(t, fx, "after an Update")
 	touch(t, filepath.Join(fx.state, updaterStateName), "{bad")
-	if _, err := ReadFailures(fx.state); err == nil {
+	if _, err := fx.failures(); err == nil {
 		t.Error("a damaged state gave no error")
 	}
 }
@@ -933,10 +915,9 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 	}
 }
 
-// notCodes are the words of the sources below that look like a code and are none, feed_files_removed, whose feed has left the
-// settings, so it is never open, and the reason of a country_data_old that is no failure.
+// notCodes are the words of the sources below that look like a code and are none, and the reason of a country_data_old that is no failure.
 var notCodes = []string{"not_applied", "asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
-	"nxdomain_log", "nodata_log", "dnsbl_psl", "feed_files_removed", "updates_off"}
+	"nxdomain_log", "nodata_log", "dnsbl_psl", "updates_off"}
 
 // Every code the sources of an Update name is in failureCodes, which names no other, and the protocol document explains each.
 func TestTheListOfCodesIsComplete(t *testing.T) {

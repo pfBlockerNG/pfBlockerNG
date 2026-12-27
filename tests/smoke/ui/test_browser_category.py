@@ -237,8 +237,8 @@ def test_row_delete_helper_is_wired_and_confirm_gates_it(
     is_fn = page.evaluate("() => typeof window.pfb_rownamedelete === 'function'")
     assert is_fn is True, "pfb_rownamedelete is not a global function -- the inline JS did not define it"
 
-    # ...and a fresh box renders no trash icons (no category rows to delete).
-    trash = page.locator("i.fa-trash-can")
+    # ...and a fresh box renders no trash icons (no category rows to delete). pfSense's notice window has its own.
+    trash = _rows(page).locator("i.fa-trash-can")
     assert trash.count() == 0, f"expected no delete icons on a fresh box, found {trash.count()}"
     _shot(page, screenshot_dir, "category_no_rows")
 

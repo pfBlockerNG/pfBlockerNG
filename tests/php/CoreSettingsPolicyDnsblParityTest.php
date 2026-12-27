@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  * go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: the fixture's `base` (a section the DNSBL page saved: Default mode, Null Blocking) under the case's
  *     `config` (key => stored value), `text` (key => text stored base64 as the pages store it), `groups` (the stored DNSBL
- *     groups), `blacklist` (the Blacklist page's keys); `bare` drops the base. `php` is what the PHP readers made of it
+ *     groups); `bare` drops the base. `php` is what the PHP readers made of it
  *     (the shipped statements of pfb_global() and the apply pass, run as shipped, checked still; the whitelist, TLD list and Regex
  *     list readings came from the manifest and ini writers, gone since #3977, and stay in the fixture as frozen), `policyDnsbl` (over the fixture's defaults) what the settings adapter's read answers. Where Core
  *     and today's PHP differ (a value no page offers, or one Core cannot hold) the case says why.
@@ -132,10 +132,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 			config_set_path(PFB_SECTIONS[$alias] . "/{$leaf}", base64_encode($text));
 		}
 		if (isset($case['groups'])) {
-			config_set_path('installedpackages/pfblockerngdnsbl/config', $case['groups']);
-		}
-		foreach ($case['blacklist'] ?? [] as $key => $value) {
-			config_set_path("installedpackages/pfblockerngblacklist/{$key}", $value);
+			config_set_path('installedpackages/pfblockernggroupsdnsbl/config', $case['groups']);
 		}
 	}
 
@@ -201,7 +198,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 			eval($code['globals'] . $code['safesearch'] . $code['policy'] . $code['top1m']);
 			$groups = static function () use (&$pfb): array {
 				$out = [];
-				foreach (config_get_path('installedpackages/pfblockerngdnsbl/config', []) as $list) {
+				foreach (config_get_path('installedpackages/pfblockernggroupsdnsbl/config', []) as $list) {
 					$filter_top1m = $list['filter_top1m'] ?? NULL;
 					$out[] = [
 						'name'        => $list['aliasname'] ?? NULL,
@@ -226,8 +223,6 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 				'safeSearchAny'     => static fn(): bool => $pfb['dnsbl_safe_search'],
 				'dnsblIpAction'     => static fn(): string => $pfb['dnsbl_ip'],
 				'logging'           => static fn(): string => $pfb['dnsbl_global_log'],
-				'blacklistLogging'  => static fn(): string => pfb_dnsbl_effective_logging(pfb_dnsbl_blacklist_logging($pfb['blconfig']), $pfb['dnsbl_global_log'],
-					$pfb['dnsbl_global_mode'], $pfb['dnsbl_policy_legacy']),
 				'groups'            => $groups,
 			];
 			return array_combine($keys, array_map(static fn(string $key): mixed => $seen[$key](), $keys));
@@ -276,9 +271,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		}
 		array_push($expected, 'logging-legacy-no-override', 'logging-legacy-global-log-empty', 'logging-legacy-global-log-set', 'logging-legacy-junk-mechanism',
 			'logging-default-mode-junk-mechanism', 'logging-trailing-space-mechanism', 'logging-null-mechanism', 'logging-array-mechanism',
-			'groups-none', 'groups-default-mode', 'groups-override-mode', 'groups-legacy-mode', 'groups-primary-order', 'groups-top1m-filter', 'groups-not-projected',
-			'blacklistLogging-absent', 'blacklistLogging-empty', 'blacklistLogging-default', 'blacklistLogging-mechanism', 'blacklistLogging-junk',
-			'blacklistLogging-override-mode', 'blacklistLogging-array');
+			'groups-none', 'groups-default-mode', 'groups-override-mode', 'groups-legacy-mode', 'groups-primary-order', 'groups-top1m-filter', 'groups-not-projected');
 		foreach ($expected as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
@@ -291,7 +284,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		}
 		$this->assertSame(['enabled', 'whitelist', 'top1m', 'top1mCount', 'top1mInclusions', 'tldBlacklist', 'tldExclusions', 'tldAllow', 'tldAllowGtld', 'tldAllowCctld',
 			'tldAllowItld', 'tldAllowBgtld', 'regex', 'regexList', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'safeSearchDohList', 'dnsblIpAction', 'logging',
-			'blacklistLogging', 'groups'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
+			'groups'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 
 	/** @param array<string, mixed> $case */

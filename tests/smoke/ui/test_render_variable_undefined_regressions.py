@@ -15,9 +15,7 @@ GET here would be coverage theater (CLAUDE.md "no coverage theater"):
   (``case 'dnsbl': default:`` share one block, category.php:111-117), so the
   ``continue;`` invalid-prefix fix (#1496) is already exercised.
 * ``pfblockerng_feeds.php`` plain GET -- ``$gtype`` defaults to ``'ipv4'`` with
-  no ``?type`` param (feeds.php:42), identical to the ``feeds_ipv4`` entry; the
-  ``$p_type``/``$p_tr_style`` defaults (#1497/#1496) run unconditionally on
-  every type's Custom Feeds render, regardless of whether custom feeds exist.
+  no ``?type`` param (feeds.php:42), identical to the ``feeds_ipv4`` entry.
 * ``pfblockerng_general.php`` plain GET -- the fix there is an
   ``@phpstan-ignore`` annotation only (zero runtime change); the ``general``
   PAGE_TABLE entry already proves the page renders warning-free.
@@ -115,23 +113,15 @@ def test_category_edit_add_dnsbl_stale_atype_renders_clean(smoke_vm: SmokeVM, we
       When  GET the category-edit page with that link.
       Then  the Tier-A oracle passes (200, no PHP diagnostic shape, the page's
             marker present) AND ``php_error.log`` gains no new gated-class diagnostic
-            from a pfBlockerNG file -- the
-            page falls through to the ``!$pfb_found`` branch
-            (category_edit.php:277-291), reading ``$a_aliasname``/
-            ``$a_description``/``$a_cron``/``$a_url``/``$a_header`` before any
-            assignment inside the (never-matched) feed loop. No config write
-            happens (no ``$_POST['save']`` in the request), so no cleanup is
-            needed.
+            from a pfBlockerNG file -- the page says that the catalog has no
+            such feed any more, and shows a new group. No config write happens
+            (no ``$_POST['save']`` in the request), so no cleanup is needed.
     """
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
 
     resp = webui.get(CATEGORY_EDIT_ADD_DNSBL_STALE_PAGE)
-    # "Override Default Schedule" is unique to category_edit now that the IP tab
-    # also has an Advanced Settings section.
-    result = evaluate_render(
-        CATEGORY_EDIT_ADD_DNSBL_STALE_PAGE, resp.status_code, resp.text, ("Override Default Schedule",)
-    )
+    result = evaluate_render(CATEGORY_EDIT_ADD_DNSBL_STALE_PAGE, resp.status_code, resp.text, ("Add an Entry",))
     assert result.ok, f"Tier-A render oracle failed for the stale-atype add path: {result.detail}"
 
     guard.assert_no_growth()

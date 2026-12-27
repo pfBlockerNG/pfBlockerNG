@@ -59,6 +59,11 @@ LEGACY_PAYLOAD_GROWTH: Mapping[str, frozenset[str]] = {
     "lists": frozenset(),
     "all": frozenset({"pfblockerngdnssettings"}),
 }
+# Issue #6119: the lists of the previous build, which the branch build converts, and what it converts them into.
+FORMER_LISTS = frozenset({"pfblockernglistsv4", "pfblockernglistsv6", "pfblockerngdnsbl"})
+SHARED_LISTS = frozenset(
+    f"pfblockerng{kind}{family}" for kind in ("feeds", "groups") for family in ("v4", "v6", "dnsbl")
+)
 # The package words a policy-scope send differently from a legacy one (pfblockerng.inc, pfblockerng_sync_on_changes()).
 _POLICY_SEND = " policy sync to [ "
 
@@ -106,6 +111,29 @@ def flatten(tree: Any, prefix: str = "") -> dict[str, Any]:
 def flatten_sections(sections: Mapping[str, Any]) -> dict[str, Any]:
     """``flatten`` over every stored section, each path starting with its section name."""
     return {path: leaf for name, tree in sections.items() for path, leaf in flatten(tree, name).items()}
+
+
+def without_lists(sections: Mapping[str, Any]) -> dict[str, Any]:
+    """``sections`` without what the conversion to shared feeds changes: the lists, and a category selection."""
+    kept = {name: tree for name, tree in sections.items() if name not in FORMER_LISTS | SHARED_LISTS}
+    blacklist = kept.get("pfblockerngblacklist")
+    if isinstance(blacklist, dict) and isinstance(blacklist.get("item"), list):
+        items = [{k: v for k, v in item.items() if k != "selected"} for item in blacklist["item"]]
+        kept["pfblockerngblacklist"] = {**blacklist, "item": items}
+    return kept
+
+
+def group_names(sections: Mapping[str, Any]) -> list[str]:
+    """The names of the stored IPv4 groups, of either form."""
+    return hp.identities(sections.get("pfblockernglistsv4") or sections.get(hp.GROUPS_V4))
+
+
+def seed_former_lists(vm: SmokeVM, tag: str, gateway: str) -> None:
+    """Store the baseline's IPv4 groups on ``vm`` the way the previous build does, instead of the shared feeds."""
+    local = hp.group_local_values(tag, gateway)
+    groups = [hp.ip_group(alias, hp.feed_path(alias), local=local) for alias in hp.BASELINE_FEED_ADDR]
+    sections = {**dict.fromkeys(SHARED_LISTS), "pfblockernglistsv4": {"config": groups}}
+    hp.write_sections(vm, sections, "pfBlockerNG smoke: HA lists of the previous build")
 
 
 def legacy_auto_merge(before: Any, incoming: Any) -> Any:
@@ -161,7 +189,11 @@ def without_registry_moves(
 
 def assert_legacy_payload_growth(previous: Sequence[str], branch: Sequence[str], scope: str) -> None:
     """The branch build's legacy ``scope`` payload keeps every section the previous build sent and adds only #3649's."""
-    dropped, added = set(previous) - set(branch), set(branch) - set(previous)
+    former, now = set(previous) & FORMER_LISTS, set(branch) & SHARED_LISTS
+    assert not set(branch) & FORMER_LISTS and bool(former) == bool(now), (
+        f"legacy scope {scope!r}: the lists {sorted(former)} must go as shared feeds, got {sorted(now)}"
+    )
+    dropped, added = set(previous) - former - set(branch), set(branch) - now - set(previous)
     wanted = LEGACY_PAYLOAD_GROWTH[scope]
     assert not dropped and added == wanted, (
         f"legacy scope {scope!r}: the branch build dropped {sorted(dropped)} and added {sorted(added)}; "

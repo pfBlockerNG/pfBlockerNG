@@ -38,7 +38,7 @@ GROUPS = "/pfblockerng/pfblockerng_user_groups.php"
 POLICIES = "/pfblockerng/pfblockerng_group_policies.php"
 POLICY = f"{POLICIES}?act=policy"
 KEY = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies"
-DNSBL_GROUPS = "installedpackages/pfblockerngdnsbl/config"
+DNSBL_GROUPS = helpers.CFG_DNSBL_GROUPS
 SCHEDULES = "schedules/schedule"
 ALIASES = "aliases/alias"
 
@@ -75,7 +75,7 @@ def policies_vm(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
     _php(
         smoke_vm,
         f"config_del_path('{KEY}');\n"
-        f"config_set_path('{DNSBL_GROUPS}', [['aliasname' => 'Smoke1621', 'action' => 'unbound', 'row' => []]]);\n"
+        f"config_set_path('{DNSBL_GROUPS}', [['aliasname' => 'Smoke1621', 'action' => 'unbound', 'item' => []]]);\n"
         f"config_set_path('{ALIASES}', [['name' => 'smoke1621', 'type' => 'host', 'address' => '']]);\n"
         f"config_set_path('{SCHEDULES}', [['name' => 'smoke1621', 'descr' => '', "
         "'timerange' => [['position' => '1,2', 'hour' => '8:00-17:00']]]]);",
@@ -382,7 +382,7 @@ def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numb
     _php(
         vm,
         f"config_set_path('{DNSBL_GROUPS}', array_map(fn($n) => ['aliasname' => $n, 'action' => 'unbound', "
-        "'row' => []], ['1', '01']));\n"
+        "'item' => []], ['1', '01']));\n"
         f"config_set_path('{SCHEDULES}', array_map(fn($n) => ['name' => $n, 'descr' => '', "
         "'timerange' => [['position' => '1,2', 'hour' => '8:00-17:00']]], ['1', '01']));",
     )

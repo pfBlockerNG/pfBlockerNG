@@ -1,7 +1,7 @@
 """Tier-B browser tests (ADR-14 Phase 4): small, high-confidence JS behaviours.
 
 A companion to ``test_browser.py`` covering the OTHER client-side UX scattered
-across the package's settings pages -- the radio-exclusivity and auto-submit wiring
+across the package's settings pages -- the radio-exclusivity wiring
 and the ``.repeatable`` rowhelper add/delete -- driven by a headless Chromium on
 the live ADR-04 smoke VM through the Phase-1 authenticated session (the
 ``browser_page`` fixture's cookie-authed context, so the browser never logs in a
@@ -29,12 +29,6 @@ handler is taken from the pages' own inline ``events.push`` scripts:
   count -- Add then Delete is a two-way count transition. (The hooks ``#addrow``
   clone is already covered in ``test_browser.py``; here we exercise the *delete*
   side, on the sync page.)
-* Feeds page (``pfblockerng_feeds.php`` <script> at lines 838-849): every
-  ``input:radio[name^=alt_]`` (the per-feed Alternate-URL selector) has a click
-  handler that ``$('#save').trigger('click')`` -> the form auto-submits. Whether a
-  fresh box's pre-defined feed definitions surface any Alternate-URL radios is
-  data-dependent, so this is asserted CONDITIONALLY (clean skip when none render),
-  and the persisted-config save is DEFERRED -- see the test's docstring/report.
 
 NO fixed sleeps: every assertion uses Playwright auto-waiting
 (``expect(...).to_be_*`` / ``to_have_count`` / ``wait_for_*``). Full-page
@@ -86,10 +80,6 @@ pytestmark = pytest.mark.ui_browser
 UPDATE_PAGE = "/pfblockerng/pfblockerng_update.php"
 # The Sync page hosts the `.repeatable` XMLRPC Replication Targets rowhelper.
 SYNC_PAGE = "/pfblockerng/pfblockerng_sync.php"
-# The Feeds page hosts the per-feed Alternate-URL radio group (auto-submit wiring).
-# Split into ?type sub-tabs (ADR-16 Phase 3); the IPv4 tab carries the bulk of the
-# pre-defined feeds (and so any Alternate-URL radios), so the alt-URL flow targets it.
-FEEDS_PAGE = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
 # The IP page includes pfBlockerNG.js, whose window.onload runs the
 # location.hash scroll-to-anchor + CustomList panel toggle (issue #714).
 IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
@@ -231,57 +221,6 @@ def test_sync_repeatable_add_then_delete_row(
     delete_buttons.last.click()
     expect(page.locator('input[name^="varsyncipaddress-"]')).to_have_count(before, timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "sync_rows_deleted")
-
-
-def test_feeds_alt_radio_submit_wiring(
-    browser_page: Page,
-    webui: WebUI,
-    screenshot_dir: Path,
-) -> None:
-    """Feeds' Alternate-URL radios auto-submit the form via `#save` (php:843-845).
-
-    Every ``input:radio[name^=alt_]`` has a click handler that
-    ``$('#save').trigger('click')``. Whether the fresh box's pre-defined feed
-    definitions surface any Alternate-URL radios is data-dependent, so this is
-    asserted CONDITIONALLY: if none render, the test skips cleanly (no false pass).
-    When present, we prove the wiring WITHOUT actually navigating/persisting --
-    intercept ``HTMLFormElement.submit`` and the ``#save`` button's click, then
-    click an alt radio and assert our interceptor fired (the handler reached
-    ``#save``). The persisted-config save (selecting an *alternate* value and
-    asserting ``feed_alt_<header>`` in config.xml) is DEFERRED -- it depends on a
-    feed that exposes an alternate URL being present on the box, and on knowing the
-    base-vs-alternate values to assert a real transition (see report).
-    """
-    page = browser_page
-    _open(page, webui, FEEDS_PAGE)
-
-    alt_radios = page.locator("input[type=radio][name^=alt_]")
-    if alt_radios.count() == 0:
-        pytest.skip("no Alternate-URL feed radios on this box -- pre-defined feeds expose none")
-
-    # Confirm the always-rendered scaffolding the handler submits through exists.
-    expect(page.locator("#save")).to_be_attached(timeout=JS_TIMEOUT_MS)
-    expect(page.locator("#alt_selected")).to_be_attached(timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "feeds_alt_radios")
-
-    # Neutralise the actual navigation so asserting the wiring does not persist or
-    # leave the page: flag a global when the bound handler reaches #save's click,
-    # and stop the form from really submitting.
-    page.evaluate(
-        "(function(){var $=window.jQuery;window.__pfb_alt_submitted=false;"
-        "$('#save').on('click', function(e){window.__pfb_alt_submitted=true;e.preventDefault();});"
-        "$('form#iform').on('submit', function(e){e.preventDefault();});})()"
-    )
-
-    # BEFORE: the interceptor has not fired.
-    assert page.evaluate("window.__pfb_alt_submitted") is False, "submit flag set before any radio click"
-
-    # Click the first alt radio -> its handler triggers #save -> our flag flips.
-    alt_radios.first.click()
-    expect(page.locator("#save")).to_be_attached(timeout=JS_TIMEOUT_MS)
-    assert page.evaluate("window.__pfb_alt_submitted") is True, (
-        "clicking an Alternate-URL radio did not trigger the #save submit handler"
-    )
 
 
 def test_software_panel_screenshot_when_enabled(

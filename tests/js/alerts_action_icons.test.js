@@ -22,7 +22,11 @@ const SOURCE = fs.readFileSync(
 const OPEN = '//<![CDATA[';
 const CLOSE = '//]]>';
 assert.equal(SOURCE.split(OPEN).length, 2, 'expected exactly one inline page script');
-const SCRIPT = SOURCE.slice(SOURCE.indexOf(OPEN) + OPEN.length, SOURCE.indexOf(CLOSE));
+const PAGE_SCRIPT = SOURCE.slice(SOURCE.indexOf(OPEN) + OPEN.length, SOURCE.indexOf(CLOSE));
+// The one value that PHP writes as an object: what stands beside a choice of Custom Source.
+const NOTES = /<\?=json_encode\(\(object\) \$pfb_source_notes,.*?\?>/;
+assert.match(PAGE_SCRIPT, NOTES);
+const SCRIPT = PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}');
 
 function loadPage() {
 	const vals = {};
@@ -179,6 +183,16 @@ test('DNSBLWT dnsbl_add offers each whole customlist and blocks the whole name',
 	assert.equal(sent['#dnsbl_customlist'], 'Group|1');
 });
 
+test('a new Custom Source is a choice beside the ones that are there', () => {
+	const page = loadPage();
+	const chooser = page.click('PFBIPWHITE|192.0.2.1|pfB_Q|pfB_Q:+');
+	assert.deepEqual(page.labels(chooser), ['0) pfB_Q (also changes Other)', '1) pfB_Q (new Custom Source)', 'Cancel']);
+	page.press('1) pfB_Q (new Custom Source)');
+	page.press('No');
+
+	assert.equal(onlySubmit(page)['#table'], 'pfB_Q:+');
+});
+
 test('PFBIPSUP keeps the whole table and offers each whole permit alias', () => {
 	const page = loadPage();
 	page.click('PFBIPSUP|add|192.0.2.1|pfB_A%7CB|pfB_P%7C1');
@@ -208,7 +222,7 @@ test('PFBIPSUP sets the whole table name before suppressing', () => {
 test('PFBIPWHITE offers each whole permit alias', () => {
 	const page = loadPage();
 	const chooser = page.click('PFBIPWHITE|192.0.2.1|pfB_P%7C1|pfB_Q');
-	assert.deepEqual(page.labels(chooser), ['0) pfB_P|1', '1) pfB_Q', 'Cancel']);
+	assert.deepEqual(page.labels(chooser), ['0) pfB_P|1', '1) pfB_Q (also changes Other)', 'Cancel']);
 	page.press('0) pfB_P|1');
 	page.press('No');
 
@@ -216,6 +230,15 @@ test('PFBIPWHITE offers each whole permit alias', () => {
 	assert.equal(sent['#ip_white'], 'true');
 	assert.equal(sent['#ip'], '192.0.2.1');
 	assert.equal(sent['#table'], 'pfB_P|1');
+});
+
+test('PFBIPWHITE posts the plain name of a source that other groups have too', () => {
+	const page = loadPage();
+	page.click('PFBIPWHITE|192.0.2.1|pfB_P%7C1|pfB_Q');
+	page.press('1) pfB_Q (also changes Other)');
+	page.press('No');
+
+	assert.equal(onlySubmit(page)['#table'], 'pfB_Q');
 });
 
 // The text a dialog shows: what .text() put into it and its children (markup set through .html() is not text).

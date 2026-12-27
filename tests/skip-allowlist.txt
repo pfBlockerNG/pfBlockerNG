@@ -62,11 +62,6 @@ pytest:tests.test_context_budget::test_indirect_unreadable_helper_fails_closed  
 # pytest -- the control socket: the gateway answers only uid 0 (ctl.go ctlUID); the pytest job's root step runs it.
 pytest:tests.dns_proxy.test_gateway_e2e::test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_php_does_not_use  # skipped when os.geteuid() != 0: the control socket takes listener frames from uid 0 only; the pytest job's root step runs it as root
 
-# ui -- the live-VM Tier-B browser legs. Whether any pre-defined feed exposes an
-# Alternate-URL radio is feed-data dependent, so the case has always skipped cleanly when
-# none render; the `ui-tests` label gates that fan-out, so the gate had not observed it.
-ui:tests.smoke.ui.test_browser_misc::test_feeds_alt_radio_submit_wiring  # no pre-defined feed exposes an Alternate-URL radio on this box
-
 # smoke -- expected default-scope outcomes recorded from the live fan-out (issue #2629).
 smoke:tests.smoke.test_smoke_714_asn_geoip::test_714_c8_geoip_single_ip_preserved  # licensed MaxMind credentials are intentionally absent from CI; dispatch-only live proof (ADR-04 §7)
 smoke:tests.smoke.test_smoke_boot::test_control_name_resolves  # baked control name is optional; matrix cases inject their own control records

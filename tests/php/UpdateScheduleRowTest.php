@@ -85,16 +85,30 @@ final class UpdateScheduleRowTest extends TestCase
 		$this->assertSame('<em>Disabled</em>', self::category([], NULL, 'the Core API did not answer: x', TRUE));
 	}
 
+	private static function group(array $items): void
+	{
+		$GLOBALS['config'] ??= [];
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'G', 'action' => 'unbound', 'item' => $items]]);
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] ??= [];
+		config_del_path('installedpackages/pfblockernggroupsdnsbl');
+	}
+
 	public function testTheCategoryRowSaysNoneSelectedWhenNoCategoryIsSelected(): void
 	{
-		$blconfig = ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'abc', 'item' => [['xml' => 'abc', 'selected' => '']]];
+		$blconfig = ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'abc', 'item' => [['xml' => 'abc']]];
+		self::group([]);
 
 		$this->assertSame('<em>None selected</em>', self::category($blconfig, ['next_due' => 5]));
 	}
 
 	public function testAnActiveCategoryRowShowsCoresEntryOrSaysItIsNotScheduled(): void
 	{
-		$blconfig = ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'abc', 'item' => [['xml' => 'abc', 'selected' => 'cat']]];
+		$blconfig = ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'abc', 'item' => [['xml' => 'abc']]];
+		self::group([['kind' => 'category', 'state' => 'Enabled', 'provider' => 'abc', 'category' => 'cat', 'action' => 'Deny']]);
 		$next = mktime(3, 0, 0, 1, 2, 2025);
 
 		$this->assertSame('Last: <strong>—</strong>&emsp;Next: <strong>2025-01-02 03:00:00</strong>', self::category($blconfig, ['next_due' => $next]));

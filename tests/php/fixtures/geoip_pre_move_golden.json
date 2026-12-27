@@ -39,8 +39,8 @@
     "pfblockerng_Proxy_and_Satellite.php": "ff60abe1cdea661b9182de8d86660c1f498737ea1241f40f8d41a917dd2b56b1",
     "pfblockerng_Top_Spammers.php": "a7481a7b4818c0f6a1fdf9cfc31761111ff1910049500b47ebf6bfd65685c720"
   },
-  "reputation_empty": "197d407d697706b5ec69025e162391a8a52c14179e166a94c5ac0c594a2c6f25",
-  "reputation_populated": "874e06528705a853c126c3dfedffd85588c0c7e66870da3dd1817fc26657cb42",
+  "reputation_empty": "e4a80225e3695b21f5b2702553bd71cdf3d3dec76525f4fd8fa9fb2d02420259",
+  "reputation_populated": "2c432f281e810f542670569b44967b141d16df8e6a13c34aa9d80f571421919f",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -59,6 +59,7 @@
   "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header and reads a list the browser left out as empty; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "reputation_countries_amended": "issues #5862, #5753 and #5864: the Reputation help says that GeoIP networks are neither counted nor replaced and what Max and dMax do without the MaxMind database, and no longer that dMax leaves out a feed named pfB; the continent pages' help says that Reputation does not apply to GeoIP networks; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
+  "reputation_sources_amended": "issue #6119: the Reputation help says how a feed with a Match list is made and that its file has the feed's Name; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "gateway_picker_amended": "issue #5908: the Custom Gateway pickers of each generated continent page are built by pfb_name_select(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
   "missing_gateway_amended": "issue #5939: each generated continent page reads its settings before it collects the gateways, and passes the stored ones to pfb_get_gateways(); continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
   "apply_window_amended": "issue #5991: the apply note of each generated continent page and the Reputation page no longer names the Automatic Apply Window; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",

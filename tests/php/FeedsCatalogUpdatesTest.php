@@ -20,8 +20,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_feeds_catalog_updates_save')]
 final class FeedsCatalogUpdatesTest extends TestCase
 {
-	private const FEEDS = 'src/usr/local/www/pfblockerng/pfblockerng_feeds.php';
-	private const EDIT = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 	private const OLD = 'v2026-12-23.2.1115aa8';
 	private const NEW = 'v2026-12-24.1.bbbbbbb';
 
@@ -171,52 +169,5 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$this->assertStringNotContainsString('accept_catalog', $html);
 		$this->assertStringNotContainsString('compare', $html);
 		$this->assertStringNotContainsString('came with the package', $html);
-	}
-
-	/** A page drawn from another catalog posts no field for a group that this one has: the name stored for that group stays. */
-	public function testASaveLeavesTheNameOfAGroupThePageDidNotHave(): void
-	{
-		config_set_path('installedpackages/pfblockerngglobal', ['feed_pri1' => 'Mine', 'feed_new' => 'Kept']);
-		$_POST = ['save' => 'Save', 'feed_pri1' => ''];
-		$loop = pfb_test_page_region(self::FEEDS, "		foreach (\$type_data as ", "		// Save all 'selected' Alternate URL feeds.");
-		$scope = pfb_test_page_eval($loop, ['type_data' => ['PRI1' => 'Mine', 'New' => 'Kept'], 'pconfig' => [], 'input_errors' => [], 'config_mod' => FALSE,
-			'fconfig' => ['feed_pri1' => 'Mine', 'feed_new' => 'Kept'], 'feeds_list' => ['dnsbl' => []]]);
-		$this->assertSame([], $scope['input_errors']);
-		$this->assertSame(['feed_pri1' => '', 'feed_new' => 'Kept'], config_get_path('installedpackages/pfblockerngglobal'));
-	}
-
-	/** @return array<string, array{0: string, 1: string, 2: bool}> the action, its feed or group, whether the catalog has it */
-	public static function links(): array
-	{
-		return ['a feed' => ['add', 'A', TRUE], 'a group' => ['addgroup', 'PRI1', TRUE], 'a feed that is gone' => ['add', 'Gone', FALSE],
-			'a group that is gone' => ['addgroup', 'Gone', FALSE], 'the whitelist' => ['addgroup', 'Whitelist|192.0.2.1|x', TRUE]];
-	}
-
-	/** An icon of a page drawn from another catalog may name a feed that is gone: the form says so and is not a silent empty one. */
-	#[DataProvider('links')]
-	public function testAddingAFeedThatIsNotInTheCatalogSaysSo(string $action, string $atype, bool $known): void
-	{
-		$this->core(['version' => self::OLD, 'texts' => ['d' => 'D'], 'catalog' => ['ipv4' => ['PRI1' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay',
-			'feeds' => [['header' => 'A', 'url' => 'https://a.example/']]]]]]);
-		$code = pfb_test_page_region(self::EDIT, "if ((\$action == 'add' || \$action == 'addgroup')", "// Catalog links prepopulate \$rowdata;");
-		$scope = pfb_test_page_eval($code, ['action' => $action, 'atype' => $atype, 'gtype' => 'ipv4', 'conf_type' => 'pfblockernglistsv4', 'rowid' => 0,
-			'input_errors' => []]);
-		$this->assertCount($known ? 0 : 1, $scope['input_errors']);
-		if (!$known) {
-			$this->assertStringContainsString('Gone', $scope['input_errors'][0]);
-		}
-	}
-
-	/** The form of a feed that is gone is a new group's: a save of it must not overwrite a stored one. */
-	public function testAFeedThatIsGoneOpensANewGroup(): void
-	{
-		$groups = [['aliasname' => 'First', 'row' => []], ['aliasname' => 'Second', 'row' => []]];
-		config_set_path('installedpackages/pfblockernglistsv4/config', $groups);
-		$this->catalog(NULL);
-		$code = pfb_test_page_region(self::EDIT, "if ((\$action == 'add' || \$action == 'addgroup')", "// Catalog links prepopulate \$rowdata;");
-		$scope = pfb_test_page_eval($code, ['action' => 'add', 'atype' => 'Gone', 'gtype' => 'ipv4', 'conf_type' => 'pfblockernglistsv4', 'rowid' => 0,
-			'input_errors' => []]);
-		$this->assertSame(2, $scope['rowid']);
-		$this->assertSame($groups, array_slice($scope['rowdata'], 0, 2));
 	}
 }

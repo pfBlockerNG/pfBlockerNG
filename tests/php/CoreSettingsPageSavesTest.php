@@ -428,7 +428,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	/** @return array<string, array{array<string, string>, array<string, string|null>, bool}> the Sync section, the POST, whether the change waits for an Update */
 	public static function dnsHaSyncSaves(): array
 	{
-		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
+		$policy = ['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY];
 		$all = ['syncscope' => 'all'] + $policy;
 		$vip4 = ['pfb_dns_listen_vip4' => 'auto'];	// synced policy
 		$cache = ['pfb_dns_cache_max' => '7200'];	// node-local
@@ -448,7 +448,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'auto, the IPv4 Resolver VIP changed'                   => [['varsynconchanges' => 'auto'] + $all, $vip4, FALSE],
 			'auto, the DoT port changed'                            => [['varsynconchanges' => 'auto'] + $all, ['pfb_dns_dot_port' => '8853'], FALSE],
 			'sync disabled, the IPv4 Resolver VIP changed'          => [['varsynconchanges' => 'disabled'] + $all, $vip4, FALSE],
-			'sync never set up, the IPv4 Resolver VIP changed'      => [['syncscope' => 'policy'], $vip4, FALSE],
+			'sync never set up, the IPv4 Resolver VIP changed'      => [['syncscope' => PFB_SYNC_POLICY], $vip4, FALSE],
 		];
 	}
 
@@ -911,7 +911,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	/** @return array<string, array{array<string, string>, array<string, string>, bool}> the Sync section, the POST, whether the change waits for an Update */
 	public static function haSyncSaves(): array
 	{
-		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
+		$policy = ['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY];
 		$skipfeed = ['skipfeed' => '2'];
 		$margin = ['pfb_log_trim_margin_pct' => '37'];
 		return [
@@ -923,7 +923,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'manual, scope lists, a synced field changed'           => [['syncscope' => 'lists'] + $policy, $skipfeed, FALSE],
 			'auto, a synced field changed'                          => [['varsynconchanges' => 'auto'] + $policy, $skipfeed, FALSE],
 			'sync disabled, a synced field changed'                 => [['varsynconchanges' => 'disabled'] + $policy, $skipfeed, FALSE],
-			'sync never set up, a synced field changed'             => [['syncscope' => 'policy'], $skipfeed, FALSE],
+			'sync never set up, a synced field changed'             => [['syncscope' => PFB_SYNC_POLICY], $skipfeed, FALSE],
 		];
 	}
 

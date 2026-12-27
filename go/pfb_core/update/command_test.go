@@ -69,7 +69,8 @@ func runCmd(t *testing.T, c *Command, req Request, log *os.File) (Result, error)
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), stuck)
 	defer cancel()
-	return c.Run(ctx, req, log)
+	res, err := c.Run(ctx, earlierNames.asked(req), log)
+	return earlierNames.renamed(res), err
 }
 
 // recordedPid is the pid the program wrote to "child" in its directory; the process is killed when the test ends.

@@ -166,10 +166,20 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Seed $GLOBALS['config']: both pfB urltable aliases wired to block rules
 	 * (so pfB_pfbunit_v4/_v6 are kill-candidate tables) plus the given
-	 * pfblockernglists rows (the Permit-customlist suppression source).
+	 * groups, each with `custom` as its Custom Source (the Permit-customlist suppression source).
 	 */
 	private function seedConfig(array $lists_v4 = [], array $lists_v6 = []): void
 	{
+		$sections = [];
+		foreach (['v4' => $lists_v4, 'v6' => $lists_v6] as $family => $lists) {
+			$feeds = [];
+			foreach ($lists as $n => $list) {
+				$id = "00000000-0000-4000-8000-00000000000{$n}";
+				$feeds[] = ['id' => $id, 'name' => "{$list['aliasname']}_custom", 'text' => $list['custom'], 'cron' => 'Never'];
+				$lists[$n] = array_diff_key($list, ['custom' => 0, 'state' => 0]) + ['item' => [['kind' => 'feed', 'feed' => $id, 'state' => $list['state'] ?? 'Enabled']]];
+			}
+			$sections += ["pfblockerngfeeds{$family}" => ['config' => $feeds], "pfblockernggroups{$family}" => ['config' => $lists]];
+		}
 		$GLOBALS['config'] = [
 			'aliases' => ['alias' => [
 				['type' => 'urltable', 'name' => 'pfB_pfbunit_v4', 'descr' => 'pfBlockerNG unit'],
@@ -179,10 +189,7 @@ final class PfbRemoveStatesTest extends TestCase
 				['type' => 'block', 'source' => ['address' => 'pfB_pfbunit_v4'], 'descr' => ''],
 				['type' => 'block', 'source' => ['address' => 'pfB_pfbunit_v6'], 'descr' => ''],
 			]],
-			'installedpackages' => [
-				'pfblockernglistsv4' => ['config' => $lists_v4],
-				'pfblockernglistsv6' => ['config' => $lists_v6],
-			],
+			'installedpackages' => $sections,
 		];
 	}
 
@@ -481,12 +488,11 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Scenario (#705) — the v6 list type feeds the suppression set too.
 	 *
-	 * Given: a pfblockernglistsv6 Permit custom list holding 3fff::7/128, and
+	 * Given: an IPv6 Permit group's Custom Source holding 3fff::7/128, and
 	 *        v6-table-matched states for 3fff::7 and 3fff::9.
 	 * When:  pfb_remove_states() runs.
-	 * Then:  3fff::7 survives, 3fff::9 is killed — the config walk reads BOTH
-	 *        pfblockernglistsv4 and pfblockernglistsv6 (the misspelt pre-fix
-	 *        path broke both identically).
+	 * Then:  3fff::7 survives, 3fff::9 is killed — the config walk reads both
+	 *        families' groups.
 	 */
 	public function test_permit_customlist_v6_row_spares_v6_state(): void
 	{
@@ -538,6 +544,16 @@ final class PfbRemoveStatesTest extends TestCase
 			$kills,
 			'a Deny-action custom list must NOT spare ' . self::V4_PERMIT . " — kill log was:\n{$kills}"
 		);
+	}
+
+	/** Issue #6119: a Custom Source that the Permit group has off permits nothing. */
+	public function test_permit_customlist_that_is_off_does_not_suppress(): void
+	{
+		$this->seedConfig(lists_v4: [['aliasname' => 'pfbpermit', 'action' => 'Permit_Outbound', 'custom' => base64_encode(self::V4_PERMIT), 'state' => 'Disabled']]);
+		$this->seedStates($this->v4State(self::V4_PERMIT));
+		$this->seedTableMatches(self::V4_PERMIT);
+
+		$this->assertStringContainsString(self::V4_PERMIT, $this->runRemoveStates());
 	}
 
 	// --- ADR-53 P7 — suppression exclusion is prefix-aware, both families ---

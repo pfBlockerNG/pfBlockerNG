@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Issue #5486: a changed feed stays pending until an Update that built it ran to its settle.
+// Issue #5486: a changed feed stays pending until an Update that applied it ran to its settle.
 
 // leavePending publishes the fixture's feeds, changes A's source and runs a scheduled Update that names A, whose apply defers: A
 // is left pending.
@@ -23,7 +23,7 @@ func leavePending(t *testing.T, fx *loopFixture) {
 		t.Fatalf("the scheduled Update = %v, want it deferred", err)
 	}
 	succeedApply(t, fx)
-	if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
+	if pending := fx.record().PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 		t.Fatalf("after the deferred Update: pending %q, want A", pending)
 	}
 }
@@ -35,22 +35,23 @@ func leavePending(t *testing.T, fx *loopFixture) {
 //	build or its settle fails
 //	Then A is still pending
 //	When the next apply Update runs to its settle
-//	Then it builds A and nothing is pending any more
+//	Then nothing is pending any more, and the source of A, which has changed again, is not asked: it is not due
 func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		fail     func(t *testing.T, fx *loopFixture)
 		mend     func(t *testing.T, fx *loopFixture)
 		deferred bool
-		unbuilt  bool
 	}{
 		{"the apply defers", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "75") },
-			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, true, false},
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, true},
 		{"the apply refuses its request", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "2") },
-			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false, false},
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
 		{"the apply fails", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "1") },
-			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false, false},
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
 		{"the build fails", func(t *testing.T, fx *loopFixture) {
+			groupOf(fx, "feeds/ipv4")["customList"] = "198.51.100.1" // a set to publish, beside what the deferred Update published
+			fx.reply(t)
 			prev := boundary
 			t.Cleanup(func() { boundary = prev })
 			boundary = func(name string) {
@@ -63,7 +64,9 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}
-		}, false, true},
+			delete(groupOf(fx, "feeds/ipv4"), "customList")
+			fx.reply(t)
+		}, false},
 		{"the settle fails", func(t *testing.T, fx *loopFixture) {
 			prev := boundary
 			t.Cleanup(func() { boundary = prev })
@@ -77,7 +80,7 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}
-		}, false, false},
+		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -88,21 +91,17 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			if err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
 				t.Fatalf("the apply Update = %v, want an error (deferred %t)", err, tc.deferred)
 			}
-			if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
+			if pending := fx.record().PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 				t.Fatalf("after %s: pending %q, want A", tc.name, pending)
 			}
-			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); slices.Contains(got, "93.184.216.6") == tc.unbuilt {
-				t.Fatalf("after %s: %q, want A's second change built: %t", tc.name, got, !tc.unbuilt)
-			}
 			tc.mend(t, fx)
-			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.7\n") // so that an earlier build does not hide a missing one
 			if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.7") {
-				t.Errorf("after the next apply Update: %q, want A's change built", got)
+			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Equal(got, []string{"93.184.216.5", "93.184.217.1"}) {
+				t.Errorf("after the next apply Update: %q, want the change of A that was pending", got)
 			}
-			if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 {
+			if pending := fx.record().PendingFeeds; len(pending) != 0 {
 				t.Errorf("after the next apply Update: pending %q, want none", pending)
 			}
 		})
@@ -112,8 +111,7 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 // Scenario: an Update that does not build the pending feed leaves it pending
 //
 //	Given a changed feed A left pending
-//	When a manual Update of the DNSBL scope runs, a manual Update that parses the saved downloads again (which builds no pending
-//	feed), or the package is switched off and its apply runs
+//	When a manual Update of the DNSBL scope runs, or the package is switched off and its apply runs
 //	Then A is still pending
 func TestAnUpdateThatDoesNotBuildThePendingFeedLeavesItPending(t *testing.T) {
 	for _, tc := range []struct {
@@ -122,7 +120,6 @@ func TestAnUpdateThatDoesNotBuildThePendingFeedLeavesItPending(t *testing.T) {
 		req  Request
 	}{
 		{"a manual Update of the DNSBL scope", false, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}},
-		{"a manual Update that parses again", false, Request{Trigger: "manual", Scope: "both", Force: "parse"}},
 		{"the apply of a switched-off package", true, Request{Trigger: "apply"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,29 +130,31 @@ func TestAnUpdateThatDoesNotBuildThePendingFeedLeavesItPending(t *testing.T) {
 			if _, err := fx.run(t, tc.req); err != nil {
 				t.Fatal(err)
 			}
-			if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
+			if pending := fx.record().PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") {
 				t.Errorf("after %s: pending %q, want A", tc.name, pending)
 			}
 		})
 	}
 }
 
-// Scenario: a scheduled Update builds the pending feed too
+// Scenario Outline: another Update applies the pending feed too
 //
 //	Given a changed feed A left pending
-//	When a scheduled Update that names B runs
-//	Then it builds A as well, and nothing is pending any more
-func TestAScheduledUpdateBuildsThePendingFeed(t *testing.T) {
-	fx := newLoopFixture(t)
-	leavePending(t, fx)
-	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.7\n") // so that the deferred build does not hide a missing one
-	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.7") {
-		t.Errorf("after the scheduled Update: %q, want A built", got)
-	}
-	if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 {
-		t.Errorf("after the scheduled Update: pending %q, want none", pending)
+//	When a scheduled Update that names B, or a manual Update that parses the saved downloads again, runs
+//	Then the change of A is applied with it, and nothing is pending any more
+func TestAnotherUpdateAppliesThePendingFeed(t *testing.T) {
+	for name, req := range map[string]Request{"a scheduled Update": {Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, "a Reload": reload()} {
+		t.Run(name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			leavePending(t, fx)
+			runs := fx.applyRuns(t)
+			fx.mustRun(t, req)
+			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(got, "93.184.216.5") || fx.applyRuns(t) != runs+1 {
+				t.Errorf("the set holds %q after %d applies, want the change of A applied", got, fx.applyRuns(t)-runs)
+			}
+			if pending := fx.record().PendingFeeds; len(pending) != 0 {
+				t.Errorf("pending %q, want none", pending)
+			}
+		})
 	}
 }

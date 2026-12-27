@@ -52,7 +52,7 @@ func killStage(root string) (*Stage, feedset.List) {
 		ScriptDirs: []string{filepath.Join(root, "scripts")},
 		Fetcher:    &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{filepath.Join(root, "db")}}},
 	}
-	return stage, feedset.List{Kind: "ipv4", Stem: "Feed_v4", Name: "Feed_v4", Origin: feedset.Download, Denies: true, State: "enabled", Format: "auto",
+	return stage, feedset.List{Kind: "ipv4", Stem: "Feed_v4", Name: "Feed", Origin: feedset.Download, Denies: true, State: "enabled", Format: "auto",
 		Source: "file://" + filepath.Join(root, "db", "feed.txt")}
 }
 

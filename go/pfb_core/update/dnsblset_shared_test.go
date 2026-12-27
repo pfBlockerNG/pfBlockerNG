@@ -16,7 +16,7 @@ import (
 
 // The DNSBL set of shared feeds (issue #6119): a feed is parsed once, and any number of groups use its rows.
 
-// sharedDNSBL is the settings of the schema settings.SharedFeeds with the DNSBL feeds and groups, and the DNSBL Category provider UT1.
+// sharedDNSBL is the settings of settings.Production with the DNSBL feeds and groups, and the DNSBL Category provider UT1.
 func sharedDNSBL(feeds, groups []any, policy map[string]any) map[string]map[string]any {
 	return map[string]map[string]any{"feeds/dnsbl": {"feeds": feeds, "groups": groups}, "policy/dnsbl": dnsblPolicy(policy),
 		"dns":      {"tldWildcard": false, "pfbDnsEnabled": true},
@@ -64,7 +64,7 @@ func TestASharedDNSBLFeedIsInEachOfItsGroups(t *testing.T) {
 	staged(t, s, "category-ut1-mixed_adult", "adult.example")
 	settings := sharedDNSBL([]any{sharedFeed("id-a", "A"), typedFeed("id-m", "Mine", "m.example")}, []any{
 		uses("Block", "unbound", "", entryOf("feed", "id-m", "deny"), entryOf("feed", "id-a", "deny"), entryOf("category", "ut1/mixed-adult", "deny")),
-		uses("Allow", "unbound", "", entryOf("feed", "id-a", "permit")),
+		uses("Allow", "unbound", "", entryOf("feed", "id-a", "permit"), entryOf("feed", "id-m", "permit")),
 		uses("UT1", "unbound", "", entryOf("category", "ut1/mixed-adult", "deny")),
 		uses("Off", "Disabled", "", entryOf("feed", "id-a", "deny")),
 	}, map[string]any{"groups": []any{
@@ -78,6 +78,7 @@ func TestASharedDNSBLFeedIsInEachOfItsGroups(t *testing.T) {
 		{"UT1_mixed_adult", "DNSBL_Block", "4", "feed", "deny", true},
 		{"Mine", "DNSBL_Block", "4", "user", "deny", true},
 		{"A", "DNSBL_Allow", "0", "feed", "permit", false},
+		{"Mine", "DNSBL_Allow", "0", "user", "permit", false}, // the rank of the DNSBL Whitelist
 	}
 	if got := manifestFeeds(t, s); !reflect.DeepEqual(got, want) {
 		t.Errorf("manifest feed rows\n got %+v\nwant %+v", got, want)
@@ -85,7 +86,7 @@ func TestASharedDNSBLFeedIsInEachOfItsGroups(t *testing.T) {
 	if got := bodyLines(t, s.Store, dnsbl.FeedPrefix+"A"); !slices.Equal(got, []string{"a.example", "b.example"}) {
 		t.Errorf("the body of A = %q, want its rows once", got)
 	}
-	groups := []apply.Group{{Name: "UT1", Entries: 1}, {Name: "Block", Entries: 4, Changed: true}, {Name: "Allow", Entries: 2, Changed: true}}
+	groups := []apply.Group{{Name: "UT1", Entries: 1}, {Name: "Block", Entries: 4, Changed: true}, {Name: "Allow", Entries: 3, Changed: true}}
 	if !reflect.DeepEqual(out.DNSBL.Groups, groups) || len(out.Issues) != 0 {
 		t.Errorf("groups = %+v, issues %+v; want %+v and none", out.DNSBL.Groups, out.Issues, groups)
 	}

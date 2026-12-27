@@ -209,16 +209,15 @@ func TestOpenDropsTheRetiredSinkholeAddresses(t *testing.T) {
 // still refuses "enabled" (#4060).
 func TestOpenReadsTheRemovedVipMechanismAsNullBlockingWithLogging(t *testing.T) {
 	dir := writeStore(t, `{"format":1,"revision":5,"projections":{"policy/dnsbl":{"values":{"logging":"enabled",`+
-		`"blacklistLogging":"nxdomain","groups":[{"name":"Ads","logging":"enabled"},{"name":"Mal","logging":"nodata"}]}}}}`)
+		`"groups":[{"name":"Ads","logging":"enabled"},{"name":"Mal","logging":"nodata"}]}}}}`)
 	st, err := Open(dir, Production())
 	if err != nil {
 		t.Fatalf("Open of a store holding the VIP mechanism: %v", err)
 	}
 	policy := projection(t, get(t, st), "policy/dnsbl")
-	want := `{"blacklistLogging":"nxdomain","groups":[{"logging":"disabled_log","name":"Ads","primary":false,"top1mFilter":false},` +
+	want := `{"groups":[{"logging":"disabled_log","name":"Ads","primary":false,"top1mFilter":false},` +
 		`{"logging":"nodata","name":"Mal","primary":false,"top1mFilter":false}],"logging":"disabled_log"}`
-	got := map[string]any{"logging": policy.Value["logging"], "blacklistLogging": policy.Value["blacklistLogging"],
-		"groups": policy.Value["groups"]}
+	got := map[string]any{"logging": policy.Value["logging"], "groups": policy.Value["groups"]}
 	if jsonOf(t, got) != want {
 		t.Errorf("policy/dnsbl read as %s, want %s", jsonOf(t, got), want)
 	}
@@ -228,20 +227,22 @@ func TestOpenReadsTheRemovedVipMechanismAsNullBlockingWithLogging(t *testing.T) 
 	}
 }
 
-// The Blacklist mechanism is upgraded as config.xml's migration upgrades blacklist_logging, and Validate refuses the
-// legacy token as Save does: only a load reads it (#4060 review).
-func TestTheBlacklistVipMechanismLoadsAndValidateRefusesIt(t *testing.T) {
-	dir := writeStore(t, `{"format":1,"revision":2,"projections":{"policy/dnsbl":{"values":{"blacklistLogging":"enabled"}}}}`)
-	st, err := Open(dir, Production())
-	if err != nil {
-		t.Fatalf("Open of a store holding the Blacklist VIP mechanism: %v", err)
-	}
-	if got := projection(t, get(t, st), "policy/dnsbl").Value["blacklistLogging"]; got != "disabled_log" {
-		t.Errorf("blacklistLogging = %v, want disabled_log", got)
-	}
-	var invalid *ValidationError
-	if err := st.Validate(changes(t, `{"policy/dnsbl": {"blacklistLogging": "enabled"}}`)); !errors.As(err, &invalid) {
-		t.Errorf("Validate of the VIP mechanism = %v, want a validation error", err)
+// A store that holds the Blacklist mechanism, which the logging of each DNSBL group replaced (#6119), loads without it, whatever its value, and
+// the API takes it from no one.
+func TestOpenDropsTheRetiredBlacklistMechanism(t *testing.T) {
+	for _, stored := range []string{"enabled", "nxdomain"} {
+		dir := writeStore(t, `{"format":1,"revision":2,"projections":{"policy/dnsbl":{"values":{"blacklistLogging":"`+stored+`"}}}}`)
+		st, err := Open(dir, Production())
+		if err != nil {
+			t.Fatalf("Open of a store holding the Blacklist mechanism %s: %v", stored, err)
+		}
+		if got, ok := projection(t, get(t, st), "policy/dnsbl").Value["blacklistLogging"]; ok {
+			t.Errorf("blacklistLogging = %v, want no such field", got)
+		}
+		var invalid *ValidationError
+		if err := st.Validate(changes(t, `{"policy/dnsbl": {"blacklistLogging": "`+stored+`"}}`)); !errors.As(err, &invalid) {
+			t.Errorf("Validate of the Blacklist mechanism %s = %v, want a validation error", stored, err)
+		}
 	}
 }
 

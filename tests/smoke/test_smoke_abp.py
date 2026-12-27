@@ -67,6 +67,7 @@ reason).
 
 from __future__ import annotations
 
+import base64
 import os
 import uuid
 from collections.abc import Iterator
@@ -544,6 +545,69 @@ def test_custom_list_block_beats_feed_important_allow(
     with h.CaseContext(deployed_vm, spec):
         ans = h.dns_probe_client(client_vm, name, "A")
         assert h.is_null_ip(ans), f"Custom_List block must beat feed @@$important (band 4): {name} -> {ans}"
+
+
+def _set_custom_source(vm: SmokeVM, name: str, lines: list[str], action: str) -> None:
+    """Store ``lines`` in the DNSBL Custom Source ``name`` and ``action`` at each entry that uses it, and apply that."""
+    result = h.php_eval(
+        vm,
+        f"$feeds = config_get_path({h._php_str(h._FEEDS_OF['dnsbl'])});\n"
+        f"$at = array_search({h._php_str(name)}, array_column($feeds, 'name'), TRUE);\n"
+        f"$feeds[$at]['text'] = {h._php_str(h._b64_textarea(lines))};\n"
+        f"config_set_path({h._php_str(h._FEEDS_OF['dnsbl'])}, $feeds);\n"
+        f"$groups = config_get_path({h._php_str(h.CFG_DNSBL_GROUPS)});\n"
+        "foreach ($groups as $g => $group) { foreach ($group['item'] as $i => $item) {\n"
+        "  if (($item['feed'] ?? '') === $feeds[$at]['id']) {"
+        f" $groups[$g]['item'][$i]['action'] = {h._php_str(action)}; }}\n"
+        "} }\n"
+        f"config_set_path({h._php_str(h.CFG_DNSBL_GROUPS)}, $groups);\n"
+        "write_config('pfBlockerNG smoke: a Custom Source');\necho 'OK';",
+    )
+    assert result.returncode == 0 and "OK" in result.stdout, f"the Custom Source was not stored: {result!r}"
+    h.reload(vm, "updatednsbl")
+    h.unblock_egress()
+
+
+def test_a_leading_dot_covers_the_subdomains_only_in_a_custom_source(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
+    """Issue #6119: in a Custom Source the dot alone adds subdomains; the upgrade puts it where Wildcard Blocking did.
+
+    Given: Wildcard Blocking is on; a 4.0 Custom List with ``a``, ``.ads.b`` and a TLD alone; a feed that blocks ``p``
+           and ``q`` with their subdomains
+    When:  the list becomes a Custom Source; the user types ``a`` and the TLD with a dot; it is Permit for ``.p``, ``q``
+    Then:  first ``a`` with its subdomains and ``ads.b`` alone are blocked, as in 4.0; then ``a`` alone, whatever the
+           option says, and the TLD, but nothing under the public suffix ``.co.uk``; as Permit, ``.p`` opens the
+           subdomains and ``q`` only itself and its ``www.`` name
+    """
+    a, b, p, q = (h.unique_domain(f"dot{n}") for n in "abpq")
+    ads = f"ads.{b}"
+    tld = f"pfb{uuid.uuid4().hex}"
+    shop = f"shop.{tld}"
+    feed_url = h.write_local_feed(deployed_vm, "smoke_dot.txt", h.abp_feed(f"||{p}^", f"||{q}^"))
+    spec = h.DnsblCase(
+        aliasname="smokedot",
+        feed_url=feed_url,
+        header="smokedot",
+        custom_domains=[f"{a} # mine", f".{ads}", f".{tld}"],
+        tld_enabled=True,
+    )
+
+    def blocked(*names: str) -> list[str]:
+        answers = {name: h.dns_probe_client(client_vm, name, "A") for name in names}
+        opened = [name for name in names if h.resolves_to(answers[name], STUB_DNS_A)]
+        assert all(h.is_null_ip(answers[name]) for name in names if name not in opened), answers
+        return [name for name in names if name not in opened]
+
+    with h.CaseContext(deployed_vm, spec):
+        h.unblock_egress()
+        text = base64.b64decode(h.stored_feed(deployed_vm, "dnsbl", "smokedot_custom")["text"]).decode()
+        assert text.split("\r\n") == [f".{a} # mine", ads, f"# .{tld}"]
+        assert blocked(a, f"sub.{a}", ads, f"sub.{ads}", shop) == [a, f"sub.{a}", ads]
+
+        _set_custom_source(deployed_vm, "smokedot_custom", [a, f".{tld}", ".co.uk"], "Deny")
+        assert blocked(a, f"sub.{a}", shop, f"{tld}.co.uk") == [a, shop]
+
+        _set_custom_source(deployed_vm, "smokedot_custom", [f".{p}", q], "Permit")
+        assert blocked(p, f"sub.{p}", q, f"www.{q}", f"sub.{q}") == [f"sub.{q}"]
 
 
 def test_exact_whitelist_entry_keeps_the_feed_exception_below_it(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:

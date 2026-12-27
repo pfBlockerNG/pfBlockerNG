@@ -82,13 +82,6 @@ final class FeedUrlUnescapeTest extends TestCase
 		$this->assertSame([], $lines);
 	}
 
-	public function testCoreStillTakesCredentialsWithAPlainAmpersand(): void
-	{
-		$feed = ['header' => 'Cred', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l', 'credentials' => 'u:p&w&amp', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
-
-		$this->assertSame([], pfb_core_feed_faults($feed, 'ipv4', 'f'), 'only the whole entity &amp; is refused');
-	}
-
 	public function testAnEscapedStoredSourceProjectsItsCredentialsDecoded(): void
 	{
 		$this->assertSame(['https://h.example/l?a=1&b=2', 'u:p&w'], pfb_core_feed_url_read('https://u:p&amp;amp;w@h.example/l?a=1&amp;amp;b=2', 'auto'));

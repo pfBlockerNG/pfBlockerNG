@@ -11,7 +11,7 @@ import (
 )
 
 // #6130: the answers come sorted and once each, of the family asked for. A name with addresses of the other family alone did not fail; one
-// that does not exist, or whose server does not answer, did.
+// that does not exist, that a DNS blocklist answers with 0.0.0.0 and ::, or whose server does not answer, did.
 func TestNamesAnswersOneFamilySorted(t *testing.T) {
 	none := &net.DNSError{Err: "no such host", IsNotFound: true}
 	f := &Fetcher{Lookup: func(_ context.Context, network, host string) ([]netip.Addr, error) {
@@ -24,14 +24,20 @@ func TestNamesAnswersOneFamilySorted(t *testing.T) {
 			return nil, &net.DNSError{Err: "server misbehaving", IsTemporary: true}
 		case "half.example ip4": // its server fails for one family: nothing says that it has none of it
 			return nil, &net.DNSError{Err: "timeout", IsTimeout: true}
+		case "blocked.example ip4", "partly.example ip4": // the answer of DNSBL, or of another DNS blocklist, for a name that it blocks
+			return []netip.Addr{netip.IPv4Unspecified()}, nil
+		case "blocked.example ip6":
+			return []netip.Addr{netip.IPv6Unspecified()}, nil
+		case "partly.example ip6":
+			return []netip.Addr{netip.MustParseAddr("2001:db8::3")}, nil
 		case "half.example ip6":
 			return []netip.Addr{netip.MustParseAddr("2001:db8::2")}, nil
 		}
 		return nil, none
 	}}
-	names := []string{"two.example", "six.example", "down.example", "gone.example", "half.example", "two.example"}
+	names := []string{"two.example", "six.example", "down.example", "gone.example", "half.example", "blocked.example", "partly.example", "two.example"}
 	v4 := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.9")}
-	want := map[string]NameAnswer{"two.example": {Addrs: v4}, "six.example": {}, "down.example": {Failed: true}, "gone.example": {Failed: true}, "half.example": {Failed: true}}
+	want := map[string]NameAnswer{"two.example": {Addrs: v4}, "six.example": {}, "down.example": {Failed: true}, "gone.example": {Failed: true}, "blocked.example": {Failed: true}, "partly.example": {}, "half.example": {Failed: true}}
 	if got := f.Names(t.Context(), names, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("IPv4 answers = %v, want %v", got, want)
 	}

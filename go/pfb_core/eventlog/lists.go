@@ -38,6 +38,7 @@ type published struct {
 	alias string
 	table *table
 	list  uint32
+	mark  string // Typed, Resolved or ""
 }
 
 // group is the lists of one group of feeds: their numbers in table, which its own class chose and not the rule's action, as the
@@ -49,8 +50,15 @@ type group struct {
 }
 
 // groupsFile, beside the list folders, is what each alias of a group was made from, as the Update that published the lists wrote it
-// (update.IPSets): {"pfB_A_v4": ["deny/A.A1_v4", "deny/A.Mine_v4 typed"]}, typed naming a Custom Source. An alias that is not there is of no group: a combined list's.
+// (update.IPSets): {"pfB_A_v4": ["deny/A.A1_v4", "deny/A.Mine_v4 typed"]}, each Custom Source with its mark. An alias that is not there is of
+// no group: a combined list's.
 const groupsFile = "ip_lists.groups"
+
+// The marks of a Custom Source: of what the administrator typed, or of the addresses of the domain names that they typed.
+const (
+	Typed    = "typed"
+	Resolved = "resolved"
+)
 
 // table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 20; a prefix trie (bart) took
 // eight times the memory.
@@ -119,14 +127,14 @@ func (x *index) readGroups(path string) error {
 	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
 		var g group
 		for _, l := range aliases[alias] { // all of one folder
-			l, typed := strings.CutSuffix(l, " typed")
+			l, mark, _ := strings.Cut(l, " ")
 			folder, name, _ := strings.Cut(l, "/")
 			if t := x.folder(folder); t != nil {
 				if i := slices.Index(t.files, name); i >= 0 {
-					if typed {
+					if mark != "" {
 						g.typed = append(g.typed, uint32(i))
 					}
-					x.published = append(x.published, published{alias, t, uint32(i)})
+					x.published = append(x.published, published{alias, t, uint32(i), mark})
 					if name != alias || !ofContinent(alias) {
 						g.table, g.lists = t, append(g.lists, uint32(i))
 					}

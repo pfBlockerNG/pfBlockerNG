@@ -1,0 +1,1167 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
+
+/** Issue #6119 -- what the pages of feeds and groups make of a posted form, what they refuse, and what they store. */
+#[CoversFunction('pfb_category_choices')]
+#[CoversFunction('pfb_category_provider_uses')]
+#[CoversFunction('pfb_category_providers')]
+#[CoversFunction('pfb_category_providers_on')]
+#[CoversFunction('pfb_category_settings_save')]
+#[CoversFunction('pfb_dnsbl_blacklist_frequency')]
+#[CoversFunction('pfb_custom_source_add')]
+#[CoversFunction('pfb_custom_source_posted')]
+#[CoversFunction('pfb_custom_source_remove')]
+#[CoversFunction('pfb_custom_sources')]
+#[CoversFunction('pfb_custom_sources_of')]
+#[CoversFunction('pfb_dnsbl_group_name_reserved_error')]
+#[CoversFunction('pfb_failed_item_link')]
+#[CoversFunction('pfb_feed_delete')]
+#[CoversFunction('pfb_feed_free_name')]
+#[CoversFunction('pfb_feed_frequencies')]
+#[CoversFunction('pfb_feed_interfaces')]
+#[CoversFunction('pfb_feed_kind')]
+#[CoversFunction('pfb_feed_name_errors')]
+#[CoversFunction('pfb_feed_now')]
+#[CoversFunction('pfb_feed_of_catalog')]
+#[CoversFunction('pfb_feed_on')]
+#[CoversFunction('pfb_feed_posted')]
+#[CoversFunction('pfb_feed_save')]
+#[CoversFunction('pfb_feed_url')]
+#[CoversFunction('pfb_feed_use_errors')]
+#[CoversFunction('pfb_feed_uses')]
+#[CoversFunction('pfb_feeds_faults')]
+#[CoversFunction('pfb_feeds_store')]
+#[CoversFunction('pfb_catalog_frequencies')]
+#[CoversFunction('pfb_feed_use_links')]
+#[CoversFunction('pfb_feed_address_html')]
+#[CoversFunction('pfb_feeds_add_html')]
+#[CoversFunction('pfb_feeds_catalog_rows_html')]
+#[CoversFunction('pfb_feeds_group_names_save')]
+#[CoversFunction('pfb_feeds_rows_html')]
+#[CoversFunction('pfb_group_entries')]
+#[CoversFunction('pfb_feeds_write')]
+#[CoversFunction('pfb_group_choices')]
+#[CoversFunction('pfb_group_other_settings')]
+#[CoversFunction('pfb_group_prefill')]
+#[CoversFunction('pfb_group_row_html')]
+#[CoversFunction('pfb_group_rows_posted')]
+#[CoversFunction('pfb_group_rows_stored')]
+#[CoversFunction('pfb_group_rule_errors')]
+#[CoversFunction('pfb_group_save')]
+#[CoversFunction('pfb_group_settings_shown')]
+#[CoversFunction('pfb_group_entry_search')]
+#[CoversFunction('pfb_group_url')]
+final class FeedPagesTest extends TestCase
+{
+	private const OPEN = '11111111-1111-4111-8111-111111111111';
+	private const KEYED = '22222222-2222-4222-8222-222222222222';
+	private const ASK = '33333333-3333-4333-8333-333333333333';
+	private const DOMAINS = '44444444-4444-4444-8444-444444444444';
+	private const OWN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+	private const TYPED = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+	private const DOUBLES = ['pfb_test_write_config_calls', 'pfb_test_write_config_hook', 'pfb_test_write_config_result', 'pfb_test_core_call'];
+
+	private array $prior;
+	private string $dir;
+	/** @var list<array{0: string, 1: array<mixed>}> */
+	private array $calls = [];
+	/** @var array<string, array<string, mixed>> Core's answers by method */
+	private array $answers = [];
+
+	protected function setUp(): void
+	{
+		$this->prior = array_intersect_key($GLOBALS, array_flip(['pfb', 'config', ...self::DOUBLES]));
+		foreach (self::DOUBLES as $name) {
+			unset($GLOBALS[$name]);
+		}
+		$this->dir = sys_get_temp_dir() . '/pfb_pages_' . bin2hex(random_bytes(8));
+		$this->assertTrue(mkdir($this->dir, 0700));
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb'] = ['feeds' => "{$this->dir}/feeds.bundle", 'core_settings_failed' => "{$this->dir}/failed", 'maxmind_key' => 'k', 'maxmind_account' => '1', 'dnsbl_policy_legacy' => FALSE, 'dnsbl_global_mode' => PfbDnsblGlobalMode::Default,
+			'dnsbl_global_log' => 'disabled_log'] + $GLOBALS['pfb'];
+		$feed = static fn(string $id, string $header, string $url, array $more = []): array => ['id' => $id, 'header' => $header, 'url' => $url, 'feed' => "The {$header} list"] + $more;
+		$group = static fn(string $cron, array ...$feeds): array => ['description' => ['i18n' => 'd'], 'cron' => $cron, 'feeds' => $feeds];
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle([
+			'credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
+			'ipv4' => ['G' => $group('EveryDay', $feed(self::OPEN, 'Open', 'https://open.example/l', ['script' => 'ip_pre_pfB_Open.star']),
+				$feed(self::KEYED, 'Keyed', 'https://keyed.example/{token}', ['credential' => 'paid']), $feed(self::ASK, 'Ask', 'https://ask.example/?k=_API_KEY_'))],
+			'ipv6' => [], 'dnsbl' => ['D' => $group('Weekly', $feed(self::DOMAINS, 'Domains', 'https://domains.example/l'))]], ['en' => ['d' => 'D']]));
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params = []): array {
+			$this->calls[] = [$method, $params];
+			if ($method === 'CheckFeedURL') {
+				return ['status' => 200, 'body' => ['allowed' => !str_starts_with($params['url'], 'ftp:'), 'reason' => 'its scheme'], 'error' => NULL];
+			}
+			return $this->answers[$method] ?? ['status' => 200, 'body' => ['scripts' => [['name' => 'ip_pre_mine.star'], ['name' => 'dnsbl_pre_mine.star']]], 'error' => NULL];
+		};
+	}
+
+	protected function tearDown(): void
+	{
+		foreach (self::DOUBLES as $name) {
+			unset($GLOBALS[$name]);
+		}
+		foreach ($this->prior as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+		rmdir_recursive($this->dir);
+	}
+
+	private static function own(array $more = []): array
+	{
+		return $more + ['id' => self::OWN, 'name' => 'Mine', 'url' => 'https://mine.example/l', 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'];
+	}
+
+	private static function typed(string $text = '192.0.2.1', array $more = []): array
+	{
+		return $more + ['id' => self::TYPED, 'name' => 'Typed', 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Weekly'];
+	}
+
+	private static function use(string $id, array $more = []): array
+	{
+		return $more + ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $id];
+	}
+
+	/** @param list<array<string, mixed>> $feeds @param array<string, list<array<string, mixed>>> $groups each group's entries by its name */
+	private static function store(array $feeds, array $groups = [], string $gtype = 'ipv4'): void
+	{
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $feeds);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', array_map(static fn(string $name, array $items): array
+			=> ['aliasname' => $name, 'action' => $gtype === 'dnsbl' ? 'unbound' : 'Deny_Both', 'item' => $items], array_keys($groups), $groups));
+	}
+
+	/** @return list<mixed> */
+	private static function stored(string $gtype = 'ipv4'): array
+	{
+		return pfb_shared_feeds_stored("feeds/{$gtype}", 0);
+	}
+
+	/** @return array<string, list<string>> the feeds of each stored group */
+	private static function used(string $gtype = 'ipv4'): array
+	{
+		return array_column(array_map(static fn(array $g): array => [$g['aliasname'], array_column($g['item'], 'feed')], pfb_shared_feeds_stored("feeds/{$gtype}", 1)), 1, 0);
+	}
+
+	private static function post(array $more = []): array
+	{
+		return $more + ['name' => 'New', 'url' => 'https://new.example/l', 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay', 'srcint' => '',
+			'schedule_override' => '', 'schedule_weekday' => '7', 'schedule_hour' => '0', 'schedule_minute' => '0', 'script_pre' => '', 'script_post' => ''];
+	}
+
+	public function testTheLinksOfAFeedAndOfAGroup(): void
+	{
+		$this->assertSame(['/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&id=' . self::OWN, '/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed',
+			'/pfblockerng/pfblockerng_category_edit.php?type=ipv6&rowid=3'], [pfb_feed_url('ipv4', self::OWN), pfb_feed_url('dnsbl', '', PFB_FEED_TYPED), pfb_group_url('ipv6', 3)]);
+	}
+
+	public function testTheKindsOfAFeed(): void
+	{
+		$catalog = pfb_catalog_feeds('ipv4');
+		$this->assertSame(['own', 'typed', 'catalog', 'variant'], array_map(static fn(array $f): string => pfb_feed_kind($f, $catalog),
+			[self::own(), self::typed(), self::own(['id' => self::OPEN]), self::own(['catalog_feed' => self::OPEN])]));
+	}
+
+	/** The catalog may have changed since the feed was stored; what the user fills in stays. */
+	public function testACatalogFeedIsShownAsTheCatalogHasIt(): void
+	{
+		$catalog = pfb_catalog_feeds('ipv4');
+		$now = pfb_feed_now(self::own(['id' => self::OPEN, 'url' => 'https://former.example/', 'credential' => 'former', 'script_pre' => 'ip_pre_old.star', 'script_post' => 'ip_post_x.star']), $catalog);
+		$this->assertSame(['https://open.example/l', 'ip_pre_pfB_Open.star', 'ip_post_x.star', FALSE], [$now['url'], $now['script_pre'], $now['script_post'], isset($now['credential'])]);
+		$ask = pfb_feed_now(self::own(['id' => self::ASK, 'url' => 'https://ask.example/?k=mine', 'script_pre' => 'ip_pre_old.star']), $catalog);
+		$this->assertSame(['https://ask.example/?k=mine', FALSE], [$ask['url'], isset($ask['script_pre'])]);
+		$this->assertSame(self::own(['catalog_feed' => self::OPEN]), pfb_feed_now(self::own(['catalog_feed' => self::OPEN]), $catalog));
+	}
+
+	public function testANewFeedOfTheCatalogGetsAFreeName(): void
+	{
+		$feed = pfb_feed_of_catalog(pfb_catalog_feeds('ipv4')[self::KEYED], 'Weekly', ['Keyed', 'Keyed_2']);
+		$this->assertEquals(['id' => self::KEYED, 'name' => 'Keyed_3', 'url' => 'https://keyed.example/{token}', 'credential' => 'paid', 'format' => 'auto', 'state' => 'Enabled',
+			'cron' => 'Weekly'], $feed);
+		$this->assertSame('EveryDay', pfb_feed_of_catalog(pfb_catalog_feeds('ipv4')[self::OPEN], 'monthly', [])['cron']);
+	}
+
+	public function testWhereAFeedIsUsed(): void
+	{
+		$groups = [['aliasname' => 'On', 'action' => 'Deny_Both', 'item' => [self::use(self::OWN)]], ['aliasname' => 'Without', 'action' => 'Deny_Both', 'item' => ''],
+			['aliasname' => 'Off', 'action' => 'Disabled', 'item' => [self::use(self::OWN)]], ['aliasname' => 'EntryOff', 'action' => 'Deny_Both', 'item' => [self::use(self::OWN, ['state' => 'Disabled'])]]];
+		$this->assertSame([0 => ['name' => 'On', 'on' => TRUE], 2 => ['name' => 'Off', 'on' => FALSE], 3 => ['name' => 'EntryOff', 'on' => FALSE]], pfb_feed_uses(self::OWN, $groups));
+		$this->assertSame([TRUE, TRUE, FALSE], [pfb_feed_on(self::OWN, $groups), pfb_feed_on(self::OWN, [$groups[2]]), pfb_feed_on(self::OWN, [$groups[1], $groups[3]])]);
+	}
+
+	/** Core refuses all settings over a feed that is on without an address or without its credentials. */
+	public function testWhatKeepsAFeedFromBeingOn(): void
+	{
+		$this->assertSame([], pfb_feed_use_errors(self::own()));
+		$this->assertSame([], pfb_feed_use_errors(self::typed()));
+		$this->assertSame(['Address must not be empty.'], pfb_feed_use_errors(self::own(['url' => ''])));
+		$this->assertStringContainsString('_API_KEY_', pfb_feed_use_errors(self::own(['url' => 'https://ask.example/?k=_API_KEY_']))[0]);
+		$keyed = self::own(['url' => 'https://keyed.example/{token}', 'credential' => 'paid']);
+		$this->assertStringContainsString('paid', pfb_feed_use_errors($keyed)[0]);
+		config_set_path(PFB_SECTIONS['credentials'], [['id' => 'paid', 'item' => [['name' => 'token', 'value' => 'v']]]]);
+		$this->assertSame([], pfb_feed_use_errors($keyed));
+	}
+
+	#[TestWith(['', 'must not be empty'])]
+	#[TestWith(['a b', 'letters, digits and underscores'])]
+	#[TestWith(["a\n", 'letters, digits and underscores'])]
+	#[TestWith(['DNSBLIP', 'itself'])]
+	public function testANameThatNothingCanHave(string $name, string $why): void
+	{
+		$this->assertStringContainsString($why, implode(pfb_feed_name_errors($name)));
+	}
+
+	public function testANewFeedIsStoredAndJoinsTheChosenGroups(): void
+	{
+		self::store([self::own()], ['A' => [self::use(self::OWN)], 'B' => []]);
+		$saved = pfb_feed_save(self::post(['new' => 'download', 'groups' => ['B'], 'format' => 'regex', 'script_pre' => 'ip_pre_mine.star']), 'ipv4');
+		$this->assertSame([], $saved['errors']);
+		$this->assertMatchesRegularExpression(PFB_FEED_ID, $saved['id']);
+		$this->assertSame(['A' => [self::OWN], 'B' => [$saved['id']]], self::used());
+		$this->assertSame(self::own(), self::stored()[0]);
+		$this->assertEquals(['id' => $saved['id'], 'name' => 'New', 'url' => 'https://new.example/l', 'format' => 'regex', 'state' => 'Enabled', 'script_pre' => 'ip_pre_mine.star', 'cron' => 'EveryDay',
+			'schedule_weekday' => '7', 'schedule_hour' => '0', 'schedule_minute' => '0'], self::stored()[1]);
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertContains('SettingsChanged', array_column($this->calls, 0));
+	}
+
+	/** No interface and no script for what is typed, and no Never: its names would not be looked up. */
+	public function testACustomSourceHasItsTextAndNoDownload(): void
+	{
+		$saved = pfb_feed_save(self::post(['new' => 'typed', 'text' => "192.0.2.1  \r\nhost.example", 'cron' => 'Never', 'srcint' => 'em0']), 'ipv4');
+		$this->assertSame([], $saved['errors']);
+		$this->assertEquals(['id' => $saved['id'], 'name' => 'New', 'text' => base64_encode("192.0.2.1\nhost.example"), 'state' => 'Enabled', 'cron' => 'Weekly',
+			'schedule_weekday' => '7', 'schedule_hour' => '0', 'schedule_minute' => '0'], self::stored()[0]);
+		$this->assertArrayNotHasKey('Never', pfb_feed_frequencies(TRUE));
+		$this->assertSame(PFB_CORE_FEED_CRON, array_keys(pfb_feed_frequencies(FALSE)));
+
+		$saved = pfb_feed_save(self::post(['new' => 'typed', 'text' => 'ads.example']), 'dnsbl');
+		$this->assertEquals([['id' => $saved['id'], 'name' => 'New', 'text' => base64_encode('ads.example'), 'state' => 'Enabled']], self::stored('dnsbl'), 'nothing to look up, so no frequency');
+	}
+
+	/** What the form says of the source of a catalog feed is not the user's to change. */
+	public function testACatalogFeedKeepsTheCatalogsSource(): void
+	{
+		self::store([self::own(['id' => self::OPEN, 'name' => 'Open'])], ['A' => [self::use(self::OPEN)]]);
+		$saved = pfb_feed_save(self::post(['id' => self::OPEN, 'format' => 'regex', 'credential' => 'x', 'script_pre' => 'ip_pre_mine.star', 'state' => 'Hold', 'cron' => '04hours']), 'ipv4');
+		$this->assertSame([], $saved['errors']);
+		$this->assertEquals(['id' => self::OPEN, 'name' => 'New', 'url' => 'https://open.example/l', 'format' => 'auto', 'state' => 'Hold', 'script_pre' => 'ip_pre_pfB_Open.star', 'cron' => '04hours',
+			'schedule_weekday' => '7', 'schedule_hour' => '0', 'schedule_minute' => '0'], self::stored()[0]);
+	}
+
+	public function testTheKeyOfACatalogFeedIsFilledIn(): void
+	{
+		self::store([self::own(['id' => self::ASK, 'name' => 'Ask'])]);
+		$this->assertSame([], pfb_feed_save(self::post(['id' => self::ASK, 'url' => 'https://ask.example/?k=mine']), 'ipv4')['errors']);
+		$this->assertSame('https://ask.example/?k=mine', self::stored()[0]['url']);
+		$this->assertStringContainsString('make your own version', implode(pfb_feed_save(self::post(['id' => self::ASK, 'url' => 'https://other.example/?k=mine']), 'ipv4')['errors']));
+	}
+
+	/** The groups that the user left out keep the catalog's feed. */
+	public function testAnOwnVersionTakesThePlaceOfTheCatalogsFeed(): void
+	{
+		$items = [self::use(self::OWN), self::use(self::OPEN, ['state' => 'Disabled'])];
+		self::store([self::own(['id' => self::OPEN, 'name' => 'Open']), self::own()], ['A' => $items, 'B' => $items]);
+		$saved = pfb_feed_save(self::post(['id' => self::OPEN, 'variant' => 'on', 'groups' => ['B'], 'url' => 'https://mirror.example/l']), 'ipv4');
+		$this->assertSame([], $saved['errors']);
+		$this->assertSame(['A' => [self::OWN, self::OPEN], 'B' => [self::OWN, $saved['id']]], self::used());
+		$this->assertSame('Disabled', config_get_path('installedpackages/pfblockernggroupsv4/config/1/item/1/state'));
+		$this->assertSame([self::OPEN, self::OWN, $saved['id']], array_column(self::stored(), 'id'));
+		$this->assertSame([self::OPEN, 'https://mirror.example/l'], [self::stored()[2]['catalog_feed'], self::stored()[2]['url']]);
+		$this->assertStringContainsString('already has the name Open', implode(pfb_feed_save(self::post(['id' => self::OPEN, 'variant' => 'on', 'name' => 'Open']), 'ipv4')['errors']));
+
+		$this->assertSame([], pfb_feed_save(self::post(['id' => $saved['id'], 'name' => 'Mirror']), 'ipv4')['errors']);
+		$this->assertSame([self::OPEN, 'Mirror'], [self::stored()[2]['catalog_feed'], self::stored()[2]['name']], 'it stays a version of the catalog feed');
+	}
+
+	#[TestWith([['name' => 'Typed'], 'already has the name Typed'])]
+	#[TestWith([['name' => 'Germany'], 'The group A already has an entry with the name Germany'])]
+	#[TestWith([['url' => ''], 'Address must not be empty'])]
+	#[TestWith([['url' => 'https://a.example/"x'], 'quotation marks'])]
+	#[TestWith([['url' => 'ftp://a.example/l'], 'Address: the source is not allowed: its scheme'])]
+	#[TestWith([['url' => 'https://a.example/_API_KEY_'], 'your own key'])]
+	#[TestWith([['script_pre' => 'ip_pre_none.star'], 'ip_pre_none.star is not available'])]
+	#[TestWith([['srcint' => 'em9'], 'interface'])]
+	#[TestWith([['credential' => 'none', 'url' => 'https://a.example/{token}'], 'none'])]
+	#[TestWith([['schedule_override' => 'on', 'schedule_hour' => '24'], 'Schedule hour'])]
+	#[TestWith([['id' => 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'], 'does not exist any more'])]
+	public function testARefusedFeedStoresNothing(array $post, string $why): void
+	{
+		self::store([self::own(), self::typed()], ['A' => [self::use(self::OWN), ['kind' => 'country', 'state' => 'Enabled', 'code' => 'DE', 'name' => 'Germany']]]);
+		$before = $GLOBALS['config'];
+		$saved = pfb_feed_save(self::post($post + ['id' => self::OWN]), 'ipv4');
+		$this->assertStringContainsString($why, implode("\n", $saved['errors']));
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertArrayNotHasKey('pfb_test_write_config_calls', $GLOBALS);
+	}
+
+	/** A feed that no group has on may wait for its key. */
+	public function testAFeedThatIsOffMayLackItsCredentials(): void
+	{
+		self::store([self::own()], ['A' => [self::use(self::OWN, ['state' => 'Disabled'])]]);
+		$this->assertSame([], pfb_feed_save(self::post(['id' => self::OWN, 'credential' => 'none', 'url' => 'https://a.example/{token}']), 'ipv4')['errors']);
+		$this->assertSame('none', self::stored()[0]['credential']);
+	}
+
+	/** Core has the last word on a typed text; an answer that is no verdict leaves it to the page. */
+	public function testCoreRefusesAText(): void
+	{
+		self::store([self::own()], ['A' => [self::use(self::OWN)]]);
+		$before = $GLOBALS['config'];
+		$fault = static fn(string $code, array $params, string $field = 'changes.feeds/ipv4.feeds[1].text'): array => ['field' => $field, 'message' => 'm', 'code' => $code, 'params' => $params];
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
+			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_other_family', ['line' => 3, 'value' => '2001:db8::1']), $fault('typed_as_number', ['line' => 4, 'value' => 'AS1']),
+			$fault('unknown_country', ['country' => 'XX'], 'changes.feeds/ipv4.groups[0].entries[0].ref'), $fault('other', [], 'changes')]]], 'error' => NULL];
+		$post = self::post(['new' => 'typed', 'text' => "1.1.1.1\na/b"]);
+		$this->assertSame(['New: line 2: a/b is no address, network, range or domain name.', 'New: line 3: 2001:db8::1 is of the other IP version.',
+			'New: line 4: AS1 is an AS number. Add it to a group instead.', 'A: The GeoIP data has no country XX.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
+		$this->assertSame($before, $GLOBALS['config']);
+		[$method, $params] = $this->calls[array_key_last($this->calls)];
+		$this->assertSame(['ValidateSettings', ['feeds/ipv4'], ['Mine', 'New'], ['A']],
+			[$method, array_keys($params['changes']), array_column($params['changes']['feeds/ipv4']['feeds'], 'name'), array_column($params['changes']['feeds/ipv4']['groups'], 'name')]);
+
+		$this->answers['ValidateSettings'] = ['status' => 0, 'body' => NULL, 'error' => 'down'];
+		$this->assertSame([], pfb_feed_save($post, 'ipv4')['errors']);
+	}
+
+	public function testAFailedWriteIsAnError(): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = -1;
+		$this->assertStringContainsString('could not be written', implode(pfb_feed_save(self::post(), 'ipv4')['errors']));
+		$this->assertNotContains('SettingsChanged', array_column($this->calls, 0));
+	}
+
+	public function testOnlyAFeedThatNoGroupHasIsDeleted(): void
+	{
+		self::store([self::own(), self::typed()], ['A' => [self::use(self::OWN, ['state' => 'Disabled'])], 'B' => [self::use(self::OWN)]]);
+		$this->assertSame(['Mine is still in these groups: A, B. Remove it from them first.'], pfb_feed_delete('ipv4', self::OWN));
+		$this->assertSame([], pfb_feed_delete('ipv4', self::TYPED));
+		$this->assertSame([self::OWN], array_column(self::stored(), 'id'));
+		$this->assertSame(['This feed does not exist any more.'], pfb_feed_delete('ipv4', self::TYPED));
+	}
+
+	public function testTheProvidersOfCategories(): void
+	{
+		$providers = pfb_category_providers();
+		$this->assertSame(['ut1'], array_keys($providers));
+		$this->assertSame('UT1', $providers['ut1']['title']);
+		$this->assertSame(['name' => 'Adult (XXX)', 'info' => '[ Large ] Adult site from erotic to hard pornography.'], $providers['ut1']['categories']['adult']);
+		$this->assertStringContainsString('érotique', pfb_category_providers('FR')['ut1']['categories']['adult']['info']);
+		$this->assertStringContainsString('Adult site', pfb_category_providers('XX')['ut1']['categories']['adult']['info'], 'English where the language has none');
+		$this->assertStringContainsString('UT1', pfb_dnsbl_group_name_reserved_error('UT1'));
+		$this->assertSame(['', ''], [pfb_dnsbl_group_name_reserved_error('UT1_mine'), pfb_dnsbl_group_name_reserved_error('Shallalist')]);
+	}
+
+	public function testTheSearchFindsEverythingThatAGroupCanHave(): void
+	{
+		self::store([self::own(), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Opened'])]);
+		$this->answers['GetGeoISOs'] = ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ],Africa [Continent]'], 'error' => NULL];
+		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64500 [ Example Net ]', 'nonsense']], 'error' => NULL];
+		$values = static fn(string $term, string $gtype = 'ipv4'): array => array_column(pfb_group_entry_search($gtype, $term), 'label', 'value');
+		$this->assertSame(['feed|' . self::OWN => 'Feed: Mine'], array_slice($values('mine.ex'), 0, 1));
+		$this->assertSame(['feed|' . self::OPEN => 'Feed: Opened'], array_slice($values('open'), 0, 1), 'a stored catalog feed is offered once, with its own name');
+		$this->assertSame(['feed|' . self::TYPED => 'Custom Source: Typed'], array_slice($values('typed'), 0, 1));
+		$this->assertSame('Predefined feed: Keyed', $values('keyed')['feed|' . self::KEYED]);
+		$german = $values('germ');
+		$this->assertSame(['country|DE' => 'Country: Germany (DE)', 'country|DE_rep' => 'Country: Germany (DE_rep)'], array_slice($german, 0, 2));
+		$this->assertStringContainsString('AS64500 Example Net', $values('example net')['asn|AS64500']);
+		$this->calls = [];
+		$this->assertCount(5, $values(''), 'feeds only, without a term');
+		$this->assertSame([], $this->calls);
+		$this->assertArrayHasKey('category|ut1/adult', $values('pornography', 'dnsbl'));
+		$this->assertSame(['feed|' . self::DOMAINS], array_keys($values('domains list', 'dnsbl')));
+	}
+
+	/** @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>, 2: list<string>} */
+	private static function entries(array $post, array $items = [], array $feeds = [], string $gtype = 'ipv4'): array
+	{
+		return pfb_group_entries(pfb_group_rows_posted($post), $gtype, $items, $feeds, ['pre' => ['ip_pre_mine.star' => 'ip_pre_mine.star'], 'post' => []]);
+	}
+
+	public function testTheEntriesOfAGroupInThePostedOrder(): void
+	{
+		[$items, $feeds, $errors] = self::entries(['entry-4' => 'asn|AS64500', 'state-4' => 'Enabled', 'name-4' => 'Net', 'script_pre-4' => 'ip_pre_mine.star', 'entry-0' => 'feed|' . self::OWN,
+			'state-0' => 'Disabled', 'entry-7' => 'country|DE', 'state-7' => 'Enabled', 'entry-8' => 'feed|' . self::OPEN, 'state-8' => 'Enabled', 'entry-9' => 'feed|' . self::OPEN], [], [self::own()]);
+		$this->assertSame([], $errors);
+		$this->assertEquals([['kind' => 'asn', 'state' => 'Enabled', 'asn' => 'AS64500', 'name' => 'Net', 'script_pre' => 'ip_pre_mine.star'], self::use(self::OWN, ['state' => 'Disabled']),
+			['kind' => 'country', 'state' => 'Enabled', 'code' => 'DE', 'name' => 'DE'], self::use(self::OPEN)], $items);
+		$this->assertSame([self::OWN, self::OPEN], array_column($feeds, 'id'), 'the catalog feed is stored now, once');
+		$this->assertSame('EveryDay', $feeds[1]['cron'], 'as often as its catalog group says');
+	}
+
+	public function testTheEntriesOfADnsblGroup(): void
+	{
+		[$items, , $errors] = self::entries(['entry-0' => 'category|ut1/adult', 'action-0' => 'Permit', 'entry-1' => 'feed|' . self::DOMAINS, 'action-1' => 'x', 'entry-2' => 'category|ut1/gone', 'state-2' => 'Disabled'],
+			[['kind' => 'category', 'provider' => 'ut1', 'category' => 'gone', 'state' => 'Enabled', 'action' => 'Deny']], [], 'dnsbl');
+		$this->assertSame([], $errors, 'a stored category stays when the provider drops it');
+		$this->assertEquals([['kind' => 'category', 'state' => 'Enabled', 'action' => 'Permit', 'provider' => 'ut1', 'category' => 'adult'], self::use(self::DOMAINS, ['action' => 'Deny']),
+			['kind' => 'category', 'state' => 'Disabled', 'action' => 'Deny', 'provider' => 'ut1', 'category' => 'gone']], $items);
+	}
+
+	#[TestWith([['entry-0' => 'category|ut1/adult'], 'cannot be added'])]
+	#[TestWith([['entry-0' => 'asn|64500'], 'cannot be added'])]
+	#[TestWith([['entry-0' => 'feed|cccccccc-cccc-4ccc-8ccc-cccccccccccc'], 'does not exist any more'])]
+	#[TestWith([['entry-0' => 'feed|' . self::ASK], 'Ask: Replace'])]
+	#[TestWith([['entry-0' => 'country|DE', 'name-0' => 'Mine', 'entry-1' => 'feed|' . self::OWN], 'Two entries have the name Mine'])]
+	#[TestWith([['entry-0' => 'country|DE', 'name-0' => 'a b'], 'letters, digits'])]
+	#[TestWith([['entry-0' => 'country|DE', 'script_post-0' => 'ip_post_no.star'], 'ip_post_no.star is not available'])]
+	public function testAnEntryThatAGroupCannotHave(array $post, string $why): void
+	{
+		$this->assertStringContainsString($why, implode("\n", self::entries($post, [], [self::own()])[2]));
+	}
+
+	public function testAnEntryThatIsOffNeedsNothing(): void
+	{
+		$GLOBALS['pfb']['maxmind_key'] = '';
+		$this->assertSame([], self::entries(['entry-0' => 'feed|' . self::ASK, 'state-0' => 'Disabled', 'entry-1' => 'country|DE', 'state-1' => 'Disabled'])[2]);
+		$this->assertStringContainsString('MaxMind', implode(self::entries(['entry-1' => 'country|DE'])[2]));
+		$this->assertStringContainsString('ut1/none', implode(self::entries(['entry-0' => 'category|ut1/none'], [], [], 'dnsbl')[2]));
+	}
+
+	/** The Alerts page's + makes a list of its own: the address goes to a new Custom Source. */
+	public function testANewCustomSourceComesWithItsGroup(): void
+	{
+		config_set_path('installedpackages/pfblockernggroupsv4/config', [['aliasname' => 'Whitelist']]);
+		[$rowid, $group, $rows] = pfb_group_prefill('ipv4', 'addgroup', 'Whitelist|192.0.2.7|a # b', pfb_shared_feeds_stored('feeds/ipv4', 1));
+		$this->assertSame([1, 'Whitelist_2', 'Permit_Outbound'], [$rowid, $group['aliasname'], $group['action']]);
+		$post = [];
+		foreach ($rows[0] as $cell => $value) {
+			$post[($cell === 'value' ? 'entry' : $cell) . '-0'] = $value;
+		}
+		[$items, $feeds, $errors] = self::entries($post, [], [self::own(['name' => 'Whitelist_custom'])]);
+		$this->assertSame([], $errors);
+		$this->assertSame(['Whitelist_custom_2', "192.0.2.7 # a # b", 'Weekly'], [$feeds[1]['name'], base64_decode($feeds[1]['text']), $feeds[1]['cron']]);
+		$this->assertSame([self::use($feeds[1]['id'])], $items);
+		$this->assertStringContainsString('must not be empty', implode(self::entries(['entry-0' => 'new|MQ==', 'name-0' => ''])[2]));
+	}
+
+	public function testTheCatalogOpensTheGroupThatItsFeedBelongsTo(): void
+	{
+		self::store([self::own(['id' => self::OPEN, 'name' => 'Opened'])], ['Other' => [], 'G' => [self::use(self::OPEN)]]);
+		$groups = pfb_shared_feeds_stored('feeds/ipv4', 1);
+		[$rowid, $group, $rows] = pfb_group_prefill('ipv4', 'addgroup', 'G', $groups);
+		$this->assertSame([1, 'G'], [$rowid, $group['aliasname']]);
+		$this->assertSame(['feed|' . self::KEYED => 'Disabled', 'feed|' . self::ASK => 'Disabled'], array_column($rows, 'state', 'value'), 'without what the group has, and off until the key is there');
+		$this->assertSame([], pfb_group_prefill('ipv4', 'add', self::OPEN, $groups)[2]);
+		[$rowid, $group, $rows] = pfb_group_prefill('dnsbl', 'add', self::DOMAINS, []);
+		$this->assertSame([0, 'D', 'D'], [$rowid, $group['aliasname'], $group['description']]);
+		$this->assertSame([['value' => 'feed|' . self::DOMAINS, 'state' => 'Enabled', 'action' => 'Deny'] + PFB_ENTRY_ROW], $rows);
+		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", $groups)[2][0]['value'], 4)), 'one line');
+		$this->assertNull(pfb_group_prefill('ipv4', 'add', self::DOMAINS, $groups));
+		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'None', $groups));
+	}
+
+	/** What a row shows is what a save of it stores again. */
+	public function testTheRowsOfStoredEntriesPostThemBack(): void
+	{
+		$items = [self::use(self::OWN, ['state' => 'Disabled']), ['kind' => 'country', 'state' => 'Enabled', 'code' => 'DE', 'name' => 'Germany', 'script_pre' => 'ip_pre_mine.star'],
+			['kind' => 'asn', 'state' => 'Enabled', 'asn' => 'AS64500', 'name' => 'Net']];
+		$with = ['feeds' => [self::OWN => self::own(['name' => '<b>'])], 'catalog' => [], 'providers' => [], 'scripts' => ['pre' => ['ip_pre_mine.star' => 'ip_pre_mine.star'], 'post' => []]];
+		$html = '';
+		foreach (pfb_group_rows_stored($items) as $n => $row) {
+			$html .= pfb_group_row_html('ipv4', (string) $n, $row, $with);
+		}
+		$dom = Dom\HTMLDocument::createFromString("<!DOCTYPE html><table>{$html}</table>", LIBXML_NOERROR);
+		$post = [];
+		foreach ($dom->querySelectorAll('input, select') as $field) {
+			$post[$field->getAttribute('name')] = $field->tagName === 'SELECT' ? $field->querySelector('option[selected]')->getAttribute('value') : $field->getAttribute('value');
+		}
+		$this->assertEquals($items, self::entries($post, [], [self::own()])[0]);
+		$this->assertSame('<b>', $dom->querySelector('.pfb-entry-name a')->textContent);
+	}
+
+	public function testTheRowsOfADnsblGroup(): void
+	{
+		$with = ['feeds' => [], 'catalog' => pfb_catalog_feeds('dnsbl'), 'providers' => pfb_category_providers(), 'scripts' => ['pre' => [], 'post' => []]];
+		$row = static fn(string $value): string => strip_tags(preg_replace('~<select.*</select>~', '', pfb_group_row_html('dnsbl', '0', ['value' => $value] + PFB_ENTRY_ROW, $with)));
+		$this->assertStringContainsString('Adult (XXX)Category of UT1', $row('category|ut1/adult'));
+		$this->assertStringContainsString('ut1/gone', $row('category|ut1/gone'));
+		$this->assertStringContainsString('DomainsPredefined feed', $row('feed|' . self::DOMAINS));
+		$this->assertStringContainsString('does not exist any more', $row('feed|' . self::OWN));
+	}
+
+	public function testTheFeedsPageListsEachFeedOnce(): void
+	{
+		$this->assertStringContainsString('no feeds yet', pfb_feeds_rows_html('ipv4'));
+		self::store([self::own(['name' => 'zeta<i>', 'url' => 'javascript:alert(1)']), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Alpha', 'url' => 'https://former.example/'])],
+			['A' => [self::use(self::OPEN)], 'B' => [self::use(self::OPEN, ['state' => 'Disabled'])]]);
+		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
+		$rows = array_map(static fn($r): array => array_map(static fn($c): string => trim($c->textContent), iterator_to_array($r->querySelectorAll('td'))), iterator_to_array($dom->querySelectorAll('tr')));
+		$this->assertSame([['Alpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
+			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
+		$this->assertNull($dom->querySelector('a[href^=javascript]'));
+		$this->assertSame(self::TYPED, $dom->querySelector('button[name=delete]')->getAttribute('value'));
+	}
+
+	/** By ID alone: a feed of the user's own with the same address is another feed. */
+	public function testTheCatalogSaysWhichGroupsHaveItsFeeds(): void
+	{
+		self::store([self::own(['id' => self::OPEN]), self::own(['url' => 'https://keyed.example/{token}'])], ['Mine' => [self::use(self::OPEN), self::use(self::OWN)]]);
+		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_catalog_rows_html('ipv4', convert_feeds_json()['ipv4']) . '</table>', LIBXML_NOERROR);
+		$rows = array_map(static fn($r): array => array_map(static fn($c): string => preg_replace('/^\s+|\s+$/u', '', $c->textContent), iterator_to_array($r->querySelectorAll('td, th'))), iterator_to_array($dom->querySelectorAll('tr')));
+		$this->assertSame([['G', '', ''], ['The Open list', 'Open', 'Mine', ''], ['The Keyed list', 'Keyed', '', ''], ['The Ask list', 'Ask', '', '']], $rows);
+		$this->assertSame(['type=ipv4&act=addgroup&atype=G', 'type=ipv4&act=add&atype=' . self::OPEN],
+			array_slice(array_map(static fn($a): string => explode('?', $a->getAttribute('href'))[1], iterator_to_array($dom->querySelectorAll('a.btn'))), 0, 2));
+	}
+
+	public function testTheNamesOfThePredefinedGroups(): void
+	{
+		$this->assertSame([], pfb_feeds_group_names_save(['feed_g' => 'Mine'], 'ipv4', ['G' => 'G', 'Elsewhere' => 'Kept']));
+		$this->assertSame(['feed_g' => 'Mine'], config_get_path('installedpackages/pfblockerngglobal'));
+		$this->assertStringContainsString('24 characters', implode(pfb_feeds_group_names_save(['feed_g' => str_repeat('a', 25)], 'ipv4', ['G' => 'G'])));
+		$this->assertSame([], pfb_feeds_group_names_save(['feed_d' => str_repeat('a', 25)], 'dnsbl', ['D' => 'D']));
+		$this->assertStringContainsString('letters, digits', implode(pfb_feeds_group_names_save(['feed_g' => ['a']], 'ipv4', ['G' => 'G'])));
+		$GLOBALS['pfb_test_write_config_result'] = -1;
+		$this->assertStringContainsString('could not be written', implode(pfb_feeds_group_names_save(['feed_g' => 'Other'], 'ipv4', ['G' => 'G'])));
+	}
+
+	/** The posted form of the stored group at $rowid (a new one when there is none), as the page shows it. */
+	private static function form(string $gtype, int $rowid, array $changes = []): array
+	{
+		$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[$rowid] ?? [];
+		$post = ['aliasname_loaded' => $group['aliasname'] ?? ''] + pfb_group_settings_shown($gtype, $group);
+		foreach (pfb_group_rows_stored($group['item'] ?? []) as $n => $row) {
+			foreach ($row as $cell => $value) {
+				$post[($cell === 'value' ? 'entry' : $cell) . "-{$n}"] = $value;
+			}
+		}
+		return $changes + $post;
+	}
+
+	private static function saved(string $gtype = 'ipv4'): array
+	{
+		return pfb_shared_feeds_stored("feeds/{$gtype}", 1);
+	}
+
+	public function testANewGroupIsStoredWithItsSettingsAndANewSource(): void
+	{
+		self::store([], ['A' => []]);
+		$result = pfb_group_save(self::form('ipv4', 7, ['aliasname' => ' Mine ', 'description' => '<b>', 'action' => 'Deny_Both', 'sort' => ['x'], 'suppression_cidr' => '99', 'autoports_out' => 'on',
+			'autoproto_out' => 'tcp', 'entry-0' => 'new|' . base64_encode('192.0.2.1'), 'name-0' => 'Mine_custom']), 'ipv4', 7);
+		$this->assertSame(['errors' => [], 'rowid' => 1], $result);
+		$group = self::saved()[1];
+		$this->assertSame(['Mine', '&lt;b&gt;', 'Deny_Both', 'sort', 'Disabled', 'on', '', 'tcp'],
+			array_map(static fn(string $k): string => $group[$k], ['aliasname', 'description', 'action', 'sort', 'suppression_cidr', 'autoports_out', 'autoports_in', 'autoproto_out']));
+		$this->assertSame([self::use(pfb_shared_feeds_stored('feeds/ipv4', 0)[0]['id'])], $group['item']);
+		$this->assertArrayNotHasKey('logging', $group);
+		$this->assertContains('SettingsChanged', array_column($this->calls, 0));
+	}
+
+	/** Opened and saved again without a change, a group is what it was. */
+	#[TestWith(['ipv4'])]
+	#[TestWith(['dnsbl'])]
+	public function testASaveWithoutAChangeChangesNothing(string $gtype): void
+	{
+		$item = self::use(self::OWN, $gtype === 'dnsbl' ? ['action' => 'Permit'] : []);
+		self::store([self::own()], ['A' => [$item]], $gtype);
+		$this->assertSame([], pfb_group_save(self::form($gtype, 0), $gtype, 0)['errors']);
+		$once = self::saved($gtype);
+		$this->assertSame([], pfb_group_save(self::form($gtype, 0), $gtype, 0)['errors']);
+		$this->assertSame($once, self::saved($gtype));
+		$this->assertEquals([$item], $once[0]['item']);
+	}
+
+	/** @param array<string, mixed> $post */
+	#[TestWith([['aliasname_loaded' => 'Other'], 'changed by another save'])]
+	#[TestWith([['aliasname_loaded' => ['A']], 'changed by another save'])]
+	#[TestWith([['aliasname' => ''], 'needs a name'])]
+	#[TestWith([['aliasname' => 'a b'], 'letters, digits'])]
+	#[TestWith([['aliasname' => 'abcdefghijklmnopqrstuvwxy'], '24 characters'])]
+	#[TestWith([['aliasname' => 'B'], 'another group'])]
+	#[TestWith([['aliasname' => 'DNSBLIP'], 'reserved'])]
+	#[TestWith([['autoports_in' => 'on'], 'Protocol'])]
+	#[TestWith([['autoaddr_out' => 'on'], 'Protocol'])]
+	#[TestWith([['action' => 'Deny_Both', 'autoaddrnot_out' => 'on'], 'Invert Destination'])]
+	#[TestWith([['action' => 'Permit_Inbound'], 'security of your network'])]
+	#[TestWith([['aliasports_in' => 'nothing'], 'existing Alias'])]
+	#[TestWith([['entry-5' => 'feed|x'], 'cannot be added'])]
+	public function testAGroupThatIsRefusedChangesNothing(array $post, string $says): void
+	{
+		self::store([], ['A' => [], 'B' => []]);
+		$before = $GLOBALS['config'];
+		$this->assertStringContainsString($says, implode("\n", pfb_group_save(self::form('ipv4', 0, $post), 'ipv4', 0)['errors']));
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+	}
+
+	/** The form of a new group whose place another one took meanwhile is still a new group's. */
+	public function testANewGroupReplacesNoOther(): void
+	{
+		self::store([], ['A' => []]);
+		$post = self::form('ipv4', 1, ['aliasname' => 'New']);
+		self::store([], ['A' => [], 'B' => []]);
+		$this->assertSame(2, pfb_group_save($post, 'ipv4', 1)['rowid']);
+		$this->assertSame(['A', 'B', 'New'], array_column(self::saved(), 'aliasname'));
+	}
+
+	/** A name that a rule refuses now stays with the group that has it (issue #4593). */
+	public function testAGroupKeepsAReservedNameItHas(): void
+	{
+		self::store([], ['DNSBLIP' => []]);
+		$this->assertSame([], pfb_group_save(self::form('ipv4', 0), 'ipv4', 0)['errors']);
+	}
+
+	public function testARefusalOfCoreOrOfTheWriteLeavesTheGroup(): void
+	{
+		self::store([], ['A' => []], 'dnsbl');
+		$before = $GLOBALS['config'];
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'No.']], 'error' => NULL];
+		$this->assertSame(['No.'], pfb_group_save(self::form('dnsbl', 0, ['action' => 'unbound']), 'dnsbl', 0)['errors']);
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->answers = [];
+		$GLOBALS['pfb_test_write_config_result'] = -1;
+		$this->assertStringContainsString('could not be written', implode(pfb_group_save(self::form('dnsbl', 0), 'dnsbl', 0)['errors']));
+	}
+
+	/** Stores the Group Policy "Evening", which uses the DNSBL groups $uses, and the groups $only that serve policies only. */
+	private static function policy(array $uses, array $only = []): void
+	{
+		$groups = static fn(array $names): array => array_map(static fn(string $n): array => ['group' => $n], $names);
+		$fields = pfb_core_policy_clients_fields();
+		$policy = array_map(static fn(array $f): mixed => match ($f[1]) { 'objects' => [], 'toggle' => FALSE, 'range' => $f[2][0], 'enum' => array_key_first($f[2]), default => '' }, $fields['policies'][2][1]);
+		$clients = ['policies' => [['id' => 'p', 'name' => 'Evening', 'dnsblGroups' => $groups($uses)] + $policy], 'policyOnlyGroups' => $groups($only)] + pfb_core_policy_clients_settings();
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies', pfb_core_policy_clients_stored(pfb_core_table_ordered($clients, $fields)));
+	}
+
+	/** @return array{0: list<string>, 1: list<string>} the groups the stored policy uses, and those for policies only */
+	private static function references(): array
+	{
+		$clients = pfb_core_policy_clients_settings();
+		return [array_column($clients['policies'][0]['dnsblGroups'], 'group'), array_column($clients['policyOnlyGroups'], 'group')];
+	}
+
+	/** Two DNSBL groups, a policy that uses Bravo, and an open failure of each group in $failed. */
+	private function groupsInPolicy(array $uses = ['Bravo'], array $only = ['Alpha', 'Bravo'], array $failed = ['Bravo'], array $names = ['Alpha', 'Bravo']): void
+	{
+		$GLOBALS['pfb'] = ['outpostdir' => $this->dir, 'pending_marker' => "{$this->dir}/pending"] + $GLOBALS['pfb'];
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', array_map(static fn(string $n): array => ['aliasname' => $n, 'action' => 'unbound', 'item' => []], $names));
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode', 'default');	// a migrated policy: its upgrade writes nothing
+		self::policy($uses, $only);
+		foreach ($failed as $name) {
+			pfb_sync_status_open('dnsbl', "DNSBL_{$name}", 'download', 'seeded', $this->dir);
+		}
+	}
+
+	/** @return list<string> the groups with an open failure */
+	private function failed(): array
+	{
+		return array_column(pfb_sync_status_list_open($this->dir), 'item');
+	}
+
+	/** Issue #1621: the policies follow a renamed group in the same write, Core is told after it, and the failure of the old name is closed. */
+	public function testARenamedGroupKeepsItsPolicies(): void
+	{
+		$this->groupsInPolicy();
+		$at_write = NULL;
+		$GLOBALS['pfb_test_write_config_hook'] = function () use (&$at_write): void {
+			$at_write = [self::references(), $this->failed(), array_column($this->calls, 0)];
+		};
+		$this->assertSame([], pfb_group_save(self::form('dnsbl', 1, ['aliasname' => 'Delta']), 'dnsbl', 1)['errors']);
+		$this->assertSame([['Delta'], ['Alpha', 'Delta']], $at_write[0]);
+		$this->assertSame(['DNSBL_Bravo'], $at_write[1], 'closed only once the write is made');
+		$this->assertNotContains('SettingsChanged', $at_write[2]);
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame([], $this->failed());
+		$this->assertSame('SettingsChanged', array_slice(array_column($this->calls, 0), -1)[0]);
+		$this->assertFileExists("{$this->dir}/pending");
+	}
+
+	/** The policies hold a name once, also when they already name, as a missing group, what the group is renamed to: Core reads no list with a name twice. */
+	public function testARenameToANameThePoliciesHoldLeavesItOnce(): void
+	{
+		$this->groupsInPolicy(['Bravo', 'Delta'], ['Alpha', 'Delta', 'Bravo']);
+		$this->assertSame([], pfb_group_save(self::form('dnsbl', 1, ['aliasname' => 'Delta']), 'dnsbl', 1)['errors']);
+		$this->assertSame([['Delta'], ['Alpha', 'Delta']], self::references());
+	}
+
+	/** A policy cannot hold a longer name: renamed so, the group would make every stored policy unreadable. */
+	public function testAGroupIsNotRenamedToWhatAPolicyCannotHold(): void
+	{
+		$this->groupsInPolicy();
+		$this->assertStringContainsString('128 characters', implode(pfb_group_save(self::form('dnsbl', 1, ['aliasname' => str_repeat('a', 129)]), 'dnsbl', 1)['errors']));
+		$this->assertSame([], pfb_group_save(self::form('dnsbl', 1, ['aliasname' => str_repeat('a', 128)]), 'dnsbl', 1)['errors']);
+		$this->assertSame([str_repeat('a', 128)], self::references()[0]);
+	}
+
+	public function testAGroupThatAPolicyUsesIsNotDisabled(): void
+	{
+		$this->groupsInPolicy();
+		$this->assertStringContainsString('"Evening"', implode(pfb_group_save(self::form('dnsbl', 1, ['action' => 'Disabled']), 'dnsbl', 1)['errors']));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+		$this->assertSame([], pfb_group_save(self::form('dnsbl', 0, ['action' => 'Disabled']), 'dnsbl', 0)['errors'], 'a group that no policy uses');
+	}
+
+	/** Issue #4111: of two stored groups of one name, a rename of either leaves one of that name: the policies and the open failure stay with it. */
+	public function testARenameOfOneOfTwoGroupsOfANameLeavesThePoliciesToTheOther(): void
+	{
+		$this->groupsInPolicy(['Alpha'], ['Alpha'], ['Alpha'], ['Alpha', 'Alpha']);
+		$this->assertSame([], pfb_group_save(self::form('dnsbl', 1, ['aliasname' => 'Delta']), 'dnsbl', 1)['errors']);
+		$this->assertSame([['Alpha'], ['Alpha']], self::references());
+		$this->assertSame(['DNSBL_Alpha'], $this->failed());
+	}
+
+	/** An IP group may have the name of a DNSBL group: no policy uses it. */
+	public function testAnIpGroupOfThatNameIsNoPolicys(): void
+	{
+		$this->groupsInPolicy();
+		self::store([], ['Bravo' => []]);
+		$this->assertSame([], pfb_group_save(self::form('ipv4', 0, ['aliasname' => 'Delta', 'action' => 'Disabled']), 'ipv4', 0)['errors']);
+		$this->assertSame([['Bravo'], ['Alpha', 'Bravo']], self::references());
+		$this->assertSame(['DNSBL_Bravo'], $this->failed());
+	}
+
+	/** pfSense's write_config() answers FALSE (refused) or -1 (not written): nothing that follows a write happens. */
+	#[TestWith([FALSE])]
+	#[TestWith([-1])]
+	public function testARenameThatIsNotWrittenHasNoEffect(mixed $result): void
+	{
+		$this->groupsInPolicy();
+		$GLOBALS['pfb_test_write_config_result'] = $result;
+		$this->assertStringContainsString('could not be written', implode(pfb_group_save(self::form('dnsbl', 1, ['aliasname' => 'Delta']), 'dnsbl', 1)['errors']));
+		$this->assertSame(['DNSBL_Bravo'], $this->failed());
+		$this->assertNotContains('SettingsChanged', array_column($this->calls, 0));
+		$this->assertFileDoesNotExist("{$this->dir}/pending");
+	}
+
+	/** Issue #3945: a form names the group that it loaded, and saves that one or none. */
+	public function testAFormWhoseGroupIsGoneSavesNothing(): void
+	{
+		self::store([], ['A' => [], '1e1' => []]);
+		$form = self::form('ipv4', 0);
+		foreach ([[$form, 7], [array_diff_key($form, ['aliasname_loaded' => '']), 0], [self::form('ipv4', 1, ['aliasname_loaded' => '10']), 1]] as [$post, $rowid]) {
+			$this->assertStringContainsString('changed by another save', implode(pfb_group_save($post, 'ipv4', $rowid)['errors']));
+		}
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+	}
+
+	/** Issue #5979: an alias that the rules cannot use is refused, not cleared. */
+	#[TestWith(['Ports', NULL])]
+	#[TestWith(['', NULL])]
+	#[TestWith(['my_pfB_Ports', NULL])]
+	#[TestWith(['0', 'existing Alias'])]
+	#[TestWith(['Nets', 'Port-type'])]
+	#[TestWith(['pfB_Ports', 'pfB_ alias'])]
+	public function testAnAliasOfARule(string $alias, ?string $says): void
+	{
+		self::store([], ['A' => []]);
+		config_set_path('aliases/alias', [['name' => 'Ports', 'type' => 'port'], ['name' => 'Nets', 'type' => 'network'], ['name' => 'pfB_Ports', 'type' => 'port'], ['name' => 'my_pfB_Ports', 'type' => 'port']]);
+		$errors = pfb_group_save(self::form('ipv4', 0, ['aliasports_in' => $alias]), 'ipv4', 0)['errors'];
+		$this->assertCount($says === NULL ? 0 : 1, $errors);
+		$this->assertStringContainsString((string) $says, implode($errors));
+	}
+
+	/** The diagnostics download names the class of each setting: one without a class is left out as unknown. */
+	public function testEveryCellThatThePagesStoreHasAClassInTheDiagnostics(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode', 'default');
+		$leaves = static function (mixed $value, array $path) use (&$leaves): array {
+			return !is_array($value) ? [implode('.', $path)]
+				: array_merge([], ...array_map(static fn(int|string $k, mixed $v): array => $leaves($v, is_int($k) ? $path : [...$path, $k]), array_keys($value), $value));
+		};
+		$entry = ['script_pre' => 'ip_pre_mine.star'];
+		config_set_path(PFB_SECTIONS['credentials'], [['id' => 'paid', 'item' => [['name' => 'token', 'value' => 'v']]]]);
+		foreach (['ipv4' => [['kind' => 'country', 'code' => 'NL', 'name' => 'NL_v4', 'state' => 'Enabled'] + $entry, ['kind' => 'asn', 'asn' => 'AS64500', 'name' => 'AS64500', 'state' => 'Enabled'] + $entry],
+			'dnsbl' => [['kind' => 'category', 'provider' => 'ut1', 'category' => 'adult', 'action' => 'Deny', 'state' => 'Disabled']]] as $gtype => $items) {
+			self::store([self::own(['catalog_feed' => self::OPEN, 'credential' => 'paid', 'basic_user' => 'token', 'headers' => ['item' => [['name' => 'A', 'value' => 'b']]]] + self::post()), self::typed()],
+				['A' => [self::use(self::OWN), ...$items]], $gtype);
+			$this->assertSame([], pfb_group_save(self::form($gtype, 0), $gtype, 0)['errors']);
+		}
+		$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
+		$stored = array_unique($leaves($GLOBALS['config']['installedpackages'], []));
+		$this->assertGreaterThan(60, count($stored), 'vacuity guard');
+		$this->assertSame([], array_values(array_filter($stored, static fn(string $path): bool => PfbDiagExport::classOf(explode('.', $path)) === NULL)));
+	}
+
+	public function testANewGroupFollowsTheGlobalModeAndAStoredOneItsOwn(): void
+	{
+		$this->assertSame('default', pfb_group_settings_shown('dnsbl', [])['logging']);
+		$this->assertSame('default', pfb_group_settings_shown('dnsbl', pfb_group_prefill('dnsbl', 'add', self::DOMAINS, [])[1])['logging']);
+		$this->assertSame('disabled_log', pfb_group_settings_shown('dnsbl', ['aliasname' => 'A'])['logging']);
+		$this->assertSame('Gone', pfb_group_settings_shown('ipv4', ['aliasname' => 'A', 'agateway_in' => 'Gone'])['agateway_in']);
+	}
+
+	private static function categoryPost(array $more = []): array
+	{
+		return $more + ['blacklist_enable' => 'Enable', 'blacklist_lang' => 'DE', 'blacklist_freq' => 'Weekly', 'blacklist_selected' => ['ut1', 'none', ['x']]];
+	}
+
+	private static function categories(): array
+	{
+		return config_get_path('installedpackages/pfblockerngblacklist', []);
+	}
+
+	public function testTheProviderSettingsAreStoredAsCoreReadsThem(): void
+	{
+		$this->assertSame([], pfb_category_settings_save(self::categoryPost(['blacklist_freq' => ['x']])));
+		$this->assertSame(['Enable', 'DE', 'Never', 'ut1'], array_map(static fn(string $k): string => self::categories()[$k], ['blacklist_enable', 'blacklist_lang', 'blacklist_freq', 'blacklist_selected']));
+		$this->assertSame(['ut1'], pfb_category_providers_on(self::categories()));
+		$this->assertSame([['id' => 'ut1', 'selected' => TRUE, 'title' => 'UT1', 'feed' => 'https://dsi.ut-capitole.fr/blacklists/download/blacklists.tar.gz', 'username' => '', 'password' => '']],
+			pfb_core_schedule_settings()['categoryProviders']);
+		$this->assertContains('SettingsChanged', array_column($this->calls, 0));
+	}
+
+	/** Issue #6101: the form shows a first use once a day, and an installation that has the categories on without a frequency as it runs: Never. */
+	public function testTheFormShowsTheCategoryFrequencyThatApplies(): void
+	{
+		$this->assertSame('EveryDay', pfb_dnsbl_blacklist_frequency([]));
+		$this->assertSame('EveryDay', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Disable', 'blacklist_freq' => '']));
+		$this->assertSame('Never', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Enable']));
+		$this->assertSame('Never', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Disable', 'blacklist_freq' => 'Never']));
+		$this->assertSame('06hours', pfb_dnsbl_blacklist_frequency(['blacklist_enable' => 'Enable', 'blacklist_freq' => '06hours']));
+	}
+
+	/** Issue #6101 */
+	public function testTheCategoriesTakeEveryUpdateFrequencyOfAFeed(): void
+	{
+		foreach (PFB_CORE_FEED_CRON as $frequency) {
+			$this->assertSame([], pfb_category_settings_save(self::categoryPost(['blacklist_freq' => $frequency])));
+			$this->assertSame($frequency, self::categories()['blacklist_freq']);
+		}
+	}
+
+	/** Core refuses to disable a group that a policy uses, and turning its provider off would be the same (issue #6102). */
+	public function testAProviderThatAPolicyDependsOnStaysOn(): void
+	{
+		$entry = ['kind' => 'category', 'state' => 'Enabled', 'provider' => 'ut1', 'category' => 'adult', 'action' => 'Deny'];
+		self::store([], ['Kids' => [$entry], 'Off' => [['state' => 'Disabled'] + $entry]], 'dnsbl');
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/0/action', 'unbound');
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/1/action', 'unbound');
+		$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
+		$this->assertSame(['Kids'], pfb_category_provider_uses('ut1'));
+		self::policy(['Kids']);
+		$before = $GLOBALS['config'];
+		$this->assertStringContainsString('Kids has its categories, and these Group Policies use that group: Evening', implode(pfb_category_settings_save(self::categoryPost(['blacklist_enable' => 'Disable']))));
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
+	}
+
+	public function testARefusedWriteOfTheProviderSettingsIsSaid(): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = -1;
+		$this->assertStringContainsString('could not be written', implode(pfb_category_settings_save(self::categoryPost())));
+		$this->assertNotContains('SettingsChanged', array_column($this->calls, 0));
+	}
+
+	/** The lists that the Alerts page adds to: a Permit group's Custom Sources, or what a DNSBL group blocks with its own. */
+	public function testTheCustomSourcesOfTheGroups(): void
+	{
+		$second = ['id' => self::OWN, 'name' => 'Second'];
+		self::store([self::typed("192.0.2.1\r\n# only a note\r\n192.0.2.2 # Bob\r\n"), self::typed('192.0.2.3', $second)],
+			['One' => [self::use(self::TYPED), self::use(self::OWN, ['state' => 'Disabled'])], 'Two' => [self::use(self::TYPED), self::use(self::OWN)], 'None' => [], 'Deny' => [self::use(self::TYPED)]]);
+		foreach ([0, 1, 2] as $n) {
+			config_set_path("installedpackages/pfblockernggroupsv4/config/{$n}/action", 'Permit_Outbound');
+		}
+		$both = ['192.0.2.1' => "192.0.2.1\r\n", '192.0.2.2' => "192.0.2.2 # Bob\r\n"];
+		$this->assertSame(['pfB_One_v4' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => $both],
+			'pfB_Two_v4' => ['group' => 1, 'sources' => [self::TYPED => 'Typed', self::OWN => 'Second'], 'data' => $both + ['192.0.2.3' => "192.0.2.3\r\n"]],
+			'pfB_None_v4' => ['group' => 2, 'sources' => [], 'data' => []],
+			'options' => ['pfB_One_v4:Typed', 'pfB_One_v4:+', 'pfB_Two_v4:Typed', 'pfB_Two_v4:Second', 'pfB_Two_v4:+', 'pfB_None_v4:+']], pfb_custom_sources('ipv4'));
+		$new = '(new Custom Source)';
+		$this->assertSame(['pfB_One_v4:Typed' => '(also changes Two, Deny)', 'pfB_One_v4:+' => $new, 'pfB_Two_v4:Typed' => '(also changes One, Deny)',
+			'pfB_Two_v4:Second' => '(also changes One)', 'pfB_Two_v4:+' => $new, 'pfB_None_v4:+' => $new],
+			pfb_custom_source_notes('ipv4', pfb_custom_sources('ipv4')), 'the other groups of each source, on or not');
+
+		self::store([self::typed('bücher.example'), self::typed('allowed.example', $second), ['id' => self::DOMAINS] + self::own()],
+			['D' => [self::use(self::TYPED, ['action' => 'Deny']), self::use(self::OWN, ['action' => 'Permit']), self::use(self::DOMAINS, ['action' => 'Deny'])], 'Off' => []], 'dnsbl');
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/1/action', 'Disabled');
+		$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['xn--bcher-kva.example' => "xn--bcher-kva.example\r\n"]],
+			'options' => ['DNSBL_D:Typed', 'DNSBL_D:+']], pfb_custom_sources('dnsbl'), 'as the logs have a name');
+		$this->assertSame(['options' => []], pfb_custom_sources('ipv6'));
+	}
+
+	/** What the user typed stays as it is: only the line of the entry comes or goes. */
+	public function testAnEntryJoinsAndLeavesACustomSource(): void
+	{
+		$text = "# My Notes\r\n192.0.2.1 # Office PC";
+		self::store([self::typed($text), self::typed('192.0.2.3', ['id' => self::OWN, 'name' => 'Second'])], ['G' => [self::use(self::TYPED), self::use(self::OWN)]]);
+		$texts = static fn(): array => array_map(static fn(array $f): string => (string) base64_decode($f['text']), self::stored());
+
+		$this->assertSame('', pfb_custom_source_add('ipv4', 0, '', '192.0.2.9'), 'of two, the user says which');
+		$this->assertSame('', pfb_custom_source_add('ipv4', 0, 'Other', '192.0.2.9'));
+		$this->assertSame([$text, '192.0.2.3'], $texts());
+		$this->assertSame('Typed', pfb_custom_source_add('ipv4', 0, 'Typed', '192.0.2.9 # New'));
+		$this->assertSame(["{$text}\r\n192.0.2.9 # New\r\n", '192.0.2.3'], $texts());
+
+		$this->assertSame(['Typed', 'Second'], pfb_custom_source_remove('ipv4', 0, ['192.0.2.1', '192.0.2.3', '192.0.2.77']));
+		$this->assertSame(["# My Notes\r\n192.0.2.9 # New\r\n", ''], $texts());
+		$this->assertSame([], pfb_custom_source_remove('ipv4', 0, ['192.0.2.1']));
+		$this->assertSame([], pfb_custom_source_remove('ipv4', 7, ['192.0.2.9']));
+	}
+
+	/** A list that starts with an Adblock header has no leading dot: `name^` is there the domain with its subdomains, and may have a note. */
+	#[TestWith(["[Adblock Plus]\r\n||ads.example^", 'bad.example^ # Mine'])]
+	#[TestWith(["ads.example\r\n[Adblock Plus]", '.bad.example # Mine'])]
+	public function testADomainWithItsSubdomainsJoinsAListAsItsFormatHasIt(string $text, string $line): void
+	{
+		self::store([self::typed($text)], ['D' => [self::use(self::TYPED, ['action' => 'Deny'])]], 'dnsbl');
+		$this->assertSame('Typed', pfb_custom_source_add('dnsbl', 0, '', '.bad.example # Mine'));
+		$this->assertSame('Typed', pfb_custom_source_add('dnsbl', 0, '', 'one.example'));
+		$this->assertSame("{$text}\r\n{$line}\r\none.example\r\n", (string) base64_decode(self::stored('dnsbl')[0]['text']));
+	}
+
+	#[TestWith(['DNSBL_D', ['DNSBL_D', '']])]
+	#[TestWith(['pfB_G_v4:My_Source', ['pfB_G_v4', 'My_Source']])]
+	#[TestWith(['pfB_G_v4:+', ['pfB_G_v4', '+']])]
+	#[TestWith(['pfB_G_v4:+a', ['', '']])]
+	#[TestWith(["pfB_G_v4\n", ['', '']])]
+	#[TestWith(['pfB_G_v4:a:b', ['', '']])]
+	#[TestWith(['NEW_DNSBL Group', ['', '']])]
+	#[TestWith([['pfB_G_v4'], ['', '']])]
+	#[TestWith([NULL, ['', '']])]
+	public function testAPostedCustomSource(mixed $option, array $read): void
+	{
+		$this->assertSame($read, pfb_custom_source_posted($option));
+	}
+
+	/** The user can keep an entry apart: in a new source, beside the one that the group has. */
+	#[TestWith(['ipv4', '192.0.2.9'])]
+	#[TestWith(['dnsbl', 'bad.example'])]
+	public function testAGroupWithACustomSourceGetsAnotherWhenTheUserAsks(string $gtype, string $line): void
+	{
+		$use = self::use(self::TYPED, $gtype === 'dnsbl' ? ['action' => 'Deny'] : []);
+		self::store([self::typed('kept.example', ['name' => 'G_custom'])], ['G' => [$use], 'Other' => [$use]], $gtype);
+		$this->assertSame('G_custom_2', pfb_custom_source_add($gtype, 0, '+', $line));
+		[$old, $new] = self::stored($gtype);
+		$this->assertSame(['kept.example', "{$line}\r\n"], [base64_decode($old['text']), base64_decode($new['text'])]);
+		[$group, $other] = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
+		$this->assertSame([self::TYPED, $new['id']], array_column($group['item'], 'feed'));
+		$this->assertSame([self::TYPED], array_column($other['item'], 'feed'), 'the other group of the first source does not change');
+	}
+
+	public function testAGroupWithoutACustomSourceGetsOne(): void
+	{
+		self::store([self::own(['name' => 'D_custom'])], ['D' => [self::use(self::OWN, ['action' => 'Deny'])]], 'dnsbl');
+		$this->assertSame('D_custom_2', pfb_custom_source_add('dnsbl', 0, '', 'bad.example'));
+		$new = self::stored('dnsbl')[1];
+		$this->assertSame(['id' => $new['id'], 'name' => 'D_custom_2', 'text' => base64_encode("bad.example\r\n"), 'state' => 'Enabled', 'cron' => 'Weekly'], $new);
+		$this->assertMatchesRegularExpression(PFB_FEED_ID, $new['id']);
+		$this->assertSame(['kind' => 'feed', 'state' => 'Enabled', 'feed' => $new['id'], 'action' => 'Deny'], pfb_shared_feeds_stored('feeds/dnsbl', 1)[0]['item'][1]);
+		$this->assertSame([], pfb_feeds_faults('dnsbl', self::stored('dnsbl'), pfb_shared_feeds_stored('feeds/dnsbl', 1)));
+
+		self::store([], ['G' => []]);
+		$this->assertSame('G_custom', pfb_custom_source_add('ipv4', 0, '', '192.0.2.9'));
+		$this->assertSame(['kind' => 'feed', 'state' => 'Enabled', 'feed' => self::stored()[0]['id']], pfb_shared_feeds_stored('feeds/ipv4', 1)[0]['item'][0]);
+	}
+
+	/** What the widget links of a failure: the feed's or the group's own page, or nothing when none is stored. */
+	#[TestWith(['pfB_G_v4', ['pfB_G', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid=1']])]
+	#[TestWith(['pfB_G_v6', ['pfB_G', '/pfblockerng/pfblockerng_category_edit.php?type=ipv6&rowid=0']])]
+	#[TestWith(['pfB_G', ['pfB_G', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid=1']])]
+	#[TestWith(['pfB_Gone_v4', NULL])]
+	#[TestWith(['DNSBL_D', ['DNSBL_D', '/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid=0']])]
+	#[TestWith(['ip-set/G/ipv6', ['pfB_G', '/pfblockerng/pfblockerng_category_edit.php?type=ipv6&rowid=0']])]
+	#[TestWith(['ip-set/D/ipv4', NULL])]
+	#[TestWith(['feed/ipv4:Mine_v4', ['Mine', '/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&id=' . self::OWN]])]
+	#[TestWith(['feed/ipv4:' . self::OWN, ['Mine', '/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&id=' . self::OWN]])]
+	#[TestWith(['feed/ipv6:Mine_v6', NULL])]
+	#[TestWith(['feed/ipv4:Dutch_v4', ['Dutch', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid=1']])]
+	#[TestWith(['feed/dnsbl:Typed', ['Typed', '/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&id=' . self::TYPED]])]
+	#[TestWith(['feed/dnsbl:Ends_v4', ['Ends_v4', '/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&id=' . self::DOMAINS]])]
+	#[TestWith(['feed/ipv4:', NULL])]
+	#[TestWith(['feed/ipv4:"><script>x</script>', NULL])]
+	#[TestWith(['feed/blacklist:ut1:adult', NULL])]
+	#[TestWith(['geoip', NULL])]
+	#[TestWith(['dedup', NULL])]
+	public function testTheLinkOfAFailure(string $item, ?array $link): void
+	{
+		self::store([self::own(), 'no feed', ['id' => 'x', 'name' => '"><script>x</script>']], ['First' => [], 'G' => [self::use(self::OWN), ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL', 'name' => 'Dutch']]]);
+		self::store([], ['G' => []], 'ipv6');
+		self::store([self::typed(), self::own(['id' => self::DOMAINS, 'name' => 'Ends_v4'])], ['D' => []], 'dnsbl');
+		$this->assertSame($link, pfb_failed_item_link($item));
+	}
+
+	/** The page as a request for it shows it. @param array<string, mixed> $get @param array<string, mixed> $post */
+	private static function page(string $name, array $get, array $post = []): Dom\HTMLDocument
+	{
+		$prior = [$_GET, $_POST, $_REQUEST];
+		[$_GET, $_POST, $_REQUEST] = [$get, $post, $post + $get];
+		try {
+			return Dom\HTMLDocument::createFromString('<!DOCTYPE html><body>' . pfb_test_page_render("src/usr/local/www/pfblockerng/pfblockerng_{$name}.php"), LIBXML_NOERROR);
+		} finally {
+			[$_GET, $_POST, $_REQUEST] = $prior;
+		}
+	}
+
+	/** @return array<string, ?string> what the select $name offers, and '' => the value selected */
+	private static function select(Dom\HTMLDocument $page, string $name): array
+	{
+		$options = iterator_to_array($page->querySelectorAll("select[name=\"{$name}\"] option"));
+		$chosen = array_values(array_filter($options, static fn($o): bool => $o->hasAttribute('selected')));
+		return ['chosen' => $chosen === [] ? NULL : implode('|', array_map(static fn($o): string => $o->getAttribute('value'), $chosen)),
+			'offered' => array_map(static fn($o): string => $o->getAttribute('value'), $options)];
+	}
+
+	private static function text(Dom\HTMLDocument $page): string
+	{
+		return (string) preg_replace('/\s+/', ' ', $page->body->textContent);
+	}
+
+	/** Every page over feeds and groups whose texts hold markup: it shows them as they are, and as nothing else. */
+	#[TestWith(['ipv4'])]
+	#[TestWith(['ipv6'])]
+	#[TestWith(['dnsbl'])]
+	public function testThePagesShowStoredTextsAsText(string $gtype): void
+	{
+		$evil = '"><b class="evil">&amp;\'';
+		self::store([self::own(['name' => "N{$evil}", 'url' => "https://h.example/{$evil}", 'headers' => ['item' => [['name' => 'A', 'value' => $evil]]], 'credential' => $evil, 'srcint' => $evil,
+			'script_pre' => $evil, 'cron' => $evil, 'state' => $evil]), self::typed("192.0.2.1 # {$evil}")], ["G{$evil}" => [self::use(self::OWN), self::use(self::TYPED), self::use($evil)]], $gtype);
+		foreach (['description', 'action', 'logging', 'aliaslog', 'agateway_in', 'aliasports_in', 'sort'] as $key) {
+			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . "/config/0/{$key}", $evil);
+		}
+		$get = ['type' => $gtype];
+		$pages = [['feeds', $get], ['feed_edit', $get + ['id' => self::OWN]], ['feed_edit', $get + ['id' => self::TYPED]], ['feed_edit', $get + ['new' => PFB_FEED_TYPED]], ['feed_edit', $get],
+			['category_edit', $get + ['rowid' => '0']], ['category_edit', $get + ['rowid' => '9']], ['category_edit', $get + ['act' => 'add', 'atype' => $evil]], ['category', $get], ['blacklist', []]];
+		foreach ($pages as [$name, $request]) {
+			$page = self::page($name, $request);
+			$this->assertCount(0, $page->querySelectorAll('.evil'), $name . json_encode($request));
+			$this->assertGreaterThan(0, $page->querySelectorAll('input, select')->length, $name);
+		}
+		$editor = self::page('feed_edit', $get + ['id' => self::OWN]);
+		$this->assertSame(["N{$evil}", "https://h.example/{$evil}", $evil],
+			array_map(static fn(string $f): string => $editor->querySelector("[name={$f}]")->getAttribute('value'), ['name', 'url']) + [2 => self::select($editor, 'srcint')['chosen']]);
+		$this->assertSame("192.0.2.1 # {$evil}", self::page('feed_edit', $get + ['id' => self::TYPED])->querySelector('textarea')->textContent);
+	}
+
+	/** Issue #3955: after a refusal the form holds what was posted, and still names the group that it was loaded from. */
+	public function testARefusedGroupComesBackAsItWasPosted(): void
+	{
+		self::store([self::own(), self::typed()], ['A' => [self::use(self::OWN)], 'B' => []]);
+		$value = static fn(Dom\HTMLDocument $page, string $name): ?string => $page->querySelector("[name=\"{$name}\"]")?->getAttribute('value');
+		$page = self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0']);
+		$this->assertSame(['A', 'A', 'Deny_Both', '0', 'feed|' . self::OWN], [$value($page, 'aliasname'), $value($page, 'aliasname_loaded'), self::select($page, 'action')['chosen'],
+			$value($page, 'rowid'), $value($page, 'entry-0')]);
+		$this->assertSame('', $value(self::page('category_edit', ['type' => 'ipv4', 'rowid' => '2']), 'aliasname_loaded'), 'a new group');
+
+		$post = self::form('ipv4', 0, ['aliasname' => 'B', 'description' => 'Posted', 'action' => 'Permit_Outbound', 'entry-0' => 'feed|' . self::TYPED, 'state-0' => 'Disabled', 'save' => '1']);
+		self::store([self::own(), self::typed()], ['Another' => [], 'B' => []]);
+		$page = self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'], $post);
+		$this->assertCount(1, $page->querySelectorAll('.input-errors li'));
+		$this->assertSame(['B', 'A', 'Posted', 'Permit_Outbound', 'feed|' . self::TYPED, 'Disabled'], [$value($page, 'aliasname'), $value($page, 'aliasname_loaded'), $value($page, 'description'),
+			self::select($page, 'action')['chosen'], $value($page, 'entry-0'), self::select($page, 'state-0')['chosen']]);
+		$this->assertNull($value($page, 'entry-1'));
+		unset($post['aliasname_loaded']);
+		$this->assertSame('', $value(self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'], $post), 'aliasname_loaded'), 'a save again is refused again');
+	}
+
+	/** By name: what is on first, upper and lower case alike, numbers as numbers. As the user ordered them: as they are stored. */
+	public function testTheOrderInWhichAGroupShowsItsEntries(): void
+	{
+		$ids = array_map(static fn(int $n): string => sprintf('cccccccc-cccc-4ccc-8ccc-%012d', $n), range(0, 4));
+		$feeds = array_map(static fn(string $id, string $name): array => self::own(['id' => $id, 'name' => $name]), $ids, ['b10', 'B2', 'a', 'c', 'A0']);
+		$items = [self::use($ids[0]), self::use($ids[1]), self::use($ids[2], ['state' => 'Disabled']), ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL', 'name' => 'aa_NL'], self::use($ids[3]), self::use($ids[4])];
+		self::store($feeds, ['G' => $items]);
+		$shown = static fn(): array => array_map(static fn($r): string => $r->querySelector('input[type=text]')?->getAttribute('value') ?? $r->querySelector('.pfb-entry-name')->textContent,
+			iterator_to_array(self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'])->querySelectorAll('#pfb_entries tbody tr')));
+		$this->assertSame(['A0', 'aa_NL', 'B2', 'b10', 'c', 'a'], $shown());
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/sort', 'no-sort');
+		$this->assertSame(['b10', 'B2', 'a', 'aa_NL', 'c', 'A0'], $shown());
+	}
+
+	/** Issues #5979 and #5983: names that PHP compares as one number are apart, and what is gone stays on offer, so that a save keeps it. */
+	public function testWhatIsChosenByNameIsShownAsStored(): void
+	{
+		config_set_path('gateways', ['gateway_item' => [['name' => 'WAN_DHCP'], ['name' => '1e1']], 'gateway_group' => [['name' => '10e0']]]);
+		config_set_path('installedpackages/pfblockerngcredentials/config', array_map(static fn(string $id): array => ['id' => $id, 'item' => [['name' => 'token', 'value' => 'x']]], ['1', '01', '1e0']));
+		foreach (['default', 'WAN_DHCP', '1e1', '10e0', '010e0'] as $gateway) {
+			self::store([], ['G' => []]);
+			config_set_path('installedpackages/pfblockernggroupsv4/config/0/agateway_out', $gateway);
+			$page = self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0']);
+			$this->assertSame(['chosen' => $gateway, 'offered' => array_values(array_unique(['default', 'WAN_DHCP', '1e1', '10e0', $gateway]))], self::select($page, 'agateway_out'));
+			$this->assertSame([], pfb_group_save(self::form('ipv4', 0, ['agateway_out' => $gateway, 'agateway_in' => 'NOWHERE']), 'ipv4', 0)['errors']);
+			$this->assertSame(['default', $gateway], [self::saved()[0]['agateway_in'], self::saved()[0]['agateway_out']]);
+		}
+		foreach (['', '1', '01', '1e0', '001'] as $set) {
+			self::store([self::own(['credential' => $set, 'srcint' => 'igb7'])]);
+			$page = self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]);
+			$this->assertSame(['chosen' => $set, 'offered' => array_values(array_unique(['', '1', '01', '1e0', $set]))], self::select($page, 'credential'));
+			$this->assertSame('igb7', self::select($page, 'srcint')['chosen']);
+		}
+		$this->assertSame([], pfb_feed_save(self::post(['id' => self::OWN, 'srcint' => 'igb7']), 'ipv4')['errors']);
+		$this->assertSame('igb7', self::stored()[0]['srcint']);
+	}
+
+	/** Issue #1106: a field may arrive as an array, whatever the form has there. */
+	public function testAnArrayForEachFieldIsNoText(): void
+	{
+		self::store([self::own()], ['G' => [self::use(self::OWN)]]);
+		$list = static fn(array $post): array => array_map(static fn(mixed $v): array => [$v], $post);
+		$this->assertNotSame([], pfb_feed_save($list(self::post()), 'ipv4')['errors']);
+		$this->assertNotSame([], pfb_group_save($list(self::form('ipv4', 0)), 'ipv4', 0)['errors']);
+		$this->assertNotSame([], pfb_group_save(['aliasname_loaded' => 'G'] + $list(self::form('ipv4', 0)), 'ipv4', 0)['errors']);
+		$this->assertNotSame([], pfb_feeds_group_names_save(['feed_g' => ['x']], 'ipv4', ['G' => 'G']));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+		foreach (['feed_edit', 'category_edit', 'feeds', 'category'] as $name) {
+			self::page($name, ['type' => ['ipv4'], 'id' => ['x'], 'rowid' => ['0'], 'act' => ['add'], 'atype' => ['x'], 'groups' => 'x']);
+		}
+	}
+
+	/** An address that a browser or an import escaped is the one that the server must get, and a second save changes nothing (issue #4903). */
+	#[TestWith(['https://h.example/l?a=1&amp;b=2', 'https://h.example/l?a=1&b=2'])]
+	#[TestWith(['https://h.example/l?a=1&amp;amp;b=2', 'https://h.example/l?a=1&b=2'])]
+	#[TestWith(["https://h.example/l\u{FEFF}?a='1'", "https://h.example/l?a='1'"])]
+	public function testAnAddressIsStoredAsTheServerMustGetIt(string $posted, string $want): void
+	{
+		self::store([self::own()]);
+		foreach ([$posted, $want] as $url) {
+			$this->assertSame([], pfb_feed_save(self::post(['id' => self::OWN, 'url' => $url]), 'ipv4')['errors']);
+			$this->assertSame($want, self::stored()[0]['url']);
+			$this->assertSame($want, self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN])->querySelector('[name=url]')->getAttribute('value'));
+		}
+	}
+
+	/** What the user must know before choosing: when a kept feed is downloaded again (issue #5857), what Permit does not open, what Suppression drops (issue #5516). */
+	public function testWhatTheEditorsSay(): void
+	{
+		self::store([self::own(), self::typed()], ['G' => []]);
+		self::store([], ['D' => []], 'dnsbl');
+		$feed = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
+		$this->assertStringContainsString('Hold downloads the feed once and keeps it. It is only downloaded again when its download is lost, or with Force download on Update.', $feed);
+		$this->assertStringContainsString('Never skips the scheduled checks: the feed is only downloaded again when its download is lost, or with Force download on Update.', $feed);
+		$suppression = 'the private and reserved addresses of a domain name are left out';
+		$this->assertStringNotContainsString($suppression, $feed);
+		$this->assertStringContainsString($suppression, self::text(self::page('feed_edit', ['type' => 'ipv6', 'new' => PFB_FEED_TYPED])));
+		$this->assertStringNotContainsString($suppression, self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED])));
+
+		$typed = self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED]));
+		$this->assertStringContainsString('Start a line with a dot to include all subdomains: .example.com. To block, this does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked.', $typed);
+
+		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
+		$group = self::text($page);
+		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block, as the DNSBL Whitelist does: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, the Regex List, your settings and rules marked $important stay.', $group);
+		$this->assertStringContainsString('Select Enable to activate this DNSBL group.', $group);
+		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_mechanism_help())), $group);
+		$this->assertSame(['Disabled' => 'Disabled', 'unbound' => 'Enable'], pfb_group_choices('dnsbl', [])['action']);
+		$this->assertSame(['default' => 'Default'] + pfb_dnsbl_mechanism_labels(), pfb_group_choices('dnsbl', [])['logging']);
+	}
+
+	/** Issue #5692: a link of a page drawn from another catalog says that its feed is gone, and its form replaces no group. */
+	#[TestWith(['add', self::OPEN, TRUE])]
+	#[TestWith(['addgroup', 'G', TRUE])]
+	#[TestWith(['addgroup', 'Whitelist|192.0.2.1|x', TRUE])]
+	#[TestWith(['add', self::OWN, FALSE])]
+	#[TestWith(['addgroup', 'Gone', FALSE])]
+	public function testALinkOfAnotherCatalogSaysSo(string $action, string $what, bool $known): void
+	{
+		self::store([], ['First' => [], 'Second' => []]);
+		$page = self::page('category_edit', ['type' => 'ipv4', 'act' => $action, 'atype' => $what]);
+		$this->assertSame($known ? 0 : 1, $page->querySelectorAll('.input-errors li')->length);
+		$this->assertSame(['2', ''], array_map(static fn(string $f): string => $page->querySelector("[name={$f}]")->getAttribute('value'), ['rowid', 'aliasname_loaded']));
+	}
+
+	/** Issue #1777: UT1's categories have a name and a description in each language that the page offers, of the package's own file. */
+	public function testEveryCategoryOfUt1HasANameInEachLanguage(): void
+	{
+		$files = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/*_global_usage';
+		foreach (array_keys(pfb_category_choices()['blacklist_lang']) as $language) {
+			$ut1 = pfb_category_providers((string) $language, $files)['ut1'];
+			$this->assertStringStartsWith('https://', $ut1['feed']);
+			$this->assertGreaterThan(40, count($ut1['categories']));
+			$this->assertSame([], array_filter($ut1['categories'], static fn(array $c): bool => trim($c['name']) === ''), (string) $language);
+		}
+	}
+}

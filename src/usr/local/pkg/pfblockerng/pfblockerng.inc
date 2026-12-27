@@ -365,7 +365,7 @@ function pfb_sync_manual_scope(): ?string {
 function pfb_general_apply_settings(?callable $read = NULL): array {
 	$read ??= PfbConfig::read(...);
 	$keys = ['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'];
-	if (in_array(pfb_sync_manual_scope(), ['policy', 'all'], TRUE)) {
+	if (in_array(pfb_sync_manual_scope(), [PFB_SYNC_POLICY, 'all'], TRUE)) {
 		foreach (pfb_cfg_registry() as $key => $entry) {
 			if (str_starts_with($key, 'gen/') && $entry['sync'] === 'policy') {
 				$keys[] = $key;
@@ -397,7 +397,7 @@ function pfb_dns_update_settings(): array {
 	sort($interfaces);
 	$values = ['dns/pfb_dns_interface' => serialize($interfaces)];
 	$sent = match (pfb_sync_manual_scope()) {
-		'policy' => PFB_DNS_POLICY_FIELDS,
+		PFB_SYNC_POLICY => PFB_DNS_POLICY_FIELDS,
 		'all'    => [...PFB_DNS_POLICY_FIELDS, ...PFB_DNS_SHARED_FIELDS],
 		default  => [],
 	};
@@ -1172,7 +1172,6 @@ define('PFB_FILTER_CSV_CRON', 15);
 define('PFB_FILTER_FILE_MIME_COMPARE', 16);
 define('PFB_FILTER_FILE_MIME', 17);
 define('PFB_FILTER_FILE_MIME_COMPRESSED', 18);
-define('PFB_FILTER_ATYPE', 19);
 define('PFB_FILTER_HEX_COLOR', 20);
 define('PFB_FILTER_ON_OFF', 21);
 define('PFB_FILTER_TOKEN', 22);
@@ -1589,124 +1588,38 @@ function pfb_general_schedule_validate(array $post): array
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
 
-/**
- * Has $group (stored, or posted in that shape), an IP group, only GeoIP feeds, at least one (issue #5907)? They follow the country data whatever
- * the group's Update Frequency, so `Never`, which would seem to keep old data, is not offered. An empty row is no feed; a Custom List of domains
- * and AS numbers follows the frequency as a feed does. A DNSBL group has no GeoIP feeds: Core takes `auto` and `rsync` there.
- */
-function pfb_group_geoip_only(string $gtype, array $group): bool {
-	if ($gtype === 'dnsbl') {
-		return FALSE;
-	}
-	$geoip = FALSE;
-	foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
-		if (!is_array($row) || empty($row['url'])) {
-			continue;
-		}
-		if (!is_string($row['format'] ?? NULL) || strtolower($row['format']) !== 'geoip') {
-			return FALSE;
-		}
-		$geoip = TRUE;
-	}
-	return $geoip && ($group['whois_convert'] ?? '') !== 'on';
-}
-
-/** The Update Frequency that $group, stored with $cron (NULL for none, which Core reads as `Never`), shows (issue #5907): Once a day where `Never` is not offered. */
-function pfb_group_frequency_shown(string $gtype, array $group, mixed $cron): mixed {
-	return in_array($cron, [NULL, '', 'Never'], TRUE) && pfb_group_geoip_only($gtype, $group) ? 'EveryDay' : $cron;
-}
-
-/** $options, the Update Frequencies, without `Never` where $group is not offered it (issue #5907). */
-function pfb_group_frequency_options(string $gtype, array $group, array $options): array {
-	return pfb_group_geoip_only($gtype, $group) ? array_diff_key($options, ['Never' => '']) : $options;
-}
-
-/** Validate and canonicalize a feed-group schedule override before config save. */
-function pfb_category_schedule_validate(
-	array $post,
-	array $stored,
-	array $general,
-	string $cadence,
-	string $action,
-	bool $has_active_rows
-): array {
-	$errors = [];
-	$values = [];
-	$token = static function (mixed $value, int $min, int $max): ?string {
-		if (!is_string($value) || !preg_match('/^(?:0|[1-9][0-9]*)$/D', $value)) {
-			return NULL;
-		}
-		$number = (int) $value;
-		return $number >= $min && $number <= $max ? $value : NULL;
-	};
-	$minute = static function (mixed $value) use ($token): ?string {
-		$value = $token($value, 0, 45);
-		return $value !== NULL && in_array($value, ['0', '15', '30', '45'], TRUE) ? $value : NULL;
-	};
-	$general_weekday = $token($general['pfb_schedule_weekday'] ?? NULL, 1, 7) ?? '7';
-	$general_hour = $token($general['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0';
-	$general_minute = $minute($general['pfb_schedule_minute'] ?? NULL) ?? '0';
-	$stored_weekday = $token($stored['schedule_weekday'] ?? NULL, 1, 7) ?? $general_weekday;
-	$stored_hour = $token($stored['schedule_hour'] ?? NULL, 0, 23) ?? $general_hour;
-	$stored_minute = $minute($stored['schedule_minute'] ?? NULL) ?? $general_minute;
-	$override = $post['schedule_override'] ?? '';
-	if (!is_string($override)) {
-		$errors[] = 'Override Default Schedule is invalid.';
-		$override = '';
-	} elseif (!in_array($override, ['', 'on'], TRUE)) {
-		$errors[] = 'Override Default Schedule is invalid.';
-		$override = '';
-	}
-	$strict_inputs = !is_string($post['schedule_override'] ?? NULL)
-		|| !in_array($post['schedule_override'] ?? NULL, ['', 'on'], TRUE)
-		|| $override === 'on';
-	$active = $has_active_rows && $action !== 'Disabled' && $cadence !== 'Never';
-	foreach (['schedule_weekday', 'schedule_hour', 'schedule_minute'] as $key) {
-		if (array_key_exists($key, $post) && is_array($post[$key])) {
-			$errors[] = ucfirst(str_replace('_', ' ', $key)) . ' is invalid.';
-		} elseif ($strict_inputs && array_key_exists($key, $post)) {
-			$valid = $key === 'schedule_weekday'
-				? $token($post[$key], 1, 7)
-				: ($key === 'schedule_hour' ? $token($post[$key], 0, 23) : $minute($post[$key]));
-			if ($valid === NULL) {
-				$errors[] = ucfirst(str_replace('_', ' ', $key)) . ' is invalid.';
-			}
-		}
-	}
-	$values = [
-		'schedule_override' => $override,
-		'schedule_weekday' => $stored_weekday,
-		'schedule_hour' => $stored_hour,
-		'schedule_minute' => $stored_minute,
+/** Validate and canonicalize a feed's own schedule before config save: what is not posted, or not used, keeps its stored value or the General one. */
+function pfb_category_schedule_validate(array $post, array $stored, array $general, string $cadence): array {
+	$tokens = [
+		'schedule_weekday' => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 1, 7), '7'],
+		'schedule_hour'    => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 0, 23), '0'],
+		'schedule_minute'  => ['pfb_schedule_minute_token', '0'],
 	];
-	if ($override === '') {
-		return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
+	$override = $post['schedule_override'] ?? '';
+	$errors = in_array($override, ['', 'on'], TRUE) ? [] : ['Override Default Schedule is invalid.'];
+	$strict = ($post['schedule_override'] ?? NULL) !== '';
+	$kept = $posted = [];
+	foreach ($tokens as $key => [$token, $default]) {
+		$kept[$key] = $token($stored[$key] ?? NULL) ?? $token($general["pfb_{$key}"] ?? NULL) ?? $default;
+		$posted[$key] = $token($post[$key] ?? NULL);
+		if (array_key_exists($key, $post) && (is_array($post[$key]) || $strict && $posted[$key] === NULL)) {
+			$errors[] = ucfirst(str_replace('_', ' ', $key)) . ' is invalid.';
+		}
 	}
-	$weekday = $token($post['schedule_weekday'] ?? NULL, 1, 7);
-	$hour = $token($post['schedule_hour'] ?? NULL, 0, 23);
-	$minute_value = $minute($post['schedule_minute'] ?? NULL);
-	if ($cadence === 'Weekly' && ($weekday === NULL || $hour === NULL || $minute_value === NULL)) {
-		$errors[] = 'Weekly schedule requires a valid weekday, hour, and minute.';
-	} elseif ($active && $cadence === '01hour' && $minute_value === NULL) {
-		$errors[] = 'Hourly schedule requires a valid minute.';
-	} elseif ($active && $cadence !== 'Weekly' && $cadence !== '01hour'
-		&& ($hour === NULL || $minute_value === NULL)) {
-		$errors[] = 'Schedule requires a valid hour and minute.';
-	} elseif (!$active) {
-		$weekday ??= $stored_weekday;
-		$hour ??= $stored_hour;
-		$minute_value ??= $stored_minute;
+	if ($override === 'on') {
+		[$required, $error] = match ($cadence) {
+			'Weekly' => [array_keys($tokens), 'Weekly schedule requires a valid weekday, hour, and minute.'],
+			'01hour' => [['schedule_minute'], 'Hourly schedule requires a valid minute.'],
+			'Never'  => [[], ''],
+			default  => [['schedule_hour', 'schedule_minute'], 'Schedule requires a valid hour and minute.'],
+		};
+		$given = array_filter($posted, 'is_string');
+		if (array_diff($required, array_keys($given)) !== []) {
+			$errors[] = $error;
+		}
+		$kept = array_replace($kept, $cadence === '01hour' ? array_diff_key($given, ['schedule_hour' => '']) : $given);
 	}
-	if ($errors !== []) {
-		return ['errors' => $errors, 'values' => []];
-	}
-	$values['schedule_hour'] = $hour ?? $stored_hour;
-	$values['schedule_minute'] = $minute_value ?? $stored_minute;
-	$values['schedule_weekday'] = $weekday ?? $stored_weekday;
-	if ($cadence === '01hour') {
-		$values['schedule_hour'] = $stored_hour;
-	}
-	return ['errors' => [], 'values' => $values];
+	return ['errors' => $errors, 'values' => $errors === [] ? ['schedule_override' => $override] + $kept : []];
 }
 
 // DNSBL-IP is an IP group even though its setting lives on the DNSBL page.
@@ -1750,22 +1663,6 @@ function pfb_collect_autorule_suffix(array $rules): array {
 	}
 
 	return ['found' => $found, 'suffix' => $suffix];
-}
-
-// Validate/normalise the Reports-tab whitelist composite 'atype' param ('Whitelist|<ip>|
-// <description>'). IP validated via PFB_FILTER_IP; an invalid IP yields an empty slot that the
-// addgroup block surfaces as a user error. Description: control chars/newlines collapsed to a
-// space (blocks line injection into the base64-stored custom list); NOT HTML-encoded here —
-// each display sink escapes on output. Split limit 3 preserves '|' inside the description; a
-// non-'Whitelist' first token is rejected (returns '').
-function pfb_filter_whitelist_atype(string $raw): string {
-	$parts = explode('|', $raw, 3);
-	if (($parts[0] ?? '') !== 'Whitelist') {
-		return '';
-	}
-	$ip    = isset($parts[1]) ? pfb_filter($parts[1], PFB_FILTER_IP, 'Category_edit') : '';
-	$descr = isset($parts[2]) ? trim(preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string) $parts[2])) : '';
-	return "Whitelist|{$ip}|{$descr}";
 }
 
 // Normalise an XMLRPC sync password for storage. The password is a secret
@@ -2298,12 +2195,6 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				return FALSE;
 			}
 			$result = htmlspecialchars($output[0]);
-			break;
-		case PFB_FILTER_ATYPE:
-			// Validate atype entry in category_edit.php
-			if (preg_match("/^[a-zA-Z0-9\.|_]+$/", $input)) {
-				$result = htmlspecialchars($input);
-			}
 			break;
 		case PFB_FILTER_HEX_COLOR:
 			// Alerts Tab - Hex code validation
@@ -3349,13 +3240,11 @@ const PFB_CORE_SETTINGS_MAX_REQUEST = 33554432;	// 32 MiB, as Core takes a reply
 // write_config()'s own pfSense lock is not one
 const PFB_CORE_SETTINGS_METRICS_LOCK_WAIT = 2.0;
 const PFB_CORE_SETTINGS_SQLITE_WAIT_MS = 500;
-// issue #3937: Core's feed projections, each over one config.xml section of groups, in the protocol's order
-const PFB_CORE_FEED_SECTIONS = ['feeds/ipv4' => 'pfblockernglistsv4', 'feeds/ipv6' => 'pfblockernglistsv6', 'feeds/dnsbl' => 'pfblockerngdnsbl'];
+// Core's feed projections, in the protocol's order (pfb_core_shared_feeds())
+const PFB_CORE_FEED_PROJECTIONS = ['feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl'];
 // The Groups editor's update frequencies, which are also those of DNSBL Category, and its feed states (native => stored)
 const PFB_CORE_FEED_CRON = ['Never', '01hour', '02hours', '03hours', '04hours', '06hours', '08hours', '12hours', 'EveryDay', 'Weekly'];
 const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 'hold' => 'Hold', 'flex' => 'Flex'];
-// issue #5692: a feed's ID in the feeds catalog, or none
-const PFB_CATALOG_FEED_ID = '/^[a-z0-9_]{0,64}$/D';
 // Kept in $pfb like the other runtime paths, so a unit test points them at its own files. The socket's directory and the socket are
 // open to unbound's group (0750, 0660; issue #4250), which pfB-DNS runs in; without that user they are root's alone (0700, 0600).
 $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
@@ -3424,7 +3313,7 @@ function pfb_global() {
 	// writes, so an unmigrated/legacy box (config restore or HA sync bypassing
 	// pfb_run_migrations() entirely) stays correct via pfb_dnsbl_policy_config()'s
 	// own fallback rather than trusting the raw stored fields blindly.
-	$pfb_dnsbl_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
+	$pfb_dnsbl_groups = config_get_path('installedpackages/pfblockernggroupsdnsbl/config', []);
 	$pfb_dnsbl_groups = is_array($pfb_dnsbl_groups) ? $pfb_dnsbl_groups : [];
 	$pfb_dnsbl_policy = pfb_dnsbl_policy_config($pfb['dnsblconfig'], $pfb_dnsbl_groups);
 	$pfb['dnsbl_global_log']	= $pfb_dnsbl_policy['mechanism'];	// the concrete mechanism (never '' / 'default')
@@ -5233,7 +5122,6 @@ function pfb_core_policy_dnsbl_fields(): array {
 		'safeSearchDohList' => ['ss/safesearch_doh_list', 'list', ['host', $tld(FALSE)[1], TRUE]],
 		'dnsblIpAction'     => ['dnsbl/action', 'enum', pfb_core_geoip_fields()['action'][2]],
 		'logging'           => ['', 'derived', ['enum', $mechanisms, static fn(callable $interfaces): string => pfb_core_dnsbl_policy()[0]['mechanism']]],
-		'blacklistLogging'  => ['', 'derived', ['enum', $mechanisms, static fn(callable $interfaces): string => pfb_core_dnsbl_blacklist_logging()]],
 		'groups'            => ['', 'derived', ['objects', ['name', $group], 'pfb_core_dnsbl_groups']],
 	];
 }
@@ -5244,16 +5132,8 @@ function pfb_core_policy_dnsbl_fields(): array {
  * @return array{0: array{mode: PfbDnsblGlobalMode, mechanism: string, legacy: bool}, 1: array<mixed>}
  */
 function pfb_core_dnsbl_policy(): array {
-	$groups = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
-	$groups = is_array($groups) ? $groups : [];
+	$groups = pfb_shared_feeds_stored('feeds/dnsbl', 1);
 	return [pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), $groups), $groups];
-}
-
-/** The mechanism the Blacklist categories log with (pfb_dnsbl_effective_logging() over their stored blacklist_logging, as the apply pass reads it). */
-function pfb_core_dnsbl_blacklist_logging(): string {
-	$policy = pfb_core_dnsbl_policy()[0];
-	$stored = config_get_path('installedpackages/pfblockerngblacklist', []);
-	return pfb_dnsbl_effective_logging(pfb_dnsbl_blacklist_logging(is_array($stored) ? $stored : []), $policy['mechanism'], $policy['mode'], $policy['legacy']);
 }
 
 /**
@@ -5266,7 +5146,7 @@ function pfb_core_dnsbl_blacklist_logging(): string {
 function pfb_core_dnsbl_groups(callable $interfaces): array {
 	[$policy, $stored] = pfb_core_dnsbl_policy();
 	$groups = [];
-	foreach (pfb_core_feed_groups('feeds/dnsbl', $interfaces) as $n => $group) {
+	foreach (pfb_core_shared_feeds('feeds/dnsbl', $interfaces)['groups'] as $n => $group) {
 		if (!pfb_core_feed_name_valid($group['name'], 'dnsbl')) {
 			continue;	// a stored name Core has not written back clean yet (issue #3977)
 		}
@@ -6365,7 +6245,7 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
 
 /**
  * Every projection Core reads through its settings adapter, in the protocol's order (issue #3937): `dns`, then each feed projection
- * as `groups`, config.xml's groups that project (pfb_core_feed_groups()) with their feeds, in config order, then `schedule` (issue #3941)
+ * (pfb_core_shared_feeds(), issue #6119), in config order, then `schedule` (issue #3941)
  * the read-only `ingest` (issue #3975), then the table-driven projections (pfb_core_table_projections(), issue #4031) and `feeds/geoip`
  * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996), and the read-only
  * `pfbdns`, `crowdsec` (issue #4303), `events` (issue #4724) and `credentials` (issue #4983), then `policy/clients` (issue #1621).
@@ -6375,15 +6255,12 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
  */
 function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings = ['dns' => pfb_core_dns_settings()];
-	foreach (array_keys(PFB_CORE_FEED_SECTIONS) as $projection) {
-		$groups = [];
-		foreach (pfb_core_feed_groups($projection, $interfaces ?? 'pfb_core_interface_addresses') as $group) {
-			$group['feeds'] = array_values($group['feeds']);
-			$groups[] = $group;
-		}
-		$settings[$projection] = ['groups' => $groups];
+	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
+		$read = pfb_core_shared_feeds($projection, $interfaces ?? 'pfb_core_interface_addresses');
+		$settings[$projection] = ['feeds' => array_values($read['feeds']),
+			'groups' => array_values(array_map(static fn(array $g): array => array_replace($g, ['entries' => array_values($g['entries'])]), $read['groups']))];
 	}
-	$settings['schedule'] = pfb_core_schedule_settings($settings);
+	$settings['schedule'] = pfb_core_schedule_settings();
 	$settings['ingest'] = pfb_core_ingest_settings();
 	$tables = pfb_core_table_projections();
 	$table = static fn(string $id): array => pfb_core_table_read($tables[$id], $interfaces ?? 'pfb_core_interface_addresses');
@@ -6474,11 +6351,12 @@ function pfb_core_policy_content_fields(): array {
  * The `policy/clients` projection: the JSON document in dnsbl/pfb_client_policies (base64), or its lists empty for none. One that does
  * not read, or has another shape, reads as none too and the log says so: Core would refuse it, and every other setting with it.
  *
+ * @param ?string $stored the text of another configuration, for this one's
  * @return array<string, list<array<string, mixed>>>
  */
-function pfb_core_policy_clients_settings(): array {
+function pfb_core_policy_clients_settings(?string $stored = NULL): array {
 	$fields = pfb_core_policy_clients_fields();
-	$stored = pfb_core_table_text('dnsbl/pfb_client_policies');
+	$stored ??= pfb_core_table_text('dnsbl/pfb_client_policies');
 	if ($stored !== '') {
 		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
 		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744)
@@ -6605,6 +6483,12 @@ function pfb_core_feed_name_valid(mixed $name, string $gtype): bool {
 /** A script name Core may run from its script directory (issue #3946): a file name that is not `.` or `..`, does not start with `-` and holds no `/` or control character. */
 function pfb_core_script_name_valid(string $name): bool {
 	return $name !== '' && $name !== '.' && $name !== '..' && $name[0] !== '-' && preg_match('/^[^\/\p{C}]+$/uD', $name) === 1;
+}
+
+/** The file name of a stored list script, which an earlier version stored with its folder; '' when it is none. */
+function pfb_core_script_name(string $path): string {
+	$name = basename($path);
+	return pfb_core_script_name_valid($name) ? $name : '';
 }
 
 /**
@@ -6747,112 +6631,6 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 	};
 }
 
-/**
- * The faults of one native feed of a $gtype group (issue #3937): a word header that is not reserved, its type's tokens, url and
- * credentials free of control characters and < > ", a url (without the _API_KEY_ placeholder) unless the feed is disabled, a url
- * and credentials that read back as they are once stored, a use of a credential set that Core accepts (issue #4983), and list
- * scripts that are file names or none (issue #5976).
- *
- * @return list<array{field: string, message: string}>
- */
-function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $stored = FALSE): array {
-	$text = static fn(mixed $v): ?string => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0 ? NULL : 'holds a control character, < > or "';
-	$string = static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string';
-	$bool = static fn(mixed $v): ?string => is_bool($v) ? NULL : 'not a bool';
-	$script = static fn(mixed $v): ?string => $v === '' || (is_string($v) && pfb_core_script_name_valid($v)) ? NULL
-		: 'not a file name: not "." or "..", no leading "-", no "/" or control character';
-	$fields = [
-		// a header as stored goes to Core as it is (issue #3977: Core strips what is not a word character); Core writes a word
-		'header'      => static fn(mixed $v): ?string => is_string($v) && $v !== '' && ($stored || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1)
-			&& pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved',
-		'state'       => static fn(mixed $v): ?string => is_string($v) && isset(PFB_CORE_FEED_STATES[$v]) ? NULL : 'not a valid value',
-		'format'      => static fn(mixed $v): ?string => in_array($v, pfb_core_feed_formats($gtype), TRUE) ? NULL : 'not a valid value',
-		'url'         => $text,
-		'credentials' => $text,
-		'credential'  => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1 ? NULL : 'not a valid value',
-		'basicUser'     => $string,
-		'basicPassword' => $string,
-		'headers'     => static fn(mixed $v): ?string => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
-			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [] ? NULL : 'not a list of name and value',
-		'preScript'   => $script,
-		'postScript'  => $script,
-		// issue #5692: the feed of the feeds catalog, by its ID, and whether its source and its pre-process script are the catalog's
-		'catalogFeed'   => static fn(mixed $v): ?string => is_string($v) && preg_match(PFB_CATALOG_FEED_ID, $v) === 1 ? NULL : 'not an ID of the feeds catalog',
-		'catalogSource' => $bool,
-		'catalogScript' => $bool,
-	];
-	if ($gtype === 'dnsbl') {
-		$fields['action'] = static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value';
-	}
-	$faults = pfb_core_object_faults($feed, $fields, $prefix);
-	if ($faults !== [] || !is_array($feed)) {
-		return $faults;
-	}
-	$credential = pfb_core_feed_credential_fault($feed);
-	if ($credential !== NULL) {
-		$faults[] = ['field' => "{$prefix}.credential", 'message' => $credential];
-	} elseif ($feed['state'] !== 'disabled' && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))) {
-		$faults[] = ['field' => "{$prefix}.url", 'message' => 'a feed that is not disabled needs a url without the _API_KEY_ placeholder'];
-	} elseif ($feed['format'] !== 'asn' && (str_contains($feed['url'], '&amp;') || str_contains($feed['credentials'], '&amp;'))) {
-		// issue #4472: a stored &amp; in the url or its credentials is read back as & (pfb_feed_url_unescape()), so it is refused, saying why
-		foreach (['url', 'credentials'] as $field) {
-			if (str_contains($feed[$field], '&amp;')) {
-				$faults[] = ['field' => "{$prefix}.{$field}", 'message' => 'holds the HTML entity &amp;, which is read back as &: write & (or %26amp; if the server needs that text)'];
-			}
-		}
-	} elseif (pfb_core_feed_url_read(pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']), $feed['format']) !== [$feed['url'], $feed['credentials']]) {
-		$faults[] = ['field' => "{$prefix}.url", 'message' => 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url'];
-	}
-	return $faults;
-}
-
-/**
- * One stored group's feeds as Core's native feeds, keyed by row index (issue #3937): each token as the download path reads it, a
- * script its file name or none, a catalog ID that is none left out, and a row that breaks a rule of pfb_core_feed_faults() or repeats a
- * header before it left out.
- *
- * @param array<mixed> $stored
- * @return array<int, array<string, mixed>>
- */
-function pfb_core_feed_rows_native(array $stored, string $gtype): array {
-	$script = static function (string $path): string {
-		$name = basename($path);
-		return pfb_core_script_name_valid($name) ? $name : '';
-	};
-	$stored = pfb_feed_group_scripts($stored);
-	$feeds = $headers = [];
-	foreach (is_array($stored['row'] ?? NULL) ? $stored['row'] : [] as $r => $row) {
-		if (!is_array($row)) {
-			continue;
-		}
-		$cell = static fn(string $key): string => is_scalar($row[$key] ?? NULL) ? (string) $row[$key] : '';
-		$format = strtolower($cell('format'));
-		$format = in_array($format, pfb_core_feed_formats($gtype), TRUE) ? $format : 'auto';
-		[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
-		$state = array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled';
-		$state = $format === 'geoip' && $state === 'hold' ? 'enabled' : $state;	// issue #5907: country data is never kept old
-		$feed = ['header' => $cell('header'), 'state' => $state, 'format' => $format,
-			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
-			'basicPassword' => $cell('basic_password'), 'headers' => [],
-			'preScript' => $script($cell('script_pre')), 'postScript' => $script($cell('script_post')),
-			'catalogFeed' => preg_match(PFB_CATALOG_FEED_ID, $cell('catalog_feed')) === 1 ? $cell('catalog_feed') : '',
-			'catalogSource' => $cell('catalog_source') === 'on', 'catalogScript' => $cell('catalog_script') === 'on'];
-		// An entry that is no header keeps its place, without a name: the row then does not project, as no request is sent without a header
-		foreach (is_array($row['headers']['item'] ?? NULL) ? $row['headers']['item'] : [] as $header) {
-			$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
-			$feed['headers'][] = ['name' => $part('name'), 'value' => $part('value')];
-		}
-		if ($gtype === 'dnsbl') {
-			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
-		}
-		if (!isset($headers[$feed['header']]) && pfb_core_feed_faults($feed, $gtype, '', TRUE) === []) {
-			$feeds[$r] = $feed;
-			$headers[$feed['header']] = TRUE;
-		}
-	}
-	return $feeds;
-}
-
 /** The list classes Core reads of an IP group or a GeoIP continent (issue #4031): where the apply pass keeps the list, `none` for a Disabled group. */
 const PFB_CORE_LIST_CLASSES = ['none', 'deny', 'permit', 'match', 'native'];
 
@@ -6872,234 +6650,6 @@ function pfb_core_list_class(string $action, array $stored): string {
 		str_contains($action, 'Deny')                                                                                                  => 'deny',
 		default                                                                                                                        => 'native',
 	};
-}
-
-/**
- * One stored group as Core's native group (issue #3937), its `feeds` keyed by row index (pfb_core_feed_rows_native()): each token as
- * the download path reads it (an invalid action is Disabled, an unknown frequency Never, a custom
- * list as valid UTF-8). NULL when its Source Interface names an interface with no address or none that exists: such a group
- * has no address to bind, and the default route is not one (issue #3946).
- *
- * @param array<mixed> $stored
- * @param callable(): array<string, array{string, string}> $interfaces
- * @return ?array<string, mixed>
- */
-function pfb_core_feed_group_native(array $stored, string $gtype, callable $interfaces): ?array {
-	$text = static fn(string $key): string => is_scalar($stored[$key] ?? NULL) ? (string) $stored[$key] : '';
-	$srcint = $text('srcint');
-	$bind = match ($srcint) { '' => ['', ''], 'lo0' => PFB_CORE_LOOPBACK, default => $interfaces()[$srcint] ?? ['', ''] };
-	if ($srcint !== '' && $bind === ['', '']) {
-		return NULL;
-	}
-	$group = [
-		'name'            => $text('aliasname'),
-		'action'          => pfb_group_action_valid($stored['action'] ?? NULL, $gtype) ? $stored['action'] : 'Disabled',
-		'updateFrequency' => in_array($stored['cron'] ?? NULL, PFB_CORE_FEED_CRON, TRUE) ? $stored['cron'] : 'Never',
-		'bindAddress'     => $bind[0],
-		'bindAddressV6'   => $bind[1],
-		'customList'      => mb_scrub((string) base64_decode($text('custom')), 'UTF-8'),
-	];
-	if ($gtype === 'ipv4') {
-		$cidr = $text('suppression_cidr');
-		$group['suppressionCidr'] = ctype_digit($cidr) && (int) $cidr <= 32 ? (int) $cidr : 0;
-	}
-	if ($gtype !== 'dnsbl') {
-		$group['whoisConvert'] = ($stored['whois_convert'] ?? NULL) === 'on';
-		$group['listClass'] = pfb_core_list_class($group['action'], $stored);
-	}
-	$group['feeds'] = pfb_core_feed_rows_native($stored, $gtype);
-	return $group;
-}
-
-/**
- * config.xml's groups of $projection as Core's native groups, keyed by their index in the section (issue #3937): a name and a header
- * go as stored, for Core to sanitise (issue #3977); a group with no name, an IP group named over 24 characters, one that repeats the
- * name of an earlier group, or one whose Source Interface does not resolve (pfb_core_feed_group_native()) does not project. A name or a header an earlier group holds stays that group's, whether or
- * not it projects, so hiding a group never promotes a later duplicate (issue #3946).
- *
- * @param callable(): array<string, array{string, string}> $interfaces
- * @return array<int, array<string, mixed>>
- */
-function pfb_core_feed_groups(string $projection, callable $interfaces): array {
-	$gtype = substr($projection, 6);
-	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
-	$groups = $named = $seen = [];
-	foreach (is_array($section) ? $section : [] as $n => $stored) {
-		// a name as stored goes to Core as it is (issue #3977: Core strips what is not a word character)
-		$name = $stored['aliasname'] ?? NULL;
-		if (!is_array($stored) || !is_string($name) || $name === '' || ($gtype !== 'dnsbl' && strlen($name) > 24) || isset($named[$name])) {
-			continue;
-		}
-		$named[$stored['aliasname']] = TRUE;
-		$group = pfb_core_feed_group_native($stored, $gtype, $interfaces);
-		// A header names one file in the type's directory: an earlier group's feed has it
-		$feeds = array_filter($group['feeds'] ?? pfb_core_feed_rows_native($stored, $gtype), static fn(array $feed): bool => !isset($seen[$feed['header']]));
-		$seen += array_fill_keys(array_column($feeds, 'header'), TRUE);
-		if ($group !== NULL) {
-			$group['feeds'] = $feeds;
-			$groups[$n] = $group;
-		}
-	}
-	return $groups;
-}
-
-/**
- * Every feed header of $groups (native groups, as pfb_core_feed_groups() gives them), in order.
- *
- * @param array<int|string, array<string, mixed>> $groups
- * @return list<string>
- */
-function pfb_core_feed_headers(array $groups): array {
-	return array_merge([], ...array_map(static fn(array $g): array => array_column($g['feeds'], 'header'), array_values($groups)));
-}
-
-/**
- * The faults of Core's value for a feed projection (issue #3937): exactly `groups`, a list of groups with unique names that no stored
- * group the read left out holds, each with exactly its type's fields within their rules, and its feeds as pfb_core_feed_faults() checks
- * them, with unique headers that no stored row the read left out holds (issue #3946).
- *
- * @param callable(): array<string, array{string, string}> $interfaces
- * @return list<array{field: string, message: string}>
- */
-function pfb_core_feed_projection_faults(mixed $value, string $projection, callable $interfaces): array {
-	$gtype = substr($projection, 6);
-	$list = static fn(mixed $v): ?string => is_array($v) && array_is_list($v) ? NULL : 'not a list';
-	$faults = pfb_core_object_faults($value, ['groups' => $list], $projection);
-	if ($faults !== [] || !is_array($value)) {
-		return $faults;
-	}
-	$string = static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string';
-	$fields = [
-		'name'            => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
-		'action'          => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
-		'updateFrequency' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_FEED_CRON, TRUE) ? NULL : 'not a valid value',
-		'bindAddress'     => $string,
-		'bindAddressV6'   => $string,
-		'customList'      => $string,
-	];
-	if ($gtype === 'ipv4') {
-		$fields['suppressionCidr'] = static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32';
-	}
-	if ($gtype !== 'dnsbl') {
-		$fields['whoisConvert'] = static fn(mixed $v): ?string => is_bool($v) ? NULL : 'not a bool';
-		// Derived from the stored keys the Outpost owns (pfb_core_list_class()): a client's value is checked and never stored
-		$fields['listClass'] = static fn(mixed $v): ?string => in_array($v, PFB_CORE_LIST_CLASSES, TRUE) ? NULL : 'not a valid value';
-	}
-	$fields['feeds'] = $list;
-	$names = $headers = [];
-	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
-	$current = pfb_core_feed_groups($projection, $interfaces);
-	$byName = array_combine(array_column($current, 'name'), array_keys($current));
-	// What the read left out still holds its name and its headers in config.xml, and Core may repeat neither
-	$section = is_array($section) ? $section : [];
-	$storedNames = array_column($section, 'aliasname');
-	$storedHeaders = array_column(array_merge([], ...array_filter(array_column($section, 'row'), 'is_array')), 'header');
-	$projectedHeaders = pfb_core_feed_headers($current);
-	foreach ($value['groups'] as $i => $group) {
-		$prefix = "{$projection}.groups[{$i}]";
-		$faults = array_merge($faults, pfb_core_object_faults($group, $fields, $prefix));
-		if (!is_array($group)) {
-			continue;
-		}
-		if (pfb_core_bind_interface([$group['bindAddress'] ?? '', $group['bindAddressV6'] ?? ''], $interfaces) === NULL) {
-			$faults[] = ['field' => "{$prefix}.bindAddress", 'message' => 'no interface has this IPv4 address and the IPv6 address of bindAddressV6'];
-		}
-		$name = is_string($group['name'] ?? NULL) ? $group['name'] : '';
-		if ($name !== '' && isset($names[$name])) {
-			$faults[] = ['field' => "{$prefix}.name", 'message' => 'not unique'];
-		}
-		$names[$name] = TRUE;
-		if ($name !== '' && !isset($byName[$name]) && in_array($name, $storedNames, TRUE)) {
-			$faults[] = ['field' => "{$prefix}.name", 'message' => 'a stored group of this name does not project: edit it on the Groups page'];
-		}
-		$feeds = is_array($group['feeds'] ?? NULL) && array_is_list($group['feeds']) ? $group['feeds'] : [];
-		foreach ($feeds as $j => $feed) {
-			$faults = array_merge($faults, pfb_core_feed_faults($feed, $gtype, "{$prefix}.feeds[{$j}]"));
-			$header = is_array($feed) && is_string($feed['header'] ?? NULL) ? $feed['header'] : '';
-			if ($header !== '' && isset($headers[$header])) {
-				$faults[] = ['field' => "{$prefix}.feeds[{$j}].header", 'message' => "not unique in {$projection}: a header names one file of the type"];
-			}
-			// A row of the group's own that does not project would be the one that stays when the header comes to this group
-			$n = $byName[$name] ?? NULL;
-			$ownHidden = $n !== NULL && !in_array($header, array_column($current[$n]['feeds'], 'header'), TRUE)
-				&& in_array($header, array_column(is_array($section[$n]['row'] ?? NULL) ? $section[$n]['row'] : [], 'header'), TRUE);
-			if ($header !== '' && ($ownHidden || (!in_array($header, $projectedHeaders, TRUE) && in_array($header, $storedHeaders, TRUE)))) {
-				$faults[] = ['field' => "{$prefix}.feeds[{$j}].header", 'message' => 'a stored row of this header does not project: edit or remove it on the Groups page'];
-			}
-			$headers[$header] = TRUE;
-		}
-	}
-	return $faults;
-}
-
-/**
- * A stored group with Core's $wanted native group merged in (issue #3937): the config.xml key of every field whose native value
- * differs from $current (what the read gives for $stored; [] for a new group), and the feeds matched by header the same way: a new
- * one appended with its projected keys only, a projected one $wanted lacks deleted, every other row left where it is.
- *
- * @param array<mixed> $stored
- * @param array<string, mixed> $current
- * @param array<string, mixed> $wanted a group pfb_core_feed_projection_faults() accepts
- * @param callable(): array<string, array{string, string}> $interfaces
- * @param array<string, string> $renamed stored header => the header Core sanitised it to (issue #3977)
- * @return array<mixed>
- */
-function pfb_core_feed_group_patch(array $stored, array $current, array $wanted, callable $interfaces, array $renamed = []): array {
-	$srcint = (string) pfb_core_bind_interface([$wanted['bindAddress'], $wanted['bindAddressV6']], $interfaces);
-	$keys = [
-		'name'            => ['aliasname', $wanted['name']],
-		'action'          => ['action', $wanted['action']],
-		'updateFrequency' => ['cron', $wanted['updateFrequency']],
-		'bindAddress'     => ['srcint', $srcint],
-		'bindAddressV6'   => ['srcint', $srcint],
-		'customList'      => ['custom', base64_encode($wanted['customList'])],
-	];
-	if (array_key_exists('suppressionCidr', $wanted)) {
-		$keys['suppressionCidr'] = ['suppression_cidr', $wanted['suppressionCidr'] === 0 ? 'Disabled' : (string) $wanted['suppressionCidr']];
-	}
-	if (array_key_exists('whoisConvert', $wanted)) {
-		$keys['whoisConvert'] = ['whois_convert', $wanted['whoisConvert'] ? 'on' : ''];
-	}
-	foreach ($keys as $field => [$key, $token]) {
-		if ($wanted[$field] !== ($current[$field] ?? NULL)) {
-			$stored[$key] = $token;
-		}
-	}
-
-	// What a row that stores no script has: none, or the one an earlier release stored on its group (pfb_feed_group_scripts())
-	$scripts = ['preScript' => $stored['script_pre'] ?? '', 'postScript' => $stored['script_post'] ?? ''];
-	$rows = is_array($stored['row'] ?? NULL) ? $stored['row'] : [];
-	$was = $current['feeds'] ?? [];
-	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was, $scripts): array {
-		$row = $r === NULL ? [] : $rows[$r];
-		// A new row stores no key for a credential or catalog field left at its default
-		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'catalogFeed' => '',
-			'catalogSource' => FALSE, 'catalogScript' => FALSE, ...$scripts] : $was[$r];
-		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
-		// The order the Groups editor stores a row in; the stored url depends on the format too (an ASN source is escaped)
-		$cells = ['format' => ['format', $feed['format']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]], 'url' => ['url', $url],
-			'credentials' => ['url', $url], 'header' => ['header', $feed['header']], 'credential' => ['credential', $feed['credential']],
-			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
-			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]],
-			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']],
-			'catalogFeed' => ['catalog_feed', $feed['catalogFeed']], 'catalogSource' => ['catalog_source', $feed['catalogSource'] ? 'on' : ''],
-			'catalogScript' => ['catalog_script', $feed['catalogScript'] ? 'on' : '']];
-		if (array_key_exists('action', $feed)) {
-			$cells['action'] = ['action', ucfirst($feed['action'])];
-		}
-		// issue #5907: the read gives a GeoIP feed stored on Hold as enabled
-		$old['state'] = array_search($row['state'] ?? '', PFB_CORE_FEED_STATES, TRUE) ?: ($old['state'] ?? NULL);
-		foreach ($cells as $field => [$key, $token]) {
-			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))) {
-				$row[$key] = $token;
-			}
-		}
-		return $row;
-	}, $renamed);
-	if ($merged !== array_values($rows)) {
-		$stored['row'] = $merged;
-	}
-	return $stored;
 }
 
 /**
@@ -7141,58 +6691,10 @@ function pfb_core_merge_keyed(array $stored, array $current, array $wanted, stri
 	return array_values(array_merge($merged, $new));
 }
 
-/**
- * config.xml's section of $projection with Core's $wanted groups merged in (issue #3937), NULL when nothing would change: groups are
- * matched by name and patched (pfb_core_feed_group_patch()), a new one appended with its projected keys only, a projected one
- * $wanted lacks deleted; a group that does not project stays where it is.
- *
- * @param list<array<string, mixed>> $wanted groups pfb_core_feed_projection_faults() accepts
- * @param callable(): array<string, array{string, string}> $interfaces
- * @return ?list<mixed>
- */
-function pfb_core_feed_merge(string $projection, array $wanted, callable $interfaces, array $renamed = []): ?array {
-	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
-	$section = is_array($section) ? $section : [];
-	$current = pfb_core_feed_groups($projection, $interfaces);
-	$headers = $renamed['header'] ?? [];
-	$merged = pfb_core_merge_keyed($section, $current, $wanted, 'name', 'aliasname', static fn(?int $n, array $group): array =>
-		pfb_core_feed_group_patch($n === NULL ? [] : $section[$n], $n === NULL ? [] : $current[$n], $group, $interfaces, $headers), $renamed['name'] ?? []);
-	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it; a renamed one is
-	// kept, and so is every header of a group Core left out (issue #3977)
-	$left = array_keys(array_filter($renamed['name'] ?? [], static fn(string $clean): bool => $clean === ''));
-	$leftGroups = array_filter($current, static fn(array $group): bool => in_array((string) $group['name'], array_map('strval', $left), TRUE));
-	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted), array_keys($headers), pfb_core_feed_headers($leftGroups));
-	foreach ($merged as $n => $group) {
-		if ($dropped !== [] && is_array($group) && is_array($group['row'] ?? NULL)) {
-			$rows = array_values(array_filter($group['row'], static fn(mixed $row): bool => !is_array($row) || !in_array($row['header'] ?? NULL, $dropped, TRUE)));
-			if ($rows !== array_values($group['row'])) {
-				$merged[$n]['row'] = $rows;
-			}
-		}
-	}
-	return $merged === array_values($section) ? NULL : $merged;
-}
-
 /** A stored schedule token as the schedule projection reads it (a canonical decimal in range, a multiple of $step): else $default. */
 function pfb_core_schedule_token(mixed $value, int $min, int $max, int $default, int $step = 1): int {
 	$n = is_string($value) && preg_match('/^(?:0|[1-9][0-9]*)$/D', $value) === 1 ? (int) $value : -1;
 	return $n >= $min && $n <= $max && $n % $step === 0 ? $n : $default;
-}
-
-/**
- * The index in $section of the first group of each name: the only one of that name the feed projections can project (a later one
- * never does, nor does the first when it is hidden, pfb_core_feed_groups()).
- *
- * @return array<string, int>
- */
-function pfb_core_schedule_group_slots(mixed $section): array {
-	$index = [];
-	foreach (is_array($section) ? $section : [] as $n => $group) {
-		if (is_array($group) && is_string($group['aliasname'] ?? NULL)) {
-			$index[$group['aliasname']] ??= $n;
-		}
-	}
-	return $index;
 }
 
 /**
@@ -7205,12 +6707,12 @@ function pfb_core_text_ok(mixed $value): bool {
 
 /**
  * The Blacklist's items as Core's `categoryProviders`, keyed by their index in `item` (issues #3941, #3978): an item whose id is no
- * identity or holds a comma, that is Shallalist, has no feed, has categories outside [A-Za-z0-9_,.-], has a title, feed, username or
+ * identity or holds a comma, that is Shallalist, has no feed, has a title, feed, username or
  * password that pfb_core_text_ok() refuses, or repeats an id before it, is left out. An absent title, username or password reads as
  * empty.
  *
  * @param array<mixed> $blacklist
- * @return array<int, array{id: string, selected: bool, categories: string, title: string, feed: string, username: string, password: string}>
+ * @return array<int, array{id: string, selected: bool, title: string, feed: string, username: string, password: string}>
  */
 function pfb_core_schedule_providers(array $blacklist): array {
 	$csv = $blacklist['blacklist_selected'] ?? NULL;
@@ -7221,13 +6723,11 @@ function pfb_core_schedule_providers(array $blacklist): array {
 			continue;
 		}
 		$id = $item['xml'] ?? NULL;
-		$categories = $item['selected'] ?? '';
 		[$title, $feed, $username, $password] = array_map(static fn(string $key): ?string => ($item[$key] ?? NULL) === NULL ? ''
 			: (pfb_core_text_ok($item[$key]) ? $item[$key] : NULL), ['title', 'feed', 'username', 'password']);
 		if (pfb_blacklist_identity_valid($id) && !str_contains($id, ',') && $title !== NULL && $title !== 'Shallalist' && $feed !== NULL
-		    && $feed !== '' && is_string($categories) && preg_match('/^[A-Za-z0-9_,.-]*$/D', $categories) === 1 && $username !== NULL
-		    && $password !== NULL && !isset($ids[$id])) {
-			$providers[$n] = ['id' => $id, 'selected' => isset($chosen[$id]), 'categories' => $categories, 'title' => $title, 'feed' => $feed,
+		    && $feed !== '' && $username !== NULL && $password !== NULL && !isset($ids[$id])) {
+			$providers[$n] = ['id' => $id, 'selected' => isset($chosen[$id]), 'title' => $title, 'feed' => $feed,
 				'username' => $username, 'password' => $password];
 			$ids[$id] = TRUE;
 		}
@@ -7238,37 +6738,17 @@ function pfb_core_schedule_providers(array $blacklist): array {
 /**
  * Core's native `schedule` (issue #3941, docs/misc/core-api-protocol.md), from config.xml: the scheduler's inputs
  * (categoryUpdates: a blacklist_enable that is not empty and not Disable), each slot field that is not valid read as its default
- * (Sunday 00:00). `groups` are the ones the feed projections project, in their order, so the groups of $feeds
- * (the feed projections: read here when not given) and nothing else.
+ * (Sunday 00:00). When a feed is updated is the feed's own (pfb_core_shared_feeds()).
  *
- * @param ?array<string, array<string, mixed>> $feeds
- * @param ?callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, mixed>
  */
-function pfb_core_schedule_settings(?array $feeds = NULL, ?callable $interfaces = NULL): array {
-	$groups = [];
-	foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
-		$native = $feeds[$projection]['groups'] ?? pfb_core_feed_groups($projection, $interfaces ?? 'pfb_core_interface_addresses');
-		$stored = config_get_path("installedpackages/{$section}/config", []);
-		$at = pfb_core_schedule_group_slots($stored);
-		foreach ($native as $group) {
-			if (!pfb_core_feed_name_valid($group['name'], substr($projection, 6))) {
-				continue;	// a stored name Core has not written back clean yet (issue #3977): the next read lists it
-			}
-			$slot = $stored[$at[$group['name']]];
-			$groups[] = ['id' => substr($projection, 6) . "/{$group['name']}", 'override' => ($slot['schedule_override'] ?? NULL) === 'on',
-				'weekday' => pfb_core_schedule_token($slot['schedule_weekday'] ?? NULL, 1, 7, 7),
-				'hour'    => pfb_core_schedule_token($slot['schedule_hour'] ?? NULL, 0, 23, 0),
-				'minute'  => pfb_core_schedule_token($slot['schedule_minute'] ?? NULL, 0, 45, 0, 15)];
-		}
-	}
+function pfb_core_schedule_settings(): array {
 	$blacklist = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
 	return [
 		'scheduledUpdates'  => pfb_cfg_toggle_read(PfbConfig::read('gen/pfb_scheduled_feed_updates')) === PfbToggle::On,
 		'weekday'           => pfb_core_schedule_token(PfbConfig::read('gen/pfb_schedule_weekday'), 1, 7, 7),
 		'hour'              => pfb_core_schedule_token(PfbConfig::read('gen/pfb_schedule_hour'), 0, 23, 0),
 		'minute'            => pfb_core_schedule_token(PfbConfig::read('gen/pfb_schedule_minute'), 0, 45, 0, 15),
-		'groups'            => $groups,
 		'categoryUpdates'   => !empty($blacklist['blacklist_enable']) && $blacklist['blacklist_enable'] !== 'Disable',
 		'categoryFrequency' => in_array($blacklist['blacklist_freq'] ?? NULL, PFB_CORE_FEED_CRON, TRUE) ? $blacklist['blacklist_freq'] : 'Never',
 		'categoryProviders' => array_values(pfb_core_schedule_providers($blacklist)),
@@ -7276,7 +6756,7 @@ function pfb_core_schedule_settings(?array $feeds = NULL, ?callable $interfaces 
 }
 
 /**
- * The faults of Core's value for `schedule` (issue #3941): exactly its fields within their rules, each group and provider once and one
+ * The faults of Core's value for `schedule` (issue #3941): exactly its fields within their rules, each provider once and one
  * $current (the schedule config.xml projects now) holds: Core cannot create them here.
  *
  * @param array<string, mixed> $current
@@ -7288,7 +6768,7 @@ function pfb_core_schedule_faults(mixed $value, array $current): array {
 		? NULL : "not an integer from {$min} to {$max}" . ($step > 1 ? ", a multiple of {$step}" : '');
 	$list = static fn(mixed $v): ?string => is_array($v) && array_is_list($v) ? NULL : 'not a list';
 	$slot = ['weekday' => $int(1, 7), 'hour' => $int(0, 23), 'minute' => $int(0, 45, 15)];
-	$faults = pfb_core_object_faults($value, ['scheduledUpdates' => $bool] + $slot + ['groups' => $list, 'categoryUpdates' => $bool,
+	$faults = pfb_core_object_faults($value, ['scheduledUpdates' => $bool] + $slot + ['categoryUpdates' => $bool,
 		'categoryFrequency' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_FEED_CRON, TRUE) ? NULL : 'not a valid value',
 		'categoryProviders' => $list], 'schedule');
 	if (!is_array($value)) {
@@ -7296,29 +6776,21 @@ function pfb_core_schedule_faults(mixed $value, array $current): array {
 	}
 	$id = static fn(string $pattern): callable => static fn(mixed $v): ?string => is_string($v) && preg_match($pattern, $v) === 1 && $v !== '0' ? NULL : 'not a valid id';
 	$text = static fn(mixed $v): ?string => pfb_core_text_ok($v) ? NULL : 'not text without a control character or a BOM';
-	$items = [
-		'groups'            => ['id' => $id('/^(?:ipv4|ipv6|dnsbl)\/[A-Za-z0-9_]+$/D'), 'override' => $bool] + $slot,
-		'categoryProviders' => ['id' => $id('/^[A-Za-z0-9_-]+$/D'), 'selected' => $bool,
-			'categories' => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_,.-]*$/D', $v) === 1 ? NULL : 'holds a character outside A-Z a-z 0-9 _ , . -',
-			'title' => $text, 'feed' => $text, 'username' => $text, 'password' => $text],
-	];
-	foreach ($items as $field => $fields) {
-		$known = array_flip(array_column($current[$field], 'id'));
-		$seen = [];
-		foreach (is_array($value[$field] ?? NULL) && array_is_list($value[$field]) ? $value[$field] : [] as $i => $item) {
-			$prefix = "schedule.{$field}[{$i}]";
-			$itemFaults = pfb_core_object_faults($item, $fields, $prefix);
-			$faults = array_merge($faults, $itemFaults);
-			if (!is_array($item) || !is_string($item['id'] ?? NULL)) {
-				continue;
-			}
-			if (isset($seen[$item['id']])) {
-				$faults[] = ['field' => "{$prefix}.id", 'message' => 'not unique'];
-			} elseif ($fields['id']($item['id']) === NULL && !isset($known[$item['id']])) {
-				$faults[] = ['field' => "{$prefix}.id", 'message' => 'config.xml holds no such ' . ($field === 'groups' ? 'group' : 'provider') . ': Core cannot create one here'];
-			}
-			$seen[$item['id']] = TRUE;
+	$fields = ['id' => $id('/^[A-Za-z0-9_-]+$/D'), 'selected' => $bool, 'title' => $text, 'feed' => $text, 'username' => $text, 'password' => $text];
+	$known = array_flip(array_column($current['categoryProviders'], 'id'));
+	$seen = [];
+	foreach (is_array($value['categoryProviders'] ?? NULL) && array_is_list($value['categoryProviders']) ? $value['categoryProviders'] : [] as $i => $item) {
+		$prefix = "schedule.categoryProviders[{$i}]";
+		$faults = array_merge($faults, pfb_core_object_faults($item, $fields, $prefix));
+		if (!is_array($item) || !is_string($item['id'] ?? NULL)) {
+			continue;
 		}
+		if (isset($seen[$item['id']])) {
+			$faults[] = ['field' => "{$prefix}.id", 'message' => 'not unique'];
+		} elseif ($fields['id']($item['id']) === NULL && !isset($known[$item['id']])) {
+			$faults[] = ['field' => "{$prefix}.id", 'message' => 'config.xml holds no such provider: Core cannot create one here'];
+		}
+		$seen[$item['id']] = TRUE;
 	}
 	return $faults;
 }
@@ -7326,9 +6798,7 @@ function pfb_core_schedule_faults(mixed $value, array $current): array {
 /**
  * Core's `schedule` merged into config.xml (issue #3941), what differs from $current (the schedule config.xml projects now) only: the
  * General keys as registry key => stored value, which the caller writes; every other changed value goes into $sections as config
- * path => value, over what the feed merge put there (a group it deleted is not patched). A group or provider Core leaves out of its
- * list stays as it is. A group whose override is on gets all three slot keys when any of its fields changes, so the stored
- * override becomes whole (the read fills a missing field with its default until then).
+ * path => value. A provider Core leaves out of its list stays as it is.
  *
  * @param array<string, mixed> $wanted a value pfb_core_schedule_faults() accepts
  * @param array<string, mixed> $current
@@ -7341,27 +6811,6 @@ function pfb_core_schedule_merge(array $wanted, array $current, array &$sections
 	foreach (['scheduledUpdates' => 'pfb_scheduled_feed_updates', 'weekday' => 'pfb_schedule_weekday', 'hour' => 'pfb_schedule_hour', 'minute' => 'pfb_schedule_minute'] as $field => $key) {
 		if ($wanted[$field] !== $current[$field]) {
 			$keys["gen/{$key}"] = $cell($wanted[$field]);
-		}
-	}
-	$currentGroups = array_column($current['groups'], NULL, 'id');
-	foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
-		$path = "installedpackages/{$section}/config";
-		$groups = $sections[$path] ?? config_get_path($path, []);
-		$at = pfb_core_schedule_group_slots($groups);
-		$prefix = substr($projection, 6) . '/';
-		$patched = FALSE;
-		foreach ($wanted['groups'] as $group) {
-			$now = $currentGroups[$group['id']] ?? NULL;
-			$n = $now !== NULL && str_starts_with($group['id'], $prefix) ? ($at[substr($group['id'], strlen($prefix))] ?? NULL) : NULL;
-			$keysOf = ['override' => 'schedule_override', 'weekday' => 'schedule_weekday', 'hour' => 'schedule_hour', 'minute' => 'schedule_minute'];
-			$changed = $n === NULL ? [] : array_filter(array_keys($keysOf), static fn(string $field): bool => $group[$field] !== $now[$field]);
-			foreach ($changed === [] || !$group['override'] ? $changed : array_unique([...$changed, 'weekday', 'hour', 'minute']) as $field) {
-				$groups[$n][$keysOf[$field]] = $cell($group[$field]);
-				$patched = TRUE;
-			}
-		}
-		if ($patched) {
-			$sections[$path] = $groups;
 		}
 	}
 	$blacklist = 'installedpackages/pfblockerngblacklist';
@@ -7383,9 +6832,9 @@ function pfb_core_schedule_merge(array $wanted, array $current, array &$sections
 		if ($n === NULL) {
 			continue;
 		}
-		foreach (['categories' => 'selected', 'username' => 'username', 'password' => 'password'] as $field => $key) {
+		foreach (['username', 'password'] as $field) {
 			if ($provider[$field] !== $providers[$n][$field]) {
-				$items[$n][$key] = $provider[$field];
+				$items[$n][$field] = $provider[$field];
 				$patched = TRUE;
 			}
 		}
@@ -7443,7 +6892,7 @@ function pfb_core_settings_refusal(string $code, string $message, array $fieldEr
  * The refusal for a malformed settings adapter request, NULL for a well-formed one: nothing is locked or written before it passes.
  * A request holds exactly the keys of its op, and a write's `settings` exactly `dns` (the 20 fields, each of its native type and
  * range, the lists as pfb_core_table_faults() holds them, no noAAAA domain listed twice), the feed projections
- * (pfb_core_feed_projection_faults(), issue #3937), `schedule` (pfb_core_schedule_faults(), issue #3941) and `ingest` (an object
+ * (pfb_core_shared_feeds_faults()), `schedule` (pfb_core_schedule_faults(), issue #3941) and `ingest` (an object
  * here; pfb_core_settings_backend() holds it to what config.xml and the platform project, issue #3975) and the table-driven
  * projections (pfb_core_table_faults(), issue #4031), `feeds/geoip` (pfb_core_geoip_faults()) and `policy/clients` (its shape).
  *
@@ -7483,15 +6932,13 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return is_array($faults) && array_is_list($faults) && array_filter($faults, 'is_string') === $faults ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'faults is a list of strings', [['field' => 'faults', 'message' => 'not a list of strings']]);
 	}
-	$renamedFields = array_fill_keys(array_keys(PFB_CORE_FEED_SECTIONS), ['name', 'header']);
 	$renamed = $request['renamed'] ?? [];
 	$maps = is_array($renamed) ? $renamed : [NULL];
 	foreach ($maps as $projection => $fields) {
-		$known = $renamedFields[$projection] ?? NULL;
 		// a key is a JSON object's string, which json_decode() may give as an int ("-5"): only the values are checked
-		if ($known === NULL || !is_array($fields) || array_diff(array_keys($fields), $known) !== []
+		if (!in_array($projection, PFB_CORE_FEED_PROJECTIONS, TRUE) || !is_array($fields) || array_diff(array_keys($fields), ['name']) !== []
 		    || array_filter($fields, static fn(mixed $map): bool => !is_array($map) || array_filter($map, 'is_string') !== $map) !== []) {
-			return pfb_core_settings_refusal('invalid_argument', 'renamed maps a feed projection\'s name or header from each stored string to the string Core sanitised it to',
+			return pfb_core_settings_refusal('invalid_argument', 'renamed maps a feed projection\'s name from each stored string to the string Core sanitised it to',
 				[['field' => 'renamed', 'message' => 'not a valid value']]);
 		}
 	}
@@ -7499,7 +6946,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials', 'policy/clients'];
+	$projections = ['dns', ...PFB_CORE_FEED_PROJECTIONS, 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials', 'policy/clients'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
 	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
 	    || !is_array($settings['crowdsec']) || !is_array($settings['spoa']) || !is_array($settings['events'])
@@ -7550,10 +6997,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		}
 	}
 	$faults = array_merge($faults, $listFaults);
-	foreach (array_keys(PFB_CORE_FEED_SECTIONS) as $projection) {
-		$faults = array_merge($faults, pfb_core_feed_projection_faults($settings[$projection], $projection, $interfaces ?? 'pfb_core_interface_addresses'));
+	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
+		$faults = array_merge($faults, pfb_core_shared_feeds_faults($settings[$projection], $projection, $interfaces ?? 'pfb_core_interface_addresses'));
 	}
-	$faults = array_merge($faults, pfb_core_schedule_faults($settings['schedule'], pfb_core_schedule_settings(NULL, $interfaces)));
+	$faults = array_merge($faults, pfb_core_schedule_faults($settings['schedule'], pfb_core_schedule_settings()));
 	foreach (pfb_core_table_projections() as $id => $fields) {
 		$faults = array_merge($faults, pfb_core_table_faults($settings[$id], $fields, $id));
 	}
@@ -7566,7 +7013,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * The settings adapter Core runs on pfSense (issue #3924, docs/misc/core-api-protocol.md): one request, one reply, over config.xml's
  * values of every projection (pfb_core_settings()). `read` answers them with their revision. `write` stores what differs from
  * config.xml with one write_config(), taking no lock (issue #5330): each changed `dns` field in its registered key, and each feed
- * projection merged into its section (pfb_core_feed_merge(), issue #3937) and `schedule` merged into its keys (pfb_core_schedule_merge(),
+ * projection merged into its sections (pfb_core_shared_feeds_merge()) and `schedule` merged into its keys (pfb_core_schedule_merge(),
  * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It compares no
  * revision (pfSense's last writer wins with the whole file) and refuses with `unavailable` when it could not change config.xml (a refused write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing,
  * except that a malformed `read` may version an empty pending marker (issue #5513), which stays pending.
@@ -7631,6 +7078,9 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		// JSON carries text only. issue #4263: a token outside the apply's rule never leaves the Outpost (a mebibyte of it would put Core's request over
 		// what the apply reads); answered as none, while pendingApply counts the marker, and the apply replaces the token
 		$token = pfb_pending_token_valid($marked) ? $marked : NULL;
+		if (!pfb_feeds_convert_stored()) {	// a restored configuration of an earlier version (issue #6119)
+			return pfb_core_settings_refusal('unavailable', 'the groups of an earlier version could not be converted: config.xml could not be written');
+		}
 		$settings = pfb_core_settings($interfaces);
 		// issue #4038: pending state beside the token, outside the settings and their revision; Core never reads the token to decide it.
 		// pfb_core_update_pending_apply() on the marker as it is now, not the token taken first: a save marked meanwhile counts (issue #5513).
@@ -7639,7 +7089,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$now = is_file(pfb_pending_changes_marker()) ? @file_get_contents(pfb_pending_changes_marker()) : FALSE;
 		$pending = ($now !== FALSE && $now !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
 			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
-		$platform = ['pendingToken' => $token, 'pendingApply' => $pending, 'applySettings' => pfb_update_settings_export()];
+		$platform = ['pendingToken' => $token, 'pendingApply' => $pending, 'applySettings' => pfb_update_settings_export($interfaces)];
+		$ids = pfb_feed_ids();
+		if ($ids !== []) {
+			$platform['feedIds'] = $ids;	// issue #6119: which file and state of Core is now which feed's
+		}
 		// issue #4599: an install lifecycle the resync could not hand Core waits for the apply that carries it (#3977)
 		$recorded = is_file(pfb_resync_lifecycle_file()) ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
 		$lifecycle = $recorded === FALSE ? NULL : pfb_resync_lifecycle_read($recorded);
@@ -7692,11 +7146,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 	$sections = [];
-	foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
-		$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
-		if ($merged !== NULL) {
-			$sections["installedpackages/{$section}/config"] = $merged;
-		}
+	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
+		$sections += pfb_core_shared_feeds_merge($projection, $request['settings'][$projection], $interfaces, $request['renamed'][$projection]['name'] ?? []) ?? [];
 	}
 	$keys = pfb_core_schedule_merge($request['settings']['schedule'], $now['schedule'], $sections);
 	foreach (pfb_core_table_projections() as $id => $table) {
@@ -9544,6 +8995,8 @@ if (isset($argv[1])) {
 			require_once __DIR__ . '/pfblockerng_spoa.inc';
 			require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			require_once __DIR__ . '/pfblockerng_policies.inc';	// the aliases of the dns op (issue #1621)
+			require_once __DIR__ . '/pfblockerng_credentials.inc';
+			require_once __DIR__ . '/pfblockerng_feeds.inc';
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
 			exit(0);
 	}
@@ -11650,6 +11103,8 @@ function pfb_pending_page_name(string $script, string $type): string {
 	$page = preg_replace('/\Apfblockerng_|\.php\z/', '', $script);
 	if ($page === 'category' || $page === 'category_edit') {
 		$page = $type === 'dnsbl' ? 'dnsbl_groups' : $type;
+	} elseif ($page === 'feed_edit') {
+		$page = 'feeds';
 	} elseif (in_array(str_replace('_', ' ', $page), array_keys($pfb['continents'] ?? []), TRUE)) {
 		$page = 'geoip';
 	}
@@ -12683,15 +12138,18 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 		if (!is_array($success)) {
 			return NULL;
 		}
-		// As in Core's own export, a feed of a group updated Never has no series: no schedule refreshes its time (issue #5886)
-		foreach (['feeds/ipv4' => '_v4', 'feeds/ipv6' => '_v6', 'feeds/dnsbl' => ''] as $projection => $suffix) {
-			$never = array_filter(pfb_core_feed_groups($projection, 'pfb_core_interface_addresses'),
-				static fn (array $group): bool => $group['updateFrequency'] === 'Never');
-			foreach (pfb_core_feed_headers($never) as $header) {
-				unset($success[substr($projection, 6) . ":{$header}{$suffix}"]);
+		// As in Core's own export, a feed has its name (issue #6119), and one updated Never has no series: no schedule refreshes its time (issue #5886)
+		$named = [];
+		foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
+			$gtype = substr($projection, 6);
+			foreach (pfb_core_shared_feeds($projection, 'pfb_core_interface_addresses')['feeds'] as $feed) {
+				if ($feed['updateFrequency'] !== 'Never') {
+					$named["{$gtype}:{$feed['name']}" . ['ipv4' => '_v4', 'ipv6' => '_v6', 'dnsbl' => ''][$gtype]] = $success["{$gtype}:{$feed['id']}"] ?? NULL;
+				}
 			}
 		}
-		return array_filter($success, static fn ($time): bool => is_int($time));
+		$extras = array_filter($success, static fn(string $id): bool => str_starts_with($id, 'extra:'), ARRAY_FILTER_USE_KEY);
+		return array_filter($named + $extras, 'is_int');
 	});
 
 	// One snapshot gives both health and rows. A lock timeout or a damaged file is a failed read, not an empty ledger.
@@ -14080,22 +13538,16 @@ function pfb_feed_group_scripts(array $group): array
 
 /**
  * Issue #4454: the pre- and post-scripts a feed of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts; NULL: it did not answer) and the ones that the feeds of the stored $group already name, so saving it keeps them. Also each
- * pre-script $selected in the form, if its name is a built-in's, when Core did not answer (issue #5136) or lacks it (issue #5692): a feed
- * added from the Feeds page needs it, and Core fails a list whose built-in script is missing, where one without a script takes the raw file.
+ * ($scripts; NULL: it did not answer) and the ones that the stored $rows already name, so saving them keeps those.
+ *
+ * @param array<mixed> $rows feeds, or entries of a group
  */
-function pfb_list_script_options(string $prefix, ?array $scripts, array $group, array $selected = []): array
+function pfb_list_script_options(string $prefix, ?array $scripts, array $rows): array
 {
 	$names = array_keys($scripts ?? []);
-	$group = pfb_feed_group_scripts($group);
-	foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+	foreach ($rows as $row) {
 		foreach (PFB_FEED_SCRIPT_CELLS as $key) {
 			$names[] = is_array($row) && is_string($row[$key] ?? NULL) ? $row[$key] : '';
-		}
-	}
-	foreach ($selected as $name) {
-		if (is_string($name) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $name) === 1) {
-			$names[] = $name;
 		}
 	}
 	$options = ['pre' => [], 'post' => []];
@@ -14107,23 +13559,6 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $group, 
 		}
 	}
 	return $options;
-}
-
-/**
- * Issue #5976: why the posted feed rows cannot have the scripts they name: one is not among $options (pfb_list_script_options()).
- *
- * @return list<string>
- */
-function pfb_feed_script_errors(array $post, array $options): array
-{
-	$errors = [];
-	foreach ($post as $key => $name) {
-		if (preg_match('/^script_(pre|post)-(\d+)$/D', (string) $key, $m) === 1 && $name !== '' && !isset($options[$m[1]][$name])) {
-			$errors[] = sprintf(gettext('Feed [ %1$s ]: the script [ %2$s ] is not available. Choose another one, or none.'),
-				htmlspecialchars((string) ($post["header-{$m[2]}"] ?? '')), htmlspecialchars((string) $name));
-		}
-	}
-	return $errors;
 }
 
 /**
@@ -14171,7 +13606,7 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 }
 
-// Issue #4365: a feed, or a group of an earlier release, whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
+// Issue #4365: a feed whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
 // replaced it (ip_pre_pfB_AWS_EU.star). NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections): ?array {
 	$migrated = $sections;
@@ -14185,28 +13620,14 @@ function pfb_list_scripts_star_migrate(array $sections): ?array {
 }
 
 // Issue #5173: at an install or upgrade, the retired shipped scripts are package files like any other, edited or not: this removes
-// the copies 4.0 left in $dirs, before the import would send them to Core, and sets the stored lists that name one to the .star
-// script the package installs (pfb_list_scripts_star_migrate()). It asks Core nothing, and writes config.xml only for a change.
+// the copies 4.0 left in $dirs, before the import would send them to Core. The conversion of the former groups names the .star scripts
+// instead (pfb_feeds_convert()). It asks Core nothing.
 function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
 	foreach ($dirs as $dir) {
 		foreach (PFB_LIST_SCRIPTS_RETIRED_AWS as $region) {
 			@unlink("{$dir}/ip_pre_AWS_{$region}.sh");
 		}
 	}
-	$sections = [];
-	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config'] as $path) {
-		$sections[$path] = config_get_path($path, []);
-	}
-	$migrated = pfb_list_scripts_star_migrate($sections);
-	if ($migrated === NULL) {
-		return;
-	}
-	foreach ($migrated as $path => $rows) {
-		if ($rows !== $sections[$path]) {
-			config_set_path($path, $rows);
-		}
-	}
-	write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
 }
 
 /**
@@ -16950,20 +16371,6 @@ function pfb_dnsbl_effective_logging(mixed $group_logging, string $global_loggin
 	return $normalized === 'default' ? $global_logging : $normalized;
 }
 
-/** issue #3291: mechanism -> Python DNSBL logging flag, shared by per-list rows and the
- * built-in manifest flag. Issue #3539: unknown input fails closed to '0' (Null Blocking, logged). */
-function pfb_dnsbl_mechanism_flag(string $mechanism): string {
-	return match ($mechanism) {
-		'disabled_log' => '0',
-		'disabled'     => '2',
-		'nxdomain_log' => '3',
-		'nxdomain'     => '4',
-		'nodata_log'   => '5',
-		'nodata'       => '6',
-		default        => '0',
-	};
-}
-
 /** issue #3539: the one mechanism label map every page renders, in PFB_DNSBL_CONCRETE_MECHANISMS order. */
 function pfb_dnsbl_mechanism_labels(): array {
 	return array(
@@ -17065,14 +16472,14 @@ function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $defau
 /**
  * Return changed raw sections, or NULL for fresh/already-converted policy.
  * The marker and mechanism travel together with the legacy group conversion.
+ * $sections: the DNSBL settings; every other section in it is a list of DNSBL groups.
  */
 function pfb_dnsbl_policy_migrate(array $sections): ?array {
 
 	$dnsbl_path  = PFB_SECTIONS['dnsbl'];
-	$groups_path = 'installedpackages/pfblockerngdnsbl/config';
 	$dconfig     = is_array($sections[$dnsbl_path] ?? NULL) ? $sections[$dnsbl_path] : array();
-	$raw_groups  = $sections[$groups_path] ?? NULL;
-	$groups      = is_array($raw_groups) ? $raw_groups : array();
+	$raw_groups  = array_filter(array_diff_key($sections, array($dnsbl_path => 0)), 'is_array');
+	$groups      = array_merge(array(), ...array_values($raw_groups));
 
 	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
 		return NULL;
@@ -17085,23 +16492,18 @@ function pfb_dnsbl_policy_migrate(array $sections): ?array {
 	$dconfig['global_log_mode'] = $policy['mode']->toStored();
 	$dconfig['global_log']      = $policy['mechanism'];
 
-	$changed_groups = FALSE;
-	if (is_array($raw_groups)) {
-		foreach ($raw_groups as $index => $group) {
+	$result = array($dnsbl_path => $dconfig);
+	foreach ($raw_groups as $path => $list) {
+		foreach ($list as $index => $group) {
 			if (!is_array($group)) {
 				continue;
 			}
 			$logging = $group['logging'] ?? NULL;
 			if ($logging !== 'default' && pfb_dnsbl_group_logging($logging, TRUE) === 'default') {
-				$raw_groups[$index]['logging'] = 'default';
-				$changed_groups = TRUE;
+				$list[$index]['logging'] = 'default';
+				$result[$path] = $list;
 			}
 		}
-	}
-
-	$result = array($dnsbl_path => $dconfig);
-	if ($changed_groups) {
-		$result[$groups_path] = $raw_groups;
 	}
 	return $result;
 }
@@ -17157,11 +16559,13 @@ function pfb_dnsbl_vip_mechanism_migrate(array $sections): ?array {
 function pfb_dnsbl_policy_upgrade(): bool {
 
 	$dnsbl_path  = PFB_SECTIONS['dnsbl'];
-	$groups_path = 'installedpackages/pfblockerngdnsbl/config';
 	$dconfig     = PfbConfig::readSection($dnsbl_path);
-	$groups      = PfbConfig::readSection($groups_path);
+	$groups      = array();	// the groups of today, and those of an earlier version that are not converted yet
+	foreach (array(PFB_GROUPS_SECTIONS['dnsbl'], PFB_FEEDS_FORMER_SECTIONS['dnsbl']) as $section) {
+		$groups["installedpackages/{$section}/config"] = PfbConfig::readSection("installedpackages/{$section}/config");
+	}
 
-	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
+	if (pfb_dnsbl_policy_is_fresh_install($dconfig, array_filter($groups))) {
 		$modes = pfb_registry_section_modes([]);
 		$changes = pfb_registry_pass([$dnsbl_path => $dconfig], NULL, $modes);
 		PfbConfig::writeSectionSystem($dnsbl_path, $changes[$dnsbl_path]);
@@ -17173,7 +16577,7 @@ function pfb_dnsbl_policy_upgrade(): bool {
 		return FALSE;
 	}
 
-	$result = pfb_dnsbl_policy_migrate(array($dnsbl_path => $dconfig, $groups_path => $groups));
+	$result = pfb_dnsbl_policy_migrate(array($dnsbl_path => $dconfig) + $groups);
 	if ($result === NULL) {
 		return FALSE;
 	}
@@ -18093,16 +17497,18 @@ function pfb_remove_states() {
 		}
 	}
 
-	// Collect any 'Permit' Customlist IPs to suppress
+	// Suppress the IPs of the Custom Sources that a 'Permit' group uses
 	$custom_supp = array();
-	foreach (array('pfblockernglistsv4', 'pfblockernglistsv6') as $ip_type) {
-		foreach (config_get_path("installedpackages/{$ip_type}/config", []) as $list) {
-			if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
+	foreach (array('feeds/ipv4', 'feeds/ipv6') as $projection) {
+		$typed = array_column(array_filter(pfb_shared_feeds_stored($projection, 0), 'is_array'), 'text', 'id');
+		foreach (pfb_shared_feeds_stored($projection, 1) as $group) {
+			if (!pfb_group_action_valid($group['action'] ?? NULL, 'ipv4') || strpos($group['action'], 'Permit_') === FALSE) {
 				continue;
 			}
-			if (!empty($list['custom']) && strpos($list['action'], 'Permit_') !== FALSE) {
-				$custom		= pfb_text_area_decode($list['custom'], TRUE, FALSE);
-				$custom_supp	= array_merge($custom_supp, $custom);
+			foreach (is_array($group['item'] ?? NULL) ? $group['item'] : array() as $entry) {
+				if (!empty($typed[pfb_entry_ref($entry)]) && ($entry['state'] ?? '') !== 'Disabled') {
+					$custom_supp = array_merge($custom_supp, pfb_text_area_decode($typed[$entry['feed']], TRUE, FALSE));
+				}
 			}
 		}
 	}
@@ -18949,12 +18355,13 @@ function pfb_runlog_begin() {
  *
  * @param ?array{version: string, waiting: string, core: bool} $state set to the catalog's version, the version Core downloaded that waits
  *   for the administrator, or '', and whether Core serves it
+ * @param bool $package the catalog of the package, without asking Core
  * @return array<string, mixed>
  */
-function pfb_feeds_catalog(?array &$state = NULL): array {
+function pfb_feeds_catalog(?array &$state = NULL, bool $package = FALSE): array {
 	global $g, $pfb;
 
-	$core = empty($g['pfblockerng_install']);
+	$core = !$package && empty($g['pfblockerng_install']);
 	$language = (string) config_get_path('system/language', '');
 	$known = &$pfb['feeds_catalog']["{$pfb['feeds']} {$language}"];
 	if ($core && isset($known)) {
@@ -19775,6 +19182,8 @@ require_once __DIR__ . '/pfblockerng_geoip.inc';
 require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 require_once __DIR__ . '/pfblockerng_credentials.inc';
+require_once __DIR__ . '/pfblockerng_feeds.inc';
+require_once __DIR__ . '/pfblockerng_feed_pages.inc';
 require_once __DIR__ . '/pfblockerng_diagnostics.inc';
 require_once __DIR__ . '/pfblockerng_simulator.inc';
 require_once __DIR__ . '/pfblockerng_policies.inc';
@@ -20201,7 +19610,7 @@ function pfblockerng_sync_on_changes() {
 		if (isset($rs)) {
 			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
 			$attempts = array();
-			$digest   = $scope === 'policy' ? pfb_sync_policy_current_digest() : NULL;
+			$digest   = $scope === PFB_SYNC_POLICY ? pfb_sync_policy_current_digest() : NULL;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
@@ -20258,7 +19667,7 @@ function pfblockerng_sync_on_changes() {
 
 						if ($success) {
 							pfb_logger(" done.\n", 1);
-							if ($scope === 'policy') {
+							if ($scope === PFB_SYNC_POLICY) {
 								// Core returns true for an ignored or refused policy payload too (#3452).
 								logger(LOG_NOTICE, localize_text("XMLRPC policy sync to [ %s ] sent, acceptance unconfirmed.", "{$sync_to_ip_display}:{$port}"), LOG_PREFIX_PKG_PFBLOCKERNG);
 							} else {
@@ -20300,8 +19709,10 @@ function pfblockerng_sync_sections($include_interfaces) {
 	}
 
 	return array_merge($sections, [
-		'pfblockernglistsv4',
-		'pfblockernglistsv6',
+		'pfblockerngfeedsv4',
+		'pfblockernggroupsv4',
+		'pfblockerngfeedsv6',
+		'pfblockernggroupsv6',
 		'pfblockerngreputation',
 		'pfblockerngtopspammers',
 		'pfblockerngafrica',
@@ -20312,7 +19723,8 @@ function pfblockerng_sync_sections($include_interfaces) {
 		'pfblockerngoceania',
 		'pfblockerngsouthamerica',
 		'pfblockerngproxyandsatellite',
-		'pfblockerngdnsbl',
+		'pfblockerngfeedsdnsbl',
+		'pfblockernggroupsdnsbl',
 		'pfblockerngblacklist',
 		'pfblockerngglobal',
 		'pfblockerngsafesearch'
@@ -20363,10 +19775,10 @@ function pfb_sync_legacy_digests(array $scopes, ?array $sections = NULL): array 
 /**
  * pfb_sync_path_is_local — TRUE when the section-relative key path $rel of a deny-list synced
  * section is receiver-local under the pfb_sync_local_paths() schema $local (issue #3450). The
- * projection and the receive merge (issue #3451) share this deny-list rule. A feed's script that pfBlockerNG
- * ships ($value, the leaf at $rel) is on every install, so it is policy (issue #5136).
+ * projection and the receive merge (issue #3451) share this deny-list rule. A script that pfBlockerNG ships
+ * ($value, the leaf at $rel) is on every install, so it is policy in a feed and in an entry of a group (issue #5136).
  *
- * @param array{row:list<string>,feed:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
+ * @param array{row:list<string>,script:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
  * @param list<string> $rel
  */
 function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed $value = NULL): bool {
@@ -20381,10 +19793,12 @@ function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed
 	if (count($rel) >= 3 && $rel[0] === 'config' && in_array($rel[2], $local['row'], TRUE)) {
 		return TRUE;
 	}
-	if (count($rel) >= 5 && $rel[0] === 'config' && $rel[2] === 'row' && in_array($rel[4], $local['feed'], TRUE)) {
-		$type = $section === 'pfblockerngdnsbl' ? 'dnsbl' : 'ip';
-		return !(is_string($value) && preg_match('/^script_(pre|post)$/D', $rel[4], $when) === 1
-		    && preg_match("/^{$type}_{$when[1]}_pfB_\w+\.star\$/D", $value) === 1);
+	$entry = in_array($section, PFB_GROUPS_SECTIONS, TRUE) && ($rel[2] ?? '') === 'item';
+	$leaf  = $rel[$entry ? 4 : 2] ?? '';
+	if ($rel[0] === 'config' && in_array($leaf, $local['script'], TRUE)) {
+		$type = in_array($section, array(PFB_FEEDS_SECTIONS['dnsbl'], PFB_GROUPS_SECTIONS['dnsbl']), TRUE) ? 'dnsbl' : 'ip';
+		$when = $leaf === 'script_pre' ? 'pre' : 'post';
+		return !(($entry || in_array($section, PFB_FEEDS_SECTIONS, TRUE)) && is_string($value) && preg_match("/^{$type}_{$when}_pfB_\w+\.star\$/D", $value) === 1);
 	}
 	foreach ($local['section'][$section] ?? array() as $pattern) {
 		$segments = explode('/', $pattern);
@@ -20418,19 +19832,6 @@ function pfb_sync_settings_sections(): array {
 }
 
 /**
- * Issue #5976: $sections (bare section name => stored subtree) with the scripts of each list group on its feeds (pfb_feed_group_scripts()):
- * the other node may run a version, or hold a group, that has them on the group.
- */
-function pfb_sync_feed_scripts(array $sections): array {
-	foreach (PFB_CREDENTIALS_GROUPS as $section) {
-		if (is_array($sections[$section]['config'] ?? NULL)) {
-			$sections[$section]['config'] = array_map(static fn(mixed $group): mixed => is_array($group) ? pfb_feed_group_scripts($group) : $group, $sections[$section]['config']);
-		}
-	}
-	return $sections;
-}
-
-/**
  * pfb_sync_policy_projection — the ordered policy leaves of a node's synced sections
  * (issue #3450; docs/specs/xmlrpc-per-field-sync.md, "Policy projection").
  *
@@ -20453,7 +19854,6 @@ function pfb_sync_policy_projection(array $sections): array {
 
 	$registry = pfb_cfg_registry();
 	$local    = pfb_sync_local_paths();
-	$sections = pfb_sync_feed_scripts($sections);
 
 	$settings = pfb_sync_settings_sections();
 
@@ -20590,9 +19990,9 @@ function pfb_sync_policy_digest(array $projection): string {
  * section) is kept as is and an incoming value for it is ignored. Rows of the
  * aliasname/xml identity lists take the sender's order and keys, matched rows keep the
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
- * their locals. The feed rows of a group do the same by their header, once the scripts of a group are on its feeds (issue #5976).
+ * their locals. Feeds are such a list by their `id`, and the entries of a group keep their local scripts by what they refer to (issue #6119).
  * When the receiver's policy already equals the incoming one the result is identical (===) to $current so read, and merging twice equals merging once. An incoming script that pfBlockerNG ships
- * (issue #5136) fills an empty selection only, and so does the choice of the catalog's (issue #5692); one that is kept out is reported in $ignored.
+ * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
  *
  * A payload without any pfblockerngdns section (a sender older than #3770, which never sent the pfB-DNS enable) leaves
  * the receiver's pfblockerngdns section as it is, the enable included; a section that is present applies as usual,
@@ -20608,7 +20008,7 @@ function pfb_sync_policy_digest(array $projection): string {
  * valid only as list positions.
  *
  * Both inputs are validated whole before anything is built. A malformed shape, a leaf that is
- * neither a string nor [], a feed Header that pfb_normalize_row_header() would change, or a missing
+ * neither a string nor [], a feed's name that pfb_normalize_row_header() would change, or a missing
  * or duplicate row identity throws \InvalidArgumentException naming the section path (integer
  * segments only; every key shows as '*'); the message never carries a value. An aliasname is the
  * category editor's: not '0', word characters only, at most 24 for IPv4/IPv6 groups. A Blacklist
@@ -20626,21 +20026,17 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 	$registry = pfb_cfg_registry();
 	$local    = pfb_sync_local_paths();
-	$incoming = pfb_sync_feed_scripts($incoming);
-	$current  = pfb_sync_feed_scripts($current);
 
 	// Bare settings section name => [registry alias, path of the shared map]; the map is always config/0.
 	$settings = pfb_sync_settings_sections();
 
 	// Identity lists: section => [list key, identity field, local defaults of a new row]
-	// (pfblockerng_category_edit.php writes agateway_* for IPv4/IPv6 groups only).
-	$ip_row = array('srcint' => '', 'agateway_in' => 'default', 'agateway_out' => 'default');
-	$lists  = array(
-		'pfblockernglistsv4'   => array('config', 'aliasname', $ip_row),
-		'pfblockernglistsv6'   => array('config', 'aliasname', $ip_row),
-		'pfblockerngdnsbl'     => array('config', 'aliasname', array('srcint' => '')),
-		'pfblockerngblacklist' => array('item', 'xml', array('username' => '', 'password' => '')),
-	);
+	// (the editor writes agateway_* for IPv4/IPv6 groups only).
+	$lists = array('pfblockerngblacklist' => array('item', 'xml', array('username' => '', 'password' => '')));
+	foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
+		$lists[$section]                    = array('config', 'id', array('srcint' => ''));
+		$lists[PFB_GROUPS_SECTIONS[$gtype]] = array('config', 'aliasname', $gtype === 'dnsbl' ? array() : array('agateway_in' => 'default', 'agateway_out' => 'default'));
+	}
 	$flat = array('pfblockerngsafesearch' => TRUE, 'pfblockerngglobal' => TRUE);
 
 	// Only integer path segments are echoed: keys are payload content and the reason is shown to the operator.
@@ -20651,7 +20047,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// Container positions of the schema; every other position is a leaf.
-	$container = static function (string $s, array $p) use ($settings, $flat): bool {
+	$container = static function (string $s, array $p) use ($flat): bool {
 		$n = count($p);
 		if ($n === 0) {
 			return TRUE;
@@ -20662,11 +20058,11 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		if (isset($flat[$s]) || $p[0] !== 'config') {
 			return FALSE;
 		}
-		return $n <= 2 || (!isset($settings[$s]) && $p[2] === 'row' && $n <= 4);
+		return $n <= 2 || (in_array($s, PFB_GROUPS_SECTIONS, TRUE) && $p[2] === 'item' && $n <= 4);
 	};
-	$feed = static fn(array $p): bool => count($p) === 4 && $p[0] === 'config' && $p[2] === 'row';
-	// issue #4983: a feed row's one leaf that is a list, its request headers: {item: [{name, value}]}, an empty value as [] on the wire.
-	$headers = static fn(array $p, mixed $v): bool => count($p) === 5 && $feed(array_slice($p, 0, 4)) && $p[4] === 'headers'
+	$entry = static fn(string $s, array $p): bool => count($p) === 4 && in_array($s, PFB_GROUPS_SECTIONS, TRUE) && $p[2] === 'item';
+	// issue #4983: a feed's one leaf that is a list, its request headers: {item: [{name, value}]}, an empty value as [] on the wire.
+	$headers = static fn(string $s, array $p, mixed $v): bool => count($p) === 3 && in_array($s, PFB_FEEDS_SECTIONS, TRUE) && $p[2] === 'headers'
 	    && is_array($v) && array_keys($v) === array('item') && is_array($v['item']) && array_is_list($v['item'])
 	    && array_filter($v['item'], static fn(mixed $h): bool => !is_array($h) || count($h) !== 2 || !is_string($h['name'] ?? NULL)
 	        || !(is_string($h['value'] ?? NULL) || ($h['value'] ?? NULL) === array())) === array();
@@ -20674,7 +20070,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	// Settings sections are an allowlist over config/0; the rest share the projection's deny list.
 	$is_local = static function (string $s, array $p, mixed $v = NULL) use ($local, $settings, $registry, $container): bool {
 		// Core lower-cases element names on reload and writes them unescaped: anything else cannot be classified.
-		// List children (config/N, config/N/row/M, item/N: even depth at a container) are positional only.
+		// List children (config/N, config/N/item/M, item/N: even depth at a container) are positional only.
 		$key = (string) end($p);
 		if ($container($s, $p) && count($p) % 2 === 0 ? !ctype_digit($key) : preg_match('/^[a-z_][a-z0-9_.-]*$/D', $key) !== 1) {
 			return TRUE;
@@ -20694,16 +20090,18 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		[, $id] = $lists[$s];
 		$seen   = array();
 		foreach ($rows as $k => $row) {
-			if ($id === 'aliasname' && ($row === '' || $row === array())) {
+			if ($id !== 'xml' && ($row === '' || $row === array())) {
 				continue;
 			}
 			if ($side === 'incoming' && $is_local($s, array_merge($p, array((string) $k)))) {
 				continue;
 			}
 			$v  = is_array($row) ? ($row[$id] ?? NULL) : NULL;
-			$ok = is_string($v) && !isset($seen[$v]) && ($id === 'aliasname'
-			    ? $v !== '' && $v !== '0' && preg_match('/\W/', $v) === 0 && (strlen($v) <= 24 || $s === 'pfblockerngdnsbl')
-			    : pfb_blacklist_identity_valid($v) && !str_contains($v, ','));
+			$ok = is_string($v) && !isset($seen[$v]) && match ($id) {
+				'aliasname' => $v !== '' && $v !== '0' && preg_match('/\W/', $v) === 0 && (strlen($v) <= 24 || $s === PFB_GROUPS_SECTIONS['dnsbl']),
+				'id'        => preg_match(PFB_FEED_ID, $v) === 1,
+				default     => pfb_blacklist_identity_valid($v) && !str_contains($v, ','),
+			};
 			if (!$ok) {
 				$bad($side, $s, array_merge($p, array((string) $k)));
 			}
@@ -20724,16 +20122,16 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		$skipped['installedpackages/' . implode('/', array_merge(array($s), $safe))] = TRUE;
 	};
 
-	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $feed, $headers, $is_local, $ids, $lists, $bad, $collect): void {
+	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $entry, $headers, $is_local, $ids, $lists, $bad, $collect): void {
 		if (!$container($s, $p)) {
-			if (!is_string($v) && $v !== array() && !$headers($p, $v)) {
+			if (!is_string($v) && $v !== array() && !$headers($s, $p, $v)) {
 				$bad('incoming', $s, $p);
 			}
 			return;
 		}
 		if (!is_array($v)) {
-			// Empty elements: a feed row, or a G group row (dropped by the merge).
-			if ($v === '' && ($feed($p) || (isset($lists[$s]) && $lists[$s][0] === 'config' && count($p) === 2))) {
+			// Empty elements: an entry of a group, or a row of an identity list (dropped by the merge).
+			if ($v === '' && ($entry($s, $p) || (isset($lists[$s]) && $lists[$s][0] === 'config' && count($p) === 2))) {
 				return;
 			}
 			$bad('incoming', $s, $p);
@@ -20746,8 +20144,8 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 				$check($s, $q, $child);
 			}
 		}
-		if ($feed($p) && is_string($v['header'] ?? NULL) && pfb_normalize_row_header($v['header'])['changed']) {
-			$bad('incoming', $s, array_merge($p, array('header')));
+		if (count($p) === 2 && in_array($s, PFB_FEEDS_SECTIONS, TRUE) && is_string($v['name'] ?? NULL) && pfb_normalize_row_header($v['name'])['changed']) {
+			$bad('incoming', $s, array_merge($p, array('name')));
 		}
 		if (isset($lists[$s]) && $p === array($lists[$s][0])) {
 			$ids($s, $v, 'incoming', $p);
@@ -20755,17 +20153,13 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// NULL $iv = absent from incoming, NULL $cv = absent on the receiver, NULL result = omit.
-	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists, $collect): mixed {
+	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $headers, $is_local, $lists, $collect): mixed {
 		if (!$container($s, $p)) {
-			if ($headers($p, $iv)) {	// the sender's whole list
+			if ($headers($s, $p, $iv)) {	// the sender's whole list
 				return array('item' => array_map(static fn(array $h): array => array('name' => $h['name'], 'value' => $h['value'] === array() ? '' : $h['value']), $iv['item']));
 			}
 			return is_array($iv) ? '' : $iv;
 		}
-		if ($feed($p) && ($iv === '' || $iv === array())) {
-			return '';
-		}
-
 		if (isset($lists[$s]) && $p === array($lists[$s][0])) {
 			[, $id, $defaults] = $lists[$s];
 			$by = array();
@@ -20788,19 +20182,14 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 		$in  = is_array($iv) ? $iv : array();
 		$cur = is_array($cv) ? $cv : array();
-		// A feed's own scripts follow it by its header, wherever the sender has it now; rows that share one (issue #5823) pair up in order
-		if (isset($lists[$s]) && count($p) === 3 && $p[2] === 'row') {
-			$header = static fn(mixed $row): string => is_array($row) && is_string($row['header'] ?? NULL) ? $row['header'] : '';
-			$by     = array();
-			foreach ($cur as $row) {
-				$by[$header($row)][] = $row;
+		// The scripts of a country or an AS number follow it, wherever the sender has it now
+		if (count($p) === 3 && isset($lists[$s]) && $p[2] === 'item') {
+			$in = array_filter($in, static fn(mixed $item, int|string $k): bool => is_array($item) && $item !== array() && is_int($k), ARRAY_FILTER_USE_BOTH);
+			$by = array();
+			foreach ($cur as $item) {
+				$by[pfb_entry_ref($item)] ??= $item;
 			}
-			$cur = array();
-			foreach ($in as $k => $row) {
-				if (!$is_local($s, array_merge($p, array((string) $k)))) {
-					$cur[$k] = (isset($by[$header($row)]) ? array_shift($by[$header($row)]) : NULL) ?? array();
-				}
-			}
+			$cur = array_map(static fn(array $item): array => is_array($by[pfb_entry_ref($item)] ?? NULL) ? $by[pfb_entry_ref($item)] : array(), $in);
 		}
 		$out = array();
 		foreach ($cur as $k => $value) {
@@ -20820,16 +20209,6 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 			if (!array_key_exists($k, $cur) && !$is_local($s, $q, $value) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
 				$out[$k] = $merged;
 			}
-		}
-		// issue #5692: the catalog's script is a choice of script too, so a feed with another script here keeps its own
-		if ($feed($p) && ($in['catalog_script'] ?? '') === 'on' && ($cur['catalog_script'] ?? '') !== 'on'
-		    && !in_array($cur['script_pre'] ?? '', array('', $in['script_pre'] ?? ''), TRUE)) {
-			if (isset($cur['catalog_script'])) {
-				$out['catalog_script'] = $cur['catalog_script'];
-			} else {
-				unset($out['catalog_script']);
-			}
-			$collect($s, array_merge($p, array('catalog_script')), 'on');
 		}
 		return $out === array() && $iv === NULL ? NULL : $out;
 	};
@@ -20874,7 +20253,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 
 // issue #3441: TRUE when pfSense HA copies this node's pfB_DNSBLIP_* rules to a peer whose
 // DNSBL settings are excluded from pfBlockerNG sync, so the peer can serve an empty alias.
-// issue #3452: only the 'lists' scope excludes them; 'all' and 'policy' carry DNSBL policy.
+// issue #3452: only the 'lists' scope excludes them; 'all' and PFB_SYNC_POLICY carry DNSBL policy.
 // issue #3770: no aliases exist while DNSBL does not run, and it needs pfB-DNS on as it needs the package on ($pfbdns: the stored enable).
 function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, PfbToggle $enable,
 	PfbToggle $dnsbl, mixed $dnsbl_ip_action, mixed $hasync_rules, PfbToggle $pfbdns): bool {
@@ -20905,7 +20284,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 		$sync_to_ip = "[{$sync_to_ip}]";
 	}
 
-	if ($scope === 'policy') {
+	if ($scope === PFB_SYNC_POLICY) {
 		$method = 'restore_config_section';
 
 		$stored = pfb_sync_stored_sections();
@@ -20915,7 +20294,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 		$gate       = PFB_SECTIONS['sync'] . '/syncscope';
 		$normalized = array();
 		$paths      = array($gate);
-		array_set_path($normalized, $gate, 'policy');
+		array_set_path($normalized, $gate, PFB_SYNC_POLICY);
 		foreach (pfb_sync_policy_projection($stored) as $path => $leaf) {
 			if ($leaf === FALSE) {
 				continue;
@@ -20999,7 +20378,7 @@ function pfblockerng_plugin_xmlrpc_send() {
 
 	// issue #3452: only the stored leaf selects a scope; the registry default never sends.
 	$scope = pfb_sync_stored_scope();
-	if ($scope === 'policy') {
+	if ($scope === PFB_SYNC_POLICY) {
 		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection(pfb_sync_stored_sections()))];
 		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['outpostdir']);
 		return $paths;
@@ -21071,31 +20450,45 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
 
-	// Formats of the enabled list rows (and enabled continents, which are MaxMind lists too).
-	$formats = array();
+	// What the enabled entries of the enabled groups need (and the enabled continents, which are MaxMind lists too).
+	$kinds = $providers = $reserved = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
-		foreach (array('pfblockernglistsv4', 'pfblockernglistsv6') as $section) {
-			foreach (config_get_path("installedpackages/{$section}/config", array()) as $list) {
-				if (($list['action'] ?? 'Disabled') === 'Disabled') {
+		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
+			$used = array();
+			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $group) {
+				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled'
+				    || !is_array($group['item'] ?? NULL)) {
 					continue;
 				}
-				foreach (($list['row'] ?? array()) as $row) {
-					if (!empty($row['url']) && ($row['state'] ?? '') !== 'Disabled') {
-						$formats[(string) ($row['format'] ?? '')] = TRUE;
+				foreach ($group['item'] as $entry) {
+					$ref = pfb_entry_ref($entry);
+					if ($ref !== '' && ($entry['state'] ?? '') !== 'Disabled') {
+						$kinds[$entry['kind']] = TRUE;
+						if ($entry['kind'] === 'feed') {
+							$used[$ref] = TRUE;
+						} elseif ($entry['kind'] === 'category') {
+							$providers[$entry['provider']] = TRUE;
+						}
 					}
+				}
+			}
+			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
+				if (is_array($feed) && is_string($feed['id'] ?? NULL) && isset($used[$feed['id']]) && is_string($feed['name'] ?? NULL)
+				    && pfb_header_reserved_error($feed['name']) !== '') {
+					$reserved[] = "{$feed['name']} (" . PFB_FEEDS_SECTIONS[$gtype] . ')';
 				}
 			}
 		}
 		foreach (array_keys($pfb['continents'] ?? array()) as $continent) {
 			$action = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0/action', 'Disabled');
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
-				$formats['geoip'] = TRUE;
+				$kinds['country'] = TRUE;
 			}
 		}
 	}
 
 	$maxmind_missing = array();
-	if (isset($formats['geoip'])) {
+	if (isset($kinds['country'])) {
 		if (($pfb['maxmind_key'] ?? '') === '') {
 			$maxmind_missing[] = 'license key';
 		}
@@ -21105,47 +20498,18 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	}
 
 	$blacklist_missing = array();
-	$blacklist         = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
-	$bl_enable         = (string) ($blacklist['blacklist_enable'] ?? '');
-	if ($bl_enable !== '' && $bl_enable !== 'Disable') {
-		$selected  = array_flip(explode(',', (string) ($blacklist['blacklist_selected'] ?? '')));
-		$providers = pfb_blacklist_reg_providers($usage_glob);
-		foreach (($blacklist['item'] ?? array()) as $item) {
-			$xml = is_array($item) ? (string) ($item['xml'] ?? '') : '';
-			if (isset($providers[$xml], $selected[$xml]) && !empty($item['selected'])
-			    && (($item['username'] ?? '') === '' || ($item['password'] ?? '') === '')) {
-				$blacklist_missing[] = $xml;
-			}
-		}
-	}
-
-	// The rows of the enabled groups whose header, stripped as the update pass stripped it, is reserved: the pass skipped them
-	// (issue #1270) and recorded them here (#3453); with the pass gone, they are read from config.xml (issue #3977).
-	$reserved = array();
-	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
-		foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
-			$lists = config_get_path("installedpackages/{$section}/config", array());
-			foreach (is_array($lists) ? $lists : array() as $list) {
-				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
-				    || !is_array($list['row'] ?? NULL)) {
-					continue;
-				}
-				foreach ($list['row'] as $row) {
-					if (empty($row['url'])) {
-						continue;
-					}
-					$header = pfb_normalize_row_header((string) ($row['header'] ?? ''));
-					if ($header['reserved_error'] !== '') {
-						$reserved[] = "{$header['header']} ({$section})";
-					}
-				}
-			}
+	$with_account      = pfb_blacklist_reg_providers($usage_glob);
+	$items             = PfbConfig::readSection('installedpackages/pfblockerngblacklist')['item'] ?? NULL;
+	foreach (is_array($items) ? $items : array() as $item) {
+		$xml = is_array($item) ? (string) ($item['xml'] ?? '') : '';
+		if (isset($with_account[$xml], $providers[$xml]) && (($item['username'] ?? '') === '' || ($item['password'] ?? '') === '')) {
+			$blacklist_missing[] = $xml;
 		}
 	}
 
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
-		'asn_token_missing'   => isset($formats['asn']) && empty($pfb['asn_token']),
+		'asn_token_missing'   => isset($kinds['asn']) && empty($pfb['asn_token']),
 		'top1m_token_missing' => ($pfb['dnsbl_top1m'] ?? NULL) === PfbToggle::On
 					&& is_array(pfb_top1m_active_provider()['auth'] ?? NULL)
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
@@ -21778,10 +21142,10 @@ function pfb_crowdsec_receive_note(array $paths): void {
 	}
 }
 
-// The stored scope of this node's sync ('policy', 'all' or 'lists'); NULL for anything else, so the registry default never sends.
+// The stored scope of this node's sync (PFB_SYNC_POLICY, 'all' or 'lists'); NULL for anything else, so the registry default never sends.
 function pfb_sync_stored_scope(): ?string {
 	$scope = PfbConfig::readSection(PFB_SECTIONS['sync'])['syncscope'] ?? NULL;
-	return in_array($scope, array('policy', 'all', 'lists'), TRUE) ? $scope : NULL;
+	return in_array($scope, array(PFB_SYNC_POLICY, 'all', 'lists'), TRUE) ? $scope : NULL;
 }
 
 // This node's stored synced sections (or $names), bare section name => subtree; absent sections are omitted.
@@ -21870,14 +21234,17 @@ function pfb_sync_receive_drift(string $dbdir): ?bool {
 function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	global $pfb;
 
-	if ($gate !== 'policy') {
+	// 'policy' is the word of a version whose groups have their feeds as rows (pfb_sync_incoming_now())
+	if ($gate !== PFB_SYNC_POLICY && $gate !== 'policy') {
 		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $pfb['outpostdir']);
 		return array();
 	}
 
 	$current = pfb_sync_stored_sections();
 	try {
-		$merged = pfb_sync_policy_merge($new_sections['installedpackages'], $current, $ignored);
+		$incoming         = pfb_sync_incoming_now($new_sections['installedpackages'], $current);
+		[$adopted, $ids] = pfb_sync_feeds_adopt($incoming, $current);
+		$merged           = pfb_sync_policy_merge($incoming, $adopted, $ignored);
 	} catch (\InvalidArgumentException $e) {
 		pfb_sync_receive_record('refused', NULL, $e->getMessage(), $pfb['outpostdir']);
 		return array();
@@ -21913,8 +21280,8 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	};
 	foreach (pfb_sync_policy_sections() as $section) {
-		if (isset($new_sections['installedpackages'][$section])) {
-			$walk("installedpackages/{$section}", pfb_sync_persisted_shape($new_sections['installedpackages'][$section]));
+		if (isset($incoming[$section])) {
+			$walk("installedpackages/{$section}", pfb_sync_persisted_shape($incoming[$section]));
 		}
 	}
 	$accepted = pfb_sync_policy_digest(pfb_sync_policy_projection($settled));
@@ -21939,6 +21306,8 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		return array();
 	}
 
+	pfb_feed_ids_add($ids);	// before pfSense writes the configuration that names the new IDs
+
 	// A removed alias closes its ledger entries once, after the whole payload was accepted.
 	$aliases = static function (mixed $section): array {
 		$names = array();
@@ -21949,7 +21318,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 		return $names;
 	};
-	foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
+	foreach (PFB_GROUPS_SECTIONS as $gtype => $section) {
 		foreach (array_diff($aliases($current[$section] ?? NULL), $aliases($merged[$section] ?? NULL)) as $name) {
 			pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 		}
@@ -21988,7 +21357,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 }
 
 function pfblockerng_plugin_xmlrpc_recv($new_sections) {
-	// A present gate leaf is a policy payload: any value but 'policy' is refused, never merged as legacy.
+	// A present gate leaf is a policy payload: any value but a word for policy is refused, never merged as legacy.
 	$gate = array_get_path($new_sections, PFB_SECTIONS['sync'] . '/syncscope');
 	if ($gate !== NULL) {
 		return pfb_sync_receive_policy($new_sections, $gate);
@@ -21997,6 +21366,15 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	if (array_get_path($new_sections, 'installedpackages/pfblockerngsync/config/0/varsynconchanges') != 'auto') {
 		return [];
 	}
+
+	try {
+		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), 'pfblockerngdnsblsettings']);
+		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
+	} catch (\InvalidArgumentException $e) {
+		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);
+		return [];
+	}
+	pfb_feed_ids_add(pfb_sync_feeds_adopt($new_sections['installedpackages'], $stored)[1]);
 
 	$section_paths = [];
 	foreach (pfb_sync_legacy_sections(TRUE) as $section) {

@@ -18,7 +18,7 @@ declare(strict_types=1);
  */
 trait SyncPolicyFixtureTrait
 {
-	private const EMBEDDED_KEY_PATH  = 'installedpackages/pfblockerngdnsbl/config/1/row/1/url';
+	private const EMBEDDED_KEY_PATH  = 'installedpackages/pfblockerngfeedsdnsbl/config/1/url';
 	private const EMBEDDED_KEY_VALUE = 'https://example.com/feed.txt?key=EMBEDDED-POLICY-KEY';
 
 	/** @return list<string> alias-qualified registry keys the spec classifies local (96) */
@@ -232,28 +232,35 @@ trait SyncPolicyFixtureTrait
 			$settings($alias);
 		}
 
-		$groupRow = static function (string $section, int $n) use ($put): void {
-			$base = "installedpackages/{$section}/config/{$n}";
-			$tag  = "{$section}.{$n}";
-			$put(TRUE, "{$base}/aliasname", "POLICY<{$tag}.aliasname>");
-			$put(TRUE, "{$base}/action", "POLICY<{$tag}.action>");
-			$put(TRUE, "{$base}/cron", "POLICY<{$tag}.cron>");
-			foreach (['srcint', 'agateway_in', 'agateway_out'] as $leaf) {
-				$put(FALSE, "{$base}/{$leaf}", "LOCAL<{$tag}.{$leaf}>");
+		$feedsAndGroups = static function (string $gtype) use ($put): void {
+			foreach ([0, 1] as $n) {
+				$base = 'installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . "/config/{$n}";
+				foreach (['id', 'name', 'state', 'cron', 'url'] as $leaf) {
+					$put(TRUE, "{$base}/{$leaf}", "POLICY<{$gtype}.feed{$n}.{$leaf}>");
+				}
+				foreach (['srcint', 'script_pre', 'script_post'] as $leaf) {
+					$put(FALSE, "{$base}/{$leaf}", "LOCAL<{$gtype}.feed{$n}.{$leaf}>");
+				}
 			}
-			foreach (['format', 'state', 'url', 'header'] as $leaf) {
-				$put(TRUE, "{$base}/row/0/{$leaf}", "POLICY<{$tag}.row0.{$leaf}>");
+			foreach ([0, 1] as $n) {
+				$base = 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . "/config/{$n}";
+				$put(TRUE, "{$base}/aliasname", "POLICY<{$gtype}.group{$n}.aliasname>");
+				$put(TRUE, "{$base}/action", "POLICY<{$gtype}.group{$n}.action>");
+				foreach (['agateway_in', 'agateway_out'] as $leaf) {
+					$put(FALSE, "{$base}/{$leaf}", "LOCAL<{$gtype}.group{$n}.{$leaf}>");
+				}
+				foreach (['kind', 'state', 'code'] as $leaf) {
+					$put(TRUE, "{$base}/item/0/{$leaf}", "POLICY<{$gtype}.group{$n}.item0.{$leaf}>");
+				}
+				foreach (['script_pre', 'script_post'] as $leaf) {
+					$put(FALSE, "{$base}/item/0/{$leaf}", "LOCAL<{$gtype}.group{$n}.item0.{$leaf}>");
+				}
+				$put(TRUE, "{$base}/item/1/feed", "POLICY<{$gtype}.group{$n}.item1.feed>");
 			}
-			foreach (['script_pre', 'script_post'] as $leaf) {
-				$put(FALSE, "{$base}/row/0/{$leaf}", "LOCAL<{$tag}.row0.{$leaf}>");
-			}
-			$put(TRUE, "{$base}/row/1/url", "POLICY<{$tag}.row1.url>");
 		};
 
-		foreach (['pfblockernglistsv4', 'pfblockernglistsv6'] as $section) {
-			$groupRow($section, 0);
-			$groupRow($section, 1);
-		}
+		$feedsAndGroups('ipv4');
+		$feedsAndGroups('ipv6');
 
 		foreach (['enable_rep', 'enable_pdup', 'enable_dedup', 'et_header'] as $leaf) {
 			$put(TRUE, "installedpackages/pfblockerngreputation/config/0/{$leaf}", "POLICY<rep.{$leaf}>");
@@ -271,8 +278,7 @@ trait SyncPolicyFixtureTrait
 			$put(FALSE, "{$base}/agateway_out", "LOCAL<{$section}.agateway_out>");
 		}
 
-		$groupRow('pfblockerngdnsbl', 0);
-		$groupRow('pfblockerngdnsbl', 1);
+		$feedsAndGroups('dnsbl');
 		// The one policy leaf that embeds a provider key: it stays list policy (spec exception).
 		$put(TRUE, self::EMBEDDED_KEY_PATH, self::EMBEDDED_KEY_VALUE);
 

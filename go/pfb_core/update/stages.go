@@ -418,9 +418,15 @@ func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 		ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
 		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
 	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && str(p, "top1m") == "on" })
+	used := map[string]bool{}
+	for _, l := range feedset.Read(snap, "").Lists {
+		if provider, _, ok := strings.Cut(l.Ref, "/"); ok && l.Origin == feedset.Category {
+			used[provider] = true
+		}
+	}
 	for _, p := range rows(sched["categoryProviders"]) {
 		s.Providers = append(s.Providers, feedfetch.BlacklistProvider{ID: str(p, "id"), Title: str(p, "title"), Feed: str(p, "feed"),
-			Username: str(p, "username"), Password: str(p, "password"), Selected: flag(p, "selected"), Categories: str(p, "categories")})
+			Username: str(p, "username"), Password: str(p, "password"), Selected: used[str(p, "id")]})
 	}
 	return s
 }
@@ -598,7 +604,7 @@ func (u *updater) changeDetection() error {
 		return err
 	}
 	u.plan = plan
-	// A Reload resolves no Domain/AS list that has an answer: a change that waits may be a new text of one, so it is left to the apply Update
+	// A Reload resolves no Custom Source whose names have an answer: a change that waits may be a new text of one, so it is left to the apply Update
 	// it asks for (issue #5831).
 	if u.req.Force == "parse" && PendingApply(u.stateDir, u.settings) &&
 		slices.ContainsFunc(plan.Items, func(item worklist.Item) bool { return item.Feed.WhoisConvert }) {
@@ -1355,7 +1361,8 @@ func (u *updater) settle() error {
 		}
 		errs = append(errs, u.store.Sweep())
 	}
-	if u.applied != nil && u.owe(*u.applied) {
+	// what the store could not record stays owed, with the pending feeds
+	if u.applied != nil && (u.shared == nil || errors.Join(errs...) == nil) && u.owe(*u.applied) {
 		errs = append(errs, u.saveState())
 	}
 	if err := errors.Join(append(errs, u.applyErr)...); err != nil {

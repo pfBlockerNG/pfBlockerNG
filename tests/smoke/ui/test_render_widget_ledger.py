@@ -61,7 +61,7 @@ ICON_GREEN = "fa-solid fa-check-circle text-success"
 ICON_YELLOW = "fa-solid fa-exclamation-circle text-warning"
 ICON_RED = "fa-solid fa-times-circle text-danger"
 
-CFG_LISTSV4 = "installedpackages/pfblockernglistsv4/config"
+CFG_GROUPSV4 = helpers.CFG_IP_V4_GROUPS
 CFG_DNSBL = "installedpackages/pfblockerngdnsblsettings/config/0"
 CFG_PFB_DNS = "installedpackages/pfblockerngdns/config/0/pfb_dns"
 
@@ -69,7 +69,7 @@ CFG_PFB_DNS = "installedpackages/pfblockerngdns/config/0/pfb_dns"
 @pytest.fixture
 def dnsbl_demand_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
     """Make the reload feed-free and explicitly no-demand, restoring all affected sections."""
-    paths = [CFG_DNSBL, "installedpackages/pfblockerngdnsbl/config", "installedpackages/pfblockerngblacklist"]
+    paths = [CFG_DNSBL, helpers.CFG_DNSBL_GROUPS, "installedpackages/pfblockerngblacklist"]
     php_paths = "array(" + ",".join(helpers._php_str(path) for path in paths) + ")"
     snapshot = helpers._php_read_scalar(
         smoke_vm,
@@ -78,7 +78,7 @@ def dnsbl_demand_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
     )
     try:
         seed = (
-            "config_set_path('installedpackages/pfblockerngdnsbl/config', array());"
+            f"config_set_path('{helpers.CFG_DNSBL_GROUPS}', array());"
             "config_set_path('installedpackages/pfblockerngblacklist', array('blacklist_enable' => 'Disable'));"
         )
         for key, value in {
@@ -431,29 +431,29 @@ def test_get_failed_recognized_alias_builds_deep_link(
     """
     vm = smoke_vm
     alias = "SmokeWidgetLink"
-    original = helpers.config_get(vm, CFG_LISTSV4)
+    original = helpers.config_get(vm, CFG_GROUPSV4)
     snippet = (
-        f"config_set_path({helpers._php_str(CFG_LISTSV4)}, "
+        f"config_set_path({helpers._php_str(CFG_GROUPSV4)}, "
         f"array(array('aliasname' => {helpers._php_str(alias)})));\n"
         "write_config('pfBlockerNG smoke: seed alias for widget deep-link test');\n"
         "echo 'OK';"
     )
     result = helpers.php_eval(vm, snippet)
     assert result.returncode == 0 and "OK" in result.stdout, (
-        f"seeding {CFG_LISTSV4} failed: rc={result.returncode} {result.stdout!r} {result.stderr!r}"
+        f"seeding {CFG_GROUPSV4} failed: rc={result.returncode} {result.stdout!r} {result.stderr!r}"
     )
     _ledger_open(vm, "ip", f"pfB_{alias}_v4", "apply", f"[pfctl] op=replace table=pfB_{alias}_v4 failed (rc=1)")
     try:
         body = _widget_body(webui)
-        assert "pfblockerng_category_edit.php?type=ipv4&act=edit&rowid=0" in body, (
+        assert "pfblockerng_category_edit.php?type=ipv4&amp;rowid=0" in body, (
             "recognized alias item did not build the alias-editor deep link"
         )
         assert f"pfB_{alias}" in body
     finally:
         _ledger_close(vm, "ip", f"pfB_{alias}_v4", "apply")
         restore = (
-            f"config_set_path({helpers._php_str(CFG_LISTSV4)}, {helpers._php_str(original) if original else '[]'});\n"
-            "write_config('pfBlockerNG smoke: restore pfblockernglistsv4');\n"
+            f"config_set_path({helpers._php_str(CFG_GROUPSV4)}, {helpers._php_str(original) if original else '[]'});\n"
+            "write_config('pfBlockerNG smoke: restore the IPv4 groups');\n"
             "echo 'OK';"
         )
         helpers.php_eval(vm, restore)
@@ -492,10 +492,13 @@ def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
         _ledger_close(vm, "dnsbl", "dnsbl", "apply")
 
 
+_FEED_ID = "6119a3f0-4471-4c1e-8a55-5f0c3d2b1a00"
+
+
 @pytest.fixture
 def core_groups_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
     """Seed one IP and one DNSBL group, each behind a decoy at row 0; restore both sections after."""
-    paths = [CFG_LISTSV4, "installedpackages/pfblockerngdnsbl/config"]
+    paths = [CFG_GROUPSV4, helpers.CFG_DNSBL_GROUPS, helpers.CFG_DNSBL_FEEDS]
     php_paths = "array(" + ",".join(helpers._php_str(path) for path in paths) + ")"
     snapshot = helpers._php_read_scalar(
         smoke_vm,
@@ -504,12 +507,12 @@ def core_groups_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
     )
     try:
         seed = (
-            f"config_set_path({helpers._php_str(CFG_LISTSV4)}, array("
-            "array('aliasname' => 'SmokeDecoy', 'row' => array(array('header' => 'SmokeOther'))),"
-            "array('aliasname' => 'SmokeCoreIp', 'row' => array(array('header' => 'SmokeIpFeed')))));"
-            "config_set_path('installedpackages/pfblockerngdnsbl/config', array("
-            "array('aliasname' => 'SmokeDecoy', 'row' => array(array('header' => 'SmokeOther'))),"
-            "array('aliasname' => 'SmokeCoreAds', 'row' => array(array('header' => 'SmokeDnsblFeed')))));"
+            f"config_set_path('{CFG_GROUPSV4}', [['aliasname' => 'SmokeDecoy'], ['aliasname' => 'SmokeCoreIp']]);"
+            f"config_set_path('{helpers.CFG_DNSBL_FEEDS}', [['id' => '{_FEED_ID}', 'name' => 'SmokeDnsblFeed', "
+            "'url' => 'https://192.0.2.1/list.txt', 'format' => 'auto', 'state' => 'Enabled']]);"
+            f"config_set_path('{helpers.CFG_DNSBL_GROUPS}', [['aliasname' => 'SmokeDecoy'], "
+            "['aliasname' => 'SmokeCoreAds', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'action' => 'Deny', "
+            f"'feed' => '{_FEED_ID}']]]]);"
             "write_config('pfBlockerNG smoke: seed groups for the widget Core-issue names'); echo 'OK';"
         )
         result = helpers.php_eval(smoke_vm, seed)
@@ -552,11 +555,10 @@ def test_get_failed_names_the_feed_or_set_of_each_core_issue(
         _ledger_open(vm, facility, item, stage, message)
     try:
         body = _widget_body(webui)
-        edit = "/pfblockerng/pfblockerng_category_edit.php"
         expected = [
-            f'href="{edit}?type=dnsbl&amp;act=edit&amp;rowid=1" title="Click to view Alias">SmokeDnsblFeed</a>: '
+            f'href="/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&amp;id={_FEED_ID}">SmokeDnsblFeed</a>: '
             "rows_left_out: 2 rows are left out",
-            f'href="{edit}?type=ipv4&amp;act=edit&amp;rowid=1" title="Click to view Alias">pfB_SmokeCoreIp</a>: '
+            'href="/pfblockerng/pfblockerng_category_edit.php?type=ipv4&amp;rowid=1">pfB_SmokeCoreIp</a>: '
             "member_refused: 1 rows are left out",
             "<li>ip-set/DNSBLIP/ipv6: member_refused: 3 rows are left out",
         ]

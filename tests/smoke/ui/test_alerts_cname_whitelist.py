@@ -6,7 +6,7 @@ Unbound, forwarding to the runner-side stub DNS, which answers the domain with a
 target. The real ``drill`` and ``awk`` on the box read that reply, so this pins that the
 whitelist still gains the chain's target. The oracle is the decoded DNSBL Whitelist node in
 ``config.xml``. A CNAME target is always whitelisted as the single name it is, also when the
-domain is wildcard-whitelisted, and it stays in a DNSBL Group Custom_List the administrator keeps:
+domain is wildcard-whitelisted, and it stays in a Custom Source that the administrator keeps:
 only the named domain is removed from there. A target that is a public suffix is whitelisted in
 neither form, and the page names it. The off-chain records the lookup now ignores are
 pinned hermetically in ``tests/php/AlertsCnameAnswerChainTest.php`` (a real resolver does not
@@ -21,7 +21,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from .test_alerts import CFG_WHITELIST, _del_list_row, _free_list_rowid, _post_action, _suppression_entries
+from .test_alerts import (
+    CFG_WHITELIST,
+    _del_source_group,
+    _post_action,
+    _seed_source_group,
+    _source_entries,
+    _suppression_entries,
+)
 from .webui import WebUI, looks_like_login_page
 
 if TYPE_CHECKING:
@@ -120,43 +127,29 @@ def test_alerts_wildcard_whitelist_adds_the_cname_target_as_an_exact_entry(
             helpers.config_set(vm, CFG_EXTDNS, extdns_before[1] if extdns_before[0] else "8.8.8.8")
 
 
-def test_alerts_whitelist_keeps_the_cname_target_in_a_custom_list(
+def test_alerts_whitelist_keeps_the_cname_target_in_a_custom_source(
     webui: WebUI, smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
 ) -> None:
-    """Given a DNSBL Group Custom_List that blocks a domain and the domain's CNAME target,
+    """Given a Custom Source of a DNSBL Group that blocks a domain and the domain's CNAME target,
     When the domain is whitelisted from the Alerts tab,
-    Then the domain leaves the Custom_List and the target's row stays.
+    Then the domain leaves the Custom Source and the target's row stays.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiwlcnamecl")
     target = helpers.unique_domain("uiwlcnamecltarget")
     whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
     extdns_before = helpers.config_get_state(vm, CFG_EXTDNS)
-    rowid = _free_list_rowid(vm, helpers.CFG_DNSBL_LISTS)
-    base = f"{helpers.CFG_DNSBL_LISTS}/{rowid}"
-    group = {
-        "aliasname": "Wlcnamecl",
-        "action": "unbound",
-        "logging": "enabled",
-        "custom": helpers._b64_textarea([domain, target]),
-    }
+    rowid = _seed_source_group(vm, "dnsbl", "Wlcnamecl", "unbound", [domain, target])
     try:
-        seeded = helpers.php_eval(
-            vm,
-            f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(group)});\n"
-            "write_config('pfBlockerNG smoke: seed a DNSBL Group Custom_List for the CNAME whitelist leg');\n"
-            "echo 'OK';",
-        )
-        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding the DNSBL Group failed: {seeded.stdout!r}"
         _whitelist_with_cname(webui, vm, stub_dns, domain, target, wildcard=False)
 
         assert f"{target} # CNAME for ({domain})" in _whitelist_lines(vm), "the target was not whitelisted"
-        custom = base64.b64decode(helpers.config_get(vm, f"{base}/custom")).decode("utf-8", "replace").split()
-        assert domain not in custom, f"the whitelisted domain is still in the Custom_List: {custom!r}"
-        assert target in custom, f"the CNAME target left the Custom_List: {custom!r}"
+        custom = _source_entries(vm, "dnsbl", "Wlcnamecl_typed")
+        assert domain not in custom, f"the whitelisted domain is still in the Custom Source: {custom!r}"
+        assert target in custom, f"the CNAME target left the Custom Source: {custom!r}"
     finally:
         try:
-            _del_list_row(vm, helpers.CFG_DNSBL_LISTS, rowid)
+            _del_source_group(vm, "dnsbl", rowid)
         finally:
             try:
                 helpers.config_set(vm, CFG_WHITELIST, whitelist_before)

@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_e2e
 
-DNSBL_LISTS = "installedpackages/pfblockerngdnsbl/config"
+DNSBL_LISTS = helpers.CFG_DNSBL_GROUPS
 
 _SNAP_OPEN = "<<<SNAP>>>"
 _SNAP_CLOSE = "<<<SNAPEND>>>"
@@ -107,13 +107,12 @@ def _seed_single_dnsbl_row(vm: helpers.SmokeVM, aliasname: str, action: str) -> 
     """Replace the DNSBL-groups node with exactly ONE known row (index 0).
 
     Sibling of ``test_category.py``'s ``_seed_single_ipv4_row`` for the DNSBL
-    conf_type (``pfblockerngdnsbl``, not an IP list) -- ``aliasname`` must be
+    conf_type (``pfblockernggroupsdnsbl``, not an IP list) -- ``aliasname`` must be
     word-only (``PFB_FILTER_WORD``), same as the IP del handler requires.
     """
     row = {
         "aliasname": aliasname,
         "action": action,
-        "cron": "Never",
         "logging": "disabled_log",
         "description": "pfBlockerNG smoke ledger-close dnsbl row",
     }

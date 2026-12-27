@@ -148,17 +148,6 @@ final class FeedsCatalogTest extends TestCase
 		$this->assertSame([], $this->calls);
 	}
 
-	/** The upgrade of the former EasyList page takes the sources of its enabled lists from the catalog (it once met only plain texts there). */
-	public function testTheEasyListUpgradeTakesTheSourcesFromTheCatalog(): void
-	{
-		file_put_contents($this->bundle, pfb_test_feeds_bundle(['dnsbl' => ['EasyList' => ['description' => ['i18n' => 'e'], 'info' => [['i18n' => 'e']], 'action' => 'unbound',
-			'feeds' => [['header' => 'On', 'url' => 'https://on.example/'], ['header' => 'Off', 'url' => 'https://off.example/']]]]], ['en' => ['e' => 'E']]));
-		$scope = pfb_test_page_eval(pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc', "	// Load all pfBlockerNG Feeds\n", "	if (\$ufound) {"),
-			['enabled' => ['On' => ''], 'ex_easylists' => ['aliasname' => 'EasyList', 'description' => 'E'], 'ufound' => FALSE]);
-		$this->assertTrue($scope['ufound']);
-		$this->assertSame([['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://on.example/', 'header' => 'On']], $scope['add']['row']);
-	}
-
 	public function testWithoutAnyCatalogThereIsNone(): void
 	{
 		file_put_contents($this->bundle, "broken\nbroken");

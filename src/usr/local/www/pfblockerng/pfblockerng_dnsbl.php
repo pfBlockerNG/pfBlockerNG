@@ -2530,10 +2530,10 @@ $dnsbl_text = '<div class="infoblock">'
 		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and Regex (3–5) still run.<br /><br />'
 		. 'If several rules match, the strongest one decides:'
 		. '<ol id="dnsbl_precedence">'
-		. '<li>Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and <code>@@</code> lines in a <strong>Custom List</strong>.</li>'
-		. '<li>Your blocks: <strong>Custom List</strong> and <strong>Regex List</strong>.</li>'
+		. '<li>Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.</li>'
+		. '<li>Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>, and <strong>Regex List</strong>.</li>'
 		. '<li>Blocks from your settings: <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.</li>'
-		. '<li>Allows of a feed: <code>@@</code> lines, and the domains of a source set to <strong>Permit</strong>.</li>'
+		. '<li>Allows of a feed: <code>@@</code> lines, and the domains of a feed set to <strong>Permit</strong>.</li>'
 		. '<li>Blocks of a feed.</li>'
 		. '</ol>'
 		. 'Between feeds, rules marked <code>$important</code> outrank those without. A temporary lock on the <strong>Alerts</strong> tab blocks a name over all of these until it ends.<br /><br />'
@@ -2562,7 +2562,7 @@ $section->addInput(new Form_Checkbox(
 		. "{$dnsbl_text}"
 );
 
-$tld_wildcard_text = 'Block listed domains and their subdomains. '
+$tld_wildcard_text = 'Block the domains of downloaded feeds and DNSBL categories with their subdomains. In a <strong>Custom Source</strong>, only a leading dot (<code>.example.com</code>) does that. '
 		. pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'], TRUE)
 		. '<div id="dnsbl_tld_info" class="infoblock">
 
@@ -2701,7 +2701,7 @@ $section->addInput(new Form_Select(
 		. '<li><strong>Lenient</strong>: remove any <code>scheme://</code>, port, path, query or fragment and keep the domain.</li>'
 		. '</ul>'
 		. '<p><strong>Strict</strong> and <strong>Allow Ports</strong> skip and log every other line.</p>'
-		. '<p>Adblock-format feeds use their own rules instead. A feed is Adblock-format when it starts with an Adblock header or holds an Adblock rule (a line starting with <code>#</code> never counts); a <strong>Custom List</strong> only with the header. These lines block domains, and every other line is dropped:</p>'
+		. '<p>Adblock-format feeds use their own rules instead. A feed is Adblock-format when it starts with an Adblock header or holds an Adblock rule (a line starting with <code>#</code> never counts); a <strong>Custom Source</strong> only with the header. These lines block domains, and every other line is dropped:</p>'
 		. '<ul>'
 		. '<li><code>||domain^</code>-style rules.</li>'
 		. '<li>Plain hostnames and hosts lines.</li>'
@@ -2753,7 +2753,7 @@ $section = new Form_Section('Public-suffix handling', 'dnsbl_suffix', COLLAPSIBL
 // issue #2371: feed-at-suffix policy selects. Feed-wide and independent of Wildcard
 // Blocking (and of each other) -- deliberately NOT behind a hideCheckbox() show/hide,
 // so placement here (near Wildcard Blocking, for topical proximity) never implies a
-// dependency on it. Applies only to Feed-provenance rows; a Custom List or a sovereign
+// dependency on it. Applies only to Feed-provenance rows; a Custom Source or a sovereign
 // ABP list entry is never affected by either select.
 $psl_feed_policy_options = array(
 	'ignore'	=> 'Ignore entirely',
@@ -2765,7 +2765,7 @@ $psl_feed_policy_help = '<div class="infoblock"><ul>'
 	. '<li><strong>Block the suffix apex only</strong> - only the exact suffix name is blocked or allowed; this entry no longer affects names under the suffix (other list entries still apply). An allow also covers the name with <code>www.</code> in front.</li>'
 	. '<li><strong>Honor list rules</strong> - the list is honored as written, including an explicit ABP wildcard rule that may still blanket the suffix.</li>'
 	. '</ul>'
-	. 'Applies only to the entries of feeds, blocks and allows alike; <strong>Custom List</strong> and <strong>DNSBL Whitelist</strong> entries are not affected. Intentional whole-suffix blocking belongs in '
+	. 'Applies only to the entries of feeds, blocks and allows alike; <strong>Custom Source</strong> and <strong>DNSBL Whitelist</strong> entries are not affected. Intentional whole-suffix blocking belongs in '
 	. '<strong>TLD Blacklist</strong> below (dotted entries supported).</div>';
 
 $section->addInput(new Form_Select(
@@ -3217,7 +3217,7 @@ $top1m_text = '<p><span class="text-danger"><strong>Warning:</strong></span> Pop
 		. '</ul>'
 		. '<div class="infoblock">'
 		. '<p><strong>Group scope:</strong> TOP1M is checked only for groups with <strong>TOP1M Whitelist</strong> ticked. Clear the box on groups that carry advertising feeds, such as yoyo or Adaway. Other groups and Category feeds still block TOP1M domains.</p>'
-		. '<p>To block a TOP1M domain, add it to a group\'s <strong>Custom List</strong> and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. The <strong>DNSBL Whitelist</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override what the policy denies, nor the <strong>Custom List</strong> of a group that the policy uses.</p>'
+		. '<p>To block a TOP1M domain, add it to a <strong>Custom Source</strong> of a group and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. The <strong>DNSBL Whitelist</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override what the policy denies, nor the <strong>Custom Source</strong> of a group that the policy uses.</p>'
 		. '<p>For a name in the TOP1M list, a ticked group no longer blocks the name or its <code>www.</code> form as a domain entry; deeper subdomains stay blocked. Regex rules are not filtered, so a regex from a ticked group can still block a listed name.</p>'
 		. '<p>When enabled, the list is checked for updates daily at the <strong>Default Schedule</strong> time. After an upgrade, run a DNSBL update to apply saved group settings.</p>'
 		. '</div>';

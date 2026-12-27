@@ -82,7 +82,7 @@ final class SyncScopeMigrationTest extends TestCase
 
 		$this->assertArrayHasKey('sync/syncscope', $registry);
 		$entry = $registry['sync/syncscope'];
-		$this->assertSame('policy', $entry['default'], 'a fresh install and a never-saved Sync page sync policy');
+		$this->assertSame(PFB_SYNC_POLICY, $entry['default'], 'a fresh install and a never-saved Sync page sync policy');
 		$this->assertNull($entry['read_adapter'], 'plain string: the three tokens are stored verbatim');
 		$this->assertNull($entry['write_adapter'], 'plain string: the three tokens are stored verbatim');
 		$this->assertSame('local', $entry['sync'], 'the Sync section is never sent');
@@ -101,9 +101,9 @@ final class SyncScopeMigrationTest extends TestCase
 
 	public function testGatewayReadsTheStoredScopeAndTheDefaultWhenAbsent(): void
 	{
-		$this->assertSame('policy', PfbConfig::read('sync/syncscope'), 'absent reads the registered default');
+		$this->assertSame(PFB_SYNC_POLICY, PfbConfig::read('sync/syncscope'), 'absent reads the registered default');
 
-		foreach (['policy', 'all', 'lists'] as $token) {
+		foreach ([PFB_SYNC_POLICY, 'all', 'lists'] as $token) {
 			config_set_path(self::SYNC_SECTION . '/syncscope', $token);
 			$this->assertSame($token, PfbConfig::read('sync/syncscope'), "stored {$token} reads back verbatim");
 		}
@@ -156,7 +156,7 @@ final class SyncScopeMigrationTest extends TestCase
 	/** @return iterable<string,array{0:mixed}> */
 	public static function existingScopeProvider(): iterable
 	{
-		foreach (['policy', 'all', 'lists', 'bogus', ''] as $stored) {
+		foreach ([PFB_SYNC_POLICY, 'all', 'lists', 'bogus', ''] as $stored) {
 			yield "existing syncscope {$stored}" => [$stored];
 		}
 	}
@@ -249,7 +249,7 @@ final class SyncScopeMigrationTest extends TestCase
 	{
 		$sync = $this->runInstallerSequence();
 
-		$this->assertSame('policy', $sync['syncscope'] ?? NULL);
+		$this->assertSame(PFB_SYNC_POLICY, $sync['syncscope'] ?? NULL);
 		$this->assertArrayNotHasKey('syncinterfaces', $sync);
 	}
 
@@ -257,7 +257,7 @@ final class SyncScopeMigrationTest extends TestCase
 	{
 		$result = pfb_registry_pass([self::SYNC_SECTION => []]);
 
-		$this->assertSame('policy', $result[self::SYNC_SECTION]['syncscope'] ?? NULL);
+		$this->assertSame(PFB_SYNC_POLICY, $result[self::SYNC_SECTION]['syncscope'] ?? NULL);
 		$this->assertArrayNotHasKey('syncinterfaces', $result[self::SYNC_SECTION]);
 	}
 

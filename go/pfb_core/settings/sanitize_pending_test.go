@@ -10,10 +10,10 @@ import (
 // A write-back the adapter refuses leaves the stored values raw. Every later write must still name the stored value each clean
 // one came from, or the adapter cannot find the stored group and adds a new one without its own keys (issue #3977).
 func TestAWriteAfterARefusedWriteBackStillNamesTheStoredValues(t *testing.T) {
-	group := map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound",
-		"feeds": []any{map[string]any{"header": "PfbHeader1", "url": "https://feed.example/list"}}}
+	value := map[string]any{"feeds": []any{map[string]any{"id": feedA, "name": "PfbFeed1", "url": "https://feed.example/list"}},
+		"groups": []any{map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound", "entries": []any{map[string]any{"ref": feedA}}}}}
 	f := newFakeAdapter(t, jsonOf(t, map[string]any{"version": 1, "revision": 7,
-		"settings": map[string]any{"feeds/ipv4": map[string]any{"groups": []any{group}}}}))
+		"settings": map[string]any{"feeds/ipv4": value}}))
 	// Given an adapter that refuses every write, as one that is busy does, and keeps each write it was asked for
 	f.script(`cat > "$D/req"; echo run >> "$D/runs"
 if grep -q '"op":"write"' "$D/req"; then cat "$D/req" >> "$D/writes"; echo >> "$D/writes"

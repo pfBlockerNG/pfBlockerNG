@@ -7,11 +7,11 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// Scenario: after an Update, an unlock lifts nothing any more when GeoIP or a Custom List holds the address in every table that
+// Scenario: after an Update, an unlock lifts nothing any more when GeoIP or a Custom Source holds the address in every table that
 // has it (issue #5811): in the unlock's own, or in a Deny table that holds it in the own one's place.
 //
 // GIVEN the Deny groups Ads and Own, in this order, a feed of Own with the address, unlocked from pfB_Own_v4, and the Deny aggregate
-// WHEN an Update builds them with the address in a Custom List or a country, or in neither
+// WHEN an Update builds them with the address in a Custom Source or a country, or in neither
 // THEN the unlock has lapsed only when no table is left whose block it lifts.
 func TestAnUnlockLapsesWhenItLiftsNothing(t *testing.T) {
 	t.Parallel()
@@ -27,16 +27,16 @@ func TestAnUnlockLapsesWhenItLiftsNothing(t *testing.T) {
 		"no list blocks it": {table: "pfB_Own_v4", dedup: true, groups: func(*testing.T, IPSets) []any {
 			return []any{ads("Deny_Both"), own("Deny_Both")}
 		}},
-		"the Custom List of an earlier group takes it": {table: "pfB_Own_v4", dedup: true, want: true, groups: func(t *testing.T, s IPSets) []any {
+		"the Custom Source of an earlier group takes it": {table: "pfB_Own_v4", dedup: true, want: true, groups: func(t *testing.T, s IPSets) []any {
 			return []any{withCustom(t, s, ads("Deny_Both")), own("Deny_Both")}
 		}},
-		"an earlier Custom List, without De-Duplication": {table: "pfB_Own_v4", groups: func(t *testing.T, s IPSets) []any {
+		"an earlier Custom Source, without De-Duplication": {table: "pfB_Own_v4", groups: func(t *testing.T, s IPSets) []any {
 			return []any{withCustom(t, s, ads("Deny_Both")), own("Deny_Both")}
 		}},
-		"an earlier Custom List that blocks the other direction": {table: "pfB_Own_v4", dedup: true, groups: func(t *testing.T, s IPSets) []any {
+		"an earlier Custom Source that blocks the other direction": {table: "pfB_Own_v4", dedup: true, groups: func(t *testing.T, s IPSets) []any {
 			return []any{withCustom(t, s, ads("Deny_Inbound")), own("Deny_Outbound")}
 		}},
-		"the own Custom List": {table: "pfB_Own_v4", want: true, groups: func(t *testing.T, s IPSets) []any {
+		"the own Custom Source": {table: "pfB_Own_v4", want: true, groups: func(t *testing.T, s IPSets) []any {
 			return []any{ads("Deny_Both"), withCustom(t, s, own("Deny_Both"))}
 		}},
 		"a country": {table: "pfB_Own_v4", geo: true, dedup: true, want: true, groups: func(*testing.T, IPSets) []any {
@@ -45,10 +45,10 @@ func TestAnUnlockLapsesWhenItLiftsNothing(t *testing.T) {
 		"no table holds it": {table: "pfB_Ads_v4", dedup: true, groups: func(*testing.T, IPSets) []any {
 			return []any{ads("Deny_Both")}
 		}},
-		"a Native table's own Custom List": {table: "pfB_Nat_v4", dedup: true, want: true, groups: func(t *testing.T, s IPSets) []any {
+		"a Native table's own Custom Source": {table: "pfB_Nat_v4", dedup: true, want: true, groups: func(t *testing.T, s IPSets) []any {
 			return []any{ads("Deny_Both"), withCustom(t, s, group("Nat", "Alias_Native", "native", "N"))}
 		}},
-		"a Native table's own Custom List beside a Deny feed": {table: "pfB_Nat_v4", dedup: true, groups: func(t *testing.T, s IPSets) []any {
+		"a Native table's own Custom Source beside a Deny feed": {table: "pfB_Nat_v4", dedup: true, groups: func(t *testing.T, s IPSets) []any {
 			return []any{own("Deny_Both"), withCustom(t, s, group("Nat", "Alias_Native", "native", "N"))}
 		}},
 	} {

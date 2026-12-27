@@ -11,8 +11,8 @@ use PHPUnit\Framework\TestCase;
  * tests/core/fixtures/settings_schedule_parity.json; go/pfb_core/settings and go/pfb_core/schedule pass the same file.
  *   - A case is a config.xml: the settings adapter's read answers the case's `schedule` and the feed projections it holds. The
  *     adapter's own write validation accepts what its read answered. The case's `model` is the frozen record of what
- *     pfb_schedule_runtime_config() computed from it (null: it rejected the config); that function went with the tick (#4614), and
- *     go/pfb_core/schedule replays the model alone, from the config and from the projections.
+ *     pfb_schedule_runtime_config() computed from the configuration before its groups were converted (null: it rejected the config), with each
+ *     entry under its feed's ID (issue #6119); that function went with the tick (#4614), and go/pfb_core/schedule builds the same model.
  *   - A refused row is hostile input: the adapter's write validation refuses it, naming `field`.
  */
 #[CoversFunction('pfb_core_settings_backend')]
@@ -20,7 +20,6 @@ use PHPUnit\Framework\TestCase;
 final class CoreSettingsScheduleParityTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_schedule_parity.json';
-	private const SECTIONS = ['ipv4' => 'pfblockernglistsv4', 'ipv6' => 'pfblockernglistsv6', 'dnsbl' => 'pfblockerngdnsbl'];
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -66,12 +65,12 @@ final class CoreSettingsScheduleParityTest extends TestCase
 		return $rows;
 	}
 
-	/** config.xml as the case holds it: General's keys, the three group sections, the Blacklist. @param array<string, mixed> $config */
+	/** config.xml as the case holds it: General's keys, the sections of the feeds and groups, the Blacklist. @param array<string, mixed> $config */
 	private static function arrange(array $config): void
 	{
 		$paths = ['gen' => 'installedpackages/pfblockerng/config/0', 'blacklist' => 'installedpackages/pfblockerngblacklist'];
 		foreach ($config as $key => $value) {
-			config_set_path($paths[$key] ?? 'installedpackages/' . self::SECTIONS[$key] . '/config', $value);
+			config_set_path($paths[$key] ?? "installedpackages/{$key}/config", $value);
 		}
 	}
 
@@ -91,8 +90,7 @@ final class CoreSettingsScheduleParityTest extends TestCase
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
-		foreach (['group-id-without-family', 'group-id-unknown-family', 'group-id-name-with-dash', 'group-id-name-with-space', 'provider-id-zero',
-			'provider-id-comma', 'provider-id-empty', 'provider-categories-markup', 'weekday-zero', 'weekday-eight', 'hour-24', 'minute-60',
+		foreach (['provider-id-zero', 'provider-id-comma', 'provider-id-empty', 'weekday-zero', 'weekday-eight', 'hour-24', 'minute-60',
 			'minute-negative', 'minute-20', 'scheduled-updates-string', 'provider-username-line-break', 'provider-password-line-break',
 			'provider-password-tab', 'provider-username-bom'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
@@ -120,18 +118,15 @@ final class CoreSettingsScheduleParityTest extends TestCase
 	#[DataProvider('refused')]
 	public function testTheAdaptersWriteValidationRefusesTheFixturesHostileInputNamingTheField(array $row): void
 	{
-		// A group Good and a provider ut1 exist: the refusal is the value's, not an id that names nothing
-		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'Good', 'action' => 'Disabled', 'cron' => 'Never']]);
-		config_set_path('installedpackages/pfblockerngblacklist', ['item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'selected' => 'adult']]]);
-		$schedule = array_merge(['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'groups' => [], 'categoryUpdates' => FALSE,
+		// A provider ut1 exists: the refusal is the value's, not an id that names nothing
+		config_set_path('installedpackages/pfblockerngblacklist', ['item' => [['xml' => 'ut1', 'title' => 'UT1', 'feed' => 'https://example.org/ut1']]]);
+		$schedule = array_merge(['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'categoryUpdates' => FALSE,
 			'categoryFrequency' => 'Never', 'categoryProviders' => []], $row['schedule']);
-		$group = ['override' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0];
-		$provider = ['selected' => FALSE, 'categories' => '', 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'username' => '', 'password' => ''];
-		$schedule['groups'] = array_map(static fn(array $g): array => $g + $group, $schedule['groups']);
+		$provider = ['selected' => FALSE, 'title' => 'UT1', 'feed' => 'https://example.org/ut1', 'username' => '', 'password' => ''];
 		$schedule['categoryProviders'] = array_map(static fn(array $p): array => $p + $provider, $schedule['categoryProviders']);
 		$ingest = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_ingest_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$ingest['requireConverterScripts'] = FALSE;	// issue #5136: absent is off on pfSense, where Core's default is on
-		$settings = ['dns' => pfb_core_dns_settings(), 'feeds/ipv4' => ['groups' => []], 'feeds/ipv6' => ['groups' => []], 'feeds/dnsbl' => ['groups' => []], 'schedule' => $schedule,
+		$settings = ['dns' => pfb_core_dns_settings(), 'feeds/ipv4' => ['feeds' => [], 'groups' => []], 'feeds/ipv6' => ['feeds' => [], 'groups' => []], 'feeds/dnsbl' => ['feeds' => [], 'groups' => []], 'schedule' => $schedule,
 			'ingest' => $ingest, 'maintenance' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_maintenance_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
 			'policy/ip' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_ip_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
 			'feeds/geoip' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_feeds_geoip_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],

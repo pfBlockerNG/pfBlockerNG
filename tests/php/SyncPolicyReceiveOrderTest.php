@@ -59,8 +59,8 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 	private static function alpha(string $action): array
 	{
 		return [
-			'aliasname' => 'Alpha', 'action' => $action, 'cron' => 'EveryDay', 'srcint' => 'LOCAL-SENTINEL-srcint',
-			'row' => [0 => ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/Alpha', 'header' => 'HdrAlpha']],
+			'aliasname' => 'Alpha', 'action' => $action, 'cron' => 'EveryDay', 'agateway_in' => 'LOCAL-SENTINEL-gw',
+			'item' => [0 => ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL']],
 		];
 	}
 
@@ -68,9 +68,9 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 	{
 		$GLOBALS['config'] = ['installedpackages' => [
 			'pfblockerng'        => ['config' => [0 => ['pfb_schedule_hour' => '7']]],
-			'pfblockernglistsv4' => ['config' => [0 => self::alpha('Deny_Inbound')]],
+			'pfblockernggroupsv4' => ['config' => [0 => self::alpha('Deny_Inbound')]],
 			'pfblockerngsync'    => ['config' => [0 => [
-				'varsynconchanges' => 'manual', 'varsynctimeout' => '5', 'syncscope' => 'policy',
+				'varsynconchanges' => 'manual', 'varsynctimeout' => '5', 'syncscope' => PFB_SYNC_POLICY,
 				'row' => [0 => [
 					'varsyncdestinenable' => 'on', 'varsyncipaddress' => '192.0.2.10', 'varsyncport' => '443',
 					'varsyncprotocol' => 'https', 'varsyncusername' => 'admin', 'varsyncpassword' => 'target-pass',
@@ -83,7 +83,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 	private function receive(array $sections): array
 	{
 		$result = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $sections + [
-			'pfblockerngsync' => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync' => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		]]);
 		foreach ($result as $path => $value) {
 			if ($path !== 'xmlrpc_recv_result') {
@@ -97,7 +97,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 	public function testPendingMarkerExistsBeforeCoreIsTold(): void
 	{
 		$this->seedNode();
-		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
+		$this->receive(['pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
 		$marker = $GLOBALS['pfb']['pending_marker'];
 		$this->assertFileDoesNotExist($marker, 'before-state: the receive itself marks nothing');
 
@@ -134,7 +134,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 		$this->seedNode();
 		// Given a receive that left Resolver addresses on with an automatic IPv4 VIP that no VIP row backs yet
-		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
+		$this->receive(['pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
 		PfbConfig::write('gen/pfb_dns_listen_vip', 'on');
 		PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');
 		PfbConfig::write('gen/pfb_dns_listen_auto4', '172.16.53.53');
@@ -168,7 +168,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 	public function testTheResolverHookIsNamedWhenCoreIsToldOfAReceivedPfbDnsSwitch(): void
 	{
 		$this->seedNode();
-		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
+		$this->receive(['pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
 		// Given a receive that turned pfB-DNS on over a running Resolver, in a request that never read the settings into $pfb
 		config_set_path('unbound/enable', '');
 		PfbConfig::write('gen/enable_cb', 'on');
@@ -197,7 +197,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 	public function testSuppressedManualSyncReturnsBeforeTheBanner(): void
 	{
 		$this->seedNode();
-		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
+		$this->receive(['pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
 		$this->assertTrue(pfb_sync_receive_suppressed(), 'before-state: the received policy suppresses the send');
 
 		pfblockerng_sync_on_changes();

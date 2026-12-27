@@ -123,12 +123,12 @@ func TestRestartReconcilesRetainedCompletionBeforeTheNextTick(t *testing.T) {
 	c, f := startUpdateCore(t)
 	t.Cleanup(f.release)
 	c.initialize()
-	f.result(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"},"attempted":["ipv4:Feed1_v4"]}`)
+	f.result(`{"version":1,"outcomes":{"` + feed1 + `":"success"},"attempted":["` + feed1 + `"]}`)
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"terminal-1","trigger":"retry"}`), http.StatusOK, `{}`)
 	c.waitLog("", "update program started")
 
 	statePath := filepath.Join(c.state, "schedule_state.json")
-	pending := readScheduleState(t, statePath)["ipv4:Feed1_v4"].PendingOccurrence
+	pending := readScheduleState(t, statePath)[feed1].PendingOccurrence
 	if pending == nil {
 		t.Fatal("retry admission did not persist the feed occurrence")
 	}
@@ -152,7 +152,7 @@ func TestRestartReconcilesRetainedCompletionBeforeTheNextTick(t *testing.T) {
 		view.Update.FinishedAt == nil || *view.Update.FinishedAt != *terminal.FinishedAt || view.Update.Result != "success" {
 		t.Errorf("GetUpdate after terminal restart = %+v, want retained success at %d", view, *terminal.FinishedAt)
 	}
-	item := readScheduleState(t, statePath)["ipv4:Feed1_v4"]
+	item := readScheduleState(t, statePath)[feed1]
 	if item.PendingOccurrence != nil || item.LastCompletedOccurrence == nil || *item.LastCompletedOccurrence != *pending ||
 		item.LastSuccessfulCheck == nil || *item.LastSuccessfulCheck != *terminal.FinishedAt {
 		t.Errorf("schedule state before any tick = %+v, want retained occurrence %d settled at %d", item, *pending, *terminal.FinishedAt)
@@ -181,7 +181,7 @@ func TestRestartFailsClosedOnMalformedUnsettledReceipt(t *testing.T) {
 			}
 			statePath := filepath.Join(stateDir, "schedule_state.json")
 			const occurrence = int64(1700000000)
-			if err := os.WriteFile(statePath, []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":{"pending_occurrence":1700000000}}}`), 0o600); err != nil {
+			if err := os.WriteFile(statePath, []byte(`{"schema":1,"items":{"`+feed1+`":{"pending_occurrence":1700000000}}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			logPath := filepath.Join(stateDir, "update.log")
@@ -198,7 +198,7 @@ func TestRestartFailsClosedOnMalformedUnsettledReceipt(t *testing.T) {
 
 			wantError(t, core.post("GetUpdate", `{}`), http.StatusServiceUnavailable, codeUnavailable)
 			wantError(t, core.post("StartUpdate", `{"requestId":"malformed","trigger":"apply"}`), http.StatusServiceUnavailable, codeUnavailable)
-			item := readScheduleState(t, statePath)["ipv4:Feed1_v4"]
+			item := readScheduleState(t, statePath)[feed1]
 			if item.PendingOccurrence == nil || *item.PendingOccurrence != occurrence {
 				t.Errorf("malformed receipt discarded pending work: %+v", item)
 			}

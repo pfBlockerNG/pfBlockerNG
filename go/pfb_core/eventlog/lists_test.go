@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -263,7 +264,7 @@ func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
 	for _, c := range []struct{ what, list, feed, addr, want string }{
 		{"a feed's group", "pfB_X_v4", "Was_v4", "192.0.2.1", "pfB_A_v4"},
-		{"a Custom List's group", "pfB_X_v4", "Was_v4", "192.0.2.2", "pfB_A_v4"},
+		{"a Custom Source's group", "pfB_X_v4", "Was_v4", "192.0.2.2", "pfB_A_v4"},
 		{"a feed named like a continent's list", "pfB_X_v4", "Was_v4", "192.0.2.3", "pfB_Z_v4"},
 		{"DNSBLIP", "pfB_X_v4", "Was_v4", "192.0.2.4", "pfB_DNSBLIP_v4"},
 		{"a list no alias was published from", "pfB_X_v4", "Was_v4", "192.0.2.5", ""},
@@ -318,7 +319,8 @@ func TestAFeedInTwoGroupsIsNamedWithoutTheGroup(t *testing.T) {
 		"deny/A.A1_v4.txt":    {"192.0.2.1", "198.51.100.0/24"},
 		"deny/A.Mine_v4.txt":  {"198.51.100.7"},
 		"deny/B.A1_v4.txt":    {"192.0.2.2", "198.51.100.0/25", "203.0.113.0/24"},
-		"ip_lists.groups":     {`{"pfB_A_v4": ["deny/A.A1_v4", "deny/A.Mine_v4 typed"], "pfB_B_v4": ["deny/B.A1_v4"]}`},
+		"deny/B.Names_v4.txt": {"203.0.113.7"},
+		"ip_lists.groups":     {`{"pfB_A_v4": ["deny/A.A1_v4", "deny/A.Mine_v4 typed"], "pfB_B_v4": ["deny/B.A1_v4", "deny/B.Names_v4 resolved"]}`},
 		"ip_lists.reputation": {`{"pfB_A_v4": {"networks": ["198.51.100.0/24", "203.0.113.0/24"], "entries": {"A.A1_v4": ["198.51.100.7", "198.51.100.8"]}}, "pfB_B_v4": {"networks": ["203.0.113.0/24"], "entries": {"B.A1_v4": ["203.0.113.9"]}}}`},
 	})
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
@@ -331,6 +333,7 @@ func TestAFeedInTwoGroupsIsNamedWithoutTheGroup(t *testing.T) {
 		{"pfB_B_v4", "198.51.100.8", Current{Feed: "A1_v4", Entry: "198.51.100.0/25", Alias: "pfB_B_v4"}},
 		{"pfB_A_v4", "198.51.100.7", Current{Feed: "A1_v4", Entry: "198.51.100.7", Alias: "pfB_A_v4", Reputation: "198.51.100.0/24", Custom: true}},
 		{"pfB_A_v4", "198.51.100.8", Current{Feed: "A1_v4", Entry: "198.51.100.8", Alias: "pfB_A_v4", Reputation: "198.51.100.0/24"}},
+		{"pfB_B_v4", "203.0.113.7", Current{Feed: "Reputation", Entry: "203.0.113.0/24", Alias: "pfB_B_v4", Reputation: "203.0.113.0/24", Custom: true}},
 		{"pfB_Deny_Aggregated_v4", "203.0.113.9", Current{Feed: "A1_v4", Entry: "203.0.113.9", Alias: "pfB_B_v4", Reputation: "203.0.113.0/24"}},
 	} {
 		row := Logged{Action: firewall.Block, List: c.list, Feed: "Was_v4", Entry: c.addr, Address: netip.MustParseAddr(c.addr)}
@@ -345,5 +348,10 @@ func TestAFeedInTwoGroupsIsNamedWithoutTheGroup(t *testing.T) {
 	holders, _, whole := l.Holders("deny", "pfB_B_v4", netip.MustParseAddr("192.0.2.2"))
 	if len(holders) != 1 || holders[0].Feed != "A1_v4" || !whole {
 		t.Errorf("the lists of B that hold 192.0.2.2 = %+v (whole: %t), want A1_v4", holders, whole)
+	}
+	for table, want := range map[string]Holder{"pfB_A_v4": {Feed: "Mine_v4", Entry: "198.51.100.7", Mark: Typed}, "pfB_B_v4": {Feed: "Names_v4", Entry: "203.0.113.7", Mark: Resolved}} {
+		if holders, _, _ := l.Holders("deny", table, netip.MustParseAddr(want.Entry)); !slices.Contains(holders, want) {
+			t.Errorf("the lists of %s that hold %s = %+v, want %+v of them", table, want.Entry, holders, want)
+		}
 	}
 }

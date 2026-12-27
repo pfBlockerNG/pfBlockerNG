@@ -22,7 +22,7 @@ func TestAFailedDownloadIsCountedThoughTheUpdateFailsLater(t *testing.T) {
 	if _, err := fx.run(t, manual()); err == nil {
 		t.Fatal("the Update succeeded, want the apply's refusal")
 	}
-	if got := readUpdaterState(fx.state).Failures["A_v4"]; got != 1 {
+	if got := fx.record().Failures["ipv4:A_v4"]; got != 1 {
 		t.Errorf("A_v4's failed downloads = %d, want 1", got)
 	}
 }
@@ -43,23 +43,22 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 	if _, err := fx.runLoop(t, loop, manual()); err != nil {
 		t.Fatal(err)
 	}
-	if got := readUpdaterState(fx.state).Failures; len(got) != 0 {
+	if got := fx.record().Failures; len(got) != 0 {
 		t.Errorf("failed downloads %v, want none: every transfer succeeded", got)
 	}
 }
 
 // GIVEN feeds never published, one with a pre-script that cannot run
 // WHEN the scheduler names that one
-// THEN a missing script completes their occurrence, as a missing credential set does (#4381): else each quarter hour downloads them
-// and notifies the user again. One that runs and fails leaves it pending, for the retry. The next apply with a script that works
+// THEN its occurrence is completed, as its source answered: else each quarter hour downloads it and notifies the user again. The next apply with a script that works
 // builds the feed.
-func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
+func TestAPreScriptThatDoesNotRunCompletesTheOccurrence(t *testing.T) {
 	for _, c := range []struct {
-		name, want string
-		open       []string
+		name string
+		open []string
 	}{
-		{"ip_pre_gone.sh", "retry-cap-reached", []string{"feed/ipv4:A_v4 script list_script_refused 0", "feed/ipv4:A_v4 script script_failed 0"}},
-		{"ip_pre_fails.sh", "", []string{"feed/ipv4:A_v4 script script_failed 0"}},
+		{"ip_pre_gone.sh", []string{"feed/ipv4:A_v4 script list_script_refused 0", "feed/ipv4:A_v4 script script_failed 0"}},
+		{"ip_pre_fails.sh", []string{"feed/ipv4:A_v4 script script_failed 0"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -74,8 +73,8 @@ func TestAMissingPreScriptCompletesTheOccurrence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := res.Outcomes["ipv4:A_v4"]; got != c.want {
-				t.Errorf("outcome %q of %v, want %q", got, res.Outcomes, c.want)
+			if got := res.Outcomes["ipv4:A_v4"]; got != "success" {
+				t.Errorf("outcome %q of %v, want success", got, res.Outcomes)
 			}
 			wantOpen(t, fx, "after the Update", c.open...)
 			script(t, filepath.Join(scripts, c.name), `cat "$1"`)
@@ -124,22 +123,23 @@ func TestTheRetryCapsDayIsTheSchedulersLocalDay(t *testing.T) {
 	t.Cleanup(func() { loopNow = prev })
 	now := time.Date(2026, 11, 23, 5, 0, 0, 0, time.UTC) // 19:00 on 23 November in Kiritimati
 	loopNow = func() time.Time { return now }
-	named := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
-	for i, want := range []string{"", "retry-cap-reached"} {
-		res, err := fx.runLoop(t, loop, named)
-		if err != nil {
+	owed := func() bool {
+		t.Helper()
+		u := fx.updater(t, Request{Trigger: "retry"})
+		if err := u.snapshot(); err != nil {
 			t.Fatal(err)
 		}
-		if got := res.Outcomes["ipv4:A_v4"]; got != want {
-			t.Fatalf("Update %d on the first local day: A's outcome %q, want %q", i+1, got, want)
-		}
+		u.lock.Close()
+		return DownloadMissing(fx.state, loop, u.settings)
 	}
-	now = time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC) // 02:00 on 24 November in Kiritimati, same UTC day
-	res, err := fx.runLoop(t, loop, named)
-	if err != nil {
+	if _, err := fx.runLoop(t, loop, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "ipv4:B_v4", "dnsbl:D"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := res.Outcomes["ipv4:A_v4"]; got == "retry-cap-reached" {
+	if owed() {
+		t.Error("the first local day: A is tried again past the cap")
+	}
+	now = time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC) // 02:00 on 24 November in Kiritimati, same UTC day
+	if !owed() {
 		t.Error("the next local day: A is still past the cap, want the count to start again at local midnight")
 	}
 }

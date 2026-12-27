@@ -62,7 +62,9 @@ def _pair_on_the_branch_build_at_baseline(ha_pair: HaPair, baseline: hp.Baseline
 
 @pytest.mark.parametrize("variant", ["checked", "unchecked"])
 @pytest.mark.timeout(900)  # four package swaps, two update passes and two syslog windows exceed the 30 s default
-def test_upgrade_from_previous_build_keeps_legacy_sync(ha_pair: HaPair, prev_pkg: Path, variant: str) -> None:
+def test_upgrade_from_previous_build_keeps_legacy_sync(
+    ha_pair: HaPair, baseline: hp.Baseline, prev_pkg: Path, variant: str
+) -> None:
     """Upgrading both nodes turns the legacy checkbox into ``syncscope`` and changes nothing A sends or B stores."""
     a, b = ha_pair.primary, ha_pair.secondary
     branch = Path(os.environ["SMOKE_PKG"])
@@ -74,6 +76,7 @@ def test_upgrade_from_previous_build_keeps_legacy_sync(ha_pair: HaPair, prev_pkg
     for node, vm in (("A", a), ("B", b)):
         hv.install_build(vm, prev_pkg, "previous", node=node, phase="before the upgrade")
         registry[node, "previous"] = hv.registry_paths(vm)
+        hv.seed_former_lists(vm, node, baseline.gateway if node == "A" else "default")
     hp.set_leaves(
         a,
         {hp.SYNC: hv.legacy_sync_section("manual", toggle=toggle, password=password)},
@@ -134,10 +137,15 @@ def test_upgrade_from_previous_build_keeps_legacy_sync(ha_pair: HaPair, prev_pkg
         )
     a_up, b_up = hv.pfb_sections(a), hv.pfb_sections(b)
     for node, before, after in (("A", a_legacy, a_up), ("B", b_legacy, b_up)):
-        moved = hp.diff_leaves(hv.flatten_sections(before), hv.flatten_sections(after))
+        moved = hp.diff_leaves(
+            hv.flatten_sections(hv.without_lists(before)), hv.flatten_sections(hv.without_lists(after))
+        )
         delta = hv.without_registry_moves(moved, registry[node, "previous"], registry[node, "branch"])
         assert delta == hv.migration_delta(toggle, scope), (
             f"{node}: the upgrade must only turn the checkbox into syncscope and follow the registries; moved: {moved}"
+        )
+        assert hv.group_names(after) == hv.group_names(before) != [] and not any(map(after.get, hv.FORMER_LISTS)), (
+            f"{node}: the upgrade must convert the groups to shared feeds: {sorted(after)}"
         )
         hv.evidence("upgrade-delta", variant=variant, node=node, moved=moved, unexplained=delta)
 
@@ -174,8 +182,8 @@ def test_upgrade_from_previous_build_keeps_legacy_sync(ha_pair: HaPair, prev_pkg
     )
     kept = hv.without_registry_moves(
         hp.diff_leaves(
-            hv.flatten_sections({name: b_legacy.get(name) for name in payload}),
-            hv.flatten_sections({name: b_new.get(name) for name in payload}),
+            hv.flatten_sections(hv.without_lists({name: b_legacy.get(name) for name in payload})),
+            hv.flatten_sections(hv.without_lists({name: b_new.get(name) for name in payload})),
         ),
         registry["B", "previous"],
         registry["B", "branch"],
@@ -218,7 +226,7 @@ def test_new_policy_sender_leaves_previous_receiver_untouched(
     # Given A (branch) sends its policy scope and B runs the previous build, with a policy A has and B lacks.
     hv.install_build(b, prev_pkg, "previous", node="B", phase="receiver on the previous build")
     hv.announce(a, "A", "sender on the branch build")
-    hp.configure_sender(ha_pair, transport, scope="policy")
+    hp.configure_sender(ha_pair, transport, scope=hp.SYNC_POLICY)
     hp.set_leaves(a, {WHITELIST: WHITELIST_A}, "pfBlockerNG smoke: policy edit on A")
     a_state = hp.node_state(a)
     b_policy = hp.read_leaves(b, list(a_state.projection))
@@ -278,7 +286,7 @@ def test_new_policy_sender_leaves_previous_receiver_untouched(
 @pytest.mark.parametrize("transport", hp.TRANSPORTS)
 @pytest.mark.timeout(900)  # a package swap, a full update pass or core HA sync, and the drains exceed the 30 s default
 def test_previous_sender_keeps_legacy_semantics_on_new_receiver(
-    ha_pair: HaPair, prev_pkg: Path, transport: hp.Transport
+    ha_pair: HaPair, baseline: hp.Baseline, prev_pkg: Path, transport: hp.Transport
 ) -> None:
     """A previous-build sender's legacy sync lands on a branch-build receiver exactly as it does on a previous one."""
     a, b = ha_pair.primary, ha_pair.secondary
@@ -286,6 +294,7 @@ def test_previous_sender_keeps_legacy_semantics_on_new_receiver(
 
     # Given A runs the previous build with the unchecked legacy box, B the branch build.
     hv.install_build(a, prev_pkg, "previous", node="A", phase="sender on the previous build")
+    hv.seed_former_lists(a, "A", baseline.gateway)
     hv.announce(b, "B", "receiver on the branch build")
     b_start = hv.pfb_sections(b)  # B as it was before A sent anything
     hp.set_leaves(
@@ -322,7 +331,10 @@ def test_previous_sender_keeps_legacy_semantics_on_new_receiver(
         assert calls == [], f"in automatic mode core sends; the previous build made calls of its own: {calls}"
         merged = {name: hv.legacy_auto_merge(b_start.get(name), a_sent[name]) for name in payload}
     expected = {**b_start, **merged}
-    hv.assert_sections(hv.pfb_sections(b), expected, f"B after a legacy {transport} sync")
+    stored = hv.pfb_sections(b)
+    hv.assert_sections(hv.without_lists(stored), hv.without_lists(expected), f"B after a legacy {transport} sync")
+    # B converts the lists when Core next reads the settings: only the names say that they arrived, in either form.
+    assert hv.group_names(stored) == hv.group_names(a_sent) != [], f"B's groups: {hv.group_names(stored)}"
     # Legacy receives record nothing and apply nothing; asserted after a drain, never before.
     assert hp.in_flight(b) == [], f"B has an apply in flight after a legacy receive: {hp.in_flight(b)}"
     hp.settle(b)

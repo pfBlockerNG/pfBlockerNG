@@ -14,7 +14,16 @@ import pytest
 
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render, input_errors_block
-from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
+from .test_category_edit import (
+    CFG_DNSBL,
+    _del_rowid,
+    _dnsbl_payload,
+    _drop_feeds,
+    _free_rowid,
+    _post_form,
+    _stored,
+    new_source,
+)
 from .test_dnsbl_follows_pfb_dns import _plain_text
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .webui import WebUI, looks_like_login_page, scrape_form_fields
@@ -202,21 +211,22 @@ def test_readonly_dns_forms_refuse_save_and_redisplay_submitted_values(
             _delete_scoped_user(vm, username, original_nextuid)
 
 
-def test_readonly_group_save_of_a_custom_list_writes_no_marker(
+def test_readonly_group_save_of_a_custom_source_writes_no_marker(
     smoke_vm: SmokeVM, deployed_vm: SmokeVM, webgui_protocol: str, webui: WebUI
 ) -> None:
     """Issue #3999: a refused save stores nothing. Issue #4450: no save writes a rebuild marker in Core's list folder.
 
-    Given: a stored DNSBL group with no custom list, and an operator whose saves pfSense's write_config() refuses
-    When:  the operator saves the group with a custom list, then an administrator saves the same
-    Then:  the refused save stores nothing; the written save stores the list; neither leaves a rebuild marker
-           (Core rebuilds the custom list from the settings on the next Update)
+    Given: a stored DNSBL group without a source, and an operator whose saves pfSense's write_config() refuses
+    When:  the operator saves the group with a new Custom Source, then an administrator saves the same
+    Then:  the refused save stores nothing; the written save stores the source; neither leaves a rebuild marker
+           (Core rebuilds the source from the settings on the next Update)
     """
     vm = smoke_vm
     username = f"pfbro{uuid.uuid4().hex[:10]}"
     password = uuid.uuid4().hex
     name = f"ro{uuid.uuid4().hex[:8]}"
     marker = f"{_dnsbl_folder(vm)}/{name}_custom.update"
+    source = new_source("example.com", f"{name}_custom")
     rowid = _free_rowid(vm, CFG_DNSBL)
     original_nextuid = helpers.config_get(vm, "system/nextuid")
     created = False
@@ -231,18 +241,19 @@ def test_readonly_group_save_of_a_custom_list_writes_no_marker(
 
         _post_form(
             scoped,
-            _dnsbl_payload(rowid, name, custom="example.com"),
-            expect_rejection="the configuration could not be written",
+            _dnsbl_payload(rowid, name) | source,
+            expect_rejection="The configuration could not be written, so nothing was saved.",
         )
-        assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/custom") == "", "the refused save stores no custom list"
-        assert _marker_absent(vm, marker), "a custom list that was never stored must not be rebuilt"
+        assert not _stored(vm, f"{CFG_DNSBL}/{rowid}/item"), "the refused save stores no Custom Source"
+        assert _marker_absent(vm, marker), "a source that was never stored must not be rebuilt"
 
-        _post_form(webui, _dnsbl_payload(rowid, name, custom="example.com"))
-        assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/custom") != "", "the administrator's save stores the list"
+        _post_form(webui, _dnsbl_payload(rowid, name) | source)
+        assert helpers.stored_feed(vm, "dnsbl", f"{name}_custom")["text"], "the administrator's save stores the source"
         assert _marker_absent(vm, marker), "and writes no marker in Core's list folder"
     finally:
         vm.ssh("/bin/rm", "-f", marker)
         _del_rowid(vm, CFG_DNSBL, rowid)
+        _drop_feeds(vm, "dnsbl", f"{name}_custom")
         if created:
             _delete_scoped_user(vm, username, original_nextuid)
 

@@ -3,7 +3,7 @@
 Three unescaped sinks echoed attacker-influenceable log/feed data straight into
 HTML/JS: the DNSBL stats table ``<td>``/filter-button attrs + the stats pie
 chart's inline ``<script>`` JSON (both in ``pfblockerng_alerts.php``), and the
-Feeds page's Custom Feeds URL column (``pfblockerng_feeds.php``). Each is fixed
+Feeds page's address column (``pfblockerng_feeds.php``). Each is fixed
 by encoding the raw value once at its ingress -- ``pfb_hsc``/``htmlspecialchars``
 for HTML context, ``pfb_js_string()`` (JSON_HEX_* + JSON_INVALID_UTF8_SUBSTITUTE)
 for the inline-script JS-string context -- never double-escaping the pre-existing
@@ -280,15 +280,15 @@ def test_alerts_dnsbl_stat_substitutes_invalid_utf8_byte(
 
 
 # --------------------------------------------------------------------------- #
-# Feeds page: the Custom Feeds table URL column echoes the raw feed URL
-# (issue #1069 defect #4). Seeded directly via the config API -- a row need
-# not match a real predefined feed URL to appear in the Custom Feeds table
-# (``url_compare`` only marks a row ``found`` on an exact URL match).
+# Feeds page: the table of the stored feeds shows each one's name and address
+# (issue #1069 defect #4). Seeded directly via the config API: the feed editor
+# takes no such name or address.
 # --------------------------------------------------------------------------- #
 
-CFG_IPV4_FEEDS = "installedpackages/pfblockernglistsv4/config"
+CFG_IPV4_GROUPS = helpers.CFG_IP_V4_GROUPS
+XSS_FEED_ID = "6119a3f0-1069-4c1e-8a55-5f0c3d2b1a00"
 FEEDS_PAGE_IPV4 = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
-FEEDS_PAGE_MARKERS = ("Pre-defined Feeds", "IPv4 alias name(s):")
+FEEDS_PAGE_MARKERS = ("Your Feeds", "Predefined Feeds")
 
 # Reachable description value whose escaped form placed the old byte cut in
 # the middle of an entity. The edit form accepts and persists this value.
@@ -333,13 +333,15 @@ def _seed_custom_feed_row(
     url: str,
     description: str | None = None,
 ) -> None:
-    """Write one custom-feed alias (unmatched by the predefined catalog) via the config API.
+    """Write a group with one feed of its own via the config API.
 
     Direct ``config_set_path`` + ``write_config`` (not the save form) -- a pure
     render-path seed, mirroring ``test_category_edit.py``'s config-injection
     idiom (``_mk_alias``).
     """
-    row = {"state": "Enabled", "url": url, "header": XSS_FEED_HEADER}
+    feed = {"id": XSS_FEED_ID, "name": XSS_FEED_HEADER, "url": url, "format": "auto", "state": "Enabled"}
+    feeds = helpers._php_str(helpers.CFG_IP_V4_FEEDS)
+    entry = {"kind": "feed", "state": "Enabled", "feed": XSS_FEED_ID}
     description_write = (
         f"config_set_path({helpers._php_str(f'{cfg_root}/{rowid}/description')}, {helpers._php_str(description)});\n"
         if description is not None
@@ -349,7 +351,8 @@ def _seed_custom_feed_row(
         f"config_set_path({helpers._php_str(f'{cfg_root}/{rowid}/aliasname')}, {helpers._php_str(aliasname)});\n"
         f"config_set_path({helpers._php_str(f'{cfg_root}/{rowid}/action')}, {helpers._php_str('Deny_Both')});\n"
         f"{description_write}"
-        f"config_set_path({helpers._php_str(f'{cfg_root}/{rowid}/row/0')}, {helpers._php_kv_array(row)});\n"
+        f"config_set_path({helpers._php_str(f'{cfg_root}/{rowid}/item/0')}, {helpers._php_kv_array(entry)});\n"
+        f"config_set_path({feeds}, [...config_get_path({feeds}, []), {helpers._php_kv_array(feed)}]);\n"
         "write_config('pfBlockerNG smoke: seed XSS feed row');\n"
         "echo 'OK';"
     )
@@ -361,17 +364,17 @@ def _seed_custom_feed_row(
 def test_category_description_truncates_before_html_escaping(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """The reachable long description truncates raw UTF-8 before escaping."""
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_IPV4_FEEDS)
+    rowid = _free_rowid(vm, CFG_IPV4_GROUPS)
     try:
         _seed_custom_feed_row(
             vm,
-            CFG_IPV4_FEEDS,
+            CFG_IPV4_GROUPS,
             rowid,
             "i2039description",
             XSS_FEED_URL,
             CATEGORY_DESCRIPTION,
         )
-        base = f"{CFG_IPV4_FEEDS}/{rowid}"
+        base = f"{CFG_IPV4_GROUPS}/{rowid}"
         got_description = helpers.config_get(vm, f"{base}/description")
         assert got_description == CATEGORY_DESCRIPTION, (
             f"config description mismatch: expected {CATEGORY_DESCRIPTION!r}, got {got_description!r}"
@@ -402,16 +405,16 @@ def test_category_description_truncates_before_html_escaping(webui: WebUI, smoke
 
         assert not failures, "truncation render failures:\n" + "\n".join(f"- {failure}" for failure in failures)
     finally:
-        _del_rowid(vm, CFG_IPV4_FEEDS, rowid)
+        _del_rowid(vm, CFG_IPV4_GROUPS, rowid)
 
 
 def test_category_lists_a_group_without_a_description(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Issues #4382 and #4699: the Groups list shows a group without a description key; PHP logs no null argument."""
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_IPV4_FEEDS)
+    rowid = _free_rowid(vm, CFG_IPV4_GROUPS)
     try:
-        _seed_custom_feed_row(vm, CFG_IPV4_FEEDS, rowid, "i4699nodescr", XSS_FEED_URL)
-        present, _ = helpers.config_get_state(vm, f"{CFG_IPV4_FEEDS}/{rowid}/description")
+        _seed_custom_feed_row(vm, CFG_IPV4_GROUPS, rowid, "i4699nodescr", XSS_FEED_URL)
+        present, _ = helpers.config_get_state(vm, f"{CFG_IPV4_GROUPS}/{rowid}/description")
         assert not present, "before-state: the group has no description key"
 
         guard = PhpErrorLogGuard(vm)
@@ -422,12 +425,15 @@ def test_category_lists_a_group_without_a_description(webui: WebUI, smoke_vm: he
         assert rendered.ok, f"Groups list GET: {rendered.detail}"
         guard.assert_no_growth()
     finally:
-        _del_rowid(vm, CFG_IPV4_FEEDS, rowid)
+        _del_rowid(vm, CFG_IPV4_GROUPS, rowid)
 
 
 def _del_rowid(vm: helpers.SmokeVM, cfg_root: str, rowid: int) -> None:
-    """Delete ``{cfg_root}/{rowid}`` (cleanup of the alias slot this test created)."""
+    """Delete ``{cfg_root}/{rowid}`` and the seeded feed (cleanup of what this test created)."""
+    feeds = helpers._php_str(helpers.CFG_IP_V4_FEEDS)
     snippet = (
+        f"config_set_path({feeds}, array_values(array_filter(config_get_path({feeds}, []), "
+        f"fn($f) => ($f['id'] ?? '') !== '{XSS_FEED_ID}')));\n"
         f"config_del_path({helpers._php_str(f'{cfg_root}/{rowid}')});\n"
         "write_config('pfBlockerNG smoke: drop XSS feed row');\n"
         "echo 'OK';"
@@ -443,9 +449,7 @@ def test_feeds_custom_url_escapes_hostile_input(webui: WebUI, smoke_vm: helpers.
     Scenario:
       Given a custom (non-predefined) IPv4 feed alias whose source URL is
             ``http://a"><script>xss</script>.evil.example/list.txt``.
-      When  GET the Feeds page (IPv4 tab), which lists it in the "Custom
-            Feeds" table (its URL matches no predefined feed, so
-            ``url_compare`` never marks it ``found``).
+      When  GET the Feeds page (IPv4 tab), which lists it among the stored feeds.
       Then  the Tier-A render oracle passes AND the FULLY-encoded URL
             (``http://a&quot;&gt;&lt;script&gt;xss&lt;/script&gt;.evil.example/list.txt``)
             and header appear in the body AND their raw markup never appears,
@@ -453,9 +457,9 @@ def test_feeds_custom_url_escapes_hostile_input(webui: WebUI, smoke_vm: helpers.
             cells alongside issue #1819's exact invalid-byte PHPUnit proof.
     """
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_IPV4_FEEDS)
+    rowid = _free_rowid(vm, CFG_IPV4_GROUPS)
     try:
-        _seed_custom_feed_row(vm, CFG_IPV4_FEEDS, rowid, "xsstestalias", XSS_FEED_URL)
+        _seed_custom_feed_row(vm, CFG_IPV4_GROUPS, rowid, "xsstestalias", XSS_FEED_URL)
 
         resp = webui.get(FEEDS_PAGE_IPV4)
         result = evaluate_render(FEEDS_PAGE_IPV4, resp.status_code, resp.text, FEEDS_PAGE_MARKERS)
@@ -471,15 +475,14 @@ def test_feeds_custom_url_escapes_hostile_input(webui: WebUI, smoke_vm: helpers.
             "the raw URL breakout rendered verbatim in the Feeds page -- an XSS sink regressed"
         )
         assert XSS_FEED_URL_ENCODED in body, (
-            f"the Custom Feeds URL column did not HTML-encode the whole hostile URL (expected {XSS_FEED_URL_ENCODED!r})"
+            f"the address column did not HTML-encode the whole hostile URL (expected {XSS_FEED_URL_ENCODED!r})"
         )
-        assert XSS_FEED_HEADER not in body, "the raw Custom Feeds header rendered verbatim"
+        assert XSS_FEED_HEADER not in body, "the raw feed name rendered verbatim"
         assert XSS_FEED_HEADER_ENCODED in body, (
-            f"the Custom Feeds header column did not HTML-encode the whole hostile header "
-            f"(expected {XSS_FEED_HEADER_ENCODED!r})"
+            f"the feed name column did not HTML-encode the whole hostile header (expected {XSS_FEED_HEADER_ENCODED!r})"
         )
     finally:
-        _del_rowid(vm, CFG_IPV4_FEEDS, rowid)
+        _del_rowid(vm, CFG_IPV4_GROUPS, rowid)
 
 
 def test_feeds_custom_url_javascript_scheme_not_linked(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
@@ -496,9 +499,9 @@ def test_feeds_custom_url_javascript_scheme_not_linked(webui: WebUI, smoke_vm: h
             (issue #1069 -- htmlspecialchars does not neutralise the scheme).
     """
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_IPV4_FEEDS)
+    rowid = _free_rowid(vm, CFG_IPV4_GROUPS)
     try:
-        _seed_custom_feed_row(vm, CFG_IPV4_FEEDS, rowid, "xssjsalias", XSS_FEED_JS_URL)
+        _seed_custom_feed_row(vm, CFG_IPV4_GROUPS, rowid, "xssjsalias", XSS_FEED_JS_URL)
 
         resp = webui.get(FEEDS_PAGE_IPV4)
         result = evaluate_render(FEEDS_PAGE_IPV4, resp.status_code, resp.text, FEEDS_PAGE_MARKERS)
@@ -514,4 +517,4 @@ def test_feeds_custom_url_javascript_scheme_not_linked(webui: WebUI, smoke_vm: h
             "a javascript: feed URL was rendered as a clickable <a href> -- the scheme gate regressed"
         )
     finally:
-        _del_rowid(vm, CFG_IPV4_FEEDS, rowid)
+        _del_rowid(vm, CFG_IPV4_GROUPS, rowid)

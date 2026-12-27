@@ -9,13 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
@@ -280,6 +280,7 @@ func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
 	days(t)
 	fx := newLoopFixture(t)
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = []any{map[string]any{"header": "ZZ", "state": "enabled", "format": "geoip", "url": "ZZ"}}
+	fx.settings["ingest"]["skipFeedLimit"] = 1 // of downloads, which a country is none of
 	fx.useShared(t)
 	fx.mustRun(t, manual())
 	if got := openCodes(t, fx); !slices.Equal(got, []string{"country_not_in_data"}) {
@@ -306,6 +307,9 @@ func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
 	touch(t, data, "93.184.222.1\n")
 	fx.mustRun(t, scheduled())
 	fx.wantMembers(t, "with data", "ip-set/Abuse/ipv4", "93.184.222.1")
+	if got := openCodes(t, fx); len(got) != 0 {
+		t.Errorf("open with data = %q", got)
+	}
 }
 
 // Scenario: the lists of a restart come back without an answer of the source
@@ -378,24 +382,6 @@ func TestASharedFeedWithARefusedScriptSaysSo(t *testing.T) {
 	fx.wantMembers(t, "with a refused script", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
 }
 
-// The settings that shared feeds have are not Production's yet: an Update reads them only where a test says so.
-func TestProductionHasNoSharedFeeds(t *testing.T) {
-	shared := func(s settings.Schema) (ids []string) {
-		for _, p := range s.Projections {
-			if slices.ContainsFunc(p.Fields, func(f settings.Field) bool { return f.Name == "feeds" }) {
-				ids = append(ids, p.ID)
-			}
-		}
-		return ids
-	}
-	if got := shared(settings.Production()); len(got) != 0 {
-		t.Errorf("Production has the shared feeds in %q", got)
-	}
-	if got := shared(sharedProduction()); len(got) != 3 {
-		t.Errorf("the settings of these tests have them in %q alone: this test shows nothing", got)
-	}
-}
-
 // GIVEN a feed whose saved copy is gone, and scheduled updates or scheduled work off
 // THEN no quarter hour downloads it, an Update that an Extra starts neither.
 func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
@@ -426,7 +412,7 @@ func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
 }
 
 // Scenario: the upgrade downloads nothing
-// GIVEN the lists that today's settings made, one feed on Hold, one that fails, sources that changed since, and a move that was cut off
+// GIVEN the files and the record that the version before shared feeds left of an Update, one feed on Hold, one that fails, sources that changed since, and a move that was cut off
 // WHEN the settings have shared feeds, and the platform says which header has which ID, one feed having moved on to a third
 // THEN the next apply serves the same lists from the copies, under the new names alone, and the failure is open since it began; and an Update
 // after a restart of the box still puts those lists back.
@@ -441,6 +427,7 @@ func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
 	for _, f := range []string{"A", "B", "D"} {
 		touch(t, filepath.Join(fx.src, f+".txt"), "93.184.250.1\nchanged.example\n")
 	}
+	fx.asEarlier(t, map[string]string{feedID("ipv4", "A"): "A_v4", feedID("ipv4", "B"): "B_v4", feedID("ipv4", "Lost"): "Lost_v4", feedID("dnsbl", "D"): "D"})
 	original := filepath.Join(fx.db, "original")
 	const before = "0f5e2c1a-1111-4111-8111-111111111111"
 	if err := os.Rename(filepath.Join(original, "B_v4.parsed.ip"), filepath.Join(original, feedID("ipv4", "B")+".parsed.ip")); err != nil {
@@ -490,6 +477,64 @@ func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("after the restart:\n got  %v\n want %v", got, want)
+	}
+}
+
+// Scenario: a box with a RAM disk restarts during the upgrade
+// GIVEN the kept lists of the version before shared feeds and nothing else, as their folders are empty and their sources gone
+// WHEN the settings have shared feeds THEN the first apply serves those lists.
+func TestTheUpgradeTakesTheKeptListsAfterARestart(t *testing.T) {
+	fx := newLoopFixture(t)
+	must(t, fx, manual(), 1000, false)
+	fx.asEarlier(t, map[string]string{feedID("ipv4", "A"): "A_v4", feedID("ipv4", "B"): "B_v4", feedID("dnsbl", "D"): "D"})
+	for _, dir := range []string{"original", "dnsbl", "deny"} {
+		if err := os.RemoveAll(filepath.Join(fx.db, dir)); err != nil {
+			t.Fatal(err)
+		}
+		mkdirs(t, filepath.Join(fx.db, dir))
+	}
+	lose(t, filepath.Join(fx.src, "A.txt"), filepath.Join(fx.src, "B.txt"), filepath.Join(fx.src, "D.txt"))
+	fx.useShared(t)
+	fx.moved(t, map[string]any{"dnsbl": [][]string{{"D", feedID("dnsbl", "D")}}, "ipv4": [][]string{{"A", feedID("ipv4", "A")}, {"B", feedID("ipv4", "B")}}})
+	must(t, fx, Request{Trigger: "apply"}, 2000, false)
+	fx.wantMembers(t, "after the restart", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+	if got := storeMembers(t, fx.storeOf(), "dnsbl/feed-D"); !slices.Equal(got, []string{"ads.example"}) {
+		t.Errorf("the DNSBL feed has %q, want its kept list", got)
+	}
+}
+
+// asEarlier gives the files and the record of an Update the names of the version before shared feeds: names has that of each ID.
+func (fx *loopFixture) asEarlier(t *testing.T, names map[string]string) {
+	t.Helper()
+	moved := 0
+	for _, dir := range []string{filepath.Join(fx.db, "original"), filepath.Join(fx.db, "dnsbl"), filepath.Join(fx.state, KeptListsDir, "ip"),
+		filepath.Join(fx.state, KeptListsDir, "dnsbl"), filepath.Join(fx.db, "deny")} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			stem, suffix, _ := strings.Cut(e.Name(), ".")
+			name := names[stem] + "." + suffix
+			if names[stem] == "" {
+				if name = suffix; filepath.Base(dir) != "deny" || !strings.Contains(suffix, ".") { // <group>.<name>.txt
+					continue
+				}
+			}
+			if err := os.Rename(filepath.Join(dir, e.Name()), filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+			moved++
+		}
+	}
+	record := filepath.Join(fx.state, updaterStateName)
+	text := readOr(t, record)
+	for id, name := range names {
+		text = strings.ReplaceAll(text, ":"+id, ":"+name)
+	}
+	touch(t, record, text)
+	if moved < 20 || regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-`).MatchString(text) {
+		t.Fatalf("%d files have the names of before, and the record is %s", moved, text)
 	}
 }
 
@@ -592,7 +637,7 @@ func TestTheUpgradeTakesPHPsCopies(t *testing.T) {
 	}
 }
 
-// GIVEN a Custom List with an open failure WHEN the upgrade makes a Custom Source of it THEN the failure is that source's, open since it began.
+// GIVEN a Custom Source with an open failure WHEN the upgrade makes a Custom Source of it THEN the failure is that source's, open since it began.
 func TestTheFailureOfACustomListMovesToItsCustomSource(t *testing.T) {
 	const id = "0f5e2c1a-1111-4111-8111-111111111111"
 	for kind, header := range map[string]string{"ipv4": "G_custom", "ipv6": "G_custom", "dnsbl": "G_custom"} {

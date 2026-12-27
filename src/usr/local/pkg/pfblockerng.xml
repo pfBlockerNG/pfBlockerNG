@@ -101,7 +101,7 @@
 		// environment when the firewall reboots before its boot has ended.
 		$pfb_install = ($pfb['hook_lifecycle'] ?? '') === 'install';
 		$pfb_resync_tick = $pfb_install ? static function (): void { usleep(PFB_RESYNC_START_TICK_US); } : NULL;
-		// issue #5173: an install or upgrade removes the AWS shell pre-scripts 3.3 and 4.0 shipped; lists that name one get its .star script
+		// issue #5173: an install or upgrade removes the AWS shell pre-scripts 3.3 and 4.0 shipped
 		if ($pfb_install) {
 			pfb_list_scripts_star_retire();
 		}

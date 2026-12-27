@@ -23,7 +23,7 @@ func TestTheConverterScriptSettingTakesEffectAtTheNextUpdate(t *testing.T) {
 		fx.settings["ingest"]["requireConverterScripts"] = on
 		fx.reply(t)
 	}
-	list := filepath.Join(fx.db, "original", "A_v4.parsed.ip")
+	list := fx.file("original", "A_v4.parsed.ip")
 	wantList := func(when, want string) {
 		t.Helper()
 		if got := readOr(t, list); got != want {
@@ -34,7 +34,7 @@ func TestTheConverterScriptSettingTakesEffectAtTheNextUpdate(t *testing.T) {
 	update(1000)
 	wantOpen(t, fx, "on, as no setting says otherwise", open+"1000")
 	wantList("on", "93.184.216.1\n")
-	failures, err := ReadFailures(fx.state)
+	failures, err := fx.failures()
 	if err != nil || len(failures) != 1 || !strings.Contains(failures[0].Message, "a web page") || !strings.Contains(failures[0].Message, "script") {
 		t.Errorf("the failures = %+v, %v: want one that names the web page and the script", failures, err)
 	}
@@ -64,7 +64,7 @@ func TestTheConverterScriptFailureSaysWhatTheDownloadIs(t *testing.T) {
 	} {
 		touch(t, filepath.Join(fx.src, "A.txt"), tc.text)
 		must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, int64(1000*(i+1)), false)
-		failures, err := ReadFailures(fx.state)
+		failures, err := fx.failures()
 		if err != nil || len(failures) != 1 || failures[0].Code != "converter_script_needed" ||
 			!maps.Equal(failures[0].Params, map[string]any{"kind": tc.kind}) || !strings.Contains(failures[0].Message, "is "+tc.words+",") {
 			t.Errorf("%s: the failures = %+v, %v: want one with the param kind and the text %q", tc.kind, failures, err, tc.words)

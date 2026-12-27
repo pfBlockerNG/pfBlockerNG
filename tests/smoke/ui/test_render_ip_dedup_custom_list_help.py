@@ -1,4 +1,4 @@
-"""The IP page's De-Duplication help says that Custom List entries are not de-duplicated (issue #5552).
+"""The IP page's De-Duplication help: the addresses entered in a Custom Source are not de-duplicated (issue #5552).
 
 Tier A (``ui_render``): the IP page is rendered and its De-Duplication help read. The text is also pinned off the box
 by ``tests/php/DeDuplicationCustomListHelpTest.php``.
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 _PAGE = "/pfblockerng/pfblockerng_ip.php"
-_HELP = "Applies to IPv4 and IPv6 Deny lists. Custom List entries are not de-duplicated."
+_HELP = "Applies to IPv4 and IPv6 Deny lists. The addresses that you enter in a Custom Source are not de-duplicated."
 
 
 def test_dedup_help_says_custom_list_entries_are_kept(webui: WebUI) -> None:

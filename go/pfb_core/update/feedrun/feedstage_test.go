@@ -40,13 +40,13 @@ func testStage(t *testing.T) *Stage {
 // testFeed is a feed of kind (ipv4, ipv6 or dnsbl) that a group denies with.
 func testFeed(kind, state, format, source string) feedset.List {
 	stem := "feed" + familySuffix(kind)
-	return feedset.List{Kind: kind, Stem: stem, Name: stem, Origin: feedset.Download, State: state, Format: format, Denies: true,
+	return feedset.List{Kind: kind, Stem: stem, Name: strings.TrimSuffix(strings.TrimSuffix(stem, "_v4"), "_v6"), Origin: feedset.Download, State: state, Format: format, Denies: true,
 		Source: strings.Replace(source, "127.0.0.1", "feed.example", 1)}
 }
 
 // typedFeed is a Custom Source of IPv4 addresses.
 func typedFeed(text string) feedset.List {
-	return feedset.List{Kind: "ipv4", Stem: "Test_custom_v4", Name: "Test_custom_v4", Origin: feedset.Typed, State: "enabled", Text: text, Denies: true}
+	return feedset.List{Kind: "ipv4", Stem: "Test_custom_v4", Name: "Test_custom", Origin: feedset.Typed, State: "enabled", Text: text, Denies: true}
 }
 
 // typedList has the run of typedFeed(text).

@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 CATEGORY_PAGE = "/pfblockerng/pfblockerng_category.php?type=ipv4"
-CFG_ROWS = "installedpackages/pfblockernglistsv4/config"
+CFG_ROWS = helpers.CFG_IP_V4_GROUPS
 
 # Raw lengths sit UNDER the 20-character gate; escaped lengths cross it. Exactly the
 # shape issue #2078 reports (raw 14 / escaped 18, raw 15 / escaped 31).

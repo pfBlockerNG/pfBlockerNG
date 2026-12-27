@@ -15,8 +15,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class DnsblGroupActionLabelTest extends TestCase
 {
-	private const CATEGORY_EDIT = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
-
 	private static function optionsFromPage(string $relative, string $pattern): array
 	{
 		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/' . $relative);
@@ -35,10 +33,6 @@ final class DnsblGroupActionLabelTest extends TestCase
 				'src/usr/local/www/pfblockerng/pfblockerng_category.php',
 				"/\\\$list_array\\s*=\\s*array\\([^;]*'unbound'[^;]*\\);/",
 			],
-			'category edit' => [
-				self::CATEGORY_EDIT,
-				"/\\\$options_action\\s*=\\s*\\[[^;]*'unbound'[^;]*\\];/",
-			],
 		];
 	}
 
@@ -50,20 +44,5 @@ final class DnsblGroupActionLabelTest extends TestCase
 		$this->assertSame('Enable', $options['unbound'] ?? NULL, 'the stored unbound value must be labelled Enable');
 		$this->assertSame('Disabled', $options['Disabled'] ?? NULL, 'Disabled must stay on the dropdown');
 		$this->assertNotContains('Unbound', $options, 'no option may still be labelled Unbound');
-	}
-
-	public function testGroupActionHelpNamesEnableAndThePerFeedAction(): void
-	{
-		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/' . self::CATEGORY_EDIT);
-		if (preg_match("/\\\$action_txt = (\"[^\"\\n]*Each feed's <strong>Action<\\/strong>[^\"\\n]*\");/", $source, $match) !== 1) {
-			self::fail('DNSBL group action help text not found in category edit page');
-		}
-		$help = '';
-		eval('$help = ' . $match[1] . ';');
-
-		$this->assertStringContainsString('Select <strong>Enable</strong>', $help, 'help must name the Enable option');
-		$this->assertStringContainsString('<strong>Deny</strong>', $help, 'help must name the per-feed Deny action');
-		$this->assertStringContainsString('<strong>Permit</strong>', $help, 'help must name the per-feed Permit action');
-		$this->assertStringContainsString('Custom List', $help, 'help must say a Custom List block still wins over Permit');
 	}
 }

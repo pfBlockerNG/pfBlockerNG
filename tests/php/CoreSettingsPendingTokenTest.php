@@ -93,10 +93,10 @@ final class CoreSettingsPendingTokenTest extends TestCase
 	public function testTheTokenIsTakenBeforeTheSettingsAreRead(): void
 	{
 		file_put_contents($this->marker, 'before-the-read');
-		config_set_path('installedpackages/pfblockernglistsv4/config/0', ['aliasname' => 'G', 'action' => 'Deny_Both', 'cron' => 'Never', 'srcint' => 'em0']);
+		config_set_path('installedpackages/pfblockerngfeedsv4/config/0', ['id' => 'aaaaaaaa-1111-4111-8111-111111111111', 'name' => 'F', 'cron' => 'Never', 'srcint' => 'em0']);
 		$marked = FALSE;
 
-		// the interface lookup runs while the groups are projected
+		// the interface lookup runs while the feeds are projected
 		$reply = $this->read(function () use (&$marked): array {
 			file_put_contents($this->marker, 'marked-meanwhile');	// a save lands while the settings are being read
 			$marked = TRUE;

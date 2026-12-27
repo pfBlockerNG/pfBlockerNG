@@ -1,60 +1,26 @@
-"""Tier-B functional flows for the DNSBL Category / blacklist page (ADR-14 Phase 3).
+"""Tier-B functional flows for the DNSBL Category page (issue #6102).
 
-Marker ``ui_e2e`` -- NOT in the default run; on a PR only with the ``ui-tests`` label
-(the whole ``tests/smoke`` tree is ``--ignore``d in the default
-``python -m pytest``; this tier is run with
-``pytest tests/smoke -m ui_e2e --override-ini="addopts="``).
+Marker ``ui_e2e`` -- NOT in the default run; on a PR only with the ``ui-tests`` label.
 
-Page under test: ``pfblockerng_blacklist.php`` -- the squidguard-style "blacklist
-provider" categories page. Its config root is the BARE node
-``installedpackages/pfblockerngblacklist`` (NO ``/config/0`` array), holding the
-scalar selects (``blacklist_enable`` / ``blacklist_lang`` / ``blacklist_selected``
-/ ``blacklist_freq`` / ``blacklist_logging``) and the per-provider ``item`` list
-(one entry per ``*_global_usage`` provider: ``{xml, title, feed, size, selected,
-...}``). The smoke image ships exactly ONE live provider, ``ut1`` (XML ``ut1``,
-TITLE ``UT1``, NO ``REG:`` line -> no subscription, so no username/password
-fields); ``shallalist`` is unconditionally dropped by the page (inc note
-"Temporarily Discontinue Shallalist"). So ``item/0`` is always ut1's entry and
-its categories (``adult``, ``publicite``, ...) are the validated selection set.
+``pfblockerng_blacklist.php`` turns the providers of categories on and off, and sets how often they are downloaded.
+Which categories are used is up to the DNSBL groups, whose entries they are. The settings are in the bare node
+``installedpackages/pfblockerngblacklist`` (no ``/config/0``). The package ships one provider that is in use, ``ut1``.
 
-As with the sibling Tier-B suites the oracle is the box's EFFECTIVE state --
-``config.xml`` read via :func:`tests.smoke.helpers.config_get` (or, for the
-``item`` list, a faithful PHP read that walks ``item`` exactly as the page's own
-``foreach`` does, immune to single-element list-collapse) -- NEVER the HTTP
-response body. Every flow is a TRUE transition test (CLAUDE.md): it asserts the
-ORIGINAL value, drives the POST, asserts the NEW value, then restores in a
-``finally`` so a mid-test failure cannot poison the session-scoped VM, and a
-green proves the POST CAUSED the change rather than the end-state holding already.
-
-Two POST mechanics are needed, and the page forces the choice (Batch-2 lesson:
-the form-scrape ``webui.post`` cannot faithfully reproduce a browser's multi-value
-same-name POST, and here it would also collide with the ``blacklist_selected``
-multi-select and re-check whatever category boxes the form currently renders):
-
-* the SAVE-button path (``isset($_POST['save'])`` -> the full validate/persist
-  block, lines 178-296) -- driven with a FULLY-CONTROLLED direct
-  ``session.post`` payload (GET for the ``__csrf_magic`` token, then
-  ``webui.session.post`` with every required field enumerated), so the test owns
-  the exact field set and no scraped checkbox/multi-select sneaks in. This mirrors
-  the direct-post pattern the alerts/AJAX flows use for ``act=`` handlers.
-* the ENABLE/LANG AUTO-SUBMIT path -- the page's JS ``$('form').submit()`` on a
-  ``blacklist_enable`` / ``blacklist_lang`` change fires a POST WITHOUT the Save
-  button, and the handler writes those two scalars on ``isset($_POST[field])``
-  alone (lines 160-176) then ``write_config()`` at line 288 (``$config_mod &&
-  !$input_errors``) -- a config-mod path with NO ``save``. ``webui.post`` always
-  appends ``save=save`` so it cannot reproduce that arm; the direct payload OMITS
-  ``save`` to exercise it.
+The oracle is ``config.xml`` read back. Each POST is an exact set of fields, so that no scraped choice changes one that
+a test does not look at.
 """
 
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, input_errors_block
+from .test_group_policies import GROUPS, POLICIES, POLICY, policies_vm, stored
 from .webui import extract_csrf_token, looks_like_login_page, selected_options
 
 if TYPE_CHECKING:
@@ -64,410 +30,151 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_e2e
 
-# Page + config roots (bare node -- NO /config/0).
+__all__ = ["policies_vm"]  # a fixture of test_group_policies
+
 BLACKLIST_PAGE = "/pfblockerng/pfblockerng_blacklist.php"
 CFG_ROOT = "installedpackages/pfblockerngblacklist"
-CFG_ENABLE = f"{CFG_ROOT}/blacklist_enable"
-CFG_LANG = f"{CFG_ROOT}/blacklist_lang"
-CFG_LOGGING = f"{CFG_ROOT}/blacklist_logging"
-CFG_FREQ = f"{CFG_ROOT}/blacklist_freq"
 
-# The single live provider on the smoke image (ut1_global_usage). shallalist is
-# dropped by the page, and ut1 has no REG: line -> no username/password fields.
 PROVIDER_XML = "ut1"
-# A valid ut1 category token (NAME: adult) and a token that is NOT a ut1 category.
-# 'adult' is a real category (it is also a "large" category that triggers the
-# page's savemsg redirect AFTER write_config -- the config still persists first).
-VALID_CATEGORY = "adult"
-BOGUS_CATEGORY = "definitely-not-a-ut1-category"
 
-# Generous POST timeout: the blacklist save only write_config()s (no reload, no
-# feed download -- feeds fetch on Force Update/CRON only), but match the sibling
-# suites' headroom so a slow round-trip never trips pytest-timeout spuriously.
+# The save only stores the settings; the headroom is for a slow round trip.
 SAVE_TIMEOUT = 120.0
 
 
-def _csrf_token(webui: WebUI) -> str:
-    """GET the blacklist page and return its freshly-injected ``__csrf_magic`` token.
-
-    The csrf-magic output filter rewrites the token per render, so it MUST be
-    re-extracted from a current GET (never cached). Raises via
-    :func:`extract_csrf_token` if the page did not render the token (e.g. the
-    session lapsed and the login form came back instead).
-    """
-    resp = webui.get(BLACKLIST_PAGE)
-    assert not looks_like_login_page(resp.text), "GET blacklist page returned the login form (session lost)"
-    return extract_csrf_token(resp.text)
-
-
-def _config_path_exists(vm: helpers.SmokeVM, path: str) -> bool:
-    """Return whether a scalar config path exists, distinguishing missing from empty."""
-    return (
-        helpers._php_read_scalar(
-            vm,
-            "",
-            f"config_get_path({helpers._php_str(path)}, null) === null ? '0' : '1'",
+@pytest.fixture
+def settings(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
+    """The page's settings are put back as they were."""
+    path = helpers._php_str(CFG_ROOT)
+    before = helpers._php_read_scalar(smoke_vm, "", f"base64_encode(json_encode(config_get_path({path})))")
+    try:
+        yield smoke_vm
+    finally:
+        result = helpers.php_eval(
+            smoke_vm,
+            f"$was = json_decode(base64_decode('{before}'), TRUE);\n"
+            f"$was === NULL ? config_del_path({path}) : config_set_path({path}, $was);\n"
+            "write_config('pfBlockerNG smoke: put the category settings back');\necho 'OK';",
         )
-        == "1"
-    )
-
-
-def _restore_scalar(vm: helpers.SmokeVM, path: str, value: str, existed: bool) -> None:
-    operation = (
-        f"config_set_path({helpers._php_str(path)}, {helpers._php_str(value)});"
-        if existed
-        else f"config_del_path({helpers._php_str(path)});"
-    )
-    result = helpers.php_eval(
-        vm,
-        f"{operation}\nwrite_config('pfBlockerNG smoke: restore blacklist scalar');\necho 'OK';",
-    )
-    assert result.returncode == 0 and "OK" in result.stdout, (
-        f"failed to restore {path!r}: stdout={result.stdout!r} stderr={result.stderr!r}"
-    )
-    assert helpers.config_get(vm, path) == value, f"failed to restore {path!r} value"
-    assert _config_path_exists(vm, path) is existed, f"failed to restore {path!r} presence"
+        assert result.returncode == 0 and "OK" in result.stdout, result.stderr
 
 
 def _direct_post(webui: WebUI, data: dict[str, str], *, timeout: float = SAVE_TIMEOUT) -> requests.Response:
-    """POST a FULLY-CONTROLLED payload to the blacklist page (token added here).
-
-    Bypasses the form-scrape ``webui.post`` so the caller owns the EXACT field set
-    -- no scraped multi-select / checkbox can perturb a field the test is not
-    asserting. The ``__csrf_magic`` token is fetched from a current GET and
-    prepended; the caller supplies everything else (``save`` is included only when
-    the SAVE path is wanted -- the auto-submit path omits it deliberately). The
-    response body is NOT the oracle (callers re-read config.xml); it is returned for a
-    test that pins a refusal's input error.
-    """
-    token = _csrf_token(webui)
-    payload = {"__csrf_magic": token, **data}
+    """POST exactly ``data`` with the token of a fresh GET."""
+    page = webui.get(BLACKLIST_PAGE)
+    assert not looks_like_login_page(page.text), "GET of the category page returned the login form (session lost)"
     resp = webui.session.post(
         webui.url(BLACKLIST_PAGE),
-        data=payload,
+        data={"__csrf_magic": extract_csrf_token(page.text), **data},
         verify=webui._verify,
         timeout=timeout,
         allow_redirects=True,
     )
-    assert not looks_like_login_page(resp.text), "blacklist POST returned the login form (session lost)"
+    assert not looks_like_login_page(resp.text), "POST to the category page returned the login form (session lost)"
     return resp
 
 
 def _save_payload(**fields: str) -> dict[str, str]:
-    """A minimal SAVE-path payload: the five scalar selects + ``save`` + overrides.
-
-    The save handler writes ``blacklist_selected`` on the ELSE arm when the field
-    is ABSENT (line 212 -> stores ''), so it must always be present to avoid an
-    accidental clear; the other scalars are written only on ``isset`` and a sane
-    value keeps the select-validator (lines 187-194) from coercing them. Callers
-    add the per-provider ``blacklist_<xml>[]`` category field (or omit it to clear
-    that provider's selection). Defaults keep a quiet, valid baseline; pass
-    keyword overrides to change a specific field.
-    """
-    base = {
+    """The fields of the form, everything off, with ``fields`` in place of them."""
+    return {
         "blacklist_enable": "Disable",
         "blacklist_lang": "EN",
-        "blacklist_selected": PROVIDER_XML,
+        "blacklist_selected[]": PROVIDER_XML,
         "blacklist_freq": "Never",
-        "blacklist_logging": "disabled_log",
         "save": "save",
-    }
-    base.update(fields)
-    return base
+    } | fields
 
 
-def _provider_selected(vm: helpers.SmokeVM, xml: str = PROVIDER_XML) -> str:
-    """The ``selected`` category CSV stored for provider ``xml``, read the inc's way.
+def _stored_settings(vm: helpers.SmokeVM) -> list[str]:
+    keys = ("blacklist_enable", "blacklist_lang", "blacklist_selected", "blacklist_freq")
+    return [helpers.config_get(vm, f"{CFG_ROOT}/{key}") for key in keys]
 
-    Walks ``installedpackages/pfblockerngblacklist/item`` exactly as the page and
-    ``pfblockerng.inc`` do (``foreach ($item) if ($item['xml'] == $xml)``), so the
-    oracle is immune to whether a single-element ``item`` list serialised as a
-    1-element list or collapsed to a bare assoc -- either way the matching entry's
-    ``selected`` is returned. '' when no entry matches / none is stored.
-    """
-    pre = (
-        f"$items = config_get_path({helpers._php_str(CFG_ROOT + '/item')}, array());\n"
-        "if (isset($items['xml'])) { $items = array($items); }\n"  # tolerate single-assoc collapse
-        "$out = '';\n"
-        "foreach ($items as $it) {\n"
-        f"  if (($it['xml'] ?? '') === {helpers._php_str(xml)}) {{ $out = (string) ($it['selected'] ?? ''); break; }}\n"
-        "}"
+
+def test_the_settings_are_stored_and_an_unknown_choice_is_the_first(webui: WebUI, settings: helpers.SmokeVM) -> None:
+    """Every setting is stored as chosen; a value that the form does not offer becomes its first choice."""
+    vm = settings
+    on = _save_payload(blacklist_enable="Enable", blacklist_lang="DE", blacklist_freq="Weekly")
+    response = _direct_post(webui, on)
+    assert input_errors_block(response.text) is None
+    assert "The settings are saved." in response.text
+    assert _stored_settings(vm) == ["Enable", "DE", PROVIDER_XML, "Weekly"]
+
+    unknown = {"blacklist_enable": "Maybe", "blacklist_lang": "ZZ", "blacklist_freq": "Daily"}
+    response = _direct_post(webui, _save_payload(**unknown, **{"blacklist_selected[]": "no-provider"}))
+    assert input_errors_block(response.text) is None
+    assert _stored_settings(vm) == ["Disable", "EN", "", "Never"]
+
+
+def test_the_frequency_offers_the_choices_of_a_feed_and_starts_daily(webui: WebUI, settings: helpers.SmokeVM) -> None:
+    """Update Frequency offers the choices of a feed, starts with Once a day, and stores its choice (issue #6101)."""
+    vm = settings
+    result = helpers.php_eval(
+        vm,
+        f"config_del_path('{CFG_ROOT}/blacklist_enable');\nconfig_del_path('{CFG_ROOT}/blacklist_freq');\n"
+        "write_config('pfBlockerNG smoke: categories never used');\necho 'OK';",
     )
-    return helpers._php_read_scalar(vm, pre, "$out")
+    assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+    page = webui.get(BLACKLIST_PAGE).text
+    select = re.search(r'<select[^>]*name="blacklist_freq".*?</select>', page, re.DOTALL)
+    assert select is not None, "the page has no Update Frequency"
+    offered = re.findall(r'<option value="([^"]*)"', select.group(0))
+    assert offered == [
+        "Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly",
+    ]  # fmt: skip
+    assert selected_options(page, "blacklist_freq") == ["EveryDay"]
+    _direct_post(webui, _save_payload(blacklist_freq="06hours"))
+    assert _stored_settings(vm)[3] == "06hours"
+    assert selected_options(webui.get(BLACKLIST_PAGE).text, "blacklist_freq") == ["06hours"]
 
 
-# --------------------------------------------------------------------------- #
-# 1) Settings select toggle -- blacklist_logging (disabled_log <-> disabled).
-#    A pure write_config() select on the SAVE path; branch coverage drives BOTH
-#    values and the transition proves each POST caused the change. Driven with a
-#    controlled payload so the scrape can't disturb blacklist_selected / item.
-# --------------------------------------------------------------------------- #
+def test_a_crafted_post_logs_no_php_error(webui: WebUI, settings: helpers.SmokeVM) -> None:
+    """issue #4000: an array for a single choice, or a nested list of providers, is no choice, not a 500."""
+    vm = settings
+    guard = PhpErrorLogGuard(vm)
+    guard.snapshot()
+    payload = _save_payload(**{"blacklist_selected[1][]": "x"})
+    for field in ("blacklist_enable", "blacklist_lang"):
+        payload[f"{field}[]"] = payload.pop(field)
+    response = _direct_post(webui, payload)
+    assert response.status_code == 200
+    guard.assert_no_growth()
+    assert _stored_settings(vm)[:2] == ["Disable", "EN"]
 
 
-def test_blacklist_logging_select_toggles_both_ways(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
+def test_a_provider_that_a_policy_needs_stays_on(
+    webui: WebUI, policies_vm: helpers.SmokeVM, settings: helpers.SmokeVM
 ) -> None:
-    """``blacklist_logging`` stores 'disabled_log' and 'disabled': a valid key is stored verbatim.
+    """issue #6102: a provider is not turned off while a Group Policy uses a group that has its categories.
 
-    True transition: assert the original, flip to the OTHER value (assert), flip
-    back (assert), restore the exact original.
+    Given: the provider on, a group with one of its categories, and a Group Policy that uses the group
+    When:  the page turns the provider off, before and after the policy is removed
+    Then:  the first save is refused and names the group and the policy, and the second is stored
     """
-    vm = smoke_vm
-    existed = _config_path_exists(vm, CFG_LOGGING)
-    original = helpers.config_get(vm, CFG_LOGGING)
-    assert original in ("", "default", "disabled_log", "disabled"), (
-        f"unexpected blacklist_logging baseline {original!r}"
+    vm = settings
+    entry = {"kind": "category", "state": "Enabled", "provider": PROVIDER_XML, "category": "adult", "action": "Deny"}
+    group = f"{helpers.CFG_DNSBL_GROUPS}/0"
+    result = helpers.php_eval(
+        vm,
+        f"config_set_path('{group}/item', [{helpers._php_kv_array(entry)}]);\n"
+        "write_config('pfBlockerNG smoke: a group with a category');\necho 'OK';",
     )
-    # Flip between the two stored tokens this test owns; any other original (absent,
-    # 'default') starts from 'disabled_log'. The exact original is restored in `finally`.
-    baseline = original if original in ("disabled_log", "disabled") else "disabled_log"
-    other = "disabled" if baseline == "disabled_log" else "disabled_log"
-    try:
-        # Flip to the other value.
-        _direct_post(webui, _save_payload(blacklist_logging=other))
-        assert helpers.config_get(vm, CFG_LOGGING) == other, f"blacklist_logging did not flip to {other!r}"
-        # Flip back.
-        _direct_post(webui, _save_payload(blacklist_logging=baseline))
-        assert helpers.config_get(vm, CFG_LOGGING) == baseline, f"blacklist_logging did not return to {baseline!r}"
-    finally:
-        _restore_scalar(vm, CFG_LOGGING, original, existed)
+    assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+    assert input_errors_block(_direct_post(webui, _save_payload(blacklist_enable="Enable")).text) is None
 
+    def save(page: str, fields: dict[str, Any]) -> None:
+        response = webui.post(page, fields, submit=("save", "Save"), timeout=SAVE_TIMEOUT)
+        assert input_errors_block(response.text) is None, page
 
-def test_blacklist_logging_select_coerces_bogus_to_default(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """A bogus ``blacklist_logging`` value is coerced to a valid token, never stored raw.
+    save(f"{GROUPS}?act=user", {"name": "Kid", "identifiers": "198.51.100.1"})
+    save(f"{GROUPS}?act=group", {"name": "Kids", "users[]": ["Kid"]})
+    kids = stored(vm)["userGroups"][0]["id"]
+    save(POLICY, {"name": "Bedtime", "userGroups[]": [kids], "dnsblGroups[]": ["Smoke1621"]})
 
-    Select-validator: a value that is not a key of ``$options_blacklist_logging`` is
-    replaced with the field default. Issue #3539 makes that default 'default' (new
-    configs inherit the global mechanism). SOFT coerce, NOT an abort: config holds
-    a valid token, not the bogus one.
+    errors = input_errors_block(_direct_post(webui, _save_payload()).text) or ""
+    assert "Smoke1621" in errors and "Bedtime" in errors, errors
+    assert _stored_settings(vm)[0] == "Enable"
 
-    Transition: drive a valid 'disabled' (assert), THEN a bogus value (assert it left
-    'disabled' and is a valid token) -- so the green proves the bogus POST was coerced.
-    """
-    vm = smoke_vm
-    existed = _config_path_exists(vm, CFG_LOGGING)
-    original = helpers.config_get(vm, CFG_LOGGING)
-    try:
-        # VALID 'disabled' first so the coercion target is a real change.
-        _direct_post(webui, _save_payload(blacklist_logging="disabled"))
-        assert helpers.config_get(vm, CFG_LOGGING) == "disabled", "valid 'disabled' did not persist"
-        # BOGUS -> coerced to the field default (save still succeeds).
-        _direct_post(webui, _save_payload(blacklist_logging="bogus_value"))
-        got = helpers.config_get(vm, CFG_LOGGING)
-        assert got == "default", f"bogus blacklist_logging should coerce to the field default 'default', got {got!r}"
-    finally:
-        _restore_scalar(vm, CFG_LOGGING, original, existed)
-
-
-def test_blacklist_frequency_offers_the_choices_of_a_group_and_starts_daily(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """Update Frequency offers the choices of a group, starts with Once a day, and stores its choice (issue #6101)."""
-    vm = smoke_vm
-    before = {path: (helpers.config_get(vm, path), _config_path_exists(vm, path)) for path in (CFG_ENABLE, CFG_FREQ)}
-    try:
-        for path in before:
-            _restore_scalar(vm, path, "", False)
-        page = webui.get(BLACKLIST_PAGE).text
-        select = re.search(r'<select[^>]*name="blacklist_freq".*?</select>', page, re.DOTALL)
-        assert select is not None, "the page has no Update Frequency"
-        offered = re.findall(r'<option value="([^"]*)"', select.group(0))
-        assert offered == [
-            "Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly",
-        ]  # fmt: skip
-        assert selected_options(page, "blacklist_freq") == ["EveryDay"]
-        _direct_post(webui, _save_payload(blacklist_freq="06hours"))
-        assert helpers.config_get(vm, CFG_FREQ) == "06hours"
-        assert selected_options(webui.get(BLACKLIST_PAGE).text, "blacklist_freq") == ["06hours"]
-    finally:
-        for path, (value, existed) in before.items():
-            _restore_scalar(vm, path, value, existed)
-
-
-# --------------------------------------------------------------------------- #
-# 2) Per-provider category save -- enable a ut1 category, then clear it.
-#    The save builds item[] (one entry per provider) and stores the selected CSV.
-#    VALID category -> stored; clearing (omit the provider field) -> ''.
-# --------------------------------------------------------------------------- #
-
-
-def test_blacklist_provider_category_enable_and_clear(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """Enabling a valid ut1 category stores it in ``item``; clearing stores ''.
-
-    The Form_Checkbox name is ``blacklist_ut1[]`` -> PHP parses it as the array
-    ``$_POST['blacklist_ut1']``. With one value it validates (line 238 is_array
-    arm), and ``$list['selected'] = implode(',', (array)...)`` stores 'adult' on
-    ``item``'s ut1 entry. Clearing OMITS the ``blacklist_ut1[]`` field entirely (a
-    browser sends nothing for an unchecked box) -> ``$_POST['blacklist_ut1']``
-    unset -> selected ''. (Posting an EMPTY value would instead make is_array
-    ``['']`` validate '' -> a bogus-selection input_error that aborts the save, so
-    the clear MUST omit the field, which the controlled payload does.)
-
-    True transition: establish a known clear baseline, assert selected is '', POST
-    'adult' (assert 'adult'), POST the clear (assert '' again).
-    """
-    vm = smoke_vm
-    cat_field = f"blacklist_{PROVIDER_XML}[]"
-    original = _provider_selected(vm)
-    try:
-        # BEFORE: drive to a known clear state (no category for ut1) and assert ''.
-        _direct_post(webui, _save_payload())  # no blacklist_ut1[] -> selection cleared
-        assert _provider_selected(vm) == "", "ut1 selection should be empty after the clearing baseline POST"
-        # ENABLE a valid category -> stored on item.
-        _direct_post(webui, _save_payload(**{cat_field: VALID_CATEGORY}))
-        got = _provider_selected(vm)
-        assert got == VALID_CATEGORY, f"ut1 selection should be {VALID_CATEGORY!r} after enabling it, got {got!r}"
-        # CLEAR again (omit the field) -> back to ''.
-        _direct_post(webui, _save_payload())
-        assert _provider_selected(vm) == "", "ut1 selection should be empty again after the clearing POST"
-    finally:
-        # Restore the original selection (CSV). An empty original clears it; a
-        # non-empty original re-sends each token under the array field.
-        if original:
-            _direct_post(webui, _save_payload(**{cat_field: original}))
-        else:
-            _direct_post(webui, _save_payload())
-
-
-# --------------------------------------------------------------------------- #
-# 3) Category validation reject -- a bogus category aborts the WHOLE save.
-#    The save is all-or-nothing: a category not in the provider's CATEGORIES set
-#    appends to $input_errors -> the `if ($config_mod && !isset($input_errors))`
-#    guard skips write_config -> config UNCHANGED (the bad POST does not persist).
-# --------------------------------------------------------------------------- #
-
-
-def test_blacklist_bogus_category_rejected_config_unchanged(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """A bogus ut1 category triggers an input_error -> the whole save aborts (config unchanged).
-
-    ``$validate_categories = array_flip($blacklist_types['ut1']['CATEGORIES'])`` is
-    the valid set. A submitted token absent from it -> ``$input_errors[]`` (line
-    242/249) -> the trailing ``if ($config_mod && !isset($input_errors))`` (line
-    288) is false -> NO write_config -> ``item`` keeps its prior value. So the
-    reject oracle is "selected == the pre-POST value", NOT the bogus token and NOT
-    cleared.
-
-    Transition with a real before-state: first store a VALID category ('adult')
-    and assert it; THEN POST the bogus category and assert ``item`` still holds
-    'adult' (the bogus POST changed nothing).
-    """
-    vm = smoke_vm
-    cat_field = f"blacklist_{PROVIDER_XML}[]"
-    original = _provider_selected(vm)
-    try:
-        # Seed a known-good selection so "unchanged" is observable (not just '').
-        _direct_post(webui, _save_payload(**{cat_field: VALID_CATEGORY}))
-        seeded = _provider_selected(vm)
-        assert seeded == VALID_CATEGORY, f"failed to seed a valid ut1 category, got {seeded!r}"
-        # REJECT: a bogus category aborts the whole save -> item UNCHANGED.
-        _direct_post(webui, _save_payload(**{cat_field: BOGUS_CATEGORY}))
-        got = _provider_selected(vm)
-        assert got == VALID_CATEGORY, (
-            f"bogus category must abort the save and leave ut1 selection unchanged at {VALID_CATEGORY!r}, got {got!r}"
-        )
-    finally:
-        if original:
-            _direct_post(webui, _save_payload(**{cat_field: original}))
-        else:
-            _direct_post(webui, _save_payload())
-
-
-# --------------------------------------------------------------------------- #
-# 4) enable / lang auto-submit path without the Save button.
-# --------------------------------------------------------------------------- #
-
-
-def test_blacklist_enable_autosubmit_persists_without_save(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """Auto-submit persists both enable values and coerces an unknown value to ``Disable``."""
-    vm = smoke_vm
-    original_present = _config_path_exists(vm, CFG_ENABLE)
-    original = helpers.config_get(vm, CFG_ENABLE)
-    try:
-        assert original in ("", "Disable", "Enable"), f"unexpected blacklist_enable baseline {original!r}"
-        # AUTO-SUBMIT 'Enable' (NO save in the payload) -> persists 'Enable'.
-        _direct_post(webui, {"blacklist_enable": "Enable"})
-        got_enable = helpers.config_get(vm, CFG_ENABLE)
-        assert got_enable == "Enable", f"blacklist_enable did not persist 'Enable' (no-save path), got {got_enable!r}"
-        # AUTO-SUBMIT 'Disable' -> persists 'Disable'.
-        _direct_post(webui, {"blacklist_enable": "Disable"})
-        assert helpers.config_get(vm, CFG_ENABLE) == "Disable", "blacklist_enable did not return to 'Disable'"
-        # BOGUS value -> coerced to 'Disable' (line 161-162), still written.
-        _direct_post(webui, {"blacklist_enable": "Bogus"})
-        got = helpers.config_get(vm, CFG_ENABLE)
-        assert got == "Disable", f"bogus blacklist_enable should coerce to 'Disable', got {got!r}"
-    finally:
-        _restore_scalar(vm, CFG_ENABLE, original, original_present)
-
-
-def test_blacklist_lang_autosubmit_persists_without_save(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """Auto-submit persists a valid language and coerces an unknown value to ``EN``."""
-    vm = smoke_vm
-    original_present = _config_path_exists(vm, CFG_LANG)
-    original = helpers.config_get(vm, CFG_LANG)
-    alternate = "FR" if original == "DE" else "DE"
-    try:
-        assert original in ("", "EN", "DE", "FR", "IT", "NL", "PT", "ES", "RU"), (
-            f"unexpected blacklist_lang baseline {original!r}"
-        )
-        _direct_post(webui, {"blacklist_lang": alternate})
-        assert helpers.config_get(vm, CFG_LANG) == alternate, (
-            f"blacklist_lang did not persist {alternate!r} (no-save path)"
-        )
-        # BOGUS -> coerced to the default 'EN'.
-        _direct_post(webui, {"blacklist_lang": "ZZ"})
-        got = helpers.config_get(vm, CFG_LANG)
-        assert got == "EN", f"bogus blacklist_lang should coerce to default 'EN', got {got!r}"
-    finally:
-        _restore_scalar(vm, CFG_LANG, original, original_present)
-
-
-def test_blacklist_malformed_post_is_input_error_and_saves_nothing(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """issue #4000: a crafted array for a single select, or a nested category list, is an input error, not a 500.
-
-    Given ut1's stored selection ``adult``, a save posting ``blacklist_enable[]`` and ``blacklist_ut1[1][]`` comes back
-    with both input errors, logs no PHP error, and leaves the stored selection unchanged.
-    """
-    vm = smoke_vm
-    cat_field = f"blacklist_{PROVIDER_XML}"
-    original = _provider_selected(vm)
-    try:
-        _direct_post(webui, _save_payload(**{f"{cat_field}[]": VALID_CATEGORY}))
-        assert _provider_selected(vm) == VALID_CATEGORY, "before-state: ut1's selection must be stored"
-        guard = PhpErrorLogGuard(vm)
-        guard.snapshot()
-        payload = _save_payload(**{f"{cat_field}[0]": VALID_CATEGORY, f"{cat_field}[1][]": "x"})
-        payload["blacklist_enable[]"] = payload.pop("blacklist_enable")
-        resp = _direct_post(webui, payload)
-        assert resp.status_code == 200, (
-            f"a crafted POST must re-render with an input error, got HTTP {resp.status_code}"
-        )
-        errors = input_errors_block(resp.text) or ""
-        for field in ("blacklist_enable", cat_field):
-            assert f"the {field} selection is invalid" in errors, (
-                f"{field} must be refused with an input error: {errors!r}"
-            )
-        guard.assert_no_growth()
-        got = _provider_selected(vm)
-        assert got == VALID_CATEGORY, f"a refused save must not change ut1's selection, got {got!r}"
-    finally:
-        _direct_post(webui, _save_payload(**({f"{cat_field}[]": original} if original else {})))
+    policy = stored(vm)["policies"][0]["id"]
+    webui.post(POLICIES, {"id": policy}, submit=("delete", "policies"), timeout=SAVE_TIMEOUT)
+    assert stored(vm)["policies"] == []
+    assert input_errors_block(_direct_post(webui, _save_payload()).text) is None
+    assert _stored_settings(vm)[0] == "Disable"

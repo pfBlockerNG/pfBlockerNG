@@ -32,7 +32,7 @@ func (fx *loopFixture) requested(t *testing.T) []string {
 func (fx *loopFixture) named(t *testing.T) []string {
 	t.Helper()
 	var document map[string]map[string]json.RawMessage
-	b, err := json.Marshal(fx.settings)
+	b, err := json.Marshal(converted(t, fx.settings))
 	if err != nil || json.Unmarshal(b, &document) != nil {
 		t.Fatalf("the settings are no document: %v", err)
 	}

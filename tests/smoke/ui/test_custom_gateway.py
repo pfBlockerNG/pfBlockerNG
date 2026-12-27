@@ -16,7 +16,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import input_errors_block
-from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _free_rowid
+from .test_category_edit import CATEGORY_PAGE, CFG_FEEDS, CFG_IPV4, FEED_PAGE, _drop_feeds, _free_rowid, _save_feed
 from .webui import scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ def pages(smoke_vm: helpers.SmokeVM) -> Iterator[dict[str, str]]:
             smoke_vm,
             f"config_set_path('{GATEWAY_GROUPS}', "
             "[['name' => '1e1', 'item' => []], ['name' => '10e0', 'item' => []]]);\n"
-            f"config_set_path('{group}', ['aliasname' => 'smoke5908', 'action' => 'Disabled', 'row' => []]);\n{stored}",
+            f"config_set_path('{group}', ['aliasname' => 'smoke5908', 'action' => 'Disabled']);\n{stored}",
         )
         yield pages
     finally:
@@ -125,14 +125,23 @@ def test_a_save_with_an_alias_that_is_gone_is_refused(
     ]
 
 
-def test_a_save_keeps_a_curl_interface_that_is_gone(
-    webui: WebUI, smoke_vm: helpers.SmokeVM, pages: dict[str, str]
-) -> None:
-    page, path = next(iter(pages.items()))
-    _php(smoke_vm, f"config_set_path('{path}/srcint', 'smoke9');")
-    html = webui.get(page).text
-    assert selected_options(html, "srcint") == ["smoke9"]
-    assert "smoke9 (not available)" in html
-    response = webui.post(page, {"aliaslog": "disabled"}, timeout=120.0)
-    assert input_errors_block(response.text) is None
-    assert [helpers.config_get(smoke_vm, f"{path}/{key}") for key in ("aliaslog", "srcint")] == ["disabled", "smoke9"]
+def test_a_save_keeps_a_curl_interface_that_is_gone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The interface is the feed's: its editor shows the one that is gone, and a save of another change keeps it."""
+    vm = smoke_vm
+    try:
+        _save_feed(webui, "ipv4", name="smoke5979", url="https://192.0.2.1/list.txt")
+        feed = helpers.stored_feed(vm, "v4", "smoke5979")["id"]
+        path = helpers._php_str(CFG_FEEDS["ipv4"])
+        _php(
+            vm,
+            f"config_set_path({path}, array_map(fn($f) => ($f['id'] ?? '') === '{feed}' ? ['srcint' => 'smoke9'] + $f "
+            f": $f, config_get_path({path})));",
+        )
+        html = webui.get(FEED_PAGE, params={"type": "ipv4", "id": feed}).text
+        assert selected_options(html, "srcint") == ["smoke9"]
+        assert "smoke9 (not available)" in html
+        _save_feed(webui, "ipv4", feed, cron="Weekly")
+        stored = helpers.stored_feed(vm, "v4", "smoke5979")
+        assert (stored["cron"], stored["srcint"]) == ("Weekly", "smoke9")
+    finally:
+        _drop_feeds(vm, "ipv4", "smoke5979")

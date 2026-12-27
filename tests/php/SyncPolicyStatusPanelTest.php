@@ -135,7 +135,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 	{
 		return [
 			'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay',
-			'row' => [0 => ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/Alpha', 'header' => 'HdrAlpha']],
+			'item' => [0 => ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL']],
 		];
 	}
 
@@ -168,7 +168,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 			$sync['row'] = $rows;
 		}
 		$GLOBALS['config'] = ['installedpackages' => [
-			'pfblockernglistsv4' => ['config' => [0 => self::alpha()]],
+			'pfblockernggroupsv4' => ['config' => [0 => self::alpha()]],
 			'pfblockerngsync'    => ['config' => [0 => $sync]],
 		]];
 	}
@@ -472,7 +472,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 	public function testAnInvalidUtf8ClientErrorStillPublishesEveryTarget(): void
 	{
-		$this->seedThreeTargets('manual', 'policy');
+		$this->seedThreeTargets('manual', PFB_SYNC_POLICY);
 		$GLOBALS['pfb_test_xmlrpc_fail']['192.0.2.11'] = "fault \xC3\x28 \xFF end";
 
 		$this->runPass();
@@ -486,7 +486,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 	public function testManualPolicyPassRecordsEachTargetInOrderWithItsOwnOutcome(): void
 	{
-		$this->seedThreeTargets('manual', 'policy');
+		$this->seedThreeTargets('manual', PFB_SYNC_POLICY);
 		$digest = pfb_sync_policy_current_digest();
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $digest);
 		$before = time();
@@ -536,7 +536,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 	public function testAnIdnTargetIsRecordedAsConfigured(): void
 	{
-		$this->seedNode('manual', 'policy', [self::target('bücher.example', 'secret-a')]);
+		$this->seedNode('manual', PFB_SYNC_POLICY, [self::target('bücher.example', 'secret-a')]);
 
 		$this->runPass();
 
@@ -546,11 +546,11 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 	public function testALaterPassReplacesTheWholeFile(): void
 	{
-		$this->seedThreeTargets('manual', 'policy');
+		$this->seedThreeTargets('manual', PFB_SYNC_POLICY);
 		$this->runPass();
 		$this->assertCount(3, pfb_sync_send_state_read($this->dir)['attempts']);
 
-		$this->seedNode('manual', 'policy', [self::target('192.0.2.10', 'secret-a')]);
+		$this->seedNode('manual', PFB_SYNC_POLICY, [self::target('192.0.2.10', 'secret-a')]);
 		$this->runPass();
 
 		$this->assertSame(['192.0.2.10:443'], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'target'));
@@ -576,25 +576,25 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$rows = [self::target('192.0.2.10', 'secret-a'), self::target('192.0.2.11', 'secret-b')];
 		switch ($case) {
 			case 'sync disabled':
-				$this->seedNode('disabled', 'policy', $rows);
+				$this->seedNode('disabled', PFB_SYNC_POLICY, $rows);
 				break;
 			case 'receive suppressed':
-				$this->seedNode('manual', 'policy', $rows);
+				$this->seedNode('manual', PFB_SYNC_POLICY, $rows);
 				file_put_contents("{$this->dir}/pfb_sync_receive.json", json_encode(['accepted_digest' => pfb_sync_policy_current_digest(), 'last' => NULL]));
 				$this->assertTrue(pfb_sync_receive_suppressed(), 'before-state: the node must not echo what it received');
 				break;
 			case 'no rows':
-				$this->seedNode('manual', 'policy', []);
+				$this->seedNode('manual', PFB_SYNC_POLICY, []);
 				break;
 			case 'no scope':
 				$this->seedNode('manual', NULL, $rows);
 				break;
 			case 'all off':
-				$this->seedNode('manual', 'policy', [self::target('192.0.2.10', 'secret-a', FALSE), self::target('192.0.2.11', 'secret-b', FALSE)]);
+				$this->seedNode('manual', PFB_SYNC_POLICY, [self::target('192.0.2.10', 'secret-a', FALSE), self::target('192.0.2.11', 'secret-b', FALSE)]);
 				break;
 			case 'installer seed':
 				// the install's registry writeback stores syncscope alone: a node whose sync page was never saved
-				$GLOBALS['config'] = ['installedpackages' => ['pfblockerngsync' => ['config' => [0 => ['syncscope' => 'policy']]]]];
+				$GLOBALS['config'] = ['installedpackages' => ['pfblockerngsync' => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]]]];
 				break;
 			case 'no timeout':
 				$GLOBALS['config'] = ['installedpackages' => ['pfblockerngsync' => ['config' => [0 => ['varsynconchanges' => 'manual', 'row' => $rows]]]]];
@@ -614,7 +614,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 	public function testAutoPolicyHandsOverWithTheDigestAndKeepsItsPaths(): void
 	{
-		$this->seedNode('auto', 'policy', []);
+		$this->seedNode('auto', PFB_SYNC_POLICY, []);
 		$before = time();
 
 		$paths = $this->quiet(static fn (): array => pfblockerng_plugin_xmlrpc_send());
@@ -641,7 +641,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 		$paths = $this->quiet(static fn (): array => pfblockerng_plugin_xmlrpc_send());
 
-		$this->assertContains('installedpackages/pfblockernglistsv4', $paths);
+		$this->assertContains('installedpackages/pfblockernggroupsv4', $paths);
 		$attempts = pfb_sync_send_state_read($this->dir)['attempts'];
 		$this->assertCount(1, $attempts);
 		$this->assertSame('handed', $attempts[0]['outcome']);
@@ -650,11 +650,11 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 	public function testAutoHandOverReplacesAManualPass(): void
 	{
-		$this->seedThreeTargets('manual', 'policy');
+		$this->seedThreeTargets('manual', PFB_SYNC_POLICY);
 		$this->runPass();
 		$this->assertCount(3, pfb_sync_send_state_read($this->dir)['attempts']);
 
-		$this->seedNode('auto', 'policy', []);
+		$this->seedNode('auto', PFB_SYNC_POLICY, []);
 		$this->quiet(static fn (): array => pfblockerng_plugin_xmlrpc_send());
 
 		$this->assertSame(['pfSense HA sync'], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'target'));
@@ -674,9 +674,9 @@ final class SyncPolicyStatusPanelTest extends TestCase
 	public function testAnAutoSendThatReturnsNothingRecordsNothing(string $case): void
 	{
 		match ($case) {
-			'manual'     => $this->seedNode('manual', 'policy', [self::target('192.0.2.10', 'secret-a')]),
+			'manual'     => $this->seedNode('manual', PFB_SYNC_POLICY, [self::target('192.0.2.10', 'secret-a')]),
 			'no scope'   => $this->seedNode('auto', NULL, []),
-			'suppressed' => $this->seedNode('auto', 'policy', []),
+			'suppressed' => $this->seedNode('auto', PFB_SYNC_POLICY, []),
 		};
 		if ($case === 'suppressed') {
 			file_put_contents("{$this->dir}/pfb_sync_receive.json", json_encode(['accepted_digest' => pfb_sync_policy_current_digest(), 'last' => NULL]));

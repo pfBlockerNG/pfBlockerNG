@@ -34,14 +34,10 @@ final class TextareaThemeBackgroundUiTest extends TestCase
 		);
 	}
 
-	public function testEditHooksKeepsMonospaceAndCategoryFailedRowKeepsBothColours(): void
+	public function testEditHooksKeepsMonospace(): void
 	{
 		$hooks = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_edit_hooks.php');
-		$category = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_category_edit.php');
 		$this->assertNotFalse($hooks);
-		$this->assertNotFalse($category);
 		$this->assertStringContainsString("setAttribute('style', 'width: 100%; font-family: monospace;')", $hooks);
-		$this->assertStringContainsString('#FFFF00', $category);
-		$this->assertStringContainsString('color: black', $category);
 	}
 }

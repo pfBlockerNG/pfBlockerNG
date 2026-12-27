@@ -63,9 +63,10 @@ def test_an_upgraded_script_reference_runs_from_core(scripts_vm: SmokeVM) -> Non
     h.inject(vm, case)
     try:
         path = f"{PKG_DIR}/{name}"
+        former = f"{h._ip_list_php(case)} + array('script_pre' => '{name}')"  # 4.0 had the script at the group
         snippet = "\n".join(
             (
-                f"config_set_path('{h.CFG_IP_V4_LISTS}/0/script_pre', '{name}');",
+                h.replace_groups_php({h.CFG_IP_V4_LISTS: f"array({former})"}),
                 "write_config('pfBlockerNG smoke: list script reference');",
                 f"file_put_contents('{path}', {h._php_str(body)});",
                 f"chmod('{path}', 0755);",

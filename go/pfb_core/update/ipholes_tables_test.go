@@ -8,7 +8,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// issue #4716: an unlock lifts what a suppression would: the rows of feeds. Rows of GeoIP and Custom Lists keep blocking.
+// issue #4716: an unlock lifts what a suppression would: the rows of feeds. Rows of GeoIP and Custom Sources keep blocking.
 
 const unlockedIP = "93.184.216.1"
 
@@ -24,7 +24,7 @@ func feedsTree(t *testing.T) IPSets {
 	return s
 }
 
-// withCustom is g with a Custom List of the unlocked address, whose parsed list s holds.
+// withCustom is g with a Custom Source of the unlocked address, whose parsed list s holds.
 func withCustom(t *testing.T, s IPSets, g map[string]any) map[string]any {
 	t.Helper()
 	g["customList"] = unlockedIP
@@ -79,10 +79,10 @@ func TestAnUpdateKeepsAnUnlockedIPOutOfEveryFeedsSet(t *testing.T) {
 		"ip-aggregate/deny/ipv4": {"93.184.216.0/30"}, "ip-set/Own/ipv4": {unlockedIP}, "ip-set/Other/ipv4": {unlockedIP}})
 }
 
-// Scenario: GeoIP and Custom List rows keep blocking an unlocked address, as they do a suppressed one.
+// Scenario: GeoIP and Custom Source rows keep blocking an unlocked address, as they do a suppressed one.
 //
-// GIVEN the Deny groups Feeds (a range), Mixed (feed C and a Custom List of the address) and Both (feed B and that Custom
-// List), the continent Asia whose range holds it, the Native group Own with it in its Custom List, and the Deny aggregate
+// GIVEN the Deny groups Feeds (a range), Mixed (feed C and a Custom Source of the address) and Both (feed B and that Custom
+// List), the continent Asia whose range holds it, the Native group Own with it in its Custom Source, and the Deny aggregate
 // WHEN an Update builds them during an unlock
 // THEN Feeds alone leaves it out, and each of the others is built as without the unlock
 // AND the unlock opens no table but pfB_Feeds_v4, whether the sets were built during it or not.
@@ -107,7 +107,7 @@ func TestAnUnlockLeavesGeoIPAndCustomListRowsBlocking(t *testing.T) {
 	wantTables(t, s.Store, "pfB_Own_v4", "pfB_Feeds_v4")
 }
 
-// Scenario: an unlock opens DNSBLIP, which counts as a feed. It also opens the Deny aggregate when only the Custom List of a
+// Scenario: an unlock opens DNSBLIP, which counts as a feed. It also opens the Deny aggregate when only the Custom Source of a
 // Native group holds the address, since that group is no part of the aggregate.
 func TestAnUnlockOpensDNSBLIPAndTheAggregateBesideANativeCustomList(t *testing.T) {
 	t.Parallel()
@@ -123,12 +123,12 @@ func TestAnUnlockOpensDNSBLIPAndTheAggregateBesideANativeCustomList(t *testing.T
 	wantTables(t, s.Store, "pfB_DNSBLIP_v4", "pfB_DNSBLIP_v4", "pfB_Deny_Aggregated_v4")
 }
 
-// Scenario: each of several unlocked addresses is looked up in every row of every Custom List.
+// Scenario: each of several unlocked addresses is looked up in every row of every Custom Source.
 //
-// GIVEN the Deny group Wide, whose feed holds 93.184.216.0/29, the Custom List of One with .1 and .4 and that of Two with the
+// GIVEN the Deny group Wide, whose feed holds 93.184.216.0/29, the Custom Source of One with .1 and .4 and that of Two with the
 // range of .2 and .3, and the Deny aggregate
 // WHEN an Update builds them while .1 to .5 are unlocked
-// THEN the aggregate leaves out .5 alone, which no Custom List holds.
+// THEN the aggregate leaves out .5 alone, which no Custom Source holds.
 func TestSeveralUnlocksAreLookedUpInEveryRowOfEveryCustomList(t *testing.T) {
 	t.Parallel()
 	s := feedsTree(t)

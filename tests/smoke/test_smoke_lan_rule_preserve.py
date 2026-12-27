@@ -53,7 +53,6 @@ pytestmark = pytest.mark.smoke
 
 # pfBlockerNG config paths (mirrors killstates; same shape).
 CFG_IP_SETTINGS = "installedpackages/pfblockerngipsettings/config/0"
-CFG_IP_V4_LISTS = "installedpackages/pfblockernglistsv4/config"
 CFG_GLOBAL = "installedpackages/pfblockerng/config/0"
 
 # LAN interface friendly name (the pfSense value stored in filter/rule 'interface').
@@ -106,7 +105,7 @@ def _inject_lan_ip_rule(vm: SmokeVM, *, pass_order: str | None = None, timeout: 
         f"config_set_path({h._php_str(CFG_IP_SETTINGS)}, $ip);\n"
         f"$list = {h._php_kv_array(listcfg)};\n"
         f"$list['row'] = array({h._php_kv_array(row)});\n"
-        f"config_set_path({h._php_str(CFG_IP_V4_LISTS)}, array($list));\n"
+        f"{h.replace_groups_php({h.CFG_IP_V4_LISTS: 'array($list)'})}"
         "write_config('pfBlockerNG smoke: LAN rule preserve test');\n"
         "echo 'OK';"
     )

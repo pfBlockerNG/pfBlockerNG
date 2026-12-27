@@ -5,15 +5,10 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 )
-
-// SharedFeeds is the schema of feeds that exist once and of groups that refer to them (issue #6119), which takes the place of
-// feeds/<type> in Production once the Update reads it.
-func SharedFeeds() Schema {
-	return Schema{Version: 1, Check: checkTypedText, Projections: []Projection{sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl")}}
-}
 
 const uuid = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
 
@@ -26,7 +21,9 @@ var entryRefs = map[string]*regexp.Regexp{
 }
 
 // sharedFeeds is the projection feeds/<kind>: the feeds of the type, each once, and its groups, whose entries name feeds and data
-// that Core has already. A feed is downloaded, or typed: a Custom Source (issue #6130).
+// that Core has already (issue #6119). A feed is downloaded, or typed: a Custom Source (issue #6130). The Outpost translates what is local
+// to it: the source interface is the IPv4 and the IPv6 address to bind, a local file a file:// URL, and a URL's userinfo the write-only
+// credentials.
 func sharedFeeds(kind string) Projection {
 	ip := kind != "dnsbl"
 	name, actions, formats, kinds := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed", "category"}
@@ -37,7 +34,7 @@ func sharedFeeds(kind string) Projection {
 	feed := []Field{
 		{Name: "id", Type: TypeString, Default: "", Pattern: `^` + uuid + `$`},               // the catalog's for a feed of the catalog, else a random one
 		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^(?:` + uuid + `)?$`}, // the catalog feed a variant was made from
-		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders, Sanitize: stripWord},
+		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
 		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "hold", "flex"}},
 		{Name: "typed", Type: TypeBool, Default: false},
 		{Name: "text", Type: TypeString, Default: ""},
@@ -63,7 +60,7 @@ func sharedFeeds(kind string) Projection {
 	}
 	if ip {
 		entry = append(entry, // a country's and an AS number's; a feed has its own
-			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders, Sanitize: stripWord},
+			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
 			Field{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
 			Field{Name: "postScript", Type: TypeString, Default: "", Pattern: script})
 		group = append(group, listClass(), statesRemoval())
@@ -135,11 +132,11 @@ func checkEntry(item map[string]any) []FieldError {
 	return nil
 }
 
-// checkSharedFeeds refuses two feeds of one name, an entry whose feed is not there, and two entries of a group that have one name in the
-// logs.
+// checkSharedFeeds refuses two feeds of one name, an entry whose feed is not there, two entries of a group that have one name in the logs, and
+// a downloaded feed that a group has on without an address, or with the placeholder of an API key the user has not filled in.
 func checkSharedFeeds(values map[string]any) []FieldError {
 	var errs []FieldError
-	names, taken := map[string]string{}, map[string]bool{}
+	names, taken, on := map[string]string{}, map[string]bool{}, map[string]bool{}
 	for i, f := range items(values, "feeds") {
 		name := f["name"].(string)
 		if taken[name] {
@@ -158,11 +155,21 @@ func checkSharedFeeds(values map[string]any) []FieldError {
 					errs = append(errs, at(place+"ref", unknownFeed.With(ref)))
 					continue
 				}
+				on[ref] = on[ref] || e["enabled"] == true
 			}
 			if name != "" && used[name] {
 				errs = append(errs, at(place+"name", duplicateKey.With()))
 			}
 			used[name] = true
+		}
+	}
+	for i, f := range items(values, "feeds") {
+		switch url := f["url"].(string); {
+		case !on[f["id"].(string)] || f["typed"] == true:
+		case url == "":
+			errs = append(errs, at(fmt.Sprintf("feeds[%d].url", i), urlRequired.With()))
+		case strings.Contains(url, apiKeyMark):
+			errs = append(errs, at(fmt.Sprintf("feeds[%d].url", i), apiKeyPlaceholder.With()))
 		}
 	}
 	return errs

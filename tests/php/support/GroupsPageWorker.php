@@ -3,64 +3,46 @@
 declare(strict_types=1);
 
 /**
- * Child process for GroupsPageSaveTest (issue #3945), BlacklistPageSaveTest (issue #3980) and ConfigWritesTakeNoLockTest (issue #5330):
- * runs the Groups pages' and the DNSBL Category page's real POST/GET code over the PHPUnit doubles. The pages cannot be included whole: they render, and end in exit(). The code is cut out of the shipped
- * source by its anchors: the list page from `pfb_global();` to the render (its empty-row cleanup and the del/update actions), the editor
- * from its custom-list validation (the last check before the writes) to the end of the `save` branch, the DNSBL Category page from its
- * `$_POST` branch to the render (its select option lists run as the page defines them; the providers it discovers from the package
- * directory are two fixed ones, `ut1` and `other`, with the categories adult, ads and porn).
+ * Child process for GroupsPageSaveTest (issue #3945) and DnsblGroupInPolicyTest (issue #1621): runs the group list page's real POST/GET code over
+ * the PHPUnit doubles. The page cannot be included whole: it ends in exit(). The code is cut out of the shipped source, from `pfb_global();` to the
+ * render: its empty-row cleanup and the del/update actions.
  *
- * argv: page (`list` | `edit` | `blacklist`), scenario, result file, case (JSON, optional): `type` the group type (`dnsbl` | `ipv4` | `geoip`),
- * `post`/`get` the request over the worker's defaults (the editor's save posts, as its form does, `aliasname_loaded`: the name of the group at `rowid`
- * in the config the request read, empty for a free row; a `post` value of null leaves that field out of the request), `emptyFirstRow` the stored list starts with an empty `<config></config>`,
- * `bravoName` the stored name of the second group when it is not Bravo (a name with markup characters: only for scenarios that leave it in place),
- * `ledger` TRUE (an open download entry for DNSBL_Bravo) or a list of group names with one in the sync-status ledger, `core.socket` the Core API socket the notice talks to
- * (default: none listens), `timeline` a file every read/write event is appended to as {"event": ...} (a Core stand-in given the
- * same file as its record puts the notice on the same line of events), and for `blacklist` `arm` (`save`, the default, posts the Save button
- * with every field; `auto` posts the Enable select alone, as its auto-submit does; `post` still overrides either, null leaves a field out),
- * `config` values the request's config.xml holds besides, by path (issue #1621).
+ * argv: scenario, result file, case (JSON, optional): `type` the group type (`dnsbl` | `ipv4` | `geoip`), `post`/`get` the request, `emptyFirstRow`
+ * the stored list starts with an empty `<config></config>`, `bravoName` the stored name of the second group when it is not Bravo, `bravo` more of its
+ * cells, `ledger` TRUE (an open download entry for DNSBL_Bravo) or a list of group names with one in the sync-status ledger, `core.socket` the Core API
+ * socket the notice talks to (default: none listens), `timeline` a file every read/write event is appended to as {"event": ...} (a Core stand-in given
+ * the same file as its record puts the notice on the same line of events), `config` values the request's config.xml holds besides, by path.
  *
- * Scenarios: `plain` (nothing else wrote), `interleave` (`blacklist` only: Core set the category schedule to Weekly after this request
- * read config.xml), `first_deleted_before` (Alpha was already gone when this request read config.xml: the row at its index is Bravo),
- * `write_refused` (write_config answers FALSE), `write_failed` (answers -1).
- * The result holds the disk config after and before the request, the config the request read, read/write events, the write_config()
- * descriptions, the input errors, `$savemsg`, what the page printed, whether control returned to render instead of exiting, the
- * pending-changes marker, the ledger's open entries before and after, the record of a failed notice to Core, and whether DNSBL group
- * Bravo's custom-list rebuild marker exists in the sandboxed DNSBL list directory after the request.
+ * Scenarios: `plain` (nothing else wrote), `first_deleted_before` (Alpha was already gone when this request read config.xml: the row at its index is
+ * Bravo), `write_refused` (write_config answers FALSE), `write_failed` (answers -1).
+ * The result holds the disk config after and before the request, read/write events, the write_config() descriptions, `$savemsg`, what the page printed,
+ * whether control returned to render instead of exiting, the pending-changes marker, the ledger's open entries before and after, and the record of a
+ * failed notice to Core.
  */
 
 $workerArgv = $argv;
-$page = (string) $workerArgv[1];
-$scenario = (string) $workerArgv[2];
-$resultFile = (string) $workerArgv[3];
-$case = json_decode((string) ($workerArgv[4] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
-if ($scenario === 'interleave' && $page !== 'blacklist') {
-	fwrite(STDERR, "the interleave scenario is for the blacklist page only\n");
-	exit(2);
-}
+$scenario = (string) $workerArgv[1];
+$resultFile = (string) $workerArgv[2];
+$case = json_decode((string) ($workerArgv[3] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
 $repo = dirname(__DIR__, 3);
 $disk = NULL;
 $before = NULL;
-$diskBefore = NULL;
 $ledgerBefore = [];
 $returned = FALSE;
 
-register_shutdown_function(static function () use ($resultFile, &$disk, &$before, &$diskBefore, &$ledgerBefore, &$returned): void {
+register_shutdown_function(static function () use ($resultFile, &$disk, &$before, &$ledgerBefore, &$returned): void {
 	$timeline = $GLOBALS['pfb_test_config_events'] ?? [];
 	$pfb = $GLOBALS['pfb'] ?? [];
 	file_put_contents($resultFile, json_encode([
 		'disk'          => $disk,
 		'before'        => $before,
-		'diskBefore'    => $diskBefore,
 		'events'        => $timeline instanceof ArrayObject ? $timeline->getArrayCopy() : $timeline,
 		'writes'        => $GLOBALS['pfb_test_write_config_calls'] ?? [],
-		'inputErrors'   => $GLOBALS['input_errors'] ?? [],
 		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
 		'output'        => ob_get_level() > 0 ? (string) ob_get_contents() : '',
 		'returned'      => $returned,
 		'pendingMarked' => is_file($pfb['pending_marker'] ?? ''),
 		'ledgerBefore'  => $ledgerBefore,
-		'rebuildMarker' => is_file(($pfb['dnsdir'] ?? '') . '/Bravo_custom.update'),
 		'ledger'        => array_map(static fn (array $entry): string => "{$entry['item']}/{$entry['stage']}", pfb_sync_status_list_open($pfb['outpostdir'] ?? '')),
 		'settingsFailed' => ($failed = @file_get_contents($pfb['core_settings_failed'] ?? '')) === FALSE ? NULL : $failed,
 	], JSON_THROW_ON_ERROR));
@@ -107,39 +89,16 @@ function groups_worker_between(string $source, string $start, string $end): stri
 	return substr($source, $from + strlen($start), $to - $from - strlen($start));
 }
 
-/** The editor's save: from its custom-list validation to the end of `if ($_POST && isset($_POST['save']))`. */
-function groups_worker_edit_block(string $source): string
-{
-	$anchor = '// Validate Custom List';
-	$from = strpos($source, $anchor);
-	if ($from === FALSE) {
-		throw new RuntimeException('worker: the editor no longer has its custom-list anchor');
-	}
-	$code = '';
-	$depth = 0;
-	foreach (token_get_all('<?php ' . substr($source, $from)) as $token) {
-		$text = is_array($token) ? $token[1] : $token;
-		if ($text === '{' || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], TRUE))) {
-			$depth++;
-		} elseif ($text === '}' && --$depth < 0) {
-			return substr($code, strlen('<?php '));
-		}
-		$code .= $text;
-	}
-	throw new RuntimeException('worker: the editor save branch has no end');
-}
-
 $type = (string) ($case['type'] ?? 'dnsbl');
-$conf = ['dnsbl' => 'pfblockerngdnsbl', 'ipv4' => 'pfblockernglistsv4'][$type] ?? '';
+$conf = ['dnsbl' => 'pfblockernggroupsdnsbl', 'ipv4' => 'pfblockernggroupsv4'][$type] ?? '';
 $section = "installedpackages/{$conf}/config";
 
-/** One group as the two sections store it: the feed row is what Core's projection reads. */
+/** One group as the two sections store it. */
 $group = static fn (string $name, array $more = []): array => $more + [
 	'aliasname'   => $name,
 	'description' => "{$name} group",
 	'action'      => $type === 'dnsbl' ? 'unbound' : 'Deny_Inbound',
-	'cron'        => 'Never',
-	'row'         => [['state' => 'Enabled', 'url' => "https://example.invalid/{$name}.txt", 'header' => "{$name}Feed", 'format' => 'auto']],
+	'item'        => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']],
 ];
 
 $GLOBALS['config'] = [];
@@ -147,12 +106,6 @@ $GLOBALS['config'] = [];
 global $pfb;
 pfb_global();
 config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode', 'default');	// a migrated policy: the upgrade facade writes nothing
-if ($page === 'blacklist') {
-	config_set_path('installedpackages/pfblockerngblacklist', [
-		'blacklist_enable' => 'Disable', 'blacklist_lang' => 'EN', 'blacklist_selected' => '', 'blacklist_freq' => 'Never', 'blacklist_logging' => 'default',
-		'item' => [['xml' => 'ut1', 'title' => 'UT1', 'selected' => ''], ['xml' => 'other', 'title' => 'Other', 'selected' => '']],
-	]);
-}
 foreach ($case['config'] ?? [] as $path => $value) {
 	config_set_path($path, $value);
 }
@@ -166,8 +119,6 @@ $pfb['core_settings_failed'] = "{$tmp}/core_settings_failed";
 $pfb['log'] = "{$tmp}/pfblockerng.log";
 $pfb['errlog'] = "{$tmp}/error.log";
 $pfb['runlog'] = '';
-$pfb['dnsdir'] = "{$tmp}/dnsbl";
-mkdir($pfb['dnsdir'], 0700);
 
 if ($type === 'geoip') {
 	// GeoIP groups are the continents' own sections: Top Spammers is row 0, Africa row 1, Europe row 4
@@ -194,10 +145,6 @@ $ledgerBefore = array_map(static fn (array $entry): string => "{$entry['item']}/
 
 $disk = $before;
 $GLOBALS['pfb_test_config_events'] = new GroupsWorkerTimeline($case['timeline'] ?? NULL);
-if ($scenario === 'interleave') {
-	$disk['installedpackages']['pfblockerngblacklist']['blacklist_freq'] = 'Weekly';	// the adapter patched the category schedule since this request read
-}
-$diskBefore = $disk;
 $GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
 	$GLOBALS['pfb_test_config_events'][] = ['read'];
 	$GLOBALS['config'] = $disk;
@@ -214,62 +161,10 @@ $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) u
 	}
 };
 
-$input_errors = [];
 ini_set('open_basedir', "{$tmp}:" . dirname($resultFile) . ":{$repo}:/usr/share/php:/dev/null:/dev/urandom");
 ob_start();
 
-if ($page === 'list') {
-	$_GET = $case['get'] ?? [];
-	$_POST = $case['post'] ?? [];
-	eval(groups_worker_between((string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_category.php'), "pfb_global();\n", "\$pgtype = 'IP';"));
-	$returned = TRUE;
-	return;
-}
-
-if ($page === 'blacklist') {
-	$source = (string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_blacklist.php');
-	eval(groups_worker_between($source, "// Select field options\n", "\n// Unconditional"));
-	$blacklist_types = [
-		'ut1'   => ['TITLE' => 'UT1', 'XML' => 'ut1', 'FEED' => 'https://example.invalid/ut1.tgz', 'CATEGORIES' => ['adult', 'ads', 'porn']],
-		'other' => ['TITLE' => 'Other', 'XML' => 'other', 'FEED' => 'https://example.invalid/other.tgz', 'CATEGORIES' => ['adult', 'ads', 'porn']],
-	];
-	$blacklist_options = ['ut1' => 'UT1', 'other' => 'Other'];
-	$pfb['bconfig'] = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
-	$savemsg = '';
-	$_POST = ($case['arm'] ?? 'save') === 'auto' ? ['blacklist_enable' => 'Enable'] : [
-		'save' => 'Save', 'blacklist_enable' => 'Enable', 'blacklist_lang' => 'DE', 'blacklist_selected' => ['ut1'],
-		'blacklist_freq' => 'EveryDay', 'blacklist_logging' => 'default', 'blacklist_ut1' => ['adult'], 'blacklist_other' => ['ads'],
-	];
-	$_POST = array_filter(array_replace($_POST, $case['post'] ?? []), static fn (mixed $value): bool => $value !== NULL);
-	eval(groups_worker_between($source, "\$input_errors = array();\n\n", "\n\$pgtitle = "));
-	$returned = TRUE;
-	return;
-}
-
-// The editor: the request's variables as the page leaves them for the save, the group addressed (Bravo, row 1) posted with edits
-$gtype = $type;
-$type = ['dnsbl' => 'DNSBL', 'ipv4' => 'IPv4'][$gtype];
-$conf_type = $conf;
-$suffix = ['dnsbl' => '', 'ipv4' => '_v4'][$gtype];
-$rowid = $case['rowid'] ?? 1;
-$action = '';
-$rowdata = [];
-$pfb_logging_default = 'default';
-$block = groups_worker_edit_block((string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_category_edit.php'));
-$_POST = ['save' => 'save'];
-preg_match_all("~\\\$_POST\\['([a-z0-9_]+)'\\]~", $block, $posted);
-foreach (array_unique($posted[1]) as $key) {
-	$_POST[$key] = '';
-}
-$_POST = array_replace($_POST, [
-	'aliasname' => 'Bravo', 'description' => 'edited on the page', 'action' => $gtype === 'dnsbl' ? 'Disabled' : 'Deny_Both', 'cron' => 'Weekly',
-	'schedule_override' => '', 'schedule_weekday' => '7', 'schedule_hour' => '0', 'schedule_minute' => '0', 'sort' => 'sort',
-	'logging' => 'default', 'order' => 'default', 'aliaslog' => 'enabled', 'stateremoval' => 'enabled', 'autoproto_in' => 'any',
-	'autoproto_out' => 'any', 'agateway_in' => 'default', 'agateway_out' => 'default', 'suppression_cidr' => 'Disabled',
-	'state-0' => 'Enabled', 'header-0' => 'BravoFeed', 'url-0' => 'https://example.invalid/bravo-edited.txt', 'format-0' => 'auto',
-	'aliasname_loaded' => config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", ''),
-], $case['post'] ?? []);
-$_POST = array_filter($_POST, static fn (mixed $value): bool => $value !== NULL);
-$pconfig = $_POST;
-eval($block);
+$_GET = $case['get'] ?? [];
+$_POST = $case['post'] ?? [];
+eval(groups_worker_between((string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_category.php'), "pfb_global();\n", "\$pgtype = 'IP';"));
 $returned = TRUE;

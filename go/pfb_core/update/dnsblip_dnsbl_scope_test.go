@@ -103,7 +103,7 @@ func TestADNSBLUpdateRemovesTheDNSBLIPSetsOnceDNSBLIPIsOff(t *testing.T) {
 	if after := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4"); after.Generation != abuse.Generation {
 		t.Errorf("a dnsbl Update moved ip-set/Abuse/ipv4 from %d to %d", abuse.Generation, after.Generation)
 	}
-	if got := readUpdaterState(fx.state).RequestedRemoved; !slices.Equal(got, dnsblipIDs) {
+	if got := fx.record().RequestedRemoved; !slices.Equal(got, dnsblipIDs) {
 		t.Errorf("requestedRemoved = %q, want %q: the removals the dnsbl apply took", got, dnsblipIDs)
 	}
 	if _, err := os.Stat(filepath.Join(fx.db, "deny", "DNSBLIP_v4.txt")); !errors.Is(err, fs.ErrNotExist) {

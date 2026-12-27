@@ -186,7 +186,7 @@ def _set_pass_order(vm: SmokeVM, pass_order: str | None, *, timeout: float = 60.
 
 
 def _inject_lan_lists(vm: SmokeVM, specs: list[h.IpCase], *, timeout: float = 90.0) -> None:
-    """Write one or more IPv4 list groups to CFG_IP_V4_LISTS with inbound/outbound = LAN.
+    """Replace the IPv4 groups by one or more, with inbound/outbound = LAN.
 
     Reuses helpers.IpCase + the private helpers._ip_list_php literal builder (same pattern
     helpers.inject_ip_lists uses to group MULTIPLE list rows in one write, so a second
@@ -202,7 +202,7 @@ def _inject_lan_lists(vm: SmokeVM, specs: list[h.IpCase], *, timeout: float = 90
         f"$ip = config_get_path({h._php_str(h.CFG_IP_SETTINGS)}, array());\n"
         f"$ip = array_merge($ip, {h._php_kv_array(ipset)});\n"
         f"config_set_path({h._php_str(h.CFG_IP_SETTINGS)}, $ip);\n"
-        f"config_set_path({h._php_str(h.CFG_IP_V4_LISTS)}, array({groups}));\n"
+        f"{h.replace_groups_php({h.CFG_IP_V4_LISTS: f'array({groups})'})}"
         "write_config('pfBlockerNG smoke: autorule-immutable LAN lists');\n"
         "echo 'OK';"
     )

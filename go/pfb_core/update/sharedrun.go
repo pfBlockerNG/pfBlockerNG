@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
@@ -23,9 +22,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
-
-// loopSchema is the schema of the settings an Update reads: a test's seam for shared feeds, until Production has them (issue #6119).
-var loopSchema = settings.Production
 
 // loopLookup looks up the domain names of a Custom Source, a test's seam: nil is the system resolver.
 var loopLookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
@@ -378,7 +374,7 @@ func (u *updater) refusedListScripts(l *feedset.List) {
 			name, outcome = l.PostScript, "it was skipped"
 		}
 		issue := apply.Issue{Resource: u.listResource(l), Stage: "script", Code: "list_script_refused",
-			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s", l.Name, slot, name, outcome)}
+			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; %s", l.LogName(), slot, name, outcome)}
 		failure := listFailure(u.shared.set, l, issue)
 		failure.Params = map[string]any{"slot": slot, "script": name}
 		u.did(work, failure)
@@ -397,14 +393,14 @@ func usedBy(set feedset.Set, l *feedset.List) []string {
 	return names
 }
 
-// listResource is what an issue of l names: the set of an IP list's first group, whose table the notices name, else the list.
+// listResource is what an issue of l names: the set of an IP list's first group, whose table the notices name, else the list by its name.
 func (u *updater) listResource(l *feedset.List) string {
 	if groups := usedBy(u.shared.set, l); l.Kind != "dnsbl" && len(groups) > 0 {
 		if id, ok := apply.SetID(groups[0], l.Kind); ok {
 			return id
 		}
 	}
-	return "feed/" + l.ID()
+	return "feed/" + l.Kind + ":" + l.Name
 }
 
 // listFailure is issue as the list's own.
@@ -434,11 +430,7 @@ func (s *sharedLists) summary(dnsbl bool) []summaryFeed {
 		if (l.Kind == "dnsbl") != dnsbl {
 			continue
 		}
-		name := l.Name
-		if !dnsbl {
-			name += "_" + short(l.Kind)
-		}
-		out = append(out, summaryFeed{name, l.Stem})
+		out = append(out, summaryFeed{l.LogName(), l.Stem})
 	}
 	return out
 }

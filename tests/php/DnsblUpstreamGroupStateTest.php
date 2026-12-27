@@ -89,7 +89,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	public function testAnUpdateHandsADisabledGroupToCoreAsInactive(): void
 	{
 		// Given groups A and B in the configuration, B disabled
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound'],
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound'],
 			['aliasname' => 'B', 'action' => 'Disabled']]);
 
 		// When the Update runs, Core sending A alone
@@ -109,7 +109,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	public function testTheDisabledGroupMarkingSkipsANamelessGroupAndAListThatIsNoArray(): void
 	{
 		// Given a disabled group with an empty name beside A
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound'],
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound'],
 			['aliasname' => '', 'action' => 'Disabled']]);
 
 		// When the Update runs, Core sending A, Then no row is handed over for the nameless group
@@ -117,7 +117,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(['DNSBL_A' => '5'], $this->entries(), 'a disabled group with no name gets no row');
 
 		// Given a group list that is a string, When the Update runs, Then A's row is still handed over (a warning fails the test)
-		config_set_path('installedpackages/pfblockerngdnsbl/config', 'damaged');
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', 'damaged');
 		$this->update();
 		$this->assertSame(['DNSBL_A' => '5'], $this->entries());
 		$this->assertNull($this->saved['configured'], 'a configuration that cannot be read proves no deletion');
@@ -131,7 +131,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	public function testAnUpdateHandsCoreTheConfiguredGroupsWithoutADeletedOne(): void
 	{
 		// Given group A configured, and nothing else
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound']]);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound']]);
 
 		// When the Update runs, Core sending A
 		$this->update();

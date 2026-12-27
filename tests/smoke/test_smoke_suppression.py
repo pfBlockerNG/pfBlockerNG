@@ -59,7 +59,6 @@ from .conftest import FIXTURES_DIR, SmokeVM
 pytestmark = pytest.mark.smoke
 
 CFG_IP_SETTINGS = h.CFG_IP_SETTINGS
-DENYDIR = f"{h.PFB_COREDBDIR}/deny"
 
 # The two bare hosts each fixture carries, in both notations iprange/the v6
 # engine may render a lone covering host (bare, or explicitly masked) -- used
@@ -181,9 +180,9 @@ def _clean_suppression(deployed_vm: SmokeVM) -> Iterator[None]:
     h.reset(deployed_vm)
 
 
-def _member_lines(vm: SmokeVM, on_disk_header: str) -> list[str]:
+def _member_lines(vm: SmokeVM, spec: h.IpCase) -> list[str]:
     """Non-blank lines of a deny-folder member file (the post-suppression content)."""
-    result = vm.ssh("cat", f"{DENYDIR}/{on_disk_header}.txt")
+    result = vm.ssh("cat", h.ip_list_file(spec, "deny"))
     return [ln.strip() for ln in result.stdout.splitlines() if ln.strip()]
 
 
@@ -272,7 +271,7 @@ def test_suppression_v4_carves_containing_range_spares_sibling(deployed_vm: Smok
     assert matched, f"expected {sibling} to STILL match {spec.alias} after suppression; pfctl said: {raw!r}"
 
     # AND: the member file holds covering CIDRs, never a host explosion.
-    lines = _member_lines(deployed_vm, f"{spec.header}_v4")
+    lines = _member_lines(deployed_vm, spec)
     carved = _carved_only(lines, V4_BARE_HOSTS)
     assert len(carved) == 16, (
         "expected 16 covering-CIDR entries for a /16 minus a /32 (ADR-53 §1.2's "
@@ -346,7 +345,7 @@ def test_suppression_v6_carves_containing_range_spares_sibling(deployed_vm: Smok
     matched, raw = h.pfctl_table_test_raw(deployed_vm, v6spec.alias, sibling)
     assert matched, f"expected {sibling} to STILL match {v6spec.alias} after suppression; pfctl said: {raw!r}"
 
-    lines = _member_lines(deployed_vm, f"{v6spec.header}_v6")
+    lines = _member_lines(deployed_vm, v6spec)
     carved = _carved_only(lines, V6_BARE_HOSTS)
     assert len(carved) == 64, (
         "expected 64 covering-CIDR entries for a /64 minus a /128 (ADR-53 §1.2's measured "
@@ -410,7 +409,7 @@ def test_suppression_v4_bare_host_removed(deployed_vm: SmokeVM) -> None:
         f"a bare-host suppression must never touch an unrelated /16 entry; pfctl said: {raw!r}"
     )
 
-    lines = _member_lines(deployed_vm, f"{spec.header}_v4")
+    lines = _member_lines(deployed_vm, spec)
     assert len(lines) == 2, f"expected exactly 2 member-file lines (untouched /16 + surviving bare host); got {lines}"
     assert "81.169.0.0/16" in lines, f"expected the untouched /16 line verbatim (never carved); got {lines}"
     assert _has_entry(lines, kept_host), f"expected the surviving bare host {kept_host}; got {lines}"
@@ -461,7 +460,7 @@ def test_suppression_v4_subnet_mask_carves_at_granularity(deployed_vm: SmokeVM) 
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, sibling_ip)
     assert matched, f"expected {sibling_ip} (a different /24) to STILL match {spec.alias}; pfctl said: {raw!r}"
 
-    lines = _member_lines(deployed_vm, f"{spec.header}_v4")
+    lines = _member_lines(deployed_vm, spec)
     carved = _carved_only(lines, V4_BARE_HOSTS)
     assert len(carved) == 8, (
         "expected 8 covering-CIDR entries for a /16 minus a /24 (24-16=8, the same "

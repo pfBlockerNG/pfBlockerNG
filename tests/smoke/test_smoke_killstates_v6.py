@@ -174,7 +174,7 @@ def ip6_block_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer
         smoke_vm,
         h.IpCase(aliasname=HEADER, feed_url=feed, action="Deny_Outbound", family="v6", header=HEADER),
     )
-    _append_permit_customlist(smoke_vm, PERMIT_ALIAS, f"{PERMIT_VICTIM}/128", lists=h.CFG_IP_V6_LISTS)
+    _append_permit_customlist(smoke_vm, PERMIT_ALIAS, f"{PERMIT_VICTIM}/128", family="v6")
     _set_ipcfg(smoke_vm, {"outbound_interface": "lan,wan", "enable_float": "on", "enable_log": "on"})
     h.reload(smoke_vm, "update")
     yield smoke_vm
@@ -239,8 +239,9 @@ def test_killstates_v6_on_spares_permit_customlist_state(ip6_block_vm: SmokeVM, 
     vm = ip6_block_vm
     _unblock_baseline(vm, kill_on=True)
 
-    row = f"{h.CFG_IP_V6_LISTS}/{PERMIT_ROW}"
-    name, action, custom = (h.config_get(vm, f"{row}/{key}") for key in ("aliasname", "action", "custom"))
+    row = f"{h.CFG_IP_V6_GROUPS}/{PERMIT_ROW}"
+    name, action = (h.config_get(vm, f"{row}/{key}") for key in ("aliasname", "action"))
+    custom = h.stored_feed(vm, "v6", f"{PERMIT_ALIAS}_custom").get("text", "")
     assert (name, action) == (PERMIT_ALIAS, "Permit_Inbound") and custom != "", (
         f"expected the v6 Permit custom-list row '{PERMIT_ALIAS}' (action 'Permit_Inbound', non-empty "
         f"custom) at config row {PERMIT_ROW}, got name={name!r} action={action!r} custom={custom!r}"

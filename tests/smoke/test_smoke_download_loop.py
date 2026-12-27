@@ -220,14 +220,14 @@ def test_709_invert_v4_list_members_reach_pf_table(download_loop_vm: SmokeVM) ->
     h.inject(vm, spec)
     fields = dict(_ADVANCED_FIELD_DEFAULTS)
     fields["autoaddrnot_in"] = "on"
-    _set_row_advanced_fields(vm, "pfblockernglistsv4", "0", fields)
+    _set_row_advanced_fields(vm, "pfblockernggroupsv4", "0", fields)
 
     # When: a full update runs.
     h.reload(vm, "update")
     h.apply_filter_sync(vm)
 
-    native_member = f"{h.PFB_COREDBDIR}/native/{header}_v4.txt"
-    deny_member = f"{h.PFB_COREDBDIR}/deny/{header}_v4.txt"
+    native_member = h.ip_list_file(spec, "native")
+    deny_member = h.ip_list_file(spec, "deny")
     mirror = f"/var/db/aliastables/{spec.alias}.txt"
     in_native = _file_present(vm, native_member)
     in_deny = _file_present(vm, deny_member)
@@ -314,7 +314,7 @@ def test_6048_permit_rule_never_loads_without_its_limits(download_loop_vm: Smoke
         h.inject(vm, spec)
         limits = {"autoproto_in": "tcp", "autoports_in": "on", "aliasports_in": _LIMIT_PORTS}
         limits |= {"autoaddr_in": "on", "aliasaddr_in": _LIMIT_HOSTS}
-        _set_row_advanced_fields(vm, "pfblockernglistsv4", "0", _ADVANCED_FIELD_DEFAULTS | limits)
+        _set_row_advanced_fields(vm, "pfblockernggroupsv4", "0", _ADVANCED_FIELD_DEFAULTS | limits)
 
         rules = loaded_rules()
         assert rules and not unlimited(rules), f"expected the rule with both limits, got: {rules!r}"
@@ -440,19 +440,19 @@ def test_710_dnsblip_auto_rule_keeps_configured_invert(download_loop_vm: SmokeVM
 
 
 def test_712_dnsbl_source_interface_used_on_download(download_loop_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """A DNSBL group configured with a Source Interface downloads its feed via that interface.
+    """A DNSBL feed configured with a Source Interface is downloaded via that interface.
 
-    Scenario (#712): a DNSBL feed's download binds the group's Source Interface, as an IP feed's does. Since the
-    cutover (#3977) the Core Updater downloads every feed: the settings adapter turns the group's ``srcint`` into the
-    interface's address (``bindAddress`` of Core's ``feeds/dnsbl`` projection) and feedfetch binds the transfer to it
-    (its own Go tests pin the bind); the PHP pass's "will be downloaded via interface" log line went with the pass.
+    Scenario (#712): a DNSBL feed's download binds its Source Interface, as an IP feed's does (the feed has it since
+    #6119). Since the cutover (#3977) the Core Updater downloads every feed: the settings adapter turns ``srcint`` into
+    the interface's address (``bindAddress`` of Core's ``feeds/dnsbl`` projection) and feedfetch binds the transfer
+    to it (its own Go tests pin the bind); the PHP pass's "will be downloaded via interface" line went with it.
 
-    **Given** a DNSBL group whose feed is served over HTTP and whose ``srcint`` is the box's real WAN interface, with
+    **Given** a DNSBL feed that is served over HTTP and whose ``srcint`` is the box's real WAN interface, with
     the feed forced to re-download,
 
     **When** a DNSBL ``update`` runs,
 
-    **Then** Core's settings give the group the WAN interface's address to bind, and the bound download succeeded:
+    **Then** Core's settings give the feed the WAN interface's address to bind, and the bound download succeeded:
     the Update filed no issue for the feed.
     """
     vm = download_loop_vm
@@ -470,8 +470,7 @@ def test_712_dnsbl_source_interface_used_on_download(download_loop_vm: SmokeVM, 
     spec = h.DnsblCase(aliasname="smoke712dnsbl", feed_url=feed_url, header=header)
     h.inject(vm, spec)
 
-    # Set the DNSBL group's Source Interface (srcint lives on the DNSBL list row, config/0).
-    _set_row_advanced_fields(vm, "pfblockerngdnsbl", "0", {"srcint": realif})
+    _set_row_advanced_fields(vm, "pfblockerngfeedsdnsbl", "0", {"srcint": realif})
 
     # Force a real re-download so the bound transfer runs this Update.
     h.force_dnsbl_refetch(vm, header)
@@ -479,12 +478,12 @@ def test_712_dnsbl_source_interface_used_on_download(download_loop_vm: SmokeVM, 
 
     reply = h.core_call(vm, "GetSettings", {"projectionIds": ["feeds/dnsbl"]})
     projections = (reply.get("body") or {}).get("projections") or []
-    groups = [g for p in projections for g in ((p.get("value") or {}).get("groups") or [])]
-    bound = {g.get("name"): g.get("bindAddress") for g in groups}
-    assert bound.get(spec.aliasname) == wan_ip, (
+    feeds = [feed for p in projections for feed in ((p.get("value") or {}).get("feeds") or [])]
+    bound = {feed.get("name"): feed.get("bindAddress") for feed in feeds}
+    assert bound.get(header) == wan_ip, (
         f"  #712 — DNSBL Source Interface on download:\n"
-        f"    Expected: Core's feeds/dnsbl group {spec.aliasname!r} binds {wan_ip!r} (srcint {realif!r})\n"
+        f"    Expected: Core's feeds/dnsbl feed {header!r} binds {wan_ip!r} (srcint {realif!r})\n"
         f"    Actual:   {bound} (GetSettings status {reply.get('status')})"
     )
-    issue = h.core_issue(vm, f"feed/dnsbl:{header}", facility="dnsbl")
+    issue = h.core_issue(vm, f"feed/dnsbl:{h.feed_stem(vm, 'dnsbl', header)}", facility="dnsbl")
     assert issue == "", f"the bound download of {header} failed: Core's issue {issue!r}"

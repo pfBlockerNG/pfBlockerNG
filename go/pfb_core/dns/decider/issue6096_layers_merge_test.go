@@ -19,8 +19,8 @@ var ruleKinds = []struct {
 	add      func(set *dnsbl.Set, policy map[string]any, name string)
 }{
 	{"user allow", 3, true, false, func(set *dnsbl.Set, _ map[string]any, name string) { set.Whitelist = append(set.Whitelist, name) }},
-	{"Custom List allow", 3, true, false, func(set *dnsbl.Set, _ map[string]any, name string) { custom(set, "@@||"+name+"^") }},
-	{"Custom List block", 3, false, false, func(set *dnsbl.Set, _ map[string]any, name string) { custom(set, name) }},
+	{"Custom Source allow", 3, true, false, func(set *dnsbl.Set, _ map[string]any, name string) { custom(set, "@@||"+name+"^") }},
+	{"Custom Source block", 3, false, false, func(set *dnsbl.Set, _ map[string]any, name string) { custom(set, name) }},
 	{"Regex List block", 3, false, false, func(_ *dnsbl.Set, policy map[string]any, name string) {
 		policy["regex"], policy["regexList"] = true, listOf("pattern", "^"+name+"$")
 	}},

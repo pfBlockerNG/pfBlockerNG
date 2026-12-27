@@ -156,7 +156,7 @@ if ($act === '') {
 	print_info_box('<p>A Group Policy adds rules for the clients of its User Groups to those of the DNSBL settings.</p>'
 		. '<ul>'
 		. '<li>The strongest rule for a domain decides, whichever policy has it:<ol>'
-		. '<li>What you permit or block yourself: the domains and regular expressions of a policy, <strong>Custom Lists</strong>, the <strong>DNSBL Whitelist</strong> and the <strong>Regex List</strong>.</li>'
+		. '<li>What you permit or block yourself: the domains and regular expressions of a policy, <strong>Custom Sources</strong>, the <strong>DNSBL Whitelist</strong> and the <strong>Regex List</strong>.</li>'
 		. '<li>What your settings block: <strong>TLD Blacklist</strong>, <strong>TLD Allow</strong> and <strong>IDN Blocking</strong>.</li>'
 		. '<li>Feeds and <strong>TOP1M</strong>.</li>'
 		. '</ol></li>'

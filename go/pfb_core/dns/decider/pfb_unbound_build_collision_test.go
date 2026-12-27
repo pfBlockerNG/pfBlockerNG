@@ -30,7 +30,7 @@ var colShapes = []colShape{
 
 type colRow struct {
 	colShape
-	user, filtered bool // a Custom List row; a TOP1M-filtered group
+	user, filtered bool // a Custom Source row; a TOP1M-filtered group
 }
 
 // colEachRows calls do with every list of 1 to 3 rows.
@@ -106,6 +106,11 @@ func colGroup(result *buildResult, entry *blockEntry) string {
 func TestTheFirstRowOfTheHighestBandBlocksAWildcardName(t *testing.T) {
 	rules := bldRules(t, bldAuthority([]string{"com", "net"}))
 	colEachRows(func(rows []colRow) {
+		for i := range rows {
+			if rows[i].user && rows[i].line == colHost {
+				rows[i].line = "." + colHost // without the dot, a line of a Custom Source is no wildcard (issue #6119)
+			}
+		}
 		result := colBuild(t, rules, rows)
 		for _, name := range []struct {
 			name         string

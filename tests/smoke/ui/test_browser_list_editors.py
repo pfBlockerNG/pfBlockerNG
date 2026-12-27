@@ -9,8 +9,7 @@ tier observes this (testing.md mandate 4).
 
 Reuses helpers rather than re-deriving the panel-expansion dance: ``_open``/``_shot``/
 ``JS_TIMEOUT_MS``/``_clear_and_type`` come from ``test_browser_lint.py``, ``_line_numbers``
-from ``test_browser_line_numbers.py``, and ``ADVANCED_IP_EDITOR`` (the no-rowid, new-group
-category_edit URL) from ``test_browser.py``.
+from ``test_browser_line_numbers.py``.
 
 Mount contract pinned here (``tools/webassets/cm-shell.js``'s ``mountTextarea``):
 the CM6 view is inserted ``beforebegin`` the textarea (so ``.cm-editor`` is the textarea's
@@ -22,13 +21,6 @@ Some of the fields are gated behind a checkbox that ``.hide()``/``.show()``s the
 section (``pfb_noaaaa`` / ``tld_wildcard`` -- both default OFF on a fresh box), on
 top of the ``COLLAPSIBLE|SEC_CLOSED`` panel-body collapse every field's section also
 carries; ``_gate`` and ``_expand`` drive those two independent layers.
-
-The category_edit "custom" field row deliberately uses ``ADVANCED_IP_EDITOR`` (no
-``rowid`` -- a brand-new, unsaved group): this is also the live proof for the #1875
-sort-mode-placement fix (the mount init used to sit inside the ADR-63 no-sort
-conditional, so a new group with no rows rendered no editor at all). A separate test
-reopening the identical URL to reassert the identical DOM would add nothing, so that one
-parametrized row IS the "new-group" coverage row the brief calls out -- no duplicate test.
 """
 
 from __future__ import annotations
@@ -37,7 +29,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .test_browser import ADVANCED_IP_EDITOR
 from .test_browser_line_numbers import _line_numbers
 from .test_browser_lint import DNSBL_PAGE, JS_TIMEOUT_MS, _clear_and_type, _open, _shot
 
@@ -108,7 +99,7 @@ def _assert_mounted(page: Page, page_label: str, field_id: str) -> None:
 
 
 def _prep_noop(_page: Page) -> None:
-    """No gating -- the field's section is always rendered and expanded (general allowlist)."""
+    """No gating -- the field's section is always rendered and expanded."""
 
 
 def _prep_noaaaa(page: Page) -> None:
@@ -138,10 +129,6 @@ def _prep_v6_suppression(page: Page) -> None:
     _expand(page, "IPv6_Suppression_customlist")
 
 
-def _prep_category_custom(page: Page) -> None:
-    _expand(page, "IPv4customlist")
-
-
 # (page label, path, field id, prep callback) -- the fields wired by #1875 step 2b.
 FIELDS: list[tuple[str, str, str, "Callable[[Page], None]"]] = [
     ("dnsbl", DNSBL_PAGE, "pfb_noaaaa_list", _prep_noaaaa),
@@ -151,8 +138,7 @@ FIELDS: list[tuple[str, str, str, "Callable[[Page], None]"]] = [
     ("ip", IP_PAGE, "v4suppression", _prep_v4_suppression),
     ("ip", IP_PAGE, "v6suppression", _prep_v6_suppression),
     ("general", GENERAL_PAGE, "pfb_feed_internal_allowlist", _prep_noop),
-    # No rowid -- new group; also the sort-mode-placement-fix proof (see module docstring).
-    ("category_edit(new-group)", ADVANCED_IP_EDITOR, "custom", _prep_category_custom),
+    ("custom_source", "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed", "text", _prep_noop),
 ]
 
 
@@ -171,8 +157,8 @@ def test_editor_mounts_on_every_wired_field(
     _open(page, webui, path)
     prep(page)
     _assert_mounted(page, f"{page_label} ({path})", field_id)
-    if field_id in ("whitelist", "custom"):
-        _shot(page, screenshot_dir, f"list_editor_mount_{page_label.split('(')[0]}_{field_id}")
+    if field_id in ("whitelist", "text"):
+        _shot(page, screenshot_dir, f"list_editor_mount_{page_label}_{field_id}")
 
 
 def test_whitelist_editor_types_and_syncs_hidden_textarea(

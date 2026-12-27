@@ -2046,7 +2046,9 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
         f"{spec.alias} present before corrupt-gzip feed — unexpected before-state"
     )
 
-    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/gzip {spec.header}_v4.raw")
+    h.inject(deployed_vm, spec)  # gives the feed its ID, which names the file; the case's own inject keeps it
+    file = f"{h.feed_stem(deployed_vm, 'v4', spec.header)}.raw"
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/gzip {file}")
     logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the truncated gzip, and Core filed the refusal
@@ -2082,7 +2084,9 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
         f"{spec.alias} present before corrupt-bzip2 feed — unexpected before-state"
     )
 
-    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/x-bzip2 {spec.header}_v4.raw")
+    h.inject(deployed_vm, spec)  # gives the feed its ID, which names the file; the case's own inject keeps it
+    file = f"{h.feed_stem(deployed_vm, 'v4', spec.header)}.raw"
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/x-bzip2 {file}")
     logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the truncated bzip2, and Core filed the refusal
@@ -2502,7 +2506,9 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     # Given -- alias absent + delta baseline of this feed's structural-reject lines.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-payload zip feed"
 
-    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/zip {spec.header}_v4.raw")
+    h.inject(deployed_vm, spec)  # gives the feed its ID, which names the file; the case's own inject keeps it
+    file = f"{h.feed_stem(deployed_vm, 'v4', spec.header)}.raw"
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/zip {file}")
     logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the corrupt payload, and Core filed the refusal
@@ -2750,7 +2756,9 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
         # When -- flip the SAME feed body's flag ON, fetched under a FRESH header.
         h.set_feed_sanity(deployed_vm, True)
         spec_on = h.IpCase(aliasname=header_on, feed_url=feed_url, header=header_on, family="v4")
-        marker = h.validate_reject_marker(spec_on, "plaintext", "html_error_page", f"{header_on}_v4.raw")
+        h.inject(deployed_vm, spec_on)  # gives the feed its ID, which names the file; the case's own inject keeps it
+        file = f"{h.feed_stem(deployed_vm, 'v4', header_on)}.raw"
+        marker = h.validate_reject_marker(spec_on, "plaintext", "html_error_page", file)
         logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
         with h.CaseContext(deployed_vm, spec_on):
             # Then -- the plaintext scan refused the error page: the flag (the off leg is the before-state) CAUSED it

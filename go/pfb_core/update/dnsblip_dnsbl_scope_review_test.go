@@ -57,7 +57,7 @@ func TestADNSBLApplyKeepsTheOtherAppliesRecords(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	if got := readUpdaterState(fx.state).RequestedRemoved; !slices.Contains(got, "ip-set/Abuse/ipv4") {
+	if got := fx.record().RequestedRemoved; !slices.Contains(got, "ip-set/Abuse/ipv4") {
 		t.Fatalf("before: requestedRemoved = %q, want ip-set/Abuse/ipv4", got)
 	}
 	before := generation(t, fx.storeOf(), "ip-set/DNSBLIP/ipv4")
@@ -70,7 +70,7 @@ func TestADNSBLApplyKeepsTheOtherAppliesRecords(t *testing.T) {
 	if after.Generation <= before.Generation {
 		t.Fatalf("ip-set/DNSBLIP/ipv4 stayed at %d, want the changed feed published", after.Generation)
 	}
-	st := readUpdaterState(fx.state)
+	st := fx.record()
 	if st.Requested["ip-set/DNSBLIP/ipv4"] != after.Generation {
 		t.Errorf("requested ip-set/DNSBLIP/ipv4 = %d, want %d", st.Requested["ip-set/DNSBLIP/ipv4"], after.Generation)
 	}
@@ -167,7 +167,7 @@ func TestADNSBLUpdateBuildsNoContinent(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	list, orig := filepath.Join(fx.db, "deny", "pfB_NAmerica_v4.txt"), filepath.Join(fx.db, "original", "pfB_NAmerica_v4.orig")
+	list, orig := filepath.Join(fx.db, "deny", "pfB_NAmerica_v4.txt"), fx.file("original", "pfB_NAmerica_v4.orig")
 	for _, p := range []string{list, orig} {
 		if b, err := os.ReadFile(p); err != nil || string(b) != "151.101.1.7\n" {
 			t.Fatalf("before: %s = %q (%v), want the continent built from US_v4", p, b, err)
@@ -267,7 +267,7 @@ func TestADNSBLUpdateReadsNoIPFeedsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := generation(t, fx.storeOf(), "ip-set/DNSBLIP/ipv4")
-	list := filepath.Join(fx.db, "original", "A_v4.parsed.ip")
+	list := fx.file("original", "A_v4.parsed.ip")
 	if err := os.Remove(list); err != nil {
 		t.Fatal(err)
 	}

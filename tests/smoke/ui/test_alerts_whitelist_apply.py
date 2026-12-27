@@ -1,7 +1,7 @@
 """Tier-A ``ui_render`` coverage for the Alerts page's DNSBL settings edits (issue #4706, owner 2026-12-17).
 
 An Alerts action that adds a domain to, or removes one from, the DNSBL Whitelist, the TLD Exclusion or a DNSBL group's
-Custom_List does what saving that field on its own page does: it stores the change, marks it pending and tells Core,
+Custom Source does what saving that field on its own page does: it stores the change, marks it pending and tells Core,
 and the next Update applies it. None of those fields is a DNSBL build setting, so no save of them starts an Update.
 
 * The page message says the change takes effect at the next Update, and no Update starts.
@@ -29,6 +29,7 @@ from .test_alerts import (
     _clear_pending,
     _pending,
     _post_action,
+    _source_entries,
     _suppression_entries,
 )
 from .test_update_core_progress import _wait_no_update_running
@@ -103,11 +104,14 @@ def test_a_tld_exclusion_add_and_delete_store_the_change_for_the_next_update(smo
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
 
 
-def test_a_custom_list_add_stores_the_domain_for_the_next_update(smoke_vm: SmokeVM, webui: WebUI) -> None:
+@pytest.mark.parametrize("wildcard", [False, True])
+def test_a_custom_source_add_stores_the_domain_for_the_next_update(
+    smoke_vm: SmokeVM, webui: WebUI, wildcard: bool
+) -> None:
+    """The entry is the domain, with a leading dot when the user chose to block its subdomains too (issue #6119)."""
     vm = smoke_vm
-    token = "uiclnext"
-    _build_a_dnsbl_manifest(vm, token)  # one DNSBL group (action 'unbound') at row 0, whose Custom_List the page offers
-    custom = f"{helpers.CFG_DNSBL_LISTS}/0/custom"
+    token = "uiclnextw" if wildcard else "uiclnext"
+    _build_a_dnsbl_manifest(vm, token)  # one DNSBL group that is on, without a Custom Source: the add makes it one
     domain = helpers.unique_domain(token)
     try:
         await_core_up(vm)
@@ -121,14 +125,15 @@ def test_a_custom_list_add_stores_the_domain_for_the_next_update(smoke_vm: Smoke
                 "dnsbl_add": "Add",
                 "domain": domain,
                 "dnsbl_customlist": f"DNSBL_{token}m",
-                "dnsbl_wildcard": "false",
+                "dnsbl_wildcard": "true" if wildcard else "false",
                 "alert_view": "alert",
             },
         )
 
         assert not looks_like_login_page(response.text), "the add returned the login form"
-        assert domain in _suppression_entries(vm, custom), "the Custom_List entry must be written"
-        _assert_stored_for_the_next_update(vm, response.text, before, "a Custom_List add")
+        entry = f".{domain}" if wildcard else domain
+        assert _source_entries(vm, "dnsbl", f"{token}m_custom") == {entry}, "the entry must be stored"
+        _assert_stored_for_the_next_update(vm, response.text, before, "a Custom Source add")
     finally:
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
 

@@ -35,6 +35,20 @@ final class InstallPrePassWriteOrderTest extends TestCase
 		$this->assertLessThan(strrpos($source, 'return TRUE;'), $call, 'registry writeback must complete before installer return');
 	}
 
+	/** Issue #6119: every step that changes groups of an earlier version comes first, and Core starts on the shared feeds. */
+	public function testTheConversionIsAfterTheFormerUpgradeStepsAndBeforeCoreStarts(): void
+	{
+		$source = php_strip_whitespace(self::INSTALL);
+		$at = static fn(string $text): int => strpos($source, $text) ?: throw new LogicException("not in the installer: {$text}");
+		$convert = $at('pfb_feeds_convert_stored()');
+		foreach (['pfb_run_migrations();'] as $before) {
+			$this->assertLessThan($convert, $at($before), $before);
+		}
+		foreach (['pfb_core_safe_mode_reset(FALSE);', 'pfb_install_registry_writeback('] as $after) {
+			$this->assertGreaterThan($convert, $at($after), $after);
+		}
+	}
+
 	public function testRegistryWritebackSeamFlushesAfterReturnedSectionWrites(): void
 	{
 		$order = [];

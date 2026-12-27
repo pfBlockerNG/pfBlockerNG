@@ -45,12 +45,13 @@ func TestADownloadOutsideTheScheduleIsACheck(t *testing.T) {
 			}, nil))
 			t.Cleanup(func() { process.SetLink(nil) })
 			feed := func(name string) map[string]any {
-				return map[string]any{"header": name, "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(src, name+".txt")}
+				return map[string]any{"id": feedID(name), "name": name, "url": "file://" + filepath.Join(src, name+".txt")}
 			}
+			entry := func(name string) map[string]any { return map[string]any{"ref": feedID(name)} }
 			doc, err := json.Marshal(map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
 				"schedule": map[string]any{"scheduledUpdates": true, "weekday": 1, "hour": 3, "minute": 0},
-				"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound", "listClass": "deny",
-					"updateFrequency": "Never", "feeds": []any{feed("Good"), feed("Bad")}}}}}})
+				"feeds/ipv4": map[string]any{"feeds": []any{feed("Good"), feed("Bad")}, "groups": []any{map[string]any{"name": "Alpha",
+					"action": "Deny_Inbound", "listClass": "deny", "entries": []any{entry("Good"), entry("Bad")}}}}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,8 +84,8 @@ func TestADownloadOutsideTheScheduleIsACheck(t *testing.T) {
 			if end.Update.Result != tc.result {
 				t.Fatalf("the Update ended %q, want %q\n%s", end.Update.Result, tc.result, end.Log)
 			}
-			if got := checks(); len(got) != 1 || got["ipv4:Good_v4"] < end.Update.StartedAt {
-				t.Errorf("expected one check, of ipv4:Good_v4 since %d, actual %v\n%s", end.Update.StartedAt, got, end.Log)
+			if got := checks(); len(got) != 1 || got["ipv4:"+feedID("Good")] < end.Update.StartedAt {
+				t.Errorf("expected one check, of Good since %d, actual %v\n%s", end.Update.StartedAt, got, end.Log)
 			}
 		})
 	}

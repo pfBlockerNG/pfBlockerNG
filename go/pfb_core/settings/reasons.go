@@ -22,8 +22,6 @@ var (
 	required               = reason.New("required", "required")
 	duplicateKey           = reason.New("duplicate_key", "repeats an earlier item's")
 	duplicateDomain        = reason.New("duplicate_domain", "names the domain of an earlier item")
-	duplicateHeader        = reason.New("duplicate_header", "repeats a header of another group: it names one file of the type")
-	customListHeader       = reason.New("custom_list_header", "is the header of the own entries of the group %q: it names one file of the type", "group")
 	invalidDomain          = reason.New("invalid_domain", "must be a domain: labels of at most 63 characters joined by dots, none empty")
 	invalidNoAaaaDomain    = reason.New("invalid_no_aaaa_domain", "must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty")
 	invalidAddressOrCIDR   = reason.New("invalid_address_or_cidr", "must be an IP address or a CIDR")
@@ -46,7 +44,6 @@ var (
 	credentialSetMissing   = reason.New("credential_set_missing", "headers and Basic credentials need a credential set")
 	credentialSetAndOwn    = reason.New("credential_set_and_own", "a feed has a credential set or credentials of its own, not both")
 	credentialSetFormat    = reason.New("credential_set_format", "a feed of this format takes no credential set")
-	geoipHold              = reason.New("geoip_hold", "a GeoIP feed cannot be on hold: MaxMind requires current data")
 	bypassAllAlone         = reason.New("bypass_all_alone", "Bypass all permits every domain: the policy can hold nothing else that decides")
 	policyDecidesNothing   = reason.New("policy_decides_nothing", "the policy decides nothing: it needs a DNSBL group, a rule, another feature that decides, or Bypass all")
 	topListTLDRequired     = reason.New("top_list_tld_required", "TOP1M needs at least one TLD")
@@ -88,8 +85,6 @@ var (
 	leftOutEmpty = reason.New("left_out_empty",
 		"%s: the %s %q is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed",
 		"projection", "field", "value")
-	leftOutReserved = reason.New("left_out_reserved", "%s: the %s %q is left out: it becomes %q, which pfBlockerNG reserves",
-		"projection", "field", "value", "becomes")
 	leftOutTaken = reason.New("left_out_taken", "%s: the %s %q is left out: it becomes %q, which another one holds",
 		"projection", "field", "value", "becomes")
 )

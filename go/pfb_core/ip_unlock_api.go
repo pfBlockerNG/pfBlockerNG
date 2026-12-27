@@ -43,7 +43,7 @@ var (
 	errIPHoleRefused = errors.New("the Outpost refused the job")
 	// errIPNotBlocked refuses an Unlock of an address the table's set does not hold (#1470): there is nothing to unlock.
 	errIPNotBlocked = errors.New("nothing to unlock")
-	// errIPKept refuses an Unlock from a table that lists the address through GeoIP or a Custom List (#4716): it would go on
+	// errIPKept refuses an Unlock from a table that lists the address through GeoIP or a Custom Source (#4716): it would go on
 	// blocking it, as it does a suppressed address.
 	errIPKept = errors.New("an Unlock covers the entries of feeds only")
 )
@@ -255,7 +255,7 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 		if !slices.ContainsFunc(read, asLong) { // new, or longer than what the page read
 			kept, err := update.Kept(h.store, w.Table, w.Address)
 			if kept {
-				err = fmt.Errorf("%w: GeoIP or a Custom List in %s blocks %s", errIPKept, w.Table, w.Address)
+				err = fmt.Errorf("%w: GeoIP or a Custom Source in %s blocks %s", errIPKept, w.Table, w.Address)
 			}
 			covers := !fresh // no table need hold the address of one the page read: a feed can bring it back
 			if err == nil && fresh {
@@ -345,9 +345,9 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 				h.logf("the temporary IP unlock of %s from %s stays, as Core cannot tell whether it still lifts a block: %v", w.Address, w.Table, err)
 			}
 			if lapsed && i < 0 {
-				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom List blocks the address now", w.Address, w.Table)
+				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom Source blocks the address now", w.Address, w.Table)
 			} else if lapsed && live[i].Expires < w.Expires {
-				errs = append(errs, fmt.Errorf("%w: only GeoIP or a Custom List blocks %s now, so it is not unlocked from %s", errIPKept, w.Address, w.Table))
+				errs = append(errs, fmt.Errorf("%w: only GeoIP or a Custom Source blocks %s now, so it is not unlocked from %s", errIPKept, w.Address, w.Table))
 			}
 			return lapsed
 		})
@@ -430,7 +430,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 				return err
 			}
 			if lapsed {
-				h.logf("the temporary IP unlock of %s from %s has ended: only GeoIP or a Custom List blocks the address now", o.Address, o.Table)
+				h.logf("the temporary IP unlock of %s from %s has ended: only GeoIP or a Custom Source blocks the address now", o.Address, o.Table)
 			}
 		}
 		next := slices.Clone(held)

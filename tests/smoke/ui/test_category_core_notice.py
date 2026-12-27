@@ -28,7 +28,7 @@ from ..test_smoke_core_api import (
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_blacklist import BLACKLIST_PAGE, CFG_ROOT, _direct_post, _save_payload
 from .test_category import CATEGORY_PAGE, IPV4_LISTS, _ajax_post, _restore_lists, _seed_single_ipv4_row, _snapshot_lists
-from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
+from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _drop_feeds, _free_rowid, _post_form, new_source
 from .test_dns_general_core_push import NOTICE, _core_in_step
 from .test_dns_general_foreign_list_warning import _render
 
@@ -87,7 +87,7 @@ def test_a_group_save_with_core_serving_leaves_core_at_the_revision_config_xml_p
             with _tier_a(vm, webui, "dnsbl", ("Summary", "DNSBL", alias)):
                 _post_form(
                     webui,
-                    _dnsbl_payload(rowid, alias, **{"header-0": "CoreFeed", "url-0": "https://example.com/hosts"}),
+                    _dnsbl_payload(rowid, alias) | new_source("core.example", "CoreFeed"),
                 )
 
             groups = php_json(vm, "pfb_core_settings()['feeds/dnsbl']['groups']")
@@ -97,6 +97,7 @@ def test_a_group_save_with_core_serving_leaves_core_at_the_revision_config_xml_p
             assert _core_revision(vm) == after, "Core must have read the saved group: it is at config.xml's revision"
         finally:
             _del_rowid(vm, CFG_DNSBL, rowid)
+            _drop_feeds(vm, "dnsbl", "CoreFeed")
 
 
 def test_a_group_delete_with_core_stopped_is_written_and_says_core_does_not_have_it_yet(

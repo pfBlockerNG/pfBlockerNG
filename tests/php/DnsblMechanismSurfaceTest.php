@@ -18,10 +18,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dnsbl_mechanism_help')]
 final class DnsblMechanismSurfaceTest extends TestCase
 {
-	private const DNSBL_PAGE         = 'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
-	private const CATEGORY_EDIT_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
-	private const CATEGORY_PAGE      = 'src/usr/local/www/pfblockerng/pfblockerng_category.php';
-	private const BLACKLIST_PAGE     = 'src/usr/local/www/pfblockerng/pfblockerng_blacklist.php';
+	private const DNSBL_PAGE    = 'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
+	private const CATEGORY_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_category.php';
 
 	/** The six labels. */
 	private const UNCHANGED_LABELS = [
@@ -80,26 +78,6 @@ final class DnsblMechanismSurfaceTest extends TestCase
 		$this->assertStringContainsString(pfb_dnsbl_mechanism_help(), $scope['options_global_log_txt']);
 	}
 
-	public function testGroupEditorLoggingSelectUsesTheSharedMapAfterDefault(): void
-	{
-		$scope = pfb_test_page_eval(pfb_test_page_statement(self::CATEGORY_EDIT_PAGE, '/\$options_logging\s*=/'), []);
-		$this->assertSame(['default' => 'Default'] + pfb_dnsbl_mechanism_labels(), $scope['options_logging']);
-	}
-
-	/** Issue #4053: an existing group's bogus logging value falls back to Null Blocking (logging), never the VIP marker. */
-	public function testGroupEditorLoggingFallbackIsNullBlockingForAnExistingGroup(): void
-	{
-		$statement = pfb_test_page_statement(self::CATEGORY_EDIT_PAGE, '/\$pfb_logging_default\s*=/');
-		$this->assertSame('disabled_log', pfb_test_page_eval($statement, ['pfb_row_is_fresh' => FALSE])['pfb_logging_default']);
-		$this->assertSame('default', pfb_test_page_eval($statement, ['pfb_row_is_fresh' => TRUE])['pfb_logging_default']);
-	}
-
-	public function testGroupEditorLoggingHelpEmbedsTheSharedHelp(): void
-	{
-		$scope = pfb_test_page_eval(pfb_test_page_statement(self::CATEGORY_EDIT_PAGE, '/\$log_text\s*=/'), []);
-		$this->assertStringContainsString(pfb_dnsbl_mechanism_help(), $scope['log_text']);
-	}
-
 	/** @return array<string, array{0: PfbDnsblGlobalMode, 1: string, 2: array<string, string>}> */
 	public static function groupListPolicies(): array
 	{
@@ -127,27 +105,6 @@ final class DnsblMechanismSurfaceTest extends TestCase
 			'pfb'   => ['dnsbl_global_mode' => $mode, 'dnsbl_global_log' => $global],
 		]);
 		$this->assertSame($expected, $scope['log_options']);
-	}
-
-	public function testBlacklistLoggingSelectIsDefaultThenTheSharedMap(): void
-	{
-		$region = pfb_test_page_region(self::BLACKLIST_PAGE, '// Select field options', '// Unconditional (not just');
-		$scope  = pfb_test_page_eval($region, []);
-		$this->assertSame(['default' => 'Default'] + pfb_dnsbl_mechanism_labels(), $scope['options_blacklist_logging']);
-	}
-
-	public function testBlacklistLoggingHelpEmbedsTheSharedMechanismHelpBesideItsOwnDefaultLine(): void
-	{
-		$region = pfb_test_page_region(
-			self::BLACKLIST_PAGE,
-			"\$options_blacklist_logging\n))->setHelp(",
-			")\n  ->setAttribute('style', 'width: auto');"
-		);
-		$help = pfb_test_page_eval('$help = ' . substr($region, (int) strpos($region, '->setHelp(') + strlen('->setHelp(')) . ';', [])['help'];
-
-		foreach (pfb_dnsbl_mechanism_labels() as $token => $label) {
-			$this->assertStringContainsString("<strong>{$label}</strong>", $help, "the Blacklist help has no bullet for the {$token} mechanism");
-		}
 	}
 
 	/** Issue #4053: with no block page, an event without a user agent is Unknown, not the removed VIP label. */

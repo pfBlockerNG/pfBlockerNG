@@ -414,7 +414,7 @@ final class CfgWriteAuthorizationTest extends TestCase
 	public function testSyncScopeChangeRefusedWithoutHaSyncPrivilegeLeavesSectionUnmodified(): void
 	{
 		$section  = 'installedpackages/pfblockerngsync/config/0';
-		$baseline = ['syncscope' => 'policy', 'varsynconchanges' => 'manual'];
+		$baseline = ['syncscope' => PFB_SYNC_POLICY, 'varsynconchanges' => 'manual'];
 		config_set_path($section, $baseline);
 
 		$GLOBALS['pfb_test_allowed_pages'] = [
@@ -438,7 +438,7 @@ final class CfgWriteAuthorizationTest extends TestCase
 	public function testSyncScopeChangeStoredWithHaSyncPrivilege(): void
 	{
 		$section = 'installedpackages/pfblockerngsync/config/0';
-		config_set_path($section, ['syncscope' => 'policy']);
+		config_set_path($section, ['syncscope' => PFB_SYNC_POLICY]);
 
 		$GLOBALS['pfb_test_allowed_pages'] = [
 			'pfblockerng/pfblockerng_general.php' => false,

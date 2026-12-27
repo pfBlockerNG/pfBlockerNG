@@ -296,9 +296,8 @@ def _sh(vm: SmokeVM, script: str, *, timeout: float = 120.0) -> subprocess.Compl
 
 
 def _discard_own_feed_cache(vm: SmokeVM) -> None:
-    """Remove the derived files of this module's own feed (`.orig`, `.norm`, `.txt`, markers) and nothing else."""
-    prefixes = (f"{h.PFB_COREDBDIR}/{folder}/{FEED_HEADER}." for folder in ("dnsblorig", "dnsbl"))
-    result = _sh(vm, "rm -f " + " ".join(f"{shlex.quote(prefix)}*" for prefix in prefixes))
+    """Remove the derived files of this module's own feed (`.orig`, the parsed lists, markers) and nothing else."""
+    result = _sh(vm, f"rm -f {h.PFB_COREDBDIR}/dnsbl/{h.feed_stem(vm, 'dnsbl', FEED_HEADER)}.*")
     if result.returncode != 0:
         raise RuntimeError(f"discarding the {FEED_HEADER} feed cache failed: rc={result.returncode} {result.stderr!r}")
 

@@ -41,7 +41,7 @@ func TestReadIP(t *testing.T) {
 // A DNSBL source takes what the DNSBL parser reads of typed lines, and none of them is looked up.
 func TestReadDNSBL(t *testing.T) {
 	want := map[string]Kind{"example.com": Rule, "www.example.com # why": Rule, "||ads.example^": Rule, `/^ad[0-9]+\./`: Rule,
-		"bücher.example": Rule, "no domain": Invalid, "AS64500": Invalid,
+		"bücher.example": Rule, "no domain": Invalid, ".example.com": Rule, ".xyz # all of it": Rule, "xyz": Invalid, "AS64500": Invalid,
 		"! a comment": Rule, "[Adblock Plus 2.0]": Rule, "192.0.2.1": Rule, "[Adblock Plus 2.0]\n||ads.example^": Rule,
 		"[Adblock Plus 2.0]\nexample.com\n0.0.0.0 host.example.com": Rule, "[Adblock Plus 2.0]\n! c\n@@||ok.example^": Rule}
 	if got := Read("[Adblock Plus 2.0]\n192.0.2.1", "dnsbl"); len(got) != 2 || got[1].Kind != Invalid {

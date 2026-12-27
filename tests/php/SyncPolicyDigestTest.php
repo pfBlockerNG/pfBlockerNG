@@ -60,10 +60,10 @@ final class SyncPolicyDigestTest extends TestCase
 		return array_map(static fn (mixed $child): mixed => self::reverseMaps($child), $node);
 	}
 
-	/** @return array<string,mixed> a two-row category section: feed rows carry two feed URLs each */
+	/** @return array<string,mixed> a two-row category section: each group has two entries */
 	private static function rowsSection(array $rows): array
 	{
-		return ['pfblockernglistsv4' => ['config' => $rows]];
+		return ['pfblockernggroupsv4' => ['config' => $rows]];
 	}
 
 	/** @return array<string,mixed> */
@@ -72,7 +72,7 @@ final class SyncPolicyDigestTest extends TestCase
 		return [
 			'aliasname' => $name,
 			'action'    => 'Deny_Inbound',
-			'row'       => [0 => ['url' => $firstFeed], 1 => ['url' => $secondFeed]],
+			'item'      => [0 => ['feed' => $firstFeed], 1 => ['feed' => $secondFeed]],
 		];
 	}
 
@@ -94,15 +94,15 @@ final class SyncPolicyDigestTest extends TestCase
 		$projection = [
 			'installedpackages/pfblockerng/config/0/skipfeed'          => '3',
 			'installedpackages/pfblockerng/config/0/enable_cb'         => 'on',
-			'installedpackages/pfblockerngdnsbl/config/1/aliasname'    => 'B',
-			'installedpackages/pfblockerngdnsbl/config/0/aliasname'    => 'A',
+			'installedpackages/pfblockernggroupsdnsbl/config/1/aliasname'    => 'B',
+			'installedpackages/pfblockernggroupsdnsbl/config/0/aliasname'    => 'A',
 			'installedpackages/pfblockerngsafesearch/safesearch_enable' => [],
 		];
 
 		$tree = array_fill_keys(pfb_sync_policy_sections(), []);
 		// Map keys sorted; the row list keeps position order (config/1 was listed first), indices renumbered.
 		$tree['pfblockerng']            = ['config' => [0 => ['enable_cb' => 'on', 'skipfeed' => '3']]];
-		$tree['pfblockerngdnsbl']       = ['config' => [0 => ['aliasname' => 'B'], 1 => ['aliasname' => 'A']]];
+		$tree['pfblockernggroupsdnsbl']       = ['config' => [0 => ['aliasname' => 'B'], 1 => ['aliasname' => 'A']]];
 		$tree['pfblockerngsafesearch']  = ['safesearch_enable' => ''];
 
 		$this->assertSame(hash('sha256', serialize($tree)), $this->digest($projection));
@@ -235,7 +235,7 @@ final class SyncPolicyDigestTest extends TestCase
 		$this->assertSame($empty, $this->digest($this->project([
 			'pfblockerng'           => [],
 			'pfblockerngipsettings' => ['config' => [0 => []]],
-			'pfblockernglistsv4'    => '',
+			'pfblockernggroupsv4'    => '',
 			'pfblockerngsafesearch' => NULL,
 		])));
 		$this->assertNotSame($empty, $this->digest([self::SKIPFEED => '3']), 'control: one leaf must move it');
@@ -246,7 +246,7 @@ final class SyncPolicyDigestTest extends TestCase
 	{
 		$base = [self::SKIPFEED => '3'];
 		$noise = [
-			'installedpackages/pfblockerngsync/config/0/syncscope'   => 'policy',
+			'installedpackages/pfblockerngsync/config/0/syncscope'   => PFB_SYNC_POLICY,
 			'installedpackages/pfblockerngbogus/config/0/x'          => 'y',
 			'pfblockerng/config/0/pfb_agg_types'                     => 'no root',
 			'InstalledPackages/pfblockerng/config/0/pfb_agg_types'   => 'wrong case root',

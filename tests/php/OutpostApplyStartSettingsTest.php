@@ -20,8 +20,8 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 #[CoversFunction('pfb_apply_dns')]
 final class OutpostApplyStartSettingsTest extends TestCase
 {
-	private const LISTS = 'installedpackages/pfblockernglistsv4/config';
-	private const LISTS6 = 'installedpackages/pfblockernglistsv6/config';
+	private const LISTS = 'installedpackages/pfblockernggroupsv4/config';
+	private const LISTS6 = 'installedpackages/pfblockernggroupsv6/config';
 	private const AFRICA = 'installedpackages/pfblockerngafrica/config/0';
 	private const GEN = 'installedpackages/pfblockerng/config/0';
 	private const IP = 'installedpackages/pfblockerngipsettings/config/0';
@@ -45,7 +45,8 @@ final class OutpostApplyStartSettingsTest extends TestCase
 	private static function group(string $name, string $action = 'Deny_Both'): array
 	{
 		return ['aliasname' => $name, 'action' => $action, 'cron' => 'EveryDay', 'aliaslog' => 'enabled', 'autoproto_in' => '',
-			'autoproto_out' => '', 'agateway_in' => 'default', 'agateway_out' => 'default', 'srcint' => '', 'custom' => ['192.0.2.1'], 'row' => []];
+			'autoproto_out' => '', 'agateway_in' => 'default', 'agateway_out' => 'default',
+			'item' => [['kind' => 'asn', 'asn' => 'AS64500', 'state' => 'Enabled', 'name' => 'AS64500_Example']]];
 	}
 
 	/** What Core sends for the group's set, and what it serves. */
@@ -112,6 +113,7 @@ final class OutpostApplyStartSettingsTest extends TestCase
 			'its direction' => [[self::LISTS => [self::group('Abuse', 'Deny_Inbound')]]],
 			'turned off'    => [[self::LISTS => [self::group('Abuse', 'Disabled')]]],
 			'deleted'       => [[self::LISTS => []]],
+			'emptied'       => [[self::LISTS => [['item' => []] + self::group('Abuse')]]],
 		];
 	}
 

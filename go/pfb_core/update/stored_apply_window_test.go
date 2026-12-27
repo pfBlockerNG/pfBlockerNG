@@ -35,7 +35,7 @@ func TestAStoredApplyWindowHoldsNothingBack(t *testing.T) {
 	if ids := requestIDs(fx.request(t)); !slices.Contains(ids, "ip-set/Abuse/ipv4") {
 		t.Errorf("the apply was asked to load %q, want ip-set/Abuse/ipv4 among them", ids)
 	}
-	if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 {
+	if pending := fx.record().PendingFeeds; len(pending) != 0 {
 		t.Errorf("pending feeds %q, want none", pending)
 	}
 }

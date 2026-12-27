@@ -51,6 +51,7 @@ from __future__ import annotations
 import os
 import re
 import time
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -259,13 +260,13 @@ def _unblock_baseline(vm: SmokeVM, *, kill_on: bool, timeout: float = 600.0) -> 
 
 
 def _append_permit_customlist(
-    vm: SmokeVM, aliasname: str, ip: str, *, lists: str = h.CFG_IP_V4_LISTS, timeout: float = 60.0
+    vm: SmokeVM, aliasname: str, ip: str, *, family: str = "v4", timeout: float = 60.0
 ) -> None:
-    """Append a 'Permit_Inbound' CUSTOM list row holding ``ip`` to ``lists`` (the IPv4 lists by default).
+    """Append a 'Permit_Inbound' group of ``family`` whose one feed is a Custom Source holding ``ip``.
 
-    pfb_remove_states builds its suppression set from config rows whose ``action``
-    contains ``Permit_`` and whose ``custom`` (a base64 textarea) is non-empty — the
-    row itself is the #705 input; no feed row is needed. The action is deliberately
+    pfb_remove_states builds its suppression set from the Custom Sources (feeds with ``text``, a
+    base64 textarea) that a group whose ``action`` contains ``Permit_`` uses — the pair is the
+    #705 input; no feed that is downloaded is needed. The action is deliberately
     INBOUND: the suppression is direction-agnostic (any ``Permit_*``), but a
     Permit_OUTBOUND list would add a floating ``pass in quick`` rule (direction in on the
     Outbound interfaces, LAN included) that then CREATES the outbound test state — and a
@@ -274,22 +275,27 @@ def _append_permit_customlist(
     so the two would not differ by the suppression alone. With an inbound-only permit rule
     the outbound state is created by the default pass-out path and binds to the WAN
     interface, exactly like the non-permitted victim's — entering the walk, where only the
-    suppression can spare it. Idempotent: replaces any prior row with the same aliasname.
+    suppression can spare it. Idempotent: replaces any prior group and feed of that name.
     """
-    row = {
+    feeds, groups = {"v4": (h.CFG_IP_V4_FEEDS, h.CFG_IP_V4_GROUPS), "v6": (h.CFG_IP_V6_FEEDS, h.CFG_IP_V6_GROUPS)}[
+        family
+    ]
+    name, feed_id = f"{aliasname}_custom", str(uuid.uuid4())
+    feed = {"id": feed_id, "name": name, "text": h._b64_textarea([ip]), "state": "Enabled", "cron": "Never"}
+    group = {
         "aliasname": aliasname,
         "action": "Permit_Inbound",
-        "cron": "Never",
         "aliaslog": "enabled",
         "description": "pfBlockerNG smoke: killstates permit custom list",
-        "custom": h._b64_textarea([ip]),
     }
+    entry = {"kind": "feed", "state": "Enabled", "feed": feed_id}
     snippet = (
-        f"$lists = config_get_path({h._php_str(lists)}, array());\n"
-        f"$lists = array_values(array_filter($lists, "
-        f"fn($l) => ($l['aliasname'] ?? '') !== {h._php_str(aliasname)}));\n"
-        f"$lists[] = {h._php_kv_array(row)};\n"
-        f"config_set_path({h._php_str(lists)}, $lists);\n"
+        f"$group = {h._php_kv_array(group)} + array('item' => array({h._php_kv_array(entry)}));\n"
+        f"foreach (array(array({h._php_str(feeds)}, 'name', {h._php_kv_array(feed)}),\n"
+        f"    array({h._php_str(groups)}, 'aliasname', $group)) as [$path, $key, $new]) {{\n"
+        "  $kept = array_filter(config_get_path($path, array()), fn($l) => ($l[$key] ?? '') !== $new[$key]);\n"
+        "  config_set_path($path, array(...array_values($kept), $new));\n"
+        "}\n"
         "write_config('pfBlockerNG smoke: killstates permit custom list');\n"
         "echo 'OK';"
     )
@@ -298,8 +304,8 @@ def _append_permit_customlist(
         raise RuntimeError(f"_append_permit_customlist failed: rc={r.returncode} {r.stderr!r} {r.stdout!r}")
 
 
-# The permit custom-list row's config index: h.inject() REPLACES the v4 lists node with
-# the one deny list (index 0), then _append_permit_customlist appends — so row 1, stably.
+# The permit group's config index: h.inject() REPLACES the family's groups with the one
+# deny group (index 0), then _append_permit_customlist appends — so row 1, stably.
 PERMIT_ROW = 1
 
 
@@ -453,10 +459,10 @@ def test_killstates_on_spares_permit_customlist_state(ip_block_vm: SmokeVM, clie
 
     # Given: the Permit custom-list row is present in config — the exact input
     # pfb_remove_states builds its suppression set from (non-theater guard).
-    row = f"{h.CFG_IP_V4_LISTS}/{PERMIT_ROW}"
+    row = f"{h.CFG_IP_V4_GROUPS}/{PERMIT_ROW}"
     name = h.config_get(vm, f"{row}/aliasname")
     action = h.config_get(vm, f"{row}/action")
-    custom = h.config_get(vm, f"{row}/custom")
+    custom = h.stored_feed(vm, "v4", f"{PERMIT_ALIAS}_custom").get("text", "")
     assert (name, action) == (PERMIT_ALIAS, "Permit_Inbound") and custom != "", (
         f"expected the module fixture's Permit custom-list row '{PERMIT_ALIAS}' (action "
         f"'Permit_Inbound', non-empty custom) at config row {PERMIT_ROW}, got "

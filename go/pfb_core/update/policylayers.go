@@ -24,7 +24,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 	}
 	base = set
 	base.Feeds = slices.DeleteFunc(slices.Clone(set.Feeds), of(settingItems(clients["policyOnlyGroups"], "group")))
-	groupsOn := settings.DNSBLGroups(snap["feeds/dnsbl"], snap["schedule"])
+	groupsOn := settings.DNSBLGroups(snap["feeds/dnsbl"])
 	config := settings.ClientPolicies(clients)
 	config.DNSBLGroups = groupsOn
 	policies.Clients, _ = json.Marshal(config) // names and flags alone: it cannot fail

@@ -152,14 +152,14 @@ const (
 	KindFeed     = "feed"
 	KindGeoIP    = "geoip"
 	KindCustom   = "custom"
-	KindResolved = "resolved" // a Custom List with Enable Domain/AS: the addresses of its domains and AS numbers
+	KindResolved = "resolved" // a Custom Source of domain names: their addresses
 	KindDNSBL    = "dnsbl"    // DNSBLIP: the addresses that the DNSBL feeds list
 )
 
 // ListKind is the kind of the list name, by the settings, and by its name for one that they have no more: the last Update may have published
-// it. For the same reason a group that is off, or whose Custom List is empty by now, counts too.
+// it. For the same reason a group that is off counts too. What the last Update marked as a Custom Source (eventlog.Holder) goes before it.
 func ListKind(settings map[string]map[string]any) func(name string) string {
-	kinds, resolved := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}, map[string]bool{}
+	kinds := map[string]string{"DNSBLIP_v4": KindDNSBL, "DNSBLIP_v6": KindDNSBL}
 	for _, family := range []string{"ipv4", "ipv6"} {
 		suffix := "_" + short(family)
 		for _, group := range rows(settings["feeds/"+family]["groups"]) {
@@ -168,14 +168,6 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 					kinds[str(e, "name")+suffix] = KindGeoIP
 				}
 			}
-			for _, row := range rows(group["feeds"]) {
-				kind := KindFeed
-				if str(row, "format") == "geoip" {
-					kind = KindGeoIP
-				}
-				kinds[str(row, "header")+suffix] = kind
-			}
-			resolved[str(group, "name")+"_custom"+suffix] = flag(group, "whoisConvert")
 		}
 		for _, f := range rows(settings["feeds/"+family]["feeds"]) {
 			kind := KindFeed
@@ -188,15 +180,10 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 		}
 	}
 	return func(name string) string {
-		switch {
-		case kinds[name] != "": // a feed may have the name of a Custom List that is empty
-			return kinds[name]
-		case resolved[name]:
-			return KindResolved
-		case strings.HasSuffix(name, "_custom_v4") || strings.HasSuffix(name, "_custom_v6"):
+		if kinds[name] == "" && (strings.HasSuffix(name, "_custom_v4") || strings.HasSuffix(name, "_custom_v6")) {
 			return KindCustom
 		}
-		return KindFeed
+		return cmp.Or(kinds[name], KindFeed)
 	}
 }
 

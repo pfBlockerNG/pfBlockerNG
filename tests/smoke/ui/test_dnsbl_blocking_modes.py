@@ -15,14 +15,6 @@ import pytest
 
 from .. import helpers
 from .render_oracle import evaluate_render
-from .test_blacklist import (
-    BLACKLIST_PAGE,
-    CFG_LOGGING,
-    _config_path_exists,
-    _direct_post,
-    _restore_scalar,
-    _save_payload,
-)
 from .test_category import DNSBL_GROUPS, _page_url, _restore_node, _seed_three_rows, _snapshot_node
 from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
 from .test_category_edit_new_group_logging_default import _legacy_no_override_system, _seed_raw_legacy_dnsbl_group
@@ -106,7 +98,7 @@ def test_category_edit_logging_select_exposes_default_and_six_concrete(webui: We
     six concrete mechanisms; it must never carry the removed empty
     no-override value (a group cannot defer to itself)."""
     resp = webui.get(CATEGORY_EDIT_DNSBL_PAGE)
-    result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Override Default Schedule",))
+    result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL category-edit page: {result.detail}"
 
     values = _option_values(_select_block(resp.text, "logging"))
@@ -320,7 +312,7 @@ def test_dnsbl_page_legacy_prefill_get_and_unchanged_save_migrates_groups(
 
 # --------------------------------------------------------------------------- #
 # Issue #4053 -- the WebServer/VIP response is removed from every surface that
-# offered it; the Blacklist category keeps the Default/Override policy (#3539).
+# offered it.
 # --------------------------------------------------------------------------- #
 
 _MECHANISM_LABELS = {
@@ -376,25 +368,10 @@ def test_dnsbl_page_offers_no_vip_mechanism_or_webserver_section(webui: WebUI) -
 def test_category_edit_logging_offers_no_vip_choice(webui: WebUI) -> None:
     """issue #4053: the group editor's select and help no longer name the VIP response."""
     resp = webui.get(CATEGORY_EDIT_DNSBL_PAGE)
-    result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Override Default Schedule",))
+    result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL category-edit page: {result.detail}"
     _assert_no_vip_choice(_select_block(resp.text, "logging"), "category-edit logging")
     assert "WebServer/VIP" not in resp.text, "the group editor still names the WebServer/VIP response"
-
-
-@pytest.mark.ui_render
-def test_blacklist_logging_select_exposes_default_and_six_concrete_in_order(webui: WebUI) -> None:
-    """issue #3539 D2 / #4053: the Blacklist tab's Logging select is Default + the six mechanisms
-    (resolver order), with no VIP choice."""
-    resp = webui.get(BLACKLIST_PAGE)
-    result = evaluate_render(BLACKLIST_PAGE, resp.status_code, resp.text, ("DNSBL Category",))
-    assert result.ok, f"Tier-A render oracle failed for the Blacklist page: {result.detail}"
-    block = _select_block(resp.text, "blacklist_logging")
-    values = _OPTION_VALUE_RE.findall(block)
-    assert values == ["default", *_CONCRETE_MECHANISMS], (
-        f"blacklist_logging must offer Default then the six mechanisms in resolver order, got {values!r}"
-    )
-    _assert_no_vip_choice(block, "Blacklist blacklist_logging")
 
 
 @pytest.mark.ui_render
@@ -475,47 +452,3 @@ def test_category_list_logging_offers_no_vip_choice(webui: WebUI, smoke_vm: help
         helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
         helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_state)
         _restore_node(vm, DNSBL_GROUPS, dnsbl_snap)
-
-
-@pytest.mark.ui_e2e
-def test_blacklist_logging_prefills_default_when_absent_and_reads_a_stored_vip_as_null_logging(
-    webui: WebUI, smoke_vm: helpers.SmokeVM
-) -> None:
-    """issue #3539 D2 / #4053: an absent stored value renders Default selected; a stored `enabled`
-    (the removed VIP response) renders Null Blocking (logging) selected."""
-    vm = smoke_vm
-    existed = _config_path_exists(vm, CFG_LOGGING)
-    original = helpers.config_get(vm, CFG_LOGGING)
-    try:
-        result = helpers.php_eval(
-            vm,
-            f"config_del_path({helpers._php_str(CFG_LOGGING)});\n"
-            "write_config('pfBlockerNG smoke: absent blacklist_logging'); echo 'OK';",
-        )
-        assert result.returncode == 0 and "OK" in result.stdout, f"failed to clear {CFG_LOGGING}: {result.stderr!r}"
-        selected = _selected_value(_select_block(webui.get(BLACKLIST_PAGE).text, "blacklist_logging"))
-        assert selected == "default", f"an absent blacklist_logging must render 'default' selected, got {selected!r}"
-
-        helpers.config_set(vm, CFG_LOGGING, "enabled")
-        selected = _selected_value(_select_block(webui.get(BLACKLIST_PAGE).text, "blacklist_logging"))
-        assert selected == "disabled_log", f"a stored 'enabled' must render 'disabled_log' selected, got {selected!r}"
-    finally:
-        _restore_scalar(vm, CFG_LOGGING, original, existed)
-
-
-@pytest.mark.ui_e2e
-def test_blacklist_logging_every_option_persists_and_renders_selected(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """issue #3539 D2: Default and each concrete mechanism POST-persist verbatim (never coerced)
-    and a reload renders the stored choice selected."""
-    vm = smoke_vm
-    existed = _config_path_exists(vm, CFG_LOGGING)
-    original = helpers.config_get(vm, CFG_LOGGING)
-    try:
-        for token in ("default", *_CONCRETE_MECHANISMS):
-            _direct_post(webui, _save_payload(blacklist_logging=token))
-            stored = helpers.config_get(vm, CFG_LOGGING)
-            assert stored == token, f"blacklist_logging must store {token!r} verbatim, got {stored!r} (coerced away)"
-            selected = _selected_value(_select_block(webui.get(BLACKLIST_PAGE).text, "blacklist_logging"))
-            assert selected == token, f"reload must render {token!r} selected, got {selected!r}"
-    finally:
-        _restore_scalar(vm, CFG_LOGGING, original, existed)

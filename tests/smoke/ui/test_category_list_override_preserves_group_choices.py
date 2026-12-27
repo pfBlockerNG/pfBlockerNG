@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 import pytest
 
 from .. import helpers
-from .test_category import DNSBL_GROUPS, _ajax_post, _page_url, _php_row_literal, _restore_node, _snapshot_node
+from .test_category import DNSBL_GROUPS, _ajax_post, _page_url, _restore_node, _snapshot_node
 from .test_category_edit_new_group_logging_default import _legacy_no_override_system
 from .test_dnsbl_blocking_modes import _option_values, _select_block, _selected_value
 from .webui import looks_like_login_page, row_containing
@@ -62,27 +62,19 @@ def _seed_two_dnsbl_rows(vm: helpers.SmokeVM) -> None:
         {
             "aliasname": "pfb3288explicit",
             "action": "unbound",
-            "cron": "Never",
             "logging": _EXPLICIT_ROW_LOGGING,
             "description": "pfBlockerNG smoke #3288 explicit choice",
         },
         {
             "aliasname": "pfb3288default",
             "action": "unbound",
-            "cron": "Never",
             "logging": _DEFAULT_ROW_LOGGING,
             "description": "pfBlockerNG smoke #3288 default token",
         },
     ]
     entries = []
     for row in rows:
-        feed = {
-            "header": row["aliasname"],
-            "url": f"{helpers.PFB_DBDIR}/{row['aliasname']}",
-            "state": "Enabled",
-            "format": "auto",
-        }
-        entries.append(_php_row_literal(row, feed))
+        entries.append(helpers._php_kv_array(row))
     snippet = (
         f"config_set_path({helpers._php_str(DNSBL_GROUPS)}, array(" + ", ".join(entries) + "));\n"
         "write_config('pfBlockerNG smoke: seed #3288 category list rows');\n"
@@ -105,25 +97,17 @@ def _seed_legacy_and_explicit_dnsbl_rows(vm: helpers.SmokeVM) -> None:
     legacy_row = {
         "aliasname": _LEGACY_ROW_ALIAS,
         "action": "unbound",
-        "cron": "Never",
         "description": "pfBlockerNG smoke #3288 legacy bulk-save row",
     }
     explicit_row = {
         "aliasname": _EXPLICIT_ROW_ALIAS,
         "action": "unbound",
-        "cron": "Never",
         "logging": _EXPLICIT_ROW_UNTOUCHED_LOGGING,
         "description": "pfBlockerNG smoke #3288 explicit bulk-save row",
     }
     entries = []
     for row in (legacy_row, explicit_row):
-        feed = {
-            "header": row["aliasname"],
-            "url": f"{helpers.PFB_DBDIR}/{row['aliasname']}",
-            "state": "Enabled",
-            "format": "auto",
-        }
-        entries.append(_php_row_literal(row, feed))
+        entries.append(helpers._php_kv_array(row))
     snippet = (
         f"config_set_path({helpers._php_str(DNSBL_GROUPS)}, array(" + ", ".join(entries) + "));\n"
         "write_config('pfBlockerNG smoke: seed #3288 legacy bulk-save rows');\n"

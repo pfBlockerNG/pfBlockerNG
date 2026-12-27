@@ -82,8 +82,8 @@ func TestPolicyClientsReadsWhatTheAdapterAnswersAndSavesIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved, _ := initialized(t)
-			if _, err := saved.Save(t.Context(), changes(t, `{"policy/clients": `+want+`, "feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}]},
-				"schedule": {"categoryUpdates": true, "categoryProviders": [{"id": "ut1", "title": "UT1", "selected": true}]}}`)); err != nil {
+			if _, err := saved.Save(t.Context(), changes(t, `{"policy/clients": `+want+`, "feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"},
+				{"name": "UT1", "action": "unbound", "entries": [{"kind": "category", "ref": "ut1/adult"}]}]}}`)); err != nil {
 				t.Fatalf("the save is refused: %v", err)
 			}
 			for how, st := range map[string]*Store{"loaded": loaded, "saved": saved} {

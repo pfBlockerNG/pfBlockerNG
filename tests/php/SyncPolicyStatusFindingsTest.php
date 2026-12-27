@@ -24,6 +24,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 {
 	private const NOTICE_PREFIX = 'Policy that cannot take effect on this node: ';
 	private const ANY_FINDING   = 'TOP1M: provider token missing';
+	private const COUNTRY       = ['kind' => 'country', 'code' => 'NL'];
 
 	private string $dir = '';
 	private mixed $originalPfb = NULL;
@@ -95,21 +96,18 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		return array_column($GLOBALS['pfb_test_file_notices'], 'notice');
 	}
 
-	/** @param array<string,mixed> $row */
-	private function enableListRow(string $format, array $row = []): void
+	/** @param array<string,string> $entry */
+	private function groupWith(array $entry, string $action = 'Deny_Inbound', string $gtype = 'ipv4'): void
 	{
-		config_set_path('installedpackages/pfblockernglistsv4/config', [[
-			'action' => 'Deny_Inbound',
-			'row'    => [$row + ['format' => $format, 'state' => 'Enabled', 'url' => 'https://example.com/list.txt']],
-		]]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', [['aliasname' => 'G', 'action' => $action, 'item' => [$entry + ['state' => 'Enabled']]]]);
 	}
 
 	/** @param list<array<string,string>> $items */
-	private function seedBlacklist(string $enable, string $selected, array $items): void
+	private function seedCategories(array $items, string $action = 'unbound', string $state = 'Enabled'): void
 	{
-		config_set_path('installedpackages/pfblockerngblacklist/blacklist_enable', $enable);
-		config_set_path('installedpackages/pfblockerngblacklist/blacklist_selected', $selected);
 		config_set_path('installedpackages/pfblockerngblacklist/item', $items);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', [['aliasname' => 'G', 'action' => $action, 'item' => array_map(
+			static fn(array $item): array => ['kind' => 'category', 'state' => $state, 'provider' => $item['xml'], 'category' => 'ads', 'action' => 'Deny'], $items)]]);
 	}
 
 	// ---- 1. the pure mapping -----------------------------------------------------------
@@ -122,7 +120,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'maxmind acct'   => [['maxmind_missing' => ['account ID']], ['MaxMind: account ID missing']],
 			'asn'            => [['asn_token_missing' => TRUE], ['ASN: IPinfo token missing']],
 			'top1m'          => [['top1m_token_missing' => TRUE], ['TOP1M: provider token missing']],
-			'reserved'       => [['reserved_headers' => ['pfB_Top (pfblockernglistsv4)']], ['Header skipped as reserved: pfB_Top (pfblockernglistsv4)']],
+			'reserved'       => [['reserved_headers' => ['pfB_Top (pfblockerngfeedsv4)']], ['Header skipped as reserved: pfB_Top (pfblockerngfeedsv4)']],
 			'blacklist'      => [['blacklist_missing' => ['regprov']], ['Blacklist regprov: username or password missing']],
 			'nothing'        => [[], []],
 			'all falsy'      => [['maxmind_missing' => [], 'asn_token_missing' => FALSE, 'top1m_token_missing' => FALSE, 'reserved_headers' => [], 'blacklist_missing' => []], []],
@@ -170,16 +168,16 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		config_set_path('installedpackages/pfblockerngipsettings/config/0/asn_token', $sentinels['asn_token']);
 		PfbConfig::write('dnsbl/top1m_token', $sentinels['top1m_token']);
 		// Each sentinel credential sits next to a finding that is raised for a DIFFERENT field of the same row.
-		$this->seedBlacklist('Enable', 'regprov,regprov2', [
-			['xml' => 'regprov', 'selected' => 'ads', 'username' => $sentinels['bl_user'], 'password' => ''],
-			['xml' => 'regprov2', 'selected' => 'ads', 'username' => '', 'password' => $sentinels['bl_pass']],
+		$this->seedCategories([
+			['xml' => 'regprov', 'username' => $sentinels['bl_user'], 'password' => ''],
+			['xml' => 'regprov2', 'username' => '', 'password' => $sentinels['bl_pass']],
 		]);
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
 			'maxmind_key'        => $sentinels['maxmind_key'],
 			'maxmind_account'    => '',
 			'asn_token'          => $sentinels['asn_token'],
 		]);
-		$this->enableListRow('geoip');
+		$this->groupWith(self::COUNTRY);
 
 		$configBytes = json_encode($GLOBALS['config']) . json_encode($GLOBALS['pfb']);
 		foreach ($sentinels as $name => $sentinel) {
@@ -203,39 +201,39 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 
 	public function testBlacklistRegProviderWithEmptyUsernameRaisesFinding(): void
 	{
-		$this->seedBlacklist('Enable', 'regprov', [['xml' => 'regprov', 'selected' => 'ads', 'username' => '', 'password' => 'p']]);
+		$this->seedCategories([['xml' => 'regprov', 'username' => '', 'password' => 'p']]);
 		$this->assertSame(['regprov'], $this->gather()['blacklist_missing']);
 	}
 
 	public function testBlacklistRegProviderWithEmptyPasswordRaisesFinding(): void
 	{
-		$this->seedBlacklist('Enable', 'regprov', [['xml' => 'regprov', 'selected' => 'ads', 'username' => 'u', 'password' => '']]);
+		$this->seedCategories([['xml' => 'regprov', 'username' => 'u', 'password' => '']]);
 		$this->assertSame(['regprov'], $this->gather()['blacklist_missing']);
 	}
 
 	public function testBlacklistRegProviderWithBothSetRaisesNothing(): void
 	{
-		$this->seedBlacklist('Enable', 'regprov', [['xml' => 'regprov', 'selected' => 'ads', 'username' => 'u', 'password' => 'p']]);
+		$this->seedCategories([['xml' => 'regprov', 'username' => 'u', 'password' => 'p']]);
 		$this->assertSame([], $this->gather()['blacklist_missing']);
 	}
 
 	public function testBlacklistProviderWithoutRegAndEmptyCredentialsRaisesNothing(): void
 	{
-		$this->seedBlacklist('Enable', 'plainprov', [['xml' => 'plainprov', 'selected' => 'ads', 'username' => '', 'password' => '']]);
+		$this->seedCategories([['xml' => 'plainprov', 'username' => '', 'password' => '']]);
 		$this->assertSame([], $this->gather()['blacklist_missing']);
 	}
 
-	public function testDisabledBlacklistItemRaisesNothing(): void
+	public function testACategoryThatIsOffRaisesNothing(): void
 	{
-		$item = ['xml' => 'regprov', 'selected' => 'ads', 'username' => '', 'password' => ''];
-		$this->seedBlacklist('Disable', 'regprov', [$item]);
-		$this->assertSame([], $this->gather()['blacklist_missing'], 'Blacklist disabled');
+		$item = ['xml' => 'regprov', 'username' => '', 'password' => ''];
+		$this->seedCategories([$item], 'Disabled');
+		$this->assertSame([], $this->gather()['blacklist_missing'], 'a Disabled group');
 
-		$this->seedBlacklist('Enable', 'plainprov', [$item]);
-		$this->assertSame([], $this->gather()['blacklist_missing'], 'provider not in blacklist_selected');
+		$this->seedCategories([$item], state: 'Disabled');
+		$this->assertSame([], $this->gather()['blacklist_missing'], 'a Disabled entry');
 
-		$this->seedBlacklist('Enable', 'regprov', [['selected' => ''] + $item]);
-		$this->assertSame([], $this->gather()['blacklist_missing'], 'no category selected');
+		$this->groupWith(['kind' => 'category', 'provider' => 'plainprov', 'category' => 'ads'], 'unbound', 'dnsbl');
+		$this->assertSame([], $this->gather()['blacklist_missing'], 'a provider that no group uses');
 	}
 
 	public function testRegProvidersComeFromTheUsageFilesNotTheShippedOnes(): void
@@ -245,46 +243,46 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 
 	// ---- 4. MaxMind / ASN / TOP1M ------------------------------------------------------
 
-	public function testMaxmindAndAsnOnlyWhenARowIsEnabled(): void
+	public function testMaxmindAndAsnOnlyWhenAnEntryIsEnabled(): void
 	{
-		$this->assertSame([], $this->gather()['maxmind_missing'], 'no rows at all');
+		$this->assertSame([], $this->gather()['maxmind_missing'], 'no entry at all');
 		$this->assertFalse($this->gather()['asn_token_missing']);
 
-		$this->enableListRow('geoip');
+		$this->groupWith(self::COUNTRY);
 		$this->assertSame(['license key', 'account ID'], $this->gather()['maxmind_missing']);
-		$this->assertFalse($this->gather()['asn_token_missing'], 'a geoip row does not need the ASN token');
+		$this->assertFalse($this->gather()['asn_token_missing'], 'a country does not need the ASN token');
 
 		$GLOBALS['pfb']['maxmind_key'] = 'k';
 		$this->assertSame(['account ID'], $this->gather()['maxmind_missing']);
 
-		$this->enableListRow('asn');
-		$this->assertSame([], $this->gather()['maxmind_missing'], 'an asn row does not need MaxMind');
+		$this->groupWith(['kind' => 'asn', 'asn' => 'AS64500']);
+		$this->assertSame([], $this->gather()['maxmind_missing'], 'an AS number does not need MaxMind');
 		$this->assertTrue($this->gather()['asn_token_missing']);
 
 		$GLOBALS['pfb']['asn_token'] = 't';
 		$this->assertFalse($this->gather()['asn_token_missing']);
 	}
 
-	public function testDisabledGeoipRowsAndDisabledPfblockerRaiseNothing(): void
+	public function testDisabledCountriesAndDisabledPfblockerRaiseNothing(): void
 	{
-		$this->enableListRow('geoip', ['state' => 'Disabled']);
-		$this->assertSame([], $this->gather()['maxmind_missing'], 'disabled row');
+		$this->groupWith(['state' => 'Disabled'] + self::COUNTRY);
+		$this->assertSame([], $this->gather()['maxmind_missing'], 'disabled entry');
 
-		config_set_path('installedpackages/pfblockernglistsv4/config', [['action' => 'Disabled', 'row' => [['format' => 'geoip', 'state' => 'Enabled', 'url' => 'https://example.com/l.txt']]]]);
-		$this->assertSame([], $this->gather()['maxmind_missing'], 'disabled alias');
+		$this->groupWith(self::COUNTRY, 'Disabled');
+		$this->assertSame([], $this->gather()['maxmind_missing'], 'disabled group');
 
-		$this->enableListRow('geoip');
+		$this->groupWith(self::COUNTRY);
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'pfBlockerNG disabled');
 	}
 
-	public function testEnabledContinentCountsAsAGeoipRow(): void
+	public function testEnabledContinentNeedsMaxmind(): void
 	{
 		config_set_path('installedpackages/pfblockerngeurope/config/0/action', 'Deny_Inbound');
 		$this->assertSame(['license key', 'account ID'], $this->gather()['maxmind_missing']);
 	}
 
-	public function testContinentWithAnActionTheRuntimeRejectsIsNotAGeoipRow(): void
+	public function testContinentWithAnActionTheRuntimeRejectsNeedsNothing(): void
 	{
 		config_set_path('installedpackages/pfblockerngeurope/config/0/action', 'bogus');
 		$this->assertSame([], $this->gather()['maxmind_missing']);
@@ -307,26 +305,29 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->assertFalse($this->gather()['top1m_token_missing'], 'TOP1M disabled');
 	}
 
-	/**
-	 * Issue #3977: with the update pass gone, the facts read the reserved headers from config.xml, as the pass found them: a row
-	 * of an enabled v4, v6 or DNSBL group whose header, stripped of non-word characters, is reserved; a Disabled group's rows
-	 * and a row without a source are not read, and such a row hides no other (issue #4656).
-	 */
-	public function testReservedHeadersAreTheReservedRowHeadersOfTheEnabledGroups(): void
+	/** A feed with a reserved name is not given to Core. It is reported where a group uses it, once. */
+	public function testReservedHeadersAreTheReservedNamesOfTheFeedsInUse(): void
 	{
-		$this->assertSame([], $this->gather()['reserved_headers'], 'before-state: no group, no reserved header');
-		$row = static fn(string $header, string $url = 'https://example.org/l'): array => ['header' => $header, 'url' => $url, 'state' => 'Enabled', 'format' => 'auto'];
-		$GLOBALS['config']['installedpackages'] = [
-			'pfblockernglistsv4' => ['config' => [
-				['aliasname' => 'A', 'action' => 'Deny_Inbound', 'row' => [$row('', ''), $row('Fine'), $row('DNSBLIP')]],
-				['aliasname' => 'Off', 'action' => 'Disabled', 'row' => [$row('DNSBLIP')]],
-				['aliasname' => 'CustomOnly', 'action' => 'Deny_Inbound', 'row' => [$row('DNSBLIP', '')]],
-			]],
-			'pfblockernglistsv6' => ['config' => [['aliasname' => 'S', 'action' => 'Deny_Inbound', 'row' => [$row('DNSBL IP!')]]]],
-			'pfblockerngdnsbl'   => ['config' => [['aliasname' => 'D', 'action' => 'unbound', 'row' => [$row('DNSBLIP')]]]],
-		];
-		$this->assertSame(['DNSBLIP (pfblockernglistsv4)', 'DNSBLIP (pfblockernglistsv6)', 'DNSBLIP (pfblockerngdnsbl)'],
-			$this->gather()['reserved_headers']);
+		$this->assertSame([], $this->gather()['reserved_headers'], 'before-state: no group, no reserved name');
+		$feed = static fn(string $id, string $name): array => ['id' => $id, 'name' => $name, 'url' => 'https://example.org/l', 'state' => 'Enabled'];
+		$group = static fn(string $name, string $action, string $state, string ...$ids): array => ['aliasname' => $name, 'action' => $action,
+			'item' => array_map(static fn(string $id): array => ['kind' => 'feed', 'state' => $state, 'feed' => $id], $ids)];
+		foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
+			$on = $gtype === 'dnsbl' ? 'unbound' : 'Deny_Inbound';
+			config_set_path("installedpackages/{$section}/config", [$feed('used', 'DNSBLIP'), $feed('fine', 'Fine'), $feed('off', 'pfB_Europe'), $feed('unused', 'pfB_Asia')]);
+			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config',
+				[$group('A', $on, 'Enabled', 'fine', 'used', 'gone'), $group('B', $on, 'Enabled', 'used'), $group('C', $on, 'Disabled', 'off'), $group('D', 'Disabled', 'Enabled', 'off')]);
+		}
+		$this->assertSame(['DNSBLIP (pfblockerngfeedsv4)', 'DNSBLIP (pfblockerngfeedsv6)', 'DNSBLIP (pfblockerngfeedsdnsbl)'], $this->gather()['reserved_headers']);
+	}
+
+	/** config.xml is the user's: a malformed section is no fault of the pass that reads it. */
+	public function testMalformedSectionsRaiseNothing(): void
+	{
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', ['x', ['id' => ['x']]]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', ['x', ['action' => 'Deny_Inbound', 'item' => ['x', ['kind' => 'feed', 'feed' => ['x']]]], ['action' => 'Deny_Inbound', 'item' => 'x']]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'], '');
+		$this->assertSame([], pfb_sync_effective_findings($this->gather()));
 	}
 
 	// ---- 5. de-duplicated notice -------------------------------------------------------

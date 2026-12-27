@@ -12,7 +12,7 @@ import (
 func TestAnApplyReportsARefusedScriptWithoutAParse(t *testing.T) {
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 500, false)
-	list := filepath.Join(fx.db, "original", "A_v4.parsed.ip")
+	list := fx.file("original", "A_v4.parsed.ip")
 	first := filepath.Join(fx.root, "first-list")
 	if err := os.Link(list, first); err != nil { // a parse replaces the published file
 		t.Fatal(err)

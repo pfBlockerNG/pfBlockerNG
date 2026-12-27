@@ -70,14 +70,15 @@ def test_an_arrival_and_a_retirement_are_each_excused_in_their_own_direction(
 # The branch build's legacy payload only grows by #3649's section
 # --------------------------------------------------------------------------- #
 
-LISTS = ["pfblockernglistsv4", "pfblockernglistsv6", "pfblockerngglobal"]
+FORMER = ["pfblockernglistsv4", "pfblockernglistsv6", "pfblockerngglobal"]
+LISTS = ["pfblockerngfeedsv4", "pfblockernggroupsv4", "pfblockerngfeedsv6", "pfblockernggroupsv6", "pfblockerngglobal"]
 SETTINGS = ["pfblockerng", "pfblockerngipsettings", "pfblockerngdnsblsettings"]
 DNS = "pfblockerngdnssettings"
 
 
 @pytest.mark.parametrize(
     ("scope", "previous", "branch"),
-    [("lists", LISTS, LISTS), ("all", [*SETTINGS, *LISTS], [*SETTINGS, *LISTS, DNS])],
+    [("lists", FORMER, LISTS), ("all", [*SETTINGS, *FORMER], [*SETTINGS, *LISTS, DNS])],
     ids=["lists-unchanged", "all-grows-by-dns-settings"],
 )
 def test_the_expected_legacy_payloads_are_accepted(
@@ -89,13 +90,15 @@ def test_the_expected_legacy_payloads_are_accepted(
 @pytest.mark.parametrize(
     ("scope", "previous", "branch", "complaint"),
     [
-        ("lists", LISTS, LISTS[:-1], "dropped"),
-        ("all", [*SETTINGS, *LISTS], [*SETTINGS, *LISTS[:-1], DNS], "dropped"),
-        ("lists", LISTS, [*LISTS, DNS], "added"),
-        ("all", [*SETTINGS, *LISTS], [*SETTINGS, *LISTS], "added"),
-        ("all", [*SETTINGS, *LISTS], [*SETTINGS, *LISTS, DNS, "pfblockerngsurprise"], "added"),
+        ("lists", FORMER, LISTS[:-1], "dropped"),
+        ("all", [*SETTINGS, *FORMER], [*SETTINGS, *LISTS[:-1], DNS], "dropped"),
+        ("lists", FORMER, [*LISTS, DNS], "added"),
+        ("all", [*SETTINGS, *FORMER], [*SETTINGS, *LISTS], "added"),
+        ("all", [*SETTINGS, *FORMER], [*SETTINGS, *LISTS, DNS, "pfblockerngsurprise"], "added"),
+        ("lists", FORMER, FORMER, "must go as shared feeds"),
+        ("lists", FORMER, LISTS[-1:], "must go as shared feeds"),
     ],
-    ids=["lists-drops", "all-drops", "lists-grows", "all-does-not-grow", "all-grows-by-more"],
+    ids=["lists-drops", "all-drops", "lists-grows", "all-does-not-grow", "all-grows-by-more", "former", "no-lists"],
 )
 def test_a_legacy_payload_that_drops_a_section_or_grows_otherwise_is_refused(
     hv: ModuleType, scope: str, previous: list[str], branch: list[str], complaint: str

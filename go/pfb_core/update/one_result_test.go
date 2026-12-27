@@ -2,7 +2,6 @@ package update
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,7 +31,7 @@ func TestAFeedWhoseSettingChangedHasOneFailureAtMost(t *testing.T) {
 			fx.reply(t)
 			must(t, fx, manual(), 500, false)
 			fx.settings["ingest"]["requireConverterScripts"] = true
-			groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+			fx.settings["ingest"]["suppression"] = false // on by default
 			fx.reply(t)
 			if touch(t, file, tc.source); tc.source == "" {
 				lose(t, file)
@@ -58,7 +57,7 @@ func TestTheCopyThatAChangedSettingReadsClosesItsFailure(t *testing.T) {
 	require(true)
 	must(t, fx, reload(), 600, false)
 	wantOpen(t, fx, "after the Reload", "feed/ipv4:A_v4 parse converter_script_needed 600")
-	groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+	fx.settings["ingest"]["suppression"] = false // on by default
 	require(false)
 	lose(t, file)
 	must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "download"}, 1000, false)
@@ -66,26 +65,20 @@ func TestTheCopyThatAChangedSettingReadsClosesItsFailure(t *testing.T) {
 }
 
 // GIVEN a new download of a Blacklist provider, and a changed setting that the parse of its categories reads
-// WHEN an Update builds them THEN the provider's marker is consumed;
-// WHEN a category is not in the new download THEN the marker stays.
-func TestAChangedSettingLeavesNoMarkerOfABuiltCategory(t *testing.T) {
+// WHEN an Update builds them THEN the new download is built.
+func TestAChangedSettingLeavesNoCategoryUnbuilt(t *testing.T) {
 	for name, req := range map[string]Request{"an apply": {Trigger: "apply"}, "a retry": {Trigger: "retry"}, "a manual Update": manual(),
 		"a forced download": {Trigger: "manual", Scope: "both", Force: "download"}} {
-		for _, gone := range []bool{false, true} {
-			t.Run(name+map[bool]string{true: ", a category is gone"}[gone], func(t *testing.T) {
-				fx := newLoopFixture(t)
-				marker := unbuiltCategories(t, fx)
-				fx.settings["ingest"]["dnsblIp"] = false
-				fx.replyPending(t, true)
-				if gone {
-					lose(t, filepath.Join(fx.db, "UT1", "UT1_ads"))
-				}
-				must(t, fx, req, 1000, false)
-				if _, err := os.Stat(marker); (err == nil) != gone {
-					t.Errorf("the marker: %v, want it there: %v", err, gone)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			unbuiltCategories(t, fx)
+			fx.settings["ingest"]["dnsblIp"] = false
+			fx.replyPending(t, true)
+			must(t, fx, req, 1000, false)
+			if !adsBuilt(t, fx) {
+				t.Error("the new download is not built")
+			}
+		})
 	}
 }
 
@@ -95,7 +88,7 @@ func TestAChangedSettingLeavesNoMarkerOfABuiltCategory(t *testing.T) {
 func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 	const refused = "feed/ipv4:A_v4 parse converter_script_needed 600"
 	fx := newLoopFixture(t)
-	file, list := filepath.Join(fx.src, "A.txt"), filepath.Join(fx.db, "original", "A_v4.parsed.ip")
+	file, list := filepath.Join(fx.src, "A.txt"), fx.file("original", "A_v4.parsed.ip")
 	touch(t, file, "<html>\n<body>\n93.184.216.0/22\n</body>\n</html>\n")
 	fx.settings["ingest"]["requireConverterScripts"] = false
 	fx.reply(t)
@@ -105,7 +98,7 @@ func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 	fx.reply(t)
 	must(t, fx, reload(), 600, false)
 	wantOpen(t, fx, "after the Reload", refused)
-	groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+	fx.settings["ingest"]["suppression"] = false // on by default
 	fx.reply(t)
 	touch(t, file, "0.0.0.0\n")
 	result, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}})
@@ -113,7 +106,7 @@ func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantOpen(t, fx, "after the empty download", refused)
-	if n := readUpdaterState(fx.state).Failures["A_v4"]; !slices.Contains(result.Checked, "ipv4:A_v4") || n != 0 || readOr(t, list) != made {
+	if n := fx.record().Failures["ipv4:A_v4"]; !slices.Contains(result.Checked, "ipv4:A_v4") || n != 0 || readOr(t, list) != made {
 		t.Errorf("checked %q, %d failed downloads, the list %q; want the feed checked, none and %q", result.Checked, n, readOr(t, list), made)
 	}
 }
@@ -131,14 +124,14 @@ func TestAFailureSaysWhatBecameOfTheList(t *testing.T) {
 				fx.reply(t)
 				must(t, fx, manual(), 500, false)
 				if changed {
-					groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+					fx.settings["ingest"]["suppression"] = false // on by default
 				}
 				fx.reply(t)
 				if touch(t, file, page); page == "" {
 					lose(t, file)
 				}
 				must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "download"}, 1000, false)
-				open, _ := ReadFailures(fx.state)
+				open, _ := fx.failures()
 				if len(open) != 1 {
 					t.Fatalf("the open failures are %+v, want one", open)
 				}

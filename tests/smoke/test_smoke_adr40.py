@@ -643,22 +643,23 @@ def test_ip_orig_pruned_only_when_feed_unconfigured(adr40_vm: SmokeVM) -> None:
     ip_spec = h.IpCase(aliasname="smokeorigprune", feed_url=feed_url, header="smokeorigprune")
     h.inject(adr40_vm, ip_spec)
     h.reload(adr40_vm, "update")
-    # IP feeds carry a _v4/_v6 family suffix in the stored header, the .orig, and $existing,
-    # so the download lands at <header>_v4.orig (the v4-only feed above).
-    kept = f"{origdir}/smokeorigprune_v4.orig"
+    stem = h.feed_stem(adr40_vm, "v4", ip_spec.header)
+    kept = f"{origdir}/{stem}.orig"
     assert "PRESENT" in adr40_vm.ssh(f"test -f {kept} && echo PRESENT || echo MISSING").stdout, (
         f"setup failed: configured feed's .orig not created at {kept}"
     )
 
     # And: the change-detect probe file for the SAME configured feed. It shares the *.orig glob
-    # via its legacy .md5 infix ({header}.md5.orig), so it must be kept too -- asserting this pins
-    # the .md5-infix strip (without it the probe basename would read as an unknown header).
-    kept_probe = f"{origdir}/smokeorigprune_v4.md5.orig"
+    # via its legacy .md5 infix ({id}.md5.orig), so it must be kept too -- asserting this pins
+    # the .md5-infix strip (without it the probe basename would read as an unknown feed).
+    kept_probe = f"{origdir}/{stem}.md5.orig"
     adr40_vm.ssh(f"echo '203.0.113.7' > {kept_probe}")
 
     # And: delete that feed's parsed .txt -- the reuse/reparse/empty case where keying on .txt
     # would wrongly delete a still-configured feed's cached .orig.
-    adr40_vm.ssh("rm -f /var/db/pfblockerng/core/deny/smokeorigprune*")
+    parsed = h.ip_list_file(ip_spec, "deny")
+    removed = adr40_vm.ssh(f"rm {parsed}")
+    assert removed.returncode == 0, f"setup failed: the feed has no list at {parsed}: {removed.stderr!r}"
 
     # And: an unconfigured orphan .orig (a feed removed from config in some prior pass).
     orphan = f"{origdir}/zzz_orphan_xyzzy.orig"

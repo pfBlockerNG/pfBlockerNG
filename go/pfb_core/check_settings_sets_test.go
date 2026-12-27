@@ -20,9 +20,13 @@ func geoipDocument(set map[string]string) string {
 	return `"feeds/geoip":{"groups":[` + strings.Join(groups, ",") + `]}`
 }
 
-// ipGroupWith is an IP group with a custom list.
+// ipGroupWith is an IP group with the Custom Source of typedFeed, and typedFeed the list of the feeds that has it alone.
 func ipGroupWith(name, action, class string) string {
-	return fmt.Sprintf(`{"name":%q,"action":%q,"listClass":%q,"customList":"192.0.2.1"}`, name, action, class)
+	return fmt.Sprintf(`{"name":%q,"action":%q,"listClass":%q,"entries":[%s]}`, name, action, class, entryJSON("Typed"))
+}
+
+func typedFeed(text string) string {
+	return `"feeds":[` + feedJSON("Typed", `"typed":true,"text":"`+text+`"`) + `]`
 }
 
 const dnsblipOn = `"dns":{"pfbDnsEnabled":true},"policy/dnsbl":{"enabled":true,"dnsblIpAction":"Deny_Both"}`
@@ -47,9 +51,10 @@ func TestCheckSettingsNamesTheFirewallSets(t *testing.T) {
 	doc := `{` + geoipDocument(map[string]string{"Africa": `"action":"Permit_Inbound","listClass":"permit","countriesV4":[{"code":"ZA"}],"countriesV6":[{"code":"ZA"}]`}) + `,` +
 		dnsblipOn + `,
 		"policy/ip":{"aggregates":[{"class":"match"},{"class":"deny"}]},
-		"feeds/ipv4":{"groups":[{"name":"Zeta","action":"Deny_Inbound","listClass":"deny","feeds":[{"header":"Z","url":"https://example.org/z"}]},` +
+		"feeds/ipv4":{"feeds":[` + feedJSON("Typed", `"typed":true,"text":"192.0.2.1"`) + `,` + feedJSON("Z", `"url":"https://example.org/z"`) + `],
+		"groups":[{"name":"Zeta","action":"Deny_Inbound","listClass":"deny","entries":[` + entryJSON("Z") + `]},` +
 		ipGroupWith("Abuse", "Deny_Inbound", "deny") + `]},
-		"feeds/ipv6":{"groups":[{"name":"Six","action":"Match_Outbound","listClass":"match","customList":"2001:db8::1"}]}}`
+		"feeds/ipv6":{` + typedFeed("2001:db8::1") + `,"groups":[` + ipGroupWith("Six", "Match_Outbound", "match") + `]}}`
 	want := []string{
 		`{"name":"pfB_Deny_Aggregated_v4","family":"ipv4","resource":"ip-aggregate/deny/ipv4","action":"alias_only"}`,
 		`{"name":"pfB_Deny_Aggregated_v6","family":"ipv6","resource":"ip-aggregate/deny/ipv6","action":"alias_only"}`,
@@ -87,7 +92,7 @@ func TestCheckSettingsNamesEachActionAndDirection(t *testing.T) {
 		if class == "" {
 			class, _, _ = strings.Cut(strings.ToLower(action), "_")
 		}
-		got := setsOf(t, `{"feeds/ipv4":{"groups":[`+ipGroupWith("A", action, class)+`]}}`)
+		got := setsOf(t, `{"feeds/ipv4":{`+typedFeed("192.0.2.1")+`,"groups":[`+ipGroupWith("A", action, class)+`]}}`)
 		if w := []string{`{"name":"pfB_A_v4","family":"ipv4","resource":"ip-set/A/ipv4","action":` + want + `}`}; !slices.Equal(got, w) {
 			t.Errorf("%s: sets %q, want %q", action, got, w)
 		}
@@ -97,19 +102,23 @@ func TestCheckSettingsNamesEachActionAndDirection(t *testing.T) {
 // #4839: what an Update publishes no set for is not named; a name a load cleans is named clean, an entry it leaves out (a
 // fault) is not named, and an id two groups take is named once, for the set Core builds itself.
 func TestCheckSettingsNamesOnlyTheSetsAnUpdatePublishes(t *testing.T) {
-	feeds := func(state string) string {
-		return `{"feeds/ipv4":{"groups":[{"name":"A","action":"Deny_Both","listClass":"deny","feeds":[{"header":"F","state":"` + state + `","url":"https://example.org/f"}]}]}}`
+	feeds := func(enabled string) string {
+		return `{"feeds/ipv4":{"feeds":[` + feedJSON("F", `"url":"https://example.org/f"`) +
+			`],"groups":[{"name":"A","action":"Deny_Both","listClass":"deny",` +
+			`"entries":[` + entryJSON("F", `"enabled":`+enabled) + `]}]}}`
 	}
-	groups := func(g ...string) string { return `{"feeds/ipv4":{"groups":[` + strings.Join(g, ",") + `]}}` }
+	groups := func(g ...string) string {
+		return `{"feeds/ipv4":{` + typedFeed("192.0.2.1") + `,"groups":[` + strings.Join(g, ",") + `]}}`
+	}
 	for _, tc := range []struct {
 		name, doc string
 		want      []string // each set's resource and action
 	}{
 		{"a Disabled group", groups(ipGroupWith("A", "Disabled", "deny")), nil},
 		{"a group of no list class", groups(ipGroupWith("A", "Deny_Both", "none")), nil},
-		{"a group whose only feed is disabled", feeds("disabled"), nil},
-		{"a group whose only feed is enabled", feeds("enabled"), []string{"ip-set/A/ipv4 deny"}},
-		{"a group without a feed or a custom list", groups(`{"name":"A","action":"Deny_Both","listClass":"deny"}`), nil},
+		{"a group whose only feed is disabled", feeds("false"), nil},
+		{"a group whose only feed is enabled", feeds("true"), []string{"ip-set/A/ipv4 deny"}},
+		{"a group without an entry", groups(`{"name":"A","action":"Deny_Both","listClass":"deny"}`), nil},
 		{"a name no alias can hold", groups(ipGroupWith("Deny_Aggregated", "Deny_Both", "deny")), nil},
 		{"DNSBLIP", `{` + dnsblipOn + `}`, []string{"ip-set/DNSBLIP/ipv4 deny", "ip-set/DNSBLIP/ipv6 deny"}},
 		{"DNSBLIP Disabled", `{` + strings.Replace(dnsblipOn, "Deny_Both", "Disabled", 1) + `}`, nil},
@@ -143,7 +152,7 @@ func TestCheckSettingsNamesOnlyTheSetsAnUpdatePublishes(t *testing.T) {
 
 // #4839: a document that does not pass names no set, though its groups alone would, with the settings in force too.
 func TestCheckSettingsNamesNoSetOfARefusedDocument(t *testing.T) {
-	held := `{"feeds/ipv4":{"groups":[` + ipGroupWith("A", "Deny_Both", "deny") + `]}}`
+	held := `{"feeds/ipv4":{` + typedFeed("192.0.2.1") + `,"groups":[` + ipGroupWith("A", "Deny_Both", "deny") + `]}}`
 	if got := setsOf(t, held); len(got) != 1 {
 		t.Fatalf("before: sets %q, want the group's", got)
 	}
@@ -162,8 +171,9 @@ func TestCheckSettingsNamesNoSetOfARefusedDocument(t *testing.T) {
 func TestCheckSettingsRefusesAGroupUnderTheNameOfASetCoreBuilds(t *testing.T) {
 	for _, name := range []string{"Top", "Africa", "Antarctica", "Asia", "Europe", "NAmerica", "Oceania", "SAmerica", "PS", "DNSBLIP"} {
 		for _, family := range []string{"ipv4", "ipv6"} {
+			text := map[string]string{"ipv4": "192.0.2.1", "ipv6": "2001:db8::1"}[family]
 			for _, given := range []string{name, name[:1] + "-" + name[1:]} { // as it is, and as a load would clean to it
-				doc := `{"feeds/` + family + `":{"groups":[` + ipGroupWith(given, "Permit_Both", "permit") + `]}}`
+				doc := `{"feeds/` + family + `":{` + typedFeed(text) + `,"groups":[` + ipGroupWith(given, "Permit_Both", "permit") + `]}}`
 				if got := setsOf(t, doc); len(got) != 1 || !strings.Contains(got[0], `"resource":"ip-set/`+name+`/`+family+`"`) {
 					t.Errorf("%s %s without settings in force: sets %q, want the group's, as a load takes it", family, given, got)
 				}

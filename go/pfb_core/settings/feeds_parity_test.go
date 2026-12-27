@@ -12,9 +12,9 @@ import (
 )
 
 // The parity fixture of the feed projections (issue #3937): tests/core/fixtures/settings_feeds_parity.json, frozen against
-// today's PHP by tests/php/CoreSettingsFeedsParityTest.php. A stored case's native group (what the adapter reads from
-// config.xml) is saved as the projection's only group: Core accepts it and reads it back with credentials hidden. A
-// posted case's input (the Groups editor's form, natively) gets the page's verdict, and a script name PHP's.
+// today's PHP by tests/php/CoreSettingsFeedsParityTest.php. A stored case's native value, the feeds and groups the adapter reads
+// from config.xml, is saved as the projection: Core accepts it and reads it back with credentials hidden. A posted case's
+// input (the editor's form, natively) gets the page's verdict, and a script name PHP's.
 func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "core", "fixtures", "settings_feeds_parity.json"))
 	if err != nil {
@@ -84,8 +84,8 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 				if _, err := st.Initialize(t.Context(), nil); err != nil {
 					t.Fatal(err)
 				}
-				group := jsonOf(t, map[string]any{"name": "G", "feeds": []any{map[string]string{"header": "F", "state": "disabled", field: n.Name}}})
-				_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}})
+				feeds := jsonOf(t, []any{map[string]string{"id": feedA, "name": "F", field: n.Name}})
+				_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{id: {"feeds": json.RawMessage(feeds)}})
 				if accepted := err == nil; accepted != n.Valid {
 					t.Errorf("Core's verdict on %s %q in %s: accepted %v (%v), PHP's %v", field, n.Name, id, accepted, err, n.Valid)
 				}
@@ -97,7 +97,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 			input := c.Input
 			if c.Source == "stored" {
 				if string(c.Native) == "null" {
-					return // the adapter leaves the group out: nothing reaches Core
+					return // the adapter leaves it out: nothing reaches Core
 				}
 				input = c.Native
 			}
@@ -105,36 +105,32 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 			if _, err := st.Initialize(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
-			_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{c.Projection: {"groups": json.RawMessage("[" + string(input) + "]")}})
+			_, err := st.Save(t.Context(), changes(t, `{"`+c.Projection+`": `+string(input)+`}`))
 			if accepted := err == nil; accepted != c.Valid {
 				t.Fatalf("%s\nCore's verdict on %s: accepted %v (%v), PHP's %v", c.Description, input, accepted, err, c.Valid)
 			}
 			if !c.Valid || c.Source != "stored" {
 				return
 			}
-			groups, _ := adapterFields(c.Projection, projection(t, get(t, st, c.Projection), c.Projection).Value)["groups"].([]any)
-			if len(groups) != 1 {
-				t.Fatalf("%s: read %d groups, want 1", c.Projection, len(groups))
-			}
-			if have, want := jsonOf(t, groups[0]), hideCredentials(t, c.Native); have != want {
+			read := adapterFields(c.Projection, projection(t, get(t, st, c.Projection), c.Projection).Value)
+			if have, want := jsonOf(t, read), hideCredentials(t, c.Native); have != want {
 				t.Errorf("%s\nread  %s\nwant  %s", c.Description, have, want)
 			}
 		})
 	}
 }
 
-// hideCredentials is a native group as a read shows it: each feed's credentials as their presence, keys sorted.
+// hideCredentials is a native value as a read shows it: each feed's credentials as their presence, keys sorted.
 func hideCredentials(t *testing.T, native json.RawMessage) string {
 	t.Helper()
-	var group map[string]any
-	if err := json.Unmarshal(native, &group); err != nil {
+	var value map[string]any
+	if err := json.Unmarshal(native, &value); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range group["feeds"].([]any) {
-		feed := f.(map[string]any)
+	for _, feed := range items(value, "feeds") {
 		feed["credentials"] = map[string]bool{"present": feed["credentials"] != ""}
 	}
-	return jsonOf(t, group)
+	return jsonOf(t, value)
 }
 
 // A secret inside a list item never appears in a read, Get's or Save's, and its presence follows the value.
@@ -143,9 +139,9 @@ func TestFeedCredentialsAreWriteOnly(t *testing.T) {
 	if _, err := st.Initialize(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	res, err := st.Save(t.Context(), changes(t, `{"feeds/dnsbl": {"groups": [{"name": "G", "feeds": [
-		{"header": "A", "url": "https://example.org/a", "credentials": "user:s3cret"},
-		{"header": "B", "url": "https://example.org/b"}]}]}}`))
+	res, err := st.Save(t.Context(), changes(t, `{"feeds/dnsbl": {"feeds": [
+		`+feedJSON(feedA, "A", `, "url": "https://example.org/a", "credentials": "user:s3cret"`)+`,
+		`+feedJSON(feedB, "B", `, "url": "https://example.org/b"`)+`]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +155,7 @@ func TestFeedCredentialsAreWriteOnly(t *testing.T) {
 	}
 }
 
-// Rows have identities: a group name and a feed header are required and unique within their list. The same rows with
+// Rows have identities: a group name, a feed ID and what an entry of a group refers to are required and unique within their list. The same rows with
 // distinct keys are accepted, so each refusal is the key's.
 func TestListKeysAreRequiredAndUnique(t *testing.T) {
 	st := open(t, t.TempDir())
@@ -167,7 +163,8 @@ func TestListKeysAreRequiredAndUnique(t *testing.T) {
 		t.Fatal(err)
 	}
 	valid := `{"feeds/ipv4": {"groups": [{"name": "A"}, {"name": "B"}]},
-		"feeds/dnsbl": {"groups": [{"name": "A", "feeds": [{"header": "F", "state": "disabled"}, {"header": "G", "state": "disabled"}]}]}}`
+		"feeds/dnsbl": {"feeds": [` + feedJSON(feedA, "F", "") + `, ` + feedJSON(feedB, "G", "") + `],
+			"groups": [{"name": "A", "entries": [{"ref": "` + feedA + `", "enabled": false}, {"ref": "` + feedB + `", "enabled": false}]}]}}`
 	if _, err := st.Save(t.Context(), changes(t, valid)); err != nil {
 		t.Fatalf("Save refused rows with distinct keys: %v", err)
 	}
@@ -175,7 +172,10 @@ func TestListKeysAreRequiredAndUnique(t *testing.T) {
 		"duplicate group": `{"feeds/ipv4": {"groups": [{"name": "A"}, {"name": "A"}]}}`,
 		"empty group":     `{"feeds/ipv4": {"groups": [{"name": ""}]}}`,
 		"missing group":   `{"feeds/ipv4": {"groups": [{"action": "Disabled"}]}}`,
-		"duplicate feed":  `{"feeds/dnsbl": {"groups": [{"name": "A", "feeds": [{"header": "F", "state": "disabled"}, {"header": "F", "state": "disabled"}]}]}}`,
+		"duplicate feed":  `{"feeds/dnsbl": {"feeds": [` + feedJSON(feedA, "F", "") + `, ` + feedJSON(feedA, "H", "") + `]}}`,
+		"missing feed":    `{"feeds/ipv4": {"feeds": [{"name": "F"}]}}`,
+		"duplicate entry": `{"feeds/dnsbl": {"groups": [{"name": "A", "entries": [{"ref": "` + feedA + `"}, {"ref": "` + feedA + `"}]}]}}`,
+		"missing entry":   `{"feeds/dnsbl": {"groups": [{"name": "A", "entries": [{"enabled": false}]}]}}`,
 		"unknown field":   `{"feeds/dnsbl": {"groups": [{"name": "A", "bogus": 1}]}}`,
 		"not a list":      `{"feeds/dnsbl": {"groups": {"name": "A"}}}`,
 		"not an object":   `{"feeds/dnsbl": {"groups": ["A"]}}`,
@@ -215,8 +215,8 @@ func TestOnlyIpGroupsHaveAListClassOfFiveTokens(t *testing.T) {
 		if f.Type != TypeEnum || f.Default != "none" || !slices.Equal(f.Enum, []string{"none", "deny", "permit", "match", "native"}) {
 			t.Errorf("%s listClass = %+v, want an enum of none deny permit match native, default none", p.ID, f)
 		}
-		if after := slices.IndexFunc(group, func(f Field) bool { return f.Name == "whoisConvert" }); i != after+1 {
-			t.Errorf("%s listClass is field %d, want right after whoisConvert (%d)", p.ID, i, after)
+		if after := slices.IndexFunc(group, func(f Field) bool { return f.Name == "action" }); i != after+1 {
+			t.Errorf("%s listClass is field %d, want right after action (%d)", p.ID, i, after)
 		}
 	}
 	for id, text := range map[string]string{

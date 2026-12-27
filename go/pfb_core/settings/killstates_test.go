@@ -15,9 +15,13 @@ func adapterSettings() map[string]any {
 	for _, name := range geoipContinents {
 		continents = append(continents, map[string]any{"name": name, "action": "Deny_Both", "listClass": "deny", "countriesV4": []any{}, "countriesV6": []any{}})
 	}
-	group := map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny", "customList": "192.0.2.1"}
-	return map[string]any{"policy/ip": map[string]any{"dedup": true}, "feeds/ipv4": map[string]any{"groups": []any{group}},
-		"feeds/ipv6": map[string]any{"groups": []any{group}}, "feeds/geoip": map[string]any{"groups": continents}}
+	family := func(text string) map[string]any {
+		return map[string]any{"feeds": []any{map[string]any{"id": typed, "name": "Abuse_custom", "typed": true, "text": text}},
+			"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny",
+				"entries": []any{map[string]any{"ref": typed}}}}}
+	}
+	return map[string]any{"policy/ip": map[string]any{"dedup": true}, "feeds/ipv4": family("192.0.2.1"),
+		"feeds/ipv6": family("2001:db8::1"), "feeds/geoip": map[string]any{"groups": continents}}
 }
 
 // adapterFields is value without the options at their defaults, which the adapter and its fixtures do not have.

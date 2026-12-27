@@ -16,11 +16,9 @@ final class GatewayPickersTest extends TestCase
 	private const NAMES = ['default', 'WAN_DHCP', '1e1', '10e0'];
 	/** Not configured, and the same number as 1e1 and 10e0. */
 	private const GONE = '010e0';
-	private const GROUP = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 	private const GEOIP = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc';
 	/** The pages, and what follows the loop that checks the posted select fields. */
 	private const PAGES = [
-		self::GROUP                                          => "if (empty(\$_POST['aliasname']))",
 		'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php' => '// Validate Select field (array) options',
 		self::GEOIP                                          => '// Validate Select field (array) options',
 	];
@@ -49,7 +47,6 @@ final class GatewayPickersTest extends TestCase
 		}
 		return $cases + [
 			'a GeoIP page that was never saved'    => [self::GEOIP, NULL],
-			'a refused group form without a value' => [self::GROUP, NULL],
 		];
 	}
 
@@ -61,12 +58,10 @@ final class GatewayPickersTest extends TestCase
 	private static function options(string $page, array $settings): string
 	{
 		$GLOBALS['config']['installedpackages'] = [
-			'pfblockernglistsv4'        => ['config' => [3 => $settings]],
 			'pfblockerngdnsblsettings'  => ['config' => [$settings]],
 			'pfblockerngafrica'         => ['config' => [$settings]],
 		];
 		$patterns = match ($page) {
-			self::GROUP => ['/\$pfb_script_row\s*=/'],
 			self::GEOIP => ['/\$pfb\[\'geoipconfig\'\]\s*=/'],
 			default     => ['/\$pconfig\[\'agateway_in\'\]\s*=/', '/\$pconfig\[\'agateway_out\'\]\s*=/'],
 		};
@@ -83,7 +78,7 @@ final class GatewayPickersTest extends TestCase
 	/** What the pages set before these statements. */
 	private static function scope(string $page): array
 	{
-		return ['rowid' => 3, 'conf_type' => $page === self::GROUP ? 'pfblockernglistsv4' : 'pfblockerngafrica'];
+		return ['rowid' => 3, 'conf_type' => 'pfblockerngafrica'];
 	}
 
 	#[DataProvider('choices')]

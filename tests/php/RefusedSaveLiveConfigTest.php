@@ -186,7 +186,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	{
 		$target = ['varsyncprotocol' => 'https', 'varsyncipaddress' => 'peer.example', 'varsyncport' => '443', 'varsyncusername' => 'syncer',
 			'varsyncpassword' => 'stored', 'varsyncdestinenable' => 'on'];
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy', 'row' => [$target, $target]]);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => PFB_SYNC_POLICY, 'row' => [$target, $target]]);
 		$this->configXmlOnDisk($answer);
 		$before = $GLOBALS['config'];
 		file_put_contents("{$this->dir}/pfb_sync_receive.json", json_encode(['accepted_digest' => 'peer-digest', 'last' => NULL]));
@@ -201,7 +201,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 	public function testASyncSaveWhoseWriteIsRefusedShowsTheFormAsItWasPosted(): void
 	{
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy']);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => PFB_SYNC_POLICY]);
 		$this->configXmlOnDisk(FALSE);
 
 		$scope = $this->syncSave(['varsynconchanges' => 'auto', 'varsynctimeout' => '300']);
@@ -212,7 +212,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 	public function testAGoodSyncSaveStoresTheRowsOfTheFormAlone(): void
 	{
-		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => 'policy', 'row' => [['varsyncipaddress' => 'a.example'], ['varsyncipaddress' => 'b.example']]]);
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY, 'row' => [['varsyncipaddress' => 'a.example'], ['varsyncipaddress' => 'b.example']]]);
 		$this->configXmlOnDisk();
 
 		$scope = $this->syncSave([]);
@@ -240,39 +240,6 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		return pfb_test_page_eval($region, ['pfb' => ['sconfig' => PfbConfig::readSection(self::SYNC), 'outpostdir' => $this->dir], 'redirected' => FALSE]);
 	}
 
-	/** Each value a refused write answers with: write_config()'s FALSE (a "Deny Config Write" user) and -1 (config.xml not written). */
-	#[DataProvider('refusedWrites')]
-	public function testAFeedsSaveWhoseWriteIsRefusedSaysSoAndMarksNothing(mixed $answer): void
-	{
-		$this->feedsConfig($answer);
-		$before = $GLOBALS['config'];
-
-		$scope = $this->feedsSave(['feed_good' => 'Changed', 'feed_long' => 'Other', 'alt_selected' => 'src', 'alt_src' => 'alt_NewChoice']);
-
-		$this->assertStringContainsString('the configuration could not be written', implode("\n", $scope['input_errors']));
-		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'] ?? [], 'before-state: the page did try to write');
-		$this->assertSame($before, $GLOBALS['config']);
-		$this->assertSame(['feed_good' => 'Changed', 'feed_long' => 'Other'], $scope['pconfig'], 'the form comes back as it was posted: Save again stores that');
-		$this->assertSame(['NewChoice'], $scope['feed_alt_selected'] ?? NULL, 'and so do the Alternate URL choices');
-		$this->assertFileDoesNotExist("{$this->dir}/pending", 'nothing waits for the next Update');
-	}
-
-	private function feedsConfig(mixed $answer = NULL): void
-	{
-		config_set_path('installedpackages/pfblockerngglobal', ['feed_good' => 'Stored', 'feed_long' => 'Stored', 'feed_alt_src' => 'alt_OldChoice']);
-		$this->configXmlOnDisk($answer);
-	}
-
-	/** @return array<string, mixed> the Feeds page's variables after it handled the save of $post */
-	private function feedsSave(array $post): array
-	{
-		$_POST = $post + ['save' => 'Save'];
-		$region = pfb_test_page_region(self::WWW . '/pfblockerng_feeds.php', "if (\$_POST) {\n\t// Issue #5692", '// Render the Feed Settings alias-name');
-		$this->pfbMarkers();
-		return $this->pageCode($region, ['input_errors' => [], 'fconfig' => config_get_path('installedpackages/pfblockerngglobal'), 'pconfig' => ['feed_good' => 'Stored', 'feed_long' => 'Stored'], 'gtype' => 'ipv4', 'feeds_list' => ['dnsbl' => []],
-			'pfb' => ['feeds_list' => ['ipv4' => ['Good' => 'Good', 'Long' => 'Long']]]]);
-	}
-
 	// ----- a page says that a refused write saved nothing -----
 
 	/** @return array<string, array{string, array<string, string>, array<string, mixed>}> the line its handler runs from, what is posted, the variables before that line */
@@ -283,9 +250,9 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$delete = "\$entry = '';\n\t\t\$table = '';";
 		$vars = ['cname_list' => [], 'descr' => '', 'wildcard' => FALSE, 'dnsbl_changed' => FALSE];
 		return [
-			'a domain added to a group' => [$add, ['domain' => 'new.example.com', 'dnsbl_customlist' => 'Mine', 'dnsbl_wildcard' => ''], []],
-			'a whitelisted domain added to a group' => [$add, ['domain' => 'white.example.com', 'dnsbl_customlist' => 'Mine', 'dnsbl_wildcard' => ''], []],
-			'a whitelisted domain the group already has' => [$add, ['domain' => 'both.example.com', 'dnsbl_customlist' => 'Mine', 'dnsbl_wildcard' => ''], []],
+			'a domain added to a group' => [$add, ['domain' => 'new.example.com', 'dnsbl_customlist' => 'DNSBL_Mine', 'dnsbl_wildcard' => ''], []],
+			'a whitelisted domain added to a group' => [$add, ['domain' => 'white.example.com', 'dnsbl_customlist' => 'DNSBL_Mine', 'dnsbl_wildcard' => ''], []],
+			'a whitelisted domain the group already has' => [$add, ['domain' => 'both.example.com', 'dnsbl_customlist' => 'DNSBL_Mine', 'dnsbl_wildcard' => ''], []],
 			'a domain whitelisted' => [$whitelist, [], ['domain' => 'new.example.com', 'dnsbl_exclude' => FALSE] + $vars],
 			'a domain of two groups whitelisted' => [$whitelist, [], ['domain' => 'blocked.example.com', 'dnsbl_exclude' => FALSE] + $vars],
 			'a domain excluded' => [$whitelist, [], ['domain' => 'x.example', 'dnsbl_exclude' => TRUE] + $vars],
@@ -313,6 +280,37 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		}
 	}
 
+	/** @return array<string, array{string, string, bool, ?string}> the lines of the group's Custom Source, the domain, the wildcard choice, the line added */
+	public static function blockedDomains(): array
+	{
+		return [
+			'the domain alone'                      => ['a.example', 'new.example', FALSE, 'new.example'],
+			'with its subdomains'                   => ['a.example', 'new.example', TRUE, '.new.example'],
+			'its subdomains join it'                => ['new.example', 'new.example', TRUE, '.new.example'],
+			'it is there'                           => ['new.example # why', 'new.example', FALSE, NULL],
+			'its subdomains are there, and so is it' => ['.new.example', 'new.example', FALSE, NULL],
+			'its subdomains are there'              => ['.new.example', 'new.example', TRUE, NULL],
+			'an Adblock list'                       => ["[Adblock Plus]\r\na.example", 'new.example', TRUE, 'new.example^'],
+			'a public suffix, which has no subdomains' => ['a.example', 'co.uk', TRUE, 'co.uk'],
+			'a public suffix in an Adblock list'    => ["[Adblock Plus]\r\na.example", 'co.uk', TRUE, 'co.uk'],
+			'an Adblock list has them'              => ["[Adblock Plus]\r\nnew.example^", 'new.example', TRUE, NULL],
+		];
+	}
+
+	/** issue #6119: a leading dot in a Custom Source is the domain with all its subdomains, which the wildcard choice asks for. */
+	#[DataProvider('blockedDomains')]
+	public function testTheWildcardChoiceBlocksTheSubdomainsToo(string $text, string $domain, bool $wildcard, ?string $added): void
+	{
+		$this->alertsConfig(NULL);
+		$GLOBALS['pfb']['dnsbl_psl'] = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl';
+		config_set_path('installedpackages/pfblockerngfeedsdnsbl/config/0/text', base64_encode("{$text}\r\n"));
+		$message = $this->alertsMessage("\$domain	= pfb_filter(\$_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_add');",
+			['domain' => $domain, 'dnsbl_customlist' => 'DNSBL_Mine', 'dnsbl_wildcard' => $wildcard ? 'true' : 'false']);
+		$this->assertSame("{$text}\r\n" . ($added === NULL ? '' : "{$added}\r\n"), base64_decode(config_get_path('installedpackages/pfblockerngfeedsdnsbl/config/0/text')));
+		$this->assertStringContainsString($added === NULL ? 'already exists' : 'Added domain', $message);
+		$this->assertSame($wildcard && $added === $domain, str_contains($message, 'Public Suffix List'), 'the user is told that the choice was not possible');
+	}
+
 	/** @param array<string, string> $post */
 	#[DataProvider('alertsSettingChanges')]
 	public function testAStoredAlertsChangeIsOneWriteAndWaitsForTheNextUpdate(string $start, array $post, array $vars): void
@@ -338,13 +336,15 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame(trim(PFB_ALERTS_NOT_SAVED), trim($message));
 	}
 
-	/** @return array<string, mixed> the configuration, stored: a whitelist, an exclusion list and two DNSBL groups with a custom list each */
+	/** @return array<string, mixed> the configuration, stored: a whitelist, an exclusion list and two DNSBL groups with a Custom Source each */
 	private function alertsConfig(mixed $answer): array
 	{
 		$GLOBALS['config'] = ['installedpackages' => [
 			'pfblockerngdnsblsettings' => ['config' => [['whitelist' => base64_encode("white.example.com\r\nboth.example.com\r\n"), 'tld_wildcard_exclusion' => base64_encode("excluded.example\r\n")]]],
-			'pfblockerngdnsbl' => ['config' => [['aliasname' => 'Mine', 'custom' => base64_encode("both.example.com\r\nblocked.example.com\r\n")],
-				['aliasname' => 'Other', 'custom' => base64_encode("blocked.example.com\r\n")]]],
+			'pfblockerngfeedsdnsbl' => ['config' => [['id' => 'a', 'name' => 'A', 'text' => base64_encode("both.example.com\r\nblocked.example.com\r\n")],
+				['id' => 'b', 'name' => 'B', 'text' => base64_encode("blocked.example.com\r\n")]]],
+			'pfblockernggroupsdnsbl' => ['config' => [['aliasname' => 'Mine', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'a']]],
+				['aliasname' => 'Other', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'b']]]]],
 			'pfblockerngglobal' => ['pfbpageload' => 'default'],
 		]];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
@@ -361,8 +361,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$scope = $this->pageCode(pfb_test_page_block_from(self::WWW . '/pfblockerng_alerts.php', $start), $vars + ['clists' => [
 			'dnsblwhitelist' => ['data' => $list('white.example.com', 'both.example.com')],
 			'tld_wildcard_exclusion' => ['data' => $list('excluded.example')],
-			'dnsbl' => ['Mine' => ['data' => $list('both.example.com', 'blocked.example.com'), 'base64' => '', 'base64_idx' => 0],
-				'Other' => ['data' => $list('blocked.example.com'), 'base64' => '', 'base64_idx' => 1], 'options' => ['Mine', 'Other']],
+			'dnsbl' => pfb_custom_sources('dnsbl'),
 		], 'pfb' => $GLOBALS['pfb']]);
 		parse_str((string) parse_url($scope['redirect'], PHP_URL_QUERY), $query);
 		return (string) ($query['savemsg'] ?? '');

@@ -700,50 +700,58 @@ final class MetricsWriteTest extends TestCase
 		return ['status' => $body === NULL ? 0 : 200, 'body' => $body, 'error' => $error];
 	}
 
-	/** Issue #3941: the per-feed last success is Core's (GetSchedule `lastSuccessfulCheck`), not a PHP state file's. */
+	/** @param array<string, string> $feeds the stored feeds of each type, name => Update Frequency. @return array<string, string> Core's ID of each, by `<type>:<name>` */
+	private static function storeFeeds(array $feeds): array
+	{
+		$ids = [];
+		foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
+			$rows = [];
+			foreach ($feeds as $name => $cron) {
+				$rows[] = ['id' => $id = sprintf('aaaaaaaa-1111-4111-8111-%012d', count($ids)), 'name' => $name, 'cron' => $cron, 'url' => 'https://feed.example/list'];
+				$ids["{$gtype}:{$name}"] = "{$gtype}:{$id}";
+			}
+			config_set_path("installedpackages/{$section}/config", $rows);
+		}
+		return $ids;
+	}
+
+	/** Issue #3941: the per-feed last success is Core's (GetSchedule `lastSuccessfulCheck`), not a PHP state file's; a feed has its name there, not its ID (issue #6119). */
 	public function testCollectMapsCoresLastSuccessfulChecksToFeedSuccess(): void
 	{
+		$ids = self::storeFeeds(['Ads' => '01hour']);
 		$asked = [];
-		$s = pfb_metrics_collect($this->core(static function (string $method, array $params = []) use (&$asked): array {
+		$s = pfb_metrics_collect($this->core(static function (string $method, array $params = []) use (&$asked, $ids): array {
 			$asked[] = $method;
 			return self::coreAnswers([
 				'scheduled' => TRUE, 'feeds' => NULL, 'extras' => [],
-				'lastSuccessfulCheck' => ['dnsbl:DNSBL_Ads' => 1700000000, 'extra:dcc' => 1700000100],
+				'lastSuccessfulCheck' => [$ids['ipv4:Ads'] => 1, $ids['ipv6:Ads'] => 2, $ids['dnsbl:Ads'] => 3, 'extra:dcc' => 4, 'ipv4:cccccccc-3333-4333-8333-333333333333' => 5],
 			]);
 		}));
 
 		$this->assertSame(['GetSchedule'], $asked);
-		$this->assertSame(['dnsbl:DNSBL_Ads' => 1700000000, 'extra:dcc' => 1700000100], $s['feed_success']);
+		$this->assertSame(['ipv4:Ads_v4' => 1, 'ipv6:Ads_v6' => 2, 'dnsbl:Ads' => 3, 'extra:dcc' => 4], $s['feed_success'], 'a feed that is gone has no name');
 		$this->assertTrue($s['source_up']['schedule_state']);
 	}
 
-	/** Issue #5886: a manual Update stamps a feed of a group updated Never too, whose age no schedule refreshes; Core's own export leaves it out as well. */
-	public function testCollectLeavesOutTheFeedsOfGroupsUpdatedNever(): void
+	/** Issue #5886: a manual Update stamps a feed updated Never too, whose age no schedule refreshes; Core's own export leaves it out as well. */
+	public function testCollectLeavesOutTheFeedsUpdatedNever(): void
 	{
-		$group = static fn (string $name, string $cron): array => ['aliasname' => $name, 'action' => 'Deny_Both', 'cron' => $cron,
-			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => $name]]];
-		foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $section) {
-			$groups = [$group('Often', '01hour'), $group('Seldom', 'Never')];
-			if ($section === 'pfblockerngdnsbl') {
-				$groups = array_map(static fn (array $g): array => ['action' => 'unbound'] + $g, $groups);
-			}
-			config_set_path("installedpackages/{$section}/config", $groups);
-		}
-		$often = ['ipv4:Often_v4' => 1, 'ipv6:Often_v6' => 2, 'dnsbl:Often' => 3, 'extra:dcc' => 4, 'ipv4:Renamed_v4' => 5];
+		$ids = self::storeFeeds(['Often' => '01hour', 'Seldom' => 'Never']);
 
 		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers(['scheduled' => TRUE, 'feeds' => NULL, 'extras' => [],
-			'lastSuccessfulCheck' => $often + ['ipv4:Seldom_v4' => 6, 'ipv6:Seldom_v6' => 7, 'dnsbl:Seldom' => 8]])));
+			'lastSuccessfulCheck' => array_fill_keys(array_values($ids), 1)])));
 
-		$this->assertSame($often, $s['feed_success']);
+		$this->assertSame(['ipv4:Often_v4' => 1, 'ipv6:Often_v6' => 1, 'dnsbl:Often' => 1], $s['feed_success']);
 		$this->assertTrue($s['source_up']['schedule_state']);
 	}
 
 	/** A time the renderer would print as a malformed sample (a string, a float) never reaches it. */
 	public function testCollectDropsALastSuccessfulCheckThatIsNoIntegerTime(): void
 	{
+		$ids = self::storeFeeds(array_fill_keys(['A', 'B', 'C', 'D', 'E'], '01hour'));
 		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers([
 			'scheduled' => TRUE, 'feeds' => NULL, 'extras' => [],
-			'lastSuccessfulCheck' => ['ipv4:A_v4' => 1700000000, 'ipv4:B_v4' => '1700000000', 'ipv4:C_v4' => 1.5, 'ipv4:D_v4' => NULL, 'ipv4:E_v4' => TRUE],
+			'lastSuccessfulCheck' => [$ids['ipv4:A'] => 1700000000, $ids['ipv4:B'] => '1700000000', $ids['ipv4:C'] => 1.5, $ids['ipv4:D'] => NULL, $ids['ipv4:E'] => TRUE],
 		])));
 
 		$this->assertSame(['ipv4:A_v4' => 1700000000], $s['feed_success']);

@@ -64,7 +64,7 @@ func (s Settings) NeedsCountry() bool {
 // what it blocks. Country is Feed's.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
 // as it is. NoSuppress: the list is never suppressed (a continent: today's alias loop reads it beside the
-// suppression pass). In a typed Custom List, Suppression opens only what a stage added (suppressTyped).
+// suppression pass). In a typed Custom Source, Suppression opens only what a stage added (suppressTyped).
 type PipelineFeed struct {
 	Name, Alias, Text    string
 	Prepared, NoSuppress bool

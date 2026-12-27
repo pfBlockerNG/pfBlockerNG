@@ -25,14 +25,16 @@ func TestARetryUpdateBuildsAReceivesPendingChangeAndHandsOverItsToken(t *testing
 	delay := retryApplyDelay
 	t.Cleanup(func() { retryApplyDelay = delay })
 	retryApplyDelay = time.Hour // the apply that the refused notice asks for would replace the retry that this test reads
-	group := func(name, header, frequency string) map[string]any {
-		return map[string]any{"name": name, "action": "Deny_Inbound", "updateFrequency": frequency,
-			"feeds": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header + ".txt"}}}
+	feed := func(id, name, frequency string) map[string]any {
+		return map[string]any{"id": id, "name": name, "updateFrequency": frequency, "url": "https://example.org/" + name + ".txt"}
 	}
-	doc := func(revision int, pending bool, groups ...any) string {
+	group := func(name, feed string) map[string]any {
+		return map[string]any{"name": name, "action": "Deny_Inbound", "entries": []any{map[string]any{"ref": feed}}}
+	}
+	doc := func(revision int, pending bool, feeds, groups []any) string {
 		d := map[string]any{"version": 1, "revision": revision, "settings": map[string]any{
 			"schedule":   map[string]any{"scheduledUpdates": true},
-			"feeds/ipv4": map[string]any{"groups": groups}}}
+			"feeds/ipv4": map[string]any{"feeds": feeds, "groups": groups}}}
 		if pending {
 			d["platform"] = map[string]any{"pendingToken": "rx1", "pendingApply": true}
 		}
@@ -42,18 +44,19 @@ func TestARetryUpdateBuildsAReceivesPendingChangeAndHandsOverItsToken(t *testing
 		}
 		return string(b)
 	}
-	alpha, beta := group("Alpha", "Feed1", "01hour"), group("Beta", "Feed2", "Never")
-	received := doc(6, true, alpha, beta)
+	feeds := []any{feed(feed1ID, "Feed1", "01hour"), feed(feedID("Feed2"), "Feed2", "Never")}
+	groups := []any{group("Alpha", feed1ID), group("Beta", feedID("Feed2"))}
+	received := doc(6, true, feeds, groups)
 
 	q := holdQuarters(t)
 	f := newFakeUpdate(t) // not released yet: the retry holds the gate until the receive's notice is answered
-	adapter := newFakeAdapter(t, doc(5, false, alpha))
+	adapter := newFakeAdapter(t, doc(5, false, feeds[:1], groups[:1]))
 	flags, paths := loopFlags(t)
 	folder := filepath.Join(paths["dbDir"].(string), "original")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(folder, "Feed1_v4.fail"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(folder, feed1ID+".fail"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	dir := scratchDir(t)
@@ -63,7 +66,7 @@ func TestARetryUpdateBuildsAReceivesPendingChangeAndHandsOverItsToken(t *testing
 	}
 	// nothing is due: the feed and the Extras finished an occurrence later than any of today's
 	done := `{"last_completed_occurrence":4102444800,"completion_outcome":"success"}`
-	if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":`+done+
+	if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"`+feed1+`":`+done+
 		`,"extra:dcc":`+done+`,"extra:bl":`+done+`}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

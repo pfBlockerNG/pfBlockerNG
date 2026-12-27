@@ -96,12 +96,12 @@ $conf_type = '';
 switch ($gtype) {
 	case 'ipv4':
 		$type		= 'IPv4';
-		$conf_type	= 'pfblockernglistsv4';
+		$conf_type	= PFB_GROUPS_SECTIONS['ipv4'];
 		$active		= array('ip' => TRUE, 'ipv4' => TRUE, 'ipv6' => FALSE, 'dnsbl' => FALSE, 'geoip' => FALSE);
 		break;
 	case 'ipv6':
 		$type		= 'IPv6';
-		$conf_type	= 'pfblockernglistsv6';
+		$conf_type	= PFB_GROUPS_SECTIONS['ipv6'];
 		$active		= array('ip' => TRUE, 'ipv4' => FALSE, 'ipv6' => TRUE, 'dnsbl' => FALSE, 'geoip' => FALSE);
 		break;
 	case 'geoip':
@@ -112,7 +112,7 @@ switch ($gtype) {
 	default:
 		$gtype		= 'dnsbl';
 		$type		= 'DNSBL Groups';
-		$conf_type	= 'pfblockerngdnsbl';
+		$conf_type	= PFB_GROUPS_SECTIONS['dnsbl'];
 		$active		= array('ip' => FALSE, 'ipv4' => FALSE, 'ipv6' => FALSE, 'dnsbl' => TRUE, 'geoip' => FALSE);
 		break;
 }
@@ -205,23 +205,11 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 			// persisting choices. $rowdata (read at :123) is now stale for any row
 			// the facade just converted -- refresh before postdata/ids[] below.
 			if ($gtype == 'dnsbl' && pfb_dnsbl_policy_upgrade()) {
-				$rowdata = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
+				$rowdata = config_get_path("installedpackages/{$conf_type}/config", []);
 			}
 			if (is_array($rowdata)) {
 				// issue #3945: every posted row names its group; the rowids are indexes into $rowdata as this request read it
 				$input_errors = pfb_category_update_identity_errors($post_data ?? array(), $post_ids ?? array(), $rowdata);
-
-				$cron_values = array(	'Never',
-							'01hour',
-							'02hours',
-							'03hours',
-							'04hours',
-							'06hours',
-							'08hours',
-							'12hours',
-							'EveryDay',
-							'Weekly'
-							);
 
 				$aliaslog_values = array('enabled',
 							'disabled',
@@ -248,7 +236,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 							}
 
 							// Validate Variable names
-							$valid_vars = ($gtype === 'dnsbl') ? array('action', 'cron', 'logging') : array('action', 'cron', 'aliaslog');
+							$valid_vars = ($gtype === 'dnsbl') ? array('action', 'logging') : array('action', 'aliaslog');
 							$valid_vars[] = 'aliasname';	// issue #3945: names the group shown at the row; judged by pfb_category_update_identity_errors()
 							if (in_array($k_field[0], $valid_vars)) {
 								$variable = $k_field[0];
@@ -283,14 +271,6 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 									} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
 									    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
 										$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
-									}
-									break;
-								case 'cron':
-									if (!in_array($value, $cron_values)) {
-										$input_errors[] = "Failed Cron: " . htmlspecialchars($value);
-									} elseif ($value === 'Never' && pfb_group_geoip_only($gtype, $rowdata[$rowid])) {	// issue #5907
-										$input_errors[] = 'Update Frequency of [ ' . htmlspecialchars((string) ($rowdata[$rowid]['aliasname'] ?? ''))
-											. " ] cannot be 'Never': the group has only GeoIP feeds. MaxMind requires current data.";
 									}
 									break;
 								case 'aliaslog':
@@ -492,9 +472,6 @@ if (isset($savemsg)) {
 					<th><?=gettext('Name');?></th>
 					<th><?=gettext('Description');?></th>
 					<th><?=gettext('Action');?></th>
-					<?php if ($gtype != 'geoip'): ?>
-					<th><?=gettext('Frequency');?></th>
-					<?php endif; ?>
 					<?php if ($gtype == 'dnsbl'): ?>
 						<th><?=gettext('Logging/Blocking Mode');?></th>
 					<?php else: ?>
@@ -570,33 +547,11 @@ if (isset($savemsg)) {
 					?>
 					</td>
 
-					<?php if ($gtype != 'geoip'): ?>
-
-					<td>
-					<?php
-						$selectadd = new Form_Select(
-								'cron-' . $r_id,
-								'Update Frequency',
-								pfb_group_frequency_shown($gtype, $rowdata[$r_id], $rowdata[$r_id]['cron']),
-								pfb_group_frequency_options($gtype, $rowdata[$r_id], [	'Never' => 'Never', '01hour' => 'Every hour', '02hours' => 'Every 2 hours',
-									'03hours' => 'Every 3 hours', '04hours' => 'Every 4 hours',
-									'06hours' => 'Every 6 hours', '08hours' => 'Every 8 hours',
-									'12hours' => 'Every 12 hours', 'EveryDay' => 'Once a day',
-									'Weekly' => 'Weekly'
-								])
-						);
-						$selectadd->setWidth(8)->setAttribute('style', 'width: auto');
-						print ($selectadd);
-					?>
-					</td>
-
-					<?php endif; ?>
-
 					<td>
 					<?php
 						if ($gtype == 'ipv4' || $gtype == 'ipv6' || $gtype == 'geoip') {
 							$field = 'aliaslog-' . $r_id;
-							$logtype = $rowdata[$r_id]['aliaslog'];
+							$logtype = $rowdata[$r_id]['aliaslog'] ?? 'enabled';
 						} else {
 							$field = 'logging-' . $r_id;
 							// issue #3288: ALWAYS the row's own normalized choice -- never
@@ -644,17 +599,6 @@ if (isset($savemsg)) {
 							title="<?=gettext('Delete selected entry') . ' [ ' . $row['aliasname'] .' ] ?' ?>"
 							onclick="$('#rowid').val('<?=$r_id?>');$('#aliasname').val(<?=htmlspecialchars(json_encode($aliasname_raw, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES)?>);$('#act').val('del');pfb_rownamedelete();">
 						</i>
-
-						<?php
-							// Add href anchor link to CustomList if defined
-							if (!empty($rowdata[$r_id]['custom'])):
-						?>
-
-							<a href="/pfblockerng/pfblockerng_category_edit.php?type=<?=$gtype?>&rowid=<?=$r_id?>#Customlist"
-								title="Quick link to Custom List">
-								<i class="fa-solid fa-anchor" alt="edit"></i>
-								</a>
-							<?php endif; ?>
 
 						<?php
 							if ($gtype == 'dnsbl' && isset($row['order']) && $row['order'] == 'primary'):
@@ -709,12 +653,12 @@ if ($gtype == 'geoip') {
 			(MaxMind GeoIP configuration).</p>
 			<p><strong>Note:</strong> pfSense blocks unsolicited inbound WAN traffic by default, so GeoIP rules on WAN help only when WAN ports are open.
 			Do not block every country. Permit the countries you need, and also filter outbound LAN traffic, not only open WAN ports.</p>
-			<p>GeoIP country codes can also be set under <strong>Source Definitions</strong> on <strong>IPv4</strong> or <strong>IPv6</strong>, with <strong>Format</strong> set to <strong>GeoIP</strong>.</p>
+			<p>A country can also be an entry of a group on <strong>IPv4</strong> or <strong>IPv6</strong>.</p>
 			<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>');
 }
 elseif ($gtype == 'dnsbl') {
 	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>
-			<p>DNSBL Category feeds are processed before DNSBL groups. To process a DNSBL group first, set its <strong>Group Order</strong> to <strong>Primary</strong>.</p>');
+			<p>The groups are processed in this order. To process a DNSBL group first, set its <strong>Group Order</strong> to <strong>Primary</strong>.</p>');
 }
 else {
 	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>');

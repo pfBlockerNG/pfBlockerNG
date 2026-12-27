@@ -233,7 +233,7 @@ func TestTheLoopReplaysTodaysUpdate(t *testing.T) {
 				// The box's mock network is the SLIRP host alias; here the feed server is on the loopback address.
 				reply := strings.ReplaceAll(string(want.Snapshot), "{{FEEDS}}", server.URL)
 				reply = strings.ReplaceAll(reply, "192.168.89.0/24", "127.0.0.0/8")
-				if err := os.WriteFile(filepath.Join(dir, "reply"), []byte(reply), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "reply"), []byte(convertedReply(t, reply)), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				for _, f := range []string{"stages", "requests"} {

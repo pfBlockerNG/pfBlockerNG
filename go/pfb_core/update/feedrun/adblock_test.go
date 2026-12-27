@@ -59,3 +59,26 @@ func TestACustomListIsAdblockOnlyByItsHeader(t *testing.T) {
 		t.Errorf("rows = %q, want %q", got, want)
 	}
 }
+
+// GIVEN a Custom Source with a leading dot, which stands for all subdomains too (issue #6119) WHEN it is parsed THEN its rows keep the dot, AND
+// those of a downloaded list with the same lines do not.
+func TestOnlyACustomSourceKeepsTheLeadingDot(t *testing.T) {
+	const text = ".example.com\n.xyz\nexample.net\n"
+	for origin, want := range map[feedset.Origin]string{
+		feedset.Typed:    "[\"d\",\".example.com\"]\n[\"d\",\".xyz\"]\n[\"d\",\"example.net\"]\n",
+		feedset.Download: "[\"d\",\"example.com\"]\n[\"d\",\"example.net\"]\n",
+	} {
+		stage, _, source := localStage(t)
+		writeFile(t, source, text)
+		feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
+		if feed.Origin = origin; origin == feedset.Typed {
+			feed.Text, feed.Source = text, ""
+		}
+		if got := runs(stage, feed, "none"); got.Outcome != "changed" {
+			t.Fatalf("origin %v: Run = %+v", origin, got)
+		}
+		if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], feed.Stem+".parsed.ndjson")); got != want {
+			t.Errorf("origin %v: rows = %q, want %q", origin, got, want)
+		}
+	}
+}

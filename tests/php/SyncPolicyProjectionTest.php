@@ -9,7 +9,7 @@ require_once __DIR__ . '/SyncPolicyFixtureTrait.php';
 
 /**
  * Issue #3450 — pfb_sync_policy_projection(): the ordered `installedpackages/<section>/...`
- * => leaf map of a node's policy content across the policy sections (the 19 synced ones and pfblockerngdns)
+ * => leaf map of a node's policy content across the policy sections (the 22 synced ones and pfblockerngdns)
  * (docs/specs/xmlrpc-per-field-sync.md, "Policy projection").
  *
  * Settings sections (pfblockerng, pfblockerngipsettings, pfblockerngdnsblsettings) are an
@@ -41,7 +41,7 @@ final class SyncPolicyProjectionTest extends TestCase
 		$this->assertSame(
 			array_merge(pfb_sync_policy_sections(), ['pfblockerngsync', 'pfblockerngbogus']),
 			array_keys($fx['sections']),
-			'the fixture must hold all 19 synced sections and pfblockerngdns, then pfblockerngsync and an unknown section'
+			'the fixture must hold all 22 synced sections and pfblockerngdns, then pfblockerngsync and an unknown section'
 		);
 
 		$order = array_flip(pfb_sync_policy_sections());
@@ -110,8 +110,8 @@ final class SyncPolicyProjectionTest extends TestCase
 		$input = [
 			// Input order deliberately differs from sync order: pfblockerngsafesearch is last.
 			'pfblockerngsafesearch' => ['safesearch_enable' => 'Google', 'safesearch_doh' => ' Block '],
-			'pfblockerngdnsbl'      => ['config' => [
-				1 => ['aliasname' => 'Second', 'srcint' => 'lan', 'row' => [0 => ['url' => 'https://b.example/f']]],
+			'pfblockernggroupsdnsbl'      => ['config' => [
+				1 => ['aliasname' => 'Second', 'agateway_in' => 'GW', 'item' => [0 => ['feed' => 'x']]],
 				0 => ['action' => 'Deny_Inbound', 'aliasname' => 'First'],
 			]],
 			'pfblockerng'           => ['config' => [0 => [
@@ -125,10 +125,10 @@ final class SyncPolicyProjectionTest extends TestCase
 		$this->assertSame([
 			'installedpackages/pfblockerng/config/0/skipfeed'                 => '3',
 			'installedpackages/pfblockerng/config/0/pfb_agg_types'            => 'Deny,Permit',
-			'installedpackages/pfblockerngdnsbl/config/1/aliasname'           => 'Second',
-			'installedpackages/pfblockerngdnsbl/config/1/row/0/url'           => 'https://b.example/f',
-			'installedpackages/pfblockerngdnsbl/config/0/action'              => 'Deny_Inbound',
-			'installedpackages/pfblockerngdnsbl/config/0/aliasname'           => 'First',
+			'installedpackages/pfblockernggroupsdnsbl/config/1/aliasname'           => 'Second',
+			'installedpackages/pfblockernggroupsdnsbl/config/1/item/0/feed' => 'x',
+			'installedpackages/pfblockernggroupsdnsbl/config/0/action'              => 'Deny_Inbound',
+			'installedpackages/pfblockernggroupsdnsbl/config/0/aliasname'           => 'First',
 			'installedpackages/pfblockerngsafesearch/safesearch_enable'       => 'Google',
 			'installedpackages/pfblockerngsafesearch/safesearch_doh'          => ' Block ',
 		], $this->project($input));
@@ -158,25 +158,25 @@ final class SyncPolicyProjectionTest extends TestCase
 	public function testRowIndicesAndOrderArePreserved(): void
 	{
 		$input = [
-			'pfblockernglistsv4' => ['config' => [
+			'pfblockernggroupsv4' => ['config' => [
 				1    => ['aliasname' => 'one'],
 				0    => ['aliasname' => 'zero'],
 				'01' => ['aliasname' => 'zero-one'],
 			]],
-			'pfblockernglistsv6' => ['config' => [
+			'pfblockernggroupsv6' => ['config' => [
 				0 => ['aliasname' => 'first'],
 				2 => ['aliasname' => 'third'],
 			]],
-			'pfblockerngdnsbl' => ['config' => ['0' => ['aliasname' => 'string-numeric']]],
+			'pfblockernggroupsdnsbl' => ['config' => ['0' => ['aliasname' => 'string-numeric']]],
 		];
 
 		$this->assertSame([
-			'installedpackages/pfblockernglistsv4/config/1/aliasname'  => 'one',
-			'installedpackages/pfblockernglistsv4/config/0/aliasname'  => 'zero',
-			'installedpackages/pfblockernglistsv4/config/01/aliasname' => 'zero-one',
-			'installedpackages/pfblockernglistsv6/config/0/aliasname'  => 'first',
-			'installedpackages/pfblockernglistsv6/config/2/aliasname'  => 'third',
-			'installedpackages/pfblockerngdnsbl/config/0/aliasname'    => 'string-numeric',
+			'installedpackages/pfblockernggroupsv4/config/1/aliasname'  => 'one',
+			'installedpackages/pfblockernggroupsv4/config/0/aliasname'  => 'zero',
+			'installedpackages/pfblockernggroupsv4/config/01/aliasname' => 'zero-one',
+			'installedpackages/pfblockernggroupsv6/config/0/aliasname'  => 'first',
+			'installedpackages/pfblockernggroupsv6/config/2/aliasname'  => 'third',
+			'installedpackages/pfblockernggroupsdnsbl/config/0/aliasname'    => 'string-numeric',
 		], $this->project($input));
 	}
 
@@ -212,37 +212,32 @@ final class SyncPolicyProjectionTest extends TestCase
 	/** Issue #5136: a script pfBlockerNG ships is on every install, so it projects; a file of one firewall does not. */
 	public function testOnlyTheScriptsWeShipProjectAndOnlyFromAScriptFieldOfTheirType(): void
 	{
-		$group = static fn(array $leaves): array => ['config' => [0 => ['aliasname' => 'G', 'srcint' => 'ip_pre_pfB_X.star', 'row' => [0 => ['header' => 'F'] + $leaves]]]];
+		$feed  = static fn(array $leaves): array => ['config' => [0 => ['name' => 'F', 'srcint' => 'ip_pre_pfB_X.star'] + $leaves]];
+		$group = static fn(array $leaves): array => ['config' => [0 => ['aliasname' => 'G', 'item' => [0 => ['kind' => 'country'] + $leaves]]]];
+		$ours  = ['script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => 'ip_post_mine.sh'];
+		$half  = ['script_pre' => 'ip_pre_mine.star', 'script_post' => 'ip_post_pfB_X.star'];
+		$other = ['script_pre' => 'ip_pre_pfB_X.star', 'script_post' => '../dnsbl_post_pfB_X.star'];
 
 		$out = pfb_sync_policy_projection([
-			'pfblockernglistsv4' => $group(['script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => 'ip_post_mine.sh']),
-			'pfblockernglistsv6' => $group(['script_pre' => 'ip_pre_mine.star', 'script_post' => 'ip_post_pfB_X.star']),
-			'pfblockerngdnsbl'   => $group(['script_pre' => 'ip_pre_pfB_X.star', 'script_post' => '../dnsbl_post_pfB_X.star']),
+			'pfblockerngfeedsv4' => $feed($ours), 'pfblockernggroupsv4' => $group($ours), 'pfblockerngfeedsv6' => $feed($half),
+			'pfblockernggroupsv6' => $group($half), 'pfblockerngfeedsdnsbl' => $feed($other), 'pfblockernggroupsdnsbl' => $group($other),
 		]);
 
 		$this->assertSame([
-			'installedpackages/pfblockernglistsv4/config/0/aliasname'         => 'G',
-			'installedpackages/pfblockernglistsv4/config/0/row/0/header'      => 'F',
-			'installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'  => 'ip_pre_pfB_ProjectHoneyPot.star',
-			'installedpackages/pfblockernglistsv6/config/0/aliasname'         => 'G',
-			'installedpackages/pfblockernglistsv6/config/0/row/0/header'      => 'F',
-			'installedpackages/pfblockernglistsv6/config/0/row/0/script_post' => 'ip_post_pfB_X.star',
-			'installedpackages/pfblockerngdnsbl/config/0/aliasname'           => 'G',
-			'installedpackages/pfblockerngdnsbl/config/0/row/0/header'        => 'F',
+			'installedpackages/pfblockerngfeedsv4/config/0/name'                 => 'F',
+			'installedpackages/pfblockerngfeedsv4/config/0/script_pre'           => 'ip_pre_pfB_ProjectHoneyPot.star',
+			'installedpackages/pfblockernggroupsv4/config/0/aliasname'           => 'G',
+			'installedpackages/pfblockernggroupsv4/config/0/item/0/kind'         => 'country',
+			'installedpackages/pfblockernggroupsv4/config/0/item/0/script_pre'   => 'ip_pre_pfB_ProjectHoneyPot.star',
+			'installedpackages/pfblockerngfeedsv6/config/0/name'                 => 'F',
+			'installedpackages/pfblockerngfeedsv6/config/0/script_post'          => 'ip_post_pfB_X.star',
+			'installedpackages/pfblockernggroupsv6/config/0/aliasname'           => 'G',
+			'installedpackages/pfblockernggroupsv6/config/0/item/0/kind'         => 'country',
+			'installedpackages/pfblockernggroupsv6/config/0/item/0/script_post'  => 'ip_post_pfB_X.star',
+			'installedpackages/pfblockerngfeedsdnsbl/config/0/name'              => 'F',
+			'installedpackages/pfblockernggroupsdnsbl/config/0/aliasname'        => 'G',
+			'installedpackages/pfblockernggroupsdnsbl/config/0/item/0/kind'      => 'country',
 		], $out);
-	}
-
-	/** Issue #5976: a script that an earlier release stored on the group projects as its feeds', the same as after the upgrade moved it. */
-	public function testAScriptOfTheGroupProjectsAsItsFeeds(): void
-	{
-		$old = ['aliasname' => 'G', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => '', 'row' => [0 => ['header' => 'F'], 1 => ['header' => 'H', 'script_pre' => '']]];
-
-		$this->assertSame([
-			'installedpackages/pfblockernglistsv4/config/0/aliasname'        => 'G',
-			'installedpackages/pfblockernglistsv4/config/0/row/0/header'     => 'F',
-			'installedpackages/pfblockernglistsv4/config/0/row/0/script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star',
-			'installedpackages/pfblockernglistsv4/config/0/row/1/header'     => 'H',
-		], pfb_sync_policy_projection(['pfblockernglistsv4' => ['config' => [0 => $old]]]));
 	}
 
 	// The legacy `infolists` tag is deleted by the category editor and is row-local, subtree included.
@@ -335,9 +330,9 @@ final class SyncPolicyProjectionTest extends TestCase
 			'pfblockerng'            => '',
 			'pfblockerngipsettings'  => 'x',
 			'pfblockerngdnsblsettings' => 0,
-			'pfblockernglistsv4'     => [],
-			'pfblockernglistsv6'     => NULL,
-			'pfblockerngdnsbl'       => 'rows',
+			'pfblockernggroupsv4'     => [],
+			'pfblockernggroupsv6'     => NULL,
+			'pfblockernggroupsdnsbl'       => 'rows',
 			'pfblockerngsafesearch'  => FALSE,
 		]), 'non-array and empty section values');
 	}
@@ -346,7 +341,7 @@ final class SyncPolicyProjectionTest extends TestCase
 	public function testSyncSectionAndUnknownSectionsContributeNothing(): void
 	{
 		$input = [
-			'pfblockerngsync'  => ['config' => [0 => ['syncscope' => 'policy', 'varsynconchanges' => 'auto', 'row' => [0 => ['password' => 'p']]]]],
+			'pfblockerngsync'  => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY, 'varsynconchanges' => 'auto', 'row' => [0 => ['password' => 'p']]]]],
 			'pfblockerngbogus' => ['config' => [0 => ['x' => 'y']]],
 			'installedpackages' => ['pfblockerng' => ['config' => [0 => ['skipfeed' => '3']]]],
 		];
@@ -374,8 +369,8 @@ final class SyncPolicyProjectionTest extends TestCase
 	public function testDenyListSectionWithAScalarConfigKeyProjectsTheLeafVerbatim(): void
 	{
 		$this->assertSame(
-			['installedpackages/pfblockerngdnsbl/config' => 'oops'],
-			$this->project(['pfblockerngdnsbl' => ['config' => 'oops']])
+			['installedpackages/pfblockernggroupsdnsbl/config' => 'oops'],
+			$this->project(['pfblockernggroupsdnsbl' => ['config' => 'oops']])
 		);
 	}
 
@@ -436,7 +431,7 @@ final class SyncPolicyProjectionTest extends TestCase
 		$this->assertSame($text, serialize($fx['sections']));
 	}
 
-	// B11 -- every projected path is rooted at installedpackages/<one of the 19 synced sections, pfblockerngdns or pfblockerngcrowdsec>/.
+	// B11 -- every projected path is rooted at installedpackages/<one of the 22 synced sections, pfblockerngdns or pfblockerngcrowdsec>/.
 	public function testEveryPathStartsWithInstalledPackagesAndASyncedSection(): void
 	{
 		$fx = self::diskFixture();
@@ -444,11 +439,11 @@ final class SyncPolicyProjectionTest extends TestCase
 		$this->assertNotEmpty($projection, 'vacuity guard');
 
 		$sections = pfb_sync_policy_sections();
-		$this->assertCount(21, $sections);
+		$this->assertCount(24, $sections);
 		foreach (array_keys($projection) as $path) {
 			$this->assertStringStartsWith(self::SECTIONS_ROOT, $path);
 			$segments = explode('/', $path);
-			$this->assertContains($segments[1], $sections, "{$path} must sit in one of the 19 synced sections, pfblockerngdns or pfblockerngcrowdsec");
+			$this->assertContains($segments[1], $sections, "{$path} must sit in one of the 22 synced sections, pfblockerngdns or pfblockerngcrowdsec");
 			$this->assertGreaterThanOrEqual(3, count($segments), "{$path} must name a leaf below its section");
 		}
 	}

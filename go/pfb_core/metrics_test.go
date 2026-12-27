@@ -53,11 +53,17 @@ type metricsBox struct {
 func newMetricsBox(t *testing.T) *metricsBox {
 	t.Helper()
 	dir := t.TempDir()
-	feed := func(header, state string) map[string]any {
-		return map[string]any{"header": header, "state": state, "url": "https://example.org/" + header}
+	feeds := func(names ...string) (feeds []any) {
+		for _, name := range names {
+			feeds = append(feeds, map[string]any{"id": feedID(name), "name": name, "updateFrequency": "01hour", "url": "https://example.org/" + name})
+		}
+		return feeds
 	}
-	group := func(name, action string, feeds ...any) map[string]any {
-		return map[string]any{"name": name, "action": action, "updateFrequency": "01hour", "feeds": feeds}
+	entry := func(feed string, enabled bool) map[string]any {
+		return map[string]any{"ref": feedID(feed), "enabled": enabled}
+	}
+	group := func(name, action string, entries ...any) map[string]any {
+		return map[string]any{"name": name, "action": action, "entries": entries}
 	}
 	b := &metricsBox{t: t, backend: &csBackend{values: map[string]map[string]any{
 		"dns":          {"pfbDnsEnabled": true},
@@ -66,17 +72,19 @@ func newMetricsBox(t *testing.T) *metricsBox {
 		"crowdsec":     {"enabled": true, "apiKey": "key", "lapiUrl": "http://127.0.0.1:8080"},
 		"spoa":         {"enabled": true},
 		"schedule":     {"scheduledUpdates": true},
-		"feeds/ipv4":   {"groups": []any{group("Abuse", "Deny_Inbound", feed("On", "enabled"), feed("Off", "disabled")), group("Closed", "Disabled", feed("InClosed", "enabled"))}},
-		"feeds/dnsbl":  {"groups": []any{group("Ads", "unbound", feed("Ads", "enabled"), feed("Never", "enabled"))}},
+		"feeds/ipv4": {"feeds": feeds("On", "Off", "InClosed"),
+			"groups": []any{group("Abuse", "Deny_Inbound", entry("On", true), entry("Off", false)), group("Closed", "Disabled", entry("InClosed", true))}},
+		"feeds/dnsbl": {"feeds": feeds("Ads", "Never"), "groups": []any{group("Ads", "unbound", entry("Ads", true), entry("Never", true))}},
 	}}}
 	store, err := settings.Load(b.backend, settings.Production())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, text := range map[string]string{
-		"schedule_state.json": `{"schema":1,"items":{"ipv4:On_v4":{"last_successful_check":1700000001},"ipv4:Off_v4":{"last_successful_check":1700000002},
-			"ipv4:InClosed_v4":{"last_successful_check":1700000003},"ipv4:OldName_v4":{"last_successful_check":1700000004},
-			"dnsbl:Ads":{"last_successful_check":1700000005},"extra:dcc":{"last_successful_check":1700000006}}}`,
+		"schedule_state.json": `{"schema":1,"items":{"ipv4:` + feedID("On") + `":{"last_successful_check":1700000001},` +
+			`"ipv4:` + feedID("Off") + `":{"last_successful_check":1700000002},
+			"ipv4:` + feedID("InClosed") + `":{"last_successful_check":1700000003},"ipv4:` + feedID("OldName") + `":{"last_successful_check":1700000004},
+			"dnsbl:` + feedID("Ads") + `":{"last_successful_check":1700000005},"extra:dcc":{"last_successful_check":1700000006}}}`,
 		"updater.json": `{"pendingFeeds":[],"lastStart":1700000200,"lastEnd":1700000100,"openFailures":[{"facility":"ip","item":"ip-set/Abuse/ipv4","stage":"download"}]}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {

@@ -151,9 +151,9 @@ final class RegistryPassTest extends TestCase
 		$this->assertSame('', $result[self::IP_SECTION]['v6suppression'] ?? NULL);
 		$this->assertSame('', $result[self::REP_SECTION]['enable_rep'] ?? NULL);
 		// issue #2123: alertrefresh is the only default-ON key among the sixteen, so a
-		// fresh install must seed 'on' there; issue #3452: a fresh Sync section seeds 'policy'.
+		// fresh install must seed 'on' there; issue #3452: a fresh Sync section seeds PFB_SYNC_POLICY.
 		$this->assertSame('on', $result[self::GLOBAL_SECTION]['alertrefresh'] ?? NULL);
-		$this->assertSame('policy', $result[self::SYNC_SECTION]['syncscope'] ?? NULL);
+		$this->assertSame(PFB_SYNC_POLICY, $result[self::SYNC_SECTION]['syncscope'] ?? NULL);
 		$this->assertArrayNotHasKey('syncinterfaces', $result[self::SYNC_SECTION]);
 		$this->assertSame('', $result[self::IP_SECTION]['enable_dup'] ?? NULL);
 		$this->assertSame('', $result[self::DNSBL_SECTION]['autoaddrnot_in'] ?? NULL);

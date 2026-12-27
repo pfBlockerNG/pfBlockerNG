@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .test_browser_custom_list_layout import DESKTOP, JS_TIMEOUT_MS, _open, _shot
+from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -35,18 +35,19 @@ expect = sync_api.expect
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Page
+    from playwright.sync_api import Page, ViewportSize
 
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_browser
 
+DESKTOP: ViewportSize = {"width": 1600, "height": 1000}
+
 DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
 LOG_PAGE = "/pfblockerng/pfblockerng_log.php"
 
-# The empty-row scan from test_browser_custom_list_layout, widened to the whole page:
-# the anchor rows sat at the END of the section PRECEDING the one they named, so a scan
+# The scan takes the whole page: the anchor rows sat at the END of the section PRECEDING the one they named, so a scan
 # scoped to the named section would never have seen them.
 _EMPTY_ROW_SCAN = """
 () => Array.from(document.querySelectorAll('form .form-group'))
