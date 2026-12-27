@@ -19,7 +19,9 @@ BUNDLE: dict[str, Any] = json.loads(_FILE.read_text(encoding="utf-8").split("\n"
 def catalog_feed(section: str, feed_id: str) -> dict[str, Any]:
     """The feed or alternate of ``section`` (``ipv4``, ``ipv6`` or ``dnsbl``) with this ID."""
     feeds = [feed for group in BUNDLE["catalog"][section].values() for feed in group["feeds"]]
-    return next(f for feed in feeds for f in (feed, *feed.get("alternate", ())) if f["id"] == feed_id)
+    return next(
+        f for feed in feeds for f in (feed, *feed.get("alternate", ())) if feed_id in (f["id"], f.get("legacy_id"))
+    )
 
 
 def registration_page(credential: str) -> str:

@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from ..ha_policy import SYNC_POLICY
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 
 if TYPE_CHECKING:
@@ -248,7 +249,7 @@ def test_absent_alertrefresh_renders_checked_and_a_stored_uncheck_stays_off(
     )
 
 
-@pytest.mark.parametrize("scope", ["policy", "all", "lists"])
+@pytest.mark.parametrize("scope", [SYNC_POLICY, "all", "lists"])
 def test_sync_page_renders_each_stored_scope_as_the_selected_option(
     smoke_vm: SmokeVM, webui: WebUI, node_state: Callable[[str, str | None], None], scope: str
 ) -> None:
@@ -259,7 +260,7 @@ def test_sync_page_renders_each_stored_scope_as_the_selected_option(
     And given the stored scope is ``scope``, Then exactly that option is selected and all three
       options are offered.
     """
-    other = "all" if scope == "policy" else "policy"
+    other = "all" if scope == SYNC_POLICY else SYNC_POLICY
     node_state(CFG_SYNCSCOPE, other)
     html = _render(smoke_vm, webui, SYNC_PAGE, "XMLRPC Sync Settings")
     assert _select_selected_values(html, "syncscope") == {other}, f"before: stored {other!r} must be selected"
@@ -269,7 +270,7 @@ def test_sync_page_renders_each_stored_scope_as_the_selected_option(
     assert _select_selected_values(html, "syncscope") == {scope}, f"stored {scope!r} must be the selected option"
     select = re.search(r'<select[^>]*\bname="syncscope"[^>]*>(.*?)</select>', html, re.DOTALL)
     assert select is not None, 'select name="syncscope" not found in the rendered page'
-    assert re.findall(r'<option[^>]*\bvalue="([^"]*)"', select.group(1)) == ["policy", "all", "lists"]
+    assert re.findall(r'<option[^>]*\bvalue="([^"]*)"', select.group(1)) == [SYNC_POLICY, "all", "lists"]
 
 
 def test_absent_syncscope_renders_the_registered_default_policy(
@@ -287,7 +288,7 @@ def test_absent_syncscope_renders_the_registered_default_policy(
 
     node_state(CFG_SYNCSCOPE, None)
     html = _render(smoke_vm, webui, SYNC_PAGE, "XMLRPC Sync Settings")
-    assert _select_selected_values(html, "syncscope") == {"policy"}, (
+    assert _select_selected_values(html, "syncscope") == {SYNC_POLICY}, (
         "an absent syncscope must render the registered 'policy' default"
     )
 

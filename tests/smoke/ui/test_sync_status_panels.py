@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
+from ..ha_policy import SYNC_POLICY
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 
 if TYPE_CHECKING:
@@ -285,7 +286,7 @@ def state_files(smoke_vm: SmokeVM) -> Iterator[None]:
         yield
 
 
-@pytest.fixture(params=("policy", "all", "lists"))
+@pytest.fixture(params=(SYNC_POLICY, "all", "lists"))
 def sync_scope(request: pytest.FixtureRequest, smoke_vm: SmokeVM) -> Iterator[str]:
     """Store one of the three Sync scopes, then restore the exact stored state."""
     saved = helpers.config_get_state(smoke_vm, SCOPE_PATH)

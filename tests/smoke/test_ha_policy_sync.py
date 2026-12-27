@@ -32,14 +32,17 @@ import pytest
 from . import helpers as h
 from .ha_pair import HaPair, wait_carp_state
 from .ha_policy import (
-    BLACKLIST,
     BLACKLIST_XML,
     CONFIG,
     DNSBL,
+    FEEDS_V4,
+    FEEDS_V6,
+    GROUPS_V4,
+    GROUPS_V6,
     IP,
-    LISTS_V4,
-    LISTS_V6,
-    NEW_ROW_DEFAULTS,
+    NEW_FEED_DEFAULTS,
+    NEW_GROUP_DEFAULTS,
+    PKGS,
     TRANSPORTS,
     Baseline,
     NodeState,
@@ -86,8 +89,8 @@ from .ha_policy import (
 
 pytestmark = pytest.mark.smoke
 
-V4, V6, BL = "pfblockernglistsv4", "pfblockernglistsv6", "pfblockerngblacklist"
-ROW_ROOTS = (LISTS_V4, LISTS_V6, BLACKLIST)
+V4, V6, BL = GROUPS_V4, GROUPS_V6, "pfblockerngblacklist"
+ROW_ROOTS = tuple(f"{PKGS}/{name}" for name in (FEEDS_V4, FEEDS_V6, V4, V6, BL))
 ROW_SECTIONS = tuple(f"{root}/" for root in ROW_ROOTS)
 SYSTEM_LOG = "/var/log/system.log"
 # The pfSense XMLRPC client logs this once per failed attempt before it retries.
@@ -229,17 +232,18 @@ def test_policy_change_reaches_b_and_b_keeps_its_local_values(
 
     assert_mirrored(ha_pair, run, transport)
     row = row_prefix(b, V4, alias)
-    assert_local_kept(run.b_before, run.b_after, new_rows=[row])
+    assert_local_kept(run.b_before, run.b_after, new_rows=[row, row_prefix(b, FEEDS_V4, alias)])
     assert_b_keeps_its_own_values(ha_pair)
     got = read_leaves(b, [f"{DNSBL}/whitelist", f"{row}/aliasname", f"{row}/action"])
     assert got == {f"{DNSBL}/whitelist": whitelist, f"{row}/aliasname": alias, f"{row}/action": "Deny_Inbound"}, (
         f"B's copy of the edited policy leaves: got {got!r}"
     )
-    own = local_by_identity(read_sections(b, [V4])[V4])
-    assert own[alias] == NEW_ROW_DEFAULTS, (
-        f"B's new group {alias} gets B's editor defaults, not A's local values: expected {NEW_ROW_DEFAULTS!r}, "
-        f"got {own[alias]!r}"
-    )
+    stored = read_sections(b, [V4, FEEDS_V4])
+    for name, defaults in ((V4, NEW_GROUP_DEFAULTS), (FEEDS_V4, NEW_FEED_DEFAULTS)):
+        own = local_by_identity(stored[name])[alias]
+        assert own == defaults, (
+            f"B's new {alias} in {name} gets B's editor defaults, not A's values: expected {defaults!r}, got {own!r}"
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -290,7 +294,7 @@ def test_deletes_empties_renames_and_reorders_mirror_on_b(
     """Deleted leaves, groups and sections go from B; '' stays ''; rows follow A's names and order; B's locals stay."""
     a, b = ha_pair.primary, ha_pair.secondary
     configure_sender(ha_pair, transport)
-    sections = [V4, V6, BL]
+    sections = [V4, FEEDS_V4, V6, FEEDS_V6, BL]
     a0, b0 = read_sections(a, sections), read_sections(b, sections)
     v4 = a0[V4]
     groups = {row["aliasname"]: row for row in v4["config"]}
@@ -298,15 +302,18 @@ def test_deletes_empties_renames_and_reorders_mirror_on_b(
         groups["pfbha_k2"],
         {**groups["pfbha_k1"], "aliasname": "pfbha_k1r"},
     ]  # k1 renamed, d1 deleted, swapped
+    v4_feeds = [feed for feed in a0[FEEDS_V4]["config"] if feed["name"] != "pfbha_d1"]
     items = {item["xml"]: item for item in a0[BL]["item"]}
     delta = {**blacklist_item("bl_delta"), "title": ""}  # a new provider with an empty nested policy leaf
     write_sections(
         a,
         {
             V4: v4,
+            FEEDS_V4: {"config": v4_feeds},
             V6: None,
+            FEEDS_V6: None,
             BL: {"item": [items["bl_gamma"], items["bl_alpha"], delta]},
-        },  # every v6 group deleted, beta deleted
+        },  # every v6 group and feed deleted, beta deleted
         "pfBlockerNG smoke: HA rows edited",
     )
     scalars: dict[str, Any] = {
@@ -333,10 +340,15 @@ def test_deletes_empties_renames_and_reorders_mirror_on_b(
         f"a surviving group keeps B's row-local leaves: expected {v4_before['pfbha_k2']!r}, "
         f"got {v4_local['pfbha_k2']!r}"
     )
-    assert v4_local["pfbha_k1r"] == NEW_ROW_DEFAULTS, (
-        f"a renamed group is a new identity with B's defaults: expected {NEW_ROW_DEFAULTS!r}, "
+    assert v4_local["pfbha_k1r"] == NEW_GROUP_DEFAULTS, (
+        f"a renamed group is a new identity with B's defaults: expected {NEW_GROUP_DEFAULTS!r}, "
         f"got {v4_local['pfbha_k1r']!r}"
     )
+    feeds_local, feeds_before = local_by_identity(after[FEEDS_V4]), local_by_identity(b0[FEEDS_V4])
+    assert feeds_local == {name: feeds_before[name] for name in ("pfbha_k1", "pfbha_k2")}, (
+        f"the feeds keep B's own values, the renamed group's too, and d1 is gone: {feeds_local!r}"
+    )
+    assert identities(after[FEEDS_V6]) == [], f"B's IPv6 feeds after A deleted them all: {after[FEEDS_V6]!r}"
     bl_local, bl_before = local_by_identity(after[BL]), local_by_identity(b0[BL])
     for xml in ("bl_gamma", "bl_alpha"):
         assert bl_local[xml] == bl_before[xml], (
@@ -477,8 +489,9 @@ def test_credentials_and_local_keys_never_reach_b(ha_pair: HaPair, baseline: Bas
     }
     assert own == expected, f"B's provider credentials: expected {expected!r}, got {own!r}"
     assert_b_keeps_its_own_values(ha_pair)
-    assert_local_kept(run.b_before, run.b_after, new_rows=[row])
-    stored = read_leaves(b, [f"{row}/row/1/url"])[f"{row}/row/1/url"]
+    keyed_feed = row_prefix(b, FEEDS_V4, f"{alias}_key")
+    assert_local_kept(run.b_before, run.b_after, new_rows=[row, row_prefix(b, FEEDS_V4, alias), keyed_feed])
+    stored = read_leaves(b, [f"{keyed_feed}/url"])[f"{keyed_feed}/url"]
     assert stored == keyed, f"the embedded-key feed URL is policy and must be on B: expected {keyed!r}, got {stored!r}"
     assert h.guest_file_contains(b, CONFIG, keyed), "the embedded-key feed URL is not in B's config.xml"
 
@@ -528,7 +541,7 @@ def test_injected_local_leaves_are_ignored_and_listed(ha_pair: HaPair, baseline:
     sync = Sync(t0_b, {}, receive, apply_banners(b) - banners)
     assert_applied_once(sync)
     after = node_state(b)
-    assert_local_kept(b_before, after, new_rows=[row_prefix(b, V4, alias)])
+    assert_local_kept(b_before, after, new_rows=[row_prefix(b, V4, alias), row_prefix(b, FEEDS_V4, alias)])
     alpha = row_prefix(b, BL, "bl_alpha")
     got = read_leaves(b, [iface_path, f"{alpha}/password"])
     expected = {iface_path: "wan", f"{alpha}/password": sentinel("B", "bl_alpha_pass")}

@@ -691,7 +691,7 @@ def test_the_key_appears_nowhere(
     assert any(name == "fw_bouncer_banned_ips" for name, _ in _samples(families)), f"vacuity guard: {sorted(families)}"
     assert key not in _sh(vm, f"cat {PROM}"), "the metrics file holds the key"
 
-    policy = sync_target("policy").body.decode()
+    policy = sync_target("policy2").body.decode()
     assert engine.url in policy, "vacuity guard: the policy payload carries the CrowdSec section's LAPI URL"
     assert key not in policy, "the policy sync payload holds the key"
     legacy = sync_target("all").body.decode()

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -71,17 +72,17 @@ def _vm(outputs: dict[str, subprocess.CompletedProcess[str]] | None = None) -> S
 
 
 def test_automatic_sender_stores_the_gate_and_no_targets(hp: ModuleType) -> None:
-    section = hp.sender_section("automatic", scope="policy", password="pw", timeout=150)
+    section = hp.sender_section("automatic", scope=hp.SYNC_POLICY, password="pw", timeout=150)
 
-    assert section == {"syncscope": "policy", "varsynconchanges": "auto", "varsynctimeout": "150"}
+    assert section == {"syncscope": "policy2", "varsynconchanges": "auto", "varsynctimeout": "150"}
 
 
 def test_manual_sender_stores_one_enabled_https_target_with_the_ha_credentials(hp: ModuleType) -> None:
-    section = hp.sender_section("manual", scope="policy", password="s3cret", timeout=5)
+    section = hp.sender_section("manual", scope=hp.SYNC_POLICY, password="s3cret", timeout=5)
 
     assert section["varsynconchanges"] == "manual"
     assert section["varsynctimeout"] == "5"
-    assert section["syncscope"] == "policy"
+    assert section["syncscope"] == "policy2"
     assert section["row"] == [
         {
             "varsyncprotocol": "https",
@@ -118,13 +119,15 @@ def test_diff_leaves_tells_a_blank_leaf_from_an_absent_one(hp: ModuleType) -> No
     assert hp.diff_leaves({}, {"p/x": ""})["added"] == {"p/x": ""}
 
 
-ROW = "installedpackages/pfblockernglistsv4/config/3"
+ROW = "installedpackages/pfblockernggroupsv4/config/3"
+FEED = "installedpackages/pfblockerngfeedsv4/config/3"
 
 
 def test_a_new_row_may_bring_exactly_the_editor_defaults(hp: ModuleType) -> None:
-    added = {f"{ROW}/{leaf}": value for leaf, value in hp.NEW_ROW_DEFAULTS.items()}
+    added = {f"{ROW}/{leaf}": value for leaf, value in hp.NEW_GROUP_DEFAULTS.items()}
+    added |= {f"{FEED}/{leaf}": value for leaf, value in hp.NEW_FEED_DEFAULTS.items()}
 
-    assert hp.unexpected_additions(added, [ROW]) == {}
+    assert hp.unexpected_additions(added, [ROW, FEED]) == {}
 
 
 def test_a_new_blacklist_item_may_bring_empty_credentials(hp: ModuleType) -> None:
@@ -138,9 +141,9 @@ def test_a_new_blacklist_item_may_bring_empty_credentials(hp: ModuleType) -> Non
     ("path", "value"),
     [
         (f"{ROW}/agateway_in", "WAN_DHCP"),  # a new row carrying a value other than the default: the sender's leaked
-        (f"{ROW}/row/0/script_pre", "/tmp/PFBHA-A-script_pre.sh"),
+        (f"{ROW}/item/0/script_pre", "/tmp/PFBHA-A-script_pre.sh"),
         (f"{ROW}/infolists", ""),  # not an editor default of the merge
-        ("installedpackages/pfblockernglistsv4/config/4/srcint", ""),  # a default, but under a row that is not new
+        ("installedpackages/pfblockerngfeedsv4/config/4/srcint", ""),  # a default, but under a row that is not new
         ("installedpackages/pfblockerngipsettings/config/0/maxmind_key", ""),  # a settings leaf is never a row default
     ],
 )
@@ -281,7 +284,7 @@ def test_the_baseline_names_every_sync_local_key_it_does_not_seed_and_why(
 # --------------------------------------------------------------------------- #
 
 
-def test_ip_group_has_the_category_editor_shape(hp: ModuleType) -> None:
+def test_ip_group_has_its_feed_as_a_row(hp: ModuleType) -> None:
     group = hp.ip_group(
         "pfbha_x", "/var/db/pfblockerng/pfbha_x.txt", action="Deny_Both", local={"srcint": "lan", "script_pre": "a.sh"}
     )
@@ -301,6 +304,34 @@ def test_ip_group_has_the_category_editor_shape(hp: ModuleType) -> None:
             }
         ],
     }
+
+
+def test_list_sections_stores_each_feed_once_and_refers_to_it(hp: ModuleType) -> None:
+    group = hp.ip_group("g", "/g.txt", local={"srcint": "lo0", "agateway_in": "gw", "script_pre": "a.sh"})
+    group["row"].append({"header": "key", "url": "https://x.invalid/", "state": "Disabled", "format": "auto"})
+
+    sections = hp.list_sections("v4", [group])
+
+    first, second = hp.feed_id("g"), hp.feed_id("key")
+    assert sections["pfblockernggroupsv4"]["config"] == [
+        {
+            "aliasname": "g",
+            "action": "Deny_Inbound",
+            "agateway_in": "gw",
+            "item": [
+                {"kind": "feed", "state": "Enabled", "feed": first},
+                {"kind": "feed", "state": "Disabled", "feed": second},
+            ],
+        }
+    ]
+    own = {"cron": "EveryDay", "srcint": "lo0", "format": "auto", "state": "Enabled"}
+    assert sections["pfblockerngfeedsv4"]["config"] == [
+        {"id": first, "name": "g", "url": "/g.txt", "script_pre": "a.sh", **own},
+        {"id": second, "name": "key", "url": "https://x.invalid/", **own},
+    ]
+    assert first != second and re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", first
+    )
 
 
 def test_blacklist_item_keeps_identity_and_credentials_apart(hp: ModuleType) -> None:
@@ -825,12 +856,14 @@ def test_local_by_identity_keys_each_rows_local_leaves_by_alias_or_xml_whatever_
     groups = {
         "config": [
             {"aliasname": "k2", "srcint": "wan", "action": "Deny_Both"},
-            {"aliasname": "k1", "srcint": "lan", "row": [{"header": "f", "script_pre": "a.sh"}]},
+            {"aliasname": "k1", "agateway_in": "gw", "item": [{"kind": "feed", "feed": "x"}]},
         ]
     }
+    feeds = {"config": [{"id": "x", "name": "f", "srcint": "lan", "script_pre": "a.sh"}]}
     items = {"item": [{"xml": "bl_b", "username": "u", "password": "p", "feed": "f"}, {"xml": "bl_a", "username": ""}]}
 
-    assert hp.local_by_identity(groups) == {"k2": {"srcint": "wan"}, "k1": {"srcint": "lan", "f/script_pre": "a.sh"}}
+    assert hp.local_by_identity(groups) == {"k2": {"srcint": "wan"}, "k1": {"agateway_in": "gw"}}
+    assert hp.local_by_identity(feeds) == {"f": {"srcint": "lan", "script_pre": "a.sh"}}
     assert hp.local_by_identity(items) == {"bl_b": {"username": "u", "password": "p"}, "bl_a": {"username": ""}}
     assert hp.identities(groups) == ["k2", "k1"] and hp.identities(items) == ["bl_b", "bl_a"]
 
@@ -872,13 +905,13 @@ def test_policy_payload_is_built_from_the_projection_with_the_gate_leaf(
 
     def php_json(_vm: object, php: str, **_k: Any) -> dict[str, Any]:
         seen.append(php)
-        return _gated("policy")
+        return _gated("policy2")
 
     monkeypatch.setattr(hp, "php_json", php_json)
 
-    assert hp.policy_payload(object()) == _gated("policy")
+    assert hp.policy_payload(object()) == _gated("policy2")
     (php,) = seen
-    assert "pfb_sync_policy_projection($stored)" in php and "/syncscope'" in php and "'policy'" in php
+    assert "pfb_sync_policy_projection($stored)" in php and "/syncscope'" in php and "'policy2'" in php
 
 
 @pytest.mark.parametrize("payload", [_gated("all"), {"installedpackages": {}}])
@@ -888,7 +921,7 @@ def test_policy_payload_refuses_a_payload_without_the_policy_gate_leaf(
     """A harness payload without the gate would be refused by B for the wrong reason: the builder must say so."""
     monkeypatch.setattr(hp, "php_json", lambda *_a, **_k: payload)
 
-    with pytest.raises(AssertionError, match="payload gate leaf: expected 'policy'"):
+    with pytest.raises(AssertionError, match="payload gate leaf: expected 'policy2'"):
         hp.policy_payload(object())
 
 
@@ -940,9 +973,12 @@ def _group_rig(hp: ModuleType, monkeypatch: pytest.MonkeyPatch) -> tuple[SimpleN
     """Two named nodes; ``rig`` records the feed files written and the section each node stored."""
     rig: dict[str, Any] = {"feeds": [], "stored": {}}
     a, b = SimpleNamespace(name="A"), SimpleNamespace(name="B")
-    tree = {"config": [{"aliasname": "old"}]}
+    trees = {
+        "pfblockerngfeedsv4": {"config": [{"name": "old"}]},
+        "pfblockernggroupsv4": {"config": [{"aliasname": "old"}]},
+    }
     monkeypatch.setattr(hp, "write_feed", lambda vm, alias, address: rig["feeds"].append((vm.name, alias, address)))
-    monkeypatch.setattr(hp, "read_sections", lambda _vm, _names: {"pfblockernglistsv4": json.loads(json.dumps(tree))})
+    monkeypatch.setattr(hp, "read_sections", lambda _vm, names: {name: trees[name] for name in names})
     monkeypatch.setattr(hp, "write_sections", lambda vm, sections, _message: rig["stored"].update({vm.name: sections}))
     return SimpleNamespace(primary=a, secondary=b), hp.Baseline("gw", {}, "/mark"), rig
 
@@ -956,10 +992,11 @@ def test_add_deny_group_adds_one_group_with_the_nodes_own_local_values_and_feeds
 
     assert index == 1 and sorted(rig["feeds"]) == [("A", "g1", "198.51.100.5"), ("B", "g1", "198.51.100.5")]
     assert list(rig["stored"]) == ["B"], "the group must be stored on the node it is added to, and only there"
-    old, new = rig["stored"]["B"]["pfblockernglistsv4"]["config"]
-    assert old == {"aliasname": "old"}
-    assert new["aliasname"] == "g1" and new["srcint"] == "lo0", f"B's group carries B's local values: {new!r}"
-    assert new["agateway_in"] == "gw"
+    old, new = rig["stored"]["B"]["pfblockernggroupsv4"]["config"]
+    old_feed, feed = rig["stored"]["B"]["pfblockerngfeedsv4"]["config"]
+    assert (old, old_feed) == ({"aliasname": "old"}, {"name": "old"})
+    assert new["aliasname"] == "g1" and new["agateway_in"] == "gw", f"B's group carries B's local values: {new!r}"
+    assert feed["name"] == "g1" and feed["srcint"] == "lo0", f"B's feed carries B's local values: {feed!r}"
 
 
 def test_add_deny_group_defaults_to_node_a_and_appends_extra_feed_rows_to_the_group(
@@ -970,18 +1007,21 @@ def test_add_deny_group_defaults_to_node_a_and_appends_extra_feed_rows_to_the_gr
 
     hp.add_deny_group(pair, baseline, "g2", "198.51.100.6", rows=[extra])
 
-    _old, new = rig["stored"]["A"]["pfblockernglistsv4"]["config"]
-    assert new["srcint"] == "vtnet2", f"A's group carries A's local values: {new!r}"
-    assert [row["header"] for row in new["row"]] == ["g2", "g2_key"]
+    _old, *feeds = rig["stored"]["A"]["pfblockerngfeedsv4"]["config"]
+    assert feeds[0]["srcint"] == "vtnet2", f"A's feed carries A's local values: {feeds[0]!r}"
+    assert [feed["name"] for feed in feeds] == ["g2", "g2_key"]
+    entries = rig["stored"]["A"]["pfblockernggroupsv4"]["config"][1]["item"]
+    assert [entry["feed"] for entry in entries] == [feed["id"] for feed in feeds]
 
 
 def test_add_deny_group_stores_a_ready_made_group_as_given(hp: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     pair, baseline, rig = _group_rig(hp, monkeypatch)
-    given = {"aliasname": "g3", "row": [{"header": "g3"}], "marker": "kept"}
+    given = {"aliasname": "g3", "row": [{"header": "g3", "url": "/g3", "state": "Enabled"}], "marker": "kept"}
 
     hp.add_deny_group(pair, baseline, "g3", "198.51.100.7", on=pair.primary, group=given)
 
-    assert rig["stored"]["A"]["pfblockernglistsv4"]["config"][1] == given
+    stored = rig["stored"]["A"]["pfblockernggroupsv4"]["config"][1]
+    assert (stored["aliasname"], stored["marker"]) == ("g3", "kept") and "agateway_in" not in stored
 
 
 # --------------------------------------------------------------------------- #

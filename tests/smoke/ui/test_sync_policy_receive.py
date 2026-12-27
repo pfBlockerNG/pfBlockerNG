@@ -5,8 +5,8 @@ privilege), runs the package ``plugin_xmlrpc_recv`` hook, writes the returned pa
 runs ``plugin_xmlrpc_recv_done``. The client is pfSense's own ``pfsense_xmlrpc_client``, driven from
 :func:`tests.smoke.helpers.php_eval` (the full pfSsh.php bootstrap). No transport, endpoint, credential path or test
 double is invented here. The payload is built the way the manual sender builds it, from the box's OWN stored
-config: the gate leaf forced to ``policy`` plus the policy projection of the sections with ONE intended change (a new
-IPv4 group fed by a local file), copied path by path with the expression core uses for the automatic transport.
+config: the gate leaf forced to Policy and lists plus the policy projection of the sections with ONE intended change
+(a new IPv4 group fed by a local file), copied path by path with the expression core uses for the automatic transport.
 
 Core's scheduled work stays inhibited (``.pfb_cron_disable``; a receive's pending-change notice is not gated by it), so
 the only thing that can apply a change here is the apply Core starts on the receive's notice.
@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
-from ..ha_policy import APPLY_BANNER
+from ..ha_policy import APPLY_BANNER, GROUPS_V4, SYNC_POLICY, ip_group, list_sections
 from .conftest import _redact_values_from_env
 from .test_sync import CFG_SYNC, _seed_sync
 from .test_sync_status_panels import (
@@ -95,7 +95,7 @@ TABLE = f"pfB_{ALIAS}_v4"
 FEED_NAME = f"{ALIAS}_feed.txt"
 FEED_ADDR = "198.51.100.89"  # RFC 5737 TEST-NET-2: unique to this module
 GATE_PATH = "installedpackages/pfblockerngsync/config/0/syncscope"
-V4_LISTS = "installedpackages/pfblockernglistsv4/config"
+V4_GROUPS = f"installedpackages/{GROUPS_V4}/config"
 CROWDSEC = "installedpackages/pfblockerngcrowdsec/config/0"
 CROWDSEC_PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 # Salvage cap for the receive-triggered apply (an update pass + filter reload), never an assertion.
@@ -166,7 +166,7 @@ _STATE_PHP = (
     "'leaves' => $leaves, "
     "'receive' => pfb_sync_receive_state_read($pfb['outpostdir']), "
     "'installedpackages_sha256' => hash('sha256', serialize($stored)), "
-    "'v4_aliasnames' => array_column(config_get_path('" + V4_LISTS + "', array()), 'aliasname')"
+    "'v4_aliasnames' => array_column(config_get_path('" + V4_GROUPS + "', array()), 'aliasname')"
     ")"
 )
 
@@ -189,14 +189,16 @@ def _changed_leaves(before: dict[str, Any], after: dict[str, Any]) -> str:
 
 def _changed_payload(box: _Box) -> dict[str, Any]:
     """The policy payload for the box's own config plus one new IPv4 group, built guest-side."""
-    spec = helpers.IpCase(aliasname=ALIAS, feed_url=box.feed, header=ALIAS, action="Deny_Inbound", family="v4")
-    gate, lists = helpers._php_str(GATE_PATH), helpers._php_str(V4_LISTS)
+    sections = json.dumps(list_sections("v4", [ip_group(ALIAS, box.feed)]))
+    gate = helpers._php_str(GATE_PATH)
     php = (
         "$normalized = config_get_path('');\n"
-        f"array_set_path($normalized, {gate}, 'policy');\n"
-        f"$rows = array_get_path($normalized, {lists}, array());\n"
-        f"$rows[] = {helpers._ip_list_php(spec)};\n"
-        f"array_set_path($normalized, {lists}, $rows);\n"
+        f"array_set_path($normalized, {gate}, '{SYNC_POLICY}');\n"
+        f"foreach (json_decode({helpers._php_str(sections)}, TRUE) as $s => $new) {{\n"
+        "    $path = 'installedpackages/' . $s . '/config';\n"
+        "    $stored = array_get_path($normalized, $path, array());\n"
+        "    array_set_path($normalized, $path, array_merge(is_array($stored) ? $stored : array(), $new['config']));\n"
+        "}\n"
         "$sections = array();\n"
         "foreach (pfb_sync_policy_sections() as $s) {\n"
         "    $sections[$s] = array_get_path($normalized, 'installedpackages/' . $s);\n"
@@ -209,8 +211,8 @@ def _changed_payload(box: _Box) -> dict[str, Any]:
     payload: dict[str, Any] = _guest_json(box.vm, php)
     packages = payload.get("installedpackages", {})
     gate_value = packages.get("pfblockerngsync", {}).get("config", [{}])[0].get("syncscope")
-    rows = packages.get("pfblockernglistsv4", {}).get("config")
-    assert gate_value == "policy", f"payload gate leaf: expected 'policy', got {gate_value!r}"
+    rows = packages.get(GROUPS_V4, {}).get("config")
+    assert gate_value == SYNC_POLICY, f"payload gate leaf: expected {SYNC_POLICY!r}, got {gate_value!r}"
     assert isinstance(rows, list) and [r.get("aliasname") for r in rows] == [ALIAS], (
         f"payload IPv4 groups: expected exactly [{ALIAS!r}], got {rows!r}"
     )
@@ -389,7 +391,7 @@ def test_refused_payload_stores_nothing_and_applies_nothing(box: _Box) -> None:
     """A payload that fails validation leaves the stored policy byte-identical and applies nothing."""
     vm = box.vm
     payload = _changed_payload(box)
-    rows = payload["installedpackages"]["pfblockernglistsv4"]["config"]
+    rows = payload["installedpackages"][GROUPS_V4]["config"]
     rows.append(copy.deepcopy(rows[0]))  # two groups named ALIAS: the receiver's identity check refuses the snapshot
     before = _state(vm)
     assert before["v4_aliasnames"] == [], (
@@ -510,7 +512,7 @@ def test_refused_receive_shows_on_the_sync_page(box: _Box, webui: WebUI) -> None
     """
     with preserved_state(box.vm):
         payload = _changed_payload(box)
-        rows = payload["installedpackages"]["pfblockernglistsv4"]["config"]
+        rows = payload["installedpackages"][GROUPS_V4]["config"]
         rows.append(copy.deepcopy(rows[0]))  # two groups named ALIAS: the receiver's identity check refuses it
         sent = _send(box, payload)
         _settle(box)
@@ -566,7 +568,7 @@ def test_changed_receive_shows_on_the_sync_page_with_its_apply_apart(box: _Box, 
 
 
 def _seed_targets(box: _Box) -> int:
-    """Store a manual ``policy`` sync with two enabled targets and return the closed port of the first.
+    """Store a manual sync of Policy and lists with two enabled targets and return the closed port of the first.
 
     Target one is a loopback port that was bound and released, so nothing listens there; target two is this box's own
     webGUI under the admin credentials. The password only travels in the stdin snippet.
@@ -579,7 +581,7 @@ def _seed_targets(box: _Box) -> int:
         f"$c = config_get_path({helpers._php_str(CFG_SYNC)}, array());\n"
         "$c['varsynconchanges'] = 'manual';\n"
         "$c['varsynctimeout'] = '20';\n"
-        "$c['syncscope'] = 'policy';\n"
+        f"$c['syncscope'] = '{SYNC_POLICY}';\n"
         "$c['row'] = array(\n"
         "    array('varsyncprotocol' => 'http', 'varsyncipaddress' => '127.0.0.1', 'varsyncport' => (string) $dead, "
         "'varsyncusername' => 'admin', 'varsyncpassword' => 'unreachable', 'varsyncdestinenable' => 'on'),\n"

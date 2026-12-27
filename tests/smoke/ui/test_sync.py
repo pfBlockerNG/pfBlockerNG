@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from ..ha_policy import SYNC_POLICY
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .test_sync_dnsblip_warning import GUARD_CONFIG, WARNING_MARKER
 from .test_toggle_registry_default_render import _select_selected_values
@@ -127,7 +128,7 @@ def _seed_sync(vm: helpers.SmokeVM, *, timeout: float = 60.0) -> None:
         f"$c = config_get_path({helpers._php_str(CFG_SYNC)}, array());\n"
         "$c['varsynconchanges'] = 'disabled';\n"
         "$c['varsynctimeout'] = '150';\n"
-        "$c['syncscope'] = 'policy';\n"
+        f"$c['syncscope'] = '{SYNC_POLICY}';\n"
         "unset($c['syncinterfaces']);\n"
         "unset($c['row']);\n"
         f"config_set_path({helpers._php_str(CFG_SYNC)}, $c);\n"
@@ -176,10 +177,10 @@ def test_sync_timeout_scalar_round_trip(webui: WebUI, smoke_vm: helpers.SmokeVM)
     try:
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "seeded timeout baseline not 150"
 
-        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "300", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "300", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "300", "timeout 300 not persisted to config.xml"
 
-        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "150", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "timeout did not return to 150"
     finally:
         _seed_sync(vm)
@@ -197,7 +198,7 @@ def test_sync_timeout_clamped_to_max(webui: WebUI, smoke_vm: helpers.SmokeVM) ->
     try:
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "seeded timeout baseline not 150"
 
-        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "99999", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "99999", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "5000", "over-range timeout not clamped to 5000"
     finally:
         _seed_sync(vm)
@@ -225,18 +226,18 @@ def test_sync_mode_select_valid_and_normalised(webui: WebUI, smoke_vm: helpers.S
         assert helpers.config_get(vm, CFG_SYNC_MODE) == "disabled", "seeded mode baseline not 'disabled'"
 
         # VALID: drive to 'manual'.
-        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_MODE) == "manual", "valid select value 'manual' not persisted"
 
         # Reverse VALID: back to 'disabled'.
-        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "150", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_MODE) == "disabled", "select did not return to 'disabled'"
 
         # NORMALISE: an out-of-set value is reset to '' (re-seed to 'manual' first
         # so the change away from a NON-empty value is observable).
-        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_MODE) == "manual", "pre-normalise seed to 'manual' failed"
-        _post_sync(webui, {"varsynconchanges": "bogus", "varsynctimeout": "150", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "bogus", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_MODE) == "", "invalid select value not normalised to ''"
     finally:
         _seed_sync(vm)
@@ -259,10 +260,10 @@ def test_sync_scope_select_round_trips_every_token(webui: WebUI, smoke_vm: helpe
     vm = smoke_vm
     _seed_sync(vm)
     try:
-        assert helpers.config_get(vm, CFG_SYNC_SCOPE) == "policy", "seeded scope baseline not 'policy'"
-        assert _select_selected_values(_sync_page_html(webui), "syncscope") == {"policy"}, "before: not 'policy'"
+        assert helpers.config_get(vm, CFG_SYNC_SCOPE) == SYNC_POLICY, "seeded scope baseline not 'policy'"
+        assert _select_selected_values(_sync_page_html(webui), "syncscope") == {SYNC_POLICY}, "before: not 'policy'"
 
-        for token in ("lists", "all", "policy"):
+        for token in ("lists", "all", SYNC_POLICY):
             _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "150", "syncscope": token})
             assert helpers.config_get(vm, CFG_SYNC_SCOPE) == token, f"scope {token!r} not persisted to config.xml"
             assert _select_selected_values(_sync_page_html(webui), "syncscope") == {token}, (
@@ -335,7 +336,7 @@ def test_sync_scope_transition_drives_the_dnsblip_warning(
     vm = smoke_vm
     _seed_sync(vm)
     try:
-        for token, warned in (("policy", False), ("lists", True), ("all", False)):
+        for token, warned in ((SYNC_POLICY, False), ("lists", True), ("all", False)):
             _post_sync(webui, {"varsynconchanges": "auto", "varsynctimeout": "150", "syncscope": token})
             assert helpers.config_get(vm, CFG_SYNC_SCOPE) == token, f"scope {token!r} not persisted"
             html = _sync_page_html(webui)
@@ -434,7 +435,7 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
     try:
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "", "row/0 already present before add"
 
-        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy", **row})
+        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY, **row})
 
         assert helpers.config_get(vm, _row_path(0, "varsyncprotocol")) == "https", "row protocol not persisted"
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == host, "row hostname not persisted"
@@ -454,7 +455,7 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
             {
                 "varsynconchanges": "manual",
                 "varsynctimeout": "150",
-                "syncscope": "policy",
+                "syncscope": SYNC_POLICY,
                 **{k: v for k, v in row.items() if k != "varsyncdestinenable-0"},
             },
         )
@@ -466,7 +467,7 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
         )
 
         # Reverse: omit the row keys -> the undefined-row prune deletes row/0.
-        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "", "row/0 not pruned after omission"
     finally:
         _seed_sync(vm)
@@ -492,7 +493,7 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
             {
                 "varsynconchanges": "manual",
                 "varsynctimeout": "150",
-                "syncscope": "policy",
+                "syncscope": SYNC_POLICY,
                 "varsyncprotocol-0": "https",
                 "varsyncipaddress-0": " example.com ",
                 "varsyncport-0": "443",
@@ -541,7 +542,7 @@ def test_sync_undefined_row_pruned_on_save(webui: WebUI, smoke_vm: helpers.Smoke
         )
 
         # POST with NO row keys -> prune row/0; a scalar delta proves the save ran.
-        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "250", "syncscope": "policy"})
+        _post_sync(webui, {"varsynconchanges": "manual", "varsynctimeout": "250", "syncscope": SYNC_POLICY})
 
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "", "undefined row/0 not pruned"
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "250", "scalar save did not run alongside the prune"
@@ -573,7 +574,7 @@ def test_sync_bad_port_rejected_config_unchanged(webui: WebUI, smoke_vm: helpers
     host = "valid-target.example-sync.com"
     base = {
         "varsynconchanges": "manual",
-        "syncscope": "policy",
+        "syncscope": SYNC_POLICY,
         "varsyncprotocol-0": "https",
         "varsyncipaddress-0": host,
         "varsyncusername-0": "syncuser",
@@ -613,7 +614,7 @@ def test_sync_bad_username_rejected_config_unchanged(webui: WebUI, smoke_vm: hel
     host = "valid-target.example-sync.com"
     base = {
         "varsynconchanges": "manual",
-        "syncscope": "policy",
+        "syncscope": SYNC_POLICY,
         "varsyncprotocol-0": "https",
         "varsyncipaddress-0": host,
         "varsyncport-0": "8443",
@@ -757,7 +758,7 @@ def test_sync_save_needs_the_ha_sync_privilege(
             f"the scoped operator's save repointed the target: "
             f"{helpers.config_get(vm, _row_path(0, 'varsyncipaddress'))!r} (expected {stored_host!r})"
         )
-        assert helpers.config_get(vm, CFG_SYNC_SCOPE) == "policy", (
+        assert helpers.config_get(vm, CFG_SYNC_SCOPE) == SYNC_POLICY, (
             f"the scoped operator's save changed the scope: {helpers.config_get(vm, CFG_SYNC_SCOPE)!r}"
         )
         assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == secret, "the stored password changed"
