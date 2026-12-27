@@ -164,7 +164,13 @@ if ($type == 'DNSBL-Full' && file_exists('/usr/local/www/pfblockerng/www/dnsbl_a
 		$previous_minute = date('Y-m-d H:i', $request_time - ($request_time % 60) - 60);
 		// python_nolog = on: the web server appends its row after this answer,
 		// so waiting cannot see it and the template has to load the page again.
-		$ini = @file_get_contents('/var/unbound/pfb_unbound.ini');
+		clearstatcache(TRUE, '/var/unbound/pfb_unbound.ini');
+		$ini_stat = @lstat('/var/unbound/pfb_unbound.ini');
+		$ini = FALSE;
+		if ($ini_stat !== FALSE && ($ini_stat['mode'] & 0170000) === 0100000
+		    && $ini_stat['uid'] === posix_geteuid() && $ini_stat['nlink'] === 1) {
+			$ini = @file_get_contents('/var/unbound/pfb_unbound.ini');
+		}
 		// One assignment line. A leading ';' is a comment and does not count.
 		$web_logs = is_string($ini) && preg_match('/^[ \t]*python_nolog[ \t]*=[ \t]*on[ \t]*\r?$/m', $ini) === 1;
 		// One look when the web server logs; otherwise four 50 ms waits.

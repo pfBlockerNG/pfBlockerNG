@@ -45,6 +45,7 @@ def test_dnsbl_block_page_shows_real_correlation_detail(
     cell equal to the queried name.
     And a second client, which never asked for the name, gets the page without
     those details (issue #6004): the row belongs to the first client.
+    And while the module's settings are not a plain file, the page still answers with the same details.
     """
     base_domain = helpers.unique_domain("dnsblpage")
     domain = f"target.{base_domain}"
@@ -190,3 +191,16 @@ def test_dnsbl_block_page_shows_real_correlation_detail(
             f"a client that never asked for {domain!r} was shown a row of dnsbl.log: {other_cells}"
         )
         assert 'http-equiv="refresh"' not in other.stdout, "no row is due for this client, so the page must not reload"
+
+        # The page reads the settings of the DNSBL module only from the package's own plain file. With a pipe
+        # of that name it answers as without settings: at once, and with the row of the client.
+        ini = "/var/unbound/pfb_unbound.ini"
+        moved = deployed_vm.ssh(f"mv {ini} {ini}.moved && mkfifo {ini}", timeout=15.0)
+        try:
+            assert moved.returncode == 0, f"could not move the settings aside: {moved.stderr!r}"
+            without = deployed_vm.ssh(*curl_argv, timeout=15.0)
+        finally:
+            back = deployed_vm.ssh(f"[ ! -e {ini}.moved ] || mv -f {ini}.moved {ini}", timeout=15.0)
+        assert back.returncode == 0, f"could not put the settings back: {back.stderr!r}"
+        assert without.returncode == 0, f"no page: rc={without.returncode} stderr={without.stderr!r}"
+        assert re.findall(r"<td>(.*?)</td>", without.stdout, re.DOTALL) == cells
