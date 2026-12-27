@@ -9086,8 +9086,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
                 # the upstream's reply (plant_safesearch_cname). inplace_cb_query_response keeps
                 # the name's real answer out of the cache, so the query does reach the upstream.
-                if isSafeSearch["A"] == "cname" and q_type in RR_TYPES_SERVICE_BINDING:
-                    # The real record's address hints would lead past the redirect (issue #4686): NODATA.
+                if q_type in RR_TYPES_SERVICE_BINDING:
+                    # The real record's address hints would lead past the safe address of any row: NODATA
+                    # (issues #4686 and #4682).
                     msg = DNSMessage(qstate.qinfo.qname_str, q_type, RR_CLASS_IN, PKT_QR | PKT_RA)
                     msg.authority.append("{}. 3600 IN SOA {}".format(q_name_original, DNSBL_NODATA_SOA_RDATA))
                     ss_found = True

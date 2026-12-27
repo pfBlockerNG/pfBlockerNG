@@ -4436,6 +4436,39 @@ class TestSafeSearchCnameRedirect:
         expected_soa = "forcesafe.com. 3600 IN SOA {}".format(pfb_unbound.DNSBL_NODATA_SOA_RDATA)
         assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
 
+    @pytest.mark.parametrize("qtype", [64, 65], ids=["svcb", "https"])
+    @pytest.mark.parametrize(
+        "row",
+        [{"A": "1.2.3.4", "AAAA": ""}, {"A": "1.2.3.4", "AAAA": "2001:db8::4"}, {"A": "cname", "AAAA": TARGET}],
+        ids=["ipv4-only", "both-families", "cname"],
+    )
+    def test_a_service_binding_question_is_nodata_for_every_kind_of_row(self, row: dict[str, str], qtype: int) -> None:
+        # Issue #4682: the real record can carry the site's own addresses, so it is never looked up.
+        pfb_unbound.pfb["safeSearchDB"] = True
+        pfb_unbound.safeSearchDB["www.safe.com"] = row
+        for name in ("www.safe.com", "safe.com"):  # a www row covers the bare name too
+            qstate = make_qstate(f"{name}.", qtype=qtype)
+            pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+            assert qstate.ext_state[0] == MODULE_FINISHED, f"{name}: went on to the resolver"
+            assert qstate.return_rcode == RCODE_NOERROR, f"expected NOERROR, got {qstate.return_rcode!r}"
+            msg = DNSMessage.instances[-1]
+            assert (msg.qtype, msg.answer) == (qtype, []), f"got type {msg.qtype!r} with {msg.answer!r}"
+            expected_soa = "{}. 3600 IN SOA {}".format(name, pfb_unbound.DNSBL_NODATA_SOA_RDATA)
+            assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
+
+    @pytest.mark.parametrize("qtype", [64, 65], ids=["svcb", "https"])
+    def test_a_service_binding_question_for_another_name_or_an_nxdomain_row_is_as_before(self, qtype: int) -> None:
+        pfb_unbound.pfb["safeSearchDB"] = True
+        pfb_unbound.safeSearchDB["www.safe.com"] = {"A": "1.2.3.4", "AAAA": ""}
+        pfb_unbound.safeSearchDB["doh.com"] = {"A": "nxdomain", "AAAA": "nxdomain"}
+        for name in ("other.com.", "mail.safe.com."):
+            other = make_qstate(name, qtype=qtype)
+            pfb_unbound.operate(0, MODULE_EVENT_NEW, other, None)
+            assert other.ext_state[0] == MODULE_WAIT_MODULE, f"{name}: got {other.ext_state[0]!r}"
+        doh = make_qstate("doh.com.", qtype=qtype)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, doh, None)
+        assert (doh.ext_state[0], doh.return_rcode) == (MODULE_FINISHED, unboundmodule.RCODE_NXDOMAIN)
+
     @staticmethod
     def _upstream_reply(qname: str, qtype: int) -> types.SimpleNamespace:
         real = types.SimpleNamespace(security=0, an_numrrsets=0, ns_numrrsets=0, rrsets=[], flags=0, ttl=300)
