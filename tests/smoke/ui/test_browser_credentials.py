@@ -135,3 +135,37 @@ def test_the_credential_columns_follow_the_selected_set(
     expect_visible()
     expect(page.locator("#headers-0")).to_have_value("")
     expect(page.locator("#bearer-0")).to_have_value("")
+
+
+def test_a_filled_credential_field_still_shows_its_name(
+    browser_page: Page, webui: WebUI, stored_set: None, screenshot_dir: Path
+) -> None:
+    """Every field of a feed's authentication has a label under it, as a placeholder goes once it is filled in (#6131).
+
+    On a phone held sideways, Delete stays on the line of the source.
+    """
+    page = browser_page
+    page.set_viewport_size({"width": 870, "height": 900})
+    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid=9999")
+    page.locator("#credential-0").select_option("smokeset")
+    labels = {
+        "basic": {
+            "basic_user": "Basic user field",
+            "basic_password": "Basic password field",
+            "headers": "Headers",
+        },
+        "bearer": {"bearer": "Token field", "headers": "Headers"},
+    }
+    for auth, fields in labels.items():
+        page.locator("#auth-0").select_option(auth)
+        for field, label in fields.items():
+            page.locator(f"#{field}-0").fill("token")
+            expect(page.locator(f"#{field}-0 ~ .help-block")).to_have_text(label)
+            expect(page.locator(f"#{field}-0 ~ .help-block")).to_be_visible()
+        _shot(page, screenshot_dir, f"category_edit_credential_labels_{auth}")
+    source = page.locator("#url-0").bounding_box()
+    delete = page.locator("#deleterow0").evaluate(
+        "b => { b.style.display = ''; return b.getBoundingClientRect().top; }"
+    )
+    assert source is not None
+    assert source["y"] <= delete < source["y"] + source["height"], f"source {source}, Delete at {delete}"
