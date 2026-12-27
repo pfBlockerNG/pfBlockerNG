@@ -12782,8 +12782,8 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 	}
 
 	// Force 'Alias Native' setting to any Alias with 'Advanced Inbound/Outbound -Invert src/dst' settings.
-	// This will bypass Deduplication and Reputation features.
-	if (($pfbarr['aaddrnot_in'] ?? '') === 'on' || ($pfbarr['aaddrnot_out'] ?? '') === 'on') {
+	// This will bypass Deduplication and Reputation features. Not a DNSBL domain list: the boxes are for the DNSBL IPs (issue #4091).
+	if ($list !== 'unbound' && (($pfbarr['aaddrnot_in'] ?? '') === 'on' || ($pfbarr['aaddrnot_out'] ?? '') === 'on')) {
 		$pfbarr['adv'] = FALSE;
 		$pfbarr['folder'] = "{$pfb['nativedir']}";
 	}
