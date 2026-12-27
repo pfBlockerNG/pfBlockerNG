@@ -679,14 +679,13 @@ function pfb_feed_credential_errors(array $row): array {
 }
 
 /**
- * The feeds among stored $rows that send a credential set's values, or a login in their source, without encryption, by header.
+ * The feeds among stored $rows that send a credential set's values, or a login in their source, without encryption, by name.
  *
  * @param array<mixed> $rows
  * @return list<string>
  */
 function pfb_feed_credentials_over_http(array $rows): array {
-	return array_values(array_column(array_filter($rows, static fn(mixed $row): bool => is_array($row) && ($row['state'] ?? '') !== 'Disabled'
-		&& preg_match(($row['credential'] ?? '') !== '' ? '~^http://~i' : '~^http://[^/?#]*@~i', $row['url'] ?? '') === 1), 'header'));
+	return array_values(array_column(array_filter($rows, static fn(mixed $row): bool => is_array($row) && preg_match(($row['credential'] ?? '') !== '' ? '~^http://~i' : '~^http://[^/?#]*@~i', $row['url'] ?? '') === 1), 'name'));
 }
 
 /** The tab rows of the Feeds pages, on the sub-tab $active: `ipv4`, `ipv6`, `dnsbl` or `credentials`. */

@@ -535,3 +535,117 @@ function pfb_dnsbl_group_name_reserved_error(string $name): string {
 	return in_array($name, array_map(static fn(array $p): string => preg_replace('/\W/', '', $p['title']), pfb_category_providers()), TRUE)
 		? pfb_text('group.error.name_provider', ['name' => $name]) : '';
 }
+
+/** @return array<int, string> links to the groups of $uses (pfb_feed_uses()) */
+function pfb_feed_use_links(string $gtype, array $uses): array {
+	$links = [];
+	foreach ($uses as $rowid => $use) {
+		$links[$rowid] = '<a href="' . htmlspecialchars(pfb_group_url($gtype, $rowid)) . '">' . htmlspecialchars($use['name']) . '</a>'
+			. ($use['on'] ? '' : ' <span class="text-danger">(' . pfb_text_html('common.off') . ')</span>');
+	}
+	return $links;
+}
+
+/** An address as a link when it is one of the web, else as text. */
+function pfb_feed_address_html(string $url): string {
+	$html = htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE);
+	return preg_match('~^https?://~i', $url) === 1 ? "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$html}\">{$html}</a>" : $html;
+}
+
+/** The Feeds page's rows of the stored feeds of $gtype: what each is, where it is used, and its two actions. */
+function pfb_feeds_rows_html(string $gtype): string {
+	$catalog = pfb_catalog_feeds($gtype);
+	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
+	$feeds = array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && is_string($f['id'] ?? NULL));
+	usort($feeds, static fn(array $a, array $b): int => strnatcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+	$html = '';
+	foreach ($feeds as $feed) {
+		$feed = pfb_feed_now($feed, $catalog);
+		$kind = pfb_feed_kind($feed, $catalog);
+		$name = htmlspecialchars((string) ($feed['name'] ?? ''));
+		$uses = pfb_feed_uses($feed['id'], $groups);
+		$kinds = [PFB_FEED_TYPED => pfb_text_html('feeds.kind.typed'), PFB_FEED_CATALOG => pfb_text_html('feeds.kind.catalog'),
+			PFB_FEED_VARIANT => pfb_text_html('feeds.kind.variant'), PFB_FEED_OWN => pfb_text_html('feeds.kind.own')];
+		$frequency = $kind === PFB_FEED_TYPED && $gtype === 'dnsbl' ? '' : pfb_feed_frequencies(FALSE)[$feed['cron'] ?? ''] ?? pfb_text('feed.frequency.never');
+		$state = match ($feed['state'] ?? '') { 'Hold' => ' (' . pfb_text_html('feed.state.hold') . ')', 'Flex' => ' (' . pfb_text_html('feed.state.flex') . ')', default => '' };
+		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . '" class="btn btn-xs btn-danger" aria-label="'
+			. pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . gettext('Delete') . '</button>';
+		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a></td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
+			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($feed['url'] ?? ''))) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
+			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td><a class="btn btn-xs btn-info" href="'
+			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '" aria-label="' . pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')])
+			. '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . gettext('Edit') . "</a>{$delete}</td></tr>\n";
+	}
+	return $html === '' ? '<tr><td colspan="6">' . pfb_text_html('feeds.none') . '</td></tr>' : $html;
+}
+
+/** The link that opens the group editor with a feed of the catalog, or with all of a catalog group, $what (`add` or `addgroup`), added. */
+function pfb_feeds_add_html(string $gtype, string $what, string $ref, string $label): string {
+	return '<a class="btn btn-xs btn-success" href="' . htmlspecialchars('/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => $what, 'atype' => $ref]))
+		. "\" aria-label=\"{$label}\" title=\"{$label}\"><i class=\"fa-solid fa-plus\" aria-hidden=\"true\"></i></a>";
+}
+
+/**
+ * The Feeds page's rows of the catalog: each group of $info (convert_feeds_json()) with its feeds and their alternatives, and which stored groups
+ * have them, by ID alone.
+ */
+function pfb_feeds_catalog_rows_html(string $gtype, array $info): string {
+	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
+	$names = array_column(array_filter($groups, 'is_array'), 'aliasname');
+	$icon = static fn(string $class, string $title): string => "&emsp;<i class=\"{$class}\" title=\"" . htmlspecialchars($title) . '"></i>';
+	$link = static fn(string $url, string $class, string $title): string => '&emsp;<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($url) . "\" title=\"{$title}\"><i class=\"{$class}\"></i></a>";
+	$html = '';
+	foreach ($info as $aliasname => $data) {
+		$aliasname = (string) $aliasname;
+		$rowid = array_search($aliasname, $names, TRUE);
+		$html .= '<tr class="active"><th colspan="2">' . htmlspecialchars($aliasname) . (($data['info'] ?? '') === '' ? '' : $icon('fa-solid fa-info-circle', $data['info']))
+			. (($data['action'] ?? '') === 'permit' ? '&emsp;<span class="label label-success">' . pfb_text_html('feeds.catalog.permit') . '</span>' : '')
+			. '</th><td>' . ($rowid === FALSE ? '' : implode(pfb_feed_use_links($gtype, [$rowid => ['name' => $aliasname, 'on' => ($groups[$rowid]['action'] ?? 'Disabled') !== 'Disabled']])))
+			. '</td><td>' . ($rowid === FALSE ? pfb_feeds_add_html($gtype, 'addgroup', $aliasname, pfb_text_html('feeds.catalog.add_group', ['name' => $aliasname])) : '') . "</td></tr>\n";
+		foreach ($data['feeds'] ?? [] as $feed) {
+			foreach ([$feed, ...array_values($feed['alternate'] ?? [])] as $n => $one) {
+				$notes = array_filter([$one['info'] ?? '', ($one['script'] ?? '') === '' ? '' : pfb_text('feeds.catalog.script', ['name' => $one['script']])]);
+				$html .= '<tr><td>' . ($n === 0 ? '<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($feed['website'] ?? '') . '">' . htmlspecialchars($feed['feed'] ?? '') . '</a>'
+						: '&emsp;' . pfb_text_html('feeds.catalog.alternative'))
+					. ($notes === [] ? '' : $icon('fa-solid fa-info-circle', implode(' ', $notes)))
+					. (isset($one['status']) ? $icon('fa-solid fa-bug text-danger', pfb_text('feeds.catalog.status', ['status' => strtolower($one['status'])])) : '')
+					. (isset($one['donate']) ? $link($one['donate'], 'fa-solid fa-cart-plus', pfb_text_html('feeds.catalog.donate')) : '')
+					. (($one['register'] ?? '') === '' ? '' : $link($one['register'], 'fa-solid fa-right-to-bracket', pfb_text_html('feeds.catalog.register')))
+					. '</td><td><a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($one['url']) . '">' . htmlspecialchars($one['header']) . '</a></td><td>'
+					. implode(', ', pfb_feed_use_links($gtype, pfb_feed_uses($one['id'], $groups))) . '</td><td>'
+					. pfb_feeds_add_html($gtype, 'add', $one['id'], pfb_text_html('feeds.catalog.add', ['name' => $one['header']])) . "</td></tr>\n";
+			}
+		}
+	}
+	return $html === '' ? '<tr><td colspan="4">' . pfb_text_html('feeds.catalog.none') . '</td></tr>' : $html;
+}
+
+/**
+ * Store the posted names, `feed_<name in lower case>`, of the catalog's groups $names (their own name => the one they have here).
+ *
+ * @return list<string> why not, as plain texts
+ */
+function pfb_feeds_group_names_save(array $post, string $gtype, array $names): array {
+	$errors = $new = [];
+	foreach (array_keys($names) as $name) {
+		$key = 'feed_' . strtolower((string) $name);
+		if (!isset($post[$key])) {
+			continue;	// issue #5692: the page was drawn from another catalog, without this group; its stored name stays
+		}
+		$value = is_string($post[$key]) ? $post[$key] : ' ';
+		if (preg_match('/\W/', $value) === 1) {
+			$errors[] = pfb_text('feeds.names.error', ['name' => (string) $name]);
+		} elseif ($gtype !== 'dnsbl' && strlen($value) > 24) {
+			$errors[] = pfb_text('feeds.names.error.length', ['name' => (string) $name]);
+		}
+		$new[$key] = $value;
+	}
+	if ($errors !== [] || $new === []) {
+		return $errors;
+	}
+	foreach ($new as $key => $value) {
+		// foreign key: pfblockerngglobal/feed_* are dynamic alias-name keys, not in registry
+		config_set_path("installedpackages/pfblockerngglobal/{$key}", $value);
+	}
+	return pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Feed settings')) ? [pfb_text('common.error.not_written')] : [];
+}
