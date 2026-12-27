@@ -142,17 +142,19 @@ func TestStarPreScriptReadsCSVRows(t *testing.T) {
 // in the lines after it, and a field with a line break would be two rows of the list.
 func TestStarPreScriptReadsOneCSVLine(t *testing.T) {
 	for name, tc := range map[string]struct{ feed, call, want, logged string }{
-		"a row":                   {"a,b", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
-		"a row and its line end":  {"a,b\n", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
-		"a row and a DOS end":     {"a,b\r\n", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
-		"an empty line":           {"", "csv.read_row(text)", "[]\n", ""},
-		"an empty line's end":     {"\n", "csv.read_row(text)", "[]\n", ""},
-		"two rows":                {"a,b\nc,d\n", "csv.read_row(text)", "", "more than one line"},
-		"a blank line before":     {"\na,b", "csv.read_row(text)", "", "more than one line"},
-		"a blank line after":      {"a,b\n\n", "csv.read_row(text)", "", "more than one line"},
-		"a quote without its end": {"a,\"b\nc,d\n", "csv.read_row(text)", "", "more than one line"},
-		"a quoted line break":     {"a,\"b\nc\"\n", "csv.read_row(text)", "", "more than one line"},
-		"not a string":            {"a,b", "csv.read_row(1)", "", "csv.read_row:"},
+		"a row":                          {"a,b", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
+		"a row and its line end":         {"a,b\n", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
+		"a row and a DOS end":            {"a,b\r\n", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
+		"an empty line":                  {"", "csv.read_row(text)", "[]\n", ""},
+		"an empty line's end":            {"\n", "csv.read_row(text)", "[]\n", ""},
+		"two rows":                       {"a,b\nc,d\n", "csv.read_row(text)", "", "more than one line"},
+		"a blank line before":            {"\na,b", "csv.read_row(text)", "", "more than one line"},
+		"a blank line after":             {"a,b\n\n", "csv.read_row(text)", "", "more than one line"},
+		"a quote without its end":        {"a,\"b\nc,d\n", "csv.read_row(text)", "", "more than one line"},
+		"an open quote and its line end": {"a,\"b\n", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
+		"an open quote and a DOS end":    {"a,\"b\r\n", "csv.read_row(text)", "[\"a\", \"b\"]\n", ""},
+		"a quoted line break":            {"a,\"b\nc\"\n", "csv.read_row(text)", "", "more than one line"},
+		"not a string":                   {"a,b", "csv.read_row(1)", "", "csv.read_row:"},
 	} {
 		dir, norm, staged := starFixture(t, tc.feed, map[string]string{"dnsbl_pre_csv.star": "def transform(text, family):\n    return [str(" + tc.call + ")]\n"})
 		r, log := runStar(t, context.Background(), dir, "dnsbl_pre_csv.star", norm, staged, "dnsbl")

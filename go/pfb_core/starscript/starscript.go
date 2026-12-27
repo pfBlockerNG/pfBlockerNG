@@ -173,7 +173,8 @@ var csvModule = &starlarkstruct.Module{Name: "csv", Members: starlark.StringDict
 		if err := starlark.UnpackArgs(b.Name(), args, kwargs, "line", &line); err != nil {
 			return nil, err
 		}
-		if strings.Contains(strings.TrimSuffix(line, "\n"), "\n") {
+		line = strings.TrimSuffix(line, "\n") // an open quote would keep it in the field
+		if strings.Contains(line, "\n") {
 			return nil, fmt.Errorf("%s: more than one line", b.Name())
 		}
 		r := csv.NewReader(strings.NewReader(line))
