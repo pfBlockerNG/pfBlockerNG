@@ -84,7 +84,7 @@ func (u *updater) killExemptions() ([]string, error) {
 				if !l.custom {
 					continue
 				}
-				text, err := readList(filepath.Join(u.db("original"), l.name+".parsed.ip"))
+				text, err := readList(filepath.Join(u.db("original"), l.stem+".parsed.ip"))
 				if err != nil {
 					return nil, err
 				}

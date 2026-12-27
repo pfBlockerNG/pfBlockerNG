@@ -165,6 +165,22 @@ func TestReadLocalData(t *testing.T) {
 	}
 }
 
+// The lists of IPv4 and of IPv6 are in one folder, so one country, AS number or feed id has files of its own in each.
+func TestReadNamesTheFilesOfEachFamily(t *testing.T) {
+	groups := fmt.Sprintf(`{"feeds": [%s], "groups": [{"name": "G", "action": "Deny_Both", "entries": [{"ref": %q}, {"kind": "country", "ref": "NL", "name": "NL"}, {"kind": "asn", "ref": "AS64500", "name": "X"}]}]}`, feed(idA, "A", ""), idA)
+	set := Read(snapshot(t, `{"feeds/ipv4": `+groups+`, "feeds/ipv6": `+groups+`}`, nil), "")
+	files := map[string]bool{}
+	for _, l := range set.Lists {
+		if files[l.Stem] || !ValidStem(l.Stem) {
+			t.Errorf("%s: the files %q are those of another list, or cannot be named", l.ID(), l.Stem)
+		}
+		files[l.Stem] = true
+	}
+	if len(files) != 6 {
+		t.Errorf("%v, want 6 lists", stems(set))
+	}
+}
+
 // The caps on regex rules hold for a list that any group uses to deny.
 func TestReadDenies(t *testing.T) {
 	groups := func(first, second string) string {

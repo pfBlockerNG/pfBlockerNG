@@ -307,3 +307,43 @@ func TestAListOfTheSameNameLendsItsAliasNoAddress(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6119): one feed in two groups
+// GIVEN the feed A1 in the groups A and B, each with a list of its own of it, a Custom Source in A, and Reputation blocking a /24 in both
+// WHEN their addresses are looked up
+// THEN every name is the feed's, without the group; the group decides which list counts; and Custom is set for the Custom Source alone.
+func TestAFeedInTwoGroupsIsNamedWithoutTheGroup(t *testing.T) {
+	dir := t.TempDir()
+	writeLists(t, dir, map[string][]string{
+		"deny/A.A1_v4.txt":    {"192.0.2.1", "198.51.100.0/24"},
+		"deny/A.Mine_v4.txt":  {"198.51.100.7"},
+		"deny/B.A1_v4.txt":    {"192.0.2.2", "198.51.100.0/25", "203.0.113.0/24"},
+		"ip_lists.groups":     {`{"pfB_A_v4": ["deny/A.A1_v4", "deny/A.Mine_v4 typed"], "pfB_B_v4": ["deny/B.A1_v4"]}`},
+		"ip_lists.reputation": {`{"pfB_A_v4": {"networks": ["198.51.100.0/24", "203.0.113.0/24"], "entries": {"A.A1_v4": ["198.51.100.7", "198.51.100.8"]}}, "pfB_B_v4": {"networks": ["203.0.113.0/24"], "entries": {"B.A1_v4": ["203.0.113.9"]}}}`},
+	})
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
+	for _, c := range []struct {
+		list, addr string
+		want       Current
+	}{
+		{"pfB_A_v4", "192.0.2.1", Current{Feed: "A1_v4", Entry: "192.0.2.1", Alias: "pfB_A_v4"}},
+		{"pfB_X_v4", "192.0.2.2", Current{Feed: "A1_v4", Entry: "192.0.2.2", Alias: "pfB_B_v4"}},
+		{"pfB_B_v4", "198.51.100.8", Current{Feed: "A1_v4", Entry: "198.51.100.0/25", Alias: "pfB_B_v4"}},
+		{"pfB_A_v4", "198.51.100.7", Current{Feed: "A1_v4", Entry: "198.51.100.7", Alias: "pfB_A_v4", Reputation: "198.51.100.0/24", Custom: true}},
+		{"pfB_A_v4", "198.51.100.8", Current{Feed: "A1_v4", Entry: "198.51.100.8", Alias: "pfB_A_v4", Reputation: "198.51.100.0/24"}},
+		{"pfB_Deny_Aggregated_v4", "203.0.113.9", Current{Feed: "A1_v4", Entry: "203.0.113.9", Alias: "pfB_B_v4", Reputation: "203.0.113.0/24"}},
+	} {
+		row := Logged{Action: firewall.Block, List: c.list, Feed: "Was_v4", Entry: c.addr, Address: netip.MustParseAddr(c.addr)}
+		if got := l.Check(row); got != c.want {
+			t.Errorf("%s on %s: %+v, want %+v", c.addr, c.list, got, c.want)
+		}
+		row.Feed, row.Entry = c.want.Feed, c.want.Entry
+		if got := l.Check(row); !got.Listed {
+			t.Errorf("%s on %s: the row of now is checked as %+v, want it listed", c.addr, c.list, got)
+		}
+	}
+	holders, _, whole := l.Holders("deny", "pfB_B_v4", netip.MustParseAddr("192.0.2.2"))
+	if len(holders) != 1 || holders[0].Feed != "A1_v4" || !whole {
+		t.Errorf("the lists of B that hold 192.0.2.2 = %+v (whole: %t), want A1_v4", holders, whole)
+	}
+}

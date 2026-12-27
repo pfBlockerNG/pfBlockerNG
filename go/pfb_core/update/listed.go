@@ -223,7 +223,7 @@ func SuppressedLists(ctx context.Context, settings map[string]map[string]any, fe
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				text, err := readList(filepath.Join(feedDir, l.name+".parsed.ip"))
+				text, err := readList(filepath.Join(feedDir, l.stem+".parsed.ip"))
 				if err != nil {
 					return nil, err
 				}
@@ -233,7 +233,7 @@ func SuppressedLists(ctx context.Context, settings map[string]map[string]any, fe
 				}
 				action, direction := actionOf(g.action)
 				for a, row := range rows {
-					found[a] = append(found[a], SuppressedList{table, g.class, action, direction, l.name, apply.Spell(row)})
+					found[a] = append(found[a], SuppressedList{table, g.class, action, direction, feedName(l.name), apply.Spell(row)})
 				}
 			}
 		}

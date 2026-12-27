@@ -34,7 +34,7 @@ type Set struct {
 // List is one parsed list, and what it is made from.
 type List struct {
 	Kind   string // ipv4, ipv6 or dnsbl
-	Stem   string // names its files in the kind's folder: a feed's id, or its data and scripts
+	Stem   string // names its files: a feed's id, or its data and scripts, with -v6 for ipv6, whose folder is that of ipv4
 	Name   string // what the log calls it: a feed's name, or that of its first use
 	Origin Origin
 	Ref    string // a feed's id, a country's code, an AS number, or <provider>/<category>
@@ -109,6 +109,9 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 				l := entryList(kind, e, feeds, settings, blacklistDir)
 				if l == nil {
 					continue
+				}
+				if kind == "ipv6" {
+					l.Stem += "-v6"
 				}
 				use := Use{Name: l.Name, Permit: text(e, "action") == "permit"}
 				if known := byID[l.ID()]; known != nil {
