@@ -80,6 +80,8 @@ sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not ins
 expect = sync_api.expect
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from playwright.sync_api import Locator, Page
 
     from .webui import WebUI
@@ -224,18 +226,9 @@ def test_geoip_feeds_are_not_offered_hold_or_never(
     _shot(page, screenshot_dir, "geoip_choices_mixed")
 
 
-def test_every_feed_of_a_group_shows_its_field_labels(
-    browser_page: Page,
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-    screenshot_dir: Path,
-) -> None:
-    """Each feed shows the labels of its fields, not only the last one (issue #6131).
-
-    Given a stored IPv4 group with two feeds, then both show the same labels, each once;
-    When a feed is added, then all three show them;
-    When the last feed and then the first is deleted, then the feed that is left still shows them, each once.
-    """
+@pytest.fixture
+def two_feed_group(smoke_vm: helpers.SmokeVM) -> Iterator[int]:
+    """The rowid of a stored IPv4 group with the feeds PfbLabelA and PfbLabelB."""
     vm = smoke_vm
     rowid = _free_rowid_ipv4(vm)
     group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
@@ -255,28 +248,86 @@ def test_every_feed_of_a_group_shows_its_field_labels(
     )
     try:
         assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
-        page = browser_page
-        _open(page, webui, _edit_page_url("ipv4", rowid))
-        feeds = _rows(page)
-
-        def assert_labels(count: int) -> None:
-            expect(feeds).to_have_count(count, timeout=JS_TIMEOUT_MS)
-            shown = [feeds.nth(i).locator(".help-block").all_text_contents() for i in range(count)]
-            labels = [text.strip() for text in shown[-1]]
-            assert labels[:4] == ["Format", "State", "Source", "Header/Label"], f"labels of the last feed: {labels}"
-            assert [[text.strip() for text in row] for row in shown] == [labels] * count, f"labels by feed: {shown}"
-
-        _shot(page, screenshot_dir, "feed_labels")
-        assert_labels(2)
-        page.locator("#addrow").click()
-        assert_labels(3)
-        feeds.last.locator("button[id^='deleterow']").click()
-        assert_labels(2)
-        feeds.first.locator("button[id^='deleterow']").click()
-        assert_labels(1)
-        expect(page.locator("#header-0")).to_have_value("PfbLabelB", timeout=JS_TIMEOUT_MS)
+        yield rowid
     finally:
         _del_rowid_ipv4(vm, rowid)
+
+
+def test_every_feed_of_a_group_shows_its_field_labels(
+    browser_page: Page,
+    webui: WebUI,
+    two_feed_group: int,
+    screenshot_dir: Path,
+) -> None:
+    """Each feed shows the labels of its fields, not only the last one (issue #6131).
+
+    Given a stored IPv4 group with two feeds, then both show the same labels, each once;
+    When a feed is added, then all three show them;
+    When the last feed and then the first is deleted, then the feed that is left still shows them, each once.
+    """
+    page = browser_page
+    _open(page, webui, _edit_page_url("ipv4", two_feed_group))
+    feeds = _rows(page)
+
+    def assert_labels(count: int) -> None:
+        expect(feeds).to_have_count(count, timeout=JS_TIMEOUT_MS)
+        shown = [feeds.nth(i).locator(".help-block").all_text_contents() for i in range(count)]
+        labels = [text.strip() for text in shown[-1]]
+        assert labels[:4] == ["Format", "State", "Source", "Header/Label"], f"labels of the last feed: {labels}"
+        assert [[text.strip() for text in row] for row in shown] == [labels] * count, f"labels by feed: {shown}"
+
+    _shot(page, screenshot_dir, "feed_labels")
+    assert_labels(2)
+    page.locator("#addrow").click()
+    assert_labels(3)
+    feeds.last.locator("button[id^='deleterow']").click()
+    assert_labels(2)
+    feeds.first.locator("button[id^='deleterow']").click()
+    assert_labels(1)
+    expect(page.locator("#header-0")).to_have_value("PfbLabelB", timeout=JS_TIMEOUT_MS)
+
+
+@pytest.mark.parametrize("width", [870, 1280, 1920])
+def test_the_fields_of_a_feed_do_not_cover_each_other(
+    browser_page: Page,
+    webui: WebUI,
+    two_feed_group: int,
+    screenshot_dir: Path,
+    width: int,
+) -> None:
+    """On a phone held sideways (870) and wider, no field of a feed covers another or cuts its choice off (#6131)."""
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, _edit_page_url("ipv4", two_feed_group))
+    _shot(page, screenshot_dir, f"feed_fields_{width}")
+    faults = _rows(page).first.evaluate(
+        """row => {
+            const fields = [...row.querySelectorAll('input[type=text], select, button[id^=deleterow]')]
+                .filter(field => field.offsetParent !== null);
+            const boxes = fields.map(field => field.getBoundingClientRect());
+            const faults = [];
+            fields.forEach((field, i) => {
+                for (let j = i + 1; j < fields.length; j++) {
+                    const [a, b] = [boxes[i], boxes[j]];
+                    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
+                            && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) {
+                        faults.push(`${field.id} and ${fields[j].id} overlap`);
+                    }
+                }
+                if (field.tagName === 'SELECT') {
+                    const copy = field.cloneNode(true);
+                    copy.style.cssText = 'position: absolute; width: auto';
+                    field.parentNode.append(copy);
+                    if (copy.offsetWidth > boxes[i].width + 1) {
+                        faults.push(`${field.id} is cut off`);
+                    }
+                    copy.remove();
+                }
+            });
+            return faults.concat(fields.length < 6 ? [`only ${fields.length} fields`] : []);
+        }"""
+    )
+    assert faults == [], f"at {width}px: {faults}"
 
 
 def test_a_stored_geoip_group_is_offered_what_its_feeds_allow(
