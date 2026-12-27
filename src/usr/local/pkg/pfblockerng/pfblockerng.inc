@@ -21018,31 +21018,45 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
 
-	// Formats of the enabled list rows (and enabled continents, which are MaxMind lists too).
-	$formats = array();
+	// What the enabled entries of the enabled groups need (and the enabled continents, which are MaxMind lists too).
+	$kinds = $providers = $reserved = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
-		foreach (array('pfblockernglistsv4', 'pfblockernglistsv6') as $section) {
-			foreach (config_get_path("installedpackages/{$section}/config", array()) as $list) {
-				if (($list['action'] ?? 'Disabled') === 'Disabled') {
+		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
+			$used = array();
+			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $group) {
+				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled'
+				    || !is_array($group['item'] ?? NULL)) {
 					continue;
 				}
-				foreach (($list['row'] ?? array()) as $row) {
-					if (!empty($row['url']) && ($row['state'] ?? '') !== 'Disabled') {
-						$formats[(string) ($row['format'] ?? '')] = TRUE;
+				foreach ($group['item'] as $entry) {
+					$ref = pfb_entry_ref($entry);
+					if ($ref !== '' && ($entry['state'] ?? '') !== 'Disabled') {
+						$kinds[$entry['kind']] = TRUE;
+						if ($entry['kind'] === 'feed') {
+							$used[$ref] = TRUE;
+						} elseif ($entry['kind'] === 'category') {
+							$providers[$entry['provider']] = TRUE;
+						}
 					}
+				}
+			}
+			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
+				if (is_array($feed) && is_string($feed['id'] ?? NULL) && isset($used[$feed['id']]) && is_string($feed['name'] ?? NULL)
+				    && pfb_header_reserved_error($feed['name']) !== '') {
+					$reserved[] = "{$feed['name']} (" . PFB_FEEDS_SECTIONS[$gtype] . ')';
 				}
 			}
 		}
 		foreach (array_keys($pfb['continents'] ?? array()) as $continent) {
 			$action = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0/action', 'Disabled');
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
-				$formats['geoip'] = TRUE;
+				$kinds['country'] = TRUE;
 			}
 		}
 	}
 
 	$maxmind_missing = array();
-	if (isset($formats['geoip'])) {
+	if (isset($kinds['country'])) {
 		if (($pfb['maxmind_key'] ?? '') === '') {
 			$maxmind_missing[] = 'license key';
 		}
@@ -21052,47 +21066,18 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	}
 
 	$blacklist_missing = array();
-	$blacklist         = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
-	$bl_enable         = (string) ($blacklist['blacklist_enable'] ?? '');
-	if ($bl_enable !== '' && $bl_enable !== 'Disable') {
-		$selected  = array_flip(explode(',', (string) ($blacklist['blacklist_selected'] ?? '')));
-		$providers = pfb_blacklist_reg_providers($usage_glob);
-		foreach (($blacklist['item'] ?? array()) as $item) {
-			$xml = is_array($item) ? (string) ($item['xml'] ?? '') : '';
-			if (isset($providers[$xml], $selected[$xml]) && !empty($item['selected'])
-			    && (($item['username'] ?? '') === '' || ($item['password'] ?? '') === '')) {
-				$blacklist_missing[] = $xml;
-			}
-		}
-	}
-
-	// The rows of the enabled groups whose header, stripped as the update pass stripped it, is reserved: the pass skipped them
-	// (issue #1270) and recorded them here (#3453); with the pass gone, they are read from config.xml (issue #3977).
-	$reserved = array();
-	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
-		foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
-			$lists = config_get_path("installedpackages/{$section}/config", array());
-			foreach (is_array($lists) ? $lists : array() as $list) {
-				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
-				    || !is_array($list['row'] ?? NULL)) {
-					continue;
-				}
-				foreach ($list['row'] as $row) {
-					if (empty($row['url'])) {
-						continue;
-					}
-					$header = pfb_normalize_row_header((string) ($row['header'] ?? ''));
-					if ($header['reserved_error'] !== '') {
-						$reserved[] = "{$header['header']} ({$section})";
-					}
-				}
-			}
+	$with_account      = pfb_blacklist_reg_providers($usage_glob);
+	$items             = PfbConfig::readSection('installedpackages/pfblockerngblacklist')['item'] ?? NULL;
+	foreach (is_array($items) ? $items : array() as $item) {
+		$xml = is_array($item) ? (string) ($item['xml'] ?? '') : '';
+		if (isset($with_account[$xml], $providers[$xml]) && (($item['username'] ?? '') === '' || ($item['password'] ?? '') === '')) {
+			$blacklist_missing[] = $xml;
 		}
 	}
 
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
-		'asn_token_missing'   => isset($formats['asn']) && empty($pfb['asn_token']),
+		'asn_token_missing'   => isset($kinds['asn']) && empty($pfb['asn_token']),
 		'top1m_token_missing' => ($pfb['dnsbl_top1m'] ?? NULL) === PfbToggle::On
 					&& is_array(pfb_top1m_active_provider()['auth'] ?? NULL)
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
