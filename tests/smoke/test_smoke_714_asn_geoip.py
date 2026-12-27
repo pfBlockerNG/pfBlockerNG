@@ -81,10 +81,9 @@ _GEOIP_PLACEHOLDER = "127.1.7.7"  # $pfb['ip_ph'] default (pfblockerng.inc:13034
 GEOIP_SEED_ENV = "SMOKE_GEOIP_SEED"
 _GEOIP_SHARE = "/usr/local/share/pfb_core"
 _GEOIP_DIR = f"{_GEOIP_SHARE}/geoip"
-# The three links whose targets name a download generation: unchanged targets prove no download.
+# The two links whose targets name a download generation: unchanged targets prove no download.
 _GEOIP_GENERATION_LINKS = (
     f"{_GEOIP_DIR}/.GeoLite2-Country.tar.gz",
-    f"{_GEOIP_DIR}/.GeoLite2-Country-CSV.zip",
     f"{_GEOIP_DIR}/cc",
 )
 

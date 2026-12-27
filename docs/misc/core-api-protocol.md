@@ -1656,7 +1656,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 - **Old country data** (`country_data_old`, resource `extra/geoip`, issue #5907) is no failure an Update found: Core adds it to the
   answer while pfBlockerNG is on, has the MaxMind Account ID and License Key, and the last successful check of the country data is
-  seven days old or more. Without a recorded check, the file time of the country database or of the country CSVs counts, whichever is older. Nothing is deleted.
+  seven days old or more. Without a recorded check, the file time of the country database counts. Nothing is deleted.
 
 Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
 two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
@@ -3216,7 +3216,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   decoded with the query kept), but in its Basic authorization of eight bytes or more. They are also ordinary words,
   which Core's other lines hold. A secret that a server or a script sends back changed is visible too: cut over two lines, in another letter
   case, or encoded in another way, such as its percent-encoding in lower case.
-- **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
+- **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the database it
   describes, and which no type of the log methods serves there.
 - **An Update waits for the output**, as any service does: while nothing reads it, the Update stands still.
 

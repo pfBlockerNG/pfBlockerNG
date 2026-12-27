@@ -97,7 +97,7 @@ PFB_INC = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 PFB_WWW_DIR = "/usr/local/www/pfblockerng"
 PFCTL = "/sbin/pfctl"
 
-# issue #1219: where Core's GeoIP conversion (extra:dcc) reads its MaxMind-schema CSVs from —
+# issue #1219: where Core's GeoIP conversion (extra:dcc) reads MaxMind's country database from —
 # a purely local conversion, no credential gate.
 GEOIP_SHARE_DIR = "/usr/local/share/pfb_core/geoip"
 
@@ -805,23 +805,18 @@ GEOIP_CONTINENT_PAGES = (
     "pfblockerng_reputation.php",
 )
 
-_GEOIP_CSV_FIXTURES = (
-    "GeoLite2-Country-Locations-en.csv",
-    "GeoLite2-Country-Blocks-IPv4.csv",
-    "GeoLite2-Country-Blocks-IPv6.csv",
-)
 _GEOIP_MMDB_FIXTURE = "GeoLite2-Country.mmdb"
 # issue #1228: 67.43.156.0/24 -> BT in the pinned MaxMind-DB test corpus (see
 # tests/smoke/fixtures/README.md) -- Core's country lookup (GeoLookup).
 _GEOIP_MMDB_PROBE_IP = "67.43.156.1"
 _GEOIP_MMDB_PROBE_CC = "BT"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
-# CSVs (#3977); teardown_geoip_dataset's cleanup.
+# database (#3977); teardown_geoip_dataset's cleanup.
 _GEOIP_CCDIR = "/usr/local/share/pfb_core/geoip/cc"
 
 
 def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
-    """One Core Update that converts the seeded MaxMind CSVs into the country lists, with no download (#3977).
+    """One Core Update that converts the seeded MaxMind database into the country lists, with no download (#3977).
 
     Only Core's extra:dcc step converts, and an Update runs it only when it is due: the smoke box has no MaxMind key, so
     missing data never makes it run. Core is stopped, extra:dcc is dropped from its scheduler state (an Extra that never
@@ -888,14 +883,12 @@ def _convert_geoip_through_core(vm: SmokeVM, *, timeout: float) -> None:
 
 
 def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
-    """Seed the official MaxMind-DB test corpus (CSVs + binary mmdb), then have Core convert it.
+    """Seed the official MaxMind-DB test database, then have Core convert it.
 
-    The fixtures under ``tests/smoke/fixtures/GeoLite2-Country*`` are one consistent
-    MaxMind dataset seeded twice: as CSVs for Core's country conversion and the GeoIP
-    pages the Outpost apply renders from it (:func:`convert_geoip_through_core`), and as the
-    binary `.mmdb` for Core's country lookups, so both the CSV->continent/cc-file half and the
-    mmdb half exercise the SAME corpus. Mirrors :func:`write_local_feed`'s
-    mkdir-then-tee round trip (mkdir first, as its own request, so `tee` keeps stdin free).
+    Core reads ``tests/smoke/fixtures/GeoLite2-Country.mmdb`` for its country lookups, for the country
+    lists and for the GeoIP pages the Outpost apply renders from them (:func:`convert_geoip_through_core`).
+    Mirrors :func:`write_local_feed`'s mkdir-then-tee round trip (mkdir first, as its own request, so `tee` keeps
+    stdin free).
 
     FAILS LOUDLY on a failed conversion Update, a missing generated page, a corrupted mmdb
     transfer, or a failing GeoLookup sanity probe -- never a silent skip that would
@@ -910,22 +903,6 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     )
     if mk.returncode != 0:
         raise RuntimeError(f"seed_geoip_dataset: mkdir {GEOIP_SHARE_DIR} failed: rc={mk.returncode} {mk.stderr!r}")
-
-    for fixture_name in _GEOIP_CSV_FIXTURES:
-        # utf-8 explicitly: the generator writes these as utf-8, and MaxMind country
-        # names carry non-ASCII (Curaçao, Åland) whenever the pinned corpus grows one.
-        contents = (FIXTURES_DIR / fixture_name).read_text(encoding="utf-8")
-        path = f"{GEOIP_SHARE_DIR}/{fixture_name}"
-        result = subprocess.run(
-            vm.ssh_argv("tee", path),
-            input=contents,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"seed_geoip_dataset({path}) failed: rc={result.returncode} {result.stderr!r}")
 
     # The mmdb is binary: NO text=True (an SSH channel is 8-bit clean; a text-mode round
     # trip would corrupt it). Verified below by comparing the on-box byte count.
@@ -973,16 +950,15 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
 def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     """Undo :func:`seed_geoip_dataset`'s on-box footprint (issue #1214).
 
-    Removes the seeded CSV/mmdb fixtures, the derived per-continent/per-ISO-code
+    Removes the seeded database, the derived per-continent/per-ISO-code
     txt files (:data:`_GEOIP_CCDIR`), and the generated GUI pages
     (:data:`GEOIP_CONTINENT_PAGES`) -- restoring the box's natural "no GeoIP
     database" state (none of this is package-shipped; the GeoIP conversion creates it
     all). Plain ``rm``, so a path never seeded/generated this run is not an error;
     wired into :func:`reset_pfb_baseline` so a later module never inherits it.
     """
-    fixture_paths = [f"{GEOIP_SHARE_DIR}/{name}" for name in (*_GEOIP_CSV_FIXTURES, _GEOIP_MMDB_FIXTURE)]
     page_paths = [f"{PFB_WWW_DIR}/{page}" for page in GEOIP_CONTINENT_PAGES]
-    result = vm.ssh("rm", "-f", *fixture_paths, *page_paths, timeout=timeout)
+    result = vm.ssh("rm", "-f", f"{GEOIP_SHARE_DIR}/{_GEOIP_MMDB_FIXTURE}", *page_paths, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"teardown_geoip_dataset: rm -f failed: rc={result.returncode} stderr={result.stderr!r}")
     result = vm.ssh("rm", "-rf", _GEOIP_CCDIR, timeout=timeout)

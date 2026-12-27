@@ -94,7 +94,7 @@ final class ArchiveValidateTest extends TestCase
 			return 0;
 		};
 
-		$file = '/var/db/pfblockerng/GeoLite2-Country-CSV.zip';
+		$file = '/var/db/pfblockerng/top-1m.csv.zip';
 		pfb_validate_archive($file, 'application/zip', $runner);
 
 		$this->assertNotNull($capturedArgv, 'Runner must have been called');

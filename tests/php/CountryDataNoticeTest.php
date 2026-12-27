@@ -52,7 +52,7 @@ final class CountryDataNoticeTest extends TestCase
 	private static function old(array $params = [], int $since = self::SINCE): array
 	{
 		return ['failures' => [
-			['resource' => 'extra/geoip/GeoLite2-Country-CSV.zip', 'stage' => 'download', 'code' => 'http_status', 'since' => self::SINCE],
+			['resource' => 'extra/geoip/GeoLite2-Country.tar.gz', 'stage' => 'download', 'code' => 'http_status', 'since' => self::SINCE],
 			['resource' => 'extra/geoip', 'stage' => 'download', 'code' => 'country_data_old', 'since' => $since] + ($params === [] ? [] : ['params' => $params]),
 		]];
 	}

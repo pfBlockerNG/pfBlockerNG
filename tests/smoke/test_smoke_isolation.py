@@ -24,7 +24,7 @@ Two more (issue #1214), same keystone family:
 * ``test_inject_ip_lists_resets_untouched_family`` — a family absent from an
   ``inject_ip_lists`` call is reset to empty, not left holding a PRIOR call's list group.
 * ``test_reset_pfb_baseline_clears_geoip_dataset`` — ``reset_pfb_baseline`` removes every
-  ``seed_geoip_dataset`` artifact (CSVs, mmdb, generated GUI pages), so a later module never
+  ``seed_geoip_dataset`` artifact (mmdb, generated GUI pages), so a later module never
   reads a fake GeoIP corpus a prior module seeded.
 
 One more (issue #1456), the single-case sibling of the #1214 fix:

@@ -339,7 +339,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         ('id="pfblockerngack"', "Alias", "Show Aggregated Aliases"),
     ),
     # The apply renders these nine continent/category pages and the Reputation page from
-    # Core's conversion of local MaxMind-schema CSVs. The deployed_vm fixture seeds the
+    # Core's conversion of a local MaxMind database. The deployed_vm fixture seeds the
     # corpus and converts it before rendering them.
     # Libya is the corpus's ONLY African country, and it has v6 networks only -- its v4 select
     # renders (0) and its v6 select (1).
@@ -424,8 +424,8 @@ class ExcludedPage:
 
 # Pages NOT in the hermetic Tier-A sweep, with the reason + the Phase-5 access note.
 # issue #1219: the GeoIP continent + Reputation pages moved OUT of this table and INTO
-# PAGE_TABLE above -- the local CSV conversion needs no MaxMind credential or
-# network access, so seeding synthetic CSVs makes them hermetically renderable after all.
+# PAGE_TABLE above -- the local conversion needs no MaxMind credential or
+# network access, so seeding a test database makes them hermetically renderable after all.
 # issue #4053: the DNSBL block-page web server (the last exclusion) is removed.
 EXCLUDED_FROM_TIER_A: tuple[ExcludedPage, ...] = ()
 

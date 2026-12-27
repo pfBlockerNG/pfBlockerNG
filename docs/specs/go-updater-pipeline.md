@@ -124,10 +124,9 @@ The order is today's order (Appendix A), so the parity corpus compares stage by 
    not and whatever became of TOP1M, ASN and the country conversion; a due one that succeeded without asking MaxMind is
    `retry-cap-reached` (#5863). `extra:bl` is `success` when the archives of all selected providers were downloaded or had not changed (a 304, #6101), due or not; a due
    one that ended well without all of them, as when a provider's feed names no file, is `retry-cap-reached` (#5886). Without MaxMind
-   access and without a GeoLite2 CSV there is no country conversion to run or fail.
-   CSVs that the country lists were not made from (the marker `.geoip.unconverted` beside them) are converted by the next due
-   `extra:dcc`, whether or not its downloads succeed, once per run. An `extra:dcc` that is not due converts new CSVs whose database
-   download failed only for a forced download or while the country lists are missing (issue #5899).
+   access and without its country database there is no country conversion to run or fail.
+   A database that the country lists were not made from (the marker `.geoip.unconverted` beside it) is converted by the next due
+   `extra:dcc`, whether or not its downloads succeed, once per run (issue #5899).
 6. **Change detection** per feed of the work list, IPv4, IPv6, DNSBL, groups in config order (`cron.inc:352`).
 7. **Apply-window check** (`cron.inc:443-463`): outside the window the Update ends without building or applying and reports
    pending work, which the Outpost apply records in its pending marker on the next apply request.
@@ -477,6 +476,12 @@ does, so the option keeps its first position and shows its last row. A name is J
 localized Locations file with a row whose first six fields (the id, locale, continent code and name, ISO code and country
 name) are not UTF-8, and a control character in a name is escaped, so every line is a valid resource member. The English
 continent name only names the page, which needs a word. ASN choices come with slice 5c.*
+
+*Amendment 2026-12-27 (issue #291): the country lists and this resource are made from `GeoLite2-Country.mmdb` alone, in one pass over its
+networks. MaxMind's CSV archive is no longer downloaded, and the next country database that is published removes the files of an earlier
+one. The conversion fails, and the previous lists stay, when the database cannot be read whole, has no country, has no names in the
+configured language, or has a name that is not UTF-8 or holds a line break. A country code that is not two capital letters names no
+country.*
 
 *Amendment 2026-11-21 (issue #4034, slice 5c): the ASN choices are the ASN table, `pfblockerng_asn.txt`, which the ASN
 conversion (`go/pfb_core/geoip`, `ASNTable`) writes from IPinfo's `asn.csv` as today's `pfblockerng.sh asn_table` does:
