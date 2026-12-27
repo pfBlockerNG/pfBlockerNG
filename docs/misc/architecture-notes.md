@@ -401,6 +401,8 @@ daemon thread (`kqueue` `EVFILT_VNODE`, mtime-poll fallback) wakes on a generati
 single ref (GIL-atomic → visible to every query thread, no torn read, no dropped queries).
 PHP writes and `fsync`s the raw set in a sibling staging directory, renames it to immutable
 `pfb_py_raw.<xxh128>`, then **atomically replaces the manifest as the sole visibility commit**.
+A folder of that name is used again only when it and its files are root's plain ones; otherwise the set gets
+a free name of the same form, and the cleanup removes the other folder.
 The sentinel flip (next integer) then notifies the watcher. Only a restart of the module's
 host starts the count again. The module reads its starting generation
 **before** it loads the lists, so a flip during its start is built too (#5498). After flipping, PHP **waits
@@ -421,6 +423,8 @@ removes everything except the manifest-referenced generation. Peak temporary dis
 approximately the old raw bytes plus the staged/new raw bytes (about 2× for similar generations),
 plus small per-feed metadata and the manifest. RAM-disk save archives final generations with the
 manifest and excludes stages; legacy fixed `pfb_py_raw/` manifests remain readable during upgrade.
+The archive takes regular files with one name and root's folders. When something in use is not one of these, there is no new
+archive: the last one stays, and the error log names it.
 
 - **Data = swap; config = restart:** feed/cron updates AND the user custom-list edits (alerts
   Lock/Unlock + "add to whitelist" + customlist add/delete, #51) take the no-restart fast path;
