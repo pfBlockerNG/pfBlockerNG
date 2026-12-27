@@ -1977,6 +1977,8 @@ def init_standard(id: int, env: module_env) -> bool:
     userRegexDB: dict[str, Any] = {}
     userAllowRegexDB: dict[str, Any] = {}
     psl_rules = PslRules()
+    top1m_count = 0
+    builtin_log_flag = "0"
     # ADR-07: clear the runtime warn rate-limit on a (re)load so a fresh regex set
     # starts with clean warn bookkeeping.
     _regex_warned.clear()
@@ -2165,9 +2167,6 @@ def init_standard(id: int, env: module_env) -> bool:
             # unbuildable manifest leaves dataDB/zoneDB/whiteDB EMPTY (no fallback);
             # the loud ledger entry opened below signals the failure instead.
             dnsbl_built = False
-            psl_rules = PslRules()
-            top1m_count = 0
-            builtin_log_flag = "0"
             build_result = dnsbl_build_from_manifest(pfb["pfb_py_sources"])
             if build_result is not None:
                 # The freshly-built structures; the snapshot below takes them.
