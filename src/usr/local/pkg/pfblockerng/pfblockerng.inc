@@ -5464,7 +5464,7 @@ function pfb_global() {
 			$pfb['curl_defaults'][CURLOPT_PROXYPORT]	= config_get_path('system/proxyport');
 		}
 		if (!empty(config_get_path('system/proxyuser')) && !empty(config_get_path('system/proxypass'))) {
-			$pfb['curl_defaults'][CURLOPT_PROXYAUTH]	= 'CURLAUTH_ANY | CURLAUTH_ANYSAFE';
+			$pfb['curl_defaults'][CURLOPT_PROXYAUTH]	= CURLAUTH_ANY;
 			$pfb['curl_defaults'][CURLOPT_PROXYUSERPWD]	= config_get_path('system/proxyuser') . ':' . config_get_path('system/proxypass');
 		}
 	}
@@ -26377,7 +26377,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				// pin). With the filter OFF, restore cURL-native following (the
 				// pre-filter behaviour) so the manual revalidation loop is bypassed.
 				curl_setopt($ch, CURLOPT_FOLLOWLOCATION, !$feed_filter);
-				curl_setopt($ch, CURLOPT_MAXREDIRS, $feed_filter ? 0 : PFB_DOWNLOAD_MAXREDIRS);
+				// The limit also counts the request cURL repeats with the system proxy's login, so it is not 0 with the filter on.
+				curl_setopt($ch, CURLOPT_MAXREDIRS, PFB_DOWNLOAD_MAXREDIRS);
 
 				// Capture the response 'Location' header for the manual redirect
 				// follow and the 'ETag' header for ADR-42 conditional-GET.

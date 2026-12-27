@@ -7,6 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/support/HttpFixtureReadiness.php';
+require_once __DIR__ . '/SyncPrereqSeedTrait.php';
 
 /**
  * A feed URL can carry its subscriber's key in the query or in a path segment. The
@@ -22,6 +23,8 @@ require_once __DIR__ . '/support/HttpFixtureReadiness.php';
 #[CoversFunction('pfb_redact_url')]
 final class FeedDownloadSecretsTest extends TestCase
 {
+	use SyncPrereqSeedTrait;
+
 	private const FULL_BODY = 'SECRETS-FEED-BODY';
 	private const KEY       = 'k3y-0f-the-subscr1ber';
 
@@ -108,6 +111,7 @@ final class FeedDownloadSecretsTest extends TestCase
 	/**
 	 * Routes: every non-readiness request is logged as "<uri> referer=<Referer header>".
 	 *  /start  302 -> /final        /final  a complete 200
+	 *  /login  a proxy that asks for a login: 407 without user "feeds", password "p:w", else as /final
 	 * A proxied request arrives with an absolute URI, so it is logged as such.
 	 */
 	private function startServer(): void
@@ -125,6 +129,13 @@ header('Content-Type: text/plain');
 if (str_starts_with(parse_url($uri, PHP_URL_PATH) ?? '', '/start')) {
 	http_response_code(302);
 	header('Location: /final');
+	return;
+}
+if (str_starts_with(parse_url($uri, PHP_URL_PATH) ?? '', '/login')
+    && ($_SERVER['HTTP_PROXY_AUTHORIZATION'] ?? '') !== 'Basic ' . base64_encode('feeds:p:w')) {
+	http_response_code(407);
+	header('Proxy-Authenticate: Basic realm="proxy"');
+	echo 'login required';
 	return;
 }
 $full = (string) getenv('FULL_BODY');
@@ -318,6 +329,45 @@ PHP;
 		$this->assertTrue($result->success, 'log was: ' . $this->logText());
 		$this->assertCount(1, $this->requests());
 		$this->assertStringStartsWith("http://localhost:{$this->port}/final", $this->requests()[0], 'the request went through the proxy');
+	}
+
+	/** @return array<string, array{string, bool}> the stored proxy password, whether the feed is downloaded */
+	public static function proxyLogins(): array
+	{
+		return ['right password' => ['p:w', TRUE], 'wrong password' => ['other', FALSE]];
+	}
+
+	/**
+	 * R10. Given a system proxy that asks for a login, with a user name and password in System > Advanced > Miscellaneous,
+	 * then the download sends that login: the feed arrives whole with the right one and not at all with a wrong one.
+	 */
+	#[DataProvider('proxyLogins')]
+	public function test_R10_the_system_proxys_login_is_sent(string $password, bool $downloaded): void
+	{
+		$pfb = $GLOBALS['pfb'];
+		$this->seedSyncPrereqs();
+		config_set_path('system/proxyurl', '127.0.0.1');
+		config_set_path('system/proxyport', (string) $this->port);
+		config_set_path('system/proxyuser', 'feeds');
+		config_set_path('system/proxypass', $password);
+		$GLOBALS['pfb']['folder_array'] = [];
+		try {
+			pfb_global();
+			$defaults = $GLOBALS['pfb']['curl_defaults'];
+		} finally {
+			$GLOBALS['pfb'] = $pfb;
+		}
+		$GLOBALS['pfb']['curl_defaults'] = $defaults;
+
+		$result = $this->fetch("http://secrets-feed.example:{$this->port}/login");
+
+		$this->assertSame($downloaded, $result->success, 'log was: ' . $this->logText());
+		if ($downloaded) {
+			$this->assertSame(self::FULL_BODY, rtrim((string) file_get_contents("{$this->workdir}/feed.orig")),
+				'the list alone, without the answer that asked for the login');
+			$this->assertCount(2, $this->requests(), 'the request the proxy asks for a login, then the same one with it');
+			$this->assertStringNotContainsString('cURL Error', $this->logText(), 'the login is no failed attempt that waits for a retry');
+		}
 	}
 
 	/** R8. With Block Private-Address off nothing is unchecked, so no proxy notice is raised. */
