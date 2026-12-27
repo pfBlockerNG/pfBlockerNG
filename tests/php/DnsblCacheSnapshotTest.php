@@ -57,7 +57,8 @@ final class DnsblCacheSnapshotTest extends TestCase
 		$source = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.sh';
 		$body = "#!/bin/sh\nPFB_SOURCED=1\n. " . escapeshellarg($source) . "\n";
 		foreach (['pathtar' => $tar, 'pfbchroot' => "{$this->dir}/chroot", 'pfbpkgdir' => "{$this->dir}/pkg",
-			'pfbdb' => "{$this->dir}/db", 'dnsblarchive' => $GLOBALS['pfb']['dnsblarchive']] as $name => $value) {
+			'pfbdb' => "{$this->dir}/db", 'dnsblarchive' => $GLOBALS['pfb']['dnsblarchive'],
+			'pfbowner' => (string) posix_geteuid()] as $name => $value) {
 			$body .= $name . '=' . escapeshellarg($value) . "\n";
 		}
 		$body .= 'dnsbl_cache "$2"' . "\n";

@@ -19229,6 +19229,27 @@ function pfb_unbound_py_generation_matches(string $dir, array $metadata): bool {
 	return TRUE;
 }
 
+// $path is of $type (S_IFDIR or S_IFREG, no link) and this process's user's. A list can have a second name (a feed that waits).
+function pfb_unbound_py_raw_own(string $path, int $type, callable $lstat): bool {
+	clearstatcache(TRUE, $path);
+	$stat = $lstat($path);
+	return $stat !== FALSE && ($stat['mode'] & 0170000) === $type && $stat['uid'] === posix_geteuid();
+}
+
+// $dir is a folder of this process's user, and all in it are this user's regular files.
+function pfb_unbound_py_generation_own(string $dir, callable $lstat): bool {
+	$entries = pfb_unbound_py_raw_own($dir, 0040000, $lstat) ? @scandir($dir) : FALSE;
+	if ($entries === FALSE) {
+		return FALSE;
+	}
+	foreach (array_diff($entries, array('.', '..')) as $entry) {
+		if (!pfb_unbound_py_raw_own("{$dir}/{$entry}", 0100000, $lstat)) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 // The manifest's config values that come from the DNSBL settings alone.
 function pfb_unbound_py_manifest_settings(): array {
 	global $pfb;
@@ -19358,6 +19379,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		return FALSE;
 	};
 
+	$raw_lstat = $publication_ops['raw_lstat'] ?? static fn($path) => @lstat($path);
 	$manifest_feeds = array();
 	$raw_metadata = array();
 	foreach ($feeds as $feed) {
@@ -19501,7 +19523,8 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 				unset($raw_metadata[$header]);
 				continue;
 			}
-			if (!@unlink($staged) || (!@link($last_path, $staged) && !@copy($last_path, $staged))) {
+			$linked = @unlink($staged) && pfb_unbound_py_raw_own($last_path, 0100000, $raw_lstat) && @link($last_path, $staged);
+			if (!$linked && !@copy($last_path, $staged)) {
 				return $abort_generation('last list');
 			}
 			$hash = @hash_file('xxh128', $staged);
@@ -19525,7 +19548,14 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	$generation_base = "{$raw_base}.{$generation_digest}";
 	$generation_dir = "{$raw_parent}/{$generation_base}";
 	$generation_created = FALSE;
-	if (file_exists($generation_dir) || is_link($generation_dir)) {
+	$generation_there = file_exists($generation_dir) || is_link($generation_dir);
+	if ($generation_there && !pfb_unbound_py_generation_own($generation_dir, $raw_lstat)) {
+		// Not changed, because the manifest in use can name it: these lists get a free name, and the cleanup removes it.
+		$generation_base = "{$raw_base}.{$stage_digest}";
+		$generation_dir = "{$raw_parent}/{$generation_base}";
+		$generation_there = FALSE;
+	}
+	if ($generation_there) {
 		if (!pfb_unbound_py_generation_matches($generation_dir, $raw_metadata)) {
 			return $abort_generation('generation collision');
 		}
