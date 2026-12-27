@@ -996,4 +996,24 @@ final class PfbSimulatorTest extends TestCase
 		$sim = $this->simulate($core, [], ['sim_client' => '']);
 		$this->assertStringContainsString('Baseline alone', pfb_simulator_report($sim));
 	}
+
+	/** Blocked, alert, error, and unknown steps auto-open Details; pass and skipped steps stay collapsed. */
+	public function testAutoOpenDetailsMatchesStepStatus(): void
+	{
+		$sim = $this->simulate(self::answer([
+			['id' => 'clients', 'status' => 'pass', 'code' => 'policies', 'details' => ['user' => 'Kim', 'policies' => ['group-policy.dnsbl.baseline']]],
+			['id' => 'layers', 'status' => 'alert', 'code' => 'idn_alert', 'details' => [['policy' => '', 'alert' => ['entry' => 'a', 'group' => 'G', 'feed' => 'F']]]],
+			['id' => 'resolution', 'status' => 'error', 'code' => 'rcode', 'details' => ['rcode' => 'SERVFAIL', 'exchanges' => [['name' => 'ads.example', 'route' => 'unbound', 'rcode' => 'SERVFAIL']]]],
+			['id' => 'cname', 'status' => 'skipped', 'code' => 'no_cname', 'details' => [['policy' => '']]],
+			['id' => 'answer', 'status' => 'unknown', 'code' => 'unknown', 'params' => ['because' => 'resolution'], 'details' => ['records' => [['name' => 'ads.example', 'type' => 'A', 'data' => '198.51.100.7']]]],
+			self::lists(['198.51.100.7' => ['pass', 'no_match']]),
+		]), [self::firewall(2)]);
+		$html = pfb_simulator_html($sim);
+		foreach (['alert', 'error', 'unknown', 'blocked'] as $openStatus) {
+			$this->assertMatchesRegularExpression('/pfb-sim-step--' . $openStatus . '".*?<details open>/', $html, $openStatus);
+		}
+		foreach (['pass', 'skipped'] as $closedStatus) {
+			$this->assertMatchesRegularExpression('/pfb-sim-step--' . $closedStatus . '".*?<details><summary>/', $html, $closedStatus);
+		}
+	}
 }
