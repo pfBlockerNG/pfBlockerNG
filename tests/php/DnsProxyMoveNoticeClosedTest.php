@@ -6,6 +6,7 @@ require_once __DIR__ . '/DnsProxyCertificateFixtures.php';
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -159,6 +160,34 @@ final class DnsProxyMoveNoticeClosedTest extends TestCase
 
 		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'premise: pfB-DNS wants Unbound mode');
 		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	/** @return array<string, array{0: bool, 1: list<string>}> */
+	public static function removals(): array
+	{
+		return ['the script is removed' => [TRUE, []], 'config.xml refuses the write' => [FALSE, [PFB_DNS_MOVE_NOTICE]]];
+	}
+
+	/**
+	 * issue #6181: the notice that the next Update removes the package's own script goes with that script. Left standing, it would ask for
+	 * an Update that has run, and keep the startup check from reporting why pfB-DNS does not serve now.
+	 *
+	 * @param list<string> $notices
+	 */
+	#[DataProvider('removals')]
+	public function testTheApplyThatRemovesThePackagesOwnScriptClosesItsNotice(bool $written, array $notices): void
+	{
+		// Given an upgraded box whose Resolver still names the module, and the refused move's notice
+		$GLOBALS['config']['unbound'] = self::originalResolver() + ['python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound'];
+		$this->setProxy(TRUE);
+		$this->assertNull(pfb_dns_resolver_takeover());
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'), 'premise: the notice stands');
+		$GLOBALS['pfb_test_write_config_result'] = $written ? NULL : -1;
+
+		// When the apply runs
+		pfb_unbound_python('enabled');
+
+		$this->assertSame($notices, array_values(array_intersect(array_column($GLOBALS['pfb_test_file_notices'], 'id'), [PFB_DNS_MOVE_NOTICE])));
 	}
 
 	/** Issue #4450: pfB-DNS's logs are Core's, which creates them in its own folder; the apply creates none of them. */

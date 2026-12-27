@@ -154,6 +154,40 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertSame([], $this->notices());
 	}
 
+	/** @return array<string, array{0: string, 1: bool}> */
+	public static function pythonScripts(): array
+	{
+		return ['the DNSBL module of an earlier version' => ['pfb_unbound', TRUE], 'its upstream observer' => [PFB_DNS_PROXY_OBSERVER, TRUE],
+			'a script of the admin' => ['my_script', FALSE]];
+	}
+
+	/**
+	 * issue #6181: right after an upgrade the package's own script is still in the Resolver, and the next Update removes it. The notice
+	 * says so, and what to do should that Update not come; it does not send the admin to the Resolver to turn off what may still block.
+	 */
+	#[DataProvider('pythonScripts')]
+	public function testAPythonModuleKeepsTheResolverOnItsPortAndTheNoticeSaysWhoTurnsItOff(string $script, bool $ours): void
+	{
+		PfbConfig::writeSystem('dnsbl/pfb_dnsbl', PfbToggle::On);
+		config_set_path('unbound/python', '');
+		config_set_path('unbound/python_script', $script);
+
+		$why = (string) pfb_core_unbound('move');
+
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], 'the Resolver is not regenerated');
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], $this->notices());
+		$notice = $this->notices('notice')[0];
+		$this->assertStringContainsString($why, $notice);
+		// Each upgrade files the package's own, for as long as its Update runs: that one is not mailed
+		$this->assertSame([$ours], $this->notices('local_only'));
+		$this->assertSame([$ours ? '/pfblockerng/pfblockerng_update.php' : '/services_unbound.php'], $this->notices('url'));
+		foreach (['the next Update removes' => $ours, 'pfB-DNS may not serve and DNSBL may not block' => $ours,
+		    'If this notice stays, run an Update in Firewall > pfBlockerNG > Update' => $ours, 'turn the Python Module off' => !$ours,
+		    'Services > DNS Resolver' => !$ours] as $text => $said) {
+			$this->assertSame($said, str_contains($notice, $text), "{$text}: {$notice}");
+		}
+	}
+
 	public function testAServiceTheAdminStoppedLeavesANoticeUntilItServesAgain(): void
 	{
 		// Given pfB-DNS on and Unbound moved
