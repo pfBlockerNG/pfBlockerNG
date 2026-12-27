@@ -20,9 +20,8 @@ const (
 	maxACLDepth = 100  // nested includes; a self-including config stops here (Unbound stops at its open-file limit)
 	maxACLFiles = 4096 // files read for one config, so that a glob cycle cannot fan out without end
 
-	// maxACLBytes is what one load reads, the config and its includes together. The large ones are an admin's own block
-	// lists: at 60 bytes a row this is over 4 million rows. pfSense's host, lease and OpenVPN client files hold a few
-	// short rows a client, so even maxACLFiles of them stay far below it.
+	// maxACLBytes is what one load reads, the config and its includes together. The host, lease and OpenVPN client files
+	// pfSense includes hold a few short rows a client, so even maxACLFiles of them stay far below it.
 	maxACLBytes = 256 << 20
 )
 

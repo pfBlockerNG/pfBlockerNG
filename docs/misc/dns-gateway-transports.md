@@ -305,8 +305,8 @@ up, not listed, so `.` and `..` work below a wildcard and its parent need only b
 matches a name that begins with a dot only where the component begins with one, escaped (`\.`) or not, and such a component
 also matches `.` and `..`, as in glob(3): `acl.d/.*/rows.conf` reads `acl.d/./rows.conf`, `acl.d/../rows.conf` and the dot-directories of
 `acl.d`, and a last component `.*` names the directories `.` and `..`, so the load fails, as Unbound will not start on it.
-The matches are read in the order of their whole paths. Any other error opening a file, which can be transient, is retried and
-logged every second. After a good load the gateway keeps its last good rules through such a
+The matches are read in the order of their whole paths. Any other error opening a file, which can be transient (a socket gives one
+too), is retried and logged every second. After a good load the gateway keeps its last good rules through such a
 failure; before the first good load it forwards everything. Any file, glob match or `directory:` that changes is picked
 up within a second, and new rows go into force a second later unless a file that counts is still changing.
 
