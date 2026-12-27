@@ -269,7 +269,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         return f"{made}\n{counts()}\n{_sh(vm, LISTING)}"
 
     def due_list() -> str:
-        """An Update cannot open the groups' database: a list that is due comes with the next check."""
+        """An Update cannot open the groups' database: a list that is due comes with the next Update."""
         new = h.unique_domain("statsnew")  # asked once, at the end: Unbound keeps what it has answered
         update()
         loaded = "cat /var/unbound/pfb_py_count"
@@ -277,13 +277,15 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         made = php(CUT_OFF)
         h.write_local_feed(vm, "stats_databases.txt", f"{listed}\n{new}\n")
         h.force_dnsbl_refetch(vm, "smokestats")
-        held = vm.ssh(h.PHP_BIN, h.PFB_CLI, "pfb_trigger", "scope=dnsbl", "force=false", "trigger=cron", timeout=300.0)
+        # What a check starts for a waiting Update; a whole check would look at the feed's own schedule as well.
+        trigger = (h.PHP_BIN, h.PFB_CLI, "pfb_trigger", "scope=dnsbl", "force=false", "trigger=cron")
+        held = vm.ssh(*trigger, timeout=300.0)
         made += f"\nheld rc={held.returncode} {_sh(vm, f'{loaded}; cat /var/unbound/pfb_dnsbl.reload; ls {GROUPS}*')}"
         start()  # the module undoes the transaction when it opens its database
-        made += f"\n--- the next check\n{_sh(vm, f'ls {GROUPS}*')}"
-        vm.ssh(h.PHP_BIN, h.PFB_CLI, "tick", timeout=300.0)
+        made += f"\n--- the next Update\n{_sh(vm, f'ls {GROUPS}*')}"
+        vm.ssh(*trigger, timeout=300.0)
         try:
-            h.wait_until(lambda: _sh(vm, loaded) != before, timeout=150.0, interval=3.0)
+            h.wait_until(lambda: _sh(vm, loaded) != before, timeout=60.0, interval=3.0)
         except RuntimeError:
             pass  # the answer below says it
         answer = h.dns_probe(vm, new, "A")
@@ -415,10 +417,10 @@ def test_clear_resets_the_counter_and_records_the_time(seen: dict[str, str]) -> 
     assert re.search(r'before=[1-9]\d* after=0 when="\d{4}-', seen["clear"]), seen["clear"]
 
 
-def test_a_due_list_waits_for_the_next_check_only(seen: dict[str, str]) -> None:
+def test_a_due_list_waits_for_the_next_update_only(seen: dict[str, str]) -> None:
     got = seen["due list"]
     assert "RAISED" not in got and "journal=read by SQLite" in got, got
-    held, _, after = got.partition("--- the next check\n")
+    held, _, after = got.partition("--- the next Update\n")
     assert "held rc=1" in held and "accounting" in held and f"{GROUPS}-journal" in held, got
     assert f"{GROUPS}-journal" not in after, got
     assert "blocked=True" in after and "Rebuilding" not in after, got
