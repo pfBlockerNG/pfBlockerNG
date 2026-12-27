@@ -560,14 +560,14 @@ def two_feed_group(request: pytest.FixtureRequest, smoke_vm: SmokeVM) -> Iterato
 
     vm = smoke_vm
     gtype: str = request.param
-    root = {"ipv4": CFG_IPV4, "dnsbl": CFG_DNSBL}[gtype]
+    root, catalog_id = {"ipv4": (CFG_IPV4, "abuse_feodo_c2"), "dnsbl": (CFG_DNSBL, "easylist")}[gtype]
     rowid = _free_rowid(vm, root)
     group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
     feed = {"format": "auto", "state": "Disabled", "url": "https://lists.example/a"}
     rows = ", ".join(
         helpers._php_kv_array(row)
         for row in (
-            feed | {"header": "PfbLabelA", "catalog_feed": "abuse_feodo_c2"},
+            feed | {"header": "PfbLabelA", "catalog_feed": catalog_id},
             feed | {"header": "PfbLabelB"},
         )
     )

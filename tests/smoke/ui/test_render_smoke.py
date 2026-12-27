@@ -741,7 +741,14 @@ def test_every_feed_of_a_group_renders_its_field_labels(webui: WebUI, two_feed_g
     first, second = resp.text.index('name="url-0"'), resp.text.index('name="url-1"')
     feeds = {"first": resp.text[first:second], "last": resp.text[second:]}
     for feed, body in feeds.items():
-        for label in ("Source", "Header/Label", "Credentials", "Pre-process Script", "Post-process Script"):
+        for label in (
+            "Source",
+            "Header/Label",
+            "Credentials",
+            "Authentication",
+            "Pre-process Script",
+            "Post-process Script",
+        ):
             assert re.search(rf'class="help-block">\s*{label}\s*<', body), (
                 f"{path}: expected the {feed} feed to show the label {label!r}, actual: it does not"
             )
