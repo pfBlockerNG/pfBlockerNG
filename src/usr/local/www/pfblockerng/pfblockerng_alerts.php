@@ -2737,7 +2737,7 @@ function convert_dnsbl_log($mode, $fields) {
 		$supp_dom   = '';
 		$ex_dom     = '';
 	}
-	$alert_dom .= '&nbsp;' . pfb_simulator_link($fields[2], $fields[3], array('qtype' => $fields[10] ?? ''));
+	$alert_dom .= '&nbsp;' . pfb_simulator_link($fields[2], $fields[3], array('time' => $fields[1], 'qtype' => $fields[10] ?? ''));
 
 	if ($mode != 'Unified') {
 		print ("<tr>
@@ -2908,7 +2908,7 @@ function convert_dns_reply_log($mode, $fields) {
 		if (!empty($ex_dom)) {
 			$icons .= "&nbsp;{$ex_dom}";
 		}
-		$icons .= '&nbsp;' . pfb_simulator_link($fields[6], $fields[7], array('qtype' => $fields[3]));
+		$icons .= '&nbsp;' . pfb_simulator_link($fields[6], $fields[7], array('time' => $fields[1], 'qtype' => $fields[3]));
 	}
 
 	// Timestamp / Type / Orig Type / Final Type / SRC IP / GeoIP printed verbatim
@@ -3431,7 +3431,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			$dst_icons	= "{$alert_ip}";
 		}
 	}
-	$sim_icon = '&nbsp;' . pfb_simulator_link($fields[8], $fields[7], array('direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1],
+	$sim_icon = '&nbsp;' . pfb_simulator_link($fields[8], $fields[7], array('time' => $fields[99], 'direction' => $fields[11], 'proto' => $fields[6], 'port' => $fields[10], 'interface' => $fields[1],
 		'detail' => $fields[9]));
 	if ($fields[11] == 'in') {
 		$src_icons .= $sim_icon;

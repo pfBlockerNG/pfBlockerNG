@@ -36,7 +36,7 @@ const PFB_SIMULATOR_QTYPES = ['A', 'AAAA'];
 const PFB_SIMULATOR_CONNECTS = ['', 'A', 'AAAA', 'ANY', 'CNAME', 'HTTPS', 'SVCB'];
 
 /** The fields that a link of Reports fills in; pfb_simulator_prefill() takes no other. */
-const PFB_SIMULATOR_LINKED = ['target', 'client', 'direction', 'qtype', 'proto', 'port', 'interface'];
+const PFB_SIMULATOR_LINKED = ['target', 'client', 'direction', 'qtype', 'proto', 'port', 'interface', 'time'];
 
 /** Localized protocol choices for the Traffic Simulator form and summaries. @return array<string, string> */
 function pfb_simulator_protocols(): array {
@@ -73,8 +73,9 @@ function pfb_simulator_status_label(string $status): array {
  * The icon of a row of Reports that opens the simulator with the row's values, or '' for traffic that it does not simulate: what opens no
  * connection, a packet whose port is not known, or a name that the form would read as another target.
  *
- * @param array{qtype?: string, direction?: string, proto?: string, port?: string, interface?: string, detail?: string} $row as logged: the query
- *   type, or the direction, the protocol, the target's port and the device of a connection, and what the firewall says of an ICMP message
+ * @param array{time?: string, qtype?: string, direction?: string, proto?: string, port?: string, interface?: string, detail?: string} $row as logged:
+ *   the time, and the query type, or the direction, the protocol, the target's port and the device of a connection, and what the firewall says of an
+ *   ICMP message
  */
 function pfb_simulator_link(string $target, string $client, array $row = []): string {
 	$fields = ['target' => $target, 'client' => $client];
@@ -99,6 +100,9 @@ function pfb_simulator_link(string $target, string $client, array $row = []): st
 			$fields['port'] = $row['port'];
 		}
 		$fields['interface'] = $row['interface'] ?? '';
+	}
+	if (preg_match('/^(\d{4}-\d\d-\d\d) (\d\d:\d\d):\d\d$/D', $row['time'] ?? '', $at) === 1) {
+		$fields['time'] = "{$at[1]}T{$at[2]}"; // the form takes minutes
 	}
 	$query = http_build_query(array_combine(array_map(static fn (string $name): string => "sim_{$name}", array_keys($fields)), $fields));
 	return '<a class="fa-solid fa-route icon-pointer" title="' . htmlspecialchars(pfb_text('diagnostics.simulator.report_link.title'), ENT_QUOTES) . '" target="_blank" rel="noopener noreferrer"'

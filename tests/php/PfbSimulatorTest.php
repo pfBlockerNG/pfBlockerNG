@@ -412,6 +412,10 @@ final class PfbSimulatorTest extends TestCase
 			'a name' => [['a.example', '192.0.2.8', ['qtype' => 'AAAA']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'AAAA']],
 			'a name asked for a service, which has no address itself' => [['_ldap._tcp.example', '192.0.2.8', ['qtype' => 'SRV']], NULL],
 			'an address looked up' => [['8.2.0.192.in-addr.arpa', '192.0.2.8', ['qtype' => 'PTR']], NULL],
+			'the time it was asked, to the minute' => [['a.example', '192.0.2.8', ['qtype' => 'A', 'time' => '2026-12-27 14:37:40']],
+				['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'A', 'sim_time' => '2026-12-27T14:37']],
+			'a time that is none' => [['a.example', '192.0.2.8', ['qtype' => 'A', 'time' => 'Dec 27 14:37:40']],
+				['sim_target' => 'a.example', 'sim_client' => '192.0.2.8', 'sim_qtype' => 'A']],
 			'an old row without a type' => [['a.example', '192.0.2.8', ['qtype' => '']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8']],
 			'a type that the form does not have' => [['a.example', '192.0.2.8', ['qtype' => 'HTTPS']], ['sim_target' => 'a.example', 'sim_client' => '192.0.2.8']],
 			'a hostile name' => [['a"><b>&sim_client=x.example', '192.0.2.8', ['qtype' => 'A']], NULL],
@@ -491,18 +495,18 @@ final class PfbSimulatorTest extends TestCase
 		// CrowdSec's table: a row that is shown as it was logged, so Core is not asked
 		$ip = static fn (string $action, string $dir): array => ['2026-11-21 10:00:00', '177400401', 'igb0', 'WAN', $action, 4, '6', 'TCP-S', '203.0.113.50', '192.0.2.8',
 			'51234', '22', $dir, 'Unk', 'crowdsec_v4', 'Unknown', 'CrowdSec', 'Unknown', 'Unknown', 'Unknown', '', ''];
-		$in = 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=in&sim_proto=tcp&sim_port=22&sim_interface=igb0';
+		$in = 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=in&sim_proto=tcp&sim_port=22&sim_interface=igb0&sim_time=2026-11-21T10%3A00';
 		$dnsbl = ['DNSBL-python', '2026-01-01 00:00:00', 'www.a.example', '192.0.2.8', 'Python', 'DNSBL_TLD', 'Group', 'a.example', 'Feed', '0', 'AAAA'];
 		$reply = static fn (string $type, string $name): array => ['DNS-reply', '2026-01-01 00:00:00', 'reply', $type, 'A', '60', $name, '192.0.2.8', '198.51.100.7', 'US'];
 		return [
 			'a block of what came in' => ['convert_ip_log', $ip('block', 'in'), $in],
 			'a permit' => ['convert_ip_log', $ip('pass', 'in'), $in],
 			'a match' => ['convert_ip_log', $ip('match', 'in'), $in],
-			'a block of what went out' => ['convert_ip_log', $ip('block', 'out'), 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=out&sim_proto=tcp&sim_port=22&sim_interface=igb0'],
+			'a block of what went out' => ['convert_ip_log', $ip('block', 'out'), 'sim_target=192.0.2.8&sim_client=203.0.113.50&sim_direction=out&sim_proto=tcp&sim_port=22&sim_interface=igb0&sim_time=2026-11-21T10%3A00'],
 			'the answer to a ping' => ['convert_ip_log', array_replace($ip('block', 'in'), [7 => 'ICMP', 10 => 'reply', 11 => '77']), NULL],
-			'DNSBL: the name asked, not the one listed' => ['convert_dnsbl_log', $dnsbl, 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=AAAA'],
-			'an upstream block' => ['convert_dnsbl_log', array_replace($dnsbl, [5 => 'Upstream_Block', 10 => 'A']), 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=A'],
-			'a DNS reply' => ['convert_dns_reply_log', $reply('A', 'a.example'), 'sim_target=a.example&sim_client=192.0.2.8&sim_qtype=A'],
+			'DNSBL: the name asked, not the one listed' => ['convert_dnsbl_log', $dnsbl, 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=AAAA&sim_time=2026-01-01T00%3A00'],
+			'an upstream block' => ['convert_dnsbl_log', array_replace($dnsbl, [5 => 'Upstream_Block', 10 => 'A']), 'sim_target=www.a.example&sim_client=192.0.2.8&sim_qtype=A&sim_time=2026-01-01T00%3A00'],
+			'a DNS reply' => ['convert_dns_reply_log', $reply('A', 'a.example'), 'sim_target=a.example&sim_client=192.0.2.8&sim_qtype=A&sim_time=2026-01-01T00%3A00'],
 			'an address looked up' => ['convert_dns_reply_log', $reply('PTR', '7.100.51.198.in-addr.arpa'), NULL],
 			'a control command' => ['convert_dns_reply_log', $reply('TXT', 'python_control.disable'), NULL],
 		];

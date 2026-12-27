@@ -245,10 +245,10 @@ def _value(page: str, field: str) -> str:
 
 @pytest.mark.ui_e2e
 def test_a_row_of_reports_opens_the_simulator_with_its_values(webui: WebUI, names: Names, rows: Rows) -> None:
-    fields = ("target", "client", "direction", "qtype", "proto", "port", "interface")
+    fields = ("target", "client", "direction", "qtype", "proto", "port", "interface", "time")
     want = {
-        f"sim_target={rows.asked}&": (rows.asked, CLIENT_LAN_IP, "out", "AAAA", "tcp", "", ""),
-        f"sim_target={rows.wan_ip}&": (rows.wan_ip, BLOCKED_IP, "in", "A", "tcp", "22", "wan"),
+        f"sim_target={rows.asked}&": (rows.asked, CLIENT_LAN_IP, "out", "AAAA", "tcp", "", "", "2026-12-26T10:00"),
+        f"sim_target={rows.wan_ip}&": (rows.wan_ip, BLOCKED_IP, "in", "A", "tcp", "22", "wan", "2026-12-26T10:00"),
     }
     for view in ("alert", "unified"):
         reports = webui.get(f"{REPORTS}?view={view}").text
