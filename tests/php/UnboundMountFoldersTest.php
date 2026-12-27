@@ -108,14 +108,13 @@ final class UnboundMountFoldersTest extends TestCase
 	public static function linkedFolders(): array
 	{
 		return [
-			'lib'      => ['lib', 'lib'],
 			'dev'      => ['dev', 'dev'],
 			'a parent' => ['var', 'var/log/pfblockerng'],
 			'GeoIP'    => ['usr/local/share/GeoIP', 'usr/local/share/GeoIP'],
 		];
 	}
 
-	/** Without these four the Resolver starts. A mount somewhere else would cover the folder that is there. */
+	/** Without these three the Resolver starts. A mount somewhere else would cover the folder that is there. */
 	#[DataProvider('linkedFolders')]
 	public function testTheHookDoesNotMountOnAFolderSomewhereElse(string $link, string $folder): void
 	{
@@ -126,10 +125,25 @@ final class UnboundMountFoldersTest extends TestCase
 		$log = $this->runHook();
 
 		$others = array_values(array_diff(self::HOOK_FOLDERS, [$folder]));
-		$this->assertSame(array_map(static fn (string $f): string => "mount {$f}", $others), $this->calls(), 'the other three are mounted');
+		$this->assertSame(array_map(static fn (string $f): string => "mount {$f}", $others), $this->calls(), 'the others are mounted');
 		$this->assertCount(1, $log);
 		$this->assertStringContainsString("/{$folder}", $log[0]);
 		$this->assertStringContainsString('not at its own place', $log[0]);
+	}
+
+	/** The DNSBL module does not load without lib, and then the Resolver does not start. */
+	public function testTheHookMountsLibWhereverItsFolderIs(): void
+	{
+		$this->makeFolders();
+		rmdir("{$this->chroot}/lib");
+		symlink("{$this->dir}/outside", "{$this->chroot}/lib");
+
+		$log = $this->runHook();
+
+		$this->assertSame(array_map(static fn (string $f): string => "mount {$f}", self::HOOK_FOLDERS), $this->calls());
+		$this->assertCount(1, $log);
+		$this->assertStringContainsString("{$this->chroot}/lib is not at its own place", $log[0]);
+		$this->assertStringNotContainsString('Not mounted', $log[0]);
 	}
 
 	public function testTheHookMountsWhenAParentOfTheResolversFolderIsALink(): void
