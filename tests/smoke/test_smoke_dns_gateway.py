@@ -1629,6 +1629,8 @@ def test_a_resolver_deny_row_gets_no_answer_on_every_transport(gw: Gateway, gate
         _wait_udp(gw, names.deny_poll, _no_answer, "no answer")
         _expect_everywhere("deny row", _ask_all(gw, names.denied), _no_answer, "no answer")
         _assert_no_rows_for(gw, names.deny_barrier, names.denied, alive=names.alive)
+    # The next test asks at once, and the gateway serves new rows only up to two seconds after they are written.
+    _wait_udp(gw, names.deny_poll, h.is_vip, "the VIP again")
 
 
 @pytest.mark.timeout(900)
