@@ -191,6 +191,7 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertNotSame([], $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre',
 			'pfb_els_cur_script' => 'ip_pre_pfB_AWS_EU.star', 'pfb_els_content' => "edited\n"])['errors']);
 		$this->assertFalse(pfb_list_script_delete('ip_pre_pfB_AWS_EU.star', 'ip_pre', $this->core));
+		$this->assertSame([], array_intersect($this->core->methods(), ['SaveListScript', 'DeleteListScript']), 'the page itself refuses, before Core');
 
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'pfB_AWS_EU',
 			'pfb_els_new_lang' => 'star']);
@@ -207,6 +208,16 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertStringContainsString('Core says invalid_argument', implode(' ', $state['errors']), 'a reserved name no built-in has: why Core refuses it');
 		$this->assertArrayNotHasKey('ip_pre_pfb_mine.star', $this->stored());
 		$this->assertArrayHasKey('ip_pre_AWS_EU.sh', $this->stored());
+	}
+
+	/** The page opens a shipped script to read only, also when Core stopped answering while it was open (issue #6132). */
+	public function testAShippedScriptIsKnownWithoutCore(): void
+	{
+		foreach ([['ip_pre_pfB_AWS_EU.star', ['ip_pre_pfB_AWS_EU.star' => TRUE], TRUE], ['ip_pre_pfB_AWS_EU.star', [], TRUE],
+			['ip_pre_mine.star', ['ip_pre_mine.star' => FALSE], FALSE], ['ip_pre_mine.star', [], FALSE], ['', [], FALSE],
+			['ip_pre_pfb_old.sh', ['ip_pre_pfb_old.sh' => FALSE], FALSE]] as [$script, $scripts, $want]) {
+			$this->assertSame($want, pfb_list_script_shipped($script, $scripts), $script . json_encode($scripts));
+		}
 	}
 
 	/** WHEN Core does not answer THEN the page says so and changes nothing. */

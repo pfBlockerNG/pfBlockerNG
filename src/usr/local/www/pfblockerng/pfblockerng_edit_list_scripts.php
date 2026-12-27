@@ -52,7 +52,7 @@ if ($pfb_els_state['redirect'] !== NULL) {
 	exit;
 }
 $pfb_els_groups = pfb_list_script_groups();
-$pfb_els_shipped = $pfb_els_state['scripts'][$pfb_els_state['sel_script']] ?? FALSE;	// issue #6132: open to read only
+$pfb_els_shipped = pfb_list_script_shipped($pfb_els_state['sel_script'], $pfb_els_state['scripts']);	// issue #6132: open to read only
 $pfb_els_lang = pfb_hook_editor_lang_for($pfb_els_state['sel_script'], $pfb_els_state['new_lang']);
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Update'), gettext('Edit List Scripts'));
@@ -179,14 +179,13 @@ $pfb_els_textarea->removeClass('form-control')
 	->setAttribute('rows', '20')
 	->setAttribute('wrap', 'off')
 	->setAttribute('spellcheck', 'false')
-	->setAttribute('style', 'width: 100%; font-family: monospace;')
-	->setHelp($pfb_els_shipped ? NULL : gettext('Saved as typed, except line endings are normalized to LF, trailing whitespace is stripped from '
-		. 'each line, and control characters other than tab are removed.'));
+	->setAttribute('style', 'width: 100%; font-family: monospace;');
+$section->addInput($pfb_els_textarea);
 if ($pfb_els_shipped) {
 	$pfb_els_textarea->setAttribute('readonly', 'readonly');
-}
-$section->addInput($pfb_els_textarea);
-if (!$pfb_els_shipped) {
+} else {
+	$pfb_els_textarea->setHelp(gettext('Saved as typed, except line endings are normalized to LF, trailing whitespace is stripped from '
+		. 'each line, and control characters other than tab are removed.'));
 	$pfb_els_btn = new Form_Button('pfb_els_save', gettext('Save'), NULL, 'fa-solid fa-floppy-disk');
 	$pfb_els_btn->removeClass('btn-primary')->addClass('btn-primary btn-xs');
 	$group = new Form_Group(NULL);

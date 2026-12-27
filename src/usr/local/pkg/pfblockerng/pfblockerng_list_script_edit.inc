@@ -51,6 +51,12 @@ function pfb_list_script_valid(string $script, string $group, array $scripts): b
 	return $script !== '' && array_key_exists($script, pfb_list_scripts($group, $scripts));
 }
 
+/** TRUE when pfBlockerNG ships $script: Core says so ($scripts), or, when it lists none, the name is one it reserves (issue #5137). */
+function pfb_list_script_shipped(string $script, array $scripts): bool
+{
+	return $scripts[$script] ?? preg_match('/\A(ip|dnsbl)_(pre|post)_pfB_/i', $script) === 1;
+}
+
 /** The new script name <group>_<core>.<lang>, or NULL for a group, core ([A-Za-z0-9_]{1,200}) or language outside the set. */
 function pfb_list_script_compose_filename(string $group, string $core, string $lang): ?string
 {
