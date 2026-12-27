@@ -52,6 +52,46 @@ final class ReplacedFileStream
 	}
 }
 
+/** Name 'pfbowner://': every file is a plain configuration that names the module and belongs to user $uid. */
+final class OwnedFileStream
+{
+	/** @var resource */
+	public $context;
+	public static int $uid = 0;
+	private int $at = 0;
+	private const CONTENT = "server:\npython-script: pfb_unbound.py\n";
+
+	/** @return array<string, int> */
+	public function url_stat(string $path, int $flags): array
+	{
+		return ['dev' => 1, 'ino' => 1, 'mode' => 0100640, 'nlink' => 1, 'uid' => self::$uid, 'gid' => 0, 'rdev' => 0,
+			'size' => strlen(self::CONTENT), 'atime' => 0, 'mtime' => 0, 'ctime' => 0, 'blksize' => -1, 'blocks' => -1];
+	}
+
+	/** @return array<string, int> */
+	public function stream_stat(): array
+	{
+		return $this->url_stat('', 0);
+	}
+
+	public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+	{
+		return TRUE;
+	}
+
+	public function stream_read(int $count): string
+	{
+		$part = substr(self::CONTENT, $this->at, $count);
+		$this->at += strlen($part);
+		return $part;
+	}
+
+	public function stream_eof(): bool
+	{
+		return $this->at >= strlen(self::CONTENT);
+	}
+}
+
 /**
  * The small files of the DNSBL module, the DNS proxy and the settings in the Resolver's folder are read only as a plain file with
  * one name and a size such a file has. Anything else of that name gives the answer a missing file gives, at once.
@@ -429,6 +469,21 @@ final class ModuleFileReadTest extends TestCase
 		$this->put($path, $kind, $conf);
 
 		$this->assertFalse(pfb_unbound_py_module_wired());
+	}
+
+	public function testAConfigurationOfAnotherOwnerNamesNoModule(): void
+	{
+		$this->assertTrue(stream_wrapper_register('pfbowner', OwnedFileStream::class));
+		$GLOBALS['pfb']['dnsbldir'] = 'pfbowner://folder';
+		try {
+			OwnedFileStream::$uid = posix_geteuid();
+			$this->assertTrue(pfb_unbound_py_module_wired());
+			OwnedFileStream::$uid = posix_geteuid() + 1;
+			$this->assertFalse(pfb_unbound_py_module_wired());
+		} finally {
+			$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+			stream_wrapper_unregister('pfbowner');
+		}
 	}
 
 	/** The next load cannot be measured when a list it needs is no plain file. */
