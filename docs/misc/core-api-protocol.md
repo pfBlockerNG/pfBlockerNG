@@ -488,6 +488,12 @@ it in memory, never looks inside and hands it back in the apply's request (`sett
 it, and it is not part of the revision. Its first 32 bytes are an HMAC-SHA-256 of the rest, made with the Outpost's revision key: the
 apply runs as root and refuses settings that Core made or changed.
 
+A read may answer `platform.feedIds` (issue #6119): the feeds and Custom Sources that have another ID than before, by `ipv4`, `ipv6` and
+`dnsbl`, each as `["before", "after"]` in the order in which they got it. `before` is the header that an earlier version had, without
+`_v4` or `_v6`, or the ID before a sync. Core gives the saved download, the lists, the times and the open failures of the one to the other,
+following a feed that moved twice, so the platform may keep every pair. It does nothing for a pair whose last ID is no feed of the settings,
+or whose `before` still is one. A Core whose settings have the feeds in their groups ignores it.
+
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the configuration, so a change
 marked meanwhile stays pending. It is not a setting and not part of the revision. Core keeps its JSON value as the adapter wrote
