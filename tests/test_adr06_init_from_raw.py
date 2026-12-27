@@ -149,6 +149,24 @@ def _build_from_manifest(tmp_path: Any, *, top1m_enabled: bool) -> pfb_unbound.B
     return result
 
 
+def test_the_name_of_the_raw_folder_does_not_matter(tmp_path: Any) -> None:
+    """PHP names the folder of the lists by their content, or by a free name when that folder cannot be used."""
+    manifest_path = _write_onbox_manifest(tmp_path, top1m_enabled=False)
+    usual = pfb_unbound.dnsbl_build_from_manifest(manifest_path)
+    assert usual is not None and usual.data_db
+
+    free = "pfb_py_raw.0123456789abcdef0123456789abcdef"
+    os.rename(tmp_path / "pfb_py_raw", tmp_path / free)
+    manifest = json.loads((tmp_path / "pfb_py_sources.json").read_text(encoding="utf-8"))
+    for feed in manifest["feeds"]:
+        feed["raw"] = feed["raw"].replace("pfb_py_raw/", f"{free}/")
+    (tmp_path / "pfb_py_sources.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    result = pfb_unbound.dnsbl_build_from_manifest(manifest_path)
+    assert result is not None
+    assert (result.data_db, result.zone_db, result.white_db) == (usual.data_db, usual.zone_db, usual.white_db)
+
+
 def _evaluate_result(result: pfb_unbound.BuildResult, config: dict[str, Any], q_name: str) -> dict[str, Any]:
     """Run the PRODUCTION ``evaluate_domain`` over the init-from-raw structures."""
     containers = {

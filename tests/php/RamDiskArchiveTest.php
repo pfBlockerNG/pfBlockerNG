@@ -46,6 +46,8 @@ final class RamDiskArchiveTest extends TestCase
 			pfbpkgdir=@PKG@
 			pfbdb=@DB@
 			dnsblarchive=@DNSBL@
+			errorlog=@LOG@
+			pfbowner=$(id -u)
 			dnsbl_cache "$2" 2>/dev/null
 			;;
 		*) exit 2 ;;
@@ -142,6 +144,7 @@ final class RamDiskArchiveTest extends TestCase
 			'@PKG@'     => escapeshellarg("{$this->dir}/pkg"),
 			'@DB@'      => escapeshellarg("{$this->dir}/db"),
 			'@DNSBL@'   => escapeshellarg($this->dnsblBase),
+			'@LOG@'     => escapeshellarg("{$this->dir}/pfb.err"),
 		]);
 		$this->writeExecutable("{$this->dir}/script.sh", $body);
 	}
@@ -424,6 +427,40 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertNotNull($archive, 'the next pass saves again');
 		$this->assertStringContainsString('CHANGED', (string) shell_exec(escapeshellarg(pfb_test_tar()) . ' -xOf ' . escapeshellarg($archive)), 'the archive holds the changed file');
 		$this->assertFileDoesNotExist("{$this->dnsblBase}.old", 'a good save retires the older copy');
+	}
+
+	/** A folder of lists that cannot be saved: every Update tries again and says so, and the first one after that saves. */
+	public function testAnUpdateWithoutAChangeRetriesARefusedDnsblSave(): void
+	{
+		// Given a saved archive, and lists in a folder that is only a link
+		$this->ramDisk();
+		config_set_path('system/earlyshellcmd', ['/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore']);
+		$raw = "{$this->dir}/unbound/pfb_py_raw." . str_repeat('a', 32);
+		$this->assertTrue(mkdir("{$this->dir}/lists") && mkdir($raw));
+		file_put_contents("{$raw}/feed.raw", "one.example\n");
+		file_put_contents("{$this->dir}/unbound/pfb_py_sources.json", json_encode(['feeds' => [['raw' => basename($raw) . '/feed.raw']]]));
+		pfb_dnsbl_cache('save');
+		$first = (string) file_get_contents("{$this->dnsblBase}.zst");
+		$this->assertTrue(rename("{$raw}/feed.raw", "{$this->dir}/lists/feed.raw") && rmdir($raw) && symlink("{$this->dir}/lists", $raw));
+
+		// When a save is refused, and two Updates run without a change
+		pfb_dnsbl_cache('save');
+		$this->assertNull($this->archive($this->dnsblBase), 'no archive counts as current');
+		pfb_dnsbl_cache('conf');
+		pfb_dnsbl_cache('conf');
+
+		// Then each one says so, and the last good archive stays
+		$this->assertSame($first, file_get_contents("{$this->dnsblBase}.old"));
+		$this->assertNull($this->archive($this->dnsblBase));
+		$this->assertSame(3, substr_count((string) @file_get_contents("{$this->dir}/pfb.err"), 'was not written'));
+
+		// And once the folder is a plain one again, the next Update without a change saves by itself
+		$this->assertTrue(unlink($raw) && rename("{$this->dir}/lists", $raw));
+		pfb_dnsbl_cache('conf');
+		$archive = $this->archive($this->dnsblBase);
+		$this->assertNotNull($archive);
+		$this->assertContains('feed.raw', $this->members($archive));
+		$this->assertFileDoesNotExist("{$this->dnsblBase}.old");
 	}
 
 	public function testTurningTheRamDiskOffRemovesEveryDnsblArchive(): void
