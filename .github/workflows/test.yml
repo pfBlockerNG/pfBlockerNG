@@ -750,8 +750,8 @@ jobs:
       options: --init
     # issue #2614: PHPUnit loads the real .inc and its fixtures fork workers that
     # contend for the same lock, and a flock(2) acquire has no timeout of its own, so
-    # this budget is the only bound. Observed median 2.2 min, worst 2.6.
-    timeout-minutes: 15
+    # this budget is the only bound. Observed 10 to 14 min, on a slow runner past 15.
+    timeout-minutes: 25
 
     strategy:
       fail-fast: false
