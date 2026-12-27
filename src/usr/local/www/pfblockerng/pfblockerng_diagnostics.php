@@ -37,11 +37,11 @@ if (isset($_POST['export'])) {
 		print($pfb_export);
 		exit;
 	} catch (RuntimeException $e) {
-		$input_errors[] = 'The settings could not be exported: ' . $e->getMessage() . '.';
+		$input_errors[] = pfb_text('diagnostics.export.error', ['reason' => $e->getMessage()]);
 	}
 }
 
-// issue #4301: the traffic simulator
+// issues #4301, #6136: the traffic simulator
 $pfb_sim_result = array();
 $pfb_sim_interfaces = get_configured_interface_with_descr() + (ipsec_enabled() ? ['enc0' => 'IPsec'] : []);
 if (isset($_POST['simulate'])) {
@@ -52,7 +52,7 @@ if (isset($_POST['simulate'])) {
 			return pfb_simulator_rules($rules);
 		});
 		if (isset($pfb_sim_result['error'])) {
-			$input_errors[] = 'The traffic could not be simulated: ' . $pfb_sim_result['error'];
+			$input_errors[] = pfb_text('diagnostics.simulator.error.run', ['reason' => $pfb_sim_result['error']]);
 			$pfb_sim_result = array();
 		}
 	}
@@ -86,67 +86,187 @@ $tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php'
 pfb_software_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
-
+?>
+<style>
+.pfb-sim-tuples {
+	margin-bottom: 10px;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+}
+.pfb-sim-tuple {
+	font-size: 13px;
+	padding: 3px 7px;
+}
+.pfb-sim-translated {
+	font-size: 12px;
+	opacity: 0.78;
+}
+.pfb-sim-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 20px;
+	margin: 0 0 12px 0;
+	padding: 8px 10px;
+	background: rgba(127, 127, 127, 0.08);
+	border-radius: 4px;
+}
+.pfb-sim-meta-item {
+	margin: 0;
+}
+.pfb-sim-meta-item dt {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	opacity: 0.75;
+	font-weight: 600;
+	margin: 0;
+}
+.pfb-sim-meta-item dd {
+	margin: 0;
+	font-size: 13px;
+}
+.pfb-sim-phase {
+	margin-bottom: 14px;
+}
+.pfb-sim-phase h4 {
+	font-size: 13px;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	opacity: 0.78;
+	margin: 0 0 6px 0;
+	padding-bottom: 3px;
+	border-bottom: 1px solid rgba(127, 127, 127, 0.25);
+}
+.pfb-sim-steps {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.pfb-sim-step {
+	padding: 8px 10px;
+	border: 1px solid rgba(127, 127, 127, 0.25);
+	border-left-width: 4px;
+	border-radius: 3px;
+}
+.pfb-sim-step--pass {
+	border-left-color: #5cb85c;
+}
+.pfb-sim-step--blocked,
+.pfb-sim-step--error {
+	border-left-color: #d9534f;
+}
+.pfb-sim-step--alert,
+.pfb-sim-step--unknown {
+	border-left-color: #f0ad4e;
+}
+.pfb-sim-step--skipped {
+	border-left-color: #999;
+	opacity: 0.85;
+}
+.pfb-sim-step details {
+	margin-top: 6px;
+}
+.pfb-sim-step summary {
+	display: list-item;
+	cursor: pointer;
+	font-size: 12px;
+	opacity: 0.78;
+}
+.pfb-sim-layers li + li {
+	margin-top: 2px;
+}
+.pfb-sim-step details > ul,
+.pfb-sim-step details > ol {
+	margin: 4px 0 0 0;
+	padding-left: 20px;
+}
+#pfb-sim-report {
+	font-family: monospace;
+	font-size: 12px;
+	margin-bottom: 8px;
+}
+</style>
+<?php
 $form = new Form(FALSE);
-$section = new Form_Section('Traffic Simulator');
+$section = new Form_Section(pfb_text('diagnostics.simulator.section.title'));
 $section->addInput(new Form_StaticText(
 	NULL,
-	'Shows why a client does or does not reach a target: the DNS answer with its Group Policies, the IP lists and the firewall rules as they are now. It changes nothing.'
-	. '<div class="infoblock"><ul><li>The name is resolved for real: the DNS servers see the query, also for a blocked domain.</li>'
-	. '<li>The answer is about a new connection. One that is already open can pass whatever the rules say.</li>'
-	. '<li>The query type decides which addresses are tried: simulate again with <strong>AAAA</strong> for IPv6.</li></ul></div>'
+	pfb_text_html('diagnostics.simulator.intro')
+	. '<div class="infoblock"><ul>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.live_dns') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.new_connection') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.qtype') . '</li>'
+	. '</ul></div>'
 ));
 if ($pfb_sim_linked) {
-	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">Opened from a row of Reports. That row shows what happened then, and a simulation what would happen now. If a port forward applies, the row has the target after it: enter the address and port that the client connects to.</div>'));
+	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">' . pfb_text_html('diagnostics.simulator.linked_notice') . '</div>'));
 }
-$section->addInput(new Form_Input('sim_target', 'Target', 'text', $pfb_sim_value('target'), ['aria-label' => 'Target', 'placeholder' => 'https://www.example.com/']))
-	->setHelp('A URL, a domain or an IP address.');
-$section->addInput(new Form_Input('sim_client', 'Client', 'text', $pfb_sim_value('client'), ['aria-label' => 'Client', 'placeholder' => 'IPv4 or IPv6 address']))
-	->setHelp('The address of the device. Without it, the DNS answer is that of Baseline alone, and the firewall rules are not simulated. An incoming connection needs it.');
-$section->addInput(new Form_Select('sim_direction', 'Direction', $pfb_sim_value('direction', 'out'), PFB_SIMULATOR_DIRECTIONS))
-	->setAttribute('aria-label', 'Direction')
-	->setHelp('Outgoing: the client is behind this firewall. Incoming: it is outside, and the target is an address of yours, such as the WAN address for a forwarded port.');
-$section->addInput(new Form_Input('sim_time', 'Time', 'datetime-local', $pfb_sim_value('time'), ['aria-label' => 'Time']))
-	->setHelp('When the Schedules of the Group Policies are read at, in the time zone of the firewall. Default: now.');
-$section->addInput(new Form_Select('sim_qtype', 'Query Type', $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)))
-	->setAttribute('aria-label', 'Query Type');
-$section->addInput(new Form_Select('sim_proto', 'Protocol', $pfb_sim_value('proto', 'tcp'), PFB_SIMULATOR_PROTOCOLS))
-	->setAttribute('aria-label', 'Protocol');
-$section->addInput(new Form_Input('sim_port', 'Port', 'number', $pfb_sim_value('port'), ['aria-label' => 'Port', 'min' => 1, 'max' => 65535]))
-	->setHelp('Default: the port of the URL, or 443.');
-$section->addInput(new Form_Select('sim_interface', 'Interface', $pfb_sim_value('interface'),
-	['' => 'Automatic'] + $pfb_sim_interfaces))
-	->setAttribute('aria-label', 'Interface')
-	->setHelp('Where the connection comes in. Default: <strong>Automatic</strong>, the interface that the client is behind, or none for an address of the firewall itself.');
+$section->addInput(new Form_Input('sim_target', pfb_text('diagnostics.simulator.field.target'), 'text', $pfb_sim_value('target'), [
+	'aria-label' => pfb_text('diagnostics.simulator.field.target'),
+	'placeholder' => 'https://www.example.com/',
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.target.help'));
+$section->addInput(new Form_Input('sim_client', pfb_text('diagnostics.simulator.field.client'), 'text', $pfb_sim_value('client'), [
+	'aria-label' => pfb_text('diagnostics.simulator.field.client'),
+	'placeholder' => pfb_text('diagnostics.simulator.field.client.placeholder'),
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.client.help'));
+$section->addInput(new Form_Select('sim_direction', pfb_text('diagnostics.simulator.field.direction'), $pfb_sim_value('direction', 'out'), pfb_simulator_directions()))
+	->setAttribute('aria-label', pfb_text('diagnostics.simulator.field.direction'))
+	->setHelp(pfb_text_html('diagnostics.simulator.field.direction.help'));
+$section->addInput(new Form_Input('sim_time', pfb_text('diagnostics.simulator.field.time'), 'datetime-local', $pfb_sim_value('time'), [
+	'aria-label' => pfb_text('diagnostics.simulator.field.time'),
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.time.help'));
+$section->addInput(new Form_Select('sim_qtype', pfb_text('diagnostics.simulator.field.qtype'), $pfb_sim_value('qtype', 'A'), array_combine(PFB_SIMULATOR_QTYPES, PFB_SIMULATOR_QTYPES)))
+	->setAttribute('aria-label', pfb_text('diagnostics.simulator.field.qtype'));
+$section->addInput(new Form_Select('sim_proto', pfb_text('diagnostics.simulator.field.proto'), $pfb_sim_value('proto', 'tcp'), pfb_simulator_protocols()))
+	->setAttribute('aria-label', pfb_text('diagnostics.simulator.field.proto'));
+$section->addInput(new Form_Input('sim_port', pfb_text('diagnostics.simulator.field.port'), 'number', $pfb_sim_value('port'), [
+	'aria-label' => pfb_text('diagnostics.simulator.field.port'),
+	'min' => 1,
+	'max' => 65535,
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.port.help'));
+$section->addInput(new Form_Select('sim_interface', pfb_text('diagnostics.simulator.field.interface'), $pfb_sim_value('interface'),
+	['' => pfb_text('diagnostics.simulator.field.interface.auto')] + $pfb_sim_interfaces))
+	->setAttribute('aria-label', pfb_text('diagnostics.simulator.field.interface'))
+	->setHelp(pfb_text_html('diagnostics.simulator.field.interface.help'));
 $form->add($section);
-$form->addGlobal(new Form_Button('simulate', 'Simulate', NULL, 'fa-solid fa-play'))->addClass('btn-primary');
+$form->addGlobal(new Form_Button('simulate', pfb_text('diagnostics.simulator.button.simulate'), NULL, 'fa-solid fa-play'))->addClass('btn-primary');
+if ($pfb_sim_result) {
+	$form->addGlobal(new Form_Button('sim_clear', pfb_text('diagnostics.simulator.button.clear'), '/pfblockerng/pfblockerng_diagnostics.php', 'fa-solid fa-eraser'))->addClass('btn-default');
+}
 print($form);
 if ($pfb_sim_result) {
 	print(pfb_simulator_html($pfb_sim_result));
 }
 
 $form = new Form(FALSE);
-$section = new Form_Section('Sanitized Settings Export');
+$section = new Form_Section(pfb_text('diagnostics.export.section.title'));
 $section->addInput(new Form_StaticText(
 	NULL,
-	'Downloads the settings of pfBlockerNG in one file to attach to a bug report, and changes nothing. Every setting for a password, key or token is'
-	. ' hidden. <strong>Look through the file before you share it.</strong>'
+	pfb_text_html('diagnostics.export.intro')
 ));
 $section->addInput(new Form_Checkbox(
 	'stand_ins',
-	'Privacy',
-	'Replace the names and addresses of users and devices',
+	pfb_text('diagnostics.export.privacy.label'),
+	pfb_text('diagnostics.export.privacy.checkbox'),
 	TRUE,
 	'on'
-))->setHelp('Gives each one a made-up stand-in, and removes your descriptions and comments. Default: on.<div class="infoblock"><ul>'
-	. '<li>The name of a feed or an alias stays, also with a person\'s name in it, and so does the host name in a feed\'s address.</li>'
-	. '<li>A range of addresses keeps its order, but not its size. Two exports have different stand-ins.</li>'
-	. '<li>Off: the file has the real names, addresses, descriptions and comments, and any key that you wrote in one. MAC addresses are still replaced.</li>'
-	. '</ul></div>');
+))->setHelp(
+	pfb_text_html('diagnostics.export.privacy.help')
+	. '<div class="infoblock"><ul>'
+	. '<li>' . pfb_text_html('diagnostics.export.privacy.help.feeds') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.export.privacy.help.ranges') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.export.privacy.help.off') . '</li>'
+	. '</ul></div>'
+);
 $form->add($section);
 $form->addGlobal(new Form_Button(
 	'export',
-	'Export',
+	pfb_text('diagnostics.export.button'),
 	NULL,
 	'fa-solid fa-download'
 ))->addClass('btn-primary');
@@ -155,10 +275,18 @@ print($form);
 <script>
 //<![CDATA[
 events.push(function() {
+	var copiedMsg = <?= json_encode(pfb_text('diagnostics.simulator.result.copied'), JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+	var copyFailedMsg = <?= json_encode(pfb_text('diagnostics.simulator.result.copy_failed'), JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+	function syncSimulatorFields() {
+		$('#sim_port').prop('disabled', $('#sim_proto').val() === 'icmp');
+		$('#sim_qtype').prop('disabled', $('#sim_direction').val() === 'in');
+	}
+	$('#sim_proto, #sim_direction').on('change', syncSimulatorFields);
+	syncSimulatorFields();
 	$('#pfb-sim-copy').on('click', function() {
 		// The Clipboard API needs HTTPS with a certificate that the browser trusts; execCommand does not
 		$('#pfb-sim-report').trigger('select');
-		$('#pfb-sim-copied').text(document.execCommand('copy') ? 'Copied.' : 'Not copied. Press Ctrl+C.');
+		$('#pfb-sim-copied').text(document.execCommand('copy') ? copiedMsg : copyFailedMsg);
 	});
 });
 //]]>
