@@ -915,9 +915,11 @@ keep `root.key`, counts, markers and databases there. PHP opens the statistics d
 (schema `pfb`: a CREATE, a PRAGMA or the list of tables without that name works on the memory database, without an error).
 A new database is an empty file under another name that gets its name by `link()` and is unbound's before it is opened, one
 process at a time; an empty file of root's at the name is an interrupted creation and is replaced. A non-empty database of
-root's is kept as `.invalid` and a new one is made. A journal left by a writer that is gone, or one that is still there
-when the wait ends, is a transaction that was cut off: the database is kept as `.invalid` and a new one is made.
-A read-only open leaves it. The lock is
+root's is kept as `.invalid` and a new one is made. SQLite reads a journal only when its first byte is not 0; beside any
+other, or an empty one, the database opens and nothing more is done about it. PHP never rolls such a journal back and never
+deletes it: it waits at most 5 seconds for one open, then fails as for a busy database, with nothing on disk changed, and the
+module undoes the transaction at its next access. Only a journal that nobody has touched for an hour is a leftover: the
+database and the journal are kept and a new database is made, and a read-only open leaves both as they are. The lock is
 `/var/run/pfb_stats_db.lock`. The installed files, `unbound.conf`, the files it includes by name and `leases/` are
 root's. `dnsbl_cache stage`, `own` (RAM-disk boot) and `teardown` (DNSBL and pfB-DNS off) see to that; pfSense sets the owner of the
 folder only when it creates it. The two hooks and an empty `_include.inc` stay while DNSBL and pfB-DNS are off; the verb `remove` removes

@@ -30881,24 +30881,26 @@ function pfb_stats_db_make_way(string $path): void {
 	}
 }
 
-// The caller holds the lock. TRUE, and the log line, only when the rename worked.
-function pfb_stats_db_set_aside_held(string $path): bool {
-	$invalid = "{$path}.invalid";
-	pfb_stats_db_make_way($path);
-	// The module can make a new database as soon as this name is free, so these go while the name is still here.
-	foreach (array('-wal', '-shm', '-journal') as $suffix) {
-		@unlink($path . $suffix);
-	}
-	if (!@rename($path, $invalid)) {
+// The caller holds the lock. NULL when the name was taken.
+function pfb_stats_db_set_aside_held(string $path, ?string $from, array $ops): ?bool {
+	$new = pfb_stats_db_new_file(dirname($path), $from);
+	if ($new === FALSE) {
 		return FALSE;
 	}
+	$invalid = "{$path}.invalid";
+	pfb_stats_db_make_way($path);
+	$rename = $ops['rename'] ?? static fn (string $from, string $to): bool => @rename($from, $to);
+	if (!$rename($path, $invalid)) {
+		@unlink($new);
+		return FALSE;
+	}
+	@unlink("{$invalid}.journal");
 	logger(LOG_WARNING, localize_text('DNSBL SQLite3 database [ %s ] cannot be used. It is kept as [ %s ] and a new one is made.', $path, $invalid), LOG_PREFIX_PKG_PFBLOCKERNG);
-	return TRUE;
+	return pfb_stats_db_name($new, $path, TRUE, $ops);
 }
 
-// When the database still has $inode, and the journal still has $journal when one was given, rename it to .invalid.
-// FALSE when the lock is not taken or either file changed.
-function pfb_stats_db_set_aside(string $path, int $inode, ?int $journal = NULL): bool {
+// FALSE when the lock is not taken, or the database or its journal changed.
+function pfb_stats_db_set_aside(string $path, int $inode, ?int $journal = NULL, array $ops = array()): bool {
 	$lock = pfb_stats_db_lock();
 	if ($lock === FALSE) {
 		return FALSE;
@@ -30909,12 +30911,13 @@ function pfb_stats_db_set_aside(string $path, int $inode, ?int $journal = NULL):
 			return FALSE;
 		}
 		if ($journal !== NULL) {
-			$beside = pfb_stats_db_stat($path . '-journal');
-			if ($beside === FALSE || (int) $beside['ino'] !== $journal) {
+			pfb_stats_db_plain($path);
+			$hot = pfb_stats_db_hot($path);
+			if ($hot === FALSE || (int) $hot['ino'] !== $journal || (int) $hot['mtime'] >= time() - 3600) {
 				return FALSE;
 			}
 		}
-		return pfb_stats_db_set_aside_held($path);
+		return pfb_stats_db_set_aside_held($path, NULL, $ops) !== FALSE;
 	} finally {
 		flock($lock, LOCK_UN);
 		fclose($lock);
@@ -30964,8 +30967,7 @@ function pfb_stats_db_new_file(string $dir, ?string $from, string $prefix = '.pf
 
 // An empty file of this process is replaced. A non-empty file of root's with one name is kept as .invalid
 // when that rename works; otherwise FALSE. With $from, TRUE only when this call gave the new file its name.
-// Anything else already there is left as it is.
-function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
+function pfb_stats_db_create(string $path, ?string $from = NULL, array $ops = array()): bool {
 	// 'keep' is left as it is. 'empty' and 'root' are replaced. 'new' is not there yet.
 	$kind = static function (string $file): string {
 		$st = pfb_stats_db_stat($file);
@@ -30996,13 +30998,6 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 		if ($what === 'keep') {
 			return $from === NULL;
 		}
-		if ($what === 'root') {
-			if (!pfb_stats_db_set_aside_held($path)) {
-				return FALSE;
-			}
-		} elseif ($what === 'empty') {
-			@unlink($path);
-		}
 		$dir = dirname($path);
 		if (!is_dir($dir)) {
 			return FALSE;
@@ -31010,36 +31005,28 @@ function pfb_stats_db_create(string $path, ?string $from = NULL): bool {
 		foreach (glob($dir . '/.pfbstats_*') ?: array() as $left) {
 			@unlink($left);
 		}
-		$new = pfb_stats_db_new_file($dir, $from);
-		if ($new === FALSE) {
-			return FALSE;
-		}
-		$linked = @link($new, $path);
-		@unlink($new);
-		if (!$linked) {
-			return $from === NULL && pfb_stats_db_stat($path) !== FALSE;
-		}
-		// Until lchown(), this file is ours at mode 0600, so a side file here is an old one.
-		foreach (array('-wal', '-shm', '-journal') as $suffix) {
-			@unlink($path . $suffix);
-		}
-		foreach (array('-wal', '-shm', '-journal') as $suffix) {
-			if (pfb_stats_db_stat($path . $suffix) !== FALSE) {
-				@unlink($path);
-				return FALSE;
+		foreach (glob($dir . '/.pfbinvalid_*') ?: array() as $left) {
+			$st = pfb_stats_db_stat($left);
+			if ($st !== FALSE && (int) $st['mtime'] < time() - 3600) {
+				@unlink($left);
 			}
 		}
-		// Group, then owner. A failure is undone only while the file is still this process's.
-		$group = @lchgrp($path, 'unbound');
-		if (posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE && !$group) {
-			@unlink($path);
-			return FALSE;
+		if ($what === 'root') {
+			$named = pfb_stats_db_set_aside_held($path, $from, $ops);
+		} else {
+			// -wal, -shm and -journal go before the name: afterwards they would be the module's.
+			if ($what === 'empty') {
+				foreach (array('-wal', '-shm', '-journal', '') as $suffix) {
+					@unlink($path . $suffix);
+				}
+			}
+			$new = pfb_stats_db_new_file($dir, $from);
+			if ($new === FALSE) {
+				return FALSE;
+			}
+			$named = pfb_stats_db_name($new, $path, FALSE, $ops);
 		}
-		if (!@lchown($path, 'unbound') && posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE) {
-			@unlink($path);
-			return FALSE;
-		}
-		return TRUE;
+		return $named === TRUE || ($from === NULL && $named === NULL);
 	} finally {
 		flock($lock, LOCK_UN);
 		fclose($lock);
@@ -31068,48 +31055,84 @@ function pfb_stats_db_plain(string $path): void {
 	}
 }
 
-// The stat of a one-name journal whose writer is gone, or that is still here when the wait ends, or FALSE.
-// A folder, a link or a second name is not waited for, and nothing is removed.
-function pfb_stats_db_journal(string $path, int $timeout_ms): array|false {
-	$path = pfb_stats_db_real($path);
+// Stat of a journal whose first byte is not 0, or FALSE. Unreadable but still there counts.
+function pfb_stats_db_hot(string $path): array|false {
 	$journal = $path . '-journal';
-	$limit_ms = min(5000, $timeout_ms);
-	$started = hrtime(TRUE);
-	$asked = 0;
-	while (TRUE) {
-		$st = pfb_stats_db_stat($journal);
-		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1) {
+	$st = pfb_stats_db_stat($journal);
+	if ($st === FALSE || $st['size'] === 0) {
+		return FALSE;
+	}
+	$fh = pfb_log_open_regular($journal);
+	if ($fh !== FALSE) {
+		$byte = @fread($fh, 1);
+		@fclose($fh);
+		if ($byte === "\0") {
 			return FALSE;
 		}
-		$elapsed = (hrtime(TRUE) - $started) / 1e6;
-		if ($elapsed >= $limit_ms) {
-			if ($st['size'] === 0) {
-				return $st;
-			}
-			$now = hrtime(TRUE);
-			if ($asked === 0 || ($now - $asked) >= 1000000000) {
-				$asked = $now;
-				pfb_stats_db_plain($path);
-				try {
-					$db = pfb_stats_db_connect($path, SQLITE3_OPEN_READONLY, 0);
-					$db->close();
-				} catch (RuntimeException $e) {
-					// 776 is SQLITE_READONLY_ROLLBACK: the writer is gone.
-					if ($e->getCode() === 776) {
-						return $st;
-					}
-				}
-			}
-			if ($elapsed >= $timeout_ms) {
-				return $st;
-			}
+		if (is_string($byte) && $byte !== '') {
+			return $st;
 		}
-		usleep(20000);
 	}
+	$now = pfb_stats_db_stat($journal);
+	return ($now === FALSE || $now['size'] === 0) ? FALSE : $now;
+}
+
+// The caller holds the lock. NULL when the name was taken, FALSE when it could not be given.
+function pfb_stats_db_name(string $new, string $path, bool $keep_journal, array $ops): ?bool {
+	$link = $ops['link'] ?? static fn (string $from, string $to): bool => @link($from, $to);
+	$rename = $ops['rename'] ?? static fn (string $from, string $to): bool => @rename($from, $to);
+	$linked = $link($new, $path);
+	@unlink($new);
+	if (!$linked) {
+		return pfb_stats_db_stat($path) === FALSE ? FALSE : NULL;
+	}
+	$journal = $path . '-journal';
+	$beside = pfb_stats_db_stat($journal);
+	if ($keep_journal && $beside !== FALSE && $beside['size'] > 0) {
+		$rename($journal, $path . '.invalid.journal');
+	} else {
+		@unlink($journal);
+	}
+	@unlink($path . '-wal');
+	@unlink($path . '-shm');
+	foreach (array('-journal', '-wal', '-shm') as $suffix) {
+		if (pfb_stats_db_stat($path . $suffix) !== FALSE) {
+			@unlink($path);
+			return FALSE;
+		}
+	}
+	$own = posix_geteuid() === 0 && posix_getpwnam('unbound') !== FALSE;
+	if ((!@lchgrp($path, 'unbound') || !@lchown($path, 'unbound')) && $own) {
+		@unlink($path);
+		return FALSE;
+	}
+	return TRUE;
 }
 
 // A memory connection with $path attached as pfb. The exception code is SQLite's extended code.
-function pfb_stats_db_connect(string $path, int $flags, int $timeout_ms): SQLite3 {
+// $deadline is hrtime(TRUE); NULL waits at most 5 seconds and at most $timeout_ms.
+function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms, ?int $deadline = NULL): SQLite3 {
+	$path = pfb_stats_db_real($path);
+	if ($deadline === NULL) {
+		$deadline = (int) hrtime(TRUE) + min(5000, $timeout_ms) * 1000000;
+	}
+	while (TRUE) {
+		pfb_stats_db_plain($path);
+		if (pfb_stats_db_hot($path) === FALSE) {
+			break;
+		}
+		if (hrtime(TRUE) >= $deadline) {
+			throw new RuntimeException("{$path}-journal: a transaction was not finished");
+		}
+		usleep(20000);
+	}
+	if (($flags & SQLITE3_OPEN_READONLY) !== 0) {
+		$st = pfb_stats_db_stat($path);
+		if ($st !== FALSE && ($st['size'] === 0 || ($st['uid'] === 0 && posix_getpwnam('unbound') !== FALSE))) {
+			throw new RuntimeException("{$path} is still being made");
+		}
+	}
+	pfb_stats_db_plain($path);
 	$db = new SQLite3(':memory:', $flags | PFB_SQLITE_OPEN_NOFOLLOW);
 	$db->busyTimeout($timeout_ms);
 	$stmt = @$db->prepare('ATTACH ? AS pfb');
@@ -31133,26 +31156,6 @@ function pfb_stats_db_connect(string $path, int $flags, int $timeout_ms): SQLite
 	}
 	$stmt->close();
 	return $db;
-}
-
-function pfb_stats_db_attach(string $path, int $flags, int $timeout_ms): SQLite3 {
-	$path = pfb_stats_db_real($path);
-
-	// A journal that stays is a transaction that was cut off: it is left here.
-	pfb_stats_db_plain($path);
-	if (pfb_stats_db_journal($path, $timeout_ms) !== FALSE) {
-		throw new RuntimeException("{$path}-journal was left behind");
-	}
-	pfb_stats_db_plain($path);
-	// A reader has nothing to read in a database that is just being made.
-	if (($flags & SQLITE3_OPEN_READONLY) !== 0) {
-		$st = pfb_stats_db_stat($path);
-		if ($st !== FALSE && $st['size'] === 0) {
-			throw new RuntimeException("{$path} is empty");
-		}
-	}
-	pfb_stats_db_plain($path);
-	return pfb_stats_db_connect($path, $flags, $timeout_ms);
 }
 
 function pfb_stats_db_has_table(SQLite3 $db, string $table): bool {
@@ -31191,6 +31194,7 @@ function pfb_stats_db_purge(): void {
 			}
 			pfb_stats_db_make_way($path);
 			@unlink("{$path}.invalid");
+			@unlink("{$path}.invalid.journal");
 			$dirs[dirname($path)] = TRUE;
 		}
 		foreach (array_keys($dirs) as $dir) {
@@ -31291,20 +31295,23 @@ function pfb_open_sqlite($table, $message) {
 	}
 
 	// SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
-	$open = static function () use ($database, $pfb, $stats): SQLite3 {
+	// $deadline covers both tries, so a hot journal is waited for 5 seconds in all.
+	$aside_inode = FALSE;
+	$deadline = (int) hrtime(TRUE) + min(5000, (int) $pfb['sqlite_timeout']) * 1000000;
+	$open = static function () use ($database, $pfb, $stats, &$aside_inode, $deadline): SQLite3 {
 		if ($stats) {
 			if (!pfb_stats_db_create($database)) {
 				throw new RuntimeException('could not be created');
 			}
-			$db_stat = pfb_stats_db_stat($database);
-			$journal = pfb_stats_db_journal($database, (int) $pfb['sqlite_timeout']);
-			if ($journal !== FALSE && $db_stat !== FALSE
-			    && pfb_stats_db_set_aside($database, (int) $db_stat['ino'], (int) $journal['ino'])) {
-				if (!pfb_stats_db_create($database)) {
-					throw new RuntimeException('could not be created');
-				}
+			pfb_stats_db_plain($database);
+			$hot = pfb_stats_db_hot($database);
+			$st = pfb_stats_db_stat($database);
+			if ($hot !== FALSE && $st !== FALSE && (int) $hot['mtime'] < time() - 3600) {
+				pfb_stats_db_set_aside($database, (int) $st['ino'], (int) $hot['ino']);
 			}
-			return pfb_stats_db_attach($database, SQLITE3_OPEN_READWRITE, (int) $pfb['sqlite_timeout']);
+			$st = pfb_stats_db_stat($database);
+			$aside_inode = $st === FALSE ? FALSE : (int) $st['ino'];
+			return pfb_stats_db_attach($database, SQLITE3_OPEN_READWRITE, (int) $pfb['sqlite_timeout'], $deadline);
 		}
 		$umask = umask(0077);
 		try {
@@ -31313,14 +31320,6 @@ function pfb_open_sqlite($table, $message) {
 			umask($umask);
 		}
 	};
-
-	$aside_inode = FALSE;
-	if ($stats) {
-		$aside_stat = pfb_stats_db_stat($database);
-		if ($aside_stat !== FALSE) {
-			$aside_inode = (int) $aside_stat['ino'];
-		}
-	}
 
 	try {
 		$db_handle = $open();
