@@ -49,19 +49,22 @@ func TestRunsAStarlarkPreScriptInCore(t *testing.T) {
 
 // Core looks for no CSV format in the rows of a shipped pre-script, which has read the list's columns already (issue #6138). So no
 // address of the list, which its provider or a phisher writes, can make Core drop the rows after it. The rows of a user's own script
-// can still be CSV.
+// can still be CSV, and so can a feed without a script.
 func TestAShippedPreScriptsRowsAreNoCSV(t *testing.T) {
 	const otx = "Indicator type,Indicator,Description\ndomain,b.example.com,x\n"
 	for name, tc := range map[string]struct{ script, feed, want string }{
 		"an address like the header of a format": {"dnsbl_pre_pfB_Test.star", "https://a.example.com/timestamp,,\nb.example.com\n", "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"},
 		"one without a scheme":                   {"dnsbl_pre_pfB_Test.star", "a.example.com?key=timestamp,1,2\nb.example.com\n", "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"},
 		"the comment that names a format":        {"dnsbl_pre_pfB_Test.star", "#family,type,url,status,first_seen,first_active,last_active,last_update\nb.example.com\n", "[\"d\",\"b.example.com\"]\n"},
+		"a feed without a script":                {"", otx, "[\"d\",\"b.example.com\"]\n"},
 		"a user's own script":                    {"dnsbl_pre_own.star", otx, "[\"d\",\"b.example.com\"]\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stage, _, source := localStage(t)
 			dir := t.TempDir()
-			writeFile(t, filepath.Join(dir, tc.script), "def transform(text, family):\n    return text.splitlines()\n")
+			if tc.script != "" {
+				writeFile(t, filepath.Join(dir, tc.script), "def transform(text, family):\n    return text.splitlines()\n")
+			}
 			stage.Paths.ScriptDirs, stage.Config.ParseMode = []string{dir}, feedparse.ParseLenient
 			feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
 			feed.PreScript = tc.script
