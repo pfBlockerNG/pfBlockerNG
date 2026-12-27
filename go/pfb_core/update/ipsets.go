@@ -256,7 +256,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		return out, err
 	}
 	if !in.DNSBLIPOnly {
-		if err := s.pruneOriginals(final, feedset.Read(in.Settings, "").Lists, in.DNSBLIP != nil); err != nil {
+		if err := s.pruneOriginals(final, feedset.Read(in.Settings, ""), in.DNSBLIP != nil); err != nil {
 			return out, err
 		}
 		if err := s.writeMatchLists(matches); err != nil {
@@ -560,7 +560,7 @@ func sharedGroups(settings map[string]map[string]any, family string) []ipGroup {
 				continue
 			case feedset.Country:
 				l.country = true
-			default:
+			case feedset.Download: // an AS number is blocked whole, as a country is (issue #6124)
 				l.cidr = limit
 			}
 			g.lists = append(g.lists, l)
@@ -646,7 +646,7 @@ func otherStages(name string, dnsblip bool) bool {
 // back after a reboot has no download, issue #5002) and whose name no list of any class holds now is removed. It keys on
 // the configuration, never on whether a list exists: a configured feed may hold nothing this Update and keeps its download.
 // A <name>.md5.orig is its feed's change-detect probe. Another stage's baseline is left to it, as prune() does.
-func (s IPSets) pruneOriginals(final map[string]map[string]string, shared []*feedset.List, dnsblip bool) error {
+func (s IPSets) pruneOriginals(final map[string]map[string]string, shared feedset.Set, dnsblip bool) error {
 	for _, dir := range uniqueDirs(s.FeedDirs) {
 		downloads, err := filepath.Glob(filepath.Join(dir, "*.orig"))
 		if err != nil {
@@ -660,7 +660,7 @@ func (s IPSets) pruneOriginals(final map[string]map[string]string, shared []*fee
 			name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5"), ".parsed.ip")
 			// a name that is no feed name is never joined into a glob
 			if !feedstage.ValidName(name) && !feedset.ValidStem(name) || otherStages(name, dnsblip) ||
-				slices.ContainsFunc(shared, func(l *feedset.List) bool { return l.Stem == name }) ||
+				slices.Contains(shared.Held, name) || slices.ContainsFunc(shared.Lists, func(l *feedset.List) bool { return l.Stem == name }) ||
 				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
 				continue
 			}

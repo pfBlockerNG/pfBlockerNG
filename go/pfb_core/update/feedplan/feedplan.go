@@ -30,7 +30,7 @@ type Input struct {
 
 	SkipFeed int            // the limit of failed downloads a day, 0 for none
 	Failures map[string]int // the failed downloads of each list today, by its ID
-	Unmade   []string       // the lists that have no saved copy after an Update of today tried them (issue #6116)
+	Unmade   []string       // the lists that have no saved copy after an Update of today tried them (issue #6116), by feedrun.Stage.Try
 }
 
 // Item is one list to run, and how.
@@ -95,7 +95,7 @@ func Build(in Input) (Plan, error) {
 		}
 		if due && (!runs || job.Ask == feedrun.Saved) {
 			plan.Settled[l.ID()] = Settled
-			if keeps(l) && in.Stage.HasCopy(l) {
+			if l.Keeps() && in.Stage.HasCopy(l) {
 				plan.Settled[l.ID()] = Done
 			}
 			if runs {
@@ -116,9 +116,6 @@ func Owed(in Input) bool {
 	return slices.ContainsFunc(in.Set.Lists, newBuilder(in).owed)
 }
 
-// keeps reports whether l is not downloaded again once it has a copy.
-func keeps(l *feedset.List) bool { return l.Never || l.State == "hold" }
-
 // capped reports whether the downloads of l failed as often today as the limit allows; only a manual Update asks its source then.
 func (b builder) capped(l *feedset.List) bool {
 	return b.Trigger != "manual" && l.Origin == feedset.Download && b.SkipFeed > 0 && b.Failures[l.ID()] >= b.SkipFeed
@@ -126,13 +123,13 @@ func (b builder) capped(l *feedset.List) bool {
 
 // owed is Owed for one list.
 func (b builder) owed(l *feedset.List) bool {
-	copied, tried := b.Stage.HasCopy(l), slices.Contains(b.Unmade, l.ID())
+	copied, tried := b.Stage.HasCopy(l), slices.Contains(b.Unmade, b.Stage.Try(l))
 	switch l.Origin {
 	case feedset.Typed:
-		return !copied && !tried
+		return !copied && !tried && !(b.ScheduledOff && l.Names)
 	case feedset.Download:
 		_, refused := b.Stage.Request(l)
-		return !b.ScheduledOff && refused == "" && !b.capped(l) && !(copied && keeps(l)) && (!copied && !tried || b.Stage.ToRetry(l))
+		return !b.ScheduledOff && refused == "" && !b.capped(l) && !(copied && l.Keeps()) && (!copied && !tried || b.Stage.ToRetry(l))
 	}
 	return b.Stage.Stale(l) && !tried
 }
@@ -141,10 +138,10 @@ func (b builder) owed(l *feedset.List) bool {
 func (b builder) job(l *feedset.List, due bool) (job feedrun.Job, runs bool) {
 	s := b.Stage
 	copied := s.HasCopy(l)
-	kept := keeps(l) && copied
+	kept := l.Keeps() && copied
 	// The last download that the limit allows leaves no retry.
 	job.NoRetry = b.SkipFeed > 0 && b.Failures[l.ID()]+1 >= b.SkipFeed
-	tried := b.scheduled && slices.Contains(b.Unmade, l.ID())
+	tried := b.scheduled && slices.Contains(b.Unmade, b.Stage.Try(l))
 	outdated := copied && (!s.Published(l) || s.SettingsChanged(l))
 	if b.Trigger == "manual" && b.Force != "none" {
 		job.Parse = b.Force != "download"

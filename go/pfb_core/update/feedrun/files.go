@@ -49,6 +49,9 @@ var published = append(slices.Clone(seeded), failMark, ".parsed.ip", ".parsed.nd
 // removable are the suffixes a commit may remove: the seeded files that the run removed, and the mark of a failed download.
 var removable = append(slices.Clone(seeded), failMark)
 
+// formerly are the suffixes that a COMMIT of an earlier version names too: Recover finishes the run that such a version left.
+var formerly = []string{".probe", ".probe.etag", ".probe.lastmod", ".probe.size", ".probe.src", ".bk", ".orig.names"}
+
 // ChangedStamp is the suffix of the time a list's copy was last replaced by different bytes (issue #4708): Unix seconds, or
 // "<seconds> since" where no change was seen, only that the copy stood then.
 const ChangedStamp = ".orig.changed"
@@ -89,11 +92,7 @@ func writeStamp(dir, run, stem, path string, now time.Time) (same bool, err erro
 		}
 		value += " since"
 	}
-	staged, err := stageOutput(run, func(w io.Writer) error { _, err := io.WriteString(w, value); return err })
-	if err != nil {
-		return same, err
-	}
-	return same, rename(staged, path)
+	return same, replaceFile(run, path, value)
 }
 
 // ParseStamp reads the text of a ChangedStamp: its Unix seconds, and whether it is a "since" stamp. ok is false for text
@@ -419,7 +418,7 @@ func readCommit(run, stem string) (ops []commitOp, ok bool, err error) {
 		if verb == "remove" {
 			allowed = removable
 		}
-		if !strings.HasSuffix(line, "\n") || verb != "rename" && verb != "remove" || !hasStem || !slices.Contains(allowed, suffix) ||
+		if !strings.HasSuffix(line, "\n") || verb != "rename" && verb != "remove" || !hasStem || !slices.Contains(allowed, suffix) && !slices.Contains(formerly, suffix) ||
 			seen[name] {
 			return nil, false, errors.New("COMMIT names an operation that is no publication of its feed")
 		}

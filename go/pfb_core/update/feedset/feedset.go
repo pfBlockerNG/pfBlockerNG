@@ -5,6 +5,7 @@ package feedset
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/netip"
 	"path/filepath"
 	"regexp"
@@ -29,6 +30,7 @@ const (
 type Set struct {
 	Lists  []*List // each once, by its first use
 	Groups []Group
+	Held   []string // the stems of the feeds that are not downloaded again once they have a copy, and that no group uses: their files stay
 }
 
 // List is one parsed list, and what it is made from.
@@ -59,9 +61,11 @@ type List struct {
 	BindAddress, BindAddressV6 netip.Addr // the source addresses of the transfer; the zero value is none
 	PreScript, PostScript      string     // file names
 
-	Marker string // a category's: the file that says that its provider was downloaded anew
-	Denies bool   // a group uses it to deny, so the caps on regex rules hold
+	Denies bool // a group uses it to deny, so the caps on regex rules hold
 }
+
+// Keeps reports whether l is not downloaded again once it has a copy.
+func (l *List) Keeps() bool { return l.Never || l.State == "hold" }
 
 // ID names l beside the lists of the other types: <type>:<stem>, without the -v6 of an IPv6 list's files.
 func (l *List) ID() string { return l.Kind + ":" + strings.TrimSuffix(l.Stem, "-v6") }
@@ -85,6 +89,14 @@ var stem = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 
 // ValidStem reports whether s names files that stay in their folder.
 func ValidStem(s string) bool { return stem.MatchString(s) }
+
+// fileStem is the stem of the files of the list id of the type kind: the IPv6 lists are in the folder of the IPv4 ones.
+func fileStem(kind, id string) string {
+	if kind == "ipv6" {
+		return id + "-v6"
+	}
+	return id
+}
 
 // Read is the Set of settings: feeds/<type> of the schema settings.SharedFeeds, credentials, and schedule for the category providers, whose
 // archives are in blacklistDir.
@@ -111,12 +123,6 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 				if l == nil {
 					continue
 				}
-				if kind == "ipv6" {
-					l.Stem += "-v6"
-					if l.Base != "" {
-						l.Base += "-v6"
-					}
-				}
 				use := Use{Name: l.Name, Permit: text(e, "action") == "permit"}
 				if known := byID[l.ID()]; known != nil {
 					l = known
@@ -129,6 +135,11 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 				group.Uses = append(group.Uses, use)
 			}
 			set.Groups = append(set.Groups, group)
+		}
+		for _, f := range list(values, "feeds") {
+			if l := feedList(kind, f, settings["credentials"]); l.Keeps() && byID[l.ID()] == nil {
+				set.Held = append(set.Held, l.Stem)
+			}
 		}
 	}
 	return set
@@ -145,7 +156,7 @@ func entryList(kind string, e map[string]any, feeds map[string]map[string]any, s
 	}
 	l := &List{Kind: kind, Name: text(e, "name"), Origin: Origin(text(e, "kind")), Ref: ref, State: "enabled", Format: "auto",
 		PreScript: text(e, "preScript"), PostScript: text(e, "postScript")}
-	l.Stem = string(l.Origin) + "-" + ref
+	id := string(l.Origin) + "-" + ref
 	if l.Origin == Category {
 		provider, category, _ := strings.Cut(ref, "/")
 		category = strings.ReplaceAll(category, "-", "_") // as the archive's files are written
@@ -154,14 +165,27 @@ func entryList(kind string, e map[string]any, feeds map[string]map[string]any, s
 			return nil
 		}
 		dir := filepath.Join(blacklistDir, provider)
-		l.Name, l.Stem = title+"_"+category, "category-"+provider+"-"+category
-		l.Source, l.Marker = filepath.Join(dir, provider+"_"+category), filepath.Join(dir, provider+".update")
+		id, l.Source = "category-"+provider+"-"+category, filepath.Join(dir, provider+"_"+category)
+		l.Name = title + "_" + category
+		for n := 2; named(feeds, l.Name); n++ { // the lists of the DNSBL are told apart by their names
+			l.Name = fmt.Sprintf("%s_%s_%d", title, category, n)
+		}
 	}
 	if l.PreScript != "" || l.PostScript != "" { // another list than the same data without them
 		sum := sha256.Sum256([]byte(l.PreScript + "\x00" + l.PostScript))
-		l.Stem += "-" + hex.EncodeToString(sum[:4])
+		id += "-" + hex.EncodeToString(sum[:4])
 	}
+	l.Stem = fileStem(kind, id)
 	return l
+}
+
+func named(feeds map[string]map[string]any, name string) bool {
+	for _, f := range feeds {
+		if text(f, "name") == name {
+			return true
+		}
+	}
+	return false
 }
 
 // categoryTitle is the title of the DNSBL Category provider id, or "" when it is off or not there.
@@ -177,8 +201,11 @@ func categoryTitle(schedule map[string]any, id string) string {
 }
 
 func feedList(kind string, f, credentialSets map[string]any) *List {
-	l := &List{Kind: kind, Stem: text(f, "id"), Base: text(f, "catalogFeed"), Name: text(f, "name"), Origin: Download, Ref: text(f, "id"), State: text(f, "state"), Format: text(f, "format"),
+	l := &List{Kind: kind, Stem: fileStem(kind, text(f, "id")), Name: text(f, "name"), Origin: Download, Ref: text(f, "id"), State: text(f, "state"), Format: text(f, "format"),
 		Source: text(f, "url"), PreScript: text(f, "preScript"), PostScript: text(f, "postScript")}
+	if base := text(f, "catalogFeed"); base != "" {
+		l.Base = fileStem(kind, base)
+	}
 	if f["typed"] == true {
 		l.Origin, l.Text = Typed, text(f, "text")
 		l.Names = customsource.HasNames(l.Text, kind)

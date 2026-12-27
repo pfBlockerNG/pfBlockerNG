@@ -219,6 +219,9 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
+	if err := u.moveDNSBLOrig(); err != nil {
+		return err
+	}
 	if u.shared = readShared(u.snap, u.loop.DBDir); u.shared != nil {
 		if err := u.moveLists(); err != nil {
 			return err
@@ -257,9 +260,6 @@ func (u *updater) workList() error {
 		extrasErrors = u.service.Entries("extras", true)
 	}
 	u.sinks.Errors = u.errors
-	if err := u.moveDNSBLOrig(); err != nil {
-		return err
-	}
 	fetcher, err := u.fetcher()
 	if err != nil {
 		return err

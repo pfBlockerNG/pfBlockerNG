@@ -2,6 +2,8 @@ package customsource
 
 import (
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -39,13 +41,23 @@ func TestReadIP(t *testing.T) {
 // A DNSBL source takes what the DNSBL parser reads of typed lines, and none of them is looked up.
 func TestReadDNSBL(t *testing.T) {
 	for text, want := range map[string]Kind{"example.com": Rule, "www.example.com # why": Rule, "||ads.example^": Rule, `/^ad[0-9]+\./`: Rule,
-		"bücher.example": Rule, "no domain": Invalid, "AS64500": Invalid} {
-		if got := Read(text, "dnsbl"); len(got) != 1 || got[0].Kind != want {
-			t.Errorf("Read(%q) = %v, want one line of kind %d", text, got, want)
+		"bücher.example": Rule, "no domain": Invalid, "AS64500": Invalid,
+		"! a comment": Rule, "[Adblock Plus 2.0]": Rule, "192.0.2.1": Rule, "[Adblock Plus 2.0]\n||ads.example^": Rule} {
+		if got := Read(text, "dnsbl"); len(got) != 1+strings.Count(text, "\n") || slices.ContainsFunc(got, func(l Line) bool { return l.Kind != want }) {
+			t.Errorf("Read(%q) = %v, want its lines of kind %d", text, got, want)
 		}
 	}
 	if got := Read("# only\n\n", "dnsbl"); got != nil {
 		t.Errorf("comments and blank lines = %v, want none", got)
+	}
+}
+
+// A range with blanks in it is refused: the parser of the lists would take its first address alone.
+func TestARangeWithBlanksIsRefused(t *testing.T) {
+	for _, text := range []string{"192.0.2.1 - 192.0.2.9", "192.0.2.1 -192.0.2.9", "192.0.2.1- 192.0.2.9"} {
+		if got := Read(text, "ipv4"); len(got) != 1 || got[0].Kind != Invalid {
+			t.Errorf("Read(%q) = %v, want it refused", text, got)
+		}
 	}
 }
 

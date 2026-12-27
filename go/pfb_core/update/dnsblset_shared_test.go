@@ -94,7 +94,7 @@ func TestASharedDNSBLFeedIsInEachOfItsGroups(t *testing.T) {
 // Scenario: a feed has the name of a category
 // GIVEN the feed UT1_games, allowed, and the category games of UT1, denied
 // WHEN the set is built
-// THEN the first of them is used alone, so that neither gives the other its rows, and one issue names the other.
+// THEN each has the rows of its own, the category under another name.
 func TestAFeedWithTheNameOfACategoryDoesNotGetItsRows(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
@@ -103,14 +103,18 @@ func TestAFeedWithTheNameOfACategoryDoesNotGetItsRows(t *testing.T) {
 	settings := sharedDNSBL([]any{sharedFeed("id-a", "UT1_games")}, []any{uses("One", "unbound", "", entryOf("feed", "id-a", "permit")),
 		uses("Two", "unbound", "", entryOf("category", "ut1/games", "deny")), uses("Three", "unbound", "", entryOf("category", "ut1/games", "deny"))}, nil)
 	out := buildDNSBL(t, s, DNSBLInput{Settings: settings})
-	if got := manifestFeeds(t, s); len(got) != 1 || got[0].Mode != "permit" {
-		t.Errorf("feeds = %+v, want the feed alone", got)
+	var got []string
+	for _, f := range manifestFeeds(t, s) {
+		got = append(got, f.Group+" "+f.Feed+" "+f.Mode)
+	}
+	if want := []string{"DNSBL_One UT1_games permit", "DNSBL_Two UT1_games_2 deny", "DNSBL_Three UT1_games_2 deny"}; !slices.Equal(got, want) {
+		t.Errorf("feeds = %q, want %q", got, want)
 	}
 	if got := bodyLines(t, s.Store, dnsbl.FeedPrefix+"UT1_games"); !slices.Equal(got, []string{"feed.example"}) {
 		t.Errorf("the body = %q, want the feed's rows alone", got)
 	}
-	if len(out.Issues) != 1 || out.Issues[0].Code != "list_name_taken" || out.Issues[0].Resource != "feed/dnsbl:UT1_games" {
-		t.Errorf("issues = %+v, want one list_name_taken", out.Issues)
+	if got := bodyLines(t, s.Store, dnsbl.FeedPrefix+"UT1_games_2"); !slices.Equal(got, []string{"category.example"}) || len(out.Issues) != 0 {
+		t.Errorf("the category's body = %q, issues %+v", got, out.Issues)
 	}
 	if _, err := os.Stat(filepath.Join(s.FeedDir, "category-ut1-games.parsed.ndjson")); err != nil {
 		t.Errorf("the category's files: %v, want them kept: it is configured", err)

@@ -72,13 +72,13 @@ func (u *updater) moveLists() error {
 		}
 	}
 	for _, l := range s.set.Lists {
-		if l.Base == "" || slices.ContainsFunc(dirs(l.Kind), func(dir string) bool {
-			return exists(filepath.Join(dir, l.Stem+".orig")) || exists(filepath.Join(dir, feedrun.ListFiles(l)[0]))
-		}) {
+		folders := dirs(l.Kind)
+		// its saved copy says that it has all files, and its kept list that it had them before a restart; a list alone was cut off here
+		if l.Base == "" || exists(filepath.Join(folders[0], l.Stem+".orig")) || exists(filepath.Join(folders[1], feedrun.ListFiles(l)[0])) {
 			continue
 		}
 		// a run replaces files, and writes into none: a link is a copy
-		if err := takeFiles(dirs(l.Kind)[0], l.Base, l.Stem, os.Link); err != nil {
+		if err := takeFiles(folders[0], l.Base, l.Stem, os.Link); err != nil {
 			return fmt.Errorf("the feed %s could not start with the files of the one it was made from: %w", l.ID(), err)
 		}
 	}
@@ -116,9 +116,11 @@ func takeFiles(dir, from, to string, take func(from, to string) error) error {
 // moveFailures gives the open failures of each feed that moved the ID it has now, so that they are known since they began.
 func (s *sharedLists) moveFailures(open []openWork) {
 	for _, m := range s.moves {
+		group, _ := strings.CutSuffix(m.FromStem, "_custom"+map[string]string{"ipv4": "_v4", "ipv6": "_v6"}[m.Kind])
+		list := "custom:" + m.Kind + ":" + group // what an earlier version calls the Custom List of group
 		for i := range open {
 			for _, name := range []*string{&open[i].Work, &open[i].Resource} {
-				if kind, id, _ := strings.Cut(*name, "/"); id == m.FromID {
+				if kind, id, _ := strings.Cut(*name, "/"); id == m.FromID || group != m.FromStem && id == list {
 					*name = kind + "/" + m.ToID
 				}
 			}
@@ -155,11 +157,6 @@ func (l *Loop) listsOwed(s *sharedLists, snap map[string]map[string]any, state u
 // is deferred or fails, is finished by the next quarter hour.
 func (u *updater) planLists(manifestMissing bool) error {
 	s := u.shared
-	if u.extrasOut.Changed { // a list that failed on Core's own data of before is tried on the new
-		u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(id string) bool {
-			return slices.ContainsFunc(s.set.Lists, func(l *feedset.List) bool { return l.ID() == id && ownData(l) })
-		})
-	}
 	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Due: u.req.Feeds, Set: s.set, Stage: s.stage, Follow: u.state.ApplyOwed || PendingApply(u.stateDir, u.settings),
 		Needed: u.extrasOut.Changed || manifestMissing, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
@@ -169,6 +166,13 @@ func (u *updater) planLists(manifestMissing bool) error {
 	}
 	line := Result{Outcomes: map[string]string{}}
 	maps.Copy(line.Outcomes, s.plan.Settled)
+	names := map[*feedset.List]feedrun.Job{}
+	for _, item := range s.plan.Items {
+		if item.List.Names {
+			names[item.List] = item.Job
+		}
+	}
+	s.stage.LookUp(context.Background(), names)
 	if s.plan.Run && (in.Trigger == "scheduled" || in.Trigger == "retry") && !in.Follow {
 		u.namesUnchanged(&line)
 		s.plan.Run = in.Needed || len(s.plan.Items) > 0
@@ -251,12 +255,13 @@ func (u *updater) runLists(kinds ...string) error {
 				return err
 			}
 		} else if r.Reason != "cancelled" {
-			was := slices.Contains(u.state.Unmade, id)
+			try := s.stage.Try(l)
+			was := slices.Contains(u.state.Unmade, try)
 			unmade := (r.Outcome == feedrun.Failed || r.Outcome == feedrun.Empty) && (!s.stage.HasCopy(l) || s.stage.Stale(l))
 			if unmade != was {
-				u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(tried string) bool { return tried == id })
+				u.state.Unmade = slices.DeleteFunc(u.state.Unmade, func(tried string) bool { before, _, _ := strings.Cut(tried, " "); return before == id })
 				if unmade {
-					u.state.Unmade = append(u.state.Unmade, id)
+					u.state.Unmade = append(u.state.Unmade, try)
 				}
 				if err := u.saveState(); err != nil {
 					return err
@@ -275,6 +280,9 @@ func (u *updater) ranList(item feedplan.Item, r feedrun.Result, line *Result) {
 		u.didList(item, r, []Failure{listFailure(u.shared.set, l, *issue)})
 	} else {
 		u.didList(item, r, nil)
+	}
+	if r.Followed { // the copy that Core has was parsed too, and nothing failed on it
+		u.did("reload/" + l.ID())
 	}
 	if outcome := item.Outcome(r); outcome != "" {
 		line.Outcomes[l.ID()] = outcome
@@ -332,9 +340,6 @@ func (u *updater) didList(item feedplan.Item, r feedrun.Result, found []Failure)
 		u.did("feed/"+id, download...)
 	}
 	u.did("reload/"+id, found...)
-	if r.Followed { // the copy that Core has was parsed too, and nothing failed on it
-		u.did("reload/" + id)
-	}
 }
 
 // refusedListScripts is noteRefusedScripts with shared feeds: one issue for each list, slot and script.

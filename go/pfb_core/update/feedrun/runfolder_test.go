@@ -265,3 +265,17 @@ func TestRecoverRefusesALinkOrSpecialFileInARunFolder(t *testing.T) {
 		assertFiles(t, outside, map[string]string{"secret": "outside\n"})
 	})
 }
+
+// GIVEN a committed run folder of an earlier version, whose COMMIT names files that no run has now WHEN Recover reads it THEN it is finished.
+func TestRecoverFinishesARunOfAnEarlierVersion(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a_v4.orig", "a_v4.probe", "a_v4.bk", "a_v4.orig.names"} {
+		writeFile(t, filepath.Join(dir, name), "old\n")
+	}
+	runFolder(t, dir, "a_v4", "remove a_v4.probe\nremove a_v4.probe.etag\nremove a_v4.probe.lastmod\nremove a_v4.probe.size\nremove a_v4.probe.src\n"+
+		"remove a_v4.bk\nremove a_v4.orig.names\nrename a_v4.orig\n", map[string]string{"a_v4.orig": "new\n"})
+	if err := Recover(dir); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	assertFiles(t, dir, map[string]string{"a_v4.orig": "new\n"})
+}

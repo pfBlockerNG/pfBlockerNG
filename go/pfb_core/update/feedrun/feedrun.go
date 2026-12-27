@@ -39,6 +39,8 @@ type Stage struct {
 	// ConverterScripts: a download that is no plain text fails before its parse unless a pre-script runs (issue #5136).
 	ConverterScripts bool
 
+	answers map[string]map[string]feedfetch.NameAnswer // of LookUp, by type and name
+
 	// Log takes the parser's notices and the scripts' runner lines; a post-script's output also goes to Errors and Transcript, as
 	// feedparse.PostScript writes it. A nil writer discards.
 	Log, Errors, Transcript io.Writer
@@ -108,7 +110,7 @@ var step = func(name string) {}
 // was made with changed, the saved copy is parsed with it (issue #6095); the result stays that of the run, unless only that parse failed.
 func (s *Stage) Run(ctx context.Context, l *feedset.List, job Job) Result {
 	result := s.run(ctx, l, job)
-	early := slices.Contains([]string{"settings", "probe", "fetch"}, result.Stage) // it failed before its script and its parse
+	early := slices.Contains([]string{"settings", "probe", "fetch", "data"}, result.Stage) // it failed before its script and its parse
 	if (result.Outcome == Failed && early || newCopyFailed(result)) && ctx.Err() == nil && s.follows(l) {
 		saved := s.run(ctx, l, Job{Parse: true})
 		if saved.Outcome == Failed && result.Outcome == Empty {
@@ -187,15 +189,13 @@ type run struct {
 func (r *run) make() Result {
 	refused := r.obtain()
 	if refused == nil && r.ctx.Err() != nil {
-		cancelled := failed("fetch", "cancelled")
-		refused = &cancelled
+		refused = refuse("fetch", "cancelled")
 	}
-	var result Result
-	if refused != nil {
-		result = *refused
-	} else {
-		result = r.parse()
+	if refused == nil {
+		parsed := r.parse()
+		refused = &parsed
 	}
+	result := *refused
 	result.SourceChanged, result.Answered, result.FailedNames = r.sourceChanged, r.answered, r.failedNames
 	if (result.Outcome == Failed || result.Outcome == Empty) && r.sourceChanged {
 		if info, _ := regularFile(feedPath(r.files, ".orig")); info != nil {
@@ -286,11 +286,6 @@ func (s *Stage) HasCopy(l *feedset.List) bool {
 func (s *Stage) ToRetry(l *feedset.List) bool {
 	_, err := os.Lstat(filepath.Join(s.Dirs[l.Kind], l.Stem+failMark))
 	return err == nil
-}
-
-// DropRetry leaves the last failed download of l as it is.
-func (s *Stage) DropRetry(l *feedset.List) error {
-	return removeIfExists(filepath.Join(s.Dirs[l.Kind], l.Stem+failMark))
 }
 
 // ListFiles are the names, in the folder of its type, of the lists that a run of l publishes.

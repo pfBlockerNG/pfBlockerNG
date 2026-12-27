@@ -30,15 +30,10 @@ func Moves(ids map[string][][2]string, settings map[string]map[string]any) []Mov
 			if !feeds[to] || feeds[from] || !ValidStem(from) {
 				continue
 			}
-			m := Move{Kind: kind, FromID: kind + ":" + from, FromStem: from, ToID: kind + ":" + to, ToStem: to}
+			m := Move{Kind: kind, FromID: kind + ":" + from, FromStem: fileStem(kind, from), ToID: kind + ":" + to, ToStem: fileStem(kind, to)}
 			suffix := map[string]string{"ipv4": "_v4", "ipv6": "_v6"}[kind]
 			if header := !strings.Contains(from, "-"); header { // an ID has hyphens
-				m.FromID, m.FromStem = m.FromID+suffix, m.FromStem+suffix
-			} else if kind == "ipv6" {
-				m.FromStem += "-v6"
-			}
-			if kind == "ipv6" {
-				m.ToStem += "-v6"
+				m.FromID, m.FromStem = m.FromID+suffix, from+suffix
 			}
 			out = append(out, m)
 		}

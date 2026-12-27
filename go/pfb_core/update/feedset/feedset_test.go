@@ -151,7 +151,7 @@ func TestReadLocalData(t *testing.T) {
 	if scripted.Stem == as.Stem || !strings.HasPrefix(scripted.Stem, "asn-AS64500-") || scripted.PreScript != "ip_pre_a.star" {
 		t.Errorf("the AS number with a script = %+v, want files of its own", scripted)
 	}
-	if adult.Origin != Category || adult.Source != "/db/ut1/ut1_mixed_adult" || adult.Marker != "/db/ut1/ut1.update" || adult.Stem != "category-ut1-mixed_adult" {
+	if adult.Origin != Category || adult.Source != "/db/ut1/ut1_mixed_adult" || adult.Stem != "category-ut1-mixed_adult" {
 		t.Errorf("category = %+v", adult)
 	}
 	for _, l := range set.Lists {
@@ -194,6 +194,26 @@ func TestReadDenies(t *testing.T) {
 		if l := Read(snapshot(t, groups(c.first, c.second), nil), "").Lists[0]; l.Denies != c.want {
 			t.Errorf("%s and %s: Denies = %t, want %t", c.first, c.second, l.Denies, c.want)
 		}
+	}
+}
+
+// Two sources of a DNSBL group cannot have one name: a category gets another than a feed has, in each group.
+func TestReadGivesEachDNSBLListAName(t *testing.T) {
+	schedule := map[string]map[string]any{"schedule": {"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1", "title": "UT1", "selected": true}}}}
+	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/dnsbl": {"feeds": [%s, %s], "groups": [{"name": "One", "action": "unbound", "entries": [{"kind": "category", "ref": "ut1/games"}]}, {"name": "Two", "action": "unbound", "entries": [{"ref": %q}, {"kind": "category", "ref": "ut1/games"}]}]}}`,
+		feed(idA, "UT1_games", ""), feed(idB, "UT1_games_2", ""), idA), schedule), "/db")
+	if got, want := uses(set), []string{"dnsbl One: UT1_games_3", "dnsbl Two: UT1_games, UT1_games_3"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("groups = %v, want %v", got, want)
+	}
+}
+
+// The feeds that keep their copy, on Hold or never updated, are named while no group that is on uses them.
+func TestReadNamesTheHeldFeedsWithoutAUse(t *testing.T) {
+	feeds := fmt.Sprintf(`{"feeds": [%s, %s, %s], "groups": [{"name": "G", "action": "%%s", "entries": [{"ref": %q}, {"ref": %q}, {"ref": %q, "enabled": false}]}]}`,
+		feed(idA, "A", `, "state": "hold"`), feed(idB, "B", `, "updateFrequency": "EveryDay"`), feed(idC, "C", ""), idA, idB, idC)
+	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/ipv4": %s, "feeds/ipv6": %s}`, fmt.Sprintf(feeds, "Deny_Both"), fmt.Sprintf(feeds, "Disabled")), nil), "")
+	if want := []string{idC, idA + "-v6", idC + "-v6"}; !reflect.DeepEqual(set.Held, want) {
+		t.Errorf("held = %q, want %q", set.Held, want)
 	}
 }
 

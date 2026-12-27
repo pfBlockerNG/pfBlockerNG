@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
@@ -136,6 +138,16 @@ func (s *Stage) data(l *feedset.List) string {
 	return ""
 }
 
+// Try names a try of l in the record of the lists that an Update could not make: by its ID, and for a list of Core's own data by that data
+// too, so that new data is another try.
+func (s *Stage) Try(l *feedset.List) string {
+	if s.data(l) == "" {
+		return l.ID()
+	}
+	source, _ := s.sourceIdentity(l)
+	return l.ID() + " " + source
+}
+
 // Stale reports whether l is to be made of Core's own data, which is there, as it was never made of it or the data is new since.
 func (s *Stage) Stale(l *feedset.List) bool {
 	path := s.data(l)
@@ -235,6 +247,23 @@ func (r *run) typed() *Result {
 	return nil
 }
 
+// LookUp looks up the domain names that the runs of jobs ask for, each once and within one minute in all: NamesChanged and Run take the
+// answers from it.
+func (s *Stage) LookUp(ctx context.Context, jobs map[*feedset.List]Job) {
+	ask := map[string][]string{}
+	for l, job := range jobs {
+		saved, _ := os.ReadFile(filepath.Join(s.Dirs[l.Kind], l.Stem+".orig"))
+		_, names := typedNames(l, job.Ask != Saved, savedAddresses(string(saved)))
+		ask[l.Kind] = append(ask[l.Kind], names...)
+	}
+	var families sync.WaitGroup
+	var v4, v6 map[string]feedfetch.NameAnswer
+	families.Go(func() { v4 = s.Fetcher.Names(ctx, ask["ipv4"], false) })
+	families.Go(func() { v6 = s.Fetcher.Names(ctx, ask["ipv6"], true) })
+	families.Wait()
+	s.answers = map[string]map[string]feedfetch.NameAnswer{"ipv4": v4, "ipv6": v6}
+}
+
 // NamesChanged looks up the domain names of the typed list l, and reports whether that makes other content of it than its saved copy, and
 // the names that failed, whose last addresses stand. An Update is needed only when something changed (issue #6130).
 func (s *Stage) NamesChanged(ctx context.Context, l *feedset.List) (changed bool, failedNames []string) {
@@ -246,6 +275,22 @@ func (s *Stage) NamesChanged(ctx context.Context, l *feedset.List) (changed bool
 // The heading of the addresses of a name in a saved copy, as earlier versions wrote it for a Custom List or a Whois feed.
 const nameStart, nameEnd = "### Domain: ", " ###"
 
+// typedNames are the domain names of l, and those that are to be looked up: all of them, or those that last, the former answers, lacks.
+func typedNames(l *feedset.List, all bool, last map[string][]string) (lines []customsource.Line, ask []string) {
+	if !l.Names {
+		return nil, nil
+	}
+	for _, line := range customsource.Read(l.Text, l.Kind) {
+		if line.Kind == customsource.Name {
+			lines = append(lines, line)
+			if _, known := last[line.Value]; all || !known {
+				ask = append(ask, line.Value)
+			}
+		}
+	}
+	return lines, ask
+}
+
 // typedContent is the text of l, its lines with a domain name replaced by the addresses of each name, below its heading at the end. With all
 // every name is looked up, else only one that saved, the former content, has no answer of. A name that fails keeps its addresses of saved.
 func (s *Stage) typedContent(ctx context.Context, l *feedset.List, all bool, saved string) (content string, failedNames []string) {
@@ -253,17 +298,21 @@ func (s *Stage) typedContent(ctx context.Context, l *feedset.List, all bool, sav
 		return l.Text, nil
 	}
 	rows := strings.Split(strings.TrimSuffix(l.Text, "\n"), "\n")
-	var names, ask []string
+	var names []string
 	last := savedAddresses(saved)
-	for _, line := range slices.Backward(customsource.Read(l.Text, l.Kind)) { // from the end, as a row goes
-		if line.Kind == customsource.Name {
-			names, rows = append(names, line.Value), slices.Delete(rows, line.Number-1, line.Number)
-			if _, known := last[line.Value]; all || !known {
-				ask = append(ask, line.Value)
-			}
-		}
+	lines, ask := typedNames(l, all, last)
+	for _, line := range slices.Backward(lines) { // from the end, as a row goes
+		names, rows = append(names, line.Value), slices.Delete(rows, line.Number-1, line.Number)
 	}
-	answers := s.Fetcher.Names(ctx, ask, l.Kind == "ipv6")
+	answers := map[string]feedfetch.NameAnswer{}
+	ask = slices.DeleteFunc(ask, func(name string) bool {
+		answer, known := s.answers[l.Kind][name]
+		if known {
+			answers[name] = answer
+		}
+		return known
+	})
+	maps.Copy(answers, s.Fetcher.Names(ctx, ask, l.Kind == "ipv6"))
 	var b strings.Builder
 	for _, row := range rows {
 		b.WriteString(row + "\n")
@@ -389,6 +438,13 @@ func (r *run) splitAgain() *Result {
 // safeReason keeps feedfetch's reason when it is short printable text that names no path or credential.
 func (r *run) safeReason(reason, fallback string) string {
 	secrets := []string{r.list.Username, r.list.Password}
+	if set := r.list.Request; set != nil {
+		secrets = append(secrets, set.Username, set.Password)
+		for _, header := range set.Headers {
+			_, value, _ := strings.Cut(header, ":")
+			secrets = append(secrets, strings.TrimSpace(value))
+		}
+	}
 	if proxy := r.Fetcher.Proxy; proxy != nil && proxy.User != nil {
 		password, _ := proxy.User.Password()
 		secrets = append(secrets, proxy.User.Username(), password)

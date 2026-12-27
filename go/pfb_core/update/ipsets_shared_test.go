@@ -90,7 +90,7 @@ func TestASharedFeedIsInTheSetOfEachOfItsGroups(t *testing.T) {
 // Scenario Outline: the CIDR limit is a step of each group
 // GIVEN a feed, an AS number, a country and a Custom Source with the same wide networks, and the global limit 16
 // WHEN one group has the limit 12 and another has none of its own
-// THEN each group cuts the feed's and the AS number's networks at its own limit, and never those of the country and the Custom Source;
+// THEN each group cuts the feed's networks at its own limit, and never those of the AS number, the country and the Custom Source;
 // with Suppression off nothing is cut.
 func TestEachGroupHasItsOwnCIDRLimit(t *testing.T) {
 	t.Parallel()
@@ -101,7 +101,7 @@ func TestEachGroupHasItsOwnCIDRLimit(t *testing.T) {
 	}{
 		{"with Suppression", true, map[string][]string{
 			"ip-set/Own/ipv4": {"20.0.0.0", "20.16.0.0/12"}, "ip-set/Global/ipv4": {"20.0.0.0", "20.16.0.0", "20.32.0.0/16"},
-			"ip-set/AS/ipv4": {"21.0.0.0"}, "ip-set/Country/ipv4": {"22.0.0.0/8"}, "ip-set/Typed/ipv4": {"23.0.0.0/8"}}},
+			"ip-set/AS/ipv4": {"21.0.0.0/8"}, "ip-set/Country/ipv4": {"22.0.0.0/8"}, "ip-set/Typed/ipv4": {"23.0.0.0/8"}}},
 		{"without", false, map[string][]string{"ip-set/Own/ipv4": {"20.0.0.0/8", "20.16.0.0/12"}, "ip-set/AS/ipv4": {"21.0.0.0/8"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

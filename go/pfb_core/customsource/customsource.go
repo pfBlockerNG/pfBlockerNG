@@ -35,6 +35,10 @@ var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
+	rules := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
+	if kind == "dnsbl" {
+		rules.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
+	}
 	for raw := range strings.SplitSeq(text, "\n") {
 		number++
 		value, _, _ := strings.Cut(raw, "#")
@@ -46,8 +50,8 @@ func Read(text, kind string) []Line {
 		}
 		l := Line{Number: number, Value: value}
 		if kind == "dnsbl" {
-			read := feedparse.NewDNSBLParser(feedparse.DNSBLConfig{Custom: true, ParseMode: feedparse.ParseStrict}).Line(value + "\n")
-			if len(read.Rows) > 0 {
+			read := feedparse.NewDNSBLParser(rules).Line(value + "\n")
+			if !read.Unread {
 				l.Kind = Rule
 			}
 		} else {
@@ -81,19 +85,20 @@ func ipLine(value string, ipv6 bool) (Kind, string) {
 	return Name, name
 }
 
-// addressFamily is whether value, an address, a network or a range, is IPv6; ok is false for anything else. An IPv4-mapped address never
+// addressFamily is whether value, an address, a network or a range, is IPv6; ok is false for anything else, a range with blanks in it
+// included, of which the parser of the lists reads the first address alone. An IPv4-mapped address never
 // matches a packet.
 func addressFamily(value string) (v6, ok bool) {
 	if p, err := netip.ParsePrefix(value); err == nil {
 		return p.Addr().Is6(), !p.Addr().Is4In6()
 	}
 	first, last, ranged := strings.Cut(value, "-")
-	from, err := netip.ParseAddr(strings.TrimSpace(first))
+	from, err := netip.ParseAddr(first)
 	if err != nil || from.Zone() != "" || from.Is4In6() {
 		return false, false
 	}
 	if ranged {
-		to, err := netip.ParseAddr(strings.TrimSpace(last))
+		to, err := netip.ParseAddr(last)
 		if err != nil || to.Zone() != "" || to.BitLen() != from.BitLen() || to.Less(from) {
 			return false, false
 		}

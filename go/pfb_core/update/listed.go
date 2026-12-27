@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -162,6 +163,11 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 	for _, family := range []string{"ipv4", "ipv6"} {
 		suffix := "_" + short(family)
 		for _, group := range rows(settings["feeds/"+family]["groups"]) {
+			for _, e := range rows(group["entries"]) {
+				if str(e, "kind") == "country" {
+					kinds[str(e, "name")+suffix] = KindGeoIP
+				}
+			}
 			for _, row := range rows(group["feeds"]) {
 				kind := KindFeed
 				if str(row, "format") == "geoip" {
@@ -170,6 +176,15 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 				kinds[str(row, "header")+suffix] = kind
 			}
 			resolved[str(group, "name")+"_custom"+suffix] = flag(group, "whoisConvert")
+		}
+		for _, f := range rows(settings["feeds/"+family]["feeds"]) {
+			kind := KindFeed
+			if flag(f, "typed") {
+				if kind = KindCustom; customsource.HasNames(str(f, "text"), family) {
+					kind = KindResolved
+				}
+			}
+			kinds[str(f, "name")+suffix] = kind
 		}
 	}
 	return func(name string) string {
@@ -227,7 +242,7 @@ func SuppressedLists(ctx context.Context, settings map[string]map[string]any, fe
 				if err != nil {
 					return nil, err
 				}
-				rows, err := heldBy(strings.NewReader(text), family, slices.Collect(maps.Keys(suppressed)))
+				rows, err := heldBy(strings.NewReader(cidrLimited(text, l.cidr)), family, slices.Collect(maps.Keys(suppressed)))
 				if err != nil {
 					return nil, err
 				}

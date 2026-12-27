@@ -56,6 +56,27 @@ func TestACountryIsTakenFromTheCountryData(t *testing.T) {
 	}
 }
 
+// GIVEN a country whose data is gone WHEN a setting that its parse reads changed THEN its saved copy is parsed with it.
+func TestACountryWithoutDataFollowsTheSettings(t *testing.T) {
+	stage := testStage(t)
+	stage.CountryDir = t.TempDir()
+	stage.Fetcher.Policy.LocalDirs = []string{stage.CountryDir}
+	l := &feedset.List{Kind: "ipv4", Stem: "country-XX", Name: "XX", Origin: feedset.Country, Ref: "XX", State: "enabled", Format: "auto"}
+	data := filepath.Join(stage.CountryDir, "XX_v4.txt")
+	writeFile(t, data, "10.0.0.1\n93.184.216.1\n")
+	if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Changed {
+		t.Fatalf("the first run = %+v", got)
+	}
+	if err := os.Remove(data); err != nil {
+		t.Fatal(err)
+	}
+	stage.Suppression = true
+	got := stage.Run(t.Context(), l, Job{Ask: Check})
+	if list := parsedList(t, stage, l); !got.Followed || got.Reason != "country_not_in_data" || list != "93.184.216.1\n" {
+		t.Errorf("the run = %+v, the list %q; want the list without the private address, and the missing data named", got, list)
+	}
+}
+
 // Given the ASN data, when an AS number is taken, then its ranges of the family are the list; one that is not in the data, or no data at
 // all, keeps the last list and says which it was.
 func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {

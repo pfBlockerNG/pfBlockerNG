@@ -96,8 +96,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	}
 	policy := in.Settings["policy/dnsbl"]
 	enabled := dnsblActive(in.Settings)
-	configured := dnsblFeeds(in.Settings)
-	feeds, taken := distinctFeeds(configured)
+	feeds := dnsblFeeds(in.Settings)
 	var lists []dnsblipList
 	if enabled {
 		var err error
@@ -209,7 +208,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		for _, name := range res.Refused {
 			refused[name] = true
 		}
-		out.Issues = slices.Concat(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), taken, unreadable)
+		out.Issues = slices.Concat(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable)
 		// A deny feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
 		// serves none of its regex rules: the build leaves them out. Every query walks every regex rule served: a feed of
 		// very many is served whole. The admin is told of both once the snapshot that serves the build is written.
@@ -242,7 +241,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		}
 	}
 
-	removed, err := s.cleanup(configured)
+	removed, err := s.cleanup(feeds, feedset.Read(in.Settings, "").Held)
 	for _, name := range removed {
 		out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + name, Stage: "parse", Code: "feed_files_removed",
 			Message: "no configured feed names it, so its files are removed (a row the settings do not project counts as removed)"})
@@ -476,33 +475,13 @@ func sharedDNSBLFeeds(settings map[string]map[string]any, policy map[string]map[
 	return out
 }
 
-// distinctFeeds is feeds without those whose name an earlier one of other files has, as a feed can have the name of a category: they would
-// share one body. Each has an issue.
-func distinctFeeds(feeds []dnsblSource) ([]dnsblSource, []apply.Issue) {
-	var kept []dnsblSource
-	var issues []apply.Issue
-	stems := map[string]string{}
-	for _, f := range feeds {
-		if first, ok := stems[f.Name]; ok && first != f.stem {
-			resource := "feed/dnsbl:" + f.Name
-			if !slices.ContainsFunc(issues, func(i apply.Issue) bool { return i.Resource == resource }) {
-				issues = append(issues, apply.Issue{Resource: resource, Stage: "apply", Code: "list_name_taken",
-					Message: "a feed and a DNSBL Category have this name: only the first of them is used"})
-			}
-			continue
-		}
-		stems[f.Name] = f.stem
-		kept = append(kept, f)
-	}
-	return kept, issues
-}
-
 // cleanup is today's removed-list cleanup of the DNSBL feed folder: every file of a feed whose parsed rows are there and
 // that is no configured feed now is removed, the parsed rows last, so a failed removal leaves the feed for the next Update
 // to find; the names of the feeds removed whole are returned. Its resource left the store with the publication.
 // Departure: a stored row the settings do not project (a header repeated in an earlier group, a hidden group) is still
 // configured today and keeps its files; Core cannot see it, so it counts as removed, and the caller raises an issue for it.
-func (s DNSBLSet) cleanup(feeds []dnsblSource) ([]string, error) {
+// The files of the stems held stay too.
+func (s DNSBLSet) cleanup(feeds []dnsblSource, held []string) ([]string, error) {
 	parsed, err := filepath.Glob(filepath.Join(s.FeedDir, "*.parsed.ndjson"))
 	if err != nil {
 		return nil, err
@@ -510,7 +489,7 @@ func (s DNSBLSet) cleanup(feeds []dnsblSource) ([]string, error) {
 	var removed []string
 	for _, p := range parsed {
 		name := strings.TrimSuffix(filepath.Base(p), ".parsed.ndjson")
-		if !feedset.ValidStem(name) || slices.ContainsFunc(feeds, func(f dnsblSource) bool { return f.stem == name }) {
+		if !feedset.ValidStem(name) || slices.Contains(held, name) || slices.ContainsFunc(feeds, func(f dnsblSource) bool { return f.stem == name }) {
 			continue
 		}
 		files, err := filepath.Glob(filepath.Join(s.FeedDir, name+".*"))

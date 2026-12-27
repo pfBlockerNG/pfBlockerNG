@@ -200,6 +200,9 @@ func TestTheDueFeedsAreChecked(t *testing.T) {
 	}
 	in.Trigger, in.Scope, in.Force = "manual", "ip", "download"
 	wantAsks(t, "manual", build(t, in), "made: anew", "capped: anew+once", "other: anew")
+	in.Force = "none"
+	w.write(w.path(capped, ".fail"), "")
+	wantAsks(t, "manual without force", build(t, in), "capped: check+once")
 }
 
 // Scenario: a download that fails is tried again until the limit.
@@ -334,7 +337,7 @@ func TestAListWithoutACopyIsTriedOnceADay(t *testing.T) {
 	w := newWorld(t)
 	feed := w.feed("page")
 	in := input(w, "scheduled", feed)
-	in.Unmade, in.Follow = []string{feed.ID()}, true
+	in.Unmade, in.Follow = []string{w.Try(feed)}, true
 	if Owed(in) || len(build(t, in).Items) != 0 {
 		t.Errorf("owed %v, the plan = %+v; want the feed left alone", Owed(in), build(t, in))
 	}
@@ -344,15 +347,38 @@ func TestAListWithoutACopyIsTriedOnceADay(t *testing.T) {
 	wantAsks(t, "an apply", build(t, in), "page: check")
 }
 
+// GIVEN a category that an Update of today could not make WHEN its provider's archive is there since THEN the next quarter hour makes it, once.
+func TestNewDataIsTriedThoughTheListFailedToday(t *testing.T) {
+	w := newWorld(t)
+	dir := w.CountryDir
+	l := &feedset.List{Kind: "dnsbl", Stem: "category-ut1-games", Name: "UT1_games", Ref: "ut1/games", Origin: feedset.Category, State: "enabled", Format: "auto",
+		Source: filepath.Join(dir, "ut1_games")}
+	in := input(w, "scheduled", l)
+	in.Unmade = []string{w.Try(l)}
+	if Owed(in) {
+		t.Fatal("a category without data is owed")
+	}
+	w.write(l.Source, "games.example\n")
+	if !Owed(in) {
+		t.Error("the category is not owed though its data is there")
+	}
+	wantAsks(t, "new data", build(t, in), "UT1_games: check")
+	in.Unmade = []string{w.Try(l)}
+	if Owed(in) {
+		t.Error("the category is owed though its data was tried")
+	}
+}
+
 // WHEN scheduled updates are off THEN no quarter hour downloads a feed that lacks its copy or failed; new data of a country, which asks no
 // source, is taken.
 func TestNoFeedIsDownloadedWithScheduledUpdatesOff(t *testing.T) {
 	w := newWorld(t)
-	added, failed, nl := w.feed("added"), w.feed("failed"), country("NL")
+	added, failed, nl, mine := w.feed("added"), w.feed("failed"), country("NL"), typed("mine", "www.example.com\n")
+	mine.Names = true // a lookup asks a server too
 	w.made(failed)
 	w.write(w.path(failed, ".fail"), "")
 	w.write(filepath.Join(w.CountryDir, "NL_v4.txt"), "192.0.2.0/24\n")
-	in := input(w, "scheduled", added, failed, nl)
+	in := input(w, "scheduled", added, failed, nl, mine)
 	in.ScheduledOff, in.Needed = true, true
 	wantAsks(t, "scheduled updates off", build(t, in), "NL: check")
 }

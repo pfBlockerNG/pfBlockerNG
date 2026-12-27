@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // The behavior of an Update with shared feeds (issue #6119) that an Update with today's settings does not have, or has of other parts.
@@ -439,6 +443,24 @@ func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
 			t.Error(err)
 		}
 	}
+	for _, dir := range []string{original, filepath.Join(fx.db, "dnsbl"), filepath.Join(fx.db, "deny")} { // as a restart does
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		mkdirs(t, dir)
+	}
+	lose(t, filepath.Join(fx.src, "A.txt"), filepath.Join(fx.src, "B.txt"), filepath.Join(fx.src, "D.txt"))
+	must(t, fx, Request{Trigger: "apply"}, 3000, false)
+	got := fx.result(t)
+	for key := range got {
+		if strings.HasPrefix(key, "failure ") {
+			delete(got, key)
+			delete(want, key)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("after the restart:\n got  %v\n want %v", got, want)
+	}
 }
 
 // moved is reply with the feeds that have another ID than before.
@@ -477,6 +499,14 @@ func TestTheFilesOfAFeedMoveOnce(t *testing.T) {
 		entries, _ := os.ReadDir(dir)
 		t.Errorf("the folder has %v", entries)
 	}
+	for _, name := range []string{"v.orig", "v.zzz"} {
+		touch(t, filepath.Join(dir, name), "v")
+	}
+	var order []string
+	note := func(from, _ string) error { order = append(order, filepath.Base(from)); return nil }
+	if err := takeFiles(dir, "v", "w", note); err != nil || !slices.Equal(order, []string{"v.zzz", "v.orig"}) {
+		t.Errorf("the files moved as %q, %v; want the saved copy last: it says that all are there", order, err)
+	}
 	if err := takeFiles(filepath.Join(dir, "none"), "a", "b", os.Rename); err != nil {
 		t.Errorf("a folder that is not there yet: %v", err)
 	}
@@ -513,4 +543,174 @@ func TestTheRemovalOfUnknownFilesIsNoFailureOfAFeed(t *testing.T) {
 		t.Error("the files are still there: this test shows nothing")
 	}
 	wantOpen(t, fx, "after the removal")
+}
+
+// Scenario: PHP's saved copies of an earlier version reach the shared feeds
+// GIVEN a DNSBL feed on Hold whose saved copy is still in PHP's folder, and whose source changed since
+// WHEN the box goes straight to shared feeds THEN the first Update serves the copy and downloads nothing.
+func TestTheUpgradeTakesPHPsCopies(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.group("dnsbl")["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
+	touch(t, filepath.Join(fx.src, "D.txt"), "changed.example\n")
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"))
+	touch(t, filepath.Join(fx.db, "dnsblorig", "D.orig"), "held.example\n")
+	fx.useShared(t)
+	fx.moved(t, map[string]any{"dnsbl": [][]string{{"D", feedID("dnsbl", "D")}}})
+	fx.mustRun(t, manual())
+	if got := storeMembers(t, fx.storeOf(), "dnsbl/feed-D"); !slices.Equal(got, []string{"held.example"}) {
+		t.Errorf("the feed has %q, want the copy of before", got)
+	}
+}
+
+// GIVEN a Custom List with an open failure WHEN the upgrade makes a Custom Source of it THEN the failure is that source's, open since it began.
+func TestTheFailureOfACustomListMovesToItsCustomSource(t *testing.T) {
+	const id = "0f5e2c1a-1111-4111-8111-111111111111"
+	for kind, header := range map[string]string{"ipv4": "G_custom", "ipv6": "G_custom", "dnsbl": "G_custom"} {
+		moves := feedset.Moves(map[string][][2]string{kind: {{header, id}}}, map[string]map[string]any{"feeds/" + kind: {"feeds": []any{map[string]any{"id": id}}}})
+		open := []openWork{{Work: "feed/custom:" + kind + ":G", Failure: Failure{Resource: "feed/custom:" + kind + ":G"}}, {Work: "feed/custom:" + kind + ":Other"}}
+		(&sharedLists{moves: moves}).moveFailures(open)
+		if want := "feed/" + kind + ":" + id; open[0].Work != want || open[0].Resource != want || open[1].Work != "feed/custom:"+kind+":Other" {
+			t.Errorf("%s: open = %+v, want the first of %s", kind, open, want)
+		}
+	}
+}
+
+// GIVEN a variant whose files were cut off after its list and before its saved copy WHEN the next Update comes THEN it takes the rest and asks no
+// source.
+func TestAVariantThatWasCutOffTakesTheRestOfItsFiles(t *testing.T) {
+	fx := sharedFixture(t)
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
+	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
+	variant := copied(t, feeds[0].(map[string]any))
+	variant["id"], variant["catalogFeed"], variant["name"], variant["state"] = feedID("ipv4", "variant"), feedID("ipv4", "A"), "A2", "hold"
+	fx.settings["feeds/ipv4"]["feeds"] = append(feeds, variant)
+	rows(fx.group("ipv4")["entries"])[0]["ref"] = variant["id"]
+	fx.reply(t)
+	original := filepath.Join(fx.db, "original")
+	if err := os.Link(filepath.Join(original, feedID("ipv4", "A")+".parsed.ip"), filepath.Join(original, variant["id"].(string)+".parsed.ip")); err != nil {
+		t.Fatal(err)
+	}
+	fx.mustRun(t, Request{Trigger: "apply"})
+	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+}
+
+// GIVEN a feed on Hold and one that is not WHEN the last group that uses them leaves them, and later takes them back
+// THEN the one on Hold has its list of before without a download, and the other's files were removed.
+func TestAFeedOnHoldKeepsItsCopyWhileNoGroupUsesIt(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.useShared(t)
+	for _, kind := range []string{"ipv4", "dnsbl"} {
+		rows(fx.settings["feeds/"+kind]["feeds"])[0]["state"] = "hold"
+	}
+	fx.reply(t)
+	fx.mustRun(t, manual())
+	for _, f := range []string{"A", "B", "D"} {
+		touch(t, filepath.Join(fx.src, f+".txt"), "93.184.250.1\nchanged.example\n")
+	}
+	use := func(on bool) {
+		for _, kind := range []string{"ipv4", "dnsbl"} {
+			for _, e := range rows(fx.group(kind)["entries"]) {
+				e["enabled"] = on
+			}
+		}
+		fx.reply(t)
+		fx.mustRun(t, Request{Trigger: "apply"})
+	}
+	use(false)
+	if exists(filepath.Join(fx.db, "original", feedID("ipv4", "B")+".orig")) {
+		t.Error("the files of the feed that is not on Hold are there")
+	}
+	use(true)
+	fx.wantMembers(t, "used again", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.250.1")
+	if got := storeMembers(t, fx.storeOf(), "dnsbl/feed-D"); slices.Contains(got, "changed.example") {
+		t.Errorf("the DNSBL feed on Hold was downloaded: %q", got)
+	}
+}
+
+// Scenario: a parse that works closes its failure though the download fails
+// GIVEN a feed whose saved copy could not be parsed again with a changed setting, as its script failed
+// WHEN the script leaves the settings and the source does not answer THEN the copy is parsed, and only the failed download is open.
+func TestAFollowedFeedClosesTheFailureOfItsParse(t *testing.T) {
+	fx := sharedFixture(t)
+	scripts := filepath.Join(fx.root, "scripts")
+	mkdirs(t, scripts)
+	fx.scriptDirs = []string{scripts}
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
+	feed := rows(fx.settings["feeds/ipv4"]["feeds"])[0]
+	feed["preScript"] = "ip_pre_x.sh"
+	fx.settings["ingest"]["suppression"] = false // on by default
+	fx.reply(t)
+	fx.mustRun(t, Request{Trigger: "apply"})
+	if got := openCodes(t, fx); !slices.Contains(got, "script_failed") {
+		t.Fatalf("open = %q: this test shows nothing", got)
+	}
+	feed["preScript"] = ""
+	fx.reply(t)
+	lose(t, filepath.Join(fx.src, "A.txt"))
+	fx.mustRun(t, scheduled("ipv4:"+feedID("ipv4", "A")))
+	if got := openCodes(t, fx); len(got) != 1 || got[0] == "script_failed" {
+		t.Errorf("open = %q, want the failed download alone", got)
+	}
+}
+
+// GIVEN three Custom Sources, each with a name, that are due WHEN their names have other addresses
+// THEN all are looked up at the same time and once, within the one minute that an Update gives them, and the Update uses those answers.
+func TestTheNamesOfAllDueSourcesAreLookedUpTogether(t *testing.T) {
+	hosts := []string{"one.example", "two.example", "three.example"}
+	var mu sync.Mutex
+	asked, last := map[string]int{}, "1"
+	together := make(chan struct{})
+	first := true
+	old := loopLookup
+	t.Cleanup(func() { loopLookup = old })
+	loopLookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
+		mu.Lock()
+		asked[host]++
+		if !first && len(asked) == len(hosts) && asked[host] == 1 {
+			close(together)
+		}
+		addr, wait := netip.MustParseAddr("93.184.220."+last), !first
+		mu.Unlock()
+		if wait {
+			select {
+			case <-together:
+			case <-time.After(2 * time.Second):
+				t.Errorf("%s waits for the others, which are not looked up", host)
+			}
+		}
+		return []netip.Addr{addr}, nil
+	}
+	fx := newLoopFixture(t)
+	fx.useShared(t)
+	var due []string
+	for _, host := range hosts {
+		id := feedID("ipv4", host)
+		fx.settings["feeds/ipv4"]["feeds"] = append(fx.settings["feeds/ipv4"]["feeds"].([]any), map[string]any{"id": id, "name": strings.TrimSuffix(host, ".example"),
+			"typed": true, "text": host, "updateFrequency": "Weekly"})
+		fx.group("ipv4")["entries"] = append(fx.group("ipv4")["entries"].([]any), map[string]any{"ref": id})
+		due = append(due, "ipv4:"+id)
+	}
+	fx.reply(t)
+	fx.mustRun(t, manual())
+	mu.Lock()
+	clear(asked)
+	first, last = false, "2"
+	mu.Unlock()
+	fx.mustRun(t, scheduled(due...))
+	if want := map[string]int{"one.example": 1, "two.example": 1, "three.example": 1}; !maps.Equal(asked, want) {
+		t.Errorf("looked up %v, want each once", asked)
+	}
+	fx.wantMembers(t, "after the lookup", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1", "93.184.220.2")
+}
+
+// GIVEN a change that waits WHEN a quarter hour starts an Update for something else THEN the lists follow the change.
+func TestAScheduledUpdateFollowsAChangeThatWaits(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.group("ipv4")["customList"] = "93.184.219.1"
+	fx.useShared(t)
+	fx.mustRun(t, manual())
+	rows(fx.settings["feeds/ipv4"]["feeds"])[2]["text"] = "93.184.219.2"
+	fx.replyPending(t, true)
+	fx.mustRun(t, scheduled("ipv4:"+feedID("ipv4", "A")))
+	fx.wantMembers(t, "after the change", "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1", "93.184.219.2")
 }
