@@ -181,7 +181,7 @@
     {
       "id": "optional-www-fold-blocks-the-bare-domain",
       "family": "abp",
-      "description": "^(www\\.)?d$ folds to the exact bare domain",
+      "description": "^(www\\.)?d$ folds to exact names, the bare domain first",
       "query": {"name": "fold-www.example.", "type": "A"},
       "expect": {
         "decision": "answer",
@@ -192,22 +192,22 @@
       }
     },
     {
-      "id": "optional-www-fold-does-not-block-the-www-form",
+      "id": "optional-www-fold-blocks-the-www-form",
       "family": "abp",
-      "description": "the optional-www fold is exact: ^(www\\.)?d$ becomes the bare domain d only, so www.d resolves although the regex itself would match it (ADR-07)",
+      "description": "the optional-www fold blocks both names the regex matches, d and www.d (#5947)",
       "query": {"name": "www.fold-www.example.", "type": "A"},
       "expect": {
-        "decision": "relay",
-        "forwards": ["www.fold-www.example. A"],
+        "decision": "answer",
+        "forwards": [],
         "rcode": "NOERROR",
-        "answer": ["www.fold-www.example. 300 IN A 192.0.2.17"],
+        "answer": ["www.fold-www.example. 3600 IN A 0.0.0.0"],
         "authority": []
       }
     },
     {
       "id": "optional-www-fold-does-not-block-another-name",
       "family": "abp",
-      "description": "the optional-www fold names one domain only",
+      "description": "the optional-www fold names d and www.d only",
       "query": {"name": "fold-wwx.example.", "type": "A"},
       "expect": {
         "decision": "relay",

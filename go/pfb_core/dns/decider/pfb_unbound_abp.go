@@ -477,7 +477,7 @@ func normaliseVerdict(value string, singleLabelOk bool) (domain, bucket string) 
 		return "", "wire_cap"
 	}
 	for _, label := range strings.Split(host, ".") {
-		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
+		if strings.Trim(label, "-") == "" { // a hyphen at the edge of a label is refused in host names only: DNS answers such a name (issue #5946)
 			return "", "shape"
 		}
 		for i := range len(label) {
@@ -504,6 +504,14 @@ var DNSBL_RX_EXACT_PREFIXES = []string{`^`}
 
 const DNSBL_RX_WWW_OPT = `(www\.)?`
 
+// cutOptionalWWW is pattern without the DNSBL_RX_WWW_OPT it starts with, in any letter case, and whether it has one.
+func cutOptionalWWW(pattern string) (rest string, found bool) {
+	if len(pattern) >= len(DNSBL_RX_WWW_OPT) && pysem.Lower(pattern[:len(DNSBL_RX_WWW_OPT)]) == DNSBL_RX_WWW_OPT {
+		return pattern[len(DNSBL_RX_WWW_OPT):], true
+	}
+	return pattern, false
+}
+
 func dnsblReduceRegex(inner string) (wildcard bool, domain string, ok bool) {
 	if !strings.HasSuffix(inner, "$") {
 		return false, "", false
@@ -520,10 +528,7 @@ func dnsblReduceRegex(inner string) (wildcard bool, domain string, ok bool) {
 	}
 	for _, pre := range DNSBL_RX_EXACT_PREFIXES {
 		if strings.HasPrefix(body, pre) {
-			lit := body[len(pre):]
-			if len(lit) >= len(DNSBL_RX_WWW_OPT) && pysem.Lower(lit[:len(DNSBL_RX_WWW_OPT)]) == DNSBL_RX_WWW_OPT {
-				lit = lit[len(DNSBL_RX_WWW_OPT):]
-			}
+			lit, _ := cutOptionalWWW(body[len(pre):])
 			if DNSBL_RX_DOMAIN_LITERAL.MatchString(lit) {
 				return false, pysem.Lower(strings.ReplaceAll(lit, `\.`, ".")), true
 			}
@@ -694,7 +699,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 			} else if r.subdomainsOnly {
 				continue // issue #4284: exact DATA would block only the excluded apex
 			}
-			result.blockDomains = append(result.blockDomains, blockDomainRule{
+			block := blockDomainRule{
 				cls:            cls,
 				key:            domain,
 				band:           band,
@@ -705,7 +710,13 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 				log:            r.log,
 				subdomainsOnly: r.subdomainsOnly,
 				regex:          r.target == RULE_TARGET_REGEX,
-			})
+			}
+			result.blockDomains = append(result.blockDomains, block)
+			// ^(www\.)?name$ names www.name too (issue #5947); an allow of name covers that already.
+			if _, www := cutOptionalWWW(strings.TrimPrefix(r.keyOrPattern, "^")); www && block.regex && dnsblWithinWireCaps("www."+domain) {
+				block.key = "www." + domain
+				result.blockDomains = append(result.blockDomains, block)
+			}
 		}
 	}
 
