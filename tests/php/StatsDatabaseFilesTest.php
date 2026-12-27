@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -178,12 +179,14 @@ final class StatsDatabaseFilesTest extends TestCase
 	}
 
 	/** A slow transaction is not one that was cut off: its journal goes away when it ends, and nothing of it is lost. */
-	public function testATransactionThatTakesLongIsWaitedFor(): void
+	#[TestWith(['IMMEDIATE'])]
+	#[TestWith(['EXCLUSIVE'])]
+	public function testATransactionThatTakesLongIsWaitedFor(string $kind): void
 	{
 		$path = $this->database($GLOBALS['pfb']['dnsbl_info']);
 		$inode = fileinode($path);
 		$GLOBALS['pfb']['sqlite_timeout'] = 60000;
-		$writer = $this->writer($path, 6500000);
+		$writer = $this->writer($path, 6500000, $kind);
 
 		$handle = @pfb_open_sqlite(1, 'slow transaction');
 
@@ -202,23 +205,40 @@ final class StatsDatabaseFilesTest extends TestCase
 	{
 		$path = $GLOBALS['pfb']['dnsbl_info'];
 		$this->interruptedTransaction($path);
-		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
-		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
-			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
-			. '$GLOBALS["pfb"] = array_merge($GLOBALS["pfb"], ' . var_export($settings, TRUE) . ', ["sqlite_timeout" => 100000]);'
-			. 'echo pfb_open_sqlite(1, "page") ? "opened\n" : "refused\n";';
-		$page = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-		$this->assertIsResource($page);
-		$ready = [$pipes[1]];
-		$none = NULL;
-		if (stream_select($ready, $none, $none, 60) !== 1) {
-			proc_terminate($page, SIGKILL);
-			proc_close($page);
-			$this->fail('the page still waits for a transaction that nobody ends');
-		}
-		$this->assertSame("opened\n", stream_get_contents($pipes[1]));
-		proc_close($page);
+		$this->assertSame("opened\n", $this->page(100000));
 		$this->assertFileExists("{$path}.invalid");
+	}
+
+	/** Before SQLite is asked about the journal, the names are looked at like before any other open. */
+	public function testAPipeWithAJournalBesideItIsNotOpened(): void
+	{
+		$path = $GLOBALS['pfb']['dnsbl_info'];
+		$this->assertTrue(posix_mkfifo($path, 0600));
+		file_put_contents("{$path}-journal", str_repeat("\x01", 600));
+
+		$this->assertSame("refused\n", $this->page(100));
+
+		$this->assertSame('fifo', filetype($path));
+		$this->assertFileExists("{$path}-journal");
+	}
+
+	#[DataProvider('databases')]
+	public function testASecondNameWithAJournalBesideItLeavesTheOtherFileAsItIs(int $table, string $key): void
+	{
+		$path = $this->database($GLOBALS['pfb'][$key]);
+		$db = new SQLite3($path);
+		$this->assertSame('wal', $db->querySingle('PRAGMA journal_mode = WAL'));
+		$db->close();
+		$other = $this->otherFile();
+		$this->assertTrue(link($other, "{$path}-shm"));
+		file_put_contents("{$path}-journal", str_repeat("\0", 600));
+		$GLOBALS['pfb']['sqlite_timeout'] = 100;
+
+		$this->assertRefused($table);
+
+		$this->assertSame(self::OTHER, file_get_contents($other));
+		$this->assertFileExists($path);
+		$this->assertFileDoesNotExist("{$path}.invalid");
 	}
 
 	/** SQLite removes -wal and -shm when the last connection closes. Another process can look at them in that moment. */
@@ -1044,12 +1064,34 @@ final class StatsDatabaseFilesTest extends TestCase
 		$check->close();
 	}
 
-	/** @return array{process: resource, pipes: array<int, resource>} a process within a transaction, which it ends after $hold microseconds */
-	private function writer(string $path, int $hold): array
+	/** What a page of its own process gets. The deadline only ends a stuck run. */
+	private function page(int $timeout): string
 	{
-		$code = '$d = new SQLite3($argv[1]); $d->exec("BEGIN IMMEDIATE; UPDATE kept SET n = 8;"); echo file_exists("$argv[1]-journal") ? "writing\n" : "no journal\n";'
+		$settings = array_intersect_key($GLOBALS['pfb'], array_flip(['dnsbl_info', 'dnsbl_resolver', 'errlog', 'log']));
+		$code = 'require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';'
+			. '$GLOBALS["g"]["varrun_path"] = ' . var_export("{$this->dir}/run", TRUE) . ';'
+			. '$GLOBALS["pfb"] = array_merge($GLOBALS["pfb"], ' . var_export($settings, TRUE) . ", ['sqlite_timeout' => {$timeout}]);"
+			. 'echo @pfb_open_sqlite(1, "page") ? "opened\n" : "refused\n";';
+		$page = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$this->assertIsResource($page);
+		$ready = [$pipes[1]];
+		$none = NULL;
+		if (stream_select($ready, $none, $none, 60) !== 1) {
+			proc_terminate($page, SIGKILL);
+			proc_close($page);
+			$this->fail('the page still waits');
+		}
+		$output = (string) stream_get_contents($pipes[1]);
+		proc_close($page);
+		return $output;
+	}
+
+	/** @return array{process: resource, pipes: array<int, resource>} a process within a transaction, which it ends after $hold microseconds */
+	private function writer(string $path, int $hold, string $kind = 'IMMEDIATE'): array
+	{
+		$code = '$d = new SQLite3($argv[1]); $d->exec("BEGIN $argv[3]; UPDATE kept SET n = 8;"); echo file_exists("$argv[1]-journal") ? "writing\n" : "no journal\n";'
 			. ' fflush(STDOUT); usleep((int) $argv[2]); echo $d->exec("COMMIT") ? "saved\n" : $d->lastErrorMsg();';
-		$process = proc_open([PHP_BINARY, '-r', $code, $path, (string) $hold], [1 => ['pipe', 'w']], $pipes);
+		$process = proc_open([PHP_BINARY, '-r', $code, $path, (string) $hold, $kind], [1 => ['pipe', 'w']], $pipes);
 		$this->assertIsResource($process);
 		$this->assertSame("writing\n", fgets($pipes[1]));
 		return ['process' => $process, 'pipes' => $pipes];
