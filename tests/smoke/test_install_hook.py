@@ -55,7 +55,7 @@ echo "SUPPRESSION=" . (is_scalar($v) ? (string)$v : "__NONSCALAR__") . "\n";
 '
 # issue #4064: what a pfSense upgrade leaves when it skips our install step is the previous version's registration and
 # service scripts. The resync pfSense runs at boot must bring both up to the installed version.
-RC=/usr/local/etc/rc.d/pfb_filter.sh
+RC=/usr/local/etc/rc.d/pfb_core.sh
 echo "# previous version" > "$RC"
 SHORT=${NAME#pfSense-pkg-}
 cat > /tmp/pfb-rerun.php <<'EOF'
@@ -74,7 +74,7 @@ if ($argv[2] === "skip") {
 EOF
 php -f /tmp/pfb-rerun.php "$SHORT" skip
 php -f /tmp/pfb-rerun.php "$SHORT" show
-if [ -x "$RC" ] && grep -q php_pfb "$RC"; then echo "RERUN_RC=installed"; else echo "RERUN_RC=previous"; fi
+if [ -x "$RC" ] && grep -q pfb-outpost "$RC"; then echo "RERUN_RC=installed"; else echo "RERUN_RC=previous"; fi
 # Leave the VM clean for the repo-install module (which expects the pkg ABSENT).
 env ASSUME_ALWAYS_YES=yes pkg delete -y "$NAME" >/dev/null 2>&1 || true
 """

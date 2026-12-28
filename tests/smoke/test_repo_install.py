@@ -29,7 +29,9 @@ EGRESS IS OPEN for this flow (unlike the hermetic smoke cases): the real Netgate
 repos are LEFT ENABLED and reachable (`pkg update` must not rc=1 on them). The repo
 flow never enters a CaseContext (the only caller of `helpers.block_egress`), and the
 fixture forces egress open (`_ensure_egress_open`) so the flow is immune to any
-residual block. The real `pfSense` repo simply loses on priority.
+residual block. The real `pfSense` repo simply loses on priority. The exception is a
+guest Netgate's servers refuse (issue #4491): `pkg_update` switches those repos off
+there, for the rest of the session.
 
 HOW (throwaway spike — the reusable `scripts/build-repo.sh` generator is Phase 2,
 NOT built here):
@@ -114,7 +116,7 @@ DECOY_REPO_DIR = f"{GUEST_SPIKE_DIR}/decoy"
 UPGRADE_REPO_DIR = f"{GUEST_SPIKE_DIR}/upgrade"
 OURS_REPO_NAME = "pfblockerng"  # the %R origin a from-our-repo install reports (shared release repo)
 DECOY_REPO_NAME = "netgate-decoy"  # a controlled file:// stand-in for a competing repo
-NETGATE_REPO_NAME = "pfSense"  # the real base-system Netgate repo (left enabled; loses on priority)
+NETGATE_REPO_NAME = "pfSense"  # the real base-system Netgate repo (loses on priority; see NETGATE_OFF_CONF)
 GUEST_FILE_LIST = f"{GUEST_SPIKE_DIR}/installed_files.txt"
 
 # Phase-2 (ADR-17) catalog generator under test. ``build-repo.sh`` is the real,
@@ -639,6 +641,21 @@ def _pkg_retry(vm: SmokeVM, *remote: str, timeout: float) -> subprocess.Complete
     return _pkg_retry_until(vm, *remote, deadline=time.monotonic() + timeout, timeout=timeout)
 
 
+# Sorted after every conf pfSense or a test writes, so its `enabled: no` is the one that counts.
+NETGATE_OFF_CONF = "/usr/local/etc/pkg/repos/zz_netgate_off.conf"
+
+
+def netgate_repos_refused(output: str) -> bool:
+    """Whether a failed ``pkg update`` failed only on Netgate's repositories, refused with ``Bad Request``.
+
+    Netgate's servers do so for a guest whose device ID they do not accept (issue #4491), as the 26.10 image's.
+    """
+    failed = set(re.findall(r"^Unable to update repository (\S+)$", output, re.M))
+    errors = re.findall(r"^pkg: https?://\S+: (.+)$", output, re.M)
+    netgate = {NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"}
+    return bool(failed) and failed <= netgate and set(errors) == {"Bad Request"}
+
+
 def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     """``pkg update -f`` so the freshly-written catalog is re-read.
 
@@ -647,10 +664,28 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     AND the real Netgate ``pfSense`` / ``pfSense-core`` repos — and exits ``rc=0``.
     A clean update of our repo is itself evidence pfSense accepts the unsigned
     third-party repo.
+
+    On a guest Netgate refuses (``netgate_repos_refused``), Netgate's repos are switched off and the update runs
+    again: the image carries the package's dependencies, so our repos alone serve every case but the two that need
+    Netgate's servers and skip where ``NETGATE_OFF_CONF`` is. They stay off for the session, as the refusal is for
+    the guest and not for one test.
     """
     remote = ("env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f")
     result = _pkg_retry(vm, *remote, timeout=timeout)
-    if result.returncode != 0:
+    # A Plus guest has a licensed device ID, so a refusal there stays an error.
+    if (
+        result.returncode != 0
+        and netgate_repos_refused(result.stdout + result.stderr)
+        and own_variant().variant != "Plus"
+    ):
+        off = "".join(f"{name}: {{ enabled: no }}\n" for name in (NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"))
+        _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
+        result = _pkg_retry(vm, *remote, timeout=timeout)
+    # Only a guest with Netgate's repos off and none of ours yet has none: there is nothing to refresh.
+    none_left = (
+        "No repositories are enabled." in result.stdout and vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0
+    )
+    if result.returncode != 0 and not none_left:
         raise RuntimeError(
             f"guest cmd {remote!r} failed: rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         )
@@ -857,7 +892,7 @@ def repo_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     add``): the whole point is to install from our REPO. It forces egress OPEN (this
     flow needs the real Netgate repo reachable — see ``_ensure_egress_open``), stages
     the branch ``.pkg`` into our repo dir and builds the catalog once, and tears
-    everything down in ``finally`` so the VM is left clean. No re-versioning / decoy:
+    everything down in ``finally`` so the VM is left clean, except ``NETGATE_OFF_CONF``. No re-versioning / decoy:
     PRIORITY is the precedence lever (the VM proved repo priority dominates version)
     and the real Netgate ``pfSense`` repo is the competitor.
     """
@@ -1828,14 +1863,12 @@ def pkg_query_deps(vm: SmokeVM, *, timeout: float = 60.0) -> str:
 @pytest.mark.timeout(600)
 def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     """ADR-20 P6 CASE 1 — the box's package installs from its variant-keyed
-    ``<variant>/`` catalog (arch-less, NO_ARCH — issue #1806); its own php + Python
-    deps resolve; origin is our repo.
+    ``<variant>/`` catalog; its own php deps resolve; origin is our repo.
 
     Scenario: package installed from the variant-correct catalog for THIS box.
       Background: hermetic file:// catalog at ``<own.catalog>/`` directly (no ABI
-      leaf). The variant (ABI / php / Python flavor) comes from the ci-metadata
-      matrix (SMOKE_ABI / SMOKE_PHP_VERSION / SMOKE_PY_FLAVOR), so each leg asserts
-      the deps ITS OWN matrix row declares — no hardcoded flavor.
+      leaf). The variant (ABI / php) comes from the ci-metadata matrix
+      (SMOKE_ABI / SMOKE_PHP_VERSION), so each leg asserts what ITS OWN matrix row declares — no hardcoded flavor.
 
     The oracle is conformance to this leg's own matrix row, never a comparison with
     another row (issue #2464). Two rows may legitimately share a build target — CE 2.9
@@ -1845,13 +1878,12 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     Given the package ABSENT and a variant-keyed catalog under ``<variant>/``
       built from the branch .pkg by the pure-Python generator,
     When ``pkg install -y <pkgname>`` resolves from this catalog,
-    Then ``pkg query '%dn %dv' <pkgname>`` shows the php dep AND the Python flavor this
-      leg's matrix row declares, the built .pkg's manifest ABI is the NO_ARCH wildcard on
-      that row's FreeBSD major, the version matches the branch .pkg, and the origin is
-      our repo.
+    Then ``pkg query '%dn %dv' <pkgname>`` shows the php dep this leg's matrix row
+      declares and no Python, the built .pkg's manifest ABI is that row's, a version is
+      registered, and the origin is our repo.
     Assert BEFORE: ``pkg query '%n' <pkgname>`` returns empty (package absent).
-    Assert AFTER: dep list contains this row's php + Python flavor; manifest ABI matches
-      this row's FreeBSD major; version and origin correct.
+    Assert AFTER: dep list contains this row's php and no Python; manifest ABI is this row's;
+      version and origin correct.
     """
     pkg = os.environ.get("SMOKE_PKG")
     assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file"
@@ -1881,29 +1913,24 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     combined = proc.stdout + proc.stderr
     assert "Missing dependency" not in combined, f"variant catalog: RUN_DEPENDS did not resolve:\n{combined}"
 
-    # THEN: dep list carries the php + Python flavor THIS leg's matrix row declares.
+    # THEN: dep list carries the php flavor THIS leg's matrix row declares, and no Python (issue #4322).
     deps_out = pkg_query_deps(repo_vm)
     assert own.php in deps_out, (
         f"{own.php} dep not satisfied after {own.abi} variant install; pkg query '%dn %dv' output:\n{deps_out}"
     )
-    # The python<XY> variant-guard dep (issue #4307: the port has no py<XY>-* run-dep left).
-    python_dep = "python" + own.py.removeprefix("py")
-    assert python_dep in deps_out, (
-        f"matrix Python dep {python_dep} not in deps after variant install; pkg query '%dn %dv' output:\n{deps_out}"
-    )
+    python_deps = [dep for dep in deps_out.splitlines() if dep.startswith("py")]
+    assert not python_deps, f"the package runs no Python, yet depends on {python_deps}"
     origin = pkg_repo_origin(repo_vm)
     assert origin == OURS_REPO_NAME, f"variant install: came from {origin!r}, expected {OURS_REPO_NAME!r}"
     version = pkg_installed_version(repo_vm)
     assert version is not None, "variant install: pkg query %v returned empty after install"
 
-    # AND the .pkg this leg built declares the ABI its own matrix row implies: the NO_ARCH
-    # wildcard on that row's FreeBSD major (issue #1806 — the catalog is arch-less, so the
-    # manifest carries "FreeBSD:<major>:*", never the concrete guest ABI).
-    own_major = own.abi.split(":")[1]
+    # AND the .pkg this leg built declares the ABI of its own matrix row, architecture included: a build
+    # carries the binaries of one architecture (issue #4322).
     manifest_abi = read_compact_manifest(Path(pkg)).get("abi")
-    assert manifest_abi == f"FreeBSD:{own_major}:*", (
-        f"built .pkg declares abi {manifest_abi!r}, but this leg's matrix row "
-        f"({own.variant} / {own.catalog} / {own.abi}) implies 'FreeBSD:{own_major}:*'"
+    assert manifest_abi == own.abi, (
+        f"built .pkg declares abi {manifest_abi!r}, but this leg's matrix row ({own.variant} / {own.catalog}) "
+        f"is {own.abi}"
     )
 
 
@@ -3441,6 +3468,9 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
         assert names_before == [], f"BEFORE: expected nothing installed, found {names_before}"
         confs_before = project_confs_present(repo_vm)
         assert confs_before == set(), f"BEFORE: expected no project conf, found {sorted(confs_before)}"
+
+        if repo_vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0:
+            pytest.skip("Netgate's servers refuse this guest, so no other repository supplies a dependency")
 
         # GIVEN: one dependency only another repository can supply, deleted ALONE.
         dependency = _netgate_leaf_dependency(repo_vm, Path(pkg))

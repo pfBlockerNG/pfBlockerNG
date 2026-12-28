@@ -55,6 +55,7 @@ from .test_repo_install import (
     build_guest_repo,
     pin_pages_hosts,
     pkg_annotation,
+    pkg_update,
     poll_catalog_served,
     read_compact_version,
     rename_pkg,
@@ -133,20 +134,16 @@ def pkg_q(vm: SmokeVM, fmt: str, name: str, *, timeout: float = 60.0) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
-    _ssh_check(vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f", timeout=timeout)
-
-
 def pkg_install(vm: SmokeVM, name: str, *, timeout: float = 600.0) -> str:
     """``pkg install -y <name>`` across all enabled repos (no ``-r``/``-f``); return its output.
 
-    Output combines stdout+stderr so the caller can read the rc.packages POST-INSTALL
-    hook text (the install-hook success oracle) and any "Missing dependency" line.
+    The guest merges stderr into stdout, so the output is in the order it was written: the caller reads the
+    rc.packages POST-INSTALL hook text (the install-hook success oracle) after the start of an installation.
     """
-    r = vm.ssh("env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", name, timeout=timeout)
+    r = vm.ssh(f"env ASSUME_ALWAYS_YES=yes pkg install -y {name} 2>&1", timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(f"pkg install {name} failed: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
-    return r.stdout + r.stderr
+    return r.stdout
 
 
 def pkg_upgrade(vm: SmokeVM, name: str, *, timeout: float = 600.0) -> str:
@@ -161,10 +158,15 @@ def pkg_delete(vm: SmokeVM, name: str, *, timeout: float = 300.0) -> None:
 
 
 def assert_hook_succeeded(install_out: str, *, name: str) -> None:
-    """The rc.packages POST-INSTALL hook ran the FULL setup — NO abort phrase, markers present."""
-    aborted = [p for p in _ABORT if p in install_out]
+    """The rc.packages POST-INSTALL hook ran the FULL setup — NO abort phrase, markers present.
+
+    Only what follows the start of ``name``'s installation counts: a package it replaces is removed first, and pfSense
+    26.10 says "is not installed" when it removes the renamed one, whose ``info.xml`` keeps the nightly's name.
+    """
+    hook_out = install_out[install_out.rfind(f"] Installing {name}-") :]
+    aborted = [p for p in _ABORT if p in hook_out]
     assert not aborted, f"{name} rc.packages hook ABORTED ({aborted}):\n{install_out}"
-    ran = [p for p in _HOOK_OK if p in install_out]
+    ran = [p for p in _HOOK_OK if p in hook_out]
     assert ran, f"{name} install hook did not run the full pfBlockerNG setup:\n{install_out}"
 
 

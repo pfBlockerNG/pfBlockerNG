@@ -1563,6 +1563,19 @@ def await_core_update_end(vm: SmokeVM, *, before: dict[str, Any] | None, watchdo
         time.sleep(1)
 
 
+def settled_core_update(vm: SmokeVM) -> dict[str, Any] | None:
+    """Core's last Update, once none runs: ``pkg`` returns while the Update an install starts still does (#3977)."""
+    view: dict[str, Any] = {}
+
+    def idle() -> bool:
+        view.update(core_update_view(vm))
+        return not view["running"]
+
+    wait_until(idle, timeout=300.0, interval=1.0, what="no Update runs")
+    last: dict[str, Any] | None = view["update"]
+    return last
+
+
 def guest_hour(vm: SmokeVM) -> int:
     """Read the guest's CURRENT wall-clock hour (0-23) via ``date('G')``, delimited."""
     sentinel_open, sentinel_close = "<<<HOUR>>>", "<<<END>>>"

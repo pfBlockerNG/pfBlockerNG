@@ -726,8 +726,9 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
     Given an enabled post hook that emits a marker, waits on an explicit release marker, then emits a closing marker,
     When a detached verb, its stdout appended to the driver's log as the GUI's mwexec_bg does, runs a pass and the hook
       is released,
-    Then each marker is in Core's main log exactly once, and the driver's log holds no copy (issue #4450: the two
-      logs are separate files, so an echoed transcript would land in the driver's).
+    Then the first marker is in Core's main log before the release, each marker is there exactly once in the end,
+      and the driver's log holds no copy (issue #4450: the two logs are separate files, so an echoed transcript would
+      land in the driver's).
     """
     token = "stream"
     stream_marker = f"STREAM_{token}_MARK"
@@ -766,6 +767,13 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
         )
         # The hook runs: it creates emitted_marker once its first marker is written.
         h.wait_until(lambda: h.hook_marker_exists(deployed_vm, emitted_marker), timeout=30.0, interval=1.0)
+        # Its output streams (#693): the first marker is in the log while the hook still waits for its release.
+        h.wait_until(
+            lambda: h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, stream_marker) > persisted_before,
+            timeout=20.0,
+            interval=1.0,
+            what="the running hook's first marker in Core's main log",
+        )
     finally:
         deployed_vm.ssh("/usr/bin/touch", release_marker)
         try:
