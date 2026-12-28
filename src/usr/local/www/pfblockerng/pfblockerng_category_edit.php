@@ -1495,7 +1495,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 						<strong>Match Inbound</strong>, <strong>Match Outbound</strong> and <strong>Match Both</strong> create match rules that only log the traffic.</dd>
 					<dt>Aliases only</dt><dd><strong>Alias Deny</strong>, <strong>Alias Permit</strong>, <strong>Alias Match</strong> and <strong>Alias Native</strong> create an <a href=\"/firewall_aliases.php\">alias</a> for use in your own rules.</dd>
 				</dl>
-				<p>Start your own rule descriptions with <code>pfb_</code> so the widget counts them. Do not use <code>pfB_</code>. While any group creates automatic rules, pfBlockerNG removes rules with that prefix.</p>
+				<p>Start your own rule descriptions with <code>pfb_</code> so the widget counts them. Do not use <code>pfB_</code>. While pfBlockerNG creates any automatic rule, or when it is turned off, it removes rules with that prefix.</p>
 			</div>";
 }
 else {
