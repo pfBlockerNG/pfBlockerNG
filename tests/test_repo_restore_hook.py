@@ -27,8 +27,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.repo_hook import HOOK, write_hook
+
 _ROOT = Path(__file__).resolve().parent.parent
-_HOOK = _ROOT / "src" / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_generate.sh"
 _PKG = "pfSense-pkg-pfBlockerNG"
 _BASE = "http://pkg.pfblockerng.com"
 _TIMEOUT = shutil.which("timeout")
@@ -94,6 +95,18 @@ class Box:
     env: dict[str, str] = field(default_factory=dict)
 
     @property
+    def hook(self) -> Path:
+        return self.root / "hook" / "pfblockerng_repo_generate.sh"
+
+    @property
+    def timeout(self) -> Path:
+        return self.root / "pkg" / "timeout"
+
+    @property
+    def marker(self) -> Path:
+        return self.root / "run" / "pfblockerng_repo_restore.boot"
+
+    @property
     def restore(self) -> Path:
         return self.root / "rc.d" / "pfblockerng_repo_restore.sh"
 
@@ -155,24 +168,31 @@ def box(tmp_path: Path) -> Box:
         PFB_PRODUCT_LABEL=str(root / "product_label"),
         PFB_VERSION_FILE=str(root / "version"),
         PFB_FINGERPRINT_DIR=str(root / "fingerprints" / "pfblockerng"),
-        PFB_MACHINE="amd64",
         PFB_RESTORE_HOOK=str(root / "rc.d" / "pfblockerng_repo_restore.sh"),
-        PFB_PKG_BIN=str(double),
-        PFB_TIMEOUT_BIN=_TIMEOUT,
-        PFB_REPAIR_MARKER=str(root / "run" / "pfblockerng_repo_restore.boot"),
-        PFB_REPAIR_LOG=str(root / "restore.log"),
         PFB_REPAIR_WAIT="1",
         STUB_LOG=str(root / "pkg" / "calls.log"),
         STUB_DIR=str(root / "pkg"),
         STUB_REPOS=str(root / "repos"),
     )
-    return Box(root, env)
+    box = Box(root, env)
+    box.timeout.symlink_to(_TIMEOUT)
+    write_hook(
+        box.hook,
+        root / "pkg" / "uname",
+        {
+            "/usr/local/sbin/pkg": double,
+            "/usr/bin/timeout": box.timeout,
+            "/var/run/pfblockerng_repo_restore.boot": box.marker,
+            "/var/log/pfblockerng_repo_restore.log": box.log,
+        },
+    )
+    return box
 
 
 @pytest.fixture
 def restore(box: Box) -> Path:
     """The restore script as the package's install step leaves it: written by the owned hook."""
-    proc = box.run(_HOOK, "onestart")
+    proc = box.run(box.hook, "onestart")
     assert proc.returncode == 0, proc.stderr
     assert box.restore.is_file(), f"the owned hook wrote no restore script:\n{proc.stderr}"
     return box.restore
@@ -194,10 +214,10 @@ def test_the_install_step_leaves_a_restore_script_no_package_owns(box: Box) -> N
     box.subscribe("stable", "plus-26.07")
     assert not box.restore.exists()
 
-    proc = box.run(_HOOK, "onestart")
+    proc = box.run(box.hook, "onestart")
 
     assert proc.returncode == 0, proc.stderr
-    assert box.restore.read_bytes() == _HOOK.read_bytes(), "the restore script must be the hook's own copy"
+    assert box.restore.read_bytes() == box.hook.read_bytes(), "the restore script must be the hook's own copy"
     assert box.restore.stat().st_mode & stat.S_IXUSR, "rc.start_packages runs only an executable script"
     assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10", "the install step still regenerates the conf"
     assert box.pkg_calls() == [], "the install step must never call pkg: it runs inside a pkg transaction"
@@ -206,12 +226,12 @@ def test_the_install_step_leaves_a_restore_script_no_package_owns(box: Box) -> N
 def test_each_run_of_the_owned_hook_refreshes_the_restore_script(box: Box) -> None:
     """A later package version can change the restore logic: the owned hook rewrites it."""
     box.restore.write_text("#!/bin/sh\n# restore logic of an older package\nexit 0\n")
-    assert box.restore.read_bytes() != _HOOK.read_bytes()
+    assert box.restore.read_bytes() != box.hook.read_bytes()
 
-    proc = box.run(_HOOK, "onestart")
+    proc = box.run(box.hook, "onestart")
 
     assert proc.returncode == 0, proc.stderr
-    assert box.restore.read_bytes() == _HOOK.read_bytes()
+    assert box.restore.read_bytes() == box.hook.read_bytes()
 
 
 def test_at_boot_the_owned_hook_leaves_the_conf_to_the_restore_script(box: Box, restore: Path) -> None:
@@ -220,7 +240,7 @@ def test_at_boot_the_owned_hook_leaves_the_conf_to_the_restore_script(box: Box, 
     box.subscribe("stable", "plus-26.07")
     box.install("pfSense")
 
-    proc = box.run(_HOOK, "start")
+    proc = box.run(box.hook, "start")
 
     assert proc.returncode == 0, proc.stderr
     assert _url(box, "stable") == f"{_BASE}/stable/plus-26.07"
@@ -235,10 +255,10 @@ def test_at_boot_the_owned_hook_runs_a_restore_script_it_just_created(box: Box) 
     box.offer("3.3.12")
     assert not box.restore.exists()
 
-    proc = box.run(_HOOK, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+    proc = box.run(box.hook, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
 
     assert proc.returncode == 0, proc.stderr
-    assert box.restore.read_bytes() == _HOOK.read_bytes()
+    assert box.restore.read_bytes() == box.hook.read_bytes()
     assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
     assert box.installed_repo() == "pfblockerng-stable"
 
@@ -250,7 +270,7 @@ def test_at_boot_the_owned_hook_regenerates_the_conf_when_no_restore_script_can_
     box.install("pfSense")
     unwritable = box.root / "no-such-dir" / "pfblockerng_repo_restore.sh"
 
-    proc = box.run(_HOOK, "start", PFB_RESTORE_HOOK=str(unwritable))
+    proc = box.run(box.hook, "start", PFB_RESTORE_HOOK=str(unwritable))
 
     assert proc.returncode == 0, proc.stderr
     assert not unwritable.exists()
@@ -293,13 +313,45 @@ def test_a_package_netgate_replaced_is_reinstalled_from_the_box_catalogue(
     assert f"restored {_PKG}-3.3.12 from pfblockerng-{channel}" in log, log
 
 
+def test_the_restore_takes_its_tools_and_files_from_itself(box: Box, restore: Path, tmp_path: Path) -> None:
+    """Scenario (#6237): the shell that starts the script has variables with the names of its tools and files.
+    Given variables that name another pkg, timeout, boot marker, log and architecture,
+    When the restore script runs,
+    Then it runs as without them, and nothing they name is used."""
+    used = tmp_path / "used"
+    other = tmp_path / "other"
+    other.write_text(f'#!/bin/sh\necho "$*" >> "{used}"\n')
+    other.chmod(0o755)
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        PFB_PKG_BIN=str(other),
+        PFB_TIMEOUT_BIN=str(other),
+        PFB_REPAIR_MARKER=str(tmp_path / "marker"),
+        PFB_REPAIR_LOG=str(tmp_path / "log"),
+        PFB_MACHINE="aarch64",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert [path.name for path in (used, tmp_path / "marker", tmp_path / "log") if path.exists()] == []
+    assert "/amd64" in box.conf("stable").read_text()
+    assert box.installed_repo() == "pfblockerng-stable"
+    assert box.marker.exists()
+    assert "restored" in box.log.read_text()
+
+
 def test_the_restore_log_survives_the_reinstall_it_triggers() -> None:
     """The reinstall uninstalls the package it replaces, and pfBlockerNG's uninstall step
     deletes /var/log/pfblockerng unless its settings are kept: on a 26.07 -> 26.10 upgrade
     that took every line the restore had logged before the install with it. The restore
     therefore logs outside the package's log folder."""
-    line = next(ln for ln in _HOOK.read_text().splitlines() if ln.startswith(': "${PFB_REPAIR_LOG:='))
-    log = Path(line.split(":=", 1)[1].rstrip('}"'))
+    line = next(ln for ln in HOOK.read_text().splitlines() if ln.startswith("PFB_REPAIR_LOG="))
+    log = Path(line.split("=", 1)[1])
 
     assert log.parent == Path("/var/log"), log
 
@@ -343,7 +395,7 @@ def test_a_machine_without_its_own_catalogue_restores_from_the_general_one(box: 
     box.install("pfSense")
     box.offer("3.3.12")
 
-    proc = box.run(restore, "start", PFB_MACHINE="armv7", STUB_INSTALLS_FROM="pfblockerng-stable")
+    proc = box.run(restore, "start", TEST_MACHINE="armv7", STUB_INSTALLS_FROM="pfblockerng-stable")
 
     assert proc.returncode == 0, proc.stderr
     assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
@@ -440,14 +492,14 @@ def test_the_reinstall_runs_without_a_timeout(box: Box, restore: Path, tmp_path:
     reaps and finally kills every descendant, so the install runs bare, like install.sh's;
     only the catalogue update is bounded."""
     record = tmp_path / "timeout.log"
-    wrapper = tmp_path / "timeout"
-    wrapper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{record}"\nexec "{_TIMEOUT}" "$@"\n')
-    wrapper.chmod(0o755)
+    box.timeout.unlink()
+    box.timeout.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{record}"\nexec "{_TIMEOUT}" "$@"\n')
+    box.timeout.chmod(0o755)
     box.subscribe("stable", "plus-26.07")
     box.install("pfSense")
     box.offer("3.3.12")
 
-    proc = box.run(restore, "start", PFB_TIMEOUT_BIN=str(wrapper), STUB_INSTALLS_FROM="pfblockerng-stable")
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
 
     assert proc.returncode == 0, proc.stderr
     assert f"install -y -f {_PKG}-3.3.12" in box.mutations()
@@ -464,7 +516,7 @@ def test_at_boot_the_owned_hook_runs_a_restore_script_that_cannot_run_itself(box
     box.install("pfSense")
     box.offer("3.3.12")
 
-    proc = box.run(_HOOK, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+    proc = box.run(box.hook, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
 
     assert proc.returncode == 0, proc.stderr
     assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
@@ -639,7 +691,7 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         proc = box.run(script, "start")
         assert proc.returncode == 0, proc.stderr
         whole.add(box.conf("stable").read_text())
-    marker = Path(box.env["PFB_REPAIR_MARKER"])
+    marker = box.marker
 
     for boot in range(_BOOTS):
         box.subscribe("stable", "plus-26.07")

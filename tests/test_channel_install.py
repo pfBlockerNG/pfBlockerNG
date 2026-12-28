@@ -23,6 +23,7 @@ import contextlib
 import os
 import re
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -33,10 +34,18 @@ from pathlib import Path
 
 import pytest
 
+from tests.repo_hook import HOOK, write_hook
+
 _ROOT_DIR = Path(__file__).resolve().parent.parent
 _SCRIPTS_DIR = _ROOT_DIR / "scripts"
 _SCRIPT = _SCRIPTS_DIR / "install.sh"
-_HOOK = _ROOT_DIR / "src" / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_generate.sh"
+
+# A checkout with the two files install.sh runs. Its boot hook asks a program of the test for the box's architecture.
+_CHECKOUT = tempfile.TemporaryDirectory()
+_RUN_SCRIPT = Path(_CHECKOUT.name) / "scripts" / "install.sh"
+_HOOK = write_hook(Path(_CHECKOUT.name) / HOOK.relative_to(_ROOT_DIR), Path(_CHECKOUT.name) / "uname")
+_RUN_SCRIPT.parent.mkdir()
+shutil.copy(_SCRIPT, _RUN_SCRIPT)
 
 _CHANNELS = ("stable", "testing", "edge", "nightly")
 _CANONICAL = "pfSense-pkg-pfBlockerNG"
@@ -592,7 +601,6 @@ def _prepare_install(
             "TIMEOUT_BIN": timeout_bin,
             "PFB_BASE_URL": _BASE_URL,
             "PFB_TEST_ROOT": root,
-            "PFB_MACHINE": "amd64",  # the hook's `uname -p` (#4322)
             **(extra_env or {}),
         }
     )
@@ -604,7 +612,7 @@ def _prepare_install(
         env["PFB_STUB_INFO_MANIFEST"] = manifest
 
     channel_args = [f"--channel={channel}"] if channel_style == "equals" else ["--channel", channel]
-    argv = ["sh", str(_SCRIPT), *channel_args, *args]
+    argv = ["sh", str(_RUN_SCRIPT), *channel_args, *args]
     return argv, env
 
 
@@ -651,7 +659,7 @@ def _run_argv(*args: str, env_extra: dict[str, str] | None = None) -> subprocess
     these hostile-input cases need nothing but the script itself.
     """
     env = {**os.environ, **(env_extra or {})}
-    return subprocess.run(["sh", str(_SCRIPT), *args], env=env, capture_output=True, text=True, check=False)
+    return subprocess.run(["sh", str(_RUN_SCRIPT), *args], env=env, capture_output=True, text=True, check=False)
 
 
 def _mutating_lines(log_text: str) -> list[str]:
@@ -776,7 +784,7 @@ def test_a_machine_without_its_own_catalogue_uses_the_general_one() -> None:
     """#4836: no catalogue is published for other architectures, and pkg installs nothing
     while a listed one is missing, so such a box lists, probes and refreshes one."""
     with tempfile.TemporaryDirectory() as root:
-        proc = _run_install(root, "stable", extra_env={"PFB_MACHINE": "armv7"})
+        proc = _run_install(root, "stable", extra_env={"TEST_MACHINE": "armv7"})
 
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES[:1]
@@ -1148,11 +1156,10 @@ def test_stale_foreign_conf_rejected_when_detection_fails() -> None:
             "TIMEOUT_BIN": _write_timeout_stub(root),
             "PFB_BASE_URL": _BASE_URL,
             "PFB_TEST_ROOT": root,
-            "PFB_MACHINE": "amd64",
             "PFB_STUB_INFO_MANIFEST": manifest,
         }
         proc = subprocess.run(
-            ["sh", str(_SCRIPT), "--channel", channel], env=env, capture_output=True, text=True, check=False
+            ["sh", str(_RUN_SCRIPT), "--channel", channel], env=env, capture_output=True, text=True, check=False
         )
 
         assert proc.returncode == 4, proc.stdout + proc.stderr
@@ -1546,7 +1553,7 @@ def test_missing_pkg_binary_fails_at_step_1_with_exit_1_no_files_written() -> No
             "PFB_TEST_ROOT": root,
         }
         proc = subprocess.run(
-            ["sh", str(_SCRIPT), "--channel", channel], env=env, capture_output=True, text=True, check=False
+            ["sh", str(_RUN_SCRIPT), "--channel", channel], env=env, capture_output=True, text=True, check=False
         )
 
         assert proc.returncode == 1, proc.stdout + proc.stderr
@@ -1584,7 +1591,6 @@ def test_piped_invocation_leaves_pkg_stdin_empty_and_installs_a_real_hook() -> N
             "TIMEOUT_BIN": _write_timeout_stub(root),
             "PFB_BASE_URL": _BASE_URL,
             "PFB_TEST_ROOT": root,
-            "PFB_MACHINE": "amd64",
             "PFB_STUB_INFO_MANIFEST": manifest,
         }
         script_text = _SCRIPT.read_text()

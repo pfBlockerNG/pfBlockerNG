@@ -35,7 +35,7 @@ box=$(mktemp -d /root/pfbmoves.XXXXXX) || exit 1
 trap 'rm -rf "$box"' EXIT
 PFB_SOURCED=1
 . {SCRIPT}
-pfbchroot="$box"
+pfbchroot="$box" pfbowner=0 errorlog=/dev/null
 dnsbl_cache none
 echo "option:$_mvopt"
 mkdir "$box/outside" "$box/folder" "$box/taken"

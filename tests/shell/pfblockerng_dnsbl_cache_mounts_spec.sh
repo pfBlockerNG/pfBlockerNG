@@ -16,6 +16,8 @@ Describe 'pfblockerng.sh dnsbl_cache makes the folders for the mounts'
     sandbox="$(cd "$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbmt.XXXXXX")" && pwd -P)"
     pfbchroot="${sandbox}/chroot"
     pfbpkgdir="${sandbox}/pkg"
+    pfbdb="${sandbox}/db"
+    dnsblarchive="${sandbox}/pfb_dnsbl_cache.tar"
     pfbowner="$(id -u)"
     errorlog="${sandbox}/error.log"
     mounts=''
@@ -414,8 +416,8 @@ CONF'
   script_exits() (
     setup_mounts
     echo 'FILE' > "${sandbox}/file"
-    env -u PFB_SOURCED pfbowner="${pfbowner}" errorlog="${errorlog}" pfbchroot="${sandbox}/$1" pfbpkgdir="${pfbpkgdir}" \
-      sh "${PFB_PKGDIR}/pfblockerng.sh" dnsbl_cache mounts >/dev/null 2>&1
+    pfb_sandbox_script "${sandbox}/$1" "${pfbowner}" || return
+    env -u PFB_SOURCED sh "${sandbox}/pfblockerng.sh" dnsbl_cache mounts >/dev/null 2>&1
     echo "$?"
     rm -rf "${sandbox}"
   )

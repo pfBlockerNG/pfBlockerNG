@@ -29,13 +29,17 @@ git_fixture() {
 # system iprange when one is present.
 PATH="${PFB_SHIMS}:${PATH}"
 
-# issue #714: aws_region_prefixes.sh resolves jq/iprange via pathjq/pathaggregate
-# (absolute path, no bare-name PATH lookup) instead of calling them by bare name.
-# Point those at the real system jq and at the deterministic iprange shim.
-pathjq="$(command -v jq)"
+# issue #714: the scripts call iprange by its absolute path (pathaggregate); point that at the deterministic shim.
 pathaggregate="${PFB_SHIMS}/iprange"
 
-export PATH PFB_ROOT PFB_PKGDIR PFB_FIXTURES PFB_SHIMS pathjq pathaggregate
+export PATH PFB_ROOT PFB_PKGDIR PFB_FIXTURES PFB_SHIMS pathaggregate
+
+# Write the list scripts to the folder $1, with $2 (default: the jq of this machine) in place of the box's jq.
+aws_scripts() {
+	mkdir -p "$1" && cp "${PFB_PKGDIR}"/list_scripts/ip_pre_AWS_*.sh "$1" &&
+		pfb_script_with "${PFB_PKGDIR}/list_scripts/aws_region_prefixes.sh" "$1/aws_region_prefixes.sh" \
+			'/usr/local/bin/jq' "${2:-$(command -v jq)}"
+}
 
 # Run one ip_pre_AWS_*.sh over a private copy of the fixture (the script
 # overwrites its input file in place) and echo the resulting prefixes, sorted and
@@ -47,9 +51,39 @@ aws_filter() {
 	cp "${PFB_FIXTURES}/aws-ip-ranges.json" "${_aws_work}"
 	# The AWS region scripts live under list_scripts/; each is a thin wrapper that
 	# resolves the shared aws_region_prefixes.sh relative to its own $0.
-	( cd "${PFB_PKGDIR}/list_scripts" && sh "${_aws_script}" "${_aws_work}" "${_aws_proto}" ) >/dev/null 2>&1
+	aws_scripts "${_aws_work}.d"
+	( cd "${_aws_work}.d" && sh "${_aws_script}" "${_aws_work}" "${_aws_proto}" ) >/dev/null 2>&1
 	sort "${_aws_work}" | tr '\n' ' ' | sed 's/ *$//'
-	rm -f "${_aws_work}"
+	rm -rf "${_aws_work}" "${_aws_work}.d"
+}
+
+# Write a copy of the script $1 to $2 with other fixed paths: each further pair of arguments is a text of the script and its
+# replacement. A script that is started takes no path from its environment, so a test that starts one gives it a folder this way.
+pfb_script_with() {
+	_sw_from="$1"
+	_sw_to="$2"
+	shift 2
+	cp "${_sw_from}" "${_sw_to}" || return 1
+	while [ "$#" -gt 1 ]; do
+		grep -qF -e "$1" "${_sw_to}" || { echo "pfb_script_with: ${_sw_from} has no '$1'" >&2; return 1; }
+		_sw_text="$(printf '%s' "$1" | sed 's/[][\.*^$|]/\\&/g')"
+		_sw_new="$(printf '%s' "$2" | sed 's/[\&|]/\\&/g')"
+		sed "s|${_sw_text}|${_sw_new}|g" "${_sw_to}" > "${_sw_to}.new" && cat "${_sw_to}.new" > "${_sw_to}" && rm -f "${_sw_to}.new" || return 1
+		shift 2
+	done
+	chmod +x "${_sw_to}"
+}
+
+# Write pfblockerng.sh to ${sandbox}/pfblockerng.sh for a run as a command: $1 is the folder of the Resolver, $2 the numeric id of
+# root, and everything else it uses is in ${sandbox}. Further arguments: as pfb_script_with.
+pfb_sandbox_script() {
+	_ss_chroot="$1"
+	_ss_owner="$2"
+	shift 2
+	pfb_script_with "${PFB_PKGDIR}/pfblockerng.sh" "${sandbox}/pfblockerng.sh" '/usr/local/pkg/pfblockerng' "${sandbox}/pkg" \
+		'/var/unbound' "${_ss_chroot}" '/var/db/' "${sandbox}/var-db/" '/var/log/pfblockerng' "${sandbox}/var-log" \
+		'/usr/local/etc/' "${sandbox}/etc/" 'pfbowner=0' "pfbowner=${_ss_owner}" "$@" &&
+		mkdir -p "${sandbox}/pkg" "${sandbox}/var-db/rrd" "${sandbox}/var-log" "${sandbox}/etc"
 }
 
 # Source pfblockerng.sh as a library: PFB_SOURCED=1 makes it define its functions
@@ -59,6 +93,9 @@ pfb_source() {
 	PFB_SOURCED=1
 	# shellcheck disable=SC1091
 	. "${PFB_PKGDIR}/pfblockerng.sh"
+	# What the script sets when it is started, for the functions of dnsbl_cache. A spec sets its own folders, and its own users where they matter.
+	# shellcheck disable=SC2034
+	pathtar=/usr/bin/tar pfbowner=0 pfbunbound=unbound pfbgroup=unbound
 }
 
 # Write an executable mmdblookup stand-in at $1 that prints $2 verbatim (no

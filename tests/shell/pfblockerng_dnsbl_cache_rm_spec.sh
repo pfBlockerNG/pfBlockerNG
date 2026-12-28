@@ -15,6 +15,8 @@ Describe 'pfblockerng.sh dnsbl_cache removes folders without what is mounted in 
     sandbox="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbrm.XXXXXX")"
     pfbchroot="${sandbox}/chroot"
     pfbpkgdir="${sandbox}/pkg"
+    pfbdb="${sandbox}/db"
+    dnsblarchive="${sandbox}/pfb_dnsbl_cache.tar"
     pfbowner="$(id -u)"
     errorlog="${sandbox}/error.log"
     mkdir -p "${pfbchroot}" "${pfbpkgdir}"

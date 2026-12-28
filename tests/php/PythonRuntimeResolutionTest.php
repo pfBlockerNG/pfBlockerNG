@@ -121,11 +121,14 @@ final class PythonRuntimeResolutionTest extends TestCase
 		mkdir($python_dir, 0700);
 		$this->assertTrue(symlink(self::$python, $python_dir . '/python3.11'));
 		$old_dependencies = getenv('PFB_PYTHON_DEPENDENCIES');
-		$old_python_dir = getenv('PFB_PYTHON_DIR');
+		// The wrapper's folder of Python is fixed (#6237): the test runs a copy that names its own
+		$wrapper = $dir . '/pfb_python.sh';
+		file_put_contents($wrapper, str_replace('/usr/local/bin', $python_dir, (string) file_get_contents(PFB_PYTHON_WRAPPER), $replaced));
+		$this->assertGreaterThan(0, $replaced);
+		chmod($wrapper, 0755);
 		putenv('PFB_PYTHON_DEPENDENCIES=py311');
-		putenv('PFB_PYTHON_DIR=' . $python_dir);
 		try {
-			$command = pfb_hook_script_command('hook_post_invalid.py', $script, PFB_PYTHON_WRAPPER);
+			$command = pfb_hook_script_command('hook_post_invalid.py', $script, $wrapper);
 			$output = [];
 			$status = -1;
 			exec($command . ' 2>&1', $output, $status);
@@ -133,8 +136,8 @@ final class PythonRuntimeResolutionTest extends TestCase
 			$this->assertSame("ran\n", file_get_contents($marker));
 		} finally {
 			$old_dependencies === FALSE ? putenv('PFB_PYTHON_DEPENDENCIES') : putenv('PFB_PYTHON_DEPENDENCIES=' . $old_dependencies);
-			$old_python_dir === FALSE ? putenv('PFB_PYTHON_DIR') : putenv('PFB_PYTHON_DIR=' . $old_python_dir);
 			@unlink($script);
+			@unlink($wrapper);
 			@unlink($marker);
 			@unlink($python_dir . '/python3.11');
 			@rmdir($python_dir);

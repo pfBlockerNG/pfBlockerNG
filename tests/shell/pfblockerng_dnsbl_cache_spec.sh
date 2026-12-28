@@ -34,12 +34,13 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
   # shellcheck disable=SC2034  # consumed by the sourced dnsbl_cache() at runtime
   setup_sandbox() {
     sandbox="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbdc.XXXXXX")"
-    # Overridable locations the sourced dnsbl_cache() reads.
+    # The locations the sourced dnsbl_cache() reads.
     pfbchroot="${sandbox}/chroot"
     pfbpkgdir="${sandbox}/pkg"
     pfbdb="${sandbox}/db"
     dnsblarchive="${sandbox}/pfb_dnsbl_cache.tar"   # extension-less BASE
     pathtar="/usr/bin/tar"
+    errorlog="${sandbox}/error.log"
     mkdir -p "${pfbpkgdir}" "${pfbdb}"
     pfbunbound="$(id -u)"   # who unbound is here
     # The shipped files (current code in /usr/local).
@@ -644,8 +645,9 @@ teardown:0'
 
   # The PHP side reads the exit status of the script itself. $1: the folder.
   script_status() {
+    pfb_sandbox_script "$1" 0 || return
     for _verb in stage own teardown; do
-      env -u PFB_SOURCED pfbchroot="$1" pfbpkgdir="${pfbpkgdir}" sh "${PFB_PKGDIR}/pfblockerng.sh" dnsbl_cache "${_verb}" >/dev/null 2>&1
+      env -u PFB_SOURCED sh "${sandbox}/pfblockerng.sh" dnsbl_cache "${_verb}" >/dev/null 2>&1
       echo "${_verb}:$?"
     done
   }

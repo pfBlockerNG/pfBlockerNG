@@ -2004,6 +2004,19 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 
 	private const RESOLVER_CONF = "server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n";
 
+	/** The real dnsbl_cache step of the package's script, with the folders of the test. This user is root in it. */
+	private function dnsblCacheStep(string $unbound, string $group): string
+	{
+		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
+		$step = "PFB_SOURCED=1\n. " . escapeshellarg("{$package}/pfblockerng.sh") . "\n";
+		foreach (['pfbchroot' => $this->dir, 'pfbpkgdir' => $package, 'pfbdb' => "{$this->dir}/db", 'dnsblarchive' => "{$this->dir}/archive.tar",
+			'pathtar' => '/usr/bin/tar', 'errorlog' => "{$this->dir}/stage.log",
+			'pfbowner' => (string) posix_geteuid(), 'pfbunbound' => $unbound, 'pfbgroup' => $group] as $name => $value) {
+			$step .= $name . '=' . escapeshellarg($value) . "\n";
+		}
+		return $step . "dnsbl_cache \"\$2\"\n";
+	}
+
 	/** DNSBL was on, the Resolver runs with its module, and DNSBL is off in the settings now. The staging script is the real one. */
 	private function arrangeSwitchedOff(bool $up): void
 	{
@@ -2017,10 +2030,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		foreach (['access_lists', 'host_entries', 'domainoverrides', 'remotecontrol'] as $name) {
 			touch("{$this->dir}/{$name}.conf");	// what pfSense writes beside it
 		}
-		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
-		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\n"
-			. 'export pfbchroot=' . escapeshellarg($this->dir) . ' pfbpkgdir=' . escapeshellarg($package) . ' pfbowner=' . posix_geteuid()
-			. ' errorlog=' . escapeshellarg("{$this->dir}/stage.log") . "\nexec sh " . escapeshellarg("{$package}/pfblockerng.sh") . " \"\$@\"\n");
+		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\n" . $this->dnsblCacheStep('unbound', 'unbound'));
 		chmod("{$this->dir}/stage.sh", 0755);
 		$GLOBALS['pfb']['script'] = "{$this->dir}/stage.sh";
 		exec(escapeshellarg($GLOBALS['pfb']['script']) . ' dnsbl_cache stage 2>/dev/null');
@@ -2228,11 +2238,8 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 			touch("{$this->dir}/{$name}.conf");	// what pfSense writes beside it
 		}
 		file_put_contents("{$this->dir}/unbound.conf", self::RESOLVER_CONF);
-		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
 		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\necho \"\$2\" >> " . escapeshellarg("{$this->dir}/stage.calls")
-			. "\n[ \"\$2\" != save ] || exit 0\nexport pfbchroot=" . escapeshellarg($this->dir) . ' pfbpkgdir=' . escapeshellarg($package) . ' pfbowner=' . posix_geteuid()
-			. ' pfbunbound=' . posix_geteuid() . ' pfbgroup=' . posix_getegid()
-			. ' errorlog=' . escapeshellarg("{$this->dir}/stage.log") . "\nexec sh " . escapeshellarg("{$package}/pfblockerng.sh") . " \"\$@\"\n");
+			. "\n[ \"\$2\" != save ] || exit 0\n" . $this->dnsblCacheStep((string) posix_geteuid(), (string) posix_getegid()));
 		chmod("{$this->dir}/stage.sh", 0755);
 		$GLOBALS['pfb']['script'] = "{$this->dir}/stage.sh";
 		$this->nextPass();
@@ -2436,13 +2443,10 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		config_set_path('system/earlyshellcmd', ['/usr/bin/true']);
 		$archive = "{$this->dir}/archive.tar";
 		$GLOBALS['pfb']['dnsblarchive'] = $archive;
-		// The real save, with the archive in the sandbox
-		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.sh';
-		$script = str_replace('dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"', "dnsblarchive=\"{$archive}\"", (string) file_get_contents($package), $replaced);
+		// The save runs too
+		$script = str_replace("[ \"\$2\" != save ] || exit 0\n", '', (string) file_get_contents($GLOBALS['pfb']['script']), $replaced);
 		$this->assertSame(1, $replaced);
-		file_put_contents("{$this->dir}/save.sh", $script);
-		file_put_contents($GLOBALS['pfb']['script'], str_replace(["[ \"\$2\" != save ] || exit 0\n", $package], ['', "{$this->dir}/save.sh"],
-			(string) file_get_contents($GLOBALS['pfb']['script'])));
+		file_put_contents($GLOBALS['pfb']['script'], $script);
 
 		$seen = [];
 		foreach (['one', 'two', 'three'] as $name) {

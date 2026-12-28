@@ -101,12 +101,14 @@ final class UnboundMountFoldersTest extends TestCase
 			fn () => file_put_contents("{$this->dir}/calls", "configure\n", FILE_APPEND));
 	}
 
-	/** The script itself in place of its stand-in. $first: commands before it runs. */
+	/** The script's own functions in place of its stand-in, with the folders of the test. $first: commands before they run. */
 	private function useTheScript(string $first = ''): void
 	{
 		$this->tool('script', "echo \"script \$*\" >> {$this->dir}/calls\n{$first}\nmkdir -p {$this->dir}/pkg\n"
-			. "exec env -u PFB_SOURCED pfbowner=" . posix_geteuid() . " errorlog={$this->dir}/error.log pfbchroot={$this->chroot} pfbpkgdir={$this->dir}/pkg"
-			. ' sh ' . escapeshellarg((string) realpath(self::PKG . '/pfblockerng.sh')) . ' "$@"');
+			. "PFB_SOURCED=1\n. " . escapeshellarg((string) realpath(self::PKG . '/pfblockerng.sh')) . "\n"
+			. 'pfbowner=' . posix_geteuid() . " pfbunbound=unbound pfbgroup=unbound pathtar=/usr/bin/tar errorlog={$this->dir}/error.log\n"
+			. "pfbchroot={$this->chroot} pfbpkgdir={$this->dir}/pkg pfbdb={$this->dir}/db dnsblarchive={$this->dir}/cache.tar\n"
+			. 'dnsbl_cache "$2"');
 	}
 
 	/** nullfs in place of its stand-in: the mount table gets the real path, and the calls whether that is the folder's own place. */

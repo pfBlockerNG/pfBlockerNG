@@ -12,9 +12,7 @@
 # With PFB_PYTHON_DEPENDENCIES set (newline-separated direct dependencies),
 # this mode intentionally skips the executable check for off-box tests. Live
 # --print-interpreter and every execution require an executable interpreter.
-# PFB_PYTHON_DIR overrides /usr/local/bin; PFB_PKG_BIN overrides
-# /usr/local/sbin/pkg. These environment variables are test seams, not
-# appliance fallbacks.
+# The folder of Python and pkg are fixed: no environment variable changes them.
 
 diag() {
 	printf '%s\n' "pfb_python.sh: $*" >&2
@@ -42,7 +40,7 @@ if [ "$print_mode" -eq 1 ] && [ "$#" -gt 0 ]; then
 	fail 'usage: --print-interpreter takes no arguments'
 fi
 
-python_dir=${PFB_PYTHON_DIR:-/usr/local/bin}
+python_dir=/usr/local/bin
 python_suffix='%%PYTHON_SUFFIX%%'
 dependencies_set=0
 if [ "${PFB_PYTHON_DEPENDENCIES+x}" = x ]; then
@@ -51,7 +49,7 @@ if [ "${PFB_PYTHON_DEPENDENCIES+x}" = x ]; then
 elif [ "${python_suffix#%}" = "${python_suffix}" ]; then
 	dependencies=python${python_suffix}
 else
-	pkg_bin=${PFB_PKG_BIN:-/usr/local/sbin/pkg}
+	pkg_bin=/usr/local/sbin/pkg
 	pkg_names=$(
 		"${pkg_bin}" query -g '%n' 'pfSense-pkg-pfBlockerNG*' 2>/dev/null
 	)
