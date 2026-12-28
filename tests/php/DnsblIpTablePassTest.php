@@ -254,4 +254,47 @@ final class DnsblIpTablePassTest extends TestCase
 
 		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
 	}
+
+	/** A scheduled Update in which only the feeds $due are due. */
+	private function scheduledPass(string ...$due): string
+	{
+		$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+		$GLOBALS['pfb']['scheduled_selected_ids'] = array_fill_keys(array_map(static fn (string $name): string => "dnsbl:{$name}", $due), TRUE);
+		return $this->pass('cron');
+	}
+
+	#[DataProvider('suppression')]
+	public function testAScheduledUpdateTakesOutTheLastAddressThatADueFeedDrops(string $suppression): void
+	{
+		$this->given($suppression);
+		$this->source('Mixed', "mixed.example\n");
+
+		$log = $this->scheduledPass('Mixed');
+
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+		$this->assertNothingLoaded($this->scheduledPass());
+	}
+
+	/** The Permit feed is not due: its row is still read, so its addresses stay out while another feed changes the tables. */
+	public function testAPermitFeedThatIsNotDueStaysOutInAScheduledUpdate(): void
+	{
+		$this->given('on');
+		$this->source('Allow', "allow.example\n8.8.8.8\n2001:4860:4860::8888\n");
+		$this->saveGroups($this->feedGroup('Ads'), $this->feedGroup('Mixed'), $this->feedGroup('Allow', ['action' => 'Permit']));
+		$this->pass();
+		$this->assertNothingLoaded($this->scheduledPass());
+
+		$this->source('Ads', "ads.example\n93.184.216.34\n");
+		$log = $this->scheduledPass('Ads');
+
+		$this->assertMatchesRegularExpression('/\[ Allow \]\s+exists/', $log, 'given: the Permit feed is not due');
+		$this->assertSame([self::V4 . "\n93.184.216.34\n", self::V6 . "\n"], $this->tables(), $log);
+	}
+
+	public function testAScheduledUpdateWithoutAChangeLoadsNothing(): void
+	{
+		$this->given('on');
+
+		$this->assertNothingLoaded($this->scheduledPass());
+	}
 }
