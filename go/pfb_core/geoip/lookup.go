@@ -29,10 +29,14 @@ func (d *Database) Country(ip string) (string, error) {
 }
 
 // CountryCode is the ISO code of the country that res, a record of a country database, names: country_code in IPinfo Lite, where country is
-// the name (issue #291), else GeoLite2's country.iso_code; "" when it has neither.
+// the name (issue #291), else GeoLite2's country.iso_code; "" when it has neither, or one that is no ISO code: the
+// answer goes into the event logs, which are CSV files.
 func CountryCode(res maxminddb.Result) (code string, err error) {
 	if err = res.DecodePath(&code, "country_code"); err == nil && code == "" {
 		err = res.DecodePath(&code, "country", "iso_code")
+	}
+	if !isoCode(code) {
+		code = ""
 	}
 	return code, err
 }

@@ -18425,6 +18425,7 @@ function pfb_country_data_notice(callable $call): void {
 	}
 	$text = '';
 	$empty = [];
+	$ipinfo = FALSE;
 	foreach ($failures as $failure) {
 		$code = $failure['code'] ?? '';
 		if ($code === 'country_set_empty') {
@@ -18444,7 +18445,10 @@ function pfb_country_data_notice(callable $call): void {
 			};
 		}
 	}
-	pfb_notice_once($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', "{$pfb['outpostdir']}/country_data.notified");
+	// What was told of the other provider is forgotten, and its notice closes.
+	foreach ([$ipinfo ? '' : '_ipinfo' => '', $ipinfo ? '_ipinfo' : '' => $text] as $of => $says) {
+		pfb_notice_once($says, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', "{$pfb['outpostdir']}/country_data{$of}.notified");
+	}
 	pfb_notice_once($empty === [] ? '' : sprintf(gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IPinfo has no network for the countries they select: %s. '
 		. 'IPinfo does not know represented countries, proxies and satellite providers.'), implode(', ', $empty)),
 		'pfBlockerNG GeoIP aliases', '/pfblockerng/pfblockerng_category.php?type=geoip', "{$pfb['outpostdir']}/country_empty.notified", TRUE);

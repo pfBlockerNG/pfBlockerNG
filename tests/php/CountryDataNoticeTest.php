@@ -138,6 +138,19 @@ final class CountryDataNoticeTest extends TestCase
 		$this->assertStringContainsString('2025-12-05', $later[0]);
 	}
 
+	/** Issue #291: the user chooses IPinfo without a token, and then MaxMind again, while its data is as old as before. */
+	public function testTheNoticeFollowsTheProviderAndBack(): void
+	{
+		$maxmind = $this->noticesAfter(self::old());
+		$ipinfo = $this->noticesAfter(self::old(['provider' => 'ipinfo', 'reason' => 'token_missing']));
+		$this->assertCount(1, $ipinfo);
+		$this->assertStringContainsString('IPinfo needs a token', $ipinfo[0]);
+		$this->assertSame($maxmind, $this->noticesAfter(self::old()), 'the notice of IPinfo does not stay');
+		$this->noticesAfter(self::old(['provider' => 'ipinfo']));
+		$this->assertSame([], $this->noticesAfter(['failures' => []]));
+		$this->assertSame($maxmind, $this->noticesAfter(self::old()), 'data that is old again is told again');
+	}
+
 	/** On a full RAM disk a notice that cannot be recorded would be filed again at each quarter hour. */
 	public function testANoticeThatCannotBeRecordedIsNotFiled(): void
 	{

@@ -2334,7 +2334,7 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   /24 of Reputation. `ip_lists.reputation` beside the lists holds the /24s of each alias and the feeds' own entries inside them, as JSON:
   `{"pfB_A_v4": {"key": "…", "networks": ["192.0.2.0/24"], "entries": {"A1_v4": ["192.0.2.9"]}}}`. An Update of scope `ip` or `both` writes it,
   one of scope `dnsbl` changes the entry of DNSBLIP alone, and an IP Update with Reputation off removes the file. An alias without such a /24 has only its `key`, which every alias has: it names the lists that the entry was made from. In a combined list, the alias of the feed's own group decides. The security event has the /24 as `reputation=`.
-- **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes. The answers
+- **The country and the AS** come from `.country.mmdb` in `--cc-dir`, beside the country lists, and `asn.mmdb` in `--geoip-dir`. The databases stay open and are opened again when their file changes. The answers
   for at most 4096 recent addresses are kept for each database, until it changes; the AS's also until events are taken while its lookup is off.
 - **Changes** of the lists' digest, the databases and the settings above are looked for once for the events that wait together when the writer
   takes them, up to the 10000 of the bound below, and for each host name that comes (issue #5161). An event that comes after such a change has

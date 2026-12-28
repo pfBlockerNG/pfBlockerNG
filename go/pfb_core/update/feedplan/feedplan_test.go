@@ -417,6 +417,23 @@ func TestACategoryWaitsForTheFirstDataOfItsProvider(t *testing.T) {
 	wantAsks(t, "a forced Update with data that lacks it", build(t, forced), "UT1_games: anew+parse")
 }
 
+// GIVEN countries with lists WHEN the data of one is new, as after a change of the provider, and the user has all lists parsed again without a
+// download THEN that one is made of the new data (issue #291), and the other is parsed from its saved copy, as is one whose updates are on hold.
+func TestAForcedParseTakesTheNewDataOfACountry(t *testing.T) {
+	w := newWorld(t)
+	nl, de, held := country("NL"), country("DE"), country("BE")
+	for _, l := range []*feedset.List{nl, de, held} {
+		w.write(filepath.Join(w.CountryDir, l.Ref+"_v4.txt"), "198.51.100.0/24\n")
+	}
+	w.made(nl, de, held)
+	held.State = "hold"
+	w.write(filepath.Join(w.CountryDir, "NL_v4.txt"), "203.0.113.0/24\n203.0.114.0/24\n")
+	w.write(filepath.Join(w.CountryDir, "BE_v4.txt"), "203.0.113.0/24\n203.0.114.0/24\n")
+	in := input(w, "manual", nl, de, held)
+	in.Scope, in.Force = "ip", "parse"
+	wantAsks(t, "a forced parse", build(t, in), "NL: check+parse", "DE: saved+parse", "BE: saved+parse")
+}
+
 // GIVEN a category that an Update of today could not make WHEN its provider's archive is there since THEN the next quarter hour makes it, once.
 func TestNewDataIsTriedThoughTheListFailedToday(t *testing.T) {
 	w := newWorld(t)

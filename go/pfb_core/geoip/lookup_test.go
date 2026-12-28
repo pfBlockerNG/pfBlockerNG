@@ -1,11 +1,13 @@
 package geoip_test
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
 // The country's ISO code (#4322), "" for an address the database does not hold or a host that is not an address.
@@ -54,6 +56,18 @@ func TestIPinfoLiteAnswersAsTheOtherDatabases(t *testing.T) {
 		}
 		if got, err := geoip.ASN(db, ip); got != want[1] || err != nil {
 			t.Errorf("ASN(%q) = %q, %v; want %q, nil", ip, got, err, want[1])
+		}
+	}
+}
+
+// A database can hold any text as a code, and the event logs are CSV files: what is no ISO code is no answer (issue #291).
+func TestACodeThatIsNoISOCodeIsNoCountry(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "lite.mmdb")
+	geoiptest.Write(t, db, []any{"en"}, []geoiptest.Network{{Prefix: netip.MustParsePrefix("198.51.100.0/24"), Record: map[string]any{"country_code": "US,x\nforged"}},
+		{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Record: map[string]any{"country": map[string]any{"iso_code": "us"}}}})
+	for _, ip := range []string{"198.51.100.1", "203.0.113.1"} {
+		if got, err := geoip.Country(db, ip); got != "" || err != nil {
+			t.Errorf("Country(%q) = %q, %v; want none", ip, got, err)
 		}
 	}
 }
