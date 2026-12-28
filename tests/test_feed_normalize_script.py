@@ -436,24 +436,91 @@ def test_5039_detection_of_a_large_declared_feed_stays_within_a_bounded_sample(t
     assert best is not None and best.encoding.replace("-", "_").lower() == "cp1251"
 
 
-def test_5039_plain_ascii_chunks_are_left_out_without_moving_the_next_bytes(tmp_path: Path) -> None:
+def test_5039_only_the_lines_the_codec_is_applied_to_are_in_the_sample(tmp_path: Path) -> None:
     src = tmp_path / "feed.orig"
-    marker = b"\xff\xfe\xfd\xfc"
-    head = b"a" * HEAD
-    skipped = b"a" * (8 * CHUNK)
-    tail = marker + b"b" * (CHUNK - len(marker))
-    src.write_bytes(head + skipped + tail)
-    module = load_module()
+    odd = "müller.example\n".encode("latin-1")
+    ascii_rows, utf8_rows = b"ads.example.com\n" * (1 << 17), "bücher.example\n".encode() * 9000
+    src.write_bytes(b"# a feed\n" + ascii_rows + utf8_rows + odd + b"x.example\n")
 
-    _best, seen = _detector_calls(module, src)
+    _best, seen = _detector_calls(load_module(), src)
 
     payload = _first_sample(seen)
-    assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
-    assert payload[:HEAD] == head
-    assert payload[HEAD : HEAD + 4] == marker
-    assert len(payload) % 4 == 0
-    assert len(payload) <= SAMPLE_LIMIT
-    assert len(payload) < HEAD + len(skipped) + len(tail)
+    assert payload is not None
+    assert payload.startswith(b"# a feed\n"), "a declaration at the start is still seen"
+    assert payload[-len(odd) :] == odd
+    assert payload.count("ü".encode()) == 0, "a valid UTF-8 row is never read with the codec"
+    assert len(payload) <= HEAD + len(odd)
+
+
+CJK = {
+    "shift_jis": "日本 広告 銀行 ニュース 天気 東京 ショップ Ａ社",
+    "gb18030": "中国 广告 银行 新闻 天气 北京 商店",
+    "big5": "中國 廣告 銀行 新聞 天氣 台北 商店",
+    "euc_jp": "日本 広告 銀行 ニュース 天気 東京 ショップ",
+    "euc_kr": "한국 광고 은행 뉴스 날씨 서울 상점",
+}
+
+
+@pytest.mark.parametrize("codec", CJK)
+@pytest.mark.parametrize("shift", range(4))
+def test_5039_a_sample_never_ends_inside_a_character(tmp_path: Path, codec: str, shift: int) -> None:
+    words = CJK[codec].split()
+    rows = "".join(f"{words[n % len(words)]}-{words[(n * 3 + 1) % len(words)]}.example\n" for n in range(60_000))
+    text = "#" * shift + "\n" + rows
+    src = tmp_path / "feed.orig"
+    src.write_bytes(text.encode(codec))
+    assert src.stat().st_size > SAMPLE_LIMIT
+
+    best, seen = _detector_calls(load_module(), src)
+
+    assert best is not None
+    assert all(len(payload) <= SAMPLE_LIMIT for payload in seen)
+    # A plain yes or no: a diff of two such texts takes minutes.
+    same = src.read_bytes().decode(best.encoding, "replace") == text
+    assert same, best.encoding
+
+
+def test_5039_a_character_whose_second_byte_is_ascii_stays_whole(tmp_path: Path) -> None:
+    # Shift-JIS writes a fullwidth A as 0x82 0x60: the second byte alone looks like ASCII.
+    names = "".join(f"# 日本{n}.example\n" for n in range(9000))
+    text = "a" * (HEAD - 1) + "Ａ\n" + "ads.example.com\n" * 30_000 + names
+    src = tmp_path / "feed.orig"
+    src.write_bytes(text.encode("shift_jis"))
+
+    best, _seen = _detector_calls(load_module(), src)
+
+    assert best is not None
+    # A plain yes or no: a diff of two such texts takes minutes.
+    same = src.read_bytes().decode(best.encoding, "replace") == text
+    assert same, best.encoding
+
+
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be", "utf-16"])
+def test_5039_a_utf16_sample_never_ends_between_two_surrogates(tmp_path: Path, codec: str) -> None:
+    pad = SAMPLE_LIMIT // 2 - (2 if codec == "utf-16" else 1)
+    text = ("ads.example.com\n" * (pad // 16 + 1))[:pad] + "\U0001f600" * 9 + ".example\n" * 5000
+    src = tmp_path / "feed.orig"
+    src.write_bytes(text.encode(codec))
+
+    best, _seen = _detector_calls(load_module(), src)
+
+    assert best is not None
+    # A plain yes or no: a diff of two such texts takes minutes.
+    same = src.read_bytes().decode(best.encoding, "replace") == text
+    assert same, best.encoding
+
+
+def test_5039_rows_with_one_odd_byte_do_not_use_up_the_sample(tmp_path: Path) -> None:
+    sparse = (b"# \xe9\n" + b"ads.example.com\n" * 5000) * 12
+    names = "".join(f"пример{n}-новости.example\n" for n in range(9000)).encode("cp1251")
+    src = tmp_path / "feed.orig"
+    src.write_bytes(sparse + names)
+
+    _best, seen = _detector_calls(load_module(), src)
+
+    payload = _first_sample(seen)
+    assert payload is not None
+    assert payload.count("новости".encode("cp1251")) > 8000
 
 
 def test_5039_a_utf32_sample_stays_4_byte_aligned_across_chunk_boundaries(tmp_path: Path) -> None:

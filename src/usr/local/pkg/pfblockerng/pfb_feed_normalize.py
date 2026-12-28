@@ -7,10 +7,10 @@ Usage:
 Runs only for files that already FAILED the iconv UTF-8 validity gate in
 pfb_feed_normalize_generate(); the caller never hands it valid UTF-8.
 Detection reads at most 512 KiB via charset_normalizer.from_bytes(): the first
-8 KiB, then the 64 KiB chunks that are not plain ASCII, kept 4-byte aligned. A
-valid UTF-8 run is not kept either, so one bad byte late in the file is still in
-the sample. A bounded prefix alone would detect a long ASCII header as ascii and
-lose every high byte. A codec the file declares about itself ("# charset=cp1251") is trusted
+8 KiB, then the lines that are not valid UTF-8, which are the ones the codec is
+applied to. A bounded prefix alone would detect a long ASCII header as ascii and
+lose every high byte. UTF-16/32 has no such lines: there it is the prefix.
+A codec the file declares about itself ("# charset=cp1251") is trusted
 only while it keeps ASCII as ASCII; a declaration that rewrites ASCII (an EBCDIC
 codec named in a comment would turn every rule into control characters) is
 ignored and the file is detected again without it. Conversion streams with
@@ -49,7 +49,7 @@ ASCII = bytes(range(128))
 MAX_LINE = 1 << 20  # PFB_FEED_NORMALIZE_MAX_LINE in pfblockerng.inc
 SAMPLE_LIMIT = 512 * 1024  # issue #5039: detection must not grow with the feed
 HEAD = 8 * 1024
-CHUNK = 64 * 1024
+_BREAKS = [bytes([n]) for n in range(0x30)]
 
 
 def keeps_ascii(encoding: str) -> bool:
@@ -65,61 +65,46 @@ def declares_codec(buf: bytes) -> bool:
     return any_specified_encoding(buf[:HEAD]) is not None
 
 
-def _fit(chunk: bytes, room: int) -> bytes:
-    # A short read is the end of the file and is kept whole. A longer one is cut on a 4-byte boundary.
-    if len(chunk) <= room:
-        return chunk
-    return chunk[: room - (room % 4)]
+def _whole(piece: bytes) -> bytes:
+    # A cut may fall inside a character. No byte below 0x30 is part of one in the multi-byte codecs,
+    # so what follows the last of them is left out.
+    return piece[: max(map(piece.rfind, _BREAKS)) + 1]
+
+
+def _read_wide(fin: BinaryIO, head: bytes) -> bytes:
+    # UTF-16/32: the start of the file. It stays 4-byte aligned, and does not end between two surrogates.
+    sample = head + fin.read(SAMPLE_LIMIT - len(head))
+    end = len(sample)
+    while end > 4 and (0xD8 <= sample[end - 1] <= 0xDB or 0xD8 <= sample[end - 2] <= 0xDB):
+        end -= 4
+    return sample[:end]
 
 
 def _read_sample(src: str) -> bytes:
     with open(src, "rb") as fin:
-        if os.fstat(fin.fileno()).st_size <= SAMPLE_LIMIT:
-            return fin.read()
         head = fin.read(HEAD)
-        parts = [head]
-        total = len(head)
-        dec = codecs.getincrementaldecoder("utf-8")("strict")
-        utf8_ok = True
-        try:
-            dec.decode(head)
-        except UnicodeDecodeError:
-            utf8_ok = False
-        # Plain ASCII is not kept. Valid UTF-8 is not kept either, so a later bad chunk still fits.
-        last: bytes | None = None
-        while total < SAMPLE_LIMIT:
-            chunk = fin.read(CHUNK)
-            if not chunk:
-                if utf8_ok and last is not None:
-                    try:
-                        dec.decode(b"", final=True)
-                    except UnicodeDecodeError:
-                        piece = _fit(last, SAMPLE_LIMIT - total)
-                        if piece:
-                            parts.append(piece)
-                break
-            plain = chunk.isascii() and b"\x00" not in chunk
-            if utf8_ok:
-                try:
-                    dec.decode(chunk)
-                except UnicodeDecodeError:
-                    utf8_ok = False
-                    if plain and last is not None:
-                        chunk = last
-                        plain = False
-            if plain:
+        if os.fstat(fin.fileno()).st_size <= SAMPLE_LIMIT:
+            return head + fin.read(SAMPLE_LIMIT)
+        if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or head.count(0) * 64 >= len(head):
+            return _read_wide(fin, head)
+        parts = [_whole(head)]
+        total = len(parts[0])
+        fin.seek(total)
+        # decode_lines() applies the codec only to the lines that are not valid UTF-8: these are the sample.
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        while total < SAMPLE_LIMIT and (piece := fin.readline(SAMPLE_LIMIT)):
+            ends = piece.endswith(b"\n")
+            try:
+                decoder.decode(piece, final=ends)
                 continue
-            last = chunk
-            if utf8_ok:
-                continue
-            piece = _fit(chunk, SAMPLE_LIMIT - total)
-            if not piece:
+            except UnicodeDecodeError:
+                decoder.reset()
+            if not ends or len(piece) > SAMPLE_LIMIT - total:
+                parts.append(_whole(piece[: SAMPLE_LIMIT - total]))
                 break
             parts.append(piece)
             total += len(piece)
-            if len(piece) < len(chunk):
-                break
-        return b"".join(parts)
+        return b"".join(parts) or head
 
 
 def detect(from_bytes, src: str):  # type: ignore[no-untyped-def]
