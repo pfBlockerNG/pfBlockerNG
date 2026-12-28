@@ -92,10 +92,10 @@ final class TickScheduleRuntimeTest extends TestCase
 		$this->assertIsArray($model);
 		$future = time() + 86400;
 		$this->assertTrue(pfb_due_ledger_write_cache([
-			'dcc' => ['last_run' => $future - 1, 'next_due' => $future, 'jitter' => 0],
-			'bl' => ['last_run' => $future - 1, 'next_due' => $future, 'jitter' => 0],
-			'ss_refresh' => ['last_run' => $future - 1, 'next_due' => $future, 'jitter' => 0],
-			'apply_reconcile' => ['last_run' => $future - 1, 'next_due' => $future, 'jitter' => 0],
+			'dcc' => ['last_run' => time() - 1, 'next_due' => $future, 'jitter' => 0],
+			'bl' => ['last_run' => time() - 1, 'next_due' => $future, 'jitter' => 0],
+			'ss_refresh' => ['last_run' => time() - 1, 'next_due' => $future, 'jitter' => 0],
+			'apply_reconcile' => ['last_run' => time() - 1, 'next_due' => $future, 'jitter' => 0],
 		], $model['config_hash'], $this->dir));
 	}
 
@@ -520,6 +520,49 @@ final class TickScheduleRuntimeTest extends TestCase
 		$state = json_decode((string) file_get_contents($this->stateDir . '/pfb_schedule_state.json'), TRUE);
 		$this->assertSame($pending, $state['items']['ipv4:runtime_v4']['pending_occurrence']);
 		$this->assertSame(0, $this->feedRuns);
+	}
+
+	/** @return array<string, array{array<string, mixed>}> what a tick recorded for the feed while the clock was three days ahead */
+	public static function recordedAhead(): array
+	{
+		$ahead = time() + 3 * 86400;
+		return [
+			'completed'           => [['last_successful_check' => $ahead, 'last_completed_occurrence' => $ahead, 'completion_outcome' => 'success']],
+			'pending, attempted'  => [['pending_occurrence' => $ahead, 'pending_attempted' => TRUE]],
+			'completed, and next' => [['last_completed_occurrence' => $ahead, 'completion_outcome' => 'retry-cap-reached', 'pending_occurrence' => $ahead + 900]],
+		];
+	}
+
+	/** Issue #4098: times recorded while the clock was ahead are dropped, so the feed is checked once and then on its schedule. */
+	#[DataProvider('recordedAhead')]
+	public function testTimesRecordedWhileTheClockWasAheadAreDropped(array $item): void
+	{
+		$other = ['last_successful_check' => time() - 60, 'last_completed_occurrence' => time() - 900, 'completion_outcome' => 'success'];
+		$state = ['schema' => 1, 'items' => ['ipv4:runtime_v4' => $item, 'dnsbl:other' => $other]];
+		$this->assertTrue(pfb_schedule_state_write($state, $this->stateDir));
+		$model = pfb_schedule_runtime_config();
+		$this->assertIsArray($model);
+		$this->assertTrue(pfb_schedule_cache_refresh($model, $state, time() + 3 * 86400, new DateTimeZone(date_default_timezone_get()), $this->dir));
+		$GLOBALS['pfb_test_logger_calls'] = [];
+		$feedRunner = function (): void {
+			$this->feedRuns++;
+			pfb_schedule_state_record_outcome('ipv4:runtime_v4', PfbScheduleTerminalResult::Success, $this->stateDir);
+		};
+
+		for ($tick = 0; $tick < 2; $tick++) {
+			pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, static fn (string $_job, string $_argument = ''): bool => TRUE,
+				$feedRunner, static fn (): bool => TRUE);
+		}
+
+		$this->assertSame(1, $this->feedRuns, 'checked once, not at each tick');
+		$items = pfb_schedule_state_read($this->stateDir)['items'];
+		$this->assertLessThanOrEqual(time(), $items['ipv4:runtime_v4']['last_completed_occurrence']);
+		$this->assertArrayNotHasKey('pending_occurrence', $items['ipv4:runtime_v4']);
+		$this->assertSame($other, $items['dnsbl:other'], 'a time that is not ahead stays');
+		$cache = pfb_due_ledger_read_cache($this->dir, $model['config_hash']);
+		$this->assertLessThanOrEqual(time() + 86400, $cache['cron']['next_due'], 'the next check is the next one of the daily schedule');
+		$logged = array_filter(array_column($GLOBALS['pfb_test_logger_calls'], 'message'), static fn (string $message): bool => str_contains($message, 'clock'));
+		$this->assertCount(1, $logged);
 	}
 
 	public function testDurablePendingFeedWakesEvenWhenValidCachePointsToFuture(): void

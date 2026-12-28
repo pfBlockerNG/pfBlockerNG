@@ -231,6 +231,14 @@ final class DueLedgerTest extends TestCase
 	// pfb_due_ledger_is_due_from_entry — pure, no I/O.
 	// -----------------------------------------------------------------------
 
+	/** Issue #4098: a job recorded as run while the clock was ahead is due, one recorded a moment after this tick started is not. */
+	public function testAJobRecordedWhileTheClockWasAheadIsDue(): void
+	{
+		$now = 1700000000;
+		$this->assertTrue(pfb_due_ledger_is_due_from_entry(['last_run' => $now + 86400, 'next_due' => $now + 87300, 'jitter' => 0], $now));
+		$this->assertFalse(pfb_due_ledger_is_due_from_entry(['last_run' => $now + 5, 'next_due' => $now + 905, 'jitter' => 0], $now));
+	}
+
 	/**
 	 * Absent entry (null) ⇒ is_due_from_entry returns TRUE.
 	 *
