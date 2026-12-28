@@ -112,19 +112,19 @@ func TestASourceRanksAsTheUsersOwn(t *testing.T) {
 // Scenario: a Custom Source of regular expressions
 // GIVEN patterns, the first match of which blocks, some with a description
 // WHEN a group with NXDOMAIN and logging denies with it
-// THEN the group's own Logging answers, and the rows name the group, and the source with the description of the pattern, or its line.
+// THEN the group's own Logging answers, and the rows name the group, and the source with the description of the pattern, or its number when it has none that a name can be made of.
 func TestASourceOfRegularExpressionsBlocks(t *testing.T) {
 	b := baseline("@@||ads2.example^", "ads1.example", "||ads1.example^")
-	b.set.Feeds = append(b.set.Feeds, contentOf("regex", "", "3", `000001 ^zz\.`, `000002 ^ads[0-9]+\. # Ad servers`, `000003 ^ads2\.`, `000004 track\.example$`))
+	b.set.Feeds = append(b.set.Feeds, contentOf("regex", "", "3", `000001 ^zz\.`, `000002 ^ads[0-9]+\. # Ad servers`, `000003 ^ads2\.`, `000004 track\.example$`, `000005 ^tuiles\. # 広告`))
 	f := b.open(t)
-	for name, want := range map[string]string{"ads1.example": "nxdomain", "ads2.example": "nxdomain", "x.track.example": "nxdomain", "example": real, "000001.example": real} {
+	for name, want := range map[string]string{"ads1.example": "nxdomain", "ads2.example": "nxdomain", "x.track.example": "nxdomain", "tuiles.example": "nxdomain", "example": real, "000001.example": real} {
 		if got := asks(t, f, other, name, RR_TYPE_A); got != want {
 			t.Errorf("%s = %s, want %s", name, got, want)
 		}
 	}
 	b.rowsMu.Lock()
 	defer b.rowsMu.Unlock()
-	for name, by := range map[string]string{"ads1.example": "Mine#ad_servers", "ads2.example": "Mine#ad_servers", "x.track.example": "Mine#regex_4"} {
+	for name, by := range map[string]string{"ads1.example": "Mine#ad_servers", "ads2.example": "Mine#ad_servers", "x.track.example": "Mine#regex_4", "tuiles.example": "Mine#regex_5"} {
 		if !slices.ContainsFunc(b.rows, func(row string) bool {
 			columns := strings.Split(row, ",")
 			return slices.Contains(columns, name) && slices.Contains(columns, "DNSBL_Own") && slices.Contains(columns, by)

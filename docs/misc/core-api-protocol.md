@@ -3019,8 +3019,9 @@ The manifest's rows, one per line:
 - `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit",
   "top1m", "content", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
   feeds in, and the last four describe the feed's body. `content` is there only for a Custom Source of another content than
-  domains (issue #6162): `tlds`, whose rows are suffixes, or `regex`, whose rows are `<number> <pattern> # <description>`, the
-  number having six digits, so that the sorted rows keep the order of the source;
+  domains (issue #6162): `tlds`, whose rows are suffixes, or `regex`, whose rows are `<number> <line>`: the
+  line is the pattern, with a `#` and a description if it has one, and the number has six digits, so that the sorted rows keep the
+  order of the source;
 - `{"kind": "member", "resource", "generation", "digest", "entries"}` per other body.
 
 A client sorts the `feed` rows by `position` and fetches each named body at the named generation. The store keeps only a

@@ -296,7 +296,7 @@ func TestSharedFeedsContent(t *testing.T) {
 		{"feeds/dnsbl", `, "typed": true, "content": "tlds", "text": "xyz\n||lan^"`, "", []string{"feeds[0].text typed_line"}},
 		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "^ads[0-9]+\\. # Ad servers\n# off\n` + long + `"`, "", nil},
 		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "ok\na(\n(?=b)"`, "", []string{"feeds[0].text typed_regex", "feeds[0].text typed_regex"}},
-		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "a\tb"`, "", []string{"feeds[0].text typed_line"}},
+		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "a\u200bb"`, "", []string{"feeds[0].text typed_line"}},
 		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "ok\n` + long + `"`, `"dns": {"regexCap": true}, `, []string{"feeds[0].text typed_regex_too_long"}},
 		{"feeds/dnsbl", `, "typed": true, "content": "asn", "text": "x"`, "", []string{"feeds[0].content not_allowed"}},
 		{"feeds/dnsbl", `, "content": "tlds"` + aURL, "", []string{"feeds[0].content not_of_a_download"}},

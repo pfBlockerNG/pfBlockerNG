@@ -91,10 +91,10 @@ func TestReadTLDs(t *testing.T) {
 	}
 }
 
-// A source of regular expressions has one to a line, told whole: its description names it in the logs. One with a control character cannot be stored.
+// A source of regular expressions has one to a line, told whole: its description names it in the logs. A tab is read as a space; one with any other control character cannot be stored.
 func TestReadRegularExpressions(t *testing.T) {
-	want := []Line{{2, Rule, `^ads[0-9]+\. # Ad servers`}, {4, Rule, `a\#b`}, {5, Rule, "a("}, {6, Invalid, "a\tb"}, {7, Invalid, "a\u200bb"}}
-	if got := Read("# why\r\n  ^ads[0-9]+\\. # Ad servers \r\n\na\\#b\na(\na\tb\na\u200bb", "regex"); !reflect.DeepEqual(got, want) {
+	want := []Line{{2, Rule, `^ads[0-9]+\. # Ad servers`}, {4, Rule, `a\#b`}, {5, Rule, "a("}, {6, Rule, "^a # one two"}, {7, Invalid, "a\u200bb"}}
+	if got := Read("# why\r\n  ^ads[0-9]+\\. # Ad servers \r\n\na\\#b\na(\n^a\t# one\ttwo\na\u200bb", "regex"); !reflect.DeepEqual(got, want) {
 		t.Errorf("have %v\nwant %v", got, want)
 	}
 }

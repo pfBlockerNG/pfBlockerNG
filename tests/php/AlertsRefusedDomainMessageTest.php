@@ -51,6 +51,35 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 		$this->assertSame($expected, pfb_alerts_domain_error($verb, $posted, '', self::MISSING));
 	}
 
+	/** @return array<string, array{mixed, string}> the posted table, as the row has the feed; what the handler takes */
+	public static function tables(): array
+	{
+		return [
+			'a feed'                         => ['EasyList', 'EasyList'],
+			'a pattern of a Custom Source'   => ['Mine#ad_servers', 'Mine'],
+			'markup'                         => ['<b>#x', ''],
+			'an array'                       => [['Mine'], ''],
+			'none'                           => [NULL, ''],
+		];
+	}
+
+	/** GIVEN a row that a regular expression of a Custom Source blocked WHEN its whitelist action is posted THEN the handler has a table to go on with */
+	#[DataProvider('tables')]
+	public function testTheWhitelistActionTakesTheFeedOfTheRow(mixed $posted, string $expected): void
+	{
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_alerts.php');
+		$this->assertSame(1, preg_match("/^\t\t(\\\$table\t= .*'alerts addwhitelistdom'\);)$/m", $source, $m), 'the statement that reads the table');
+		$saved = $_POST;
+		$table = NULL;
+		try {
+			$_POST = $posted === NULL ? [] : ['table' => $posted];
+			eval($m[1]);
+		} finally {
+			$_POST = $saved;
+		}
+		$this->assertSame($expected, $table);
+	}
+
 	public function testShownMessageEscapesTheNameOnce(): void
 	{
 		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_alerts.php');

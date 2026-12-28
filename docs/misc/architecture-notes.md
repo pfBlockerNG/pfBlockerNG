@@ -280,7 +280,7 @@ rejects every other shape. The schema carries no version field, so any change mu
 issue #1177 changed the writer to compact arrays while the reader kept the object shapes.
 
 Core's DNSBL publication turns the staged rows into `dnsbl/feed-<name>` bodies (a domain or an ABP rule per line,
-as the `.raw` files hold them) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
+as the `.raw` files hold them; for a Custom Source of another content, a numbered regular expression or a TLD) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
 the `.raw` files the build reads.
 
 ### Feed-at-suffix policy — issue #2371

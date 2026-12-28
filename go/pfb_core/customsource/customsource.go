@@ -51,6 +51,9 @@ func Read(text, kind string) []Line {
 		if kind == "dnsbl" || kind == "regex" { // a # may be a part of a rule: the parser decides
 			value = raw
 		}
+		if kind == "regex" {
+			value = strings.ReplaceAll(value, "\t", " ") // no name has either, and a row cannot hold a tab
+		}
 		if value = strings.TrimSpace(value); value == "" || strings.HasPrefix(value, "#") {
 			continue
 		}

@@ -76,6 +76,21 @@ def test_whitelist_post_refuses_a_leading_dot_or_hyphen(webui: WebUI, smoke_vm: 
 
 
 @pytest.mark.ui_e2e
+def test_whitelist_post_takes_a_row_of_a_regex_custom_source(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given a row whose feed is a Custom Source and its pattern (``Mine#ads``), its whitelist action adds the name."""
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiop-regex")
+    original = helpers.config_get(vm, CFG_WHITELIST)
+    try:
+        post = {"addwhitelistdom": "Add", "domain": domain, "table": "Mine#ads", "dnsbl_wildcard": "false"}
+        resp = _post_action(webui, {**post, "dnsbl_exclude": "false"})
+        assert not looks_like_login_page(resp.text), "whitelist POST returned the login form (session lost)"
+        assert domain in _whitelist_entries(vm), f"{domain!r} was not added to the DNSBL Whitelist"
+    finally:
+        helpers.config_set(vm, CFG_WHITELIST, original)
+
+
+@pytest.mark.ui_e2e
 def test_unlock_post_refuses_a_leading_dot_or_hyphen(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Given posted unlock domains that start with ``.`` or ``-``, Core's temporary unlocks are left unchanged.
 
