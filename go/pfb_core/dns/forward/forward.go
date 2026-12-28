@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
 // DomainRoute sends the names at and under Domain to its own servers (a DNS Resolver domain override).
@@ -255,8 +257,12 @@ func probeQuery() []byte {
 	return wire
 }
 
-// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's subnet.
+// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's subnet. A query that only
+// Unbound may be sent is refused.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
+	if reply, refused := refuse(wire); refused {
+		return reply
+	}
 	wire = withoutECS(wire)
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
@@ -274,23 +280,76 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	return reply
 }
 
+// refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
+// (dnswire.ParseQuery), it asks for a zone transfer, which Unbound refuses, or the forwarder cannot match a reply to its question or
+// take the client's subnet out.
+func refuse(wire []byte) (reply []byte, refused bool) {
+	const ixfr, axfr = 251, 252
+	q, rcode, err := dnswire.ParseQuery(wire)
+	switch {
+	case err != nil:
+		rcode = dnswire.RCODE_FORMERR
+	case len(q.Questions) == 1 && (q.Questions[0].Qtype == axfr || q.Questions[0].Qtype == ixfr):
+		rcode = dnswire.RCODE_REFUSED // before its EDNS version, as Unbound does
+	case rcode != 0:
+	case questionEnd(wire) == 0 || !optionsWhole(q):
+		rcode = dnswire.RCODE_FORMERR
+	default:
+		return nil, false
+	}
+	m := &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | q.Flags&(dnswire.RD|dnswire.CD|dnswire.OPCODE_MASK) | uint16(rcode&0xF), Questions: q.Questions}
+	for _, rr := range q.Additional {
+		if rr.Rtype == dnswire.TYPE_OPT {
+			opt := dnswire.MakeOpt(dnswire.EDNS_UDP_SIZE, rr.TTL&0x8000 != 0, nil)
+			opt.TTL |= uint32(rcode>>4) << 24
+			m.Additional = []dnswire.RR{opt}
+		}
+	}
+	reply, _ = dnswire.Encode(m) // what was parsed encodes; no reply would be a SERVFAIL
+	return reply, true
+}
+
+// optionsWhole is whether the EDNS options of q, if any, end where their record does.
+func optionsWhole(q *dnswire.Message) bool {
+	for _, rr := range q.Additional {
+		data := rr.Rdata
+		for len(data) >= 4 && len(data)-4 >= int(binary.BigEndian.Uint16(data[2:])) {
+			data = data[4+int(binary.BigEndian.Uint16(data[2:])):]
+		}
+		if len(data) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // optECS is EDNS Client Subnet's option code (RFC 7871).
 const optECS = 8
 
 // withoutECS is wire without its EDNS Client Subnet option: the cache key does not hold it, and a forwarded query does not
 // tell a public resolver the client's subnet.
 func withoutECS(wire []byte) []byte {
-	var m dnsmessage.Message
-	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 || m.Unpack(wire) != nil {
+	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 {
 		return wire
 	}
-	for _, rr := range m.Additionals {
-		opt, ok := rr.Body.(*dnsmessage.OPTResource)
-		if !ok || !slices.ContainsFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optECS }) {
+	q, err := dnswire.Parse(wire) // as refuse() reads it: dnsmessage takes no name with a dot inside a label
+	if err != nil {
+		return wire
+	}
+	for i, rr := range q.Additional {
+		var kept []byte
+		for data := rr.Rdata; len(data) >= 4; {
+			n := min(4+int(binary.BigEndian.Uint16(data[2:])), len(data))
+			if binary.BigEndian.Uint16(data) != optECS {
+				kept = append(kept, data[:n]...)
+			}
+			data = data[n:]
+		}
+		if len(kept) == len(rr.Rdata) {
 			continue
 		}
-		opt.Options = slices.DeleteFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optECS })
-		if out, err := m.Pack(); err == nil {
+		q.Additional[i].Rdata = kept
+		if out, err := dnswire.Encode(q); err == nil {
 			return out
 		}
 	}

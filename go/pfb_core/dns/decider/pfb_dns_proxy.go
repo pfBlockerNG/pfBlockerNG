@@ -117,23 +117,6 @@ func rendered(query *dnswire.Message, msg *dnsMsg, limit *int) ([]byte, bool, er
 	return truncated, false, err
 }
 
-// moduleDecides is whether the module decides this query. Unbound answers a class other than IN or ANY itself, and an
-// additional record that is not one root OPT of EDNS version 0, so those go to it unchanged.
-func moduleDecides(query *dnswire.Message) bool {
-	for _, question := range query.Questions {
-		if question.Qclass != dnswire.CLASS_IN && question.Qclass != dnswire.CLASS_ANY {
-			return false
-		}
-	}
-	for _, rr := range query.Additional {
-		// EDNS version: TTL bits 16-23
-		if rr.Name != "." || rr.Rtype != dnswire.TYPE_OPT || (rr.TTL>>16)&0xFF != 0 {
-			return false
-		}
-	}
-	return true
-}
-
 // Frontend decides one client query at a time: the module answers it, or Unbound does through the gateway's forward.
 // Resolve is safe for concurrent use by any number of goroutines: the module takes its decisions from one immutable
 // snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of its log lines) is under mu.
@@ -211,9 +194,9 @@ func (f *Frontend) unchanged(wire []byte, query *dnswire.Message, fwd forward) [
 // client's wire to Unbound as that client and returns its reply, nil for none; transport is one of "TCP", "UDP", "DoT",
 // "DoH", "DoQ" (the names decision_service.py, removed in #3791, sent), which the module logs and counts. Safe for concurrent use.
 //
-// nil means the packet is dropped. The header is checked before anything is parsed, so a hostile packet costs a
-// constant, and every FORMERR is header-only. Only `transport == "UDP"` holds a built reply to the client's advertised
-// size (a relayed reply the gateway fits with FitUDP). A query Unbound answers itself (see moduleDecides) is
+// nil means the packet is dropped. The header is checked before anything is parsed, so a hostile packet costs no
+// more than a copy of it, and the FORMERR of a query that cannot be read is header-only. Only `transport == "UDP"` holds a built reply to the client's advertised
+// size (a relayed reply the gateway fits with FitUDP). A query that only Unbound may answer (dnswire.ParseQuery) is
 // forwarded unchanged: its reply is the client's answer. The gateway asks Unbound again over TCP for a truncated reply
 // to a SafeSearch chase. Without a module every query that gets this far is forwarded, and Unbound's reply relayed as it
 // is (SERVFAIL when there is none), logged as a reply row when the decider has a reply log.
@@ -221,22 +204,11 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	if len(wire) < 12 || wire[2]&0x80 != 0 { // no header, or a response: never answered (no reflection loops)
 		return nil
 	}
-	msgID, flags := binary.BigEndian.Uint16(wire[0:]), binary.BigEndian.Uint16(wire[2:])
-	qdcount, ancount, nscount, arcount := binary.BigEndian.Uint16(wire[4:]), binary.BigEndian.Uint16(wire[6:]), binary.BigEndian.Uint16(wire[8:]), binary.BigEndian.Uint16(wire[10:])
-	if (flags>>11)&0xF != 0 {
-		return f.unchanged(wire, &dnswire.Message{ID: msgID, Flags: flags}, fwd)
-	}
-	if qdcount != 1 {
-		return errorReply(&dnswire.Message{ID: msgID, Flags: flags}, RCODE_FORMERR)
-	}
-	if flags&dnswire.TC != 0 || ancount != 0 || nscount != 0 || arcount > 1 {
-		return f.unchanged(wire, &dnswire.Message{ID: msgID, Flags: flags}, fwd) // refused before it is read
-	}
-	query, err := dnswire.Parse(wire)
+	query, refusal, err := dnswire.ParseQuery(wire)
 	if err != nil {
-		return errorReply(&dnswire.Message{ID: msgID, Flags: flags}, RCODE_FORMERR)
+		return errorReply(&dnswire.Message{ID: query.ID, Flags: query.Flags}, RCODE_FORMERR)
 	}
-	if !moduleDecides(query) {
+	if refusal != 0 {
 		return f.unchanged(wire, query, fwd)
 	}
 
