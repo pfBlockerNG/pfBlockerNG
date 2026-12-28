@@ -288,7 +288,7 @@ final class DnsblManifestAtomicGenerationTest extends TestCase
 		$this->assertSame([], glob("{$this->tmp}/pfb_py_raw.stage.*") ?: []);
 	}
 
-	public function testCorruptExistingGenerationFailsWithoutChangingOldPublication(): void
+	public function testCorruptExistingGenerationIsLeftAloneAndTheListsGetAFreeName(): void
 	{
 		$old = $this->publish();
 		$this->assertIsArray($old);
@@ -301,10 +301,18 @@ final class DnsblManifestAtomicGenerationTest extends TestCase
 		file_put_contents($this->manifestRaw($new), 'corrupt');
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], $oldJson);
 
-		$this->assertFalse($this->publish());
+		// A failure after the lists got their folder: the old set stays in use, and the new folder goes again.
+		$this->assertFalse($this->publish(['manifest_atomic' => ['rename' => static fn (): bool => FALSE]]));
 		$this->assertSame($oldJson, file_get_contents($GLOBALS['pfb']['unbound_py_sources']));
-		$this->assertSame($oldRaw, file_get_contents($this->manifestRaw($old)));
-		$this->assertSame('corrupt', file_get_contents($this->manifestRaw($new)), 'immutable collision target must not be changed');
+		$this->assertCount(2, $this->versionDirs());
+
+		$repaired = $this->publish();
+		$this->assertIsArray($repaired);
+		$this->assertNotSame(dirname($this->manifestRaw($new)), dirname($this->manifestRaw($repaired)));
+		$this->assertSame("two.example\n", file_get_contents($this->manifestRaw($repaired)));
+		$this->assertCount(3, $this->versionDirs(), 'the new folder has a name the cleanup knows');
+		$this->assertSame($oldRaw, file_get_contents($this->manifestRaw($old)), 'the set in use until now is not changed');
+		$this->assertSame('corrupt', file_get_contents($this->manifestRaw($new)), 'the folder with other content is not changed');
 		$this->assertSame([], glob("{$this->tmp}/pfb_py_raw.stage.*") ?: []);
 	}
 

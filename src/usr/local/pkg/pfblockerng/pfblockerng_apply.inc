@@ -2370,6 +2370,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			    && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
 				$list = array('aliasname' => 'DNSBLIP');
 				$list['action'] = "{$pfb['dnsbl_ip']}";
+				$list['autoaddrnot_in']  = $pfb['dnsblconfig']['autoaddrnot_in'] ?? '';	// inverted: Alias Native (issue #4091)
+				$list['autoaddrnot_out'] = $pfb['dnsblconfig']['autoaddrnot_out'] ?? '';
 				$list['row'][]	= array('format'	=> 'auto',
 							'state'		=> 'Enabled',
 							'url'		=> "{$pfb['dbdir']}/DNSBLIP{$vtype}.txt",
@@ -2528,22 +2530,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 			$results = array_diff($pfb['actual'][$pftype], $pfb['existing'][$pftype]);
 
-			// Remove any DNSBL Orig files that are not referenced
+			// Remove the DNSBL Orig files of feeds that are not configured. A configured feed keeps its last download, also when
+			// its list is not staged (issue #6195).
 			if ($pftype == 'dnsbl') {
-				$orig_list = glob("{$pfb['dnsorigdir']}/*.orig");
-				if (!empty($orig_list) && is_array($orig_list)) {
-					$orig_list_final = array();
-					foreach ($orig_list as $pfb_orig) {
-						$orig_list_final[] = basename($pfb_orig, '.orig');
-					}
-
-					$results_flip = array_flip($pfb['actual'][$pftype]);
-					if (!empty($results_flip) && is_array($results_flip)) {
-						foreach ($orig_list_final as $orig) {
-							if (!isset($results_flip[$orig])) {
-								unlink_if_exists("{$pfb['dnsorigdir']}/{$orig}.*");
-							}
-						}
+				$orig_keep = array_flip($pfb['existing'][$pftype]);
+				foreach (glob("{$pfb['dnsorigdir']}/*.orig") ?: array() as $pfb_orig) {
+					$orig = basename($pfb_orig, '.orig');
+					if (!isset($orig_keep[$orig])) {
+						unlink_if_exists("{$pfb['dnsorigdir']}/{$orig}.*");
 					}
 				}
 			}
@@ -2583,6 +2577,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						if (!empty(pfb_filter($pfb_result, PFB_FILTER_WORD, "Remove un-associated List - {$pftype}"))) {
 							unlink_if_exists("{$pfbfolder}/{$pfb_result}.txt");
 							unlink_if_exists("{$pfb['origdir']}/{$pfb_result}.*");
+							// A DNSBL IP list that changes its folder is read again: an older copy can be in the new one (issue #4091).
+							if ($pfb['dnsbl'] === PfbToggle::On && in_array($pfb_result, array('DNSBLIP_v4', 'DNSBLIP_v6'), TRUE)) {
+								pfb_dnsblip_mark_reprocess($pfb['dnsbl_ip'], substr($pfb_result, -3));
+							}
 						} else {
 							pfb_logger("\nFailed to remove Native Feed [$pfb_result}]", 1);
 						}
@@ -2626,7 +2624,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// above): a removed feed has no config entry, so its <header>.orig (+ change-detect probe
 		// + sidecars) is deleted -- otherwise it lingers forever in the IPv4/6 "Last Updated List
 		// Summary" (pfb_list_orig_by_mtime lists every *.orig). Sibling of the DNSBL dnsorigdir
-		// prune above, keyed on config (the removed-feed signal) rather than on .txt presence.
+		// prune above.
 		$ip_orig_keep = array_flip(array_merge(
 			$pfb['existing']['deny']   ?? [], $pfb['existing']['permit'] ?? [],
 			$pfb['existing']['match']  ?? [], $pfb['existing']['native'] ?? []
@@ -3346,7 +3344,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								pfb_dnsbl_staging_first_line("{$pfbfolder}/{$header}.txt"),
 								"{$pfborig}/{$header}.rules");
 							if (!$scheduled_selected) {
-								$pfb_row_script_pre = $pfb_row_script_post = FALSE;
+								if ($reuse_unset) {	// a rebuild of all lists parses this row, so its scripts run (issue #6196)
+									$pfb_row_script_pre = $pfb_row_script_post = FALSE;
+								}
 								$staging_current_generation = TRUE;
 							}
 
@@ -4715,7 +4715,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// path (pfb_update_unbound) then drops the store and clears the manifest's
 	// user_unlock. Captured BEFORE the reload: pfb_update_unbound() unlinks the file,
 	// so a post-reload file_exists() would always return false (issue #517).
-	$pfb_dnsbl_unlock_forced = pfb_unlock_pending($pfb['dnsbl_unlock']);
+	$pfb_dnsbl_unlock_forced = pfb_dnsbl_unlock_pending();
 	if ($pfb_reload_count_high) {
 		// The module reads the number when the Resolver starts, and a swap cannot move it down.
 		$pfbpython = TRUE;
@@ -6142,6 +6142,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					'dnsblip'	=> '',
 					'stateremoval'	=> '',
 					'action'	=> "{$pfb['dnsbl_ip']}",
+					'autoaddrnot_in'  => $pfb['dnsblconfig']['autoaddrnot_in'] ?? '',
+					'autoaddrnot_out' => $pfb['dnsblconfig']['autoaddrnot_out'] ?? '',
 					'aliaslog'	=> "{$pfb['dnsblconfig']['aliaslog']}");
 
 			$list['row'][] = array( 'format'	=> 'auto',

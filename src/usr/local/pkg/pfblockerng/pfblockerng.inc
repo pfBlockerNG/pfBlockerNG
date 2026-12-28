@@ -12792,8 +12792,8 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 	}
 
 	// Force 'Alias Native' setting to any Alias with 'Advanced Inbound/Outbound -Invert src/dst' settings.
-	// This will bypass Deduplication and Reputation features.
-	if (($pfbarr['aaddrnot_in'] ?? '') === 'on' || ($pfbarr['aaddrnot_out'] ?? '') === 'on') {
+	// This will bypass Deduplication and Reputation features. Not a DNSBL domain list: the boxes are for the DNSBL IPs (issue #4091).
+	if ($list !== 'unbound' && (($pfbarr['aaddrnot_in'] ?? '') === 'on' || ($pfbarr['aaddrnot_out'] ?? '') === 'on')) {
 		$pfbarr['adv'] = FALSE;
 		$pfbarr['folder'] = "{$pfb['nativedir']}";
 	}
@@ -19595,16 +19595,14 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	$generation_dir = "{$raw_parent}/{$generation_base}";
 	$generation_created = FALSE;
 	$generation_there = file_exists($generation_dir) || is_link($generation_dir);
-	if ($generation_there && !pfb_unbound_py_generation_own($generation_dir, $raw_lstat)) {
+	if ($generation_there && (!pfb_unbound_py_generation_own($generation_dir, $raw_lstat)
+	    || !pfb_unbound_py_generation_matches($generation_dir, $raw_metadata))) {
 		// Not changed, because the manifest in use can name it: these lists get a free name, and the cleanup removes it.
 		$generation_base = "{$raw_base}.{$stage_digest}";
 		$generation_dir = "{$raw_parent}/{$generation_base}";
 		$generation_there = FALSE;
 	}
 	if ($generation_there) {
-		if (!pfb_unbound_py_generation_matches($generation_dir, $raw_metadata)) {
-			return $abort_generation('generation collision');
-		}
 		rmdir_recursive($stage_dir);
 		if (file_exists($stage_dir)) {
 			return $abort_generation('duplicate stage cleanup');
@@ -19816,11 +19814,31 @@ function pfb_unbound_python_sources_patch_locked($key, $values) {
 }
 
 
+// Does the manifest hold other values for $key than $values, because a patch failed? Without a readable manifest nothing is behind:
+// the next publication writes them all.
+function pfb_unbound_py_manifest_behind(string $key, array $values): bool {
+	global $pfb;
+
+	$json = pfb_own_content($pfb['unbound_py_sources']);
+	$manifest = is_string($json) ? json_decode($json, TRUE) : NULL;
+	return is_array($manifest) && ($manifest['config'][$key] ?? array()) !== $values;
+}
+
+// Patch the manifest. A change it did not take stays pending, and the next Update writes it.
+function pfb_unbound_python_sources_patch_or_wait(string $key, array $values): bool {
+	$patched = pfb_unbound_python_sources_patch($key, $values);
+	if (!$patched && pfb_unbound_py_manifest_behind($key, $values)) {
+		pfb_mark_pending_changes();
+	}
+	return $patched;
+}
+
+
 // ADR-06: Update only the manifest's config.user_whitelist in place (used by the
 // alerts "add to whitelist" button, which changes the suppression config without a
 // full feed re-enumeration). The query-time whiteDB is rebuilt from this on reload.
 function pfb_unbound_python_sources_whitelist() {
-	return pfb_unbound_python_sources_patch('user_whitelist', pfb_dnsbl_whitelist_lines());
+	return pfb_unbound_python_sources_patch_or_wait('user_whitelist', pfb_dnsbl_whitelist_lines());
 }
 
 
@@ -19832,7 +19850,14 @@ function pfb_unbound_python_sources_whitelist() {
 // reload (pfb_reload_unbound) does NOT delete the store, so store and manifest stay in
 // step; a full update/Force/Cron is the only thing that clears both.
 function pfb_unbound_python_sources_unlock() {
-	return pfb_unbound_python_sources_patch('user_unlock', pfb_dnsbl_unlock_lines());
+	return pfb_unbound_python_sources_patch_or_wait('user_unlock', pfb_dnsbl_unlock_lines());
+}
+
+// Does a DNSBL unlock wait for the next Update to end it: in its store, or still in the manifest after a failed patch?
+function pfb_dnsbl_unlock_pending(): bool {
+	global $pfb;
+
+	return pfb_unlock_pending($pfb['dnsbl_unlock']) || pfb_unbound_py_manifest_behind('user_unlock', array());
 }
 
 
@@ -21606,14 +21631,14 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 
 		// Compare previous DNSBL Whitelist to new Whitelist
 		$pfb_py_whitelist_ex = pfb_own_content($pfb['unbound_py_wh']);
-		if (!$held && $dnsbl_whitelist !== $pfb_py_whitelist_ex) {
-			if (pfb_unbound_py_replace($pfb['unbound_py_wh'], $dnsbl_whitelist)) {
+		// ADR-06: keep the manifest's config.user_whitelist (the source for the
+		// query-time whiteDB) in sync with a settings-textarea whitelist edit, so
+		// the change applies even when no feed update rewrites the full manifest.
+		// The manifest itself is compared: the text file can hold a change whose patch failed.
+		$behind = !$held && pfb_unbound_py_manifest_behind('user_whitelist', pfb_dnsbl_whitelist_lines());
+		if (!$held && ($behind || $dnsbl_whitelist !== $pfb_py_whitelist_ex)) {
+			if ((!$behind || pfb_unbound_python_sources_whitelist()) && pfb_unbound_py_replace($pfb['unbound_py_wh'], $dnsbl_whitelist)) {
 				$pfbpython = TRUE;
-
-				// ADR-06: keep the manifest's config.user_whitelist (the source for the
-				// query-time whiteDB) in sync with a settings-textarea whitelist edit, so
-				// the change applies even when no feed update rewrites the full manifest.
-				pfb_unbound_python_sources_whitelist();
 			} else {
 				pfb_dnsbl_data_failed();
 			}
@@ -22781,9 +22806,10 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	if (!$reload_own) {
 		pfb_remove_nofollow($reload);
 	}
+	$pfb_had_unlock = pfb_dnsbl_unlock_pending();
 	if ($pfb['reuse_dnsbl'] == 'on' ||
 	    $reload_own ||
-	    pfb_unlock_pending($pfb['dnsbl_unlock'])) {
+	    $pfb_had_unlock) {
 
 		$pfbupdate = TRUE;
 		if (!$reload_own || @file_get_contents($reload) !== 'accounting') {
@@ -22796,12 +22822,11 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		// deleting the store alone leaves a STALE allow -- the domain keeps resolving
 		// while the UI shows it locked. Drop the store, then recompute user_unlock
 		// from it (now empty) so the reload below re-reads a cleared whiteDB.
-		$pfb_had_unlock = pfb_unlock_pending($pfb['dnsbl_unlock']);
 		unlink_if_exists("{$pfb['dnsbl_unlock']}");
 		unlink_if_exists("{$pfb['dnsbl_unlock']}.data");
 		unlink_if_exists("{$pfb['dnsbl_unlock']}.reblock");
-		if ($pfb_had_unlock) {
-			pfb_unbound_python_sources_unlock();
+		if ($pfb_had_unlock && !pfb_unbound_python_sources_unlock() && pfb_dnsbl_unlock_pending()) {
+			pfb_dnsbl_data_failed();
 		}
 	}
 
