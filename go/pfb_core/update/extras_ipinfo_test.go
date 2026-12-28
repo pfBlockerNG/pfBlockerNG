@@ -87,6 +87,9 @@ func TestTheCountryDataChangesFromOneProviderToTheOther(t *testing.T) {
 		}
 	}
 	check("with MaxMind", "93.184.219.0/24", maxmind, lite)
+	maxMindAnswers(t, fx, false)
+	must(t, fx, daily(), 1800, false)
+	wantOpen(t, fx, "after MaxMind refused the key", "extra/geoip/GeoLite2-Country.tar.gz download extra_failed 1800")
 
 	fx.useIPinfo(t, "tok")
 	liteAnswers(t, fx, "")

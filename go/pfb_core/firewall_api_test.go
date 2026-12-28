@@ -164,7 +164,10 @@ func TestTheEventLogFollowsTheSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := eventLogConfig("", "", "", "", nil, st, t.Logf)
+	c := eventLogConfig("", "", "/share", "/share/cc", nil, st, t.Logf)
+	if c.CountryDB != "/share/cc/.country.mmdb" || c.ASNDB != "/share/asn.mmdb" {
+		t.Errorf("the events read the databases %q and %q, want that of the country lists and that of the share", c.CountryDB, c.ASNDB)
+	}
 	for _, want := range []struct {
 		values map[string]any
 		syslog bool
