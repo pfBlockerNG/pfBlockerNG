@@ -84,7 +84,7 @@ esac
 _pfb_verb="${1:-onestart}"
 
 # On-box paths. install.sh hands its own values for these eight to the one run it makes
-# before it publishes anything; every other run has the values below.
+# before it publishes anything; a run without them has the values below.
 #
 # One path per channel repository (issue #2148). The four channel repos each own
 # a <channel>/<varver>/ catalogue and one per architecture below it, all serving the
