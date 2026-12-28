@@ -11,8 +11,9 @@ require_once __DIR__ . '/UpdatePassTrait.php';
 /**
  * Scenario: the last group that made firewall rules is switched to an Alias action (issue #4105).
  *
- * The next Update removes the pfB_ rules that no group makes any more and reloads the filter once. Every other rule stays as it
- * is and where it is. An Update that finds no such rule writes no rules and reloads nothing.
+ * The next Update removes the pfB_ rules that no group makes any more, names them in a notice and reloads the filter once. Every other rule stays as it
+ * is and where it is. An Update that finds no such rule writes no rules and reloads nothing. A Save, or the settings pass of an
+ * install, leaves such rules to the next Update.
  *
  * Real update passes on a temp tree (UpdatePassTrait).
  */
@@ -49,6 +50,13 @@ final class LeftoverAutoRulesTest extends TestCase
 		return count(array_keys($GLOBALS['pfb_test_write_config_calls'], self::SAVED, TRUE));
 	}
 
+	/** @return list<string> the notices about rules no group makes any more */
+	private static function notices(): array
+	{
+		return array_values(array_filter(array_column($GLOBALS['pfb_test_file_notices'], 'notice'),
+			static fn(string $notice): bool => str_contains($notice, 'no longer made by any group')));
+	}
+
 	private function log(): string
 	{
 		return (string) @file_get_contents($GLOBALS['pfb']['log']);
@@ -81,6 +89,73 @@ final class LeftoverAutoRulesTest extends TestCase
 
 		$this->assertSame(0, $this->updatePass(TRUE, self::group('Watch', $alias)), 'the next Update reloads nothing; log: ' . $this->log());
 		$this->assertSame(1, self::ruleWrites() - $writes, 'nor does it write the rules');
+	}
+
+	public function testOneNoticeNamesTheRemovedRules(): void
+	{
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, self::group('Watch', 'Deny_Both'));
+		config_set_path('filter/rule', [...config_get_path('filter/rule'), ['descr' => 'pfB_ by hand'] + self::USER_RULES[0], ...self::USER_RULES]);
+		$this->assertSame([], self::notices(), 'before: no notice');
+
+		$this->updatePass(TRUE, $group);
+
+		$notices = self::notices();
+		$this->assertCount(1, $notices);
+		$this->assertStringEndsWith(': pfB_Watch_v4 auto rule, pfB_ by hand', $notices[0], 'each description once, and only the removed rules');
+
+		$this->updatePass(TRUE, $group);
+		$this->assertCount(1, self::notices(), 'the next Update files no other notice');
+	}
+
+	public function testASaveLeavesTheRulesToTheNextUpdate(): void
+	{
+		$group = self::group('Watch', 'Alias_Permit');
+		$this->updatePass(TRUE, self::group('Watch', 'Permit_Outbound'));
+		$rules = config_get_path('filter/rule');
+		$this->assertNotSame([], self::managedRules(), 'before: the group made its rule');
+		$writes = self::ruleWrites();
+
+		$GLOBALS['pfb']['save'] = TRUE;
+		$reloads = $this->updatePass(TRUE, $group);
+
+		$this->assertSame($rules, config_get_path('filter/rule'), 'a Save keeps the rule');
+		$this->assertSame([0, FALSE], [$reloads, $GLOBALS['pfb']['filter_configure']], 'and asks for no reload');
+		$this->assertSame($writes, self::ruleWrites());
+		$this->assertStringNotContainsString("-t pfB_Watch_v4 -T kill", (string) @file_get_contents("{$this->dir}/pfctl.log"));
+		$this->assertSame([], self::notices());
+
+		$GLOBALS['pfb']['save'] = FALSE;
+		$this->assertSame(1, $this->updatePass(TRUE, $group), 'log: ' . $this->log());
+		$this->assertSame([], self::managedRules(), 'the next Update removes it');
+		$this->assertCount(1, self::notices());
+	}
+
+	public function testAGroupThatMakesRulesKeepsThemOverTwoUpdates(): void
+	{
+		$group = self::group('Watch', 'Deny_Both');
+		$this->updatePass(TRUE, $group);
+		$rules  = config_get_path('filter/rule');
+		$writes = self::ruleWrites();
+		$this->assertSame(['pfB_Watch_v4 auto rule'], array_values(array_unique(self::managedRules())), 'before: the group made its rules');
+
+		foreach (['first', 'second'] as $pass) {
+			$this->assertSame(0, $this->updatePass(TRUE, $group), "{$pass} Update; log: " . $this->log());
+			$this->assertSame($rules, config_get_path('filter/rule'), "{$pass} Update: the same rules");
+			$this->assertSame($writes, self::ruleWrites(), "{$pass} Update: no write");
+		}
+		$this->assertSame([], self::notices());
+	}
+
+	public function testTurningThePackageOffRemovesTheRulesWithoutANotice(): void
+	{
+		$this->updatePass(TRUE, self::group('Watch', 'Deny_Both'));
+		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', '');
+
+		$this->updatePass(TRUE, self::group('Watch', 'Alias_Deny'));
+
+		$this->assertSame([], self::managedRules());
+		$this->assertSame([], self::notices());
 	}
 
 	public function testTheRulesOfTheLastRuleMakingContinentGoWithTheNextUpdate(): void
