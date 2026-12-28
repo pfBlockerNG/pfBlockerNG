@@ -121,7 +121,9 @@ func TestTheTokenOfIP2LocationIsHidden(t *testing.T) {
 		{"a short one", "abc", "no file at http://ip2location.com:{port}/download/?file=X&token=abc", "no file at http://ip2location.com:{port}/download/?file=X&token=[redacted]"},
 	} {
 		var port string
-		srvURL, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(strings.ReplaceAll(tc.answer, "{port}", port))) })
+		srvURL, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(strings.ReplaceAll(tc.answer, "{port}", port)))
+		})
 		u, err := url.Parse(srvURL)
 		if err != nil {
 			t.Fatal(err)
