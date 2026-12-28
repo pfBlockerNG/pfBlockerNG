@@ -6,9 +6,11 @@ Usage:
 
 Runs only for files that already FAILED the iconv UTF-8 validity gate in
 pfb_feed_normalize_generate(); the caller never hands it valid UTF-8.
-Detection reads the WHOLE file via charset_normalizer.from_path() (a bounded
-prefix mis-detects a long-ASCII-header file as ascii and loses every high
-byte). A codec the file declares about itself ("# charset=cp1251") is trusted
+Detection reads at most 512 KiB via charset_normalizer.from_bytes(): the first
+8 KiB, then the 64 KiB chunks that are not plain ASCII, kept 4-byte aligned. A
+valid UTF-8 run is not kept either, so one bad byte late in the file is still in
+the sample. A bounded prefix alone would detect a long ASCII header as ascii and
+lose every high byte. A codec the file declares about itself ("# charset=cp1251") is trusted
 only while it keeps ASCII as ASCII; a declaration that rewrites ASCII (an EBCDIC
 codec named in a comment would turn every rule into control characters) is
 ignored and the file is detected again without it. Conversion streams with
@@ -38,12 +40,16 @@ Any failure: message on stderr, exit 1, dst content undefined.
 from __future__ import annotations
 
 import codecs
+import os
 import sys
 from collections.abc import Iterator
 from typing import BinaryIO
 
 ASCII = bytes(range(128))
 MAX_LINE = 1 << 20  # PFB_FEED_NORMALIZE_MAX_LINE in pfblockerng.inc
+SAMPLE_LIMIT = 512 * 1024  # issue #5039: detection must not grow with the feed
+HEAD = 8 * 1024
+CHUNK = 64 * 1024
 
 
 def keeps_ascii(encoding: str) -> bool:
@@ -53,20 +59,76 @@ def keeps_ascii(encoding: str) -> bool:
         return False
 
 
-def declares_codec(src: str) -> bool:
+def declares_codec(buf: bytes) -> bool:
     from charset_normalizer.utils import any_specified_encoding
 
+    return any_specified_encoding(buf[:HEAD]) is not None
+
+
+def _fit(chunk: bytes, room: int) -> bytes:
+    # A short read is the end of the file and is kept whole. A longer one is cut on a 4-byte boundary.
+    if len(chunk) <= room:
+        return chunk
+    return chunk[: room - (room % 4)]
+
+
+def _read_sample(src: str) -> bytes:
     with open(src, "rb") as fin:
-        return any_specified_encoding(fin.read(8192)) is not None
+        if os.fstat(fin.fileno()).st_size <= SAMPLE_LIMIT:
+            return fin.read()
+        head = fin.read(HEAD)
+        parts = [head]
+        total = len(head)
+        dec = codecs.getincrementaldecoder("utf-8")("strict")
+        utf8_ok = True
+        try:
+            dec.decode(head)
+        except UnicodeDecodeError:
+            utf8_ok = False
+        # Plain ASCII is not kept. Valid UTF-8 is not kept either, so a later bad chunk still fits.
+        last: bytes | None = None
+        while total < SAMPLE_LIMIT:
+            chunk = fin.read(CHUNK)
+            if not chunk:
+                if utf8_ok and last is not None:
+                    try:
+                        dec.decode(b"", final=True)
+                    except UnicodeDecodeError:
+                        piece = _fit(last, SAMPLE_LIMIT - total)
+                        if piece:
+                            parts.append(piece)
+                break
+            plain = chunk.isascii() and b"\x00" not in chunk
+            if utf8_ok:
+                try:
+                    dec.decode(chunk)
+                except UnicodeDecodeError:
+                    utf8_ok = False
+                    if plain and last is not None:
+                        chunk = last
+                        plain = False
+            if plain:
+                continue
+            last = chunk
+            if utf8_ok:
+                continue
+            piece = _fit(chunk, SAMPLE_LIMIT - total)
+            if not piece:
+                break
+            parts.append(piece)
+            total += len(piece)
+            if len(piece) < len(chunk):
+                break
+        return b"".join(parts)
 
 
-def detect(from_path, src: str):  # type: ignore[no-untyped-def]
-    best = from_path(src).best()
-    if best is not None and not keeps_ascii(best.encoding) and declares_codec(src):
+def detect(from_bytes, src: str):  # type: ignore[no-untyped-def]
+    sample = _read_sample(src)
+    best = from_bytes(sample).best()
+    if best is not None and not keeps_ascii(best.encoding) and declares_codec(sample):
         # A codec that rewrites ASCII is never taken from the file's own words. Without a declaration
-        # the second pass would read the whole file again for the same answer.
-        del best
-        best = from_path(src, preemptive_behaviour=False).best()
+        # the second pass would read the same bytes again for the same answer.
+        best = from_bytes(sample, preemptive_behaviour=False).best()
     return best
 
 
@@ -115,13 +177,13 @@ def main(argv: list[str]) -> int:
     src, dst = argv[1], argv[2]
 
     try:
-        from charset_normalizer import from_path
+        from charset_normalizer import from_bytes
     except ImportError:
         print("charset_normalizer is not installed", file=sys.stderr)
         return 1
 
     try:
-        best = detect(from_path, src)
+        best = detect(from_bytes, src)
     except OSError as exc:
         print(f"detection failed: {exc}", file=sys.stderr)
         return 1
@@ -130,7 +192,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     encoding = best.encoding
-    del best  # the match holds the whole file
+    del best  # the match holds the bytes it decoded
     replaced = 0
     dropped = [0]
     try:

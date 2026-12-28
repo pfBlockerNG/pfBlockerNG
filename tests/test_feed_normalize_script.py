@@ -335,7 +335,7 @@ class FakeFromPath:
 
 
 def test_a_wide_file_with_no_declaration_is_detected_once(tmp_path: Path) -> None:
-    # Detection reads the whole file; a second pass is only worth it when the file declared a codec.
+    # A second pass is only worth it when the file declared a codec.
     module = load_module()
     src = tmp_path / "feed.orig"
     src.write_bytes("".join(f"ads{n}.example.com\n" for n in range(100)).encode("utf-16-le"))
@@ -353,3 +353,271 @@ def test_a_declared_codec_that_rewrites_ascii_is_detected_again_without_it(tmp_p
 
     module.detect(from_path, str(src))
     assert from_path.calls == [{}, {"preemptive_behaviour": False}]
+
+
+# Issue #5039: detection has to decide from a bounded sample. A file no bigger than the
+# limit is still the whole file, so today's answer does not move for it.
+SAMPLE_LIMIT = 512 * 1024
+HEAD = 8 * 1024
+CHUNK = 64 * 1024
+
+
+def _detector_calls(module, path: Path):  # type: ignore[no-untyped-def]
+    from charset_normalizer import from_bytes, from_path
+
+    seen: list[object] = []
+
+    def detector(payload: object, **kwargs: object) -> object:
+        seen.append(payload)
+        if isinstance(payload, str):
+            return from_path(payload, **kwargs)
+        return from_bytes(payload, **kwargs)
+
+    best = module.detect(detector, str(path))
+    return best, seen
+
+
+def _first_sample(seen: list[object]) -> bytes | None:
+    for payload in seen:
+        if isinstance(payload, bytes):
+            return payload
+    return None
+
+
+def _declared_cp1251(size: int) -> bytes:
+    line = "пример.example.com\n".encode("cp1251")
+    header = b"# charset=cp1251\n"
+    block = line * 1024
+    parts = [header]
+    total = len(header)
+    while total < size:
+        parts.append(block)
+        total += len(block)
+    return b"".join(parts)[:size]
+
+
+@pytest.mark.parametrize("size", [SAMPLE_LIMIT - 1, SAMPLE_LIMIT])
+def test_5039_a_file_up_to_the_sample_limit_is_the_whole_file(tmp_path: Path, size: int) -> None:
+    src = tmp_path / "feed.orig"
+    data = _declared_cp1251(size)
+    src.write_bytes(data)
+    module = load_module()
+
+    _best, seen = _detector_calls(module, src)
+
+    payload = _first_sample(seen)
+    assert payload is not None, f"expected the whole file, actual {type(seen[0]).__name__ if seen else 'no call'}"
+    assert payload == data
+
+
+def test_5039_detection_of_a_large_declared_feed_stays_within_a_bounded_sample(tmp_path: Path) -> None:
+    # Peak memory has to stay under a fixed ceiling on a feed of at least 4 MiB. The ceiling does not
+    # depend on how fast the machine is; reading the whole feed clears it.
+    import tracemalloc
+
+    src = tmp_path / "feed.orig"
+    data = _declared_cp1251(8 << 20)
+    assert len(data) >= 4 << 20
+    src.write_bytes(data)
+    module = load_module()
+    tracemalloc.start()
+    best, seen = _detector_calls(module, src)
+    _current, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    ceiling = 8 << 20
+    assert peak < ceiling, f"expected peak under {ceiling} bytes, actual {peak}"
+    payload = _first_sample(seen)
+    assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
+    assert len(payload) <= SAMPLE_LIMIT, f"expected at most {SAMPLE_LIMIT} bytes, actual {len(payload)}"
+    assert len(payload) < len(data)
+    assert payload == data[: len(payload)]
+    assert len(payload) % 4 == 0
+    assert best is not None and best.encoding.replace("-", "_").lower() == "cp1251"
+
+
+def test_5039_plain_ascii_chunks_are_left_out_without_moving_the_next_bytes(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    marker = b"\xff\xfe\xfd\xfc"
+    head = b"a" * HEAD
+    skipped = b"a" * (8 * CHUNK)
+    tail = marker + b"b" * (CHUNK - len(marker))
+    src.write_bytes(head + skipped + tail)
+    module = load_module()
+
+    _best, seen = _detector_calls(module, src)
+
+    payload = _first_sample(seen)
+    assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
+    assert payload[:HEAD] == head
+    assert payload[HEAD : HEAD + 4] == marker
+    assert len(payload) % 4 == 0
+    assert len(payload) <= SAMPLE_LIMIT
+    assert len(payload) < HEAD + len(skipped) + len(tail)
+
+
+def test_5039_a_utf32_sample_stays_4_byte_aligned_across_chunk_boundaries(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    row = "café.example.com\n".encode("utf-32-le")
+    data = row * ((SAMPLE_LIMIT // len(row)) + 3)
+    assert len(data) > SAMPLE_LIMIT
+    src.write_bytes(data)
+    module = load_module()
+
+    _best, seen = _detector_calls(module, src)
+
+    payload = _first_sample(seen)
+    assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
+    assert payload == data[: len(payload)]
+    assert len(payload) % 4 == 0
+    assert HEAD < len(payload) <= SAMPLE_LIMIT
+    assert len(payload) == SAMPLE_LIMIT
+
+
+def test_5039_an_ascii_only_feed_larger_than_the_sample_detects_as_the_whole_file(tmp_path: Path) -> None:
+    from charset_normalizer import from_path
+
+    src = tmp_path / "feed.orig"
+    data = b"ads.example.com\n" * 200000
+    assert len(data) > SAMPLE_LIMIT
+    src.write_bytes(data)
+    module = load_module()
+    best, seen = _detector_calls(module, src)
+    payload = _first_sample(seen)
+    assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
+    assert len(payload) <= SAMPLE_LIMIT
+    assert len(payload) < len(data)
+    assert payload.isascii() and b"\x00" not in payload
+    expected = from_path(str(src)).best()
+    assert best is not None and expected is not None
+    assert best.encoding == expected.encoding, f"expected {expected.encoding}, actual {best.encoding}"
+
+
+def test_5039_a_late_stray_byte_after_utf8_rows_is_still_in_the_sample(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    row = "bücher-angebot.example\n".encode()
+    count = (1 << 20) // len(row) + 80
+    raw = row * count
+    assert len(raw) > (1 << 20)
+    src.write_bytes(raw + b"# caf\xe9\n")
+    module = load_module()
+
+    _best, seen = _detector_calls(module, src)
+
+    payload = _first_sample(seen)
+    assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
+    assert len(payload) <= SAMPLE_LIMIT
+    assert len(payload) < src.stat().st_size
+    assert b"\xe9" in payload
+
+
+def test_5039_utf8_idn_rows_survive_one_late_latin1_byte(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    row = "bücher-angebot.example\n"
+    count = (1 << 20) // len(row.encode()) + 80
+    raw = row.encode() * count
+    assert len(raw) > (1 << 20)
+    src.write_bytes(raw + b"# caf\xe9\n")
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert dst.read_bytes().decode("utf-8").splitlines()[:count] == [row.rstrip("\n")] * count
+
+
+LONG_HEADER = [
+    pytest.param("cp1251", ["пример.example", "тест.example"], id="cp1251"),
+    pytest.param("latin_1", ["café.example", "bücher.example"], id="latin_1"),
+    pytest.param("shift_jis", ["例え.example", "テスト.example"], id="shift_jis"),
+]
+
+
+def _long_ascii_header(codec: str, names: list[str], declare: bool) -> bytes:
+    pad = b"ads.example.com\n" * (((2 << 20) + CHUNK) // len(b"ads.example.com\n"))
+    assert len(pad) > (2 << 20)
+    body = "".join(f"{name}\n" for name in names * 30).encode(codec)
+    if declare:
+        return f"# charset={codec}\n".encode() + pad + body
+    return pad + body
+
+
+@pytest.mark.parametrize(("codec", "names"), LONG_HEADER)
+def test_5039_a_long_ascii_header_with_a_declaration_keeps_the_names(
+    tmp_path: Path, codec: str, names: list[str]
+) -> None:
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    src.write_bytes(_long_ascii_header(codec, names, True))
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert proc.stdout.split()[0].replace("-", "_").lower() == codec
+    text = dst.read_bytes().decode("utf-8")
+    for name in names:
+        assert name in text, name
+
+
+@pytest.mark.parametrize(("codec", "names"), LONG_HEADER)
+def test_5039_a_long_ascii_header_without_a_declaration_matches_the_whole_file(
+    tmp_path: Path, codec: str, names: list[str]
+) -> None:
+    from charset_normalizer import from_path
+
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    src.write_bytes(_long_ascii_header(codec, names, False))
+    expected = from_path(str(src)).best()
+
+    proc = run_script(str(src), str(dst))
+
+    assert expected is not None
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert proc.stdout.split()[0] == expected.encoding, f"expected {expected.encoding}, actual {proc.stdout!r}"
+
+
+@pytest.mark.parametrize(
+    ("encoding", "bom"),
+    [
+        pytest.param("utf-16-le", b"", id="utf-16-le"),
+        pytest.param("utf-16-be", b"", id="utf-16-be"),
+        pytest.param("utf-32-le", b"", id="utf-32-le"),
+        pytest.param("utf-32-be", b"", id="utf-32-be"),
+        pytest.param("utf-16-le", b"\xff\xfe", id="utf-16-le-bom"),
+        pytest.param("utf-16-be", b"\xfe\xff", id="utf-16-be-bom"),
+        pytest.param("utf-32-le", b"\xff\xfe\x00\x00", id="utf-32-le-bom"),
+        pytest.param("utf-32-be", b"\x00\x00\xfe\xff", id="utf-32-be-bom"),
+    ],
+)
+def test_5039_wide_names_past_a_chunk_boundary_survive(tmp_path: Path, encoding: str, bom: bytes) -> None:
+    early = "café.example.com"
+    late = "bücher.example.com"
+    rows = [early, *[f"ads{n}.example.com" for n in range(5000)], late]
+    raw = bom + "".join(f"{row}\n" for row in rows).encode(encoding)
+    assert len(raw) > HEAD + CHUNK
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    src.write_bytes(raw)
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    lines = dst.read_bytes().decode("utf-8").lstrip("\ufeff").splitlines()
+    assert early in lines
+    assert late in lines
+
+
+@pytest.mark.parametrize("rows", [1, 50, 2000])
+def test_5039_a_few_other_bytes_in_a_large_ascii_feed_do_not_bring_the_whole_feed_in(tmp_path: Path, rows: int) -> None:
+    # The common feed that fails the UTF-8 check: plain names, and some rows in another encoding at the end.
+    src = tmp_path / "feed.orig"
+    odd = "".join(f"müller{n}-café.example\n" for n in range(rows)).encode("latin-1")
+    src.write_bytes(b"ads.example.com\n" * (3 << 16) + odd)
+    assert src.stat().st_size > 3 << 20
+
+    _best, seen = _detector_calls(load_module(), src)
+
+    assert seen
+    assert all(isinstance(payload, bytes) and len(payload) <= SAMPLE_LIMIT for payload in seen)
+    assert odd.splitlines()[0] in seen[0], "the row that failed the check is in the sample"
