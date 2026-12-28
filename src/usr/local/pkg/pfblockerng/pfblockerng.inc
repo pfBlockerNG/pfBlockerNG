@@ -21906,7 +21906,7 @@ function pfb_stop_start_unbound($type) {
 	}
 
 	// Remove Unbound python mounts
-	if ($pfb['dnsbl_python_unmount']) {
+	if (!empty($pfb['dnsbl_python_unmount'])) {
 		pfb_unbound_python_unmount();
 	}
 
@@ -22864,7 +22864,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		pfb_unbound_clear_work_files();
 
 		// Unmount Unbound python 'lib/bin' folders after Unbound has been reloaded with the python integration enabled
-		if ($pfb['dnsbl_python_unmount']) {
+		if (!empty($pfb['dnsbl_python_unmount'])) {
 			pfb_unbound_python_unmount();
 			unset($pfb['dnsbl_python_unmount']);
 		}

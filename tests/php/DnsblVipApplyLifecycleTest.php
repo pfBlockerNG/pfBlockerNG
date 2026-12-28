@@ -2293,6 +2293,27 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertFalse(pfb_dnsbl_module_file_gone($GLOBALS['pfb']));
 	}
 
+	/** 'dnsbl_python_unmount' is set only by an Update that takes the module out of the settings: any other one runs without it. */
+	public function testARestartWithTheResolverOffRaisesNoWarningWithoutAnUnmount(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		unset($GLOBALS['pfb']['dnsbl_python_unmount']);
+		$warnings = [];
+		set_error_handler(static function (int $no, string $message) use (&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		}, E_WARNING);
+		try {
+			pfb_stop_start_unbound('');
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertSame(0, $this->resolverStarts(), 'a Resolver that is off is not started');
+		$this->assertNotContains('Undefined array key "dnsbl_python_unmount"', $warnings);
+	}
+
 	/** A box an earlier version has taken the module from, or where DNSBL is new, gets it while the Resolver is off. */
 	public function testAnUpdateWithTheResolverOffPutsTheModuleBackOnce(): void
 	{
