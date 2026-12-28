@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `9926d737f`  dnsbl: TLD Allow judges a name with a label that is not valid UTF-8 (#5945)  (#6206) — not requested (owner); Leveret triaged, Codex clean on 503ccf77b; only comments after
+- `b8ade3890`  dnsbl: skip only the PTR query of a name under in-addr.arpa (#6021)  (#6192) — not requested (owner); Leveret triaged, Codex clean on 7c69424e5; only a test row less after
 - `f1dbfed2d`  core: remove the lists of each group's own feeds  (#6179) — skipped, over 100 files; Leveret triaged, Codex clean on 3265b4411
 - `c300fafa0`  core, www: shared feeds and Custom Sources  (#6178) — asked twice, never answered; Leveret and Codex triaged
 - `1d8761b0a`  core: read all ASN data from asn.mmdb, and download no asn.csv  (#6186) — asked twice, no review
