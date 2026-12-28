@@ -1,4 +1,4 @@
-// Package geoip converts the MaxMind GeoLite2 Country database into the country and continent lists pfBlockerNG's GeoIP
+// Package geoip converts a country database, MaxMind's GeoLite2 Country or IPinfo Lite, into the country and continent lists pfBlockerNG's GeoIP
 // aliases read (#4034): what the former PHP pfblockerng_uc_countries() wrote, and the per-country lists pfblockerng_get_countries()
 // splits out of the continent files, and the geo-catalog, the data that pfblockerng_get_countries() writes into the pages
 // (slice 5b).
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,14 +33,21 @@ import (
 
 // Conversion is the former PHP pfblockerng_uc_countries() as the extra:dcc Extra runs it, without the pages.
 type Conversion struct {
-	DB     string    // the MaxMind database (GeoLite2-Country.mmdb)
+	DB     string    // the country database (GeoLite2-Country.mmdb, ipinfo_lite.mmdb)
 	CCDir  string    // the country folder ($pfb['ccdir']): a link to the generation published last
 	LogDir string    // where maxmind_ver goes ($pfb['logdir'])
-	Locale string    // the MaxMind locale (extras.maxmindLocale)
+	Locale string    // the MaxMind locale (extras.maxmindLocale), or IPinfo
 	Now    time.Time // the continent files' "Generated" stamp
 	Log    io.Writer // the Extras log
 	Errors io.Writer // a failure's lines; nil: Log
 }
+
+const (
+	// IPinfo, as the Locale of a Conversion, says that its database is IPinfo Lite, whose countries have the names of countries.json.
+	IPinfo = "ipinfo"
+	// Lookup is the file of the country folder that holds the database its lists were made from, for the lookups (issue #291).
+	Lookup = ".country.mmdb"
+)
 
 //go:embed countries.json
 var countriesJSON []byte
@@ -64,6 +72,9 @@ type knownCountry struct {
 	id                   uint32
 	iso, name, continent string
 }
+
+// stem is the country's continent file.
+func (k knownCountry) stem() string { return strings.ReplaceAll(k.continent, " ", "_") }
 
 // topSpammers is the fixed Top Spammers group, in its order.
 var topSpammers = []string{"CN", "RU", "JP", "UA", "GB", "DE", "BR", "FR", "IN", "TR",
@@ -150,6 +161,18 @@ func locate(r record) *located {
 	return l
 }
 
+// place locates a network of IPinfo Lite, which names no registered country, in the country of code, and makes the entry of that country.
+// A code that Core does not know has no list.
+func (cs countries) place(code string) *located {
+	i := slices.IndexFunc(known, func(k knownCountry) bool { return k.iso == code })
+	if i < 0 {
+		return &located{}
+	}
+	k := known[i]
+	cs[uint64(k.id)] = &country{id: k.id, continent: k.continent, name: k.name, iso: []string{k.iso}, continentEn: k.stem()}
+	return &located{gid: uint64(k.id), iso: k.iso, names: []string{k.iso}}
+}
+
 // country is an entry of the continent files.
 type country struct {
 	id                           uint32 // 0: it has none to show
@@ -219,11 +242,11 @@ func (c Conversion) fail(format string, args ...any) {
 
 // refuse logs why the conversion publishes nothing.
 func (c Conversion) refuse(why string) {
-	c.fail(" [ MAXMIND UPDATE FAIL, %s, using previous Country code database ]\n", why)
+	c.fail(" [ %s UPDATE FAIL, %s, using previous Country code database ]\n", strings.ToUpper(c.provider()), why)
 }
 
 // Run converts the database and publishes the new generation whole: the continent files, the per-country lists, Top
-// Spammers, the ISO list (.geoip_isos), the geo-catalog (.geo_catalog) and the locale (.geoip_locale). False leaves the previous generation in place; maxmind_ver is written as the
+// Spammers, the ISO list (.geoip_isos), the geo-catalog (.geo_catalog), the locale (.geoip_locale) and the database itself (Lookup). False leaves the previous generation in place; maxmind_ver is written as the
 // conversion goes, as today.
 func (c Conversion) Run(ctx context.Context) bool {
 	c.CCDir = filepath.Clean(c.CCDir) // a trailing slash would put the generations inside the live one
@@ -231,6 +254,9 @@ func (c Conversion) Run(ctx context.Context) bool {
 		os.MkdirAll(dir, 0o755)
 	}
 	c.log("Country code update Start\n")
+	if db, err := filepath.EvalSymlinks(c.DB); err == nil {
+		c.DB = db // the file itself: a hard link to a link is a link, on Linux
+	}
 	built, ok := c.build(ctx)
 	if !ok || ctx.Err() != nil {
 		return false
@@ -261,15 +287,22 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 		return
 	}
 	defer reader.Close()
-	if !slices.Contains(reader.Metadata.Languages, c.Locale) {
+	lite := c.Locale == IPinfo
+	if !lite && !slices.Contains(reader.Metadata.Languages, c.Locale) {
 		c.refuse("no names in the language " + c.Locale)
 		return
 	}
-	os.WriteFile(c.maxmindVer(), []byte("MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: "+
+	edition := "MaxMind GeoLite2"
+	if lite {
+		edition = "IPinfo Lite"
+	}
+	os.WriteFile(c.maxmindVer(), []byte(edition+" Date/Time Stamp\nLast-Modified: "+
 		info.ModTime().UTC().Format(time.DateTime)+"\n"), 0o644)
 
 	cs, lists = countries{}, map[string][]byte{}
 	seen := map[uintptr]*located{} // networks share records: each is decoded once
+	byCode := map[string]*located{}
+	open := joiner{}
 	n := 0
 	for res := range reader.Networks() {
 		if n++; n%4096 == 0 && ctx.Err() != nil {
@@ -280,6 +313,21 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 			return
 		}
 		l := seen[res.Offset()]
+		if l == nil && lite {
+			var code string
+			if res.DecodePath(&code, "country_code") != nil {
+				c.refuse(unreadable)
+				return
+			}
+			if l = byCode[code]; l == nil {
+				l = cs.place(code)
+				byCode[code] = l
+				if l.iso == "" && code != "" {
+					c.log(" Unknown country code [ %s ]\n", output.OneLine(code, logValueMax))
+				}
+			}
+			seen[res.Offset()] = l
+		}
 		if l == nil {
 			var r record
 			if res.Decode(&r) != nil {
@@ -300,13 +348,63 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 			}
 			l.networks++
 			for _, name := range l.names {
-				lists[name+"_v4"] = append(network.AppendTo(lists[name+"_v4"]), '\n')
+				if lite {
+					open.add(lists, name+"_v4", network)
+				} else {
+					write(lists, name+"_v4", network)
+				}
 			}
 		} else if l.iso != "" {
-			lists[l.iso+"_v6"] = append(network.AppendTo(lists[l.iso+"_v6"]), '\n')
+			if lite {
+				open.add(lists, l.iso+"_v6", network)
+			} else {
+				write(lists, l.iso+"_v6", network)
+			}
 		}
 	}
+	for name, networks := range open {
+		write(lists, name, networks...)
+	}
 	return cs, records, lists, true
+}
+
+func write(lists map[string][]byte, name string, networks ...netip.Prefix) {
+	b := lists[name]
+	for _, network := range networks {
+		b = append(network.AppendTo(b), '\n')
+	}
+	lists[name] = b
+}
+
+// joiner makes one entry of the neighbouring networks of a list that are one network together: IPinfo Lite splits a country's networks by
+// AS. It holds, by list, the networks that one that follows can still complete.
+type joiner map[string][]netip.Prefix
+
+// add adds the network that follows in address order, and writes those before it that nothing can complete any more.
+func (j joiner) add(lists map[string][]byte, name string, network netip.Prefix) {
+	open := j[name]
+	for len(open) > 0 {
+		last := open[len(open)-1]
+		whole := netip.PrefixFrom(last.Addr(), last.Bits()-1).Masked()
+		if !whole.Contains(network.Addr()) {
+			write(lists, name, open...)
+			open = open[:0]
+			break
+		}
+		if last.Bits() != network.Bits() {
+			break
+		}
+		network, open = whole, open[:len(open)-1]
+	}
+	j[name] = append(open, network)
+}
+
+// provider is whose database it is.
+func (c Conversion) provider() string {
+	if c.Locale == IPinfo {
+		return "IPinfo"
+	}
+	return "MaxMind"
 }
 
 // maxmindVer is the file that shows the time of the database that was read last, also when the lists could not be made from it.
@@ -328,8 +426,8 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 			top[i] = g
 		}
 	}
-	if !placed { // the lists would be published without MaxMind's networks (#4125)
-		c.refuse("no MaxMind country has a continent file")
+	if !placed { // the lists would be published without the database's networks (#4125)
+		c.refuse("no " + c.provider() + " country has a continent file")
 		return nil, false
 	}
 
@@ -348,7 +446,7 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 		isoList.WriteString(k.iso + " [ " + k.name + " ]," + k.iso + "_rep [ " + k.name + " ],")
 		if cs[uint64(k.id)] == nil {
 			cs[uint64(k.id)] = &country{id: k.id, name: k.name, iso: []string{k.iso, k.iso + "_rep"}, continent: k.continent,
-				continentEn: strings.ReplaceAll(k.continent, " ", "_")}
+				continentEn: k.stem()}
 			addProxies(k.iso + "_rep")
 		}
 	}
@@ -382,10 +480,14 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 		appendFile(c.maxmindVer(), fmt.Sprintf("Duplicate Represented IP4 Networks: %d\n", duplicates))
 	}
 
-	stamp := c.Now.Format(time.DateTime)
+	generated := "# Generated from MaxMind Inc. on: "
+	if c.Locale == IPinfo {
+		generated = "# Generated from IPinfo Lite on: "
+	}
+	generated += c.Now.Format(time.DateTime)
 	for _, family := range []string{"4", "6"} {
 		c.log(" Processing ISO IPv%s Continent/Country Data\n", family)
-		c.continents(cs, top, s, lists, family, stamp)
+		c.continents(cs, top, s, lists, family, generated)
 	}
 	for _, family := range []string{"4", "6"} {
 		for _, stem := range stemOf {
@@ -401,14 +503,14 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 }
 
 // continents writes one family's continent files, their countries in the order of their ids, and Top Spammers.
-func (c Conversion) continents(cs countries, top []*country, s stage, lists map[string][]byte, family, stamp string) {
+func (c Conversion) continents(cs countries, top []*country, s stage, lists map[string][]byte, family, generated string) {
 	for _, g := range top {
 		if g == nil {
 			continue
 		}
 		name := "Top_Spammers_v" + family + ".info"
 		if !s.has(name) {
-			s.append(name, []byte("# Generated from MaxMind Inc. on: "+stamp+"\n# Continent IPv"+family+
+			s.append(name, []byte(generated+"\n# Continent IPv"+family+
 				": Top_Spammers\n# Continent en: Top_Spammers\n"))
 		}
 		for _, iso := range []string{g.iso[0], g.iso[0] + "_rep"} {
@@ -427,7 +529,7 @@ func (c Conversion) continents(cs countries, top []*country, s stage, lists map[
 		}
 		name := g.continentEn + "_v" + family + ".txt"
 		if !s.has(name) {
-			s.append(name, []byte("# Generated from MaxMind Inc. on: "+stamp+"\n# Continent IPv"+family+": "+
+			s.append(name, []byte(generated+"\n# Continent IPv"+family+": "+
 				g.continent+"\n# Continent en: "+g.continentEn+"\n"))
 		}
 		geoID := ""
@@ -680,6 +782,10 @@ func (c Conversion) publish(ctx context.Context, s stage) bool {
 			os.RemoveAll(genDir)
 			return false
 		}
+	}
+	if os.Link(c.DB, filepath.Join(genDir, Lookup)) != nil { // the share holds both, and the database is replaced by a rename only
+		os.RemoveAll(genDir)
+		return false
 	}
 	aside := ""
 	if info, err := os.Lstat(c.CCDir); err == nil && info.Mode()&os.ModeSymlink == 0 {

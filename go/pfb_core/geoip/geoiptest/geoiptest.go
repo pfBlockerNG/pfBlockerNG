@@ -88,6 +88,21 @@ func WriteCountries(t testing.TB, path, rows string) {
 	Write(t, path, []any{"en", "fr"}, networks)
 }
 
+// WriteLite writes a database shaped like IPinfo Lite to path. Each line of rows is a network, its country and its AS: "3.0.0.0/15,US,AS64500".
+func WriteLite(t testing.TB, path, rows string) {
+	t.Helper()
+	var networks []Network
+	for row := range strings.Lines(rows) {
+		field := strings.Split(strings.TrimSpace(row), ",")
+		if len(field) != 3 {
+			t.Fatalf("row %q: a network, a country and an AS are needed", row)
+		}
+		networks = append(networks, Network{netip.MustParsePrefix(field[0]), map[string]any{"country": "Name of " + field[1], "country_code": field[1],
+			"continent": "A continent", "continent_code": "XX", "asn": field[2], "as_name": "Example, Inc.", "as_domain": "as.example"}})
+	}
+	Write(t, path, []any{"en"}, networks)
+}
+
 // Network is a network of a database and its record.
 type Network struct {
 	Prefix netip.Prefix
