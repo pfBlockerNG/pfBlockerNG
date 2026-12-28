@@ -28214,6 +28214,19 @@ function pfb_firewall_rule($action, $pfb_alias, $vtype, $pfb_log, $agateway_in='
 	$rule = array();
 	$rule_out = NULL;
 
+	// issue #4099: pfSense cannot load a rule with a protocol it does not know (stored by a sync, a restore or a config edit).
+	foreach (['Inbound' => [$aproto_in, 'Outbound'], 'Outbound' => [$aproto_out, 'Inbound']] as $direction => [$protocol, $other]) {
+		if (empty($protocol) || !preg_match("/_(?:{$direction}|Both)$/D", $action) || isset(get_ipprotocols()[$protocol])) {
+			continue;
+		}
+		pfb_logger("\n[ {$pfb_alias} ] The {$direction} Custom Protocol [ " . substr(htmlspecialchars($protocol), 0, 100) . ' ] is not known: no '
+		    . strtolower($direction) . " rule is made. Select the protocol again in the settings of this group.\n", 2);
+		if (!str_ends_with($action, '_Both')) {
+			return;
+		}
+		$action = str_replace('_Both', "_{$other}", $action);
+	}
+
 	// issue #3382: a floating rule matches on the interface traffic ENTERS, so every floating
 	// auto-rule is direction 'in', outbound ones included (a floating 'out' never saw client egress).
 	switch ($action) {

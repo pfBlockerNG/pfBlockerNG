@@ -1810,6 +1810,14 @@ if (!function_exists('is_private_ip')) {
 	}
 }
 
+if (!function_exists('get_ipprotocols')) {
+	// pfSense util.inc: the protocols a firewall rule can name, by the value config.xml stores.
+	function get_ipprotocols($type = '') {
+		return ['any' => 'Any', 'tcp' => 'TCP', 'udp' => 'UDP', 'tcp/udp' => 'TCP/UDP', 'icmp' => 'ICMP', 'esp' => 'ESP', 'ah' => 'AH',
+			'gre' => 'GRE', 'ipv6' => 'IPV6', 'igmp' => 'IGMP', 'pim' => 'PIM', 'ospf' => 'OSPF', 'sctp' => 'SCTP', 'carp' => 'CARP', 'pfsync' => 'PFSYNC'];
+	}
+}
+
 if (!function_exists('get_dns_servers')) {
 	// pfSense util.inc: the system's configured DNS servers. Test double: seedable
 	// via $GLOBALS['pfb_test_dns_servers'] (default: none configured).
