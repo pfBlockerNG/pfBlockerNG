@@ -14,7 +14,7 @@ import (
 //
 // GIVEN lists of IPinfo's, a continent that blocks what is registered in Germany and located elsewhere (DE_rep), and a group of Germany
 // WHEN IP2Location is chosen with its token THEN the next Update downloads its database, the lists and the lookups are made of it, IPinfo's
-// file is gone, and the alias that it leaves empty is named with IP2Location as the source
+// file is gone, and the alias that stays empty since IPinfo's data is named with IP2Location as the source
 // WHEN the daily Update runs again THEN the lists are not made again for a changed source.
 func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 	fx := conversionBox(t)
@@ -49,7 +49,7 @@ func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 	if !exists(database) || exists(filepath.Join(fx.geoip, "ipinfo_lite.mmdb")) {
 		t.Error("the share does not have IP2Location's database alone")
 	}
-	wantOpen(t, fx, "with IP2Location", "ip-set/Registered/ipv4 parse country_set_empty 3000")
+	wantOpen(t, fx, "with IP2Location", "ip-set/Registered/ipv4 parse country_set_empty 2000")
 	state, err := loadUpdaterState(fx.state)
 	if err != nil || len(state.OpenWork) != 1 || state.OpenWork[0].Params["provider"] != geoip.IP2Location {
 		t.Errorf("the open failures are %+v (%v), want one that names the provider", state.OpenWork, err)

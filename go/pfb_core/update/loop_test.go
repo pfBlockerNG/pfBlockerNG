@@ -99,7 +99,7 @@ const disabledReply = `{"version":1,"revision":7,"settings":{"ingest":{"schedule
 
 // secretReply sets every secret field of the production schema, each to a value that appears nowhere else.
 const secretReply = `{"version":1,"revision":9,"settings":{
-"extras":{"maxmindKey":"MMKEYsecret01","ipinfoToken":"IPINFOsecret02","top1mToken":"TOP1Msecret03"},
+"extras":{"maxmindKey":"MMKEYsecret01","ipinfoToken":"IPINFOsecret02","ip2locationToken":"IP2LOCsecret04","top1mToken":"TOP1Msecret03"},
 "ingest":{"proxyPassword":"PROXYsecret04"},
 "feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","entries":[{"ref":"aaaaaaaa-1111-4111-8111-111111111111"}]}],
 	"feeds":[{"id":"aaaaaaaa-1111-4111-8111-111111111111","name":"FourA","url":"https://example.org/a","credentials":"u:FEEDFOURsecret05"}]},
