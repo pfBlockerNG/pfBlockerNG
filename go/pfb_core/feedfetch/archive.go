@@ -24,9 +24,10 @@ const (
 	// an extracted payload. It is per file, not per archive, and no ratio is bounded (#2658).
 	maxExtract = 4194304 * 512
 	// maxListing is what the list of an archive's members may take: each one's name and the memberCost bytes a zip's directory
-	// has for it at least. It is room for some 50,000 members with names of 30 bytes.
+	// has for it at least. It is room for some 50,000 members with names of 30 bytes, fewer in a zip that says more of each.
 	maxListing = 4 << 20
 	memberCost = 46
+	zip64End   = 56 // the size of a zip64 end record, which archive/zip reads by itself
 
 	exitFailed  = 1   // an extraction that ended in an error
 	exitCeiling = 153 // SIGXFSZ (128 + 25): the writer that outgrew the ceiling
@@ -140,7 +141,7 @@ func (l *listingReader) ReadAt(p []byte, off int64) (int, error) {
 		}
 	}
 	n, err := l.r.ReadAt(p, off)
-	if !l.listed && n >= 40 && string(p[:4]) == "PK\x06\x06" && binary.LittleEndian.Uint64(p[32:]) > maxListing/memberCost {
+	if !l.listed && n == zip64End && len(p) == zip64End && string(p[:4]) == "PK\x06\x06" && binary.LittleEndian.Uint64(p[32:]) > maxListing/memberCost {
 		return 0, errListing
 	}
 	return n, err

@@ -75,7 +75,7 @@ func TestListingAnArchiveIsBounded(t *testing.T) {
 		}
 	}
 	if err := structural(context.Background(), mimeZip, listed(t, mimeZip, 100000, 8), io.Discard); err == nil {
-		t.Error("the structural test, which every feed passes first, accepts a zip of 100000 members")
+		t.Error("the structural test, which every zip feed passes first, accepts a zip of 100000 members")
 	}
 }
 
@@ -124,6 +124,30 @@ func TestAZipThatDeclaresTooManyMembersIsRefused(t *testing.T) {
 	}
 	if names, ok := zipNames(archive(declared)); ok {
 		t.Errorf("a zip that declares %d members and holds %d is listed", declared, len(names))
+	}
+}
+
+// Scenario: what reads as a zip64 end record inside a member declares nothing.
+//
+// Given a zip whose last 1024 bytes, where its end record is searched for, begin inside a member, with the first bytes of a zip64
+// end record of too many members, when it is listed, then its one member is.
+func TestAZip64EndRecordInsideAMemberDeclaresNothing(t *testing.T) {
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "list.txt", Method: zip.Store})
+	if err == nil {
+		_, err = w.Write(bytes.Repeat([]byte{1}, 2000))
+	}
+	if err != nil || zw.Close() != nil {
+		t.Fatal(err)
+	}
+	copy(b.Bytes()[b.Len()-1024:], "PK\x06\x06") // a listing checks no member's sum
+	path := filepath.Join(t.TempDir(), "archive")
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if names, ok := zipNames(path); !ok || len(names) != 1 {
+		t.Errorf("listed %d names, ok %v, want its one member", len(names), ok)
 	}
 }
 
