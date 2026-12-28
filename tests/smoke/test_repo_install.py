@@ -671,7 +671,8 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
         off = "".join(f"{name}: {{ enabled: no }}\n" for name in (NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"))
         _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
         result = _pkg_retry(vm, *remote, timeout=timeout)
-    if result.returncode != 0:
+    # Only a guest with Netgate's repos off and none of ours yet has none: there is nothing to refresh.
+    if result.returncode != 0 and "No repositories are enabled." not in result.stdout:
         raise RuntimeError(
             f"guest cmd {remote!r} failed: rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         )

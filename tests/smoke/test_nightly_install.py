@@ -158,10 +158,15 @@ def pkg_delete(vm: SmokeVM, name: str, *, timeout: float = 300.0) -> None:
 
 
 def assert_hook_succeeded(install_out: str, *, name: str) -> None:
-    """The rc.packages POST-INSTALL hook ran the FULL setup — NO abort phrase, markers present."""
-    aborted = [p for p in _ABORT if p in install_out]
+    """The rc.packages POST-INSTALL hook ran the FULL setup — NO abort phrase, markers present.
+
+    Only what follows the start of ``name``'s installation counts: a package it replaces is removed first, and pfSense
+    26.10 says "is not installed" when it removes the renamed one, whose ``info.xml`` keeps the nightly's name.
+    """
+    hook_out = install_out[install_out.rfind(f"] Installing {name}-") :]
+    aborted = [p for p in _ABORT if p in hook_out]
     assert not aborted, f"{name} rc.packages hook ABORTED ({aborted}):\n{install_out}"
-    ran = [p for p in _HOOK_OK if p in install_out]
+    ran = [p for p in _HOOK_OK if p in hook_out]
     assert ran, f"{name} install hook did not run the full pfBlockerNG setup:\n{install_out}"
 
 
