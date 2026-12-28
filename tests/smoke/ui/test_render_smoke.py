@@ -2176,6 +2176,9 @@ def test_general_require_converter_scripts_renders_and_saves(
                 f"stored {stored!r}, rendered {checkbox.group(0)!r}"
             )
             assert "<strong>Edit List Scripts</strong>" in resp.text, "the help must say where a script is added"
+            assert (
+                "A DNSBL feed in a CSV format that pfBlockerNG has a script for always needs that script." in resp.text
+            ), "the help must say that the setting does not decide for a known CSV list (#6138)"
 
             webui.post(path, {"pfb_require_converter_scripts": posted}, timeout=120.0)
             after = helpers.config_get(smoke_vm, cfg_path)
