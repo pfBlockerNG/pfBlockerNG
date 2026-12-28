@@ -273,7 +273,8 @@ def test_stats_pie_zoom_opens_once_is_named_and_leaves_nothing_behind(
         page.locator(".modal.in").first.wait_for()
         _expect()(page.locator(".modal.in svg").first).to_be_visible(timeout=30_000)
         counts = {
-            "dialogs": page.locator(".modal").count(),
+            # Only the zoom's own dialog: a page of pfSense Plus holds a hidden one of its own.
+            "dialogs": page.locator(".modal:has(.pfb-pie-zoom-dialog)").count(),
             "backdrops": page.locator(".modal-backdrop").count(),
             "pies": page.locator(".modal svg").count(),
             "dialogs named like the button": page.get_by_role("dialog", name=name, exact=True).count(),
@@ -281,7 +282,7 @@ def test_stats_pie_zoom_opens_once_is_named_and_leaves_nothing_behind(
         problems += [f"{view}: {count} {what}, not 1" for what, count in counts.items() if count != 1]
         assert not problems, "\n".join(problems)
 
-        _close(page, page.locator(".modal"))
+        _close(page, page.locator(".modal:has(.pfb-pie-zoom-dialog)"))
         after: list[str] = page.evaluate(ZOOM_NODES)
         assert after == before, f"{view}: the dialog left {sorted(set(after) - set(before))} behind"
 

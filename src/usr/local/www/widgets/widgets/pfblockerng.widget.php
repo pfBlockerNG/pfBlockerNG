@@ -586,7 +586,7 @@ function pfBlockerNG_get_header($mode='') {
 			// issue #3539: the VIP and ports are only meaningful while a block answers with the VIP.
 			$dnsbl_msg	= empty($pfb['dnsbl_vip_demand'])
 				? 'DNSBL is Active.'
-				: pfb_widget_dnsbl_active_message($pfb['dnsbl_vip4'], $pfb['dnsbl_port'], $pfb['dnsbl_port_ssl']);
+				: pfb_widget_dnsbl_active_message($pfb['dnsbl_vip4'], $pfb['dnsbl_port'], $pfb['dnsbl_port_ssl'], $pfb['dnsbl_vip6'] ?? '');
 		}
 	} else {
 		$dnsbl_status		= 'fa-solid fa-times-circle text-danger';

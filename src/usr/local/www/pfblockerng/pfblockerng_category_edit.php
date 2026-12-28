@@ -608,6 +608,24 @@ if ($_POST && isset($_POST['save'])) {
 		$input_errors[] = $pfb_header_error;
 	}
 
+	// issue #6253: two groups with the same Header and a different source would replace each other's list.
+	$pfb_same_rows = array();
+	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
+		if (is_string($pfb_post_key) && str_starts_with($pfb_post_key, 'header-')) {
+			$pfb_same_id = substr($pfb_post_key, strlen('header-'));
+			$pfb_same_rows[] = array(
+				'header' => $pfb_post_value,
+				'url'    => $_POST['url-' . $pfb_same_id] ?? '',
+				'format' => $_POST['format-' . $pfb_same_id] ?? '',
+				'state'  => $_POST['state-' . $pfb_same_id] ?? '',
+			);
+		}
+	}
+	foreach (pfb_same_header_errors(PfbConfig::readSection("installedpackages/{$conf_type}/config"), $rowid,
+	    array('aliasname' => $_POST['aliasname'], 'action' => $_POST['action'] ?? '', 'row' => $pfb_same_rows)) as $pfb_header_error) {
+		$input_errors[] = $pfb_header_error;
+	}
+
 	// Validate CIDR Limit
 	if ($gtype == 'ipv4') {
 		if ($_POST['suppression_cidr'] != 'Disabled' && !ctype_digit($_POST['suppression_cidr'])) {
