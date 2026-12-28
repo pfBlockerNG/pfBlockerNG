@@ -3,12 +3,13 @@
 The folder is root's with the sticky bit (root:unbound, 1775), and its pfb folder root's alone.
 All slow VM I/O is in the module fixture, which records what it saw; each test judges one part of it.
 
-reboot marker (destructive: reboots the shared session VM, and changes its RAM-disk setting and DHCP backend).
+reboot marker (destructive: reboots the shared session VM; its RAM-disk, DNSSEC and DHCP settings are put back).
 """
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -44,6 +45,30 @@ rm -f {root}/leases/new 2>/dev/null
 echo attack-ended
 """.replace("{files}", " ".join(TRUSTED)).replace("{root}", ROOT)
 
+# The pfSense settings the module changes, and where their values wait: outside /var, which a RAM disk loses
+SETTINGS = (
+    "unbound/dnssec",
+    "dhcpbackend",
+    "unbound/regdhcp",
+    "unbound/regdhcpstatic",
+    "kea/dnsreg",
+    "system/use_mfs_tmpvar",
+    "system/use_mfs_var_size",
+    "system/use_mfs_tmp_size",
+)
+SNAPSHOT = "/root/pfb_dir_owner_settings.json"
+SAVE_SETTINGS = (
+    f"$snap = []; foreach ({list(SETTINGS)} as $p) {{ $snap[$p] = config_get_path($p, NULL); }}\n"
+    f"if (!file_put_contents('{SNAPSHOT}', json_encode($snap))) {{ throw new Exception('no snapshot'); }}"
+)
+RESTORE_SETTINGS = f"""require_once('services.inc');
+$snap = json_decode(file_get_contents('{SNAPSHOT}'), true, 512, JSON_THROW_ON_ERROR);
+foreach ($snap as $p => $v) {{ if ($v === NULL) {{ config_del_path($p); }} else {{ config_set_path($p, $v); }} }}
+write_config('smoke: settings as they were before the folder owner module');
+services_dhcpd_configure();
+foreach ($snap as $p => $v) {{ if (config_get_path($p, NULL) !== $v) {{ throw new Exception("not put back: $p"); }} }}
+unlink('{SNAPSHOT}');"""
+
 STAGE_HOOK = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); pfb_global(); pfb_dns_resolver_hook_stage();"
 
 # As unbound: what Unbound's own user must still do there.
@@ -65,8 +90,11 @@ def _sh(vm: SmokeVM, script: str, *, user: str = "root", timeout: float = 120.0)
 
 
 def _php(vm: SmokeVM, code: str, *, timeout: float = 180.0) -> str:
-    done = h.php_eval(vm, code + "\necho 'PHP-OK';", timeout=timeout)
-    return done.stdout[-1500:] + done.stderr[-500:]
+    done = h.php_eval(vm, code + "\necho 'PHP-' . 'OK';", timeout=timeout)
+    out = done.stdout[-1500:] + done.stderr[-500:]
+    if done.returncode != 0 or "PHP-OK" not in done.stdout:
+        raise RuntimeError(f"the PHP step did not end: rc={done.returncode} {out}")
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -113,6 +141,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
         return f"{php}\n{serving()}"
 
     h.deploy(vm)
+    _php(vm, SAVE_SETTINGS)
     h.use_system_dns_upstream(vm)
     feed = h.write_local_feed(vm, "dir_owner.txt", f"{domain}\n")
     h.inject(vm, h.DnsblCase(aliasname="dirowner", feed_url=feed, header="dirowner", mode=h.DnsblMode.NULL_LOG))
@@ -127,7 +156,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
             _sh(
                 vm,
                 f"chown unbound:unbound {ROOT} {ROOT}/pfb {CONF}; chmod 0755 {ROOT}; rm -f {NO_SCRIPT_HOOK};"
-                f"/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage; ls -la {ROOT} {ROOT}/pfb",
+                f"/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage && ls -la {ROOT} {ROOT}/pfb",
             )
             + restart()
         ),
@@ -151,7 +180,10 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     )
     record("root.key", lambda: _sh(vm, f"ls -l {ROOT}/root.key; grep -c DNSKEY {ROOT}/root.key"))
     record("own files", lambda: _sh(vm, OWN_FILES, user="unbound"))
-    record("control keys gone", lambda: _sh(vm, f"rm -f {ROOT}/unbound_control.* {ROOT}/unbound_server.*; echo gone"))
+    record(
+        "control keys gone",
+        lambda: _sh(vm, f"rm -f {ROOT}/unbound_control.* {ROOT}/unbound_server.*; ! ls {ROOT}/unbound_control.key"),
+    )
     record("control keys", lambda: restart() + _sh(vm, f"ls -l {ROOT}/unbound_control.key {ROOT}/unbound_server.key"))
     record(
         "config test",
@@ -175,7 +207,8 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
             + restart()
             + _sh(
                 vm,
-                f"grep -n leases {CONF}; /bin/sh /conf/kea4_scripts.d/kea2unbound.sh lease4_add; ls -la {ROOT}/leases",
+                f"grep -n leases {CONF} && /bin/sh /conf/kea4_scripts.d/kea2unbound.sh lease4_add"
+                f" && ls -la {ROOT}/leases",
             )
         ),
     )
@@ -204,6 +237,7 @@ def seen(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[dict[str, str]
     record("reboot without the package", reboot_without_the_package)
     yield out
     h.deploy(vm)  # the module's baseline reset needs the package
+    _php(vm, RESTORE_SETTINGS)
 
 
 ATTACKS = (
@@ -225,6 +259,11 @@ SERVING = (
     "RAM-disk power cut",
     "disk reboot",
 )
+
+
+def test_every_step_ended_well(seen: dict[str, str]) -> None:
+    failed = {name: got for name, got in seen.items() if "RAISED" in got or re.search(r"rc=(?!0\b)", got)}
+    assert not failed, failed
 
 
 @pytest.mark.parametrize("name", ATTACKS)

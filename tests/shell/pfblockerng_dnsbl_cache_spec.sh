@@ -147,7 +147,7 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cat "${pfbchroot}/pfb_core_include.inc"
   }
 
-  # DNSBL off tears down while pfB-DNS may be on: the hook goes with pfB-DNS (pfb_dns_resolver_hook_set()).
+  # DNSBL off tears down while pfB-DNS may be on: the hook stays until the package goes (pfb_dns_proxy_deinstall()).
   It "restore and stage put the package's Resolver hook in the chroot, and teardown leaves it (#4672)"
     setup_sandbox
     When call hook_restored
