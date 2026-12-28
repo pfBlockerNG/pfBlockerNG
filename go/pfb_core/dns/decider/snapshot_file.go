@@ -240,9 +240,10 @@ func snapshotRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, bud
 // cappedRetainedBytes is snapshotRetainedBytes of a set capRegexFeeds has capped.
 func cappedRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
 	bodies := map[string][]string{}
-	patterns := slices.Clone(userRegex)
+	patterns, charged := slices.Clone(userRegex), map[[2]string]bool{} // a source has its programs once to block and once to allow
 	for _, f := range set.Feeds {
-		if _, counted := bodies[f.Name]; !counted && f.Content == "regex" {
+		if use := [2]string{f.Name, f.Mode}; f.Content == "regex" && !charged[use] {
+			charged[use] = true
 			for _, entry := range sourceRegexEntries(f.Rows) {
 				patterns = append(patterns, entry.pattern)
 			}

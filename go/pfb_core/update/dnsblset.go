@@ -125,13 +125,14 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			return out, err
 		}
 		set.SafeSearch, ssRefused = s.safeSearch(settingBool(policy, "safeSearch"), settingBool(policy, "safeSearchDoh"), policy)
-		read := map[string]bool{}
+		read := map[string]string{} // the content of each body
 		for _, f := range feeds {
 			if !feedset.ValidStem(f.stem) {
 				refused[f.Name] = true // never joined into a path
 				continue
 			}
-			if read[f.stem] { // one body, whose rows its first use gave
+			if content, ok := read[f.stem]; ok { // one body, whose rows its first use gave
+				f.Content = content
 				set.Feeds = append(set.Feeds, f.Feed)
 				continue
 			}
@@ -143,13 +144,13 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 				return out, err
 			}
 			var bad int
-			f.Rows, bad, err = dnsbl.ReadStaged(file)
+			f.Rows, f.Content, bad, err = dnsbl.ReadStaged(file)
 			file.Close()
 			if err != nil {
 				return out, fmt.Errorf("%s: %w", f.Name, err)
 			}
 			invalid[f.Name] += bad
-			read[f.stem] = true
+			read[f.stem] = f.Content
 			set.Feeds = append(set.Feeds, f.Feed)
 		}
 	}
@@ -384,7 +385,7 @@ func dnsblFeeds(settings map[string]map[string]any) []dnsblSource {
 				f.Mode = "permit"
 			}
 			if u.List.Origin == feedset.Typed {
-				f.Provenance, f.Content = "user", u.List.Content
+				f.Provenance = "user"
 				typed = append(typed, f)
 			} else {
 				list = append(list, f)

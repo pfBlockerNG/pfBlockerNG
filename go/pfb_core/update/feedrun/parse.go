@@ -362,7 +362,8 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 }
 
 // parseContent makes the rows of a Custom Source of regular expressions or TLDs (issue #6162). The body that a feed is published as is sorted: each
-// line of a regular expression is led by its number, so that they are matched in their order, and those without a description are named by it.
+// line of a regular expression is led by its number, so that they are matched in their order, and those without a description are named by it. The tag
+// of a row is the content: the rows that stay when a later parse fails are read as what they are.
 func (r *run) parseContent(content io.Reader, post feedparse.PostScript) Result {
 	l := r.list
 	text, err := io.ReadAll(content)
@@ -379,7 +380,7 @@ func (r *run) parseContent(content io.Reader, post feedparse.PostScript) Result 
 		if l.Content == "regex" {
 			line.Value = fmt.Sprintf("%06d %s", len(rows)+1, line.Value)
 		}
-		row, _ := json.Marshal([2]string{"a", line.Value}) // of strings: it cannot fail
+		row, _ := json.Marshal([2]string{l.Content, line.Value}) // of strings: it cannot fail
 		rows = append(rows, string(row))
 	}
 	ran := post.RunDNSBL(r.ctx, feedPath(r.files, ".orig"), feedPath(r.files, ".post"))

@@ -263,14 +263,17 @@ See `legacy/ADRs/ADR_62_DNSBL_Unified_Line_Parsing/`.
 ### DNSBL interchange format — compact NDJSON (issues #1083 and #1177)
 
 Core's DNSBL feed stage (`go/pfb_core/update/feedrun`) writes each feed's parsed rows as `<feed ID>.parsed.ndjson`: one
-JSON value per physical line, a compact two-string array with one of two tags.
+JSON value per physical line, a compact two-string array with one of four tags.
 
 ```text
 ["d",D]
 ["a",R]
+["regex",N]
+["tlds",S]
 ```
 
-`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). There is no wildcard tag: the decider's build classifies
+`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). The last two are the rows of a Custom Source of regular expressions (a line led by its
+six-digit number) and of TLDs (issue #6162). All rows of its file have the one tag, which says what they are while a later parse fails. There is no wildcard tag: the decider's build classifies
 each `d` row as an exact domain or a wildcard/ZONE entry. The reader (`dnsbl.ReadStaged`, `go/pfb_core/dnsbl`) also takes
 the issue #1083 objects (`{"kind":"domain","domain":D,"log":L,"feed":F,"group":G}`, `{"kind":"abp","raw":R}`) and
 rejects every other shape. The schema carries no version field, so any change must stay backwards-compatible:

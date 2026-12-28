@@ -76,12 +76,13 @@ func Read(text, kind string) []Line {
 
 // HasNames reports whether the text of a source of the type kind has a domain name to look up.
 func HasNames(text, kind string) bool {
-	return (kind == "ipv4" || kind == "ipv6") && slices.ContainsFunc(Read(text, kind), func(l Line) bool { return l.Kind == Name })
+	return kind != "dnsbl" && slices.ContainsFunc(Read(text, kind), func(l Line) bool { return l.Kind == Name })
 }
 
 // tldLine is a TLD as names end in it: any suffix, on the Public Suffix List or not.
 func tldLine(value string) (Kind, string) {
 	name, ok := feedparse.IDNToASCII(strings.Trim(value, "."))
+	name = strings.TrimSuffix(name, ".") // of a full stop in another script
 	if !ok || !feedparse.DomainOK("x."+name) || numericEnd(name) {
 		return Invalid, value
 	}

@@ -33,3 +33,13 @@ func TestTheManifestNamesTheContentOfASource(t *testing.T) {
 		t.Errorf("the set returned = %+v, want the content and the patterns in order", f)
 	}
 }
+
+// GIVEN the staged rows of a feed WHEN they are read THEN the content that their tags name is told, "" for domains and rules.
+func TestReadStagedTellsTheContent(t *testing.T) {
+	for staged, want := range map[string]string{`["tlds","xyz"]`: "tlds", `["regex","000001 ^a"]`: "regex", `["d","a.example"]`: "", `["a","||a.example^"]`: "", "": ""} {
+		rows, content, invalid, err := dnsbl.ReadStaged(strings.NewReader(staged + "\n"))
+		if err != nil || invalid != 0 || content != want || len(rows) != strings.Count(staged, "[") {
+			t.Errorf("%s: rows %q of %q, %d invalid, %v; want %q", staged, rows, content, invalid, err, want)
+		}
+	}
+}

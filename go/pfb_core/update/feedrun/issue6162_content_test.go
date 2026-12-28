@@ -15,6 +15,7 @@ func contentFeed(content, text string) feedset.List {
 	return feedset.List{Kind: "dnsbl", Stem: "mine", Name: "Mine", Origin: feedset.Typed, State: "enabled", Content: content, Text: text, Denies: true}
 }
 
+// rowsOf is the content and the rows that are staged.
 func rowsOf(t *testing.T, s *Stage) string {
 	t.Helper()
 	f, err := os.Open(filepath.Join(s.Dirs["dnsbl"], "mine.parsed.ndjson"))
@@ -22,19 +23,19 @@ func rowsOf(t *testing.T, s *Stage) string {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	rows, invalid, err := dnsbl.ReadStaged(f)
+	rows, content, invalid, err := dnsbl.ReadStaged(f)
 	if err != nil || invalid != 0 {
 		t.Fatalf("%d invalid rows, %v", invalid, err)
 	}
-	return strings.Join(rows, "|")
+	return content + ":" + strings.Join(rows, "|")
 }
 
 // GIVEN a Custom Source of TLDs or of regular expressions (issue #6162) WHEN it is parsed THEN its rows are its TLDs, or its lines numbered so that the
 // sorted body keeps their order, whatever the settings of the DNSBL parser; the DNSBL has no addresses of it.
 func TestTheRowsOfASourceOfAnotherContent(t *testing.T) {
 	for _, c := range []struct{ content, text, rows string }{
-		{"tlds", "# spam\nxyz # all\n.LAN\nco.uk\n192.0.2.1\n", "xyz|lan|co.uk"},
-		{"regex", "^z\\. # Last\n\n# off\n/^a/\n||x^\n[Adblock Plus 2.0]\n\"é\"\n", `000001 ^z\. # Last|000002 /^a/|000003 \|\|x^|000004 [Adblock Plus 2.0]|000005 "é"`},
+		{"tlds", "# spam\nxyz # all\n.LAN\nco.uk\n192.0.2.1\n", "tlds:xyz|lan|co.uk"},
+		{"regex", "^z\\. # Last\n\n# off\n/^a/\n||x^\n[Adblock Plus 2.0]\n\"é\"\n", `regex:000001 ^z\. # Last|000002 /^a/|000003 \|\|x^|000004 [Adblock Plus 2.0]|000005 "é"`},
 	} {
 		c.rows = strings.ReplaceAll(c.rows, `\|`, "|")
 		s := testStage(t)
@@ -60,7 +61,7 @@ func TestTheRowsOfASourceOfAnotherContent(t *testing.T) {
 func TestTheRowsFollowTheTextAndTheContent(t *testing.T) {
 	s := testStage(t)
 	for _, c := range []struct{ content, text, rows string }{
-		{"regex", "xyz\n", "000001 xyz"}, {"tlds", "xyz\n", "xyz"}, {"tlds", "# xyz\n", ""}, {"regex", "xyz\n", "000001 xyz"}, {"regex", "", ""},
+		{"regex", "xyz\n", "regex:000001 xyz"}, {"tlds", "xyz\n", "tlds:xyz"}, {"tlds", "# xyz\n", ":"}, {"regex", "xyz\n", "regex:000001 xyz"}, {"regex", "", ":"},
 	} {
 		if got := runs(s, contentFeed(c.content, c.text), "none"); got.Outcome == Failed || got.Outcome == Unchanged || got.Outcome == Empty {
 			t.Errorf("%s %q: %+v, want its rows made", c.content, c.text, got)
@@ -99,7 +100,32 @@ func TestAPreScriptOfASourceOfTLDs(t *testing.T) {
 	if got := runs(s, feed, "none"); got.Outcome != Changed {
 		t.Fatalf("%+v, want changed", got)
 	}
-	if got := rowsOf(t, s); got != "top" {
-		t.Errorf("rows %q, want top", got)
+	if got := rowsOf(t, s); got != "tlds:top" {
+		t.Errorf("rows %q, want tlds:top", got)
+	}
+}
+
+// GIVEN a source with rows WHEN its content changes and its script leaves no line that can be used, or fails THEN the last rows stay, as what they were.
+func TestTheLastRowsKeepTheirContent(t *testing.T) {
+	dir := t.TempDir()
+	for name, script := range map[string]string{"none": `echo "a/b" > "$1"`, "fails": "exit 1"} {
+		if err := os.WriteFile(filepath.Join(dir, "dnsbl_pre_"+name+".sh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := testStage(t)
+	s.ScriptDirs = []string{dir}
+	if got := runs(s, contentFeed("regex", "^ads\n"), "none"); got.Outcome != Changed {
+		t.Fatalf("%+v, want changed", got)
+	}
+	for script, reason := range map[string]string{"none": "no_usable_entry", "fails": "script_failed"} {
+		feed := contentFeed("tlds", "xyz\n")
+		feed.PreScript = "dnsbl_pre_" + script + ".sh"
+		if got := runs(s, feed, "none"); got.Outcome != Failed || got.Reason != reason {
+			t.Errorf("%s: %+v, want %s", script, got, reason)
+		}
+		if got := rowsOf(t, s); got != "regex:000001 ^ads" {
+			t.Errorf("%s: rows %q, want those of before", script, got)
+		}
 	}
 }

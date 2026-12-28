@@ -107,7 +107,7 @@ func TestAssemblerMatchesTheParityFixture(t *testing.T) {
 				for _, line := range f.Staged {
 					staged.WriteString(string(line) + "\n")
 				}
-				rows, bad, err := dnsbl.ReadStaged(strings.NewReader(staged.String()))
+				rows, _, bad, err := dnsbl.ReadStaged(strings.NewReader(staged.String()))
 				if err != nil {
 					t.Fatal(err)
 				}

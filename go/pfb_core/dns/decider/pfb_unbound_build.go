@@ -546,6 +546,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					db, band = sourceAllows, PRIO_USER_ALLOW
 				}
 				for name, entry := range dnsblCompileUserRegex(sourceRegexEntries(rows), staticCap).items() {
+					if _, taken := db.get(feed + "#" + name); taken { // the first group of a shared source answers: outranks
+						continue
+					}
 					entry.band, entry.groupOwner, entry.groupOrigin, entry.log = band, group, "custom", orDefault(logFlag, "0")
 					db.set(feed+"#"+name, entry)
 				}
@@ -783,7 +786,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 
 	regexDBUpdate(userRegexDB, sourceBlocks)
 	regexDBUpdate(userAllowRegexDB, sourceAllows)
-	regexCount += sourceBlocks.len() + sourceAllows.len()
 
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
 	// itself (issue #4284). zoneEntryFor resolves that one the same way.

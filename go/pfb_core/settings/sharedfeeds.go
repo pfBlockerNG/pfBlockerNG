@@ -97,7 +97,7 @@ func checkSharedFeed(kind string, fields []Field, item map[string]any) []FieldEr
 				return []FieldError{at(f.Name, notOfATypedFeed.With())}
 			}
 		}
-		if item["updateFrequency"] == "Never" && customsource.HasNames(item["text"].(string), contentOf(kind, item)) {
+		if item["updateFrequency"] == "Never" && customsource.HasNames(item["text"].(string), kind) {
 			return []FieldError{at("updateFrequency", lookupFrequency.With())}
 		}
 		return nil
@@ -202,7 +202,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 		}
 		for i, f := range items(after["feeds/"+kind], "feeds") {
 			was, content := stored[f["id"]], contentOf(kind, f)
-			same := was != nil && contentOf(kind, was) == content
+			same := contentOf(kind, was) == content
 			if f["text"] == "" || same && f["text"] == was["text"] {
 				continue
 			}
@@ -222,10 +222,11 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 					why = typedASNumber.With(l.Number, l.Value)
 				case customsource.Invalid:
 				default:
-					if content != "regex" || held[regexPattern(l.Value)] {
-						continue
+					why = nil
+					if content == "regex" && !held[regexPattern(l.Value)] {
+						why = typedRegexRefusal(l, after["dns"]["regexCap"] == true)
 					}
-					if why = typedRegexRefusal(l, after["dns"]["regexCap"] == true); why == nil {
+					if why == nil {
 						continue
 					}
 				}
