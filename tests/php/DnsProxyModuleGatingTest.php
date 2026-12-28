@@ -806,6 +806,35 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('dnsbl_cache stage', $asked('disabled'), 'pfB-DNS owns the Resolver');
 	}
 
+	/** config.xml names the observer, so its file stays when unbound.conf could not be saved with it: pfSense starts Unbound with what config.xml names. */
+	public function testTheObserverStaysWhenTheConfThatNamesItCannotBeSaved(): void
+	{
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		foreach (self::OBSERVER_KEYS as $key => $value) {
+			config_set_path("unbound/{$key}", $value);
+		}
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
+			'script' => "{$this->tmp}/stage.sh", 'dnsbl_file' => "{$this->tmp}/pfb_dnsbl", 'dnsbl_unlock' => "{$this->tmp}/dnsbl_unlock",
+			'dnsbl_cache' => "{$this->tmp}/pfb_py_cache.sqlite", 'dnsbl_python_unmount' => FALSE, 'reuse_dnsbl' => '', 'save' => TRUE,
+			'install' => FALSE, 'dnsbl' => PfbToggle::Off, 'errlog' => "{$this->tmp}/error.log",
+		]);
+		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->tmp}/stage.log") . "\n");
+		chmod($GLOBALS['pfb']['script'], 0755);
+		$plain = "server:\nmodule-config: \"validator iterator\"\n";
+		$this->writeUnboundConf($plain);
+		mkdir("{$GLOBALS['pfb']['dbdir']}/resolver/unbound.bk/in", 0700, TRUE);	// no file can be renamed over it; root too
+
+		$changed = pfb_unbound_dnsbl('disabled');
+		$this->assertTrue($changed, 'the pass wants the observer in unbound.conf');
+		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
+		pfb_update_unbound('disabled', $changed, FALSE);
+
+		$this->assertSame($plain, file_get_contents("{$GLOBALS['pfb']['dnsbldir']}/unbound.conf"), 'it could not be saved');
+		$this->assertSame(PFB_DNS_PROXY_OBSERVER, config_get_path('unbound/python_script'));
+		$this->assertSame("dnsbl_cache stage\n", file_get_contents("{$this->tmp}/stage.log"), 'staged, and not removed again');
+	}
+
 	// -----------------------------------------------------------------------
 	// F1 -- forwarding mode: Unbound runs the upstream-block observer, never pfb_unbound.py
 	// -----------------------------------------------------------------------

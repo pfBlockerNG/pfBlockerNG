@@ -4191,7 +4191,7 @@ function pfb_validate_vips(string $interface, string|null $vip4 = '', string|nul
 	}
 	// Last: a selected IPv6 VIP with a problem of its own is reported as that.
 	if (!$enabled4) {
-		return [FALSE, PFB_DNSBL_VIP4_REQUIRED];
+		return [FALSE, gettext(PFB_DNSBL_VIP4_REQUIRED)];
 	}
 
 	return [TRUE, null];
@@ -5379,7 +5379,7 @@ function pfb_global() {
 				// manual reference must NOT force-disable DNSBL here, or the auto bootstrap
 				// can never run (mode would compute to 'disabled' and creation would be skipped).
 				$pfb['dnsbl_vip_finding'] = "DNSBL auto-VIP: VIP validation deferred to auto-create ({$vips_valid_result[1]})";
-			} elseif ($vips_valid_result[1] === PFB_DNSBL_VIP4_REQUIRED) {
+			} elseif ($vips_valid_result[1] === gettext(PFB_DNSBL_VIP4_REQUIRED)) {
 				// issue #4334: DNSBL goes on without the block page (pfb_dnsbl_vip_servable()).
 				$pfb['dnsbl_vip_finding'] = "DNSBL: {$vips_valid_result[1]}";
 			} else {
@@ -22807,7 +22807,9 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
 	}
 	$conf_names_script = pfb_unbound_conf_names_script();
-	if ($mode != 'enabled' && !$conf_names_script) {
+	// config.xml too: with pfB-DNS on it names the observer, also when the conf could not be saved with it.
+	$config_names_script = in_array(config_get_path('unbound/python_script', ''), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+	if ($mode != 'enabled' && !$conf_names_script && !$config_names_script) {
 		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1');
 	}
 
@@ -22822,8 +22824,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 
 		// config.xml names no script of ours and unbound.conf still does: it could not be saved. The Python folders stay
 		// mounted, and a running Resolver is not stopped.
-		$conf_kept = $conf_names_script
-		    && !in_array(config_get_path('unbound/python_script', ''), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+		$conf_kept = $conf_names_script && !$config_names_script;
 		if ($conf_kept) {
 			$pfb['dnsbl_python_unmount'] = FALSE;
 			pfb_logger("\nDNSBL is not switched off yet. The DNS Resolver " . (is_process_running('unbound')
