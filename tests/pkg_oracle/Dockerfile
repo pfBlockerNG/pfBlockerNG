@@ -17,4 +17,5 @@ COPY shims/pgrep /usr/bin/pgrep
 RUN chmod +x /usr/sbin/daemon /usr/bin/lockf /usr/local/bin/uname /usr/local/sbin/read_xml_tag.sh /usr/bin/pgrep \
     && mkdir -p /opt/pybin /var/log/pfblockerng /var/unbound /usr/local/etc/rc.d \
     && ln -sf /usr/bin/python3 /opt/pybin/python3.13 \
+    && ln -s /opt/pybin/python3.13 /usr/local/bin/ \
     && (id unbound >/dev/null 2>&1 || useradd -r unbound)

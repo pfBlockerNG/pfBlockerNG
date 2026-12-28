@@ -827,17 +827,20 @@ def test_staged_python_matches_manifest_without_package_database(tmp_path: Path,
     expected_name = f"python{suffix[0]}.{suffix[1:]}"
     body = _extract(package, "/usr/local/bin/pfb_python.sh").decode()
     assert "%%PYTHON_SUFFIX%%" not in body, body
+    fake_bin = tmp_path / "bin"
+    # The script's folder and pkg are fixed (#6237), so the run gets a copy that names the test's own.
+    for fixed, own in (("/usr/local/bin", fake_bin), ("/usr/local/sbin/pkg", tmp_path / "no-pkg")):
+        assert fixed in body, body
+        body = body.replace(fixed, str(own))
     staged = tmp_path / "pfb_python.sh"
     staged.write_text(body)
     staged.chmod(0o555)
-    fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     interpreter = fake_bin / expected_name
     interpreter.write_text("#!/bin/sh\nexit 0\n")
     interpreter.chmod(0o755)
     result = subprocess.run(
         [str(staged), "--print-interpreter"],
-        env={**os.environ, "PFB_PYTHON_DIR": str(fake_bin), "PFB_PKG_BIN": str(tmp_path / "no-pkg")},
         text=True,
         capture_output=True,
     )
