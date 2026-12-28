@@ -1187,25 +1187,20 @@ function pfb_iso_timestamp(string $raw): string {
 	return date('Y-m-d H:i:s', $epoch);
 }
 
-// Collect the auto-rule suffix already in use by an existing pfB_ firewall rule (issue #713).
-// Scans $rules for the FIRST rule whose descr matches 'pfB_<Type><suffix>'; when found, reports
-// existence ('found') and extracts 'suffix' so the caller preserves it instead of re-applying
-// the configured suffix over already-deployed rules. PURE — no I/O, no globals, no side effects.
+// Collect the auto-rule suffix already in use by a rule that pfBlockerNG made (issue #713, #6259): ' auto rule' or ' AR'.
+// The first such rule wins. Rules made without a suffix do not count, so a changed setting applies to them.
+// PURE — no I/O, no globals, no side effects.
 //
 // @param array<int, array<string, mixed>> $rules  config 'filter/rule' entries.
 // @return array{found: bool, suffix: string}
 function pfb_collect_autorule_suffix(array $rules): array {
-	$found  = FALSE;
-	$suffix = '';
-
 	foreach ($rules as $rule) {
-		if (empty($suffix) && preg_match('/^pfB_\w+(\s.*)/', $rule['descr'] ?? '', $match)) {
-			$found  = TRUE;
-			$suffix = $match[1];
+		if (pfb_rule_is_pfb_made($rule) && preg_match('/ (?:auto rule|AR)$/D', $rule['descr'], $match) === 1) {
+			return ['found' => TRUE, 'suffix' => $match[0]];
 		}
 	}
 
-	return ['found' => $found, 'suffix' => $suffix];
+	return ['found' => FALSE, 'suffix' => ''];
 }
 
 // Validate/normalise the Reports-tab whitelist composite 'atype' param ('Whitelist|<ip>|
