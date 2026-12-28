@@ -17054,7 +17054,7 @@ function pfb_unbound_dnsbl($mode) {
 				// Ensure the python module is loaded. The pfb_unbound.py script
 				// block is tracked separately ($unbound_py_script) and ensured
 				// after the loop, so do NOT infer its presence from this line.
-				if (strpos($line, 'module-config: "python') === FALSE) {
+				if (strpos($line, 'module-config: "') !== FALSE && strpos($line, 'module-config: "python') === FALSE) {
 					$u_update = TRUE;
 					$u_msg .= "  Added DNSBL Unbound Python mode\n";
 					$conf[$key] = str_replace('module-config: "', 'module-config: "python ', $line);
@@ -22936,8 +22936,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		}
 	}
 
-	// issue #6236: asked before the patch goes live, which removes it. A patch that could not go live stays, and
-	// pfb_reload_unbound() finds it there.
+	// issue #6236: asked before the patch goes live, which removes it. A patch that could not go live restarts Unbound too.
 	$conf_changed = pfb_own_file(pfb_unbound_resolver_dir() . '/unbound.tmp');
 	// The next pass builds a patch that could not be saved again.
 	if (!pfb_unbound_conf_publish()) {
@@ -22991,10 +22990,10 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	if (is_service_running('unbound')) {
 
 		// ADR-10: a feed/cron DNSBL-DATA update takes the zero-downtime swap when the
-		// reload introduces NO config change ($pfbpython FALSE -> unbound.conf/ini/mounts
-		// unchanged). The manifest + per-feed raw were already published atomically by
+		// reload introduces NO config change ($pfbpython FALSE and no new unbound.conf ->
+		// unbound.conf/ini/mounts unchanged). The manifest + per-feed raw were already published atomically by
 		// pfb_unbound_python_sources() above; flip the sentinel, no restart. A config
-		// change ($pfbpython TRUE, or a new unbound.conf) -> $datapath FALSE -> the restart path. The bulk
+		// change -> $datapath FALSE -> the restart path. The bulk
 		// fast path optionally flushes the full resolver cache after the applied-generation
 		// handshake; restart paths use Unbound's normal cache lifecycle.
 		$datapath = !$pfbpython && !$conf_changed;

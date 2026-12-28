@@ -653,6 +653,16 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('', $this->patchedConf());
 	}
 
+	/** Each patch restarts Unbound (issue #6236), so a line the pass cannot change must not make one at every Update. */
+	public function testACommentAboutModuleConfigMakesNoPatch(): void
+	{
+		$this->writeUnboundConf("# module-config: use the default\n" . self::CONF_WITH_MODULE);
+
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+
+		$this->assertSame('', $this->patchedConf());
+	}
+
 	public function testUnboundConfSwapsTheModuleForTheObserverWhileASnapshotExists(): void
 	{
 		// Given a conf that loads the module and a snapshot (the proxy owns the module).

@@ -345,7 +345,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$before = $this->startAttempts();
 
 		// When it reaches Unbound
-		pfb_update_unbound('enabled', $changed, FALSE);
+		pfb_update_unbound('enabled', TRUE, FALSE);
 
 		// Then
 		$this->assertSame($changed ? "server:\n" : "python-script: pfb_unbound.py\n", file_get_contents("{$this->dir}/unbound.conf"));
