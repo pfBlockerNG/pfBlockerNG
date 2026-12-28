@@ -133,11 +133,15 @@ func unsafeMember(names []string) string {
 	return ""
 }
 
-// tarNames is `tar -tf`: the member names, or false when the archive cannot be listed.
+// tarNames is `tar -tf`: the member names, or false when the archive cannot be listed or its list is over maxListing.
 func tarNames(ctx context.Context, mime, path string) ([]string, bool) {
 	var names []string
+	left := maxListing
 	err := walkTar(ctx, mime, path, func(h *tar.Header, _ io.Reader) error {
-		names = append(names, h.Name)
+		if left -= memberCost + len(h.Name); left < 0 {
+			return errListing
+		}
+		names = append(names, strings.Clone(h.Name)) // h.Name can be a part of the whole extended header
 		return nil
 	})
 	return names, err == nil
