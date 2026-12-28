@@ -17118,6 +17118,7 @@ function pfb_unbound_dnsbl($mode) {
 	}
 
 	$unbound_py_script = FALSE;	// the wanted 'python:' script block is present
+	$other_scripts = count(preg_grep('/^\s*python-script:(?!\s*(pfb_unbound|' . PFB_DNS_PROXY_OBSERVER . ')\.py)/', $conf));
 
 	$u_update = FALSE;
 	$u_msg = '';
@@ -17140,9 +17141,9 @@ function pfb_unbound_dnsbl($mode) {
 				// Ensure the python module is loaded. The pfb_unbound.py script
 				// block is tracked separately ($unbound_py_script) and ensured
 				// after the loop, so do NOT infer its presence from this line.
-				// Our script's python can be anywhere in the list (pfSense's Python Module Order). Another script's is not ours.
-				$loaded = pfb_unbound_conf_names_script() ? '[^"]*\bpython\b' : 'python';
-				if (preg_match("/module-config: \"(?!{$loaded})/", $line) === 1) {
+				// Unbound gives each python in the list, wherever it is, the next script: ours needs one beside those of other scripts.
+				if (preg_match('/module-config: "([^"]*)"/', $line, $list) === 1 &&
+				    preg_match_all('/\bpython\b/', $list[1]) <= $other_scripts) {
 					$u_update = TRUE;
 					$u_msg .= "  Added DNSBL Unbound Python mode\n";
 					$conf[$key] = str_replace('module-config: "', 'module-config: "python ', $line);
