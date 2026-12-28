@@ -288,9 +288,10 @@
 	function expanded(event) {
 		const panel = panels.get(event.target.id);
 		if (!panel) { return; }
+		const drawn = panel.pie;	// a pie that mount() makes here draws itself (#4730)
 		mount(panel);
-		if (panel.pie) {
-			panel.pie.redraw();
+		if (drawn) {
+			drawn.redraw();
 			fluidPie(panel.data.pie.id);
 			// redraw empties the pie's element, taking the zoom button with it
 			document.getElementById(panel.data.pie.id).appendChild(panel.zoom);
