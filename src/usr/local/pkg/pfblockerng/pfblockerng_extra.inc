@@ -893,6 +893,9 @@ function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 // Tests: tests/php/CfgGatewayTest.php (round-trip, default, inventory).
 // ---------------------------------------------------------------------------
 
+// Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
+const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
+
 // issue #1931: the one greppable home of every real config.xml section path. Registry
 // keys below are '<alias>/<bare-key>'; PfbConfig resolves the alias through this map.
 const PFB_SECTIONS = [

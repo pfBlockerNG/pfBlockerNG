@@ -87,4 +87,15 @@ final class GroupNameBecomesReservedTest extends TestCase
 		$this->assertSame('DNSBLIP', config_get_path('installedpackages/pfblockerngdnsbl/config/0/aliasname'));
 		$this->assertSame([], self::notices());
 	}
+
+	/** pfblockerng_extra.inc is also loaded without pfblockerng.inc (the hook of pfSense's alias page does), so it brings what it uses. */
+	public function testTheNamesOfTheAggregatesComeWithTheFileThatUsesThem(): void
+	{
+		$file = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$code = 'require $argv[1]; echo implode(",", PFB_AGGREGATE_TYPES);';
+
+		exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' ' . escapeshellarg($file) . ' 2>&1', $output, $status);
+
+		$this->assertSame([0, 'Deny,Permit,Match,Native'], [$status, end($output)], implode("\n", $output));
+	}
 }

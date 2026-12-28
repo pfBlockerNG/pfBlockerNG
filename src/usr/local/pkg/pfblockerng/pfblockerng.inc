@@ -375,9 +375,6 @@ $pfb['base_rule_reg'] = array('ipprotocol' => 'inet');
 // Floating rules, base rule array
 $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotocol' => 'inet');
 
-// Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
-const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
-
 // What a control-character message may call a field of a section that is not in the registry; any other key is not shown.
 const PFB_SYNC_FIELD_NAMES = array(
 	'aliasname', 'description', 'action', 'cron', 'dow', 'schedule_override', 'schedule_weekday', 'schedule_hour', 'schedule_minute',
