@@ -109,6 +109,22 @@ func TestASourceRanksAsTheUsersOwn(t *testing.T) {
 	}
 }
 
+// GIVEN a feed's plain block of a name, and no other rule WHEN a source on Deny covers the name too THEN the source's group answers and is logged.
+func TestASourceOnDenyComesBeforeAPlainFeedBlock(t *testing.T) {
+	for content, row := range map[string]string{"tlds": "xyz", "regex": `000001 ^ads\.xyz$`} {
+		b := baseline("ads.xyz")
+		b.set.Feeds = append(b.set.Feeds, contentOf(content, "", "3", row))
+		if got := asks(t, b.open(t), other, "ads.xyz", RR_TYPE_A); got != "nxdomain" {
+			t.Errorf("%s: %s, want nxdomain", content, got)
+		}
+		b.rowsMu.Lock()
+		if rows := strings.Join(b.rows, "\n"); !strings.Contains(rows, "DNSBL_Own") {
+			t.Errorf("%s: rows %q, want DNSBL_Own", content, rows)
+		}
+		b.rowsMu.Unlock()
+	}
+}
+
 // Scenario: a Custom Source of regular expressions
 // GIVEN patterns, the first match of which blocks, some with a description
 // WHEN a group with NXDOMAIN and logging denies with it

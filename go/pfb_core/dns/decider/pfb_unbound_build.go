@@ -512,7 +512,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	var abpRules []rule
 	// ADR-31 §2.2.3: a permit feed that inserts a band-2 allow must engage the numeric band-aware resolution, so a
 	// higher-band block still wins.
-	permitAllowInserted := false
+	numeric := false // whether a rule needs the bands compared
 
 	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
 	// it to the exact name; both are tallied. It returns whether the allow still covers the names below domain.
@@ -546,7 +546,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				rows = append(rows, row)
 			}
 			permits := feedRow.mode == "permit"
-			permitAllowInserted = permitAllowInserted || permits && len(rows) > 0
+			numeric = numeric || len(rows) > 0 // a Deny too: else a feed's exact entry would answer before a TLD
 			if feedRow.content == "regex" {
 				db, band := sourceBlocks, PRIO_USER_BLOCK
 				if permits {
@@ -625,7 +625,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				newEntry := whiteEntry{wildcard: wildcard, important: user, band: band, hasBand: true, index: idx, hasIndex: true}
 				if existing, found := whiteDB[domain]; !found || whiteEntryBelowBand(existing) < band {
 					whiteAdd(whiteDB, domain, newEntry)
-					permitAllowInserted = true
+					numeric = true
 				}
 			}
 			continue
@@ -710,7 +710,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	allowRegexDB := &regexDB{}
 	userRegexDB := &regexDB{}
 	userAllowRegexDB := &regexDB{}
-	importantRules := permitAllowInserted
+	importantRules := numeric
 	regexCount := 0
 	if len(abpRules) > 0 {
 		result := reconcile(abpRules, nil, exclusion, rejects)

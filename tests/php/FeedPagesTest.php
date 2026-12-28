@@ -260,7 +260,9 @@ final class FeedPagesTest extends TestCase
 			$page = self::page('feed_edit', ['type' => 'dnsbl', 'id' => $saved['id']]);
 			$this->assertSame($content, $page->querySelector('[name=contentkind] option[selected]')->getAttribute('value'));
 
+			$typed = self::stored('dnsbl');
 			foreach (['domains', 'other', ['regex'], NULL] as $posted) {
+				self::store($typed, [], 'dnsbl');
 				$this->assertSame([], pfb_feed_save(self::post(['id' => $saved['id'], 'text' => 'ads.example', 'contentkind' => $posted]), 'dnsbl')['errors']);
 				$this->assertArrayNotHasKey('content', self::stored('dnsbl')[0]);
 			}
