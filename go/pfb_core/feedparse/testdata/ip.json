@@ -851,12 +851,12 @@
 		},
 		{
 			"id": "floor-24-48-v4-auto",
-			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v4 auto, suppression on).",
+			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v4 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"24","cidr_floor_v6":"48","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}},
-				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}},
-				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}},
+				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/8"]}},
+				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/16"]}},
+				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/23"]}},
 				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/24"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/25"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.4/32\n", "expect": {"entries":["8.8.8.4"],"line":"8.8.8.4/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -864,7 +864,7 @@
 				{"line": "8.8.8.0/0\n", "expect": {"entries":["8.8.8.0"],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 8.8.8.0/0"]}},
 				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/24"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/25"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
 				{"line": "2606:4700::/32\n", "expect": {"entries":[],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/47\n", "expect": {"entries":[],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/48\n", "expect": {"entries":[],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -872,17 +872,17 @@
 				{"line": "2606:4700::/128\n", "expect": {"entries":[],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":[],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":[],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-24-48-v4-regex",
-			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v4 regex, suppression on).",
+			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v4 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"regex","custom":false,"cidr_floor_v4":"24","cidr_floor_v6":"48","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}},
-				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}},
-				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}},
+				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/8"]}},
+				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/16"]}},
+				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/23"]}},
 				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/24"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/25"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.4/32\n", "expect": {"entries":["8.8.8.4"],"line":"8.8.8.4/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -903,7 +903,7 @@
 		},
 		{
 			"id": "floor-24-48-v6-auto",
-			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v6 auto, suppression on).",
+			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v6 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"24","cidr_floor_v6":"48","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -916,20 +916,20 @@
 				{"line": "8.8.8.0/0\n", "expect": {"entries":[],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/24\n", "expect": {"entries":[],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/25\n", "expect": {"entries":[],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
-				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}},
-				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
+				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/32"]}},
+				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/47"]}},
 				{"line": "2606:4700::/48\n", "expect": {"entries":["2606:4700::/48"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::/64"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/128\n", "expect": {"entries":["2606:4700::/128"],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":["2606:4700::1"],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-24-48-v6-regex",
-			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v6 regex, suppression on).",
+			"description": "CIDR Limit v4=24 v6=48: clamp messages and the single-host rewrite (_v6 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"regex","custom":false,"cidr_floor_v4":"24","cidr_floor_v6":"48","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -942,20 +942,20 @@
 				{"line": "8.8.8.0/0\n", "expect": {"entries":[],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/24\n", "expect": {"entries":[],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/25\n", "expect": {"entries":[],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
-				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}},
-				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
+				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/32"]}},
+				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/47"]}},
 				{"line": "2606:4700::/48\n", "expect": {"entries":["2606:4700::/48"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::/64"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/128\n", "expect": {"entries":["2606:4700::/128"],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":["2606:4700::1"],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-8-16-v4-auto",
-			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v4 auto, suppression on).",
+			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v4 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"8","cidr_floor_v6":"16","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/8"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -976,12 +976,12 @@
 				{"line": "2606:4700::/128\n", "expect": {"entries":[],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":[],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":[],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-8-16-v4-regex",
-			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v4 regex, suppression on).",
+			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v4 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"regex","custom":false,"cidr_floor_v4":"8","cidr_floor_v6":"16","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/8"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1007,7 +1007,7 @@
 		},
 		{
 			"id": "floor-8-16-v6-auto",
-			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v6 auto, suppression on).",
+			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v6 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"8","cidr_floor_v6":"16","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1028,12 +1028,12 @@
 				{"line": "2606:4700::/128\n", "expect": {"entries":["2606:4700::/128"],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":["2606:4700::1"],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-8-16-v6-regex",
-			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v6 regex, suppression on).",
+			"description": "CIDR Limit v4=8 v6=16: clamp messages and the single-host rewrite (_v6 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"regex","custom":false,"cidr_floor_v4":"8","cidr_floor_v6":"16","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1054,25 +1054,25 @@
 				{"line": "2606:4700::/128\n", "expect": {"entries":["2606:4700::/128"],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":["2606:4700::1"],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-32-128-v4-auto",
-			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v4 auto, suppression on).",
+			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v4 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"32","cidr_floor_v6":"128","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}},
-				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}},
-				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}},
-				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}},
-				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}},
+				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/8"]}},
+				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/16"]}},
+				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/23"]}},
+				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/24"]}},
+				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/25"]}},
 				{"line": "8.8.8.4/32\n", "expect": {"entries":["8.8.8.4"],"line":"8.8.8.4/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.8\n", "expect": {"entries":["8.8.8.8"],"line":"8.8.8.8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.0/0\n", "expect": {"entries":["8.8.8.0"],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 8.8.8.0/0"]}},
-				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}},
-				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
+				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/24"]}},
+				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/25"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
 				{"line": "2606:4700::/32\n", "expect": {"entries":[],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/47\n", "expect": {"entries":[],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/48\n", "expect": {"entries":[],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1080,24 +1080,24 @@
 				{"line": "2606:4700::/128\n", "expect": {"entries":[],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":[],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":[],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-32-128-v4-regex",
-			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v4 regex, suppression on).",
+			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v4 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"regex","custom":false,"cidr_floor_v4":"32","cidr_floor_v6":"128","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}},
-				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}},
-				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}},
-				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}},
-				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}},
+				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/8"]}},
+				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/16"]}},
+				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/23"]}},
+				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/24"]}},
+				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/25"]}},
 				{"line": "8.8.8.4/32\n", "expect": {"entries":["8.8.8.4"],"line":"8.8.8.4/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.8\n", "expect": {"entries":["8.8.8.8"],"line":"8.8.8.8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.0/0\n", "expect": {"entries":["8.8.8.0"],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 8.8.8.0/0"]}},
-				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}},
-				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}},
+				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/24"]}},
+				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/25"]}},
 				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/32\n", "expect": {"entries":[],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/47\n", "expect": {"entries":[],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1111,7 +1111,7 @@
 		},
 		{
 			"id": "floor-32-128-v6-auto",
-			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v6 auto, suppression on).",
+			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v6 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"32","cidr_floor_v6":"128","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1124,20 +1124,20 @@
 				{"line": "8.8.8.0/0\n", "expect": {"entries":[],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/24\n", "expect": {"entries":[],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/25\n", "expect": {"entries":[],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
-				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}},
-				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}},
-				{"line": "2606:4700::/48\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/48"]}},
-				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/64"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
+				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/32"]}},
+				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/47"]}},
+				{"line": "2606:4700::/48\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/48"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/48"]}},
+				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/64"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/64"]}},
 				{"line": "2606:4700::/128\n", "expect": {"entries":["2606:4700::/128"],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":["2606:4700::1"],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-32-128-v6-regex",
-			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v6 regex, suppression on).",
+			"description": "CIDR Limit v4=32 v6=128: clamp messages and the single-host rewrite (_v6 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"regex","custom":false,"cidr_floor_v4":"32","cidr_floor_v6":"128","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1150,20 +1150,20 @@
 				{"line": "8.8.8.0/0\n", "expect": {"entries":[],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/24\n", "expect": {"entries":[],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "5.61.209.0/25\n", "expect": {"entries":[],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
-				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}},
-				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}},
-				{"line": "2606:4700::/48\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/48"]}},
-				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/64"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
+				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/32"]}},
+				{"line": "2606:4700::/47\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/47"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/47"]}},
+				{"line": "2606:4700::/48\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/48"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/48"]}},
+				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/64"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/64"]}},
 				{"line": "2606:4700::/128\n", "expect": {"entries":["2606:4700::/128"],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":["2606:4700::1"],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-0-0-v4-auto",
-			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v4 auto, suppression on).",
+			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v4 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"0","cidr_floor_v6":"0","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/8"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1189,7 +1189,7 @@
 		},
 		{
 			"id": "floor-0-0-v4-regex",
-			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v4 regex, suppression on).",
+			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v4 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"regex","custom":false,"cidr_floor_v4":"0","cidr_floor_v6":"0","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/8"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1215,7 +1215,7 @@
 		},
 		{
 			"id": "floor-0-0-v6-auto",
-			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v6 auto, suppression on).",
+			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v6 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"0","cidr_floor_v6":"0","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1241,7 +1241,7 @@
 		},
 		{
 			"id": "floor-0-0-v6-regex",
-			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v6 regex, suppression on).",
+			"description": "CIDR Limit v4=0 v6=0: clamp messages and the single-host rewrite (_v6 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"regex","custom":false,"cidr_floor_v4":"0","cidr_floor_v6":"0","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1267,20 +1267,20 @@
 		},
 		{
 			"id": "floor-abc-abc-v4-auto",
-			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v4 auto, suppression on).",
+			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v4 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"abc","cidr_floor_v6":"abc","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}},
-				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}},
-				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}},
-				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}},
-				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}},
+				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/8"]}},
+				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/16"]}},
+				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/23"]}},
+				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/24"]}},
+				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/25"]}},
 				{"line": "8.8.8.4/32\n", "expect": {"entries":["8.8.8.4"],"line":"8.8.8.4/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.8\n", "expect": {"entries":["8.8.8.8"],"line":"8.8.8.8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.0/0\n", "expect": {"entries":["8.8.8.0"],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 8.8.8.0/0"]}},
-				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}},
-				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}},
-				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}},
+				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/24"]}},
+				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/25"]}},
+				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/16"]}, "old_expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/16"]}},
 				{"line": "2606:4700::/32\n", "expect": {"entries":[],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/47\n", "expect": {"entries":[],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/48\n", "expect": {"entries":[],"line":"2606:4700::/48","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1288,24 +1288,24 @@
 				{"line": "2606:4700::/128\n", "expect": {"entries":[],"line":"2606:4700::/128","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1\n", "expect": {"entries":[],"line":"2606:4700::1","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/0\n", "expect": {"entries":[],"line":"2606:4700::/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 2606:4700::/0"]}},
-				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}}
+				{"line": "fc00::/7\n", "expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: fc00::/7"]}, "old_expect": {"entries":[],"line":"fc00::/7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: fc00::/7"]}}
 			]
 		},
 		{
 			"id": "floor-abc-abc-v4-regex",
-			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v4 regex, suppression on).",
+			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v4 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"regex","custom":false,"cidr_floor_v4":"abc","cidr_floor_v6":"abc","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}},
-				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}},
-				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}},
-				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}},
-				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}},
+				{"line": "8.8.8.0/8\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/8"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/8"]}},
+				{"line": "8.8.8.0/16\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/16"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/16"]}},
+				{"line": "8.8.8.0/23\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/23"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/23","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/23"]}},
+				{"line": "8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/24"]}},
+				{"line": "8.8.8.0/25\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/25"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/25"]}},
 				{"line": "8.8.8.4/32\n", "expect": {"entries":["8.8.8.4"],"line":"8.8.8.4/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.8\n", "expect": {"entries":["8.8.8.8"],"line":"8.8.8.8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "8.8.8.0/0\n", "expect": {"entries":["8.8.8.0"],"line":"8.8.8.0/0","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Feed /0 CIDR clamped to single host: 8.8.8.0/0"]}},
-				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}},
-				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}},
+				{"line": "5.61.209.0/24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/24"]}},
+				{"line": "5.61.209.0/25\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/25"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0/25","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/25"]}},
 				{"line": "2606:4700::/16\n", "expect": {"entries":[],"line":"2606:4700::/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/32\n", "expect": {"entries":[],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::/47\n", "expect": {"entries":[],"line":"2606:4700::/47","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1319,7 +1319,7 @@
 		},
 		{
 			"id": "floor-abc-abc-v6-auto",
-			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v6 auto, suppression on).",
+			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v6 auto, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"abc","cidr_floor_v6":"abc","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1345,7 +1345,7 @@
 		},
 		{
 			"id": "floor-abc-abc-v6-regex",
-			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v6 regex, suppression on).",
+			"description": "CIDR Limit v4=abc v6=abc: clamp messages and the single-host rewrite (_v6 regex, suppression on). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"regex","custom":false,"cidr_floor_v4":"abc","cidr_floor_v6":"abc","suppression":true},
 			"rows": [
 				{"line": "8.8.8.0/8\n", "expect": {"entries":[],"line":"8.8.8.0/8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -1650,14 +1650,14 @@
 		},
 		{
 			"id": "v4a-range-suppress",
-			"description": "A range on a feed with suppression: each expanded CIDR is sanitized on its own, with the floor message.",
+			"description": "A range on a feed with suppression: each expanded CIDR is sanitized on its own, with the floor message. Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"30","cidr_floor_v6":"Disabled","suppression":true},
 			"rows": [
-				{"line": "8.8.8.0-8.8.8.15\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0-8.8.8.15","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/28"]}},
+				{"line": "8.8.8.0-8.8.8.15\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0-8.8.8.15","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/28"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0-8.8.8.15","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/28"]}},
 				{"line": "8.8.8.1-8.8.8.6\n", "expect": {"entries":["8.8.8.1","8.8.8.2/31","8.8.8.4/31","8.8.8.6"],"line":"8.8.8.1-8.8.8.6","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "10.0.0.1-10.0.0.9\n", "expect": {"entries":[],"line":"10.0.0.1-10.0.0.9","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "126.255.255.250-127.0.0.5\n", "expect": {"entries":["126.255.255.250/31","126.255.255.252/30"],"line":"126.255.255.250-127.0.0.5","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "192.0.2.0-192.0.2.255\n", "expect": {"entries":[],"line":"192.0.2.0-192.0.2.255","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 192.0.2.0/24"]}},
+				{"line": "192.0.2.0-192.0.2.255\n", "expect": {"entries":[],"line":"192.0.2.0-192.0.2.255","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 192.0.2.0/24"]}, "old_expect": {"entries":[],"line":"192.0.2.0-192.0.2.255","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 192.0.2.0/24"]}},
 				{"line": "8.8.8.0-8.8.8.3\n", "expect": {"entries":["8.8.8.0/30"],"line":"8.8.8.0-8.8.8.3","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}}
 			]
 		},
@@ -1790,16 +1790,16 @@
 		},
 		{
 			"id": "v4a-dshield-feed",
-			"description": "DShield rows on a feed (custom off, suppression on, floor 25): sanitizer side effects replayed on the declared CIDR.",
+			"description": "DShield rows on a feed (custom off, suppression on, floor 25): sanitizer side effects replayed on the declared CIDR. Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"25","cidr_floor_v6":"Disabled","suppression":true},
 			"rows": [
-				{"line": "5.61.209.0\t5.61.209.255\t24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0\t5.61.209.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}},
-				{"line": "10.0.0.0\t10.0.0.255\t24\n", "expect": {"entries":[],"line":"10.0.0.0\t10.0.0.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 10.0.0.0/24"]}},
+				{"line": "5.61.209.0\t5.61.209.255\t24\n", "expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0\t5.61.209.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 5.61.209.0/24"]}, "old_expect": {"entries":["5.61.209.0/32"],"line":"5.61.209.0\t5.61.209.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 5.61.209.0/24"]}},
+				{"line": "10.0.0.0\t10.0.0.255\t24\n", "expect": {"entries":[],"line":"10.0.0.0\t10.0.0.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 10.0.0.0/24"]}, "old_expect": {"entries":[],"line":"10.0.0.0\t10.0.0.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 10.0.0.0/24"]}},
 				{"line": "127.0.0.0\t127.255.255.255\t8\n", "expect": {"entries":[],"line":"127.0.0.0\t127.255.255.255\t8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "8.8.8.0\t8.8.8.255\t24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0\t8.8.8.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}},
+				{"line": "8.8.8.0\t8.8.8.255\t24\n", "expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0\t8.8.8.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 8.8.8.0/24"]}, "old_expect": {"entries":["8.8.8.0/32"],"line":"8.8.8.0\t8.8.8.255\t24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 8.8.8.0/24"]}},
 				{"line": "8.8.8.8\t8.8.8.8\t32\n", "expect": {"entries":["8.8.8.8"],"line":"8.8.8.8\t8.8.8.8\t32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "0.0.0.0\t0.255.255.255\t8\n", "expect": {"entries":[],"line":"0.0.0.0\t0.255.255.255\t8","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "224.0.0.0\t239.255.255.255\t4\n", "expect": {"entries":[],"line":"224.0.0.0\t239.255.255.255\t4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 224.0.0.0/4"]}}
+				{"line": "224.0.0.0\t239.255.255.255\t4\n", "expect": {"entries":[],"line":"224.0.0.0\t239.255.255.255\t4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 224.0.0.0/4"]}, "old_expect": {"entries":[],"line":"224.0.0.0\t239.255.255.255\t4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 224.0.0.0/4"]}}
 			]
 		},
 		{
@@ -1992,7 +1992,7 @@
 		},
 		{
 			"id": "v4-url-feed-supp",
-			"description": "A decoded URL host and a whole-line mapped address still honour suppression and the floor.",
+			"description": "A decoded URL host and a whole-line mapped address still honour suppression and the floor. Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v4","pftype":"auto","custom":false,"cidr_floor_v4":"24","cidr_floor_v6":"Disabled","suppression":true},
 			"rows": [
 				{"line": "http://0x7f000001/x\n", "expect": {"entries":[],"line":"http://0x7f000001/x","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  IP literal decoded: [ 0x7f000001 ] -> [ 127.0.0.1 ]"]}},
@@ -2004,7 +2004,7 @@
 				{"line": "http://0xC0000201/\n", "expect": {"entries":[],"line":"http://0xC0000201/","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  IP literal decoded: [ 0xC0000201 ] -> [ 192.0.2.1 ]"]}},
 				{"line": "http://3232235876/\n", "expect": {"entries":[],"line":"http://3232235876/","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  IP literal decoded: [ 3232235876 ] -> [ 192.168.1.100 ]"]}},
 				{"line": "::ffff:8.8.8.0/24\n", "expect": {"entries":["8.8.8.0/24"],"line":"::ffff:8.8.8.0/24","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "::ffff:8.8.8.8/16\n", "expect": {"entries":["8.8.8.8/32"],"line":"::ffff:8.8.8.8/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: ::ffff:8.8.8.8/16","\n  CIDR Limit: 8.8.8.8/16"]}}
+				{"line": "::ffff:8.8.8.8/16\n", "expect": {"entries":["8.8.8.8/32"],"line":"::ffff:8.8.8.8/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: ::ffff:8.8.8.8/16","\n  CIDR Limit: 8.8.8.8/16"]}, "old_expect": {"entries":["8.8.8.8/32"],"line":"::ffff:8.8.8.8/16","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: ::ffff:8.8.8.8/16","\n  Suppression CIDR Limit: 8.8.8.8/16"]}}
 			]
 		},
 		{
@@ -2575,12 +2575,12 @@
 		},
 		{
 			"id": "v6a-range-feed",
-			"description": "IPv6 ranges on a feed with suppression: expanded CIDRs that sanitize away set the suppressed flag.",
+			"description": "IPv6 ranges on a feed with suppression: expanded CIDRs that sanitize away set the suppressed flag. Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"Disabled","cidr_floor_v6":"126","suppression":true},
 			"rows": [
 				{"line": "fd00::-fd00::3\n", "expect": {"entries":[],"line":"fd00::-fd00::3","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::-2606:4700::3\n", "expect": {"entries":["2606:4700::/126"],"line":"2606:4700::-2606:4700::3","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::-2606:4700::7\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::-2606:4700::7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/125"]}},
+				{"line": "2606:4700::-2606:4700::7\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::-2606:4700::7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/125"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::-2606:4700::7","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/125"]}},
 				{"line": "fe80::1-fe80::2\n", "expect": {"entries":[],"line":"fe80::1-fe80::2","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "ff02::1-ff02::2\n", "expect": {"entries":[],"line":"ff02::1-ff02::2","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2001:db8::-2001:db8::3\n", "expect": {"entries":[],"line":"2001:db8::-2001:db8::3","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
@@ -2613,12 +2613,12 @@
 		},
 		{
 			"id": "v6a-dshield-feed",
-			"description": "IPv6 tab rows on a feed with suppression: the declared CIDR is sanitized (suppressed flag, floor message).",
+			"description": "IPv6 tab rows on a feed with suppression: the declared CIDR is sanitized (suppressed flag, floor message). Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"Disabled","cidr_floor_v6":"120","suppression":true},
 			"rows": [
 				{"line": "fd00::\tfd00::3\t126\n", "expect": {"entries":[],"line":"fd00::\tfd00::3\t126","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::\t2606:4700::3\t126\n", "expect": {"entries":["2606:4700::/126"],"line":"2606:4700::\t2606:4700::3\t126","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::\t2606:4700::ffff\t112\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::\t2606:4700::ffff\t112","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/112"]}},
+				{"line": "2606:4700::\t2606:4700::ffff\t112\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::\t2606:4700::ffff\t112","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/112"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::\t2606:4700::ffff\t112","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/112"]}},
 				{"line": "fe80::\tfe80::3\t126\n", "expect": {"entries":[],"line":"fe80::\tfe80::3\t126","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2001:db8::\t2001:db8::3\t126\n", "expect": {"entries":[],"line":"2001:db8::\t2001:db8::3\t126","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2001:4860:4860::\t2001:4860:4860::3\t126\n", "expect": {"entries":["2001:4860:4860::/126"],"line":"2001:4860:4860::\t2001:4860:4860::3\t126","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}}
@@ -2707,12 +2707,12 @@
 		},
 		{
 			"id": "v6r-feed-supp",
-			"description": "IPv6 regex parser on a feed with suppression and a floor: dropped matches set the suppressed flag.",
+			"description": "IPv6 regex parser on a feed with suppression and a floor: dropped matches set the suppressed flag. Rows with an old_expect: the message has the name that the setting has now (#6162).",
 			"config": {"vtype":"_v6","pftype":"regex","custom":false,"cidr_floor_v4":"Disabled","cidr_floor_v6":"48","suppression":true},
 			"rows": [
 				{"line": "fc00::1 2606:4700::1111\n", "expect": {"entries":["2606:4700::1111"],"line":"fc00::1 2606:4700::1111","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "fe80::1\n", "expect": {"entries":[],"line":"fe80::1","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}},
+				{"line": "2606:4700::/32\n", "expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  CIDR Limit: 2606:4700::/32"]}, "old_expect": {"entries":["2606:4700::"],"line":"2606:4700::/32","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":["\n  Suppression CIDR Limit: 2606:4700::/32"]}},
 				{"line": "2606:4700::/64\n", "expect": {"entries":["2606:4700::/64"],"line":"2606:4700::/64","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2001:db8::1 2606:4700::1111\n", "expect": {"entries":["2606:4700::1111"],"line":"2001:db8::1 2606:4700::1111","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "ff02::1\n", "expect": {"entries":[],"line":"ff02::1","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},

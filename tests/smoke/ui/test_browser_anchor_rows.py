@@ -6,8 +6,9 @@ Three page anchors were each their own empty ``Form_StaticText`` row -- ``#White
 a horizontal rule with nothing above it. The issue's original "all three are dead, delete
 them" premise was falsified on the issue thread: the dashboard widget links
 ``#Suppression``/``#Whitelist`` dynamically, and ``#endofpage`` is the Logs page's own
-auto-scroll target. The fix relocates instead of deleting: the widget now links the target
-sections' own ids, and ``#endofpage`` renders outside the form.
+auto-scroll target. The fix relocates instead of deleting: the widget now links the DNSBL
+Whitelist section's own id (its other link goes to the IPv4 groups, issue #6162), and
+``#endofpage`` renders outside the form.
 
 This is rendered-geometry behaviour (testing.md mandate 4): a source pin proves the rows'
 markup is gone, but only a browser proves no empty bordered row actually renders and the

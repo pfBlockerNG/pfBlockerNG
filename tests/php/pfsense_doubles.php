@@ -1093,10 +1093,8 @@ if (!function_exists('ip_in_subnet')) {
 		// host match (an out-of-range mask like '/33') or "matches EVERY
 		// address" (a non-numeric mask like '/abc', which (int) coerces to 0)
 		// -- real pfSense rejects both outright (always FALSE). This matters
-		// because pfb_ip_suppressed()/pfb_live_punch_plan() lean on this
-		// double under PHPUnit; a lying double could hide a real suppression
-		// over-match. Pinned by KillstatesSuppressionTest.php's
-		// "OutOfRangeMask"/"NonNumericMask" vectors.
+		// because pfb_ip_covering_entry() and pfb_live_punch_plan() use this
+		// double under PHPUnit: a wrong one could hide a match that is too wide.
 		if (!preg_match('/^\d{1,3}$/', $bits_raw)) {
 			return false;
 		}

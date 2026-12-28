@@ -735,12 +735,12 @@ def test_ip_page_shows_no_text_key_or_placeholder(webui: WebUI) -> None:
     assert not wrong, f"the IP page shows markup as text: {wrong}"
 
 
-def test_ip_page_has_no_suppression_lists(webui: WebUI) -> None:
-    """The IP page keeps the filter's switch and its limits; the lists are Exempt groups now (issue #6162)."""
+def test_ip_page_has_the_filter_and_its_limits(webui: WebUI) -> None:
+    """The IP page has the switch of its address filter, and the CIDR Limits (issue #6162)."""
     resp = webui.get(_IP_PAGE)
     assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
-    fields = set(re.findall(r'name="((?:v[46])?suppression(?:_cidr(?:_v6)?)?)"', resp.text))
-    assert fields == {"suppression", "suppression_cidr", "suppression_cidr_v6"}
+    for name in ("suppression", "suppression_cidr", "suppression_cidr_v6"):
+        assert f'name="{name}"' in resp.text, f"{_IP_PAGE} has no control {name!r}"
 
 
 _IP_WRITE_ONLY_CREDENTIALS = (

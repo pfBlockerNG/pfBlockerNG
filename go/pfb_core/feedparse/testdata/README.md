@@ -68,6 +68,8 @@ Case: `id`, `description`, `config` and `rows`.
   `a - b` as a range, gives the addresses of a line with one `-` that is no range of two addresses where the old path gave
   nothing, and counts such a line with no address (`1234:5678-1234:5678`) as a parse failure (`v6a-range`, `v6r-extract`,
   `v6r-hostile`).
+- Rows with an `old_expect` (#6162): the message of a clamped network says `CIDR Limit`, as the setting is named now, where the old path
+  said `Suppression CIDR Limit`.
 
 Type (`IPParseType()`, the parser the apply script picks for a feed): `id`, `description`, `format` (the list's
 `format`), `url`, `expect` (`auto`/`regex`). The PHP runner cuts the dispatch block out of the apply script and
