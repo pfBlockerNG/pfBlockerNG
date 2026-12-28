@@ -59,4 +59,30 @@ pfbgroup=unbound'
     The output should equal 'status:0
 FIXED'
   End
+
+  # A run removes its own temporary folder at the end, and only that one.
+  removed() {
+    setup
+    mkdir "${other}/kept"
+    env -u PFB_SOURCED tmpdir="${other}/kept" PFB_REENTRY_TIMEOUT=600 PFB_IP_PLACEHOLDER=127.1.7.7 \
+      sh "${box}/pfblockerng.sh" none >/dev/null 2>&1
+    ls "${other}"
+  }
+
+  It 'removes no folder that a variable of the calling shell names'
+    When call removed
+    The output should include 'kept'
+  End
+
+  temporary() {
+    setup '[ -n "${PFB_SOURCED:-}" ] && return 0 2>/dev/null' \
+      'pfb_ensure_tmpdir; [ -d "${tmpdir}" ] && echo made; rm -rf "${tmpdir:?}"; exit 0'
+    env -u PFB_SOURCED pfb_tmpdir_ready=1 TMPDIR="${box}" PFB_REENTRY_TIMEOUT=600 PFB_IP_PLACEHOLDER=127.1.7.7 \
+      sh "${box}/pfblockerng.sh" none 2>/dev/null
+  }
+
+  It 'makes its temporary folder whatever the calling shell holds'
+    When call temporary
+    The output should equal 'made'
+  End
 End

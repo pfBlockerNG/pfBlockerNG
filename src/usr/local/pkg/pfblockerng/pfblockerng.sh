@@ -103,6 +103,9 @@ pfb_reentry_timeout_from_reader() {
 # any of this; the executable path runs it because PFB_SOURCED is unset. The
 # function definitions further down are always defined on source.
 if [ -z "${PFB_SOURCED:-}" ]; then
+	# The temporary folder of this run: none yet. exitnow() removes only one that this run made (#6237)
+	tmpdir=''
+	pfb_tmpdir_ready=''
 	now=$(/bin/date +%Y-%m-%d' '%T)	# ISO-8601 (unambiguous; matches the PHP pfb_logger timestamps)
 
 	# Application Locations
