@@ -10,7 +10,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4031: freezes today's PHP behaviour for Core's `extras` projection (the MaxMind account, key, locale and CSV switch, the
+ * Issue #4031: freezes today's PHP behaviour for Core's `extras` projection (the sources of the country and ASN data, the MaxMind account, key and locale, the
  * IPinfo and IP2Location tokens, the TOP1M provider and its token) as the parity fixture tests/core/fixtures/settings_extras_parity.json;
  * go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: `php` is what pfb_global() and the gateway read of it today, `extras` (over the fixture's defaults) is

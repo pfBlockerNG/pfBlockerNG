@@ -9,7 +9,7 @@
     {"id":"country-ip2location","description":"IP2Location chosen for the country data (issue #291).","config":{"ip":{"geoip_provider":"ip2location"}},"extras":{"countryProvider":"ip2location"},"php":{"countryProvider":"ip2location"}},
     {"id":"asn-ipinfo","description":"IPinfo chosen for the ASN data.","config":{"ip":{"asn_provider":"ipinfo"}},"extras":{},"php":{"asnProvider":"ipinfo"}},
     {"id":"asn-ip2location","description":"IP2Location chosen for the ASN data (issue #291).","config":{"ip":{"asn_provider":"ip2location"}},"extras":{"asnProvider":"ip2location"},"php":{"asnProvider":"ip2location"}},
-    {"id":"asn-maxmind","description":"A source that has the country data alone: IPinfo.","config":{"ip":{"asn_provider":"maxmind"}},"extras":{},"php":{"asnProvider":"maxmind"}},
+    {"id":"asn-maxmind","description":"MaxMind, which is no source of the ASN data: IPinfo.","config":{"ip":{"asn_provider":"maxmind"}},"extras":{},"php":{"asnProvider":"maxmind"}},
     {"id":"asn-array","description":"An array where the source of the ASN data is stored: IPinfo, no warning.","config":{"ip":{"asn_provider":["ip2location"]}},"extras":{},"php":{}},
     {"id":"country-unknown","description":"A provider that this version does not know, as after a downgrade: MaxMind.","config":{"ip":{"geoip_provider":"IPinfo"}},"extras":{},"php":{"countryProvider":"IPinfo"}},
     {"id":"country-array","description":"An array where the provider is stored: MaxMind, no warning.","config":{"ip":{"geoip_provider":["ipinfo"]}},"extras":{},"php":{}},

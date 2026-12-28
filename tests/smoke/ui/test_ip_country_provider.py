@@ -77,7 +77,9 @@ def test_ip2location_serves_either_kind_of_data_with_its_own_token(webui: WebUI,
         assert helpers.config_get(smoke_vm, f"{SECTION}/ip2location_token") == token, "a blank token cleared it"
         assert helpers.config_get(smoke_vm, f"{SECTION}/geoip_provider") == "ip2location", "the choice was not stored"
         assert token not in kept, "the stored token is shown"
-        assert "IP2Location requires a token!" not in webui.get(GEOIP_PAGE).text, "the stored token is not seen"
+        geoip = webui.get(GEOIP_PAGE).text
+        assert "IP2Location LITE database" in geoip, "the GeoIP page did not render its credit"
+        assert "IP2Location requires a token!" not in geoip, "the stored token is not seen"
 
         _save(webui, "maxmind", asn_provider="maxmind")
         assert helpers.config_get(smoke_vm, f"{SECTION}/asn_provider") == "ipinfo", "an unknown choice was stored"

@@ -6542,7 +6542,7 @@ function pfb_core_events_settings(): array {
 		'syslog'   => PfbConfig::read('gen/log_syslog') === PfbToggle::On,
 		'rdns'     => pfb_resolve_enabled(),
 		'asn'      => PfbConfig::read('ip/asn_reporting') !== 'disabled'
-		    || !empty($ip[($ip['asn_provider'] ?? '') === 'ip2location' ? 'ip2location_token' : 'asn_token']),
+		    || !empty($ip['asn_token']) || !empty($ip['ip2location_token']),	// of either source: its data stays in use after a change
 		'etHeader' => trim((string) config_get_path(PFB_SECTIONS['rep'] . '/et_header', '')),
 	];
 }

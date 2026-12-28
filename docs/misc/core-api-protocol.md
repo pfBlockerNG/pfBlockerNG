@@ -1360,7 +1360,7 @@ What Core makes its logs of security events by (issue #4724, [FirewallEvents](#f
 |---|---|---|
 | `syslog` | bool, `false` | General `log_syslog` is `on`: the security events also go to the platform's system log |
 | `rdns` | bool, `false` | `pfb_resolve_enabled()`: the host names of addresses are looked up |
-| `asn` | bool, `false` | IP `asn_reporting` is not `disabled`, or the token of the chosen source of the ASN data (`asn_provider`) is set: `asn_token`, or `ip2location_token` |
+| `asn` | bool, `false` | IP `asn_reporting` is not `disabled`, or a token of a source of the ASN data is set, `asn_token` or `ip2location_token`, whichever source is chosen: the data of the former one stays in use after a change |
 | `etHeader` | string, `""` | Reputation `et_header`: the name of a feed that holds it gets the ET IQRisk category of the address |
 
 Parity fixture: `tests/core/fixtures/settings_events_parity.json`.

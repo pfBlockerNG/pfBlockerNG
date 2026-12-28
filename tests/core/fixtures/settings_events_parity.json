@@ -67,12 +67,14 @@
     },
     {
       "id": "asn-token-of-the-other-source",
-      "description": "The token of a source that does not give the ASN data turns nothing on.",
+      "description": "IP2Location chosen before its token is there: the database that IPinfo's token brought stays in use.",
       "config": {
         "ip/asn_provider": "ip2location",
         "ip/asn_token": "token"
       },
-      "events": {}
+      "events": {
+        "asn": true
+      }
     },
     {
       "id": "et-header",

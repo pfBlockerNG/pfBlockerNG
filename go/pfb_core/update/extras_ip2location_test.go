@@ -12,10 +12,10 @@ import (
 
 // Scenario: the country data comes from IP2Location LITE, whose fields are those of MaxMind's database (issue #291)
 //
-// GIVEN lists of IPinfo's, a continent that blocks what is registered in Germany and located elsewhere (DE_rep), and a group of Germany
+// GIVEN lists of IPinfo's, a continent that blocks Germany, and a group of what is registered in Germany and located elsewhere (DE_rep)
 // WHEN IP2Location is chosen with its token THEN the next Update downloads its database, the lists and the lookups are made of it, IPinfo's
 // file is gone, and the alias that stays empty since IPinfo's data is named with IP2Location as the source
-// WHEN the daily Update runs again THEN the lists are not made again for a changed source.
+// WHEN another Update runs THEN the lists are not made again for a changed source.
 func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 	fx := conversionBox(t)
 	groups := fx.settings["feeds/ipv4"]["groups"].([]any)

@@ -604,7 +604,11 @@ $section->addInput(new Form_Select(
 	pfb_text('ip.asn_provider.label'),
 	$pconfig['asn_provider'],
 	$options_asn_provider
-))->setHelp($default($options_asn_provider['ipinfo']) . pfb_text_html('ip.asn_provider.help'))
+))->setHelp($default($options_asn_provider['ipinfo']) . pfb_text_html('ip.asn_provider.help')
+	. '<div class="infoblock">'
+	. '<p>' . pfb_text_html('ip.asn_provider.help.own') . '</p>'
+	. '<p>' . pfb_text_html('ip.asn_provider.help.ip2location') . '</p>'
+	. '</div>')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(

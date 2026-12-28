@@ -71,8 +71,12 @@ func TestTheDatabasesOfIP2LocationArePublishedFromTheirArchive(t *testing.T) {
 				if tc.name == "a refused token" && row.Status != http.StatusUnauthorized {
 					t.Errorf("the status is %d, want 401", row.Status)
 				}
-				if info, err := os.Stat(file); err != nil || res.OK && !info.ModTime().Equal(served) {
-					t.Errorf("the database is of %v (%v), want %v", info.ModTime(), err, served)
+				info, err := os.Stat(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.OK && !info.ModTime().Equal(served) {
+					t.Errorf("the database is of %v, want %v", info.ModTime(), served)
 				}
 				if _, err := os.Stat(filepath.Join(db, kind+".update")); res.OK && err != nil {
 					t.Errorf("a new database left no marker: %v", err)

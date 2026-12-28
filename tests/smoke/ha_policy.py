@@ -359,7 +359,7 @@ UNSEEDED_LOCAL_KEYS = {
 def node_local_leaves(tag: str) -> dict[str, Any]:
     """The local leaves the two nodes hold apart, ``tag`` = ``A`` or ``B``: every :data:`LOCAL_SEEDS` key but the gateways.
 
-    The four scalar credentials carry per-node sentinels, and so do the widget and hook leaves the registry does not
+    The scalar credentials carry per-node sentinels, and so do the widget and hook leaves the registry does not
     list. B's DNSBL VIP reference carries ITS OWN uniqid (#3441: the same address, another uniqid, must survive a
     receive).
     """

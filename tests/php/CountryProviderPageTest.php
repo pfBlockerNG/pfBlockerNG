@@ -161,7 +161,7 @@ final class CountryProviderPageTest extends TestCase
 		$help = pfb_country_provider_help();
 		$this->assertStringContainsString('<li>pfB_Europe_v4: NL_rep, DE_rep</li>', $help);
 		$this->assertStringContainsString('<li>pfB_a&lt;b&gt;_v4: FR_rep</li>', $help);
-		$this->assertStringContainsString('empty with a source that does not know them:', $help, 'Kosovo is in the list too, and only IP2Location does not know it');
+		$this->assertStringContainsString('empty with a source that does not know them:', $help, 'not every source lacks each of them: IPinfo knows Kosovo');
 
 		config_del_path('system/maximumtableentries');
 		$GLOBALS['pfb_test_table_entries_limit'] = '300000';
