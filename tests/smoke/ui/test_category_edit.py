@@ -851,13 +851,13 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
-@pytest.mark.parametrize("reserved", ["DNSBLIP", "DoT_Block", "DNS_Redirect_lan"])
+@pytest.mark.parametrize("reserved", ["DNSBLIP", "DoT_Block", "DNS_Redirect_lan", "Deny_Aggregated"])
 def test_ipv4_group_reserved_name_is_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     reserved: str,
 ) -> None:
-    """An IPv4 group cannot take a reserved name (issues #4593, #5414).
+    """An IPv4 group cannot take a reserved name (issues #4593, #5414, #4602).
 
     Why each name is reserved: pfb_ip_group_name_reserved_error(). Transition: a valid save
     establishes a known name at the rowid, then renaming it to the reserved name is refused

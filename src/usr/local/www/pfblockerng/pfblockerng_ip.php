@@ -469,7 +469,7 @@ $group->add(new Form_Select(
 	$options_suppression_cidr
 ))->setHelp('Default: <strong>8</strong> on a new install, <strong>Disabled</strong> after an upgrade<br />'
 	. 'Reduces an IPv4 range broader than this limit to a single address, for the DNSBL IPs alias (pfB_DNSBLIP_v4) and every IPv4 list without its own '
-	. '<strong>Suppression CIDR Limit</strong> (<strong>Advanced Settings</strong>). Applies only when <strong>Suppression</strong> is enabled. Not applied to GeoIP feeds.')
+	. '<strong>Suppression CIDR Limit</strong> (<strong>Advanced Settings</strong>). Applies only when <strong>Suppression</strong> is enabled. Not applied to GeoIP and ASN feeds.')
   ->setAttribute('style', 'width: auto');
 
 $group->add(new Form_Select(
@@ -479,7 +479,7 @@ $group->add(new Form_Select(
 	$options_suppression_cidr_v6
 ))->setHelp('Default: <strong>32</strong> on a new install, <strong>Disabled</strong> after an upgrade<br />'
 	. 'Reduces an IPv6 range broader than this limit to a single address, for the DNSBL IPs alias (pfB_DNSBLIP_v6) and every IPv6 list. '
-	. 'Applies only when <strong>Suppression</strong> is enabled. Not applied to GeoIP feeds.')
+	. 'Applies only when <strong>Suppression</strong> is enabled. Not applied to GeoIP and ASN feeds.')
   ->setAttribute('style', 'width: auto');
 $section->add($group);
 
