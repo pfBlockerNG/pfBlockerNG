@@ -297,4 +297,163 @@ final class DnsblIpTablePassTest extends TestCase
 
 		$this->assertNothingLoaded($this->scheduledPass());
 	}
+
+	/** @return array<string, array{bool, string}> the download is skipped after too many failures; Suppression => */
+	public static function unreadable(): array
+	{
+		return ['the download fails' => [FALSE, 'on'], 'the download fails, Suppression off' => [FALSE, ''],
+			'too many failed downloads today' => [TRUE, 'on']];
+	}
+
+	/** Mixed can be read from nowhere: no source, no last download, no list. */
+	private function mixedIsLost(bool $skipped): string
+	{
+		@unlink("{$this->dir}/Mixed.source");
+		array_map('unlink', glob("{$GLOBALS['pfb']['dnsorigdir']}/Mixed.*") ?: []);
+		if (!$skipped) {
+			return $this->pass();
+		}
+		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '1');
+		file_put_contents($GLOBALS['pfb']['errlog'], date('Y-m-d H:i:s') . " [ DNSBL_GroupMixed - Mixed ] Download FAIL\n", FILE_APPEND);
+		$log = $this->scheduledPass();
+		$this->assertStringContainsString('download failure threshold reached: not fetched', $log);
+		unset($GLOBALS['pfb']['scheduled_runtime_cron'], $GLOBALS['pfb']['scheduled_selected_ids']);
+		return $log;
+	}
+
+	/**
+	 * A removed group clears the folder of the lists, and Mixed cannot be read again. Its addresses stay blocked, addresses
+	 * of other feeds still come in, and no Update loads the same table twice. The next Update that reads Mixed cleans up.
+	 */
+	#[DataProvider('unreadable')]
+	public function testAFeedThatCannotBeReadKeepsItsAddressesBlocked(bool $skipped, string $suppression): void
+	{
+		$this->given($suppression);
+		$this->saveGroups($this->feedGroup('Mixed'), $this->feedGroup('Late'));
+		file_put_contents("{$this->dir}/Late.source", "late.example\n");
+
+		$log = $this->mixedIsLost($skipped);
+
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsdir']}/Mixed.txt", 'given: the list of the feed is lost');
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+		$this->assertNothingLoaded($log);
+
+		$this->source('Late', "late.example\n93.184.216.34\n");
+		$log = $this->pass();
+		$this->assertSame([self::V4 . "\n93.184.216.34\n", self::V6 . "\n"], $this->tables(), $log);
+		$this->assertNothingLoaded($this->pass());
+
+		$this->source('Mixed', "mixed.example\n" . self::V6 . "\n");
+		$log = $this->pass();
+		$this->assertSame(["93.184.216.34\n", self::V6 . "\n"], $this->tables(), $log);
+		$this->assertNothingLoaded($this->pass());
+	}
+
+	/** After a start with /var on a RAM disk only the alias files are back; the feed cannot be downloaded yet. */
+	#[DataProvider('unreadable')]
+	public function testAddressesRestoredAtBootStayBlockedUntilTheFeedIsRead(bool $skipped, string $suppression): void
+	{
+		$this->given($suppression);
+		foreach (['dnsdir', 'dnsorigdir', 'denydir', 'origdir', 'snapdir'] as $folder) {
+			array_map('unlink', glob("{$GLOBALS['pfb'][$folder]}/*") ?: []);
+		}
+		array_map('unlink', glob("{$this->dir}/DNSBLIP_v*") ?: []);
+
+		$log = $this->mixedIsLost($skipped);
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+		$this->assertNothingLoaded($this->pass());
+
+		$this->source('Mixed', "mixed.example\n");
+		$log = $this->pass();
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+	}
+
+	/** A feed that never gave a list has no addresses to keep, so it does not keep those of other feeds. */
+	public function testAFeedThatWasNeverReadKeepsNothing(): void
+	{
+		$this->given('on');
+		$this->saveGroups($this->feedGroup('Ads'), $this->feedGroup('Mixed'), $this->feedGroup('Dead'));
+		$this->assertNothingLoaded($this->pass());
+		$this->source('Mixed', "mixed.example\n");
+
+		$log = $this->pass();
+
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+	}
+
+	/** An earlier version collected the empty set, but Suppression kept the old list; nothing else asks for a new one. */
+	public function testAnOldAddressThatAnEarlierVersionLeftGoesOnce(): void
+	{
+		$this->given('on');
+		$this->source('Mixed', "mixed.example\n" . self::V6 . "\n");
+		$this->pass();
+		$this->assertSame(self::PLACEHOLDERS[0], $this->tables()[0], 'given: no IPv4 address is listed');
+		foreach (["{$GLOBALS['pfb']['denydir']}/DNSBLIP_v4.txt", "{$GLOBALS['pfb']['aliasdir']}/pfB_DNSBLIP_v4.txt", "{$this->dir}/loaded/pfB_DNSBLIP_v4"] as $file) {
+			file_put_contents($file, self::V4 . "\n");
+		}
+		file_put_contents("{$this->dir}/DNSBLIP_v4.txt.fp", pfb_dnsbl_loaded_fingerprint([], TRUE));
+
+		$log = $this->pass();
+
+		$this->assertSame([self::PLACEHOLDERS[0], self::V6 . "\n"], $this->tables(), $log);
+		$this->assertNothingLoaded($this->pass());
+	}
+
+	/** The first Update after the upgrade of a box whose tables are right. */
+	public function testAnUpgradeAloneLoadsNothing(): void
+	{
+		$this->given('on');
+		foreach (['_v4', '_v6'] as $family) {
+			$files = glob("{$GLOBALS['pfb']['dnsdir']}/*{$family}.ip") ?: [];
+			file_put_contents("{$this->dir}/DNSBLIP{$family}.txt.fp", pfb_dnsbl_loaded_fingerprint($files, TRUE));	// as earlier versions wrote it
+		}
+
+		$this->assertNothingLoaded($this->pass());
+		$this->assertNothingLoaded($this->pass());
+	}
+
+	/** @return array<string, array{bool}> */
+	public static function noRowRead(): array
+	{
+		return ['settings saved' => [TRUE], 'DNSBL has no ports' => [FALSE]];
+	}
+
+	/** "DNSBL IPs" was just turned on, and this pass reads no DNSBL row: the addresses of a Permit feed are not collected. */
+	#[DataProvider('noRowRead')]
+	public function testAPassThatReadsNoRowCollectsNoPermitAddress(bool $save): void
+	{
+		$this->given('on');
+		$this->source('Allow', "allow.example\n8.8.8.8\n2001:4860:4860::8888\n");
+		$groups = [$this->feedGroup('Ads'), $this->feedGroup('Mixed'), $this->feedGroup('Allow', ['action' => 'Permit'])];
+		$this->saveGroups(...$groups);
+		$this->pass();
+		$this->assertFileExists("{$GLOBALS['pfb']['dnsdir']}/Allow_v4.ip", 'given: the addresses of the Permit feed are on file');
+		PfbConfig::writeSystem('dnsbl/action', 'Disabled');
+		$this->pass();
+		@unlink("{$GLOBALS['pfb']['aliasdir']}/pfB_DNSBLIP_v4.txt");
+		@unlink("{$GLOBALS['pfb']['aliasdir']}/pfB_DNSBLIP_v6.txt");
+		PfbConfig::writeSystem('dnsbl/action', 'Deny_Both');
+
+		if ($save) {
+			$GLOBALS['pfb']['save'] = TRUE;
+			sync_package_pfblockerng();
+			$GLOBALS['pfb']['save'] = FALSE;
+		} else {
+			$groups[0]['logging'] = 'enabled';
+			$this->saveGroups(...$groups);
+			foreach (['pfb_dnsport', 'pfb_dnsport_ssl'] as $key) {
+				config_set_path("installedpackages/pfblockerngdnsblsettings/config/0/{$key}", '');
+			}
+			$log = $this->pass();
+			$this->assertStringContainsString('DNSBL Ports are not defined', $log);
+			$this->assertStringNotContainsString('8.8.8.8', $this->tables()[0], $log);
+			$groups[0]['logging'] = 'disabled_log';
+			$this->saveGroups(...$groups);
+		}
+		$this->assertStringNotContainsString('8.8.8.8', (string) @file_get_contents("{$this->dir}/DNSBLIP_v4.txt"));
+		$this->assertStringNotContainsString('8888', (string) @file_get_contents("{$this->dir}/DNSBLIP_v6.txt"));
+
+		$log = $this->pass();
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), "the next Update collects the addresses\n{$log}");
+	}
 }
