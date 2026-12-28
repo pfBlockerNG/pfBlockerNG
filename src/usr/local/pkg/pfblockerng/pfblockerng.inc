@@ -10711,7 +10711,7 @@ function pfb_wizard_dnsvip_settings(bool $auto, $vip4, $vip6): array {
 	return $settings;
 }
 
-// #6255: an IPv6 VIP alone cannot serve the block page, the same check the DNSBL page uses.
+// issue #6255: an IPv6 VIP alone cannot serve the block page, the same check the DNSBL page uses.
 // Both empty stays allowed: the wizard's fresh install answers no block with a VIP. '' means nothing to refuse.
 function pfb_wizard_ipv6_vip_alone_error(bool $auto, $vip4, $vip6): string {
 	if ($auto) {

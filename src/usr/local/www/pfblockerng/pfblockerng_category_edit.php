@@ -608,6 +608,31 @@ if ($_POST && isset($_POST['save'])) {
 		$input_errors[] = $pfb_header_error;
 	}
 
+	// issue #6253: the same Header with a different URL or Format uses one file, so one list replaces the other.
+	$pfb_same_rows = array();
+	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
+		if (!is_string($pfb_post_key) || !str_starts_with($pfb_post_key, 'header-')) {
+			continue;
+		}
+		$pfb_same_id = substr($pfb_post_key, strlen('header-'));
+		$pfb_same_rows[] = array(
+			'header' => $pfb_post_value,
+			'url'    => $_POST['url-' . $pfb_same_id] ?? '',
+			'format' => $_POST['format-' . $pfb_same_id] ?? '',
+			'state'  => $_POST['state-' . $pfb_same_id] ?? '',
+		);
+	}
+	$pfb_same_family = match ($gtype) {
+		'ipv6'  => 'v6',
+		'dnsbl' => 'dns',
+		default => 'v4',
+	};
+	$pfb_same_invert = pfb_dnsbl_toggle_enabled($_POST['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($_POST['autoaddrnot_out'] ?? '');
+	foreach (pfb_same_header_file_errors(PfbConfig::readSection("installedpackages/{$conf_type}/config"), $rowid, $_POST['aliasname'],
+	    (string) ($_POST['action'] ?? ''), $pfb_same_invert, $pfb_same_family, $pfb_same_rows) as $pfb_header_error) {
+		$input_errors[] = $pfb_header_error;
+	}
+
 	// Validate CIDR Limit
 	if ($gtype == 'ipv4') {
 		if ($_POST['suppression_cidr'] != 'Disabled' && !ctype_digit($_POST['suppression_cidr'])) {

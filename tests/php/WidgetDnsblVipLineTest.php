@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/../../src/usr/local/www/widgets/include/widget-pfblockerng.inc';
 
 /**
- * #6254: the dashboard DNSBL status line names the VIP that is set.
+ * issue #6254: the dashboard DNSBL status line names the VIP that is set.
  * An IPv4 VIP alone keeps the line it has now. An IPv6 VIP alone is named in its place.
  * Both are named. With neither, the line stays "DNSBL is Active." and has no VIP part.
  * The line is still one pass through the helper that strips "|" and line breaks.

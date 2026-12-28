@@ -1,4 +1,4 @@
-// Reports: a second press of a pie's zoom button must not open a second dialog (#6256).
+// Reports: a second press of a pie's zoom button must not open a second dialog (issue #6256).
 // The guard at the top of zoomPie looks for .pfb-pie-zoom-dialog. These tests ask why a
 // second press can miss the dialog that is already opening, and what must stay possible after a close.
 // Run: node --test tests/js/stats_pie_zoom_guard.test.js

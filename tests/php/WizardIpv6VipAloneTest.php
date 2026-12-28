@@ -5,7 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * #6255: with Auto VIP off, the setup wizard stored an IPv6 VIP and no IPv4 VIP.
+ * issue #6255: with Auto VIP off, the setup wizard stored an IPv6 VIP and no IPv4 VIP.
  * The DNSBL page refuses that pair, because the block page needs the IPv4 address. The DNSBL
  * step shows that same message and stays there, and Finish does not store the pair either.
  * Both left at "none", an IPv4 VIP alone, and Auto VIP on stay as they are.

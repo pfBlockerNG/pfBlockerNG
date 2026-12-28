@@ -140,7 +140,7 @@
 	}
 
 	function zoomPie(data, button) {
-		// #6256: a second click can run inside window.stop(), before the dialog is in the page.
+		// issue #6256: a second click can run inside window.stop(), before the dialog is in the page.
 		// This is set before that and cleared only after the dialog is removed, so a later click,
 		// including one from the focus that follows a close during opening, can open it again.
 		if (zoomOpen || document.querySelector('.pfb-pie-zoom-dialog')) { return; }

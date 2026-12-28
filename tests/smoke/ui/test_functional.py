@@ -3427,7 +3427,7 @@ _IPV6_VIP_ALONE = "an IPv4 VIP is required, an IPv6 VIP alone cannot serve the b
 
 
 def test_wizard_dnsbl_step_refuses_an_ipv6_vip_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """An IPv6 VIP with no IPv4 VIP stays on the DNSBL step, with the DNSBL page's message.
+    """An IPv6 VIP with no IPv4 VIP stays on the DNSBL step, with the DNSBL page's message (issue #6255).
 
     Auto VIP is off. The IPv6 VIP is a real Localhost address, so the check is the missing-IPv4
     message and not "VIP not found". The pair is not written into the wizard's stored fields.
@@ -3463,7 +3463,7 @@ def test_wizard_dnsbl_step_refuses_an_ipv6_vip_alone(webui: WebUI, smoke_vm: hel
 
 
 def test_wizard_finish_does_not_store_an_ipv6_vip_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Finish refuses an IPv6 VIP already stored with no IPv4 VIP, and does not rebuild the package."""
+    """Finish refuses an IPv6 VIP already stored with no IPv4 VIP, and does not rebuild the package (issue #6255)."""
     vm = smoke_vm
     vip6 = f"_vip{helpers.SMOKE_VIP6_UNIQID}"
     _guest_ok(vm, "/bin/cp", "/conf/config.xml", WIZARD_CONFIG_BACKUP)

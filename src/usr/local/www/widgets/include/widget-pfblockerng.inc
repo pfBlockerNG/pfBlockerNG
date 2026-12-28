@@ -53,7 +53,7 @@ function pfb_widget_attr($value): string {
 }
 
 // The status line the DNSBL icon carries while DNSBL answers with the VIP: plain text, encoded
-// where it is printed. #6254: an IPv6 VIP alone is the address named; with none set,
+// where it is printed. issue #6254: an IPv6 VIP alone is the address named; with none set,
 // the line has no VIP part. $vip6 defaults empty so an IPv4 VIP alone keeps this same line.
 function pfb_widget_dnsbl_active_message($vip, $port, $port_ssl, $vip6 = ''): string {
 	$vip = (string) $vip;

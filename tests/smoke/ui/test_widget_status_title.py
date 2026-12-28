@@ -111,7 +111,7 @@ def _restore(smoke_vm: helpers.SmokeVM, saved: dict[str, tuple[bool, str]]) -> N
 
 
 def test_widget_dnsbl_status_names_an_ipv6_vip_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """An IPv6 VIP with no IPv4 VIP is the address the status line names."""
+    """An IPv6 VIP with no IPv4 VIP is the address the status line names (issue #6254)."""
     saved = _arm_demanded_dnsbl(smoke_vm)
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
@@ -129,7 +129,7 @@ def test_widget_dnsbl_status_names_an_ipv6_vip_alone(webui: WebUI, smoke_vm: hel
 
 
 def test_widget_dnsbl_status_names_both_vips(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """When both VIPs are set, the status line names both."""
+    """When both VIPs are set, the status line names both (issue #6254)."""
     saved = _arm_demanded_dnsbl(smoke_vm)
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
@@ -145,7 +145,7 @@ def test_widget_dnsbl_status_names_both_vips(webui: WebUI, smoke_vm: helpers.Smo
 
 
 def test_widget_dnsbl_status_omits_the_vip_when_none_is_set(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """With neither VIP set, the status line has no VIP part. Auto VIP keeps DNSBL on for that read."""
+    """With neither VIP set, the status line has no VIP part (issue #6254). Auto VIP keeps DNSBL on for that read."""
     saved = _arm_demanded_dnsbl(smoke_vm)
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()

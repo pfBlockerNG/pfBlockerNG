@@ -925,6 +925,45 @@ def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: help
         _del_rowid(vm, root, first)
 
 
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_same_header_with_a_different_source_is_refused(webui: WebUI, smoke_vm: helpers.SmokeVM, gtype: str) -> None:
+    """Two groups cannot share a Header when the URL differs (issue #6253).
+
+    Given: one group stores a source Header,
+    When:  a second group is saved with that Header and a different URL,
+    Then:  the save is refused and that group's Header stays as it was.
+
+    When:  the second group is saved with the same Header, URL and Format,
+    Then:  the save is stored. The list file is one file per Header in a shared folder.
+    """
+    vm = smoke_vm
+    root, make = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
+    owner, other = f"smokehd{gtype}", f"smokhd2{gtype}"
+    header, held = "smokehdr", "smokefree"
+    same, other_url = "https://feeds.example/same.txt", "https://feeds.example/other.txt"
+    first = _free_rowid(vm, root)
+    second = first + 1
+    try:
+        _post_form(webui, make(first, owner, **{"header-0": header, "url-0": same}))
+        assert helpers.config_get(vm, f"{root}/{first}/row/0/header") == header, "precondition: Header not stored"
+        _post_form(webui, make(second, other, **{"header-0": held, "url-0": other_url}))
+        assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == held, "precondition: second Header not stored"
+
+        _post_form(
+            webui,
+            make(second, other, **{"header-0": header, "url-0": other_url}),
+            expect_rejection="same URL and Format",
+        )
+        assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == held, "the refused Header was stored"
+
+        _post_form(webui, make(second, other, **{"header-0": header, "url-0": same}))
+        assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == header, "the same source was refused"
+        assert helpers.config_get(vm, f"{root}/{second}/row/0/url") == same, "the same source URL was not stored"
+    finally:
+        _del_rowid(vm, root, second)
+        _del_rowid(vm, root, first)
+
+
 # --------------------------------------------------------------------------- #
 # ASN autocomplete JSON endpoint (?term=...) -- read-only GET, assert JSON shape.
 # --------------------------------------------------------------------------- #

@@ -298,7 +298,7 @@ def test_stats_pie_zoom_opens_again_after_a_close_during_opening(
     short: str,
     long: str,
 ) -> None:
-    """Closing the dialog while it is still opening leaves a later open able to show one dialog."""
+    """Closing the dialog while it is still opening leaves a later open able to show one dialog (issue #6256)."""
     page = browser_page
     stamp, _ = _vm_stamps(smoke_vm)
     with _stats_log(smoke_vm, log, preference, _seed(view, stamp)):

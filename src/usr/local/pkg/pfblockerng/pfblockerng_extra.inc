@@ -4714,6 +4714,105 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 }
 
 /**
+ * pfb_same_header_file_errors — a source Header that another group already uses for a different URL or Format
+ * (issue #6253). DNSBL writes that list to one file named by the Header. An IP list's file is the Header
+ * plus the family, in the folder of the group's action; invert source/destination uses the native folder instead.
+ * The same URL and Format are one list. A pair that is already stored is not an error.
+ *
+ * @param  array<int|string,mixed> $groups  Stored groups of one type.
+ * @param  int|string $rowid                 Key of the group being saved.
+ * @param  list<array<string,mixed>> $rows   Its submitted sources (header, url, format, state).
+ * @return list<string>                      One message per new pair. Each message names both groups.
+ */
+function pfb_same_header_file_errors(array $groups, int|string $rowid, string $name, string $action, bool $invert, string $family, array $rows): array
+{
+	// Disabled has no folder, so two disabled groups do not share a file until a save gives them one.
+	$folder = static function (string $action, bool $invert): string {
+		$place = match ($action) {
+			'Deny_Both', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny' => 'deny',
+			'Permit_Both', 'Permit_Inbound', 'Permit_Outbound', 'Alias_Permit' => 'permit',
+			'Match_Both', 'Match_Inbound', 'Match_Outbound', 'Alias_Match' => 'match',
+			'Alias_Native' => 'native',
+			'unbound' => 'dns',
+			default => '',
+		};
+		if ($place !== '' && $place !== 'dns' && $invert) {
+			return 'native';
+		}
+		return $place;
+	};
+	$pairs = static function (array $groups) use ($folder, $family): array {
+		$found = $out = [];
+		foreach ($groups as $key => $group) {
+			$place = $folder((string) ($group['action'] ?? ''), !empty($group['invert']));
+			if ($place === '') {
+				continue;
+			}
+			foreach ($group['rows'] as $row) {
+				if ($row['header'] === '') {
+					continue;
+				}
+				$found[$place . '|' . $family . '|' . $row['header']][] = $row + ['key' => $key, 'name' => $group['name']];
+			}
+		}
+		foreach ($found as $entries) {
+			$count = count($entries);
+			for ($left = 0; $left < $count; $left++) {
+				for ($right = $left + 1; $right < $count; $right++) {
+					$one = $entries[$left];
+					$two = $entries[$right];
+					if ((string) $one['key'] === (string) $two['key'] || ($one['url'] === $two['url'] && $one['format'] === $two['format'])) {
+						continue;
+					}
+					if ((string) $one['key'] > (string) $two['key']) {
+						[$one, $two] = [$two, $one];
+					}
+					$out["{$one['key']}|{$two['key']}|{$one['header']}"] = "The Header '{$one['header']}' of the group '{$one['name']}' and the group '{$two['name']}' would use the same files. "
+						. 'Change one of those Headers, or give both sources the same URL and Format.';
+				}
+			}
+		}
+		return $out;
+	};
+
+	$strip = static fn(mixed $text): string => preg_replace('/\W/', '', is_scalar($text) ? (string) $text : '');
+	$listed = static function (array $rows) use ($strip): array {
+		$out = [];
+		foreach ($rows as $row) {
+			// A source that is off writes no file. Turning it on is a save, which checks it.
+			if (!is_array($row) || ($row['state'] ?? '') === 'Disabled') {
+				continue;
+			}
+			$url    = is_scalar($row['url'] ?? NULL) ? (string) $row['url'] : '';
+			$format = is_scalar($row['format'] ?? NULL) ? (string) $row['format'] : '';
+			// The page stores the text of an ASN source encoded.
+			$out[] = ['header' => $strip($row['header'] ?? ''), 'url' => $format === 'asn' ? html_entity_decode($url) : $url, 'format' => $format];
+		}
+		return $out;
+	};
+	$before = [];
+	foreach ($groups as $key => $group) {
+		if (!is_array($group)) {
+			continue;
+		}
+		$before[$key] = [
+			'name'   => $strip($group['aliasname'] ?? ''),
+			'action' => is_scalar($group['action'] ?? NULL) ? (string) $group['action'] : '',
+			'invert' => pfb_dnsbl_toggle_enabled($group['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($group['autoaddrnot_out'] ?? ''),
+			'rows'   => $listed(is_array($group['row'] ?? NULL) ? $group['row'] : []),
+		];
+	}
+	$after = [$rowid => [
+		'name'   => $strip($name),
+		'action' => $action,
+		'invert' => $invert,
+		'rows'   => $listed($rows),
+	]] + $before;
+
+	return array_values(array_diff_key($pairs($after), $pairs($before)));
+}
+
+/**
  * pfb_custom_list_entry_errors — what pfb_custom_list_header_errors() returns for the stored group $rowid saved with a
  * Custom List, its name and Headers unchanged: the Alerts page adds entries to a Custom List itself (issue #5519).
  *

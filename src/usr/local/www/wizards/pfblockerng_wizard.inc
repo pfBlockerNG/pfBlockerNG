@@ -167,7 +167,7 @@ function step3_submitphpaction() {
 	// must still be valid. The check runs before the Back button leaves too: wizard.php has already stored the step's bound
 	// fields, so a value that is not a port would otherwise be kept and written at Finish. wizard.php writes nothing when
 	// there are input errors; clearing a refused value only keeps it out of the form shown again.
-	// #6255: an IPv6 VIP with no IPv4 VIP is refused the same way, before Back leaves with it stored.
+	// issue #6255: an IPv6 VIP with no IPv4 VIP is refused the same way, before Back leaves with it stored.
 	$pfb_auto = (isset($_POST['pfb_dnsvip_auto']) && $_POST['pfb_dnsvip_auto'] == 'on');
 	if ($_POST) {
 		$pfb_port_bad = FALSE;
@@ -217,7 +217,7 @@ function step4_submitphpaction() {
 
 	pfb_wizard_skip_check();
 
-	// #6255: the DNSBL step's fields are already stored. Refuse an IPv6 VIP alone before the reset.
+	// issue #6255: the DNSBL step's fields are already stored. Refuse an IPv6 VIP alone before the reset.
 	$pfb_vip_error = pfb_wizard_ipv6_vip_alone_error(
 		(pfb_cfg_toggle_read(config_get_path('pfblockerng_wizard/step3/pfb_dnsvip_auto')) === PfbToggle::On),
 		config_get_path('pfblockerng_wizard/step3/pfb_dnsvip4'),
