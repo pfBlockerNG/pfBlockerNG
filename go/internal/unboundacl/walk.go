@@ -138,8 +138,8 @@ func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]pla
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
 // Refresh reloads instead of trusting a torn read. A permission error keeps the stat taken before Open, so it is
-// retried only once that stat changes. No plain file (or /dev/null), or a walk over maxACLBytes, is an error too; any
-// other is one Unbound would not start on either.
+// retried only once that stat changes. A file neither plain nor /dev/null, or a walk over maxACLBytes, is an
+// error too; any other is one Unbound would not start on either.
 func (w *confWalker) file(path string, depth int) error {
 	if depth > maxACLDepth {
 		return fmt.Errorf("%s: includes nest more than %d deep", path, maxACLDepth)

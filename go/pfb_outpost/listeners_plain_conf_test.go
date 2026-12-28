@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,5 +119,42 @@ func TestAConfigThatCannotBeReadIsNotTakenForOneWithoutTheClause(t *testing.T) {
 				t.Errorf("a config without the clause: Unbound calls %v, want one more move", got)
 			}
 		})
+	}
+}
+
+// An error of the open or the read itself may pass with the file unchanged, so that one config is judged again; a socket gives one.
+func TestAConfigWhoseReadFailsIsJudgedAgain(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+	l := newTestListeners(t, p)
+	var log strings.Builder
+	l.logf = func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
+	dir, err := os.MkdirTemp("", "conf") // a socket's path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	conf := filepath.Join(dir, "unbound.conf")
+	if err := os.WriteFile(conf, []byte(movedConf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l.follow(conf)
+	askHeld(t, l, link.ListenersUp)
+	if err := os.Remove(conf); err != nil {
+		t.Fatal(err)
+	}
+	socket, err := net.Listen("unix", conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+
+	l.recheck()
+	l.recheck()
+
+	if n := strings.Count(log.String(), "cannot be read"); n != 2 {
+		t.Errorf("judged %d times in two checks, want both; log:\n%s", n, log.String())
+	}
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound"}) {
+		t.Errorf("Unbound calls %v, want none for a config that cannot be read", got)
 	}
 }
