@@ -285,7 +285,7 @@ def test_adr62_bracketed_ipv6_dnsblip_vs_adblock_marker(deployed_vm: SmokeVM, cl
             f"the '[Adblock Plus 2.0]' header line leaked into pfB_DNSBLIP_v6 as a member: {v6_members}"
         )
 
-        # Delta D6 (ADR §2, PR #1107 review): an ||<IPv4>^ anchor collects into the DNSBLIP v4 alias.
+        # Delta D6 (ADR §2): an ||<IPv4>^ anchor collects into the DNSBLIP v4 alias.
         v4_members = h.pfctl_table_members(deployed_vm, "pfB_DNSBLIP_v4")
         assert h.member_present(v4_members, ipv4_anchor), (
             f"ABP IP anchor ||{ipv4_anchor}^ not collected into pfB_DNSBLIP_v4 (delta D6): {v4_members}"

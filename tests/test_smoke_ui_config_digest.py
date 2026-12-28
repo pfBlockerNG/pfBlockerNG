@@ -359,13 +359,12 @@ def test_restore_php_eval_failure_raises_and_skips_apply_filter_sync(
 # ui-tests.yml `ui` job budget (issue #1689: two sampled cancellations at
 # 30m18s/30m19s on the functional/plus-26.03 live-VM leg; identical commit
 # passed on rerun in 20m04s). Pins the budget high enough to cover the
-# observed leg, matching smoke-single.yml's live-VM precedent (45).
+# observed leg.
 # --------------------------------------------------------------------------- #
 
 
 def test_ui_job_budget_covers_live_vm_leg() -> None:
-    """The `ui` job's ``timeout-minutes`` must be >= 45 -- the live-VM budget
-    smoke-single.yml already uses -- so a slow-but-healthy leg (setup alone ran
+    """The `ui` job's ``timeout-minutes`` must be >= 45, so a slow-but-healthy leg (setup alone ran
     ~23 of the observed 20m04s pass) isn't cancelled mid-run."""
     workflow = (_REPO_ROOT / ".github/workflows/ui-tests.yml").read_text(encoding="utf-8")
     ui_job = extract_job(workflow, "ui")
@@ -376,6 +375,4 @@ def test_ui_job_budget_covers_live_vm_leg() -> None:
     assert re.fullmatch(r"-?\d+", raw), f"expected an int timeout-minutes value, got {raw!r} (YAML wiring bug)"
     budget = int(raw)
 
-    assert budget >= 45, (
-        f"expected the `ui` job's timeout-minutes >= 45 (smoke-single.yml's live-VM budget), got {budget}"
-    )
+    assert budget >= 45, f"expected the `ui` job's timeout-minutes >= 45, got {budget}"

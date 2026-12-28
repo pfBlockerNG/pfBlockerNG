@@ -2221,7 +2221,7 @@ def test_dnsbl_adv_inbound_proto_any_guard(
 # Update page Cron Status
 #
 # Issue #2308's ledger tests (a Run Now leaves the PHP tick's cron.last_run alone) are gone with the PHP schedule
-# state (issue #3941): Core records scheduled outcomes, and tests/smoke/test_core_update.py holds the same boundary
+# state (issue #3941): Core records scheduled outcomes, and tests/smoke/test_core_update.py holds its rule
 # (a manual Update moves the schedule's lastRun only when it checks the feeds).
 # ---------------------------------------------------------------------------
 

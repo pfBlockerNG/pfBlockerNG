@@ -4,7 +4,7 @@ A client dials ``||0xC0000204^``, ``0xc6.0x33.0x64.0x9`` and ``203.0.28942`` as 
 address it decodes under WHATWG URL rules (192.0.2.4, 198.51.100.9, 203.0.113.14). With
 DNSBL IP enabled, pfBlockerNG collects each one into ``pfB_DNSBLIP_v4``:
 ``pfb_dnsbl_abp_extract_ip()`` decodes ``||`` anchors, and Core's feed parser (``go/pfb_core/feedparse``)
-decodes plain lines. An ABP ``||ip:port^`` or empty-scheme ``://ip:port^`` anchor drops the port, a
+decodes plain lines. An ABP ``||ip:port^`` anchor or an empty-scheme ``://ip:port^`` line drops the port, a
 ``||net/mask^`` anchor is collected as a range, and padded octets are read as decimal, as on the
 plain path; a bad mask is a parse error. The anchors and the plain lines come from two feeds: an
 Adblock feed's addresses come only from its Adblock rules (issue #4272). None of them is staged for

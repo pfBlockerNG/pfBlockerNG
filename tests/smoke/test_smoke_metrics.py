@@ -620,10 +620,10 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
     names = [h.unique_domain(f"metric-{transport}") for _, transport, _, _ in cases]
     recreated = h.unique_domain("metric-recreated")
     native = h.unique_domain("metric-native")
-    held = h.unique_domain("metric-held")
+    dropped = h.unique_domain("metric-dropped")
     released = h.unique_domain("metric-released")
     feeds = [[names[i] for i, case in enumerate(cases) if case[0] == group] for group in (0, 1)]
-    feeds[0].extend([recreated, native, held])
+    feeds[0].extend([recreated, native, dropped])
     feeds[1].append(released)
     specs = [
         h.DnsblCase(
@@ -732,7 +732,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             h.wait_pfb_dns_swap(vm, since=since)
             status = h.core_call(vm, "GetDNSStatus")["body"]
             assert status["snapshot"] == "served", f"pfB-DNS does not serve the failed apply's lists: {status}"
-            answer, raw = _ask(gw.client, "udp", held)
+            answer, raw = _ask(gw.client, "udp", dropped)
             assert answer.rcode == "NOERROR" and answer.records and not h.is_null_ip(answer), (
                 f"a failed statistics save must not hold the new lists back: {answer}\n{raw}"
             )

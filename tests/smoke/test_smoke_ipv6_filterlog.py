@@ -96,7 +96,7 @@ def _connect_victim(client_vm: SmokeVM) -> None:
 def _wait_victim_rows(vm: SmokeVM, client_vm: SmokeVM, case: h.IpCase, src: str) -> list[list[str]]:
     """The victim's ip_block.log rows, once Core has written one.
 
-    civm connects again until then: now and then its first packets never reach pf (issue #5349).
+    civm connects again until then: now and then pf logs none of its first packets (cause unknown, issue #5349).
     """
     rows: list[list[str]] = []
 

@@ -3,8 +3,9 @@
 * ``StartUpdate`` starts a manual Update: Core runs the Outpost's Update program, ``GetUpdate`` shows its log (the
   cursor is the opaque string ``next``) and ends ``running: false`` with the result ``success``;
 * a second ``StartUpdate`` while one runs is ``conflict`` (409), and the one running is the first;
-* a manual Update (what Run Now starts) moves the schedule's ``lastRun`` only when it asked the feeds' sources: it is
-  the last successful check, whatever started the Update (issue #5886);
+* a manual Update (what Run Now starts) moves the schedule's ``lastRun`` only when it checked the feeds' sources: it is
+  the later of the last successful check, whatever started the Update (issue #5886), and the last completed scheduled
+  run;
 * the maintenance does not write the PHP scheduler's state file: Core owns the schedule, and ``GetSchedule`` shows
   the feed group the box has.
 
