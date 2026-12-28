@@ -1,6 +1,7 @@
 """A feed that cannot be used, on a live pfSense: keep the last good list.
 
 A list over Firewall Maximum Table Entries: see test_ip_list_over_the_table_limit_keeps_the_last_good_list.
+Rules that pf does not load: see test_addresses_stay_blocked_while_pf_does_not_load_the_new_rules.
 
 Scenario, a feed that fails past the Download Failure Threshold:
   Given an IPv4 Deny feed published by a full pass, a Download Failure Threshold of 1,
@@ -203,3 +204,64 @@ def test_ip_list_over_the_table_limit_with_aggregation_and_suppression(deployed_
         h.set_ip_suppression(vm, enabled=False)
         h.inject_ip_lists(vm, [])
         vm.ssh(f"rm -f {h.PFB_DBDIR}/{FEED} {UPDATE_FLAG}")
+
+
+def test_addresses_stay_blocked_while_pf_does_not_load_the_new_rules(deployed_vm: SmokeVM) -> None:
+    """issue #5727: a table that the rules pf uses block with stays, until pf has loaded the new rules.
+
+    Given a Deny list and a Permit list in their pf tables,
+    and a firewall rule that pf cannot read, so every filter reload is refused and pf keeps the rules it has,
+    When the Deny list is renamed and the Permit list removed, and the next Update adds one more list,
+    Then the address is in the table of the old name after each Update, and the table of the Permit list is gone,
+    And once pf loads the rules again, the address is in the table of the new name and the old table is gone.
+    """
+    vm = deployed_vm
+    address = "198.51.100.21"
+
+    def case(name: str, only: str, action: str = "Deny_Both") -> h.IpCase:
+        feed = h.write_local_feed(vm, f"smk{name}.txt", f"{only}\n")
+        return h.IpCase(aliasname=f"smk{name}", header=f"smk{name}", feed_url=feed, action=action)
+
+    old, new, extra = case("old", address), case("new", address), case("extra", "198.51.100.24")
+    allowed = case("allowed", "198.51.100.25", "Permit_Outbound")
+
+    def update(*lists: h.IpCase) -> list[str]:
+        """An Update and the filter reload to its end; the tables of loaded rules that hold the address."""
+        h.inject_ip_lists(vm, list(lists))
+        h.reload(vm, "update")
+        h.apply_filter_sync(vm)
+        tables = h.pfctl_tables(vm)
+        loaded = [c.alias for c in (old, new) if c.alias in tables and h.pfctl_rule_has_alias(vm, c.alias)]
+        return [name for name in loaded if h.member_present(h.pfctl_table_members(vm, name), address)]
+
+    def unreadable_rule(add: bool) -> None:
+        rule = (
+            "array('type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet', 'descr' => 'smk unreadable', "
+            "'max' => 'abc', 'tracker' => '1700005727', 'source' => array('any' => ''), "
+            "'destination' => array('address' => '198.51.100.250'))"
+        )
+        body = "$rules = array_values(array_filter(config_get_path('filter/rule', []), "
+        body += "fn($r) => ($r['descr'] ?? '') !== 'smk unreadable')); " + (f"$rules[] = {rule}; " if add else "")
+        done = h.php_eval(vm, f"{body} config_set_path('filter/rule', $rules); write_config('smoke'); echo 'OK';")
+        assert done.returncode == 0 and "OK" in done.stdout, done.stderr
+
+    try:
+        assert update(old, allowed) == [old.alias], "precondition: the list is loaded"
+        assert allowed.alias in h.pfctl_tables(vm), "precondition: the Permit list is loaded"
+
+        unreadable_rule(add=True)
+        assert update(new) == [old.alias], "the list has a new name, and pf still blocks with the old table"
+        assert update(new, extra) == [old.alias], "the next Update adds a list, and pf still blocks with the old table"
+        assert not h.pfctl_rule_has_alias(vm, new.alias), "precondition: pf did not load the new rules"
+        gone = allowed.alias not in h.pfctl_tables(vm) or h.pfctl_table_members(vm, allowed.alias) == []
+        assert gone, "a removed Permit list lets nothing through any more"
+
+        unreadable_rule(add=False)
+        assert update(new, extra) == [new.alias], "pf loaded the rules: the table of the new name blocks"
+        assert old.alias not in h.pfctl_tables(vm), "the old table goes with its rules"
+    finally:
+        unreadable_rule(add=False)
+        h.inject_ip_lists(vm, [])
+        h.reload(vm, "update")
+        h.apply_filter_sync(vm)
+        vm.ssh("rm -f " + " ".join(f"{h.PFB_DBDIR}/smk{name}.txt" for name in ("old", "new", "extra", "allowed")))
