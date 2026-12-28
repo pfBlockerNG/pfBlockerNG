@@ -157,11 +157,8 @@ pfb_archive_extract() {
 aliastables() {
 	pfb_ensure_mfs
 	if [ "${USE_MFS_TMPVAR}" -gt 0 ] || [ "${DISK_TYPE}" = 'md' ]; then
-		if [ ! -d '/var/unbound' ]; then
-			mkdir '/var/unbound'
-			chown -f unbound:unbound /var/unbound
-			chgrp -f unbound /var/unbound
-		fi
+		# With pfB-DNS off no other boot command takes Unbound's folder over
+		dnsbl_cache stage
 		# issue #4450: an archive an older package wrote holds the due ledger in 4.0's database folder, root's now with Core's
 		# subfolder in it; root writes no member under either (overridable for tests)
 		pfb_archive_extract "${aliasarchive}" --exclude "${pfbcoretree:-/var/db/pfblockerng/}*"
@@ -177,8 +174,8 @@ aliastables() {
 #              staged that nothing reads any more) and __pycache__, keeping the module and its mount hook while unbound.conf still names it
 #              (dnsbl_cache_keeps, which restages the hook from /usr/local); runs during the DNSBL pass and on
 #              restore, never during save
-#   teardown = remove the RETIRED set, keeping the module and its mount hook the same way; the Resolver hook goes with pfB-DNS,
-#              not with DNSBL (pfb_dns_resolver_hook_set())
+#   teardown = take the chroot over as stage does and remove the RETIRED set, keeping the module and its mount hook the same way; the Resolver hook stays
+#              until the package goes (pfb_dns_proxy_deinstall())
 #   retire   = drop the RETIRED set as stage does (with the chroot mounts of the dropped mount hook, #3917), nothing else;
 #              the DNSBL pass runs it once Unbound has started from the conf the pass wrote (or the one a failed start
 #              rolled back to), so the module leaves on that pass (#3896)
@@ -233,14 +230,69 @@ dnsbl_cache() {
 		done
 	}
 
+	# Put a copy of file $1 at $2: a new file of root's, renamed into place, so nothing reads half of it and nothing Unbound's
+	# user linked there or holds open is written.
+	dnsbl_cache_put() {
+		_new="$(mktemp "${2}.XXXXXX")" || return
+		if cat "${1}" > "${_new}" && chmod 0644 "${_new}"; then
+			# mv would move the file into a folder, or a link to one, of that name
+			if [ -L "${2}" ] || [ -d "${2}" ]; then rm -rf "${2}"; fi
+			mv -f "${_new}" "${2}" && return
+		fi
+		rm -f "${_new}"
+		return 1
+	}
+
+	# Whether $1 is a regular file of root's.
+	dnsbl_cache_roots() {
+		[ -n "$(find "${1}" -prune -type f -user "${pfbowner:-0}" 2>/dev/null)" ]
+	}
+
+	# pfSense and Unbound's start read files of the chroot as root, and Unbound's user writes there too (root.key): the folder
+	# is root's with the sticky bit, so that user makes files and replaces its own, never root's. A name root trusts must
+	# therefore always be taken, by root. pfSense makes the folder that user's, and an earlier version unbound.conf.
+	dnsbl_cache_own() {
+		mkdir -p "${pfbchroot}"
+		chown -f root:unbound "${pfbchroot}"
+		chmod 1775 "${pfbchroot}"
+		# The moved Resolver's access lists (pfb_core_include.inc): only root writes here. chown -h follows no link
+		_d="${pfbchroot}/pfb"
+		chown -hf root:unbound "${_d}"
+		if [ -d "${_d}" ] && [ ! -L "${_d}" ]; then
+			chmod 0755 "${_d}"
+		else
+			rm -f "${_d}"
+			mkdir -m 0755 "${_d}"
+		fi
+		# root renames, copies and reads these three there: nothing Unbound's user left at their names stays
+		for _f in unbound.tmp unbound.bk pfb_dnsbl.reload; do
+			dnsbl_cache_roots "${_d}/${_f}" || rm -rf "${_d:?}/${_f}"
+		done
+		# pfSense's kea2unbound writes the DHCP leases here as root, through any link it finds, and unbound.conf includes them
+		_d="${pfbchroot}/leases"
+		if [ -z "$(find "${_d}" -prune -type d -user "${pfbowner:-0}" 2>/dev/null)" ]; then
+			rm -rf "${_d}"
+			# a folder Unbound's user made in between stays that user's, and the next stage replaces it
+			mkdir -m 0750 "${_d}" && chown -hf root:unbound "${_d}"
+		fi
+		_f="${pfbchroot}/unbound.conf"
+		if [ -L "${_f}" ] || { [ -e "${_f}" ] && [ ! -f "${_f}" ]; }; then
+			rm -rf "${_f}" # a pipe would hold up root's read of it
+		elif [ -f "${_f}" ] && ! dnsbl_cache_roots "${_f}"; then
+			dnsbl_cache_put "${_f}" "${_f}"
+		fi
+		# pfSense runs <python_script>_include.inc as root, also when the Resolver names no script: an empty one holds that name
+		_f="${pfbchroot}/_include.inc"
+		dnsbl_cache_roots "${_f}" || dnsbl_cache_put /dev/null "${_f}"
+	}
+
 	# The retired files, each kept by dnsbl_cache_keeps.
 	dnsbl_cache_retire() {
 		for _f in ${PFB_PY_RETIRED}; do
 			if dnsbl_cache_keeps "${_f}"; then
 				# The package still ships the mount hook: restage its current copy for the kept module.
 				if [ "${_f}" = 'pfb_unbound_include.inc' ] && [ -f "${pfbpkgdir}/${_f}" ]; then
-					cp -f "${pfbpkgdir}/${_f}" "${pfbchroot}/${_f}"
-					chown -f unbound:unbound "${pfbchroot}/${_f}"
+					dnsbl_cache_put "${pfbpkgdir}/${_f}" "${pfbchroot}/${_f}"
 				fi
 				continue
 			fi
@@ -250,22 +302,22 @@ dnsbl_cache() {
 	}
 
 	dnsbl_cache_stage() {
-		mkdir -p "${pfbchroot}"
-		chown -f unbound:unbound "${pfbchroot}"
+		dnsbl_cache_own
 		# The nullfs/devfs mount-point dirs pfb_python_mount expects (fresh-MFS safety).
 		for _d in lib dev var/log/pfblockerng usr/local/share/GeoIP; do
 			mkdir -p "${pfbchroot}/${_d}"
 		done
-		# Renamed into place: pfSense never loads half a hook
 		_hook='pfb_core_include.inc'
-		if [ -f "${pfbpkgdir}/${_hook}" ] && ! cmp -s "${pfbpkgdir}/${_hook}" "${pfbchroot}/${_hook}"; then
-			cp -f "${pfbpkgdir}/${_hook}" "${pfbchroot}/${_hook}.$$" && mv -f "${pfbchroot}/${_hook}.$$" "${pfbchroot}/${_hook}"
+		if [ -f "${pfbpkgdir}/${_hook}" ] &&
+			! { dnsbl_cache_roots "${pfbchroot}/${_hook}" && cmp -s "${pfbpkgdir}/${_hook}" "${pfbchroot}/${_hook}"; }; then
+			dnsbl_cache_put "${pfbpkgdir}/${_hook}" "${pfbchroot}/${_hook}"
 		fi
 		dnsbl_cache_retire
 		# Python's bytecode cache of the retired modules; nothing in the chroot imports any more.
 		rm -rf "${pfbchroot}/__pycache__"
 	}
 	dnsbl_cache_teardown() {
+		dnsbl_cache_own
 		for _f in ${PFB_PY_RETIRED}; do
 			dnsbl_cache_keeps "${_f}" && continue
 			rm -f "${pfbchroot}/${_f}"

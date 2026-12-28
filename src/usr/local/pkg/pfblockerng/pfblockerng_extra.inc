@@ -7072,7 +7072,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		[$mode, $update, $python] = ($seams['dns'] ?? 'pfb_apply_dns')();
 		// as the pass: an accounting retry another process recorded, once this apply's accounting succeeded, reloads the
 		// Resolver whatever the DNS step reports; a failed publication or statistics step does not
-		$retry = @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting';
+		$retry = @file_get_contents(pfb_dnsbl_retry_file()) === 'accounting';
 		// shortcut: a stored temporary unlock alone does not reload the Resolver (a reload for another reason re-locks it, as the pass does), upgrade when #4036 question 3 decides the unlock handling
 		$reload = pfb_dnsbl_reload_needed(!empty($pfb['dnsbl_publish_failed']), $retry && $reconciled, $update, $python, FALSE, FALSE);
 		if ($reload) {
@@ -7081,10 +7081,10 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			// no RAM-disk archive here: pfB-DNS writes its Core cache on its own poll, so only its stop archives it (#3977)
 		}
 		if ($retry && $hasBody && empty($pfb['dnsbl_publish_failed']) && ($mode === 'disabled' || ($reconciled && pfb_dnsbl_converged()))) {
-			unlink_if_exists("{$pfb['dnsbl_file']}.reload");
+			unlink_if_exists(pfb_dnsbl_retry_file());
 		}
 		// as the pass: a failed accounting, or an accounting retry that is still recorded, keeps the changes pending
-		if (!empty($pfb['dnsbl_accounting_failed']) || ($hasBody && @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting')) {
+		if (!empty($pfb['dnsbl_accounting_failed']) || ($hasBody && @file_get_contents(pfb_dnsbl_retry_file()) === 'accounting')) {
 			$accounting = FALSE;
 		}
 		$report['dnsblChanged'] = $reload || $update || $python || in_array(TRUE, array_column($request['dnsbl']['groups'] ?? [], 'changed'), TRUE);

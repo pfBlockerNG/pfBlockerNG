@@ -169,3 +169,28 @@ Describe 'pfblockerng.sh aliastables: mfs state prefers the exported environment
 		The output should equal 'mfs=0|reads=0'
 	End
 End
+
+Describe 'pfblockerng.sh aliastables: the folder of Unbound on a RAM disk'
+	BeforeAll 'pfb_source'
+
+	made() {
+		pfbchroot="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbram.XXXXXX")/unbound"
+		# shellcheck disable=SC2034  # read by aliastables
+		USE_MFS_TMPVAR=1
+		pfb_ensure_mfs() { :; }
+		pfb_archive_extract() { :; }
+		aliastables 2>/dev/null
+		find "${pfbchroot}" -prune -type d -perm 1775 | wc -l | tr -d ' '
+		for _n in pfb leases _include.inc; do [ -e "${pfbchroot}/${_n}" ] && echo "${_n}"; done
+		rm -rf "${pfbchroot%/unbound}"
+	}
+
+	# Taken over whole from the start: the folder alone would leave the names root trusts free, and look taken over to pfB-DNS's start.
+	It "is made root's, with the names root trusts"
+		When call made
+		The output should equal '1
+pfb
+leases
+_include.inc'
+	End
+End

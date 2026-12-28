@@ -225,6 +225,24 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame($before, $this->startAttempts());
 	}
 
+	public function testADataUpdateWithAPatchOfUnboundConfStagedRestarts(): void
+	{
+		// Given a data update that could take the fast path, but for a patch of unbound.conf that is still to go live
+		$this->setProxyMode();
+		$this->seedSwapFixture();
+		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
+		pfb_test_core_hosts_dns(TRUE);
+		@mkdir("{$this->dir}/pfb");
+		file_put_contents("{$this->dir}/pfb/unbound.tmp", "server:\n");
+		$seen = [];
+		$this->observeServiceCalls($seen);
+		$before = $this->startAttempts();
+
+		pfb_reload_unbound('enabled', FALSE, TRUE);
+
+		$this->assertGreaterThan($before, $this->startAttempts(), 'Unbound starts again, from the patched conf');
+	}
+
 	public function testAnUpdateThatRestartsUnboundLogsNoMountsAndNeverCallsDnsblPython(): void
 	{
 		// Given an Update whose DNSBL config changed: the restart path (issue #3850)

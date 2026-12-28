@@ -33,7 +33,7 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb'] ?? NULL, $GLOBALS['pfb_test_interface_ip'] ?? NULL,
 			$GLOBALS['pfb_test_service_running'] ?? NULL];
 		$this->dir = sys_get_temp_dir() . '/pfb_takeover_' . bin2hex(random_bytes(8));
-		$this->assertTrue(mkdir($this->dir, 0700));
+		$this->assertTrue(mkdir("{$this->dir}/pfb", 0700, TRUE));
 		// the hook's and the settings job's process: paths only, none of the toggles pfb_global() reads
 		$GLOBALS['pfb'] = array_diff_key(array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir, 'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err", 'core_settings_failed' => "{$this->dir}/core_settings_failed"]),
@@ -66,7 +66,7 @@ final class DnsResolverTakeoverTest extends TestCase
 	protected function tearDown(): void
 	{
 		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_service_running']] = $this->saved;
-		unset($GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_unbound_configure_calls'], $GLOBALS['pfb_test_unbound_configure_hook'], $GLOBALS['pfb_test_booting']);
+		unset($GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_unbound_configure_calls'], $GLOBALS['pfb_test_unbound_configure_hook'], $GLOBALS['pfb_test_booting']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -108,7 +108,7 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertSame([], $this->notices());
 	}
 
-	public function testTheHookIsStagedWhilePfbDnsIsWantedAndGoesWithIt(): void
+	public function testTheHookIsNamedWhilePfbDnsIsWantedAndItsFileStaysUntilTheRemoval(): void
 	{
 		// Given pfB-DNS on and DNSBL off
 		config_set_path('unbound/python_script', '');
@@ -118,11 +118,30 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertSame('pfb_core', config_get_path('unbound/python_script'));
 		$this->assertFileEquals(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfb_core_include.inc', $hook);
 
-		// When pfB-DNS is turned off, then neither the name nor the file is left
+		// When pfB-DNS is turned off, then the name goes; the file stays, so that no other user's file waits there for the next turn
 		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
 		$this->assertTrue(pfb_dns_resolver_hook_set());
 		$this->assertSame('', config_get_path('unbound/python_script'));
+		$this->assertFileExists($hook);
+
+		// And the package's removal takes it away
+		$GLOBALS['pfb']['dns_proxy_cert'] = "{$this->dir}/tls.pem";
+		$this->assertTrue(pfb_dns_proxy_deinstall());
 		$this->assertFileDoesNotExist($hook);
+	}
+
+	/** pfSense runs the staged hook as root: one with the right content that is not root's own file could change afterwards. */
+	public function testAHookThatIsNotRootsOwnFileIsReplacedEvenWithTheRightContent(): void
+	{
+		$source = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfb_core_include.inc';
+		$hook = "{$this->dir}/pfb_core_include.inc";
+		copy($source, "{$this->dir}/planted");
+		symlink("{$this->dir}/planted", $hook);
+
+		pfb_dns_resolver_hook_stage();
+
+		$this->assertFalse(is_link($hook));
+		$this->assertFileEquals($source, $hook);
 	}
 
 	public function testARefusalAtBootKeepsUnboundOnItsPortAndTellsTheAdminWithoutWaitingForAMailServer(): void
@@ -533,5 +552,23 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertNull(config_get_path('unbound/python_script'));
 		$run(FALSE);
 		$this->assertSame('pfb_core', config_get_path('unbound/python_script'));
+	}
+
+	/**
+	 * config.xml still names the hook when its write failed: pfSense would run what Unbound's user puts at a free name of it. The hook itself
+	 * may not stay: config.xml still has pfB-DNS on, so the regeneration that gives Unbound its port back would move it aside again.
+	 */
+	public function testARemovalThatCannotUnnameTheHookLeavesAnEmptyFileThere(): void
+	{
+		$GLOBALS['pfb']['dns_proxy_cert'] = "{$this->dir}/tls.pem";
+		pfb_dns_resolver_hook_set();
+		$hook = "{$this->dir}/pfb_core_include.inc";
+		$this->assertFileExists($hook);
+		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+
+		$this->assertTrue(pfb_dns_proxy_deinstall());
+
+		$this->assertSame('', @file_get_contents($hook));
 	}
 }
