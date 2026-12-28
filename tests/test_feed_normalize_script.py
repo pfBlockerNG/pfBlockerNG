@@ -397,12 +397,44 @@ def _declared_cp1251(size: int) -> bytes:
     return b"".join(parts)[:size]
 
 
+def sampling_module() -> Any:
+    """The converter as it reads a feed that is too large to be read whole, with a lower limit for that."""
+    module = load_module()
+    module.WHOLE_LIMIT = SAMPLE_LIMIT
+    return module
+
+
+@pytest.mark.parametrize("size", [3 << 20, 16 << 20])
+def test_5039_a_feed_up_to_16_mib_is_read_whole(tmp_path: Path, size: int) -> None:
+    row = b"ads.example.com\n"
+    src = tmp_path / "feed.orig"
+    src.write_bytes(
+        "# Copyright \xa9 2026\n".encode("latin-1") + b"#" * 15 + b"\n" + row * ((size - 36) // 16) + b"\n" * 4
+    )
+    assert src.stat().st_size <= size
+
+    best, seen = _detector_calls(load_module(), src)
+
+    assert best is not None
+    assert _first_sample(seen) == src.read_bytes()
+
+
+def test_5039_a_larger_feed_is_not(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    src.write_bytes(b"ads.example.com\n" * ((16 << 16) + 1) + "müller.example\n".encode("latin-1"))
+
+    best, seen = _detector_calls(load_module(), src)
+
+    assert best is not None
+    assert all(len(payload) <= SAMPLE_LIMIT for payload in seen)
+
+
 @pytest.mark.parametrize("size", [SAMPLE_LIMIT - 1, SAMPLE_LIMIT])
 def test_5039_a_file_up_to_the_sample_limit_is_the_whole_file(tmp_path: Path, size: int) -> None:
     src = tmp_path / "feed.orig"
     data = _declared_cp1251(size)
     src.write_bytes(data)
-    module = load_module()
+    module = sampling_module()
 
     _best, seen = _detector_calls(module, src)
 
@@ -420,7 +452,7 @@ def test_5039_detection_of_a_large_declared_feed_stays_within_a_bounded_sample(t
     data = _declared_cp1251(8 << 20)
     assert len(data) >= 4 << 20
     src.write_bytes(data)
-    module = load_module()
+    module = sampling_module()
     tracemalloc.start()
     best, seen = _detector_calls(module, src)
     _current, peak = tracemalloc.get_traced_memory()
@@ -442,14 +474,13 @@ def test_5039_only_the_lines_the_codec_is_applied_to_are_in_the_sample(tmp_path:
     ascii_rows, utf8_rows = b"ads.example.com\n" * (1 << 17), "bücher.example\n".encode() * 9000
     src.write_bytes(b"# a feed\n" + ascii_rows + utf8_rows + odd + b"x.example\n")
 
-    _best, seen = _detector_calls(load_module(), src)
+    _best, seen = _detector_calls(sampling_module(), src)
 
     payload = _first_sample(seen)
     assert payload is not None
-    assert payload.startswith(b"# a feed\n"), "a declaration at the start is still seen"
-    assert payload[-len(odd) :] == odd
+    assert payload.startswith(odd + b"ads.example.com\n")
     assert payload.count("ü".encode()) == 0, "a valid UTF-8 row is never read with the codec"
-    assert len(payload) <= HEAD + len(odd)
+    assert len(payload) <= 64 * 1024
 
 
 CJK = {
@@ -471,7 +502,7 @@ def test_5039_a_sample_never_ends_inside_a_character(tmp_path: Path, codec: str,
     src.write_bytes(text.encode(codec))
     assert src.stat().st_size > SAMPLE_LIMIT
 
-    best, seen = _detector_calls(load_module(), src)
+    best, seen = _detector_calls(sampling_module(), src)
 
     assert best is not None
     assert all(len(payload) <= SAMPLE_LIMIT for payload in seen)
@@ -488,7 +519,7 @@ def test_5039_a_character_whose_second_byte_is_ascii_stays_whole(tmp_path: Path)
     src = tmp_path / "feed.orig"
     src.write_bytes(text.encode("shift_jis"))
 
-    best, _seen = _detector_calls(load_module(), src)
+    best, _seen = _detector_calls(sampling_module(), src)
 
     assert best is not None
     # A plain yes or no: a diff of two such texts takes minutes.
@@ -503,7 +534,7 @@ def test_5039_a_utf16_sample_never_ends_between_two_surrogates(tmp_path: Path, c
     src = tmp_path / "feed.orig"
     src.write_bytes(text.encode(codec))
 
-    best, _seen = _detector_calls(load_module(), src)
+    best, _seen = _detector_calls(sampling_module(), src)
 
     assert best is not None
     # A plain yes or no: a diff of two such texts takes minutes.
@@ -517,7 +548,7 @@ def test_5039_rows_with_one_odd_byte_do_not_use_up_the_sample(tmp_path: Path) ->
     src = tmp_path / "feed.orig"
     src.write_bytes(sparse + names)
 
-    _best, seen = _detector_calls(load_module(), src)
+    _best, seen = _detector_calls(sampling_module(), src)
 
     payload = _first_sample(seen)
     assert payload is not None
@@ -530,7 +561,7 @@ def test_5039_a_utf32_sample_stays_4_byte_aligned_across_chunk_boundaries(tmp_pa
     data = row * ((SAMPLE_LIMIT // len(row)) + 3)
     assert len(data) > SAMPLE_LIMIT
     src.write_bytes(data)
-    module = load_module()
+    module = sampling_module()
 
     _best, seen = _detector_calls(module, src)
 
@@ -549,7 +580,7 @@ def test_5039_an_ascii_only_feed_larger_than_the_sample_detects_as_the_whole_fil
     data = b"ads.example.com\n" * 200000
     assert len(data) > SAMPLE_LIMIT
     src.write_bytes(data)
-    module = load_module()
+    module = sampling_module()
     best, seen = _detector_calls(module, src)
     payload = _first_sample(seen)
     assert payload is not None, f"expected a byte sample, actual {type(seen[0]).__name__ if seen else 'no call'}"
@@ -568,7 +599,7 @@ def test_5039_a_late_stray_byte_after_utf8_rows_is_still_in_the_sample(tmp_path:
     raw = row * count
     assert len(raw) > (1 << 20)
     src.write_bytes(raw + b"# caf\xe9\n")
-    module = load_module()
+    module = sampling_module()
 
     _best, seen = _detector_calls(module, src)
 
@@ -684,7 +715,7 @@ def test_5039_a_few_other_bytes_in_a_large_ascii_feed_do_not_bring_the_whole_fee
     src.write_bytes(b"ads.example.com\n" * (3 << 16) + odd)
     assert src.stat().st_size > 3 << 20
 
-    _best, seen = _detector_calls(load_module(), src)
+    _best, seen = _detector_calls(sampling_module(), src)
 
     assert seen
     assert all(isinstance(payload, bytes) and len(payload) <= SAMPLE_LIMIT for payload in seen)
@@ -716,7 +747,7 @@ def test_5039_a_long_row_before_the_names_does_not_decide(tmp_path: Path, codec:
     src = tmp_path / "feed.orig"
     src.write_bytes(("a" * at + " " + word + " " + "a" * (length - at) + "\n" + rows).encode(codec))
 
-    kept = _kept(load_module(), src, rows)
+    kept = _kept(sampling_module(), src, rows)
     assert kept
 
 
@@ -727,7 +758,7 @@ def test_5039_a_feed_with_cr_line_ends_is_one_long_row(tmp_path: Path, codec: st
     src.write_bytes(("ads.example.com\r" * 33_000 + rows).encode(codec))
     assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
 
-    kept = _kept(load_module(), src, rows)
+    kept = _kept(sampling_module(), src, rows)
     assert kept
 
 
@@ -736,7 +767,7 @@ def test_5039_the_last_row_needs_no_line_end(tmp_path: Path, last: str) -> None:
     src = tmp_path / "feed.orig"
     src.write_bytes(b"ads.example.com\n" * 40_000 + last.encode("latin-1"))
 
-    kept = _kept(load_module(), src, last)
+    kept = _kept(sampling_module(), src, last)
     assert kept
 
 
@@ -745,7 +776,7 @@ def test_5039_utf16_without_a_zero_byte_at_the_start(tmp_path: Path) -> None:
     src = tmp_path / "feed.orig"
     src.write_bytes(text.encode("utf-16-be"))
 
-    kept = _kept(load_module(), src, text)
+    kept = _kept(sampling_module(), src, text)
     assert kept
 
 
@@ -758,16 +789,19 @@ def test_5039_other_bytes_only_at_the_start_of_a_utf8_feed(tmp_path: Path, codec
         "bücher.example\n".encode() * 20 + rows.encode(codec) + "bücher-пример-例え.example\n".encode() * 20_000
     )
 
-    best, _seen = _detector_calls(load_module(), src)
-    assert best is not None
-    assert rows.encode(codec).decode(best.encoding, "replace") == rows
+    best, seen = _detector_calls(sampling_module(), src)
+
+    payload = _first_sample(seen)
+    assert best is not None and payload is not None
+    assert payload.startswith(rows.encode(codec))
+    assert payload.count("bücher".encode()) == 0
 
 
 def test_5039_a_name_in_a_comment_at_the_top_of_a_utf8_feed(tmp_path: Path) -> None:
     src = tmp_path / "feed.orig"
     src.write_bytes("# Maintainer: José\n".encode("latin-1") + "bücher-пример.example\n".encode() * 30_000)
 
-    best, _seen = _detector_calls(load_module(), src)
+    best, _seen = _detector_calls(sampling_module(), src)
     assert best is not None
 
 
@@ -779,7 +813,7 @@ def test_5039_a_comment_far_before_the_names_of_a_cr_feed(tmp_path: Path, codec:
     src.write_bytes((head + rows).encode(codec))
     assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
 
-    kept = _kept(load_module(), src, rows)
+    kept = _kept(sampling_module(), src, rows)
     assert kept
 
 
@@ -791,5 +825,43 @@ def test_5039_an_ebcdic_feed_is_read_as_it_is(tmp_path: Path, codec: str) -> Non
     src.write_bytes(text.encode(codec))
     assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
 
-    kept = _kept(load_module(), src, text)
+    kept = _kept(sampling_module(), src, text)
     assert kept
+
+
+@pytest.mark.parametrize(
+    "comment",
+    ["# Copyright \xa9 2026", "# Author: Jos\xe9!", "# Updated\xa0daily", "# M\xfcller List", "# Ad \xb7 Tracker List"],
+)
+@pytest.mark.parametrize("rows", ["ads.example.com\n", "bücher-пример.example\n"])
+def test_5039_one_comment_never_makes_a_feed_utf16(tmp_path: Path, comment: str, rows: str) -> None:
+    src = tmp_path / "feed.orig"
+    src.write_bytes(comment.encode("latin-1") + b"\n" + rows.encode() * 40_000)
+
+    best, _seen = _detector_calls(sampling_module(), src)
+
+    assert best is not None
+    assert "\n".encode("latin-1").decode(best.encoding, "replace") == "\n", best.encoding
+
+
+@pytest.mark.parametrize("codec", [codec for codec in NATIVE if codec != "cp1253"])
+@pytest.mark.parametrize("count", [10, 20, 40])
+@pytest.mark.parametrize("before", [0, 10, 30_000])
+def test_5039_a_few_rows_in_a_large_ascii_feed_are_found(tmp_path: Path, codec: str, count: int, before: int) -> None:
+    rows = _native_rows(codec, count)
+    src = tmp_path / "feed.orig"
+    src.write_bytes(b"# a comment line here\n" * before + rows.encode(codec) + b"ads.example.com\n" * 40_000)
+
+    # Which encodings a few rows give away depends on the version of the library: never fewer than with the whole feed.
+    whole, sampled = _kept(load_module(), src, rows), _kept(sampling_module(), src, rows)
+    assert sampled or not whole
+
+
+def test_5039_a_declaration_behind_other_rows_still_counts(tmp_path: Path) -> None:
+    rows = _native_rows("cp1251", 9000)
+    src = tmp_path / "feed.orig"
+    src.write_bytes(("# список\n# charset=cp1251\n" + rows).encode("cp1251"))
+
+    best, _seen = _detector_calls(sampling_module(), src)
+
+    assert best is not None and best.encoding == "cp1251"

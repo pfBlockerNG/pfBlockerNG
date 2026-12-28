@@ -6,8 +6,8 @@ Usage:
 
 Runs only for files that already FAILED the iconv UTF-8 validity gate in
 pfb_feed_normalize_generate(); the caller never hands it valid UTF-8.
-Detection reads at most 512 KiB via charset_normalizer.from_bytes(): the first
-8 KiB, then the lines that are not valid UTF-8, which are the ones the codec is
+Detection gets a file of up to 16 MiB whole. Of a larger one it gets at most
+512 KiB: the lines that are not valid UTF-8, which are the ones the codec is
 applied to. A bounded prefix alone would detect a long ASCII header as ascii and
 lose every high byte. UTF-16/32 and EBCDIC have no such lines: there it is the
 start of the file.
@@ -48,9 +48,11 @@ from typing import BinaryIO
 
 ASCII = bytes(range(128))
 MAX_LINE = 1 << 20  # PFB_FEED_NORMALIZE_MAX_LINE in pfblockerng.inc
-SAMPLE_LIMIT = 512 * 1024  # issue #5039: detection must not grow with the feed
+WHOLE_LIMIT = 16 << 20  # issue #5039: detection takes about five times the size of what it is given
+SAMPLE_LIMIT = 512 * 1024
 HEAD = 8 * 1024
 LONG_LINE = 64 * 1024
+PLAIN_ROWS = b"ads.example.com\n" * (LONG_LINE // 16)
 _BREAKS = [bytes([n]) for n in range(0x30)]
 
 
@@ -90,19 +92,19 @@ def _is_utf8(line: bytes) -> bool:
 
 
 def _read_sample(src: str) -> bytes:
-    # What decode_lines() applies the codec to: the lines within the cap that are not valid UTF-8.
     with open(src, "rb") as fin:
-        start = fin.read(SAMPLE_LIMIT + 1)
-        if len(start) <= SAMPLE_LIMIT:
+        start = fin.read(WHOLE_LIMIT + 1)
+        if len(start) <= WHOLE_LIMIT:
             return start
-        start = start[:-1]
+        start = start[:SAMPLE_LIMIT]
         if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or start.count(0) * 64 >= len(start):
             return _whole_wide(start)
-        if not re.search(rb"[\r\n]", start) and re.search(rb"[\x15\x25]", start):  # EBCDIC, by its line ends
+        if b"\n" not in start and re.search(rb"[\x15\x25]", start):  # EBCDIC, by its line ends
             return _whole(start)
-        # The ASCII lines of the start stay too: a declaration is looked for there.
-        parts = [line for line in start[: start.rfind(b"\n", 0, HEAD) + 1].splitlines(True) if line.isascii()]
-        ascii_only = len(parts)
+        # The declaration first, then what decode_lines() applies the codec to: the lines within
+        # the cap that are not valid UTF-8.
+        lines = start[: start.rfind(b"\n", 0, HEAD) + 1].splitlines(True)
+        parts = [line for line in lines if line.isascii() and declares_codec(line)][:1]
         room = SAMPLE_LIMIT - sum(map(len, parts))
         fin.seek(0)
         for line in capped_lines(fin, [0]):
@@ -110,13 +112,14 @@ def _read_sample(src: str) -> bytes:
                 continue
             if len(line) > LONG_LINE:  # its words with other bytes; the rest of it tells nothing
                 words = [word for word in re.split(rb"[\x00-\x2f]+", line) if not word.isascii()]
-                line = _whole(b" ".join(words)[: room - 1]) + b"\n"
+                line = _whole(b" ".join(words)[: room - 1] + b" ")[:-1] + b"\n"
             if len(line) > room:
                 break
             parts.append(line)
             room -= len(line)
-    # No such line: only rows over the cap have other bytes, and those are dropped.
-    return b"".join(parts) if len(parts) > ascii_only else _whole(start)
+    # A few bytes alone can pass for UTF-16: among plain rows, as in the feed itself, they do not.
+    sample = b"".join(parts).rstrip(b"\n") + b"\n"
+    return sample + PLAIN_ROWS[: max(0, LONG_LINE - len(sample))]
 
 
 def detect(from_bytes, src: str):  # type: ignore[no-untyped-def]
