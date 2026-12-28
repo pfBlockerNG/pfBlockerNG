@@ -439,7 +439,7 @@ function pfb_outpost_disable_pass_run(): bool {
 		if ($dnsbl_changed) {
 			pfb_update_unbound($mode, $update, $python);
 		}
-		unlink_if_exists("{$pfb['dnsbl_file']}.reload");
+		unlink_if_exists(pfb_dnsbl_retry_file());
 
 		pfb_teardown_aggregate_aliases();
 		['changedAliases' => $alias_lists] = pfb_apply_objects($new_aliases, $new_aliases_list, [], $absorb);

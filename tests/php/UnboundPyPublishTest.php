@@ -77,6 +77,14 @@ final class UnboundPyPublishTest extends TestCase
 		$this->assertSame('NEW', file_get_contents($path));
 	}
 
+	/** Unbound's user reads the file through its group and never writes it. */
+	public function testAtomicWriteLeavesTheFileToItsWriterAlone(): void
+	{
+		$path = "{$this->tmp}/unbound.tmp";
+		$this->assertTrue(pfb_unbound_py_atomic_write($path, 'x'));
+		$this->assertSame(0640, fileperms($path) & 07777);
+	}
+
 	public function testAtomicWriteLeavesNoStagingTempBehind(): void
 	{
 		$path = "{$this->tmp}/manifest.json";

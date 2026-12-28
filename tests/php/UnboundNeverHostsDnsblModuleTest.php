@@ -43,7 +43,7 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$this->tmp = sys_get_temp_dir() . '/pfb_unbound_no_module_' . uniqid('', TRUE);
-		mkdir($this->tmp, 0777, TRUE);
+		mkdir("{$this->tmp}/pfb", 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->originalPfb, [
 			'logdir'          => $this->tmp,
 			'log'             => "{$this->tmp}/pfb.log",
@@ -127,13 +127,13 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		$GLOBALS['config']['unbound'] = $legacy ? self::originalResolver() + self::LEGACY_KEYS : self::originalResolver();
 		PfbConfig::writeSystem('dns/pfb_dns', $wanted ? PfbToggle::On : PfbToggle::Off);
 		file_put_contents("{$this->tmp}/unbound.conf", $legacy ? self::LEGACY_CONF : self::FRESH_CONF);
-		@unlink("{$this->tmp}/unbound.tmp");
+		@unlink("{$this->tmp}/pfb/unbound.tmp");
 	}
 
 	/** The unbound.conf Unbound will load: the patched copy when the pass wrote one, else the generated file. */
 	private function loadedConf(): string
 	{
-		$patched = "{$this->tmp}/unbound.tmp";
+		$patched = "{$this->tmp}/pfb/unbound.tmp";
 		return (string) file_get_contents(file_exists($patched) ? $patched : "{$this->tmp}/unbound.conf");
 	}
 

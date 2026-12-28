@@ -15,6 +15,7 @@ Describe 'pfblockerng.sh aliastables restore (#4450)'
     aliasarchive="${sandbox}/aliastables.tar"   # extension-less BASE
     pathtar="/usr/bin/tar"
     pfbcoretree="${sandbox}/core/"
+    pfbchroot="${sandbox}/unbound"
     pfb_mfs_ready=1
     USE_MFS_TMPVAR=1
     mkdir -p "${sandbox}/aliastables" "${sandbox}/outpost" "${sandbox}/core"
@@ -31,15 +32,14 @@ Describe 'pfblockerng.sh aliastables restore (#4450)'
     rm -rf "${sandbox}"
   }
 
-  # The restore, without the /var/unbound it creates for the Resolver on a real box.
+  # The files the restore extracts, without the Resolver's folder that it takes over first.
   restore() {
     (
-      mkdir() { case "$1" in /var/unbound) : ;; *) command mkdir "$@" ;; esac; }
       chown() { :; }
       chgrp() { :; }
       aliastables
     ) >/dev/null 2>&1
-    find "${sandbox}" -type f ! -name 'aliastables.tar.*' | sed "s#^${sandbox}/##" | LC_ALL=C sort
+    find "${sandbox}" -type f ! -name 'aliastables.tar.*' ! -path "${sandbox}/unbound/*" | sed "s#^${sandbox}/##" | LC_ALL=C sort
   }
 
   It "extracts the driver's members and drops the member under Core's folder"

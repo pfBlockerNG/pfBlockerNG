@@ -468,10 +468,12 @@ foreach (['/var/run/pfb_dns_proxy_rc.kept', '/usr/local/etc/rc.d/pfb_dns_proxy.s
     // issue #4459: pfB-DNS's status, counts and DNSBL Control are Core's API; the files that carried them go
     '/var/unbound/pfb_dns_ready', '/var/unbound/pfb_py_control', '/var/unbound/pfb_py_control.applied', '/var/unbound/pfb_py_control.lock',
     '/var/unbound/pfb_py_count', '/var/unbound/pfb_py_regex_count', '/var/unbound/pfb_py_reject_stats.json',
-    '/var/unbound/pfb_py_status.json'] as $pfb_retired) {
+    '/var/unbound/pfb_py_status.json',
+    // root keeps these in /var/unbound/pfb now, where Unbound's user cannot write
+    '/var/unbound/unbound.tmp', '/var/unbound/unbound.bk', '/var/unbound/pfb_dnsbl.reload'] as $pfb_retired) {
 	unlink_if_exists($pfb_retired);
 }
-rmdir_recursive('/var/unbound/pfb_dns');
+pfb_remove_nofollow('/var/unbound/pfb_dns');
 rmdir_recursive('/var/run/pfb_dns');
 // Core runs the CrowdSec bouncer now: the pfb_crowdsec an upgrade left running (its rc stop keeps it across a package upgrade) is
 // killed, its daemon(8) supervisor first so that nothing restarts it; KILL, since its TERM handler empties the tables Core's bouncer

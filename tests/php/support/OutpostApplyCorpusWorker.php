@@ -242,6 +242,7 @@ $pfb['install']               = FALSE;
 $pfb['domain_clear']          = FALSE;
 @mkdir($pfb['dbdir'], 0755, TRUE);
 @mkdir($pfb['outpostdir'], 0755, TRUE);
+@mkdir("{$pfb['dnsbldir']}/pfb", 0755, TRUE);
 $GLOBALS['g']['pfblockerng_install'] = FALSE;
 $GLOBALS['g']['unbound_chroot_path'] = "{$host}/var/unbound";
 $GLOBALS['config'] = [];
@@ -467,7 +468,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	}
 	$calls = ['unbound' => [], 'cache' => 0];
 	if (!empty($apply['retryMarker'])) {
-		file_put_contents("{$pfb['dnsbl_file']}.reload", 'accounting');
+		file_put_contents("{$pfb['dnsbldir']}/pfb/pfb_dnsbl.reload", 'accounting');
 	}
 	$pfb['dnsbl_publish_failed'] = !empty($apply['publishFailed']);
 	$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = !empty($apply['proxyRunning']);
@@ -516,7 +517,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 			if ($effect === 'flag') {
 				$pfb['dnsbl_accounting_failed'] = TRUE;
 			} elseif ($effect === 'marker') {
-				file_put_contents("{$pfb['dnsbl_file']}.reload", 'accounting');
+				file_put_contents("{$pfb['dnsbldir']}/pfb/pfb_dnsbl.reload", 'accounting');
 			}
 			return NULL;
 		};
@@ -569,7 +570,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		'exit'         => $status,
 		'seamCalls'    => $calls,
 		'fetches'      => $fetches,
-		'retryMarker'  => @file_get_contents("{$pfb['dnsbl_file']}.reload") ?: NULL,
+		'retryMarker'  => @file_get_contents("{$pfb['dnsbldir']}/pfb/pfb_dnsbl.reload") ?: NULL,
 		'resultLines'  => is_file("{$work}/result") ? array_map(static fn (string $line): mixed => json_decode($line, TRUE),
 			corpus_lines("{$work}/result")) : NULL,
 		'cursors'      => is_file($cursors) ? json_decode((string) file_get_contents($cursors), TRUE) : NULL,

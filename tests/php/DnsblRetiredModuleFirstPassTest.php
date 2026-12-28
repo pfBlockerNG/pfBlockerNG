@@ -39,7 +39,7 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_retired_first_pass_' . bin2hex(random_bytes(6));
 		$this->chroot = "{$this->dir}/chroot";
-		foreach (['chroot', 'pkg', 'db', 'dnsdir'] as $sub) {
+		foreach (['chroot/pfb', 'pkg', 'db', 'dnsdir'] as $sub) {
 			mkdir("{$this->dir}/{$sub}", 0777, TRUE);
 		}
 		foreach (self::PFB_KEYS as $key) {
@@ -182,6 +182,32 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 		// Then Unbound's conf no longer names the module, and none of the retired files is left after this one pass
 		$this->assertFalse($this->confNamesModule(), 'the pass took the module out of unbound.conf');
 		$this->assertSame(array_fill_keys(self::RETIRED, FALSE), $this->retiredInChroot(), 'the retired files leave on the first pass');
+	}
+
+	/** The stage clears what Unbound's user put at the name of unbound.conf: a pipe there would hold the pass's read up for good. */
+	public function testThePassStagesBeforeItReadsUnboundConf(): void
+	{
+		$this->seedUpgradedBox(FALSE);
+		$GLOBALS['config']['installedpackages'] = ['pfblockerngglobal' => ['pfbextdns' => '8.8.8.8'], 'pfblockerng' => ['config' => [['skipfeed' => '']]]];
+		$namespace = (new PfbFlockClockFixture())->loadChain(['pfb_unbound_dnsbl']);
+		$GLOBALS['pfb_test_retired_pass'] = [];
+		eval(<<<PHP
+			namespace {$namespace};
+			function exec(string \$command, &\$output = NULL, &\$result_code = NULL) {
+				\$GLOBALS['pfb_test_retired_pass'][] = \str_contains(\$command, 'dnsbl_cache') ? 'stage' : \$command;
+				return '';
+			}
+			function file(string \$path) {
+				\$GLOBALS['pfb_test_retired_pass'][] = \basename(\$path);
+				return \\file(\$path);
+			}
+			PHP);
+
+		($namespace . '\\pfb_unbound_dnsbl')('enabled');
+		$order = $GLOBALS['pfb_test_retired_pass'];
+		unset($GLOBALS['pfb_test_retired_pass']);
+
+		$this->assertSame(['stage', 'unbound.conf'], $order);
 	}
 
 	public function testARefusedRemovalKeepsTheModuleItsRulesAndItsMountHook(): void

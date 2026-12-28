@@ -905,6 +905,17 @@ Outpost running that second regeneration stands until the next one. Pinned by `D
 `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
 `/etc/rc.custom_boot_early`) through the package stage.
 
+**Who owns `/var/unbound`.** pfSense runs the hook and starts Unbound from that folder as root, and Unbound's user writes there too
+(`root.key`), so `dnsbl_cache stage` makes the folder `root:unbound` `1775`: with the sticky bit, that user makes files and replaces its
+own, never root's. It could still take a name that is free, so each name root trusts is always taken: the hook stays staged while pfB-DNS
+is off (an empty file holds its name after the package goes, should config.xml still name it), an empty `_include.inc` holds the name
+pfSense runs when the Resolver names no script, and `leases/`, which pfSense's `kea2unbound` writes to as root, is a folder of root's. Only root writes in
+`/var/unbound/pfb`, where the staged `unbound.tmp`, the rollback copy `unbound.bk` and the accounting retry marker are. pfSense sets the
+folder's owner only when it creates it, so this lasts; staging the hook takes over a folder pfSense made again, and so do the DNSBL
+pass, on or off, and the boot command that restores the alias tables to a RAM disk. Not covered: a RAM-disk boot with pfB-DNS off and
+without that command (the folder is pfSense's own then, until an Update or pfB-DNS takes it over), and the hook name of an
+administrator's own Resolver script that ships none.
+
 **Known limits.**
 
 - Giving Unbound back (Core stops, pfB-DNS off) closes the client port before Unbound is regenerated onto it: lookups can fail

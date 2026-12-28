@@ -551,7 +551,7 @@ def _accounting_apply_state(vm: SmokeVM) -> dict[str, object]:
     output = _php_ok(
         vm,
         f"require_once('{_PKG}'); pfb_global();"
-        "$state = array('retry' => @file_get_contents($pfb['dnsbl_file'] . '.reload'),"
+        "$state = array('retry' => @file_get_contents(pfb_dnsbl_retry_file()),"
         "'pending' => pfb_pending_changes(), 'converged' => pfb_dnsbl_converged(),"
         f"'applied' => @file_get_contents('{h.CORE_STATE_DIR}/applied.json'));"
         "echo '<<<ACCOUNTING>>>' . json_encode($state) . '<<<END>>>';",

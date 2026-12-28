@@ -37,10 +37,10 @@ final class CoreStatisticsWritesTest extends TestCase
 		$this->priorConfig = $GLOBALS['config'] ?? [];
 		$GLOBALS['config'] = [];
 		$this->root = sys_get_temp_dir() . '/pfb_core_stats_writes_' . bin2hex(random_bytes(8));
-		$this->assertTrue(mkdir("{$this->root}/node", 0700, TRUE));
+		$this->assertTrue(mkdir("{$this->root}/node", 0700, TRUE) && mkdir("{$this->root}/pfb", 0700));
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
 			'dbdir' => $this->root, 'outpostdir' => $this->root,
-			'dnsbl_file' => "{$this->root}/dnsbl",
+			'dnsbl_file' => "{$this->root}/dnsbl", 'dnsbldir' => $this->root,
 			'pending_marker' => "{$this->root}/pending",
 			'log' => "{$this->root}/pfblockerng.log",
 			'errlog' => "{$this->root}/error.log",
@@ -234,13 +234,13 @@ final class CoreStatisticsWritesTest extends TestCase
 	public function testCoreRefusingTheStatisticsIsAnAccountingFailure(): void
 	{
 		$this->answers['SaveDNSBLStats'] = self::refusal('the DNSBL statistics cannot be saved: database is locked');
-		$this->assertFileDoesNotExist("{$this->root}/dnsbl.reload", 'before: no retry is recorded');
+		$this->assertFileDoesNotExist("{$this->root}/pfb/pfb_dnsbl.reload", 'before: no retry is recorded');
 
 		$this->assertFalse(pfb_outpost_dnsbl_stats([['name' => 'A', 'entries' => 5, 'changed' => FALSE]]));
 
 		$this->assertContains('SaveDNSBLStats', array_column($this->calls, 0));
 		$this->assertTrue($GLOBALS['pfb']['dnsbl_accounting_failed']);
-		$this->assertSame('accounting', @file_get_contents("{$this->root}/dnsbl.reload"));
+		$this->assertSame('accounting', @file_get_contents("{$this->root}/pfb/pfb_dnsbl.reload"));
 		$this->assertFalse(pfb_pending_changes(), 'Core owes the failed apply: nothing is marked pending');
 		$this->assertStringContainsString('Saving DNSBL statistics failed: unavailable: the DNSBL statistics cannot be saved',
 			(string) @file_get_contents($GLOBALS['pfb']['errlog']));

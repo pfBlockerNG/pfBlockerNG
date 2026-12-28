@@ -48,7 +48,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$this->tmp = sys_get_temp_dir() . '/pfb_dns_proxy_gate_' . uniqid('', TRUE);
-		mkdir($this->tmp, 0777, TRUE);
+		mkdir("{$this->tmp}/pfb", 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->originalPfb, [
 			'logdir'          => $this->tmp,
 			'log'             => "{$this->tmp}/pfb.log",
@@ -257,12 +257,12 @@ final class DnsProxyModuleGatingTest extends TestCase
 	private function writeUnboundConf(string $conf): void
 	{
 		file_put_contents("{$this->tmp}/unbound.conf", $conf);
-		@unlink("{$this->tmp}/unbound.tmp");
+		@unlink("{$this->tmp}/pfb/unbound.tmp");
 	}
 
 	private function patchedConf(): string
 	{
-		return (string) @file_get_contents("{$this->tmp}/unbound.tmp");
+		return (string) @file_get_contents("{$this->tmp}/pfb/unbound.tmp");
 	}
 
 	private const CONF_WITH_MODULE = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
@@ -279,7 +279,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 		$this->assertSame('false', CutShortWrite::run(16, static fn (): bool => pfb_unbound_dnsbl('enabled')), 'a patch that could not be staged signals no change');
 
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.tmp", 'no part of a patch may be left to publish');
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'no part of a patch may be left to publish');
 		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
 	}
 
@@ -287,37 +287,71 @@ final class DnsProxyModuleGatingTest extends TestCase
 	public function testAnUnboundTmpAnEarlierPassLeftIsDroppedByAPassThatPatchesNothing(): void
 	{
 		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
-		file_put_contents("{$this->tmp}/unbound.tmp", self::CONF_WITH_MODULE);
+		file_put_contents("{$this->tmp}/pfb/unbound.tmp", self::CONF_WITH_MODULE);
 
 		$changed = pfb_unbound_dnsbl('enabled');
 
 		$this->assertFalse($changed, 'this pass has nothing to patch');
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.tmp", 'the rename after the pass must find no stale patch');
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'the rename after the pass must find no stale patch');
 	}
 
 	/** Issue #4201: the patch goes live with the conf it replaces kept whole as unbound.bk, a file of its own, for the rollback. */
 	public function testUnboundConfPublishKeepsTheReplacedConfAsAWholeBackup(): void
 	{
 		file_put_contents("{$this->tmp}/unbound.conf", self::CONF_WITH_MODULE);
-		file_put_contents("{$this->tmp}/unbound.tmp", self::CONF_WITHOUT_MODULE);
+		file_put_contents("{$this->tmp}/pfb/unbound.tmp", self::CONF_WITHOUT_MODULE);
 
 		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
 
 		$this->assertSame(self::CONF_WITHOUT_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
-		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.bk"));
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.tmp");
-		$this->assertNotSame(fileinode("{$this->tmp}/unbound.conf"), fileinode("{$this->tmp}/unbound.bk"));
+		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/pfb/unbound.bk"));
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp");
+		$this->assertNotSame(fileinode("{$this->tmp}/unbound.conf"), fileinode("{$this->tmp}/pfb/unbound.bk"));
 	}
 
 	/** Issue #4201: with no patch staged there is nothing to publish, which is no failure, and no backup is made. */
 	public function testUnboundConfPublishWithoutAPatchChangesNothing(): void
 	{
 		file_put_contents("{$this->tmp}/unbound.conf", self::CONF_WITH_MODULE);
-		@unlink("{$this->tmp}/unbound.tmp");
+		@unlink("{$this->tmp}/pfb/unbound.tmp");
 
 		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
 		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.bk");
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk");
+	}
+
+	/** An unbound.tmp that is not root's own file was put there by Unbound's user: root starts Unbound from no such conf. */
+	public function testUnboundConfPublishDropsAPatchThisProcessDidNotWrite(): void
+	{
+		file_put_contents("{$this->tmp}/unbound.conf", self::CONF_WITH_MODULE);
+		file_put_contents("{$this->tmp}/planted", self::CONF_WITHOUT_MODULE);
+		symlink("{$this->tmp}/planted", "{$this->tmp}/pfb/unbound.tmp");
+
+		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
+
+		$this->assertFalse(is_link("{$this->tmp}/unbound.conf"));
+		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
+		$this->assertFalse(is_link("{$this->tmp}/pfb/unbound.tmp"), 'the planted patch is dropped');
+	}
+
+	/**
+	 * Root's own regular file only: a link, a folder, another user's file and a missing one are not, nor is a second name of a
+	 * file of root's, which Unbound's user can make.
+	 */
+	public function testOnlyThisProcesssOwnRegularFileIsRoots(): void
+	{
+		file_put_contents("{$this->tmp}/own", 'x');
+		symlink("{$this->tmp}/own", "{$this->tmp}/link");
+
+		$this->assertTrue(pfb_own_file("{$this->tmp}/own"));
+		$this->assertFalse(pfb_own_file("{$this->tmp}/link"));
+		$this->assertFalse(pfb_own_file($this->tmp));
+		$this->assertFalse(pfb_own_file("{$this->tmp}/missing"));
+		link("{$this->tmp}/own", "{$this->tmp}/second");
+		$this->assertFalse(pfb_own_file("{$this->tmp}/second"));
+		if (posix_geteuid() !== 0) {
+			$this->assertFalse(pfb_own_file('/etc/passwd'), "another user's file");
+		}
 	}
 
 	/**
@@ -331,15 +365,15 @@ final class DnsProxyModuleGatingTest extends TestCase
 			$this->markTestSkipped('pcntl and posix are required to cut a write short.');
 		}
 		file_put_contents("{$this->tmp}/unbound.conf", self::CONF_WITH_MODULE);
-		file_put_contents("{$this->tmp}/unbound.tmp", self::CONF_WITHOUT_MODULE);
-		file_put_contents("{$this->tmp}/unbound.bk", "previous backup\n");
+		file_put_contents("{$this->tmp}/pfb/unbound.tmp", self::CONF_WITHOUT_MODULE);
+		file_put_contents("{$this->tmp}/pfb/unbound.bk", "previous backup\n");
 		$dir = $this->tmp;
 
 		$this->assertSame('false', CutShortWrite::run(16, static fn (): bool => pfb_unbound_conf_publish($dir)));
 
 		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"), 'the patch is not published without its backup');
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.bk", 'a failed start would roll an earlier pass\'s backup over a conf this pass left alone');
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.tmp", 'a patch left staged reads as a config change to restart for');
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk", 'a failed start would roll an earlier pass\'s backup over a conf this pass left alone');
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'a patch left staged reads as a config change to restart for');
 	}
 
 	/**
@@ -348,7 +382,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 	 */
 	public function testAnUnpublishedPatchKeepsThePythonFoldersMounted(): void
 	{
-		file_put_contents("{$this->tmp}/unbound.tmp", self::CONF_WITHOUT_MODULE);	// with no unbound.conf, its backup fails
+		file_put_contents("{$this->tmp}/pfb/unbound.tmp", self::CONF_WITHOUT_MODULE);	// with no unbound.conf, its backup fails
 
 		$scope = pfb_test_page_eval(
 			pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng.inc', 'if (!pfb_unbound_conf_publish($pfb[\'dnsbldir\'])) {', '// When pfBlockerNG is disabled'),
@@ -356,7 +390,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		);
 
 		$this->assertEmpty($scope['pfb']['dnsbl_python_unmount'] ?? NULL, 'Unbound would start a python conf without its python folders');
-		$this->assertFileDoesNotExist("{$this->tmp}/unbound.tmp");
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp");
 	}
 
 	public function testUnboundConfGainsNoModuleWithoutASnapshot(): void
@@ -911,5 +945,75 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 		// Then no regeneration runs the hook any more
 		$this->assertSame([FALSE, '', ''], $this->pythonKeys());
+	}
+
+	/**
+	 * Unbound's user can put things at a free name of its folder, a file root wrote elsewhere included: moved there, it is still root's.
+	 * Neither one is published, and neither holds up the pass's own patch, which waits in the folder only root writes in.
+	 */
+	public function testNothingBesideUnboundConfIsPublishedOrHoldsThePatchUp(): void
+	{
+		file_put_contents("{$this->tmp}/unbound.conf", self::CONF_WITH_MODULE);
+		file_put_contents("{$this->tmp}/unbound.tmp", "server:\n\tusername: root\n");
+		$this->assertTrue(pfb_own_file("{$this->tmp}/unbound.tmp"), "premise: the file is this process's own");
+
+		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
+		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
+
+		unlink("{$this->tmp}/unbound.tmp");
+		mkdir("{$this->tmp}/unbound.tmp");
+		mkdir("{$this->tmp}/unbound.bk");
+		file_put_contents("{$this->tmp}/pfb/unbound.tmp", self::CONF_WITHOUT_MODULE);
+
+		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
+		$this->assertSame(self::CONF_WITHOUT_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
+	}
+
+	/** The names root staged in Unbound's own folder before leave it with the upgrade. */
+	public function testTheInstallRemovesRootsOldNamesFromUnboundsFolder(): void
+	{
+		$old = ['unbound.tmp', 'unbound.bk', 'pfb_dnsbl.reload'];
+		mkdir("{$this->tmp}/root/unbound", 0700, TRUE);
+		foreach ([...$old, 'unbound.conf'] as $name) {
+			touch("{$this->tmp}/root/unbound/{$name}");
+		}
+
+		pfb_test_page_eval(strtr(pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc',
+			"foreach (['/var/run/pfb_dns_proxy_rc.kept'", "pfb_remove_nofollow('/var/unbound/pfb_dns')"),
+			["'/var/" => "'{$this->tmp}/root/", "'/usr/" => "'{$this->tmp}/root/"]), []);
+
+		$this->assertSame(['unbound.conf'], array_values(array_diff(scandir("{$this->tmp}/root/unbound"), ['.', '..'])));
+	}
+
+	/** pfBlockerNG turned off without Keep Settings leaves no retry marker, whatever it holds; with them it stays. */
+	public function testTurningPfBlockerOffWithoutItsSettingsRemovesTheRetryMarker(): void
+	{
+		$region = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng.inc', "// When pfBlockerNG is disabled and 'keep blocklists'", '// Disable DNSBL');
+		foreach (['kept' => [PfbToggle::On, TRUE], 'not kept' => [PfbToggle::Off, FALSE]] as $row => [$keep, $stays]) {
+			$retry = "{$this->tmp}/pfb/pfb_dnsbl.reload";
+			file_put_contents($retry, 'accounting');
+
+			pfb_test_page_eval($region, ['mode' => 'disabled', 'ext' => '.*', 'retry' => $retry,
+				'pfb' => ['enable' => PfbToggle::Off, 'keep' => $keep, 'install' => FALSE, 'dnsbl_file' => "{$this->tmp}/pfb_dnsbl"]]);
+
+			$this->assertSame($stays, file_exists($retry), $row);
+			@unlink($retry);
+		}
+	}
+
+	/** A pipe Unbound's user puts at the name an earlier version read the retry marker from is not read: the read would not return. */
+	public function testTheRetryMarkerIsReadFromRootsFolderAlone(): void
+	{
+		$GLOBALS['pfb']['dnsbldir'] = $this->tmp;
+		$GLOBALS['pfb']['dnsbl_file'] = "{$this->tmp}/pfb_dnsbl";
+
+		pfb_dnsbl_accounting_failure();
+
+		$this->assertSame('accounting', @file_get_contents("{$this->tmp}/pfb/pfb_dnsbl.reload"));
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb_dnsbl.reload");
+		foreach (['pfblockerng.inc', 'pfblockerng_extra.inc', 'pfblockerng_apply.inc'] as $file) {
+			$this->assertStringNotContainsString("{\$pfb['dnsbl_file']}.reload",
+				(string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$file}"), $file);
+		}
 	}
 }

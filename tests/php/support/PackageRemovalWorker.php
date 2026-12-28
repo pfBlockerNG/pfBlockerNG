@@ -468,7 +468,7 @@ if (!empty($scenario['observer'])) {
 	// Unbound's own conf, which the disable pass patches (pfb_unbound_dnsbl()), and the staged script it loads: in the state directory,
 	// never the appliance's /var/unbound
 	$pfb['dnsbldir'] = "{$state}/unbound";
-	@mkdir($pfb['dnsbldir'], 0777, TRUE);
+	@mkdir("{$pfb['dnsbldir']}/pfb", 0777, TRUE);	// as pfblockerng.sh's teardown makes it, which does not run here
 	if (!is_file("{$pfb['dnsbldir']}/unbound.conf")) {
 		file_put_contents("{$pfb['dnsbldir']}/unbound.conf",
 			"server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_upstream_observer.py\n");
