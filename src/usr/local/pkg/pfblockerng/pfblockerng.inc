@@ -17492,20 +17492,7 @@ function pfb_remove_states() {
 	}
 	$pfb_tables = array_unique($pfb_tables);
 
-	// List of IPs to suppress
 	$pfb_local = $pfb_localsub = array();
-
-	// Collect v4/v6 Suppression list entries (ADR-53): checked prefix-aware via
-	// pfb_ip_suppressed() below, replacing the old exact-IP hashmap + subnetv4_expand()
-	// '/24' materialisation -- which could only express a bare host or an exact '/24';
-	// any other containing mask (v4 '/8'-'/23', any v6 mask) silently stayed
-	// unsuppressed (ADR-53 §1.2/§2.2 -- a correctness strengthening).
-	// ADR-53 review finding B: '?? ""' -- both keys are absent from config.xml
-	// until their first save on an upgraded or fresh install.
-	// The lists count only while Suppression is on: while it is off, the tables hold their addresses too.
-	$suppress = $pfb['supp'] === PfbToggle::On;
-	$v4suppression = $suppress ? pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', TRUE, FALSE) : [];
-	$v6suppression = $suppress ? pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE) : [];
 
 	// Collect Interface list that have pfB Rules assigned
 	$pfb_int = array_flip(pfb_rule_interfaces());
@@ -17543,7 +17530,7 @@ function pfb_remove_states() {
 	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
 	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
 
-	// Collect DNS servers to suppress
+	// Collect the DNS servers, whose states stay
 	$pfb_dnsservers = get_dns_servers();
 	if (!empty($pfb_dnsservers)) {
 		$pfb_local = array_merge($pfb_local, array_fill_keys($pfb_dnsservers, 0));
@@ -17557,7 +17544,7 @@ function pfb_remove_states() {
 		}
 	}
 
-	// Suppress the IPs of the Custom Sources that a 'Permit' group uses
+	// The addresses of the Custom Sources that a 'Permit' group uses: their states stay
 	$custom_supp = array();
 	foreach (array('feeds/ipv4', 'feeds/ipv6') as $projection) {
 		$typed = array_column(array_filter(pfb_shared_feeds_stored($projection, 0), 'is_array'), 'text', 'id');
@@ -17637,7 +17624,6 @@ function pfb_remove_states() {
 					if ($ip_version == 4) {
 						if (isset($pfb_local[$s_ip]) ||
 						    pfb_local_ip($s_ip, $pfb_localsub) ||
-						    pfb_ip_suppressed($s_ip, $v4suppression) ||
 						    is_private_ip($s_ip) ||
 						    substr($s_ip, 0, 2) == '0.' ||
 						    substr($s_ip, 0, 4) == '127.' ||
@@ -17649,7 +17635,6 @@ function pfb_remove_states() {
 					else {
 						if (isset($pfb_local[$s_ip]) ||
 						    pfb_local_ip($s_ip, $pfb_localsub) ||
-						    pfb_ip_suppressed($s_ip, $v6suppression) ||
 						    ip_in_subnet($s_ip, 'ff00::/8') ||
 						    !filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
 							$excluded[$s_ip] = TRUE;
@@ -17725,6 +17710,10 @@ function pfb_remove_states() {
 				}
 			}
 		}
+	}
+
+	foreach ($matched as $ip_version => $ips) {
+		$matched[$ip_version] = array_diff_key($ips, pfb_exempt_ips("ipv{$ip_version}", array_map('strval', array_keys($ips))));
 	}
 
 	$pfbfound = FALSE;

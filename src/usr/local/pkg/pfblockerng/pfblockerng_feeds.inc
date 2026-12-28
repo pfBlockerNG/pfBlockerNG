@@ -635,6 +635,9 @@ function pfb_categories_convert(array $blacklist, array $groups): array {
 /** The Custom Source of the addresses that the user exempts, and the Exempt group that has it (issue #6162). */
 const PFB_EXEMPT_NAMES = ['ipv4' => 'User_IPv4_Whitelist', 'ipv6' => 'User_IPv6_Whitelist'];
 
+/** The shortest and the longest prefix length of a network that an Exempt group takes: Core's ExemptBits() in go/pfb_core/settings. */
+const PFB_EXEMPT_BITS = ['ipv4' => [8, 32], 'ipv6' => [32, 128]];
+
 /** Whether $group is one that pfb_exempt_convert() made: Exempt, with one entry, a Custom Source of its own name. */
 function pfb_exempt_group_own(mixed $group, array $feeds): bool {
 	$items = is_array($group) && ($group['action'] ?? NULL) === 'Exempt' && is_array($group['item'] ?? NULL) ? $group['item'] : [];
@@ -1008,6 +1011,44 @@ function pfb_ip_alias_groups(string $gtype, ?callable $interfaces = NULL): array
 		}
 	}
 	return $found;
+}
+
+/**
+ * Of the addresses $ips, those that an Exempt group of $gtype holds, by the lists that the last Update parsed: Core's exemptions() in
+ * go/pfb_core/update, whose files have the stems of its feedset package.
+ *
+ * @param list<string> $ips
+ * @return array<string, true>
+ */
+function pfb_exempt_ips(string $gtype, array $ips): array {
+	global $pfb;
+	$ips = array_combine($ips, array_map('inet_pton', $ips));
+	$held = $masked = [];
+	foreach ($ips === [] ? [] : pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses')['groups'] as $group) {
+		foreach ($group['action'] === 'Exempt' ? $group['entries'] : [] as $entry) {
+			if (!$entry['enabled']) {
+				continue;
+			}
+			$scripts = "{$entry['preScript']}\0{$entry['postScript']}";
+			$stem = $entry['kind'] === 'feed' ? $entry['ref'] : "{$entry['kind']}-{$entry['ref']}" . ($scripts === "\0" ? '' : '-' . substr(hash('sha256', $scripts), 0, 8));
+			$file = "{$pfb['origdir']}/{$stem}" . ($gtype === 'ipv6' ? '-v6' : '') . '.parsed.ip';
+			$list = is_file($file) ? @fopen($file, 'r') : FALSE;
+			while ($list !== FALSE && ($row = fgets($list)) !== FALSE) {
+				[$address, $bits] = explode('/', trim($row), 2) + [1 => (string) PFB_EXEMPT_BITS[$gtype][1]];
+				$network = @inet_pton($address);
+				if ($network === FALSE || !ctype_digit($bits) || (int) $bits < PFB_EXEMPT_BITS[$gtype][0] || (int) $bits > PFB_EXEMPT_BITS[$gtype][1]) {
+					continue;
+				}
+				$mask = str_pad(str_repeat("\xff", intdiv((int) $bits, 8)) . chr(0xff00 >> (int) $bits % 8 & 0xff), strlen($network) + 1, "\0");
+				$masked[$bits] ??= array_map(static fn(string $ip): string => $ip & $mask, $ips);
+				$held += array_fill_keys(array_keys($masked[$bits], $network & $mask, TRUE), TRUE);
+			}
+			if ($list !== FALSE) {
+				fclose($list);
+			}
+		}
+	}
+	return $held;
 }
 
 /**
