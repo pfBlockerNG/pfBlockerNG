@@ -480,7 +480,7 @@ def test_5039_only_the_lines_the_codec_is_applied_to_are_in_the_sample(tmp_path:
     assert payload is not None
     assert payload.startswith(odd + b"ads.example.com\n")
     assert payload.count("ü".encode()) == 0, "a valid UTF-8 row is never read with the codec"
-    assert len(payload) <= 64 * 1024
+    assert len(payload) <= 64 * 1024 + 16, "filled up with plain rows"
 
 
 CJK = {
@@ -865,3 +865,34 @@ def test_5039_a_declaration_behind_other_rows_still_counts(tmp_path: Path) -> No
     best, _seen = _detector_calls(sampling_module(), src)
 
     assert best is not None and best.encoding == "cp1251"
+
+
+@pytest.mark.parametrize("extra", range(16))
+@pytest.mark.parametrize("mark", ["\x97", "\x92", "\x95"])
+def test_5039_the_length_of_a_comment_does_not_decide(tmp_path: Path, extra: int, mark: str) -> None:
+    # The plain rows behind a small sample are whole rows: a part of one would weigh as much as all others together.
+    src = tmp_path / "feed.orig"
+    comment = f"# Blocklist {mark} Updated daily{'x' * extra}\n".encode("latin-1")
+    src.write_bytes(comment + b"0.0.0.0 ads.example.com\n" * 30_000)
+
+    best, seen = _detector_calls(sampling_module(), src)
+
+    payload = _first_sample(seen)
+    assert payload is not None and payload.endswith(b"\nads.example.com\n")
+    assert best is not None
+    assert b"\n".decode(best.encoding, "replace") == "\n", best.encoding
+
+
+@pytest.mark.parametrize("codec", CJK)
+def test_5039_a_cut_long_row_ends_with_a_whole_character(tmp_path: Path, codec: str) -> None:
+    words = CJK[codec].split()
+    row = " ".join(words[n % len(words)] + words[(n * 3 + 1) % len(words)] for n in range(75_000)) + "\n"
+    src = tmp_path / "feed.orig"
+    src.write_bytes(row.encode(codec))
+    assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
+
+    _best, seen = _detector_calls(sampling_module(), src)
+
+    payload = _first_sample(seen)
+    assert payload is not None and len(payload) <= SAMPLE_LIMIT
+    payload.decode({"shift_jis": "cp932"}.get(codec, codec))

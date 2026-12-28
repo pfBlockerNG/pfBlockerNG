@@ -52,7 +52,7 @@ WHOLE_LIMIT = 16 << 20  # issue #5039: detection takes about five times the size
 SAMPLE_LIMIT = 512 * 1024
 HEAD = 8 * 1024
 LONG_LINE = 64 * 1024
-PLAIN_ROWS = b"ads.example.com\n" * (LONG_LINE // 16)
+PLAIN_ROW = b"ads.example.com\n"
 _BREAKS = [bytes([n]) for n in range(0x30)]
 
 
@@ -112,14 +112,18 @@ def _read_sample(src: str) -> bytes:
                 continue
             if len(line) > LONG_LINE:  # its words with other bytes; the rest of it tells nothing
                 words = [word for word in re.split(rb"[\x00-\x2f]+", line) if not word.isascii()]
-                line = _whole(b" ".join(words)[: room - 1] + b" ")[:-1] + b"\n"
+                line = b" ".join(words)
+                line = (line if len(line) < room else _whole(line[: room - 1])) + b"\n"
             if len(line) > room:
                 break
             parts.append(line)
             room -= len(line)
     # A few bytes alone can pass for UTF-16: among plain rows, as in the feed itself, they do not.
-    sample = b"".join(parts).rstrip(b"\n") + b"\n"
-    return sample + PLAIN_ROWS[: max(0, LONG_LINE - len(sample))]
+    # Whole rows, as the detection weighs a cut one at the end like all others together.
+    sample = b"".join(parts)
+    if not sample.endswith(b"\n") and len(sample) < SAMPLE_LIMIT:
+        sample += b"\n"
+    return sample + PLAIN_ROW * (1 + (LONG_LINE - len(sample)) // len(PLAIN_ROW))
 
 
 def detect(from_bytes, src: str):  # type: ignore[no-untyped-def]
