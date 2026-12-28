@@ -244,11 +244,15 @@ final class LogCoreRoutingTest extends TestCase
 	{
 		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: 2026-03-04 09:05:03\n"),
 			'lines' => 2], 'error' => NULL]);
-		$this->assertSame('Last-Modified: 2026-03-04 09:05:03', pfb_maxmind_version());
+		$this->assertSame('MaxMind: Last-Modified: 2026-03-04 09:05:03', pfb_maxmind_version());
 		$this->assertSame([['ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100]]], $this->calls);
 
 		$this->answer(self::error(404, 'not_found'));
-		$this->assertSame('', pfb_maxmind_version());
+		$this->assertSame('MaxMind: ', pfb_maxmind_version());
+
+		// issue #291: the provider that the lists in use came from, whichever is chosen now
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("IPinfo Lite Date/Time Stamp\nLast-Modified: 2026-12-27 02:00:00\n"), 'lines' => 2], 'error' => NULL]);
+		$this->assertSame('IPinfo: Last-Modified: 2026-12-27 02:00:00', pfb_maxmind_version());
 	}
 
 	/**

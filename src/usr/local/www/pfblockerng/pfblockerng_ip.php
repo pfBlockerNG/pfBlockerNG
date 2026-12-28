@@ -257,17 +257,7 @@ if ($_POST) {
 
 		// #3977: a MaxMind locale change is only saved. The Core Updater records the locale it built the GeoIP lists with
 		// and converts them again on the next scheduled or manual Update when the configured one differs (an apply runs no Extras).
-		if (in_array($_POST['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es')) &&
-		    in_array($pconfig['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es'))) {
-			if (!$input_errors) {
-				// issue #291: a change of the source of the country data waits for the same Update. A blank credential keeps the stored one.
-				$savemsg = pfb_country_saved_message($pconfig['geoip_provider'], $_POST['geoip_provider'], $pconfig['maxmind_locale'], $_POST['maxmind_locale'],
-					$_POST['geoip_provider'] === 'ipinfo'
-						? $pfb_asn_token_post !== '' || !empty($pfb['asn_token'])
-						: ($pfb_maxmind_key_post !== '' || $pfb['maxmind_key'] !== '') && $_POST['maxmind_account'] !== '');
-			}
-		}
-		else {
+		if (!array_key_exists($pconfig['maxmind_locale'], $options_maxmind_locale)) {
 			$input_errors[] = pfb_text('ip.maxmind_locale.error');
 		}
 
@@ -339,7 +329,8 @@ if ($_POST) {
 			if (!pfb_dns_config_write_failed(write_config('[pfBlockerNG] save IP settings'))) {
 				pfb_mark_pending_changes();	// applies on the next Update, not on save
 				pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
-				if (!empty($savemsg)) {
+				$savemsg = pfb_country_saved_message($pconfig, $pfb['iconfig']);	// a blank key or token has kept the stored one
+				if ($savemsg !== '') {
 					header("Location: /pfblockerng/pfblockerng_ip.php?savemsg=" . urlencode($savemsg));
 				} else {
 					header('Location: /pfblockerng/pfblockerng_ip.php');

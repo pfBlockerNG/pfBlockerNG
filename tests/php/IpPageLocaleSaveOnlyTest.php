@@ -26,15 +26,14 @@ final class IpPageLocaleSaveOnlyTest extends TestCase
 		}
 	}
 
-	/** The save's own apply Update runs no Extras stage: the next scheduled or manual Update converts the lists. */
+	/** CountryProviderPageTest has when the page says it. The save's own apply Update runs no Extras stage: the next scheduled or manual Update converts the lists. */
 	public function testALocaleChangeSaysTheNextScheduledOrManualUpdateConvertsTheLists(): void
 	{
-		$this->assertStringContainsString('$savemsg = pfb_country_saved_message(', self::$source);	// CountryProviderPageTest has when it says what
 		$this->assertSame('The next scheduled or manual Update converts the MaxMind GeoIP lists to the new language locale.', pfb_text('ip.maxmind_locale.changed'));
 	}
 
 	public function testAnInvalidLocaleIsStillRefused(): void
 	{
-		$this->assertStringContainsString("\$input_errors[] = pfb_text('ip.maxmind_locale.error');", self::$source);
+		$this->assertStringContainsString("if (!array_key_exists(\$pconfig['maxmind_locale'], \$options_maxmind_locale)) { \$input_errors[] = pfb_text('ip.maxmind_locale.error');", self::$source);
 	}
 }

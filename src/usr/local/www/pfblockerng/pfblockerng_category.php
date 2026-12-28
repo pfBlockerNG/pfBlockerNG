@@ -454,12 +454,11 @@ if (isset($savemsg)) {
 			// render loop, that PHPStan can't correlate the two.
 			$country_verify = FALSE;
 			if ($gtype == 'geoip') {
-				$country_verify = TRUE;
 				$mmsg = pfb_country_credential_notice();
+				$country_verify = $mmsg === '';
 				if ($mmsg !== '') {
-					$country_verify = FALSE;
 					print_callout('<p><strong>' . $mmsg . '</strong><br />'
-						. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab &mdash; GeoIP configuration</a></p>', 'warning', '');
+						. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a></p>', 'warning', '');
 				}
 			}
 		?>
@@ -647,8 +646,7 @@ if ($gtype == 'geoip') {
 	print_callout(pfb_country_credit() . '
 			<p>The GeoIP database is checked daily at <strong>Default Schedule</strong> on <strong>General</strong>.
 			The source of the country data and its credentials are configured on the
-			<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a>
-			(GeoIP configuration).</p>
+			<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a>.</p>
 			<p><strong>Note:</strong> pfSense blocks unsolicited inbound WAN traffic by default, so GeoIP rules on WAN help only when WAN ports are open.
 			Do not block every country. Permit the countries you need, and also filter outbound LAN traffic, not only open WAN ports.</p>
 			<p>A country can also be an entry of a group on <strong>IPv4</strong> or <strong>IPv6</strong>.</p>

@@ -86,7 +86,7 @@ final class FeedPagesTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_pages_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb'] = ['feeds' => "{$this->dir}/feeds.bundle", 'core_settings_failed' => "{$this->dir}/failed", 'maxmind_key' => 'k', 'maxmind_account' => '1', 'dnsbl_policy_legacy' => FALSE, 'dnsbl_global_mode' => PfbDnsblGlobalMode::Default,
+		$GLOBALS['pfb'] = ['feeds' => "{$this->dir}/feeds.bundle", 'core_settings_failed' => "{$this->dir}/failed", 'geoip_provider' => 'maxmind', 'maxmind_key' => 'k', 'maxmind_account' => '1', 'asn_token' => '', 'dnsbl_policy_legacy' => FALSE, 'dnsbl_global_mode' => PfbDnsblGlobalMode::Default,
 			'dnsbl_global_log' => 'disabled_log'] + $GLOBALS['pfb'];
 		$feed = static fn(string $id, string $header, string $url, array $more = []): array => ['id' => $id, 'header' => $header, 'url' => $url, 'feed' => "The {$header} list"] + $more;
 		$group = static fn(string $cron, array ...$feeds): array => ['description' => ['i18n' => 'd'], 'cron' => $cron, 'feeds' => $feeds];
@@ -443,6 +443,10 @@ final class FeedPagesTest extends TestCase
 		$GLOBALS['pfb']['maxmind_key'] = '';
 		$this->assertSame([], self::entries(['entry-0' => 'feed|' . self::ASK, 'state-0' => 'Disabled', 'entry-1' => 'country|DE', 'state-1' => 'Disabled'])[2]);
 		$this->assertStringContainsString('MaxMind', implode(self::entries(['entry-1' => 'country|DE'])[2]));
+		$GLOBALS['pfb']['geoip_provider'] = 'ipinfo';
+		$this->assertStringContainsString('IPinfo requires a token!', implode(self::entries(['entry-1' => 'country|DE'])[2]));
+		$GLOBALS['pfb']['asn_token'] = 't';
+		$this->assertSame([], self::entries(['entry-1' => 'country|DE'])[2]);
 		$this->assertStringContainsString('ut1/none', implode(self::entries(['entry-0' => 'category|ut1/none'], [], [], 'dnsbl')[2]));
 	}
 

@@ -45,7 +45,6 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 		$callout = substr($source, $geoipCallout, 1800);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $callout);
 		$this->assertStringContainsString('source of the country data and its credentials', $callout);
-		$this->assertStringContainsString('(GeoIP configuration)', $callout);
 	}
 
 	public function testGeoipSummaryMissingKeyCalloutLinksToIpTab(): void
@@ -79,7 +78,6 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 		$this->assertNotFalse($notes);
 		$notesWindow = substr($source, $notes, 900);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $notesWindow);
-		$this->assertStringContainsString('(GeoIP configuration)', $notesWindow);
 
 		$callout = strpos($source, 'print_callout(', $notes);
 		$this->assertNotFalse($callout, 'continent missing-key print_callout missing');

@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /** Issue #291: the choice of the source of the country data on the IP page, and what the other pages say of the chosen one. */
 #[CoversFunction('pfb_country_credential_notice')]
 #[CoversFunction('pfb_country_credit')]
@@ -34,6 +36,7 @@ final class CountryProviderPageTest extends TestCase
 	{
 		$GLOBALS['pfb'] = $this->pfb;
 		$GLOBALS['config'] = $this->config;
+		unset($GLOBALS['pfb_test_table_entries_limit']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -72,25 +75,21 @@ final class CountryProviderPageTest extends TestCase
 		$says === '' ? $this->assertSame('', $notice) : $this->assertStringContainsString($says, $notice);
 	}
 
-	/** Both licences ask that the one whose data is used is named. */
-	public function testTheCreditNamesTheChosenProvider(): void
+	/** Lists made from the former provider's data stay in use after a switch, and both licences ask for the credit: it names both. */
+	public function testTheCreditNamesBothProviders(): void
 	{
-		$maxmind = pfb_country_credit();
-		$this->assertStringContainsString('GeoLite2', $maxmind);
-		$this->assertStringContainsString('href="https://www.maxmind.com"', $maxmind);
-		$this->assertStringNotContainsString('ipinfo.io', $maxmind);
-
-		$GLOBALS['pfb']['geoip_provider'] = 'ipinfo';
-		$ipinfo = pfb_country_credit();
-		$this->assertStringContainsString('Creative Commons Attribution-ShareAlike 4.0', $ipinfo);
-		$this->assertStringContainsString('href="https://ipinfo.io"', $ipinfo);
-		$this->assertStringNotContainsString('maxmind', strtolower($ipinfo));
+		$credit = pfb_country_credit();
+		$this->assertStringContainsString('GeoLite2', $credit);
+		$this->assertStringContainsString('href="https://www.maxmind.com"', $credit);
+		$this->assertStringContainsString('IPinfo Lite', $credit);
+		$this->assertStringContainsString('href="https://ipinfo.io"', $credit);
+		$this->assertSame(2, substr_count($credit, 'Creative Commons Attribution-ShareAlike 4.0'));
 	}
 
-	/** @param array<string, mixed> $group */
-	private static function group(string $family, array $group): void
+	/** @param array<string, mixed> ...$groups */
+	private static function storeGroups(string $family, array ...$groups): void
 	{
-		config_set_path("installedpackages/pfblockernggroups{$family}/config", [$group]);
+		config_set_path("installedpackages/pfblockernggroups{$family}/config", $groups);
 	}
 
 	/** GIVEN countries in GeoIP aliases and in groups THEN the represented countries, proxies and satellite providers of those in use are named. */
@@ -100,19 +99,22 @@ final class CountryProviderPageTest extends TestCase
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Deny_Both', 'countries4' => 'NL,NL_rep,DE_rep', 'countries6' => 'NL']);
 		config_set_path('installedpackages/pfblockerngasia/config/0', ['action' => 'Disabled', 'countries4' => 'JP_rep']);
 		config_set_path('installedpackages/pfblockerngproxyandsatellite/config/0', ['action' => 'Alias_Native', 'countries6' => 'A1_US,A2_GB_rep']);
-		self::group('v4', ['aliasname' => 'Mixed', 'action' => 'Deny_Both', 'item' => [
+		self::storeGroups('v4', ['aliasname' => 'Mixed', 'action' => 'Deny_Both', 'item' => [
 			['kind' => 'country', 'code' => 'FR_rep', 'name' => 'FR_rep', 'state' => 'Enabled'],
 			['kind' => 'country', 'code' => 'BE_rep', 'name' => 'BE_rep', 'state' => 'Disabled'],
 			['kind' => 'country', 'code' => 'AD', 'name' => 'AD', 'state' => 'Enabled'],
+			['kind' => 'country', 'code' => 'Proxy_and_Satellite', 'name' => 'Proxies', 'state' => 'Enabled'],
 			['kind' => 'asn', 'asn' => 'AS64500', 'name' => 'x_rep', 'state' => 'Enabled'],
-		]]);
-		self::group('v6', ['aliasname' => 'Off', 'action' => 'Disabled', 'item' => [['kind' => 'country', 'code' => 'IT_rep', 'state' => 'Enabled']]]);
+		]], ['aliasname' => 'Mixed', 'action' => 'Deny_Both', 'item' => [['kind' => 'country', 'code' => 'IT_rep', 'name' => 'IT_rep', 'state' => 'Enabled']]]);
+		$entry = [['kind' => 'country', 'code' => 'IT_rep', 'name' => 'IT_rep', 'state' => 'Enabled']];
+		self::storeGroups('v6', ['aliasname' => 'Off', 'action' => 'Disabled', 'item' => $entry], ['aliasname' => 'Odd', 'action' => 'Deny_Nothing', 'item' => $entry],
+			['action' => 'Deny_Both', 'item' => $entry]);
 
 		$this->assertSame([
 			'pfB_Europe_v4' => ['NL_rep', 'DE_rep'],
 			'pfB_PS_v6'     => ['A1_US', 'A2_GB_rep'],
-			'pfB_Mixed_v4'  => ['FR_rep'],
-		], pfb_ipinfo_empty_selections());
+			'pfB_Mixed_v4'  => ['FR_rep', 'Proxy_and_Satellite'],
+		], pfb_ipinfo_empty_selections(), 'a group that Core does not use is not named: off, without a valid action or name, or the second of a name');
 	}
 
 	public function testTheHelpSaysWhatASwitchBrings(): void
@@ -126,7 +128,14 @@ final class CountryProviderPageTest extends TestCase
 		$this->assertStringNotContainsString('_rep', $help, 'no selection becomes empty');
 
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Deny_Both', 'countries4' => 'NL_rep,DE_rep']);
-		$this->assertStringContainsString('<li>pfB_Europe_v4: NL_rep, DE_rep</li>', pfb_country_provider_help());
+		self::storeGroups('v4', ['aliasname' => 'a<b>', 'action' => 'Deny_Both', 'item' => [['kind' => 'country', 'code' => 'FR_rep', 'name' => 'FR_rep', 'state' => 'Enabled']]]);
+		$help = pfb_country_provider_help();
+		$this->assertStringContainsString('<li>pfB_Europe_v4: NL_rep, DE_rep</li>', $help);
+		$this->assertStringContainsString('<li>pfB_a&lt;b&gt;_v4: FR_rep</li>', $help);
+
+		config_del_path('system/maximumtableentries');
+		$GLOBALS['pfb_test_table_entries_limit'] = '300000';
+		$this->assertStringContainsString('300,000', pfb_country_provider_help(), 'no setting: the limit that pf has');
 
 		$this->pfctl(NULL);
 		$help = pfb_country_provider_help();
@@ -134,29 +143,92 @@ final class CountryProviderPageTest extends TestCase
 		$this->assertStringContainsString('several times', $help);
 	}
 
-	/** @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: bool, 5: list<string>}> */
+	/** @return array<string, array{0: array<string, string>, 1: array<string, string>, 2: string}> the settings before the save, what it changes, and the text's key */
 	public static function saves(): array
 	{
+		$mm = ['maxmind_key' => 'k', 'maxmind_account' => '1'];
+		$ip = ['geoip_provider' => 'ipinfo'];
+		$fr = ['maxmind_locale' => 'fr'];
 		$locale = 'ip.maxmind_locale.changed';
 		$switch = 'ip.geoip_provider.changed';
 		$missing = 'ip.geoip_provider.credentials_missing';
 		return [
-			'nothing changed'                      => ['maxmind', 'maxmind', 'en', 'en', FALSE, []],
-			'the language'                         => ['maxmind', 'maxmind', 'en', 'fr', FALSE, [$locale]],
-			'the language, which IPinfo has not'   => ['ipinfo', 'ipinfo', 'en', 'fr', TRUE, []],
-			'to IPinfo'                            => ['maxmind', 'ipinfo', 'en', 'en', TRUE, [$switch]],
-			'to IPinfo without a token'            => ['maxmind', 'ipinfo', 'en', 'en', FALSE, [$missing]],
-			'IPinfo stays without a token'         => ['ipinfo', 'ipinfo', 'en', 'en', FALSE, [$missing]],
-			'back to MaxMind, and the language'    => ['ipinfo', 'maxmind', 'en', 'fr', TRUE, [$switch]],
-			'back to MaxMind without a key'        => ['ipinfo', 'maxmind', 'en', 'en', FALSE, [$missing]],
+			'nothing changed'                       => [[], [], ''],
+			'the language'                          => [$mm, $fr, $locale],
+			'the language without a key'            => [[], $fr, $missing],
+			'the language without an account'       => [['maxmind_key' => 'k'], $fr, $missing],
+			'the language, which IPinfo has not'    => [$ip + ['asn_token' => 't'], $fr, ''],
+			'to IPinfo with the stored token'       => [['asn_token' => 't'], $ip, $switch],
+			'to IPinfo with its token'              => [[], $ip + ['asn_token' => 't'], $switch],
+			'to IPinfo without a token'             => [$mm, $ip, $missing],
+			'IPinfo stays without a token'          => [$ip, [], $missing],
+			'IPinfo stays and gets its token'       => [$ip, ['asn_token' => 't'], ''],
+			'back to MaxMind, and the language'     => [$ip + $mm, ['geoip_provider' => 'maxmind'] + $fr, $switch],
+			'back to MaxMind without an account'    => [$ip + ['maxmind_key' => 'k'], ['geoip_provider' => 'maxmind'], $missing],
 		];
 	}
 
-	/** @param list<string> $keys */
+	/** @param array<string, string> $stored @param array<string, string> $posted */
 	#[DataProvider('saves')]
-	public function testASaveSaysWhatFollows(string $from, string $to, string $was, string $locale, bool $credentials, array $keys): void
+	public function testASaveSaysWhatFollows(array $stored, array $posted, string $key): void
 	{
-		$this->assertSame(implode(' ', array_map(pfb_text(...), $keys)), pfb_country_saved_message($from, $to, $was, $locale, $credentials));
+		$was = $stored + ['geoip_provider' => 'maxmind', 'maxmind_locale' => 'en'];
+		$this->assertSame($key === '' ? '' : pfb_text($key), pfb_country_saved_message($was, $posted + $was));
+	}
+
+	/** The page compares what it showed with what it stored, where a blank key or token has kept the stored one. */
+	public function testTheIpPageAsksForTheMessageOnceItHasStoredTheSettings(): void
+	{
+		$page = php_strip_whitespace(self::SRC . 'www/pfblockerng/pfblockerng_ip.php');
+		$message = strpos($page, "\$savemsg = pfb_country_saved_message(\$pconfig, \$pfb['iconfig']);");
+		$this->assertIsInt($message);
+		$this->assertGreaterThan(strpos($page, "PfbConfig::writeSection('installedpackages/pfblockerngipsettings/config/0', \$pfb['iconfig']);"), $message);
+	}
+
+	/** @return array<string, array{0: string, 1: array<string, string>, 2: ?bool, 3: bool, 4: string, 5: bool}> */
+	public static function installs(): array
+	{
+		$token = ['asn_token' => 't'];
+		$key = ['maxmind_key' => 'k'];
+		$register = 'register for a free account';
+		return [
+			// the provider, its credentials, what the render of the last apply's catalog gives (NULL: no catalog), the Reputation page is there; the text, the page is built empty
+			'a new install'                               => ['maxmind', [], NULL, FALSE, $register, TRUE],
+			'no credentials and no catalog'               => ['maxmind', [], NULL, TRUE, $register, TRUE],
+			'IPinfo with MaxMind\'s key and no catalog'  => ['ipinfo', $key, NULL, TRUE, $register, TRUE],
+			'IPinfo without its token, and a catalog'     => ['ipinfo', $key, TRUE, TRUE, 'Rebuilding GeoIP tabs... done.', FALSE],
+			'MaxMind without its key, and a catalog'      => ['maxmind', $token, TRUE, TRUE, 'Rebuilding GeoIP tabs... done.', FALSE],
+			'a render that failed'                        => ['ipinfo', [], FALSE, TRUE, 'Rebuilding GeoIP tabs... failed.', FALSE],
+			'IPinfo with its token and no catalog'        => ['ipinfo', $token, NULL, TRUE, 'rebuilt by the next Update', FALSE],
+			'MaxMind with its key and no page'            => ['maxmind', $key, NULL, FALSE, 'rebuilt by the next Update', TRUE],
+		];
+	}
+
+	/** An upgrade keeps the countries of the Reputation page whenever the last apply's catalog is there: the credentials say nothing of the lists in use. */
+	#[DataProvider('installs')]
+	public function testAnUpgradeKeepsTheCountriesOfTheReputationPage(string $provider, array $stored, ?bool $render, bool $page, string $says, bool $emptied): void
+	{
+		$file = "{$this->dir}/reputation.php";
+		$page && touch($file);
+		$code = str_replace(['update_status(', 'pfb_geoip_install_render(', 'pfb_build_reputation_tab(', "'/usr/local/www/pfblockerng/pfblockerng_reputation.php'"],
+			['$status(', '$render(', '$build(', '$file'],
+			pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc', '$geoip_credential = ', '$widgets = config_get_path('));
+		$said = '';
+		$built = 0;
+		pfb_test_page_eval($code, [
+			'pfb' => ['geoip_provider' => $provider] + $stored + $GLOBALS['pfb'] + ['outpostdir' => '', 'wwwdir' => ''],
+			'file' => $file,
+			'status' => static function (string $text) use (&$said): void {
+				$said .= $text;
+			},
+			'render' => static fn(string $from, string $to): ?bool => $render,
+			'build' => static function () use (&$built): bool {
+				$built++;
+				return TRUE;
+			},
+		]);
+		$this->assertStringContainsString($says, $said);
+		$this->assertSame($emptied ? 1 : 0, $built);
 	}
 
 	/** The page's own select, its validation and its save. */

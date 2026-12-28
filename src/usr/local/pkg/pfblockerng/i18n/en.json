@@ -565,7 +565,7 @@
 	"ip.geoip_provider.credentials_missing": "The credentials for the chosen source of the country data are missing. The lists in use stay, and are not updated until you enter them.",
 	"ip.geoip_provider.help": "The source of the country lists and of the countries shown in logs and reports. MaxMind needs an account ID and a license key, IPinfo the **IPinfo Token** above.",
 	"ip.geoip_provider.help.empty": "IPinfo does not know represented countries, proxies and satellite providers. These selections are empty with it:",
-	"ip.geoip_provider.help.entries": "The firewall's tables now hold {entries} entries, and their limit is {limit}. A filter reload needs room for every table twice.",
+	"ip.geoip_provider.help.entries": "The firewall's tables now hold {entries} entries, and their limit is {limit}. A filter reload needs room for every table twice. pfBlockerNG raises the limit when the tables need it, as far as the memory allows, unless you set another one yourself.",
 	"ip.geoip_provider.help.size": "The country lists of IPinfo can have several times as many entries as those of MaxMind, and need as much more memory.",
 	"ip.geoip_provider.ipinfo": "IPinfo Lite",
 	"ip.geoip_provider.label": "Country Data Source",

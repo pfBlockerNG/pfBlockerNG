@@ -3042,32 +3042,32 @@ function pfb_maxmind_credential_notice(string $maxmind_key, string $maxmind_acco
 	} else {
 		$need = 'a License Key';
 	}
-	return "MaxMind now requires {$need}! Review the IP tab: GeoIP configuration for more information.";
+	return "MaxMind now requires {$need}! Review the IP tab for more information.";
 }
 
-/** What the chosen source of the country data (issue #291) needs and does not have, or '' when it can be used. */
-function pfb_country_credential_notice(): string {
-	global $pfb;
-
-	if ($pfb['geoip_provider'] !== 'ipinfo') {
-		return pfb_maxmind_credential_notice((string) $pfb['maxmind_key'], (string) $pfb['maxmind_account']);
+/**
+ * What the chosen source of the country data (issue #291) needs and does not have, or '' when it can be used.
+ *
+ * @param ?array<string, mixed> $ip the settings of the IP page; NULL: those in use
+ */
+function pfb_country_credential_notice(?array $ip = NULL): string {
+	$ip ??= $GLOBALS['pfb'];
+	if ($ip['geoip_provider'] !== 'ipinfo') {
+		return pfb_maxmind_credential_notice((string) ($ip['maxmind_key'] ?? ''), (string) ($ip['maxmind_account'] ?? ''));
 	}
-	return empty($pfb['asn_token']) ? 'IPinfo requires a token! Review the IP tab: ASN configuration for more information.' : '';
+	return empty($ip['asn_token']) ? 'IPinfo requires a token! Review the IP tab for more information.' : '';
 }
 
-/** The credit that the license of the chosen provider's country data asks for, as HTML. */
+/** The credits that the licenses of the country data ask for, as HTML: of both, as lists of the former source stay in use after a change. */
 function pfb_country_credit(): string {
-	global $pfb;
-
 	$link = static fn(string $url, string $name): string => "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$url}\">{$name}</a>";
-	return $pfb['geoip_provider'] === 'ipinfo'
-		? pfb_text_html('ip.attribution.ipinfo', [], ['link' => $link('https://ipinfo.io', 'IPinfo')])
-		: pfb_text_html('ip.attribution.maxmind', [], ['link' => $link('https://www.maxmind.com', 'MaxMind Inc.')]);
+	return pfb_text_html('ip.attribution.maxmind', [], ['link' => $link('https://www.maxmind.com', 'MaxMind Inc.')]) . '<br />'
+		. pfb_text_html('ip.attribution.ipinfo', [], ['link' => $link('https://ipinfo.io', 'IPinfo')]);
 }
 
 /**
  * The country selections in use that IPinfo has no network for, by alias: its data has no represented country (XX_rep), no proxy (A1) and
- * no satellite provider (A2).
+ * no satellite provider (A2), and so no Proxy_and_Satellite.
  *
  * @return array<string, list<string>>
  */
@@ -3080,16 +3080,14 @@ function pfb_ipinfo_empty_selections(): array {
 		}
 	}
 	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $family) {
-		foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $group) {
-			if (!is_array($group) || ($group['action'] ?? 'Disabled') === 'Disabled' || !is_array($group['item'] ?? NULL)) {
-				continue;
+		foreach (pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses')['groups'] as $group) {
+			if ($group['action'] !== 'Disabled') {
+				$codes["pfB_{$group['name']}{$family}"] = array_column(array_filter($group['entries'],
+					static fn(array $entry): bool => $entry['kind'] === 'country' && $entry['enabled']), 'ref');
 			}
-			$used = array_filter($group['item'], static fn(mixed $entry): bool => is_array($entry) && ($entry['kind'] ?? '') === 'country'
-				&& ($entry['state'] ?? '') !== 'Disabled');
-			$codes["pfB_{$group['aliasname']}{$family}"] = array_map(pfb_entry_ref(...), array_values($used));
 		}
 	}
-	return array_filter(array_map(static fn(array $of): array => array_values(preg_grep('/^A[12](?:_|$)|_rep$/D', $of)), $codes));
+	return array_filter(array_map(static fn(array $of): array => array_values(preg_grep('/^(?:A[12](?:_|$)|Proxy_and_Satellite$)|_rep$/D', $of)), $codes));
 }
 
 /** What the administrator is to know before the source of the country data is changed, as HTML for the help of that choice. */
@@ -3108,13 +3106,21 @@ function pfb_country_provider_help(): string {
 	return $html . ($empty === '' ? '' : '<p>' . pfb_text_html('ip.geoip_provider.help.empty') . "</p><ul>{$empty}</ul>");
 }
 
-/** What the IP page says after a save that changed the source of the country data or its language, or left that source without $credentials. */
-function pfb_country_saved_message(string $from, string $to, string $was, string $locale, bool $credentials): string {
+/**
+ * What the IP page says after a save that changed the source of the country data or its language, or left IPinfo chosen without its token.
+ *
+ * @param array<string, mixed> $was the settings before it
+ * @param array<string, mixed> $now those it stored
+ */
+function pfb_country_saved_message(array $was, array $now): string {
+	$source = $now['geoip_provider'] !== $was['geoip_provider'];
+	$ipinfo = $now['geoip_provider'] === 'ipinfo';
+	$locale = !$ipinfo && $now['maxmind_locale'] !== $was['maxmind_locale'];	// IPinfo's names are English
 	return match (TRUE) {
-		!$credentials && ($to !== $from || $to === 'ipinfo') => pfb_text('ip.geoip_provider.credentials_missing'),
-		$to !== $from                                        => pfb_text('ip.geoip_provider.changed'),
-		$to === 'maxmind' && $locale !== $was                => pfb_text('ip.maxmind_locale.changed'),	// IPinfo's names are English
-		default                                              => '',
+		($source || $ipinfo || $locale) && pfb_country_credential_notice($now) !== '' => pfb_text('ip.geoip_provider.credentials_missing'),
+		$source                                                                       => pfb_text('ip.geoip_provider.changed'),
+		$locale                                                                       => pfb_text('ip.maxmind_locale.changed'),
+		default                                                                       => '',
 	};
 }
 
@@ -4182,11 +4188,12 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 	return $done ? pfb_core_error_code(json_decode($error, TRUE)) ?? 'malformed' : 'unreachable';
 }
 
-/** The "Last-…" line of the MaxMind version file Core writes (issue #4453: read through Core), or '' when Core has none. */
+/** The source of the country data in use and the "Last-…" line of its version file, which Core writes (issue #4453: read through Core); no line when Core has none. */
 function pfb_maxmind_version(): string {
 	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
-	return is_string($data) && preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '';
+	$data = is_string($data) ? $data : '';
+	return (str_starts_with($data, 'IPinfo') ? 'IPinfo: ' : 'MaxMind: ') . (preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '');
 }
 
 /** The first ASN table lines holding $term, ignoring case (issue #4453: searched by Core), or none when Core does not answer. */

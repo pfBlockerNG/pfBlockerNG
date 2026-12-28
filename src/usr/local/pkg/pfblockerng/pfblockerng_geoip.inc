@@ -459,7 +459,7 @@ $section->addInput(new Form_StaticText(
 $section->addInput(new Form_StaticText(
 	'NOTES:',
 	pfb_country_credit() . '<br />'
-	. 'The source of the country data and its credentials are configured on the <a href="/pfblockerng/pfblockerng_ip.php">IP tab</a> (GeoIP configuration).<br />'
+	. 'The source of the country data and its credentials are configured on the <a href="/pfblockerng/pfblockerng_ip.php">IP tab</a>.<br />'
 	. 'Guidelines: '
 	. pfb_geoip_doc_link()
 
@@ -481,7 +481,7 @@ $section->addInput(new Form_StaticText(
 $mmsg = pfb_country_credential_notice();
 if ($mmsg !== '') {
 	print_callout('<p><strong>' . $mmsg . '</strong><br />'
-		. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab &mdash; GeoIP configuration</a></p>', 'danger', '');
+		. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a></p>', 'danger', '');
 }
 
 $group = new Form_Group('');

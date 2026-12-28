@@ -51,7 +51,7 @@ final class MaxMindCredentialNoticeTest extends TestCase
 	public function testAccountMissingFullMessage(): void
 	{
 		$this->assertSame(
-			'MaxMind now requires an Account ID! Review the IP tab: GeoIP configuration for more information.',
+			'MaxMind now requires an Account ID! Review the IP tab for more information.',
 			pfb_maxmind_credential_notice('mykey', '')
 		);
 	}
@@ -59,7 +59,7 @@ final class MaxMindCredentialNoticeTest extends TestCase
 	public function testKeyMissingFullMessage(): void
 	{
 		$this->assertSame(
-			'MaxMind now requires a License Key! Review the IP tab: GeoIP configuration for more information.',
+			'MaxMind now requires a License Key! Review the IP tab for more information.',
 			pfb_maxmind_credential_notice('', 'myaccount')
 		);
 	}
@@ -67,7 +67,7 @@ final class MaxMindCredentialNoticeTest extends TestCase
 	public function testBothMissingFullMessage(): void
 	{
 		$this->assertSame(
-			'MaxMind now requires an Account ID and License Key! Review the IP tab: GeoIP configuration for more information.',
+			'MaxMind now requires an Account ID and License Key! Review the IP tab for more information.',
 			pfb_maxmind_credential_notice('', '')
 		);
 	}

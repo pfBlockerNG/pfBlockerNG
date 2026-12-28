@@ -28,13 +28,14 @@ def _save(webui: WebUI, provider: str) -> str:
 @pytest.mark.ui_render
 def test_the_provider_is_stored_and_the_pages_follow_it(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Given MaxMind and no IPinfo token, when IPinfo is chosen, then the save says that the token is missing, and the
-    GeoIP page credits IPinfo and asks for its token; a value that is no choice is stored as MaxMind."""
+    GeoIP page asks for it; a value that is no choice is stored as MaxMind."""
     originals = {key: helpers.config_get_state(smoke_vm, f"{SECTION}/{key}") for key in ("geoip_provider", "asn_token")}
     try:
         helpers.config_set(smoke_vm, f"{SECTION}/asn_token", "")
         _save(webui, "maxmind")
         before = webui.get(GEOIP_PAGE).text
         assert "GeoLite2" in before, "the GeoIP page does not credit MaxMind"
+        assert "IPinfo Lite" in before, "the GeoIP page does not credit IPinfo"
         assert "IPinfo requires a token!" not in before, "MaxMind needs no IPinfo token"
 
         saved = _save(webui, "ipinfo")
@@ -42,7 +43,6 @@ def test_the_provider_is_stored_and_the_pages_follow_it(webui: WebUI, smoke_vm: 
         assert MISSING in saved, "the save does not say that the token is missing"
         assert "limit is" in saved, "the page does not show the entries of the firewall's tables"
         after = webui.get(GEOIP_PAGE).text
-        assert "IPinfo Lite" in after, "the GeoIP page does not credit IPinfo"
         assert "IPinfo requires a token!" in after, "the GeoIP page does not ask for the token"
 
         _save(webui, "bogus")

@@ -29,15 +29,15 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "c1943e5dde64b0aa0a7b759d50df92f0facd7cc4ace413158f8f9c5942bdf234",
-    "pfblockerng_Antarctica.php": "8adf14d87eb428f811e8df6d633d6e866befdfdf26ea5126d1e0c8ec97c9531b",
-    "pfblockerng_Asia.php": "308a5359532caad2c0d8dd4d83965f6f134105b5265c2f0a7fac77a835dfd4d1",
-    "pfblockerng_Europe.php": "699da08dc523d47458d2cd2fa48a098ecf14bc94668f6085a073b3739510ed5b",
-    "pfblockerng_North_America.php": "2f0cb9fde3ff46f20dd73c2141315dd01b7c31183f9696066a0961e5d8224e36",
-    "pfblockerng_Oceania.php": "c3fa3ff1cdca7df746b274ec57303360f2c44d2f25dc114744f057de9463b7ac",
-    "pfblockerng_South_America.php": "3ccef36c93e8f589e727341b89f8a65b23ae5f6ea9fbfb80d8ee8b8ed53f679d",
-    "pfblockerng_Proxy_and_Satellite.php": "18bdaa71390aa95d76f6a0c322aa168cddb686e4e049d9946f6ff6990e93b8ec",
-    "pfblockerng_Top_Spammers.php": "883aeba8b79295e256f6269fd2dbd3040910806a0286de994da20db0ba1cbb75"
+    "pfblockerng_Africa.php": "6b6638a6f153fb2bc32d49fad5145158e4d29cf3ad01d8ce08e60d179745d64c",
+    "pfblockerng_Antarctica.php": "f7df5a062227f9f1f634958d41902709995151c6a0adf4e410739614a2029014",
+    "pfblockerng_Asia.php": "f8959f9af328fc4081654e5530accf24f57a3883a5320475f3e18ddee54db408",
+    "pfblockerng_Europe.php": "6e5aeacdbcd5542b986fac4170a320c0bc042f20f092f75aa29d1d97ad09057a",
+    "pfblockerng_North_America.php": "5bd777fc499ea48d5d59a0fbe39d9890a8e23227d53e2987f538e43d398a4062",
+    "pfblockerng_Oceania.php": "6a09e033d26f01db84b78811ba3070402906d4a1dae55fa3cda375e42638d74e",
+    "pfblockerng_South_America.php": "9292bf1699d01589a03c7059946938fbc66a868e99bd63cb142c13e33f729d12",
+    "pfblockerng_Proxy_and_Satellite.php": "d6a0ad048c815c95c7ff3797b203ff3329c25c64738bcd43dd286b112e450247",
+    "pfblockerng_Top_Spammers.php": "88a1fbdaac72298c1354586b9ad9adb9e44cef2c00b6d85f68b57e495f0d8619"
   },
   "reputation_empty": "d40a7fc5f6c8c1ab167f8bed7cbdbf42fe5cc392e50746db11c92198b6b1b686",
   "reputation_populated": "36e1ecfd04c01fcbf010f14d188f63a5edc9d7a1d940bbe0ea71954cc8c28735",
