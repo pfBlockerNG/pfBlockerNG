@@ -8,11 +8,13 @@ UNDEFINED (null) and the typed ``pfb_manage_dnsbl_vip(string $mode)`` raised a
 the resolver was re-enabled. The fix defaults ``$mode = ''`` (a no-op mode for every
 consumer).
 
+The Update also keeps DNSBL ready for the Resolver's next start (issue #6207): pfSense starts Unbound from its own
+settings when the Resolver is enabled again, and no Update runs then, so the first answer must already be blocked.
+
 Red→green: pre-fix the measured sync exits non-zero with the TypeError on stdout (the
 CLI fatal); post-fix it completes cleanly.
 
-The resolver toggle is config-only (``$pfb['unbound_state']`` reads
-``config_path_enabled('unbound')``), so the test flips ``unbound/enable`` in config —
+The test flips ``unbound/enable`` in config and calls ``services_unbound_configure()``, as the Resolver page does —
 and RESTORES it in a ``finally`` with a loud check, so a mid-test failure cannot leave
 the shared session VM without its resolver for later modules.
 
@@ -49,10 +51,10 @@ def _resolver_enabled(vm: SmokeVM, *, timeout: float = 60.0) -> bool:
     raise RuntimeError(f"_resolver_enabled: unexpected output rc={r.returncode} {out!r} {r.stderr!r}")
 
 
-def _set_resolver_enabled(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
-    """Flip the DNS Resolver's config enable key (presence-based, like the GUI checkbox)."""
+def _set_resolver_enabled(vm: SmokeVM, on: bool, *, timeout: float = 180.0) -> None:
+    """Flip the DNS Resolver's enable key and apply it, as Services > DNS Resolver does."""
     stmt = "config_set_path('unbound/enable', '');" if on else "config_del_path('unbound/enable');"
-    snippet = f"{stmt}\nwrite_config('pfBlockerNG smoke: resolver toggle');\necho 'OK';"
+    snippet = f"{stmt}\nwrite_config('pfBlockerNG smoke: resolver toggle');\nservices_unbound_configure();\necho 'OK';"
     r = h.php_eval(vm, snippet, timeout=timeout)
     if r.returncode != 0 or "OK" not in r.stdout:
         raise RuntimeError(f"_set_resolver_enabled({on}) failed: rc={r.returncode} {r.stderr!r} {r.stdout!r}")
@@ -78,47 +80,60 @@ def dnsbl_on_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     yield smoke_vm
 
 
-def test_sync_with_resolver_disabled_completes_without_typeerror(dnsbl_on_vm: SmokeVM) -> None:
-    """A sync with DNSBL on but the Resolver disabled completes instead of crashing (#703).
+def test_sync_with_resolver_disabled_completes_and_dnsbl_blocks_once_it_is_enabled(dnsbl_on_vm: SmokeVM) -> None:
+    """A sync with the Resolver disabled completes (#703), and DNSBL blocks as soon as the Resolver is on again (#6207).
 
-    Given: master ON + DNSBL ON + Resolver ENABLED, and a baseline sync that SUCCEEDS
-           (proves the rig itself is green before the flip — the failure below is then
-           attributable to the resolver state alone).
-    When:  the Resolver is disabled in config and the same sync runs again.
-    Then:  the sync completes with rc 0 and no TypeError/Fatal on its output — pre-fix,
-           $mode was undefined for pfb_manage_dnsbl_vip(string $mode) and the pass
-           aborted with 'TypeError ... must be of type string' (rc 255).
+    Given: master ON + DNSBL ON + Resolver ENABLED, one listed name, and an Update after which it is blocked (so what
+           fails below is attributable to the Resolver state alone).
+    When:  the Resolver is disabled as its page does it, and the same Update runs again.
+    Then:  the Update completes with rc 0 and no TypeError/Fatal on its output, and does not start Unbound.
+    When:  the Resolver is enabled again as its page does it, with no Update after that.
+    Then:  the first answer for the listed name is the block, not the upstream's.
     Finally: the Resolver is restored (loud check) so later modules keep working DNS.
     """
     vm = dnsbl_on_vm
+    domain = h.unique_domain("resolveroff")
+    feed = h.write_local_feed(vm, "smoke_resolver_off.txt", f"{domain}\n")
+    spec = h.DnsblCase(aliasname="smokeresolveroff", feed_url=feed, header="smokeresolveroff", mode=h.DnsblMode.VIP)
 
-    # Given: the resolver is enabled — the before-state of the transition.
     assert _resolver_enabled(vm), "precondition: the DNS Resolver must start ENABLED in config"
-
-    # Given (control): the baseline sync is green with the resolver ON.
-    h.reload(vm, "update")
-
     try:
-        # When: disable the resolver (config only — $pfb['unbound_state'] reads config).
-        _set_resolver_enabled(vm, False)
-        assert not _resolver_enabled(vm), "resolver disable did not take in config"
+        # The context's own Update is the control: the baseline is green with the Resolver ON.
+        with h.CaseContext(vm, spec):
+            before = h.dns_probe(vm, domain)
+            assert h.is_vip(before), f"before: {domain} must be blocked, got {before}"
 
-        # When/Then: the measured sync. Drive the CLI directly so stdout is assertable —
-        # a PHP fatal (the pre-fix TypeError) lands on stdout with a non-zero rc. The
-        # trigger args come from the shared reload() mapping so this stays the same
-        # request shape h.reload(vm, "update") sends.
-        scope, force, trigger = h._SCOPE_TO_PFBTRIGGER["update"]
-        r = vm.ssh(
-            h.PHP_BIN, h.PFB_CLI, "pfb_trigger", f"scope={scope}", f"force={force}", f"trigger={trigger}", timeout=600
-        )
-        assert r.returncode == 0, (
-            f"sync with the Resolver disabled must complete, got rc={r.returncode}\n"
-            f"  stdout: {r.stdout[-2000:]!r}\n  stderr: {r.stderr!r}"
-        )
-        for marker in ("TypeError", "Fatal error", "Uncaught"):
-            assert marker not in r.stdout, (
-                f"sync output must not contain {marker!r} with the Resolver disabled\n  stdout: {r.stdout[-2000:]!r}"
+            h.unblock_egress()  # an Update needs the network
+            _set_resolver_enabled(vm, False)
+            assert not _resolver_enabled(vm), "resolver disable did not take in config"
+
+            # Drive the CLI directly so stdout is assertable: a PHP fatal lands on stdout with a non-zero rc.
+            scope, force, trigger = h._SCOPE_TO_PFBTRIGGER["update"]
+            r = vm.ssh(
+                h.PHP_BIN,
+                h.PFB_CLI,
+                "pfb_trigger",
+                f"scope={scope}",
+                f"force={force}",
+                f"trigger={trigger}",
+                timeout=600,
             )
+            assert r.returncode == 0, (
+                f"sync with the Resolver disabled must complete, got rc={r.returncode}\n"
+                f"  stdout: {r.stdout[-2000:]!r}\n  stderr: {r.stderr!r}"
+            )
+            for marker in ("TypeError", "Fatal error", "Uncaught"):
+                assert marker not in r.stdout, (
+                    f"sync output must not contain {marker!r} with the Resolver disabled\n"
+                    f"  stdout: {r.stdout[-2000:]!r}"
+                )
+            running = vm.ssh("pgrep -x unbound")
+            assert running.returncode != 0, f"the Update started a disabled Resolver: {running.stdout!r}"
+
+            _set_resolver_enabled(vm, True)
+            h.wait_unbound_ready(vm)
+            after = h.dns_probe(vm, domain)
+            assert h.is_vip(after), f"{domain} must be blocked at once after the Resolver is enabled again, got {after}"
     finally:
         # Restore the resolver for the rest of the session VM — and prove it took.
         _set_resolver_enabled(vm, True)

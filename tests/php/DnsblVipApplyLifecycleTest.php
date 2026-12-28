@@ -1475,6 +1475,46 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertPortsAliasAndFloatingRules(FALSE, 'pass 3, converged publish');
 	}
 
+	/** A manual VIP stays in the configuration, so only the end of the hold takes the alias and the rules away. */
+	public function testTheAliasAndTheRulesOfAManualVipGoWhenItsHoldEnds(): void
+	{
+		// GIVEN a VIP of the administrator's own, served for a group that answers with it
+		$this->arrange(['save' => TRUE, 'served' => TRUE, 'demand' => TRUE, 'up' => TRUE]);
+		$vip = ['mode' => 'ipalias', 'interface' => 'opt-double', 'type' => 'single', 'subnet' => '203.0.113.10', 'subnet_bits' => '32',
+			'descr' => 'my own', 'uniqid' => '_test_4'];
+		config_set_path('virtualip/vip', [$vip]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip4', '_vip_test_4');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', '');
+		PfbConfig::write('dnsbl/dnsbl_interface', 'opt-double');
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_4' => $vip['subnet']];
+		try {
+			$this->runPass();
+			$this->assertPortsAliasAndFloatingRules(TRUE, 'before, with demand');
+
+			// WHEN the demand ends while the earlier lists are still in use
+			config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+			$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(FALSE);
+			$this->runPass();
+			$this->assertPortsAliasAndFloatingRules(TRUE, 'held');
+
+			// AND the new lists are in use after the next Update
+			$GLOBALS['pfb']['save'] = FALSE;
+			$this->publishTo(TRUE);
+			$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(TRUE);
+			$this->runPass();
+			$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf'], 'the hold is over');
+			$this->assertPortsAliasAndFloatingRules(FALSE, 'in the Update that ends the hold');
+
+			$GLOBALS['pfb']['save'] = TRUE;
+			$this->runPass();
+			$this->assertPortsAliasAndFloatingRules(FALSE, 'in an Update without a hold');
+		} finally {
+			unset($GLOBALS['pfb_test_vip_list']);
+		}
+		$this->assertSame([$vip], config_get_path('virtualip/vip'), 'the VIP is the administrator\'s');
+		$this->assertSame('203.0.113.10', $GLOBALS['pfb']['dnsbl_vip4']);
+	}
+
 	// ------------------------------------------------------------------------------------------
 	// Boot / install resync
 	// ------------------------------------------------------------------------------------------
@@ -2174,5 +2214,341 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 
 		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf'], 'the web server is held');
 		$this->assertPortsAliasAndFloatingRules(FALSE, 'held without a VIP');
+	}
+
+	// ------------------------------------------------------------------------------------------
+	// The DNS Resolver switched off and on again with DNSBL on (issue #6207)
+	// ------------------------------------------------------------------------------------------
+
+	/** DNSBL runs with every file in place, the staging script is the real one, and its calls are noted. */
+	private function arrangeRunningModule(): void
+	{
+		$this->arrangeEveryDataFile();
+		foreach (['access_lists', 'host_entries', 'domainoverrides', 'remotecontrol'] as $name) {
+			touch("{$this->dir}/{$name}.conf");	// what pfSense writes beside it
+		}
+		file_put_contents("{$this->dir}/unbound.conf", self::RESOLVER_CONF);
+		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
+		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\necho \"\$2\" >> " . escapeshellarg("{$this->dir}/stage.calls")
+			. "\n[ \"\$2\" != save ] || exit 0\nexport pfbchroot=" . escapeshellarg($this->dir) . ' pfbpkgdir=' . escapeshellarg($package) . ' pfbowner=' . posix_geteuid()
+			. ' pfbunbound=' . posix_geteuid() . ' pfbgroup=' . posix_getegid()
+			. ' errorlog=' . escapeshellarg("{$this->dir}/stage.log") . "\nexec sh " . escapeshellarg("{$package}/pfblockerng.sh") . " \"\$@\"\n");
+		chmod("{$this->dir}/stage.sh", 0755);
+		$GLOBALS['pfb']['script'] = "{$this->dir}/stage.sh";
+		$this->nextPass();
+		$this->assertSame('left alone', $this->nextPass(), 'before: nothing changes');
+		$this->assertSame('pfb_unbound', config_get_path('unbound/python_script'), 'before: the Resolver loads the module');
+		@unlink((string) $GLOBALS['pfb_test_unbound_start_log']);
+	}
+
+	private function switchResolverOff(): void
+	{
+		unset($GLOBALS['config']['unbound']['enable']);
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+	}
+
+	/** What pfSense starts Unbound with: the script when it is named and its file is there, else none. The hook mounts what the module needs. */
+	private function assertUnboundStartsWithTheModule(): void
+	{
+		$this->assertTrue(config_path_enabled('unbound', 'python'));
+		$this->assertSame(['pre_validator', 'pfb_unbound'], [config_get_path('unbound/python_order'), config_get_path('unbound/python_script')]);
+		foreach (['pfb_unbound.py', 'pfb_dnsbl_regex_rules.py', 'dnsbl_psl', 'pfb_unbound_include.inc'] as $file) {
+			$this->assertFileExists("{$this->dir}/{$file}");
+			$this->assertTrue(pfb_own_file("{$this->dir}/{$file}"), $file);
+		}
+		foreach (self::DATA_FILES as $key) {
+			$this->assertTrue(pfb_own_file($GLOBALS['pfb'][$key]), $key);
+		}
+	}
+
+	/** An Update with the Resolver off keeps DNSBL ready, with the changes of today, so it blocks from the first query after the Resolver is on. */
+	public function testAnUpdateWithTheResolverOffKeepsDnsblReadyForItsNextStart(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		config_set_path(self::DNSBL . '/whitelist', base64_encode('other.example.org'));
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/custom', base64_encode("blocked.example\nnew.example\n"));
+		file_put_contents("{$this->dir}/pfb_dnsbl.reload", '');
+
+		$this->nextPass();
+
+		$this->assertUnboundStartsWithTheModule();
+		$this->assertStringContainsString('other.example.org', (string) file_get_contents($GLOBALS['pfb']['unbound_py_wh']));
+		$this->assertStringContainsString("\nmodule-config: \"python validator iterator\"\n", (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertStringContainsString('python-script: pfb_unbound.py', (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertSame(0, $this->resolverStarts(), 'a Resolver that is off is not started');
+
+		// More Updates change nothing, also when the package brought a new module that no Resolver has loaded yet.
+		$GLOBALS['pfb']['unbound_py_module_applied'] = "{$this->dir}/none.applied";
+		$GLOBALS['pfb']['unbound_py_module_src'] = ["{$this->dir}/pfb_unbound.py"];
+		$this->configWrites = [];
+		$this->assertSame('left alone', $this->nextPass());
+		$this->assertSame('left alone', $this->nextPass());
+		$this->assertSame([], $this->configWrites);
+
+		// The Resolver is on again: the module is loaded at its start, and the scheduled check finds nothing to do.
+		$GLOBALS['config']['unbound']['enable'] = '';
+		pfb_global();
+		$this->assertTrue(pfb_unbound_py_mode_active());
+		$this->assertFalse(pfb_dnsbl_module_file_gone($GLOBALS['pfb']));
+	}
+
+	/** 'dnsbl_python_unmount' is set only by an Update that takes the module out of the settings: any other one runs without it. */
+	public function testARestartWithTheResolverOffRaisesNoWarningWithoutAnUnmount(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		unset($GLOBALS['pfb']['dnsbl_python_unmount']);
+		$warnings = [];
+		set_error_handler(static function (int $no, string $message) use (&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		}, E_WARNING);
+		try {
+			pfb_stop_start_unbound('');
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertSame(0, $this->resolverStarts(), 'a Resolver that is off is not started');
+		$this->assertNotContains('Undefined array key "dnsbl_python_unmount"', $warnings);
+	}
+
+	/** A box an earlier version has taken the module from, or where DNSBL is new, gets it while the Resolver is off. */
+	public function testAnUpdateWithTheResolverOffPutsTheModuleBackOnce(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		$this->withoutTheScript();
+
+		$this->nextPass();
+
+		$this->assertUnboundStartsWithTheModule();
+		$this->assertSame(0, $this->resolverStarts());
+		$this->configWrites = [];
+		$this->assertSame('left alone', $this->nextPass());
+		$this->assertSame([], $this->configWrites);
+	}
+
+	/** What an Update of an earlier version left with the Resolver off. */
+	private function withoutTheScript(): void
+	{
+		unset($GLOBALS['config']['unbound']['python']);
+		config_set_path('unbound/python_order', '');
+		config_set_path('unbound/python_script', '');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\nmodule-config: \"validator iterator\"\n");
+	}
+
+	/** @return array<string,array{callable}> */
+	public static function dnsblEndsRows(): array
+	{
+		return [
+			'DNSBL is switched off'       => [static fn () => PfbConfig::write('dnsbl/pfb_dnsbl', '')],
+			'pfBlockerNG is switched off' => [static fn () => config_set_path('installedpackages/pfblockerng/config/0/enable_cb', '')],
+			'the package is removed'      => [static function (): void { $GLOBALS['pfb']['install'] = TRUE; }],
+		];
+	}
+
+	/** With the Resolver off, DNSBL ends as with it on: nothing names the module, and its file is gone. */
+	#[DataProvider('dnsblEndsRows')]
+	public function testDnsblEndsWhileTheResolverIsOff(callable $end): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		$this->nextPass();
+		$this->assertUnboundStartsWithTheModule();
+
+		$end();
+		$this->nextPass();
+
+		$this->assertFalse(config_path_enabled('unbound', 'python'));
+		$this->assertSame('', config_get_path('unbound/python_script'));
+		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_unbound.py");
+		$this->assertSame(0, $this->resolverStarts());
+	}
+
+	/** A script of the administrator's own stays while the Resolver is off, and no Update is started for it when it is on. */
+	public function testAScriptOfTheAdministratorsOwnStays(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		config_set_path('unbound/python_script', 'mine');
+
+		$this->nextPass();
+
+		$this->assertSame('mine', config_get_path('unbound/python_script'));
+		$this->assertTrue(config_path_enabled('unbound', 'python'));
+		$GLOBALS['config']['unbound']['enable'] = '';
+		pfb_global();
+		$this->assertFalse(pfb_dnsbl_module_file_gone($GLOBALS['pfb']));
+	}
+
+	/** An Update that finds the Resolver off under pfB-DNS gives the module its place back, not the observer. */
+	public function testAnUpdateThatEndsPfbDnsForAResolverThatIsOffLeavesTheModule(): void
+	{
+		$this->arrangeRunningModule();
+		$snapshot = [];
+		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
+			$snapshot[$key] = ['present' => $value !== NULL, 'value' => $value];
+		}
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
+		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode($snapshot)));
+		config_set_path('unbound/active_interface', 'lo0');
+		config_set_path('unbound/python_script', PFB_DNS_PROXY_OBSERVER);
+		$this->switchResolverOff();
+
+		$this->nextPass();
+
+		$this->assertNull(pfb_dns_proxy_saved(), 'pfB-DNS gave the Resolver back');
+		$this->assertUnboundStartsWithTheModule();
+	}
+
+	/** @return array<string,array{array<string,string>}> */
+	public static function noScriptRows(): array
+	{
+		return [
+			'Python is on without a name'         => [['python' => '', 'python_order' => 'pre_validator', 'python_script' => '']],
+			'Python is off, another name is left' => [['python_order' => 'pre_validator', 'python_script' => 'mine']],
+		];
+	}
+
+	/** Unbound runs no script in these states, so there is none of the administrator's own to keep. */
+	#[DataProvider('noScriptRows')]
+	public function testDnsblGetsReadyWhereTheResolverRunsNoScript(array $unbound): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		$this->withoutTheScript();
+		$GLOBALS['config']['unbound'] = $unbound;
+
+		$this->nextPass();
+
+		$this->assertUnboundStartsWithTheModule();
+	}
+
+	/** Each Update with other lists makes a new folder for them. With the Resolver off nothing reads the earlier ones: they go before the archive is written. */
+	public function testChangingListsLeaveOneFolderAndOneInTheArchive(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		config_set_path('system/use_mfs_tmpvar', '');
+		config_set_path('system/earlyshellcmd', ['/usr/bin/true']);
+		$archive = "{$this->dir}/archive.tar";
+		$GLOBALS['pfb']['dnsblarchive'] = $archive;
+		// The real save, with the archive in the sandbox
+		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.sh';
+		$script = str_replace('dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"', "dnsblarchive=\"{$archive}\"", (string) file_get_contents($package), $replaced);
+		$this->assertSame(1, $replaced);
+		file_put_contents("{$this->dir}/save.sh", $script);
+		file_put_contents($GLOBALS['pfb']['script'], str_replace(["[ \"\$2\" != save ] || exit 0\n", $package], ['', "{$this->dir}/save.sh"],
+			(string) file_get_contents($GLOBALS['pfb']['script'])));
+
+		$seen = [];
+		foreach (['one', 'two', 'three'] as $name) {
+			config_set_path('installedpackages/pfblockerngdnsbl/config/0/custom', base64_encode("{$name}.example\n"));
+			unlink("{$GLOBALS['pfb']['dnsdir']}/T1_custom.txt");	// as a Save of the group does
+			$this->nextPass();
+
+			$paths = pfb_unbound_py_manifest_raw_paths($GLOBALS['pfb']['unbound_py_sources']);
+			$this->assertCount(1, $paths);
+			$this->assertStringContainsString("{$name}.example", (string) file_get_contents($paths[0]), 'the lists of this Update');
+			$folder = dirname($paths[0]);
+			$this->assertNotContains($folder, $seen, 'a new folder');
+			$seen[] = $folder;
+			$this->assertSame([realpath($folder)], array_map('realpath', glob("{$this->dir}/pfb_py_raw*", GLOB_ONLYDIR)), "after {$name}");
+			exec('bsdtar -tPf ' . escapeshellarg("{$archive}.zst"), $names, $status);
+			$this->assertSame(0, $status);
+			preg_match_all('~/pfb_py_raw\.[0-9a-f]{32}(?=/)~', implode("\n", $names), $found);
+			$this->assertSame(['/' . basename($folder)], array_values(array_unique($found[0])), "in the archive after {$name}");
+			$names = [];
+		}
+	}
+
+	/** Something may still read the earlier lists while Unbound runs, or while pfB-DNS hosts the module: nothing is removed. */
+	#[DataProvider('readerRows')]
+	public function testEarlierListsStayWhileSomethingMayReadThem(bool $unbound): void
+	{
+		$this->arrangeRunningModule();
+		$old = "{$this->dir}/pfb_py_raw." . str_repeat('a', 32);
+		mkdir($old);
+		$this->switchResolverOff();
+		pfb_global();
+		if ($unbound) {
+			$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(TRUE);	// started again by something else
+		} else {
+			$saved = ['active_interface' => ['present' => FALSE, 'value' => NULL], 'enablessl' => ['present' => FALSE, 'value' => NULL],
+				'custom_options' => ['present' => FALSE, 'value' => NULL]];
+			PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode($saved)));
+			$this->assertTrue(pfb_dns_proxy_hosts_module(), 'before: pfB-DNS hosts the module');
+		}
+
+		pfb_reload_unbound('');
+		$this->assertDirectoryExists($old);
+
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
+		pfb_reload_unbound('');
+		$this->assertDirectoryDoesNotExist($old, 'with no reader it goes');
+	}
+
+	/** @return array<string,array{bool}> */
+	public static function readerRows(): array
+	{
+		return ['Unbound still runs' => [TRUE], 'pfB-DNS hosts the module' => [FALSE]];
+	}
+
+	/** With /var on a RAM disk, lists built while the Resolver is off are archived too: a reboot does not bring older ones back. */
+	public function testListsBuiltWithTheResolverOffAreArchivedForTheRamDisk(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		config_set_path('system/use_mfs_tmpvar', '');
+		config_set_path('system/earlyshellcmd', ['/usr/bin/true']);
+		$GLOBALS['pfb']['dnsblarchive'] = "{$this->dir}/archive.tar";
+		touch("{$this->dir}/archive.tar.zst");
+		$this->nextPass();
+		$this->nextPass();
+		file_put_contents("{$this->dir}/stage.calls", '');
+		$this->nextPass();
+		$this->assertStringNotContainsString('save', (string) file_get_contents("{$this->dir}/stage.calls"), 'before: nothing new to archive');
+
+		config_set_path(self::DNSBL . '/whitelist', base64_encode('other.example.org'));
+		$this->nextPass();
+
+		$this->assertStringContainsString("save\n", (string) file_get_contents("{$this->dir}/stage.calls"));
+	}
+
+	/** A box that is in this state already: the scheduled check itself starts one Update, and that puts the module back. */
+	public function testTheScheduledCheckPutsTheModuleBack(): void
+	{
+		$this->arrangeRunningModule();
+		$this->withoutTheScript();
+		foreach (['pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '1', 'pfb_schedule_hour' => '1', 'pfb_schedule_minute' => '0'] as $key => $value) {
+			config_set_path("installedpackages/pfblockerng/config/0/{$key}", $value);
+		}
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/row', []);
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/cron', 'EveryDay');
+		$GLOBALS['pfb']['extraslog'] = "{$this->dir}/extras.log";
+		pfb_global();
+
+		$this->realScheduledCheck();
+
+		$this->assertUnboundStartsWithTheModule();
+		$this->assertGreaterThan(0, $starts = $this->resolverStarts(), 'the Resolver is restarted with it');
+		$this->realScheduledCheck();
+		$this->assertSame($starts, $this->resolverStarts(), 'once');
+	}
+
+	/** The scheduled check with its own Update; only the jobs beside it are stand-ins. */
+	private function realScheduledCheck(): void
+	{
+		set_error_handler(static fn (int $no, string $message): bool => str_starts_with($message, 'link('));
+		try {
+			pfblockerng_tick([], static function (): void {}, NULL, 5.0, static function (): void {}, NULL, 5.0,
+				static fn (string $_job, string $_argument = ''): bool => TRUE);
+		} finally {
+			restore_error_handler();
+		}
 	}
 }
