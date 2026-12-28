@@ -451,6 +451,11 @@ _refresh_restore() {
     if cmp -s "${_pfb_self}" "${PFB_RESTORE_HOOK}" 2>/dev/null && [ -x "${PFB_RESTORE_HOOK}" ]; then
         return 0
     fi
+    # A directory at the copy's name would take the file inside it (issue #4613).
+    if [ -e "${PFB_RESTORE_HOOK}" ] && [ ! -f "${PFB_RESTORE_HOOK}" ]; then
+        printf '[%s] WARNING: could not write the restore script %s\n' "${name}" "${PFB_RESTORE_HOOK}" >&2
+        return 0
+    fi
     _rr_dir="${PFB_RESTORE_HOOK%/*}"
     # Hidden and not ending in .sh, so rc.start_packages' *.sh never starts it.
     _rr_tmp="${_rr_dir}/.${PFB_RESTORE_HOOK##*/}.$$"

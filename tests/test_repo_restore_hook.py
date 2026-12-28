@@ -244,6 +244,19 @@ def test_the_install_step_leaves_a_restore_script_no_package_owns(box: Box) -> N
     assert box.pkg_calls() == [], "the install step must never call pkg: it runs inside a pkg transaction"
 
 
+def test_a_directory_at_the_restore_script_name_is_left_alone(box: Box) -> None:
+    """A directory where the restore script should be must stay empty. The run warns and
+    still exits 0, so boot is not failed (issue #4613)."""
+    box.restore.mkdir()
+
+    proc = box.run(box.hook, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert "could not write the restore script" in proc.stderr, proc.stderr
+    assert box.restore.is_dir()
+    assert list(box.restore.iterdir()) == []
+
+
 def test_each_run_of_the_owned_hook_refreshes_the_restore_script(box: Box) -> None:
     """A later package version can change the restore logic: the owned hook rewrites it."""
     box.restore.write_text("#!/bin/sh\n# restore logic of an older package\nexit 0\n")

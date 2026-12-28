@@ -27,13 +27,14 @@ _FETCH_TO_FILE = (
     '[ -s "$t" ] && '
     '/bin/sh "$t" --channel'
 )
-_STATUS_CLEANUP = '; e=$?; [ -n "$t" ] && rm -f "$t"; (exit $e)'
+_STATUS_CLEANUP = ' || e=$?; [ -n "$t" ] && rm -f "$t"; exit "$e"'
 _PIPE_FORM = "fetch -qo - https://pkg.pfblockerng.com/install.sh | sh -s -- --channel"
 _ANY_CHANNEL = "<stable|testing|edge|nightly>"
+_CHANNEL_NOTE = "stable is the release channel; testing, edge, or nightly track another."
 
 
 def _recipe(channel: str) -> str:
-    return f"{_FETCH_TO_FILE} {channel}{_STATUS_CLEANUP}"
+    return f"e=0; {_FETCH_TO_FILE} {channel}{_STATUS_CLEANUP}"
 
 
 def _readme_sh_fences() -> list[str]:
@@ -52,7 +53,7 @@ def _readme_automation_fence() -> str:
     The executable pins run THIS text, not a parallel copy of the recipe, so a
     broken documented variant cannot stay green behind a hardcoded stub.
     """
-    matches = [block for block in _readme_sh_fences() if block.startswith("t=$(mktemp ")]
+    matches = [block for block in _readme_sh_fences() if "t=$(mktemp " in block and "fetch -T 60" in block]
     assert len(matches) == 1, matches
     return matches[0]
 
@@ -62,6 +63,7 @@ def _run_recipe(
     *,
     body: bytes,
     fetch_rc: int,
+    prelude: str = "",
 ) -> subprocess.CompletedProcess[str]:
     """Execute the README automation recipe with a stub ``fetch`` on PATH."""
     bindir = tmp_path / "bin"
@@ -97,8 +99,11 @@ def _run_recipe(
     env = os.environ.copy()
     env["PATH"] = f"{bindir}{os.pathsep}{env.get('PATH', '')}"
     env["TMPDIR"] = str(tmp_path)
+    command = _readme_automation_fence()
+    if prelude:
+        command = f"{prelude}\n{command}"
     return subprocess.run(
-        ["dash", "-c", _readme_automation_fence()],
+        ["dash", "-c", command],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -122,7 +127,10 @@ def test_readme_documents_the_fail_closed_automation_recipe() -> None:
     When an unattended caller needs a meaningful exit status
     Then the fetch-to-file recipe is documented as its own fence.
     """
-    assert _readme_automation_fence() == _recipe("stable")
+    fence = _readme_automation_fence()
+    assert fence == _recipe("stable")
+    after = README.read_text(encoding="utf-8").split(fence, 1)[1]
+    assert _CHANNEL_NOTE in after.split("## ", 1)[0]
 
 
 def test_published_form_fails_closed_on_empty_fetch_body(tmp_path: Path) -> None:
@@ -152,6 +160,17 @@ def test_published_form_runs_sh_on_nonempty_body(tmp_path: Path) -> None:
     assert result.returncode == 42, result.stderr
 
 
+def test_unattended_recipe_removes_its_temp_file_when_the_script_fails(tmp_path: Path) -> None:
+    """Given ``set -e`` and a fetched script that exits 4
+    When the documented unattended command runs
+    Then the temp file is gone and the status is 4 (issue #4613).
+    """
+    result = _run_recipe(tmp_path, body=b"exit 4\n", fetch_rc=0, prelude="set -e")
+    leftovers = sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("pfb-install"))
+    assert result.returncode == 4, result.stderr
+    assert leftovers == [], leftovers
+
+
 def test_help_prints_both_published_forms_without_running_mktemp(tmp_path: Path) -> None:
     """Given ``install.sh --help``
     When an operator reads the published commands
@@ -171,5 +190,6 @@ def test_help_prints_both_published_forms_without_running_mktemp(tmp_path: Path)
     assert proc.returncode == 0, proc.stderr
     assert "Usage:" in proc.stdout
     assert f"  {_PIPE_FORM} {_ANY_CHANNEL}\n" in proc.stdout
-    assert f"  {_recipe(_ANY_CHANNEL)}\n" in proc.stdout
+    assert f"  {_recipe('stable')}\n" in proc.stdout
+    assert _CHANNEL_NOTE in proc.stdout
     assert leftovers == [], leftovers
