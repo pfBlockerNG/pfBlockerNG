@@ -911,7 +911,7 @@ def test_geoip_page_renders_current_maxmind_document_link(webui: WebUI) -> None:
     assert "https://dev.maxmind.com/geoip/geoip2/whats-new-in-geoip2/" not in body
 
 
-def test_geoip_pages_render_the_seeded_csv_rows(
+def test_geoip_pages_render_the_seeded_rows(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001
     """Scenario: the GeoIP pages carry the SEEDED data, not just their chrome (issue #1219/#1228).

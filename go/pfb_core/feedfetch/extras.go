@@ -363,7 +363,7 @@ func rawURLEncode(s string) string {
 // maxMindMarker opens a MaxMind DB's metadata section, which the format puts within the file's last 128 KiB.
 var maxMindMarker = []byte("\xab\xcd\xefMaxMind.com")
 
-// isDatabase tells a row whose published file is a MaxMind DB (GeoLite2-Country.mmdb, asn.mmdb).
+// isDatabase tells the name of a MaxMind DB (GeoLite2-Country.mmdb, asn.mmdb).
 func isDatabase(target string) bool { return strings.HasSuffix(target, ".mmdb") }
 
 // maxMindDB tells that the file at path carries the MaxMind DB metadata marker in its last 128 KiB.
