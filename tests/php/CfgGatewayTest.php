@@ -840,120 +840,6 @@ final class CfgGatewayTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// ADR-53 — v4suppression (plain base64 blob; IPv4 suppression customlist)
-	// -----------------------------------------------------------------------
-
-	/**
-	 * v4suppression absent key returns the registered default '' (empty customlist).
-	 *
-	 * Scenario:
-	 *   Background: v4suppression is a plain base64-blob field; default = '' --
-	 *     mirrors the DNSBL 'whitelist' sibling shape.
-	 *     Given no stored value.
-	 *     When PfbConfig::read('ip/v4suppression').
-	 *     Then '' is returned (registered default).
-	 *
-	 * Red->green: before this phase, 'v4suppression' was not registered ->
-	 *   PfbConfig::read('ip/v4suppression') threw InvalidArgumentException.
-	 */
-	public function testV4SuppressionAbsentKeyReturnsDefaultEmptyString(): void
-	{
-		$path = 'installedpackages/pfblockerngipsettings/config/0/v4suppression';
-
-		// Before: absent.
-		$this->assertNull(config_get_path($path), 'before: v4suppression must be absent');
-
-		// When/Then.
-		$this->assertSame('', PfbConfig::read('ip/v4suppression'), 'v4suppression absent -> ""');
-	}
-
-	/**
-	 * v4suppression round-trips a base64 blob losslessly (write(read(v)) == v).
-	 *
-	 * Scenario:
-	 *   Background: v4suppression stores a base64-encoded CIDR/host customlist.
-	 *     Given stored = base64_encode("192.168.1.1/32\r\n").
-	 *     When PfbConfig::write('ip/v4suppression', PfbConfig::read('ip/v4suppression')).
-	 *     Then the stored string is unchanged (byte-identical round-trip).
-	 */
-	public function testV4SuppressionRoundTrips(): void
-	{
-		$path = 'installedpackages/pfblockerngipsettings/config/0/v4suppression';
-		$blob = base64_encode("192.168.1.1/32\r\n");
-
-		// Given: seed the blob.
-		$this->seedConfig($path, $blob);
-
-		// Before: raw stored value is the blob.
-		$this->assertSame($blob, config_get_path($path), 'before: v4suppression seed matches blob');
-
-		// When: read -> write.
-		$val = PfbConfig::read('ip/v4suppression');
-		$this->assertSame($blob, $val, 'read: v4suppression round-trips the blob unchanged');
-
-		// After: write back produces the identical stored string.
-		PfbConfig::write('ip/v4suppression', $val);
-		$this->assertSame($blob, config_get_path($path), 'write(read(blob))==blob for v4suppression');
-	}
-
-	// -----------------------------------------------------------------------
-	// ADR-53 P6 — v6suppression (plain base64 blob; IPv6 suppression customlist)
-	// -----------------------------------------------------------------------
-
-	/**
-	 * v6suppression absent key returns the registered default '' (empty customlist).
-	 *
-	 * Scenario:
-	 *   Background: v6suppression is a plain base64-blob field; default = '' --
-	 *     mirrors the v4suppression sibling shape (this section, above).
-	 *     Given no stored value.
-	 *     When PfbConfig::read('ip/v6suppression').
-	 *     Then '' is returned (registered default).
-	 *
-	 * Red->green: before Phase 6, 'v6suppression' was not registered at all ->
-	 *   PfbConfig::read('ip/v6suppression') threw InvalidArgumentException.
-	 */
-	public function testV6SuppressionAbsentKeyReturnsDefaultEmptyString(): void
-	{
-		$path = 'installedpackages/pfblockerngipsettings/config/0/v6suppression';
-
-		// Before: absent.
-		$this->assertNull(config_get_path($path), 'before: v6suppression must be absent');
-
-		// When/Then.
-		$this->assertSame('', PfbConfig::read('ip/v6suppression'), 'v6suppression absent -> ""');
-	}
-
-	/**
-	 * v6suppression round-trips a base64 blob losslessly (write(read(v)) == v).
-	 *
-	 * Scenario:
-	 *   Background: v6suppression stores a base64-encoded CIDR customlist.
-	 *     Given stored = base64_encode("2001:db8::1/128\r\n").
-	 *     When PfbConfig::write('ip/v6suppression', PfbConfig::read('ip/v6suppression')).
-	 *     Then the stored string is unchanged (byte-identical round-trip).
-	 */
-	public function testV6SuppressionRoundTrips(): void
-	{
-		$path = 'installedpackages/pfblockerngipsettings/config/0/v6suppression';
-		$blob = base64_encode("2001:db8::1/128\r\n");
-
-		// Given: seed the blob.
-		$this->seedConfig($path, $blob);
-
-		// Before: raw stored value is the blob.
-		$this->assertSame($blob, config_get_path($path), 'before: v6suppression seed matches blob');
-
-		// When: read -> write.
-		$val = PfbConfig::read('ip/v6suppression');
-		$this->assertSame($blob, $val, 'read: v6suppression round-trips the blob unchanged');
-
-		// After: write back produces the identical stored string.
-		PfbConfig::write('ip/v6suppression', $val);
-		$this->assertSame($blob, config_get_path($path), 'write(read(blob))==blob for v6suppression');
-	}
-
-	// -----------------------------------------------------------------------
 	// issue #1931 — ip/suppression (IP page "Enable Suppression" toggle;
 	// path-addressed so it no longer collides with dnsbl/whitelist)
 	// -----------------------------------------------------------------------
@@ -1390,11 +1276,11 @@ final class CfgGatewayTest extends TestCase
 	 *     pfblockerngantartica (typo in old data), pfblockerng{continent}
 	 *   - Dynamic feed/continent keys: feed_alt_*, widget-{type}
 	 *   - pfblockerngipsettings sub-keys (all section-level, handled together):
-	 *     maxmind_key, etc. ADR-53 registered v4suppression + v6suppression; issue
+	 *     maxmind_key, etc. Issue
 	 *     #1931 registers 'suppression' too, as path-addressed 'ip/suppression' --
 	 *     distinct storage from the already-registered 'dnsbl/whitelist' (pre-#1921
 	 *     rename: dnsbl alias, bare key suppression, despite the shared bare name).
-	 *     All three are NOT on this out-of-scope list; only their still-foreign
+	 *     It is NOT on this out-of-scope list; only their still-foreign
 	 *     ipsettings siblings are.
 	 *   - pfblockerngreputation sub-keys: et_header
 	 *   - pfblockerngsync sub-keys: varsynconchanges, row/*
@@ -1446,8 +1332,8 @@ final class CfgGatewayTest extends TestCase
 			// These are read with dynamic paths; not individual static fields.
 			'pfbextdns',
 
-			// pfblockerngipsettings — every settings scalar is registered now: v4suppression
-			// (ADR-53), issue #2123's checkboxes and issue #3450's remaining twelve live in the
+			// pfblockerngipsettings — every settings scalar is registered now: issue
+			// #2123's checkboxes and issue #3450's remaining twelve live in the
 			// registry, so nothing in this section stays out of scope.
 
 			// pfblockerngreputation sub-keys.
@@ -1631,9 +1517,7 @@ final class CfgGatewayTest extends TestCase
 			'safesearch_doh',
 			'safesearch_doh_list',
 
-			// pfblockerngipsettings/config/0 scalars (ADR-53)
-			'v4suppression',
-			'v6suppression',
+			// pfblockerngipsettings/config/0 scalars
 			// issue #3450: the remaining IP-page scalars
 			'ip_placeholder',
 			'geoip_provider',

@@ -148,7 +148,6 @@ final class RegistryPassTest extends TestCase
 		$this->assertSame('Disable', $result[self::SS_SECTION]['safesearch_enable'] ?? NULL);
 		// issue #2994: page/save defaults materialise on a fresh install, so apply sees aliaslog Enable.
 		$this->assertSame('enabled', $result[self::DNSBL_SECTION]['aliaslog'] ?? NULL);
-		$this->assertSame('', $result[self::IP_SECTION]['v6suppression'] ?? NULL);
 		$this->assertSame('', $result[self::REP_SECTION]['enable_rep'] ?? NULL);
 		// issue #2123: alertrefresh is the only default-ON key among the sixteen, so a
 		// fresh install must seed 'on' there; issue #3452: a fresh Sync section seeds PFB_SYNC_POLICY.
@@ -343,7 +342,7 @@ final class RegistryPassTest extends TestCase
 	{
 		$cases = [
 			[self::DNSBL_SECTION, 'pfb_py_reply', ['pfb_dnsbl' => 'on']],
-			[self::IP_SECTION,    'suppression',  ['v6suppression' => 'x']],
+			[self::IP_SECTION,    'suppression',  ['autorule_suffix' => 'x']],
 		];
 
 		foreach ($cases as [$section, $key, $populated]) {
@@ -365,23 +364,6 @@ final class RegistryPassTest extends TestCase
 			$this->assertSecondPassIsEmpty([$section => $populated]);
 			$this->assertSecondPassIsEmpty([$section => []]);
 		}
-	}
-
-	/**
-	 * Row 10: ip/v4suppression -- absent -> seeded '' (the former seed-exclusion is gone,
-	 * issue #1921); a stored value is untouched (no grandfather map on this key at all).
-	 */
-	public function testGrandfatherV4Suppression(): void
-	{
-		$populated = ['v6suppression' => 'x'];
-
-		$absent = pfb_registry_pass([self::IP_SECTION => $populated]);
-		$this->assertSame('', $absent[self::IP_SECTION]['v4suppression'] ?? '__missing__');
-
-		$stored = pfb_registry_pass([self::IP_SECTION => $populated + ['v4suppression' => 'YmFzZTY0']]);
-		$this->assertSame('YmFzZTY0', $stored[self::IP_SECTION]['v4suppression'] ?? NULL);
-
-		$this->assertSecondPassIsEmpty([self::IP_SECTION => $populated]);
 	}
 
 	// -----------------------------------------------------------------------

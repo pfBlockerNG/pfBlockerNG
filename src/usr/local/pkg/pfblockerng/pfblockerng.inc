@@ -133,7 +133,7 @@ function pfb_install_psl_feed_policy_seed(
 }
 
 /**
- * issue #3413: seed the fresh-install global Suppression CIDR Limit (IPv4 8, IPv6 32) after the registry pass, the
+ * issue #3413: seed the fresh-install global CIDR Limit (IPv4 8, IPv6 32) after the registry pass, the
  * way pfb_install_psl_feed_policy_seed() seeds its PSL policy. $modes is the installer's pre-migration section modes
  * (already corrected to OLDCFG for a General-tab upgrade): only a NEWCFG IP section is fresh, and any other install
  * keeps both keys at the registry default Disabled, so an upgrade changes no alias.
@@ -152,7 +152,7 @@ function pfb_install_suppression_cidr_seed(
 	$flush ??= 'write_config';
 	$write('ip/suppression_cidr', '8');
 	$write('ip/suppression_cidr_v6', '32');
-	$flush('pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)');
+	$flush('pfBlockerNG: seeded the global CIDR Limit defaults for fresh install (issue #3413)');
 }
 
 /**
@@ -3397,9 +3397,9 @@ function pfb_global() {
 	// CSV (a single string, like blacklist_selected) so it round-trips with no '<0>' list XML.
 	$pfb['agg_types']	= pfb_agg_types(PfbConfig::read('gen/pfb_agg_types'));
 
-	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Enable Suppression (default on, issue #1907)
-	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global Suppression CIDR Limit, IPv4 (issue #3413)
-	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global Suppression CIDR Limit, IPv6
+	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Private and Reserved Address Filter (default on, issue #1907)
+	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global CIDR Limit, IPv4 (issue #3413)
+	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global CIDR Limit, IPv6
 	$pfb['geoip_provider']	= PfbConfig::read('ip/geoip_provider');	// Source of the country data: maxmind, ipinfo or ip2location
 	$pfb['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');	// MaxMind Localized Language setting
 	$pfb['asn_reporting']	= PfbConfig::read('ip/asn_reporting');	// ASN Reporting
@@ -18820,7 +18820,7 @@ function pfb_ip_unlock_tables(array $unlocks, array $deny): array {
 /**
  * The Alerts page's change of Core's temporary IP unlocks (SetTemporaryIPUnlocks, issue #1508): an Unlock ('unlock') of $ip from
  * the alert's $table until $expires (Unix seconds), also when it is unlocked already; the end of its unlock by a Lock ('lock'), which
- * has Core put the address back; or its end because a suppression or a permit now covers it ('exempt'), which leaves it out. An unlock
+ * has Core put the address back; or its end because an Exempt group or a permit now covers it ('exempt'), which leaves it out. An unlock
  * covers the feeds of every Deny table and of its own (issue #4716): an Unlock from a table none of $ip's rows covers (a second Native one) adds a row,
  * any Unlock moves the end of all its rows, and a Lock from any covered table ends them all. Core's
  * set is read, changed and sent back whole; Core, not the page, has the Outpost change the table. 'error' is why Core does not

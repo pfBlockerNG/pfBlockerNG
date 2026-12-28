@@ -218,6 +218,8 @@ if ($gtype !== 'dnsbl') {
 						<strong>Permit Inbound</strong>, <strong>Permit Outbound</strong> and <strong>Permit Both</strong> create pass rules that take priority over Deny rules.
 						<strong>Match Inbound</strong>, <strong>Match Outbound</strong> and <strong>Match Both</strong> create match rules that only log the traffic.</dd>
 					<dt>Aliases only</dt><dd><strong>Alias Deny</strong>, <strong>Alias Permit</strong>, <strong>Alias Match</strong> and <strong>Alias Native</strong> create an <a href=\"/firewall_aliases.php\">alias</a> for use in your own rules.</dd>
+					<dt><strong>Exempt</strong></dt><dd>Takes the addresses of this group out of the block lists of all IP groups. It creates no rule and no alias. It does not change countries or addresses typed in a <strong>Custom Source</strong> that blocks.
+						It takes IPv4 from <code>/8</code> to <code>/32</code> and IPv6 from <code>/32</code> to <code>/128</code>.</dd>
 				</dl>
 				<p>Start your own rule descriptions with <code>pfb_</code> so the widget counts them. Do not use <code>pfB_</code>; pfBlockerNG removes rules with that prefix.</p>
 			</div>";
@@ -405,11 +407,11 @@ if ($gtype === 'ipv4') {
 	);
 	$section->addInput(new Form_Select(
 		'suppression_cidr',
-		'Suppression CIDR Limit',
+		'CIDR Limit',
 		$pconfig['suppression_cidr'],
 		$choices['suppression_cidr']
-	))->setHelp('When <strong>Suppression</strong> is enabled on <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding countries, AS numbers and <strong>Custom Sources</strong>).<br />'
-		. 'Default: <strong>Disabled</strong> (uses <strong>Suppression CIDR Limit</strong> on <strong>IP</strong>)')
+	))->setHelp('When <strong>Private and Reserved Address Filter</strong> is on in <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding countries, AS numbers and <strong>Custom Sources</strong>).<br />'
+		. 'Default: <strong>Disabled</strong> (uses <strong>CIDR Limit</strong> on <strong>IP</strong>)')
 	  ->setAttribute('style', 'width: auto');
 	$form->add($section);
 }

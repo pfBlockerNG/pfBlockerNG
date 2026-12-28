@@ -401,7 +401,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$reputation_vars = ['options_ccexclude' => $countries, 'options_ccwhite' => ['ignore' => '', 'match' => ''], 'options_ccblack' => ['block' => '', 'match' => '']]
 			+ array_fill_keys(['options_p24_max_var', 'options_p24_pmax_var', 'options_p24_dmax_var'], ['5' => '', '25' => '']);
 		$reputation = ['enable_rep' => 'on', 'p24_max_var' => '25', 'ccwhite' => 'match', 'et_header' => 'MyET', 'etblock' => ['ET_Cnc', 'ET_Bot']];
-		$ip = ['ip_placeholder' => '127.1.9.9', 'maxmind_locale' => 'fr', 'inbound_interface' => ['wan'], 'v4suppression' => '192.0.2.1/32',
+		$ip = ['ip_placeholder' => '127.1.9.9', 'maxmind_locale' => 'fr', 'inbound_interface' => ['wan'],
 			'autorule_suffix' => 'ar', 'enable_dup' => 'on', 'pfb_agg_types' => ['Deny'], 'pfb_alias_delta_batch' => '99', 'spoa_aliases' => 'pfB_One', 'maxmind_key' => 'typedkey'];
 		$continent = ['countries4' => ['ZA', 'EG'], 'action' => 'Deny_Both', 'aliaslog' => 'disabled', 'autoproto_in' => 'tcp'];
 		return [

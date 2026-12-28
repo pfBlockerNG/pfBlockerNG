@@ -377,10 +377,12 @@ final class FeedPagesTest extends TestCase
 		$fault = static fn(string $code, array $params, string $field = 'changes.feeds/ipv4.feeds[1].text'): array => ['field' => $field, 'message' => 'm', 'code' => $code, 'params' => $params];
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_other_family', ['line' => 3, 'value' => '2001:db8::1']), $fault('typed_as_number', ['line' => 4, 'value' => 'AS1']),
+			$fault('typed_exempt_size', ['line' => 5, 'min' => 8, 'max' => 32, 'value' => '10.0.0.0/7']),
 			$fault('unknown_country', ['country' => 'XX'], 'changes.feeds/ipv4.groups[0].entries[0].ref'), $fault('other', [], 'changes')]]], 'error' => NULL];
 		$post = self::post(['new' => 'typed', 'text' => "1.1.1.1\na/b"]);
 		$this->assertSame(['New: line 2: a/b is no address, network, range or domain name.', 'New: line 3: 2001:db8::1 is of the other IP version.',
-			'New: line 4: AS1 is an AS number. Add it to a group instead.', 'A: The GeoIP data has no country XX.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
+			'New: line 4: AS1 is an AS number. Add it to a group instead.', 'New: line 5: 10.0.0.0/7 is outside the size that a group with the action Exempt takes: /8 to /32.',
+			'A: The GeoIP data has no country XX.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
 		$this->assertSame($before, $GLOBALS['config']);
 		[$method, $params] = $this->calls[array_key_last($this->calls)];
 		$this->assertSame(['ValidateSettings', ['feeds/ipv4'], ['Mine', 'New'], ['A']],
@@ -659,6 +661,35 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringContainsString($says, implode("\n", pfb_group_save(self::form('ipv4', 0, $post), 'ipv4', 0)['errors']));
 		$this->assertSame($before, $GLOBALS['config']);
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+	}
+
+	/** Issue #6162: Exempt makes no rule, so what is stored for one does not stop it. Only the IP groups offer it. */
+	#[TestWith(['ipv4'])]
+	#[TestWith(['ipv6'])]
+	public function testAGroupCanBeExempt(string $gtype): void
+	{
+		self::store([], ['A' => []], $gtype);
+		$this->assertSame([], pfb_group_save(self::form($gtype, 0, ['action' => 'Exempt', 'autoaddrnot_out' => 'on']), $gtype, 0)['errors']);
+		$this->assertSame('Exempt', self::saved($gtype)[0]['action']);
+
+		$edit = self::page('category_edit', ['type' => $gtype, 'rowid' => '0']);
+		$this->assertSame('Exempt', self::select($edit, 'action')['chosen']);
+		$this->assertStringContainsString('Takes the addresses of this group out of the block lists of all IP groups. It creates no rule and no alias.', self::text($edit));
+		$this->assertSame('Exempt', self::select(self::page('category', ['type' => $gtype]), 'action-0')['chosen']);
+		$this->assertArrayNotHasKey('Exempt', pfb_group_choices('dnsbl', [])['action']);
+	}
+
+	/** The widget counts the entries of the Exempt groups of both IP versions, without the comments and what is off. */
+	public function testTheWidgetCountsTheExemptEntries(): void
+	{
+		$typed = static fn(string $id, string $text): array => ['id' => $id, 'name' => $id, 'text' => base64_encode($text), 'content' => 'ips', 'cron' => 'Weekly'];
+		$this->assertSame(0, pfb_exempt_count());
+		self::store([$typed('One', "# note\r\n192.0.2.1 # a\r\n192.0.2.2\r\n"), $typed('Off', '192.0.2.3'), $typed('Deny', '192.0.2.4')],
+			['E' => [self::use('One'), ['state' => 'Disabled'] + self::use('Off')], 'D' => [self::use('Deny')]]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config/0/action', 'Exempt');
+		self::store([$typed('Six', '2001:db8::1')], ['E' => [self::use('Six')]], 'ipv6');
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config/0/action', 'Exempt');
+		$this->assertSame(3, pfb_exempt_count());
 	}
 
 	/** The form of a new group whose place another one took meanwhile is still a new group's. */
@@ -1240,7 +1271,7 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
-	/** What the user must know before choosing: when a kept feed is downloaded again (issue #5857), what Permit does not open, what Suppression drops (issue #5516). */
+	/** What the user must know before choosing: when a kept feed is downloaded again (issue #5857), what Permit does not open, what the filter for private and reserved addresses drops (issue #5516). */
 	public function testWhatTheEditorsSay(): void
 	{
 		self::store([self::own(), self::typed()], ['G' => []]);
@@ -1248,10 +1279,10 @@ final class FeedPagesTest extends TestCase
 		$feed = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
 		$this->assertStringContainsString('Hold downloads the feed once and keeps it. It is only downloaded again when its download is lost, or with Force download on Update.', $feed);
 		$this->assertStringContainsString('Never skips the scheduled checks: the feed is only downloaded again when its download is lost, or with Force download on Update.', $feed);
-		$suppression = 'the private and reserved addresses of a domain name are left out';
-		$this->assertStringNotContainsString($suppression, $feed);
-		$this->assertStringContainsString($suppression, self::text(self::page('feed_edit', ['type' => 'ipv6', 'new' => PFB_FEED_TYPED])));
-		$this->assertStringNotContainsString($suppression, self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED])));
+		$filter = 'With Private and Reserved Address Filter on, the private and reserved addresses of a domain name are left out';
+		$this->assertStringNotContainsString($filter, $feed);
+		$this->assertStringContainsString($filter, self::text(self::page('feed_edit', ['type' => 'ipv6', 'new' => PFB_FEED_TYPED])));
+		$this->assertStringNotContainsString($filter, self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED])));
 
 		$typed = self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED]));
 		$this->assertStringContainsString('Start a line with a dot to include all subdomains: .example.com. To block, this does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked.', $typed);

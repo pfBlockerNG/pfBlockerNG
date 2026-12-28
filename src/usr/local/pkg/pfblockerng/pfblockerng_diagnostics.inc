@@ -77,7 +77,7 @@ final class PfbDiagExport
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldBlacklist.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
-			countryWhitelistAction etBlock.category etMatch.category suppressionV4.cidr suppressionV6.cidr categoryFrequency spoa.aliases',
+			countryWhitelistAction etBlock.category etMatch.category categoryFrequency spoa.aliases',
 		'secret' => 'pfb_dns_custom_servers.host maxmind_account maxmind_key asn_token ip2location_token top1m_token api_key captcha_secret captcha_site_key basic_user basic_password username password
 			value apiKey captchaSecret captchaSiteKey ipinfoToken ip2locationToken maxmindAccount maxmindKey top1mToken basicUser basicPassword credentials proxyUser
 			proxyPassword',

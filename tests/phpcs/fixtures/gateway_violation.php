@@ -10,7 +10,7 @@
  *          config_set_path on a DNSBL-section key (line 24),
  *          config_del_path on a SafeSearch key (line 27),
  *          config_get_path with inline comment before the key (line 30),
- *          config_get_path on the ADR-53 v4suppression key (line 38).
+ *          config_get_path on the killstates key (line 38).
  *
  * Pinned by RequireConfigGatewaySniffTest::testFlagsRawRegisteredKeyAccess.
  */
@@ -32,8 +32,8 @@ function pfb_gateway_violation_example()
 	return $val . $val2;
 }
 
-function pfb_gateway_violation_v4suppression()
+function pfb_gateway_violation_killstates()
 {
-	// ADR-53: v4suppression became a REGISTERED key — raw access must be flagged too.
-	return config_get_path('installedpackages/pfblockerngipsettings/config/0/v4suppression');
+	// An IP settings key — raw access must be flagged too.
+	return config_get_path('installedpackages/pfblockerngipsettings/config/0/killstates');
 }

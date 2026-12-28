@@ -275,6 +275,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 			'typed_regex'        => pfb_text('feed.error.regex', ['line' => $param('line'), 'reason' => $param('detail')]),
 			'typed_regex_too_long' => pfb_text('feed.error.regex_length', ['line' => $param('line'), 'count' => $param('max')]),
 			'typed_other_family' => pfb_text('feed.error.line_family', ['line' => $param('line'), 'value' => $param('value')]),
+			'typed_exempt_size'  => pfb_text('feed.error.line_exempt_size', ['line' => $param('line'), 'value' => $param('value'), 'min' => $param('min'), 'max' => $param('max')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_country_data'    => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
 			'unknown_country'    => pfb_text('group.error.country', ['country' => $param('country')]),
@@ -820,7 +821,7 @@ function pfb_group_choices(string $gtype, array $group): array {
 			'order' => ['default' => gettext('Default'), 'primary' => gettext('Primary')], 'logging' => ['default' => gettext('Default')] + pfb_dnsbl_mechanism_labels()];
 	}
 	$actions = ['Disabled', 'Deny_Inbound', 'Deny_Outbound', 'Deny_Both', 'Permit_Inbound', 'Permit_Outbound', 'Permit_Both', 'Match_Inbound', 'Match_Outbound', 'Match_Both',
-		'Alias_Deny', 'Alias_Permit', 'Alias_Match', 'Alias_Native'];
+		'Alias_Deny', 'Alias_Permit', 'Alias_Match', 'Alias_Native', 'Exempt'];
 	$gateways = pfb_get_gateways(...array_filter([$group['agateway_in'] ?? '', $group['agateway_out'] ?? ''], 'is_string'));
 	return ['action' => array_combine($actions, array_map(static fn(string $a): string => gettext(str_replace('_', ' ', $a)), $actions)), 'sort' => $sort, 'aliaslog' => $on, 'stateremoval' => $on,
 		'autoproto_in' => ['any' => gettext('Any')] + get_ipprotocols(), 'autoproto_out' => ['any' => gettext('Any')] + get_ipprotocols(), 'agateway_in' => $gateways, 'agateway_out' => $gateways]
@@ -863,7 +864,7 @@ function pfb_group_rule_errors(array $new): array {
 		if (($new["autoports_{$dir}"] !== '' || $new["autoaddr_{$dir}"] !== '') && $new["autoproto_{$dir}"] === 'any') {
 			$errors[] = pfb_text('group.error.protocol', ['rules' => $rules]);
 		}
-		if ($action !== 'Disabled' && $action !== 'Alias_Native' && $new["autoaddrnot_{$dir}"] === 'on') {	// deduplication and reputation would change what the inverted list means
+		if (!in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) && $new["autoaddrnot_{$dir}"] === 'on') {	// deduplication and reputation would change what the inverted list means
 			$errors[] = pfb_text('group.error.invert', ['side' => $side, 'rules' => $rules]);
 		}
 	}
@@ -1097,6 +1098,15 @@ function pfb_exempt_add(string $gtype, string $option, string $line): string {
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $made['feeds']);
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', $made['groups']);
 	return $made['name'];
+}
+
+/** The number of entries in the Custom Sources of the Exempt groups that are on, for the widget. */
+function pfb_exempt_count(): int {
+	$count = 0;
+	foreach (array_keys(PFB_EXEMPT_NAMES) as $gtype) {
+		$count += array_sum(array_map(count(...), array_column(pfb_custom_sources($gtype, 'Exempt'), 'data')));
+	}
+	return $count;
 }
 
 /** The most specific entry of $lists (pfb_exempt_lists()) that has $ip. @return ?array{string, string} the entry and its line, or NULL */

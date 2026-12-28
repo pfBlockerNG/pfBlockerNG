@@ -610,7 +610,7 @@ function pfb_simulator_address_group(array $address): array {
 		$stateText = match ($state) {
 			'held'       => pfb_text('diagnostics.simulator.set.held', ['entry' => (string) ($set['entry'] ?? '')]),
 			'unlocked'   => pfb_text('diagnostics.simulator.set.unlocked', ['until' => date('Y-m-d H:i T', $set['expires'] ?? 0)]),
-			'suppressed' => pfb_text('diagnostics.simulator.set.suppressed'),
+			'exempt'     => pfb_text('diagnostics.simulator.set.exempt'),
 			default      => pfb_text('diagnostics.simulator.set.unknown', [
 				'reason' => match ($set['reason'] ?? '') {
 					'not_applied' => pfb_text('diagnostics.simulator.set.reason.not_applied'),
@@ -977,7 +977,7 @@ function pfb_simulator_solution(array $solution): array {
 		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
 		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
 		'allow_client'          => pfb_text('diagnostics.simulator.solution.allow_client', ['client' => $client]),
-		'suppress_address'      => pfb_text('diagnostics.simulator.solution.suppress_address', ['address' => $address]),
+		'exempt_address'        => pfb_text('diagnostics.simulator.solution.exempt_address', ['address' => $address]),
 		'remove_custom_entry'   => pfb_text('diagnostics.simulator.solution.remove_custom_entry', ['entry' => $entry, 'table' => $table]),
 		'permit_address'        => pfb_text('diagnostics.simulator.solution.permit_address', ['address' => $address]),
 		'end_crowdsec_decision' => pfb_text('diagnostics.simulator.solution.end_crowdsec_decision', ['entry' => $entry]),
@@ -988,7 +988,6 @@ function pfb_simulator_solution(array $solution): array {
 	[$url, $page] = match (TRUE) {
 		$code === 'end_lock' => ['/pfblockerng/pfblockerng_alerts.php', pfb_text('diagnostics.simulator.page.reports')],
 		$code === 'allow_client' => ['/services_unbound_acls.php', pfb_text('diagnostics.simulator.page.unbound_acls')],
-		$code === 'suppress_address' => ['/pfblockerng/pfblockerng_ip.php', pfb_text('diagnostics.simulator.page.ip')],
 		$code === 'end_crowdsec_decision' => ['/pfblockerng/pfblockerng_crowdsec_status.php?lookup=' . rawurlencode($address), pfb_text('diagnostics.simulator.page.crowdsec_status')],
 		$solution['layer'] === 'ip' => ["/pfblockerng/pfblockerng_category.php?{$family}", $family === 'type=ipv6'
 			? pfb_text('diagnostics.simulator.page.ipv6_groups')

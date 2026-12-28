@@ -2563,7 +2563,7 @@ $section->addInput(new Form_Checkbox(
 );
 
 $tld_wildcard_text = 'Block the domains of downloaded feeds and DNSBL categories with their subdomains. In a <strong>Custom Source</strong>, only a leading dot (<code>.example.com</code>) does that. '
-		. pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'], TRUE)
+		. pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'])
 		. '<div id="dnsbl_tld_info" class="infoblock">
 
 		<strong>Definition: Public suffix</strong> -
@@ -2647,7 +2647,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['pfb_regex']) === PfbToggle::On,
 	'on'
 ))->setHelp('Enable the Regex blocking feature. '
-		. pfb_list_section_help_note(['Regex List'], TRUE));
+		. pfb_list_section_help_note(['Regex List']));
 
 $section->addInput(new Form_Checkbox(
 	'pfb_regex_cap',
@@ -2682,7 +2682,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['pfb_noaaaa']) === PfbToggle::On,
 	'on'
 ))->setHelp('Enable the no-AAAA feature. This will block all (IPv6) AAAA DNS requests for the defined domains. '
-		. pfb_list_section_help_note(['no-AAAA List'], TRUE));
+		. pfb_list_section_help_note(['no-AAAA List']));
 
 $section->addInput(new Form_StaticText(
 	gettext('Clients That Bypass DNSBL'),
@@ -2733,7 +2733,7 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('Enable <strong>Allow Only Selected Domain Suffixes</strong> (' . number_format($tld_total) . ' TLDs available). '
 		. 'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; the <strong>DNSBL Whitelist</strong> does. '
-		. pfb_list_section_help_note(['TLD Allow list'], TRUE)
+		. pfb_list_section_help_note(['TLD Allow list'])
 		. '<div class="infoblock">A name is judged by its TLD even when another label of it is not valid UTF-8, so such a name is blocked too when its TLD is not selected.</div>');
 
 $section->addInput(new Form_Input(
@@ -3334,7 +3334,7 @@ $section->addInput(new Form_StaticText(
 	. ' a firewall rule will be added to block those IPs.<br /><br />'
 	. 'IPv6 entries appear only when a Feed lists literal IPv6 addresses (uncommon); an empty <code>pfB_DNSBLIP_v6</code> does not mean the blocked Domains have no IPv6 &#8212; the Domain itself is sinkholed at the DNS layer for both A and AAAA queries.<br /><br />'
 	. '<strong>Note:</strong> To utilize this feature, select the appropriate <strong>List Action</strong> and define the Inbound/Outbound Interfaces in the <strong>IP</strong> tab.'
-	. '<br /><br />The <strong>Suppression CIDR Limit</strong> on the <strong>IP</strong> tab, when set and Suppression is enabled, reduces a Feed IP range broader than the limit (for example 1.2.3.0/1) to a single address.'
+	. '<br /><br />The <strong>CIDR Limit</strong> on the <strong>IP</strong> tab, when set and <strong>Private and Reserved Address Filter</strong> is on, reduces a Feed IP range broader than the limit (for example 1.2.3.0/1) to a single address.'
 	. '<br /><br />In a High Availability pair where pfSense synchronizes Firewall rules and the <strong>Sync</strong> tab\'s <strong>Lists and global settings only (legacy)</strong> scope is selected, configure DNSBL IP identically on both nodes (see the <strong>Sync</strong> tab).'
 ));
 

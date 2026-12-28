@@ -4,7 +4,7 @@
 		<name>%%PKGNAME%%</name>
 		<descr><![CDATA[Manage IPv4/v6 List Sources into 'Deny, Permit or Match' formats.&lt;br /&gt;
 			GeoIP database by MaxMind Inc. (GeoLite2 Free version), IPinfo (IPinfo Lite) or IP2Location (IP2Location LITE).&lt;br /&gt;
-			De-Duplication, Suppression, and Reputation enhancements.&lt;br /&gt;
+			De-Duplication, Exempt lists, and Reputation enhancements.&lt;br /&gt;
 			Provision to download from diverse List formats.&lt;br /&gt;
 			Advanced Integration for Proofpoint ET IQRisk IP Reputation Threat Sources.&lt;br /&gt;
 			Domain Name (DNSBL) blocking via Unbound DNS Resolver.]]></descr>

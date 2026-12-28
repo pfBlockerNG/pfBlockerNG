@@ -530,6 +530,9 @@ if (isset($savemsg)) {
 						} else {
 							$list_array = array(	'Disabled' => 'Disabled', 'unbound' => 'Enable' );
 						}
+						if ($gtype == 'ipv4' || $gtype == 'ipv6') {
+							$list_array['Exempt'] = 'Exempt';
+						}
 						if (!pfb_group_action_valid($rowdata[$r_id]['action'] ?? NULL, $gtype)) {
 							$rowdata[$r_id]['action'] = 'Disabled';
 						}

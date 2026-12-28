@@ -545,13 +545,16 @@ final class PfbSimulatorTest extends TestCase
 	public function testAListWithoutARuleNeedsNoChange(): void
 	{
 		$held = self::lists(['198.51.100.7' => ['blocked', 'blocked']], 'blocked', 'blocked');
-		$core = self::answer([$held], [['layer' => 'ip', 'code' => 'blocked']], [['layer' => 'ip', 'code' => 'suppress_address', 'params' => ['address' => '198.51.100.7'], 'guardrails' => []]]);
+		$core = self::answer([$held], [['layer' => 'ip', 'code' => 'blocked']], [['layer' => 'ip', 'code' => 'exempt_address', 'params' => ['address' => '198.51.100.7'], 'guardrails' => []]]);
 		$held = 'Blocked by a pfBlockerNG IP list.';
 		$some = $this->simulate(self::answer($core['segments'], [['layer' => 'ip', 'code' => 'some_blocked']]), [self::firewall(1)]);
 		$this->assertContains('No firewall rule stops this connection because of a list.', $some['findings']);
 		foreach ([1 => ["{$held}|No firewall rule stops this connection because of a list.", 0], 2 => [$held, 1]] as $verdict => $want) {
 			$sim = $this->simulate($core, [self::firewall($verdict)]);
 			$this->assertSame($want, [implode('|', $sim['findings']), count($sim['solutions'])]);
+			if ($sim['solutions'] !== []) {
+				$this->assertSame('Add 198.51.100.7 to a Custom Source of an IP group with the action Exempt. Applies on the next Update.', $sim['solutions'][0]['text']);
+			}
 		}
 	}
 
@@ -794,12 +797,14 @@ final class PfbSimulatorTest extends TestCase
 				'feeds' => [['feed' => 'A1_v4', 'kind' => 'feed', 'entry' => '198.51.100.0/25']],
 				'reputation' => ['network' => '198.51.100.0/24', 'feed' => 'A1_v4', 'entry' => '198.51.100.7']],
 			['table' => 'pfB_Spam_v4', 'class' => 'deny', 'action' => 'deny', 'direction' => ['egress'], 'state' => 'unlocked', 'entry' => '198.51.100.7', 'expires' => 1797595200, 'feeds' => []],
+			['table' => 'pfB_Scan_v4', 'class' => 'deny', 'action' => 'deny', 'direction' => ['egress'], 'state' => 'exempt', 'feeds' => []],
 			['table' => 'crowdsec_v4', 'class' => 'crowdsec', 'state' => 'unknown', 'reason' => 'not_loaded', 'feeds' => []]];
 		$details = $this->step($this->simulate(self::answer([$lists]), [self::firewall(2)]), 'IP lists')['details'];
 		$this->assertSame('198.51.100.7 (NL): blocked by a pfBlockerNG IP list', $details[0]);
 		$this->assertSame('pfB_Abuse_v4 (deny): holds 198.51.100.0/25; from A1_v4 (198.51.100.0/25); blocked as a whole by Reputation: 198.51.100.0/24', $details[1]);
 		$this->assertStringStartsWith('pfB_Spam_v4 (deny): temporarily unlocked until ', $details[2]);
-		$this->assertSame('crowdsec_v4 (crowdsec): unknown, because CrowdSec has not loaded its decisions', $details[3]);
+		$this->assertSame('pfB_Scan_v4 (deny): kept out by an Exempt group', $details[3]);
+		$this->assertSame('crowdsec_v4 (crowdsec): unknown, because CrowdSec has not loaded its decisions', $details[4]);
 	}
 
 	/** The firewall's steps: the rule by its description, the set that it asked, the translation and the way out. */
@@ -910,7 +915,7 @@ final class PfbSimulatorTest extends TestCase
 			'the SafeSearch of a policy' => ['dns', 'turn_off', ['policy' => 'p.kids', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.kids'],
 			'a lock' => ['dns', 'end_lock', ['domain' => 'ads.example'], '/pfblockerng/pfblockerng_alerts.php'],
 			'the Resolver ACL' => ['dns', 'allow_client', ['client' => '192.0.2.8'], '/services_unbound_acls.php'],
-			'Suppression' => ['ip', 'suppress_address', ['address' => '198.51.100.7'], '/pfblockerng/pfblockerng_ip.php'],
+			'an Exempt group' => ['ip', 'exempt_address', ['address' => '198.51.100.7'], '/pfblockerng/pfblockerng_category.php?type=ipv4'],
 			'a Custom Source, IPv4' => ['ip', 'remove_custom_entry', ['table' => 'pfB_A_v4', 'feed' => 'A_custom_v4', 'entry' => '198.51.100.7', 'address' => '198.51.100.7'], '/pfblockerng/pfblockerng_category.php?type=ipv4'],
 			'a Permit, IPv6' => ['ip', 'permit_address', ['address' => '2001:db8::1'], '/pfblockerng/pfblockerng_category.php?type=ipv6'],
 			'CrowdSec' => ['ip', 'end_crowdsec_decision', ['table' => 'crowdsec_v4', 'entry' => '198.51.100.7', 'address' => '198.51.100.7'], '/pfblockerng/pfblockerng_crowdsec_status.php?lookup=198.51.100.7'],

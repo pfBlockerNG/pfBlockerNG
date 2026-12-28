@@ -12,13 +12,10 @@ use PHPUnit\Framework\TestCase;
  * real answer via pfb_is_blank()/an exact '' match.
  *
  * Each test pins the corrected observable behaviour of one call site:
- *   - pfb_validate_suppression_line(): a Unicode-whitespace-only line is a
- *     blank no-op, not an "invalid subnet" input error.
  *   - pfb_lint_sh_diagnostics()/pfb_lint_py_diagnostics(): a stderr of only
  *     Unicode whitespace carries no diagnostic — degrade to the no-diagnostic/
  *     launch-failed warning instead of surfacing a whitespace "error".
  */
-#[CoversFunction('pfb_validate_suppression_line')]
 #[CoversFunction('pfb_lint_sh_diagnostics')]
 #[CoversFunction('pfb_lint_py_diagnostics')]
 final class Issue1787BlankEmptyCallSitesTest extends TestCase
@@ -51,27 +48,6 @@ final class Issue1787BlankEmptyCallSitesTest extends TestCase
 		chmod($path, 0700);
 		$this->fixtures[] = $path;
 		return $path;
-	}
-
-	// --- pfb_validate_suppression_line -----------------------------------
-
-	public function testSuppressionLineOfOnlyUnicodeWhitespaceIsBlankNoOp(): void
-	{
-		// Given an ASCII-blank line is already a no-op
-		$this->assertNull(pfb_validate_suppression_line('   ', 'ipv4'));
-		// Then a Unicode-whitespace-only line is the same blank no-op, not an
-		// input error naming an "invalid subnet".
-		$this->assertNull(pfb_validate_suppression_line(self::NBSP, 'ipv4'));
-		$this->assertNull(pfb_validate_suppression_line(self::NBSP . "\u{3000}", 'ipv6'));
-	}
-
-	public function testSuppressionCommentBehindLeadingWhitespaceIsStillAComment(): void
-	{
-		// A comment line is one whose first NONBLANK character is '#' —
-		// leading whitespace (ASCII or Unicode) must not turn it into a
-		// malformed "address".
-		$this->assertNull(pfb_validate_suppression_line('  # ASCII-indented comment', 'ipv4'));
-		$this->assertNull(pfb_validate_suppression_line(self::NBSP . '# NBSP-indented comment', 'ipv4'));
 	}
 
 	// --- pfb_lint_sh_diagnostics / pfb_lint_py_diagnostics ----------------

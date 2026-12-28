@@ -70,7 +70,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'EditHooksSyntaxHighlightWiringTest.php',
 		'GeneralAllowlistEditorWiringTest.php',
 		'GeoipDocLinkTest.php',
-		'IpSuppressionEditorWiringTest.php',
 		'LintEndpointWiringTest.php',
 		'LogTimestampBaselineTest.php',
 		'PfbJsCacheBustingWiringTest.php',
