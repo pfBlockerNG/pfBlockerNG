@@ -145,8 +145,9 @@ def test_a_second_start_update_while_one_runs_gets_conflict(core_vm: SmokeVM) ->
 def test_a_manual_update_moves_the_schedules_last_run_only_when_it_checks_the_feeds(core_vm: SmokeVM) -> None:
     """Given a scheduled feed group, When a manual Update (Run Now) runs, Then `lastRun` moves only with a download.
 
-    `lastRun` is the last successful check of a source, whatever started the Update (issue #5886). A plain manual
-    Update of a feed that is not due asks its source for nothing; a Force Download asks it.
+    `lastRun` is the later of the last successful check of a source, whatever started the Update (issue #5886), and
+    the last completed scheduled run. A plain manual Update of a feed that is not due asks its source for nothing; a
+    Force Download asks it.
 
     Red when: an Update that checked nothing counts as a check, or a manual check is not recorded.
     """
