@@ -47,11 +47,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.repo_hook import HOOK as _HOOK
+from tests.repo_hook import write_hook
+
 _ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = _ROOT / "scripts"
 _BUILD_REPO = _SCRIPTS / "build-repo.sh"
 _BUILD_REPO_PORTABLE = _SCRIPTS / "build-repo-portable.py"
-_HOOK = _ROOT / "src" / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_generate.sh"
 
 # The catalogue base a box is given: plain HTTP, because pkg's CA store is Netgate-pinned
 # on Plus and unreachable from the GUI (issue #2675). Authenticity rides the signature.
@@ -232,7 +234,6 @@ def _run_hook(
         **_hook_conf_env(repos),
         "PFB_PRODUCT_LABEL": label,
         "PFB_VERSION_FILE": ver,
-        "PFB_MACHINE": "amd64",  # what `uname -p` answers on the box (#4322)
         # Staged, like every other on-box path this harness overrides: without it the
         # hook writes the HOST's real /usr/local/etc/pkg/fingerprints — silent only
         # where that path happens not to be writable.
@@ -242,7 +243,8 @@ def _run_hook(
     }
     if base_url is not None:
         env["PFB_BASE_URL"] = base_url
-    subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, text=True, check=True)
+    hook = write_hook(Path(root) / "hook" / _HOOK.name, Path(root) / "uname")
+    subprocess.run(["sh", str(hook), "onestart"], env=env, capture_output=True, text=True, check=True)
     return Path(conf_path).read_text()
 
 

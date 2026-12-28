@@ -83,8 +83,8 @@ case "${0##*/}" in
 esac
 _pfb_verb="${1:-onestart}"
 
-# On-box paths (installed by install.sh). Override
-# via env for tests.
+# On-box paths. install.sh hands its own values for these eight to the one run it makes
+# before it publishes anything; a run without them has the values below.
 #
 # One path per channel repository (issue #2148). The four channel repos each own
 # a <channel>/<varver>/ catalogue and one per architecture below it, all serving the
@@ -100,14 +100,15 @@ _pfb_verb="${1:-onestart}"
 : "${PFB_FINGERPRINT_DIR:=/usr/local/etc/pkg/fingerprints/pfblockerng}"
 : "${PFB_PRODUCT_LABEL:=/etc/product_label}"
 : "${PFB_VERSION_FILE:=/etc/version}"
-# The restore copy and what its repair uses (issue #4586).
+# The restore copy (issue #4586).
 : "${PFB_RESTORE_HOOK:=/usr/local/etc/rc.d/pfblockerng_repo_restore.sh}"
-: "${PFB_PKG_BIN:=/usr/local/sbin/pkg}"
-: "${PFB_TIMEOUT_BIN:=/usr/bin/timeout}"
-: "${PFB_REPAIR_MARKER:=/var/run/pfblockerng_repo_restore.boot}"
+# What its repair uses. Nothing hands these over: they are fixed (issue #6237).
+PFB_PKG_BIN=/usr/local/sbin/pkg
+PFB_TIMEOUT_BIN=/usr/bin/timeout
+PFB_REPAIR_MARKER=/var/run/pfblockerng_repo_restore.boot
 # Outside /var/log/pfblockerng: the reinstall uninstalls the package it replaces, whose
 # uninstall step deletes that folder unless the user keeps pfBlockerNG's settings.
-: "${PFB_REPAIR_LOG:=/var/log/pfblockerng_repo_restore.log}"
+PFB_REPAIR_LOG=/var/log/pfblockerng_repo_restore.log
 
 # The catalog base. NOT defaulted into PFB_BASE_URL: an explicitly exported
 # PFB_BASE_URL (install.sh, the smoke guests, a fork bootstrap) must stay
@@ -163,7 +164,7 @@ _detect_catalog() {
 # This box's architecture when it has catalogues of its own (#4322), as `uname -p`
 # names it; nothing for any other.
 _detect_arch() {
-    _da_arch="${PFB_MACHINE:-$(/usr/bin/uname -p)}"
+    _da_arch="$(/usr/bin/uname -p)"
     case "${_da_arch}" in amd64 | aarch64) printf '%s' "${_da_arch}" ;; esac
 }
 
