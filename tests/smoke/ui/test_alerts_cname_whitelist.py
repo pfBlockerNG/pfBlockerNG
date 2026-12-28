@@ -125,7 +125,8 @@ def test_alerts_whitelist_keeps_the_cname_target_in_a_custom_list(
 ) -> None:
     """Given a DNSBL Group Custom_List that blocks a domain and the domain's CNAME target,
     When the domain is whitelisted from the Alerts tab,
-    Then the domain leaves the Custom_List and the target's row stays.
+    Then the domain leaves the Custom_List, the target's row stays, and the list is flagged for a new parse by the next
+    Update.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiwlcnamecl")
@@ -140,7 +141,9 @@ def test_alerts_whitelist_keeps_the_cname_target_in_a_custom_list(
         "logging": "enabled",
         "custom": helpers._b64_textarea([domain, target]),
     }
+    flag = "/var/db/pfblockerng/dnsbl/Wlcnamecl_custom.update"
     try:
+        assert vm.ssh(f"mkdir -p /var/db/pfblockerng/dnsbl && rm -f {flag}").returncode == 0, f"could not clear {flag}"
         seeded = helpers.php_eval(
             vm,
             f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(group)});\n"
@@ -154,7 +157,9 @@ def test_alerts_whitelist_keeps_the_cname_target_in_a_custom_list(
         custom = base64.b64decode(helpers.config_get(vm, f"{base}/custom")).decode("utf-8", "replace").split()
         assert domain not in custom, f"the whitelisted domain is still in the Custom_List: {custom!r}"
         assert target in custom, f"the CNAME target left the Custom_List: {custom!r}"
+        assert vm.ssh(f"test -e {flag}").returncode == 0, f"{flag} is missing: the next Update would keep the old entry"
     finally:
+        vm.ssh(f"rm -f {flag}")
         try:
             _del_list_row(vm, helpers.CFG_DNSBL_LISTS, rowid)
         finally:
