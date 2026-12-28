@@ -102,9 +102,17 @@ func Write(t testing.TB, path string, languages []any, networks []Network) {
 
 	tree := [][2]int{{}} // a child is 0 (nothing), the number of a node, or -1-<the offset of a record>
 	var data bytes.Buffer
+	offsets := map[string]int{} // equal records are one, as in every such database
 	for _, n := range networks {
-		leaf := -1 - data.Len()
-		writeValue(t, &data, n.Record)
+		var record bytes.Buffer
+		writeValue(t, &record, n.Record)
+		offset, ok := offsets[record.String()]
+		if !ok {
+			offset = data.Len()
+			offsets[record.String()] = offset
+			data.Write(record.Bytes())
+		}
+		leaf := -1 - offset
 		at, addr := 0, treeAddr(n.Prefix.Addr())
 		for i := range bits(n.Prefix) {
 			side := int(addr[i/8] >> (7 - i%8) & 1)

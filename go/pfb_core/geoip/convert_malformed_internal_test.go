@@ -127,6 +127,32 @@ func TestACountryRepeatedUnderManyGeonameIdsIsWrittenOnce(t *testing.T) {
 	}
 }
 
+// maxmind_ver counts every IPv4 network that is registered in another country, those of one record too.
+func TestTheNetworksRegisteredElsewhereAreCounted(t *testing.T) {
+	c, log := conversionRoot(t, "1.0.0.0/8,CN,US\n3.0.0.0/8,CN,US\n4.0.0.0/8,US,US\n5.0.0.0/8,CN,US\n")
+	if !c.Run(context.Background()) {
+		t.Fatalf("conversion failed:\n%s", log)
+	}
+	b, _ := os.ReadFile(filepath.Join(c.LogDir, "maxmind_ver"))
+	if want := "Duplicate Represented IP4 Networks: 3\n"; !strings.HasSuffix(string(b), want) {
+		t.Errorf("maxmind_ver = %q, want it to end %q", b, want)
+	}
+}
+
+// A country of the database that has IPv6 networks alone is still offered under Proxy and Satellite.
+func TestACountryWithIPv6NetworksAloneIsListedUnderProxyAndSatellite(t *testing.T) {
+	c, log := conversionRoot(t, "1.0.0.0/8,CN,CN\n2600::/12,US,US\n")
+	if !c.Run(context.Background()) {
+		t.Fatalf("conversion failed:\n%s", log)
+	}
+	b, _ := os.ReadFile(filepath.Join(c.CCDir, "Proxy_and_Satellite_v4.txt"))
+	for _, iso := range []string{"A1_US_rep", "A2_US_rep"} {
+		if n := strings.Count(string(b), "# ISO Code: "+iso+"\n"); n != 1 {
+			t.Errorf("%s is listed %d times, want once", iso, n)
+		}
+	}
+}
+
 // Top Spammers names the last geoname id of a country that has many, whatever the run.
 func TestTopSpammersNamesTheLastIdOfACountry(t *testing.T) {
 	var records []map[string]any

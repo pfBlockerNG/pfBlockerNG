@@ -40,7 +40,8 @@ func removeCountryCSVs(share string) {
 	for _, e := range entries {
 		name := e.Name()
 		switch name {
-		case "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv", archive, archive + ".orig", "." + archive, ".." + archive + ".lock":
+		case "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv",
+			archive, archive + ".orig", archive + ".raw", "." + archive, "." + archive + ".entry", ".." + archive + ".lock":
 			os.Remove(filepath.Join(share, name))
 			continue
 		}

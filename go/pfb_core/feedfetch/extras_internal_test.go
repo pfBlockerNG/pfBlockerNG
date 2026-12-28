@@ -444,12 +444,16 @@ func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
 			}
 			files := map[string]string{csv: "network\n", "GeoLite2-Country-Locations-pt-BR.csv": "pt\n", notice: "old\n"}
 			if !tc.core {
-				files["GeoLite2-Country-CSV.zip"], files["GeoLite2-Country-CSV.zip.orig"] = "zip", "zip"
+				for _, name := range []string{"GeoLite2-Country-CSV.zip", "GeoLite2-Country-CSV.zip.orig", "GeoLite2-Country-CSV.zip.raw"} {
+					files[name] = "zip"
+				}
 				if err := writeEntries(files)(share); err != nil {
 					t.Fatal(err)
 				}
 			} else if !mergeIntoDir(share, "GeoLite2-Country-CSV.zip", writeEntries(files)) {
 				t.Fatal("the CSVs were not published")
+			} else if err := os.Symlink("x", filepath.Join(share, ".GeoLite2-Country-CSV.zip.entry")); err != nil { // a killed publication's
+				t.Fatal(err)
 			}
 			body := geoipTarGz(t, maxMindMembersShipped...)
 			if tc.refused {
