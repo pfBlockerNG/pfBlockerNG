@@ -103,7 +103,8 @@ func TestAZipThatDeclaresTooManyMembersIsRefused(t *testing.T) {
 		z = le.AppendUint64(z, 44)
 		z = append(z, 45, 0, 45, 0)
 		z = append(z, make([]byte, 8)...)
-		for _, v := range []uint64{members, members, uint64(size), uint64(offset)} {
+		// on this disk, which archive/zip does not look at; in all; the directory's size and offset
+		for _, v := range []uint64{1, members, uint64(size), uint64(offset)} {
 			z = le.AppendUint64(z, v)
 		}
 		z = append(z, "PK\x06\x07\x00\x00\x00\x00"...)
