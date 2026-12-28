@@ -112,7 +112,7 @@ const secretReply = `{"version":1,"revision":9,"settings":{
 "credentials":{"sets":[{"id":"s","values":[{"name":"key","value":"SETsecret12"}]}]}},
 "platform":{"pendingToken":"TOKENsecret09"}}`
 
-var plantedSecrets = []string{"MMKEYsecret01", "IPINFOsecret02", "TOP1Msecret03", "PROXYsecret04", "u:FEEDFOURsecret05",
+var plantedSecrets = []string{"MMKEYsecret01", "IPINFOsecret02", "IP2LOCsecret04", "TOP1Msecret03", "PROXYsecret04", "u:FEEDFOURsecret05",
 	"u:FEEDSIXsecret06", "u:DNSBLsecret07", "PROVIDERsecret08", "CROWDSECsecret10",
 	"CAPTCHAsecret11", "SETsecret12"}
 
@@ -704,6 +704,9 @@ func TestNoSecretOfTheSnapshotIsWrittenAnywhere(t *testing.T) {
 		if !found[s] {
 			t.Errorf("the snapshot does not hold the secret %q", s)
 		}
+	}
+	if len(found) != len(plantedSecrets) {
+		t.Errorf("the snapshot holds %d secrets, and the scan looks for %d", len(found), len(plantedSecrets))
 	}
 
 	u.lock.Close()                       // the in-process run ended: the worker takes the lock
