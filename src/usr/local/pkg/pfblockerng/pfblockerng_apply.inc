@@ -2369,6 +2369,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			    && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
 				$list = array('aliasname' => 'DNSBLIP');
 				$list['action'] = "{$pfb['dnsbl_ip']}";
+				$list['autoaddrnot_in']  = $pfb['dnsblconfig']['autoaddrnot_in'] ?? '';	// inverted: Alias Native (issue #4091)
+				$list['autoaddrnot_out'] = $pfb['dnsblconfig']['autoaddrnot_out'] ?? '';
 				$list['row'][]	= array('format'	=> 'auto',
 							'state'		=> 'Enabled',
 							'url'		=> "{$pfb['dbdir']}/DNSBLIP{$vtype}.txt",
@@ -2561,6 +2563,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						if (!empty(pfb_filter($pfb_result, PFB_FILTER_WORD, "Remove un-associated List - {$pftype}"))) {
 							unlink_if_exists("{$pfbfolder}/{$pfb_result}.txt");
 							unlink_if_exists("{$pfb['origdir']}/{$pfb_result}.*");
+							// A DNSBL IP list that changes its folder is read again: an older copy can be in the new one (issue #4091).
+							if ($pfb['dnsbl'] === PfbToggle::On && in_array($pfb_result, array('DNSBLIP_v4', 'DNSBLIP_v6'), TRUE)) {
+								pfb_dnsblip_mark_reprocess($pfb['dnsbl_ip'], substr($pfb_result, -3));
+							}
 						} else {
 							pfb_logger("\nFailed to remove Native Feed [$pfb_result}]", 1);
 						}
@@ -6121,6 +6127,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					'dnsblip'	=> '',
 					'stateremoval'	=> '',
 					'action'	=> "{$pfb['dnsbl_ip']}",
+					'autoaddrnot_in'  => $pfb['dnsblconfig']['autoaddrnot_in'] ?? '',
+					'autoaddrnot_out' => $pfb['dnsblconfig']['autoaddrnot_out'] ?? '',
 					'aliaslog'	=> "{$pfb['dnsblconfig']['aliaslog']}");
 
 			$list['row'][] = array( 'format'	=> 'auto',
