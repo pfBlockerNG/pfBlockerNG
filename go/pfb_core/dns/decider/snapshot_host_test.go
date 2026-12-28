@@ -235,7 +235,7 @@ func TestAControlBypassSurvivesALoadAndASettingsChangeUntilControlIsOff(t *testi
 }
 
 // issue #1508: a temporary lock beats the whitelist for the domain and the names below it a feed lists, keyed as a query
-// name is (lowercase, no trailing dot): the Alerts row locks the evaluated domain, a zone's apex for a TLD block.
+// name is (lowercase, no trailing dot).
 func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()

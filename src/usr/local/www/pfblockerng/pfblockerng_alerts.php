@@ -2572,13 +2572,14 @@ function convert_dnsbl_log($mode, $fields) {
 		$unlock_type = $fields[5];
 	}
 
-	$h_qdomain	= pfb_hsc($qdomain);
-	$id_ops		= pfb_alerts_id_token($qdomain) . '|' . pfb_alerts_id_token($unlock_type);
+	// issue #6271: the name the client asked for, not the evaluated one: an unlock does not reach the names below it
+	$h_asked	= pfb_hsc($fields[2]);
+	$id_ops		= pfb_alerts_id_token($fields[2]) . '|' . pfb_alerts_id_token($unlock_type);
 
-	if (!isset($dnsbl_unlock[$qdomain])) {
+	if (!isset($dnsbl_unlock[$fields[2]])) {
 		if ($isWhitelist_found) {
 			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-				. "Whitelisted:&emsp;[ {$h_qdomain} ]\n\n"
+				. "Whitelisted:&emsp;[ {$h_asked} ]\n\n"
 				. "This Domain can be temporarily Relocked into DNSBL\n"
 				. "for the Unlock duration by selecting the Unlock Icon!";
 
@@ -2588,12 +2589,12 @@ function convert_dnsbl_log($mode, $fields) {
 		else {
 			$unlock_dom = '<i class="fa-solid fa-lock text-danger" id="DNSBL_ULCK|'
 					. $id_ops
-					. '" title="Unlock Domain: [ ' . $h_qdomain . '] from DNSBL?' . $tnote . '" ></i>';
+					. '" title="Unlock Domain: [ ' . $h_asked . '] from DNSBL?' . $tnote . '" ></i>';
 		}
 	} else {
-		if ($isWhitelist_found || isset($dnsbl_unlock[$qdomain]['lock'])) {	// a policy's row has the lock alone
+		if ($isWhitelist_found || isset($dnsbl_unlock[$fields[2]]['lock'])) {	// a policy's row has the lock alone
 			$s_txt = ($isWhitelist_found ? "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n" : "Domain:&emsp;[ {$h_qdomain} ]\n\n")
+				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n" : "Domain:&emsp;[ {$h_asked} ]\n\n")
 				. "End its temporary lock by selecting the Lock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'
@@ -2602,7 +2603,7 @@ function convert_dnsbl_log($mode, $fields) {
 		else {
 			$unlock_dom = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|'
 				. $id_ops . '" title="Re-Lock Domain: ['
-				. $h_qdomain . ' ] back into DNSBL?' . $tnote . '" ></i>';
+				. $h_asked . ' ] back into DNSBL?' . $tnote . '" ></i>';
 		}
 	}
 
