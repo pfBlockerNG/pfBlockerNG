@@ -647,8 +647,8 @@ function pfb_exempt_group_own(mixed $group, array $feeds): ?int {
 
 /**
  * The Suppression list of $gtype that the IP settings $ip of an earlier version hold, as a Custom Source in an Exempt group of its own
- * (issue #6162). A line that did nothing there becomes a comment. A name that is taken stays with its owner, and this one gets the first number that is free. One that this made before is
- * replaced. With Suppression off, its entry is off.
+ * (issue #6162). A line that did nothing there becomes a comment. A name that is taken stays with its owner, and this one gets the first
+ * number that is free. One that this made before is replaced. With Suppression off, its entry is off.
  *
  * @param list<mixed> $feeds the feeds of the type
  * @param list<mixed> $groups its groups
@@ -657,8 +657,7 @@ function pfb_exempt_group_own(mixed $group, array $feeds): ?int {
  */
 function pfb_exempt_convert(array $ip, string $gtype, array $feeds, array $groups, array $pairs): ?array {
 	$stored = $ip[PFB_EXEMPT_FORMER_KEYS[$gtype]] ?? NULL;
-	$lines = explode("
-", pfb_sanitize_text_area((string) base64_decode(is_string($stored) ? $stored : '')));
+	$lines = explode("\n", pfb_sanitize_text_area((string) base64_decode(is_string($stored) ? $stored : '')));
 	$off = array_filter($lines, static fn(string $line): bool => !pfb_exempt_former_line($line, $gtype));
 	$text = implode("\n", array_replace($lines, array_map(static fn(string $line): string => "# {$line}", $off)));
 	return trim($text) === '' ? NULL : pfb_exempt_made($text, pfb_cfg_toggle_read($ip['suppression'] ?? 'on') === PfbToggle::On, $gtype, $feeds, $groups, $pairs) + ['commented' => $off !== []];
@@ -1465,8 +1464,8 @@ function pfb_sync_exempt_local(array $incoming, array $current): array {
 		$feeds = array_values(array_filter(pfb_sync_rows($incoming, $section), static fn(array $f): bool => !isset($gone[$f['id'] ?? ''])));
 		$now = [];	// the ID of each source here => the one that it has from now on
 		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($used($own)[$f['id'] ?? ''])) as $feed) {
-			$one = array_filter($feeds, static fn(array $f): bool => $f['id'] === $feed['id'] && !isset($feed['text']) && !isset($f['text'])
-				|| $f['name'] === $feed['name'] && ($f['text'] ?? NULL) === ($feed['text'] ?? NULL) && ($f['url'] ?? NULL) === ($feed['url'] ?? NULL));
+			$one = array_filter($feeds, static fn(array $f): bool => isset($f['id'], $f['name']) && ($f['id'] === $feed['id'] && !isset($feed['text']) && !isset($f['text'])
+				|| $f['name'] === $feed['name'] && ($f['text'] ?? NULL) === ($feed['text'] ?? NULL) && ($f['url'] ?? NULL) === ($feed['url'] ?? NULL)));
 			if ($one === []) {
 				$id = in_array($feed['id'], array_column($feeds, 'id'), TRUE) ? pfb_feed_id_new() : $feed['id'];
 				$one = [['id' => $id, 'name' => $free($feed['name'], array_column($feeds, 'name'), PFB_FEED_NAME_MAX)] + $feed];

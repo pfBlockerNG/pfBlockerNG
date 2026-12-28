@@ -353,6 +353,23 @@ final class SyncSharedFeedsTest extends TestCase
 		$this->assertCount(count($sent_groups), config_get_path('installedpackages/pfblockernggroupsv4/config'), 'the scope with the IP settings takes the groups of the sender');
 	}
 
+	public function testAFeedWithoutAnIdOrANameIsNoSourceOfAnExemptGroup(): void
+	{
+		$GLOBALS['config'] = ['installedpackages' => self::v4([self::typed(self::A, 'E', 'here')], [['action' => 'Exempt'] + self::group('E', [self::ref(self::A)])])];
+		$faults = [];
+		set_error_handler(static function (int $no, string $text) use (&$faults): bool {
+			$faults[] = $text;
+			return TRUE;
+		});
+		try {
+			$this->receive(self::v4([['url' => 'https://x.example/']], []), self::LISTS);
+		} finally {
+			restore_error_handler();
+		}
+		$this->assertSame([], $faults);
+		$this->assertSame('here', base64_decode(array_column(config_get_path('installedpackages/pfblockerngfeedsv4/config'), 'text', 'id')[self::A]));
+	}
+
 	/** Sections with nothing in them leave this node's as they are, as before. */
 	public function testAnEmptySectionOfTheListsChangesNothing(): void
 	{
