@@ -422,7 +422,7 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('A feed that is a web page, or JSON or XML that pfBlockerNG cannot read, fails without a script that takes the list out of it. '
 		. 'Default: <strong>Enabled</strong> on a new install; an upgrade without a saved value uses <strong>Disabled</strong>.'
-		. '<div class="infoblock"><p>A feed that fails keeps its last good list. When disabled, pfBlockerNG takes any address or domain it finds in such a feed.</p>'
+		. '<div class="infoblock"><p>A feed that fails keeps its last good list. When disabled, pfBlockerNG takes any address or domain it finds in such a feed. A DNSBL feed in a CSV format that pfBlockerNG has a script for always needs that script.</p>'
 		. '<p>Create the script on <strong>Update</strong> &gt; <strong>Edit List Scripts</strong>, then select it as the feed\'s <strong>Pre-process Script</strong> in its group. '
 		. 'Or change the feed to an address where its provider has the list in plain text: the <strong>Feeds</strong> page has the current addresses of the feeds that pfBlockerNG offers.</p></div>');
 

@@ -29,6 +29,7 @@ final class FeedsConvertTest extends TestCase
 	private const OPEN6 = '55555555-5555-4555-8555-555555555555';
 	private const DAY = '66666666-6666-4666-8666-666666666666';
 	private const LIST = '88888888-8888-4888-8888-888888888888';
+	private const OTHER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 	private const PLAIN = '99999999-9999-4999-8999-999999999999';
 	private const YEAR = '77777777-7777-4777-8777-777777777777';
 
@@ -60,6 +61,7 @@ final class FeedsConvertTest extends TestCase
 			'dnsbl' => ['P' => $group(
 				$feed(self::LIST, 'List', 'https://list.example/{token}/a.csv', ['script' => 'dnsbl_pre_pfB_List.star', 'credential' => 'paid',
 					'past_urls' => ['https://list.example/old.csv']]),
+				$feed(self::OTHER, 'Other', 'https://other.example/a.csv', ['script' => 'dnsbl_pre_pfB_Other.star']),
 				$feed(self::PLAIN, 'Plain', 'https://plain.example/new', ['past_urls' => ['https://plain.example/old']]))]], ['en' => ['d' => 'D']]));
 	}
 
@@ -219,6 +221,7 @@ final class FeedsConvertTest extends TestCase
 			'another address under its name'    => [self::row('Open', 'https://mirror.example/'), self::OPEN, FALSE],
 			'another address, and no script'    => [self::row('Page', 'https://mirror.example/'), self::PAGE, FALSE],
 			'without its script'                => [self::row('Any', 'https://page.example/'), self::PAGE, TRUE],
+			'without its script, http for https' => [self::row('Any', 'http://page.example/'), self::PAGE, FALSE],
 			'its address with another script'   => [self::row('Any', 'https://page.example/', ['script_pre' => 'ip_pre_a.star']), self::PAGE, FALSE],
 			'a former ID, and no script'        => [self::row('Any', 'https://page.example/', ['catalog_feed' => 'page', 'catalog_source' => 'on', 'catalog_script' => 'on']), self::PAGE, TRUE],
 			'another script'                    => [self::row('Any', 'https://open.example/new', ['script_pre' => 'ip_pre_a.star']), self::OPEN, FALSE],
@@ -257,6 +260,7 @@ final class FeedsConvertTest extends TestCase
 			'its script was another'         => [self::row('Any', 'https://list.example/old.csv', ['script_pre' => 'dnsbl_pre_a.star']), 'dnsbl_pre_a.star', self::LIST],
 			'its name alone'                 => [self::row('List', 'https://mirror.example/domains.txt'), NULL, self::LIST],
 			'its former ID, but a mirror'    => [self::row('Any', 'https://mirror.example/domains.txt', ['catalog_feed' => 'list']), NULL, self::LIST],
+			'the former ID of another feed'  => [self::row('Any', 'https://list.example/secret/a.csv', ['catalog_feed' => 'other']), $script, self::OTHER],
 			'a feed without a script'        => [self::row('Any', 'https://plain.example/old'), NULL, self::PLAIN],
 		];
 	}

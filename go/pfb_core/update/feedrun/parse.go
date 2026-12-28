@@ -118,14 +118,15 @@ func (r *run) parse() Result {
 
 // needsConverter refuses a download of that kind; script is the shipped pre-script that reads it, if there is one.
 func (r *run) needsConverter(kind, script string) Result {
-	what := map[string]string{"html": "a web page", "xml": "an XML document", "json": "a JSON document"}[kind]
 	refused := failed("parse", "converter_script_needed")
 	refused.NotPlainText, refused.NeedsScript = kind, script
-	refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
-		"feed's Pre-process Script, or an address where the provider has the list in plain text; the Feeds page has the current " +
-		"addresses of the feeds pfBlockerNG offers. " + lastListStays
 	if script != "" {
 		refused.Detail = "the download is a CSV list, which only a script can read: select " + script + " as the feed's Pre-process Script. " + lastListStays
+	} else {
+		what := map[string]string{"html": "a web page", "xml": "an XML document", "json": "a JSON document"}[kind]
+		refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
+			"feed's Pre-process Script, or an address where the provider has the list in plain text; the Feeds page has the current " +
+			"addresses of the feeds pfBlockerNG offers. " + lastListStays
 	}
 	r.say(r.list, true, "%s", refused.Detail)
 	return refused

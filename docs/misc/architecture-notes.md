@@ -2317,7 +2317,8 @@ makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME g
 **A CSV list needs its script** (issue #6138), whatever that setting is, because Core reads no columns. `feedparse.CSVScript` compares the first row of a
 DNSBL download with the four formats that have a shipped pre-script (PhishTank, AlienVault OTX, ET IQRisk, Bambenek). Without a pre-script such a feed fails at
 `parse` with `converter_script_needed`, kind `csv`, and the error names the script. In any other DNSBL list a row of three or more columns
-is a parse error, as Core cannot know which column has the domain; only a row that opens with an address such as `https://` is read, since its path may hold commas.
+is a parse error, as Core cannot know which column has the domain; only a row that opens with an address such as `https://` and has no blank is read, since its path may hold commas. A comment starts only at
+a blank and a `#`, so commas behind a `;` make the line fail too.
 The conversion to shared feeds selects the script for a DNSBL feed at an address of the catalog's feed, a former one included (`catalogRow()`), but
 not for one that only shares its name, whose address may be a mirror with plain domains.
 

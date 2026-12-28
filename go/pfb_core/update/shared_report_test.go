@@ -223,6 +223,7 @@ func TestAFailureNamesWhatTheDownloadIs(t *testing.T) {
 // GIVEN a CSV list that has a shipped script, and a feed without one THEN the failure names the script, also with that setting off.
 func TestAFailureNamesTheScriptOfACSVList(t *testing.T) {
 	fx := newLoopFixture(t)
+	fx.settings["ingest"]["requireConverterScripts"] = false
 	touch(t, filepath.Join(fx.src, "D.txt"), "domain, category, score\na.example.com,1,99\n")
 	fx.useShared(t)
 	fx.mustRun(t, manual())

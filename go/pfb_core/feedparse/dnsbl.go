@@ -180,6 +180,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		out.Unread = strings.HasPrefix(line, `["`) || strings.HasPrefix(line, "[{") // JSON on one line, not a section's header
 		return out
 	}
+	row := line
 	line = strBefore(line, " #")
 
 	if phpEmpty(line) {
@@ -187,7 +188,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		return out
 	}
 	// Which column of an unknown table holds the domain is not to be guessed: read as a hosts line, a row gives any name in it (issue #5652).
-	if isColumns(line) {
+	if isColumns(row) {
 		p.fail(&out, line)
 		return out
 	}

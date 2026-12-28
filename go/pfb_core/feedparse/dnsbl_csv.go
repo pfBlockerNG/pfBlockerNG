@@ -14,8 +14,10 @@ func CSVScript(path string) string {
 		return ""
 	}
 	defer f.Close()
-	for lines := bufio.NewScanner(f); lines.Scan(); {
-		line := scrubLine(stripBOM(lines.Text()))
+	lines := bufio.NewScanner(f)
+	lines.Buffer(nil, 1<<20) // the longest line that the parser reads
+	for lines.Scan() {
+		line := scrubLine(lines.Text())
 		switch {
 		case strings.HasPrefix(line, "#") || isSkippableControlLine(line):
 			continue
@@ -25,7 +27,7 @@ func CSVScript(path string) string {
 			return "dnsbl_pre_pfB_AlienVault_OTX.star"
 		case strings.HasPrefix(line, "domain, category, score"):
 			return "dnsbl_pre_pfB_ET_IQRisk.star"
-		case isColumns(line) && strings.Contains(line, "osint.bambenekconsulting.com"):
+		case strings.Contains(line, ",http://osint.bambenekconsulting.com/") || strings.Contains(line, ",https://osint.bambenekconsulting.com/"):
 			return "dnsbl_pre_pfB_Bambenek.star"
 		}
 		return ""
@@ -33,7 +35,9 @@ func CSVScript(path string) string {
 	return ""
 }
 
-// isColumns reports a row of three or more columns between commas. An address with a scheme may hold commas itself.
-func isColumns(line string) bool {
-	return strings.Count(line, ",") >= 2 && schemeLen(line) == 0
+// isColumns reports a row of three or more columns between commas. An address with a scheme may hold commas itself, but no blank. Commas in a
+// comment do not count, unless one stands before it too: then the '#' is in a column, such as in PhishTank's addresses (issue #5525).
+func isColumns(row string) bool {
+	line := strBefore(row, " #")
+	return strings.Count(row, ",") >= 2 && strings.Contains(line, ",") && (schemeLen(line) == 0 || strings.Contains(phpTrim(line), " "))
 }

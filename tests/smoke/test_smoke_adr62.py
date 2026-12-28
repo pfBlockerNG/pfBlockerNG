@@ -317,7 +317,7 @@ def test_adr62_csv_bambenek_feed_blocks(deployed_vm: SmokeVM, client_vm: SmokeVM
         h.flush_unbound_name(deployed_vm, domain)
         ans = h.dns_probe_client_until(client_vm, domain, h.is_null_ip)
         assert not h.resolves_to(ans, STUB_DNS_A), (
-            f"CSV-extracted domain {domain} still resolving after the bbc feed loaded: {ans}"
+            f"CSV-extracted domain {domain} still resolving after the Bambenek feed loaded: {ans}"
         )
 
 
@@ -417,7 +417,7 @@ def test_adr62_tld_enabled_run_keeps_plain_row_classification(deployed_vm: Smoke
 # Row 8 — issue #1117: the first line of a formerly-"liteparser"-trusted feed
 # that needs host-munging must be salvaged, not silently dropped.
 #
-# Pre-fix, $liteparser=TRUE (set when a feed autodetects as bbc/pon/et, or for a
+# Pre-fix, $liteparser=TRUE (set when a feed was detected as bbc/pon/et, or for a
 # user custom list) forced the per-line $lite fast path, skipping the ADR-22
 # scheme strip. So a trusted feed's FIRST line carrying a URL-form value in its
 # extracted domain column failed pfb_filter(PFB_FILTER_DOMAIN) on the raw string
@@ -430,7 +430,7 @@ def test_adr62_tld_enabled_run_keeps_plain_row_classification(deployed_vm: Smoke
 
 @pytest.mark.timeout(300)
 def test_adr62_liteparser_first_url_line_salvaged_not_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Row 8 (issue #1117): the FIRST URL-form line of a bbc-trusted feed blocks.
+    """Row 8 (issue #1117): the FIRST URL-form line of a Bambenek feed blocks.
 
     Scenario: the $liteparser fast path skipped host-munging for feeds it trusted
       (custom/bbc/pon/et), silently dropping the first line munging would have fixed.

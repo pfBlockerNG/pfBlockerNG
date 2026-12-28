@@ -458,16 +458,20 @@ final class PfbFeedsConversion
 	}
 
 	/**
-	 * $row with the ID that its catalog feed has now, if it is one, and with that feed's script where it has none (issue #6138). A DNSBL row
-	 * that differs from the feed gets the script too when it is at an address of the feed: Core read the columns of such a list itself.
+	 * $row with the ID that its catalog feed has now, if it is one, and with that feed's script where it has none (issue #6138). Any other
+	 * DNSBL row without one gets the script of the catalog feed that has its address: Core read the columns of such a list itself.
 	 */
 	private function catalogRow(array $row): array
 	{
 		$feed = pfb_feed_catalog_match($row, $this->catalog);
 		$scripted = ['script_pre' => $feed['script'] ?? ''] + $row;
-		if ($feed !== NULL && ($row['script_pre'] ?? '') === ''
-		    && (pfb_feed_is_catalogs($scripted, $feed) || $this->gtype === 'dnsbl' && pfb_feed_at_address((string) ($row['url'] ?? ''), $feed))) {
-			$row = $scripted;
+		if ($feed !== NULL && ($row['script_pre'] ?? '') === '') {
+			if (pfb_feed_is_catalogs($scripted, $feed)) {
+				$row = $scripted;
+			} elseif ($this->gtype === 'dnsbl') {
+				$there = array_filter($this->catalog, static fn(array $f): bool => pfb_feed_at_address((string) ($row['url'] ?? ''), $f));
+				$row = ['script_pre' => reset($there)['script'] ?? ''] + $row;
+			}
 		}
 		return ($feed === NULL ? [] : ['catalog_feed' => $feed['id']]) + array_diff_key($row, $feed === NULL ? ['catalog_feed' => ''] : []);
 	}
