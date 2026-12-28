@@ -944,19 +944,19 @@ def test_same_header_with_a_different_source_is_refused(webui: WebUI, smoke_vm: 
     first = _free_rowid(vm, root)
     second = first + 1
     try:
-        _post_form(webui, make(first, owner, **{"header-0": header, "url-0": same}))
+        _post_form(webui, make(first, owner, **{"header-0": header, "url-0": same, "state-0": "Enabled"}))
         assert helpers.config_get(vm, f"{root}/{first}/row/0/header") == header, "precondition: Header not stored"
-        _post_form(webui, make(second, other, **{"header-0": held, "url-0": other_url}))
+        _post_form(webui, make(second, other, **{"header-0": held, "url-0": other_url, "state-0": "Enabled"}))
         assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == held, "precondition: second Header not stored"
 
         _post_form(
             webui,
-            make(second, other, **{"header-0": header, "url-0": other_url}),
+            make(second, other, **{"header-0": header, "url-0": other_url, "state-0": "Enabled"}),
             expect_rejection="same URL and Format",
         )
         assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == held, "the refused Header was stored"
 
-        _post_form(webui, make(second, other, **{"header-0": header, "url-0": same}))
+        _post_form(webui, make(second, other, **{"header-0": header, "url-0": same, "state-0": "Enabled"}))
         assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == header, "the same source was refused"
         assert helpers.config_get(vm, f"{root}/{second}/row/0/url") == same, "the same source URL was not stored"
     finally:

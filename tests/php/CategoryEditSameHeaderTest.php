@@ -5,11 +5,9 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #6253: two groups can each hold a source with the same Header and a different URL or Format.
- * DNSBL writes that list to dnsdir/<Header>.txt. An IP list is <folder>/<Header>_<family>.txt, and the folder
- * follows the group's action, unless invert source/destination forces the native folder. One list then replaces
- * the other. The same URL and Format stay allowed. A pair that is already stored does not stop an unrelated save.
- * The message names both groups.
+ * issue #6253: two groups of one type can each hold a source with the same Header and a different URL or Format. Both are
+ * downloaded and parsed under that Header, whatever the List Action is, so one list replaces the other. The same source
+ * stays allowed, and a pair that is already stored does not stop an unrelated save.
  *
  * The page runs at top level, so this extracts the same validation region as the Custom List check.
  */
@@ -162,23 +160,6 @@ final class CategoryEditSameHeaderTest extends TestCase
 		$this->assertNamesBoth($errors, 'BadNets', 'Block', 'Also');
 	}
 
-	public function testIpAllowsTheSameHeaderInADifferentFolder(): void
-	{
-		$stored = [self::group('Block', 'Deny_Both', [self::source('BadNets', 'https://a.example/v4')])];
-
-		$this->assertSame([], $this->saveErrors($stored, 1, 'Pass', 'Permit_Both', [self::source('BadNets', 'https://b.example/v4')], 'ipv4'));
-	}
-
-	public function testIpInvertSharesTheNativeFolder(): void
-	{
-		$stored = [self::group('Local', 'Alias_Native', [self::source('HomeNets', 'https://a.example/v4')])];
-		$this->assertSame([], $this->saveErrors($stored, 1, 'Block', 'Deny_Both', [self::source('HomeNets', 'https://b.example/v4')], 'ipv4'), 'before: deny and native are different folders');
-
-		$errors = $this->saveErrors($stored, 1, 'Block', 'Deny_Both', [self::source('HomeNets', 'https://b.example/v4')], 'ipv4', 'on');
-
-		$this->assertNamesBoth($errors, 'HomeNets', 'Local', 'Block');
-	}
-
 	public function testAnIpv6PairInTheSameFolderIsRefusedToo(): void
 	{
 		$stored = [self::group('Block', 'Deny_Both', [self::source('BadNets', 'https://a.example/v6')])];
@@ -197,17 +178,6 @@ final class CategoryEditSameHeaderTest extends TestCase
 		$this->assertNamesBoth($errors, 'Ads', 'Ads', 'Other');
 	}
 
-	public function testTheSameAsnIsTheSameSource(): void
-	{
-		// The page stores the text of an ASN source encoded.
-		$stored = [self::group('Block', 'Deny_Both', [self::source('Carrier', htmlentities('AS7018 [ AT&T "Services" ]'), 'asn')])];
-
-		$this->assertSame([], $this->saveErrors($stored, 1, 'Also', 'Deny_Both', [self::source('Carrier', 'AS7018 [ AT&T "Services" ]', 'asn')], 'ipv4'));
-
-		$errors = $this->saveErrors($stored, 1, 'Also', 'Deny_Both', [self::source('Carrier', 'AS7019 [ AT&T "Services" ]', 'asn')], 'ipv4');
-		$this->assertNamesBoth($errors, 'Carrier', 'Block', 'Also');
-	}
-
 	public function testASourceThatIsSwitchedOffWritesNoFile(): void
 	{
 		$stored = [self::group('Ads', 'unbound', [self::source('Trackers', 'https://a.example/list')])];
@@ -219,5 +189,49 @@ final class CategoryEditSameHeaderTest extends TestCase
 		$stored[1] = self::group('Other', 'unbound', [$off]);
 		$errors = $this->saveErrors($stored, 1, 'Other', 'unbound', [self::source('Trackers', 'https://b.example/list')]);
 		$this->assertNamesBoth($errors, 'Trackers', 'Ads', 'Other');
+	}
+
+	public function testIpRefusesTheSameHeaderWithAnotherListAction(): void
+	{
+		// The lists are in two folders, but both sources are downloaded to original/<Header>_v4.orig.
+		$stored = [self::group('Block', 'Deny_Both', [self::source('BadNets', 'https://a.example/v4')])];
+
+		$errors = $this->saveErrors($stored, 1, 'Pass', 'Permit_Both', [self::source('BadNets', 'https://b.example/v4')], 'ipv4');
+		$this->assertNamesBoth($errors, 'BadNets', 'Block', 'Pass');
+
+		$this->assertSame([], $this->saveErrors($stored, 1, 'Pass', 'Permit_Both', [self::source('BadNets', 'https://a.example/v4')], 'ipv4'));
+	}
+
+	/** @return array<string, array{string, string, string}> format, stored text, submitted text */
+	public static function labelledSourceProvider(): array
+	{
+		return [
+			'an ASN is stored encoded'  => ['asn', htmlentities('AS7018 [ AT&T "Services" ]'), 'AS7018 [ AT&T "Services" ]'],
+			'an ASN with another name'  => ['asn', 'AS7018 [ Old Name ]', 'AS7018 [ New Name ]'],
+			'a country in two languages' => ['geoip', 'US [ United States ]', 'US [ Vereinigte Staaten ]'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('labelledSourceProvider')]
+	public function testOnlyTheCodeOfALabelledSourceCounts(string $format, string $was, string $now): void
+	{
+		$stored = [self::group('Block', 'Deny_Both', [self::source('Carrier', $was, $format)])];
+
+		$this->assertSame([], $this->saveErrors($stored, 1, 'Also', 'Deny_Both', [self::source('Carrier', $now, $format)], 'ipv4'));
+
+		$errors = $this->saveErrors($stored, 1, 'Also', 'Deny_Both', [self::source('Carrier', 'X' . $now, $format)], 'ipv4');
+		$this->assertNamesBoth($errors, 'Carrier', 'Block', 'Also');
+	}
+
+	public function testAStoredRowWithoutAUrlOrAFormat(): void
+	{
+		$url = 'https://a.example/list';
+		$this->assertSame([], $this->saveErrors([self::group('Ads', 'unbound', [self::source('Trackers', '')])], 1, 'Other', 'unbound',
+			[self::source('Trackers', $url)]), 'a row without a URL is not downloaded');
+
+		$row = self::source('Trackers', $url);
+		unset($row['format']);
+		$this->assertSame([], $this->saveErrors([self::group('Ads', 'unbound', [$row])], 1, 'Other', 'unbound',
+			[self::source('Trackers', $url)]), 'no format is auto');
 	}
 }

@@ -4714,102 +4714,50 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 }
 
 /**
- * pfb_same_header_file_errors — a source Header that another group already uses for a different URL or Format
- * (issue #6253). DNSBL writes that list to one file named by the Header. An IP list's file is the Header
- * plus the family, in the folder of the group's action; invert source/destination uses the native folder instead.
- * The same URL and Format are one list. A pair that is already stored is not an error.
+ * pfb_same_header_errors — the pairs of sources that saving one group would create and that would use the same files
+ * (issue #6253): two groups of one type with the same Header and a different source. A download is kept under its Header
+ * whatever the List Action is. The same source twice is no error, nor is a pair that is already stored.
  *
- * @param  array<int|string,mixed> $groups  Stored groups of one type.
- * @param  int|string $rowid                 Key of the group being saved.
- * @param  list<array<string,mixed>> $rows   Its submitted sources (header, url, format, state).
- * @return list<string>                      One message per new pair. Each message names both groups.
+ * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
+ * @param  int|string $rowid                 Key of the group being saved; a new group's is not in $groups.
+ * @param  array<string,mixed> $saved        The submitted group: aliasname, action, row (header, url, format, state).
+ * @return list<string>                      One message per new pair.
  */
-function pfb_same_header_file_errors(array $groups, int|string $rowid, string $name, string $action, bool $invert, string $family, array $rows): array
+function pfb_same_header_errors(array $groups, int|string $rowid, array $saved): array
 {
-	// Disabled has no folder, so two disabled groups do not share a file until a save gives them one.
-	$folder = static function (string $action, bool $invert): string {
-		$place = match ($action) {
-			'Deny_Both', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny' => 'deny',
-			'Permit_Both', 'Permit_Inbound', 'Permit_Outbound', 'Alias_Permit' => 'permit',
-			'Match_Both', 'Match_Inbound', 'Match_Outbound', 'Alias_Match' => 'match',
-			'Alias_Native' => 'native',
-			'unbound' => 'dns',
-			default => '',
-		};
-		if ($place !== '' && $place !== 'dns' && $invert) {
-			return 'native';
-		}
-		return $place;
-	};
-	$pairs = static function (array $groups) use ($folder, $family): array {
-		$found = $out = [];
+	$text = static fn(array $from, string $field): string => is_scalar($from[$field] ?? NULL) ? trim((string) $from[$field]) : '';
+	$pairs = static function (array $groups) use ($text): array {
+		$uses = $found = [];
 		foreach ($groups as $key => $group) {
-			$place = $folder((string) ($group['action'] ?? ''), !empty($group['invert']));
-			if ($place === '') {
+			// What is off writes no file. Turning it on is a save, which checks it.
+			if (!is_array($group) || $text($group, 'action') === 'Disabled') {
 				continue;
 			}
-			foreach ($group['rows'] as $row) {
-				if ($row['header'] === '') {
+			foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+				$header = is_array($row) ? preg_replace('/\W/', '', $text($row, 'header')) : '';
+				if ($header === '' || $text($row, 'url') === '' || $text($row, 'state') === 'Disabled') {
 					continue;
 				}
-				$found[$place . '|' . $family . '|' . $row['header']][] = $row + ['key' => $key, 'name' => $group['name']];
-			}
-		}
-		foreach ($found as $entries) {
-			$count = count($entries);
-			for ($left = 0; $left < $count; $left++) {
-				for ($right = $left + 1; $right < $count; $right++) {
-					$one = $entries[$left];
-					$two = $entries[$right];
-					if ((string) $one['key'] === (string) $two['key'] || ($one['url'] === $two['url'] && $one['format'] === $two['format'])) {
-						continue;
+				$format = $text($row, 'format') ?: 'auto';
+				// An Update reads only the code of an ASN or a country, not the name behind it.
+				$source = in_array($format, ['asn', 'geoip'], TRUE) ? explode(' ', $text($row, 'url'), 2)[0] : $text($row, 'url');
+				$name = preg_replace('/\W/', '', $text($group, 'aliasname'));
+				foreach ($uses[$header] ?? [] as [$other, $other_name, $other_source]) {
+					if ($other !== $key && $other_source !== [$source, $format]) {
+						$ids = [(string) $other, (string) $key];
+						sort($ids);
+						$found[implode('|', $ids) . "|{$header}"] = "The Header '{$header}' of the group '{$other_name}' and the group '{$name}' would use the same files. "
+							. 'Change one of those Headers, or give both sources the same URL and Format.';
 					}
-					if ((string) $one['key'] > (string) $two['key']) {
-						[$one, $two] = [$two, $one];
-					}
-					$out["{$one['key']}|{$two['key']}|{$one['header']}"] = "The Header '{$one['header']}' of the group '{$one['name']}' and the group '{$two['name']}' would use the same files. "
-						. 'Change one of those Headers, or give both sources the same URL and Format.';
 				}
+				$uses[$header][] = [$key, $name, [$source, $format]];
 			}
 		}
-		return $out;
+		return $found;
 	};
-
-	$strip = static fn(mixed $text): string => preg_replace('/\W/', '', is_scalar($text) ? (string) $text : '');
-	$listed = static function (array $rows) use ($strip): array {
-		$out = [];
-		foreach ($rows as $row) {
-			// A source that is off writes no file. Turning it on is a save, which checks it.
-			if (!is_array($row) || ($row['state'] ?? '') === 'Disabled') {
-				continue;
-			}
-			$url    = is_scalar($row['url'] ?? NULL) ? (string) $row['url'] : '';
-			$format = is_scalar($row['format'] ?? NULL) ? (string) $row['format'] : '';
-			// The page stores the text of an ASN source encoded.
-			$out[] = ['header' => $strip($row['header'] ?? ''), 'url' => $format === 'asn' ? html_entity_decode($url) : $url, 'format' => $format];
-		}
-		return $out;
-	};
-	$before = [];
-	foreach ($groups as $key => $group) {
-		if (!is_array($group)) {
-			continue;
-		}
-		$before[$key] = [
-			'name'   => $strip($group['aliasname'] ?? ''),
-			'action' => is_scalar($group['action'] ?? NULL) ? (string) $group['action'] : '',
-			'invert' => pfb_dnsbl_toggle_enabled($group['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($group['autoaddrnot_out'] ?? ''),
-			'rows'   => $listed(is_array($group['row'] ?? NULL) ? $group['row'] : []),
-		];
-	}
-	$after = [$rowid => [
-		'name'   => $strip($name),
-		'action' => $action,
-		'invert' => $invert,
-		'rows'   => $listed($rows),
-	]] + $before;
-
-	return array_values(array_diff_key($pairs($after), $pairs($before)));
+	$after = $groups;
+	$after[$rowid] = $saved;
+	return array_values(array_diff_key($pairs($after), $pairs($groups)));
 }
 
 /**
