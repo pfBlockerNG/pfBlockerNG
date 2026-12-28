@@ -17054,7 +17054,9 @@ function pfb_unbound_dnsbl($mode) {
 				// Ensure the python module is loaded. The pfb_unbound.py script
 				// block is tracked separately ($unbound_py_script) and ensured
 				// after the loop, so do NOT infer its presence from this line.
-				if (preg_match('/module-config: "(?![^"]*\bpython\b)/', $line) === 1) {	// anywhere in the list: pfSense's Python Module Order
+				// Our script's python can be anywhere in the list (pfSense's Python Module Order). Another script's is not ours.
+				$loaded = pfb_unbound_conf_names_script() ? '[^"]*\bpython\b' : 'python';
+				if (preg_match("/module-config: \"(?!{$loaded})/", $line) === 1) {
 					$u_update = TRUE;
 					$u_msg .= "  Added DNSBL Unbound Python mode\n";
 					$conf[$key] = str_replace('module-config: "', 'module-config: "python ', $line);

@@ -653,6 +653,18 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('', $this->patchedConf());
 	}
 
+	/** Unbound gives each python in the list the next script, so the one of an admin's own script does not load the module. */
+	public function testTheModuleGetsItsOwnPythonBesideAnAdminsScript(): void
+	{
+		$this->writeUnboundConf("server:\nmodule-config: \"validator python iterator\"\npython:\npython-script: other.py\n");
+
+		$this->assertTrue(pfb_unbound_dnsbl('enabled'));
+
+		$patched = $this->patchedConf();
+		$this->assertStringContainsString('module-config: "python validator python iterator"', $patched);
+		$this->assertStringContainsString("python-script: other.py\n\npython:\npython-script: pfb_unbound.py\n", $patched);
+	}
+
 	/** @return array<string,array{string}> */
 	public static function confsThatLoadTheModule(): array
 	{
