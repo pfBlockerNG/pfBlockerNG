@@ -95,15 +95,30 @@ function pfb_log_window_offset(string $path, int $date_index, string $since): in
 }
 
 /**
+ * Size of an open log. A trim holds the log's lock while it writes the shorter log in place: wait up to 5 s for its end.
+ * A log that is smaller after a read than before it was trimmed meanwhile, and the read has to start over (issue #5166).
+ */
+function pfb_log_untrimmed_size($handle): int {
+	$busy = 0;
+	for ($tries = 0; !@flock($handle, LOCK_SH | LOCK_NB, $busy) && $busy === 1 && $tries < 250; $tries++) {
+		usleep(20000);
+	}
+	$stat = fstat($handle);
+	@flock($handle, LOCK_UN);
+	return $stat === FALSE ? 0 : $stat['size'];
+}
+
+/**
  * Copy the lines of a log whose first field is an ISO date at or after $since to a new private temp file and return
  * its path (the caller unlinks it; a shutdown function does too if the request dies first); NULL if the log cannot be
- * read or the copy fails. Lines are copied in 4 KiB pieces.
+ * read or the copy fails. Lines are copied in 4 KiB pieces. A copy during which the log was trimmed is made once more.
  */
-function pfb_stats_window_log(string $path, string $since): ?string {
+function pfb_stats_window_log(string $path, string $since, bool $again = TRUE): ?string {
 	$source = @fopen($path, 'rb');
 	if ($source === FALSE) {
 		return NULL;
 	}
+	$size = pfb_log_untrimmed_size($source);
 	fseek($source, pfb_log_window_offset($path, 0, $since));
 	$target = tempnam(sys_get_temp_dir(), 'pfb-stats-');
 	if ($target !== FALSE) {
@@ -135,10 +150,11 @@ function pfb_stats_window_log(string $path, string $since): ?string {
 			}
 		}
 	}
+	$trimmed = $again && (fstat($source)['size'] ?? $size) < $size;
 	fclose($source);
-	if (!fclose($copy) || !$complete) {
+	if (!fclose($copy) || !$complete || $trimmed) {
 		unlink($target);
-		return NULL;
+		return $trimmed ? pfb_stats_window_log($path, $since, FALSE) : NULL;
 	}
 	return $target;
 }

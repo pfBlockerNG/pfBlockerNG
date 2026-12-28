@@ -5107,9 +5107,10 @@ function pfb_csv_field(string $value): string
  * at or after $since are aggregated or counted; NULL reads every record. The 'dnsblgpblock' category counts the group
  * of each block (#5164): IDN alerts (a b_type starting "Homoglyph_Alert") and rows without a group are not counted.
  * A table holding more than 10002 distinct values keeps the 10002 it lists first; 'distinct' (present only when a
- * table was cut) maps each cut table to the number of distinct values it held.
+ * table was cut) maps each cut table to the number of distinct values it held. With $since, a log
+ * trimmed during the scan is read again, once.
  */
-function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string $since = NULL): array
+function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string $since = NULL, bool $again = TRUE): array
 {
 	$stats = array_fill_keys(array_keys($stat_info), []);
 	// Each table counts a value under a digest keyed per call, never under the logged string, so the count cost does
@@ -5284,7 +5285,9 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 	};
 	$handle = $stat_info ? @fopen($path, 'r') : FALSE;
 	if ($handle !== FALSE) {
+		$size = 0;
 		if ($since !== NULL) {
+			$size = pfb_log_untrimmed_size($handle);
 			fseek($handle, pfb_log_window_offset($path, 1, $since));
 		}
 		while (($line = fgets($handle)) !== FALSE) {
@@ -5329,7 +5332,12 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 		if ($batch) {
 			$flush();
 		}
+		$trimmed = $again && (fstat($handle)['size'] ?? $size) < $size;
 		fclose($handle);
+		if ($trimmed) {
+			$tables = [];
+			return pfb_dns_stats($path, $stat_info, $unknown, $since, FALSE);
+		}
 	}
 	// Derive shallower selected levels from distinct suffixes, not every log row.
 	$previous_type = NULL;
