@@ -285,21 +285,17 @@
 	// A page restored from the back/forward cache keeps its old data: show the range that data belongs to.
 	function restored() { picker.value = shown; }
 
-	// A panel starts to open: only a pie that is there now is drawn again. One that comes into view while it opens draws itself (#4730).
-	function expanding(event) {
-		const panel = panels.get(event.target.id);
-		if (panel) { panel.redraw = !!panel.pie; }
-	}
-
 	function expanded(event) {
 		const panel = panels.get(event.target.id);
 		if (!panel) { return; }
 		mount(panel);
-		if (panel.redraw) {
+		const holder = panel.pie && document.getElementById(panel.data.pie.id);
+		// d3pie draws the slices in a timer: a redraw before that would draw them twice, and is not needed (#4730)
+		if (holder && holder.querySelector('path')) {
 			panel.pie.redraw();
 			fluidPie(panel.data.pie.id);
 			// redraw empties the pie's element, taking the zoom button with it
-			document.getElementById(panel.data.pie.id).appendChild(panel.zoom);
+			holder.appendChild(panel.zoom);
 		}
 		if (panel.body.querySelector('#chart') && timeline) { timeline.updateTicks(); timeline.chart.update(); }
 	}
@@ -319,14 +315,12 @@
 		window.removeEventListener('pageshow', restored);
 		window.removeEventListener('resize', resize);
 		window.removeEventListener('pagehide', dispose);
-		$(document).off('show.bs.collapse.pfbStats', expanding);
 		$(document).off('shown.bs.collapse.pfbStats', expanded);
 		if (retry) { retry.removeEventListener('click', load); }
 	}
 
 	picker.addEventListener('change', rangeChange);
 	window.addEventListener('pageshow', restored);
-	$(document).on('show.bs.collapse.pfbStats', '.panel-body', expanding);
 	$(document).on('shown.bs.collapse.pfbStats', '.panel-body', expanded);
 	window.addEventListener('resize', resize);
 	window.addEventListener('pagehide', dispose);

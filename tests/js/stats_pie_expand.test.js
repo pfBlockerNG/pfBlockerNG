@@ -26,7 +26,8 @@ function element(extra) {
 // scroll the panel into view, and expand it. `drawn` logs every build and redraw of a pie.
 async function page() {
 	const drawn = [];
-	const pieBox = element({ parentElement: element() });
+	let slices = false;	// d3pie draws the slices in a timer, some time after the build or the redraw
+	const pieBox = element({ parentElement: element(), querySelector: (what) => (slices && what === 'path' ? {} : null) });
 	const body = element({ id: PANEL, getClientRects: () => [{}] });
 	const ids = {
 		Alert_Stats_Config: element({ textContent: JSON.stringify({ url: '/stats' }) }),
@@ -38,7 +39,7 @@ async function page() {
 	let seen = null;
 	class Pie {
 		constructor(id) { drawn.push(`build ${id}`); }
-		redraw() { drawn.push('redraw'); pieBox.children = []; }
+		redraw() { drawn.push('redraw'); pieBox.children = []; slices = false; }
 	}
 	class Observer {
 		constructor(callback) { seen = () => callback([{ isIntersecting: true, target: body }]); }
@@ -51,11 +52,9 @@ async function page() {
 		document, { addEventListener: () => {} }, $, fetch, Observer, Pie);
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(ids.Alert_Stats_Status.textContent, 'Statistics loaded.');
-	// Bootstrap sends "show" when a panel starts to open and "shown" when it is open.
-	const send = (event) => { if (handlers[event]) { handlers[event]({ target: { id: PANEL } }); } };
 	return {
-		drawn, zoomButtons: () => pieBox.children.length, seen: () => seen(),
-		expand: (whileOpening = () => {}) => { send('show.bs.collapse.pfbStats'); whileOpening(); send('shown.bs.collapse.pfbStats'); },
+		drawn, zoomButtons: () => pieBox.children.length, seen: () => seen(), finish: () => { slices = true; },
+		expand: () => handlers['shown.bs.collapse.pfbStats']({ target: { id: PANEL } }),
 	};
 }
 
@@ -69,20 +68,25 @@ test('expanding a panel whose pie was not drawn yet draws it once', async () => 
 test('expanding a panel with a pie draws the pie again and keeps its zoom button', async () => {
 	const p = await page();
 	p.seen();
+	p.finish();
 	assert.deepEqual(p.drawn, [`build ${PIE}`]);
 	p.expand();
 	assert.deepEqual(p.drawn, [`build ${PIE}`, 'redraw']);
 	assert.equal(p.zoomButtons(), 1);
+	p.finish();
 	p.expand();
 	assert.deepEqual(p.drawn, [`build ${PIE}`, 'redraw', 'redraw']);
 	assert.equal(p.zoomButtons(), 1);
 });
 
-test('a pie that comes into view while its panel opens is drawn once', async () => {
+test('a pie whose slices are not drawn yet is not drawn again', async () => {
 	const p = await page();
-	p.expand(() => p.seen());
+	p.seen();
+	p.expand();
 	assert.deepEqual(p.drawn, [`build ${PIE}`]);
 	assert.equal(p.zoomButtons(), 1);
+	p.finish();
+	p.expand();
 	p.expand();
 	assert.deepEqual(p.drawn, [`build ${PIE}`, 'redraw']);
 });
