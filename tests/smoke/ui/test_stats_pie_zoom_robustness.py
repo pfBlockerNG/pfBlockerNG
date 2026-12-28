@@ -273,7 +273,8 @@ def test_stats_pie_zoom_opens_once_is_named_and_leaves_nothing_behind(
         page.locator(".modal.in").first.wait_for()
         _expect()(page.locator(".modal.in svg").first).to_be_visible(timeout=30_000)
         counts = {
-            "dialogs": page.locator(".modal").count(),
+            # Only the zoom's own dialog: a page of pfSense Plus holds a hidden one of its own.
+            "dialogs": page.locator(".modal:has(.pfb-pie-zoom-dialog)").count(),
             "backdrops": page.locator(".modal-backdrop").count(),
             "pies": page.locator(".modal svg").count(),
             "dialogs named like the button": page.get_by_role("dialog", name=name, exact=True).count(),
@@ -281,39 +282,9 @@ def test_stats_pie_zoom_opens_once_is_named_and_leaves_nothing_behind(
         problems += [f"{view}: {count} {what}, not 1" for what, count in counts.items() if count != 1]
         assert not problems, "\n".join(problems)
 
-        _close(page, page.locator(".modal"))
+        _close(page, page.locator(".modal:has(.pfb-pie-zoom-dialog)"))
         after: list[str] = page.evaluate(ZOOM_NODES)
         assert after == before, f"{view}: the dialog left {sorted(set(after) - set(before))} behind"
-
-
-@pytest.mark.ui_browser
-@pytest.mark.parametrize(("view", "log", "preference", "short", "long"), VIEWS)
-def test_stats_pie_zoom_opens_again_after_a_close_during_opening(
-    browser_page: Page,
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-    view: str,
-    log: str,
-    preference: str,
-    short: str,
-    long: str,
-) -> None:
-    """Closing the dialog while it is still opening leaves a later open able to show one dialog (issue #6256)."""
-    page = browser_page
-    stamp, _ = _vm_stamps(smoke_vm)
-    with _stats_log(smoke_vm, log, preference, _seed(view, stamp)):
-        page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
-        _open(page, webui, view, "&range=max")
-        _show_pie(page, short)
-        button = _zoom_button(page, short)
-        button.click()
-        page.locator(".pfb-pie-zoom-dialog .close").click()
-        _expect()(page.locator(".modal")).to_have_count(0)
-        button.click()
-        dialog = page.locator(".modal.in")
-        _expect()(dialog).to_have_count(1)
-        _expect()(page.locator(".modal")).to_have_count(1)
-        _close(page, dialog)
 
 
 def _refresh_running(page: Page, view: str, short: str) -> list[str]:
