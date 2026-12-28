@@ -289,11 +289,13 @@
 		const panel = panels.get(event.target.id);
 		if (!panel) { return; }
 		mount(panel);
-		if (panel.pie) {
+		const holder = panel.pie && document.getElementById(panel.data.pie.id);
+		// d3pie draws the slices in a timer: a redraw before that would draw them twice, and is not needed (#4730)
+		if (holder && holder.querySelector('path')) {
 			panel.pie.redraw();
 			fluidPie(panel.data.pie.id);
 			// redraw empties the pie's element, taking the zoom button with it
-			document.getElementById(panel.data.pie.id).appendChild(panel.zoom);
+			holder.appendChild(panel.zoom);
 		}
 		if (panel.body.querySelector('#chart') && timeline) { timeline.updateTicks(); timeline.chart.update(); }
 	}

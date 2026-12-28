@@ -19,30 +19,24 @@ extract_stmt() {
   sed -n "${line}p" "$1" | sed 's/^[[:space:]]*//'
 }
 
-Describe 'reputation_pmax() masterfile append: addfile concat always leaves masterfile newline-terminated (issue #1263)'
+Describe 'reputation_pmax() masterfile: the added ranges always leave masterfile newline-terminated (issue #1263)'
+  BeforeAll 'pfb_source'
   setup() {
     work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/addfileweld.XXXXXX")"
     addfile="${work}/add.txt"
     masterfile="${work}/masterfile"
-    # masterfile mirrors the real upstream invariant: it was just rebuilt by the
-    # preceding `awk ... > tempfile2 && mv -f tempfile2 masterfile` (awk always
-    # terminates its own last emitted record), so it enters this append terminated.
+    tempfile="${work}/taken.txt"; true > "${tempfile}"
     printf 'x 192.0.2.10\n' > "${masterfile}"
     # addfile is the adversarial input: no trailing newline.
     printf 'y 192.0.2.20' > "${addfile}"
-    stmt="$(extract_stmt "${PFB_PKGDIR}/pfblockerng.sh" '"${addfile}" >> "${masterfile}"')"
   }
   cleanup() { rm -rf "$work"; }
   Before 'setup'
   After 'cleanup'
 
-  It 'the committed line is extractable (vacuity guard)'
-    When call test -n "${stmt}"
-    The status should be success
-  End
-
   It 'masterfile stays newline-terminated, never inheriting addfile bare tail'
-    eval "$stmt"
+    When call pfb_replace_whole "${masterfile}" pfb_pmax_master
+    The status should be success
     The contents of file "${masterfile}" should include 'x 192.0.2.10'
     The contents of file "${masterfile}" should include 'y 192.0.2.20'
     tail_byte="$(tail -c1 "${masterfile}" | od -An -tx1 | tr -d ' ')"

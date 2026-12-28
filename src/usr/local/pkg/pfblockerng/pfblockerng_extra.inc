@@ -5110,9 +5110,10 @@ function pfb_csv_field(string $value): string
  * at or after $since are aggregated or counted; NULL reads every record. The 'dnsblgpblock' category counts the group
  * of each block (#5164): IDN alerts (a b_type starting "Homoglyph_Alert") and rows without a group are not counted.
  * A table holding more than 10002 distinct values keeps the 10002 it lists first; 'distinct' (present only when a
- * table was cut) maps each cut table to the number of distinct values it held.
+ * table was cut) maps each cut table to the number of distinct values it held. With $since, a log
+ * trimmed during the scan is read again, once.
  */
-function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string $since = NULL): array
+function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string $since = NULL, bool $again = TRUE): array
 {
 	$stats = array_fill_keys(array_keys($stat_info), []);
 	// Each table counts a value under a digest keyed per call, never under the logged string, so the count cost does
@@ -5287,7 +5288,9 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 	};
 	$handle = $stat_info ? @fopen($path, 'r') : FALSE;
 	if ($handle !== FALSE) {
+		$size = 0;
 		if ($since !== NULL) {
+			$size = pfb_log_untrimmed_size($handle);
 			fseek($handle, pfb_log_window_offset($path, 1, $since));
 		}
 		while (($line = fgets($handle)) !== FALSE) {
@@ -5332,7 +5335,12 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 		if ($batch) {
 			$flush();
 		}
+		$trimmed = $again && (fstat($handle)['size'] ?? $size) < $size;
 		fclose($handle);
+		if ($trimmed) {
+			$tables = [];
+			return pfb_dns_stats($path, $stat_info, $unknown, $since, FALSE);
+		}
 	}
 	// Derive shallower selected levels from distinct suffixes, not every log row.
 	$previous_type = NULL;
@@ -10772,15 +10780,17 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
  * @param float  $timeout_s Bounded-wait budget in seconds (a deadline AND a hard poll
  *                          cap both bound the wait -- CLAUDE.md "No orphaned waits").
  * @param callable|null $now Monotonic clock seam for deterministic wait tests.
+ * @param callable|null $sleep Wait between two looks for the reply, in microseconds; the other seam for those tests.
  * @return array{blocked:bool,b_type:string,group:string,b_eval:string,feed:string,p_type:string,group_owner:string,group_origin:string,group_epoch:string}|null
  *         The matcher's verdict, or NULL when none was obtained (invalid domain,
  *         request-encode, lock open/acquire, or write failure; timeout; or a malformed reply)
  *         -- callers must treat NULL and blocked=false identically ("no block"),
  *         never distinguish them.
  */
-function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s = 5.0, ?callable $now = NULL): ?array {
+function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s = 5.0, ?callable $now = NULL, ?callable $sleep = NULL): ?array {
 	global $pfb;
 	$now ??= static fn (): float => microtime(TRUE);
+	$sleep ??= usleep(...);
 
 	$channel    = "{$pfb['dnsbldir']}/pfb_py_query";
 	$reply_path = "{$pfb['dnsbldir']}/pfb_py_query.reply";
@@ -10860,7 +10870,9 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 		// daemon, unlike the owner-only 0640 control-command channel.
 		@chmod($channel, 0660);
 
-		$max_polls = (int) ceil($wait_s / 0.2) + 2;
+		// The module answers in about 1 ms: wait 1 ms first, then twice as long each time up to 200 ms (issue #4110).
+		$pause_us  = 1000;
+		$max_polls = (int) ceil($wait_s / 0.2) + 2 + 8;	// 8: the pauses shorter than 200 ms
 		$verdict   = NULL;
 		$polls     = 0;
 		$first_poll = TRUE;
@@ -10913,7 +10925,8 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 			if ($polls >= $max_polls || $remaining_s <= 0.0) {
 				break;
 			}
-			usleep((int) min(200000, ceil($remaining_s * 1000000)));
+			$sleep((int) min($pause_us, ceil($remaining_s * 1000000)));
+			$pause_us = min(200000, $pause_us * 2);
 		} while (TRUE);
 
 		if ($verdict === NULL) {
