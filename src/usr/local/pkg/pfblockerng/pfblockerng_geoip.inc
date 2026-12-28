@@ -741,7 +741,7 @@ $action_txt = "Default: <strong>Disabled</strong>
 			<p>Deny rules do not change pass rules on other interfaces. A session started in the other direction can still pass.
 				Permit rules provide exceptions to Deny rules on the selected interfaces.</p>
 			<p>Start your own rule descriptions with <code>pfb_</code> so the widget counts them.
-				Do not use <code>pfB_</code>; pfBlockerNG removes rules with that prefix.</p>
+				Do not use <code>pfB_</code>. While any group creates automatic rules, pfBlockerNG removes rules with that prefix.</p>
 		</div>";
 
 $section->addInput(new Form_Select(

@@ -2216,11 +2216,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// Configure auto rule suffix.
 	$pfb_filter_rules = config_get_path('filter/rule', []);
 
-	// issue #4105: pfB rules that no group or DNSBL setting makes any more still have to be removed. A Save leaves them to
-	// the next Update, which logs what it removes; with the package off every pfB rule goes anyway.
-	$pfb['autorules_leftover'] = !$pfb['save'] && $pfb['enable'] === PfbToggle::On && !$pfb['autorules'] &&
-	    array_filter($pfb_filter_rules, 'pfb_rule_is_pfb_owned') !== [];
-	if ($pfb['autorules_leftover']) {
+	// issue #6208: when no group or DNSBL setting makes a rule, the rules made before still have to go, and only those. A
+	// Save leaves them to the next Update, which logs what it removes; with the package off every pfB rule goes.
+	$pfb['autorules_none'] = !$pfb['autorules'] && $pfb['enable'] === PfbToggle::On;
+	if ($pfb['autorules_none'] && !$pfb['save'] && array_filter($pfb_filter_rules, 'pfb_rule_is_pfb_made') !== []) {
 		$pfb['autorules'] = TRUE;
 	}
 
@@ -6612,20 +6611,24 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$pfb['inbound_interfaces']  ?? [],
 				$pfb['outbound_interfaces'] ?? []
 			);
-			// With no pfB rule to place, the Rule Order moves no user rule.
-			if (!empty($pfb['autorules_leftover'])) {
-				$new_rules = array_values(array_filter($rules, static fn(mixed $rule): bool => !pfb_rule_is_pfb_owned($rule)));
-				$pfb_leftover_names = implode(', ', array_unique(array_column(array_filter($rules, 'pfb_rule_is_pfb_owned'), 'descr')));
-				file_notice('pfBlockerNG Rules', localize_text('Removed firewall rules that are no longer made by any group: %s', $pfb_leftover_names),
-				    'pfBlockerNG', '/firewall_rules.php', 2);
+			// With no pfB rule to place, the Rule Order moves no user rule, and one described with 'pfB_' first stays.
+			$pfb_rule_own = 'pfb_rule_is_pfb_owned';
+			if (!empty($pfb['autorules_none'])) {
+				$pfb_rule_own = 'pfb_rule_is_pfb_made';
+				$pfb_leftover = $pfb['save'] ? [] : array_filter($rules, $pfb_rule_own);
+				$new_rules    = array_values(array_diff_key($rules, $pfb_leftover));
+				if ($pfb_leftover !== []) {
+					file_notice('pfBlockerNG Rules', localize_text('Removed firewall rules that are no longer made by any group: %s',
+					    implode(', ', array_unique(array_column($pfb_leftover, 'descr')))), 'pfBlockerNG', '/firewall_rules.php', 2);
+				}
 			}
 
 			// Copied-object detector: only the pfB-owned rules, before the write decision below.
-			$pfb_rules_current  = array_values(array_filter($rules, 'pfb_rule_is_pfb_owned'));
+			$pfb_rules_current  = array_values(array_filter($rules, $pfb_rule_own));
 			// pfb_tracker() builds int trackers and a config reread returns strings, so compare the tracker as a string.
 			$pfb_rules_expected = array_map(
 				static fn (array $rule): array => isset($rule['tracker']) ? array_replace($rule, array('tracker' => (string) $rule['tracker'])) : $rule,
-				array_values(array_filter($new_rules, 'pfb_rule_is_pfb_owned'))
+				array_values(array_filter($new_rules, $pfb_rule_own))
 			);
 			pfb_sync_copied_check('filter', $pfb_rules_current, $pfb_rules_expected, $pfb['dbdir']);
 

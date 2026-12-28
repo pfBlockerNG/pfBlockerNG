@@ -217,6 +217,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
             "ip_pre_AWS_ALL_REGIONS.sh",  # the pre-script picker lists the shipped list scripts
+            "While any group creates automatic rules, pfBlockerNG removes rules with that prefix.",  # issue #6208
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -335,7 +336,11 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "geoip_africa",
         "/pfblockerng/pfblockerng_Africa.php",
-        ("Continent - Africa", "Libya [2215636] LY (1)"),
+        (
+            "Continent - Africa",
+            "Libya [2215636] LY (1)",
+            "While any group creates automatic rules, pfBlockerNG removes rules with that prefix.",  # issue #6208
+        ),
     ),
     # The corpus has NO Antarctic/Oceanian/South American networks (tests/smoke/fixtures/
     # README.md), so every country on these three pages renders (0) -- the page still builds.
