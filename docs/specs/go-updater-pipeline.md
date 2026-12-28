@@ -477,7 +477,7 @@ localized Locations file with a row whose first six fields (the id, locale, cont
 name) are not UTF-8, and a control character in a name is escaped, so every line is a valid resource member. The English
 continent name only names the page, which needs a word. ASN choices come with slice 5c.*
 
-*Amendment 2026-12-27 (issue #291): the country lists and this resource are made from `GeoLite2-Country.mmdb` alone, in one pass over its
+*Amendment 2026-12-27 (issue #291): the country lists and the country rows of this resource are made from `GeoLite2-Country.mmdb` alone, in one pass over its
 networks. MaxMind's CSV archive is no longer downloaded, and the next country database that is published removes the files of an earlier
 one. The conversion fails, and the previous lists stay, when the database cannot be read whole, has no country, has no names in the
 configured language, or has a name that is not UTF-8 or holds a line break. A country code that is not two capital letters names no

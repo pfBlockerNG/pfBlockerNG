@@ -185,7 +185,7 @@ func TestALocaleWhoseConversionFailedWaitsForTheDailyRun(t *testing.T) {
 
 // Scenario Outline: GIVEN a country database left unconverted
 // WHEN an Extra runs and the verb converts nothing, as the download of MaxMind failed
-// THEN the database is converted by a due extra:dcc alone: a list that is missing while the download keeps failing converts nothing at each
+// THEN the database is converted by a due extra:dcc alone, also when only the lists are missing: a list that is missing while the download keeps failing converts nothing at each
 // Update.
 func TestOnlyADueRunConvertsWhatWasLeft(t *testing.T) {
 	t.Parallel()
@@ -195,11 +195,15 @@ func TestOnlyADueRunConvertsWhatWasLeft(t *testing.T) {
 		missing    string // a file of the share
 		redownload string
 		noAccess   bool
+		converted  bool // the database is not marked as unconverted
 		want       bool
 	}{
 		{name: "extra:dcc due", due: []string{"extra:dcc"}, want: true},
 		{name: "extra:dcc due, without MaxMind access", due: []string{"extra:dcc"}, noAccess: true, want: true},
 		{name: "extra:dcc due, with nothing to convert", due: []string{"extra:dcc"}, noAccess: true, missing: "GeoLite2-Country.mmdb"},
+		{name: "extra:dcc due, with the country lists missing and no marker", due: []string{"extra:dcc"}, missing: "cc/.geoip_isos", converted: true, want: true},
+		{name: "extra:dcc due, with the database missing and no marker", due: []string{"extra:dcc"}, missing: "GeoLite2-Country.mmdb", converted: true},
+		{name: "extra:dcc due, with nothing missing and no marker", due: []string{"extra:dcc"}, converted: true},
 		{name: "extra:bl alone due", due: []string{"extra:bl"}},
 		{name: "the database missing", missing: "GeoLite2-Country.mmdb"},
 		{name: "the country lists missing", missing: "cc/.geoip_isos"},
@@ -210,7 +214,9 @@ func TestOnlyADueRunConvertsWhatWasLeft(t *testing.T) {
 			x := extrasBox(t)
 			var log strings.Builder
 			x.Log, x.Redownload = &log, tc.redownload
-			touchFile(t, filepath.Join(x.GeoIPShare, feedfetch.GeoIPUnconverted))
+			if !tc.converted {
+				touchFile(t, filepath.Join(x.GeoIPShare, feedfetch.GeoIPUnconverted))
+			}
 			if tc.missing != "" {
 				if err := os.Remove(filepath.Join(x.GeoIPShare, tc.missing)); err != nil {
 					t.Fatal(err)

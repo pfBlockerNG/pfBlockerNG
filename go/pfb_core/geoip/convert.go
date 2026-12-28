@@ -309,7 +309,7 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 	return cs, records, lists, true
 }
 
-// maxmindVer is the file that shows which data the lists were made of.
+// maxmindVer is the file that shows the time of the database that was read last, also when the lists could not be made from it.
 func (c Conversion) maxmindVer() string { return filepath.Join(c.LogDir, "maxmind_ver") }
 
 // build is the conversion in memory: the generation's files (the ISO list as .geoip_isos, the geo-catalog as

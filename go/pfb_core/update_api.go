@@ -329,7 +329,7 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 		}
 		checked := view.LastSuccessfulCheck["extra:dcc"]
 		if checked == 0 {
-			if data, err := os.Stat(filepath.Join(geoipDir, "GeoLite2-Country.mmdb")); err == nil {
+			if data, err := os.Stat(filepath.Join(geoipDir, countryDatabase)); err == nil {
 				checked = data.ModTime().Unix()
 			}
 		}

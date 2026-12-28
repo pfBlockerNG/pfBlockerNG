@@ -284,7 +284,7 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		os.Chtimes(raw, t.lastMod, t.lastMod)
 	}
 	if archive {
-		if f.extractShort(raw, x.Dir, cfg.DBDir, target, filepath.Dir(target)) {
+		if f.extractShort(raw, x.Dir, cfg.DBDir) {
 			return refused("size", "staging_space_low", filepath.Base(raw))
 		}
 		if structural(ctx, mime, raw, io.Discard) != nil {

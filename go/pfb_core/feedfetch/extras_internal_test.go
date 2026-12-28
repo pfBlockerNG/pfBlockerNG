@@ -388,12 +388,15 @@ func countryDownload(t *testing.T, share string, body []byte) ExtrasResult {
 // Issue #5899: an Update killed while it publishes a new country database leaves the marker, beside it, that has the next daily run convert it.
 func TestANewCountryDatabaseIsMarkedBeforeItIsPublished(t *testing.T) {
 	share := t.TempDir()
+	if err := os.WriteFile(filepath.Join(share, GeoIPUnconverted), []byte("fr"), 0o644); err != nil { // the previous database has no French names
+		t.Fatal(err)
+	}
 	renames := 0
 	origRename := rename
 	rename = func(from, to string) error {
 		renames++
-		if _, err := os.Stat(filepath.Join(share, GeoIPUnconverted)); err != nil {
-			t.Errorf("no marker when %s is published: %v", filepath.Base(to), err)
+		if failed, err := os.ReadFile(filepath.Join(share, GeoIPUnconverted)); err != nil || len(failed) != 0 {
+			t.Errorf("the marker when %s is published = %q, %v; want an empty one, as no language of this database failed", filepath.Base(to), failed, err)
 		}
 		return origRename(from, to)
 	}
@@ -432,13 +435,15 @@ func TestARefusedCountryArchiveMarksNothing(t *testing.T) {
 func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
 	const csv, notice = "GeoLite2-Country-Blocks-IPv4.csv", "LICENSE.txt"
 	for name, tc := range map[string]struct {
-		core, refused bool
-	}{"published by Core": {core: true}, "published by 4.0": {}, "a refused download": {core: true, refused: true}} {
+		core    bool
+		refused []byte // a download that is refused
+	}{"published by Core": {core: true}, "published by 4.0": {}, "a refused download": {core: true, refused: []byte("no database")},
+		"a refused archive": {core: true, refused: geoipTarGz(t, zipMember{"LICENSE.txt", []byte("l\n")})}} {
 		t.Run(name, func(t *testing.T) {
 			share := t.TempDir()
 			kept := map[string]string{"asn.mmdb": "asn", "GeoLite2-City.mmdb": "city", "cc/US_v4.txt": "192.0.2.0/24\n", "other.csv": "x",
 				// names like the old ones that no version made
-				"GeoLite2-Country-mine.csv": "x", "GeoLite2-Country-Locations-mine.csv/a": "x", "..GeoLite2-Country-CSV.zip.mine/a": "x"}
+				"GeoLite2-Country-mine.csv": "x", "GeoLite2-Country-Locations-mine.csv": "x", "..GeoLite2-Country-CSV.zip.mine/a": "x"}
 			if err := writeEntries(kept)(share); err != nil {
 				t.Fatal(err)
 			}
@@ -460,11 +465,11 @@ func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
 					}
 				}
 			}
-			body := geoipTarGz(t, maxMindMembersShipped...)
-			if tc.refused {
-				body = []byte("no database")
+			refused, body := tc.refused != nil, tc.refused
+			if !refused {
+				body = geoipTarGz(t, maxMindMembersShipped...)
 			}
-			if res := countryDownload(t, share, body); res.OK == tc.refused {
+			if res := countryDownload(t, share, body); res.OK == refused {
 				t.Fatalf("the download = %+v", res)
 			}
 			entries, err := os.ReadDir(share)
@@ -472,14 +477,14 @@ func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, e := range entries {
-				if old := strings.Contains(e.Name(), "GeoLite2-Country-") && !strings.Contains(e.Name(), "mine"); old && !tc.refused {
+				if old := strings.Contains(e.Name(), "GeoLite2-Country-") && !strings.Contains(e.Name(), "mine"); old && !refused {
 					t.Errorf("%s is still there", e.Name())
 				}
 			}
 			for name, text := range kept {
 				assertEntry(t, share, name, text)
 			}
-			if tc.refused {
+			if refused {
 				assertEntry(t, share, csv, "network\n")
 			} else {
 				assertEntry(t, share, notice, "l\n")

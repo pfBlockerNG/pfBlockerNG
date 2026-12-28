@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -45,13 +46,16 @@ func removeCountryCSVs(share string) {
 			os.Remove(filepath.Join(share, name))
 			continue
 		}
-		if locations, _ := path.Match("GeoLite2-Country-Locations-*.csv", name); locations {
-			os.Remove(filepath.Join(share, name)) // a file or a link: a folder that holds anything stays
+		if countryLocations(name) {
+			os.Remove(filepath.Join(share, name))
 		} else if isGeneration("."+archive, strings.TrimSuffix(name, ".link")) {
 			os.RemoveAll(filepath.Join(share, name))
 		}
 	}
 }
+
+// countryLocations reports whether name is a Locations file of MaxMind's, one for each language ("en", "pt-BR").
+var countryLocations = regexp.MustCompile(`^GeoLite2-Country-Locations-[a-z]{2}(-[A-Z]{2})?\.csv$`).MatchString
 
 // memberRefused is pfb_archive_unsafe_member() as a refusal: an archive that cannot be listed, or its first member name
 // that would leave the extraction folder; nil when every name is safe.
@@ -262,7 +266,8 @@ func mergeIntoDir(target, archive string, extract func(dir string) error) bool {
 			names = append(names, e.Name())
 		}
 		if slices.ContainsFunc(names, isDatabase) {
-			touch(filepath.Join(target, GeoIPUnconverted)) // the archive is accepted: a run killed from here on leaves its database marked
+			// the archive is accepted: a run killed from here on leaves its database marked, without the language that failed with the one before
+			os.WriteFile(filepath.Join(target, GeoIPUnconverted), nil, 0o644)
 		}
 		return nil
 	}) {
