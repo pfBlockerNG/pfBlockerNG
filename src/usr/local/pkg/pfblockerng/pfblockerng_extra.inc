@@ -10737,15 +10737,17 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
  * @param float  $timeout_s Bounded-wait budget in seconds (a deadline AND a hard poll
  *                          cap both bound the wait -- CLAUDE.md "No orphaned waits").
  * @param callable|null $now Monotonic clock seam for deterministic wait tests.
+ * @param callable|null $sleep Wait between two looks for the reply, in microseconds; the other seam for those tests.
  * @return array{blocked:bool,b_type:string,group:string,b_eval:string,feed:string,p_type:string,group_owner:string,group_origin:string,group_epoch:string}|null
  *         The matcher's verdict, or NULL when none was obtained (invalid domain,
  *         request-encode, lock open/acquire, or write failure; timeout; or a malformed reply)
  *         -- callers must treat NULL and blocked=false identically ("no block"),
  *         never distinguish them.
  */
-function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s = 5.0, ?callable $now = NULL): ?array {
+function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s = 5.0, ?callable $now = NULL, ?callable $sleep = NULL): ?array {
 	global $pfb;
 	$now ??= static fn (): float => microtime(TRUE);
+	$sleep ??= usleep(...);
 
 	$channel    = "{$pfb['dnsbldir']}/pfb_py_query";
 	$reply_path = "{$pfb['dnsbldir']}/pfb_py_query.reply";
@@ -10825,7 +10827,9 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 		// daemon, unlike the owner-only 0640 control-command channel.
 		@chmod($channel, 0660);
 
-		$max_polls = (int) ceil($wait_s / 0.2) + 2;
+		// The module answers in about 1 ms: wait 1 ms first, then twice as long each time up to 200 ms (issue #4110).
+		$pause_us  = 1000;
+		$max_polls = (int) ceil($wait_s / 0.2) + 2 + 8;	// 8: the pauses shorter than 200 ms
 		$verdict   = NULL;
 		$polls     = 0;
 		$first_poll = TRUE;
@@ -10878,7 +10882,8 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 			if ($polls >= $max_polls || $remaining_s <= 0.0) {
 				break;
 			}
-			usleep((int) min(200000, ceil($remaining_s * 1000000)));
+			$sleep((int) min($pause_us, ceil($remaining_s * 1000000)));
+			$pause_us = min(200000, $pause_us * 2);
 		} while (TRUE);
 
 		if ($verdict === NULL) {
