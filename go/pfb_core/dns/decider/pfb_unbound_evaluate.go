@@ -742,16 +742,17 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 	}
 }
 
-// getTld is the TLD of the query: the second-to-last entry of the qname list (which carries the trailing root label),
+// getTld is the TLD of the query: the last label before the root, of the qname list or, where that is unreadable, of the printed name,
 // lowercased (RFC 4343: DNS names compare case-insensitively, but Unbound's qname_list keeps the client's wire case,
 // e.g. dns0x20, while tld_allow_list is stored lowercase, #720).
 func getTld(qstate *moduleQstate) string {
 	tld := ""
 	if qstate != nil {
-		// A qname carrying invalid UTF-8 makes Unbound's qname_list raise while decoding the labels; fall back to an empty
-		// TLD rather than crashing the module on that query (mirrors get_q_name_qstate). Not logged: a row per query would
-		// grow the log.
-		if labels, err := qstate.qinfo.qnameList(); err == nil && len(labels) > 1 {
+		// A label that is not UTF-8 makes the whole list unreadable; the printed name still ends in the TLD (issue #5945). Not
+		// logged: a row per query would grow the log.
+		if labels, err := qstate.qinfo.qnameList(); err != nil {
+			tld = pysem.Lower(lastLabel(strings.TrimRight(qstate.qinfo.qnameStr, ".")))
+		} else if len(labels) > 1 {
 			tld = pysem.Lower(labels[len(labels)-2])
 		}
 	}
