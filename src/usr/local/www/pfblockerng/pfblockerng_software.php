@@ -85,13 +85,15 @@ if ($_POST && !empty($_POST['pfb_sw_action'])) {
 // without 'save'.
 $input_errors = array();
 
-// "Save" the settings (standard pfSense CSRF POST). pfb_software_check_save() owns the token
-// (issue #2525); this handler owns only the flush and the redirect.
-if ($_POST && isset($_POST['save'])) {
+// Save and Check now both keep the version-check setting (issue #4613). Only Save
+// leaves immediately; Check now continues into the check below.
+if ($_POST && pfb_software_post_keeps_check($_POST)) {
 	pfb_software_check_save($_POST);
 	write_config('[pfBlockerNG] save Software settings');
-	header('Location: /pfblockerng/pfblockerng_software.php');
-	exit;
+	if (isset($_POST['save'])) {
+		header('Location: /pfblockerng/pfblockerng_software.php');
+		exit;
+	}
 }
 
 $pfb_sw_check	= pfb_software_check_enabled();
@@ -106,7 +108,7 @@ $pfb_sw_check	= pfb_software_check_enabled();
 if ($pfb_sw_action === 'check') {
 	$pfb_sw_read_ok = NULL;
 	pfb_software_update_check(TRUE, NULL, $pfb_sw_read_ok);
-	header('Location: ' . pfb_software_check_redirect($pfb_sw_read_ok !== FALSE));
+	header('Location: ' . pfb_software_check_redirect($pfb_sw_read_ok));
 	exit;
 }
 
@@ -129,6 +131,10 @@ if ($input_errors) {
 // standing-state help below; the two must not share a sentence.
 if (($_GET['check'] ?? '') === 'failed') {
 	print_info_box(gettext('<strong>Check now</strong> could not read the pfBlockerNG repository catalogue. The versions below are from the last check that succeeded.'), 'warning');
+}
+// A check that was not attempted is not a failure (issue #4613).
+if (($_GET['check'] ?? '') === 'deferred') {
+	print_info_box(gettext('The check was put off.'), 'info');
 }
 
 // Tab bar (the Software tab is the active one here; gated like every page).
@@ -169,18 +175,18 @@ $disp_latest	= ($cached_latest !== '') ? $cached_latest : gettext('Not checked y
 $disp_checked	= ($cache_current && !empty($cache['last_checked']))
 			? date('Y-m-d H:i:s', (int) $cache['last_checked'])
 			: gettext('never');
-// issue #2674: WHEN the last attempt failed, or 0 for the ordinary case (the last thing that
-// happened was not a failure). Non-zero adds ONE row below; it never restyles the rest, so a
-// box serving a cached answer after a transient failure stays readable rather than alarming.
+// issue #2674: WHEN the last attempt failed, or 0 for the ordinary case. Non-zero is
+// the Status itself (issue #4613) and one extra row below naming when.
 $failed_at	= pfb_software_failed_at($cache, $cache_current);
 
 $update_available = pfb_update_available($installed_ver, $cached_latest);
-if ($update_available) {
-	$disp_status = '<span class="text-warning">' . gettext('Update available') . '</span>';
+$status_label = pfb_software_status_label($update_available, $cached_latest, $failed_at);
+if ($failed_at > 0 || $update_available) {
+	$disp_status = '<span class="text-warning">' . gettext($status_label) . '</span>';
 } elseif ($cached_latest !== '') {
-	$disp_status = '<span class="text-success">' . gettext('Up to date') . '</span>';
+	$disp_status = '<span class="text-success">' . gettext($status_label) . '</span>';
 } else {
-	$disp_status = gettext('Not checked yet');
+	$disp_status = gettext($status_label);
 }
 
 // pfb-software-panel — the page-specific render marker (ADR-14 ui_render oracle).

@@ -32,7 +32,7 @@ final class SoftwareCheckPostRoundTripTest extends TestCase
 	private const PAGE = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_software.php';
 
 	/** The Save handler's opening line, and the two statements it must carry, in order. */
-	private const SAVE_OPEN = "if (\$_POST && isset(\$_POST['save'])) {";
+	private const SAVE_OPEN = "if (\$_POST && pfb_software_post_keeps_check(\$_POST)) {";
 	private const PERSIST   = 'pfb_software_check_save($_POST);';
 	private const FLUSH     = "write_config('[pfBlockerNG] save Software settings');";
 
@@ -211,5 +211,25 @@ final class SoftwareCheckPostRoundTripTest extends TestCase
 			$source,
 			'the page must not persist this field itself: an inline write is a path no test executes'
 		);
+	}
+
+	/**
+	 * Check now submits the form, so an unsaved "New version check" is in that POST.
+	 * The same save the Save button uses must keep it (issue #4613).
+	 */
+	public function testCheckNowKeepsAnUnsavedVersionCheck(): void
+	{
+		$source = (string) file_get_contents(self::PAGE);
+		$this->assertSame(
+			1,
+			substr_count($source, 'pfb_software_post_keeps_check($_POST)'),
+			'Save and Check now must share one place that keeps the setting'
+		);
+		$this->assertTrue(pfb_software_post_keeps_check(['pfb_sw_action' => 'check', 'pfb_software_check' => 'on']));
+		$this->assertTrue(pfb_software_post_keeps_check(['save' => 'Save']));
+		$this->assertFalse(pfb_software_post_keeps_check([]));
+		$this->assertFalse(pfb_software_post_keeps_check(['pfb_sw_action' => 'update']));
+		$this->assertSame('on', pfb_software_check_save(['pfb_sw_action' => 'check', 'pfb_software_check' => 'on']));
+		$this->assertTrue(pfb_software_check_enabled(), 'the unsaved On preference is what got stored');
 	}
 }

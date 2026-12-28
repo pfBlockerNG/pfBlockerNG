@@ -55,7 +55,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 
 	/** Every key the software cache writer is allowed to store (issue #2674: a state, not a dump). */
 	private const CACHE_KEYS = [
-		'pkgname', 'repo', 'channel', 'installed', 'latest',
+		'pkgname', 'repo', 'channel', 'catalogue', 'installed', 'latest',
 		'last_notified', 'last_checked', 'last_failed',
 	];
 
@@ -716,6 +716,58 @@ final class SoftwareFailedCheckStateTest extends TestCase
 	 */
 
 	/**
+	 * A failed catalogue refresh is the status, not "Up to date" or "Update available"
+	 * beside a separate note (issue #4613). A deferral is not a failure: with no failed
+	 * time the ordinary labels stay.
+	 */
+	public function testAFailedCatalogueRefreshIsNotTheCurrentStatus(): void
+	{
+		$page = (string) file_get_contents(self::PAGE);
+		$this->assertStringContainsString(
+			'pfb_software_status_label(',
+			$page,
+			'the Status row must use the shared label'
+		);
+		$this->assertSame('Last check failed', pfb_software_status_label(FALSE, '4.0.0', 1700000000));
+		$this->assertSame('Last check failed', pfb_software_status_label(TRUE, '4.0.1', 1700000000));
+		$this->assertSame('Up to date', pfb_software_status_label(FALSE, '4.0.0', 0));
+		$this->assertSame('Update available', pfb_software_status_label(TRUE, '4.0.1', 0));
+		$this->assertSame('Not checked yet', pfb_software_status_label(FALSE, '', 0));
+	}
+
+	/**
+	 * The catalogue URL is part of which install a cache describes. A check records the
+	 * URL it read; a later URL is not that cache (issue #4613).
+	 */
+	public function testTheCacheRecordsTheCatalogueUrlItRead(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_sw_cat_' . uniqid('', TRUE);
+		mkdir($dir);
+		$conf = $dir . '/pfblockerng-nightly.conf';
+		try {
+			file_put_contents($conf, "pfblockerng-nightly: {\n  url: \"https://pkg.example/nightly/plus-26.07\",\n}\n");
+			$io = $this->io('3.3.4', TRUE);
+			$io['confdir'] = $dir;
+			$cache = pfb_software_update_check(TRUE, $io);
+			$this->assertArrayHasKey('catalogue', $cache, 'the check records the catalogue URL it read');
+			$this->assertTrue(
+				pfb_software_cache_matches_install($cache, self::NAME, self::REPO, $dir),
+				'the cache matches the catalogue it was written from'
+			);
+			file_put_contents($conf, "pfblockerng-nightly: {\n  url: \"https://pkg.example/nightly/pfsense-26.10\",\n}\n");
+			$this->assertFalse(
+				pfb_software_cache_matches_install($cache, self::NAME, self::REPO, $dir),
+				'a later catalogue URL is not the one this cache describes'
+			);
+		} finally {
+			if (is_file($conf)) {
+				unlink($conf);
+			}
+			rmdir($dir);
+		}
+	}
+
+	/**
 	 * The page's failed-attempt gate. A recorded failure surfaces only while the cache
 	 * describes the install the box carries now, and a garbage or absent value shows
 	 * nothing rather than a 1970 timestamp.
@@ -883,5 +935,42 @@ final class SoftwareFailedCheckStateTest extends TestCase
 			$feedback,
 			'a failed forced check is a warning, not a silent redisplay'
 		);
+	}
+
+	/**
+	 * A check that was not attempted is not a failure and is not silence. Check now says
+	 * the check was put off (issue #4613).
+	 */
+	public function testADeferredCheckSaysItWasPutOff(): void
+	{
+		$page = (string) file_get_contents(self::PAGE);
+		$handler = strpos($page, "if (\$pfb_sw_action === 'check') {");
+		$this->assertNotFalse($handler, 'the Check now handler must still be the page entry point');
+		$block = substr($page, (int) $handler, (int) strpos($page, 'exit;', (int) $handler) - (int) $handler);
+		$this->assertStringContainsString(
+			'pfb_software_check_redirect($pfb_sw_read_ok)',
+			$block,
+			'Check now must pass this attempt through, including one that was not attempted'
+		);
+		$this->assertStringNotContainsString(
+			'$pfb_sw_read_ok !== FALSE',
+			$block,
+			'collapsing "not attempted" into success leaves the page with nothing to say'
+		);
+		$this->assertSame(
+			'/pfblockerng/pfblockerng_software.php?check=deferred',
+			pfb_software_check_redirect(NULL),
+			'a check that was put off redirects carrying that feedback'
+		);
+		$this->assertSame(
+			'/pfblockerng/pfblockerng_software.php',
+			pfb_software_check_redirect(TRUE)
+		);
+		$this->assertSame(
+			'/pfblockerng/pfblockerng_software.php?check=failed',
+			pfb_software_check_redirect(FALSE)
+		);
+		$this->assertStringContainsString("(\$_GET['check'] ?? '') === 'deferred'", $page);
+		$this->assertStringContainsString('The check was put off', $page);
 	}
 }
