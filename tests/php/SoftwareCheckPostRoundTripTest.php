@@ -214,8 +214,9 @@ final class SoftwareCheckPostRoundTripTest extends TestCase
 	}
 
 	/**
-	 * Check now submits the form, so an unsaved "New version check" is in that POST.
-	 * The same save the Save button uses must keep it (issue #4613).
+	 * Check now writes config.xml only when the posted setting differs from the stored
+	 * one. Save always writes. An empty config reads as On. 'yes' filters to Off
+	 * (issue #4613).
 	 */
 	public function testCheckNowKeepsAnUnsavedVersionCheck(): void
 	{
@@ -225,11 +226,34 @@ final class SoftwareCheckPostRoundTripTest extends TestCase
 			substr_count($source, 'pfb_software_post_keeps_check($_POST)'),
 			'Save and Check now must share one place that keeps the setting'
 		);
-		$this->assertTrue(pfb_software_post_keeps_check(['pfb_sw_action' => 'check', 'pfb_software_check' => 'on']));
+		$this->assertTrue(pfb_software_check_enabled(), 'an empty config reads as On');
+		$this->assertFalse(
+			pfb_software_post_keeps_check(['pfb_sw_action' => 'check', 'pfb_software_check' => 'on']),
+			'Check now does not write a setting that already matches'
+		);
+		$this->assertTrue(
+			pfb_software_post_keeps_check(['pfb_sw_action' => 'check']),
+			'an unticked box differs from the stored On'
+		);
+		$this->assertTrue(
+			pfb_software_post_keeps_check(['pfb_sw_action' => 'check', 'pfb_software_check' => 'yes']),
+			'yes filters to Off, which differs from the stored On'
+		);
+		$this->assertTrue(pfb_software_post_keeps_check(['save' => 'Save', 'pfb_software_check' => 'on']));
 		$this->assertTrue(pfb_software_post_keeps_check(['save' => 'Save']));
 		$this->assertFalse(pfb_software_post_keeps_check([]));
 		$this->assertFalse(pfb_software_post_keeps_check(['pfb_sw_action' => 'update']));
+
+		$this->assertSame('', pfb_software_check_save([]));
+		$this->assertFalse(pfb_software_check_enabled());
+		$this->assertTrue(pfb_software_post_keeps_check(['pfb_sw_action' => 'check', 'pfb_software_check' => 'on']));
+		$this->assertFalse(pfb_software_post_keeps_check(['pfb_sw_action' => 'check']));
+		$this->assertFalse(
+			pfb_software_post_keeps_check(['pfb_sw_action' => 'check', 'pfb_software_check' => 'yes']),
+			'yes filters to Off, which matches the stored Off'
+		);
+		$this->assertTrue(pfb_software_post_keeps_check(['save' => 'Save']));
 		$this->assertSame('on', pfb_software_check_save(['pfb_sw_action' => 'check', 'pfb_software_check' => 'on']));
-		$this->assertTrue(pfb_software_check_enabled(), 'the unsaved On preference is what got stored');
+		$this->assertTrue(pfb_software_check_enabled(), 'a differing On preference is what got stored');
 	}
 }

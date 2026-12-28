@@ -716,9 +716,10 @@ final class SoftwareFailedCheckStateTest extends TestCase
 	 */
 
 	/**
-	 * A failed catalogue refresh is the status, not "Up to date" or "Update available"
-	 * beside a separate note (issue #4613). A deferral is not a failure: with no failed
-	 * time the ordinary labels stay.
+	 * A known update stays "Update available" after a failed check: the failed-check
+	 * row says the rest. Only "Up to date" and "Not checked yet" become "Last check
+	 * failed" (issue #4613). A deferral is not a failure: with no failed time the
+	 * ordinary labels stay.
 	 */
 	public function testAFailedCatalogueRefreshIsNotTheCurrentStatus(): void
 	{
@@ -728,8 +729,9 @@ final class SoftwareFailedCheckStateTest extends TestCase
 			$page,
 			'the Status row must use the shared label'
 		);
+		$this->assertSame('Update available', pfb_software_status_label(TRUE, '4.0.1', 1700000000));
 		$this->assertSame('Last check failed', pfb_software_status_label(FALSE, '4.0.0', 1700000000));
-		$this->assertSame('Last check failed', pfb_software_status_label(TRUE, '4.0.1', 1700000000));
+		$this->assertSame('Last check failed', pfb_software_status_label(FALSE, '', 1700000000));
 		$this->assertSame('Up to date', pfb_software_status_label(FALSE, '4.0.0', 0));
 		$this->assertSame('Update available', pfb_software_status_label(TRUE, '4.0.1', 0));
 		$this->assertSame('Not checked yet', pfb_software_status_label(FALSE, '', 0));

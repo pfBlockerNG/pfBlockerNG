@@ -16,6 +16,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SH = ROOT / "scripts" / "install.sh"
 README = ROOT / "README.md"
@@ -27,7 +29,7 @@ _FETCH_TO_FILE = (
     '[ -s "$t" ] && '
     '/bin/sh "$t" --channel'
 )
-_STATUS_CLEANUP = ' || e=$?; [ -n "$t" ] && rm -f "$t"; exit "$e"'
+_STATUS_CLEANUP = ' || e=$?; [ -n "$t" ] && rm -f "$t"; (exit "$e")'
 _PIPE_FORM = "fetch -qo - https://pkg.pfblockerng.com/install.sh | sh -s -- --channel"
 _ANY_CHANNEL = "<stable|testing|edge|nightly>"
 _CHANNEL_NOTE = "stable is the release channel; testing, edge, or nightly track another."
@@ -64,6 +66,8 @@ def _run_recipe(
     body: bytes,
     fetch_rc: int,
     prelude: str = "",
+    trailer: str = "",
+    shell: str = "dash",
 ) -> subprocess.CompletedProcess[str]:
     """Execute the README automation recipe with a stub ``fetch`` on PATH."""
     bindir = tmp_path / "bin"
@@ -102,8 +106,10 @@ def _run_recipe(
     command = _readme_automation_fence()
     if prelude:
         command = f"{prelude}\n{command}"
+    if trailer:
+        command = f"{command}\n{trailer}"
     return subprocess.run(
-        ["dash", "-c", command],
+        [shell, "-c", command],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -160,15 +166,34 @@ def test_published_form_runs_sh_on_nonempty_body(tmp_path: Path) -> None:
     assert result.returncode == 42, result.stderr
 
 
-def test_unattended_recipe_removes_its_temp_file_when_the_script_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("shell", ["dash", "bash"])
+def test_unattended_recipe_removes_its_temp_file_when_the_script_fails(tmp_path: Path, shell: str) -> None:
     """Given ``set -e`` and a fetched script that exits 4
     When the documented unattended command runs
-    Then the temp file is gone and the status is 4 (issue #4613).
+    Then the temp file is gone, the status is 4, and the shell does not go on
+    (issue #4613).
     """
-    result = _run_recipe(tmp_path, body=b"exit 4\n", fetch_rc=0, prelude="set -e")
+    result = _run_recipe(
+        tmp_path, body=b"exit 4\n", fetch_rc=0, prelude="set -e", trailer="echo still-going", shell=shell
+    )
     leftovers = sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("pfb-install"))
     assert result.returncode == 4, result.stderr
+    assert "still-going" not in result.stdout
     assert leftovers == [], leftovers
+
+
+@pytest.mark.parametrize("shell", ["dash", "bash"])
+def test_unattended_recipe_does_not_end_a_shell_without_set_e(tmp_path: Path, shell: str) -> None:
+    """Pasting the unattended line into a shell must not end that shell.
+
+    ``(exit "$e")`` still yields the installer's status, the temp file is
+    removed, and the shell goes on (issue #4613).
+    """
+    result = _run_recipe(tmp_path, body=b"exit 4\n", fetch_rc=0, trailer="echo still-going", shell=shell)
+    leftovers = sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("pfb-install"))
+    assert "still-going" in result.stdout, result.stderr
+    assert leftovers == [], leftovers
+    assert result.returncode == 0, result.stderr
 
 
 def test_help_prints_both_published_forms_without_running_mktemp(tmp_path: Path) -> None:

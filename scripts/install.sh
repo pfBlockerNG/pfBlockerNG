@@ -26,7 +26,7 @@
 # Published at https://${PFB_REPO_HOST}/install.sh; run ON the box:
 #   fetch -qo - https://${PFB_REPO_HOST}/install.sh | sh -s -- --channel stable
 # Unattended (exits non-zero on a failed or empty fetch, and still removes the temp file under set -e):
-#   e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://${PFB_REPO_HOST}/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; exit "$e"
+#   e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://${PFB_REPO_HOST}/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; (exit "$e")
 # stable is the release channel; testing, edge, or nightly track another.
 #
 # Env (all overridable; forks/staging/tests set these):
@@ -360,7 +360,7 @@ USAGE
     # Single-quoted format: dash/set -u must not expand $t or $(mktemp) while
     # printing help. ${PFB_REPO_HOST} is the %s argument (issue #2756).
     # shellcheck disable=SC2016
-    printf '  e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://%s/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; exit "$e"\n' "${PFB_REPO_HOST}"
+    printf '  e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://%s/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; (exit "$e")\n' "${PFB_REPO_HOST}"
     cat <<'USAGE_TAIL'
 stable is the release channel; testing, edge, or nightly track another.
 
@@ -768,7 +768,9 @@ pfb_channel_install() {
     for _repo in ${_repos}; do
         printf '==> pkg update -f -r %s (refreshing the pfBlockerNG catalog)\n' "${_repo}"
         _pkg update -f -r "${_repo}" || {
-            if [ -n "${_conf_previous}" ]; then
+            # Put the previous conf back only while this run's conf is still the
+            # one in place. A conf replaced meanwhile stays (issue #4613).
+            if [ -n "${_conf_previous}" ] && _conf_is_ours; then
                 if mv "${_conf_previous}" "${REPOS_DIR}/"; then
                     _conf_previous=""
                 else
@@ -914,23 +916,26 @@ pfb_channel_install() {
     fi
 
     # The hook keeps an unowned copy of itself that restores our build after a pfSense
-    # upgrade replaced it (#4586). Write it once the install succeeded, so it exists
-    # before the next boot, and from this script's own hook when the package just
-    # installed ships an older one. Best effort, as every hook run refreshes the copy too.
+    # upgrade replaced it (#4586). The package is already installed. A copy that
+    # cannot be written is a warning; the install still finishes (issue #4613).
     _restore_copy="$(dirname "${ON_BOX_HOOK}")/pfblockerng_repo_restore.sh"
     # Named before the copy so a signal during it still removes the staged file (issue #4613).
     _restore_tmp="$(dirname "${ON_BOX_HOOK}")/.pfblockerng_repo_restore.sh.$$"
+    _restore_warn=""
     # A directory here would take the copy inside it (issue #4613).
     if [ -e "${_restore_copy}" ] && [ ! -f "${_restore_copy}" ]; then
-        die 1 "could not write ${_restore_copy} — automatic recovery is unavailable"
-    fi
+        _restore_warn="${_restore_copy}"
     # A package whose hook writes the copy has already written it: keep that one.
-    if [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
+    elif [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
         if ! { cp "${_hook_tmp}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
             mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null; then
             rm -f "${_restore_tmp}"
-            die 1 "could not write ${_restore_copy} — automatic recovery is unavailable"
+            _restore_warn="${_restore_copy}"
         fi
+    fi
+    if [ -n "${_restore_warn}" ]; then
+        printf 'install.sh: WARNING: could not write %s — automatic recovery is unavailable\n' \
+            "${_restore_warn}" >&2
     fi
     rm -f "${_hook_tmp}"
     _hook_tmp=""

@@ -11009,15 +11009,16 @@ function pfb_software_failed_at(array $cache, bool $cache_current): int {
 }
 
 /*
- * The Status row. A failed catalogue refresh is not "Up to date": the versions shown
- * are from the last check that worked (issue #4613). Zero is the ordinary case.
+ * The Status row. A known update stays "Update available" after a failed check: the
+ * failed-check row says the rest. Only "Up to date" and "Not checked yet" become
+ * "Last check failed" (issue #4613). Zero is the ordinary case.
  */
 function pfb_software_status_label(bool $update_available, string $latest, int $failed_at): string {
-	if ($failed_at > 0) {
-		return 'Last check failed';
-	}
 	if ($update_available) {
 		return 'Update available';
+	}
+	if ($failed_at > 0) {
+		return 'Last check failed';
 	}
 	if ($latest !== '') {
 		return 'Up to date';
@@ -11070,15 +11071,22 @@ function pfb_software_check_enabled(): bool {
 }
 
 /*
- * Save and Check now both carry the version-check checkbox. Anything else does not
- * (issue #4613).
+ * Save always keeps the version-check setting. Check now keeps it only when the
+ * posted token differs from the stored one, so a check does not rewrite config.xml
+ * for a setting that did not change (issue #4613). Anything else does not.
  */
 function pfb_software_post_keeps_check(array $post): bool {
 	if (isset($post['save'])) {
 		return TRUE;
 	}
 	$action = $post['pfb_sw_action'] ?? '';
-	return is_string($action) && $action === 'check';
+	if (!is_string($action) || $action !== 'check') {
+		return FALSE;
+	}
+	// Same filter the save uses. Only 'on' and '' are a real setting.
+	$posted = pfb_filter($post['pfb_software_check'] ?? '', PFB_FILTER_ON_OFF, 'software') ?: '';
+	$stored = pfb_software_check_enabled() ? 'on' : '';
+	return $posted !== $stored;
 }
 
 /*
@@ -11149,16 +11157,15 @@ function pfb_repo_conf_regenerate(
 	}
 	$out = [];
 	$ret = -1;
-	// The hook exits 0 when it leaves a conf unwritten, and says so on stderr.
-	// That is not a completed refresh (issue #4613). The restore-script warning
-	// is not one of these: the conf can still have been rewritten.
+	// A url the hook did not write, and a base that changed meanwhile, are left
+	// alone on purpose. Only a rewrite, a variant, or a fingerprint that failed
+	// is not a completed refresh (issue #4613).
 	exec($timeout . ' ' . escapeshellarg($hook) . ' onestart 2>&1', $out, $ret);
 	if ($ret !== 0) {
 		return FALSE;
 	}
 	$text = implode("\n", $out);
 	return !str_contains($text, 'could not rewrite')
-		&& !str_contains($text, 'unchanged')
 		&& !str_contains($text, 'variant detection failed')
 		&& !str_contains($text, 'no trusted fingerprint');
 }

@@ -165,6 +165,9 @@ update)
             touch "${_stage}/held"
         done
     fi
+    if [ -n "${PFB_STUB_REPLACE_CONF:-}" ]; then
+        printf '%s\n' "${PFB_STUB_REPLACE_CONF_BODY:-replaced}" > "${PFB_STUB_REPLACE_CONF}"
+    fi
     [ -n "${PFB_STUB_UPDATE_FAIL:-}" ] && exit 1
     exit 0
     ;;
@@ -889,8 +892,12 @@ def test_a_newer_package_keeps_the_restore_copy_its_install_step_wrote() -> None
 
 
 def test_a_directory_at_the_restore_copy_name_is_refused() -> None:
-    """A directory where the restore copy should be must stay empty, and the run must say
-    that automatic recovery is unavailable (issue #4613)."""
+    """A directory where the restore copy should be must stay empty.
+
+    The package is already installed by then, so this is a warning that names
+    the destination and says automatic recovery is unavailable. The run still
+    ends as a finished install (issue #4613).
+    """
     with tempfile.TemporaryDirectory() as root:
         copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
         copy.parent.mkdir(parents=True)
@@ -898,16 +905,18 @@ def test_a_directory_at_the_restore_copy_name_is_refused() -> None:
 
         proc = _run_install(root, "stable")
 
-        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert proc.returncode == 0, proc.stdout + proc.stderr
         assert str(copy) in proc.stderr, proc.stderr
+        assert "WARNING" in proc.stderr, proc.stderr
         assert "automatic recovery is unavailable" in proc.stderr, proc.stderr
-        assert "Done" not in proc.stdout, proc.stdout
+        assert "Done" in proc.stdout, proc.stdout
         assert copy.is_dir() and list(copy.iterdir()) == []
 
 
 def test_a_restore_copy_that_cannot_be_written_is_reported() -> None:
-    """When the restore copy cannot be written, the run names that path, says automatic
-    recovery is unavailable, and does not report Done (issue #4613)."""
+    """When the restore copy cannot be written, the run names that path and says
+    automatic recovery is unavailable. The package is already installed, so the
+    run still reports Done and exits 0 (issue #4613)."""
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable")
         cp = Path(root, "bin", "cp")
@@ -918,11 +927,12 @@ def test_a_restore_copy_that_cannot_be_written_is_reported() -> None:
 
         proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=30)
 
-        assert proc.returncode != 0, proc.stdout + proc.stderr
+        assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "could not write" in proc.stderr, proc.stderr
         assert str(copy) in proc.stderr, proc.stderr
+        assert "WARNING" in proc.stderr, proc.stderr
         assert "automatic recovery is unavailable" in proc.stderr, proc.stderr
-        assert "Done" not in proc.stdout, proc.stdout
+        assert "Done" in proc.stdout, proc.stdout
         assert not copy.exists()
 
 
@@ -1475,6 +1485,31 @@ def test_a_failed_catalogue_refresh_keeps_the_working_conf() -> None:
 
         assert proc.returncode == 4, proc.stdout + proc.stderr
         assert conf.read_text() == original
+        assert _mutating_lines(_pkg_log(root).read_text()) == []
+
+
+def test_a_failed_catalogue_refresh_leaves_a_conf_replaced_during_the_refresh() -> None:
+    """The previous conf goes back only while the conf in place is still this run's.
+
+    A conf replaced while the catalogue refreshes stays as it was left (issue #4613).
+    """
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+        replacement = "# replaced while the catalogue refreshed"
+
+        proc = _run_install(
+            root,
+            "stable",
+            update_fails=True,
+            extra_env={
+                "PFB_STUB_REPLACE_CONF": str(conf),
+                "PFB_STUB_REPLACE_CONF_BODY": replacement,
+            },
+        )
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert conf.read_text() == replacement + "\n", conf.read_text()
         assert _mutating_lines(_pkg_log(root).read_text()) == []
 
 

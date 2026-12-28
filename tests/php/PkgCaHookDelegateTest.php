@@ -104,14 +104,40 @@ final class PkgCaHookDelegateTest extends TestCase
 		$this->assertFalse(pfb_repo_conf_regenerate($this->hook, $this->timeout));
 	}
 
-	public function testLeavingTheConfUnchangedIsNotASuccessfulRegeneration(): void
+	public function testLeavingAConfTheHookDidNotWriteIsNotAFailure(): void
 	{
-		file_put_contents(
-			$this->hook,
-			"#!/bin/sh\nprintf '%s\\n' 'WARNING: leaving it unchanged' >&2\nexit 0\n"
+		// A url this hook did not write, and a base that changed while the new
+		// conf was staged, are left alone on purpose. Both say "unchanged" and
+		// neither is a failed refresh (issue #4613).
+		$left = array(
+			'WARNING: /conf carries a url this hook did not write (expected <base>/stable/<varver>) — leaving it unchanged',
+			'WARNING: /conf base changed while it was rewritten — leaving it unchanged',
 		);
-		chmod($this->hook, 0o700);
-		$this->assertFalse(pfb_repo_conf_regenerate($this->hook, $this->timeout));
+		foreach ($left as $line) {
+			file_put_contents($this->hook, "#!/bin/sh\nprintf '%s\\n' " . escapeshellarg($line) . " >&2\nexit 0\n");
+			chmod($this->hook, 0o700);
+			$this->assertTrue(
+				pfb_repo_conf_regenerate($this->hook, $this->timeout),
+				$line
+			);
+		}
+	}
+
+	public function testAFailedVariantOrFingerprintIsNotASuccessfulRegeneration(): void
+	{
+		// These lines also say "unchanged". They are still a failed refresh.
+		$failed = array(
+			'WARNING: variant detection failed — leaving /conf unchanged',
+			'WARNING: no trusted fingerprint installed — leaving every conf unchanged',
+		);
+		foreach ($failed as $line) {
+			file_put_contents($this->hook, "#!/bin/sh\nprintf '%s\\n' " . escapeshellarg($line) . " >&2\nexit 0\n");
+			chmod($this->hook, 0o700);
+			$this->assertFalse(
+				pfb_repo_conf_regenerate($this->hook, $this->timeout),
+				$line
+			);
+		}
 	}
 
 	public function testTheRestoreScriptWarningDoesNotHideARewrittenConf(): void

@@ -85,8 +85,9 @@ if ($_POST && !empty($_POST['pfb_sw_action'])) {
 // without 'save'.
 $input_errors = array();
 
-// Save and Check now both keep the version-check setting (issue #4613). Only Save
-// leaves immediately; Check now continues into the check below.
+// Save always keeps the version-check setting. Check now keeps it only when the
+// posted value differs from the stored one (issue #4613). Only Save leaves
+// immediately; Check now continues into the check below.
 if ($_POST && pfb_software_post_keeps_check($_POST)) {
 	pfb_software_check_save($_POST);
 	write_config('[pfBlockerNG] save Software settings');
@@ -175,8 +176,9 @@ $disp_latest	= ($cached_latest !== '') ? $cached_latest : gettext('Not checked y
 $disp_checked	= ($cache_current && !empty($cache['last_checked']))
 			? date('Y-m-d H:i:s', (int) $cache['last_checked'])
 			: gettext('never');
-// issue #2674: WHEN the last attempt failed, or 0 for the ordinary case. Non-zero is
-// the Status itself (issue #4613) and one extra row below naming when.
+// issue #2674: WHEN the last attempt failed, or 0 for the ordinary case. A known
+// update stays "Update available"; only "Up to date" and "Not checked yet" become
+// "Last check failed". The row below still names when (issue #4613).
 $failed_at	= pfb_software_failed_at($cache, $cache_current);
 
 $update_available = pfb_update_available($installed_ver, $cached_latest);

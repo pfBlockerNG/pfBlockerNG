@@ -476,11 +476,29 @@ _restore_log() {
 # $2 = the box's catalogue (<varver>). Runs in the background, so nothing here can
 # hold up boot; every outcome is logged and every path returns 0.
 RESTORE_PKG='pfSense-pkg-pfBlockerNG'
-# One pkg command. _rp_out keeps its text and the log keeps it too. The caller
-# reports a failure; an empty failure is not the same as a failed command (issue #4613).
+# One pkg command. _rp_out is stdout; stderr is already the repair log. A
+# successful pkg still warns (an OS upgrade, another ABI). "both" keeps stderr
+# in _rp_out too: only install reports a failed package script there (issue #4613).
 _rp_pkg() {
-    _rp_out="$("$@" 2>&1)"
-    _rp_rc=$?
+    _rp_err=''
+    _rp_keep=0
+    if [ "$1" = 'both' ]; then
+        _rp_keep=1
+        shift
+    fi
+    if [ "${_rp_keep}" -eq 1 ]; then
+        _rp_out="$("$@" 2>&1)"
+        _rp_rc=$?
+        _rp_err="${_rp_out}"
+    else
+        _rp_out="$("$@")"
+        _rp_rc=$?
+        # Non-zero with no stderr means nothing matched. Run it again to see
+        # the message without mixing it into stdout (issue #4613).
+        if [ "${_rp_rc}" -ne 0 ]; then
+            _rp_err="$( { "$@" >/dev/null; } 2>&1 )"
+        fi
+    fi
     [ -z "${_rp_out}" ] || printf '%s\n' "${_rp_out}"
     return "${_rp_rc}"
 }
@@ -492,17 +510,17 @@ _restore_package() {
     _rp_repos="${_rp_repo}"
     [ -z "$(_detect_arch)" ] || _rp_repos="${_rp_repos} ${_rp_repo}-arch"
     _rp_pkg "${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}"
-    _rp_from="${_rp_out}"
     if [ "${_rp_rc}" -ne 0 ]; then
-        # No output is pkg's way of saying the package is absent. Output means the
-        # query itself failed, which must not be logged as "not installed".
-        if [ -z "${_rp_from}" ]; then
+        # No stderr is pkg's way of saying nothing matched. A message is the
+        # query itself failing, which must not be logged as "not installed".
+        if [ -z "${_rp_err}" ]; then
             _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
         else
             _restore_log "pkg query of the installed package failed — not restoring"
         fi
         return 0
     fi
+    _rp_from="${_rp_out}"
     # pkg's name for a package added from a file, such as a branch build under test.
     if [ "${_rp_from}" = 'unknown-repository' ]; then
         _restore_log "${RESTORE_PKG} was added from a file, not a repository — leaving it"
@@ -510,8 +528,12 @@ _restore_package() {
     fi
     _rp_pkg "${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}"
     if [ "${_rp_rc}" -ne 0 ]; then
-        _restore_log "pkg query of the build record failed — not restoring"
-        return 0
+        if [ -n "${_rp_err}" ]; then
+            _restore_log "pkg query of the build record failed — not restoring"
+            return 0
+        fi
+        # Nothing matched: there is no build record.
+        _rp_out=''
     fi
     _rp_built="$(printf '%s\n' "${_rp_out}" | sed -n 's/^pfb_build_record .*"route"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
     # Nightly builds once per runtime tuple and serves that build to every catalogue
@@ -534,15 +556,20 @@ _restore_package() {
             return 0
         fi
     done
-    # The newest build the catalogues offer, by pkg's own comparator: catalogue
-    # order is not version order (issue #2393). A failed query or comparison
-    # is not an empty catalogue and is not a reason to install an older build.
+    # Newest by pkg's comparator; catalogue order is not version order (#2393).
+    # pkg exits 1 for an empty catalogue, and one of the two is empty by design: an
+    # error there is logged, and the other one still counts (issue #4613). A
+    # comparison that prints none of < = > does not install.
     _rp_versions=''
+    _rp_unread=''
     for _rp_r in ${_rp_repos}; do
         _rp_pkg "${PFB_PKG_BIN}" rquery -r "${_rp_r}" '%v' "${RESTORE_PKG}"
         if [ "${_rp_rc}" -ne 0 ]; then
-            _restore_log "pkg rquery -r ${_rp_r} failed — not restoring"
-            return 0
+            if [ -n "${_rp_err}" ]; then
+                _restore_log "pkg rquery -r ${_rp_r} failed"
+                _rp_unread=1
+            fi
+            continue
         fi
         _rp_versions="${_rp_versions}
 ${_rp_out}"
@@ -554,22 +581,29 @@ ${_rp_out}"
             continue
         fi
         _rp_pkg "${PFB_PKG_BIN}" version -t "${_rp_v}" "${_rp_offered}"
-        if [ "${_rp_rc}" -ne 0 ]; then
-            _restore_log "pkg version comparison failed — not restoring"
-            return 0
-        fi
+        case "${_rp_out}" in
+            '<' | '=' | '>') ;;
+            *)
+                _restore_log "pkg version comparison failed — not restoring"
+                return 0
+                ;;
+        esac
         [ "${_rp_out}" = '>' ] || continue
         _rp_offered="${_rp_v}"
     done
     if [ -z "${_rp_offered}" ]; then
-        _restore_log "${_rp_repo} offers no ${RESTORE_PKG} — not restoring"
+        if [ -n "${_rp_unread}" ]; then
+            _restore_log "pkg rquery of ${RESTORE_PKG} failed — not restoring"
+        else
+            _restore_log "${_rp_repo} offers no ${RESTORE_PKG} — not restoring"
+        fi
         return 0
     fi
     # The package can be removed while the catalogue update runs. Look again
     # before installing; a failed look does not install either (issue #4613).
     _rp_pkg "${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}"
     if [ "${_rp_rc}" -ne 0 ]; then
-        if [ -z "${_rp_out}" ]; then
+        if [ -z "${_rp_err}" ]; then
             _restore_log "${RESTORE_PKG} is no longer installed — not restoring"
         else
             _restore_log "pkg query of the installed package failed — not restoring"
@@ -583,7 +617,7 @@ ${_rp_out}"
     # timeout reaps and finally kills every descendant. pkg's own fetch timeout
     # still bounds a stalled download.
     # pkg can exit 0 after a package script failed. That line is not success.
-    _rp_pkg "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"
+    _rp_pkg both "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"
     case "${_rp_out}" in
         *'pkg: '*' script failed'*) _rp_rc=1 ;;
     esac
@@ -665,10 +699,10 @@ pfblockerng_repo_generate_start() {
         [ ! -x "${PFB_RESTORE_HOOK}" ] || _rs_listed=1
         _refresh_restore
         if [ "${_pfb_verb}" = 'start' ] && [ -f "${PFB_RESTORE_HOOK}" ]; then
-            # NO means the copy's start does not run. Regenerate here, and do
-            # not start a repair. Unset stays YES (issue #4613).
+            # Off for the same words as rc.subr checkyesno. Unset stays YES.
+            # Regenerate here, and do not start a repair (issue #4613).
             case "${pfblockerng_repo_restore_enable:-YES}" in
-                [Nn][Oo]) ;;
+                [Nn][Oo] | [Ff][Aa][Ll][Ss][Ee] | [Oo][Ff][Ff] | 0) ;;
                 *)
                     [ "${_rs_listed}" -eq 1 ] || sh "${PFB_RESTORE_HOOK}" start
                     return 0
