@@ -240,7 +240,7 @@ func dnsblLoadCorpus(t *testing.T) []dnsblCorpusCase {
 }
 
 // dnsblNorm makes nil and empty slices compare equal, and leaves out the notices, which are pinned per feed in feed.json, and what tells an
-// unread line, which the corpus does not record (feedstage's no_usable_entry_test.go pins it per feed).
+// unread line, which the corpus does not record (feedrun's no_usable_entry_test.go pins it per feed).
 func dnsblNorm(l DNSBLLine) DNSBLLine {
 	l.Messages, l.Unread, l.Address = nil, false, false
 	if len(l.Rows) == 0 {

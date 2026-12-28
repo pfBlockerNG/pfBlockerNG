@@ -27,7 +27,7 @@ func TestTheExemptMatchListGoesWithTheLastFeed(t *testing.T) {
 			s, in := matchFixture(t, map[string]any{"dMax": true, "countryWhitelistAction": "match"})
 			build(t, s, in)
 			wantGenerated(t, s, "before", map[string]string{exemptList: exemptText})
-			in.Settings["feeds/ipv4"]["groups"] = tc.groups
+			in.Settings["feeds/ipv4"] = ownFeeds("ipv4", tc.groups)
 			build(t, s, in)
 			wantGenerated(t, s, "after", map[string]string{})
 		})

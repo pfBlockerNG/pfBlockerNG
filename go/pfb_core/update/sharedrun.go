@@ -15,32 +15,23 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // loopLookup looks up the domain names of a Custom Source, a test's seam: nil is the system resolver.
 var loopLookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 
-// sharedLists is what an Update knows of shared feeds (issue #6119): nil in an updater whose settings have the feeds in their groups.
+// sharedLists is what an Update knows of the feeds, which the groups share (issue #6119).
 type sharedLists struct {
 	set   feedset.Set
 	stage *feedrun.Stage
 	plan  feedplan.Plan
 	moves []feedset.Move
 	owes  bool // this Update recorded the apply that it owes until it has applied its lists
-}
-
-// readShared is the lists of the snapshot, nil when its feeds are in their groups.
-func readShared(snap map[string]map[string]any, dbDir string) *sharedLists {
-	if _, shared := snap["feeds/ipv4"]["feeds"]; !shared {
-		return nil
-	}
-	return &sharedLists{set: feedset.Read(snap, dbDir)}
 }
 
 // scheduledOff reports whether no feed is downloaded by itself: an Extra starts an Update then too.
@@ -74,7 +65,7 @@ func (u *updater) listFolders(kind string) []string {
 // the address of its feed takes the saved copy alone, of which its own scripts make its lists. One on Hold with another address has the lists
 // of its feed as they are: its scripts are made for that address.
 func (u *updater) startVariants() error {
-	s := u.shared
+	s := &u.shared
 	for _, l := range slices.Concat(s.set.Lists, s.set.Held) { // the files of its feed may be gone by the time a group uses a held one
 		folders := u.listFolders(l.Kind)
 		// its saved copy says that it has all files, and its kept list that it had them before a restart; a list alone was cut off here
@@ -149,11 +140,12 @@ func (l *Loop) listDirs() map[string]string {
 	return map[string]string{"ipv4": ip, "ipv6": ip, "dnsbl": filepath.Join(l.DBDir, "dnsbl")}
 }
 
-// listStage is the stage that runs the lists, with what cfg says of the parse.
-func (u *updater) listStage(fetcher *feedfetch.Fetcher, cfg feedstage.Config) *feedrun.Stage {
+// listStage is the stage that runs the lists, without its ICANN TLDs.
+func (u *updater) listStage(fetcher *feedfetch.Fetcher) *feedrun.Stage {
+	ingest := u.snap["ingest"]
 	s := &feedrun.Stage{Dirs: u.loop.listDirs(), ScriptDirs: u.loop.ScriptDirs, CountryDir: u.ccDir(), Fetcher: fetcher,
-		Suppression: cfg.Suppression, DNSBLIP: cfg.DNSBLIP, ParseMode: cfg.ParseMode, ICANN: cfg.ICANN, RegexCap: cfg.RegexCap,
-		ConverterScripts: cfg.ConverterScripts, Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript,
+		Suppression: flag(ingest, "suppression"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode")),
+		RegexCap: settingBool(u.snap["dns"], "regexCap"), ConverterScripts: flag(ingest, "requireConverterScripts"), Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript,
 		ParseErrors: map[string]io.Writer{"ipv4": u.ipParseLog, "ipv6": u.ipParseLog, "dnsbl": u.dnsblParseLog}}
 	if u.service != nil {
 		s.Redact = u.service.Redact
@@ -161,17 +153,10 @@ func (u *updater) listStage(fetcher *feedfetch.Fetcher, cfg feedstage.Config) *f
 	return s
 }
 
-// listsOwed is DownloadMissing with shared feeds.
-func (l *Loop) listsOwed(s *sharedLists, snap map[string]map[string]any, state updaterState) bool {
-	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: s.set, ScheduledOff: scheduledOff(snap), SkipFeed: num(snap["ingest"], "skipFeedLimit"), Failures: state.Failures, Unmade: state.Unmade,
-		Stage: &feedrun.Stage{Dirs: l.listDirs(), CountryDir: l.ccDir(),
-			Fetcher: &feedfetch.Fetcher{RsyncBin: l.RsyncBin, ASNDB: filepath.Join(l.GeoIPDir, "asn.mmdb")}}})
-}
-
-// planLists is changeDetection with shared feeds. An Update that builds owes its apply from here on: one that is cut off, or whose apply
+// planLists decides what this Update does. An Update that builds owes its apply from here on: one that is cut off, or whose apply
 // is deferred or fails, is finished by the next Update that the quarter hours start.
 func (u *updater) planLists(manifestMissing bool) error {
-	s := u.shared
+	s := &u.shared
 	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Due: u.req.Feeds, Set: s.set, Stage: s.stage, Follow: u.state.ApplyOwed || PendingApply(u.stateDir, u.settings),
 		Needed: u.extrasOut.Changed || manifestMissing, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
@@ -192,9 +177,7 @@ func (u *updater) planLists(manifestMissing bool) error {
 		u.namesUnchanged(&line)
 		s.plan.Run = in.Needed || len(s.plan.Items) > 0
 	}
-	u.plan = worklist.Plan{Decision: worklist.Nothing}
-	if s.plan.Run {
-		u.plan.Decision = worklist.Now
+	if u.building = s.plan.Run; u.building {
 		u.supersede()
 		if !u.state.ApplyOwed {
 			u.state.ApplyOwed, s.owes = true, true
@@ -219,7 +202,7 @@ func (u *updater) planLists(manifestMissing bool) error {
 			return err
 		}
 	}
-	if !u.building() {
+	if !u.building {
 		u.sinks.Line(false, "Core Updater: nothing is due\n")
 	}
 	return nil
@@ -229,7 +212,7 @@ func (u *updater) planLists(manifestMissing bool) error {
 // need no Update (issue #6130). One with a script does: a script runs whenever its source is asked. line is given what the schedule is told of
 // them.
 func (u *updater) namesUnchanged(line *Result) {
-	s := u.shared
+	s := &u.shared
 	s.plan.Items = slices.DeleteFunc(s.plan.Items, func(item feedplan.Item) bool {
 		l := item.List
 		if !item.Due || l.Origin != feedset.Typed || l.PreScript != "" || l.PostScript != "" || !s.stage.Complete(l) || s.stage.SettingsChanged(l) {
@@ -248,9 +231,9 @@ func (u *updater) namesUnchanged(line *Result) {
 // ownData reports whether l is made of data that Core has: it has no source to ask.
 func ownData(l *feedset.List) bool { return l.Origin != feedset.Download && l.Origin != feedset.Typed }
 
-// runLists is runFeeds with shared feeds.
+// runLists runs every item of kinds in the order of the plan, each outcome written once its list ends.
 func (u *updater) runLists(kinds ...string) error {
-	s := u.shared
+	s := &u.shared
 	for _, item := range s.plan.Items {
 		l := item.List
 		if !slices.Contains(kinds, l.Kind) {
@@ -272,7 +255,7 @@ func (u *updater) runLists(kinds ...string) error {
 			}
 		}
 		id := l.ID()
-		if l.Origin == feedset.Download && r.Outcome == feedrun.Failed && r.Stage == "fetch" && !slices.Contains([]string{"cancelled", "baseline_unavailable", "run_folder_failed"}, r.Reason) {
+		if l.Origin == feedset.Download && failedTransfer(r) {
 			if err := u.countFailure(id); err != nil {
 				return err
 			}
@@ -292,6 +275,12 @@ func (u *updater) runLists(kinds ...string) error {
 		}
 	}
 	return nil
+}
+
+// failedTransfer is whether r counts against the retry cap: a failed transfer, not a cancelled one, nor a run that failed at another stage or
+// before it could ask its source (issue #5909).
+func failedTransfer(r feedrun.Result) bool {
+	return r.Outcome == feedrun.Failed && r.Stage == "fetch" && !slices.Contains([]string{"cancelled", "baseline_unavailable", "run_folder_failed"}, r.Reason)
 }
 
 // ranList records what the run of item, whose result is r, left open and its issue, and gives line what the schedule is told of it.
@@ -343,8 +332,9 @@ func (u *updater) listIssue(l *feedset.List, r feedrun.Result) *apply.Issue {
 	return issue
 }
 
-// didList records the run of item, whose result is r and whose failures are found, as didFeed does: what was asked of the source is one work,
-// and what was made of the copy that Core has another.
+// didList records the run of item, whose result is r and whose failures are found: what was asked of the source is one work, and what was made
+// of the copy that Core has another. A run that never asked the source, such as a Reload or one past the retry cap, says nothing about a new
+// download, which Core does not keep when its script or its parse fails.
 func (u *updater) didList(item feedplan.Item, r feedrun.Result, found []Failure) {
 	id := item.List.ID()
 	if r.Outcome == feedrun.Held {
@@ -364,7 +354,8 @@ func (u *updater) didList(item feedplan.Item, r feedrun.Result, found []Failure)
 	u.did("reload/"+id, found...)
 }
 
-// refusedListScripts is noteRefusedScripts with shared feeds: one issue for each list, slot and script.
+// refusedListScripts records a failure of l and files an issue for each of its scripts that cannot run: the apply raises a notice and a
+// notification from it (owner decision).
 func (u *updater) refusedListScripts(l *feedset.List) {
 	work := "scripts/" + l.ID()
 	u.did(work)
@@ -405,8 +396,8 @@ func (u *updater) listResource(l *feedset.List) string {
 
 // listFailure is issue as the list's own.
 func listFailure(set feedset.Set, l *feedset.List, issue apply.Issue) Failure {
-	f := feedFailure(feedstage.Feed{ID: l.ID(), Kind: l.Kind, Name: l.Name, Group: strings.Join(usedBy(set, l), ", ")}, issue)
-	f.Feed = l.Name // a feed's own name may end as a family's lists do
+	f := issueFailure(issue)
+	f.Resource, f.Feed, f.Group = "feed/"+l.ID(), l.Name, strings.Join(usedBy(set, l), ", ")
 	if l.Origin == feedset.Category {
 		f.Provider, _, _ = strings.Cut(l.Ref, "/")
 	}

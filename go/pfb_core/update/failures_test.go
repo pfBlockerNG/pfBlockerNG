@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // openAt is the failures open in fx's state, one line each: the resource, its stage, code and since.
@@ -363,10 +363,10 @@ func TestAFailedDownloadIsRecordedThoughItsCountIsNot(t *testing.T) {
 	fx := newLoopFixture(t)
 	u := fx.updater(t, manual())
 	u.stateDir = filepath.Join(fx.root, "gone")
-	u.stages = map[string]*feedstage.Stage{"ipv4": {Paths: feedstage.Paths{FeedDir: filepath.Join(fx.db, "original")}, Fetcher: &feedfetch.Fetcher{}}}
-	u.plan = worklist.Plan{Items: []worklist.Item{{Feed: feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Format: "auto",
-		State: "enabled", Source: "file:///nowhere/A.txt"}, Change: feedstage.Change{Force: "download"}}}}
-	if err := u.runFeeds("ipv4"); err == nil {
+	a := &feedset.List{Kind: "ipv4", Stem: "A_v4", Name: "A", Origin: feedset.Download, State: "enabled", Format: "auto", Source: "file:///nowhere/A.txt"}
+	u.shared = sharedLists{set: feedset.Set{Lists: []*feedset.List{a}}, stage: &feedrun.Stage{Dirs: map[string]string{"ipv4": filepath.Join(fx.db, "original")}, Fetcher: &feedfetch.Fetcher{}},
+		plan: feedplan.Plan{Items: []feedplan.Item{{List: a, Job: feedrun.Job{Ask: feedrun.Anew}}}}}
+	if err := u.runLists("ipv4"); err == nil {
 		t.Fatal("the feeds ran on, want the error of the count")
 	}
 	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Stage != "download" {
@@ -618,12 +618,12 @@ func TestAnUnchangedCheckSettlesTheDownloadAlone(t *testing.T) {
 			t.Errorf("work %+v, want the script's and the parse's failure once, of A alone", u.works)
 		}
 	}
-	// a partial whois is a failed download too, but its list was built, so the script did run
+	// a name without an answer is a failed download too, but the list was built, so the script did run
 	u.works = nil
-	u.didFeed(worklist.Item{Feed: feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Format: "whois"}},
-		feedstage.Result{Disposition: "failed", Stage: "whois", SourceChanged: true}, &apply.Issue{Stage: "download", Code: "whois_partial"})
+	u.didList(feedplan.Item{List: &feedset.List{Kind: "ipv4", Stem: "A_v4", Origin: feedset.Typed, Names: true}},
+		feedrun.Result{Outcome: feedrun.Changed, SourceChanged: true, FailedNames: []string{"x.example"}}, []Failure{{Stage: "download", Code: "whois_partial"}})
 	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Code != "whois_partial" {
-		t.Errorf("after a partial whois %+v, want its failure alone", got)
+		t.Errorf("after a name without an answer %+v, want its failure alone", got)
 	}
 }
 
@@ -668,7 +668,7 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		s := settings()
 		tc.off(s)
 		s = stored(t, s)
-		configured := (&updater{snap: s, shared: readShared(s, t.TempDir())}).configured()
+		configured := (&updater{snap: s, shared: sharedLists{set: feedset.Read(s, t.TempDir())}}).configured()
 		if configured("group/ipv4:Abuse") {
 			t.Errorf("%s: a failure an earlier version filed for a group's scripts stays open", name)
 		}
@@ -838,79 +838,40 @@ func eachLiteral(t *testing.T, dir string, see func(path, text string)) {
 // What a run says about the feed's own failures and about those of runs that used the copy Core has: each is closed by its own kind.
 func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 	t.Parallel()
-	ip := feedstage.Feed{ID: "ipv6:A_v6", Kind: "ipv6", Name: "A_v6", Group: "G", Format: "auto", State: "enabled"}
-	custom := feedstage.Feed{ID: "custom:ipv4:G", Kind: "ipv4", Name: "G_custom_v4", Group: "G", Custom: true}
-	whois, asn := ip, ip
-	whois.Format, asn.Format = "whois", "asn"
-	category := feedstage.Feed{ID: "blacklist:ut1:ads", Kind: "dnsbl", Name: "UT1_ads", Format: "auto"}
-	issue := &apply.Issue{Stage: "parse", Code: "ip_parse_failed"}
-	unchanged, changed := feedstage.Change{Force: "none", Verdict: feedstage.VerdictUnchanged}, feedstage.Change{Force: "none", Verdict: feedstage.VerdictChanged}
+	parse, download := []Failure{{Stage: "parse", Code: "ip_parse_failed"}}, []Failure{{Stage: "download", Code: "http_status"}}
+	saved, check := feedrun.Job{}, feedrun.Job{Ask: feedrun.Check}
 	for name, tc := range map[string]struct {
-		item   worklist.Item
-		r      feedstage.Result
-		issue  *apply.Issue
+		job    feedrun.Job
+		r      feedrun.Result
+		found  []Failure
 		source string // the failures of the download, "none" when the run did not ask the source
 		copied int    // those of the copy Core has
 	}{
-		"downloaded":                      {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
-		"downloaded, not parsed":          {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
-		"downloaded the same, not parsed": {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{SourceChanged: true, SameCopy: true}, issue, "0", 1},
-		"answered 304, not parsed":        {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, issue, "0", 1},
-		"checked, not parsed":             {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, issue, "0", 1},
-		"checked, unchanged":              {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
-		"not checked":                     {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
-		"not checked, not parsed":         {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
-		"a Reload that fails":             {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
-		"a Reload that had to download, and failed": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
-			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "404 Not Found"},
-			&apply.Issue{Stage: "download", Code: "404 Not Found"}, "1", 0},
-		"a Reload whose names do not resolve": {worklist.Item{Feed: whois, Change: feedstage.Change{Force: "parse"}},
-			feedstage.Result{Disposition: "failed", Stage: "whois", Reason: "whois_failed"}, &apply.Issue{Stage: "download", Code: "whois_failed"}, "1", 0},
-		"a Reload that cannot read its copy": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
-			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "baseline_unavailable"},
-			&apply.Issue{Stage: "download", Code: "baseline_unavailable"}, "none", 1},
-		"a Reload that has no room for its run": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
-			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "run_folder_failed"},
-			&apply.Issue{Stage: "download", Code: "run_folder_failed"}, "none", 1},
-		"a download that has no room for its run": {worklist.Item{Feed: ip, Change: changed},
-			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "run_folder_failed"},
-			&apply.Issue{Stage: "download", Code: "run_folder_failed"}, "1", 0},
-		"a Reload that downloads": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
-		"past the retry cap":      {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
-		"stopped for its set": {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{},
-			&apply.Issue{Stage: "download", Code: "credential_missing"}, "1", 0},
-		"a custom list":                     {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"a whois list":                      {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"an ASN list":                       {worklist.Item{Feed: asn, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"a list set to Never, parsed again": {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{Kept: true}, issue, "none", 1},
-		"a whois list set to Never":         {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{Kept: true}, nil, "none", 0},
-		"a custom list set to Never":        {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{Kept: true}, nil, "none", 0},
-		"a category, not parsed":            {worklist.Item{Feed: category, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
-		"a custom list, not parsed":         {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
+		"downloaded":                      {check, feedrun.Result{Outcome: feedrun.Changed, SourceChanged: true}, nil, "0", 0},
+		"downloaded, not parsed":          {check, feedrun.Result{Outcome: feedrun.Failed, SourceChanged: true}, parse, "1", 0},
+		"downloaded the same, not parsed": {check, feedrun.Result{Outcome: feedrun.Failed, SourceChanged: true, SameCopy: true}, parse, "0", 1},
+		"answered 304, not parsed":        {check, feedrun.Result{Outcome: feedrun.Failed}, parse, "0", 1},
+		"answered 304":                    {check, feedrun.Result{Outcome: feedrun.Unchanged}, nil, "0", 0},
+		"not downloaded":                  {check, feedrun.Result{Outcome: feedrun.Failed, Stage: "fetch"}, download, "1", 0},
+		"not asked":                       {saved, feedrun.Result{Outcome: feedrun.Unchanged}, nil, "none", 0},
+		"not asked, not parsed":           {saved, feedrun.Result{Outcome: feedrun.Failed}, parse, "none", 1},
+		"a Reload without a copy":         {saved, feedrun.Result{Outcome: feedrun.Changed, SourceChanged: true}, nil, "0", 0},
+		"a Reload that cannot read":       {saved, feedrun.Result{Outcome: feedrun.Failed, Reason: "baseline_unavailable"}, download, "none", 1},
+		"a name without an answer":        {saved, feedrun.Result{Outcome: feedrun.Unchanged, FailedNames: []string{"x.example"}}, download, "1", 0},
+		"on Hold without a copy":          {saved, feedrun.Result{Outcome: feedrun.Held}, nil, "none", 0},
 	} {
 		u := &updater{}
-		u.didFeed(tc.item, tc.r, tc.issue)
-		found, ok := u.works["feed/"+tc.item.Feed.ID]
+		u.didList(feedplan.Item{List: &feedset.List{Kind: "ipv4", Stem: "a"}, Job: tc.job}, tc.r, tc.found)
+		found, ok := u.works["feed/ipv4:a"]
 		source := "none"
 		if ok {
 			source = strconv.Itoa(len(found))
 		}
-		if copied := len(u.works["reload/"+tc.item.Feed.ID]); source != tc.source || copied != tc.copied {
+		if copied := len(u.works["reload/ipv4:a"]); source != tc.source || copied != tc.copied {
 			t.Errorf("%s: source %s, copy %d; want %s and %d", name, source, copied, tc.source, tc.copied)
 		}
-	}
-	u := &updater{}
-	u.didFeed(worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{Disposition: "held"}, nil)
-	if len(u.works) != 0 {
-		t.Errorf("past the retry cap and without a copy: %v; want nothing said of the feed", u.works)
-	}
-	for _, tc := range []struct {
-		feed feedstage.Feed
-		want string
-	}{{ip, "A|G|"}, {custom, "|G|"}, {category, "UT1_ads||ut1"}} {
-		f := feedFailure(tc.feed, *issue)
-		if got := f.Feed + "|" + f.Group + "|" + f.Provider; got != tc.want || f.Resource != "feed/"+tc.feed.ID {
-			t.Errorf("%s: resource %s, names %s; want %s", tc.feed.ID, f.Resource, got, tc.want)
+		if tc.r.Outcome == feedrun.Held && len(u.works) != 0 {
+			t.Errorf("%s: %v; want nothing said of the feed", name, u.works)
 		}
 	}
 }
@@ -924,7 +885,7 @@ func TestTheListOfCodesIsComplete(t *testing.T) {
 	t.Parallel()
 	code := regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)+$`)
 	named := map[string]string{"cancelled": ""}
-	for _, dir := range []string{".", "feedrun", "feedstage", "worklist", "../feedfetch"} {
+	for _, dir := range []string{".", "feedrun", "feedplan", "feedset", "../feedfetch"} {
 		eachLiteral(t, dir, func(path, text string) {
 			if code.MatchString(text) && !slices.Contains(notCodes, text) {
 				named[text] = path

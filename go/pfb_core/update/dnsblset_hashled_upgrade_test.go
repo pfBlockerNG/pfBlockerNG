@@ -11,7 +11,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // legacyHashLedRows is a feed's .parsed.ndjson as the parser before #4468 staged it: a '#####' banner and a generic
@@ -36,16 +37,15 @@ func TestStagedHashLedRowsFromAnEarlierParseRaiseNoRowsLeftOut(t *testing.T) {
 	cases := []struct {
 		name            string
 		baseline, input string // the source the baseline run parses, and the source of the run under test
-		change          feedstage.Change
+		change          feedrun.Job
 		disposition     string
-		reason          string
 	}{
 		{"unchanged source is reused", banner + "\nexample.org\n", banner + "\nexample.org\n",
-			feedstage.Change{Verdict: feedstage.VerdictUnchanged, Force: "none"}, "unchanged", "normalized_unchanged"},
+			feedrun.Job{Ask: feedrun.Check}, "unchanged"},
 		{"changed source holds only comments", banner + "\nexample.org\n", hashOnly,
-			feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}, "empty", ""},
+			feedrun.Job{Ask: feedrun.Check}, "empty"},
 		{"forced parse of a comment-only download", hashOnly, hashOnly,
-			feedstage.Change{Force: "parse"}, "empty", ""},
+			feedrun.Job{Parse: true}, "empty"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -53,13 +53,12 @@ func TestStagedHashLedRowsFromAnEarlierParseRaiseNoRowsLeftOut(t *testing.T) {
 			s := dnsblTree(t)
 			srcDir := t.TempDir()
 			source := filepath.Join(srcDir, "feed.txt")
-			stage := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: s.FeedDir},
+			stage := &feedrun.Stage{Dirs: map[string]string{"dnsbl": s.FeedDir},
 				Fetcher: &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{srcDir}}}}
-			feed := feedstage.Feed{ID: "dnsbl:BBC_DGA_High", Kind: "dnsbl", Name: "BBC_DGA_High", State: "enabled", Format: "auto",
-				Source: "file://" + source}
+			feed := &feedset.List{Kind: "dnsbl", Stem: "BBC_DGA_High", Name: "BBC_DGA_High", Origin: feedset.Download, State: "enabled", Format: "auto", Source: "file://" + source, Denies: true}
 
 			touch(t, source, c.baseline)
-			if r := stage.Run(context.Background(), feed, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}); r.Disposition == "failed" {
+			if r := stage.Run(context.Background(), feed, feedrun.Job{Ask: feedrun.Check}); r.Outcome == "failed" {
 				t.Fatalf("the baseline run = %+v", r)
 			}
 			rows := filepath.Join(s.FeedDir, feed.Name+".parsed.ndjson")
@@ -67,8 +66,8 @@ func TestStagedHashLedRowsFromAnEarlierParseRaiseNoRowsLeftOut(t *testing.T) {
 
 			touch(t, source, c.input)
 			r := stage.Run(context.Background(), feed, c.change)
-			if r.Disposition != c.disposition || r.Reason != c.reason {
-				t.Fatalf("the run = %+v, want disposition %q reason %q", r, c.disposition, c.reason)
+			if r.Outcome != c.disposition {
+				t.Fatalf("the run = %+v, want outcome %q", r, c.disposition)
 			}
 			if got, err := os.ReadFile(rows); err != nil || string(got) != legacyHashLedRows {
 				t.Fatalf("the staged rows = %q (%v), want the earlier parse's rows kept", got, err)

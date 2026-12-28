@@ -78,7 +78,7 @@ func TestAFeedWhoseNameStartsWithPfBCounts(t *testing.T) {
 
 // Scenario: a list that an earlier Core built is built again when its row is a country's
 // GIVEN a feed that Max blocks as a /24
-// WHEN its row becomes a GeoIP row with the same networks, and no feed is parsed
+// WHEN its row becomes a GeoIP row with the same networks
 // THEN the networks are blocked as they are.
 func TestARowThatBecomesACountrysIsBuiltAgain(t *testing.T) {
 	t.Parallel()
@@ -88,6 +88,9 @@ func TestARowThatBecomesACountrysIsBuiltAgain(t *testing.T) {
 	settings := ipSettings([]any{denyOf("Mix", "Deny_Both")}, nil)
 	settings["policy/ip"] = reputationOf(2)["Max"]
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/Mix/ipv4": {"198.51.100.0/24"}})
-	settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	mix := denyOf("Mix", "Deny_Both")
+	mix["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+	settings["feeds/ipv4"] = ownFeeds("ipv4", []any{mix})
+	parsed(t, s, "Mix_v4", lines(countryNets)) // the build before removed the rows of a country no group had
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/Mix/ipv4": countryNets})
 }

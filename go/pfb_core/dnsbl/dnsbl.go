@@ -238,8 +238,7 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 	var bodies []*body
 	byName := map[string]*body{}
 	for _, f := range set.Feeds {
-		// PFB_FILTER_WORD, read through empty(): the header "0" is refused too.
-		if !wordName(f.Name) || f.Name == "0" || !resources.ValidID(FeedPrefix+f.Name) {
+		if !ValidName(f.Name) {
 			res.Refused = append(res.Refused, f.Name)
 			continue
 		}
@@ -443,6 +442,11 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 		}
 	}
 	return rows
+}
+
+// ValidName reports whether Publish takes a feed of this name: PFB_FILTER_WORD, read through empty(), so the header "0" is refused too.
+func ValidName(s string) bool {
+	return wordName(s) && s != "0" && resources.ValidID(FeedPrefix+s)
 }
 
 // wordName is PFB_FILTER_WORD, the rule today's manifest writer applies to a feed header.

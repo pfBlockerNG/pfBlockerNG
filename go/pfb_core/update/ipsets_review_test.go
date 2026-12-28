@@ -122,7 +122,7 @@ func TestTheListOfADepartedGroupIsDeleted(t *testing.T) {
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	parsed(t, s, "B_v4", "198.51.100.1\n")
 	build(t, s, IPInput{Settings: ipSettings([]any{group("A", "Deny_Both", "deny", "A"), group("B", "Deny_Both", "deny", "B")}, nil)})
-	gone := filepath.Join(s.Folders["deny"], "B_v4.txt")
+	gone := filepath.Join(s.Folders["deny"], "B.B_v4.txt")
 	if _, err := os.Stat(gone); err != nil {
 		t.Fatalf("before: %v", err)
 	}
@@ -130,14 +130,14 @@ func TestTheListOfADepartedGroupIsDeleted(t *testing.T) {
 	if _, err := os.Stat(gone); !os.IsNotExist(err) {
 		t.Errorf("B_v4.txt is still there (%v)", err)
 	}
-	if _, err := os.Stat(filepath.Join(s.Folders["deny"], "A_v4.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(s.Folders["deny"], "A.A_v4.txt")); err != nil {
 		t.Errorf("A_v4.txt: %v", err)
 	}
 }
 
-// WHEN a feed's list name is the name of a set the loop builds (a header pfB_Africa beside the continent pfB_Africa_v4)
-// THEN the feed is refused with an issue, the continent's list is never overwritten, and the continent's set is published.
-func TestAFeedNamedAsAGeneratedListIsRefused(t *testing.T) {
+// WHEN a feed has the name of a set the loop builds (pfB_Africa beside the continent pfB_Africa_v4)
+// THEN each has a list of its own: the continent's is never overwritten, and both sets are published.
+func TestAFeedNamedAsAGeneratedListHasAListOfItsOwn(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "pfB_Africa_v4", "192.0.2.1\n")
@@ -148,18 +148,13 @@ func TestAFeedNamedAsAGeneratedListIsRefused(t *testing.T) {
 	if b, _ := os.ReadFile(continent); string(b) != "198.51.100.0/24\n" {
 		t.Errorf("the continent's list = %q, overwritten", b)
 	}
-	if got := body(t, s.Store, "ip-set/Africa/ipv4"); !slices.Equal(got, []string{"198.51.100.0/24"}) {
-		t.Errorf("Africa = %q, want the continent's", got)
+	for id, want := range map[string]string{"ip-set/Africa/ipv4": "198.51.100.0/24", "ip-set/Mine/ipv4": "192.0.2.1"} {
+		if got := body(t, s.Store, id); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s = %q, want %s", id, got, want)
+		}
 	}
-	if got := body(t, s.Store, "ip-set/Mine/ipv4"); len(got) != 0 {
-		t.Errorf("Mine = %q, want the refused feed left out", got)
-	}
-	found := false
-	for _, i := range out.Issues {
-		found = found || strings.Contains(i.Resource, "pfB_Africa_v4") && i.Code == "list_name_taken"
-	}
-	if !found {
-		t.Errorf("issues = %+v, want list_name_taken for pfB_Africa_v4", out.Issues)
+	if len(out.Issues) != 0 {
+		t.Errorf("issues = %+v, want none", out.Issues)
 	}
 }
 

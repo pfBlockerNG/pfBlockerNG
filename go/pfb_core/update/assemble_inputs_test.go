@@ -24,7 +24,7 @@ func (fx *loopFixture) replyPending(t *testing.T, pending bool) {
 }
 
 // GIVEN ingest.feedSanity on, then off
-// WHEN the loop builds its stages
+// WHEN the loop builds its stage
 // THEN the fetcher every per-feed stage uses runs the ADR-49 sanity scan exactly when the switch is on.
 func TestTheFeedSanitySwitchReachesTheFetcher(t *testing.T) {
 	for _, on := range []bool{true, false} {
@@ -38,16 +38,14 @@ func TestTheFeedSanitySwitchReachesTheFetcher(t *testing.T) {
 		if err := u.workList(); err != nil {
 			t.Fatal(err)
 		}
-		for kind, stage := range u.stages {
-			if stage.Fetcher.Sanity != on {
-				t.Errorf("feedSanity %v: the %s stage's fetcher has Sanity %v", on, kind, stage.Fetcher.Sanity)
-			}
+		if got := u.shared.stage.Fetcher.Sanity; got != on {
+			t.Errorf("feedSanity %v: the stage's fetcher has Sanity %v", on, got)
 		}
 	}
 }
 
 // GIVEN ingest.dnsblParseMode and the package's dnsbl_psl
-// WHEN the loop builds its stages
+// WHEN the loop builds its stage
 // THEN the DNSBL stage parses with that mode and with the PSL's ICANN TLDs, which an Adblock feed's hostnames need (#4273).
 func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
 	for _, mode := range []string{"strict", "ports", "lenient"} {
@@ -62,7 +60,7 @@ func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
 		if err := u.workList(); err != nil {
 			t.Fatal(err)
 		}
-		cfg := u.stages["dnsbl"].Config
+		cfg := u.shared.stage
 		if string(cfg.ParseMode) != mode || cfg.ICANN.Len() != 2 {
 			t.Errorf("dnsblParseMode %s: the DNSBL stage has mode %q and %d ICANN TLDs, want %s and 2", mode, cfg.ParseMode, cfg.ICANN.Len(), mode)
 		}
@@ -70,7 +68,7 @@ func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
 }
 
 // GIVEN no readable dnsbl_psl
-// WHEN the loop builds its stages
+// WHEN the loop builds its stage
 // THEN the DNSBL stage has no ICANN TLDs (an Adblock feed keeps no hostname) and the log says why, with the read error.
 func TestAnUnreadablePSLIsLoggedWithItsError(t *testing.T) {
 	fx := newLoopFixture(t)
@@ -83,7 +81,7 @@ func TestAnUnreadablePSLIsLoggedWithItsError(t *testing.T) {
 	if err := u.workList(); err != nil {
 		t.Fatal(err)
 	}
-	if got := u.stages["dnsbl"].Config.ICANN; got != nil {
+	if got := u.shared.stage.ICANN; got != nil {
 		t.Errorf("the DNSBL stage has %s, want none", got)
 	}
 	if text := logText(t, fx.log); !strings.Contains(text, "[ dnsbl_psl ] unreadable (") || !strings.Contains(text, "no such file") {

@@ -51,6 +51,29 @@ func buildDNSBL(t *testing.T, s DNSBLSet, in DNSBLInput) DNSBLOut {
 	return out
 }
 
+// GIVEN a category with an address, of a provider whose title is no word, so that DNSBL leaves the category out
+// WHEN the set is built with DNSBLIP on THEN DNSBLIP leaves its addresses out too.
+func TestDNSBLIPHasNoAddressesOfAFeedThatDNSBLRefuses(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	for _, stem := range []string{"a", "category-ut1-adult"} {
+		staged(t, s, stem, stem+".example")
+	}
+	touch(t, filepath.Join(s.FeedDir, "a.parsed.v4.ip"), "192.0.2.1\n")
+	touch(t, filepath.Join(s.FeedDir, "category-ut1-adult.parsed.v4.ip"), "192.0.2.2\n")
+	settings := sharedDNSBL([]any{map[string]any{"id": "a", "name": "A", "state": "enabled", "url": "https://a.example/"}},
+		[]any{map[string]any{"name": "G", "action": "unbound", "entries": []any{entryOf("feed", "a", "deny"), entryOf("category", "ut1/adult", "deny")}}},
+		map[string]any{"dnsblIpAction": "Alias_Native"})
+	settings["schedule"]["categoryProviders"].([]any)[0].(map[string]any)["title"] = "Local Categories"
+	buildDNSBL(t, s, DNSBLInput{Settings: settings})
+	if feeds := manifestFeeds(t, s); len(feeds) != 1 || feeds[0].Feed != "A" {
+		t.Fatalf("DNSBL has %+v, want A alone", feeds)
+	}
+	if b, err := os.ReadFile(filepath.Join(s.ListDir, "DNSBLIP_v4.txt")); err != nil || string(b) != "192.0.2.1\n" {
+		t.Errorf("DNSBLIP_v4 = %q (%v), want the address of A alone", b, err)
+	}
+}
+
 // Scenario: feeds, categories and Custom Sources in groups
 // GIVEN the feed A denied in one group and allowed in another, a category in both an ordinary group and a primary one, and a Custom Source
 // WHEN the set is built after A was parsed

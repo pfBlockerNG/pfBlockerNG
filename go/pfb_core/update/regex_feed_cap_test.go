@@ -17,8 +17,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // regexBase is the first rune of each tag's regex rules, so that the rules of one tag are none of another's.
@@ -46,7 +47,7 @@ func adblockFeed(domains []string, regexes int, tag string) string {
 // capBox is a DNSBL tree with a per-feed stage that reads its feeds from local files, and the Update log the stage writes.
 type capBox struct {
 	s     DNSBLSet
-	stage *feedstage.Stage
+	stage *feedrun.Stage
 	src   string
 	log   *bytes.Buffer
 }
@@ -54,7 +55,7 @@ type capBox struct {
 func newCapBox(t *testing.T) capBox {
 	t.Helper()
 	b := capBox{s: dnsblTree(t), src: t.TempDir(), log: &bytes.Buffer{}}
-	b.stage = &feedstage.Stage{Paths: feedstage.Paths{FeedDir: b.s.FeedDir},
+	b.stage = &feedrun.Stage{Dirs: map[string]string{"dnsbl": b.s.FeedDir},
 		Fetcher: &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{b.src}}}, Log: b.log}
 	return b
 }
@@ -68,17 +69,16 @@ func (b capBox) update(t *testing.T, feeds map[string]string) []apply.Issue {
 		t.Fatal(err)
 	}
 	defer result.Close()
-	u := &updater{stateDir: t.TempDir(), stages: map[string]*feedstage.Stage{"dnsbl": b.stage}, changed: map[string]bool{}, markers: map[string]bool{},
-		result: result}
+	u := &updater{stateDir: t.TempDir(), shared: sharedLists{stage: b.stage}, changed: map[string]bool{}, result: result}
 	var rows []map[string]any
 	for _, name := range slices.Sorted(maps.Keys(feeds)) {
 		source := filepath.Join(b.src, name+".txt")
 		touch(t, source, feeds[name])
-		u.plan.Items = append(u.plan.Items, worklist.Item{Feed: feedstage.Feed{ID: "dnsbl:" + name, Kind: "dnsbl", Name: name,
-			State: "enabled", Format: "auto", Source: "file://" + source}, Change: feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}})
+		u.shared.plan.Items = append(u.shared.plan.Items, feedplan.Item{List: &feedset.List{Kind: "dnsbl", Stem: name, Name: name, Origin: feedset.Download,
+			State: "enabled", Format: "auto", Source: "file://" + source, Denies: true}, Job: feedrun.Job{Ask: feedrun.Check}})
 		rows = append(rows, dnsblFeed(name, "enabled", "deny"))
 	}
-	if err := u.runFeeds("dnsbl"); err != nil {
+	if err := u.runLists("dnsbl"); err != nil {
 		t.Fatal(err)
 	}
 	var group []any

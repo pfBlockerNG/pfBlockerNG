@@ -55,9 +55,14 @@ func TestAFeedIdentityFieldOfTheWrongTypeRefusesTheBuild(t *testing.T) {
 	group := func(m map[string]map[string]any) map[string]any {
 		return m["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)
 	}
-	row := func(m map[string]map[string]any) map[string]any { return group(m)["feeds"].([]any)[0].(map[string]any) }
+	entry := func(m map[string]map[string]any) map[string]any {
+		return group(m)["entries"].([]any)[0].(map[string]any)
+	}
+	feed := func(m map[string]map[string]any) map[string]any {
+		return m["feeds/dnsbl"]["feeds"].([]any)[0].(map[string]any)
+	}
 	provider := func(m map[string]map[string]any) map[string]any {
-		p := map[string]any{"id": "ut1", "selected": true, "categories": "x", "title": "UT1"}
+		p := map[string]any{"id": "ut1", "selected": true, "title": "UT1"}
 		m["schedule"]["categoryProviders"] = []any{p}
 		return p
 	}
@@ -66,13 +71,15 @@ func TestAFeedIdentityFieldOfTheWrongTypeRefusesTheBuild(t *testing.T) {
 		"pfbDnsEnabled not a bool": func(m map[string]map[string]any) { m["dns"]["pfbDnsEnabled"] = "on" },
 		"a group's action":         func(m map[string]map[string]any) { group(m)["action"] = 1 },
 		"a group's name":           func(m map[string]map[string]any) { group(m)["name"] = 1 },
-		"a group's customList":     func(m map[string]map[string]any) { group(m)["customList"] = 1 },
-		"a row's header":           func(m map[string]map[string]any) { row(m)["header"] = 1 },
-		"a row's state":            func(m map[string]map[string]any) { row(m)["state"] = 1 },
-		"a row's url":              func(m map[string]map[string]any) { row(m)["url"] = 1 },
+		"a group's entries":        func(m map[string]map[string]any) { group(m)["entries"] = 1 },
+		"an entry's kind":          func(m map[string]map[string]any) { entry(m)["kind"] = 1 },
+		"an entry's ref":           func(m map[string]map[string]any) { entry(m)["ref"] = 1 },
+		"an entry's enabled":       func(m map[string]map[string]any) { entry(m)["enabled"] = "yes" },
+		"a feed's id":              func(m map[string]map[string]any) { feed(m)["id"] = 1 },
+		"a feed's name":            func(m map[string]map[string]any) { feed(m)["name"] = 1 },
 		"a provider's title":       func(m map[string]map[string]any) { provider(m)["title"] = 1 },
 		"a provider's selected":    func(m map[string]map[string]any) { provider(m)["selected"] = "yes" },
-		"a provider's categories":  func(m map[string]map[string]any) { provider(m)["categories"] = []any{"x"} },
+		"a provider's id":          func(m map[string]map[string]any) { provider(m)["id"] = 1 },
 		"dnsblIpAction":            func(m map[string]map[string]any) { m["policy/dnsbl"]["dnsblIpAction"] = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {

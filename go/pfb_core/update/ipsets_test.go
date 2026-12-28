@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,10 +13,16 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
+// parsed writes the parsed list of the feed name, A_v4 or A_v6, of ownFeeds.
 func parsed(t *testing.T, s IPSets, name, text string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(s.FeedDirs["ipv4"], name+".parsed.ip"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
+	if feed, v6 := strings.CutSuffix(name, "_v6"); v6 {
+		name = feed + "-v6"
+	}
+	for _, stem := range []string{name, "country-" + name} { // a GeoIP row of ownFeeds has the second
+		if err := os.WriteFile(filepath.Join(s.FeedDirs["ipv4"], stem+".parsed.ip"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -28,8 +35,50 @@ func group(name, action, class string, headers ...string) map[string]any {
 }
 
 func ipSettings(v4 []any, v6 []any) map[string]map[string]any {
-	return map[string]map[string]any{"policy/ip": {}, "ingest": {"suppression": true}, "feeds/ipv4": {"groups": v4},
-		"feeds/ipv6": {"groups": v6}}
+	return map[string]map[string]any{"policy/ip": {}, "ingest": {"suppression": true}, "feeds/ipv4": ownFeeds("ipv4", v4),
+		"feeds/ipv6": ownFeeds("ipv6", v6)}
+}
+
+// ownFeeds is feeds/<kind> of groups, each written with the feeds that it alone uses: a feed has the ID A_v4 in IPv4 and its name A in the
+// others, so its files are A_v4.*, A-v6.* and A.*, and the list of a group's Custom Source is <group>_custom.
+func ownFeeds(kind string, groups []any) map[string]any {
+	id := func(name string) string {
+		if kind == "ipv4" {
+			return name + "_v4"
+		}
+		return name
+	}
+	feeds, out := []any{}, []any{}
+	for _, g := range groups {
+		g := maps.Clone(g.(map[string]any))
+		entries := []any{}
+		for _, row := range rows(g["feeds"]) {
+			name, on, state := str(row, "header"), str(row, "state") != "disabled", "enabled"
+			if on {
+				state = str(row, "state")
+			}
+			if str(row, "format") == "geoip" {
+				entries = append(entries, map[string]any{"kind": "country", "ref": id(name), "name": name, "enabled": on})
+				continue
+			}
+			feeds = append(feeds, map[string]any{"id": id(name), "name": name, "state": state, "url": str(row, "url"), "format": "auto"})
+			entries = append(entries, map[string]any{"kind": "feed", "ref": id(name), "enabled": on, "action": str(row, "action")})
+		}
+		if text := str(g, "customList"); text != "" {
+			name := str(g, "name") + "_custom"
+			if g["whoisConvert"] == true {
+				text = "www.example.com"
+			}
+			feeds = append(feeds, map[string]any{"id": id(name), "name": name, "typed": true, "text": text})
+			entries = append(entries, map[string]any{"kind": "feed", "ref": id(name), "enabled": true})
+		}
+		delete(g, "feeds")
+		delete(g, "customList")
+		delete(g, "whoisConvert")
+		g["entries"] = entries
+		out = append(out, g)
+	}
+	return map[string]any{"feeds": feeds, "groups": out}
 }
 
 func build(t *testing.T, s IPSets, in IPInput) IPOut {
@@ -136,8 +185,8 @@ func TestAnEmptySetIsPublishedEmptyAndItsListIsEmpty(t *testing.T) {
 	if r, ok := resourceOf(out, "ip-set/E/ipv4"); !ok || r.Entries != 0 || len(body(t, s.Store, "ip-set/E/ipv4")) != 0 {
 		t.Errorf("E: %+v (published %v), want an empty set", r, ok)
 	}
-	for path, want := range map[string]string{filepath.Join(s.Folders["deny"], "E_v4.txt"): "",
-		filepath.Join(s.Folders["permit"], "P_v4.txt"): "198.51.100.1\n"} {
+	for path, want := range map[string]string{filepath.Join(s.Folders["deny"], "E.E_v4.txt"): "",
+		filepath.Join(s.Folders["permit"], "P.P_v4.txt"): "198.51.100.1\n"} {
 		if b, err := os.ReadFile(path); err != nil || string(b) != want {
 			t.Errorf("%s = %q (%v), want %q", path, b, err, want)
 		}
@@ -256,8 +305,8 @@ func TestTheCustomListAndAContinentAreNotSuppressed(t *testing.T) {
 	settings["policy/ip"] = map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
 	build(t, s, IPInput{Settings: settings, Changed: map[string]bool{"A_v4": true},
 		GeoSets: []GeoSet{{Alias: "pfB_Asia_v4", Group: "Asia", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: continent, Changed: true}}})
-	for path, want := range map[string]string{filepath.Join(s.Folders["deny"], "A_v4.txt"): "198.51.100.1\n",
-		filepath.Join(s.Folders["deny"], "C_custom_v4.txt"): "192.0.2.1\n"} {
+	for path, want := range map[string]string{filepath.Join(s.Folders["deny"], "C.A_v4.txt"): "198.51.100.1\n",
+		filepath.Join(s.Folders["deny"], "C.C_custom_v4.txt"): "192.0.2.1\n"} {
 		if b, _ := os.ReadFile(path); string(b) != want {
 			t.Errorf("%s = %q, want %q", filepath.Base(path), b, want)
 		}

@@ -166,7 +166,7 @@ func TestTheIPSetsPublishTheMirrorTodaysPassWrites(t *testing.T) {
 			"countryWhitelist": []any{map[string]any{"code": sw.CC}}, "suppressionV4": cidrs(c.Input.Suppression["v4"].Text),
 			"suppressionV6": cidrs(c.Input.Suppression["v6"].Text)}
 		settings := map[string]map[string]any{"policy/ip": policy, "ingest": {"suppression": sw.Supp},
-			"feeds/ipv4": {"groups": groupsOf(c.Input.Feeds, "ipv4")}, "feeds/ipv6": {"groups": groupsOf(c.Input.Feeds, "ipv6")}}
+			"feeds/ipv4": ownFeeds("ipv4", groupsOf(c.Input.Feeds, "ipv4")), "feeds/ipv6": ownFeeds("ipv6", groupsOf(c.Input.Feeds, "ipv6"))}
 		s := ipTree(t)
 		if sw.Geo != nil {
 			s.Geo = func(octets string) string { return sw.Geo[octets] }
@@ -186,12 +186,13 @@ func TestTheIPSetsPublishTheMirrorTodaysPassWrites(t *testing.T) {
 			}
 			changed := map[string]bool{}
 			for _, name := range ps.Changed {
+				if feed, v6 := strings.CutSuffix(name, "_v6"); v6 {
+					name = feed + "-v6"
+				}
 				changed[name] = true
 			}
 			for name, text := range texts {
-				if err := os.WriteFile(filepath.Join(s.FeedDirs["ipv4"], name+".parsed.ip"), []byte(text), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				parsed(t, s, name, text)
 			}
 			if _, err := s.Build(context.Background(), IPInput{Settings: settings, Changed: changed}); err != nil {
 				t.Fatalf("%s passes[%d]: %v", c.ID, i, err)

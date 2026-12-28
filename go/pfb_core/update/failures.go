@@ -12,8 +12,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // Failure is one failure that Updates left open, as GetUpdateFailures answers it (docs/misc/core-api-protocol.md, issue #5121).
@@ -42,19 +40,19 @@ var failureCodes = []string{
 	"archive_not_publishable", "asn_data_missing", "asn_not_in_data", "baseline_commit_failed", "baseline_unavailable", "below_min_content", "bind_address_family_missing", "bind_address_unspecified", "blacklist_not_archive", "bypass_migration_refused", "cancelled", "category_not_in_data",
 	"compressed_mime_not_allowed", "continent_set_failed", "converter_script_needed", "country_conversion_failed", "country_data_missing", "country_data_old", "country_database_missing", "country_lookup_failed", "country_not_in_data",
 	"credential_missing", "curl_incomplete", "custom_source_unavailable", "dnsbl_parse_failed", "dnsbl_snapshot_failed",
-	"dnsbl_unlocks_unreadable", "download_too_large", "et_reprocess_failed", "extra_failed", "extraction_failed", "fail_marker_publish_failed",
-	"fail_marker_remove_failed", "feed_directory_invalid", "feed_directory_missing", "feed_directory_unavailable", "feed_failed",
+	"dnsbl_unlocks_unreadable", "download_too_large", "et_reprocess_failed", "extra_failed", "extraction_failed",
+	"feed_directory_invalid", "feed_directory_missing", "feed_directory_unavailable",
 	"feed_fetch_failed", "feed_folder_unrecoverable", "feed_force_prepare_failed", "feed_host_refused",
-	"feed_host_unresolved", "feed_kind_invalid", "feed_lists_not_kept", "feed_name_invalid", "feed_name_refused", "feed_name_taken",
-	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "feed_state_invalid", "fetcher_missing", "force_invalid",
-	"foreign_member", "geoip_directory_invalid", "geoip_directory_missing", "html_error_page", "http_status", "inner_mime_not_allowed",
-	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_name_taken", "list_script_refused", "local_feed_failed",
+	"feed_host_unresolved", "feed_kind_invalid", "feed_lists_not_kept", "feed_name_invalid", "feed_name_refused",
+	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "fetcher_missing",
+	"foreign_member", "html_error_page", "http_status", "inner_mime_not_allowed",
+	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_script_refused", "local_feed_failed",
 	"local_too_large", "member_refused", "mime_not_allowed", "names_unanswered", "no_database", "no_usable_entry", "normalized_feed_unavailable", "not_a_maxmind_db",
-	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "policy_group_missing", "policy_top1m_missing", "probe_failed", "probe_record_remove_failed", "probe_source_write_failed",
-	"probe_unavailable", "proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "reputation_not_recorded", "rows_left_out", "rsync_failed",
+	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "policy_group_missing", "policy_top1m_missing", "probe_failed",
+	"proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "reputation_not_recorded", "rows_left_out", "rsync_failed",
 	"rsync_too_large", "rsync_unavailable", "run_folder_failed", "run_folder_unrecoverable", "safesearch_row_refused", "script_directory_invalid",
 	"script_failed", "semantic_invalid", "set_id_taken", "set_not_applied", "set_not_read", "set_unpublishable", "staging_space_low",
-	"top1m_whitelist_failed", "unsafe_member_name", "validators_retire_failed", "verdict_invalid", "whois_failed", "whois_partial",
+	"top1m_whitelist_failed", "unsafe_member_name", "validators_retire_failed", "whois_partial",
 	"xlsx_too_many_addresses",
 }
 
@@ -112,32 +110,6 @@ func (u *updater) did(work string, found ...Failure) {
 	u.works[work] = append(u.works[work], found...)
 }
 
-// didFeed records the run of item, whose result is r and whose failure is issue, nil for none. A run that never asked the feed's
-// source, such as a Reload or one past the retry cap, says nothing about a new download, which Core does not keep when its script or
-// its parse fails: it closes only what failed on the copy that Core has, or on a download with the same bytes. One that left a feed of
-// a group updated Never as it is says nothing (issue #5857), nor one that the retry cap stopped without a copy to parse (issue #6055).
-func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.Issue) {
-	if r.Disposition == "held" && (r.Kept || item.Outcome == worklist.OutcomeRetryCapReach) {
-		return
-	}
-	var found []Failure
-	if issue != nil {
-		found = []Failure{feedFailure(item.Feed, *issue)}
-	}
-	if asked(item, r) {
-		if issue != nil && issue.Stage == "download" && !r.SourceChanged { // the run ended before its script and its parse
-			u.checked(item.Feed.ID, found...)
-			return
-		}
-		var download []Failure
-		if r.SourceChanged && !r.SameCopy {
-			download, found = found, nil
-		}
-		u.did("feed/"+item.Feed.ID, download...) // the source answered; what is left in found failed on the copy
-	}
-	u.did("reload/"+item.Feed.ID, found...)
-}
-
 // checked records a run that did no more than ask the source, and the failure it found: it settles the download, and leaves what a
 // script or a parse failed at.
 func (u *updater) checked(id string, found ...Failure) {
@@ -152,25 +124,9 @@ func (u *updater) checked(id string, found ...Failure) {
 	u.did(work, kept...)
 }
 
-// asked is whether item's run asked the feed's source, or settled that none will be asked: a feed stopped, or on hold with its list.
-func asked(item worklist.Item, r feedstage.Result) bool {
-	f, c := item.Feed, item.Change
-	switch {
-	case r.Kept, r.Reason == "baseline_unavailable" && c.Force == "parse": // the latter fails before it can ask
-		return false
-	case item.Stopped != "" || r.SourceChanged || failedTransfer(r) || r.Reason == "whois_failed": // a Reload without a copy downloads
-		return true
-	case item.Outcome == worklist.OutcomeRetryCapReach || c.Force == "parse":
-		return false
-	case f.Custom || f.Format == "whois" || f.Format == "asn" || f.State == "hold":
-		return true
-	}
-	return item.Checked || c.Verdict != feedstage.VerdictUnchanged
-}
-
-// feedFailure is issue as the feed's own, whose resource may be the set of its group.
-func feedFailure(f feedstage.Feed, issue apply.Issue) Failure {
-	out := Failure{Resource: "feed/" + f.ID, Stage: issue.Stage, Message: issue.Message, Group: f.Group}
+// issueFailure is what a Failure says of issue, without what it names.
+func issueFailure(issue apply.Issue) Failure {
+	out := Failure{Resource: issue.Resource, Stage: issue.Stage, Message: issue.Message}
 	if out.Code, out.Params = failureCode(issue.Code, "feed_fetch_failed"); out.Code != issue.Code {
 		out.Message += ": " + issue.Code // the download's words
 	}
@@ -179,43 +135,22 @@ func feedFailure(f feedstage.Feed, issue apply.Issue) Failure {
 	} else if c := issue.Credential; c.Set != "" {
 		out.Params = map[string]any{"set": c.Set, "fields": append([]string{}, c.Fields...)} // never null
 	}
-	if kind, rest, _ := strings.Cut(f.ID, ":"); kind == "blacklist" {
-		out.Provider, _, _ = strings.Cut(rest, ":")
-	}
-	if !f.Custom {
-		out.Feed = f.Name
-		if f.Kind != "dnsbl" {
-			out.Feed = strings.TrimSuffix(f.Name, "_"+short(f.Kind))
-		}
-	}
 	return out
 }
 
 // buildFailures are the issues of a build, each under the feed or the group it names.
 func (u *updater) buildFailures(issues []apply.Issue) []Failure {
-	if len(issues) == 0 {
-		return nil
-	}
-	feeds := map[string]feedstage.Feed{}
-	for _, f := range u.enabledFeeds() { // none with shared feeds
-		feeds["feed/"+f.Kind+":"+f.Name] = f
-	}
 	var out []Failure
 	for _, issue := range issues {
-		if u.shared != nil {
-			if l := u.shared.find(issue.Resource); l != nil {
-				out = append(out, listFailure(u.shared.set, l, issue))
-				continue
-			}
+		if l := u.shared.find(issue.Resource); l != nil {
+			out = append(out, listFailure(u.shared.set, l, issue))
+			continue
 		}
-		f, ok := feeds[issue.Resource]
-		if !ok { // a set, one of the DNSBL's own resources, or a feed no longer configured
-			kind, name, _ := strings.Cut(strings.TrimPrefix(issue.Resource, "feed/"), ":")
-			f = feedstage.Feed{Kind: kind, Name: name}
-		}
-		failure := feedFailure(f, issue)
-		if !ok {
-			failure.Resource, failure.Group = issue.Resource, setGroup(issue.Resource)
+		// a set, one of the DNSBL's own resources, or a feed no longer configured
+		failure := issueFailure(issue)
+		failure.Group = setGroup(issue.Resource)
+		if feed, ok := strings.CutPrefix(issue.Resource, "feed/"); ok {
+			_, failure.Feed, _ = strings.Cut(feed, ":")
 		}
 		out = append(out, failure)
 	}
@@ -228,13 +163,6 @@ func setGroup(id string) string {
 		return parts[1]
 	}
 	return ""
-}
-
-func (u *updater) enabledFeeds() []feedstage.Feed {
-	if u.shared != nil {
-		return nil
-	}
-	return worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, "both")
 }
 
 // didIPSets records the build of the IP sets: of every one, or of DNSBLIP's alone.
@@ -301,16 +229,10 @@ const conversionWork = "extra/geoip/countries"
 // next one closes what left.
 func (u *updater) configured() func(work string) bool {
 	feeds := map[string]bool{}
-	for _, f := range u.enabledFeeds() {
-		feeds["feed/"+f.ID], feeds["reload/"+f.ID] = true, true
-		feeds[scriptWork(f)] = f.PreScript != "" || f.PostScript != ""
-	}
-	if u.shared != nil {
-		for _, l := range u.shared.set.Lists {
-			// the source of a feed on hold that has its copy is asked no more: no later Update could close the failure
-			feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = l.State != "hold" || !(&feedrun.Stage{Dirs: u.loop.listDirs()}).Complete(l), true
-			feeds["scripts/"+l.ID()] = l.PreScript != "" || l.PostScript != ""
-		}
+	for _, l := range u.shared.set.Lists {
+		// the source of a feed on hold that has its copy is asked no more: no later Update could close the failure
+		feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = l.State != "hold" || !(&feedrun.Stage{Dirs: u.loop.listDirs()}).Complete(l), true
+		feeds["scripts/"+l.ID()] = l.PreScript != "" || l.PostScript != ""
 	}
 	x := Extras{Settings: extrasSettings(u.snap)}
 	policies := map[string]bool{}
@@ -343,9 +265,6 @@ func (u *updater) configured() func(work string) bool {
 		return true
 	}
 }
-
-// scriptWork is the work of f's list scripts.
-func scriptWork(f feedstage.Feed) string { return "scripts/" + f.ID }
 
 // leaveOpen puts what this Update did in the state: the failures of its work replace the earlier ones of that work, and of the
 // others those stay whose work the settings still ask for.

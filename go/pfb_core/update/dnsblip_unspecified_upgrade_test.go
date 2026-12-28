@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // legacyUnspecifiedV6 is a feed's .parsed.v6.ip as the parser before #4469 staged it from an EasyPrivacy-style feed: the
@@ -25,21 +26,20 @@ func TestStagedUnspecifiedIPv6FromAnEarlierParseRaisesNoMemberRefused(t *testing
 	d := dnsblTree(t)
 	srcDir := t.TempDir()
 	source := filepath.Join(srcDir, "feed.txt")
-	stage := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: d.FeedDir},
+	stage := &feedrun.Stage{Dirs: map[string]string{"dnsbl": d.FeedDir},
 		Fetcher: &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{srcDir}}}}
-	feed := feedstage.Feed{ID: "dnsbl:EasyPrivacy", Kind: "dnsbl", Name: "EasyPrivacy", State: "enabled", Format: "auto",
-		Source: "file://" + source}
+	feed := &feedset.List{Kind: "dnsbl", Stem: "EasyPrivacy", Name: "EasyPrivacy", Origin: feedset.Download, State: "enabled", Format: "auto", Source: "file://" + source, Denies: true}
 	text := "||[::]^$third-party\n||[::1]^$third-party\n||example.org^\n"
 
 	touch(t, source, text)
-	if r := stage.Run(context.Background(), feed, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}); r.Disposition == "failed" {
+	if r := stage.Run(context.Background(), feed, feedrun.Job{Ask: feedrun.Check}); r.Outcome == "failed" {
 		t.Fatalf("the baseline run = %+v", r)
 	}
 	side := filepath.Join(d.FeedDir, feed.Name+".parsed.v6.ip")
 	touch(t, side, legacyUnspecifiedV6) // the upgrade: the side list the earlier parser staged
 
-	r := stage.Run(context.Background(), feed, feedstage.Change{Verdict: feedstage.VerdictUnchanged, Force: "none"})
-	if r.Disposition != "unchanged" || r.Reason != "normalized_unchanged" {
+	r := stage.Run(context.Background(), feed, feedrun.Job{Ask: feedrun.Check})
+	if r.Outcome != "unchanged" {
 		t.Fatalf("the run = %+v, want the unchanged download reused", r)
 	}
 	if got, err := os.ReadFile(side); err != nil || string(got) != legacyUnspecifiedV6 {

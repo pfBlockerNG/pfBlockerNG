@@ -261,7 +261,7 @@ See `legacy/ADRs/ADR_62_DNSBL_Unified_Line_Parsing/`.
 
 ### DNSBL interchange format — compact NDJSON (issues #1083 and #1177)
 
-Core's DNSBL feed stage (`go/pfb_core/update/feedstage`) writes each feed's parsed rows as `<name>.parsed.ndjson`: one
+Core's DNSBL feed stage (`go/pfb_core/update/feedrun`) writes each feed's parsed rows as `<feed ID>.parsed.ndjson`: one
 JSON value per physical line, a compact two-string array with one of two tags.
 
 ```text
@@ -2380,11 +2380,11 @@ FreeBSD-ports RUN_DEPENDS so its presence is contractual, not incidental. PHP ne
 validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and `pfb_update_check()`). PHP keeps
 `pfb_content_hash()` for its own comparisons.
 
-**Last new content — `{header}.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
+**Last new content — `<feed ID>.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
 published copy was last replaced by different bytes: Unix seconds, written in the same run commit that publishes
-the new copy (`go/pfb_core/update/feedstage/publish.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
-The stamp follows the stored copy (`{header}.orig`, after decompression), not the wire digest
-(`{header}.orig.xxhash128`): a mirror that only recompresses the same file does not look fresh. A byte-identical
+the new copy (`go/pfb_core/update/feedrun/files.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
+The stamp follows the stored copy (`<feed ID>.orig`, after decompression), not the wire digest
+(`<feed ID>.orig.xxhash128`): a mirror that only recompresses the same file does not look fresh. A byte-identical
 download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header timestamp alone is
 new content. A feed published before the stamp existed, or whose stamp is no valid time, gets `<seconds> since` at the
 next run that finds its copy the same: no change was seen, only that the copy stood then. A stamp that cannot be written is removed with the

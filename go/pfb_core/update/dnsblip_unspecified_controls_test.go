@@ -9,7 +9,8 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // Scenario: the IP sets drop the unspecified address only from DNSBLIP's own IPv6 list, before the Suppression CIDR Limit
@@ -20,7 +21,7 @@ import (
 func TestTheUnspecifiedFilterLeavesOtherFeedsAndClampedRangesRefused(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
-	touch(t, filepath.Join(s.FeedDirs["ipv6"], "V_v6.parsed.ip"), "::\n2001:db8::1\n")
+	parsed(t, s, "V_v6", "::\n2001:db8::1\n")
 	list := filepath.Join(filepath.Dir(s.StateDir), "DNSBLIP_v6.txt")
 	touch(t, list, "::/8\n::1\n")
 	settings := ipSettings(nil, []any{group("V", "Deny_Both", "deny", "V")})
@@ -60,18 +61,17 @@ func TestAStagedExpandedUnspecifiedIPv6IsLeftOutOfDNSBLIP(t *testing.T) {
 	d := dnsblTree(t)
 	srcDir := t.TempDir()
 	source := filepath.Join(srcDir, "feed.txt")
-	stage := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: d.FeedDir},
+	stage := &feedrun.Stage{Dirs: map[string]string{"dnsbl": d.FeedDir},
 		Fetcher: &feedfetch.Fetcher{Policy: feedfetch.Policy{LocalDirs: []string{srcDir}}}}
-	feed := feedstage.Feed{ID: "dnsbl:EasyPrivacy", Kind: "dnsbl", Name: "EasyPrivacy", State: "enabled", Format: "auto",
-		Source: "file://" + source}
+	feed := &feedset.List{Kind: "dnsbl", Stem: "EasyPrivacy", Name: "EasyPrivacy", Origin: feedset.Download, State: "enabled", Format: "auto", Source: "file://" + source, Denies: true}
 	touch(t, source, "||[0:0:0:0:0:0:0:0]^$third-party\n||[::1]^$third-party\n||example.org^\n")
-	if r := stage.Run(context.Background(), feed, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}); r.Disposition == "failed" {
+	if r := stage.Run(context.Background(), feed, feedrun.Job{Ask: feedrun.Check}); r.Outcome == "failed" {
 		t.Fatalf("the baseline run = %+v", r)
 	}
 	const staged = "0:0:0:0:0:0:0:0\n::1\n"
 	side := filepath.Join(d.FeedDir, feed.Name+".parsed.v6.ip")
 	touch(t, side, staged) // the upgrade: the side list the earlier parser staged
-	if r := stage.Run(context.Background(), feed, feedstage.Change{Verdict: feedstage.VerdictUnchanged, Force: "none"}); r.Disposition != "unchanged" {
+	if r := stage.Run(context.Background(), feed, feedrun.Job{Ask: feedrun.Check}); r.Outcome != "unchanged" {
 		t.Fatalf("the run = %+v, want the unchanged download reused", r)
 	}
 	if got, err := os.ReadFile(side); err != nil || string(got) != staged {

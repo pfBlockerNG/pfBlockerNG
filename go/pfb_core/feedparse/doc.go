@@ -7,5 +7,5 @@
 // caches the .norm of a downloaded .orig, RunPreScript runs a list's script on a staged copy of it, and ParseIPFeed or
 // ParseDNSBLFeed reads the result to the files the next stage reads, handing what the old loops logged to a Sink as it goes;
 // the empty-feed probe ParseIPFeed needs is the caller's, CountContent of the raw .orig. The Update's feed stage
-// (update/feedstage) calls them for every feed.
+// (update/feedrun) calls them for every feed.
 package feedparse

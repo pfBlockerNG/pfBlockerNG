@@ -311,15 +311,20 @@ func (s *Stage) RefusedListScripts(l *feedset.List) []string {
 // listScript is the path of the list script name of a type and slot, "" for none: a bare file name <ip|dnsbl>_<pre|post>_*.{sh,py,star} in
 // one of the list-script folders, as the feed editor offers them.
 func (s *Stage) listScript(name, kind, slot string) string {
-	prefix := "ip_" + slot + "_"
-	if kind == "dnsbl" {
-		prefix = "dnsbl_" + slot + "_"
-	}
-	if name != filepath.Base(name) || !strings.HasPrefix(name, prefix) || !slices.Contains([]string{".sh", ".py", ".star"}, filepath.Ext(name)) {
+	if !ListScriptName(name, kind, slot) {
 		return ""
 	}
 	path, _ := feedparse.ResolveListScript(name, s.ScriptDirs)
 	return path
+}
+
+// ListScriptName is whether name is the bare file name of a list script for a group of kind (ipv4, ipv6 or dnsbl) in slot (pre or post).
+func ListScriptName(name, kind, slot string) bool {
+	prefix := "ip_" + slot + "_"
+	if kind == "dnsbl" {
+		prefix = "dnsbl_" + slot + "_"
+	}
+	return name == filepath.Base(name) && strings.HasPrefix(name, prefix) && slices.Contains([]string{".sh", ".py", ".star"}, filepath.Ext(name))
 }
 
 func (s *Stage) sinks() output.Sinks {

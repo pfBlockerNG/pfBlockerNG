@@ -159,7 +159,7 @@ func TestTheFeedNamedWithReputationIsOfTheRulesGroup(t *testing.T) {
 			build(t, s, IPInput{Settings: policySettings(with(reputation, map[string]any{"dedup": true}), group("A", "Deny_Both", "deny", "A1", "A2"), group("B", "Deny_Both", "deny", "B1"))})
 			wantNow(t, s, "pfB_A_v4", "192.0.2.65", "A2_v4", "192.0.2.64/30", "pfB_A_v4", repNet)
 			wantNow(t, s, "pfB_A_v4", "192.0.2.77", repOnly, repNet, "pfB_A_v4", repNet)
-			want := map[string]reputedNetworks{"pfB_A_v4": {Networks: []string{repNet}, Entries: map[string][]string{"A1_v4": {"192.0.2.9", "192.0.2.20", "192.0.2.40"}, "A2_v4": {"192.0.2.9", "192.0.2.64/30"}}}}
+			want := map[string]reputedNetworks{"pfB_A_v4": {Networks: []string{repNet}, Entries: map[string][]string{"A.A1_v4": {"192.0.2.9", "192.0.2.20", "192.0.2.40"}, "A.A2_v4": {"192.0.2.9", "192.0.2.64/30"}}}}
 			if got := markedOf(t, s); !reflect.DeepEqual(got, want) {
 				t.Errorf("expected the entries of the group's feeds alone, %v, actual %v", want, got)
 			}
@@ -204,7 +204,7 @@ func TestSlash24sOfReputationThatSuppressionMergedKeepTheirMarkers(t *testing.T)
 			parsed(t, s, "A1_v4", "192.0.2.9\n192.0.2.20\n192.0.2.40\n192.0.3.9\n192.0.3.20\n192.0.3.40\n198.51.100.9\n198.51.100.20\n198.51.100.40\n198.51.101.0/24\n")
 			policy := with(reputation, map[string]any{"suppressionV4": []any{map[string]any{"cidr": "203.0.113.7/32"}}})
 			build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1"))})
-			if b, err := os.ReadFile(filepath.Join(s.Folders["deny"], "A1_v4.txt")); err != nil || !strings.Contains(string(b), "192.0.2.0/23\n") {
+			if b, err := os.ReadFile(filepath.Join(s.Folders["deny"], "A.A1_v4.txt")); err != nil || !strings.Contains(string(b), "192.0.2.0/23\n") {
 				t.Fatalf("expected Suppression to merge the /24s, actual %s (%v)", b, err)
 			}
 			wantNow(t, s, "pfB_A_v4", "192.0.2.9", "A1_v4", "192.0.2.9", "pfB_A_v4", repNet)
@@ -376,7 +376,7 @@ func TestWhatReputationDidIsKeptRightInEveryOrderOfUpdates(t *testing.T) {
 			parsed(t, s, "A1_v4", feeds[0])
 			touch(t, dnsblip, ips[0])
 			feed, ip := 0, 0
-			names := map[string]string{"pfB_A_v4": "A1_v4", "pfB_DNSBLIP_v4": "DNSBLIP_v4"}
+			names := map[string]string{"pfB_A_v4": "A.A1_v4", "pfB_DNSBLIP_v4": "DNSBLIP_v4"}
 			read := map[string]string{} // by alias, as the last Update that built it read it
 			steps := map[string]func(){
 				"unchanged": func() { build(t, s, in); read["pfB_A_v4"], read["pfB_DNSBLIP_v4"] = feeds[feed], ips[ip] },

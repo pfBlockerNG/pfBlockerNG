@@ -972,7 +972,7 @@ After a `SaveSettings`, Core reads its backend again, so derived schedule member
 Parity fixture: `tests/core/fixtures/settings_schedule_parity.json`. `CoreSettingsScheduleParityTest` freezes the adapter
 read. Each case's `model` is the frozen record of the old PHP runtime model, removed in #4614 after the tick retired (#4599);
 `go/pfb_core/settings/schedule_parity_test.go` checks validation and read-back, and `go/pfb_core/schedule/settings_test.go`
-compares Core's models with that record, including `config_hash`. Rejected PHP models are recorded as `null`, separately
+compares Core's models with that record. Rejected PHP models are recorded as `null`, separately
 from the valid defaulted projection.
 
 ### Projection `ingest`
@@ -1710,12 +1710,9 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `et_reprocess_failed` | parse | the ET IQRisk download could not be split into categories again |
 | `extra_failed` | download | an Extra failed for a reason without a code of its own; the message has it |
 | `extraction_failed` | download, parse | the archive could not be unpacked; at `parse`, the ET IQRisk download that Core keeps could not be split into categories again |
-| `fail_marker_publish_failed` | download | the note that the download failed could not be stored |
-| `fail_marker_remove_failed` | download | the note of an earlier failed download could not be removed, so the feed is not run |
 | `feed_directory_invalid` | download | Core was started with a feed folder it cannot use |
 | `feed_directory_missing` | download | Core was started without a feed folder |
 | `feed_directory_unavailable` | download | the feed folder is not there |
-| `feed_failed` | download | the feed failed without a reason |
 | `feed_fetch_failed` | download | the download failed for a reason without a code of its own |
 | `feed_folder_unrecoverable` | download | an interrupted run in the feed folder could not be finished, so the feed is not run |
 | `feed_force_prepare_failed` | download | what a forced download drops first could not be removed |
@@ -1725,23 +1722,17 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `feed_lists_not_kept` | apply | parsed lists could not be kept for, or put back after, a restart that empties the database folder |
 | `feed_name_invalid` | download | the name of the feed cannot be a file name, so the feed is not run |
 | `feed_name_refused` | parse | the name of the feed cannot name DNSBL data, so the feed is left out |
-| `feed_name_taken` | download | another DNSBL feed has the name of this Blacklist category, which is not run |
 | `feed_probe_failed` | download | the check for a new version failed for a reason without a code of its own |
 | `feed_redirect_refused` | download | the server redirects to a place Core does not follow, or too many times |
 | `feed_source_invalid` | download | the URL, domain or AS number of the feed is not valid |
-| `feed_state_invalid` | download | the feed has a state Core does not know |
 | `fetcher_missing` | download | an internal error: the feed has nothing to download with |
-| `force_invalid` | download | an internal error: the force of the Update is not known |
 | `foreign_member` | download | the GeoIP archive holds a file MaxMind does not ship |
-| `geoip_directory_invalid` | download | Core was started with a country folder it cannot use |
-| `geoip_directory_missing` | download | Core was started without a country folder |
 | `html_error_page` | download | the server answered with a web page, not a list |
 | `http_status` | download | the server answered with a status that gives Core no list: an error, a success without a list such as 204, or 304 Not Modified when Core has no copy to keep; params: `status`, the HTTP status, a number |
 | `inner_mime_not_allowed` | download | the archive holds no list, but a file of another type |
 | `invalid_filename` | download | the name of the Blacklist archive, without its suffix, is not one Core takes |
 | `ip_parse_failed` | parse | the IP list could not be parsed |
 | `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
-| `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
 | `list_script_refused` | script | a list script of the feed does not exist or does not fit; a post-script is skipped, and for a pre-script the feed's list is not updated (`script_failed` when the Update runs the feed, but for one that stays on Hold); params: `slot`, `pre` or `post`, and `script`, its name |
 | `local_feed_failed` | download | the local file of the feed could not be read |
 | `local_too_large` | download | the local file of the feed is over the size limit |
@@ -1758,9 +1749,6 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `policy_group_missing` | apply | the Group Policy does not apply, as a DNSBL group it uses does not exist or is disabled; params: `policy` and `group`, their names |
 | `policy_top1m_missing` | apply | the Group Policy has no TOP1M list, and blocks what it would permit; params: `policy`, its name |
 | `probe_failed` | download | the archive is damaged |
-| `probe_record_remove_failed` | download | what an earlier check kept could not be removed |
-| `probe_source_write_failed` | download | what the check downloaded could not be recorded, so the feed is not run |
-| `probe_unavailable` | download | what an earlier check kept for another URL could not be removed, or which URL the feed has now could not be recorded, so the feed is not run |
 | `proxy_unusable` | download | the proxy of the settings cannot be used for the download |
 | `publication_failed` | download | the download of an Extra could not be put in place |
 | `regex_cap_exceeded` | parse, apply | the feed's regex rules are more, or compile to more instructions, than one feed may have: the new list is refused, or served without them |
@@ -1784,8 +1772,6 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays |
 | `unsafe_member_name` | download | the archive holds a file that would leave its folder |
 | `validators_retire_failed` | download | what Core keeps to ask for changes only could not be dropped |
-| `verdict_invalid` | download | an internal error: the feed was run without its check |
-| `whois_failed` | download | no entry of the AS or domain list could be resolved |
 | `whois_partial` | download | some entries of the AS or domain list could not be resolved; the others are in the list |
 | `xlsx_too_many_addresses` | download | the workbook holds more addresses than Core takes |
 

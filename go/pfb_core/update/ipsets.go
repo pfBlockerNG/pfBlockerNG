@@ -24,7 +24,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // IPSets is the group-level part of stage 12 and stages 13 to 16 of the Update loop (docs/specs/go-updater-pipeline.md §3):
@@ -38,7 +37,7 @@ import (
 // block writes its mirror before the recompute). The pipeline's state is Core's own (StateDir); the lists the Outpost's
 // pages read are copies of it, and a continent's list stays the GeoIP stage's.
 type IPSets struct {
-	FeedDirs map[string]string // the feed folder of each kind, ipv4 and ipv6, holding <name>.parsed.ip (feedstage)
+	FeedDirs map[string]string // the feed folder of each kind, ipv4 and ipv6, holding <name>.parsed.ip (feedrun)
 	Folders  map[string]string // the folder of each list class, deny, permit, match and native: <name>.txt for the Outpost
 	StateDir string            // Core's own: ipsets.state, the pipeline's state from one Update to the next
 	Store    *resources.Store
@@ -50,9 +49,8 @@ type IPSets struct {
 // IPInput is what one Update hands the IP sets.
 type IPInput struct {
 	// Settings are the snapshot's projections: feeds/ipv4, feeds/ipv6, policy/ip and ingest.
-	// With shared feeds (issue #6119), feeds/ipv4 and feeds/ipv6 are of settings.Production.
 	Settings map[string]map[string]any
-	// Changed are the feeds the per-feed stage parsed this Update: their file stems, which are those of feedset.List with shared feeds.
+	// Changed are the feeds the per-feed stage parsed this Update: the stems of their files.
 	Changed map[string]bool
 	GeoSets []GeoSet // stage 11's continent sets
 	// DNSBLIP are the DNSBLIP_v4 and _v6 lists (sub-slice 9g fills it), each a set the loop builds and a list like a feed's:
@@ -83,7 +81,7 @@ type IPOut struct {
 
 // ipList is one list of a set: its names, its text, whether the GeoIP stage built it, and whether it changed.
 type ipList struct {
-	// name is the list's in the state and in the class folders. With shared feeds it is <group>.<feed>_v4 or _v6, as each group has a list
+	// name is the list's in the state and in the class folders. It is <group>.<feed>_v4 or _v6, as each group has a list
 	// of its own of a feed: no other list has a dot in its name.
 	name, text      string
 	stem            string // names the files of the parsed list, which every group reads
@@ -410,14 +408,6 @@ func (s IPSets) kept(g ipGroup) []string {
 // groups in config order (each group's feed rows, then its custom list), then DNSBLIP, as today's pass registers them.
 func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 	var out []ipGroup
-	// the lists of the sets the loop builds, supplied or not: no feed may take one's name
-	generatedName := map[string]bool{"DNSBLIP_v4": true, "DNSBLIP_v6": true}
-	for _, c := range continents {
-		generatedName[c+"_v4"], generatedName[c+"_v6"] = true, true
-	}
-	for _, g := range slices.Concat(in.GeoSets, in.DNSBLIP) {
-		generatedName[g.Alias] = true
-	}
 	for _, kind := range []string{"ipv4", "ipv6"} {
 		geoGroup := func(g GeoSet, dnsblip bool) error {
 			text, err := readList(g.Path)
@@ -455,11 +445,6 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				named = nil
 			}
 			for _, l := range named {
-				if generatedName[l.name] {
-					res.Issues = append(res.Issues, apply.Issue{Resource: "feed/" + kind + ":" + l.name, Stage: "apply", Code: "list_name_taken",
-						Message: "a set the Core Updater builds itself owns this list's name; the feed is left out of its group"})
-					continue
-				}
 				text, err := readList(filepath.Join(s.FeedDirs[kind], l.stem+".parsed.ip"))
 				if err != nil {
 					return nil, err
@@ -513,34 +498,6 @@ func generatedGroup(g GeoSet) ipGroup {
 // rows, then its custom list. A group that is Disabled, has no list class or has neither a feed row nor a custom list
 // builds no set.
 func configuredGroups(settings map[string]map[string]any, family string) []ipGroup {
-	if _, shared := settings["feeds/"+family]["feeds"]; shared {
-		return sharedGroups(settings, family)
-	}
-	var out []ipGroup
-	suffix := "_" + short(family)
-	for _, group := range rows(settings["feeds/"+family]["groups"]) {
-		g := ipGroup{group: str(group, "name"), family: family, class: str(group, "listClass"), action: str(group, "action"),
-			keepsStates: group["statesRemoval"] == false}
-		if g.action == "" || g.action == "Disabled" || !slices.Contains(classes, g.class) {
-			continue
-		}
-		for _, row := range rows(group["feeds"]) {
-			if str(row, "state") != "disabled" && str(row, "url") != "" {
-				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix, stem: str(row, "header") + suffix, country: str(row, "format") == "geoip"})
-			}
-		}
-		if str(group, "customList") != "" {
-			g.lists = append(g.lists, ipList{name: g.group + "_custom" + suffix, stem: g.group + "_custom" + suffix, custom: true, resolved: flag(group, "whoisConvert")})
-		}
-		if len(g.lists) > 0 {
-			out = append(out, g)
-		}
-	}
-	return out
-}
-
-// sharedGroups are the configuredGroups of shared feeds (issue #6119). The Custom Sources of a group come after its other lists.
-func sharedGroups(settings map[string]map[string]any, family string) []ipGroup {
 	var out []ipGroup
 	for _, group := range feedset.Read(settings, "").Groups {
 		if group.Kind != family || !slices.Contains(classes, group.ListClass) || len(group.Uses) == 0 {
@@ -660,7 +617,7 @@ func (s IPSets) pruneOriginals(final map[string]map[string]string, shared feedse
 		for _, d := range append(downloads, lists...) {
 			name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5"), ".parsed.ip")
 			// a name that is no feed name is never joined into a glob
-			if !feedstage.ValidName(name) && !feedset.ValidStem(name) || otherStages(name, dnsblip) ||
+			if !feedset.ValidStem(name) || otherStages(name, dnsblip) ||
 				slices.ContainsFunc(slices.Concat(shared.Lists, shared.Held), func(l *feedset.List) bool { return l.Stem == name }) ||
 				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
 				continue
