@@ -76,6 +76,33 @@ final class DnsblWhitelistRetryPassTest extends TestCase
 		$log = $this->pass();
 
 		$this->assertSame([[], ''], $this->allowed(), $log);
+
+		$this->assertFalse(pfb_unbound_python('enabled'), 'given: nothing asks for a restart of the Resolver');
+		$this->assertTrue(pfb_unbound_python_sources_patch('user_whitelist', ['old.feed.example']));
+		$this->assertTrue(pfb_unbound_python('enabled'), 'the Resolver has to take the corrected manifest');
+		$this->assertSame([[], ''], $this->allowed());
+	}
+
+	/** The new lists do not fit in RAM: the published ones stay, and with them the Whitelist, until an Update can publish. */
+	public function testAPassThatPublishesNothingLeavesTheWhitelistAlone(): void
+	{
+		$this->loadFeeds('Feed');
+		$this->whitelist("old.feed.example\n");
+		$this->source('Feed', 'new');
+		touch("{$GLOBALS['pfb']['dnsdir']}/Feed.update");
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		try {
+			$log = $this->pass();
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+		$this->assertStringContainsString('DNSBL update not published', $log, 'given');
+		$this->assertSame('old.feed.example', $this->published('Feed'), 'given');
+		$this->assertSame([[], ''], $this->allowed(), $log);
+
+		$log = $this->pass();
+		$this->assertSame('new.feed.example', $this->published('Feed'), $log);
+		$this->assertSame([['old.feed.example'], "old.feed.example,0\n"], $this->allowed(), $log);
 	}
 
 	/** The Whitelist icons of the Alerts page write the text file, then the manifest. */
@@ -130,9 +157,12 @@ final class DnsblWhitelistRetryPassTest extends TestCase
 		$this->whileLocked(fn (): string => $this->pass());
 		$this->assertSame(['old.feed.example'], $this->unlocked(), 'given: the manifest was not changed');
 		$this->assertTrue(pfb_pending_changes());
+		$this->assertTrue($GLOBALS['pfb']['dnsbl_data_failed'], 'the Update reports that it is not done');
 
 		$log = $this->pass();
+		$this->assertStringNotContainsString('Assembling DNSBL database', $log, 'given: no new manifest is published');
 		$this->assertSame([], $this->unlocked(), $log);
+		$this->assertFalse($GLOBALS['pfb']['dnsbl_data_failed'], 'and that it is');
 		$this->assertFalse(pfb_unlock_pending($store));
 		$this->assertFalse(pfb_pending_changes());
 	}
@@ -152,6 +182,21 @@ final class DnsblWhitelistRetryPassTest extends TestCase
 
 		$log = $this->pass();
 		$this->assertSame([], $this->unlocked(), $log);
+	}
+
+	/** DNSBL is off and its manifest gone, but an unlock was left: there is nothing to lock, so the Update has not failed. */
+	public function testAnUnlockLeftFromBeforeDnsblWasTurnedOffIsNoFailure(): void
+	{
+		PfbConfig::write('dnsbl/pfb_dnsbl', '');
+		$store = $GLOBALS['pfb']['dnsbl_unlock'];
+		file_put_contents($store, "old.feed.example,DNSBL\n");
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_sources'], 'given');
+
+		$log = $this->pass();
+
+		$this->assertFalse(pfb_unlock_pending($store), $log);
+		$this->assertFalse($GLOBALS['pfb']['dnsbl_data_failed'], $log);
+		$this->assertFalse(pfb_pending_changes(), $log);
 	}
 
 	/** Without a manifest nothing is allowed, so nothing waits: DNSBL off must not reload at each Update. */

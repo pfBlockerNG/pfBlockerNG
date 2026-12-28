@@ -114,10 +114,14 @@ final class DnsblInvertIpListPassTest extends TestCase
 		touch("{$GLOBALS['pfb']['dnsdir']}/Feed.update");
 	}
 
-	/** @param list<string> $boxes the ticked ones */
-	private function tick(array $boxes): void
+	/** @param ?list<string> $boxes the ticked ones; NULL: the stored configuration does not have the two keys */
+	private function tick(?array $boxes): void
 	{
 		foreach (['autoaddrnot_in', 'autoaddrnot_out'] as $box) {
+			if ($boxes === NULL) {
+				config_del_path("installedpackages/pfblockerngdnsblsettings/config/0/{$box}");
+				continue;
+			}
 			PfbConfig::write("dnsbl/{$box}", in_array($box, $boxes, TRUE) ? 'on' : '');
 		}
 	}
@@ -259,11 +263,28 @@ final class DnsblInvertIpListPassTest extends TestCase
 		$this->assertSame("198.51.100.10\n", (string) file_get_contents("{$this->dir}/kernel/pfB_Other_v4"), $log);
 	}
 
-	/** @return array<string, array{list<string>, list<string>}> the ticked boxes => what the DNSBL IP table holds then */
+	/** A configuration from before the two boxes existed. */
+	public function testWithoutStoredBoxesTheListsFollowTheListAction(): void
+	{
+		$this->loadWithTheBoxesOff('');
+		$this->tick(NULL);
+		$this->feed(self::SECOND);
+
+		for ($i = 0; $i < 2; $i++) {
+			$log = $this->update();
+			$this->assertSame([self::SECOND, self::NONE], [$this->lists('denydir'), $this->lists('nativedir')], $log);
+			$this->assertStringNotContainsString('Removing', $log);
+		}
+		$this->assertSame(self::SECOND, $this->tables());
+		$this->assertSame($GLOBALS['pfb']['denydir'], pfb_determine_list_detail('Deny_Both', 'Any_v4')['folder'], 'also for a caller that names no settings');
+	}
+
+	/** @return array<string, array{?list<string>, list<string>}> the ticked boxes => what the DNSBL IP table holds then */
 	public static function keptRows(): array
 	{
 		return [
 			'both boxes off'     => [[], self::SECOND['v4']],
+			'no stored boxes'    => [NULL, self::SECOND['v4']],
 			'Invert Source'      => [['autoaddrnot_in'], self::FIRST['v4']],
 			'Invert Destination' => [['autoaddrnot_out'], self::FIRST['v4']],
 		];
@@ -273,11 +294,11 @@ final class DnsblInvertIpListPassTest extends TestCase
 	 * An address moves from the DNSBL IPs to another Deny list whose table pf refuses to grow. With De-Duplication a Deny list
 	 * keeps such an address for the other one. An inverted list must not: its rule applies to all addresses outside the list.
 	 *
-	 * @param list<string> $boxes
-	 * @param list<string> $kept
+	 * @param ?list<string> $boxes
+	 * @param list<string>  $kept
 	 */
 	#[DataProvider('keptRows')]
-	public function testAnInvertedListKeepsNoRowForARefusedDenyList(array $boxes, array $kept): void
+	public function testAnInvertedListKeepsNoRowForARefusedDenyList(?array $boxes, array $kept): void
 	{
 		config_set_path('installedpackages/pfblockernglistsv4/config', [self::group('Other', 'Deny_Both', '203.0.113.1')]);
 		$this->loadWithTheBoxesOff('on');
