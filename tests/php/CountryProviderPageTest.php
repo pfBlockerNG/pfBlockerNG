@@ -10,10 +10,11 @@ require_once __DIR__ . '/PageStatementLoader.php';
 
 /** Issue #291: the choice of the source of the country data on the IP page, and what the other pages say of the chosen one. */
 #[CoversFunction('pfb_country_credential_notice')]
+#[CoversFunction('pfb_asn_credit')]
 #[CoversFunction('pfb_country_credit')]
 #[CoversFunction('pfb_country_provider_help')]
 #[CoversFunction('pfb_country_saved_message')]
-#[CoversFunction('pfb_ipinfo_empty_selections')]
+#[CoversFunction('pfb_country_empty_selections')]
 final class CountryProviderPageTest extends TestCase
 {
 	private const SRC = __DIR__ . '/../../src/usr/local/';
@@ -29,7 +30,7 @@ final class CountryProviderPageTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_provider_' . bin2hex(random_bytes(8));
 		mkdir($this->dir, 0700);
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb'] = ['geoip_provider' => 'maxmind', 'maxmind_key' => '', 'maxmind_account' => '', 'asn_token' => ''] + $GLOBALS['pfb'];
+		$GLOBALS['pfb'] = ['geoip_provider' => 'maxmind', 'maxmind_key' => '', 'maxmind_account' => '', 'asn_token' => '', 'ip2location_token' => ''] + $GLOBALS['pfb'];
 	}
 
 	protected function tearDown(): void
@@ -63,6 +64,8 @@ final class CountryProviderPageTest extends TestCase
 			'MaxMind without the key'           => ['maxmind', ['maxmind_account' => '1'], 'MaxMind now requires a License Key!'],
 			'IPinfo with the token'             => ['ipinfo', ['asn_token' => 't'], ''],
 			'IPinfo with MaxMind\'s alone'      => ['ipinfo', $maxmind, 'IPinfo requires a token!'],
+			'IP2Location with its token'        => ['ip2location', ['ip2location_token' => 't'], ''],
+			'IP2Location with IPinfo\'s alone'  => ['ip2location', ['asn_token' => 't'], 'IP2Location requires a token!'],
 		];
 	}
 
@@ -75,14 +78,24 @@ final class CountryProviderPageTest extends TestCase
 		$says === '' ? $this->assertSame('', $notice) : $this->assertStringContainsString($says, $notice);
 	}
 
-	/** Lists made from the former provider's data stay in use after a switch, and both licences ask for the credit: it names both. */
-	public function testTheCreditNamesBothProviders(): void
+	/** Lists made from the former provider's data stay in use after a switch, and every licence asks for the credit: it names all. */
+	public function testTheCreditNamesEveryProvider(): void
 	{
 		$credit = pfb_country_credit();
 		$this->assertStringContainsString('GeoLite2', $credit);
 		$this->assertStringContainsString('href="https://www.maxmind.com"', $credit);
 		$this->assertStringContainsString('IPinfo Lite', $credit);
 		$this->assertStringContainsString('href="https://ipinfo.io"', $credit);
+		$this->assertStringContainsString('uses the IP2Location LITE database for <a target="_blank" rel="noopener noreferrer" href="https://www.ip2location.com">IP geolocation</a>', $credit);
+		$this->assertSame(3, substr_count($credit, 'Creative Commons Attribution-ShareAlike 4.0'));
+	}
+
+	/** The ASN data in use can be of the former source too. */
+	public function testTheCreditOfTheAsnDataNamesBothSources(): void
+	{
+		$credit = pfb_asn_credit();
+		$this->assertStringContainsString('href="https://ipinfo.io"', $credit);
+		$this->assertStringContainsString('uses the IP2Location ASN LITE database for <a target="_blank" rel="noopener noreferrer" href="https://www.ip2location.com">autonomous system lookup</a>', $credit);
 		$this->assertSame(2, substr_count($credit, 'Creative Commons Attribution-ShareAlike 4.0'));
 	}
 
@@ -92,11 +105,11 @@ final class CountryProviderPageTest extends TestCase
 		config_set_path("installedpackages/pfblockernggroups{$family}/config", $groups);
 	}
 
-	/** GIVEN countries in GeoIP aliases and in groups THEN the represented countries, proxies and satellite providers of those in use are named. */
-	public function testTheSelectionsThatIPinfoLeavesEmptyAreNamed(): void
+	/** GIVEN countries in GeoIP aliases and in groups THEN the represented countries, proxies, satellite providers and Kosovo of those in use are named. */
+	public function testTheSelectionsThatTheOtherSourcesLeaveEmptyAreNamed(): void
 	{
-		$this->assertSame([], pfb_ipinfo_empty_selections(), 'nothing is selected');
-		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Deny_Both', 'countries4' => 'NL,NL_rep,DE_rep', 'countries6' => 'NL']);
+		$this->assertSame([], pfb_country_empty_selections(), 'nothing is selected');
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Deny_Both', 'countries4' => 'NL,NL_rep,DE_rep,XK', 'countries6' => 'NL']);
 		config_set_path('installedpackages/pfblockerngasia/config/0', ['action' => 'Disabled', 'countries4' => 'JP_rep']);
 		config_set_path('installedpackages/pfblockerngproxyandsatellite/config/0', ['action' => 'Alias_Native', 'countries6' => 'A1_US,A2_GB_rep']);
 		self::storeGroups('v4', ['aliasname' => 'Mixed', 'action' => 'Deny_Both', 'item' => [
@@ -112,10 +125,10 @@ final class CountryProviderPageTest extends TestCase
 			['action' => 'Deny_Both', 'item' => $entry]);
 
 		$this->assertSame([
-			'pfB_Europe_v4' => ['NL_rep', 'DE_rep'],
+			'pfB_Europe_v4' => ['NL_rep', 'DE_rep', 'XK'],
 			'pfB_PS_v6'     => ['A1_US', 'A2_GB_rep'],
 			'pfB_Mixed_v4'  => ['FR_rep', 'Proxy_and_Satellite'],
-		], pfb_ipinfo_empty_selections(), 'a group that Core does not use is not named: off, without a valid action or name, the second of a name, or one with the name of a continent in use');
+		], pfb_country_empty_selections(), 'a group that Core does not use is not named: off, without a valid action or name, the second of a name, or one with the name of a continent in use');
 	}
 
 	public function testTheHelpSaysWhatASwitchBrings(): void
@@ -150,6 +163,7 @@ final class CountryProviderPageTest extends TestCase
 		$mm = ['maxmind_key' => 'k', 'maxmind_account' => '1'];
 		$ip = ['geoip_provider' => 'ipinfo'];
 		$fr = ['maxmind_locale' => 'fr'];
+		$i2 = ['geoip_provider' => 'ip2location'];
 		$locale = 'ip.maxmind_locale.changed';
 		$switch = 'ip.geoip_provider.changed';
 		$missing = 'ip.geoip_provider.credentials_missing';
@@ -164,6 +178,10 @@ final class CountryProviderPageTest extends TestCase
 			'to IPinfo without a token'             => [$mm, $ip, $missing],
 			'IPinfo stays without a token'          => [$ip, [], $missing],
 			'IPinfo stays and gets its token'       => [$ip, ['asn_token' => 't'], ''],
+			'to IP2Location with its token'         => [$mm, $i2 + ['ip2location_token' => 't'], $switch],
+			'to IP2Location with IPinfo\'s token'   => [['asn_token' => 't'], $i2, $missing],
+			'the language, which IP2Location has not' => [$i2 + ['ip2location_token' => 't'], $fr, ''],
+			'IP2Location stays without a token'     => [$i2, [], $missing],
 			'back to MaxMind, and the language'     => [$ip + $mm, ['geoip_provider' => 'maxmind'] + $fr, $switch],
 			'back to MaxMind without an account'    => [$ip + ['maxmind_key' => 'k'], ['geoip_provider' => 'maxmind'], $missing],
 		];
@@ -173,8 +191,22 @@ final class CountryProviderPageTest extends TestCase
 	#[DataProvider('saves')]
 	public function testASaveSaysWhatFollows(array $stored, array $posted, string $key): void
 	{
-		$was = $stored + ['geoip_provider' => 'maxmind', 'maxmind_locale' => 'en'];
+		$was = $stored + ['geoip_provider' => 'maxmind', 'asn_provider' => 'ipinfo', 'maxmind_locale' => 'en'];
 		$this->assertSame($key === '' ? '' : pfb_text($key), pfb_country_saved_message($was, $posted + $was));
+	}
+
+	/** The source of the ASN data is a choice of its own: the save says what follows from each of the two. */
+	public function testASaveSaysWhatFollowsFromTheSourceOfTheAsnData(): void
+	{
+		$was = ['geoip_provider' => 'maxmind', 'asn_provider' => 'ipinfo', 'maxmind_locale' => 'en', 'maxmind_key' => 'k', 'maxmind_account' => '1', 'asn_token' => 't'];
+		$to = ['asn_provider' => 'ip2location'];
+		$token = ['ip2location_token' => 't'];
+		$this->assertSame(pfb_text('ip.asn_provider.credentials_missing'), pfb_country_saved_message($was, $to + $was));
+		$this->assertSame(pfb_text('ip.asn_provider.changed'), pfb_country_saved_message($was, $to + $token + $was));
+		$this->assertSame('', pfb_country_saved_message($to + $was, $to + $was), 'nothing changed');
+		$this->assertSame(pfb_text('ip.asn_provider.changed'), pfb_country_saved_message($to + $was, $was), 'back to IPinfo, whose token is stored');
+		$this->assertSame(pfb_text('ip.geoip_provider.changed') . ' ' . pfb_text('ip.asn_provider.changed'),
+			pfb_country_saved_message($was, $to + $token + ['geoip_provider' => 'ip2location'] + $was), 'both');
 	}
 
 	/** The page compares what it showed with what it stored, where a blank key or token has kept the stored one. */
@@ -200,6 +232,8 @@ final class CountryProviderPageTest extends TestCase
 			'IPinfo without its token, and a catalog'     => ['ipinfo', $key, TRUE, TRUE, 'Rebuilding GeoIP tabs... done.', FALSE],
 			'MaxMind without its key, and a catalog'      => ['maxmind', $token, TRUE, TRUE, 'Rebuilding GeoIP tabs... done.', FALSE],
 			'a render that failed'                        => ['ipinfo', [], FALSE, TRUE, 'Rebuilding GeoIP tabs... failed.', FALSE],
+			'IP2Location with its token and no catalog'   => ['ip2location', ['ip2location_token' => 't'], NULL, TRUE, 'rebuilt by the next Update', FALSE],
+			'IP2Location without its token, no catalog'   => ['ip2location', $token, NULL, TRUE, $register, TRUE],
 			'IPinfo with its token and no catalog'        => ['ipinfo', $token, NULL, TRUE, 'rebuilt by the next Update', FALSE],
 			'MaxMind with its key and no page'            => ['maxmind', $key, NULL, FALSE, 'rebuilt by the next Update', TRUE],
 		];
@@ -238,10 +272,23 @@ final class CountryProviderPageTest extends TestCase
 		$page = php_strip_whitespace(self::SRC . 'www/pfblockerng/pfblockerng_ip.php');
 		$this->assertMatchesRegularExpression("/new Form_Select\(\s*'geoip_provider',\s*pfb_text\('ip\.geoip_provider\.label'\),\s*\\\$pconfig\['geoip_provider'\],\s*\\\$options_geoip_provider/", $page);
 		$this->assertSame(1, preg_match('/\$options_geoip_provider = (\[.*?\]);/s', $page, $m));
-		$this->assertSame(['maxmind', 'ipinfo'], array_keys(eval("return {$m[1]};")));
+		$this->assertSame(['maxmind', 'ipinfo', 'ip2location'], array_keys(eval("return {$m[1]};")));
 		$this->assertStringContainsString("'geoip_provider' => 'maxmind',", $page, 'a value that is no choice is MaxMind');
 		$this->assertStringContainsString("\$pfb['iconfig']['geoip_provider'] = \$_POST['geoip_provider'];", $page);
 		$this->assertStringContainsString("\$pconfig['geoip_provider'] = PfbConfig::read('ip/geoip_provider');", $page);
+	}
+
+	/** So for the ASN data, whose stored token is never shown, and is kept by a blank one. */
+	public function testTheIpPageOffersValidatesAndStoresTheSourceOfTheAsnData(): void
+	{
+		$page = php_strip_whitespace(self::SRC . 'www/pfblockerng/pfblockerng_ip.php');
+		$this->assertMatchesRegularExpression("/new Form_Select\(\s*'asn_provider',\s*pfb_text\('ip\.asn_provider\.label'\),\s*\\\$pconfig\['asn_provider'\],\s*\\\$options_asn_provider/", $page);
+		$this->assertSame(1, preg_match('/\$options_asn_provider = (\[.*?\]);/s', $page, $m));
+		$this->assertSame(['ipinfo', 'ip2location'], array_keys(eval("return {$m[1]};")));
+		$this->assertStringContainsString("'asn_provider' => 'ipinfo',", $page, 'a value that is no choice is IPinfo');
+		$this->assertStringContainsString("\$pfb['iconfig']['asn_provider'] = \$_POST['asn_provider'];", $page);
+		$this->assertMatchesRegularExpression("/new Form_Input\(\s*'ip2location_token',\s*pfb_text\('ip\.ip2location_token\.label'\),\s*'password'/", $page);
+		$this->assertStringContainsString("if (\$pfb_ip2location_token_post !== '') { \$pfb['iconfig']['ip2location_token'] = \$pfb_ip2location_token_post; }", $page);
 	}
 
 	/** Each place that turned GeoIP off, or worded it, by MaxMind's credentials alone asks for the chosen provider's. */
@@ -257,10 +304,12 @@ final class CountryProviderPageTest extends TestCase
 	public function testGlobalStateHoldsTheProvider(): void
 	{
 		config_set_path('installedpackages/pfblockerngipsettings/config/0/geoip_provider', 'ipinfo');
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/asn_provider', 'ip2location');
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/ip2location_token', 'tok');
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
 		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '0');
 		$GLOBALS['g']['unbound_chroot_path'] ??= '/var/unbound';
 		pfb_global();
-		$this->assertSame('ipinfo', $GLOBALS['pfb']['geoip_provider']);
+		$this->assertSame(['ipinfo', 'ip2location', 'tok'], [$GLOBALS['pfb']['geoip_provider'], $GLOBALS['pfb']['asn_provider'], $GLOBALS['pfb']['ip2location_token']]);
 	}
 }

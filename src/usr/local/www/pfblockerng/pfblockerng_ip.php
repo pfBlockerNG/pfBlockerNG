@@ -75,6 +75,8 @@ $pconfig['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');
 $pconfig['asn_reporting']	= PfbConfig::read('ip/asn_reporting');
 // issue #2922: asn_token is masked/write-only; never load the stored token into the form.
 $pconfig['asn_token']		= $_POST['asn_token'] ?? '';
+$pconfig['asn_provider']	= PfbConfig::read('ip/asn_provider');
+$pconfig['ip2location_token']	= $_POST['ip2location_token'] ?? '';	// so is this one
 $pconfig['maxmind_account']	= PfbConfig::read('ip/maxmind_account');
 // issue #924: maxmind_key is masked/write-only -- never populate it from the stored value.
 // A GET renders blank; a validation-error redisplay preserves the just-typed $_POST value
@@ -105,7 +107,10 @@ $options_asn_reporting 		= [	'disabled'	=> pfb_text('common.disabled'),
 					'4hour'		=> pfb_text('ip.asn_reporting.4hour'),
 					'1hour'		=> pfb_text('ip.asn_reporting.1hour') ];
 
-$options_geoip_provider		= [	'maxmind' => pfb_text('ip.geoip_provider.maxmind'), 'ipinfo' => pfb_text('ip.geoip_provider.ipinfo') ];
+$options_geoip_provider		= [	'maxmind' => pfb_text('ip.geoip_provider.maxmind'), 'ipinfo' => pfb_text('ip.geoip_provider.ipinfo'),
+					'ip2location' => pfb_text('ip.geoip_provider.ip2location') ];
+
+$options_asn_provider		= [	'ipinfo' => pfb_text('ip.asn_provider.ipinfo'), 'ip2location' => pfb_text('ip.asn_provider.ip2location') ];
 
 $options_maxmind_locale		= [	'en' => pfb_text('ip.maxmind_locale.en'), 'fr' => pfb_text('ip.maxmind_locale.fr'),
 					'pt-BR' => pfb_text('ip.maxmind_locale.pt-BR'), 'de' => pfb_text('ip.maxmind_locale.de'),
@@ -158,7 +163,7 @@ if ($_POST) {
 		}
 
 		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
-		foreach (array('ip_placeholder', 'asn_token', 'autorule_suffix', 'maxmind_account', 'maxmind_key', 'spoa_listen', 'spoa_aliases') as $pfb_text_field) {
+		foreach (array('ip_placeholder', 'asn_token', 'ip2location_token', 'autorule_suffix', 'maxmind_account', 'maxmind_key', 'spoa_listen', 'spoa_aliases') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
 		foreach (array('v4suppression', 'v6suppression') as $pfb_text_area_field) {
@@ -168,6 +173,7 @@ if ($_POST) {
 		// Validate Select field options
 		$select_options = array(	'asn_reporting'		=> 'disabled',
 						'geoip_provider'	=> 'maxmind',
+						'asn_provider'		=> 'ipinfo',
 						'maxmind_locale'	=> 'en',
 						'inbound_deny_action'	=> 'block',
 						'outbound_deny_action'	=> 'reject',
@@ -213,6 +219,11 @@ if ($_POST) {
 		$pfb_asn_token_post = (string) ($_POST['asn_token'] ?? '');
 		if ($pfb_asn_token_post !== '' && empty(pfb_filter($pfb_asn_token_post, PFB_FILTER_WORD, 'asn_token'))) {
 			$input_errors[] = pfb_text('ip.asn_token.error');
+		}
+
+		$pfb_ip2location_token_post = (string) ($_POST['ip2location_token'] ?? '');
+		if ($pfb_ip2location_token_post !== '' && empty(pfb_filter($pfb_ip2location_token_post, PFB_FILTER_WORD, 'ip2location_token'))) {
+			$input_errors[] = pfb_text('ip.ip2location_token.error');
 		}
 
 		$pfb_spoa_listen_post = $_POST['spoa_listen'] !== '' ? $_POST['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
@@ -276,6 +287,7 @@ if ($_POST) {
 			$pfb['iconfig']['enable_rdns']		= pfb_filter($_POST['enable_rdns'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['ip_placeholder']	= $_POST['ip_placeholder']					?: '127.1.7.7';
 			$pfb['iconfig']['geoip_provider']	= $_POST['geoip_provider'];
+			$pfb['iconfig']['asn_provider']		= $_POST['asn_provider'];
 			$pfb['iconfig']['maxmind_locale']	= $_POST['maxmind_locale']					?: 'en';
 			$pfb['iconfig']['maxmind_account']	= pfb_filter($_POST['maxmind_account'], PFB_FILTER_WORD, 'ip')	?: '';
 			// issue #924: blank keeps the existing stored key -- only overwrite on a non-empty
@@ -287,6 +299,9 @@ if ($_POST) {
 			$pfb['iconfig']['asn_reporting']	= $_POST['asn_reporting']					?: 'disabled';
 			if ($pfb_asn_token_post !== '') {
 				$pfb['iconfig']['asn_token'] = $pfb_asn_token_post;
+			}
+			if ($pfb_ip2location_token_post !== '') {
+				$pfb['iconfig']['ip2location_token'] = $pfb_ip2location_token_post;
 			}
 			$pfb['iconfig']['inbound_interface']	= implode(',', (array)$_POST['inbound_interface'])		?: '';
 			$pfb['iconfig']['inbound_deny_action']	= $_POST['inbound_deny_action']					?: '';
@@ -580,10 +595,17 @@ $section = new Form_Section(pfb_text('ip.section.asn'));
 $section->addInput(new Form_StaticText(
 	pfb_text('ip.attribution.label'),
 	'<small>'
-	. pfb_text_html('ip.attribution.asn', [], ['link' => '<a target="_blank" rel="noopener noreferrer" href="https://ipinfo.io">IPinfo</a>']) . '<br />'
+	. pfb_asn_credit() . '<br />'
 	. pfb_text_html('ip.attribution.schedule') . '</small>'
 ));
 
+$section->addInput(new Form_Select(
+	'asn_provider',
+	pfb_text('ip.asn_provider.label'),
+	$pconfig['asn_provider'],
+	$options_asn_provider
+))->setHelp($default($options_asn_provider['ipinfo']) . pfb_text_html('ip.asn_provider.help'))
+  ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(
 	'asn_reporting',
@@ -601,6 +623,16 @@ $section->addInput(new Form_Input(
 	['placeholder' => pfb_text('ip.asn_token.placeholder')]
 ))->setHelp(pfb_text_html('ip.asn_token.help', [], ['link' => $external_link('https://ipinfo.io/signup', pfb_text('common.register_link'))]) . ' '
 	. '<p>' . pfb_text_html('ip.asn_token.help.blocked') . '</p>'
+	. '<p>' . pfb_text_html('ip.asn_token.help.stored') . '</p>')
+  ->setAttribute('autocomplete', 'off');
+
+$section->addInput(new Form_Input(
+	'ip2location_token',
+	pfb_text('ip.ip2location_token.label'),
+	'password',
+	$pconfig['ip2location_token'] ?? '',
+	['placeholder' => pfb_text('ip.ip2location_token.placeholder')]
+))->setHelp(pfb_text_html('ip.ip2location_token.help', [], ['link' => $external_link('https://www.ip2location.com/register', pfb_text('common.register_link'))]) . ' '
 	. '<p>' . pfb_text_html('ip.asn_token.help.stored') . '</p>')
   ->setAttribute('autocomplete', 'off');
 

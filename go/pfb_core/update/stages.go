@@ -273,8 +273,8 @@ func (u *updater) workList() error {
 		return err
 	}
 	now, locale, extras := time.Now(), settingText(u.snap["extras"], "maxmindLocale"), extrasSettings(u.snap)
-	if extras.CountryProvider == geoip.IPinfo {
-		locale = geoip.IPinfo
+	if geoip.Provider(extras.CountryProvider) != "MaxMind" {
+		locale = extras.CountryProvider
 	}
 	u.extras = Extras{
 		RunVerb: func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
@@ -396,7 +396,7 @@ func Proxy(ingest map[string]any) (*url.URL, error) {
 func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	x, sched := snap["extras"], snap["schedule"]
 	s := feedfetch.ExtrasSettings{CountryProvider: str(x, "countryProvider"), MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
-		ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
+		ASNProvider: str(x, "asnProvider"), ASNToken: str(x, "ipinfoToken"), IP2LocationToken: str(x, "ip2locationToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
 		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
 	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && str(p, "top1m") == "on" })
 	used := map[string]bool{}
@@ -745,15 +745,16 @@ func (u *updater) ipStage() error {
 	return u.runLists("ipv4", "ipv6")
 }
 
-// emptiedByIPinfo names the sets of ids, whose country lists have no network, while IPinfo makes them: it knows no represented country, no
-// proxy and no satellite provider, so what selects those alone blocks nothing (issue #291).
-func (u *updater) emptiedByIPinfo(ids []string) {
-	const why = "is empty: the data of IPinfo has no network for the countries it selects"
+// emptiedByProvider names the sets of ids, whose country lists have no network, while IPinfo or IP2Location makes them: they know no represented
+// country, no proxy and no satellite provider, and IP2Location not Kosovo, so what selects those alone blocks nothing (issue #291).
+func (u *updater) emptiedByProvider(ids []string) {
+	provider := madeOf(u.ccDir())
+	why := "is empty: the data of " + geoip.Provider(provider) + " has no network for the countries it selects"
 	var empty []Failure
-	if madeOf(u.ccDir()) == geoip.IPinfo {
+	if geoip.Provider(provider) != "MaxMind" {
 		for _, id := range ids {
 			u.sinks.Line(true, "\n[ %s ] "+why+"\n", setGroup(id))
-			empty = append(empty, Failure{Resource: id, Stage: "parse", Code: "country_set_empty", Group: setGroup(id), Message: "the set " + why})
+			empty = append(empty, Failure{Resource: id, Stage: "parse", Code: "country_set_empty", Params: map[string]any{"provider": provider}, Group: setGroup(id), Message: "the set " + why})
 		}
 	}
 	u.did("country-sets", empty...)
@@ -811,7 +812,7 @@ func (u *updater) publishIP() error {
 		u.did(countryWork)
 	}
 	if err == nil && !only {
-		u.emptiedByIPinfo(out.NoCountry)
+		u.emptiedByProvider(out.NoCountry)
 		u.keepLists(keptIP)
 		u.closing(out.Closing)
 	}

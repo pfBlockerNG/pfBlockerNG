@@ -19,7 +19,7 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 )
 
-// EachASNetwork calls each for every network of the ASN database db (IPinfo's asn.mmdb), IPv4 before IPv6 and in address order, with its AS
+// EachASNetwork calls each for every network of the ASN database db (asn.mmdb, of IPinfo or IP2Location), IPv4 before IPv6 and in address order, with its AS
 // ("AS64500") and the name of that AS, either of them "" when the database has none. The error is a database that cannot be read whole: each
 // was then called for a part of the networks, or for none.
 func EachASNetwork(db string, each func(asn, name string, network netip.Prefix)) error {
@@ -36,6 +36,7 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 	type record struct {
 		ASN  string `maxminddb:"asn"`
 		Name string `maxminddb:"name"`
+		ip2locationAS
 	}
 	seen := map[uintptr]record{} // networks share records: each is decoded once
 	for res := range reader.Networks() {
@@ -47,11 +48,28 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 			if err := res.Decode(&rec); err != nil {
 				return err
 			}
+			if rec.Number != 0 {
+				rec.ASN, rec.Name = rec.values()
+			}
 			seen[res.Offset()] = rec
 		}
 		each(rec.ASN, rec.Name, res.Prefix())
 	}
 	return nil
+}
+
+// ip2locationAS is a record of IP2Location's ASN database, whose fields are GeoLite2's.
+type ip2locationAS struct {
+	Number uint32 `maxminddb:"autonomous_system_number"`
+	Org    string `maxminddb:"autonomous_system_organization"` // "-": not known
+}
+
+// values are the AS and its name as IPinfo writes them.
+func (r ip2locationAS) values() (asn, name string) {
+	if r.Org == "-" {
+		r.Org = ""
+	}
+	return fmt.Sprintf("AS%d", r.Number), r.Org
 }
 
 // ASNTable writes pfblockerng_asn.txt, the AS choices the IP page's ASN field offers: one "AS<number> [ <name> ]" line per AS number.

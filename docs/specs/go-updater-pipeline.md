@@ -435,7 +435,7 @@ through the Settings backend's adapter, each with a parity fixture frozen agains
 | IPv4 and IPv6 suppression lists (text in the IP section, not a firewall alias) | `pfb.inc:15274-15295` | `policy/ip` |
 | Effective list class per group (Advanced invert forces Native and bypasses dedup) | `apply.inc:1756,1839,4205` | a field on `feeds/*` groups |
 | Continent groups: action, selected countries per family | `apply.inc:3793-3822` | `feeds/geoip` |
-| MaxMind account and key, IPinfo token, TOP1M provider and token, locale | `www.php:565,582-595` | `extras` (secrets write-only) |
+| MaxMind account and key, IPinfo and IP2Location tokens, sources of the country and the ASN data, TOP1M provider and token, locale | `www.php:565,582-595` | `extras` (secrets write-only) |
 | DNSBL build policy: whitelist, TOP1M count and inclusions, TLD lists, regex list, IDN mode, SafeSearch, per-group logging mechanism, DNSBLIP action | `apply.inc:1536-1543,2238-2462,2690-2699` | `policy/dnsbl` |
 | Hook rows | `pfb.inc:12305` | `hooks` |
 | Scheduled work disabled (`.pfb_cron_disable`) | `extra.inc:6744-6747` | read-only field in `ingest` |
@@ -489,6 +489,14 @@ so the conversion joins neighboring networks of the same country. It gives the c
 satellite providers, also by country, stay in the catalog for every country, with no network, and the country names are the English ones of `countries.json`. Each generation of
 the country folder also holds the database it was made from, `.country.mmdb`, as a hard link. All of Core's country lookups read that file, so
 they change with the lists, in one step.*
+
+*Amendment 2026-12-28 (issue #291): IP2Location LITE is a third source of the country data (`extras.countryProvider`) and a second one of the
+ASN data (`extras.asnProvider`, IPinfo by default). The two settings are independent, and one token, `extras.ip2locationToken`, serves both.
+The files are the MMDB ones, `DB1LITEMMDB` and `DBASNLITEMMDB`, taken out of the zip archive they come in. IP2Location answers a refused token
+with status 200 and the text `NO PERMISSION`, which counts as a refused credential. Its country database, `ip2location_lite.mmdb`, is converted
+as IPinfo's is, with the same names of the countries, and has no network for Kosovo. The ASN database is `asn.mmdb` from either source: its
+readers tell the two apart by the fields of a record, and the ASN table has the same shape. A new source of the ASN data is downloaded
+at the next daily check, and the database of the former one answers until then.*
 
 *Amendment 2026-11-21 (issue #4034, slice 5c): the ASN choices are the ASN table, `pfblockerng_asn.txt`, which the ASN
 conversion (`go/pfb_core/geoip`, `ASNTable`) writes from IPinfo's `asn.csv` as today's `pfblockerng.sh asn_table` does:

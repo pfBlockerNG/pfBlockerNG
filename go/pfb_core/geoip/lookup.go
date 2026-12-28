@@ -41,15 +41,15 @@ func CountryCode(res maxminddb.Result) (code string, err error) {
 	return code, err
 }
 
-// ASN ports the former `pfblockerng.sh iptoasn` (#4322): the record the ASN database (IPinfo's asn.mmdb) holds for ip,
+// ASN ports the former `pfblockerng.sh iptoasn` (#4322): the record the ASN database (asn.mmdb) holds for ip,
 // flattened as that function's mmdblookup pipeline printed it, the ASN blob of docs/misc/alerts-reports-pipeline.md:
 //
 //	"  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |"
 //
 // one " <key>:  <value> |" per key in key order (" <key>:  |" for an empty value), the key asn written " ASN", each
 // value without the characters "{}, its runs of white space made one space. "" when ip is not an address or the database holds
-// no record for it. A record of IPinfo Lite gives the same blob, and "" when it names no AS (issue #291). The error is a database that
-// cannot be read or looked up in.
+// no record for it. A record of IPinfo Lite gives the same blob, and "" when it names no AS; one of
+// IP2Location gives it with an empty domain (issue #291). The error is a database that cannot be read or looked up in.
 func ASN(db, ip string) (string, error) {
 	d := Database{Path: db}
 	defer d.Close()
@@ -72,6 +72,14 @@ func (d *Database) ASN(ip string) (string, error) {
 			return "", nil
 		}
 		rec = map[string]any{"asn": text("asn"), "domain": text("as_domain"), "name": text("as_name")}
+	}
+	if _, ok := rec["autonomous_system_number"]; ok {
+		var as ip2locationAS
+		if err := res.Decode(&as); err != nil {
+			return "", err
+		}
+		asn, name := as.values()
+		rec = map[string]any{"asn": asn, "domain": "", "name": name}
 	}
 	var blob strings.Builder
 	for _, key := range slices.Sorted(maps.Keys(rec)) {

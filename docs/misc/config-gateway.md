@@ -59,7 +59,7 @@ a missing or unknown value and pins the local set by name.
   registry, names the row leaves, section paths and `pfblockerngglobal` prefixes that stay
   local, and everything else is policy. `pfb_sync_policy_projection()` applies both rules to
   stored sections; `pfb_sync_policy_digest()` hashes the result.
-- Credentials are local: `ip/maxmind_account`, `ip/maxmind_key`, `ip/asn_token`,
+- Credentials are local: `ip/maxmind_account`, `ip/maxmind_key`, `ip/asn_token`, `ip/ip2location_token`,
   `dnsbl/top1m_token`, the Blacklist rows' `item/*/username` and `item/*/password`, and the credential
   sets of feeds (`installedpackages/pfblockerngcredentials`).
 

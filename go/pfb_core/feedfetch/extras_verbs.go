@@ -20,9 +20,11 @@ import (
 // ExtrasSettings is what the verbs read of Core's settings: the extras projection, policy/dnsbl's TOP1M switch and
 // schedule's Blacklist providers. The secrets are held in memory only.
 type ExtrasSettings struct {
-	CountryProvider            string // where the country data comes from: "ipinfo", or MaxMind for any other
+	CountryProvider            string // where the country data comes from: "ipinfo", "ip2location", or MaxMind for any other
+	ASNProvider                string // where the ASN data comes from: "ip2location", or IPinfo for any other
 	MaxMindAccount, MaxMindKey string
 	ASNToken                   string // IPinfo's, for the country data too
+	IP2LocationToken           string // for both
 	Top1M                      bool   // policy/dnsbl top1m
 	Top1MProvider, Top1MToken  string
 	Providers                  []BlacklistProvider // schedule's categoryProviders, in their order
@@ -43,14 +45,40 @@ func (s ExtrasSettings) CountryDownload() string { return s.countryRow().Downloa
 
 // CountryAccess tells that the settings have what that provider asks for.
 func (s ExtrasSettings) CountryAccess() bool {
-	if s.countryRow().ipinfo() {
+	switch s.CountryProvider {
+	case "ipinfo":
 		return s.ASNToken != ""
+	case "ip2location":
+		return s.IP2LocationToken != ""
 	}
 	return s.MaxMindAccount != "" && s.MaxMindKey != ""
 }
 
+// ASNAccess is CountryAccess for the provider of the ASN data.
+func (s ExtrasSettings) ASNAccess() bool {
+	if s.asnRow().IP2Location {
+		return s.IP2LocationToken != ""
+	}
+	return s.ASNToken != ""
+}
+
+// ip2location is the address of a file of IP2Location's, the token of the account to follow.
+const ip2location = "https://www.ip2location.com/download/?file=%s&token="
+
+// asnRow is the row of the ASN data. Whose it is, the database itself tells its readers, so both have one name.
+func (s ExtrasSettings) asnRow() Extra {
+	x := Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Download: "asn.mmdb", File: "asn.mmdb"}
+	if s.ASNProvider == "ip2location" {
+		x.URL, x.IP2Location = fmt.Sprintf(ip2location, "DBASNLITEMMDB"), true
+	}
+	return x
+}
+
 func (s ExtrasSettings) countryRow() Extra {
-	if s.CountryProvider == "ipinfo" {
+	switch s.CountryProvider {
+	case "ip2location":
+		return Extra{Kind: "geoip", URL: fmt.Sprintf(ip2location, "DB1LITEMMDB"), Download: "ip2location_lite.mmdb", File: "ip2location_lite.mmdb", IP2Location: true}
+	case "ipinfo":
 		return Extra{Kind: "geoip", URL: "https://ipinfo.io/data/ipinfo_lite.mmdb?token=", Download: "ipinfo_lite.mmdb", File: "ipinfo_lite.mmdb"}
 	}
 	return Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
@@ -111,7 +139,7 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 // config is the run's transfer configuration: dcc alone runs the TOP1M change detector (pfblockerng.php:577).
 func (v ExtrasVerb) config() ExtrasConfig {
 	s := v.Settings
-	return ExtrasConfig{DBDir: v.DBDir, MaxMindAccount: s.MaxMindAccount, MaxMindKey: s.MaxMindKey, ASNToken: s.ASNToken,
+	return ExtrasConfig{DBDir: v.DBDir, MaxMindAccount: s.MaxMindAccount, MaxMindKey: s.MaxMindKey, ASNToken: s.ASNToken, IP2LocationToken: s.IP2LocationToken,
 		Top1MToken: s.Top1MToken, ASNTable: v.ASNTable, Detect: v.Name == "dcc", Force: v.Force}
 }
 
@@ -120,20 +148,20 @@ func (v ExtrasVerb) config() ExtrasConfig {
 func (v ExtrasVerb) plan(log func(string)) []Extra {
 	s := v.Settings
 	country := s.countryRow()
-	country.Dir = v.GeoIPShare
+	asn := s.asnRow()
+	country.Dir, asn.Dir = v.GeoIPShare, v.GeoIPShare
 	table := []Extra{
 		country,
 		{Kind: "top1m", URL: top1mProviderOf(s.Top1MProvider).url, Dir: v.DBDir, Download: "top-1m.csv.zip",
 			File: "top-1m.csv", Provider: s.Top1MProvider},
-		{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: v.GeoIPShare, Download: "asn.mmdb",
-			File: "asn.mmdb"},
+		asn,
 	}
 	var keep []bool
 	switch v.Name {
 	case "dc":
 		return table[:1]
 	case "dcc":
-		keep = []bool{s.CountryAccess(), s.Top1M, s.ASNToken != ""}
+		keep = []bool{s.CountryAccess(), s.Top1M, s.ASNAccess()}
 	case "bu":
 		if !s.CountryAccess() {
 			log("\nTerminating MaxMind download due to invalid Account or Key")
@@ -143,7 +171,7 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 	case "al":
 		return table[1:2]
 	case "asn", "asn_shell":
-		if s.ASNToken == "" {
+		if !s.ASNAccess() {
 			log("\n  ASN Token not defined. Terminating Download. ")
 			return nil
 		}

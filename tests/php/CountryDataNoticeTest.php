@@ -68,6 +68,9 @@ final class CountryDataNoticeTest extends TestCase
 			'IPinfo refuses the token' => [['provider' => 'ipinfo', 'reason' => 'http_status', 'status' => 403], 'IPinfo refused the token'],
 			'IPinfo without a token' => [['provider' => 'ipinfo', 'reason' => 'token_missing'], 'IPinfo needs a token'],
 			'IPinfo, no reason known' => [['provider' => 'ipinfo'], 'No download from IPinfo has succeeded since'],
+			'IP2Location refuses the token' => [['provider' => 'ip2location', 'reason' => 'http_status', 'status' => 401], 'IP2Location refused the token'],
+			'IP2Location without a token' => [['provider' => 'ip2location', 'reason' => 'token_missing'], 'IP2Location needs a token'],
+			'IP2Location, no reason known' => [['provider' => 'ip2location'], 'No download from IP2Location has succeeded since'],
 			'the conversion fails'   => [['reason' => 'country_conversion_failed'], 'could not be made into country lists'],
 		];
 	}
@@ -80,8 +83,9 @@ final class CountryDataNoticeTest extends TestCase
 		$this->assertCount(1, $notices);
 		$this->assertStringContainsString('has not been updated since 2025-12-04.', $notices[0]);
 		$this->assertStringContainsString($reason, $notices[0]);
-		$ipinfo = ($params['provider'] ?? '') === 'ipinfo';
-		$this->assertSame([!$ipinfo, $ipinfo], [str_contains($notices[0], 'MaxMind'), str_contains($notices[0], 'IPinfo')], 'only the provider in use is named');
+		$of = ['' => 'MaxMind', 'ipinfo' => 'IPinfo', 'ip2location' => 'IP2Location'];
+		$named = array_values(array_filter($of, static fn(string $name): bool => str_contains($notices[0], $name)));
+		$this->assertSame([$of[$params['provider'] ?? '']], $named, 'only the provider in use is named');
 		$this->assertSame('/pfblockerng/pfblockerng_ip.php', array_values($GLOBALS['pfb_test_file_notices'])[0]['url']);
 	}
 
@@ -105,6 +109,27 @@ final class CountryDataNoticeTest extends TestCase
 		$this->assertStringNotContainsString('pfB_Registered_v6', $fewer[0]);
 		$this->assertSame($notices, $this->noticesAfter($both), 'the second alias is empty again, and named again');
 		$this->assertSame([], $this->noticesAfter(['failures' => []]));
+	}
+
+	/** Core names the provider: IP2Location also has no Kosovo. */
+	public function testTheAliasesThatIP2LocationLeavesEmptyAreNamed(): void
+	{
+		$notices = $this->noticesAfter(['failures' => [['resource' => 'ip-set/Kosovo/ipv4', 'stage' => 'parse', 'code' => 'country_set_empty', 'since' => self::SINCE,
+			'group' => 'Kosovo', 'params' => ['provider' => 'ip2location']]]]);
+		$this->assertCount(1, $notices);
+		$this->assertStringContainsString('pfB_Kosovo_v4', $notices[0]);
+		$this->assertStringContainsString('IP2Location does not know represented countries, proxies, satellite providers and Kosovo.', $notices[0]);
+		$this->assertStringNotContainsString('IPinfo', $notices[0]);
+	}
+
+	/** A change of the source closes what was told of the former one, and what it was told of is forgotten. */
+	public function testTheNoticeOfTheFormerProviderCloses(): void
+	{
+		foreach (['ipinfo' => 'IPinfo', 'ip2location' => 'IP2Location', '' => 'MaxMind', 'ip2location ' => 'IP2Location'] as $provider => $name) {
+			$notices = $this->noticesAfter(self::old($provider === '' ? [] : ['provider' => trim($provider)]));
+			$this->assertCount(1, $notices, $name);
+			$this->assertStringContainsString($name, $notices[0]);
+		}
 	}
 
 	public function testItIsFiledOnceAndClosesWhenTheDataIsCurrent(): void

@@ -113,7 +113,7 @@ final class SyncPolicyOwnershipTest extends TestCase
 	public function testCredentialLeavesAreLocal(): void
 	{
 		$registry = pfb_cfg_registry();
-		foreach (['ip/maxmind_account', 'ip/maxmind_key', 'ip/asn_token', 'dnsbl/top1m_token'] as $key) {
+		foreach (['ip/maxmind_account', 'ip/maxmind_key', 'ip/asn_token', 'ip/ip2location_token', 'dnsbl/top1m_token'] as $key) {
 			$this->assertArrayHasKey($key, $registry, "{$key} must be registered");
 			$this->assertSame('local', $registry[$key]['sync'] ?? NULL, "{$key} is a credential and must stay on its node");
 		}

@@ -37,11 +37,12 @@ func CountryDataOld(open []Failure, checked int64, provider, stop string, now ti
 	if checked == 0 || now.Sub(time.Unix(checked, 0)) < countryDataAge {
 		return Failure{}, false
 	}
-	name, why := "MaxMind", map[string]string{
+	why := map[string]string{
 		"updates_off":   ": scheduled work is disabled (scheduledWorkDisabled), so nothing checks for new data",
-		"token_missing": ": the settings have no token (ipinfoToken), so nothing asks for new data"}[stop]
-	if provider == geoip.IPinfo {
-		if name = "IPinfo"; params == nil {
+		"token_missing": ": the settings have no token (" + provider + "Token), so nothing asks for new data"}[stop]
+	name := geoip.Provider(provider)
+	if name != "MaxMind" {
+		if params == nil {
 			params = map[string]any{}
 		}
 		params["provider"] = provider

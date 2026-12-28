@@ -347,6 +347,8 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngipsettings/config/0/maxmind_key',
 		'installedpackages/pfblockerngipsettings/config/0/asn_reporting',
 		'installedpackages/pfblockerngipsettings/config/0/asn_token',
+		'installedpackages/pfblockerngipsettings/config/0/asn_provider',
+		'installedpackages/pfblockerngipsettings/config/0/ip2location_token',
 		'installedpackages/pfblockerngipsettings/config/0/inbound_interface',
 		'installedpackages/pfblockerngipsettings/config/0/inbound_deny_action',
 		'installedpackages/pfblockerngipsettings/config/0/outbound_interface',

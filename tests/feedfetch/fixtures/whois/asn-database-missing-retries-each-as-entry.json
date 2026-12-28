@@ -12,9 +12,9 @@
   "lookups": [],
   "downloads": 2,
   "error_log": [
-   "Database ASN [ asn.mmdb ] not found. Register for IPinfo Token.",
-   "Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."
+   "Database ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page.",
+   "Database ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page."
   ],
-  "log": "\nDownloading [ IPinfo databases ] [ {now} ]... completedDatabase ASN [ asn.mmdb ] not found. Register for IPinfo Token.\n... Failed to collect ASNDownloading [ IPinfo databases ] [ {now} ]... completedDatabase ASN [ asn.mmdb ] not found. Register for IPinfo Token.\n... Failed to collect ASN... Restoring previous data\n"
+  "log": "\nDownloading [ ASN database ] [ {now} ]... completedDatabase ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page.\n... Failed to collect ASNDownloading [ ASN database ] [ {now} ]... completedDatabase ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page.\n... Failed to collect ASN... Restoring previous data\n"
  }
 }

@@ -254,12 +254,18 @@ final class LogCoreRoutingTest extends TestCase
 		$GLOBALS['pfb']['geoip_provider'] = 'ipinfo';
 		$this->answer(self::error(404, 'not_found'));
 		$chosen = pfb_maxmind_version();
+		$GLOBALS['pfb']['geoip_provider'] = 'ip2location';
+		$this->answer(self::error(404, 'not_found'));
+		$other = pfb_maxmind_version();
 		$GLOBALS['pfb'] = $pfb;
+		$this->assertSame('IP2Location: ', $other);
 		$this->assertSame('IPinfo: ', $chosen, 'no database was read yet: the chosen source');
 
 		// issue #291: the provider of the database read last, whichever is chosen now
 		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("IPinfo Lite Date/Time Stamp\nLast-Modified: 2026-12-27 02:00:00\n"), 'lines' => 2], 'error' => NULL]);
 		$this->assertSame('IPinfo: Last-Modified: 2026-12-27 02:00:00', pfb_maxmind_version());
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("IP2Location LITE Date/Time Stamp\nLast-Modified: 2026-12-14 23:53:14\n"), 'lines' => 2], 'error' => NULL]);
+		$this->assertSame('IP2Location: Last-Modified: 2026-12-14 23:53:14', pfb_maxmind_version());
 	}
 
 	/**

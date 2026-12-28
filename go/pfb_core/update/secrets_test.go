@@ -59,7 +59,7 @@ func redactor(t *testing.T, changed map[string]map[string]any) func(text string)
 }
 
 // The lines hide the known secrets (#5492): each value of a credential set, a feed's stored login, the proxy password and the MaxMind,
-// ipinfo, TOP1M and Blacklist provider credentials, as stored, percent-encoded and as the Basic authorization they make. A URL that a
+// ipinfo, IP2Location, TOP1M and Blacklist provider credentials, as stored, percent-encoded and as the Basic authorization they make. A URL that a
 // feed fills in from its set shows as its template, as sent or as Go writes it, so that no value of the set shows in it, however short;
 // without its host, a value under six bytes shows, as it does alone: path text is Core's too. Any other URL shows as it is stored: a key
 // typed into it is no known secret.
@@ -85,7 +85,7 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 		"credentials": {"sets": []any{map[string]any{"id": "my_set", "values": []any{map[string]any{"name": "short", "value": "ab1"},
 			map[string]any{"name": "long", "value": "abcdef1235="},
 			map[string]any{"name": "padded", "value": " padded pass "}, map[string]any{"name": "unseen", "value": "zero\u200bwidth"}}}}},
-		"extras": {"maxmindAccount": "123456", "maxmindKey": "MMkey07", "ipinfoToken": "IPtoken12", "top1mToken": "TOPtoken34"},
+		"extras": {"maxmindAccount": "123456", "maxmindKey": "MMkey07", "ipinfoToken": "IPtoken12", "ip2locationToken": "I2token56", "top1mToken": "TOPtoken34"},
 		"ingest": {"proxyUser": "PROXYuser08", "proxyPassword": "PROXYpass09"},
 		"schedule": {"categoryProviders": []any{
 			map[string]any{"id": "one", "title": "One", "feed": "ftp://someuser:pass%20word@h.example/a/b", "username": "", "password": ""},
@@ -116,7 +116,7 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 		{" padded pass ", "[redacted]"},
 		{`a script's zero\u{200B}width`, "a script's [redacted]"},
 		{"123456 and MMkey07, Basic MTIzNDU2Ok1Na2V5MDc=", "[redacted] and [redacted], Basic [redacted]"},
-		{"IPtoken12 and TOPtoken34", "[redacted] and [redacted]"},
+		{"IPtoken12, I2token56 and TOPtoken34", "[redacted], [redacted] and [redacted]"},
 		{"PROXYuser08 PROXYpass09, Basic UFJPWFl1c2VyMDg6UFJPWFlwYXNzMDk=", "[redacted] [redacted], Basic [redacted]"},
 		{"onlyuser, BLsecret06, Basic b25seXVzZXI6QkxzZWNyZXQwNg==", "[redacted], [redacted], Basic [redacted]"},
 	} {

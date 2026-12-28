@@ -95,13 +95,13 @@ if (pfb_geoip_refresh_navigation()) {
 	update_status(" failed.");
 }
 
-$geoip_credential = $pfb['geoip_provider'] === 'ipinfo' ? $pfb['asn_token'] : $pfb['maxmind_key'];
+$geoip_credential = $pfb[PFB_TOKEN_SOURCES[$pfb['geoip_provider']][1] ?? 'maxmind_key'];
 // Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453): its lists stay in use without credentials (issue #291)
 $rendered = pfb_geoip_install_render($pfb['outpostdir'], $pfb['wwwdir']);
 if ($rendered !== NULL) {
 	update_status("\nRebuilding GeoIP tabs..." . ($rendered ? ' done.' : ' failed.'));
 } elseif (empty($geoip_credential)) {
-	update_status("\nGeoIP databases are not pre-installed during installation.\nTo use GeoIP, register for a free account of MaxMind or IPinfo, and enter its credentials in the IP tab.\n\n");
+	update_status("\nGeoIP databases are not pre-installed during installation.\nTo use GeoIP, register for a free account of MaxMind, IPinfo or IP2Location, and enter its credentials in the IP tab.\n\n");
 } else {
 	update_status("\nGeoIP tabs are rebuilt by the next Update.");
 }

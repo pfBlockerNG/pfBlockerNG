@@ -74,6 +74,7 @@ final class IpPagePconfigGatewayReadTest extends TestCase
 			'autorule_suffix'      => 'mirror',
 			'maxmind_key'          => 'mirror-key',
 			'asn_token'            => 'mirror-token',
+			'ip2location_token'    => 'mirror-token',
 		];
 	}
 
@@ -185,9 +186,11 @@ final class IpPagePconfigGatewayReadTest extends TestCase
 		$pconfig = $this->runBlock(self::staleMirror(), [
 			'maxmind_key' => 'stored-secret-key',
 			'asn_token'   => 'stored-secret-token',
+			'ip2location_token' => 'stored-secret-token',
 		]);
 
 		$this->assertSame('', $pconfig['maxmind_key']);
 		$this->assertSame('', $pconfig['asn_token']);
+		$this->assertSame('', $pconfig['ip2location_token']);
 	}
 }

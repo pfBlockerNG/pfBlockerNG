@@ -160,7 +160,13 @@ def test_every_credential_leaf_is_seeded_with_its_own_sentinel_per_node(hp: Modu
     a = hp.node_local_leaves("A")
     b = hp.node_local_leaves("B")
 
-    assert set(hp.CREDENTIAL_SCALARS) == {"maxmind_account", "maxmind_key", "asn_token", "top1m_token"}
+    assert set(hp.CREDENTIAL_SCALARS) == {
+        "maxmind_account",
+        "maxmind_key",
+        "asn_token",
+        "ip2location_token",
+        "top1m_token",
+    }
     for name, path in hp.CREDENTIAL_SCALARS.items():
         assert a[path] == f"PFBHA-A-{name}", f"A's {name} sentinel: {a[path]!r}"
         assert b[path] == f"PFBHA-B-{name}", f"B's {name} sentinel: {b[path]!r}"
@@ -1205,11 +1211,14 @@ def test_row_key_finds_a_row_by_identity_in_a_list_or_a_map_and_fails_loudly_oth
         hp.row_key(rows, "xml", "bl_none")
 
 
-def test_credential_values_cover_the_four_scalars_and_each_providers_username_and_password(hp: ModuleType) -> None:
+def test_credential_values_cover_the_five_scalars_and_each_providers_username_and_password(hp: ModuleType) -> None:
     values = hp.credential_values("A")
 
-    assert len(values) == len(set(values)) == 4 + 2 * len(hp.BLACKLIST_XML)
-    assert {"PFBHA-A-maxmind_account", "PFBHA-A-maxmind_key", "PFBHA-A-asn_token", "PFBHA-A-top1m_token"} <= set(values)
+    assert len(values) == len(set(values)) == 5 + 2 * len(hp.BLACKLIST_XML)
+    assert {"PFBHA-A-maxmind_account", "PFBHA-A-maxmind_key", "PFBHA-A-asn_token", "PFBHA-A-ip2location_token"} <= set(
+        values
+    )
+    assert "PFBHA-A-top1m_token" in values
     for xml in hp.BLACKLIST_XML:
         assert f"PFBHA-A-{xml}_user" in values and f"PFBHA-A-{xml}_pass" in values
     assert not set(values) & set(hp.credential_values("B")), "A's and B's credentials must never coincide"

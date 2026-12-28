@@ -103,7 +103,7 @@ func TestWhoisWithoutADownloadHookLeavesASNDBMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500"})
-	want := []string{"Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."}
+	want := []string{"Database ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page."}
 	if !reflect.DeepEqual(res.ErrorLog, want) {
 		t.Errorf("error log = %q, want %q", res.ErrorLog, want)
 	}
@@ -212,7 +212,7 @@ func TestWhoisTreatsADirectoryAsAMissingASNDB(t *testing.T) {
 	downloads := 0
 	f.EnsureASN = func(context.Context) { downloads++ }
 	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500"})
-	want := []string{"Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."}
+	want := []string{"Database ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page."}
 	if downloads != 1 || !reflect.DeepEqual(res.ErrorLog, want) || !res.Failed || res.Found {
 		t.Errorf("downloads=%d error log=%q Failed=%v Found=%v, want one download, the missing-database error, the entry failed",
 			downloads, res.ErrorLog, res.Failed, res.Found)

@@ -2233,7 +2233,7 @@ function pfb_cfg_registry(): array
 		],
 
 		// issue #3450: IP-page scalars; defaults are the page/save producer defaults.
-		// maxmind_key and asn_token stay write-only on the page (masked, never repopulated).
+		// maxmind_key, asn_token and ip2location_token stay write-only on the page (masked, never repopulated).
 		'ip/ip_placeholder' => [
 			'default'        => '127.1.7.7',
 			'zero_reads_default' => TRUE,
@@ -2242,7 +2242,7 @@ function pfb_cfg_registry(): array
 			'sync'           => 'policy',
 			'no_grandfather' => 'pfblockerng_ip.php and pfblockerng_apply.inc already resolve absence to 127.1.7.7',
 		],
-		// issue #291: where the country data comes from, maxmind or ipinfo (Core's extras.countryProvider)
+		// issue #291: where the country data comes from, maxmind, ipinfo or ip2location (Core's extras.countryProvider)
 		'ip/geoip_provider' => [
 			'default'        => 'maxmind',
 			'zero_reads_default' => TRUE,
@@ -2250,6 +2250,23 @@ function pfb_cfg_registry(): array
 			'write_adapter'  => NULL,
 			'sync'           => 'local',
 			'no_grandfather' => 'new setting; absence is MaxMind, the one source before it',
+		],
+		// and the ASN data, ipinfo or ip2location (extras.asnProvider)
+		'ip/asn_provider' => [
+			'default'        => 'ipinfo',
+			'zero_reads_default' => TRUE,
+			'read_adapter'   => NULL,
+			'write_adapter'  => NULL,
+			'sync'           => 'local',
+			'no_grandfather' => 'new setting; absence is IPinfo, the one source before it',
+		],
+		'ip/ip2location_token' => [
+			'default'        => '',
+			'zero_reads_default' => TRUE,
+			'read_adapter'   => NULL,
+			'write_adapter'  => NULL,
+			'sync'           => 'local',
+			'no_grandfather' => 'new setting; absence is no token',
 		],
 		'ip/maxmind_locale' => [
 			'default'        => 'en',

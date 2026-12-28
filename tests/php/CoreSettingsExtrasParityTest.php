@@ -11,13 +11,13 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #4031: freezes today's PHP behaviour for Core's `extras` projection (the MaxMind account, key, locale and CSV switch, the
- * IPinfo token, the TOP1M provider and its token) as the parity fixture tests/core/fixtures/settings_extras_parity.json;
+ * IPinfo and IP2Location tokens, the TOP1M provider and its token) as the parity fixture tests/core/fixtures/settings_extras_parity.json;
  * go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: `php` is what pfb_global() and the gateway read of it today, `extras` (over the fixture's defaults) is
  *     what the settings adapter's read answers. Where Core and today's PHP differ (a value no page stores) the case says why. A case
  *     without `php` holds an array where a string is stored, which today's readers warn about.
  *   - A refused row is a value Core refuses to read; the adapter's write refuses it too, naming the field.
- * The three secrets travel in clear between the adapter and Core: only Core's API hides them.
+ * The four secrets travel in clear between the adapter and Core: only Core's API hides them.
  */
 #[CoversFunction('pfb_core_settings')]
 #[CoversFunction('pfb_core_settings_backend')]
@@ -122,20 +122,20 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		$doc = self::fixture();
 		$this->assertSame(1, $doc['schema']);
 		$this->assertSame('extras', $doc['projection']);
-		$this->assertSame(['countryProvider', 'maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'top1mProvider', 'top1mToken'],
+		$this->assertSame(['countryProvider', 'asnProvider', 'maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'ip2locationToken', 'top1mProvider', 'top1mToken'],
 			array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
-		foreach (['defaults', 'country-maxmind', 'country-ipinfo', 'country-unknown', 'country-array', 'account-word', 'account-zero', 'account-not-a-word', 'account-array', 'key-word', 'key-not-a-word', 'key-array',
+		foreach (['defaults', 'country-maxmind', 'country-ipinfo', 'country-ip2location', 'asn-ipinfo', 'asn-ip2location', 'asn-maxmind', 'asn-array', 'country-unknown', 'country-array', 'account-word', 'account-zero', 'account-not-a-word', 'account-array', 'key-word', 'key-not-a-word', 'key-array',
 			'locale-en', 'locale-fr', 'locale-pt-BR', 'locale-de', 'locale-ja', 'locale-zh-CN', 'locale-es', 'locale-upper-case', 'locale-unknown', 'locale-path',
 			'locale-array', 'csv-disabled-on', 'ipinfo-token', 'ipinfo-token-symbols', 'ipinfo-token-crlf',
-			'ipinfo-token-nul', 'ipinfo-token-array', 'provider-tranco', 'provider-cisco', 'provider-openpagerank', 'provider-majestic', 'provider-cloudflare',
+			'ipinfo-token-nul', 'ipinfo-token-array', 'ip2location-token', 'ip2location-token-zero', 'ip2location-token-crlf', 'ip2location-token-array', 'provider-tranco', 'provider-cisco', 'provider-openpagerank', 'provider-majestic', 'provider-cloudflare',
 			'provider-legacy-alexa', 'provider-legacy-domcop', 'provider-capitalized', 'provider-array', 'top1m-token', 'top1m-token-crlf', 'top1m-token-array'] as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
-		foreach (['account-dash', 'key-space', 'country-unknown', 'locale-unknown', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
+		foreach (['account-dash', 'key-space', 'country-unknown', 'asn-provider-unknown', 'locale-unknown', 'ip2location-token-line-break', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
 			'top1m-token-carriage-return'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
@@ -154,10 +154,12 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		$pfb = $GLOBALS['pfb'];
 		$seen = [
 			'countryProvider' => static fn(): string => (string) PfbConfig::read('ip/geoip_provider'),
+			'asnProvider' => static fn(): string => (string) PfbConfig::read('ip/asn_provider'),
 			'account'     => static fn(): string => $pfb['maxmind_account'],
 			'key'         => static fn(): string => $pfb['maxmind_key'],
 			'locale'      => static fn(): string => $pfb['maxmind_locale'],
 			'ipinfo'      => static fn(): string => $pfb['asn_token'],
+			'ip2location' => static fn(): string => $pfb['ip2location_token'],
 			'provider'    => static fn(): string => $pfb['dnsbl_top1m_type']->value,
 			'top1mToken'  => static fn(): string => (string) PfbConfig::read('dnsbl/top1m_token'),
 		];
@@ -209,6 +211,9 @@ final class CoreSettingsExtrasParityTest extends TestCase
 	{
 		return [
 			'the country provider'   => ['countryProvider', 'ipinfo', self::IP . '/geoip_provider', 'ipinfo'],
+			'the ASN provider'       => ['asnProvider', 'ip2location', self::IP . '/asn_provider', 'ip2location'],
+			'the IP2Location token'  => ['ip2locationToken', 'i2l-new', self::IP . '/ip2location_token', 'i2l-new'],
+			'the IP2Location token cleared' => ['ip2locationToken', '', self::IP . '/ip2location_token', ''],
 			'the account'            => ['maxmindAccount', '424242', self::IP . '/maxmind_account', '424242'],
 			'the key'                => ['maxmindKey', 'New_Key_9', self::IP . '/maxmind_key', 'New_Key_9'],
 			'the key cleared'        => ['maxmindKey', '', self::IP . '/maxmind_key', ''],
@@ -224,7 +229,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 	#[DataProvider('fields')]
 	public function testAChangedFieldReachesItsKeyAndOnlyIt(string $field, mixed $value, string $path, string $stored): void
 	{
-		config_set_path(self::IP, ['maxmind_account' => '111', 'maxmind_key' => 'Old_Key', 'maxmind_locale' => 'fr', 'asn_token' => 'old-ipi', 'other' => 'kept']);
+		config_set_path(self::IP, ['maxmind_account' => '111', 'maxmind_key' => 'Old_Key', 'maxmind_locale' => 'fr', 'asn_token' => 'old-ipi', 'ip2location_token' => 'old-i2l', 'other' => 'kept']);
 		config_set_path(self::DNSBL . '/top1m_source', 'cisco');
 		config_set_path(self::DNSBL . '/top1m_token', 'old-top1m');
 		$this->configXmlOnDisk();

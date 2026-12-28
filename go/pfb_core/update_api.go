@@ -308,7 +308,7 @@ func withFilePending(get method, stateDir string, st *settings.Store) method {
 }
 
 // withCountryDataAge is GetUpdateFailures with the age of the country data (update.CountryDataOld, issue #5907), while pfBlockerNG is on
-// and has MaxMind access, or uses IPinfo, with or without a token. Data that no check of this Core is recorded for, as 4.0's, is as old as
+// and has MaxMind access, or uses another provider, with or without a token. Data that no check of this Core is recorded for, as 4.0's, is as old as
 // the database in ccDir.
 func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Scheduler, ccDir string, now func() time.Time) method {
 	failures := get.call
@@ -325,9 +325,9 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 		switch {
 		case xerr != nil || ierr != nil || ingest["packageDisabled"] == true:
 			return res, nil
-		case provider != geoip.IPinfo && (text("maxmindAccount") == "" || text("maxmindKey") == ""):
+		case geoip.Provider(provider) == "MaxMind" && (text("maxmindAccount") == "" || text("maxmindKey") == ""):
 			return res, nil
-		case provider == geoip.IPinfo && text("ipinfoToken") == "":
+		case geoip.Provider(provider) != "MaxMind" && text(provider+"Token") == "":
 			stop = "token_missing"
 		case ingest["scheduledWorkDisabled"] == true:
 			stop = "updates_off"

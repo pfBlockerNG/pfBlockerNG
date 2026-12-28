@@ -53,6 +53,7 @@ trait SyncPolicyFixtureTrait
 
 			'ip/enable_rdns',
 			'ip/geoip_provider',
+			'ip/asn_provider',
 			'ip/maxmind_locale',
 			'ip/asn_reporting',
 			'ip/inbound_interface',
@@ -60,6 +61,7 @@ trait SyncPolicyFixtureTrait
 			'ip/maxmind_account',
 			'ip/maxmind_key',
 			'ip/asn_token',
+			'ip/ip2location_token',
 
 			'dns/pfb_dns_dnsbl_migrated',
 			'dns_shared/pfb_dns_doh',
@@ -135,6 +137,7 @@ trait SyncPolicyFixtureTrait
 			'ip/maxmind_account' => '1234567',
 			'ip/maxmind_key'     => 'Xk9mR2vQ7tLp3sWz8nB4cD6fH1jK5gT0aY2uE_mmk',
 			'ip/asn_token'       => 'a1b2c3d4e5f607',
+			'ip/ip2location_token' => 'Zy8xW7vU6tS5rQ4pO3nM2lK1jI0hG9fE',
 			'dnsbl/top1m_token'  => 'eyJhbGciOiJIUzI1NiJ9.cf-top1m.Q3J5cHRv',
 			'crowdsec/api_key'   => 'Hq7-cs_bouncer.KEY~4f1e9a0b2c',
 			'crowdsec/captcha_secret' => '0x4AAAAAAA-captcha_SECRET.9d2e',

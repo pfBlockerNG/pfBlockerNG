@@ -136,6 +136,7 @@ _ARRAY_FIELD_CASES: list[tuple[str, str]] = [
     ("/pfblockerng/pfblockerng_sync.php", "varsynctimeout"),  # pfb_filter NUM (pre-loop)
     ("/pfblockerng/pfblockerng_ip.php", "enable_dup"),  # pfb_filter ON_OFF
     ("/pfblockerng/pfblockerng_ip.php", "asn_token"),  # pfb_filter WORD
+    ("/pfblockerng/pfblockerng_ip.php", "ip2location_token"),
     # issue #1777: ip.php's own ingress guard, on the two ADR-40 fields whose
     # sinks sit below the #1723 sanitize loops -- array_key_exists() (a fatal
     # TypeError on an array) and a (string) cast.

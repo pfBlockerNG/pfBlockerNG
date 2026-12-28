@@ -86,8 +86,10 @@ func TestTheFilesOfTheFormerCountrySourceAreRemoved(t *testing.T) {
 		gone     []string
 	}{
 		{"ipinfo", []string{generation, "..GeoLite2-Country.tar.gz.lock", ".GeoLite2-Country.tar.gz", "GeoLite2-Country.tar.gz", "GeoLite2-Country.tar.gz.orig", "COPYRIGHT.txt", "GeoLite2-Country-Blocks-IPv4.csv",
-			"GeoLite2-Country-Locations-en.csv", "GeoLite2-Country.mmdb", "LICENSE.txt"}},
-		{"maxmind", []string{"ipinfo_lite.mmdb", "ipinfo_lite.mmdb.raw"}},
+			"GeoLite2-Country-Locations-en.csv", "GeoLite2-Country.mmdb", "LICENSE.txt", "ip2location_lite.mmdb", "ip2location_lite.mmdb.raw"}},
+		{"ip2location", []string{generation, "..GeoLite2-Country.tar.gz.lock", ".GeoLite2-Country.tar.gz", "GeoLite2-Country.tar.gz", "GeoLite2-Country.tar.gz.orig", "COPYRIGHT.txt", "GeoLite2-Country-Blocks-IPv4.csv",
+			"GeoLite2-Country-Locations-en.csv", "GeoLite2-Country.mmdb", "LICENSE.txt", "ipinfo_lite.mmdb", "ipinfo_lite.mmdb.raw"}},
+		{"maxmind", []string{"ipinfo_lite.mmdb", "ipinfo_lite.mmdb.raw", "ip2location_lite.mmdb", "ip2location_lite.mmdb.raw"}},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			share := t.TempDir()
@@ -97,7 +99,7 @@ func TestTheFilesOfTheFormerCountrySourceAreRemoved(t *testing.T) {
 				}
 			}
 			for _, name := range []string{generation + "/GeoLite2-Country.mmdb", "..GeoLite2-Country.tar.gz.lock", "GeoLite2-Country.tar.gz", "GeoLite2-Country.tar.gz.orig", "GeoLite2-Country-Blocks-IPv4.csv",
-				"GeoLite2-Country-Locations-en.csv", "ipinfo_lite.mmdb", "ipinfo_lite.mmdb.raw", "asn.mmdb", "cc/US_v4.txt", "NOTES.txt"} {
+				"GeoLite2-Country-Locations-en.csv", "ipinfo_lite.mmdb", "ipinfo_lite.mmdb.raw", "ip2location_lite.mmdb", "ip2location_lite.mmdb.raw", "asn.mmdb", "cc/US_v4.txt", "NOTES.txt"} {
 				if err := os.WriteFile(filepath.Join(share, name), nil, 0o644); err != nil {
 					t.Fatal(err)
 				}

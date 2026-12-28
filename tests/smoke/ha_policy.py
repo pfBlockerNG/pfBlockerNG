@@ -81,11 +81,12 @@ NEW_FEED_DEFAULTS = {"srcint": ""}
 NEW_GROUP_DEFAULTS = {"agateway_in": "default", "agateway_out": "default"}
 BLACKLIST_CREDENTIAL_LEAVES = ("username", "password")
 
-# The four scalar credential leaves (settings sections); the other two are every Blacklist item's username/password.
+# The five scalar credential leaves (settings sections); the other two are every Blacklist item's username/password.
 CREDENTIAL_SCALARS = {
     "maxmind_account": f"{IP}/maxmind_account",
     "maxmind_key": f"{IP}/maxmind_key",
     "asn_token": f"{IP}/asn_token",
+    "ip2location_token": f"{IP}/ip2location_token",
     "top1m_token": f"{DNSBL}/top1m_token",
 }
 

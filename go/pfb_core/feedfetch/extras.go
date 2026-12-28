@@ -1,12 +1,14 @@
 package feedfetch
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,12 +32,13 @@ const extrasTimeout = 600 * time.Second
 
 // Extra is one row of the Extras table (pfblockerng.php:166-256).
 type Extra struct {
-	Kind     string // asn, blacklist, geoip or top1m
-	URL      string // one of IPinfo's ends in "token=": the token is appended, encoded
-	Dir      string // the folder: the GeoIP share or the database folder
-	Download string // the download's file name in Dir (file_dwn)
-	File     string // the published file's name in Dir
-	Provider string // top1m: the provider (PfbTop1mSource), which also names its row shape; blacklist: the provider's id
+	Kind        string // asn, blacklist, geoip or top1m
+	URL         string // one that ends in "token=" (IPinfo, IP2Location): the token is appended, encoded
+	Dir         string // the folder: the GeoIP share or the database folder
+	Download    string // the download's file name in Dir (file_dwn)
+	File        string // the published file's name in Dir
+	Provider    string // top1m: the provider (PfbTop1mSource), which also names its row shape; blacklist: the provider's id
+	IP2Location bool   // the row is IP2Location's: it takes that token, and its database comes in a zip archive
 	// A blacklist row: the provider's title, which names it in the report, and any credentials of its own.
 	Name, Username, Password string
 }
@@ -44,7 +47,8 @@ type Extra struct {
 type ExtrasConfig struct {
 	DBDir                      string // where the update markers go ($pfb['dbdir'])
 	MaxMindAccount, MaxMindKey string
-	ASNToken                   string
+	ASNToken                   string // IPinfo's
+	IP2LocationToken           string
 	Top1MToken                 string        // Cloudflare Radar's Bearer token
 	Timeout                    time.Duration // per transfer; zero is the verbs' 600 s
 	// ASNTable makes the ASN table (geoip.ASNTable) of the database db that an asn row downloaded, before the row publishes it; false
@@ -104,8 +108,8 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 			}
 			res.Report += "\t" + x.Name + " ... " + outcome + "\n"
 		default:
-			if x.ipinfo() {
-				req.URL += rawURLEncode(cfg.ASNToken)
+			if x.byToken() {
+				req.URL += rawURLEncode(cfg.token(x))
 			} else if x.Kind == "geoip" {
 				req.Username, req.Password = cfg.MaxMindAccount, cfg.MaxMindKey
 			}
@@ -128,8 +132,16 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 	return res
 }
 
-// ipinfo tells a row of IPinfo's, which serves a database as it is and takes the token in the address.
-func (x Extra) ipinfo() bool { return strings.HasSuffix(x.URL, "token=") }
+// byToken tells a row of IPinfo's or IP2Location's, which take the token in the address.
+func (x Extra) byToken() bool { return strings.HasSuffix(x.URL, "token=") }
+
+// token is the token of a row byToken tells.
+func (cfg ExtrasConfig) token(x Extra) string {
+	if x.IP2Location {
+		return cfg.IP2LocationToken
+	}
+	return cfg.ASNToken
+}
 
 // refused is a refusal at stage, as pfb_validate_log() records one ("stage=<stage> reason=<reason> detected=<detected>").
 func refused(stage, reason, detected string) Result {
@@ -141,13 +153,13 @@ var accepted = Result{OK: true}
 
 // redact is what a refused row may carry: every secret of the run and row, raw, as it travels in a URL or in the Basic
 // authorization it makes, gone, the longest form first. A secret under six bytes stays as plain text, where it would
-// collide with reason text too often; its Basic authorization, eight bytes or more, still goes, and in the URL of an IPinfo
-// row the token goes whatever its length. A URL shows as the row has it: a key typed into it is no known secret (#5492).
+// collide with reason text too often; its Basic authorization, eight bytes or more, still goes, and in the URL of a row
+// that takes one the token goes whatever its length. A URL shows as the row has it: a key typed into it is no known secret (#5492).
 func (cfg ExtrasConfig) redact(s string, x Extra) string {
-	if x.ipinfo() && cfg.ASNToken != "" {
-		s = strings.ReplaceAll(s, x.URL+rawURLEncode(cfg.ASNToken), x.URL+"[redacted]")
+	if token := cfg.token(x); x.byToken() && token != "" {
+		s = strings.ReplaceAll(s, x.URL+rawURLEncode(token), x.URL+"[redacted]")
 	}
-	forms := slices.Concat(output.SecretForms(cfg.MaxMindAccount, cfg.MaxMindKey), output.SecretForms("", cfg.ASNToken),
+	forms := slices.Concat(output.SecretForms(cfg.MaxMindAccount, cfg.MaxMindKey), output.SecretForms("", cfg.ASNToken), output.SecretForms("", cfg.IP2LocationToken),
 		output.SecretForms("", cfg.Top1MToken), output.SecretForms(x.Username, x.Password))
 	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
 	for _, form := range forms {
@@ -212,6 +224,9 @@ var extrasExtraction = map[string]string{
 	"blacklist":  "blacklist extraction failed (tar exit %d)",
 }
 
+// maxAnswer bounds what a provider says in the log detail.
+const maxAnswer = 256
+
 // maxMemberDetail bounds a refused member name in the log detail.
 const maxMemberDetail = 128
 
@@ -267,14 +282,19 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		return transferRefused(t.status)
 	}
 
-	mime, detected, ok := f.extraVerdict(ctx, raw, src.host)
+	if x.IP2Location {
+		if r := f.unzipDatabase(ctx, x, raw); r != nil {
+			return *r
+		}
+	}
+	mime, detected, ok := f.extraVerdict(ctx, raw, src.host, x.IP2Location)
 	if !ok {
 		return refused("mime", "mime_not_allowed", detected)
 	}
 	// A type the row cannot publish is refused before the update marker: any archive but a tar.gz or a tar from MaxMind, and any at all from
-	// IPinfo, which serves the database itself.
+	// IPinfo, which serves the database itself. One of IP2Location's was unpacked above.
 	archive := mime == mimeGzip || mime == mimeTar
-	if mime == mimeBzip2 || mime == mimeZip || archive && x.ipinfo() {
+	if mime == mimeBzip2 || mime == mimeZip || archive && x.byToken() {
 		return refused("extract", "archive_not_publishable", mime)
 	}
 	// A row takes a MaxMind DB and nothing else: a text page is not one (owner, #4058).
@@ -293,7 +313,7 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 			return refused("structural", "probe_failed", mime+" "+filepath.Base(raw))
 		}
 	}
-	if x.Kind == "geoip" && x.ipinfo() {
+	if x.Kind == "geoip" && x.byToken() {
 		os.WriteFile(filepath.Join(x.Dir, GeoIPUnconverted), nil, 0o644) // as mergeIntoDir leaves it
 		return f.publishGeoIP(ctx, mime, raw, x.Dir, target)
 	}
@@ -309,13 +329,54 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	return publishASN(ctx, cfg, raw, target)
 }
 
-// extraVerdict is pfb_filter(FILE_MIME) with its host exception: an octet stream from ipinfo.io (the binary asn.mmdb)
-// is taken for text/plain before any structural recovery.
-func (f *Fetcher) extraVerdict(ctx context.Context, raw, host string) (mime, detected string, ok bool) {
+// unzipDatabase replaces raw, what IP2Location served for x, with the database in that archive. IP2Location answers with status 200 and a text
+// when it serves none: "NO PERMISSION" for a token it does not know, which is refused as a 401.
+func (f *Fetcher) unzipDatabase(ctx context.Context, x Extra, raw string) *Result {
+	refuse := func(r Result) *Result { return &r }
+	in, err := os.Open(raw)
+	if err != nil {
+		return refuse(refused("structural", "probe_failed", filepath.Base(raw)))
+	}
+	defer in.Close()
+	b := head(in)
+	if mime := classify(b); mime == mimeText || mime == mimeHTML {
+		text := output.OneLine(strings.TrimSpace(string(b)), maxAnswer)
+		if strings.HasPrefix(text, "NO PERMISSION") {
+			r := transferRefused(http.StatusUnauthorized)
+			r.Detected = text
+			return &r
+		}
+		return refuse(refused("structural", "not_a_maxmind_db", text))
+	}
+	if f.extractShort(raw, x.Dir) {
+		return refuse(refused("size", "staging_space_low", filepath.Base(raw)))
+	}
+	archive, err := openZip(in)
+	if err != nil {
+		return refuse(refused("structural", "probe_failed", filepath.Base(raw)))
+	}
+	at := slices.IndexFunc(archive.File, func(m *zip.File) bool { return m.Mode().IsRegular() && isDatabase(strings.ToLower(m.Name)) })
+	if at < 0 {
+		return refuse(extractRefused(x.Kind, errNoDatabase, filepath.Base(raw)))
+	}
+	os.Remove(raw) // in stays open
+	out, err := os.OpenFile(raw, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err == nil {
+		err = errors.Join(copyZipMember(ctx, archive.File[at], &capWriter{w: out, left: f.ceiling()}), out.Close())
+	}
+	if err != nil {
+		return refuse(extractRefused(mimeZip, err, filepath.Base(raw)))
+	}
+	return nil
+}
+
+// extraVerdict is pfb_filter(FILE_MIME) with its host exception: an octet stream from ipinfo.io (the binary asn.mmdb), or one
+// that Core unpacked, is taken for text/plain before any structural recovery.
+func (f *Fetcher) extraVerdict(ctx context.Context, raw, host string, unpacked bool) (mime, detected string, ok bool) {
 	if h, err := os.Open(raw); err == nil {
 		served := classify(head(h))
 		h.Close()
-		if served == mimeOctet && host == "ipinfo.io" {
+		if served == mimeOctet && (unpacked || host == "ipinfo.io") {
 			return mimeText, "", true
 		}
 	}

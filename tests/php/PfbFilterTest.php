@@ -279,6 +279,7 @@ final class PfbFilterTest extends TestCase
 			$cases = [
 				'maxmind_key' => 'REJECTED-MAXMIND-KEY-should-never-be-logged!!!',
 				'asn_token' => 'REJECTED-ASN-TOKEN-should-never-be-logged!!!',
+				'ip2location_token' => 'REJECTED-IP2LOCATION-TOKEN-should-never-be-logged!!!',
 			];
 			foreach ($cases as $reference => $secret) {
 				file_put_contents($errlog, '');

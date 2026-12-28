@@ -2237,8 +2237,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 
 		// Exceptions: parsed feed-line volume, plus write-only credentials whose rejected
 		// values must never be logged: top1m_token (ADR-59), maxmind_key (#924),
-		// and asn_token (#2922).
-		if (in_array($reference, array('DNSBL_Download', 'top1m_token', 'maxmind_key', 'asn_token'))) {
+		// asn_token (#2922) and ip2location_token (#291).
+		if (in_array($reference, array('DNSBL_Download', 'top1m_token', 'maxmind_key', 'asn_token', 'ip2location_token'))) {
 			//
 		} else {
 			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($input) . " ]", 6);
@@ -3045,6 +3045,9 @@ function pfb_maxmind_credential_notice(string $maxmind_key, string $maxmind_acco
 	return "MaxMind now requires {$need}! Review the IP tab for more information.";
 }
 
+/** The sources of country and ASN data that ask for a token (issue #291), by the value of the two settings that choose one: the name, and the setting that holds the token. */
+const PFB_TOKEN_SOURCES = ['ipinfo' => ['IPinfo', 'asn_token'], 'ip2location' => ['IP2Location', 'ip2location_token']];
+
 /**
  * What the chosen source of the country data (issue #291) needs and does not have, or '' when it can be used.
  *
@@ -3052,26 +3055,37 @@ function pfb_maxmind_credential_notice(string $maxmind_key, string $maxmind_acco
  */
 function pfb_country_credential_notice(?array $ip = NULL): string {
 	$ip ??= $GLOBALS['pfb'];
-	if ($ip['geoip_provider'] !== 'ipinfo') {
+	$source = PFB_TOKEN_SOURCES[$ip['geoip_provider']] ?? NULL;
+	if ($source === NULL) {
 		return pfb_maxmind_credential_notice((string) ($ip['maxmind_key'] ?? ''), (string) ($ip['maxmind_account'] ?? ''));
 	}
-	return empty($ip['asn_token']) ? 'IPinfo requires a token! Review the IP tab for more information.' : '';
+	return empty($ip[$source[1]]) ? "{$source[0]} requires a token! Review the IP tab for more information." : '';
 }
 
-/** The credits that the licenses of the country data ask for, as HTML: of both, as lists of the former source stay in use after a change. */
+/** The credits that the licenses of the country data ask for, as HTML: of every source, as lists of the former one stay in use after a change. */
 function pfb_country_credit(): string {
-	$link = static fn(string $url, string $name): string => "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$url}\">{$name}</a>";
-	return pfb_text_html('ip.attribution.maxmind', [], ['link' => $link('https://www.maxmind.com', 'MaxMind Inc.')]) . '<br />'
-		. pfb_text_html('ip.attribution.ipinfo', [], ['link' => $link('https://ipinfo.io', 'IPinfo')]);
+	return pfb_text_html('ip.attribution.maxmind', [], ['link' => pfb_credit_link('https://www.maxmind.com', 'MaxMind Inc.')]) . '<br />'
+		. pfb_text_html('ip.attribution.ipinfo', [], ['link' => pfb_credit_link('https://ipinfo.io', 'IPinfo')]) . '<br />'
+		. pfb_text_html('ip.attribution.ip2location', [], ['link' => pfb_credit_link('https://www.ip2location.com', pfb_text('ip.attribution.ip2location.link'))]);
+}
+
+/** Those of the ASN data. */
+function pfb_asn_credit(): string {
+	return pfb_text_html('ip.attribution.asn', [], ['link' => pfb_credit_link('https://ipinfo.io', 'IPinfo')]) . '<br />'
+		. pfb_text_html('ip.attribution.asn_ip2location', [], ['link' => pfb_credit_link('https://www.ip2location.com', pfb_text('ip.attribution.asn_ip2location.link'))]);
+}
+
+function pfb_credit_link(string $url, string $text): string {
+	return "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$url}\">" . htmlspecialchars($text) . '</a>';
 }
 
 /**
- * The country selections in use that IPinfo has no network for, by alias: its data has no represented country (XX_rep), no proxy (A1) and
- * no satellite provider (A2), and so no Proxy_and_Satellite.
+ * The country selections in use that a source beside MaxMind has no network for, by alias: their data has no represented country (XX_rep),
+ * no proxy (A1) and no satellite provider (A2), and so no Proxy_and_Satellite, and that of IP2Location no Kosovo (XK).
  *
  * @return array<string, list<string>>
  */
-function pfb_ipinfo_empty_selections(): array {
+function pfb_country_empty_selections(): array {
 	$codes = [];
 	foreach (pfb_core_geoip_groups() as $group) {
 		if ($group['action'] !== 'Disabled') {
@@ -3087,7 +3101,7 @@ function pfb_ipinfo_empty_selections(): array {
 			}
 		}
 	}
-	return array_filter(array_map(static fn(array $of): array => array_values(preg_grep('/^(?:A[12](?:_|$)|Proxy_and_Satellite$)|_rep$/D', $of)), $codes));
+	return array_filter(array_map(static fn(array $of): array => array_values(preg_grep('/^(?:A[12](?:_|$)|(?:Proxy_and_Satellite|XK)$)|_rep$/D', $of)), $codes));
 }
 
 /** What the administrator is to know before the source of the country data is changed, as HTML for the help of that choice. */
@@ -3100,28 +3114,34 @@ function pfb_country_provider_help(): string {
 			'limit' => number_format($limit)]) . '</p>';
 	}
 	$empty = '';
-	foreach (pfb_ipinfo_empty_selections() as $alias => $codes) {
+	foreach (pfb_country_empty_selections() as $alias => $codes) {
 		$empty .= '<li>' . htmlspecialchars("{$alias}: " . implode(', ', $codes)) . '</li>';
 	}
 	return $html . ($empty === '' ? '' : '<p>' . pfb_text_html('ip.geoip_provider.help.empty') . "</p><ul>{$empty}</ul>");
 }
 
 /**
- * What the IP page says after a save that changed the source of the country data or its language, or left IPinfo chosen without its token.
+ * What the IP page says after a save that changed the source of the country data, its language or the source of the ASN data, or left a source
+ * of the country data chosen without its token.
  *
  * @param array<string, mixed> $was the settings before it
  * @param array<string, mixed> $now those it stored
  */
 function pfb_country_saved_message(array $was, array $now): string {
 	$source = $now['geoip_provider'] !== $was['geoip_provider'];
-	$ipinfo = $now['geoip_provider'] === 'ipinfo';
-	$locale = !$ipinfo && $now['maxmind_locale'] !== $was['maxmind_locale'];	// IPinfo's names are English
-	return match (TRUE) {
-		($source || $ipinfo || $locale) && pfb_country_credential_notice($now) !== '' => pfb_text('ip.geoip_provider.credentials_missing'),
-		$source                                                                       => pfb_text('ip.geoip_provider.changed'),
-		$locale                                                                       => pfb_text('ip.maxmind_locale.changed'),
-		default                                                                       => '',
+	$token = isset(PFB_TOKEN_SOURCES[$now['geoip_provider']]);
+	$locale = !$token && $now['maxmind_locale'] !== $was['maxmind_locale'];	// the names of the other sources are English
+	$country = match (TRUE) {
+		($source || $token || $locale) && pfb_country_credential_notice($now) !== '' => pfb_text('ip.geoip_provider.credentials_missing'),
+		$source                                                                      => pfb_text('ip.geoip_provider.changed'),
+		$locale                                                                      => pfb_text('ip.maxmind_locale.changed'),
+		default                                                                      => '',
 	};
+	$asn = '';
+	if ($now['asn_provider'] !== $was['asn_provider']) {
+		$asn = pfb_text(empty($now[PFB_TOKEN_SOURCES[$now['asn_provider']][1]]) ? 'ip.asn_provider.credentials_missing' : 'ip.asn_provider.changed');
+	}
+	return trim("{$country} {$asn}");
 }
 
 
@@ -3380,10 +3400,12 @@ function pfb_global() {
 	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Enable Suppression (default on, issue #1907)
 	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global Suppression CIDR Limit, IPv4 (issue #3413)
 	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global Suppression CIDR Limit, IPv6
-	$pfb['geoip_provider']	= PfbConfig::read('ip/geoip_provider');	// Source of the country data: maxmind or ipinfo
+	$pfb['geoip_provider']	= PfbConfig::read('ip/geoip_provider');	// Source of the country data: maxmind, ipinfo or ip2location
 	$pfb['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');	// MaxMind Localized Language setting
 	$pfb['asn_reporting']	= PfbConfig::read('ip/asn_reporting');	// ASN Reporting
-	$pfb['asn_token']	= PfbConfig::read('ip/asn_token');	// ASN Token (IPinfo)
+	$pfb['asn_provider']	= PfbConfig::read('ip/asn_provider');	// Source of the ASN data: ipinfo or ip2location
+	$pfb['asn_token']	= PfbConfig::read('ip/asn_token');	// Token of IPinfo
+	$pfb['ip2location_token'] = PfbConfig::read('ip/ip2location_token');
 
 	$pfb['maxmind_account']	= pfb_filter(PfbConfig::read('ip/maxmind_account'), PFB_FILTER_WORD, 'pfb_global')	?: '';		// Maxmind Account ID
 	$pfb['maxmind_key']	= pfb_filter(PfbConfig::read('ip/maxmind_key'), PFB_FILTER_WORD, 'maxmind_key')		?: '';		// Maxmind License Key (issue #924: log-safe reference -- a rejected key is never logged on this consumer path either)
@@ -4193,8 +4215,8 @@ function pfb_maxmind_version(): string {
 	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
 	$data = is_string($data) ? $data : '';
-	$ipinfo = $data === '' ? ($GLOBALS['pfb']['geoip_provider'] ?? '') === 'ipinfo' : str_starts_with($data, 'IPinfo');
-	return ($ipinfo ? 'IPinfo: ' : 'MaxMind: ') . (preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '');
+	$source = $data === '' ? PFB_TOKEN_SOURCES[$GLOBALS['pfb']['geoip_provider'] ?? ''][0] ?? 'MaxMind' : (preg_match('/^(IPinfo|IP2Location) /', $data, $m) === 1 ? $m[1] : 'MaxMind');
+	return "{$source}: " . (preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '');
 }
 
 /** The first ASN table lines holding $term, ignoring case (issue #4453: searched by Core), or none when Core does not answer. */
@@ -5092,9 +5114,9 @@ function pfb_core_table_projections(): array {
 }
 
 /**
- * Core's `extras` fields (issue #4031), a table as pfb_core_policy_ip_fields() describes one: the source of the country data (MaxMind for any but `ipinfo`), the MaxMind account and key as pfb_global()
- * filters them (a word, not `0`), the locale the IP page offers (`en` for any other), the IPinfo and TOP1M tokens when they hold no control
- * character, the TOP1M source as its gateway adapter reads it. The key and the two tokens are secrets: Core's API hides them, not this read.
+ * Core's `extras` fields (issue #4031), a table as pfb_core_policy_ip_fields() describes one: the sources of the country data (MaxMind for an unknown one) and of the ASN data (IPinfo for one), the MaxMind account and key as pfb_global()
+ * filters them (a word, not `0`), the locale the IP page offers (`en` for any other), the IPinfo, IP2Location and TOP1M tokens when they hold no control
+ * character, the TOP1M source as its gateway adapter reads it. The key and the three tokens are secrets: Core's API hides them, not this read.
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -5103,11 +5125,13 @@ function pfb_core_extras_fields(): array {
 	$token = static fn(string $v): bool => preg_match('/^[^\p{C}]+$/Du', $v) === 1;
 	$same = static fn(array $tokens): array => array_combine($tokens, $tokens);
 	return [
-		'countryProvider'    => ['ip/geoip_provider', 'enum', $same(['maxmind', 'ipinfo'])],
+		'countryProvider'    => ['ip/geoip_provider', 'enum', $same(['maxmind', 'ipinfo', 'ip2location'])],
+		'asnProvider'        => ['ip/asn_provider', 'enum', $same(['ipinfo', 'ip2location'])],
 		'maxmindAccount'     => ['ip/maxmind_account', 'value', $word],
 		'maxmindKey'         => ['ip/maxmind_key', 'value', $word],
 		'maxmindLocale'      => ['ip/maxmind_locale', 'enum', $same(['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es'])],
-		'ipinfoToken'        => ['ip/asn_token', 'value', static fn(string $v): bool => $v !== '0' && $token($v)],	// the registry reads a stored 0 as none
+		'ipinfoToken'        => ['ip/asn_token', 'value', $source = static fn(string $v): bool => $v !== '0' && $token($v)],	// the registry reads a stored 0 as none
+		'ip2locationToken'   => ['ip/ip2location_token', 'value', $source],
 		'top1mProvider'      => ['dnsbl/top1m_source', 'adapted', $same(array_column(PfbTop1mSource::cases(), 'value'))],
 		'top1mToken'         => ['dnsbl/top1m_token', 'value', $token],
 	];
@@ -6508,11 +6532,12 @@ function pfb_core_credentials_settings(): array {
  * @return array<string, bool|string>
  */
 function pfb_core_events_settings(): array {
+	$ip = PfbConfig::readSection(PFB_SECTIONS['ip']);
 	return [
 		'syslog'   => PfbConfig::read('gen/log_syslog') === PfbToggle::On,
 		'rdns'     => pfb_resolve_enabled(),
 		'asn'      => PfbConfig::read('ip/asn_reporting') !== 'disabled'
-		    || !empty(PfbConfig::readSection(PFB_SECTIONS['ip'])['asn_token']),
+		    || !empty($ip[($ip['asn_provider'] ?? '') === 'ip2location' ? 'ip2location_token' : 'asn_token']),
 		'etHeader' => trim((string) config_get_path(PFB_SECTIONS['rep'] . '/et_header', '')),
 	];
 }
@@ -18495,7 +18520,7 @@ function pfb_feeds_catalog_notice(callable $call): void {
 
 /**
  * The notices about the country data that Core's failures call for: that it is old (issue #5907), one for each date and reason, and which
- * aliases IPinfo's data leaves empty (issue #291). The reason updates_off has no text: the file that sets it stops the maintenance that
+ * aliases the data of a source beside MaxMind leaves empty (issue #291). The reason updates_off has no text: the file that sets it stops the maintenance that
  * calls this too.
  */
 function pfb_country_data_notice(callable $call): void {
@@ -18507,32 +18532,38 @@ function pfb_country_data_notice(callable $call): void {
 	}
 	$text = '';
 	$empty = [];
-	$ipinfo = FALSE;
+	$old_of = $empty_of = '';
 	foreach ($failures as $failure) {
 		$code = $failure['code'] ?? '';
 		if ($code === 'country_set_empty') {
+			$empty_of = $failure['params']['provider'] ?? '';
 			$empty[] = 'pfB_' . ($failure['group'] ?? '') . (str_ends_with((string) ($failure['resource'] ?? ''), '/ipv6') ? '_v6' : '_v4');
 		} elseif ($code === 'country_data_old') {
 			$reason = $failure['params']['reason'] ?? '';
-			$ipinfo = ($failure['params']['provider'] ?? '') === 'ipinfo';
+			$source = PFB_TOKEN_SOURCES[$failure['params']['provider'] ?? ''][0] ?? NULL;	// NULL: MaxMind
+			$old_of = $source === NULL ? '' : $failure['params']['provider'];
 			$refused = $reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE);
 			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data has not been updated since %s.'), date('Y-m-d', (int) ($failure['since'] ?? 0)))
-				. ($ipinfo ? ' ' : ' ' . gettext('MaxMind requires current data.') . ' ') . match (TRUE) {
-				$reason === 'token_missing' => gettext('IPinfo needs a token: enter it in Firewall > pfBlockerNG > IP.'),
-				$refused && $ipinfo => gettext('IPinfo refused the token: correct it in Firewall > pfBlockerNG > IP.'),
+				. ($source !== NULL ? ' ' : ' ' . gettext('MaxMind requires current data.') . ' ') . match (TRUE) {
+				$reason === 'token_missing' => sprintf(gettext('%s needs a token: enter it in Firewall > pfBlockerNG > IP.'), $source),
+				$refused && $source !== NULL => sprintf(gettext('%s refused the token: correct it in Firewall > pfBlockerNG > IP.'), $source),
 				$refused => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
 				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
-				$ipinfo => gettext('No download from IPinfo has succeeded since: see Firewall > pfBlockerNG > Logs.'),
-				default => gettext('No download from MaxMind has succeeded since: see Firewall > pfBlockerNG > Logs.'),
+				default => sprintf(gettext('No download from %s has succeeded since: see Firewall > pfBlockerNG > Logs.'), $source ?? 'MaxMind'),
 			};
 		}
 	}
-	// What was told of the other provider is forgotten, and its notice closes.
-	foreach ([$ipinfo ? '' : '_ipinfo' => '', $ipinfo ? '_ipinfo' : '' => $text] as $of => $says) {
-		pfb_notice_once($says, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', "{$pfb['outpostdir']}/country_data{$of}.notified");
+	// What was told of the other providers is forgotten, and its notice closes.
+	$told = static fn(string $of): string => "{$pfb['outpostdir']}/country_data" . ($of === '' ? '' : "_{$of}") . '.notified';
+	foreach (array_diff(['', ...array_keys(PFB_TOKEN_SOURCES)], [$old_of]) as $of) {
+		pfb_notice_once('', 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', $told($of));
 	}
-	pfb_notice_once($empty === [] ? '' : sprintf(gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IPinfo has no network for the countries they select: %s. '
-		. 'IPinfo does not know represented countries, proxies and satellite providers.'), implode(', ', $empty)),
+	pfb_notice_once($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', $told($old_of));
+	pfb_notice_once($empty === [] ? '' : sprintf($empty_of === 'ip2location'
+		? gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IP2Location has no network for the countries they select: %s. '
+			. 'IP2Location does not know represented countries, proxies, satellite providers and Kosovo.')
+		: gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IPinfo has no network for the countries they select: %s. '
+			. 'IPinfo does not know represented countries, proxies and satellite providers.'), implode(', ', $empty)),
 		'pfBlockerNG GeoIP aliases', '/pfblockerng/pfblockerng_category.php?type=geoip', "{$pfb['outpostdir']}/country_empty.notified", TRUE);
 }
 
@@ -20512,9 +20543,9 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 
 /*
  * Facts about received policy that cannot take effect on this node, read from the state the apply pass
- * just used. Names and flags only, never a credential, VIP address or interface.
+ * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
- * @return array{vip_disabled: bool, maxmind_missing: list<string>, geoip_token_missing: bool, asn_token_missing: bool, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, vip_conflict: list<string>}
+ * @return array{vip_disabled: bool, maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, vip_conflict: list<string>}
  */
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
@@ -20556,9 +20587,12 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		}
 	}
 
-	$ipinfo = ($pfb['geoip_provider'] ?? '') === 'ipinfo';
+	$token_missing = static function (string $kind, string $provider) use ($kinds, $pfb): string {
+		[$name, $token] = PFB_TOKEN_SOURCES[$provider] ?? ['', ''];
+		return isset($kinds[$kind]) && empty($pfb[$token]) ? $name : '';
+	};
 	$maxmind_missing = array();
-	if (isset($kinds['country']) && !$ipinfo) {
+	if (isset($kinds['country']) && !isset(PFB_TOKEN_SOURCES[$pfb['geoip_provider'] ?? ''])) {
 		if (($pfb['maxmind_key'] ?? '') === '') {
 			$maxmind_missing[] = 'license key';
 		}
@@ -20579,8 +20613,8 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
-		'geoip_token_missing' => isset($kinds['country']) && $ipinfo && empty($pfb['asn_token']),
-		'asn_token_missing'   => isset($kinds['asn']) && empty($pfb['asn_token']),
+		'geoip_token_missing' => $token_missing('country', $pfb['geoip_provider'] ?? ''),
+		'asn_token_missing'   => $token_missing('asn', $pfb['asn_provider'] ?? ''),
 		'top1m_token_missing' => ($pfb['dnsbl_top1m'] ?? NULL) === PfbToggle::On
 					&& is_array(pfb_top1m_active_provider()['auth'] ?? NULL)
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
@@ -20602,10 +20636,10 @@ function pfb_sync_effective_findings(array $facts): array {
 		$findings[] = "MaxMind: {$field} missing";
 	}
 	if (!empty($facts['geoip_token_missing'])) {
-		$findings[] = 'GeoIP: IPinfo token missing';
+		$findings[] = "GeoIP: {$facts['geoip_token_missing']} token missing";
 	}
 	if (!empty($facts['asn_token_missing'])) {
-		$findings[] = 'ASN: IPinfo token missing';
+		$findings[] = "ASN: {$facts['asn_token_missing']} token missing";
 	}
 	if (!empty($facts['top1m_token_missing'])) {
 		$findings[] = 'TOP1M: provider token missing';

@@ -343,7 +343,7 @@ type foreignMember string
 func (m foreignMember) Error() string { return "archive member MaxMind does not ship: " + string(m) }
 
 // maxMindMembers refuses an extraction (err already nil) whose top level holds anything but plain files under MaxMind's
-// names, or that has no database among them (owner, #4058). The share also holds IPinfo's ASN database and other downloads' scratch and change-check files, so a foreign
+// names, or that has no database among them (owner, #4058). The share also holds the ASN database and other downloads' scratch and change-check files, so a foreign
 // name, or a folder at any name, would replace or block them.
 func maxMindMembers(dir string, err error) error {
 	if err != nil {
@@ -371,9 +371,14 @@ func maxMindMembers(dir string, err error) error {
 // RemoveFormerCountrySource removes the databases in the share that are not of the settings' provider: once the lists were made from that
 // one's, nothing reads the others (issue #291).
 func (s ExtrasSettings) RemoveFormerCountrySource(share string) {
-	if !s.countryRow().ipinfo() {
-		os.Remove(filepath.Join(share, "ipinfo_lite.mmdb"))
-		os.Remove(filepath.Join(share, "ipinfo_lite.mmdb.raw")) // of a download that was killed
+	row := s.countryRow()
+	for _, lite := range []string{"ipinfo_lite.mmdb", "ip2location_lite.mmdb"} {
+		if lite != row.File {
+			os.Remove(filepath.Join(share, lite))
+			os.Remove(filepath.Join(share, lite+".raw")) // of a download that was killed
+		}
+	}
+	if !row.byToken() {
 		return
 	}
 	removeArchive(share, "GeoLite2-Country.tar.gz", func(name string) bool { return slices.Contains(countryMembers, name) })

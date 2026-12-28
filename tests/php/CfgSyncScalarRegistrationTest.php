@@ -65,12 +65,14 @@ final class CfgSyncScalarRegistrationTest extends TestCase
 
 		return [
 			'ip/ip_placeholder'     => [$ip, '127.1.7.7', 'policy', ['127.1.7.7', '10.255.255.254']],
-			'ip/geoip_provider'     => [$ip, 'maxmind', 'local', ['maxmind', 'ipinfo']],
+			'ip/geoip_provider'     => [$ip, 'maxmind', 'local', ['maxmind', 'ipinfo', 'ip2location']],
+			'ip/asn_provider'       => [$ip, 'ipinfo', 'local', ['ipinfo', 'ip2location']],
 			'ip/maxmind_locale'     => [$ip, 'en', 'local', ['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es']],
 			'ip/maxmind_account'    => [$ip, '', 'local', ['1234567', '7654321']],
 			'ip/maxmind_key'        => [$ip, '', 'local', ['fake-key-AAAA1111', 'Zz9_fake-key-BBBB2222']],
 			'ip/asn_reporting'      => [$ip, 'disabled', 'local', ['disabled', 'week', '24hour', '12hour', '4hour', '1hour']],
 			'ip/asn_token'          => [$ip, '', 'local', ['fake-asn-token-1', 'fake-asn-token-2']],
+			'ip/ip2location_token'  => [$ip, '', 'local', ['fake-ip2l-token-1', 'fake-ip2l-token-2']],
 			'ip/inbound_interface'  => [$ip, '', 'local', ['wan', 'wan,opt1', 'lan,opt2,opt3']],
 			'ip/inbound_deny_action' => [$ip, 'block', 'policy', ['block', 'reject']],
 			'ip/outbound_interface' => [$ip, '', 'local', ['lan', 'lan,opt1']],
@@ -292,13 +294,13 @@ final class CfgSyncScalarRegistrationTest extends TestCase
 	/** @return iterable<string,array{0:string,1:string}> */
 	public static function credentialProvider(): iterable
 	{
-		foreach (['ip/maxmind_key', 'ip/asn_token', 'ip/maxmind_account'] as $key) {
+		foreach (['ip/maxmind_key', 'ip/asn_token', 'ip/ip2location_token', 'ip/maxmind_account'] as $key) {
 			yield $key => [$key, self::IP_SECTION . '/' . self::bare($key)];
 		}
 	}
 
 	// D6 -- fresh installs seed every new default; upgrades keep the old no-suffix behaviour.
-	public function testFreshIpSectionSeedsAllThirteenIpDefaults(): void
+	public function testFreshIpSectionSeedsAllFifteenIpDefaults(): void
 	{
 		$seeded = pfb_registry_pass([self::IP_SECTION => []])[self::IP_SECTION] ?? [];
 
@@ -310,7 +312,7 @@ final class CfgSyncScalarRegistrationTest extends TestCase
 				$this->assertSame($default, $seeded[self::bare($key)], "{$key} seeds its registered default");
 			}
 		}
-		$this->assertSame(13, $count, 'vacuity guard: thirteen IP scalars');
+		$this->assertSame(15, $count, 'vacuity guard: fifteen IP scalars');
 		$this->assertSame('autorule', $seeded['autorule_suffix'], 'a fresh install takes the page default suffix');
 	}
 

@@ -258,7 +258,7 @@ func (u *updater) configured() func(work string) bool {
 			case "top1m":
 				return x.Settings.Top1M
 			case "asn": // a failure of the asn.csv.gz that an earlier version downloaded closes (issue #291)
-				return name == "asn.mmdb" && x.Settings.ASNToken != ""
+				return name == "asn.mmdb" && x.Settings.ASNAccess()
 			}
 			// geoip: so does one of the CSV archive, and of the provider that is no longer chosen
 			return (name == x.Settings.CountryDownload() || work == conversionWork) && x.Settings.CountryAccess()

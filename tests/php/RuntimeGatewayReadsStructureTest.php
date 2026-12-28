@@ -27,7 +27,7 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 
 	/** The registered IP keys a raw array read of which would bypass the registry default (the DNSBL ones are pinned by RuntimeToggleOwnershipStructureTest). */
 	private const KEYS = [
-		'ip_placeholder', 'geoip_provider', 'maxmind_locale', 'maxmind_account', 'maxmind_key', 'asn_reporting', 'asn_token',
+		'ip_placeholder', 'geoip_provider', 'asn_provider', 'maxmind_locale', 'maxmind_account', 'maxmind_key', 'asn_reporting', 'asn_token', 'ip2location_token',
 		'inbound_interface', 'inbound_deny_action', 'outbound_interface', 'outbound_deny_action',
 		'pass_order', 'autorule_suffix',
 	];
@@ -41,7 +41,7 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 			'ip/ip_placeholder', '"ip/{$type}_interface"',
 		]];
 		yield 'pfb_global' => ['pkg/pfblockerng/pfblockerng.inc', 'pfb_global', [
-			'ip/maxmind_locale', 'ip/asn_reporting', 'ip/asn_token', 'ip/maxmind_account', 'ip/maxmind_key',
+			'ip/maxmind_locale', 'ip/asn_reporting', 'ip/asn_token', 'ip/ip2location_token', 'ip/asn_provider', 'ip/maxmind_account', 'ip/maxmind_key',
 		]];
 		yield 'pfb_ip_placeholder' => ['pkg/pfblockerng/pfblockerng.inc', 'pfb_ip_placeholder', ['ip/ip_placeholder']];
 		yield 'dnsbl page quick-fill' => ['www/pfblockerng/pfblockerng_dnsbl.php', NULL, ['ip/inbound_interface', 'ip/outbound_interface']];

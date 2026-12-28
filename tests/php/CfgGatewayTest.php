@@ -1637,11 +1637,13 @@ final class CfgGatewayTest extends TestCase
 			// issue #3450: the remaining IP-page scalars
 			'ip_placeholder',
 			'geoip_provider',
+			'asn_provider',
 			'maxmind_locale',
 			'maxmind_account',
 			'maxmind_key',
 			'asn_reporting',
 			'asn_token',
+			'ip2location_token',
 			'inbound_interface',
 			'inbound_deny_action',
 			'outbound_interface',

@@ -20,13 +20,17 @@ var (
 		File: "ipinfo_lite.mmdb"}
 	verbTop1M = Extra{Kind: "top1m", URL: "https://tranco-list.eu/top-1m.csv.zip", Dir: "/db", Download: "top-1m.csv.zip",
 		File: "top-1m.csv", Provider: "tranco"}
-	verbASN = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
+	verbASN         = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
+	verbCountryIP2L = Extra{Kind: "geoip", URL: "https://www.ip2location.com/download/?file=DB1LITEMMDB&token=", Dir: "/share", Download: "ip2location_lite.mmdb",
+		File: "ip2location_lite.mmdb", IP2Location: true}
+	verbASNIP2L = Extra{Kind: "asn", URL: "https://www.ip2location.com/download/?file=DBASNLITEMMDB&token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb",
+		IP2Location: true}
 )
 
 // verbSettings is a box with every Extra configured: a MaxMind account and key, an IPinfo token, TOP1M on, and three
 // Blacklist providers, two of them selected.
 func verbSettings() ExtrasSettings {
-	return ExtrasSettings{MaxMindAccount: "1", MaxMindKey: "mk", ASNToken: "it", Top1M: true, Top1MProvider: "tranco",
+	return ExtrasSettings{MaxMindAccount: "1", MaxMindKey: "mk", ASNToken: "it", IP2LocationToken: "i2", Top1M: true, Top1MProvider: "tranco",
 		Providers: []BlacklistProvider{
 			{ID: "ut1", Title: "UT1", Feed: "https://dsi.ut-capitole.fr/blacklists/download/blacklists.tar.gz", Selected: true},
 			{ID: "ex", Title: "Example", Feed: "https://lists.example/cat/ex.tar.gz?key=k", Username: "u", Password: "p", Selected: true},
@@ -67,6 +71,21 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 			want: []Extra{verbLite, verbTop1M, verbASN}},
 		{name: "dcc with IPinfo's countries, without a token", verb: "dcc", edit: func(s *ExtrasSettings) { s.CountryProvider, s.ASNToken = "ipinfo", "" },
 			want: []Extra{verbTop1M}},
+		// The sources of the country data and of the ASN data are two settings, and IP2Location has one token for both.
+		{name: "dcc with IP2Location's countries", verb: "dcc", edit: func(s *ExtrasSettings) { s.CountryProvider = "ip2location" },
+			want: []Extra{verbCountryIP2L, verbTop1M, verbASN}},
+		{name: "dcc with IP2Location's ASN data", verb: "dcc", edit: func(s *ExtrasSettings) { s.ASNProvider = "ip2location" },
+			want: []Extra{verbGeoIP, verbTop1M, verbASNIP2L}},
+		{name: "dcc with IP2Location for both, without its token", verb: "dcc", edit: func(s *ExtrasSettings) {
+			s.CountryProvider, s.ASNProvider, s.IP2LocationToken = "ip2location", "ip2location", ""
+		},
+			want: []Extra{verbTop1M}},
+		{name: "dcc with IP2Location for both, without IPinfo's token", verb: "dcc", edit: func(s *ExtrasSettings) {
+			s.CountryProvider, s.ASNProvider, s.ASNToken = "ip2location", "ip2location", ""
+		},
+			want: []Extra{verbCountryIP2L, verbTop1M, verbASNIP2L}},
+		{name: "asn with IP2Location, without its token", verb: "asn", edit: func(s *ExtrasSettings) { s.ASNProvider, s.IP2LocationToken = "ip2location", "" },
+			log: "\n  ASN Token not defined. Terminating Download. "},
 		// dc (:365-368, :371-373): the MaxMind row only, kept without a key.
 		{name: "dc", verb: "dc", want: []Extra{verbGeoIP}},
 		{name: "dc without a MaxMind key", verb: "dc", edit: func(s *ExtrasSettings) { s.MaxMindKey = "" },
@@ -245,7 +264,7 @@ func TestAVerbsConfigurationCarriesItsSettings(t *testing.T) {
 		ran := false
 		c := ExtrasVerb{Name: verb, GeoIPShare: "/share", DBDir: "/db", Settings: s, Force: detect,
 			ASNTable: func(context.Context, string) bool { ran = true; return true }}.config()
-		if c.DBDir != "/db" || c.MaxMindAccount != "1" || c.MaxMindKey != "mk" || c.ASNToken != "it" || c.Top1MToken != "tt" ||
+		if c.DBDir != "/db" || c.MaxMindAccount != "1" || c.MaxMindKey != "mk" || c.ASNToken != "it" || c.IP2LocationToken != "i2" || c.Top1MToken != "tt" ||
 			c.Detect != detect || c.Force != detect || c.ASNTable == nil {
 			t.Errorf("%s: config = %+v, want every setting, and detect and force %v", verb, c, detect)
 			continue

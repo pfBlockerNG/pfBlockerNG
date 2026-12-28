@@ -1200,18 +1200,20 @@ TLD Allow rows lost their PHP readers with the manifest writer, issue #3977); `C
 
 ### Projection `extras`
 
-What the Extras stage of an Update (the country, IPinfo ASN and TOP1M downloads, map #3813) reads of the package settings
-(issue #4031), published as `settings/extras`. The key and the two tokens are **secrets**: the adapter's read carries them to Core
+What the Extras stage of an Update (the country, ASN and TOP1M downloads, map #3813) reads of the package settings
+(issue #4031), published as `settings/extras`. The key and the three tokens are **secrets**: the adapter's read carries them to Core
 in clear, as it carries feed credentials, and only Core's API hides them. Whether the TOP1M whitelist is on is
 `policy/dnsbl`'s `top1m`.
 
 | Field | Type, default | config.xml (PHP reader) |
 |---|---|---|
-| `countryProvider` | enum `maxmind` `ipinfo`, `maxmind` | ip `geoip_provider`, the source of the country data (issue #291): `ipinfo`, else `maxmind` |
+| `countryProvider` | enum `maxmind` `ipinfo` `ip2location`, `maxmind` | ip `geoip_provider`, the source of the country data (issue #291): `ipinfo` or `ip2location`, else `maxmind` |
+| `asnProvider` | enum `ipinfo` `ip2location`, `ipinfo` | ip `asn_provider`, the source of the ASN data (issue #291): `ip2location`, else `ipinfo` |
 | `maxmindAccount` | string `[A-Za-z0-9_]*`, `""` | ip `maxmind_account`, as `pfb_global()` filters it (`$pfb['maxmind_account']`): a word, not `0`, else `""` |
 | `maxmindKey` | secret string `[A-Za-z0-9_]*`, `""` | ip `maxmind_key`, the same rule (`$pfb['maxmind_key']`) |
 | `maxmindLocale` | enum `en` `fr` `pt-BR` `de` `ja` `zh-CN` `es`, `en` | ip `maxmind_locale`: a locale the IP page offers, else `en` |
-| `ipinfoToken` | secret string without control characters, `""` | ip `asn_token` (`$pfb['asn_token']`; a stored `0` is none) |
+| `ipinfoToken` | secret string without control characters, `""` | ip `asn_token` (`$pfb['asn_token']`; a stored `0` is none), for the country and the ASN data |
+| `ip2locationToken` | secret string without control characters, `""` | ip `ip2location_token` (`$pfb['ip2location_token']`; a stored `0` is none), for the country and the ASN data |
 | `top1mProvider` | enum `tranco` `cisco` `openpagerank` `majestic` `cloudflare`, `tranco` | DNSBL `top1m_source`, as its gateway adapter reads it (`alexa` is Tranco, `domcop` Open PageRank) |
 | `top1mToken` | secret string without control characters, `""` | DNSBL `top1m_token` |
 
@@ -1220,8 +1222,8 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
   UTF-8 is URL-encoded or header-stripped by PHP and reads as `""`: Core's tokens go into a URL or an HTTP header as they are.
 - **Writes.** Only a changed field is stored, in its registered key; `""` clears a secret (no page can). An unchanged write, its
   secrets in clear, writes nothing. A secret takes part in the revision, which is keyed.
-- **Core refuses what it reads.** An account or key outside `[A-Za-z0-9_]`, a country provider, locale or TOP1M provider outside its tokens, a token with a
-  control character, and `0` as the account, the key or the IPinfo token (the Outpost reads a stored `0` as none).
+- **Core refuses what it reads.** An account or key outside `[A-Za-z0-9_]`, a country provider, ASN provider, locale or TOP1M provider outside its tokens, a token with a
+  control character, and `0` as the account, the key, the IPinfo token or the IP2Location token (the Outpost reads a stored `0` as none).
 
 Parity fixture: `tests/core/fixtures/settings_extras_parity.json`. `CoreSettingsExtrasParityTest` (PHPUnit) freezes it against
 today's readers (`pfb_global()`, the gateway) and the adapter, with the write path. `go/pfb_core/settings/extras_parity_test.go`
@@ -1358,7 +1360,7 @@ What Core makes its logs of security events by (issue #4724, [FirewallEvents](#f
 |---|---|---|
 | `syslog` | bool, `false` | General `log_syslog` is `on`: the security events also go to the platform's system log |
 | `rdns` | bool, `false` | `pfb_resolve_enabled()`: the host names of addresses are looked up |
-| `asn` | bool, `false` | IP `asn_reporting` is not `disabled`, or `asn_token` is set |
+| `asn` | bool, `false` | IP `asn_reporting` is not `disabled`, or the token of the chosen source of the ASN data (`asn_provider`) is set: `asn_token`, or `ip2location_token` |
 | `etHeader` | string, `""` | Reputation `et_header`: the name of a feed that holds it gets the ET IQRisk category of the address |
 
 Parity fixture: `tests/core/fixtures/settings_events_parity.json`.
@@ -1656,7 +1658,7 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 - **Old country data** (`country_data_old`, resource `extra/geoip`, issue #5907) is no failure an Update found: Core adds it to the
-  answer while pfBlockerNG is on, has the MaxMind Account ID and License Key or uses IPinfo (`countryProvider`), and the last successful check of the country data is
+  answer while pfBlockerNG is on, has the MaxMind Account ID and License Key or uses IPinfo or IP2Location (`countryProvider`), and the last successful check of the country data is
   seven days old or more. Without a recorded check, the file time of the country database counts. Nothing is deleted.
 - **An empty set of countries** (`country_set_empty`) closes with the next Update that builds the IP lists and finds a network in the set, or lists made
   from MaxMind's data. A download of the provider that is no longer chosen closes with the next Update.
@@ -1699,11 +1701,11 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `converter_script_needed` | parse | the download is a web page, JSON or XML that Core has no reader for, or a CSV list that has a shipped script, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml`, `json` or `csv`, and for `csv` `script`, the script to select |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download; the next daily run tries again, from the files that are there |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
-| `country_data_old` | download | the country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or what stops the daily check: `token_missing` with IPinfo and no `ipinfoToken`, or `updates_off` while `scheduledWorkDisabled` is true (Scheduled Feed Updates off does not stop it); no `reason` when none is known. `provider` is `ipinfo` with IPinfo, and not there with MaxMind |
+| `country_data_old` | download | the country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or what stops the daily check: `token_missing` with IPinfo and no `ipinfoToken`, or with IP2Location and no `ip2locationToken`, or `updates_off` while `scheduledWorkDisabled` is true (Scheduled Feed Updates off does not stop it); no `reason` when none is known. `provider` is `ipinfo` or `ip2location`, and not there with MaxMind |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
 | `country_not_in_data` | download | the GeoIP data has no list of the country for the group's type; the last list stays |
-| `country_set_empty` | parse | the set of a GeoIP alias or group holds nothing, as the data of IPinfo has no network for the countries it selects: IPinfo knows no represented country (`XX_rep`), no proxy and no satellite provider (issue #291). Not raised with MaxMind's data |
+| `country_set_empty` | parse | the set of a GeoIP alias or group holds nothing, as the data of IPinfo or IP2Location has no network for the countries it selects: neither knows a represented country (`XX_rep`), a proxy or a satellite provider, and IP2Location does not know Kosovo either (issue #291). Params: `provider`, `ipinfo` or `ip2location`. Not raised with MaxMind's data |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a Custom Source could not be stored |
@@ -3205,7 +3207,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
 - **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings and the user name that goes with it, as stored,
   as sent, without the spaces around it, percent-encoded, as a URL's path and a URL's user print it, as a Starlark string's `repr()` holds it,
   and as the Basic authorization they make: the values of the [credential sets](#projection-credentials), a feed's stored login
-  (`credentials`), the proxy password, the MaxMind, ipinfo, TOP1M and Blacklist provider credentials, and CrowdSec's API key and captcha
+  (`credentials`), the proxy password, the MaxMind, IPinfo, IP2Location, TOP1M and Blacklist provider credentials, and CrowdSec's API key and captcha
   secret. Of a feed with a credential set, that is also the login and the header values it makes of them, and the URL it fills in shows as
   its template, `{field}` and all, so that no value of the set shows in it however short: as sent, as Go's client writes it, and without its
   query, its path decoded or not, from its host on (so also when a server names it with https after a redirect), an IDN host

@@ -25,7 +25,7 @@ func startProjections(t *testing.T, secret string) (*harness, *settings.Store) {
 	dir := t.TempDir()
 	values := `{"maxmindAccount":"424242"}`
 	if secret != "" {
-		values = `{"maxmindAccount":"424242","maxmindKey":"Key_` + "SECRET" + `","ipinfoToken":"` + secret + `","top1mToken":"` + secret + `.2"}`
+		values = `{"maxmindAccount":"424242","maxmindKey":"Key_` + "SECRET" + `","ipinfoToken":"` + secret + `","ip2locationToken":"` + secret + `","top1mToken":"` + secret + `.2"}`
 	}
 	doc := `{"format":1,"revision":1,"projections":{"extras":{"values":` + values + `}}}`
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(doc), 0o600); err != nil {
@@ -69,7 +69,7 @@ func TestGetSettingsSchemaListsTheProjectionsOfTheUpdateLoopInProtocolOrderWithT
 	if want := []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "schedule", "ingest", "policy/ip", "feeds/geoip", "policy/dnsbl", "extras", "hooks", "maintenance", "pfbdns", "crowdsec", "events", "spoa", "credentials", "policy/clients"}; !slices.Equal(ids, want) {
 		t.Errorf("projections = %v, want %v", ids, want)
 	}
-	if want := []string{"ingest.proxyPassword", "extras.maxmindKey", "extras.ipinfoToken", "extras.top1mToken", "crowdsec.apiKey", "crowdsec.captchaSecret"}; !slices.Equal(secrets, want) {
+	if want := []string{"ingest.proxyPassword", "extras.maxmindKey", "extras.ipinfoToken", "extras.ip2locationToken", "extras.top1mToken", "crowdsec.apiKey", "crowdsec.captchaSecret"}; !slices.Equal(secrets, want) {
 		t.Errorf("top-level secret fields = %v, want %v", secrets, want)
 	}
 }
@@ -84,7 +84,7 @@ func TestGetSettingsShowsEachExtrasSecretAsItsPresenceAndNeverItsValue(t *testin
 				if got.status != http.StatusOK || bytes.Contains(got.body, []byte("SECRET")) {
 					t.Errorf("GetSettings %s = %d %s, want 200 without a secret's value", body, got.status, got.body)
 				}
-				for _, field := range []string{"maxmindKey", "ipinfoToken", "top1mToken"} {
+				for _, field := range []string{"maxmindKey", "ipinfoToken", "ip2locationToken", "top1mToken"} {
 					if want := `"` + field + `":{"present":` + present + `}`; !bytes.Contains(got.body, []byte(want)) {
 						t.Errorf("GetSettings %s does not show %s:\n%s", body, want, got.body)
 					}

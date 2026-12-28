@@ -764,6 +764,12 @@ _IP_WRITE_ONLY_CREDENTIALS = (
         "PFBASNTESTTOKEN0001",
         id="asn-token",
     ),
+    pytest.param(
+        "ip2location_token",
+        "installedpackages/pfblockerngipsettings/config/0/ip2location_token",
+        "PFBIP2LTESTTOKEN0001",
+        id="ip2location-token",
+    ),
 )
 
 

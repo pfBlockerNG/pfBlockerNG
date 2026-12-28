@@ -42,7 +42,7 @@ func TestGetUpdateFailuresNeedsTheUpdates(t *testing.T) {
 // Scenario Outline: GetUpdateFailures lists country data that is a week old (issue #5907)
 // GIVEN a country database of 2024 beside the country lists, a schedule state that names no check of it, or one of 2024 too, and a
 // download that MaxMind refused, and a feed that is gone
-// WHEN the failures are asked for THEN country_data_old is among them while pfBlockerNG is on and has MaxMind access, or uses IPinfo, with the time
+// WHEN the failures are asked for THEN country_data_old is among them while pfBlockerNG is on and has MaxMind access, or uses another provider, with the time
 // of the check, or else of the database. The other
 // failures stay, in their order. Its reason is the refusal, also with Scheduled Feed Updates off, which does not stop the daily
 // check, unless scheduled work is disabled, which does.
@@ -58,14 +58,16 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 		feeds          bool   // Scheduled Feed Updates
 		since          string // "": not listed
 	}{
-		"no check recorded":          {access, nil, "", true, `1710000000,"reason":"http_status"`},
-		"a check of 2024":            {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, true, `1720000000,"reason":"http_status"`},
-		"scheduled work off":         {access, map[string]any{"scheduledWorkDisabled": true}, "", true, `1710000000,"reason":"updates_off"`},
-		"Scheduled Feed Updates off": {access, nil, "", false, `1710000000,"reason":"http_status"`},
-		"IPinfo, with a token":       {ipinfo("tok"), nil, "", true, `1710000000,"reason":""`}, // the open failure is MaxMind's
-		"IPinfo, without a token":    {ipinfo(""), nil, "", true, `1710000000,"reason":"token_missing"`},
-		"no MaxMind access":          {map[string]any{"maxmindAccount": "123456"}, nil, "", true, ""},
-		"pfBlockerNG is off":         {access, map[string]any{"packageDisabled": true}, "", true, ""},
+		"no check recorded":            {access, nil, "", true, `1710000000,"reason":"http_status"`},
+		"a check of 2024":              {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, true, `1720000000,"reason":"http_status"`},
+		"scheduled work off":           {access, map[string]any{"scheduledWorkDisabled": true}, "", true, `1710000000,"reason":"updates_off"`},
+		"Scheduled Feed Updates off":   {access, nil, "", false, `1710000000,"reason":"http_status"`},
+		"IPinfo, with a token":         {ipinfo("tok"), nil, "", true, `1710000000,"reason":""`}, // the open failure is MaxMind's
+		"IPinfo, without a token":      {ipinfo(""), nil, "", true, `1710000000,"reason":"token_missing"`},
+		"IP2Location, without a token": {map[string]any{"countryProvider": "ip2location", "ipinfoToken": "tok"}, nil, "", true, `1710000000,"reason":"token_missing"`},
+		"IP2Location, with a token":    {map[string]any{"countryProvider": "ip2location", "ip2locationToken": "tok"}, nil, "", true, `1710000000,"reason":""`},
+		"no MaxMind access":            {map[string]any{"maxmindAccount": "123456"}, nil, "", true, ""},
+		"pfBlockerNG is off":           {access, map[string]any{"packageDisabled": true}, "", true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			holdQuarters(t)

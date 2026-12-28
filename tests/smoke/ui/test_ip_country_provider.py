@@ -18,8 +18,8 @@ SECTION = "installedpackages/pfblockerngipsettings/config/0"
 MISSING = "The credentials for the chosen source of the country data are missing."
 
 
-def _save(webui: WebUI, provider: str) -> str:
-    response = webui.post(PAGE, {"geoip_provider": provider}, timeout=120.0)
+def _save(webui: WebUI, provider: str, **more: str) -> str:
+    response = webui.post(PAGE, {"geoip_provider": provider, **more}, timeout=120.0)
     assert response.status_code == 200, f"IP save answered HTTP {response.status_code}"
     assert not looks_like_login_page(response.text), "IP save returned the login form"
     return response.text
@@ -47,6 +47,38 @@ def test_the_provider_is_stored_and_the_pages_follow_it(webui: WebUI, smoke_vm: 
 
         _save(webui, "bogus")
         assert helpers.config_get(smoke_vm, f"{SECTION}/geoip_provider") == "maxmind", "an unknown choice was stored"
+    finally:
+        for key, state in originals.items():
+            helpers.config_restore_state(smoke_vm, f"{SECTION}/{key}", state)
+
+
+@pytest.mark.ui_render
+def test_ip2location_serves_either_kind_of_data_with_its_own_token(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given MaxMind and IPinfo, when IP2Location is chosen for the ASN data, then its token is asked for and kept, the
+    country data stays with MaxMind, and a value that is no choice is stored as IPinfo."""
+    keys = ("geoip_provider", "asn_provider", "ip2location_token", "maxmind_account", "maxmind_key")
+    originals = {key: helpers.config_get_state(smoke_vm, f"{SECTION}/{key}") for key in keys}
+    token = "PFBIP2LTESTTOKEN0002"
+    try:
+        helpers.config_set(smoke_vm, f"{SECTION}/ip2location_token", "")
+        page = webui.get(PAGE).text
+        assert "IP2Location LITE database" in page, "the IP page does not credit IP2Location"
+        assert "IP2Location ASN LITE database" in page, "the IP page does not credit IP2Location for the ASN data"
+
+        saved = _save(webui, "maxmind", asn_provider="ip2location")
+        assert helpers.config_get(smoke_vm, f"{SECTION}/asn_provider") == "ip2location", "the choice was not stored"
+        assert helpers.config_get(smoke_vm, f"{SECTION}/geoip_provider") == "maxmind", "the other choice changed"
+        assert "The token for the chosen source of the ASN data is missing." in saved, "the save does not say so"
+
+        _save(webui, "maxmind", asn_provider="ip2location", ip2location_token=token)
+        assert helpers.config_get(smoke_vm, f"{SECTION}/ip2location_token") == token, "the token was not stored"
+        kept = _save(webui, "ip2location", asn_provider="ip2location", ip2location_token="")
+        assert helpers.config_get(smoke_vm, f"{SECTION}/ip2location_token") == token, "a blank token cleared it"
+        assert token not in kept, "the stored token is shown"
+        assert "IP2Location requires a token!" not in webui.get(GEOIP_PAGE).text, "the stored token is not seen"
+
+        _save(webui, "maxmind", asn_provider="maxmind")
+        assert helpers.config_get(smoke_vm, f"{SECTION}/asn_provider") == "ipinfo", "an unknown choice was stored"
     finally:
         for key, state in originals.items():
             helpers.config_restore_state(smoke_vm, f"{SECTION}/{key}", state)

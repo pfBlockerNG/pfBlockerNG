@@ -653,9 +653,13 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		off  func(s map[string]map[string]any)
 		gone []string
 	}{
-		"nothing off":   {func(map[string]map[string]any) {}, nil},
-		"TOP1M":         {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, []string{all[3], all[9]}},
-		"ASN":           {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
+		"nothing off":         {func(map[string]map[string]any) {}, nil},
+		"TOP1M":               {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, []string{all[3], all[9]}},
+		"ASN":                 {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
+		"ASN, of IP2Location": {func(s map[string]map[string]any) { s["extras"]["asnProvider"] = "ip2location" }, all[4:5]},
+		"ASN, of IP2Location with its token": {func(s map[string]map[string]any) {
+			s["extras"]["asnProvider"], s["extras"]["ip2locationToken"] = "ip2location", "token"
+		}, nil},
 		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:7]},
 		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:7]},
 		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[7:9]},

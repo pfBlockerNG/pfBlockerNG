@@ -55,6 +55,26 @@
       }
     },
     {
+      "id": "asn-ip2location-token",
+      "description": "So does an IP2Location token, with IP2Location as the source of the ASN data.",
+      "config": {
+        "ip/asn_provider": "ip2location",
+        "ip/ip2location_token": "token"
+      },
+      "events": {
+        "asn": true
+      }
+    },
+    {
+      "id": "asn-token-of-the-other-source",
+      "description": "The token of a source that does not give the ASN data turns nothing on.",
+      "config": {
+        "ip/asn_provider": "ip2location",
+        "ip/asn_token": "token"
+      },
+      "events": {}
+    },
+    {
       "id": "et-header",
       "description": "The header of the ET IQRisk feed, its outer spaces dropped.",
       "config": {

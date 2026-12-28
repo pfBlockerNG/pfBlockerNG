@@ -42,6 +42,7 @@ func TestCountryDataOld(t *testing.T) {
 		{"IPinfo, no reason known", "ipinfo", nil, checked, checked + 7*day, "", checked, map[string]any{"provider": "ipinfo"}},
 		{"IPinfo, and what MaxMind refused before", "ipinfo", []Failure{refused}, checked, checked + 7*day, "", checked, map[string]any{"provider": "ipinfo"}},
 		{"MaxMind, and what IPinfo refused before", "", []Failure{lite}, checked, checked + 7*day, "", checked, nil},
+		{"IP2Location without a token", "ip2location", nil, checked, checked + 7*day, "token_missing", checked, map[string]any{"reason": "token_missing", "provider": "ip2location"}},
 		{"no country data yet", "", []Failure{refused}, 0, checked, "", 0, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,13 +51,10 @@ func TestCountryDataOld(t *testing.T) {
 			if old != (tc.since != 0) {
 				t.Fatalf("listed %t, want %t", old, tc.since != 0)
 			}
-			provider := "MaxMind"
-			if tc.source == "ipinfo" {
-				provider = "IPinfo"
-			}
+			provider := map[string]string{"": "MaxMind", "ipinfo": "IPinfo", "ip2location": "IP2Location"}[tc.source]
 			want := "the " + provider + " country data was not updated since " + time.Unix(tc.since, 0).UTC().Format(time.DateOnly) + map[string]string{
 				"updates_off":   ": scheduled work is disabled (scheduledWorkDisabled), so nothing checks for new data",
-				"token_missing": ": the settings have no token (ipinfoToken), so nothing asks for new data"}[tc.stop]
+				"token_missing": ": the settings have no token (" + tc.source + "Token), so nothing asks for new data"}[tc.stop]
 			if old && (f.Resource != "extra/geoip" || f.Stage != "download" || f.Code != "country_data_old" || f.Since != tc.since ||
 				f.Message != want || !reflect.DeepEqual(f.Params, tc.params)) {
 				t.Errorf("failure = %+v, want since %d and params %v", f, tc.since, tc.params)

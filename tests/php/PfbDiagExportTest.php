@@ -88,7 +88,7 @@ final class PfbDiagExportTest extends TestCase
 			. '<pfblockerng><config>' . $x('enable_cb', 'on') . $x('pfb_quiet_hours', '01:00-05:00') . '<hooks><row>' . $x('script', "curl -H 'Authorization: {$s}'")
 			. '</row></hooks>' . $x('brand_new_setting', $s) . '</config></pfblockerng>'
 			. '<pfblockerngsync><config>' . $x('varsyncpassword', $s) . $x('varsyncipaddress', '10.9.8.7') . '</config></pfblockerngsync>'
-			. '<pfblockerngipsettings><config>' . $x('maxmind_key', $s) . $x('maxmind_account', $s) . $x('asn_token', $s) . $x('maxmind_locale', 'de') . $x('geoip_provider', 'ipinfo')
+			. '<pfblockerngipsettings><config>' . $x('maxmind_key', $s) . $x('maxmind_account', $s) . $x('asn_token', $s) . $x('ip2location_token', $s) . $x('asn_provider', 'ip2location') . $x('maxmind_locale', 'de') . $x('geoip_provider', 'ipinfo')
 			. $x('v4suppression', $list("192.168.7.20/32 # my private note\n198.51.100.9\n10.0.0.0/8\n198.51.200.9\n198.51.201.9\n198.51.202.9"))
 			. $x('spoa_listen', '198.51.202.9:10090') . '</config></pfblockerngipsettings>'
 			. '<pfblockerngcredentials><config>' . $x('id', 'acme') . '<item>' . $x('name', 'token_name') . $x('value', $s) . '</item></config></pfblockerngcredentials>'
@@ -159,7 +159,7 @@ final class PfbDiagExportTest extends TestCase
 	public function testWhatADiagnosisNeedsStays(bool $standIns, bool $cdata): void
 	{
 		$xml = $this->export($standIns, $cdata);
-		foreach (['enable_cb' => 'on', 'pfb_quiet_hours' => '01:00-05:00', 'aliasname' => 'PRI1', 'maxmind_locale' => 'de', 'geoip_provider' => 'ipinfo', 'maxmind_account' => 'REDACTED',
+		foreach (['enable_cb' => 'on', 'pfb_quiet_hours' => '01:00-05:00', 'aliasname' => 'PRI1', 'maxmind_locale' => 'de', 'geoip_provider' => 'ipinfo', 'asn_provider' => 'ip2location', 'ip2location_token' => 'REDACTED', 'maxmind_account' => 'REDACTED',
 			'pfb_regex_list' => '^ads[0-9]+\\.', 'credential' => 'acme', 'title' => 'UT1', 'brand_new_setting' => 'REDACTED',
 			'tld_wildcard_exclusion' => 'REDACTED', 'wg_tokens' => 'REDACTED', 'id' => 'acme'] as $name => $want) {
 			$this->assertSame($want, $this->value($xml, $name), $name);

@@ -17,8 +17,8 @@ import (
 
 // Extras is stage 5 of the Update loop (docs/specs/go-updater-pipeline.md §3): extra:dcc, then extra:bl, as today's
 // pfb_core_update_scheduled() runs them (pfblockerng_extra.inc), each as the scheduled Extras verb. An Extra whose data
-// is missing runs though the schedule did not name it, which folds in today's on-demand fetches: MaxMind
-// or IPinfo, as the settings choose (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
+// is missing runs though the schedule did not name it, which folds in today's on-demand fetches: MaxMind,
+// IPinfo or IP2Location, as the settings choose (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
 // (apply.inc:2466-2520: the Blacklist enabled, a category of the provider in use, its folder missing or empty; only
 // those providers are fetched). A manual Update can also ask for the data again (Redownload, issue #5906). Of a run for missing
 // data only what is a check is reported, as the scheduler did not capture its id: a download of the country
@@ -43,7 +43,7 @@ type Extras struct {
 	// GeoIPShare and DBDir are $pfb['geoipshare'] and $pfb['dbdir']; CCDir is the country folder ($pfb['ccdir']).
 	GeoIPShare, DBDir, CCDir string
 	Settings                 feedfetch.ExtrasSettings
-	Locale                   string                                    // what the lists are to be made of: the configured MaxMind locale (extras.maxmindLocale), or geoip.IPinfo
+	Locale                   string                                    // what the lists are to be made of: the configured MaxMind locale (extras.maxmindLocale), or geoip.IPinfo or geoip.IP2Location
 	Enabled                  bool                                      // pfBlockerNG is on ($pfb['enable']); off, extra:bl runs nothing
 	Convert                  func(context.Context) bool                // the country conversion: geoip.Conversion.Run
 	ASNTable                 func(ctx context.Context, db string) bool // makes the AS choices of a new ASN database: geoip.ASNTable.Run
@@ -158,7 +158,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	if recorded, changed := x.localeChanged(); changed && x.Convert != nil {
 		if x.Log != nil {
 			what := "MaxMind locale"
-			if recorded == geoip.IPinfo || x.Locale == geoip.IPinfo {
+			if geoip.Provider(recorded) != "MaxMind" || geoip.Provider(x.Locale) != "MaxMind" {
 				what = "country data"
 			}
 			fmt.Fprintf(x.Log, "\n  %s changed (%q to %q): converting the country lists again\n", what, recorded, x.Locale)
@@ -172,10 +172,10 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 func (x Extras) redownloaded() (s feedfetch.ExtrasSettings, ok bool) {
 	s = x.Settings
 	if x.Redownload == "dnsbl" {
-		s.MaxMindAccount, s.MaxMindKey, s.ASNToken = "", "", ""
+		s.MaxMindAccount, s.MaxMindKey, s.ASNToken, s.IP2LocationToken = "", "", "", ""
 	}
 	s.Top1M = s.Top1M && x.Redownload != "ip"
-	return s, s.CountryAccess() || s.ASNToken != "" || s.Top1M
+	return s, s.CountryAccess() || s.ASNAccess() || s.Top1M
 }
 
 // downloaded: rows has downloads of kind and provider, and each one succeeded.
@@ -204,7 +204,7 @@ func (x Extras) localeChanged() (recorded string, changed bool) {
 	return recorded, recorded != x.Locale && (err != nil || string(failed) != x.Locale)
 }
 
-// madeOf is what the country lists in ccDir were made of: a locale of MaxMind's data, or geoip.IPinfo; "" when they do not say.
+// madeOf is what the country lists in ccDir were made of: a locale of MaxMind's data, or geoip.IPinfo or geoip.IP2Location; "" when they do not say.
 func madeOf(ccDir string) string {
 	b, _ := os.ReadFile(filepath.Join(ccDir, ".geoip_locale"))
 	return strings.TrimSpace(string(b))

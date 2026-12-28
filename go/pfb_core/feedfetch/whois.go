@@ -20,7 +20,7 @@ import (
 const (
 	whoisBudget = 1800 * time.Second // the whole batch, whoisbatchtimeout's default
 	whoisLookup = 30 * time.Second   // one lookup at most
-	asnMissing  = "Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."
+	asnMissing  = "Database ASN [ asn.mmdb ] not found. Enter the token of the ASN provider on the IP page."
 )
 
 // WhoisRequest is one Domain/AS list as whoisconvert() receives it.
@@ -162,7 +162,7 @@ func (b *whoisBatch) domain(host string, limit time.Duration) {
 func (b *whoisBatch) asn(entry string) {
 	ok := false
 	if !regularFile(b.f.ASNDB) && b.f.EnsureASN != nil {
-		fmt.Fprintf(&b.log, "Downloading [ IPinfo databases ] [ %s ]", b.started.Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(&b.log, "Downloading [ ASN database ] [ %s ]", b.started.Format("2006-01-02 15:04:05"))
 		b.f.EnsureASN(b.ctx)
 		b.log.WriteString("... completed")
 	}

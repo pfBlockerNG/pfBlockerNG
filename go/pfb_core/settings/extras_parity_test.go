@@ -117,7 +117,7 @@ func checkParity(t *testing.T, file, id, key string) {
 	}
 }
 
-func TestTheExtrasProjectionIsWritableWithTheFixturesFieldsInOrderAndThreeSecrets(t *testing.T) {
+func TestTheExtrasProjectionIsWritableWithTheFixturesFieldsInOrderAndFourSecrets(t *testing.T) {
 	p := productionProjection(t, "extras")
 	if p.ReadOnly {
 		t.Error("extras is read-only, want writable: Core changes the credentials")
@@ -129,10 +129,10 @@ func TestTheExtrasProjectionIsWritableWithTheFixturesFieldsInOrderAndThreeSecret
 			secrets = append(secrets, f.Name)
 		}
 	}
-	if want := []string{"countryProvider", "maxmindAccount", "maxmindKey", "maxmindLocale", "ipinfoToken", "top1mProvider", "top1mToken"}; !slices.Equal(names, want) {
+	if want := []string{"countryProvider", "asnProvider", "maxmindAccount", "maxmindKey", "maxmindLocale", "ipinfoToken", "ip2locationToken", "top1mProvider", "top1mToken"}; !slices.Equal(names, want) {
 		t.Errorf("extras fields = %v, want %v", names, want)
 	}
-	if want := []string{"maxmindKey", "ipinfoToken", "top1mToken"}; !slices.Equal(secrets, want) {
+	if want := []string{"maxmindKey", "ipinfoToken", "ip2locationToken", "top1mToken"}; !slices.Equal(secrets, want) {
 		t.Errorf("extras secrets = %v, want %v", secrets, want)
 	}
 }
@@ -143,7 +143,7 @@ func TestTheExtrasProjectionMatchesItsParityFixture(t *testing.T) {
 
 // Secrets are write-only on the API: a read shows whether each is set, and only code inside Core's process gets the value.
 func TestAReadOfExtrasShowsEachSecretAsItsPresenceAndNeverItsValue(t *testing.T) {
-	set := map[string]any{"maxmindAccount": "424242", "maxmindKey": "Key_SECRET_1", "ipinfoToken": "ipi-SECRET-2", "top1mToken": "t1m.SECRET.3"}
+	set := map[string]any{"maxmindAccount": "424242", "maxmindKey": "Key_SECRET_1", "ipinfoToken": "ipi-SECRET-2", "ip2locationToken": "i2l-SECRET-4", "top1mToken": "t1m.SECRET.3"}
 	for name, stored := range map[string]map[string]any{"set": set, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
 			st, err := Load(newRefreshBackend(1, map[string]map[string]any{"extras": stored}), Production())
@@ -155,7 +155,7 @@ func TestAReadOfExtrasShowsEachSecretAsItsPresenceAndNeverItsValue(t *testing.T)
 				t.Fatal(err)
 			}
 			shown := jsonOf(t, snap)
-			for _, secret := range []string{"maxmindKey", "ipinfoToken", "top1mToken"} {
+			for _, secret := range []string{"maxmindKey", "ipinfoToken", "ip2locationToken", "top1mToken"} {
 				if want := `"` + secret + `":{"present":` + map[bool]string{true: "true", false: "false"}[stored[secret] != nil] + `}`; !strings.Contains(shown, want) {
 					t.Errorf("the read does not show %s; it shows\n%s", want, shown)
 				}
