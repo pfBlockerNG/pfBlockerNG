@@ -41,6 +41,7 @@ Any failure: message on stderr, exit 1, dst content undefined.
 from __future__ import annotations
 
 import codecs
+import re
 import sys
 from collections.abc import Iterator
 from typing import BinaryIO
@@ -80,6 +81,14 @@ def _whole_wide(sample: bytes) -> bytes:
     return sample[:end]
 
 
+def _is_utf8(line: bytes) -> bool:
+    try:
+        line.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def _read_sample(src: str) -> bytes:
     # What decode_lines() applies the codec to: the lines within the cap that are not valid UTF-8.
     with open(src, "rb") as fin:
@@ -89,22 +98,25 @@ def _read_sample(src: str) -> bytes:
         start = start[:-1]
         if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or start.count(0) * 64 >= len(start):
             return _whole_wide(start)
-        head = start[: start.rfind(b"\n", 0, HEAD) + 1]  # a declaration is looked for here
-        fin.seek(len(head))
-        parts, room = [], SAMPLE_LIMIT - len(head)
+        if not re.search(rb"[\r\n]", start) and re.search(rb"[\x15\x25]", start):  # EBCDIC, by its line ends
+            return _whole(start)
+        # The ASCII lines of the start stay too: a declaration is looked for there.
+        parts = [line for line in start[: start.rfind(b"\n", 0, HEAD) + 1].splitlines(True) if line.isascii()]
+        ascii_only = len(parts)
+        room = SAMPLE_LIMIT - sum(map(len, parts))
+        fin.seek(0)
         for line in capped_lines(fin, [0]):
-            try:
-                line.decode("utf-8")
-            except UnicodeDecodeError as exc:
-                if len(line) > LONG_LINE:  # a part of it, from the word with the first such byte
-                    begin = max(line.rfind(b, 0, exc.start) for b in _BREAKS) + 1
-                    line = _whole(line[begin : begin + LONG_LINE])
-                if len(line) > room:
-                    break
-                parts.append(line)
-                room -= len(line)
-    # No such line: the line end is not 0x0A (EBCDIC), or only rows over the cap have other bytes.
-    return head + b"".join(parts) if parts else _whole(start)
+            if _is_utf8(line):
+                continue
+            if len(line) > LONG_LINE:  # its words with other bytes; the rest of it tells nothing
+                words = [word for word in re.split(rb"[\x00-\x2f]+", line) if not word.isascii()]
+                line = _whole(b" ".join(words)[: room - 1]) + b"\n"
+            if len(line) > room:
+                break
+            parts.append(line)
+            room -= len(line)
+    # No such line: only rows over the cap have other bytes, and those are dropped.
+    return b"".join(parts) if len(parts) > ascii_only else _whole(start)
 
 
 def detect(from_bytes, src: str):  # type: ignore[no-untyped-def]

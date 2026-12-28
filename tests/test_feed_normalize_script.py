@@ -696,7 +696,9 @@ NATIVE = {**CJK, "cp1251": "пример банк новости реклама 
 
 def _native_rows(codec: str, count: int, end: str = "\n") -> str:
     words = NATIVE[codec].split()
-    return "".join(f"{words[n % len(words)]}-{words[(n * 3 + 1) % len(words)]}.example{end}" for n in range(count))
+    return "".join(
+        f"0.0.0.0 {words[n % len(words)]}-{words[(n * 3 + 1) % len(words)]}.example{end}" for n in range(count)
+    )
 
 
 def _kept(module: Any, src: Path, rows: str) -> bool:
@@ -742,6 +744,52 @@ def test_5039_utf16_without_a_zero_byte_at_the_start(tmp_path: Path) -> None:
     text = "日本" * 3000 + "\n" + "ads.example.com\n" * 20_000
     src = tmp_path / "feed.orig"
     src.write_bytes(text.encode("utf-16-be"))
+
+    kept = _kept(load_module(), src, text)
+    assert kept
+
+
+@pytest.mark.parametrize("codec", NATIVE)
+def test_5039_other_bytes_only_at_the_start_of_a_utf8_feed(tmp_path: Path, codec: str) -> None:
+    # The rest is valid UTF-8, which the codec is never used for, so it must not take part in the choice.
+    rows = _native_rows(codec, 80)
+    src = tmp_path / "feed.orig"
+    src.write_bytes(
+        "bücher.example\n".encode() * 20 + rows.encode(codec) + "bücher-пример-例え.example\n".encode() * 20_000
+    )
+
+    best, _seen = _detector_calls(load_module(), src)
+    assert best is not None
+    assert rows.encode(codec).decode(best.encoding, "replace") == rows
+
+
+def test_5039_a_name_in_a_comment_at_the_top_of_a_utf8_feed(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    src.write_bytes("# Maintainer: José\n".encode("latin-1") + "bücher-пример.example\n".encode() * 30_000)
+
+    best, _seen = _detector_calls(load_module(), src)
+    assert best is not None
+
+
+@pytest.mark.parametrize("codec", NATIVE)
+def test_5039_a_comment_far_before_the_names_of_a_cr_feed(tmp_path: Path, codec: str) -> None:
+    rows = _native_rows(codec, 9000, "\r")
+    head = "# " + NATIVE[codec].split()[0] + "\r" + "ads.example.com\r" * 22_000
+    src = tmp_path / "feed.orig"
+    src.write_bytes((head + rows).encode(codec))
+    assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
+
+    kept = _kept(load_module(), src, rows)
+    assert kept
+
+
+@pytest.mark.parametrize("codec", ["cp037", "cp500"])
+def test_5039_an_ebcdic_feed_is_read_as_it_is(tmp_path: Path, codec: str) -> None:
+    # Its line end is not 0x0A, so all of it is one row, and no byte of it is ASCII text.
+    text = "0.0.0.0 muller-cafe.example\n" * 24_000
+    src = tmp_path / "feed.orig"
+    src.write_bytes(text.encode(codec))
+    assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
 
     kept = _kept(load_module(), src, text)
     assert kept
