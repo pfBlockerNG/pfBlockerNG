@@ -13667,11 +13667,12 @@ function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $
 }
 
 // One log line per outage. A successful publish or a disable clears the directory and sentinel markers.
-// A detail read that fits, a disable, or turning the export on clears the ceiling marker.
+// A detail read that fits clears the ceiling marker. Turning the export off, or on again, clears them all.
+// The marker comes before the log line: a clear between the two then leaves none, and the next outage is logged (#5184).
 function pfb_metrics_log_once(string $marker, string $message): void {
 	if (!file_exists($marker)) {
-		pfb_logger($message, 2);
 		@touch($marker);
+		pfb_logger($message, 2);
 	}
 }
 
@@ -13795,6 +13796,8 @@ function pfb_metrics_configure_cron(bool $enabled, string $dir = '/var/tmp/node_
 		if ($enabled) {
 			// Only the off-to-on transition. A save while the sentinel is already present must leave the markers.
 			if (!file_exists($sentinel)) {
+				unlink_if_exists($pfb['metrics_dir_missing']);
+				unlink_if_exists($pfb['metrics_sentinel_missing']);
 				foreach (array('dns_metric_blocks', 'dns_metric_queries') as $table) {
 					unlink_if_exists($pfb['metrics_detail_capped'] . '.' . $table);
 				}

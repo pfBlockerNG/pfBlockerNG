@@ -1097,6 +1097,60 @@ final class MetricsWriteTest extends TestCase
 		$this->assertSame(2, $this->missingLogCount(), 'a successful write re-arms the once-per-outage log');
 	}
 
+	// Scenario (#5184): the export is turned off and on again while a run is writing its log line. The outage after that is
+	// logged. The run's log line is where the settings change: the log is a stream that makes it on the first write.
+	public function testTheOutageAfterTheExportWasTurnedOffAndOnDuringARunIsLogged(): void
+	{
+		$dir = "{$this->root}/node_exporter";
+		$this->enableExport($dir);
+		$log = $GLOBALS['pfb']['log'];
+		MetricsLogStream::$onWrite = static function () use ($dir): void {
+			pfb_metrics_configure_cron(FALSE, $dir);
+			pfb_metrics_configure_cron(TRUE, $dir);
+		};
+		stream_wrapper_register('pfbmetricslog', MetricsLogStream::class);
+		try {
+			$GLOBALS['pfb']['log'] = 'pfbmetricslog://log';
+			$this->assertFalse(pfb_metrics_write($dir));
+		} finally {
+			$GLOBALS['pfb']['log'] = $log;
+			stream_wrapper_unregister('pfbmetricslog');
+		}
+		$this->assertNull(MetricsLogStream::$onWrite, 'the export was not turned off and on during the run');
+		$this->assertSame(1, $this->missingLogCount());
+
+		$this->assertFalse(pfb_metrics_write($dir));
+		$this->assertSame(2, $this->missingLogCount(), 'the first outage after the export was turned on again was not logged');
+		$this->assertFalse(pfb_metrics_write($dir));
+		$this->assertSame(2, $this->missingLogCount(), 'an outage that stays is logged once');
+	}
+
+	// Scenario (#5184): a run that is under way when the export is turned off logs its outage before the export is on again.
+	public function testTheOutageLoggedWhileTheExportWasOffIsLoggedAgainAfterItIsTurnedOn(): void
+	{
+		$dir = "{$this->root}/node_exporter";
+		$this->enableExport($dir);
+		pfb_metrics_configure_cron(FALSE, $dir);
+		$this->assertFalse(pfb_metrics_write($dir));
+		$this->assertSame(1, $this->missingLogCount());
+
+		pfb_metrics_configure_cron(TRUE, $dir);
+		$this->assertFalse(pfb_metrics_write($dir));
+		$this->assertSame(2, $this->missingLogCount(), 'the first outage after the export was turned on again was not logged');
+		pfb_metrics_configure_cron(TRUE, $dir);
+		$this->assertFalse(pfb_metrics_write($dir));
+		$this->assertSame(2, $this->missingLogCount(), 'a Save with the export already on must not log the same outage again');
+	}
+
+	// Scenario (#5184): the marker cannot be written. The outage is still logged.
+	public function testAnOutageIsLoggedWhenItsMarkerCannotBeWritten(): void
+	{
+		$GLOBALS['pfb']['metrics_dir_missing'] = "{$this->root}/absent/marker";
+
+		$this->assertFalse(pfb_metrics_write("{$this->root}/node_exporter"));
+		$this->assertSame(1, $this->missingLogCount());
+	}
+
 	public function testCronInstallsOneEntryAndDisableRemovesItAndThePromFile(): void
 	{
 		$dir = "{$this->root}/export";
@@ -1982,5 +2036,34 @@ final class MetricsLedgerStream
 	public function url_stat(string $path, int $flags): array|false
 	{
 		return self::isLedger($path) ? ['mode' => 0100644, 'size' => 0] : FALSE;
+	}
+}
+
+/** A log that runs $onWrite once, at its first write, and keeps nothing. */
+final class MetricsLogStream
+{
+	/** @var resource|null */
+	public $context;
+	public static ?Closure $onWrite = NULL;
+
+	public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+	{
+		return TRUE;
+	}
+
+	public function stream_write(string $data): int
+	{
+		$run = self::$onWrite;
+		self::$onWrite = NULL;
+		if ($run !== NULL) {
+			$run();
+		}
+		return strlen($data);
+	}
+
+	/** @return false */
+	public function url_stat(string $path, int $flags): bool
+	{
+		return FALSE;
 	}
 }

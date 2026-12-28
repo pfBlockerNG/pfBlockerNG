@@ -14,7 +14,7 @@ import pytest
 
 from .. import helpers
 from .test_dns_stats_review import _stats_log
-from .test_stats_pie_fit import SIZES, VIEWS, ZOOM, _seed, _show_pie
+from .test_stats_pie_fit import KINDS, SIZES, VIEWS, ZOOM, _seed, _show_pie
 from .test_stats_time_range import _expect, _open, _reveal, _vm_stamps
 from .test_stats_time_range_refresh import _auto_refresh_on
 
@@ -194,6 +194,18 @@ def test_stats_pie_zoom_button_survives_collapse_and_expand(
             expect(page.locator(f"#pieChart_{stat}").get_by_role("button", name=ZOOM)).to_have_count(1)
             dialog = _press_zoom(page, _zoom_button(page, stat))  # and it still opens the dialog
             _close(page, dialog)
+        # #4730: collapsed and expanded while its body is below the visible area, before its pie was drawn: one draw.
+        page.set_viewport_size({"width": SIZES[0][0], "height": 200})
+        _open(page, webui, view, "&range=max")
+        body = page.locator(f"#Alert_Stats_{short}_panel-body")
+        toggle = page.locator(f"#Alert_Stats_A_{short}")
+        toggle.evaluate("(link) => link.click()")  # without the scrolling of a mouse click
+        expect(body).not_to_be_visible()
+        toggle.evaluate("(link) => link.click()")
+        expect(body).to_be_visible()
+        expect(body).not_to_have_class(re.compile("collapsing"))
+        _drawn(page, f"#pieChart_{short}")
+        expect(page.locator(f'#pieChart_{short} svg path[id*="segment"]')).to_have_count(len(KINDS[view]))
 
 
 @pytest.mark.ui_browser

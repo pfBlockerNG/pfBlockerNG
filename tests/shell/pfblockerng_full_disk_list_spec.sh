@@ -16,7 +16,7 @@ _full_rows() {
 	awk -v n="$1" 'BEGIN { for (i = 0; i < n; i++) printf "10.%d.%d.0/24\n", int(i / 256), i % 256 }'
 }
 
-Describe 'a list the full disk cannot hold (issue #6025)'
+Describe 'a list the full disk cannot hold (issues #6025 and #6232)'
 	BeforeAll 'pfb_source'
 	setup() {
 		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/fulldisk.XXXXXX")"
@@ -212,6 +212,138 @@ STUB
 		Assert same_list
 		The contents of file "${errorlog}" should include 'could not be written in full'
 		The contents of file "${errorlog}" should include 'keeping previous list'
+	End
+
+	# Six addresses of 10.200.0.0/24, which become that /24 with Max=5, and 190 networks beside them.
+	_offender_rows() {
+		_full_rows "$1"
+		for _or_i in 1 2 3 4 5 6; do printf '10.200.0.%s\n' "${_or_i}"; done
+	}
+
+	Describe 'Reputation Max'
+		max_setup() {
+			max=5; ccblack='block'; ccwhite=''; cc=''
+			count=0; countb=0; countr=0; counts=0
+			pathgeoip='true'; pathgeoipdat=''
+			matchfile="${work}/t5"; tempmatchfile="${work}/t6"; pfbmatchgen="${work}/"
+			true > "${matchfile}"; true > "${tempmatchfile}"; true > "${dupfile}"
+			_offender_rows 190 | LC_ALL=C sort > "${list}"; cp "${list}" "${work}/before"
+		}
+		Before 'max_setup'
+
+		It 'makes one /24 of them when the list fits, and logs nothing'
+			When call silently _full_disk reputation_max
+			The status should be success
+			The contents of file "${list}" should include '10.200.0.0/24'
+			The contents of file "${list}" should not include '10.200.0.6'
+			The lines of contents of file "${list}" should equal 191
+			The contents of file "${errorlog}" should equal ''
+			The path "${list}.tmp" should not be exist
+		End
+
+		It 'keeps the list when its own copy of it does not fit'
+			_offender_rows 2000 > "${list}"; cp "${list}" "${work}/before"
+
+			When call silently _full_disk reputation_max
+			The status should be defined
+			The stderr should be defined
+			Assert same_list
+			The contents of file "${errorlog}" should include 'could not be written in full'
+		End
+
+		It 'keeps the list when the new one cannot be written next to it'
+			ln -s /dev/full "${list}.tmp"
+
+			When call silently reputation_max
+			The status should be defined
+			Assert same_list
+			The contents of file "${errorlog}" should include 'could not be written in full'
+			The contents of file "${errorlog}" should include "${list} ] was not changed"
+		End
+	End
+
+	Describe 'a /24 whose rows cannot be replaced'
+		range_setup() {
+			addfile="${work}/t7"
+			ln -s /dev/full "${list}.tmp"
+		}
+		Before 'range_setup'
+
+		It 'keeps the list of a full range'
+			awk 'BEGIN { for (i = 0; i < 256; i++) print "10.200.0." i }' > "${list}"; cp "${list}" "${work}/before"
+
+			When call silently process255
+			The status should be defined
+			Assert same_list
+			The contents of file "${errorlog}" should include "${list} ] was not changed"
+		End
+
+		It 'keeps the lists of Reputation pMax, also of the list that does not get the /24'
+			max=5
+			_offender_rows 1 > "${list}"; cp "${list}" "${work}/before"
+			_offender_rows 1 > "${pfbdeny}Another_v4.txt"
+			pfb_pmax_owner_files() { printf '0 %s\n1 %s\n' "${pfbdeny}Another_v4.txt" "${pfbdeny}Feed_v4.txt"; }
+			both_lists() { cmp "${work}/before" "${pfbdeny}Feed_v4.txt" && cmp "${work}/before" "${pfbdeny}Another_v4.txt"; }
+
+			When call silently reputation_pmax
+			The status should be defined
+			Assert both_lists
+			The contents of file "${masterfile}" should equal ''
+			The contents of file "${errorlog}" should include 'reputation_pmax: aborting'
+		End
+	End
+
+	Describe 'the masterfile'
+		master_setup() {
+			dedup='on'
+			printf 'Other_v4 192.0.2.1\nFeed_v4 10.200.0.1\n' > "${masterfile}"; cp "${masterfile}" "${work}/master.before"
+			printf '192.0.2.1\n10.200.0.1\n' > "${mastercat}"; cp "${mastercat}" "${work}/mastercat.before"
+		}
+		Before 'master_setup'
+		same_master() {
+			cmp "${work}/master.before" "${masterfile}" && cmp "${work}/mastercat.before" "${mastercat}" &&
+				[ ! -e "${masterfile}.tmp" ] && [ ! -e "${mastercat}.tmp" ]
+		}
+
+		It 'is kept whole when the rows Suppression left of a list do not fit'
+			printf '10.200.0.0/16\n' > "${list}"
+			printf '10.200.0.1/32\n' > "${pfbsuppression}"
+			_full_rows 300 > "${work}/rows"
+
+			When call silently _full_disk suppress
+			The status should be defined
+			The stderr should be defined
+			Assert same_master
+			The contents of file "${errorlog}" should include "${masterfile} ] was not changed"
+		End
+
+		It 'gets the rows Suppression left of a list when they fit'
+			printf '10.200.0.0/16\n' > "${list}"
+			printf '10.200.0.1/32\n' > "${pfbsuppression}"
+			printf '10.201.0.0/24\n' > "${work}/rows"
+
+			When call silently _full_disk suppress
+			The status should be success
+			The stderr should be defined
+			The contents of file "${masterfile}" should equal 'Other_v4 192.0.2.1
+Feed_v4 10.201.0.0/24'
+			The contents of file "${mastercat}" should equal '192.0.2.1
+10.201.0.0/24'
+			The contents of file "${errorlog}" should equal ''
+		End
+
+		It 'is kept whole when it cannot be written without a removed list'
+			_full_rows 300 | sed 's/^/Other_v4 /' > "${masterfile}"
+			printf 'Feed_v4 10.200.0.1\n' >> "${masterfile}"; cp "${masterfile}" "${work}/master.before"
+			alias='x'; cc='Feed_v4,'
+			pfborig="${work}/orig/"; pfbmatch="${work}/match/"; pfbpermit="${work}/permit/"; pfbnative="${work}/native/"
+
+			When call silently _full_disk remove
+			The status should be defined
+			The stderr should be defined
+			Assert cmp "${work}/master.before" "${masterfile}"
+			The contents of file "${errorlog}" should include "${masterfile} ] was not changed"
+		End
 	End
 
 	Describe 'the aggregate alias'

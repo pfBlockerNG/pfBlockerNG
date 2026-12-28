@@ -902,15 +902,7 @@ remove() {
 			masterchk="$(grep -m1 "${query}" "${masterfile}")"
 
 			if [ -n "${masterchk}" ]; then
-				# Grep header with a trailing space character. Anchored (^) so a
-				# shorter alias that is a SUFFIX of another (e.g. "Ads_v4" inside
-				# "BadAds_v4") doesn't over-match and strip a sibling's masterfile
-				# row -- masterfile rows always start with the alias at column 0.
-				grep "^${header}[[:space:]]" "${masterfile}" > "${tempfile}"
-				# #713: gate the publish on awk's own exit status (awk has no "empty
-				# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-				# can't truncate masterfile via an unconditional mv.
-				awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
+				pfb_replace_whole "${masterfile}" pfb_master_without "${header}"
 			fi
 
 			rm -f "${pfborig}${header}"*; rm -f "${pfbdeny}${header}"*; rm -f "${pfbmatch}${header}"*
@@ -918,14 +910,23 @@ remove() {
 			echo "The Following List has been REMOVED [ ${header} ]"
 		fi
 	done
-	cut -d ' ' -f2 "${masterfile}" > "${mastercat}"
 
 	# Delete masterfiles if they are empty
-	if [ ! -s "${masterfile}" ]; then
+	if [ -s "${masterfile}" ]; then
+		pfb_replace_whole "${mastercat}" cut -d ' ' -f2 "${masterfile}"
+	else
 		rm -f "${masterfile}"; rm -f "${mastercat}"
 	fi
 }
 
+
+# The list of process255() with its full ranges as /24.
+pfb_rows255() {
+	pfb_rows_without "${dedupfile}" "${tempfile}" || return
+	printf '%s\n' "${data255}" | while IFS= read -r ip; do
+		if pfb_is_octet_prefix "${ip}"; then echo "${ip}.0/24"; fi
+	done
+}
 
 # Function to remove IPs if exists over 253 IPs in a range and replace with a single /24 block. (excl. '0' & '255')
 process255() {
@@ -939,7 +940,7 @@ process255() {
 	data255="$(cut -d '.' -f 1-3 "${pfbdeny}${alias}.txt" | awk '{a[$0]++}END{for(i in a){if(a[i] > 253){print i}}}')"
 
 	if [ -n "${data255}" ]; then
-		cp "${pfbdeny}${alias}.txt" "${tempfile}"
+		pfb_write_whole "${tempfile}" cat "${pfbdeny}${alias}.txt" || return 0
 
 		# Iterate the octet prefixes safely (no IFS re-splitting) and validate each
 		# to digits/dots before building the anchored '^10\.0\.0\.' grep pattern, so
@@ -952,19 +953,7 @@ process255() {
 ${data255}
 EOF
 
-		# #713: gate the publish on awk's own exit status (awk has no "empty
-		# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-		# can't truncate the live deny list via a direct redirect; write to a
-		# sibling temp and publish only on success.
-		# An empty ${dedupfile} (wider rows only) must not empty the list: FNR==NR would hold for every row.
-		[ ! -s "${dedupfile}" ] ||
-			{ awk 'FNR==NR{a[$0];next}!($0 in a)' "${dedupfile}" "${tempfile}" > "${pfbdeny}${alias}.txt.tmp" && mv -f "${pfbdeny}${alias}.txt.tmp" "${pfbdeny}${alias}.txt"; }
-		while IFS= read -r ip; do
-			pfb_is_octet_prefix "${ip}" || continue
-			echo "${ip}.0/24" >> "${pfbdeny}${alias}.txt"
-		done <<EOF
-${data255}
-EOF
+		pfb_replace_whole "${pfbdeny}${alias}.txt" pfb_rows255 || return 0
 	fi
 }
 
@@ -982,6 +971,29 @@ pfb_write_whole() {
 	fi
 	return "${pww_rc}"
 }
+
+# Replace a file by what a command prints: pfb_replace_whole <file> <command> [argument ...]. The command may read the file.
+# A failed command, or an output that is not whole, leaves the file as it is and is logged; the status is then not 0.
+pfb_replace_whole() {
+	prw_file="${1}"; shift
+	pfb_write_whole "${prw_file}.tmp" "$@" && mv -f "${prw_file}.tmp" "${prw_file}" && return
+	prw_rc=$?
+	rm -f "${prw_file}.tmp"
+	echo "[ ${prw_file} ] was not changed (rc=${prw_rc})" | tee -a "${errorlog}"
+	return "${prw_rc}"
+}
+
+# The rows of file ${2} that are not in file ${1}. With no row in ${1}, as when a /24 holds only wider rows, all of them.
+# awk ends each line, also a last one without a newline (issue #1263).
+pfb_rows_without() {
+	if [ -s "${1}" ]; then awk 'FNR==NR{a[$0];next}!($0 in a)' "${1}" "${2}"; else awk 1 "${2}"; fi
+}
+
+# The masterfile without the rows of ${1}. The whole name is compared (issue #714).
+pfb_master_without() { [ ! -e "${masterfile}" ] || awk -v a="${1}" '$1 "" != a ""' "${masterfile}"; }
+
+# The masterfile with the rows the list of suppress() has now.
+pfb_suppress_master() { pfb_master_without "${alias}" && sed -e 's/^/'"${alias}"' /' "${pfbfolder}${alias}.txt"; }
 
 # Process to remove suppressed entries. Set-subtracts every suppression entry
 # from the deny member file via `iprange --except` (ADR-53): a single call
@@ -1113,15 +1125,9 @@ EOF
 					lcheck="$(grep -m1 "${alias}" "${masterfile}")"
 
 					if [ -n "${lcheck}" ] || [ -n "${suppresstyped}" ]; then
-						# Replace masterfile with changes to list. The whole name is compared:
-						# see remove()'s sibling grep for the suffix-over-match
-						# rationale (issue #714).
-						# #713: gate the publish on awk's own exit status (awk has no "empty
-						# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-						# can't truncate masterfile via an unconditional mv.
-						awk -v a="${alias}" '$1 "" != a ""' "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
-						sed -e 's/^/'"$alias"' /' "${pfbfolder}${alias}.txt" >> "${masterfile}"
-						cut -d ' ' -f2 "${masterfile}" > "${mastercat}"
+						# Replace the rows of the list in the masterfile by the new ones.
+						pfb_replace_whole "${masterfile}" pfb_suppress_master
+						pfb_replace_whole "${mastercat}" cut -d ' ' -f2 "${masterfile}"
 					fi
 				fi
 
@@ -2888,9 +2894,16 @@ reputation_depends() {
 }
 
 
+# The list of reputation_max() with its repeat offenders as /24.
+pfb_max_rows() {
+	pfb_rows_without "${tempfile2}" "${tempfile}" || return
+	sed 's/$/0\/24/' "${dupfile}"
+}
+
 # Reputation function to condense an IP range if a 'Max' amount of IP addresses are found in a /24 range per individual list.
 reputation_max() {
-	LC_ALL=C sort -u "${pfbdeny}${alias}.txt" > "${tempfile}"
+	pfb_write_whole "${tempfile}" env LC_ALL=C sort -u "${pfbdeny}${alias}.txt"
+	if [ "$?" -eq 74 ]; then return; fi
 	data="$(cut -d '.' -f 1-3 "${tempfile}" | awk -v max="${max}" '{a[$0]++}END{for(i in a){if(a[i] > max){print i}}}')" 
 
 	# Classify repeat offenders by Country code
@@ -2974,14 +2987,7 @@ EOF
 		countb="$(grep -c ^ "${tempfile2}")"
 
 		if [ "${ccblack}" = 'block' ]; then
-			# #713: gate the publish on awk's own exit status (awk has no "empty
-			# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-			# can't truncate the live deny list via a direct redirect; write to a
-			# sibling temp and publish only on success.
-			# An empty ${tempfile2} (wider rows only) must not empty the list: FNR==NR would hold for every row.
-			[ ! -s "${tempfile2}" ] ||
-				{ awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile2}" "${tempfile}" > "${pfbdeny}${alias}.txt.tmp" && mv -f "${pfbdeny}${alias}.txt.tmp" "${pfbdeny}${alias}.txt"; }
-			sed 's/$/0\/24/' "${dupfile}" >> "${pfbdeny}${alias}.txt"
+			pfb_replace_whole "${pfbdeny}${alias}.txt" pfb_max_rows || return 0
 		elif [ "${ccblack}" = 'match' ]; then
 			sed 's/$/0\/24/' "${dupfile}" >> "${tempmatchfile}"
 			sed 's/^/\!/' "${tempfile2}" >> "${tempmatchfile}"
@@ -2991,7 +2997,7 @@ EOF
 	if [ "${count}" -gt 0 ]; then
 		echo; echo "  Reputation (Max=${max}) - Range(s)"
 		tr '\n' '|' < "${dupfile}"; echo
-		LC_ALL=C sort -u "${pfbdeny}${alias}.txt" > "${tempfile}"; mv -f "${tempfile}" "${pfbdeny}${alias}.txt"
+		pfb_replace_whole "${pfbdeny}${alias}.txt" env LC_ALL=C sort -u "${pfbdeny}${alias}.txt"
 	fi
 
 	if [ "${count}" -gt 0 ] || [ "${countr}" -gt 0 ]; then
@@ -3129,6 +3135,18 @@ pfb_pmax_groups() {
 }
 
 
+# The list ${blfile} of reputation_pmax() without its rows in the /24 of ${ip}, and with that /24 when it gets it.
+pfb_pmax_rows() {
+	pfb_rows_without "${tempfile}" "${blfile}" || return
+	[ "${blget}" -ne 1 ] || echo "${ip}.0/24"
+}
+
+# The masterfile without the rows reputation_pmax() took out, and with the /24s.
+pfb_pmax_master() {
+	[ ! -e "${masterfile}" ] || pfb_rows_without "${tempfile}" "${masterfile}" || return
+	awk 1 "${addfile}"
+}
+
 # Reputation function 'pMax'. (No Country code exclusions)
 reputation_pmax(){
 	echo; echo; echo '===[ Reputation - pMax ]======================================'
@@ -3250,7 +3268,7 @@ reputation_pmax(){
 			# The rows of the other files stay where they are.
 			list="$(printf '%s\n' "${list}" | while IFS= read -r blfile; do
 				[ -n "${blfile}" ] && grep "${ii}" "${blfile}" | pfb_slash24_members | grep -q . && echo "${blfile}"
-			done | pfb_pmax_owner_files)"
+			done | pfb_pmax_owner_files | LC_ALL=C sort -rs -k1,1)"	# a list that gets the /24 first: a stop leaves no gap
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
 			# so the inner body's file accumulation stays in THIS shell.
@@ -3260,18 +3278,12 @@ reputation_pmax(){
 				grep "${ii}" "${blfile}" | pfb_slash24_members > "${tempfile}"
 				# Only a wider row of this list is in the /24: the list loses nothing and gets no /24.
 				[ -s "${tempfile}" ] || continue
-				# #713: gate the publish on awk's own exit status (awk has no "empty
-				# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-				# can't truncate this blocklist via an unconditional mv.
-				awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${blfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${blfile}"
-
-				if [ "${blget}" -eq 1 ]; then
-					echo "${ip}.0/24" >> "${blfile}"
-					echo "${header}" "${ip}." >> "${dedupfile}"
-					echo "${header}" "${ip}.0/24" >> "${addfile}"
-				else
-					echo "${header}" "${ip}." >> "${dedupfile}"
+				if ! pfb_replace_whole "${blfile}" pfb_pmax_rows; then
+					echo 'reputation_pmax: aborting, keeping existing lists.' | tee -a "${errorlog}"
+					return
 				fi
+				echo "${header}" "${ip}." >> "${dedupfile}"
+				[ "${blget}" -ne 1 ] || echo "${header}" "${ip}.0/24" >> "${addfile}"
 			done <<EOF
 ${list}
 EOF
@@ -3297,16 +3309,8 @@ EOF
 			grep "$(pfb_anchor_octet_pattern "${ips}")" "${masterfile}" | pfb_slash24_members >> "${tempfile}"
 		done < "${dedupfile}"
 		countb="$(grep -c ^ "${tempfile}")"
-		# #713: gate the publish on awk's own exit status (awk has no "empty
-		# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-		# can't truncate masterfile via an unconditional mv. An empty ${tempfile} (no list lost a row) must
-		# not empty it either: FNR==NR would hold for every row.
-		[ ! -s "${tempfile}" ] ||
-			{ awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"; }
-		# issue #1263: awk 1 guarantees masterfile stays newline-terminated --
-		# cat would silently inherit addfile's bare tail if it lacked one.
-		awk 1 "${addfile}" >> "${masterfile}"
-		cut -d ' ' -f2 "${masterfile}" > "${mastercat}"
+		pfb_replace_whole "${masterfile}" pfb_pmax_master
+		pfb_replace_whole "${mastercat}" cut -d ' ' -f2 "${masterfile}"
 
 		echo; echo '  Removed the following IP ranges:'
 		sed -e 's/^.* //' -e 's/0\/24//' "${addfile}" | tr '\n' '|'; echo

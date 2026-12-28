@@ -984,6 +984,66 @@ final class DnsblQueryClientTest extends TestCase
 		$this->assertFileDoesNotExist($this->channel(), 'request file must be cleaned up on timeout');
 	}
 
+	/**
+	 * Runs one lookup under a clock that only its waits move, and answers it once $answer_ms have passed (NULL: never).
+	 *
+	 * @return array{result: array<string,mixed>|null, waits: list<int>, at_ms: int} the waits in microseconds
+	 */
+	private function queryAnsweredAfter(?int $answer_ms, float $timeout_s, bool $clock_stalls = FALSE): array
+	{
+		$at_us = 0;
+		$waits = [];
+		$now = static function () use (&$at_us, $clock_stalls): float {
+			return $clock_stalls ? 100.0 : 100.0 + $at_us / 1000000;
+		};
+		$sleep = function (int $us) use (&$at_us, &$waits, $answer_ms): void {
+			$waits[] = $us;
+			$at_us += $us;
+			if ($answer_ms !== NULL && $at_us >= $answer_ms * 1000 && !file_exists($this->replyPath())) {
+				$request = json_decode((string) file_get_contents($this->channel()), TRUE, 512, JSON_THROW_ON_ERROR);
+				$this->atomicWriteJson($this->replyPath(), json_decode($this->verdictReply($request['id'], 'DNSBL_Ads'), TRUE));
+			}
+		};
+		$result = pfb_dnsbl_query('wait-steps.example', 'A', $timeout_s, $now, $sleep);
+		return ['result' => $result, 'waits' => $waits, 'at_ms' => intdiv($at_us, 1000)];
+	}
+
+	// Scenario (#4110): the module answers in about 1 ms. The lookup is back after 1 ms, not after 200 ms.
+	public function testAnAnswerWithinAMillisecondIsReadAfterOne(): void
+	{
+		$run = $this->queryAnsweredAfter(1, 5.0);
+
+		$this->assertSame('DNSBL_Ads', $run['result']['group'] ?? NULL);
+		$this->assertSame([1000], $run['waits']);
+	}
+
+	// Scenario (#4110): a slow answer. The waits double up to the 200 ms they had before.
+	public function testTheWaitsForASlowAnswerDoubleUpTo200Milliseconds(): void
+	{
+		$run = $this->queryAnsweredAfter(600, 5.0);
+
+		$this->assertSame('DNSBL_Ads', $run['result']['group'] ?? NULL);
+		$this->assertSame([1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000, 200000, 200000], $run['waits']);
+	}
+
+	// Scenario (#4110): no answer. The deadline ends the wait, not the number of looks.
+	public function testWithoutAnAnswerTheWholeTimeoutIsWaited(): void
+	{
+		$run = $this->queryAnsweredAfter(NULL, 5.0);
+
+		$this->assertNull($run['result']);
+		$this->assertSame(5000, $run['at_ms']);
+	}
+
+	// Scenario (#4110): the clock stands still. The number of looks ends the wait.
+	public function testAStalledClockStillEndsTheWaitForAnAnswer(): void
+	{
+		$run = $this->queryAnsweredAfter(NULL, 5.0, TRUE);
+
+		$this->assertNull($run['result']);
+		$this->assertLessThan(40, count($run['waits']));
+	}
+
 	// --- hostile reply rows: id-independent (pre-seeded, no responder) -----
 
 	public function testTruncatedJsonReplyIgnoredTimesOutToNull(): void
