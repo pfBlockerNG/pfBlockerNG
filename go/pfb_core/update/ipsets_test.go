@@ -53,12 +53,15 @@ func ownFeeds(kind string, groups []any) map[string]any {
 		g := maps.Clone(g.(map[string]any))
 		entries := []any{}
 		for _, row := range rows(g["feeds"]) {
-			name, on := str(row, "header"), str(row, "state") != "disabled"
+			name, on, state := str(row, "header"), str(row, "state") != "disabled", "enabled"
+			if on {
+				state = str(row, "state")
+			}
 			if str(row, "format") == "geoip" {
 				entries = append(entries, map[string]any{"kind": "country", "ref": id(name), "name": name, "enabled": on})
 				continue
 			}
-			feeds = append(feeds, map[string]any{"id": id(name), "name": name, "state": "enabled", "url": str(row, "url"), "format": "auto"})
+			feeds = append(feeds, map[string]any{"id": id(name), "name": name, "state": state, "url": str(row, "url"), "format": "auto"})
 			entries = append(entries, map[string]any{"kind": "feed", "ref": id(name), "enabled": on, "action": str(row, "action")})
 		}
 		if text := str(g, "customList"); text != "" {

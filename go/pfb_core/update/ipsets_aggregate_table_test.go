@@ -438,7 +438,7 @@ func TestAnUpgradeBuildsEveryDenyListAgain(t *testing.T) {
 	build(t, s, IPInput{Settings: settings})
 	st := s.loadState()
 	st.Policy = digestOf(`dnsblip-last {Dup:false Agg:false Rep:false DRep:false PRep:false Supp:true Max:0 DMax:0 PMax:0 CC: CCWhite: CCBlack: Geo:<nil> Placeholder:} "" ""`)
-	st.Deny["A_v4"], st.Snap["A_v4"] = "198.51.100.1\n", "198.51.100.1\n"
+	st.Deny["G.A_v4"], st.Snap["G.A_v4"] = "198.51.100.1\n", "198.51.100.1\n"
 	if err := s.saveState(st); err != nil {
 		t.Fatal(err)
 	}

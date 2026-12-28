@@ -32,10 +32,9 @@ import (
 // geoip.update says that there is country data its consumers have not used: a download leaves it, and so does each conversion that
 // succeeds, with or without a download. The stage never removes it: the continent sets and the geoip-format feeds read it later in the Update, as
 // today (apply.inc:3844; removed at the end of the pass, :4282). The caller clears it with ClearGeoIPUpdate once those
-// consumers have succeeded (sub-slice 9i). Ordering: the plan of the lists (stage 3) reads the marker before
-// this stage sets ExtrasOutcome.GeoIPChanged, so the caller gives stage 3 the persisted marker's presence (a change
-// an earlier Update converted and whose consumers have not yet succeeded), and this Update's own conversion reaches
-// stages 11 and 12 through ExtrasOutcome.GeoIPChanged.
+// consumers have succeeded (sub-slice 9i). The caller looks for the marker before this stage runs (a change an earlier Update converted
+// and whose consumers have not yet succeeded), for the continent sets. This Update's own conversion reaches them and the plan of the
+// lists, which comes after this stage, through ExtrasOutcome.
 //
 // Departure from today: the ISO list MaxMind's check reads is the country folder's .geoip_isos, not geoip.txt in the
 // database folder (#4038, cutover row 2).

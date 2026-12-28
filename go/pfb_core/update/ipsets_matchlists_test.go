@@ -14,6 +14,9 @@ import (
 
 const exemptList = "pfB_Match_Exempt_v4.txt"
 
+// rowsOfA are the rows of the feed A of matchFixture.
+const rowsOfA = "198.51.100.1\n198.51.100.2\n203.0.113.1\n203.0.113.2\n"
+
 // matchFixture has De-Duplication on and the Deny feeds A and B, with three addresses each in 198.51.100.0/24 (CN, which is
 // excluded) and 203.0.113.0/24 (US): more than the limit of 2.
 func matchFixture(t *testing.T, policy map[string]any) (IPSets, IPInput) {
@@ -21,7 +24,7 @@ func matchFixture(t *testing.T, policy map[string]any) (IPSets, IPInput) {
 	s := ipTree(t)
 	mkdirs(t, generatedDir(s))
 	s.Geo = chinaOrUS
-	parsed(t, s, "A_v4", "198.51.100.1\n198.51.100.2\n203.0.113.1\n203.0.113.2\n")
+	parsed(t, s, "A_v4", rowsOfA)
 	parsed(t, s, "B_v4", "198.51.100.3\n203.0.113.3\n192.0.2.1\n")
 	settings := ipSettings([]any{denyOf("A", "Deny_Both"), denyOf("B", "Deny_Both")}, nil)
 	settings["policy/ip"] = map[string]any{"dedup": true, "dMaxLimit": int64(2), "maxLimit": int64(1), "countryWhitelist": []any{map[string]any{"code": "CN"}}}
@@ -214,7 +217,9 @@ func TestTheMatchListsGoWithTheLastExcludedCountryWithoutTheDatabase(t *testing.
 }
 
 // becomesCountry has the group of the feed A use a country of the same name and rows in its place.
-func becomesCountry(in IPInput) {
+func becomesCountry(t *testing.T, s IPSets, in IPInput) {
+	t.Helper()
+	parsed(t, s, "A_v4", rowsOfA) // the build before pruned the list of a country that no group used
 	entry := rows(rows(in.Settings["feeds/ipv4"]["groups"])[0]["entries"])[0]
 	entry["kind"], entry["ref"], entry["name"] = "country", "A_v4", "A"
 }
@@ -229,7 +234,7 @@ func TestTheMatchListGoesWithARowThatBecomesACountrysWithoutTheDatabase(t *testi
 	build(t, s, in)
 	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "198.51.100.0/24\n!198.51.100.1\n!198.51.100.2\n"})
 	s.Geo = nil
-	becomesCountry(in)
+	becomesCountry(t, s, in)
 	build(t, s, in)
 	wantGenerated(t, s, "as a country's", map[string]string{})
 }
@@ -243,7 +248,7 @@ func TestTheMatchListOfDMaxGoesWithARowThatBecomesACountrysWithoutTheDatabase(t 
 	ofB := "203.0.113.0/24\n!203.0.113.3\n!203.0.113.4\n!203.0.113.5\n"
 	wantGenerated(t, s, "before", map[string]string{"pfB_Match_Rep_A_v4.txt": "203.0.113.0/24\n!203.0.113.1\n!203.0.113.2\n", "pfB_Match_Rep_B_v4.txt": ofB})
 	s.Geo = nil
-	becomesCountry(in)
+	becomesCountry(t, s, in)
 	build(t, s, in)
 	wantGenerated(t, s, "as a country's", map[string]string{"pfB_Match_Rep_B_v4.txt": ofB})
 }

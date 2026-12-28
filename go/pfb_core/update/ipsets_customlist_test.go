@@ -285,14 +285,14 @@ func TestAStateSavedBeforeTheCustomListRulesIsRecomputed(t *testing.T) {
 	in := IPInput{Settings: settings}
 	build(t, s, in)
 	st := s.loadState()
-	st.Deny["C_custom_v4"] = ""
-	st.Master = []string{"F_v4 192.0.2.0/24"}
-	st.Inputs["F_v4"] = digestOf("prepared=false nosuppress=false action=Deny_Both group=\"F\"\n192.0.2.0/24\n")
-	st.Inputs["C_custom_v4"] = digestOf("prepared=false nosuppress=true action=Deny_Both group=\"C\"\n192.0.2.9\n")
+	st.Deny["C.C_custom_v4"] = ""
+	st.Master = []string{"F.F_v4 192.0.2.0/24"}
+	st.Inputs["F.F_v4"] = digestOf("prepared=false nosuppress=false action=Deny_Both group=\"F\"\n192.0.2.0/24\n")
+	st.Inputs["C.C_custom_v4"] = digestOf("prepared=false nosuppress=true action=Deny_Both group=\"C\"\n192.0.2.9\n")
 	if err := s.saveState(st); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Folders["deny"], "C_custom_v4.txt"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(s.Folders["deny"], "C.C_custom_v4.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	wantBodies(t, s, in, map[string][]string{"ip-set/C/ipv4": {"192.0.2.9"}})

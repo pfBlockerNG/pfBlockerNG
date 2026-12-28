@@ -870,6 +870,9 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		if copied := len(u.works["reload/ipv4:a"]); source != tc.source || copied != tc.copied {
 			t.Errorf("%s: source %s, copy %d; want %s and %d", name, source, copied, tc.source, tc.copied)
 		}
+		if tc.r.Outcome == feedrun.Held && len(u.works) != 0 {
+			t.Errorf("%s: %v; want nothing said of the feed", name, u.works)
+		}
 	}
 }
 
