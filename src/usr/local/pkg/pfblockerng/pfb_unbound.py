@@ -545,6 +545,9 @@ RELOAD_LINE_CLASSIFY_BYTES = 65536
 # Headroom kept free above the projected transient so the build does not drive the box
 # to the OOM edge (Unbound's own C message cache, the OS, PHP/cron also need RAM).
 RELOAD_RAM_HEADROOM_BYTES = 64 * 1024 * 1024
+# issue #4106: bytes per read of a list file. A read gives up the GIL and takes it straight back, which restarts the
+# 5 ms wait of a query thread for it, so a build that reads every few ms keeps the queries waiting until it ends.
+RELOAD_READ_BYTES = 1024 * 1024
 # Low-frequency poll cadence for the mtime fallback (and the kqueue wait timeout, so the
 # stop Event is observed promptly). Best-effort -- a small delay is acceptable by design.
 RELOAD_POLL_INTERVAL = 2.0
@@ -968,7 +971,7 @@ def _reload_incoming_bytes(manifest_path: str) -> int | None:
         for path in paths:
             lines = size = 0
             at_start = True
-            with open(path, "rb") as raw:
+            with open(path, "rb", buffering=RELOAD_READ_BYTES) as raw:
                 for piece in iter(lambda: raw.readline(RELOAD_LINE_CLASSIFY_BYTES), b""):
                     size += len(piece)
                     if at_start:
@@ -1535,7 +1538,8 @@ def _load_ini_config() -> ConfigParser | None:
     if not os.path.isfile(pfb["pfb_unbound.ini"]):
         pfb_py_status_close("dnsbl", pfb["pfb_unbound.ini"], "parse")
         return None
-    config = ConfigParser()
+    # issue #4108: the writer copies stored values as they are, so a '%' in one is only a character.
+    config = ConfigParser(interpolation=None)
     try:
         config.read(pfb["pfb_unbound.ini"], encoding="utf-8")
         pfb_py_status_close("dnsbl", pfb["pfb_unbound.ini"], "parse")
@@ -1973,6 +1977,8 @@ def init_standard(id: int, env: module_env) -> bool:
     userRegexDB: dict[str, Any] = {}
     userAllowRegexDB: dict[str, Any] = {}
     psl_rules = PslRules()
+    top1m_count = 0
+    builtin_log_flag = "0"
     # ADR-07: clear the runtime warn rate-limit on a (re)load so a fresh regex set
     # starts with clean warn bookkeeping.
     _regex_warned.clear()
@@ -2161,9 +2167,6 @@ def init_standard(id: int, env: module_env) -> bool:
             # unbuildable manifest leaves dataDB/zoneDB/whiteDB EMPTY (no fallback);
             # the loud ledger entry opened below signals the failure instead.
             dnsbl_built = False
-            psl_rules = PslRules()
-            top1m_count = 0
-            builtin_log_flag = "0"
             build_result = dnsbl_build_from_manifest(pfb["pfb_py_sources"])
             if build_result is not None:
                 # The freshly-built structures; the snapshot below takes them.
@@ -6121,7 +6124,7 @@ class BlockDomainRule:
     depth -- no registrable-parent reduction, #718) or the exact domain for DATA
     (an exact fold, or a TLD-exclusion carve-out). ``apex`` False (a ZONE from
     ``.host^``, issue #4284) leaves the key itself unblocked. ``regex`` True: folded
-    from a regex line, which keeps blocking DS and DNSKEY (issue #4606).
+    from a regex line, which keeps blocking DS and DNSKEY (issue #4606) and TOP1M names.
     """
 
     cls: str
@@ -7145,7 +7148,8 @@ def build(
             idx = index_for(b.feed or "DNSBL", b.group or "DNSBL")
             # issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
             payload = {"log": b.log or "0", "index": idx, "important": b.important, "band": b.band}
-            top1m_row = bool(top1m_rows) and (b.feed, b.group) in top1m_rows
+            # issue #4660: TOP1M filters domain entries, never a regex, folded or not.
+            top1m_row = not b.regex and (b.feed, b.group) in top1m_rows
             if cls == DNSBL_CLASS_ZONE:
                 if not b.apex:
                     payload["apex"] = False
@@ -7381,7 +7385,7 @@ def _dnsbl_file_line_reader(base_dir: str, *, fail_closed: bool = False) -> Call
                 raise _DnsblGenerationError(message)
             return
         try:
-            fh = open(path, encoding="utf-8", errors="replace", newline="\n")
+            fh = open(path, "rb", buffering=RELOAD_READ_BYTES)
         except OSError as e:
             message = "Failed to read DNSBL feed '{}': {}".format(path, e)
             sys.stderr.write("[pfBlockerNG]: {}".format(message))
@@ -7391,7 +7395,7 @@ def _dnsbl_file_line_reader(base_dir: str, *, fail_closed: bool = False) -> Call
         try:
             with fh:
                 for line in fh:
-                    yield line.replace("\r", "").rstrip("\n")
+                    yield line.decode("utf-8", errors="replace").replace("\r", "").rstrip("\n")
         except OSError as e:
             message = "Failed while reading DNSBL feed '{}': {}".format(path, e)
             sys.stderr.write("[pfBlockerNG]: {}".format(message))
@@ -7418,7 +7422,7 @@ def _dnsbl_fixed_top1m_lines(base_dir: str) -> Iterable[str]:
         return os.open(file_path, flags | nofollow | getattr(os, "O_NONBLOCK", 0))
 
     try:
-        handle = open(path, "rb", opener=opener)
+        handle = open(path, "rb", buffering=RELOAD_READ_BYTES, opener=opener)
     except (OSError, UnicodeError) as e:
         raise _DnsblGenerationError("TOP1M sidecar unavailable: '{}'".format(path)) from e
 
@@ -7826,7 +7830,7 @@ def find_zone_match(q_name: str, zone_db: dict[str, Any]) -> tuple[str, dict] | 
 
 def find_noaaaa_wildcard_parent(q_name: str, noaaaa_db: dict[str, Any]) -> str | None:
     q = q_name.split(".", 1)[-1]
-    for _ in range(q.count("."), 0, -1):
+    for _ in range(q.count(".") + 1, 0, -1):  # to the last label: a row can be '.lan' (issue #4094)
         if noaaaa_db.get(q):
             return q
         q = q.split(".", 1)[-1]
@@ -9030,12 +9034,15 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
     q_type: Any = None
     q_name_original = ""
     q_ip = ""
+    q_is_root = False
     try:
         if qstate is not None and qstate.qinfo.qtype is not None:
             qstate_valid = True
             q_type = qstate.qinfo.qtype
             q_name_original = get_q_name_qstate(qstate).lower()
             q_ip = get_q_ip(qstate)
+            # The DNS root has no name to look up in a list: q_name_original holds the placeholder "unknown" for it.
+            q_is_root = qstate.qinfo.qname_str == "."
         else:
             sys.stderr.write("[pfBlockerNG] qstate is not None and qstate.qinfo.qtype is not None")
     except Exception as e:
@@ -9046,7 +9053,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # no AAAA validation. The verdict is memoized on the name's Decision (noaaaa
         # axis): UNSET = not yet evaluated, True = block, False = allow (the old
         # excludeAAAADB negative memo). No separate excludeAAAADB / noAAAADB-memo.
-        if qstate_valid and q_type == RR_TYPE_AAAA and pfb["noAAAADB"]:
+        if qstate_valid and q_type == RR_TYPE_AAAA and pfb["noAAAADB"] and not q_is_root:
             dec = _decision_for(q_name_original, _snapshot.gen)
             if dec.noaaaa is UNSET:
                 dec.noaaaa = evaluate_noaaaa(q_name_original, noAAAADB)
@@ -9081,8 +9088,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
                 # the upstream's reply (plant_safesearch_cname). inplace_cb_query_response keeps
                 # the name's real answer out of the cache, so the query does reach the upstream.
-                if isSafeSearch["A"] == "cname" and q_type in RR_TYPES_SERVICE_BINDING:
-                    # The real record's address hints would lead past the redirect (issue #4686): NODATA.
+                if q_type in RR_TYPES_SERVICE_BINDING:
+                    # The real record's address hints would lead past the safe address of any row: NODATA
+                    # (issues #4686 and #4682).
                     msg = DNSMessage(qstate.qinfo.qname_str, q_type, RR_CLASS_IN, PKT_QR | PKT_RA)
                     msg.authority.append("{}. 3600 IN SOA {}".format(q_name_original, DNSBL_NODATA_SOA_RDATA))
                     ss_found = True
@@ -9197,11 +9205,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # Create list of Domain/CNAMES to be evaluated
         validate = []
 
-        # Skip a PTR (12) under in-addr.arpa (issue #5999), and the DS (43) and DNSKEY (48) of a
-        # name only exact-match entries list: the names below it are not listed, and validating
-        # them needs both (issue #4606).
+        # Skip the DNS root (issue #4646), a PTR (12) under in-addr.arpa (issue #5999), and the DS
+        # (43) and DNSKEY (48) of a name only exact-match entries list: the names below it are not
+        # listed, and validating them needs both (issue #4606).
         if (
-            not (q_name_original.endswith(".in-addr.arpa") and q_type == 12)
+            not q_is_root
+            and not (q_name_original.endswith(".in-addr.arpa") and q_type == 12)
             and not bypass_dnsbl
             and not (q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap))
         ):

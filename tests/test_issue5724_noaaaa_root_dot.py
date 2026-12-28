@@ -126,6 +126,45 @@ def test_a_no_aaaa_row_covers_no_other_name(tmp_path: Path, monkeypatch: Any) ->
         P.deinit(0)
 
 
+def test_a_no_aaaa_row_of_one_label_covers_every_name_below_it(tmp_path: Path, monkeypatch: Any) -> None:
+    """Issue #4094: ".lan" does what ".example.com" does; a name that only ends in the same letters is not covered."""
+    ini = _emit_ini(tmp_path, ".lan\n.wild.example.org\n")
+    try:
+        _load(tmp_path, monkeypatch, ini)
+        covered = {
+            q_name: P.evaluate_noaaaa(q_name, P.noAAAADB)
+            for q_name in ("nas.lan", "a.b.lan", "lan", "x.wild.example.org", "vlan", "nas.vlan", "lan.example", "org")
+        }
+        assert [q_name for q_name, hit in covered.items() if hit] == ["nas.lan", "a.b.lan", "lan", "x.wild.example.org"]
+    finally:
+        P.deinit(0)
+
+
+def test_a_percent_sign_in_a_no_aaaa_row_does_not_stop_the_module(tmp_path: Path, monkeypatch: Any) -> None:
+    """Issue #4108: such a row comes by sync or a restored backup. The module starts, the rows around it work."""
+    ini = _emit_ini(tmp_path, "first.example.com\n100%.example.com\n.%(name)s.example.com\nlast.example.com\n")
+    assert "= 100%.example.com,0" in ini, f"the writer changed the row: {ini!r}"
+    try:
+        _load(tmp_path, monkeypatch, ini)
+        assert dict(P.noAAAADB) == {
+            "first.example.com": False,
+            "100%.example.com": False,
+            "%(name)s.example.com": True,
+            "last.example.com": False,
+        }
+    finally:
+        P.deinit(0)
+
+
+def test_a_percent_sign_in_tld_allow_does_not_stop_the_module(tmp_path: Path, monkeypatch: Any) -> None:
+    """Issue #4108: an ini written before the writer checked the TLD Allow values still loads."""
+    try:
+        _load(tmp_path, monkeypatch, "[MAIN]\npython_enable = on\ntld_allow = on\ntld_allow_list = com,%,net\n")
+        assert P.pfb["tld_allow_list"] == ["com", "%", "net"]
+    finally:
+        P.deinit(0)
+
+
 def _php_root_dot_code_points() -> list[str]:
     """The code points pfb_idn_root_dot() drops after a root dot, read from its pattern."""
     src = (REPO_ROOT / "src/usr/local/pkg/pfblockerng/pfblockerng.inc").read_text(encoding="utf-8")

@@ -2071,6 +2071,88 @@ class TestOperateDnsbl:
         )
         assert qstate.no_cache_store == 0, f"expected 0, got {qstate.no_cache_store!r}"
 
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE], ids=["new", "moddone"])
+    @pytest.mark.parametrize("qtype", [1, 2, 6, 16, 28, 43, 48])
+    @pytest.mark.parametrize("rule", ["regex", "TLD Blacklist"])
+    def test_the_dns_root_is_not_judged_as_a_name(self, monkeypatch: Any, rule: str, qtype: int, event: int) -> None:
+        # Issue #4646: a resolver behind this one asks the root for NS and DNSKEY. A rule that matches the word
+        # "unknown" still blocks the top-level name of that spelling, also after the root was asked.
+        self._enable(monkeypatch)
+        monkeypatch.setattr(pfb_unbound, "get_details_reply", lambda *a, **k: None)
+        if rule == "regex":
+            pfb_unbound._snapshot.user_regex_db["any"] = _regex_entry("^[a-z]+$")
+        else:
+            add_zone("unknown")
+            set_feed_group(0, "DNSBL_TLD", "DNSBL_TLD")
+        for qname in (".", "Unknown.", "."):
+            qstate = make_qstate(qname, qtype=qtype, q_ip="192.168.1.66")
+            pfb_unbound.operate(0, event, qstate, None)
+            blocked = bool(DNSMessage.instances)
+            DNSMessage.instances.clear()
+            assert blocked is (qname != "."), f"{qname}: {'answered by DNSBL' if blocked else 'went to the resolver'}"
+
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE], ids=["new", "moddone"])
+    def test_a_query_without_a_readable_name_is_still_judged(self, monkeypatch: Any, event: int) -> None:
+        # Only the root itself is let through; a name that could not be read is not taken for it.
+        self._enable(monkeypatch)
+        pfb_unbound._snapshot.user_regex_db["any"] = _regex_entry("^[a-z]+$")
+        pfb_unbound.operate(0, event, make_qstate("", qtype=RR_A, q_ip="192.168.1.66"), None)
+        assert DNSMessage.instances, "went to the resolver"
+
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE], ids=["new", "moddone"])
+    @pytest.mark.parametrize(
+        ("fails", "judged_as"), [("get_q_name_qstate", ""), ("get_q_ip", "evil.com"), ("qname_str", "unknown")]
+    )
+    def test_a_query_whose_details_cannot_be_read_is_not_taken_for_the_root(
+        self, monkeypatch: Any, fails: str, judged_as: str, event: int
+    ) -> None:
+        # Issue #4646: the error comes before operate() knows whether the root was asked, so the rules still apply.
+        self._enable(monkeypatch)
+        pfb_unbound._snapshot.user_regex_db["any"] = _regex_entry("^.*$")
+        qstate = make_qstate("evil.com.", qtype=RR_A, q_ip="192.168.1.66")
+        errors = iter([ValueError("unreadable")] * (2 if fails == "qname_str" else 1))  # then readable again
+        if fails == "qname_str":
+
+            class UnreadableAtFirst(types.SimpleNamespace):
+                @property
+                def qname_str(self) -> str:
+                    for error in errors:
+                        raise error
+                    return "evil.com."
+
+            details = {key: value for key, value in vars(qstate.qinfo).items() if key != "qname_str"}
+            qstate.qinfo = UnreadableAtFirst(**details)
+        else:
+            real = getattr(pfb_unbound, fails)
+
+            def unreadable_at_first(*args: Any) -> Any:
+                for error in errors:
+                    raise error
+                return real(*args)
+
+            monkeypatch.setattr(pfb_unbound, fails, unreadable_at_first)
+        judged: list[str] = []
+        real_evaluate = pfb_unbound.evaluate_domain
+
+        def evaluate(q_name: str, *args: Any) -> Any:
+            judged.append(q_name)
+            return real_evaluate(q_name, *args)
+
+        monkeypatch.setattr(pfb_unbound, "evaluate_domain", evaluate)
+        monkeypatch.setattr(pfb_unbound, "get_details_reply", lambda *a, **k: None)
+        pfb_unbound.operate(0, event, qstate, None)
+        assert next(errors, None) is None, "the error did not happen"
+        assert judged == [judged_as], f"names checked against the lists: {judged!r}"
+        # No rule blocks the empty name that is left when the name itself could not be read.
+        assert bool(DNSMessage.instances) is (judged_as != ""), f"answers by DNSBL: {DNSMessage.instances!r}"
+
+    def test_a_no_aaaa_row_does_not_answer_for_the_dns_root(self) -> None:
+        add_noaaaa("unknown", wildcard=True)
+        for qname, state in ((".", MODULE_WAIT_MODULE), ("unknown.", MODULE_FINISHED)):
+            qstate = make_qstate(qname, qtype=RR_AAAA)
+            pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+            assert qstate.ext_state[0] == state, f"{qname}: expected {state!r}, got {qstate.ext_state[0]!r}"
+
     @pytest.mark.parametrize("qtype", [2, 5, 6, 16, 33, 43, 48, 65])
     def test_listed_in_addr_arpa_name_gets_nodata_for_any_other_type(self, monkeypatch: Any, qtype: int) -> None:
         # Issue #5999: only the PTR query is a reverse lookup.
@@ -3419,7 +3501,7 @@ class TestGroupPolicyBypassCidr:
 
     @staticmethod
     def _config(*rows: str) -> ConfigParser:
-        # Same parser as _load_ini_config(), default interpolation included.
+        # The default interpolation, which _load_ini_config() has off: the loader copes with both.
         config = ConfigParser()
         config.read_string("[GP_Bypass_List]\n" + "".join(f"{i} = {row}\n" for i, row in enumerate(rows)))
         return config
@@ -4436,6 +4518,39 @@ class TestSafeSearchCnameRedirect:
         expected_soa = "forcesafe.com. 3600 IN SOA {}".format(pfb_unbound.DNSBL_NODATA_SOA_RDATA)
         assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
 
+    @pytest.mark.parametrize("qtype", [64, 65], ids=["svcb", "https"])
+    @pytest.mark.parametrize(
+        "row",
+        [{"A": "1.2.3.4", "AAAA": ""}, {"A": "1.2.3.4", "AAAA": "2001:db8::4"}, {"A": "cname", "AAAA": TARGET}],
+        ids=["ipv4-only", "both-families", "cname"],
+    )
+    def test_a_service_binding_question_is_nodata_for_every_kind_of_row(self, row: dict[str, str], qtype: int) -> None:
+        # Issue #4682: the real record can carry the site's own addresses, so it is never looked up.
+        pfb_unbound.pfb["safeSearchDB"] = True
+        pfb_unbound.safeSearchDB["www.safe.com"] = row
+        for name in ("www.safe.com", "safe.com"):  # a www row covers the bare name too
+            qstate = make_qstate(f"{name}.", qtype=qtype)
+            pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+            assert qstate.ext_state[0] == MODULE_FINISHED, f"{name}: went on to the resolver"
+            assert qstate.return_rcode == RCODE_NOERROR, f"expected NOERROR, got {qstate.return_rcode!r}"
+            msg = DNSMessage.instances[-1]
+            assert (msg.qtype, msg.answer) == (qtype, []), f"got type {msg.qtype!r} with {msg.answer!r}"
+            expected_soa = "{}. 3600 IN SOA {}".format(name, pfb_unbound.DNSBL_NODATA_SOA_RDATA)
+            assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
+
+    @pytest.mark.parametrize("qtype", [64, 65], ids=["svcb", "https"])
+    def test_a_service_binding_question_for_another_name_or_an_nxdomain_row_is_as_before(self, qtype: int) -> None:
+        pfb_unbound.pfb["safeSearchDB"] = True
+        pfb_unbound.safeSearchDB["www.safe.com"] = {"A": "1.2.3.4", "AAAA": ""}
+        pfb_unbound.safeSearchDB["doh.com"] = {"A": "nxdomain", "AAAA": "nxdomain"}
+        for name in ("other.com.", "mail.safe.com."):
+            other = make_qstate(name, qtype=qtype)
+            pfb_unbound.operate(0, MODULE_EVENT_NEW, other, None)
+            assert other.ext_state[0] == MODULE_WAIT_MODULE, f"{name}: got {other.ext_state[0]!r}"
+        doh = make_qstate("doh.com.", qtype=qtype)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, doh, None)
+        assert (doh.ext_state[0], doh.return_rcode) == (MODULE_FINISHED, unboundmodule.RCODE_NXDOMAIN)
+
     @staticmethod
     def _upstream_reply(qname: str, qtype: int) -> types.SimpleNamespace:
         real = types.SimpleNamespace(security=0, an_numrrsets=0, ns_numrrsets=0, rrsets=[], flags=0, ttl=300)
@@ -5067,10 +5182,12 @@ class TestFindNoaaaaWildcardParent:
         result = find_noaaaa_wildcard_parent("sub.example.com", noaaaa_db)
         assert result is None, f"expected None, got {result!r}"
 
-    def test_single_label_parent_not_checked(self) -> None:
-        # "sub.com": parent = "com", but loop range(0, 0, -1) is empty → no check
-        noaaaa_db: dict = {"com": True}
-        result = find_noaaaa_wildcard_parent("sub.com", noaaaa_db)
+    @pytest.mark.parametrize("q_name", ["nas.lan", "printer.floor2.lan"])
+    def test_single_label_parent_matched(self, q_name: str) -> None:
+        # Issue #4094: a '.lan' row covers every name below it, as the No-AAAA help text says.
+        result = find_noaaaa_wildcard_parent(q_name, {"lan": True})
+        assert result == "lan", f"expected 'lan', got {result!r}"
+        result = find_noaaaa_wildcard_parent(q_name, {"lan": False, "an": True})
         assert result is None, f"expected None, got {result!r}"
 
 
@@ -5421,16 +5538,9 @@ class TestPureMatcherProperties:
             # Exact branch: presence check (is not None) — wildcard flag irrelevant
             if noaaaa_db.get(q) is not None:
                 return True
-            # Wildcard-parent branch mirrors find_noaaaa_wildcard_parent exactly:
-            #   start from immediate parent; walk while parent still has a dot;
-            #   truthy check (wildcard=False is falsy → not matched);
-            #   stops before single-label (TLD) suffix.
-            parent = q.split(".", 1)[-1]
-            for _ in range(parent.count("."), 0, -1):
-                if noaaaa_db.get(parent):
-                    return True
-                parent = parent.split(".", 1)[-1]
-            return False
+            # Wildcard-parent branch: any parent, the last label included; wildcard=False does not match.
+            labels = q.split(".")
+            return any(noaaaa_db.get(".".join(labels[i:])) for i in range(1, len(labels)))
 
         for _ in range(self.N_QUERIES):
             q = self._rand_domain(rng)

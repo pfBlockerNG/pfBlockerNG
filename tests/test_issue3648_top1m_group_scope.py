@@ -141,6 +141,21 @@ def test_a_ticked_wildcard_spares_only_the_top1m_names_under_it(publish: Publish
     _assert_blocked("deep.popular.example", TICKED)
 
 
+@pytest.mark.parametrize(
+    "regex",
+    [r"/^popular\.example$/", r"/(^|\.)popular\.example$/"],
+    ids=["read-as-exact", "read-as-wildcard"],
+)
+def test_a_regex_of_a_ticked_group_blocks_a_top1m_domain(publish: Publish, regex: str) -> None:
+    """Issue #4660, the DNSBL tab's help text: regex rules are not filtered by TOP1M, also not one the
+    build reads as a domain entry. The same Group's domain entry for another TOP1M name still yields."""
+    publish([_feed("PhishFeed", TICKED, regex, "popular.zip", "||cdn.shared.example^", ticked=True)])
+
+    _assert_blocked("popular.example", TICKED)
+    _assert_resolves("popular.zip")
+    _assert_resolves("cdn.shared.example")
+
+
 @pytest.mark.parametrize("ticked_first", [True, False], ids=["ticked-first", "cleared-first"])
 @pytest.mark.parametrize("cleared_shape", SHAPES)
 @pytest.mark.parametrize("ticked_shape", SHAPES)

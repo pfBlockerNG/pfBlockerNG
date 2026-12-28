@@ -645,6 +645,37 @@ class TestReloadReleasesTheStartupLists:
         gc.collect()
         assert [name for name, ref in markers.items() if ref() is not None] == []
 
+    @pytest.mark.parametrize("ini", [None, "[MAIN]\npython_enable = off\n"], ids=["no ini file", "DNSBL off"])
+    def test_a_start_without_dnsbl_installs_an_empty_snapshot(
+        self, tmp_path: Path, monkeypatch: Any, ini: str | None
+    ) -> None:
+        """Issue #5815: the query channel, a query and a data reload find a snapshot after every start."""
+        if ini is not None:
+            (tmp_path / "pfb_unbound.ini").write_text(ini, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
+        monkeypatch.delattr(P, "_snapshot")
+        for key in ("mod_maxminddb_e", "mod_threading_e", "mod_sqlite3_e"):
+            P.pfb[key] = "stub"
+        P.pfb["mod_sqlite3"] = False
+        P.pfb["mod_threading"] = False
+        try:
+            assert P.init_standard(0, unboundmodule.module_env()) is True
+            assert hasattr(P, "_snapshot"), "no snapshot after the start"
+            snap = P._snapshot
+            assert (snap.counts, snap.regex_count, snap.top1m_count, snap.builtin_log_flag) == (0, 0, 0, "0")
+            assert P.dnsbl_query_answer("listed.example.com", "A")["blocked"] is False
+
+            (tmp_path / "feed.raw").write_text("listed.example.com\n", encoding="utf-8")
+            feeds = [{"raw": "feed.raw", "feed": "F", "group": "G", "log_flag": "1"}]
+            manifest = json.dumps({"version": 1, "config": {}, "feeds": feeds})
+            (tmp_path / "pfb_py_sources.json").write_text(manifest, encoding="utf-8")
+            monkeypatch.setattr(P, "_reload_ram_gate_ok", lambda *a, **k: True)
+            assert P._reload_run_swap(P._build_swap_snapshot) is True
+            assert set(P._snapshot.data_db) == {"listed.example.com"}
+        finally:
+            P.deinit(0)
+
     @pytest.mark.parametrize(
         ("manifest", "log_opens"),
         [
