@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -83,5 +84,41 @@ final class InstallDnsblMoveRestartGuardTest extends TestCase
 			self::installSource(),
 			'install.inc assigns $u_found — a typo of $ufound that leaves the Unbound-restart guard unreset'
 		);
+	}
+
+	/** Issue #6113: the restart reads config.xml again, and the settings the upgrade changed are written only at its end. */
+	#[RunInSeparateProcess]
+	public function testTheRestartKeepsTheSettingsTheUpgradeHasNotWrittenYet(): void
+	{
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
+		$to = strpos($source, '// Upgrade EasyList to new Format');
+		$from = strrpos(substr($source, 0, (int) $to), "if (\$ufound) {\n");
+		$this->assertIsInt($from);
+		$this->assertIsInt($to);
+
+		// A Resolver that names our script and is switched off: the restart mounts, which reads the settings again, and starts nothing.
+		$disk = ['unbound' => ['python' => '', 'python_script' => 'pfb_unbound'], 'installedpackages' => ['pfblockerng' => ['config' => [['setting' => 'old']]]]];
+		$GLOBALS['config'] = $disk;
+		$GLOBALS['pfb']['dnsbl_python_unmount'] = FALSE;
+		$reads = 0;
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($disk, &$reads): void {
+			$GLOBALS['config'] = $disk;
+			$reads++;
+		};
+		file_put_contents(PFB_UNBOUND_INCLUDE_FILE, '<?php config_read_file(FALSE, TRUE);');
+		config_set_path('installedpackages/pfblockerng/config/0/setting', 'new');
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/added', 'yes');
+		$changed = $GLOBALS['config'];
+
+		ob_start();
+		(static function (string $code): void {
+			global $pfb;
+			$ufound = TRUE;
+			eval($code);
+		})(substr($source, $from, $to - $from));
+		ob_end_clean();
+
+		$this->assertSame(1, $reads, 'given: the restart read config.xml again');
+		$this->assertSame($changed, $GLOBALS['config']);
 	}
 }
