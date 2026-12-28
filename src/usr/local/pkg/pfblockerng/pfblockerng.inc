@@ -14533,6 +14533,40 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 }
 
 
+// issue #5727: pfB tables a loaded block rule names, from one `pfctl -sr`. NULL when pfctl fails.
+// `<pfB_X_v4:12>` counts. A table behind `!`, or only past ` label "` (pfb_filterrules() cuts there), does not.
+// Pass and match rules do not. A table a block rule and a pass rule both name does.
+function pfb_loaded_block_tables(string $pfctl_bin): ?array {
+	$out = [];
+	$rc  = 0;
+	exec(escapeshellarg($pfctl_bin) . ' -sr 2>/dev/null', $out, $rc);
+	if ($rc !== 0) {
+		return NULL;
+	}
+	$tables = [];
+	foreach ($out as $line) {
+		$line = preg_replace('/^@\d+\([^)]*\)\s+/', '', $line);
+		if (!is_string($line) || preg_match('/^block(?:\s|$)/', $line) !== 1) {
+			continue;
+		}
+		$cut = strstr($line, ' label "', TRUE);
+		if ($cut !== FALSE) {
+			$line = $cut;
+		}
+		if (preg_match_all('/(!\s*)?<(pfB_[A-Za-z0-9_]+)(?::[0-9]+)?>/', $line, $found, PREG_SET_ORDER) < 1) {
+			continue;
+		}
+		foreach ($found as $one) {
+			if (($one[1] ?? '') !== '') {
+				continue;
+			}
+			$tables[$one[2]] = TRUE;
+		}
+	}
+	return $tables;
+}
+
+
 // ADR-61: tick-driven reconciliation for one stuck (ip,$item,apply) ledger entry --
 // re-apply against the aliasdir mirror already persisted by the last normal pass
 // (no re-download/parse/dedup). Mirrors pfb_apply_alias_delta()'s force_replace
@@ -14545,6 +14579,11 @@ function pfb_ip_apply_retry(string $item): void {
 	if (is_file($mirror)) {
 		pfb_pfctl_table_op($item, 'replace', '-f ' . escapeshellarg($mirror));
 	} else {
+		// issue #5727: a loaded block rule still names it, so this entry waits until those rules are gone.
+		$blocking = pfb_loaded_block_tables($pfb['pfctl']);
+		if ($blocking === NULL || isset($blocking[$item])) {
+			return;
+		}
 		pfb_pfctl_table_op($item, 'kill');
 	}
 }

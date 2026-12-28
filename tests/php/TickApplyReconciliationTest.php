@@ -536,7 +536,7 @@ SH
 		$mockBin = tempnam(sys_get_temp_dir(), 'pfb_pfctl_mock_');
 		$this->tmpfiles[] = $mockBin;
 		$argsLogEsc = escapeshellarg($argsLog);
-		file_put_contents($mockBin, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> {$argsLogEsc}\nprintf 'pfctl: EINVAL' >&2\nexit 1\n");
+		file_put_contents($mockBin, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> {$argsLogEsc}\n[ \"\$1\" != -sr ] || exit 0\nprintf 'pfctl: EINVAL' >&2\nexit 1\n");
 		chmod($mockBin, 0755);
 
 		// Seed directly -- no mirror file is ever written for this alias.

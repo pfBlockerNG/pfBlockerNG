@@ -6778,8 +6778,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$pfb_presync[] = $pfb_table;
 				}
 			}
-			foreach ($pfb_tables as $pfb_table) {
-				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)) {
+			// issue #5727: a filter reload that pf refused leaves its earlier rules loaded. A table they still block with stays,
+			// and none is removed when pf cannot be read. Pass and match tables let less through without their entries.
+			$pfb_inactive = array_diff($pfb_tables, $pfb_active_aliases, $pfb_presync);
+			$pfb_blocking = $pfb_inactive === array() ? array() : pfb_loaded_block_tables($pfb['pfctl']);
+			foreach ($pfb_blocking === NULL ? array() : $pfb_inactive as $pfb_table) {
+				if (isset($pfb_blocking[$pfb_table])) {
+					pfb_logger(localize_text('%s stays: the loaded firewall rules still block with it, as the last Filter Reload did not load. '
+						. 'If pf had no memory for the tables, raise Firewall Maximum Table Entries.', $pfb_table) . "\n", 1);
 					continue;
 				}
 				// Remove inactive pfB aliastables
