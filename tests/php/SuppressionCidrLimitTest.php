@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * parser while IP-tab Suppression is on:
  *   - IPv4: the list's own `suppression_cidr` when numeric, else the global IPv4 limit;
  *   - IPv6: the global IPv6 limit (the former per-list IPv6 field is gone and never read);
- *   - a GeoIP row ignores the GLOBAL limits but keeps an explicit per-list IPv4 value;
+ *   - a GeoIP or ASN row ignores the GLOBAL limits but keeps an explicit per-list IPv4 value;
  *   - an absent or non-numeric value is Disabled.
  * DNSBLIP is a synthesized list with no per-list value, so it takes the global limits.
  *
@@ -187,6 +187,24 @@ final class SuppressionCidrLimitTest extends TestCase
 		$this->assertSame("8.2.3.0/32\n", $this->collected(['suppression_cidr' => '16'], 'geoip', '8', '48', "8.2.3.0/12\n"));
 	}
 
+	/**
+	 * Scenario: an ASN row keeps the networks of its AS, like a GeoIP row (issue #4086).
+	 *   Given the limits of a fresh install (IPv4 8, IPv6 32) and the ranges the package writes for an AS number,
+	 *   When the row is parsed, Then a network broader than the limit stays a network,
+	 *   When the list has its own IPv4 limit, Then that limit applies to the ASN row.
+	 */
+	public function testAsnRowKeepsItsNetworksButHonoursAnExplicitPerListIpv4Limit(): void
+	{
+		$v6 = "2620:0:1c00::-2620:0:1cff:ffff:ffff:ffff:ffff:ffff\n2a03:2880::-2a03:2887:ffff:ffff:ffff:ffff:ffff:ffff\n";
+		$this->assertSame("2620:0:1c00::/40\n2a03:2880::\n", $this->collected([], 'auto', '8', '32', $v6), 'control: another row IS clamped');
+		$this->assertSame("2620:0:1c00::/40\n2a03:2880::/29\n", $this->collected([], 'asn', '8', '32', $v6));
+
+		$v4 = "12.0.0.0-13.255.255.255\n";
+		$this->assertSame("12.0.0.0/32\n", $this->collected([], 'auto', '8', '32', $v4), 'control: another row IS clamped');
+		$this->assertSame("12.0.0.0/7\n", $this->collected([], 'asn', '8', '32', $v4));
+		$this->assertSame("12.0.0.0/32\n", $this->collected(['suppression_cidr' => '16'], 'asn', '8', '32', "12.0.0.0-12.15.255.255\n"));
+	}
+
 	/** A key that was never stored reads Disabled: today's behaviour for every upgrader. */
 	public function testAbsentGlobalKeysLeaveBothFamiliesUnclamped(): void
 	{
@@ -222,10 +240,12 @@ final class SuppressionCidrLimitTest extends TestCase
 			yield "{$format}: a stale own v6 is never read" => [['suppression_cidr_v6' => '48'], $format, '8', '32', ['8', '32']];
 			yield "{$format}: a stale own v6 with no global" => [['suppression_cidr_v6' => '48'], $format, 'Disabled', 'Disabled', ['Disabled', 'Disabled']];
 		}
-		yield 'geoip: global ignored'                    => [[], 'geoip', '8', '32', ['Disabled', 'Disabled']];
-		yield 'geoip: own v4 applies, global v6 ignored' => [['suppression_cidr' => '16'], 'geoip', '8', '32', ['16', 'Disabled']];
-		yield 'geoip: own v4 Disabled stays Disabled'    => [['suppression_cidr' => 'Disabled'], 'geoip', '8', '32', ['Disabled', 'Disabled']];
-		yield 'geoip: a stale own v6 is never read'      => [['suppression_cidr_v6' => '48'], 'geoip', '8', '32', ['Disabled', 'Disabled']];
+		foreach (['geoip', 'asn'] as $format) {
+			yield "{$format}: global ignored"                    => [[], $format, '8', '32', ['Disabled', 'Disabled']];
+			yield "{$format}: own v4 applies, global v6 ignored" => [['suppression_cidr' => '16'], $format, '8', '32', ['16', 'Disabled']];
+			yield "{$format}: own v4 Disabled stays Disabled"    => [['suppression_cidr' => 'Disabled'], $format, '8', '32', ['Disabled', 'Disabled']];
+			yield "{$format}: a stale own v6 is never read"      => [['suppression_cidr_v6' => '48'], $format, '8', '32', ['Disabled', 'Disabled']];
+		}
 	}
 
 	/**

@@ -628,6 +628,27 @@ def test_ip_page_reverse_dns_help_states_the_time_limits(webui: WebUI) -> None:
         assert text in resp.text, f"the Reverse DNS Lookups help does not say {text!r}"
 
 
+@pytest.mark.parametrize(
+    ("path", "text", "count"),
+    (
+        pytest.param(_IP_PAGE, "Not applied to GeoIP and ASN feeds.", 2, id="ip-page-both-families"),
+        pytest.param(
+            "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
+            "GeoIP and ASN feeds are not limited",
+            1,
+            id="ipv4-group",
+        ),
+    ),
+)
+def test_suppression_cidr_limit_help_names_the_feeds_it_leaves_alone(
+    path: str, text: str, count: int, webui: WebUI
+) -> None:
+    """The Suppression CIDR Limit help says that GeoIP and ASN feeds keep their networks (#4086)."""
+    resp = webui.get(path)
+    assert resp.status_code == 200, f"GET {path} -> HTTP {resp.status_code} (expected 200)"
+    assert resp.text.count(text) == count, f"{path}: expected {text!r} {count} time(s) in the help"
+
+
 def test_ip_page_renders_v6_suppression_section(webui: WebUI) -> None:
     """The IP page renders the new IPv6 Suppression section (ADR-53 Phase 6).
 

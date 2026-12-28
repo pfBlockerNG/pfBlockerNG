@@ -167,15 +167,15 @@ function pfb_ip_parse_line_replay(string $raw_line, array $config, int $line_num
 
 /**
  * The IPv4 and IPv6 Suppression CIDR Limit in effect for one row of $list (issue #3413): the list's own numeric IPv4
- * limit, else the IP tab's global one; IPv6 is global only. A GeoIP row ignores the global limits but keeps an
- * explicit own IPv4 limit. Anything that is not numeric is 'Disabled'.
+ * limit, else the IP tab's global one; IPv6 is global only. A GeoIP or ASN row holds whole networks on purpose: it ignores
+ * the global limits but keeps an explicit own IPv4 limit. Anything that is not numeric is 'Disabled'.
  *
  * @return array{0:string,1:string}
  */
 function pfb_list_cidr_floors(array $list, string $format, string $global_v4, string $global_v6): array {
 	$numeric = static fn(mixed $limit): string => is_numeric($limit) ? "{$limit}" : 'Disabled';
 	$own_v4 = $numeric($list['suppression_cidr'] ?? NULL);
-	if ($format === 'geoip') {
+	if ($format === 'geoip' || $format === 'asn') {
 		return [$own_v4, 'Disabled'];
 	}
 	return [$own_v4 !== 'Disabled' ? $own_v4 : $numeric($global_v4), $numeric($global_v6)];
@@ -2341,6 +2341,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 		$pfb_invalid = FALSE;
 		$pfb_reserved_skips = array();	// issue #1270: headers skipped as reserved (batched into one notice below)
+		$pfb_left_out_groups = array();	// issue #4602: IP groups left out for their name (the same)
 		foreach ($list_types as $ltype => $vtype) {
 			$lists = array();
 			$dnsblip_lists_key = NULL;	// issue #1270: exempts the package's OWN synthesized DNSBLIP row below
@@ -2379,6 +2380,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 			if (!empty($lists)) {
 				foreach ($lists as $key => $list) {
+
+					if ($ltype != 'pfblockerngdnsbl' && pfb_ip_group_left_out($list)) {
+						if ($list['action'] != 'Disabled') {
+							$pfb_left_out_groups[] = preg_replace('/[^\w .-]/', '?', $list['aliasname']) . " ({$ltype})";
+						}
+						continue;
+					}
 
 					// Remove any spaces or special characters in existing Aliasnames
 					if (preg_match("/\W/", $list['aliasname'])) {
@@ -2462,6 +2470,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb_reserved_msg = 'pfBlockerNG: skipped reserved header(s) (collides with a package-owned name): ' . implode(', ', $pfb_reserved_skips);
 			pfb_logger("\n\nURGENT:\n    {$pfb_reserved_msg}\n", 1);
 			file_notice('pfBlockerNG Header', $pfb_reserved_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category_edit.php', 2);
+		}
+
+		if (!empty($pfb_left_out_groups)) {
+			$pfb_left_out_msg = 'pfBlockerNG: IP group(s) left out, the name is reserved by pfBlockerNG: ' . implode(', ', $pfb_left_out_groups) . '. Rename them to use them.';
+			pfb_logger("\n\nURGENT:\n    {$pfb_left_out_msg}\n", 1);
+			file_notice('pfBlockerNG IP Group', $pfb_left_out_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
 		}
 
 		// If 'TLD' enabled and TLD Blacklists are defined, add to enabled DNSBL lists
@@ -5109,7 +5123,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 
 			foreach (config_get_path("installedpackages/{$ip_type}/config", []) as $key => $list) {
-				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
+				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || pfb_ip_group_left_out($list)) {
 					continue;
 				}
 				if (!is_array($list['row'])) {
@@ -6140,7 +6154,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		if (!empty($lists) && $pfb['enable'] === PfbToggle::On) {
 			$pfbrunonce = TRUE;
 			foreach ($lists as $key => $list) {
-				if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
+				if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || pfb_ip_group_left_out($list)) {
 					continue;
 				}
 				$alias = "pfB_{$list['aliasname']}{$vtype}";

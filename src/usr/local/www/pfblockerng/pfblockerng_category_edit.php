@@ -1724,7 +1724,7 @@ if ($gtype == 'ipv4') {
 		$pconfig['suppression_cidr'],
 		$options_suppression_cidr
 	))->setHelp('When <strong>Suppression</strong> is enabled on <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding <strong>Custom List</strong> entries).<br />'
-		. 'Default: <strong>Disabled</strong> (uses <strong>Suppression CIDR Limit</strong> on <strong>IP</strong>; GeoIP feeds are not limited)')
+		. 'Default: <strong>Disabled</strong> (uses <strong>Suppression CIDR Limit</strong> on <strong>IP</strong>; GeoIP and ASN feeds are not limited)')
 	  ->setAttribute('style', 'width: auto');
 }
 

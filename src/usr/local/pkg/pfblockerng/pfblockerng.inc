@@ -14855,6 +14855,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 					// Also drop the shell action's member-set snapshot + any temp (no orphans).
 					unlink_if_exists("{$aggout}.members");
 					unlink_if_exists("{$aggout}.tmp");
+					unlink_if_exists("{$consumer}.tmp");
 					// Kill the pf table only when we had built this aggregate before.
 					pfb_pfctl_table_op($aliasname, 'kill');
 				}
@@ -33745,6 +33746,8 @@ function pfb_sync_policy_control_error(array $sections): ?string {
  * segments only; every key shows as '*'); the message never carries a value. An aliasname is the
  * category editor's: not '0', word characters only, at most 24 for IPv4/IPv6 groups. A Blacklist
  * xml is the schedule runtime's identity (pfb_blacklist_identity_valid()) without the comma.
+ * An IP group whose name would become a reserved one (pfb_ip_group_name_becomes_reserved()) is taken as it is stored, with
+ * its Headers: an Update leaves it out and does not clean it.
  *
  * @param array<string,mixed> $incoming  The sender's policy snapshot.
  * @param array<string,mixed> $current   The receiver's stored sections.
@@ -33826,8 +33829,10 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 				continue;
 			}
 			$v  = is_array($row) ? ($row[$id] ?? NULL) : NULL;
+			// A group an Update leaves out keeps its special characters; the limits are those of its name without them, and 64 with them.
+			$name = $s !== 'pfblockerngdnsbl' && $id === 'aliasname' && pfb_ip_group_name_becomes_reserved($v) ? preg_replace('/\W/', '', $v) : $v;
 			$ok = is_string($v) && !isset($seen[$v]) && ($id === 'aliasname'
-			    ? $v !== '' && $v !== '0' && preg_match('/\W/', $v) === 0 && (strlen($v) <= 24 || $s === 'pfblockerngdnsbl')
+			    ? $name !== '' && $name !== '0' && preg_match('/\W/', $name) === 0 && (strlen($name) <= 24 && strlen($v) <= 64 || $s === 'pfblockerngdnsbl')
 			    : pfb_blacklist_identity_valid($v) && !str_contains($v, ','));
 			if (!$ok) {
 				$bad($side, $s, array_merge($p, array((string) $k)));
@@ -33849,7 +33854,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		$skipped['installedpackages/' . implode('/', array_merge(array($s), $safe))] = TRUE;
 	};
 
-	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $feed, $is_local, $ids, $lists, $bad, $collect): void {
+	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $feed, $is_local, $ids, $lists, $bad, $collect, $incoming): void {
 		if (!$container($s, $p)) {
 			if (!is_string($v) && $v !== array()) {
 				$bad('incoming', $s, $p);
@@ -33871,7 +33876,8 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 				$check($s, $q, $child);
 			}
 		}
-		if ($feed($p) && is_string($v['header'] ?? NULL) && pfb_normalize_row_header($v['header'])['changed']) {
+		if ($feed($p) && is_string($v['header'] ?? NULL) && pfb_normalize_row_header($v['header'])['changed']
+		    && ($s === 'pfblockerngdnsbl' || !pfb_ip_group_name_becomes_reserved($incoming[$s]['config'][$p[1]]['aliasname'] ?? NULL))) {
 			$bad('incoming', $s, array_merge($p, array('header')));
 		}
 		if (isset($lists[$s]) && $p === array($lists[$s][0])) {
