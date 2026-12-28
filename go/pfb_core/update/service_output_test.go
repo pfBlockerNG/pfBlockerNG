@@ -30,11 +30,11 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 			w.Header().Set("Content-Length", strconv.Itoa(math.MaxInt64)) // past every ceiling: refused at once, without a retry
 		case strings.Contains(r.URL.Path, "mirror"):
 			user, password, _ := r.BasicAuth()
-			fmt.Fprintf(w, "mirrored.example\nasked_ %s as %s, %s, %s, %s; set my_set of token, tag\n", r.RequestURI, r.URL.Path, r.Header.Get("X-Key"),
+			fmt.Fprintf(w, "mirrored.example\nasked_ %s as %s; %s; %s; %s; set my_set of token; tag\n", r.RequestURI, r.URL.Path, r.Header.Get("X-Key"),
 				r.Header.Get("Authorization"), user+" "+password)
 		case strings.Contains(r.URL.Path, "echo"):
 			user, password, _ := r.BasicAuth()
-			fmt.Fprintf(w, "echoed.example\nkey_%s of %s, %s and %s, BLuser05, PROXYuser08\n", r.URL.Query().Get("key"), r.Header.Get("Authorization"),
+			fmt.Fprintf(w, "echoed.example\nkey_%s of %s; %s and %s; BLuser05; PROXYuser08\n", r.URL.Query().Get("key"), r.Header.Get("Authorization"),
 				user, password)
 		default:
 			http.NotFound(w, r)
@@ -167,14 +167,14 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 			" [ MAXMIND UPDATE FAIL, malformed name in GeoLite2-Country.mmdb, using previous Country code database ]\n",
 		"ip_parsed_error.log": "TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3\n",
 		"dnsbl_parsed_error.log": "TIME,D,domain,<0>not_a domain,2\n" +
-			"TIME,Echo_list1,of,key_QUERYsecret04 of Basic RkVFRHVzZXIwMjpGRUVEc2VjcmV0MDM=, FEEDuser02 and FEEDsecret03, BLuser05, PROXYuser08,2\n" +
-			"TIME,Pct,of,key_ of Basic UENUdXNlcjEzOlBDVCVzZWNyZXQxNA==, PCTuser13 and PCT%secret14, BLuser05, PROXYuser08,2\n" +
-			"TIME,Caret,of,key_ of Basic Q0FSRVR1c2VyMTY6Q0FSRVRec2VjcmV0MTcgeA==, CARETuser16 and CARET^secret17 x, BLuser05, PROXYuser08,2\n" +
-			"TIME,Enc,of,key_ of Basic RU5DdXNlcjE4OkVOQ0BzZWNyZXQxOQ==, ENCuser18 and ENC@secret19, BLuser05, PROXYuser08,2\n" +
-			"TIME,Token,of,key_ of Basic VE9LRU51c2VyMjA6, TOKENuser20 and , BLuser05, PROXYuser08,2\n" +
-			"TIME,Set,/mirror/SETtoken21%2F%C3%A9/list?a=b&k=SETtoken+21%2F%C3%A9,asked_ /mirror/SETtoken%2021%2F%C3%A9/list?a=b&k=SETtoken+21%2F%C3%A9 as /mirror/SETtoken 21/é/list, key-t24, " +
-			"Basic U0VUdXNlcjIyOlNFVHNlY3JldDIz, SETuser22 SETsecret23; set my_set of token, tag,2\n" +
-			"TIME,SetUser,/mirror,asked_ /mirror as /mirror, key-t24, Basic U0VUdXNlcjIyOg==, SETuser22 ; set my_set of token, tag,2\n",
+			"TIME,Echo_list1,of,key_QUERYsecret04 of Basic RkVFRHVzZXIwMjpGRUVEc2VjcmV0MDM=; FEEDuser02 and FEEDsecret03; BLuser05; PROXYuser08,2\n" +
+			"TIME,Pct,of,key_ of Basic UENUdXNlcjEzOlBDVCVzZWNyZXQxNA==; PCTuser13 and PCT%secret14; BLuser05; PROXYuser08,2\n" +
+			"TIME,Caret,of,key_ of Basic Q0FSRVR1c2VyMTY6Q0FSRVRec2VjcmV0MTcgeA==; CARETuser16 and CARET^secret17 x; BLuser05; PROXYuser08,2\n" +
+			"TIME,Enc,of,key_ of Basic RU5DdXNlcjE4OkVOQ0BzZWNyZXQxOQ==; ENCuser18 and ENC@secret19; BLuser05; PROXYuser08,2\n" +
+			"TIME,Token,of,key_ of Basic VE9LRU51c2VyMjA6; TOKENuser20 and ; BLuser05; PROXYuser08,2\n" +
+			"TIME,Set,/mirror/SETtoken21%2F%C3%A9/list?a=b&k=SETtoken+21%2F%C3%A9,asked_ /mirror/SETtoken%2021%2F%C3%A9/list?a=b&k=SETtoken+21%2F%C3%A9 as /mirror/SETtoken 21/é/list; key-t24; " +
+			"Basic U0VUdXNlcjIyOlNFVHNlY3JldDIz; SETuser22 SETsecret23; set my_set of token; tag,2\n" +
+			"TIME,SetUser,/mirror,asked_ /mirror as /mirror; key-t24; Basic U0VUdXNlcjIyOg==; SETuser22 ; set my_set of token; tag,2\n",
 		"pfblockerng.log": "Core Updater: settings revision 3\n" +
 			"\n[ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n" +
 			"\n[ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n<0>first\nupdate: second\nno endfeed A_v4: \n" +
@@ -212,14 +212,14 @@ extras: MaxMind locale changed ("fr" to "en"): converting the country lists agai
 extras: Country code update Start
 <3>extras: [ MAXMIND UPDATE FAIL, malformed name in GeoLite2-Country.mmdb, using previous Country code database ]
 dnsbl_parse_error: TIME,D,domain,<0>not_a domain,2
-dnsbl_parse_error: TIME,Echo_list1,[redacted],key_QUERYsecret04 of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Pct,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Caret,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Enc,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Token,[redacted],key_ of Basic [redacted], [redacted] and , [redacted], [redacted],2
-dnsbl_parse_error: TIME,Set,[redacted],asked_ /mirror/[redacted]/list?a=b&k=[redacted] as /mirror/[redacted]/list, [redacted], Basic [redacted], [redacted] [redacted]; set my_set of token, tag,2
+dnsbl_parse_error: TIME,Echo_list1,[redacted],key_QUERYsecret04 of Basic [redacted]; [redacted] and [redacted]; [redacted]; [redacted],2
+dnsbl_parse_error: TIME,Pct,[redacted],key_ of Basic [redacted]; [redacted] and [redacted]; [redacted]; [redacted],2
+dnsbl_parse_error: TIME,Caret,[redacted],key_ of Basic [redacted]; [redacted] and [redacted]; [redacted]; [redacted],2
+dnsbl_parse_error: TIME,Enc,[redacted],key_ of Basic [redacted]; [redacted] and [redacted]; [redacted]; [redacted],2
+dnsbl_parse_error: TIME,Token,[redacted],key_ of Basic [redacted]; [redacted] and ; [redacted]; [redacted],2
+dnsbl_parse_error: TIME,Set,[redacted],asked_ /mirror/[redacted]/list?a=b&k=[redacted] as /mirror/[redacted]/list; [redacted]; Basic [redacted]; [redacted] [redacted]; set my_set of token; tag,2
 update: [ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
-dnsbl_parse_error: TIME,SetUser,[redacted],asked_ /mirror as /mirror, [redacted], Basic [redacted], [redacted] ; set my_set of token, tag,2
+dnsbl_parse_error: TIME,SetUser,[redacted],asked_ /mirror as /mirror; [redacted]; Basic [redacted]; [redacted] ; set my_set of token; tag,2
 update: [ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
 script: <0>first
 script: update: second
