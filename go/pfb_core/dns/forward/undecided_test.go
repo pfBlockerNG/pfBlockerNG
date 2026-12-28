@@ -51,6 +51,7 @@ func TestOnlyUnboundIsAskedWhatTheDeciderLeavesToIt(t *testing.T) {
 		{"class HS", asked(rd, 1, 4, 0, 0, 0), dnsmessage.RCodeRefused},
 		{"AXFR", asked(rd, 252, in, 0, 0, 0), dnsmessage.RCodeRefused},
 		{"IXFR", asked(rd, 251, in, 0, 0, 0), dnsmessage.RCodeRefused},
+		{"AXFR and EDNS version 1", asked(rd, 252, in, 0, 0, 1, opt(1)), dnsmessage.RCodeRefused},
 	}
 	ordinary := asked(rd, 1, in, 0, 0, 0)
 	for _, route := range []struct {

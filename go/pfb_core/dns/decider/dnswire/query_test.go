@@ -30,6 +30,7 @@ func TestParseQuerySaysWhatOnlyUnboundMayAnswer(t *testing.T) {
 		{name: "an OPT of EDNS version 1", qclass: CLASS_IN, additional: []RR{opt(1, ".")}, want: RCODE_BADVERS},
 		{name: "class CH", qclass: 3, want: RCODE_REFUSED},
 		{name: "class HS", qclass: 4, want: RCODE_REFUSED},
+		{name: "class CH and EDNS version 1", qclass: 3, additional: []RR{opt(1, ".")}, want: RCODE_BADVERS},
 	} {
 		wire, err := Encode(&Message{ID: 9, Flags: RD | row.flags, Questions: []Question{{"a.example.", TYPE_A, row.qclass}},
 			Answers: row.answers, Authority: row.authority, Additional: row.additional})

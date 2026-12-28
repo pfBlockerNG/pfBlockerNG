@@ -194,8 +194,8 @@ func (f *Frontend) unchanged(wire []byte, query *dnswire.Message, fwd forward) [
 // client's wire to Unbound as that client and returns its reply, nil for none; transport is one of "TCP", "UDP", "DoT",
 // "DoH", "DoQ" (the names decision_service.py, removed in #3791, sent), which the module logs and counts. Safe for concurrent use.
 //
-// nil means the packet is dropped. The header is checked before anything is parsed, so a hostile packet costs a
-// constant, and every FORMERR is header-only. Only `transport == "UDP"` holds a built reply to the client's advertised
+// nil means the packet is dropped. The header is checked before anything is parsed, so a hostile packet costs no
+// more than a copy of it, and the FORMERR of a query that cannot be read is header-only. Only `transport == "UDP"` holds a built reply to the client's advertised
 // size (a relayed reply the gateway fits with FitUDP). A query that only Unbound may answer (dnswire.ParseQuery) is
 // forwarded unchanged: its reply is the client's answer. The gateway asks Unbound again over TCP for a truncated reply
 // to a SafeSearch chase. Without a module every query that gets this far is forwarded, and Unbound's reply relayed as it

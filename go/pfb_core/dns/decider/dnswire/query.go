@@ -11,7 +11,7 @@ const (
 )
 
 // ParseQuery reads a client's query, at most as far as it takes to know whether DNSBL can decide it. The header is checked
-// first, so a hostile packet costs a constant.
+// first, so a hostile packet costs no more than a copy of it.
 //
 // refusal is 0 for a query that DNSBL decides, else the RCODE Unbound gives a query of that shape: only Unbound may be
 // sent it, as it is, and every other route answers with refusal. An error means that no query can be read: FORMERR on
@@ -34,9 +34,6 @@ func ParseQuery(wire []byte) (query *Message, refusal int, err error) {
 	if query, err = Parse(wire); err != nil {
 		return header, 0, err
 	}
-	if c := query.Questions[0].Qclass; c != CLASS_IN && c != CLASS_ANY {
-		return query, RCODE_REFUSED, nil
-	}
 	for _, rr := range query.Additional {
 		if rr.Name != "." || rr.Rtype != TYPE_OPT {
 			return query, RCODE_FORMERR, nil
@@ -44,6 +41,9 @@ func ParseQuery(wire []byte) (query *Message, refusal int, err error) {
 		if (rr.TTL>>16)&0xFF != 0 { // the EDNS version
 			return query, RCODE_BADVERS, nil
 		}
+	}
+	if c := query.Questions[0].Qclass; c != CLASS_IN && c != CLASS_ANY {
+		return query, RCODE_REFUSED, nil
 	}
 	return query, 0, nil
 }

@@ -18,7 +18,7 @@ func TestAQueryTheForwarderCannotReadIsRefused(t *testing.T) {
 	server := newPlainServer(t, aRecord("192.0.2.7", 300))
 	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, CacheSize: 10, CacheMax: time.Hour}, newClock(), Seams{})
 	header := func(additional byte) []byte { return []byte{0x42, 0x98, 1, 0, 0, 1, 0, 0, 0, 0, 0, additional} }
-	pointer := append(header(0), 0xc0, 0x05, 0, 1, 0, 1) // to a zero octet of the header: the root
+	pointer := append(header(0), 0xc0, 0x05, 0, 1, 0, 1) // into the header, where a name of one label begins
 	subnet := []byte{0, 8, 0, 7, 0, 1, 24, 0, 192, 0, 2}
 	cut := asked(0x0100, 1, 1, 0, 0, 1, []byte{0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 15}, subnet, []byte{0, 10, 0, 8})
 	for name, wire := range map[string][]byte{"a compressed question": pointer, "options cut short": cut} {

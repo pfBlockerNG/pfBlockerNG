@@ -287,11 +287,14 @@ func refuse(wire []byte) (reply []byte, refused bool) {
 	const ixfr, axfr = 251, 252
 	q, rcode, err := dnswire.ParseQuery(wire)
 	switch {
-	case err != nil, rcode == 0 && (questionEnd(wire) == 0 || !optionsWhole(q)):
+	case err != nil:
 		rcode = dnswire.RCODE_FORMERR
-	case rcode == 0 && (q.Questions[0].Qtype == axfr || q.Questions[0].Qtype == ixfr):
-		rcode = dnswire.RCODE_REFUSED
-	case rcode == 0:
+	case len(q.Questions) == 1 && (q.Questions[0].Qtype == axfr || q.Questions[0].Qtype == ixfr):
+		rcode = dnswire.RCODE_REFUSED // before its EDNS version, as Unbound does
+	case rcode != 0:
+	case questionEnd(wire) == 0 || !optionsWhole(q):
+		rcode = dnswire.RCODE_FORMERR
+	default:
 		return nil, false
 	}
 	m := &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | q.Flags&(dnswire.RD|dnswire.CD|dnswire.OPCODE_MASK) | uint16(rcode&0xF), Questions: q.Questions}
