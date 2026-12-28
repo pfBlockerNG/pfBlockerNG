@@ -110,7 +110,7 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 		default:
 			// What a run that was cut off left can be the country database itself under a second name, which a download would write over.
 			os.Remove(filepath.Join(x.Dir, x.Download+".raw"))
-			same := slices.IndexFunc(extras[:i], func(country Extra) bool { return country.URL == x.URL })
+			same := slices.IndexFunc(extras[:i], func(earlier Extra) bool { return earlier.URL == x.URL })
 			if x.Kind == "asn" && same >= 0 { // IPinfo Lite is both databases: one download serves both rows (issue #6251)
 				if r = res.Rows[same].Result; r.OK {
 					r = publishASNFrom(ctx, cfg, filepath.Join(extras[same].Dir, extras[same].File), x)
