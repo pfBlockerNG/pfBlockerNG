@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `450b8efd9`  dnsbl: restart Unbound for a new unbound.conf (#6236, #6235)  (#6267) — not requested (owner); Leveret triaged, Codex clean on f16372330
 - `d8e8b51dc`  install.sh: compare Nightly versions without the revision (#4398)  (#6250) — not requested (owner); Leveret triaged, Codex clean on 6a13c9989; only tests after
 - `2916c7d61`  tests: repair the smoke tests that fail every night (#3763)  (#6249) — not requested (owner); Leveret triaged, Codex clean on b806cf87c; only tests after
 - `0d49745ad`  core: read no CSV in DNSBL lists; the shipped scripts do  (#6218) — asked twice, quota; Leveret triaged, Codex clean on f3f327792; two Low fixes after
