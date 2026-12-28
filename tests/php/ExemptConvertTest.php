@@ -411,11 +411,12 @@ final class ExemptConvertTest extends TestCase
 	}
 
 	/** The installer reads the alias of 2.x, which nothing deletes, where the former key is absent: a peer that never had the key leaves it here. */
-	#[TestWith([self::LEGACY])]
-	#[TestWith([self::POLICY_NOW])]
-	public function testTheEmptyFormerKeyOutlivesASyncWithoutIt(array $gate): void
+	#[TestWith([self::LEGACY, ''])]
+	#[TestWith([self::LEGACY, self::V4])]	// not converted yet: the sender's lists replace it
+	#[TestWith([self::POLICY_NOW, ''])]
+	public function testTheEmptyFormerKeyOutlivesASyncWithoutIt(array $gate, string $stored): void
 	{
-		config_set_path(self::IP, self::ip('', '', ['suppression' => '']));
+		config_set_path(self::IP, self::ip($stored, '', ['suppression' => '']));
 		$this->receive(['pfblockerngipsettings' => ['config' => [['suppression' => 'on']]]], $gate);
 		$this->assertSame(['on', ''], [config_get_path(self::IP . '/suppression'), config_get_path(self::IP . '/v4suppression')]);
 	}

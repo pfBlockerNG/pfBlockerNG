@@ -21464,7 +21464,7 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 			$new_sections['installedpackages'] = pfb_sync_exempt_local($new_sections['installedpackages'], $stored);
 		} elseif (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
 			// the installer reads the alias of 2.x where this key is absent, as it is on a peer that never had it
-			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += array_intersect_key(PfbConfig::readSection(PFB_SECTIONS['ip']), ['v4suppression' => TRUE]);
+			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += isset(PfbConfig::readSection(PFB_SECTIONS['ip'])['v4suppression']) ? ['v4suppression' => ''] : [];
 		}
 	} catch (\InvalidArgumentException $e) {
 		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);

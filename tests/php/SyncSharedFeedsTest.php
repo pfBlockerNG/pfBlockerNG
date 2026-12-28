@@ -341,7 +341,7 @@ final class SyncSharedFeedsTest extends TestCase
 			'that address with another format'        => $download(['format' => 'regex'], [], TRUE),
 			'that address with other headers'         => $download(['headers' => 'X-A: b'], [], TRUE),
 			'that address through another interface'  => $download(['srcint' => 'opt1'], [], TRUE),
-			'that address with another schedule'      => $download(['cron' => 'Never'], [], TRUE),
+			'that address with another schedule'      => $download(['cron' => 'Never', 'schedule_weekday' => '2'], [], FALSE),
 			'that address by another ID'              => $download([], ['id' => self::B], FALSE),
 			'a feed of the catalog, with its former address here' => [[self::feed(self::C, 'C', ['script_pre' => 'ip_pre_mine.sh'])], [$exempt('E', self::C)],
 				[['url' => 'https://catalog.example/'] + $c], [$deny], ['D Deny_Both' => ['C' => 'https://catalog.example/'], 'E Exempt' => ['C' => 'https://catalog.example/']]],

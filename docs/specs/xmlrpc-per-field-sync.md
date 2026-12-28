@@ -871,8 +871,11 @@ sync removes them from the receiver's rows, which go back to their own source an
 - **Lists and global settings only (legacy)** never carried the Suppression lists, as they were IP settings. So the receiver keeps its own
   Exempt groups with their sources and leaves out those of the sender, whatever the sender's version (`pfb_sync_exempt_local()`). A
   source of theirs is one with a source of the sender only when both are the same feed of the catalog, or when their address or text,
-  format, state, interface, schedule, use of credentials, headers and scripts are all equal. Otherwise it stays a source of its own, with a number behind its
+  format, state, interface, use of credentials, headers and scripts are all equal. It then has the sender's settings, the schedule
+  included. Otherwise it stays a source of its own, with a number behind its
   name where the name is taken. When the sender's section of a type is absent or empty, the receiver keeps all its groups and sources of that
   type. A section with an empty list, which the empty section of an older sender becomes, clears all but the Exempt groups, as before.
 - That holds for the pfSense HA sync only. The XMLRPC replication targets use `merge_installedpackages_section`, which replaces each
   section that the sender has and calls no hook, so there the receiver gets the sender's Exempt groups and loses its own of that type.
+  It can also lose the empty key `v4suppression`, and its next installation then converts the entries of an alias `pfBlockerNGSuppress` that is
+  left from 2.x.
