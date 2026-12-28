@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/netip"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unboundacl"
 )
 
 // listeners binds every pfB-DNS and SPOA listener (#4303) from config.xml and the live interface addresses, read through its own
@@ -174,26 +176,34 @@ func (l *listeners) follow(conf string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.conf = conf
-	l.tookOver = l.tookOver || l.aside()
+	if !l.tookOver {
+		l.tookOver, _ = l.aside()
+	}
 }
 
-// aside is whether unbound.conf holds the hook's clause.
-func (l *listeners) aside() bool {
-	conf, err := os.ReadFile(l.conf)
-	return err == nil && bytes.Contains(conf, []byte(takeoverLine))
+// aside is whether unbound.conf holds the hook's clause, and why it could not be read.
+func (l *listeners) aside() (bool, error) {
+	conf, err := unboundacl.ReadConf(l.conf)
+	return err == nil && bytes.Contains(conf, []byte(takeoverLine)), err
 }
 
 // recheck takes Unbound aside again when pfSense regenerated unbound.conf without the hook's clause while the Outpost has Unbound. pfSense
 // require_once's the hook, so a second services_unbound_configure() in one PHP process (rc.linkup, an interface apply, pfB-DNS's VIP
 // apply) generates the Resolver as config.xml has it, and Unbound binds the wildcard :53 and :853. Each regeneration is judged once: in
-// Standalone the conf stays as it is while Unbound is stopped. A start that failed is asked again here too, whatever the conf holds.
+// Standalone the conf stays as it is while Unbound is stopped. One that cannot be read asks nothing: a move reads it too. A start that
+// failed is asked again here too, whatever the conf holds.
 func (l *listeners) recheck() {
 	l.mu.Lock()
 	again := !l.retry.IsZero() && !time.Now().Before(l.retry)
 	if info, err := os.Stat(l.conf); l.tookOver && err == nil &&
 		(l.seen == nil || !info.ModTime().Equal(l.seen.ModTime()) || info.Size() != l.seen.Size()) {
 		l.seen = info
-		if !l.aside() {
+		if aside, err := l.aside(); err != nil {
+			l.logf("the DNS Resolver's config cannot be read, so Unbound is left as it is: %v", err)
+			if errors.As(err, new(*fs.PathError)) { // the open or the read itself, which may pass with the file unchanged
+				l.seen = nil
+			}
+		} else if !aside {
 			l.logf("pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook; taking it aside again")
 			again = true
 		}
@@ -409,8 +419,10 @@ func (l *listeners) release() {
 			delete(l.refused, key)
 		}
 	}
-	if !l.tookOver && !l.aside() { // aside: the hook moved it after a refused move gave it back
-		return
+	if !l.tookOver {
+		if aside, _ := l.aside(); !aside { // aside: the hook moved it after a refused move gave it back
+			return
+		}
 	}
 	held, err := l.unbound("start")
 	l.tookOver = held || err != nil

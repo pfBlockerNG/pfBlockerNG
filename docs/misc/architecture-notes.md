@@ -942,7 +942,7 @@ in-process decider has booted and its listeners serve (issue #4459). The gateway
 `/var/unbound/unbound.conf` (its `--unbound-conf`) and of every file it includes (globs too: `access_lists.conf`, pfBlockerNG's marked clause, an admin's
 Custom Options) every second (`go/internal/unboundacl`, reading again only when a file it read changed), and sends them to Core as the platform document's
 `acls` section; Core reads no Unbound config. The last row of identical prefixes wins and the most specific prefix matches, as Unbound does; a
-client no row names is refused, as Unbound refuses it, and Unbound's localhost allows sit beneath the rows. A config Unbound could not load (a missing include) is logged
+client no row names is refused, as Unbound refuses it, and Unbound's localhost allows sit beneath the rows. A config Unbound could not load (a missing include), one that is no regular file or one over 256 MiB with its includes is logged
 once and fails the section: Core keeps its last good rows, and before it ever had them takes nothing over, so Unbound keeps port 53. A platform with
 no client ACL sends the section `absent`, which allows every client. Core hosts pfB-DNS on its `--dns-host` flag. Forwarded, not mirrored: `deny_non_local`, `refuse_non_local` and `allow_cookie` clients, so the decider can still answer a listed name for them. The twelve listener settings are pfB-DNS's own, on **DNS > General**, in the
 `dns` section beside the enable toggle: `dns/pfb_dns_interface` (plain DNS), `dns/pfb_dns_dot`, `_dot_port` (853), `_dot_interface`, `dns/pfb_dns_doh`, `_doh_port` (4443), `_doh_interface`, `_doh_trusted`, `dns/pfb_dns_doq`, `_doq_port` (853),

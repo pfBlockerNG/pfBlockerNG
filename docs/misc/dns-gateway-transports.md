@@ -295,13 +295,15 @@ every file it includes, globs too: the `access-control` rows of `access_lists.co
 of the admin's Custom Options. It sends the rows to Core in the platform document (issue #4448). The most specific prefix matches and, of identical prefixes, the row read last wins; deny:
 nothing is answered; refuse, and a client no row names (Unbound's default): REFUSED built by the gateway. Supported
 rows accept a netblock immediately after the colon, as Unbound 1.26.1 does: `access-control:10.0.0.0/8 deny` counts.
-Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
+The config and its includes are read only as regular files (a link to one is followed, `/dev/null` is an empty file), at
+most 256 MiB in one walk; a file that is something else, or that passes the limit, fails the load and is never read in
+part. Include-loading failures (these two, a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
 empty include, as in glob(3), and so is an entry a wildcard directory component matches that is a plain file or a symlink
 loop; a wildcard in a directory component is expanded and each directory it names is listed, so an unreadable one (a
 permission or I/O error) fails the load like any other glob directory. Any other error opening a file, which can be
-transient, is retried and logged every second. Such a failure fails the document's `acls` section: after a good load
+transient (a socket gives one too), is retried and logged every second. Such a failure fails the document's `acls` section: after a good load
 Core keeps its last good rows, and before the first one pfB-DNS takes nothing over, so Unbound keeps port 53. Any file or glob match that changes is picked up within a
 second.
 

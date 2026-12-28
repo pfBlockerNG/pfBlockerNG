@@ -471,7 +471,7 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 }
 
 // A real Resolver's config pulls in files that are not ACLs and can be huge (DNSBL's local-zone lists): they are
-// read as a stream, not slurped, and never refuse the config.
+// read as a stream, not slurped, and do not refuse the config below the limit of a walk.
 func TestACLLargeUnrelatedIncludeIsStreamedAndRowsAfterItApply(t *testing.T) {
 	line := "local-zone: \"example.test.\" static\n"
 	big := strings.Repeat(line, (24<<20)/len(line)) // 24 MiB, over the 16 MiB the whole-file reader used to refuse
