@@ -152,11 +152,7 @@ func TestOneDownloadOfIPinfoLiteServesBothSources(t *testing.T) {
 		{"an error page", "<html><body>Unknown token</body></html>\n", true, "old", "old", "not_a_maxmind_db", "not_a_maxmind_db"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			asked := 0
-			srvURL, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
-				asked++
-				w.Write([]byte(tc.body))
-			})
+			srvURL, asked := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(tc.body)) })
 			u, err := url.Parse(srvURL)
 			if err != nil {
 				t.Fatal(err)
@@ -175,8 +171,8 @@ func TestOneDownloadOfIPinfoLiteServesBothSources(t *testing.T) {
 			second.Kind, second.Download, second.File = "asn", "asn.mmdb", "asn.mmdb"
 			cfg := feedfetch.ExtrasConfig{DBDir: t.TempDir(), ASNToken: "tok", ASNTable: func(context.Context, string) bool { return tc.table }}
 			res := extrasFetcher().DownloadExtras(t.Context(), cfg, []feedfetch.Extra{row, second})
-			if asked != 1 {
-				t.Errorf("IPinfo was asked %d times, want once", asked)
+			if n := asked.Load(); n != 1 {
+				t.Errorf("IPinfo was asked %d times, want once", n)
 			}
 			if len(res.Rows) != 2 || res.Rows[0].Reason != tc.countryWhy || res.Rows[1].Reason != tc.asnWhy || res.OK != (tc.asnWhy == "") ||
 				res.Rows[1].Kind != "asn" || res.Rows[1].Download != "asn.mmdb" {

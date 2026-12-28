@@ -3,6 +3,7 @@ package geoip
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -205,5 +206,52 @@ AS64500|Example, Inc.|2001:db8::/32
 	}
 	if b, _ := os.ReadFile(table); string(b) != "AS64500 [ Example, Inc. ]\nAS64501 [ Example, Inc. ]\n" {
 		t.Errorf("the table is %q", b)
+	}
+}
+
+// Scenario: IPinfo Lite names an AS on a later network of it only (issue #6251)
+// GIVEN two networks of an AS that are one together, the first with no name, and one apart from them
+// WHEN the AS choices are made
+// THEN the AS has the name.
+func TestAnASOfIPinfoLiteHasTheNameOfALaterNetwork(t *testing.T) {
+	db, table := filepath.Join(t.TempDir(), "asn.mmdb"), filepath.Join(t.TempDir(), "asn.txt")
+	network := func(prefix, country string, name map[string]any) geoiptest.Network {
+		record := map[string]any{"country_code": country, "asn": "AS64500"}
+		maps.Copy(record, name)
+		return geoiptest.Network{Prefix: netip.MustParsePrefix(prefix), Record: record}
+	}
+	named := map[string]any{"as_name": "Example, Inc."}
+	geoiptest.Write(t, db, []any{"en"}, []geoiptest.Network{network("198.51.100.0/25", "US", nil), network("198.51.100.128/25", "CA", named),
+		network("203.0.113.0/24", "US", named)})
+	if !(ASNTable{Table: table, Now: time.Now()}).Run(t.Context(), db) {
+		t.Fatal("no table was made")
+	}
+	if b, _ := os.ReadFile(table); string(b) != "AS64500 [ Example, Inc. ]\n" {
+		t.Errorf("the table is %q, want the name", b)
+	}
+}
+
+// Scenario Outline: only IPinfo Lite splits the networks of an AS by country (issue #6251)
+// GIVEN a database of another source, with neighbouring networks of one AS
+// WHEN its networks are read
+// THEN each is as the source has it, with its own name: IP Reputation counts the entries of a list, and a list's script reads them.
+func TestTheNetworksOfOtherSourcesAreNotJoined(t *testing.T) {
+	for name, record := range map[string]func(name string) map[string]any{
+		"the former asn.mmdb": func(name string) map[string]any { return map[string]any{"asn": "AS64500", "name": name, "domain": ""} },
+		"IP2Location": func(name string) map[string]any {
+			return map[string]any{"autonomous_system_number": 64500, "autonomous_system_organization": name}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, got := filepath.Join(t.TempDir(), "asn.mmdb"), ""
+			geoiptest.Write(t, db, []any{"en"}, []geoiptest.Network{{Prefix: netip.MustParsePrefix("198.51.100.0/25"), Record: record("One")},
+				{Prefix: netip.MustParsePrefix("198.51.100.128/25"), Record: record("Two")}})
+			if err := EachASNetwork(db, func(asn, name string, network netip.Prefix) { got += asn + "|" + name + "|" + network.String() + "\n" }); err != nil {
+				t.Fatal(err)
+			}
+			if want := "AS64500|One|198.51.100.0/25\nAS64500|Two|198.51.100.128/25\n"; got != want {
+				t.Errorf("the networks are\n%swant\n%s", got, want)
+			}
+		})
 	}
 }

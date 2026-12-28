@@ -38,7 +38,8 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 	type record struct {
 		ASN      string `maxminddb:"asn"`
 		Name     string `maxminddb:"name"`
-		LiteName string `maxminddb:"as_name"` // IPinfo Lite's; the legacy asn.mmdb, which an earlier version downloaded, has name
+		LiteName string `maxminddb:"as_name"`      // IPinfo Lite's; the legacy asn.mmdb, which an earlier version downloaded, has name
+		Country  string `maxminddb:"country_code"` // IPinfo Lite's alone: no other source splits the networks of an AS by it
 		ip2locationAS
 	}
 	var of record           // the AS of open
@@ -64,7 +65,7 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 			rec.Name = cmp.Or(rec.Name, rec.LiteName)
 			seen[res.Offset()] = rec
 		}
-		if rec.ASN != of.ASN {
+		if rec.ASN != of.ASN || rec.Country == "" {
 			done(open...)
 			of, open = rec, open[:0]
 		}
