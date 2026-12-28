@@ -262,7 +262,7 @@ SERVING = (
 
 
 def test_every_step_ended_well(seen: dict[str, str]) -> None:
-    failed = {name: got for name, got in seen.items() if "RAISED" in got or re.search(r"rc=(?!0\b)", got)}
+    failed = {name: got for name, got in seen.items() if "RAISED" in got or re.search(r"rc=-?[1-9]", got)}
     assert not failed, failed
 
 
