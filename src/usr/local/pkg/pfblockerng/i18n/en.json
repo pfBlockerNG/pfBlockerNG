@@ -444,6 +444,7 @@
 	"feeds.catalog.status": "This feed is {status}",
 	"feeds.catalog.warning": "Do not add every feed at once. Use feeds at your own risk.",
 	"feeds.convert.commented": "These Custom Lists have lines that did nothing, such as an address of the other IP version, or only a top-level domain in a DNSBL list. The lines are now comments: {names}.",
+	"feeds.convert.exempt": "The Suppression lists of the IP page are now Custom Sources, each in a group with the action Exempt: {names}.",
 	"feeds.convert.followed": "The AS numbers of these lists were never updated. They now follow the ASN data: {names}.",
 	"feeds.convert.groups": "These groups had no name, one that is too long, or the name of another group, so they did nothing. They have a new name and are off: {names}.",
 	"feeds.convert.merged": "These had the same source as another one, and are now that one, with its name and the more frequent Update Frequency of the two: {names}.",

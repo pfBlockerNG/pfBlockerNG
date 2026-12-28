@@ -1,0 +1,249 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #6162 -- the IPv4 and IPv6 Suppression lists of an earlier version as Custom Sources, each in a group of its own with the action
+ * Exempt: at an upgrade, after a restored backup and in a sync from such a version.
+ */
+#[CoversFunction('pfb_exempt_convert')]
+#[CoversFunction('pfb_feeds_convert')]
+#[CoversFunction('pfb_feeds_convert_stored')]
+#[CoversFunction('pfb_sync_incoming_now')]
+final class ExemptConvertTest extends TestCase
+{
+	private const IP = 'installedpackages/pfblockerngipsettings/config/0';
+	private const FEEDS = ['ipv4' => 'installedpackages/pfblockerngfeedsv4/config', 'ipv6' => 'installedpackages/pfblockerngfeedsv6/config'];
+	private const GROUPS = ['ipv4' => 'installedpackages/pfblockernggroupsv4/config', 'ipv6' => 'installedpackages/pfblockernggroupsv6/config'];
+	private const KEYS = ['ipv4' => 'v4suppression', 'ipv6' => 'v6suppression'];
+	private const NAMES = ['ipv4' => 'User_IPv4_Whitelist', 'ipv6' => 'User_IPv6_Whitelist'];
+	private const V4 = "# offices\r\n192.0.2.0/24 # Rotterdam\r\n\r\n198.51.100.7/32\r\n";
+	private const V6 = "2001:db8:1::/48 # lab\r\n";
+	private const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+	private const POLICY = ['installedpackages/pfblockerngsync/config/0/syncscope' => 'policy'];
+	private const POLICY_NOW = ['installedpackages/pfblockerngsync/config/0/syncscope' => PFB_SYNC_POLICY];
+	private const LEGACY = ['installedpackages/pfblockerngsync/config/0/varsynconchanges' => 'auto'];
+
+	private array $prior;
+	private string $dir;
+
+	protected function setUp(): void
+	{
+		$this->prior = array_intersect_key($GLOBALS, array_flip(['pfb', 'config']));
+		$this->dir = sys_get_temp_dir() . '/pfb_exempt_convert_' . bin2hex(random_bytes(8));
+		$this->assertTrue(mkdir($this->dir, 0700));
+		$GLOBALS['pfb']['outpostdir'] = $GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		pfb_sync_receive_changed(FALSE);
+	}
+
+	protected function tearDown(): void
+	{
+		foreach ($this->prior as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_file_notices']);
+		pfb_sync_receive_changed(FALSE);
+		rmdir_recursive($this->dir);
+	}
+
+	private static function ip(string $v4 = self::V4, string $v6 = '', array $more = []): array
+	{
+		return $more + ['suppression' => 'on', 'suppression_cidr' => '8', 'v4suppression' => base64_encode($v4), 'v6suppression' => base64_encode($v6)];
+	}
+
+	private static function typed(string $name, string $id = self::ID): array
+	{
+		return ['id' => $id, 'name' => $name, 'text' => base64_encode('203.0.113.1'), 'state' => 'Enabled', 'cron' => 'Weekly'];
+	}
+
+	private static function group(string $name, string $action = 'Permit_Both', string $id = self::ID): array
+	{
+		return ['aliasname' => $name, 'action' => $action, 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => $id]]];
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: string}> each Exempt group: its source, the text of that, and the state of the entry */
+	private static function exempt(string $gtype = 'ipv4'): array
+	{
+		$feeds = array_column(config_get_path(self::FEEDS[$gtype], []), NULL, 'id');
+		$found = [];
+		foreach (config_get_path(self::GROUPS[$gtype], []) as $group) {
+			if ($group['action'] === 'Exempt') {
+				[$entry] = $group['item'];
+				self::assertCount(1, $group['item']);
+				$found[$group['aliasname']] = [$feeds[$entry['feed']]['name'], str_replace("\r", '', base64_decode($feeds[$entry['feed']]['text'])), $entry['state']];
+			}
+		}
+		return $found;
+	}
+
+	#[TestWith(['ipv4', self::V4])]
+	#[TestWith(['ipv6', self::V6])]
+	public function testAListBecomesACustomSourceInAGroupOfItsOwn(string $gtype, string $text): void
+	{
+		config_set_path(self::IP, $gtype === 'ipv4' ? self::ip($text) : self::ip('', $text));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$name = self::NAMES[$gtype];
+		$this->assertSame([$name => [$name, str_replace("\r", '', $text), 'Enabled']], self::exempt($gtype), 'with its comments, in its order');
+		$this->assertSame([], self::exempt($gtype === 'ipv4' ? 'ipv6' : 'ipv4'), 'an empty list makes nothing');
+		$this->assertSame(['suppression' => 'on', 'suppression_cidr' => '8', 'v4suppression' => '', 'v6suppression' => ''], config_get_path(self::IP));
+		$this->assertStringContainsString($name, implode("\n", array_column($GLOBALS['pfb_test_file_notices'], 'notice')), 'the user is told where the list is');
+		$core = pfb_core_shared_feeds("feeds/{$gtype}", static fn(): array => []);
+		$this->assertSame([[], $name], [pfb_core_shared_feeds_faults(['feeds' => array_values($core['feeds']), 'groups' => array_values($core['groups'])], "feeds/{$gtype}",
+			static fn(): array => []), $core['groups'][0]['name']], 'Core takes both');
+
+		$stored = $GLOBALS['config'];
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame([$stored, 1], [$GLOBALS['config'], count($GLOBALS['pfb_test_write_config_calls'])], 'a second run changes nothing');
+	}
+
+	#[TestWith(['', ''])]
+	#[TestWith(["\r\n \r\n", ''])]
+	public function testEmptyListsMakeNothing(string $v4, string $v6): void
+	{
+		config_set_path(self::IP, self::ip($v4, $v6));
+		$stored = $GLOBALS['config'];
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame([$stored, []], [$GLOBALS['config'], $GLOBALS['pfb_test_write_config_calls']]);
+	}
+
+	/** Only a stored '' was off; without the key, Suppression was on. */
+	#[TestWith([[], 'Enabled'])]
+	#[TestWith([['suppression' => ''], 'Disabled'])]
+	public function testAListOfASwitchThatIsOffIsOff(array $switch, string $state): void
+	{
+		config_set_path(self::IP, $switch + array_diff_key(self::ip(), ['suppression' => '']));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame([self::NAMES['ipv4'] => [self::NAMES['ipv4'], str_replace("\r", '', self::V4), $state]], self::exempt());
+	}
+
+	/** @return array<string, array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>, 2: string}> */
+	public static function taken(): array
+	{
+		$name = self::NAMES['ipv4'];
+		$b = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+		return [
+			'the group'           => [[self::typed('Other')], [self::group($name)], "{$name}_2"],
+			'the feed'            => [[self::typed($name)], [self::group('Other')], "{$name}_2"],
+			'both, and the first number' => [[self::typed($name), self::typed("{$name}_2", $b)], [self::group($name)], "{$name}_3"],
+			'an Exempt group of the user with other entries' => [[self::typed('Other')], [self::group($name, 'Exempt')], "{$name}_2"],
+		];
+	}
+
+	#[DataProvider('taken')]
+	public function testANameThatIsTakenStaysWithItsOwner(array $feeds, array $groups, string $name): void
+	{
+		config_set_path(self::FEEDS['ipv4'], $feeds);
+		config_set_path(self::GROUPS['ipv4'], $groups);
+		config_set_path(self::IP, self::ip('192.0.2.1/32'));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame([$name, '192.0.2.1/32', 'Enabled'], self::exempt()[$name] ?? self::exempt());
+		$this->assertSame([$feeds, $groups], [array_slice(config_get_path(self::FEEDS['ipv4']), 0, count($feeds)), array_slice(config_get_path(self::GROUPS['ipv4']), 0, 1)]);
+	}
+
+	/** What did nothing in the list exempts nothing in the source, and no name is looked up. */
+	public function testALineThatDidNothingBecomesAComment(): void
+	{
+		config_set_path(self::IP, self::ip("192.0.2.1/32\nsite.example\n2001:db8::1/128 # v6"));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame("192.0.2.1/32\n# site.example\n# 2001:db8::1/128 # v6", self::exempt()[self::NAMES['ipv4']][1]);
+		$this->assertStringContainsString('comments: ' . self::NAMES['ipv4'], implode("\n", array_column($GLOBALS['pfb_test_file_notices'], 'notice')));
+	}
+
+	private static function former(string $name = 'G'): array
+	{
+		return [['aliasname' => $name, 'action' => 'Deny_Both', 'cron' => 'EveryDay', 'custom' => base64_encode('192.0.2.9'),
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://a.example/l', 'header' => 'A']]]];
+	}
+
+	/** 3.2 has groups of rows, and a list of IPv4 only. */
+	public function testTheListOfAVersionWhoseGroupsHaveRows(): void
+	{
+		$name = self::NAMES['ipv4'];
+		config_set_path('installedpackages/pfblockernglistsv4/config', self::former($name));
+		config_set_path(self::IP, ['suppression' => 'on', 'v4suppression' => base64_encode(self::V4)]);
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame([$name, "{$name}_2"], array_column(config_get_path(self::GROUPS['ipv4']), 'aliasname'));
+		$this->assertSame(["{$name}_2" => ["{$name}_2", str_replace("\r", '', self::V4), 'Enabled']], self::exempt());
+		$this->assertSame(['suppression' => 'on', 'v4suppression' => ''], config_get_path(self::IP));
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** A backup of before the upgrade, restored: the same names and the same IDs. */
+	public function testARestoredBackupGivesTheSame(): void
+	{
+		config_set_path('installedpackages/pfblockernglistsv4/config', self::former());
+		config_set_path('installedpackages/pfblockerng/config/0', ['pfb_schedule_hour' => '1', 'pfb_schedule_minute' => '15']);	// or each run draws one
+		config_set_path(self::IP, self::ip(self::V4, self::V6));
+		$backup = $GLOBALS['config'];
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$first = $GLOBALS['config'];
+		$GLOBALS['config'] = $backup;
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame($first, $GLOBALS['config']);
+	}
+
+	// --- a sync from an earlier version ---
+
+	private function receive(array $installed, array $gate): void
+	{
+		$payload = ['installedpackages' => $installed];
+		array_set_path($payload, array_key_first($gate), reset($gate));
+		foreach (array_diff_key(pfblockerng_plugin_xmlrpc_recv($payload), ['xmlrpc_recv_result' => TRUE]) as $path => $value) {
+			config_set_path($path, $value);
+		}
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, string>}> the sections that a sender has beside its lists, and the word it sends them with */
+	public static function senders(): array
+	{
+		$rows = ['pfblockernglistsv4' => ['config' => self::former()]];
+		$shared = ['pfblockerngfeedsv4' => ['config' => [self::typed('Mine')]], 'pfblockernggroupsv4' => ['config' => [self::group('G')]]];
+		return [
+			'groups of rows, by policy'  => [$rows, self::POLICY],
+			'groups of rows, by section' => [$rows, self::LEGACY],
+			'shared feeds, by policy'    => [$shared, self::POLICY_NOW],
+			'shared feeds, by section'   => [$shared, self::LEGACY],
+			'no groups, by policy'       => [[], self::POLICY_NOW],
+			'no groups, by section'      => [[], self::LEGACY],
+		];
+	}
+
+	/** Sent again and again, it changes the configuration once, and a change of the sender's list arrives. */
+	#[DataProvider('senders')]
+	public function testTheListOfAnEarlierSenderIsConverted(array $sections, array $gate): void
+	{
+		$name = self::NAMES['ipv4'];
+		$sent = $sections + ['pfblockerngipsettings' => ['config' => [self::ip()]]];
+		$this->receive($sent, $gate);
+		$this->assertSame([$name => [$name, str_replace("\r", '', self::V4), 'Enabled']], self::exempt());
+		$this->assertSame('', config_get_path(self::IP . '/v4suppression', ''));
+		$stored = $GLOBALS['config'];
+		$this->receive($sent, $gate);
+		$this->assertSame($stored, $GLOBALS['config'], 'sent again');
+
+		$this->receive($sections + ['pfblockerngipsettings' => ['config' => [self::ip('192.0.2.77/32', '', ['suppression' => ''])]]], $gate);
+		$this->assertSame([$name => [$name, '192.0.2.77/32', 'Disabled']], self::exempt());
+		$this->assertSame($stored['installedpackages']['pfblockerngfeedsv4']['config'][count($stored['installedpackages']['pfblockerngfeedsv4']['config']) - 1]['id'],
+			array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[$name], 'the source keeps its ID');
+	}
+
+	/** This node was upgraded by itself first: the sender's list goes to the same source. */
+	#[DataProvider('senders')]
+	public function testTheListOfAnEarlierSenderMeetsTheOneThatThisNodeConverted(array $sections, array $gate): void
+	{
+		$name = self::NAMES['ipv4'];
+		config_set_path(self::IP, self::ip('192.0.2.1/32'));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$id = array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[$name];
+		$this->receive($sections + ['pfblockerngipsettings' => ['config' => [self::ip()]]], $gate);
+		$this->assertSame([$name => [$name, str_replace("\r", '', self::V4), 'Enabled']], self::exempt());
+		$this->assertSame($id, array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[$name]);
+	}
+}

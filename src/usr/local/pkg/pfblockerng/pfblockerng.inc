@@ -21469,7 +21469,7 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	}
 
 	try {
-		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), 'pfblockerngdnsblsettings']);
+		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS), 'pfblockerngdnsblsettings']);
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
 	} catch (\InvalidArgumentException $e) {
 		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);
