@@ -20,7 +20,7 @@ ROWS:
 * **Stalled row** — the real script is temporarily swapped for a double that
   ignores SIGTERM and never exits on its own (``trap '' TERM; exec sleep 300``).
   The pass must NOT be blocked by it: it completes, logs no ``TIMED OUT``,
-  still runs the filter-daemon management stage, and does not mark the pass
+  Core records its Update as a success, and it does not mark the pass
   pending (the launch succeeded — the stalled reload is pfSense's own domain,
   not an orphan pfB owns). The double is reaped by its own pidfile in the
   teardown.
@@ -165,7 +165,7 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
     """A TERM-ignoring, never-exiting reload double must NOT block the pass.
 
     The reload is fired detached: the pass completes, logs no ``TIMED OUT``,
-    still runs the filter-daemon management stage, and does not mark itself
+    Core records its Update as a success, and it does not mark itself
     pending — the launch succeeded, and the stalled reload is pfSense's own
     domain (its outcome is not pfB's to wait for or judge).
     """
@@ -186,6 +186,7 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
 
         # Only lines written by this pass may satisfy the assertions.
         lines_before = int(deployed_vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
+        update_before = h.core_update_view(deployed_vm)["update"]
 
         started = time.monotonic()
         result = deployed_vm.ssh(
@@ -208,9 +209,10 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
 
         log_tail = deployed_vm.ssh("/usr/bin/tail", "-n", f"+{lines_before + 1}", h.PFB_LOG).stdout
         assert "TIMED OUT" not in log_tail, f"a detached reload must never surface an expiry: {log_tail!r}"
-        assert "filter daemon" in log_tail, (
-            f"the filter-daemon management stage must still run after the detached fire: {log_tail!r}"
-        )
+        assert "applying Filter Reload" in log_tail, f"the pass fired no reload, so nothing stalled: {log_tail!r}"
+        update = h.core_update_view(deployed_vm)["update"]
+        assert update != update_before, f"the trigger started no Update: Core's last is still {update_before}"
+        assert update["result"] == "success", f"a stalled reload must not fail the Update that fired it: {update}"
 
         pending = deployed_vm.ssh("/bin/test", "-f", _PENDING_MARKER)
         assert pending.returncode != 0, (

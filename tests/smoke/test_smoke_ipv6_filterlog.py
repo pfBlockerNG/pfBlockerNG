@@ -92,12 +92,16 @@ def _connect_victim(client_vm: SmokeVM) -> None:
     client_vm.ssh("curl", "-g", "-o", "/dev/null", "--connect-timeout", "2", "--max-time", "4", url, timeout=30)
 
 
-def _wait_victim_rows(vm: SmokeVM, case: h.IpCase, src: str) -> list[list[str]]:
-    """Completion barrier: the victim's ip_block.log rows, once Core has written one."""
+def _wait_victim_rows(vm: SmokeVM, client_vm: SmokeVM, case: h.IpCase, src: str) -> list[list[str]]:
+    """The victim's ip_block.log rows, once Core has written one.
+
+    civm connects again until then: now and then its first packets never reach pf (issue #5349).
+    """
     rows: list[list[str]] = []
 
     def logged() -> bool:
         nonlocal rows
+        _connect_victim(client_vm)
         rows = _victim_rows(vm)
         return bool(rows)
 
@@ -155,8 +159,7 @@ def test_real_ipv6_block_reaches_ip_block_log(smoke_vm: SmokeVM, client_vm: Smok
         try:
             before = _victim_rows(vm)
             assert before == [], f"ip_block.log before the probe: expected no row for {VICTIM}, got {before}"
-            _connect_victim(client_vm)
-            row = _wait_victim_rows(vm, v6_deny_list, src)[0]
+            row = _wait_victim_rows(vm, client_vm, v6_deny_list, src)[0]
         finally:
             h.unpin_client_route6(client_vm, VICTIM)
     finally:

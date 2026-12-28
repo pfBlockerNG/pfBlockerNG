@@ -729,10 +729,11 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             assert failed_apply["applied"] == prior_apply["applied"], (prior_apply, failed_apply)
             assert _epochs(vm) == epochs, "failed reconciliation changed authority"
             answer, raw = _ask(gw.client, "udp", held)
-            assert h.is_null_ip(answer), f"the old generation must still serve its block: {answer}\n{raw}"
-            wanted[groups[0]]["A", "UDP"] = 1
+            assert answer.rcode == "NOERROR" and answer.records and not h.is_null_ip(answer), (
+                f"a failed statistics save must not hold the new lists back: {answer}\n{raw}"
+            )
             _wait_blocks(vm, wanted)
-            _show_dns_prom(vm, "accounting-failure-old-generation-held")
+            _show_dns_prom(vm, "accounting-failure-counters-kept")
         finally:
             _php_ok(
                 vm,

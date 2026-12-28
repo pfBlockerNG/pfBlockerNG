@@ -327,6 +327,10 @@ def put_back(pair: HaPair, baseline: hp.Baseline) -> None:
         assert result.returncode == 0, f"{node}: baseline config copy failed: rc={result.returncode} {result.stderr!r}"
     with LogWindow(pair.primary) as a_log, LogWindow(pair.secondary) as b_log:
         restore_branch(pair)
+        # the older build's jobs are in /etc/crontab, which the restored config no longer names (issue #5027)
+        for node, vm in (("B", pair.secondary), ("A", pair.primary)):
+            crontab = h.php_eval(vm, "require_once('services.inc'); configure_cron(); echo 'CRON_OK';")
+            assert "CRON_OK" in crontab.stdout, f"{node}: writing /etc/crontab failed: {crontab}"
         wait_sync_idle(pair.primary)
     core_syncs = [ln for ln in a_log.text.splitlines() if "rc.filter_synchronize" in ln and "Beginning XMLRPC" in ln]
     evidence(

@@ -186,6 +186,7 @@ pytestmark = pytest.mark.smoke
 class UpgradeObservation:
     before: dict[str, str]  # the top of /var/db/pfblockerng before the upgrade: name -> "<type>|<owner>"
     copied: set[str]  # which of ADOPTED the driver's folder held as a file before the upgrade
+    held_after: set[str]  # and after it: the upgrade's own Update writes some of them
     adopted_mark: bool  # whether the driver's folder held the adoption mark, so the upgrade copies nothing more
     after: dict[str, str]  # and after it
     chroot_after: str  # which of the module's leftovers, and unbound.conf, are in /var/unbound after it
@@ -208,6 +209,12 @@ def _top(vm: SmokeVM) -> dict[str, str]:
         name, kind, owner = line.split("|")
         out[name] = f"{kind}|{owner}"
     return out
+
+
+def _held_by_driver(vm: SmokeVM) -> set[str]:
+    names = " ".join(ADOPTED)
+    held = vm.ssh(f'cd {OUTPOST} && for n in {names}; do [ -f "$n" ] && [ ! -L "$n" ] && echo "$n"; done; true')
+    return set(held.stdout.split())
 
 
 def _filter_service(vm: SmokeVM) -> str:
@@ -252,6 +259,10 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
     h.deploy(vm)
     await_core_up(vm)
     h.set_pfb_keep(vm, True)
+    # An Update that changes a firewall rule removes every pfB_ table no list uses, the two staged below among them. The
+    # rules earlier modules left are settled here, so the upgrade's own Update changes none (issue #5176).
+    h.set_package_enabled(vm, True)
+    h.reload(vm, "update", wait_unbound=False)
     try:
         # Given the downgrade to an older build, and what earlier layouts left
         hv.install_build(vm, prev_pkg, "previous", node="A", phase="the downgrade (#4586)")
@@ -262,14 +273,13 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
         before = _top(vm)
         vm.ssh(f"/usr/bin/touch {OUTPOST}/ip_cache.sqlite")  # the service makes it at the first event
         service_before = _filter_service(vm)
-        names = " ".join(ADOPTED)
-        held = vm.ssh(f'cd {OUTPOST} && for n in {names}; do [ -f "$n" ] && [ ! -L "$n" ] && echo "$n"; done; true')
-        copied = set(held.stdout.split())
+        copied = _held_by_driver(vm)
         adopted_mark = vm.ssh(f"/bin/test -f {OUTPOST}/.pfb_adopted").returncode == 0
         # When the upgrade runs
         hv.install_build(vm, Path(os.environ["SMOKE_PKG"]), "branch", node="A", phase="the upgrade")
         await_core_up(vm)
         after = _top(vm)
+        held_after = _held_by_driver(vm)
         service_after = _filter_service(vm)
         chroot_after = vm.ssh(
             f"cd {CHROOT} && /bin/ls -d {' '.join(CHROOT_LEFTOVERS)} unbound.conf 2>/dev/null; true"
@@ -281,6 +291,7 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
         yield UpgradeObservation(
             before=before,
             copied=copied,
+            held_after=held_after,
             adopted_mark=adopted_mark,
             after=after,
             chroot_after=chroot_after,
@@ -321,12 +332,14 @@ def test_the_upgrade_removes_a_moved_driver_file_only_once_the_driver_holds_a_co
 ) -> None:
     assert all(n in observation.before for n in ADOPTED), f"not every driver file was planted: {observation.before}"
     assert observation.adopted_mark, f"{OUTPOST}/.pfb_adopted was missing, so the upgrade could copy the planted files"
-    uncopied = set(ADOPTED) - observation.copied
-    assert observation.copied and uncopied, f"need files both held and not held in {OUTPOST}: {observation.copied}"
-    left = sorted(n for n in ADOPTED if n in observation.after)
-    assert left == sorted(uncopied), (
-        f"the driver held copies of {sorted(observation.copied)}; at the top after the upgrade: {left}"
+    # what the driver holds only after the upgrade may have come before or after the cleanup, so it proves neither
+    never_held = set(ADOPTED) - observation.copied - observation.held_after
+    assert observation.copied and never_held, (
+        f"need files both held and never held in {OUTPOST}: {observation.copied}, {observation.held_after}"
     )
+    left = {n for n in ADOPTED if n in observation.after}
+    assert never_held <= left, f"removed without a copy in {OUTPOST}: {sorted(never_held - left)}"
+    assert not left & observation.copied, f"left although {OUTPOST} holds it: {sorted(left & observation.copied)}"
 
 
 def test_the_upgrade_removes_the_unbound_python_leftovers_and_keeps_unbound_conf(

@@ -238,14 +238,15 @@ def test_adr62_mixed_plain_feed_all_block_delta_d2(deployed_vm: SmokeVM, client_
 def test_adr62_bracketed_ipv6_dnsblip_vs_adblock_marker(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
     """Row 4 (Semantics #3): a bracketed IPv6 literal collects; a real [Adblock...] marker does not.
 
-    Scenario: a feed carries the ``[Adblock Plus 2.0]`` header line (a bracket-
-    wrapped NON-IPv6 control line — must be SKIPPED, never mistaken for an
-    address) followed by a bracketed IPv6 literal (``[2001:db8:aaaa:bbbb::]`` —
-    RFC 3849 documentation range, issue #938's shape) and a plain domain (to keep
-    the feed a valid DNSBL entry).
+    Scenario: a group holds two feeds. The plain one has a bracketed IPv6 literal
+    (``[2001:db8:aaaa:bbbb::]`` — RFC 3849 documentation range, issue #938's shape)
+    and a domain. The Adblock one has the ``[Adblock Plus 2.0]`` header line (a
+    bracket-wrapped NON-IPv6 control line — must be SKIPPED, never mistaken for an
+    address) and an ``||<IPv4>^`` rule. They are two feeds because an Adblock feed's
+    addresses come only from its Adblock rules (issue #4272).
 
-    Given the domain RESOLVES via the stub before the feed loads.
-    When the feed loads with ``dnsbl_ip_action="Deny_Both"`` (the "DNSBL IP"
+    Given the domain RESOLVES via the stub before the feeds load.
+    When they load with ``dnsbl_ip_action="Deny_Both"`` (the "DNSBL IP"
       firewall feature) and a Force Update runs,
     Then the domain is null-blocked (feed loaded), the UNWRAPPED IPv6 address
       is present in ``pfB_DNSBLIP_v6`` (``pfb_dnsbl_unbracket_ip6`` — unaffected
@@ -256,13 +257,14 @@ def test_adr62_bracketed_ipv6_dnsblip_vs_adblock_marker(deployed_vm: SmokeVM, cl
     """
     domain = h.unique_domain("adr62r4dom")
     ipv6_lit = "2001:db8:aaaa:bbbb::"  # RFC 3849 documentation range
-    ipv4_anchor = "192.0.2.77"  # RFC 5737; delta D6: plain-feed ||<IP>^ now collects
-    body = "\n".join([h.ABP_HEADER, f"[{ipv6_lit}]", f"||{ipv4_anchor}^", domain]) + "\n"
-    feed_url = h.write_local_feed(deployed_vm, "smoke_adr62_row4.txt", body)
+    ipv4_anchor = "192.0.2.77"  # RFC 5737
+    feed_url = h.write_local_feed(deployed_vm, "smoke_adr62_row4.txt", f"[{ipv6_lit}]\n{domain}\n")
+    abp_url = h.write_local_feed(deployed_vm, "smoke_adr62_row4_abp.txt", h.abp_feed(f"||{ipv4_anchor}^"))
     spec = h.DnsblCase(
         aliasname="adr62row4",
         feed_url=feed_url,
         header="adr62row4",
+        extra_rows=[("adr62row4abp", abp_url)],
         dnsbl_ip_action="Deny_Both",
     )
 
@@ -283,11 +285,10 @@ def test_adr62_bracketed_ipv6_dnsblip_vs_adblock_marker(deployed_vm: SmokeVM, cl
             f"the '[Adblock Plus 2.0]' header line leaked into pfB_DNSBLIP_v6 as a member: {v6_members}"
         )
 
-        # Delta D6 (ADR §2, PR #1107 review): a plain feed's ||<IPv4>^ anchor
-        # collects into the DNSBLIP v4 alias (origin/devel silently dropped it).
+        # Delta D6 (ADR §2, PR #1107 review): an ||<IPv4>^ anchor collects into the DNSBLIP v4 alias.
         v4_members = h.pfctl_table_members(deployed_vm, "pfB_DNSBLIP_v4")
         assert h.member_present(v4_members, ipv4_anchor), (
-            f"plain-feed ABP IP anchor ||{ipv4_anchor}^ not collected into pfB_DNSBLIP_v4 (delta D6): {v4_members}"
+            f"ABP IP anchor ||{ipv4_anchor}^ not collected into pfB_DNSBLIP_v4 (delta D6): {v4_members}"
         )
 
 

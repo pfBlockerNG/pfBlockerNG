@@ -206,9 +206,10 @@ Semantics operators rely on:
   only its provably owned new share from such a shared aggregate. Exclusively owned
   historical group totals are removed on deletion. Summing all emitted series counts
   each retained query once.
-- A failed accounting reconciliation leaves the previous DNSBL generation and its
-  required VIP serving. The existing reload marker retains an accounting reason so
-  a later successful reconciliation activates even unchanged input files; while
+- A failed accounting reconciliation does not hold the new DNSBL lists back: pfB-DNS
+  serves them, and the counters and their owners' incarnations stay as they were. The
+  Update fails, and the existing reload marker retains an accounting reason so that a
+  later Update reconciles them even with unchanged input files; while
   DNSBL remains enabled, that reason is kept until the module converges. Optional
   accounting unavailability during module initialization does not prevent DNS answers.
 - If the retry reason cannot be persisted, the apply fails, retains pending changes
