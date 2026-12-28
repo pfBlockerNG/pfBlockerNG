@@ -3663,13 +3663,24 @@ function pfb_dnsbl_save_feed_ips(bool $parse_ok, string $base, array $v4, array 
 		}
 		$staged[$path] = "{$path}.new";
 	}
+	// issue #4928: each replaced file keeps a second name until both are in place, so a failure puts the first one back.
+	$replaced = array();
 	foreach ($staged as $path => $tmp) {
-		if (!@rename($tmp, $path)) {
+		@unlink("{$path}.old");
+		if ((file_exists($path) && !@link($path, "{$path}.old")) || !@rename($tmp, $path)) {
+			@unlink("{$path}.old");
+			foreach ($replaced as $done) {
+				file_exists("{$done}.old") ? @rename("{$done}.old", $done) : @unlink($done);
+			}
 			foreach ($staged as $left) {
 				@unlink($left);
 			}
 			return FALSE;
 		}
+		$replaced[] = $path;
+	}
+	foreach ($replaced as $path) {
+		@unlink("{$path}.old");
 	}
 	// Every staged file is in place: the family that carried no IPs loses its previous file.
 	foreach (array("{$base}_v4.ip", "{$base}_v6.ip") as $path) {

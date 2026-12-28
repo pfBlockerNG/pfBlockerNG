@@ -221,6 +221,27 @@ final class PfbFeedNormalizeCommitTest extends TestCase
 		rmdir("{$base}_v6.ip");
 	}
 
+	/** Issue #4928: both files are replaced or neither is. */
+	public function testAFailedIpv6RenamePutsTheIpv4FileBack(): void
+	{
+		$base = "{$this->dir}/feed";
+		mkdir("{$base}_v6.ip");		// a file cannot take the place of a directory
+		$this->assertFalse(pfb_dnsbl_save_feed_ips(TRUE, $base, ['1.1.1.1'], ['2001:db8::1']));
+		$this->assertFileDoesNotExist("{$base}_v4.ip", 'there was no IPv4 file before');
+
+		file_put_contents("{$base}_v4.ip", "9.9.9.9\n");
+		$this->assertFalse(pfb_dnsbl_save_feed_ips(TRUE, $base, ['1.1.1.1'], ['2001:db8::1']));
+		$this->assertSame("9.9.9.9\n", file_get_contents("{$base}_v4.ip"), 'the previous IPv4 file is back');
+		$this->assertSame(["{$base}_v4.ip", "{$base}_v6.ip"], glob("{$base}*"), 'no other file is left behind');
+
+		rmdir("{$base}_v6.ip");
+		file_put_contents("{$base}_v6.ip", "2001:db8::9\n");
+		$this->assertTrue(pfb_dnsbl_save_feed_ips(TRUE, $base, ['1.1.1.1'], ['2001:db8::1']));
+		$this->assertSame("1.1.1.1\n", file_get_contents("{$base}_v4.ip"));
+		$this->assertSame("2001:db8::1\n", file_get_contents("{$base}_v6.ip"));
+		$this->assertSame(["{$base}_v4.ip", "{$base}_v6.ip"], glob("{$base}*"), 'no other file is left behind');
+	}
+
 	public function testANoopSaveStillSucceedsWithNothingToWrite(): void
 	{
 		$base = "{$this->dir}/feed";
