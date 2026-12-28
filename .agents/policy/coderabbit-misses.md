@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `ffa011cc7`  core: MaxMind's country lists from the database alone  (#6211) — asked twice, no answer; 116 files; Leveret triaged, Codex clean on 78f6dab2a
 - `9926d737f`  dnsbl: TLD Allow judges a name with a label that is not valid UTF-8 (#5945)  (#6206) — not requested (owner); Leveret triaged, Codex clean on 503ccf77b; only comments after
 - `b8ade3890`  dnsbl: skip only the PTR query of a name under in-addr.arpa (#6021)  (#6192) — not requested (owner); Leveret triaged, Codex clean on 7c69424e5; only a test row less after
 - `f1dbfed2d`  core: remove the lists of each group's own feeds  (#6179) — skipped, over 100 files; Leveret triaged, Codex clean on 3265b4411
