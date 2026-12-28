@@ -92,6 +92,51 @@ final class PkgCaHookDelegateTest extends TestCase
 		$this->assertFalse(pfb_repo_conf_regenerate($this->hook, $this->hangBound));
 	}
 
+	public function testARewriteWarningIsNotASuccessfulRegeneration(): void
+	{
+		// The hook exits 0 when it cannot rewrite the conf, and says so on stderr
+		// (issue #4613). That is not a completed refresh.
+		file_put_contents(
+			$this->hook,
+			"#!/bin/sh\nprintf '%s\\n' 'WARNING: could not rewrite /conf' >&2\nexit 0\n"
+		);
+		chmod($this->hook, 0o700);
+		$this->assertFalse(pfb_repo_conf_regenerate($this->hook, $this->timeout));
+	}
+
+	public function testLeavingTheConfUnchangedIsNotASuccessfulRegeneration(): void
+	{
+		file_put_contents(
+			$this->hook,
+			"#!/bin/sh\nprintf '%s\\n' 'WARNING: leaving it unchanged' >&2\nexit 0\n"
+		);
+		chmod($this->hook, 0o700);
+		$this->assertFalse(pfb_repo_conf_regenerate($this->hook, $this->timeout));
+	}
+
+	public function testTheRestoreScriptWarningDoesNotHideARewrittenConf(): void
+	{
+		// Failing to write the restore copy is not a failed conf rewrite.
+		file_put_contents(
+			$this->hook,
+			"#!/bin/sh\nprintf '%s\\n' 'INFO: regenerated /conf -> url' >&2\n"
+				. "printf '%s\\n' 'WARNING: could not write the restore script /copy' >&2\nexit 0\n"
+		);
+		chmod($this->hook, 0o700);
+		$this->assertTrue(pfb_repo_conf_regenerate($this->hook, $this->timeout));
+	}
+
+	public function testTheInstallStepReportsFailureWhenTheConfWasNotRewritten(): void
+	{
+		$source = (string) file_get_contents(
+			dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc'
+		);
+		$this->assertStringContainsString(
+			'update_status(pfb_repo_conf_regenerate() ? " done.\n" : " failed.\n");',
+			$source
+		);
+	}
+
 	public function testPkgExecRunsTheCommandDirectlyWithNoSyncGate(): void
 	{
 		$out = [];

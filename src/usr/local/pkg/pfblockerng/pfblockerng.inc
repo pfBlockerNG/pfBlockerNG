@@ -11104,8 +11104,18 @@ function pfb_repo_conf_regenerate(
 	}
 	$out = [];
 	$ret = -1;
-	exec($timeout . ' ' . escapeshellarg($hook) . ' onestart 2>/dev/null', $out, $ret);
-	return $ret === 0;
+	// The hook exits 0 when it leaves a conf unwritten, and says so on stderr.
+	// That is not a completed refresh (issue #4613). The restore-script warning
+	// is not one of these: the conf can still have been rewritten.
+	exec($timeout . ' ' . escapeshellarg($hook) . ' onestart 2>&1', $out, $ret);
+	if ($ret !== 0) {
+		return FALSE;
+	}
+	$text = implode("\n", $out);
+	return !str_contains($text, 'could not rewrite')
+		&& !str_contains($text, 'unchanged')
+		&& !str_contains($text, 'variant detection failed')
+		&& !str_contains($text, 'no trusted fingerprint');
 }
 
 /*
