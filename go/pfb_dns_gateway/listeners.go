@@ -18,7 +18,7 @@ import (
 var listenerKinds = []string{"udp+tcp", "dot", "doh", "doq"}
 
 // listenerSet is every listener the gateway serves, by `<kind> <host:port>`, with what an add needs to serve one more.
-// start() fills it before the control socket serves; after that the control socket's goroutine is its only user.
+// start() fills it before the control socket serves. After that, changes run one at a time, in accept order.
 type listenerSet struct {
 	g       *gateway
 	cfg     config
