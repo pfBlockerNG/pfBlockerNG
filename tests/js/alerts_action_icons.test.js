@@ -26,7 +26,11 @@ const PAGE_SCRIPT = SOURCE.slice(SOURCE.indexOf(OPEN) + OPEN.length, SOURCE.inde
 // The one value that PHP writes as an object: what stands beside a choice of Custom Source.
 const NOTES = /<\?=json_encode\(\(object\) \$pfb_source_notes,.*?\?>/;
 assert.match(PAGE_SCRIPT, NOTES);
-const SCRIPT = PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}');
+// The Exempt Custom Sources that the page asks about, by IP family: none for IPv4, two for IPv6.
+const EXEMPT = /<\?=json_encode\(\$pfb_exempt_choices,.*?\?>/;
+assert.match(PAGE_SCRIPT, EXEMPT);
+const SCRIPT = PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
+	.replace(EXEMPT, () => '{"4": [], "6": {"Mine:Typed": "(also changes Other)", "Mine:+": "(new Custom Source)"}}');
 
 function loadPage() {
 	const vals = {};
@@ -207,16 +211,31 @@ test('PFBIPSUP keeps the whole table and offers each whole permit alias', () => 
 	assert.equal(sent['#table'], 'pfB_P|1');
 });
 
-test('PFBIPSUP sets the whole table name before suppressing', () => {
+test('PFBIPSUP exempts an address, with the whole table name, without asking when one Custom Source fits', () => {
 	const page = loadPage();
 	page.click('PFBIPSUP|add|192.0.2.1|pfB_A%7CB|pfB_P');
-	page.press('1) Suppress');
+	page.press('1) Exempt');
+	page.press('No');
 
-	assert.equal(page.vals['#ip'], '192.0.2.1');
-	assert.equal(page.vals['#table'], 'pfB_A|B');
-	// Suppression is off in this page snapshot, so the flow stops at its notice before any submit.
-	assert.equal(page.notices.length, 1, 'expected the Suppression-disabled notice');
-	assert.deepEqual(page.submits, []);
+	const sent = onlySubmit(page);
+	assert.equal(sent['#addexempt'], 'true');
+	assert.equal(sent['#ip'], '192.0.2.1');
+	assert.equal(sent['#table'], 'pfB_A|B');
+	assert.equal(sent['#exempt_list'] ?? '', '');
+});
+
+test('PFBIPSUP asks which Exempt Custom Source gets the address when several fit', () => {
+	const page = loadPage();
+	page.click('PFBIPSUP|add|2001:db8::1|pfB_A_v6|pfB_P');
+	const chooser = page.press('1) Exempt');
+	assert.deepEqual(page.labels(chooser), ['0) Mine:Typed (also changes Other)', '1) Mine (new Custom Source)', 'Cancel']);
+	page.press('1) Mine (new Custom Source)');
+	page.press('Yes');
+
+	const sent = onlySubmit(page);
+	assert.equal(sent['#addexempt'], 'true');
+	assert.equal(sent['#exempt_list'], 'Mine:+');
+	assert.equal(sent['#table'], 'pfB_A_v6');
 });
 
 test('PFBIPWHITE offers each whole permit alias', () => {

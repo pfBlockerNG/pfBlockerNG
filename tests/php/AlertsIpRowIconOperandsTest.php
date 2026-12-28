@@ -58,7 +58,7 @@ final class AlertsIpRowIconOperandsTest extends TestCase
 			'grep' => '/usr/bin/grep', 'denydir' => $dirs['deny'], 'nativedir' => $dirs['native'],
 			'permitdir' => $dirs['permit'], 'matchdir' => $dirs['match'], 'matchgendir' => $dirs['match/generated'],
 			'etdir' => $dirs['et'], 'ccdir' => $dirs['geoip'], 'aliasdir' => $dirs['alias'],
-			'filterlogentries' => FALSE, 'asn_reporting' => 'disabled', 'supp' => '',
+			'filterlogentries' => FALSE, 'asn_reporting' => 'disabled',
 		];
 		$GLOBALS['continents'] = array_flip(['pfB_Africa', 'pfB_Antarctica', 'pfB_Asia', 'pfB_Europe', 'pfB_NAmerica',
 			'pfB_Oceania', 'pfB_SAmerica', 'pfB_Top']);
@@ -66,7 +66,7 @@ final class AlertsIpRowIconOperandsTest extends TestCase
 		$GLOBALS['clists'] = [
 			'ipwhitelist4' => ['options' => [self::PERMIT]],
 			'ipwhitelist6' => ['options' => [self::PERMIT]],
-			'ipsuppression' => ['data' => []],
+			'ipexempt4' => ['options' => []],
 			'dnsbl' => ['options' => ['Group|1']],
 			'dnsblwhitelist' => ['data' => []],
 			'tld_wildcard_exclusion' => ['data' => []],
@@ -149,10 +149,9 @@ final class AlertsIpRowIconOperandsTest extends TestCase
 		$this->assertSame([[self::HOST, self::TABLE]], self::iconOperands($html, 'IPLCK'), $html);
 	}
 
-	public function testSuppressedBlockRowDeleteIconCarriesTheWholeTable(): void
+	public function testExemptBlockRowDeleteIconCarriesTheWholeTable(): void
 	{
-		$GLOBALS['pfb']['supp'] = 'on';
-		$GLOBALS['clists']['ipsuppression']['data'] = [self::HOST . '/32' => self::HOST . "/32\r\n"];
+		$GLOBALS['clists']['ipexempt4']['Mine'] = ['group' => 0, 'data' => [self::HOST . '/32' => self::HOST . "/32\r\n"]];
 
 		$html = self::render(self::ipRow(self::HOST, 4, self::TABLE), 'Block');
 		$this->assertSame([['delete_ip', self::HOST, self::TABLE]], self::iconOperands($html, 'DNSBLWT'), $html);
@@ -167,7 +166,7 @@ final class AlertsIpRowIconOperandsTest extends TestCase
 		$this->assertSame([[$host, self::PERMIT]], self::iconOperands($html, 'PFBIPWHITE'), $html);
 	}
 
-	public function testUnlockedPanelSuppressIconCarriesEachWholePermitAlias(): void
+	public function testUnlockedPanelExemptIconCarriesEachWholePermitAlias(): void
 	{
 		$ip = pfb_alerts_unlocked_entry_actions('ip', self::HOST, 'pfB_A_v4', $GLOBALS['clists']);
 

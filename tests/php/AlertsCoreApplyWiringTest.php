@@ -110,7 +110,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString("pfb_alerts_ip_action(\$ip_remove_action, \$ip, \$table, '', \$clists, 'pfb_core_call', time() + \$unlock_duration)",
 			$this->handler('ip_remove', 'ip_white'), 'an IP Unlock lasts the chosen duration');
 		$this->assertStringContainsString("pfb_alerts_ip_action('ip_white', \$ip, \$table, \$descr, \$clists, 'pfb_core_call', 0, \$source)", self::$source);
-		$this->assertStringContainsString("pfb_alerts_ip_action('addsuppress', \$ip, \$table, \$descr, \$clists, 'pfb_core_call')", self::$source);
+		$this->assertStringContainsString("pfb_alerts_ip_action('addexempt', \$ip, \$table, \$descr, \$clists, 'pfb_core_call', 0, \$exempt_list)", self::$source);
 	}
 
 	/** Review of #4702: the Unlocked panel says when each IP unlock ends and when Core keeps the set queued; no text says a reload ends it. */
