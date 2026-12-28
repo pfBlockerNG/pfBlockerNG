@@ -695,6 +695,24 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame("{$conf}\n", $this->patchedConf());
 	}
 
+	/** @return array<string,array{string,bool}> the scripts in unbound.conf, and whether the Python folders stay */
+	public static function scriptsAfterDnsblOff(): array
+	{
+		return ["an admin's script" => ["python:\npython-script: other.py\n", TRUE], 'no script' => ['', FALSE]];
+	}
+
+	/** Unbound does not start with a script and without the Python folders (issue #6275). */
+	#[DataProvider('scriptsAfterDnsblOff')]
+	public function testThePythonFoldersStayWhileUnboundLoadsAScript(string $scripts, bool $stay): void
+	{
+		$this->writeUnboundConf("server:\n{$scripts}");
+		mkdir("{$this->tmp}/usr/local/lib", 0755, TRUE);
+
+		pfb_unbound_python_unmount();
+
+		$this->assertSame($stay, is_dir("{$this->tmp}/usr/local/lib"));
+	}
+
 	/** @return array<string,array{string}> */
 	public static function confsThatLoadTheModule(): array
 	{

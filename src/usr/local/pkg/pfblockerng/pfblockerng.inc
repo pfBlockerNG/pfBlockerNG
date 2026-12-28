@@ -21923,6 +21923,11 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 function pfb_unbound_python_unmount() {
 	global $pfb;
 
+	// Unbound does not start with a script and without these folders. The script can be an admin's own (issue #6275).
+	if (preg_match('/^\s*python-script:/m', (string) pfb_own_content("{$pfb['dnsbldir']}/unbound.conf")) === 1) {
+		return;
+	}
+
 	// Unmount lib and bin folders
 	$base_py = '/usr/local';
 
