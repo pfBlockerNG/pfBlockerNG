@@ -150,6 +150,13 @@ _detect_catalog() {
     [ -r "${PFB_VERSION_FILE}" ] && IFS= read -r _dc_ver < "${PFB_VERSION_FILE}"
     _dc_mm="$(printf '%s' "${_dc_ver}" | cut -d- -f1 | cut -d. -f1,2)"
     [ -n "${_dc_mm}" ] || return 1
+    # Both halves of major.minor must be digits. "26", "2.", ".8" and "BETA"
+    # are not a catalogue name; writing one replaces a working conf (issue #4613).
+    _dc_major="${_dc_mm%%.*}"
+    _dc_minor="${_dc_mm#*.}"
+    [ "${_dc_major}" != "${_dc_mm}" ] || return 1
+    case "${_dc_major}" in '' | *[!0-9]*) return 1 ;; esac
+    case "${_dc_minor}" in '' | *[!0-9]*) return 1 ;; esac
     # From 26.10, the product label may still say Plus during the first boot.
     if _is_unified_version "${_dc_mm}"; then
         _dc_edition='pfsense'

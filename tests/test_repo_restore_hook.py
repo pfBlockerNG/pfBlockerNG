@@ -778,3 +778,22 @@ def test_a_rewrite_that_cannot_be_staged_leaves_the_conf_and_restores_nothing(
     assert box.conf("stable").read_text() == before
     assert sorted(path.name for path in (box.root / "repos").iterdir()) == ["pfblockerng-stable.conf"]
     assert box.mutations() == []
+
+
+@pytest.mark.parametrize("version", ["not-a-version", "26", "2.", ".8", "BETA"])
+def test_a_version_without_major_and_minor_leaves_the_working_conf(box: Box, version: str) -> None:
+    """A /etc/version with no major.minor is not a catalogue name (issue #4613).
+
+    Writing it would replace a working conf. The conf stays as it is, with the
+    same warning an empty version already produces, and the run still exits 0.
+    """
+    box.subscribe("stable", "plus-26.07")
+    before = box.conf("stable").read_text()
+    (box.root / "version").write_text(version + "\n")
+
+    proc = box.run(box.hook, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.conf("stable").read_text() == before
+    assert "variant detection failed — leaving" in proc.stderr
+    assert "regenerated" not in proc.stderr
