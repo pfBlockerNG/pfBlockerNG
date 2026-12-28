@@ -136,7 +136,12 @@ def test_pkg_delete_waits_for_the_in_flight_feed_pass(repo_vm: SmokeVM) -> None:
 
         # ---- WHEN: the lock is released ---------------------------------------- #
         vm.ssh("touch", _STOP)
-        h.wait_until(lambda: "RC=" in h.read_log_file(vm, _DELETE_OUT), timeout=400.0, interval=2.0)
+        # The holder's lock is free before its shell writes the exit code, so the uninstall can finish first.
+        h.wait_until(
+            lambda: all("RC=" in h.read_log_file(vm, out) for out in (_DELETE_OUT, _PASS_OUT)),
+            timeout=400.0,
+            interval=2.0,
+        )
         delete_out = h.read_log_file(vm, _DELETE_OUT)
         pass_out = h.read_log_file(vm, _PASS_OUT)
 

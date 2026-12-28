@@ -666,16 +666,17 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     third-party repo.
 
     On a guest Netgate refuses (``netgate_repos_refused``), Netgate's repos are switched off and the update runs
-    again: the image carries the package's dependencies, so our repos alone serve every case but the one that names
-    Netgate's. They stay off for the session, as the refusal is for the guest and not for one test.
+    again: the image carries the package's dependencies, so our repos alone serve every case but the two that need
+    Netgate's servers and skip where ``NETGATE_OFF_CONF`` is. They stay off for the session, as the refusal is for
+    the guest and not for one test.
     """
     remote = ("env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f")
     result = _pkg_retry(vm, *remote, timeout=timeout)
     # A Plus guest has a licensed device ID, so a refusal there stays an error.
     if (
         result.returncode != 0
-        and own_variant().variant != "Plus"
         and netgate_repos_refused(result.stdout + result.stderr)
+        and own_variant().variant != "Plus"
     ):
         off = "".join(f"{name}: {{ enabled: no }}\n" for name in (NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"))
         _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
@@ -891,7 +892,7 @@ def repo_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     add``): the whole point is to install from our REPO. It forces egress OPEN (this
     flow needs the real Netgate repo reachable — see ``_ensure_egress_open``), stages
     the branch ``.pkg`` into our repo dir and builds the catalog once, and tears
-    everything down in ``finally`` so the VM is left clean. No re-versioning / decoy:
+    everything down in ``finally`` so the VM is left clean, except ``NETGATE_OFF_CONF``. No re-versioning / decoy:
     PRIORITY is the precedence lever (the VM proved repo priority dominates version)
     and the real Netgate ``pfSense`` repo is the competitor.
     """
@@ -1878,8 +1879,8 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
       built from the branch .pkg by the pure-Python generator,
     When ``pkg install -y <pkgname>`` resolves from this catalog,
     Then ``pkg query '%dn %dv' <pkgname>`` shows the php dep this leg's matrix row
-      declares and no Python, the built .pkg's manifest ABI is that row's, the version matches
-      the branch .pkg, and the origin is our repo.
+      declares and no Python, the built .pkg's manifest ABI is that row's, a version is
+      registered, and the origin is our repo.
     Assert BEFORE: ``pkg query '%n' <pkgname>`` returns empty (package absent).
     Assert AFTER: dep list contains this row's php and no Python; manifest ABI is this row's;
       version and origin correct.
