@@ -4,9 +4,11 @@ A client dials ``||0xC0000204^``, ``0xc6.0x33.0x64.0x9`` and ``203.0.28942`` as 
 address it decodes under WHATWG URL rules (192.0.2.4, 198.51.100.9, 203.0.113.14). With
 DNSBL IP enabled, pfBlockerNG collects each one into ``pfB_DNSBLIP_v4``:
 ``pfb_dnsbl_abp_extract_ip()`` decodes ``||`` anchors, and Core's feed parser (``go/pfb_core/feedparse``)
-decodes plain lines. An ABP ``||ip:port^`` or empty-scheme ``://ip:port^`` anchor drops the port, a
+decodes plain lines. An ABP ``||ip:port^`` anchor or an empty-scheme ``://ip:port^`` line drops the port, a
 ``||net/mask^`` anchor is collected as a range, and padded octets are read as decimal, as on the
-plain path; a bad mask is a parse error. None of them is staged for Python. Previously the two
+plain path; a bad mask is a parse error. The anchors and the plain lines come from two feeds: an
+Adblock feed's addresses come only from its Adblock rules (issue #4272). None of them is staged for
+Python. Previously the two
 anchors were staged as ABP rows that ``parse_abp()`` silently dropped, and the two plain
 spellings became domain rules that matched no real traffic.
 
@@ -29,6 +31,7 @@ from .conftest import STUB_DNS_A, SmokeVM, _StubDnsServer
 pytestmark = pytest.mark.smoke
 
 HEADER = "smokeipobf"
+PLAIN_HEADER = "smokeipobfplain"
 # Feed line -> the IPv4 a client dials. Distinct, non-adjacent addresses so each is asserted on its own.
 V4_LINES = {
     "||0xC0000204^": "192.0.2.4",  # ABP anchor, hex DWORD
@@ -90,29 +93,39 @@ def deployed_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer)
 def test_ip_obfuscation_spellings_collect_into_dnsblip_tables(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
     """Scenario: every IP spelling a client decodes is firewalled, and none becomes a domain rule.
 
-    Given a DNSBL feed, loaded with DNSBL IP = Deny_Both, that holds a hex-DWORD anchor,
-      a dotted-hex line, a short-form line, an IPv4-mapped IPv6 line, an invalid numeric
-      anchor, one canonical IPv4, ported and padded anchors (v4 and bracketed v6), a CIDR
-      anchor, an anchor with a bad mask and a control domain,
-    When a Force Reload loads it,
-    Then the control domain is null-blocked (the feed loaded),
+    Given a DNSBL group, loaded with DNSBL IP = Deny_Both, with an Adblock feed that holds a hex-DWORD
+      anchor, ported and padded anchors (v4 and bracketed v6), a CIDR anchor, an anchor with a bad mask
+      and an invalid numeric one, and a plain feed that holds a dotted-hex line, a short-form line, an
+      IPv4-mapped IPv6 line, one canonical IPv4 and an empty-scheme line, each with a control domain,
+    When a Force Reload loads them,
+    Then the control domains are null-blocked (the feeds loaded),
       pfB_DNSBLIP_v4 holds every decoded address and the CIDR range exactly, pfB_DNSBLIP_v6 holds
       the bracketed v6 address and none of the decoded v4 ones, the bad-mask and invalid lines are
       in the parse-error log and collected nowhere,
-      the Python staging file carries none of the obfuscated or ported hosts,
+      the feeds' staging files carry none of the obfuscated or ported hosts,
       and the plain numeric spellings resolve upstream instead of hitting a domain rule.
     """
     vm = deployed_vm
-    control = h.unique_domain("ipobf")
-    body = h.abp_feed(*V4_LINES, V6_LINE, CIDR_LINE, BAD_CIDR_LINE, INVALID_LINE, control)
+    controls = {HEADER: h.unique_domain("ipobf"), PLAIN_HEADER: h.unique_domain("ipobfplain")}
+    anchors = [line for line in V4_LINES if line.startswith("||")]
+    plain = [line for line in V4_LINES if not line.startswith("||")]
+    body = h.abp_feed(*anchors, V6_LINE, CIDR_LINE, BAD_CIDR_LINE, INVALID_LINE, controls[HEADER])
     feed_url = h.write_local_feed(vm, "smoke_ip_obfuscation.txt", body)
+    plain_body = "\n".join([*plain, controls[PLAIN_HEADER]]) + "\n"
+    plain_url = h.write_local_feed(vm, "smoke_ip_obfuscation_plain.txt", plain_body)
     spec = h.DnsblCase(
-        aliasname=HEADER, feed_url=feed_url, header=HEADER, mode=h.DnsblMode.NULL_LOG, dnsbl_ip_action="Deny_Both"
+        aliasname=HEADER,
+        feed_url=feed_url,
+        header=HEADER,
+        extra_rows=[(PLAIN_HEADER, plain_url)],
+        mode=h.DnsblMode.NULL_LOG,
+        dnsbl_ip_action="Deny_Both",
     )
     with h.CaseContext(vm, spec):
         # The first answer after the reload is authoritative.
-        ans = h.dns_probe_client(client_vm, control, "A")
-        assert h.is_null_ip(ans), f"control {control} expected a null block (feed loaded), got {ans}"
+        for control in controls.values():
+            ans = h.dns_probe_client(client_vm, control, "A")
+            assert h.is_null_ip(ans), f"control {control} expected a null block (feed loaded), got {ans}"
 
         h.apply_filter_sync(vm)
         v6 = h.pfctl_table_members(vm, "pfB_DNSBLIP_v6")
@@ -133,16 +146,17 @@ def test_ip_obfuscation_spellings_collect_into_dnsblip_tables(deployed_vm: Smoke
         bad = [m for m in v6 if "c633:6405" in m.lower() or "198.51.100.5" in m]
         assert not bad, f"mapped line must not stay in pfB_DNSBLIP_v6: {bad}; members {v6}"
 
-        staged_path = f"{h.PFB_COREDBDIR}/dnsbl/{h.feed_stem(vm, 'dnsbl', HEADER)}.parsed.ndjson"
-        staged = vm.ssh("cat", staged_path)
-        assert staged.returncode == 0 and control in staged.stdout, (
-            f"{staged_path} is not this pass's staging file (expected a {control} row): "
-            f"rc={staged.returncode} content={staged.stdout[:2000]!r} stderr={staged.stderr!r}"
-        )
-        leaked = [host for host in NUMERIC_HOSTS if host in staged.stdout.lower()]
-        assert not leaked, (
-            f"IP spellings staged for Python, expected none: {leaked}; {staged_path}:\n{staged.stdout[:2000]}"
-        )
+        for header, control in controls.items():
+            staged_path = f"{h.PFB_COREDBDIR}/dnsbl/{h.feed_stem(vm, 'dnsbl', header)}.parsed.ndjson"
+            staged = vm.ssh("cat", staged_path)
+            assert staged.returncode == 0 and control in staged.stdout, (
+                f"{staged_path} is not this pass's staging file (expected a {control} row): "
+                f"rc={staged.returncode} content={staged.stdout[:2000]!r} stderr={staged.stderr!r}"
+            )
+            leaked = [host for host in NUMERIC_HOSTS if host in staged.stdout.lower()]
+            assert not leaked, (
+                f"IP spellings staged for Python, expected none: {leaked}; {staged_path}:\n{staged.stdout[:2000]}"
+            )
 
         h.unblock_egress()  # a name with no domain rule must reach the controlled stub
         for name in NUMERIC_PLAIN:

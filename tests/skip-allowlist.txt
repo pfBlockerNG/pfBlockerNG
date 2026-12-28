@@ -109,10 +109,10 @@ smoke:tests.smoke.test_ha_policy_authority::test_malformed_and_unauthenticated_r
 smoke:tests.smoke.test_ha_policy_authority::test_one_unreachable_target_does_not_block_the_other  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_authority::test_receiver_never_echoes[all]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_authority::test_receiver_never_echoes[lists]  # HA pair is CE-only; Plus legs are out of scope (#3455)
-smoke:tests.smoke.test_ha_policy_authority::test_receiver_never_echoes[policy]  # HA pair is CE-only; Plus legs are out of scope (#3455)
+smoke:tests.smoke.test_ha_policy_authority::test_receiver_never_echoes[policy2]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_authority::test_sync_page_save_flips_the_role[all]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_authority::test_sync_page_save_flips_the_role[lists]  # HA pair is CE-only; Plus legs are out of scope (#3455)
-smoke:tests.smoke.test_ha_policy_authority::test_sync_page_save_flips_the_role[policy]  # HA pair is CE-only; Plus legs are out of scope (#3455)
+smoke:tests.smoke.test_ha_policy_authority::test_sync_page_save_flips_the_role[policy2]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_authority::test_unreachable_peer_is_reported_truthfully[automatic]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_authority::test_unreachable_peer_is_reported_truthfully[manual]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 

@@ -66,6 +66,7 @@ def v6_deny_list(smoke_vm: SmokeVM) -> h.IpCase:
 @pytest.fixture(autouse=True)
 def _empty_ip_block_log(v6_deny_list: h.IpCase, smoke_vm: SmokeVM) -> None:
     """Every test starts from an empty ip_block.log, so no victim row survives from a sibling."""
+    h.ensure_core_log(smoke_vm, h.IP_BLOCK_LOG)  # one that root makes is one Core cannot write to
     res = smoke_vm.ssh(f": > {h.IP_BLOCK_LOG}", timeout=30)
     assert res.returncode == 0, f"ip_block.log reset: expected rc 0, got rc={res.returncode} {res.stderr!r}"
     left = h.read_log_file(smoke_vm, h.IP_BLOCK_LOG)
@@ -92,12 +93,16 @@ def _connect_victim(client_vm: SmokeVM) -> None:
     client_vm.ssh("curl", "-g", "-o", "/dev/null", "--connect-timeout", "2", "--max-time", "4", url, timeout=30)
 
 
-def _wait_victim_rows(vm: SmokeVM, case: h.IpCase, src: str) -> list[list[str]]:
-    """Completion barrier: the victim's ip_block.log rows, once Core has written one."""
+def _wait_victim_rows(vm: SmokeVM, client_vm: SmokeVM, case: h.IpCase, src: str) -> list[list[str]]:
+    """The victim's ip_block.log rows, once Core has written one.
+
+    civm connects again until then: now and then pf logs none of its first packets (cause unknown, issue #5349).
+    """
     rows: list[list[str]] = []
 
     def logged() -> bool:
         nonlocal rows
+        _connect_victim(client_vm)
         rows = _victim_rows(vm)
         return bool(rows)
 
@@ -155,8 +160,7 @@ def test_real_ipv6_block_reaches_ip_block_log(smoke_vm: SmokeVM, client_vm: Smok
         try:
             before = _victim_rows(vm)
             assert before == [], f"ip_block.log before the probe: expected no row for {VICTIM}, got {before}"
-            _connect_victim(client_vm)
-            row = _wait_victim_rows(vm, v6_deny_list, src)[0]
+            row = _wait_victim_rows(vm, client_vm, v6_deny_list, src)[0]
         finally:
             h.unpin_client_route6(client_vm, VICTIM)
     finally:

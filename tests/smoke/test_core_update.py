@@ -3,8 +3,9 @@
 * ``StartUpdate`` starts a manual Update: Core runs the Outpost's Update program, ``GetUpdate`` shows its log (the
   cursor is the opaque string ``next``) and ends ``running: false`` with the result ``success``;
 * a second ``StartUpdate`` while one runs is ``conflict`` (409), and the one running is the first;
-* a manual Update (what Run Now starts) leaves the schedule's ``lastRun`` alone: only a scheduled or retry Update
-  records an outcome (what the #2308 ledger tests held for the PHP tick);
+* a manual Update (what Run Now starts) moves the schedule's ``lastRun`` only when it checked the feeds' sources: it is
+  the later of the last successful check, whatever started the Update (issue #5886), and the last completed scheduled
+  run;
 * the maintenance does not write the PHP scheduler's state file: Core owns the schedule, and ``GetSchedule`` shows
   the feed group the box has.
 
@@ -142,32 +143,39 @@ def test_a_second_start_update_while_one_runs_gets_conflict(core_vm: SmokeVM) ->
         vm.ssh("/bin/rm", "-f", entered, release, f"{h.HOOK_SCRIPT_DIR}/hook_pre_{token}.sh")
 
 
-def test_a_manual_update_leaves_the_schedules_last_run_alone(core_vm: SmokeVM) -> None:
-    """Given a scheduled feed group, When a manual Update (Run Now) runs, Then the feeds `lastRun` is unchanged.
+def test_a_manual_update_moves_the_schedules_last_run_only_when_it_checks_the_feeds(core_vm: SmokeVM) -> None:
+    """Given a scheduled feed group, When a manual Update (Run Now) runs, Then `lastRun` moves only with a download.
 
-    Only a scheduled or retry Update reports feed outcomes, which Core records as the feed's last run; a manual
-    pass (even a Force Download) reports none. A pass that claimed the schedule's run would move `lastRun`.
+    `lastRun` is the later of the last successful check of a source, whatever started the Update (issue #5886), and
+    the last completed scheduled run. A plain manual Update of a feed that is not due asks its source for nothing; a
+    Force Download asks it.
 
-    Red when: the manual Update's result makes Core record a run the schedule never made.
+    Red when: an Update that checked nothing counts as a check, or a manual check is not recorded.
     """
     vm = core_vm
     await_idle(vm)
     with h.scheduled_updates_on(vm):
-        feeds = schedule_feeds(vm)
-        assert feeds is not None, (
-            "precondition: Core's schedule must hold the feed group (a `null` entry proves nothing)"
-        )
         before = h.core_update_view(vm)["update"]
-
-        for download in ("none", "scheduled"):
+        feeds: dict[str, Any] | None = None
+        # The first check saves the feed: without a saved copy a plain Update would ask the source too.
+        for download in ("scheduled", "none", "scheduled"):
             reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "forceDownload": download})
             assert reply["status"] == 200, f"StartUpdate (forceDownload={download}) was not admitted: {reply}"
             view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
             before = view["update"]
+            assert before["result"] == "success", f"the Update (forceDownload={download}) did not succeed: {before}"
             after = schedule_feeds(vm)
-            assert after is not None and after["lastRun"] == feeds["lastRun"], (
-                f"a manual Update (forceDownload={download}) moved the schedule's lastRun: before={feeds} after={after}"
-            )
+            assert after is not None, f"Core's schedule lost the feed group (forceDownload={download})"
+            if feeds is None:
+                feeds = after
+            elif download == "none":
+                assert after["lastRun"] == feeds["lastRun"], (
+                    f"a manual Update that downloaded nothing moved lastRun: before={feeds} after={after}"
+                )
+            else:
+                assert after["lastRun"] > feeds["lastRun"], (
+                    f"the check of a forced download was not recorded: before={feeds} after={after}"
+                )
 
 
 def test_the_maintenance_does_not_write_the_php_schedule_state(core_vm: SmokeVM) -> None:
