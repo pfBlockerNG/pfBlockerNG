@@ -127,8 +127,8 @@ func TestACountryRepeatedUnderManyGeonameIdsIsWrittenOnce(t *testing.T) {
 	}
 }
 
-// maxmind_ver counts every IPv4 network that is registered in another country, those of one record too.
-func TestTheNetworksRegisteredElsewhereAreCounted(t *testing.T) {
+// Every network of a record is in its country's list, and maxmind_ver counts each that is registered in another country.
+func TestEveryNetworkOfARecordIsListedAndCounted(t *testing.T) {
 	c, log := conversionRoot(t, "1.0.0.0/8,CN,US\n3.0.0.0/8,CN,US\n4.0.0.0/8,US,US\n5.0.0.0/8,CN,US\n")
 	if !c.Run(context.Background()) {
 		t.Fatalf("conversion failed:\n%s", log)
@@ -136,6 +136,10 @@ func TestTheNetworksRegisteredElsewhereAreCounted(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(c.LogDir, "maxmind_ver"))
 	if want := "Duplicate Represented IP4 Networks: 3\n"; !strings.HasSuffix(string(b), want) {
 		t.Errorf("maxmind_ver = %q, want it to end %q", b, want)
+	}
+	b, _ = os.ReadFile(filepath.Join(c.CCDir, "CN_v4.txt"))
+	if want := "1.0.0.0/8\n3.0.0.0/8\n5.0.0.0/8\n"; string(b) != want {
+		t.Errorf("CN_v4.txt = %q, want %q", b, want)
 	}
 }
 
@@ -149,6 +153,25 @@ func TestACountryWithIPv6NetworksAloneIsListedUnderProxyAndSatellite(t *testing.
 	for _, iso := range []string{"A1_US_rep", "A2_US_rep"} {
 		if n := strings.Count(string(b), "# ISO Code: "+iso+"\n"); n != 1 {
 			t.Errorf("%s is listed %d times, want once", iso, n)
+		}
+	}
+}
+
+// A country or a continent that has no name in the language of the lists takes its names from the built-in list.
+func TestACountryWithoutANameTakesTheBuiltInOne(t *testing.T) {
+	canada := us(6251999, "NA", "North America", "Canada")
+	canada["country"].(map[string]any)["iso_code"] = "CA"
+	for what, r := range map[string]map[string]any{
+		"country":   us(6252001, "NA", "North America", ""),
+		"continent": us(6252001, "NA", "", "Forged"),
+	} {
+		c, log := recordRoot(t, canada, r)
+		if !c.Run(context.Background()) {
+			t.Fatalf("no name of the %s: conversion failed:\n%s", what, log)
+		}
+		b, _ := os.ReadFile(filepath.Join(c.CCDir, "North_America_v4.txt"))
+		if want := "# Country: United States [6252001]\n# ISO Code: US_rep\n"; !strings.Contains(string(b), want) {
+			t.Errorf("no name of the %s: North America = %.600q, want %q in it", what, b, want)
 		}
 	}
 }
