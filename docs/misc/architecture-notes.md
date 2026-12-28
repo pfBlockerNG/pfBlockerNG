@@ -46,7 +46,8 @@ ABP parser: it adds `@@` allow exceptions, regex (feed block `regexDB` / feed al
 anchored patterns folded to dicts), and `$important`/`$badfilter` precedence resolved by a
 numeric scale (bands), with a build-emitted `important_rules` flag preserving a byte-identical
 fast path when no ABP precedence feature or user regex is loaded (a loaded Regex List or
-Custom_List regex raises the flag, so a user regex outranks a plain feed block). (ADR-62 retired PHP's feed-level detection
+Custom_List regex raises the flag, so a user regex outranks a plain feed block; so does a Custom Source's block of
+a domain with its subdomains, which outranks a feed's entry for one of them, #6264). (ADR-62 retired PHP's feed-level detection
 that used to route a whole feed here — see below; which lines reach `parseAbp()` is now a
 per-line decision, not a feed-level one.) At load, a feed or user regex rule is served when RE2 (Go's `regexp`) compiles it,
 case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
