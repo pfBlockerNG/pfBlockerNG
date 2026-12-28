@@ -5314,7 +5314,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						}
 						$scheduled_selected = $pfb_unstaged || $pfb_unfinished || $pfb_feed_due;
 						$pfb_unstaged_not_due = $pfb_unstaged && !$pfb_feed_due;
-						if (!$scheduled_selected) {
+						if (!$scheduled_selected && $pfbreuse == '') {	// a rebuild of all lists parses this row, so its scripts run
 							$pfb_script_pre = $pfb_script_post = FALSE;
 						}
 
