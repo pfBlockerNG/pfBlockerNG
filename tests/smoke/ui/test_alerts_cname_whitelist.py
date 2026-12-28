@@ -24,10 +24,10 @@ from .. import helpers
 from .test_alerts import (
     CFG_WHITELIST,
     _del_source_group,
+    _list_entries,
     _post_action,
     _seed_source_group,
     _source_entries,
-    _suppression_entries,
 )
 from .webui import WebUI, looks_like_login_page
 
@@ -84,10 +84,10 @@ def test_alerts_whitelist_adds_the_cname_target(
     whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
     extdns_before = helpers.config_get_state(vm, CFG_EXTDNS)
     try:
-        assert domain not in _suppression_entries(vm, CFG_WHITELIST), "precondition: the domain is already whitelisted"
+        assert domain not in _list_entries(vm, CFG_WHITELIST), "precondition: the domain is already whitelisted"
         _whitelist_with_cname(webui, vm, stub_dns, domain, target, wildcard=False)
 
-        entries = _suppression_entries(vm, CFG_WHITELIST)
+        entries = _list_entries(vm, CFG_WHITELIST)
         assert {domain, target} <= entries, (
             f"expected {domain!r} and its CNAME {target!r}; whitelist has {sorted(entries)!r}"
         )
@@ -203,7 +203,7 @@ def test_alerts_whitelist_refuses_a_public_suffix_cname_target_and_lowercases_th
     whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
     extdns_before = helpers.config_get_state(vm, CFG_EXTDNS)
     try:
-        assert domain not in _suppression_entries(vm, CFG_WHITELIST), "precondition: the domain is already whitelisted"
+        assert domain not in _list_entries(vm, CFG_WHITELIST), "precondition: the domain is already whitelisted"
         stub_dns.register_cname(domain, suffix)
         helpers.use_system_dns_upstream(vm)
         helpers.config_set(vm, CFG_EXTDNS, "127.0.0.1")

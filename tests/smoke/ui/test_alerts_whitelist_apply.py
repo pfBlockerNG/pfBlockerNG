@@ -27,10 +27,10 @@ from .test_alerts import (
     PENDING_MARKER,
     _build_a_dnsbl_manifest,
     _clear_pending,
+    _list_entries,
     _pending,
     _post_action,
     _source_entries,
-    _suppression_entries,
 )
 from .test_update_core_progress import _wait_no_update_running
 from .webui import looks_like_login_page
@@ -87,7 +87,7 @@ def test_a_tld_exclusion_add_and_delete_store_the_change_for_the_next_update(smo
 
         html = _add(webui, domain, exclude=True)
 
-        assert domain in _suppression_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), "the TLD Exclusion entry must be written"
+        assert domain in _list_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), "the TLD Exclusion entry must be written"
         expected = f"to the TLD Exclusion customlist. {NEXT_UPDATE}"
         assert expected in html, f"the page message must arrive whole\n  expected to contain: {expected!r}"
         _assert_stored_for_the_next_update(vm, html, before, "a TLD Exclusion add")
@@ -95,9 +95,7 @@ def test_a_tld_exclusion_add_and_delete_store_the_change_for_the_next_update(smo
         _clear_pending(vm)
         html = _delete(webui, "delete_exclusion", domain)
 
-        assert domain not in _suppression_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
-            "the TLD Exclusion entry must be deleted"
-        )
+        assert domain not in _list_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), "the TLD Exclusion entry must be deleted"
         _assert_stored_for_the_next_update(vm, html, before, "a TLD Exclusion delete")
     finally:
         helpers.config_restore_state(vm, CFG_TLD_WILDCARD_EXCLUSION, original)
@@ -168,7 +166,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
 
         html = _add(webui, domain, exclude=False)
 
-        assert domain in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
+        assert domain in _list_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
         _assert_stored_for_the_next_update(vm, html, before, "a whitelist add")
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, f"the page must leave the unlock to the next Update\n  Core holds: {held!r}"
@@ -198,7 +196,7 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
         await_core_up(vm)
         _wait_no_update_running(webui)
         _add(webui, domain, exclude=False)
-        assert domain in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
+        assert domain in _list_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
         _wait_no_update_running(webui)
         helpers.apply_update(vm)  # its build ends any unlock the entry covers; the unlock below comes after it
         helpers.set_dnsbl_unlocks(vm, {**unlockable, domain: "DNSBL"})
@@ -208,7 +206,7 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
 
         html = _delete(webui, "delete_domain", domain)
 
-        assert domain not in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be deleted"
+        assert domain not in _list_entries(vm, CFG_WHITELIST), "the whitelist entry must be deleted"
         _assert_stored_for_the_next_update(vm, html, before, "a whitelist delete")
         helpers.apply_update(vm)
         held = helpers.dnsbl_unlocks(vm)
