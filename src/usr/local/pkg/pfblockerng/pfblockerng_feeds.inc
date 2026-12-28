@@ -1039,7 +1039,7 @@ function pfb_exempt_typed(string $text, string $gtype): array {
 		$ends = explode('-', $entry);
 		if (count($ends) === 2 && strpbrk($entry, '/%') === FALSE && $valid($ends[0]) && $valid($ends[1])) {
 			array_push($rows, ...(strcmp(inet_pton($ends[0]), inet_pton($ends[1])) <= 0 ? ip_range_to_subnet_array($ends[0], $ends[1]) : []));
-		} elseif ($valid($entry) && !preg_match('#/0\d#', $entry)) {	// Core takes no prefix length with a zero before it
+		} elseif ($valid($entry) && !preg_match('#/0\d|%#', $entry)) {	// Core takes no prefix length with a zero before it, and no zone
 			$rows[] = $entry;
 		}
 	}
