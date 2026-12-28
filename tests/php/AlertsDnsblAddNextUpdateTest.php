@@ -65,7 +65,7 @@ final class AlertsDnsblAddNextUpdateTest extends TestCase
 	protected function tearDown(): void
 	{
 		$_POST = [];
-		unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_dnsbl_add_calls']);
+		unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_dnsbl_add_calls'], $GLOBALS['pfb_test_config_read_hook']);
 		$this->updatePassTearDown();
 	}
 
@@ -150,6 +150,64 @@ final class AlertsDnsblAddNextUpdateTest extends TestCase
 		$this->assertMatchesRegularExpression('/\[ Other_custom \]\s+exists\./', $log, 'the other group\'s list is not parsed again');
 
 		$this->assertMatchesRegularExpression('/\[ Malware_custom \]\s+exists\./', $this->pass(), 'the flag is used up by one Update');
+	}
+
+	/** @return array<string, array{bool, bool}> is the list flagged before the Update => does the Update clear the staging folder */
+	public static function updatesInProgress(): array
+	{
+		return [
+			'the list was not flagged before'                     => [FALSE, FALSE],
+			'an earlier change had flagged it'                    => [TRUE, FALSE],
+			'the Update clears the staging folder'                => [FALSE, TRUE],
+			'flagged earlier, the Update clears the staging folder' => [TRUE, TRUE],
+		];
+	}
+
+	/**
+	 * Given  an Update that has read the configuration
+	 * When   "+" adds a domain while that Update runs
+	 * Then   the Update leaves the flag, and the next one stages the domain and uses the flag up
+	 */
+	#[DataProvider('updatesInProgress')]
+	public function testADomainAddedWhileAnUpdateRunsIsStagedByTheNextUpdate(bool $flagged, bool $clears): void
+	{
+		$this->pass();
+		if ($flagged) {
+			touch("{$GLOBALS['pfb']['dnsdir']}/Malware_custom.update", time() - 60);
+		}
+		if ($clears) {
+			file_put_contents("{$GLOBALS['pfb']['dnsdir']}/Gone.txt", "[\"d\",\"gone.example\"]\n");
+		}
+		$saved = NULL;
+		$GLOBALS['pfb_test_config_read_hook'] = function () use (&$saved): void {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+			$read = $GLOBALS['config'];
+			$this->add('c2.evil.example');
+			$saved = $GLOBALS['config'];
+			$GLOBALS['config'] = $read;	// the page is another process: the Update keeps what it has read
+		};
+		$log = $this->pass();
+		$this->assertNotNull($saved, 'given: the domain was added during the Update');
+		$this->assertStringNotContainsString('c2.evil.example', $this->staged('Malware_custom'), 'given: that Update had read the list before');
+		$this->assertSame($clears, str_contains($log, 'DNSBL Changes found, Reloading'), $log);
+		$GLOBALS['config'] = $saved;
+
+		$log = $this->pass();
+
+		$this->assertStringContainsString('c2.evil.example', $this->staged('Malware_custom'), $log);
+		$this->assertSame([], $this->flags(), 'the flag is used up');
+	}
+
+	/** Given a Custom List flagged before the Update, When the Update clears the staging folder, Then it uses the flag up as well. */
+	public function testAFlagSetBeforeAnUpdateThatClearsTheStagingFolderIsUsedUp(): void
+	{
+		$this->pass();
+		touch("{$GLOBALS['pfb']['dnsdir']}/Malware_custom.update", time() - 60);
+		file_put_contents("{$GLOBALS['pfb']['dnsdir']}/Gone.txt", "[\"d\",\"gone.example\"]\n");
+
+		$this->assertStringContainsString('DNSBL Changes found, Reloading', $this->pass());
+
+		$this->assertSame([], $this->flags());
 	}
 
 	/** Given a domain that is in the Custom List, When "+" adds it again, Then no list is flagged and nothing is pending. */
