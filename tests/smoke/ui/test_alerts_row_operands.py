@@ -129,11 +129,12 @@ def test_unlock_post_refuses_a_leading_dot_or_hyphen(webui: WebUI, smoke_vm: hel
 def _padlock(webui: WebUI, name: str, feed: str) -> tuple[str, ...]:
     """The padlock of the log rows of ``name`` as (action, domain, type); () while no row of it is shown.
 
-    Every such row must show the same one. ``feed`` tells a log row from the row of the Unlocked panel.
+    Every such row must show the same one, also where the client sent another spelling. ``feed`` tells a log row from
+    the row of the Unlocked panel.
     """
     page = webui.get(ALERTS_PAGE)
     assert not looks_like_login_page(page.text), "alerts GET returned the login form (session lost)"
-    rows = [row for row in page.text.split("<tr") if name in row and feed in row]
+    rows = [row for row in page.text.split("<tr") if name in row.lower() and feed in row]
     icons: list[list[tuple[str, ...]]] = [re.findall(r'id="(DNSBL_\w+)\|([^"|]*)\|([^"|]*)"', row) for row in rows]
     assert all(len(i) == 1 and i == icons[0] for i in icons), f"the rows of {name} do not show one padlock: {icons!r}"
     return icons[0][0] if icons else ()
@@ -170,6 +171,7 @@ def test_padlock_unlocks_the_name_asked_that_another_name_blocks(
         assert helpers.dnsbl_unlocks(vm) == {}, "the unlock of the wildcard's domain was not ended"
 
         for name in (asked, alias):
+            helpers.dns_probe(vm, name.upper(), "A")  # the log keeps this spelling
             blocked = helpers.dns_probe(vm, name, "A")
             assert helpers.is_null_ip(blocked), f"{name} expected a null block before the unlock, got {blocked}"
         helpers.wait_until(
@@ -185,6 +187,8 @@ def test_padlock_unlocks_the_name_asked_that_another_name_blocks(
             still = helpers.dns_probe(vm, other, "A")
             assert helpers.is_null_ip(still), f"the unlock of {name} reached {other}: {still}"
             assert _padlock(webui, name, feed) == ("DNSBL_LCK", name, block_type)
+            panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
+            assert f'id="DNSBLWT|add|{name}|{block_type}"' in panel, f"the panel's + is not the whitelist's: {panel!r}"
 
             _post_action(webui, {"dnsbl_remove": "lock", "domain": name, "dnsbl_type": block_type})
             assert helpers.dnsbl_unlocks(vm) == {}, f"Lock did not end the unlock of {name}"

@@ -39,11 +39,12 @@ final class AlertsActionIconOperandsTest extends TestCase
 		foreach ([
 			'pfb', 'local_hosts', 'dnsbl_int', 'filterfieldsarray', 'clists', 'dnsbl_unlock', 'dup', 'counter',
 			'pfbentries', 'skipcount', 'dnsblfilterlimit', 'dnsblfilterlimitentries', 'dnsfilterlimit',
-			'dnsfilterlimitentries',
+			'dnsfilterlimitentries', 'config',
 		] as $g) {
 			$this->savedGlobals[$g] = $GLOBALS[$g] ?? NULL;
 		}
 		$GLOBALS['pfb'] = ['filterlogentries' => FALSE, 'dnsbl_py_blacklist' => FALSE];
+		$GLOBALS['config'] = [];
 		$GLOBALS['local_hosts'] = ['10.0.0.9' => ''];
 		$GLOBALS['dnsbl_int'] = [];
 		$GLOBALS['filterfieldsarray'] = [];
@@ -153,13 +154,13 @@ final class AlertsActionIconOperandsTest extends TestCase
 
 	/**
 	 * Issue #6271: Unlock, Lock, Relock and its end act on the name the client asked for, and show the state of that name.
-	 * The other icons of the row keep their names.
+	 * The other icons of the row keep their names. The log has the client's spelling, and unlocks are in lower case.
 	 */
 	#[DataProvider('rowsBlockedByAnotherName')]
 	public function testLockIconsActOnTheNameTheClientAskedFor(string $mode, string $evaluated): void
 	{
 		$asked = 'ads.shop.example';
-		$row = [2 => $asked, 5 => $mode, 7 => $evaluated] + self::dnsblRow($asked);
+		$row = array_replace(self::dnsblRow('AdS.Shop.Example'), [5 => $mode, 7 => $evaluated]);
 		$locked = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($locked, 'DNSBL_ULCK'), $locked);
 		$this->assertStringContainsString("title=\"Unlock Domain: [ {$asked}] from DNSBL?", $locked);
@@ -173,24 +174,41 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_LCK'), $html);
+		$this->assertStringContainsString("title=\"Re-Lock Domain: [{$asked} ]", $html);
 		$this->assertSame([], self::iconOperands($html, 'DNSBL_ULCK'), $html);
 
 		$GLOBALS['clists']['dnsblwhitelist']['data'] = [$asked => "{$asked}\r\n"];
 		$GLOBALS['dnsbl_unlock'] = [];
+		$row[2] = $asked; // the row's whitelist check compares the spelling
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_RELCK'), $html);
+		$this->assertStringContainsString("The DNSBL Whitelist allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]", $html);
 
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600, 'lock' => TRUE]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_REULCK'), $html);
+		$ends = "Domain:&emsp;[ {$asked} ]\n\nEnd its temporary lock";
+		$this->assertStringContainsString("The DNSBL Whitelist allows the following Domain:\n\n{$ends}", $html);
+
+		// a Group Policy's row: no whitelist of Baseline is told, the lock alone is
+		$html = self::render($row + [11 => 'UDP', 12 => '192.0.2.53', 13 => 'LAN', 14 => 'p.kid']);
+		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_REULCK'), $html);
+		$this->assertStringContainsString("title=\"{$ends}", $html);
+	}
+
+	/** The row of a name that is listed itself finds its unlock whatever spelling the client sent. */
+	public function testAnExactRowFindsItsUnlockInAnySpelling(): void
+	{
+		$GLOBALS['dnsbl_unlock'] = ['ads.example' => ['type' => 'python', 'expires' => time() + 600]];
+		$this->assertSame([['ads.example', 'python']], self::iconOperands(self::renderDnsblRow('ADS.Example'), 'DNSBL_LCK'));
 	}
 
 	public function testPercentInANameSurvivesTheRoundTrip(): void
 	{
 		$literal = 'a%7Cb.example';
 
-		$this->assertSame([[$literal, 'python']], self::iconOperands(self::renderDnsblRow($literal), 'DNSBL_ULCK'),
-			'a literal %7C in a logged name must come back as written, never as a separator');
+		$this->assertSame([[strtolower($literal), 'python']], self::iconOperands(self::renderDnsblRow($literal), 'DNSBL_ULCK'),
+			'a literal %7C in a logged name must come back as text, never as a separator');
 	}
 
 	public function testWhitelistIconVariantsCarryTheWholeName(): void
@@ -232,7 +250,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 	{
 		$domain = pfb_alerts_unlocked_entry_actions('dnsbl', self::NAME, 'DNSBL_TLD', []);
 		$this->assertSame([[self::NAME, 'DNSBL_TLD']], self::iconOperands($domain['unlock'], 'DNSBL_LCK'));
-		$this->assertSame([['add', self::NAME, 'DNSBL_TLD', 'TLD']], self::iconOperands($domain['supp'], 'DNSBLWT'));
+		$this->assertSame([['add', self::NAME, 'DNSBL_TLD']], self::iconOperands($domain['supp'], 'DNSBLWT'));
 
 		$clists = ['ipwhitelist4' => ['options' => ['pfB_Permit_v4']]];
 		$ip = pfb_alerts_unlocked_entry_actions('ip', '192.0.2.1', 'pfB_A|B', $clists);

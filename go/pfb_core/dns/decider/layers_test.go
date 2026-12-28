@@ -603,26 +603,27 @@ func TestTemporaryUnlocksAndLocksReachThePolicies(t *testing.T) {
 }
 
 // Issue #6271: the Alerts page unlocks and relocks the name that the client asked for. That lifts, or puts back, its block also where a
-// wildcard above the name or a CNAME target is what is listed, of Baseline and of a policy, and changes no other name.
-func TestAnUnlockOrALockOfTheNameAskedIsForThatNameAlone(t *testing.T) {
+// wildcard above the name or a CNAME target is what is listed, of Baseline and of a policy. An unlock reaches the name and its www., a lock
+// the name and every name below it; no other name changes.
+func TestAnUnlockOrALockOfTheNameAskedReachesNoOther(t *testing.T) {
 	b := baseline("tracker.example", "||wild.example^")
 	b.dns["cnameValidation"] = true
 	b.with(kid, layer("p.kid", nil, func(l *Layer) {
 		l.DNS["cnameValidation"] = true
 		l.Deny = []string{"tracker.example", ".wild.example"}
 	}))
-	listed := map[string]string{"ads.wild.example": real, "x.wild.example": real, "sub.ads.wild.example": real, "tracker.example": real,
-		"shop.example": "tracker.example " + real, "news.example": "tracker.example " + real,
+	listed := map[string]string{"ads.wild.example": real, "x.wild.example": real, "sub.ads.wild.example": real, "www.ads.wild.example": real,
+		"tracker.example": real, "shop.example": "tracker.example " + real, "news.example": "tracker.example " + real,
 		"banner.example": "cdn.wild.example " + real, "photo.example": "cdn.wild.example " + real}
-	// every name is blocked, or resolves where blocked is ""; changed is the one that does the opposite
-	check := func(f *Frontend, when, client, blocked, changed string) {
+	// every name is blocked, or resolves where blocked is ""; those in changed do the opposite
+	check := func(f *Frontend, when, client, blocked string, changed ...string) {
 		t.Helper()
 		for name, resolved := range listed {
 			want := blocked
 			switch {
-			case name == changed && blocked == "":
+			case slices.Contains(changed, name) && blocked == "":
 				want = "block"
-			case name == changed || blocked == "":
+			case slices.Contains(changed, name) || blocked == "":
 				want = resolved
 			}
 			if got := asks(t, f, client, name, RR_TYPE_A); got != want {
@@ -633,23 +634,23 @@ func TestAnUnlockOrALockOfTheNameAskedIsForThatNameAlone(t *testing.T) {
 	f := b.open(t)
 	asked := []string{"ads.wild.example", "shop.example", "banner.example"}
 	for client, blocked := range map[string]string{other: "block", kid: "nxdomain"} {
-		check(f, "before", client, blocked, "")
+		check(f, "before", client, blocked)
 		for _, name := range asked {
 			f.SetUnlocks([]dnsbl.Unlock{{Domain: name}})
-			check(f, "unlocked "+name, client, blocked, name)
+			check(f, "unlocked "+name, client, blocked, name, "www."+name)
 		}
 		f.SetUnlocks(nil)
-		check(f, "locked again", client, blocked, "")
+		check(f, "locked again", client, blocked)
 	}
 
 	b = baseline("tracker.example", "||wild.example^")
 	b.dns["cnameValidation"] = true
 	b.set.Whitelist = []string{".wild.example", "tracker.example"}
 	f = b.open(t)
-	check(f, "whitelisted", other, "", "")
-	for _, name := range asked[1:] {
+	check(f, "whitelisted", other, "")
+	for _, name := range asked {
 		f.SetUnlocks([]dnsbl.Unlock{{Domain: name, Lock: true}})
-		check(f, "relocked "+name, other, "", name)
+		check(f, "relocked "+name, other, "", name, "www."+name, "sub."+name)
 	}
 }
 
