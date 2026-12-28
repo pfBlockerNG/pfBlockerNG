@@ -530,7 +530,7 @@ func TestPreScriptSignalExitIs128PlusTheSignal(t *testing.T) {
 func TestFeedLogsAreStreamedToTheSink(t *testing.T) {
 	t.Run("IP", func(t *testing.T) {
 		const feed = "0.0.0.0/0\n999.999.999.999\n1.2.3.4\n"
-		cfg := IPConfig{VType: "_v4", PFType: "auto", FloorV4: "Disabled", FloorV6: "Disabled", Suppression: true}
+		cfg := IPConfig{VType: "_v4", PFType: "auto", FloorV4: "Disabled", FloorV6: "Disabled", ReservedFilter: true}
 		var whole, cut recorder
 		if _, err := ParseIPFeed(strings.NewReader(feed), cfg, "127.1.7.7", NoProbe, io.Discard, whole.sink()); err != nil {
 			t.Fatal(err)

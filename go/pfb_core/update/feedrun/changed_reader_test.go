@@ -56,7 +56,7 @@ func TestASettingWaitsWithTheURLWhenSomethingElseWouldReadTheDownload(t *testing
 
 				tc.change(&feed)
 				feed.PreScript = "ip_pre_own.star"
-				stage.Suppression = true
+				stage.ReservedFilter = true
 				want := tc.limited
 				if want == "" {
 					want = tc.made
@@ -82,7 +82,7 @@ func TestAReloadMakesTheNewFormatTheReaderOfTheDownload(t *testing.T) {
 	runs(stage, feed, "download")
 	feed.Source, feed.Format = "https://127.0.0.1:1/moved.txt", "regex"
 	runs(stage, feed, "parse")
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	if !stage.SettingsChanged(&feed) {
 		t.Error("Suppression after a Reload: expected a changed setting")
 	}
@@ -99,9 +99,9 @@ func TestADownloadWithoutARecordedReaderWaitsForItsURL(t *testing.T) {
 	if stage.SettingsChanged(&feed) {
 		t.Error("the same settings: expected no change")
 	}
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	if !stage.SettingsChanged(&feed) {
-		t.Error("Suppression: expected a change")
+		t.Error("ReservedFilter: expected a change")
 	}
 	if feed.Source = "https://127.0.0.1:1/moved.txt"; stage.SettingsChanged(&feed) {
 		t.Error("another URL too: expected the feed left alone")
@@ -137,7 +137,7 @@ func TestTheSameBytesAreParsedOnce(t *testing.T) {
 			}
 			writeFile(t, source, tc.download)
 			feed.PreScript = "ip_pre_own.sh"
-			stage.Suppression = true
+			stage.ReservedFilter = true
 			got := stage.Run(t.Context(), &feed, tc.change)
 			if got.Outcome != "failed" || got.Reason != "script_failed" {
 				t.Errorf("the run = %+v, want the script's failure", got)
@@ -157,7 +157,7 @@ func TestAnEmptyDownloadThatCoreHasIsParsedOnce(t *testing.T) {
 	runs(stage, feed, "download")
 	writeFile(t, source, "0.0.0.0\n")
 	runs(stage, feed, "download")
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	got := runs(stage, feed, "download")
 	if got.Outcome != "empty" || !got.SameCopy || stage.SettingsChanged(&feed) || readFile(t, list) != "5.0.0.0/8\n" {
 		t.Errorf("the run = %+v, changed %v, list %q", got, stage.SettingsChanged(&feed), readFile(t, list))

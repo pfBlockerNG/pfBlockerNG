@@ -44,7 +44,7 @@ func (s Sink) fail(rec FailRecord) {
 // Placeholder outcomes of ParseIPFeed.
 const (
 	PlaceholderEmpty      = "empty"      // the feed had no content line and yielded no entry
-	PlaceholderSuppressed = "suppressed" // Suppression dropped every IPv6 entry
+	PlaceholderSuppressed = "suppressed" // the filter for reserved addresses dropped every IPv6 entry
 )
 
 // NoProbe is the content argument of ParseIPFeed when there was nothing to count: no file to probe, or one of zero bytes.
@@ -53,7 +53,7 @@ const NoProbe = -1
 // Reading is what a feed's lines with content gave the parser, before any rule takes an entry away (issue #5126).
 type Reading struct {
 	Unread int  // lines that gave no entry and are neither a comment nor a header; whole only while Valid is false
-	Valid  bool // an entry was read, kept or left out by Suppression or another setting
+	Valid  bool // an entry was read, kept or left out by a setting
 	begun  bool // a line with content was read
 	array  bool // the last line was counted, and is the name above a printed array
 }
@@ -100,7 +100,7 @@ func isHeader(line string, domains bool) bool {
 	})
 }
 
-// IPFeed is what the IP loop keeps of one feed: the entry count, the failed lines, whether Suppression dropped valid IPv6
+// IPFeed is what the IP loop keeps of one feed: the entry count, the failed lines, whether the filter for reserved addresses dropped valid IPv6
 // entries, or any of a Resolved list, and the placeholder written instead of an empty result ("" for none).
 type IPFeed struct {
 	Entries, ParseFail int
@@ -118,7 +118,7 @@ type IPFeed struct {
 // content is the empty-feed probe, the caller's: CountContent of the file the old path probes, the raw .orig, or the staged
 // copy after a pre-script. What r holds says nothing about it (a .norm has lost its BOM and control characters, which are
 // content to the probe). The placeholder is written when content is 0 and there is no entry, unless the list is custom, or, for
-// an IPv6 list and a Resolved one, when Suppression dropped every entry.
+// an IPv6 list and a Resolved one, when the filter for reserved addresses dropped every entry.
 func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Writer, sink Sink) (IPFeed, error) {
 	var feed IPFeed
 	lineNo := 0
@@ -178,7 +178,7 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 	return feed, w.Flush()
 }
 
-// leftOutIP reports whether line, which gave no entry, holds one that Suppression leaves out, opens with an address, such as one of
+// leftOutIP reports whether line, which gave no entry, holds one that the filter for reserved addresses leaves out, opens with an address, such as one of
 // the other family, or names 0.0.0.0, as a feed does that has nothing today. A comment holds none, and an address of the other
 // family inside a line is none: a page may name its visitor's.
 func leftOutIP(line string, cfg IPConfig) bool {
@@ -191,7 +191,7 @@ func leftOutIP(line string, cfg IPConfig) bool {
 			return true
 		}
 	}
-	cfg.Suppression = false
+	cfg.ReservedFilter = false
 	return len(ParseIPLine(line, cfg).Entries) > 0
 }
 

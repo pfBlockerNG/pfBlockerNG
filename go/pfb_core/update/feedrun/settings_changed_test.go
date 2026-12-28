@@ -25,9 +25,9 @@ func TestAListWithNoPrefixOfTheFamilyIsNoChangedSetting(t *testing.T) {
 	if stage.SettingsChanged(&feed) {
 		t.Error("the same settings: expected no change")
 	}
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	if !stage.SettingsChanged(&feed) {
-		t.Error("Suppression: expected a change")
+		t.Error("ReservedFilter: expected a change")
 	}
 }
 
@@ -81,8 +81,8 @@ func TestADNSBLListIsNoOtherForItsPostScript(t *testing.T) {
 	if feed.PostScript = ""; stage.SettingsChanged(&feed) {
 		t.Error("no script any more: expected no change")
 	}
-	if stage.Suppression = !stage.Suppression; !stage.SettingsChanged(&feed) {
-		t.Error("Suppression: expected a change")
+	if stage.ReservedFilter = !stage.ReservedFilter; !stage.SettingsChanged(&feed) {
+		t.Error("ReservedFilter: expected a change")
 	}
 }
 
@@ -110,7 +110,7 @@ func TestAHeldDownloadOfAnotherSourceIsParsedForAChangedSetting(t *testing.T) {
 			t.Errorf("%+v = %+v, list %q, want %q", change, got, readFile(t, list), made)
 		}
 	}
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	if got := runs(stage, feed, "saved"); got.Outcome != "reparsed" || readFile(t, list) == made {
 		t.Errorf("the changed setting = %+v, list %q", got, readFile(t, list))
 	}

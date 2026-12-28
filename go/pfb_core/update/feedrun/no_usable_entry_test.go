@@ -59,7 +59,7 @@ var firstList = map[string]string{"ipv4": "93.184.216.1\n", "ipv6": "2606:4700::
 func runEntryCase(t *testing.T, tc entryCase) (result Result, before, after, log string) {
 	t.Helper()
 	stage, _, source := localStage(t)
-	stage.Suppression, stage.DNSBLIP, stage.ParseMode = tc.suppression, tc.ips, tc.mode
+	stage.ReservedFilter, stage.DNSBLIP, stage.ParseMode = tc.suppression, tc.ips, tc.mode
 	stage.ConverterScripts = tc.converters
 	feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
 	if tc.typed {

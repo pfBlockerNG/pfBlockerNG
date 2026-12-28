@@ -863,7 +863,7 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 // the lists left hold addresses that none of the lists read did, and entries the rows of each list read inside them. Reputation alone
 // adds addresses: the other steps of a Pipeline only take some away, but for a feed's full /24, which full says is on.
 //
-// shortcut: a /24 that Suppression left nothing of but single addresses, besides what the feeds list, is not found, which would take a set of every address.
+// shortcut: a /24 that the Exempt groups left nothing of but single addresses, besides what the feeds list, is not found, which would take a set of every address.
 func ReputationIn(read []Feed, left []string, full bool) (networks []string, entries map[string][]string) {
 	var added, near addrSet // near: the whole /24s that added is in
 	for _, text := range left {

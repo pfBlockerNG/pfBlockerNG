@@ -31,7 +31,7 @@ import (
 
 // IPSets is the group-level part of stage 12 and stages 13 to 16 of the Update loop (docs/specs/go-updater-pipeline.md §3):
 // each IP group's set from its feeds' parsed lists, the continent sets of stage 11 and DNSBLIP, through ipset.Pipeline for
-// the deny class (per-feed stage of a changed feed, recompute, pMax, suppression), the canonical set per group and family,
+// the deny class (per-feed stage of a changed feed, recompute, pMax, the Exempt groups), the canonical set per group and family,
 // the selected Uber unions (ADR-11), and their publication as ip-set/<group>/<family> and ip-aggregate/<class>/<family>.
 //
 // Departures from today: no placeholder (#4038 owner question 1), so an empty list and an empty set have no member and

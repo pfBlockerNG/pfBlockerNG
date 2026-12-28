@@ -34,8 +34,8 @@ func TestParseSettingsReachTheReuseRecord(t *testing.T) {
 		name, kind, source string
 		change             func(*Stage, *feedset.List)
 	}{
-		{"suppression of addresses", "ipv4", "198.51.0.0/16\n10.1.2.3\n", func(s *Stage, _ *feedset.List) { s.Suppression = true }},
-		{"suppression", "dnsbl", "a.example\n", func(s *Stage, _ *feedset.List) { s.Suppression = true }},
+		{"suppression of addresses", "ipv4", "198.51.0.0/16\n10.1.2.3\n", func(s *Stage, _ *feedset.List) { s.ReservedFilter = true }},
+		{"suppression", "dnsbl", "a.example\n", func(s *Stage, _ *feedset.List) { s.ReservedFilter = true }},
 		{"the DNSBL IP switch", "dnsbl", "a.example\n198.51.100.1\n", func(s *Stage, _ *feedset.List) { s.DNSBLIP = true }},
 		{"parse mode", "dnsbl", "a.example\n", func(s *Stage, _ *feedset.List) { s.ParseMode = feedparse.ParseLenient }},
 		{"the ICANN TLDs", "dnsbl", "a.example\n", func(s *Stage, _ *feedset.List) { s.ICANN = otherICANN }},

@@ -168,11 +168,11 @@ func (s *Stage) ipConfig(l *feedset.List) feedparse.IPConfig {
 		read = "auto"
 	}
 	return feedparse.IPConfig{VType: familySuffix(l.Kind), PFType: read, Custom: l.Origin == feedset.Typed, FloorV4: "Disabled", FloorV6: "Disabled",
-		Suppression: s.Suppression}
+		ReservedFilter: s.ReservedFilter}
 }
 
 func (s *Stage) dnsblConfig(l *feedset.List) feedparse.DNSBLConfig {
-	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, Suppression: s.Suppression, ICANN: s.ICANN}
+	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, ReservedFilter: s.ReservedFilter, ICANN: s.ICANN}
 }
 
 func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feedparse.PostScript) Result {
@@ -180,7 +180,7 @@ func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feed
 	out := &lazyFile{path: feedPath(r.files, ".parsed.ip")}
 	var parsed feedparse.IPFeed
 	var err error
-	if l.Names && cfg.Suppression {
+	if l.Names && cfg.ReservedFilter {
 		parsed, err = r.parseNames(content, cfg, out)
 	} else {
 		// The empty check reads the file after the post-script, so the parse counts no content here.

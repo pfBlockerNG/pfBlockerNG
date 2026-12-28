@@ -278,7 +278,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		p.master = pm.Master
 	}
 
-	// Suppression comes after the recompute, which rewrote every feed of the family from its pre-suppression snapshot.
+	// The exempt addresses go after the recompute, which rewrote every feed of the family from its snapshot.
 	suppressed := map[string][]string{} // by list name
 	for _, family := range []Family{V4, V6} {
 		holes, ran := cfg.SuppV4, out.RanV4

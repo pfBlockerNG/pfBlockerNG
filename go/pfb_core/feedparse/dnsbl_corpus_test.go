@@ -187,7 +187,7 @@ func dnsblLoadCorpus(t *testing.T) []dnsblCorpusCase {
 			t.Fatalf("%s config.parse_mode: must be strict, ports or lenient: %v", where, err)
 		}
 		cc.config.ICANN = corpusICANN()
-		for k, dst := range map[string]*bool{"dnsbl_ip": &cc.config.DNSBLIP, "abp_feed": &cc.config.ABPFeed, "custom": &cc.config.Custom, "suppression": &cc.config.Suppression} {
+		for k, dst := range map[string]*bool{"dnsbl_ip": &cc.config.DNSBLIP, "abp_feed": &cc.config.ABPFeed, "custom": &cc.config.Custom, "suppression": &cc.config.ReservedFilter} {
 			if err := dnsblUnmarshal(cfg[k], where+" config."+k, dst); err != nil {
 				t.Fatal(err)
 			}

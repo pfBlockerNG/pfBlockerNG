@@ -7,13 +7,13 @@ import (
 
 // IPConfig is what the former PHP pfb_ip_parse_line() read for one feed: the list family (VType "_v4" or "_v6"), the
 // parser (PFType "auto" or "regex"), whether it is a custom list, the CIDR Limit of each family ("Disabled"
-// or a decimal string) and whether Suppression is on. Resolved, of a custom list, leaves out the private and reserved addresses that
-// Suppression takes from a feed, and no more: what the list holds came from resolving domains and AS numbers (issue #5332).
+// or a decimal string) and whether the filter for private and reserved addresses is on. Resolved, of a custom list, leaves out the addresses that
+// it takes from a feed, and no more: what the list holds came from resolving domains and AS numbers (issue #5332).
 type IPConfig struct {
 	VType, PFType    string
 	Custom, Resolved bool
 	FloorV4, FloorV6 string
-	Suppression      bool
+	ReservedFilter   bool
 }
 
 // IPLine is one parsed feed line: the entries to append, the line as the parse-error log shows it, and the counters.
@@ -29,7 +29,7 @@ type IPLine struct {
 // ParseIPLine is pfb_ip_parse_line_replay() for one line as fgets() returns it.
 func ParseIPLine(raw string, cfg IPConfig) IPLine {
 	p := parseIPLine(raw, cfg)
-	if cfg.Resolved && cfg.Suppression {
+	if cfg.Resolved && cfg.ReservedFilter {
 		all := p
 		cfg.Custom, cfg.FloorV4, cfg.FloorV6 = false, "Disabled", "Disabled"
 		p = parseIPLine(raw, cfg)
@@ -117,7 +117,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 					res.fail++
 					res.detailed = true
 				} else {
-					addr, ok, msgs := sanitizeIPv4(ip, cfg.Custom, cfg.FloorV4, cfg.Suppression)
+					addr, ok, msgs := sanitizeIPv4(ip, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
 					res.messages = append(res.messages, msgs...)
 					res.messages = append(res.messages, "\n  IP literal decoded: [ "+host+" ] -> [ "+ip+" ]")
 					if ok && !phpEmpty(addr) && validateIPv4(addr) {
@@ -156,9 +156,9 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 					var ok bool
 					var msgs []string
 					if v4 {
-						addr, ok, msgs = sanitizeIPv4(cidrs[0], cfg.Custom, cfg.FloorV4, cfg.Suppression)
+						addr, ok, msgs = sanitizeIPv4(cidrs[0], cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
 					} else {
-						addr, ok, msgs = sanitizeIPv6(cidrs[0], cfg.Custom, cfg.FloorV6, cfg.Suppression)
+						addr, ok, msgs = sanitizeIPv6(cidrs[0], cfg.Custom, cfg.FloorV6, cfg.ReservedFilter)
 					}
 					res.messages = append(res.messages, msgs...)
 					if ok && addr != "" && ((v4 && validateIPv4(addr)) || (v6 && validateIPv6(addr))) {
@@ -178,7 +178,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 			if len(m) == 2 && validateIPv4(m[0]) && validateIPv4(m[1]) {
 				if cidrs := ipRangeToSubnets(m[0], m[1]); len(cidrs) > 0 {
 					for _, cidr := range cidrs {
-						addr, ok, msgs := sanitizeIPv4(cidr, cfg.Custom, cfg.FloorV4, cfg.Suppression)
+						addr, ok, msgs := sanitizeIPv4(cidr, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
 						res.messages = append(res.messages, msgs...)
 						if ok && !phpEmpty(addr) {
 							if validateIPv4(addr) {
@@ -198,7 +198,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 			}
 		}
 		if !parseError {
-			addr, ok, msgs := sanitizeIPv4(line, cfg.Custom, cfg.FloorV4, cfg.Suppression)
+			addr, ok, msgs := sanitizeIPv4(line, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
 			res.messages = append(res.messages, msgs...)
 			if ok && !phpEmpty(addr) && validateIPv4(addr) {
 				res.entries = append(res.entries, addr)
@@ -213,7 +213,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 		if strings.IndexByte(rawLine, '-') >= 0 && strings.IndexByte(rawLine, '.') >= 0 {
 			if a, b, ok := ipv4RangeMatch(rawLine); ok {
 				for _, cidr := range ipRangeToSubnets(a, b) {
-					addr, okc, msgs := sanitizeIPv4(cidr, cfg.Custom, cfg.FloorV4, cfg.Suppression)
+					addr, okc, msgs := sanitizeIPv4(cidr, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
 					res.messages = append(res.messages, msgs...)
 					if okc && !phpEmpty(addr) && validateIPv4(addr) {
 						res.entries = append(res.entries, addr)
@@ -231,7 +231,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 				if cf {
 					continue
 				}
-				addr, ok, msgs := sanitizeIPv4(match, cfg.Custom, cfg.FloorV4, cfg.Suppression)
+				addr, ok, msgs := sanitizeIPv4(match, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
 				res.messages = append(res.messages, msgs...)
 				if ok && !phpEmpty(addr) && validateIPv4(addr) {
 					res.entries = append(res.entries, addr)
@@ -292,7 +292,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 
 // One validated v6 candidate: its sanitized entry, or the suppressed flag when sanitizing dropped it.
 func v6Entry(res *ipParsed, candidate string, cfg IPConfig) {
-	addr, ok, msgs := sanitizeIPv6(candidate, cfg.Custom, cfg.FloorV6, cfg.Suppression)
+	addr, ok, msgs := sanitizeIPv6(candidate, cfg.Custom, cfg.FloorV6, cfg.ReservedFilter)
 	res.messages = append(res.messages, msgs...)
 	if ok && !phpEmpty(addr) {
 		res.entries = append(res.entries, addr)
