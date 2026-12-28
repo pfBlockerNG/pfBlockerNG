@@ -8,7 +8,7 @@
 # SAME fixture and the exact surviving set is asserted.
 #
 # Mechanics: aws_filter (spec_helper) copies fixtures/aws-ip-ranges.json, runs the
-# wrapper (cwd = list_scripts/, so $0/dirname resolves the shared script) against
+# wrapper (cwd = its folder, so $0/dirname resolves the shared script) against
 # the copy (which it overwrites in place), and emits the result sorted +
 # space-joined. The list is not aggregated by the script; the fixture uses one
 # non-adjacent /24 per region.
@@ -17,6 +17,12 @@
 # which by design also matches the `us-gov-*` regions — so US includes the two
 # us-gov prefixes below, while US_GOV (`us-gov-`) and US_EAST/US_WEST (`us-east-`/
 # `us-west-`) stay disjoint from each other. These rows pin that behaviour.
+
+# The scripts of the other groups, with the jq of this machine in place of the box's.
+aws_copy() {
+  aws_dir="${SHELLSPEC_TMPBASE:-/tmp}/aws_list_scripts"
+  aws_scripts "${aws_dir}"
+}
 
 Describe 'ip_pre_AWS_*.sh region filters'
   Parameters
@@ -70,12 +76,13 @@ Describe 'aws_region_prefixes.sh failure handling'
   awswork=""
   setup()   { awswork="$(mktemp "${SHELLSPEC_TMPBASE:-/tmp}/awsfail.XXXXXX")"; }
   cleanup() { rm -f "$awswork"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
   It 'fails (non-zero) and leaves the input untouched on malformed JSON'
     printf 'not-json{' > "$awswork"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "$awswork" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "$awswork" _v4
     The status should be failure
     The output should include "jq failed"
     The stderr should include "jq: error"
@@ -85,7 +92,7 @@ Describe 'aws_region_prefixes.sh failure handling'
   It 'fails (non-zero) and leaves the input untouched when no region prefixes match'
     # Valid JSON, but the af- filter matches nothing -> empty result.
     printf '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"us-east-1"}],"ipv6_prefixes":[]}' > "$awswork"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "$awswork" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "$awswork" _v4
     The status should be failure
     The output should include "no prefixes matched"
     The contents of file "$awswork" should include '"region":"us-east-1"'
@@ -98,12 +105,13 @@ Describe 'aws_region_prefixes.sh v6 dedup (issue #1079)'
   awswork=""
   setup()   { awswork="$(mktemp "${SHELLSPEC_TMPBASE:-/tmp}/awsdup.XXXXXX")"; }
   cleanup() { rm -f "$awswork"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
   It 'publishes a duplicated v6 prefix exactly once'
     printf '%s' '{"prefixes":[],"ipv6_prefixes":[{"ipv6_prefix":"2001:db8:13::/48","region":"ap-south-1"},{"ipv6_prefix":"2001:db8:13::/48","region":"ap-south-1"},{"ipv6_prefix":"2001:db8:14::/48","region":"ap-south-1"}]}' > "$awswork"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AP_SOUTH.sh" "$awswork" _v6
+    When run sh "${aws_dir}/ip_pre_AWS_AP_SOUTH.sh" "$awswork" _v6
     The status should be success
     The first line of contents of file "$awswork" should equal "2001:db8:13::/48"
     The second line of contents of file "$awswork" should equal "2001:db8:14::/48"
@@ -112,9 +120,8 @@ Describe 'aws_region_prefixes.sh v6 dedup (issue #1079)'
 End
 
 # issue #714: aws_region_prefixes.sh used to invoke jq/iprange by bare name, so
-# whatever came first on PATH decided which binary ran. It now resolves jq
-# through pathjq (spec_helper points it at the real jq); a same-named
-# binary placed earlier on PATH must never run.
+# whatever came first on PATH decided which binary ran. It now calls jq
+# by its absolute path, which nothing in the calling shell changes (#6237).
 Describe 'aws_region_prefixes.sh ignores hostile PATH entries (issue #714)'
   hostiledir=""
   awswork=""
@@ -124,6 +131,7 @@ Describe 'aws_region_prefixes.sh ignores hostile PATH entries (issue #714)'
     cp "${PFB_FIXTURES}/aws-ip-ranges.json" "${awswork}"
   }
   cleanup() { rm -rf "${hostiledir}"; rm -f "${awswork}"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
@@ -138,14 +146,22 @@ EOF
 
   It 'never invokes a hostile jq placed earlier in PATH'
     write_hostile_shim "${hostiledir}/jq"
-    When run env PATH="${hostiledir}:${PATH}" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run env PATH="${hostiledir}:${PATH}" sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    The status should be success
+    The stderr should not include "HOSTILE"
+    The contents of file "${awswork}" should equal "10.10.0.0/24"
+  End
+
+  It 'uses its own jq when the calling shell has a variable for it (#6237)'
+    write_hostile_shim "${hostiledir}/jq"
+    When run env pathjq="${hostiledir}/jq" sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The stderr should not include "HOSTILE"
     The contents of file "${awswork}" should equal "10.10.0.0/24"
   End
 End
 
-# A resolved pathjq that doesn't exist/isn't executable must fail
+# A jq that doesn't exist/isn't executable must fail
 # loudly naming the path, never silently run an empty command.
 Describe 'aws_region_prefixes.sh fails loudly on a missing resolved binary (issue #714)'
   awswork=""
@@ -154,11 +170,13 @@ Describe 'aws_region_prefixes.sh fails loudly on a missing resolved binary (issu
     cp "${PFB_FIXTURES}/aws-ip-ranges.json" "${awswork}"
   }
   cleanup() { rm -f "${awswork}"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
-  It 'fails naming the path when pathjq does not resolve to an executable'
-    When run env pathjq="/nonexistent/pfb-test-jq" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+  It 'fails naming the path when jq is not there'
+    aws_scripts "${SHELLSPEC_TMPBASE:-/tmp}/aws_no_jq" /nonexistent/pfb-test-jq
+    When run sh "${SHELLSPEC_TMPBASE:-/tmp}/aws_no_jq/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "/nonexistent/pfb-test-jq"
   End
@@ -175,6 +193,7 @@ Describe 'aws_region_prefixes.sh bounds what a document can do'
     shimdir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/awsbound-shim.XXXXXX")"
   }
   cleanup() { rm -f "${awswork}"; rm -rf "${shimdir}"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
@@ -193,7 +212,7 @@ AGG
   It 'keeps every prefix when the document also lists a wide one'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},{"ip_prefix":"0.0.0.0/0","region":"af-south-1"},{"ip_prefix":"10.1.0.0/24","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
     write_absorbing_aggregator "${shimdir}/iprange"
-    When run env PATH="${shimdir}:${PATH}" pathaggregate="${shimdir}/iprange" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run env PATH="${shimdir}:${PATH}" pathaggregate="${shimdir}/iprange" sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The first line of contents of file "${awswork}" should equal "0.0.0.0/0"
     The second line of contents of file "${awswork}" should equal "10.0.0.0/24"
@@ -203,7 +222,7 @@ AGG
 
   It 'drops a line that is not a prefix, keeps the rest and says so'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},{"ip_prefix":"not a prefix","region":"af-south-1"},{"ip_prefix":"10.1.0.0/33","region":"af-south-1"},{"ip_prefix":"10.2.0.0/24 extra","region":"af-south-1"},{"ip_prefix":"300.1.0.0/24","region":"af-south-1"},{"ip_prefix":"10.3.0.0/24","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The output should include "dropped 4"
     The first line of contents of file "${awswork}" should equal "10.0.0.0/24"
@@ -230,7 +249,7 @@ AGG
 
   It 'fails and leaves the input untouched when no line is a prefix'
     printf '%s' '{"prefixes":[{"ip_prefix":"nope","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "no prefixes matched"
     The contents of file "${awswork}" should include '"nope"'
@@ -238,7 +257,7 @@ AGG
 
   It 'fails and leaves the input untouched when a prefixes entry is not an object'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},7],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "jq failed"
     The stderr should be present
@@ -260,14 +279,14 @@ AGG
 
   It 'reads a large document in bounded memory'
     big_document "${awswork}"
-    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}"
+    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}"
     The status should be success
     The lines of contents of file "${awswork}" should equal 600
   End
 
   It 'fails and leaves the input untouched on a document cut short after a valid entry'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},{"ip_prefix":"10.1.0.0/24","reg' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "jq failed"
     The stderr should be present
@@ -276,7 +295,7 @@ AGG
 
   It 'fails and leaves the input untouched on a deeply nested entry'
     { printf '{"prefixes":'; awk 'BEGIN { for (i = 0; i < 400000; i++) printf "["; }'; } > "${awswork}"
-    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}"
+    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}"
     The status should be failure
     The output should include "jq failed"
     The stderr should be present
@@ -295,14 +314,14 @@ AGG
 
   It 'reads an entry with two million unused keys in bounded memory'
     wide_entry "${awswork}"
-    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}"
+    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}"
     The status should be success
     The lines of contents of file "${awswork}" should equal 1
   End
 
   It 'fails and leaves the input untouched when an entry of prefixes is an array'
     printf '%s' '{"prefixes":[[1,2,3],{"ip_prefix":"10.0.0.0/24","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "jq failed"
     The stderr should include "entry of prefixes is not an object"
@@ -321,7 +340,7 @@ AGG
 
   It 'keeps the valid entries when another holds a huge array where its prefix belongs'
     nested_prefix "${awswork}"
-    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}"
+    When run sh -c 'ulimit -v 300000 && exec sh "$1" "$2" _v4' sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}"
     The status should be success
     The output should include "dropped 1"
     The contents of file "${awswork}" should equal "10.0.0.0/24"
@@ -329,7 +348,7 @@ AGG
 
   It 'publishes a duplicated v4 prefix exactly once'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.1.0.0/24","region":"af-south-1"},{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},{"ip_prefix":"10.1.0.0/24","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The first line of contents of file "${awswork}" should equal "10.0.0.0/24"
     The second line of contents of file "${awswork}" should equal "10.1.0.0/24"
@@ -338,7 +357,7 @@ AGG
 
   It 'drops a v4 prefix with a leading zero or a bad octet anywhere, keeps the rest'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},{"ip_prefix":"010.0.0.0/24","region":"af-south-1"},{"ip_prefix":"10.0.0.0/024","region":"af-south-1"},{"ip_prefix":"10.256.0.0/24","region":"af-south-1"},{"ip_prefix":"10.0.256.0/24","region":"af-south-1"},{"ip_prefix":"10.0.0.256/24","region":"af-south-1"},{"ip_prefix":"10.0.0.0/24 ","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The output should include "dropped 6"
     The contents of file "${awswork}" should equal "10.0.0.0/24"
@@ -346,7 +365,7 @@ AGG
 
   It 'drops a v6 line that is not a prefix, keeps the rest and says so'
     printf '%s' '{"prefixes":[],"ipv6_prefixes":[{"ipv6_prefix":"2001:db8:1::/48","region":"af-south-1"},{"ipv6_prefix":"","region":"af-south-1"},{"ipv6_prefix":"# comment","region":"af-south-1"},{"ipv6_prefix":"not-an-ip","region":"af-south-1"},{"ipv6_prefix":"2001:db8:2::/129","region":"af-south-1"},{"ipv6_prefix":"2001:db8:4::/048","region":"af-south-1"},{"ipv6_prefix":"10.0.0.0/24","region":"af-south-1"},{"ipv6_prefix":"2001:db8:3::/48","region":"af-south-1"}]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v6
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v6
     The status should be success
     The output should include "dropped 6"
     The first line of contents of file "${awswork}" should equal "2001:db8:1::/48"
@@ -356,7 +375,7 @@ AGG
 
   It 'fails and leaves the input untouched when no v6 line is a prefix'
     printf '%s' '{"prefixes":[],"ipv6_prefixes":[{"ipv6_prefix":"","region":"af-south-1"},{"ipv6_prefix":"# comment","region":"af-south-1"}]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v6
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v6
     The status should be failure
     The output should include "no prefixes matched"
     The contents of file "${awswork}" should include '# comment'
@@ -366,7 +385,7 @@ AGG
   # standing for the groups left out: eight groups without it, at most seven with it.
   It 'keeps a v6 prefix only when each group is 1 to 4 hex digits with at most one ::'
     printf '%s' '{"prefixes":[],"ipv6_prefixes":[{"ipv6_prefix":"2001:db8::/32","region":"af-south-1"},{"ipv6_prefix":"::/0","region":"af-south-1"},{"ipv6_prefix":"::1/128","region":"af-south-1"},{"ipv6_prefix":"2001:0db8:0000:0000:0000:0000:0000:0001/128","region":"af-south-1"},{"ipv6_prefix":"fe80::1:2/64","region":"af-south-1"},{"ipv6_prefix":"1::/16","region":"af-south-1"},{"ipv6_prefix":"2001:DB8:5::/48","region":"af-south-1"},{"ipv6_prefix":"1:2:3:4:5:6:7::/112","region":"af-south-1"},{"ipv6_prefix":"2001:db8:::/48","region":"af-south-1"},{"ipv6_prefix":"12345::/64","region":"af-south-1"},{"ipv6_prefix":":::::::::/64","region":"af-south-1"},{"ipv6_prefix":"1.2.3.4:/0","region":"af-south-1"},{"ipv6_prefix":":/0","region":"af-south-1"},{"ipv6_prefix":"1::2::3/64","region":"af-south-1"},{"ipv6_prefix":"1:2:3:4:5:6:7/112","region":"af-south-1"},{"ipv6_prefix":"1:2:3:4:5:6:7:8:9/128","region":"af-south-1"},{"ipv6_prefix":"1:2:3:4::5:6:7:8/128","region":"af-south-1"},{"ipv6_prefix":"2001:db8:g::/48","region":"af-south-1"}]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v6
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v6
     The status should be success
     The output should include "dropped 10"
     The contents of file "${awswork}" should equal "$(printf '%s\n' '1:2:3:4:5:6:7::/112' '1::/16' '2001:0db8:0000:0000:0000:0000:0000:0001/128' '2001:DB8:5::/48' '2001:db8::/32' '::/0' '::1/128' 'fe80::1:2/64')"
@@ -374,7 +393,7 @@ AGG
 
   It 'fails and keeps the last good list when every v6 line is a bad shape'
     printf '%s' '{"prefixes":[],"ipv6_prefixes":[{"ipv6_prefix":"2001:db8:::/48","region":"af-south-1"},{"ipv6_prefix":"12345::/64","region":"af-south-1"},{"ipv6_prefix":":::::::::/64","region":"af-south-1"},{"ipv6_prefix":"1.2.3.4:/0","region":"af-south-1"},{"ipv6_prefix":":/0","region":"af-south-1"}]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v6
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v6
     The status should be failure
     The output should include "no prefixes matched"
     The contents of file "${awswork}" should include '"12345::/64"'
@@ -387,6 +406,7 @@ Describe 'aws_region_prefixes.sh drops an entry without a string region'
   awswork=""
   setup() { awswork="$(mktemp "${SHELLSPEC_TMPBASE:-/tmp}/awsregion.XXXXXX")"; }
   cleanup() { rm -f "${awswork}"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
@@ -397,7 +417,7 @@ Describe 'aws_region_prefixes.sh drops an entry without a string region'
 
   Example "$1 drops and counts entries with a missing, number, null or object region"
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"af-south-1"},{"ip_prefix":"10.1.0.0/24"},{"ip_prefix":"10.2.0.0/24","region":7},{"ip_prefix":"10.3.0.0/24","region":null},{"ip_prefix":"10.4.0.0/24","region":{"name":"af-south-1"}},{"ip_prefix":"10.5.0.0/24","region":["af-south-1"]}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/$1" "${awswork}" _v4
+    When run sh "${aws_dir}/$1" "${awswork}" _v4
     The status should be success
     The output should include "dropped 5"
     The contents of file "${awswork}" should equal "10.0.0.0/24"
@@ -415,6 +435,7 @@ Describe 'aws_region_prefixes.sh leaves no temporary file behind'
     slowdir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/awsleft-slow.XXXXXX")"
   }
   cleanup() { rm -rf "${awswork}" "${tmpdir}" "${slowdir}"; }
+  BeforeAll 'aws_copy'
   Before 'setup'
   After 'cleanup'
 
@@ -422,14 +443,14 @@ Describe 'aws_region_prefixes.sh leaves no temporary file behind'
 
   It 'after a run that publishes'
     cp "${PFB_FIXTURES}/aws-ip-ranges.json" "${awswork}"
-    When run env TMPDIR="${tmpdir}" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run env TMPDIR="${tmpdir}" sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The result of function left should equal 0
   End
 
   It 'after a run whose jq fails'
     printf 'not-json{' > "${awswork}"
-    When run env TMPDIR="${tmpdir}" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run env TMPDIR="${tmpdir}" sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "jq failed"
     The stderr should be present
@@ -438,7 +459,7 @@ Describe 'aws_region_prefixes.sh leaves no temporary file behind'
 
   It 'after a run that matches nothing'
     printf '%s' '{"prefixes":[{"ip_prefix":"10.0.0.0/24","region":"us-east-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run env TMPDIR="${tmpdir}" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run env TMPDIR="${tmpdir}" sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be failure
     The output should include "no prefixes matched"
     The result of function left should equal 0
@@ -449,7 +470,8 @@ Describe 'aws_region_prefixes.sh leaves no temporary file behind'
     printf '#!/bin/sh\nsleep 2\n' > "${slowdir}/jq"
     chmod +x "${slowdir}/jq"
     cp "${PFB_FIXTURES}/aws-ip-ranges.json" "${awswork}"
-    TMPDIR="${tmpdir}" pathjq="${slowdir}/jq" sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4 &
+    aws_scripts "${slowdir}/scripts" "${slowdir}/jq"
+    TMPDIR="${tmpdir}" sh "${slowdir}/scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4 &
     pid=$!
     sleep 0.5
     kill -TERM "${pid}"
