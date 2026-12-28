@@ -9,7 +9,7 @@ import (
 )
 
 // Scenario (#6189): an allow or a temporary unlock lets a name through that DNSBL would block. The reply's row says what allowed it and
-// which block that outranked, on the first query and on a repeated one, whose verdict comes from the cache.
+// which block that outranked, on the first query and on a repeated one, for which the verdict of the name asked comes from the cache.
 func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 	plain := baseline("ads.example", "games.example", "tracker.example", "||wide.example^")
 	plain.set.Whitelist = []string{"ads.example", ".wide.example", "nothing.example", "tracker.example"}
@@ -86,7 +86,7 @@ func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 }
 
 // Scenario (#6189): several policies, or several names of a CNAME chain, each say something. The row pairs a block with the allow that beat
-// that very block; without the allow that it names, the client would not get the answer.
+// that very block, and with no allow at all the client would not get the answer.
 func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 	custom := func(b *layered, names ...string) *layered { // blocks of the user, which no feed's allow beats
 		b.set.Feeds = append(b.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: names})
@@ -122,6 +122,8 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 			"tracker.example", "", "shop.example", ",,permit,tracker.example,Custom,DNSBL_Custom,tracker.example"},
 		{"a permit of the name asked over a block of a CNAME target in another layer", baseline().with(kid, layer("p.kid", []string{"tracker.example"}, validates())),
 			"shop.example", "", "shop.example", ",,permit,shop.example,Kids,DNSBL_Kids,tracker.example"},
+		{"an unlock of a CNAME target beside an allow of the name asked in the same layer", baseline().with(kid, layer("p.kid", []string{"||tracker.example^$important", "@@||shop.example^"}, validates())),
+			"", "tracker.example", "shop.example", ",p.kid,unlock,tracker.example,Kids,DNSBL_Kids,tracker.example"},
 		{"the strongest of two blocks", custom(baseline(), "chat.example").with(kid, layer("p.kid", []string{"||chat.example^", "@@||chat.example^"}, nil)),
 			"chat.example", "", "chat.example", ",,permit,chat.example,Custom,DNSBL_Custom,chat.example"},
 		{"the first of two equal blocks", baseline("puzzle.example").with(kid, layer("p.kid", []string{"puzzle.example"}, nil)),
@@ -133,7 +135,7 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 		})), "", "", "a.wide.example", ",p.kid,permit,a.wide.example,DNSBL_Policy,DNSBL_Policy,.wide.example"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
-			// GIVEN the lists without the allow that the row is to name, THEN the name is blocked: the allow is why it resolves
+			// GIVEN the lists without the allows of the case, THEN the name is blocked: an allow is why it resolves
 			f := c.b.open(t)
 			if c.permit != "" || c.unlock != "" {
 				if rows := rowsOf(t, c.b, f, kid, c.name, RR_TYPE_A); len(rows) != 1 || !strings.HasPrefix(rows[0], "DNSBL-python,") {
@@ -161,7 +163,7 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 func TestTheRowNamesNoOutrankedBlockWhereNoAllowIsWhyTheNameResolves(t *testing.T) {
 	b := baseline("ads.example")
 	b.dns["control"] = true
-	b.with(kid, layer("p.kid", []string{"v4.example", "strict.example", "own.example", "toys.example", "tracker.example"}, func(l *Layer) {
+	b.with(kid, layer("p.kid", []string{"v4.example", "own.example", "toys.example", "tracker.example"}, func(l *Layer) {
 		l.DNS["cnameValidation"] = true
 		l.Set.Whitelist = []string{"v4.example", "own.example", "toys.example", "tracker.example"}
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "own.example", A: "192.0.2.90", List: "safesearch"}}
@@ -217,5 +219,20 @@ func TestALockOfACNAMETargetBeatsAPermitOfTheNameAsked(t *testing.T) {
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Lock: true}})
 	if got := asks(t, f, kid, "shop.example", RR_TYPE_A); got != "block" {
 		t.Errorf("with the target locked: %s, want block", got)
+	}
+}
+
+// Scenario (#6189): the name asked is listed and permitted, and then its CNAME target is blocked. A name of this prefix gets a reply row beside
+// that of its block; it does not say that the name was allowed.
+func TestTheReplyRowOfABlockedNameNamesNoOutrankedBlock(t *testing.T) {
+	const name = "python_control.example"
+	b := baseline(name, "tracker.example")
+	b.set.Whitelist = []string{name}
+	b.dns["cnameValidation"] = true
+	f := b.open(t)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Lock: true}})
+	rows := rowsOf(t, b, f, kid, name, RR_TYPE_A)
+	if len(rows) != 2 || !strings.HasPrefix(rows[0], "DNSBL-python,") || !strings.HasPrefix(rows[1], "DNS-reply,") || !strings.HasSuffix(rows[1], ",em0") {
+		t.Errorf("%q, want a block and a reply row without more columns", rows)
 	}
 }

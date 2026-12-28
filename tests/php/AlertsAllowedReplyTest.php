@@ -30,7 +30,9 @@ final class AlertsAllowedReplyTest extends TestCase
 	protected function setUp(): void
 	{
 		foreach (self::GLOBALS_USED as $name) {
-			$this->saved[$name] = $GLOBALS[$name] ?? NULL;
+			if (array_key_exists($name, $GLOBALS)) {
+				$this->saved[$name] = $GLOBALS[$name];
+			}
 		}
 		$GLOBALS['pfb'] = ['filterlogentries' => FALSE];
 		$GLOBALS['local_hosts'] = ['10.0.0.9' => ''];
@@ -45,8 +47,11 @@ final class AlertsAllowedReplyTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		foreach ($this->saved as $name => $value) {
-			$GLOBALS[$name] = $value;
+		foreach (self::GLOBALS_USED as $name) {
+			unset($GLOBALS[$name]);
+			if (array_key_exists($name, $this->saved)) {
+				$GLOBALS[$name] = $this->saved[$name];
+			}
 		}
 	}
 

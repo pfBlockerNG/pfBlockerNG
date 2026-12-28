@@ -2438,7 +2438,7 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
   carriage return is `\x0d` and a line feed `\x0a`, where the rows have a space.
 - **Length:** a value past 4000 bytes is cut and ends in `…`. `journalctl -o json` shows no longer value than 4096 bytes, and an entry always
   fits in one datagram.
-- **Losses:** nothing waits for a journal. Up to 10000 entries wait for each flag, also when both name one socket: a few MiB, and about 90 MiB if
+- **Losses:** nothing waits for a journal. Up to 10000 entries wait for each flag, also when both name one socket: a few MiB, and about 120 MiB if
   all are DNS replies of the greatest length. Past that the newest are lost. So is an entry while there is no socket.
   Core logs how many were lost, at most once a minute and when it stops. It finds a journal that comes, or comes back, with the next entry. A repeat
   can follow an event whose entry was lost; it has all its fields itself.

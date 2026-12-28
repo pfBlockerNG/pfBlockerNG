@@ -1051,6 +1051,7 @@ func strengthOf(band int) int {
 // mergedName is what the layers added so far say of one name.
 type mergedName struct {
 	strength int
+	band     int    // of what decides, which tells apart two rules of one strength in one layer
 	layer    int    // the one that decides, where strength is not 0
 	blocked  bool   // what it decides
 	rule     string // by which it permits the name
@@ -1067,7 +1068,7 @@ func (n *mergedName) add(layer int, by allowRule, blocked bool, dnsbl *dnsblDeci
 		strength = max(strength, StrengthFeed) // a rule without a band blocks as a feed's
 	}
 	if strength > n.strength {
-		n.strength, n.layer, n.blocked, n.dnsbl, n.rule = strength, layer, blocked, dnsbl, by.rule
+		n.strength, n.band, n.layer, n.blocked, n.dnsbl, n.rule = strength, by.band, layer, blocked, dnsbl, by.rule
 		if blocked && n.blocker < 0 {
 			n.blocker = layer
 		}
@@ -1082,14 +1083,17 @@ func (n *mergedName) lists(layer int, dnsbl *dnsblDecision) {
 }
 
 // outranked is the block found for a name whose block does not stand, with the allow that beat it: that of the layer which decided, or of the
-// block's own layer where the other is weaker than the block, or as strong and of a later layer. It is nil where no layer found a block.
+// block's own layer where the other is weaker than the block, or as strong and of a later layer. Within one layer the bands tell which is
+// weaker. It is nil where no layer found a block.
 func (n *mergedName) outranked(layers []queryLayer) *outranked {
 	d := n.listed
 	if d == nil {
 		return nil
 	}
 	by := decidedBy{layers[n.layer].snap.policyID, "permit", n.rule}
-	if block := max(strengthOf(d.blockBand), StrengthFeed); d.inWhitelist && (n.strength < block || n.strength == block && n.layer > n.listedBy) {
+	block := max(strengthOf(d.blockBand), StrengthFeed)
+	weaker := n.strength < block || n.strength == block && n.layer > n.listedBy || n.layer == n.listedBy && n.band < d.blockBand
+	if d.inWhitelist && weaker {
 		by = decidedBy{d.policyID, "permit", cmp.Or(d.permit, d.allow.rule)}
 		if d.temporary == "unlock" {
 			by.action = "unlock"
@@ -1446,7 +1450,7 @@ func (m *pfbUnbound) judge(q *layerQuery, index int, qName string, v *verdict) *
 // block answers the query with the block dnsbl, for the name asked also where a CNAME target is listed, and logs it.
 func (m *pfbUnbound) block(q *layerQuery, dnsbl *dnsblDecision) {
 	qstate := q.qstate
-	qstate.by = decidedBy{} // what decided before the aliases were known; the block has its own log
+	qstate.by, qstate.over = decidedBy{}, nil // what decided before the aliases were known; the block has its own log
 	// Do not store the synthetic block reply in Unbound's C message cache (#43): a cached block is served ahead
 	// of this module, so repeat queries would skip operate() and the feed-attributed logger, and a name removed
 	// from a list would keep blocking until the TTL.

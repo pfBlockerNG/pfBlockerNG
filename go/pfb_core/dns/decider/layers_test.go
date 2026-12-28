@@ -128,7 +128,7 @@ func asks(t *testing.T, f *Frontend, client, name string, qtype uint16) string {
 }
 
 // aliases are the names that upstream answers with a CNAME; every other one has the address real, or real6.
-var aliases = map[string]string{"shop.example": "tracker.example", "news.example": "tracker.example",
+var aliases = map[string]string{"shop.example": "tracker.example", "news.example": "tracker.example", "python_control.example": "tracker.example",
 	"chain.example": "first.example", "first.example": "second.example"}
 
 const real, real6 = "203.0.113.9", "2001:db8::9"

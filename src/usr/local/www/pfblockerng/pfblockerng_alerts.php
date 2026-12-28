@@ -2760,8 +2760,9 @@ function convert_dns_reply_log($mode, $fields) {
 	else {
 
 		// issue #1777: dnsbl_whitelist_type() unconditionally reads keys 5/7/8 too
-		// (DNSBL Mode / Evaluated Domain / Feed Name) -- a DNS reply row has no
-		// Mode, Evaluated Domain or Feed, so each key preserves the pre-fix
+		// (DNSBL Mode / Evaluated Domain / Feed Name) -- a DNS reply row has none of
+		// them at these indexes (those of an outranked block, issue #6189, are only
+		// for its note), so each key preserves the pre-fix
 		// implicit-NULL read at its own call site:
 		//   - key 5 (DNSBL Mode, gates the != 'DNSBL_TLD' branch split): '' keeps
 		//     the pre-fix branch selection byte-for-byte, since NULL != 'DNSBL_TLD'
