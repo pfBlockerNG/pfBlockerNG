@@ -65,6 +65,7 @@ final class CfgSyncScalarRegistrationTest extends TestCase
 
 		return [
 			'ip/ip_placeholder'     => [$ip, '127.1.7.7', 'policy', ['127.1.7.7', '10.255.255.254']],
+			'ip/geoip_provider'     => [$ip, 'maxmind', 'local', ['maxmind', 'ipinfo']],
 			'ip/maxmind_locale'     => [$ip, 'en', 'local', ['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es']],
 			'ip/maxmind_account'    => [$ip, '', 'local', ['1234567', '7654321']],
 			'ip/maxmind_key'        => [$ip, '', 'local', ['fake-key-AAAA1111', 'Zz9_fake-key-BBBB2222']],
@@ -297,7 +298,7 @@ final class CfgSyncScalarRegistrationTest extends TestCase
 	}
 
 	// D6 -- fresh installs seed every new default; upgrades keep the old no-suffix behaviour.
-	public function testFreshIpSectionSeedsAllTwelveIpDefaults(): void
+	public function testFreshIpSectionSeedsAllThirteenIpDefaults(): void
 	{
 		$seeded = pfb_registry_pass([self::IP_SECTION => []])[self::IP_SECTION] ?? [];
 
@@ -309,7 +310,7 @@ final class CfgSyncScalarRegistrationTest extends TestCase
 				$this->assertSame($default, $seeded[self::bare($key)], "{$key} seeds its registered default");
 			}
 		}
-		$this->assertSame(12, $count, 'vacuity guard: twelve IP scalars');
+		$this->assertSame(13, $count, 'vacuity guard: thirteen IP scalars');
 		$this->assertSame('autorule', $seeded['autorule_suffix'], 'a fresh install takes the page default suffix');
 	}
 

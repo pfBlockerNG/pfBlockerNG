@@ -81,10 +81,10 @@ func newListedRig(t *testing.T) *listedRig {
 	db := filepath.Join(r.dir, "db")
 	config := eventlog.Config{DBDir: db, CCDir: filepath.Join(r.dir, "cc"), ListsDigest: filepath.Join(db, update.ListsDigestFile), Logf: t.Logf,
 		Zone: func() *time.Location { return time.UTC }, Security: slog.DiscardHandler, Settings: func() eventlog.Settings { return eventlog.Settings{} }}
-	r.lister = &lister{store: resources.Open(filepath.Join(r.dir, "store")), settings: st, stateDir: filepath.Join(r.dir, "state"), dbDir: db, geoipDir: filepath.Join(r.dir, "geoip"),
+	r.lister = &lister{store: resources.Open(filepath.Join(r.dir, "store")), settings: st, stateDir: filepath.Join(r.dir, "state"), dbDir: db, geoipDir: filepath.Join(r.dir, "geoip"), ccDir: filepath.Join(r.dir, "geoip", "cc"),
 		events: eventlog.Start(t.Context(), config), crowdSec: &crowdSecHost{settings: st, flushed: true}, now: func() time.Time { return listedNow }, turn: make(chan struct{}, 1)}
 	t.Cleanup(r.events.Stop)
-	for name, from := range map[string]string{countryDatabase: "dns/decider/testdata/GeoLite2-Country-Test.mmdb", asnDatabase: "geoip/testdata/asn-test.mmdb"} {
+	for name, from := range map[string]string{"cc/.country.mmdb": "dns/decider/testdata/GeoLite2-Country-Test.mmdb", asnDatabase: "geoip/testdata/asn-test.mmdb"} {
 		r.write("geoip/"+name, readFile(t, from))
 	}
 	r.lists(map[string]string{
@@ -496,7 +496,7 @@ func TestLookupListedSaysWhatItCannotTell(t *testing.T) {
 		return strings.Join(r.lookup(`{"addresses": ["` + addr + `"]}`).Addresses[0].Unknown, " ")
 	}
 	r := newListedRig(t)
-	for _, name := range []string{countryDatabase, asnDatabase} {
+	for _, name := range []string{"cc/.country.mmdb", asnDatabase} {
 		if err := os.Remove(filepath.Join(r.geoipDir, name)); err != nil {
 			t.Fatal(err)
 		}

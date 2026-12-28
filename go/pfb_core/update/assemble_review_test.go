@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
@@ -147,7 +148,7 @@ func TestTheGeoIPMarkerStaysUntilTheSettleSucceeds(t *testing.T) {
 // Required fix 6: a country database that exists but cannot be opened is an issue, not a silent lookup-less build.
 func TestACountryDatabaseThatCannotBeOpenedRaisesAnIssue(t *testing.T) {
 	fx := newLoopFixture(t)
-	touch(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), "not a MaxMind database")
+	touch(t, filepath.Join(fx.geoip, "cc", geoip.Lookup), "not a MaxMind database")
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}

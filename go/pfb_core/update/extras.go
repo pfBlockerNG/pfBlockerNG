@@ -12,19 +12,20 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // Extras is stage 5 of the Update loop (docs/specs/go-updater-pipeline.md §3): extra:dcc, then extra:bl, as today's
 // pfb_core_update_scheduled() runs them (pfblockerng_extra.inc), each as the scheduled Extras verb. An Extra whose data
 // is missing runs though the schedule did not name it, which folds in today's on-demand fetches: MaxMind
-// (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
+// or IPinfo, as the settings choose (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
 // (apply.inc:2466-2520: the Blacklist enabled, a category of the provider in use, its folder missing or empty; only
 // those providers are fetched). A manual Update can also ask for the data again (Redownload, issue #5906). Of a run for missing
 // data only what is a check is reported, as the scheduler did not capture its id: MaxMind downloads that all succeeded, of the country
 // data (#5863), and the archives of all selected Blacklist providers (#5886). The country conversion runs only when its source changed: after a
-// new MaxMind download (the geoip.update
-// marker the download leaves), when the country folder lacks its data or when the MaxMind locale changed (localeChanged). It is left out
-// when there is neither MaxMind access nor a database to convert. A database left unconverted (feedfetch.GeoIPUnconverted: a conversion
+// new country download (the geoip.update
+// marker the download leaves), when the country folder lacks its data or when the provider or the MaxMind locale changed (localeChanged). It
+// is left out when there is neither access to the provider nor a database of it to convert. A database left unconverted (feedfetch.GeoIPUnconverted: a conversion
 // that failed or was stopped), or whose lists are missing, is converted by the next due extra:dcc, whatever its downloads did (issue #5899).
 //
 // geoip.update says that there is country data its consumers have not used: a download leaves it, and so does each conversion that
@@ -42,7 +43,7 @@ type Extras struct {
 	// GeoIPShare and DBDir are $pfb['geoipshare'] and $pfb['dbdir']; CCDir is the country folder ($pfb['ccdir']).
 	GeoIPShare, DBDir, CCDir string
 	Settings                 feedfetch.ExtrasSettings
-	Locale                   string                                    // the configured MaxMind locale (extras.maxmindLocale)
+	Locale                   string                                    // what the lists are to be made of: the configured MaxMind locale (extras.maxmindLocale), or geoip.IPinfo
 	Enabled                  bool                                      // pfBlockerNG is on ($pfb['enable']); off, extra:bl runs nothing
 	Convert                  func(context.Context) bool                // the country conversion: geoip.Conversion.Run
 	ASNTable                 func(ctx context.Context, db string) bool // makes the AS choices of a new ASN database: geoip.ASNTable.Run
@@ -80,6 +81,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			return false
 		}
 		out.GeoIPChanged, out.Changed = true, true
+		x.Settings.RemoveFormerCountrySource(x.GeoIPShare)
 		// The new lists count as new until their consumers have succeeded, as a download's do. Without that marker the next daily run
 		// converts them again.
 		if os.WriteFile(x.geoIPUpdate(), nil, 0o644) == nil {
@@ -127,10 +129,10 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		}
 		code, res := x.RunVerb(ctx, v)
 		out.Rows = append(out.Rows, res.Rows...)
-		left := exists(x.unconverted()) && !x.nothingToConvert() || x.countriesMissing() && exists(x.database())
+		left := exists(x.database()) && (exists(x.unconverted()) || x.countriesMissing())
 		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && left && isDue {
 			if x.Log != nil {
-				fmt.Fprint(x.Log, "\n  The local MaxMind database is not converted yet: converting the country lists from it\n")
+				fmt.Fprint(x.Log, "\n  The local country database is not converted yet: converting the country lists from it\n")
 			}
 			convert(ctx)
 		}
@@ -151,10 +153,15 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			out.Unchecked = append(out.Unchecked, id)
 		}
 	}
-	// #3977: a changed MaxMind locale converts the country lists again from the local database, with no download.
+	// #3977: a changed MaxMind locale converts the country lists again from the local database, with no download. So does a changed provider
+	// (issue #291) whose database is there and was not converted.
 	if recorded, changed := x.localeChanged(); changed && x.Convert != nil {
 		if x.Log != nil {
-			fmt.Fprintf(x.Log, "\n  MaxMind locale changed (%q to %q): converting the country lists again\n", recorded, x.Locale)
+			what := "MaxMind locale"
+			if recorded == geoip.IPinfo || x.Locale == geoip.IPinfo {
+				what = "country data"
+			}
+			fmt.Fprintf(x.Log, "\n  %s changed (%q to %q): converting the country lists again\n", what, recorded, x.Locale)
 		}
 		convert(ctx)
 	}
@@ -168,7 +175,7 @@ func (x Extras) redownloaded() (s feedfetch.ExtrasSettings, ok bool) {
 		s.MaxMindAccount, s.MaxMindKey, s.ASNToken = "", "", ""
 	}
 	s.Top1M = s.Top1M && x.Redownload != "ip"
-	return s, s.MaxMindAccount != "" && s.MaxMindKey != "" || s.ASNToken != "" || s.Top1M
+	return s, s.CountryAccess() || s.ASNToken != "" || s.Top1M
 }
 
 // downloaded: rows has downloads of kind and provider, and each one succeeded.
@@ -185,17 +192,22 @@ func downloaded(kind, provider string, rows []feedfetch.ExtrasRow) bool {
 	return ran
 }
 
-// localeChanged: MaxMind is configured, the country lists are there, so is the database (without it the conversion fails, and the
-// next MaxMind download brings it), and the locale the lists record (.geoip_locale, written by the conversion; none for lists built before it was recorded) is
-// not the configured one. A locale whose conversion failed waits for the daily run (issue #5899).
+// localeChanged: the provider is configured, the country lists are there, so is the database (without it the conversion fails, and the
+// next download brings it), and what the lists record that they were made of (.geoip_locale, written by the conversion; none for lists built
+// before it was recorded) is not Locale. A locale whose conversion failed waits for the daily run (issue #5899).
 func (x Extras) localeChanged() (recorded string, changed bool) {
-	if x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "" || x.countriesMissing() || !exists(x.database()) {
+	if !x.Settings.CountryAccess() || x.countriesMissing() || !exists(x.database()) {
 		return "", false
 	}
-	b, _ := os.ReadFile(filepath.Join(x.CCDir, ".geoip_locale"))
-	recorded = strings.TrimSpace(string(b))
+	recorded = madeOf(x.CCDir)
 	failed, err := os.ReadFile(x.unconverted())
 	return recorded, recorded != x.Locale && (err != nil || string(failed) != x.Locale)
+}
+
+// madeOf is what the country lists in ccDir were made of: a locale of MaxMind's data, or geoip.IPinfo; "" when they do not say.
+func madeOf(ccDir string) string {
+	b, _ := os.ReadFile(filepath.Join(ccDir, ".geoip_locale"))
+	return strings.TrimSpace(string(b))
 }
 
 // ClearGeoIPUpdate removes geoip.update, the marker of country data (a download's or a conversion's) not yet consumed: the caller's, once the
@@ -217,21 +229,21 @@ func (x Extras) countriesMissing() bool {
 	return !exists(filepath.Join(x.CCDir, ".geoip_isos")) || !exists(filepath.Join(x.CCDir, "Top_Spammers_v4.info"))
 }
 
-// database is MaxMind's country database, which the conversion reads.
-func (x Extras) database() string { return filepath.Join(x.GeoIPShare, "GeoLite2-Country.mmdb") }
+// database is the provider's country database, which the conversion reads.
+func (x Extras) database() string { return filepath.Join(x.GeoIPShare, x.Settings.CountryDatabase()) }
 
-// nothingToConvert: there is no MaxMind access to download with, and no database in the share.
+// nothingToConvert: there is no access to the provider to download with, and no database of it in the share.
 func (x Extras) nothingToConvert() bool {
-	return (x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "") && !exists(x.database())
+	return !x.Settings.CountryAccess() && !exists(x.database())
 }
 
-// dccMissing: MaxMind is configured and its data is missing, or TOP1M
+// dccMissing: the provider of the country data is configured and its data is missing, or TOP1M
 // is on and its list or baseline is missing.
 func (x Extras) dccMissing() bool {
 	s := x.Settings
-	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != "" && (x.countriesMissing() || !exists(x.database()))
+	countries := s.CountryAccess() && (x.countriesMissing() || !exists(x.database()))
 	top1m := s.Top1M && (!exists(filepath.Join(x.DBDir, "top-1m.csv")) || !exists(filepath.Join(x.DBDir, "top-1m.csv.zip.orig")))
-	return maxmind || top1m
+	return countries || top1m
 }
 
 // blMissing is the selected Blacklist providers whose category folder is missing or empty, in settings order, when the

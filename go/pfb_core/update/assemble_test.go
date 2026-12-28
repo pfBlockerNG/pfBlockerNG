@@ -286,7 +286,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	fx := &loopFixture{root: root, state: filepath.Join(root, "state"), db: filepath.Join(root, "db"), geoip: filepath.Join(root, "GeoIP"),
 		logs: filepath.Join(root, "log"), share: filepath.Join(root, "share"), src: filepath.Join(root, "src"), hooks: filepath.Join(root, "hooks"),
 		store: filepath.Join(root, "store"), applyDir: filepath.Join(root, "apply"), hookDir: filepath.Join(root, "hookrec"), token: "tok-A"}
-	mkdirs(t, fx.db, fx.geoip, fx.logs, fx.share, fx.src, fx.hooks, fx.applyDir, fx.hookDir)
+	mkdirs(t, fx.db, filepath.Join(fx.geoip, "cc"), fx.logs, fx.share, fx.src, fx.hooks, fx.applyDir, fx.hookDir)
 	if err := os.Mkdir(fx.state, 0o700); err != nil {
 		t.Fatal(err)
 	}

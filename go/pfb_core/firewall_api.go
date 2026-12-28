@@ -11,6 +11,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -23,7 +24,7 @@ func eventLogConfig(logDir, dbDir, geoipDir, ccDir string, zone func() *time.Loc
 	}
 	on := func(v any) bool { b, _ := v.(bool); return b }
 	return eventlog.Config{LogDir: logDir, DBDir: dbDir, CCDir: ccDir, ListsDigest: filepath.Join(dbDir, update.ListsDigestFile),
-		CountryDB: filepath.Join(geoipDir, countryDatabase), ASNDB: filepath.Join(geoipDir, asnDatabase),
+		CountryDB: filepath.Join(ccDir, geoip.Lookup), ASNDB: filepath.Join(geoipDir, asnDatabase),
 		Zone: func() *time.Location { return zoneOf(zone) },
 		Settings: func() eventlog.Settings {
 			v := values()

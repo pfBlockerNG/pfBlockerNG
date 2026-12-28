@@ -147,12 +147,16 @@ func TestCoreStartsWithTheGeoIPOfTheOldShare(t *testing.T) {
 	dir := scratchDir(t)
 	old, geo, seed, table := filepath.Join(dir, "old"), filepath.Join(dir, "geoip"), filepath.Join(dir, "seed.txt"), filepath.Join(dir, "asn.txt")
 	writeFile(t, filepath.Join(old, "cc", "US_v4.txt"), "1.2.3.0/24\n")
+	writeFile(t, filepath.Join(old, "GeoLite2-Country.mmdb"), "mmdb")
 	writeFile(t, seed, "AS1 shipped\n")
 
 	startCore(t, dir, "--geoip-dir", geo, "--geoip-from", old, "--asn-table", table, "--asn-table-seed", seed)
 
 	if got := readFile(t, filepath.Join(geo, "cc", "US_v4.txt")); got != "1.2.3.0/24\n" {
 		t.Errorf("Core's country list = %q", got)
+	}
+	if got := readFile(t, filepath.Join(geo, "cc", ".country.mmdb")); got != "mmdb" {
+		t.Errorf("the database of the lookups = %q", got)
 	}
 	if got := readFile(t, table); got != "AS1 shipped\n" {
 		t.Errorf("Core's ASN table = %q", got)
@@ -213,5 +217,37 @@ func TestCoreKeepsACountryFolderHoldingAnythingButTheLock(t *testing.T) {
 
 	if got := readFile(t, filepath.Join(dir, "cc", ".metadata")); got != "kept" {
 		t.Errorf("a file in Core's country folder = %q, want it kept", got)
+	}
+}
+
+// Scenario (#291): the lookups work from the first start on, before an Update makes lists that bring their database with them
+// GIVEN the country lists and MaxMind's database of an earlier version, the database reached through links as its download leaves it
+// WHEN Core starts THEN the database is beside the lists, a file of its own that stays when the download's goes
+// WHEN there is one already, or no list THEN nothing changes.
+func TestTheDatabaseOfAnEarlierVersionIsPutBesideItsLists(t *testing.T) {
+	dir := t.TempDir()
+	database := filepath.Join(dir, "..GeoLite2-Country.tar.gz.1.0a1b2c3d", "GeoLite2-Country.mmdb")
+	writeFile(t, database, "mmdb")
+	if err := os.Symlink("..GeoLite2-Country.tar.gz.1.0a1b2c3d/GeoLite2-Country.mmdb", filepath.Join(dir, "GeoLite2-Country.mmdb")); err != nil {
+		t.Fatal(err)
+	}
+	quiet := func(format string, args ...any) { t.Errorf("logged: "+format, args...) }
+	linkCountryDatabase(dir, filepath.Join(dir, "cc"), quiet)
+	if _, err := os.Lstat(filepath.Join(dir, "cc")); !os.IsNotExist(err) {
+		t.Errorf("without lists: the country folder is there (%v)", err)
+	}
+	writeFile(t, filepath.Join(dir, "cc", ".geoip_isos"), "US\n")
+	linkCountryDatabase(dir, filepath.Join(dir, "cc"), quiet)
+	if err := os.Remove(database); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "cc", ".country.mmdb")); got != "mmdb" {
+		t.Errorf("beside the lists: %q", got)
+	}
+	linkCountryDatabase(dir, filepath.Join(dir, "cc"), quiet) // neither a second start nor a missing download is a fault
+	writeFile(t, database, "newer")
+	linkCountryDatabase(dir, filepath.Join(dir, "cc"), quiet)
+	if got := readFile(t, filepath.Join(dir, "cc", ".country.mmdb")); got != "mmdb" {
+		t.Errorf("beside the lists after another download: %q, want the one that the lists were made from", got)
 	}
 }

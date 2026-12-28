@@ -10,6 +10,7 @@ func extrasProjection() Projection {
 	)
 	zero := []string{"0"} // the Outpost reads a stored 0 as none, so it stores none
 	return Projection{ID: "extras", Fields: []Field{
+		{Name: "countryProvider", Type: TypeEnum, Default: "maxmind", Enum: []string{"maxmind", "ipinfo"}},
 		{Name: "maxmindAccount", Type: TypeString, Default: "", Pattern: word, Reserved: zero},
 		{Name: "maxmindKey", Type: TypeString, Default: "", Pattern: word, Reserved: zero, Secret: true},
 		{Name: "maxmindLocale", Type: TypeEnum, Default: "en", Enum: []string{"en", "fr", "pt-BR", "de", "ja", "zh-CN", "es"}},

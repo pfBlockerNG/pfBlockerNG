@@ -39,6 +39,7 @@ type lister struct {
 	stateDir string
 	dbDir    string        // "" without --db-dir
 	geoipDir string        // "" without --geoip-dir
+	ccDir    string        // the country folder in it, or --cc-dir
 	events   *eventlog.Log // nil without --firewall-events: no feed is known
 	dns      *pfbDNS       // nil without --dns-host
 	crowdSec *crowdSecHost
@@ -222,7 +223,7 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 		}
 		setsUnknown = err != nil
 	}
-	country, asn := geoip.Database{Path: filepath.Join(l.geoipDir, countryDatabase)}, geoip.Database{Path: filepath.Join(l.geoipDir, asnDatabase)}
+	country, asn := geoip.Database{Path: filepath.Join(l.ccDir, geoip.Lookup)}, geoip.Database{Path: filepath.Join(l.geoipDir, asnDatabase)}
 	defer country.Close()
 	defer asn.Close()
 	for i, a := range addrs {

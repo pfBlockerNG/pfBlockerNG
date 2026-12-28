@@ -39,16 +39,19 @@ func TestGetUpdateFailuresNeedsTheUpdates(t *testing.T) {
 	wantError(t, c.post("GetUpdateFailures", `{}`), http.StatusServiceUnavailable, codeUnavailable)
 }
 
-// Scenario Outline: GetUpdateFailures lists MaxMind data that is a week old (issue #5907)
-// GIVEN a country database of 2024 in the GeoIP share, a schedule state that names no check of it, or one of 2024 too, and a
+// Scenario Outline: GetUpdateFailures lists country data that is a week old (issue #5907)
+// GIVEN a country database of 2024 beside the country lists, a schedule state that names no check of it, or one of 2024 too, and a
 // download that MaxMind refused, and a feed that is gone
-// WHEN the failures are asked for THEN country_data_old is among them while pfBlockerNG is on and has MaxMind access, with the time
+// WHEN the failures are asked for THEN country_data_old is among them while pfBlockerNG is on and has MaxMind access, or uses IPinfo, with the time
 // of the check, or else of the database. The other
 // failures stay, in their order. Its reason is the refusal, also with Scheduled Feed Updates off, which does not stop the daily
 // check, unless scheduled work is disabled, which does.
 func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 	const filed = int64(1_710_000_000)
 	access := map[string]any{"maxmindAccount": "123456", "maxmindKey": "abcdef"}
+	ipinfo := func(token string) map[string]any {
+		return map[string]any{"countryProvider": "ipinfo", "ipinfoToken": token, "maxmindAccount": "123456", "maxmindKey": "abcdef"}
+	}
 	for name, tc := range map[string]struct {
 		extras, ingest map[string]any
 		state          string
@@ -59,6 +62,8 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 		"a check of 2024":            {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, true, `1720000000,"reason":"http_status"`},
 		"scheduled work off":         {access, map[string]any{"scheduledWorkDisabled": true}, "", true, `1710000000,"reason":"updates_off"`},
 		"Scheduled Feed Updates off": {access, nil, "", false, `1710000000,"reason":"http_status"`},
+		"IPinfo, with a token":       {ipinfo("tok"), nil, "", true, `1710000000,"reason":"http_status"`},
+		"IPinfo, without a token":    {ipinfo(""), nil, "", true, `1710000000,"reason":"token_missing"`},
 		"no MaxMind access":          {map[string]any{"maxmindAccount": "123456"}, nil, "", true, ""},
 		"pfBlockerNG is off":         {access, map[string]any{"packageDisabled": true}, "", true, ""},
 	} {
@@ -66,12 +71,12 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 			holdQuarters(t)
 			dir := scratchDir(t)
 			share, state := filepath.Join(dir, "GeoIP"), filepath.Join(dir, "state")
-			for _, folder := range []string{share, state} {
+			for _, folder := range []string{filepath.Join(share, "cc"), state} {
 				if err := os.MkdirAll(folder, 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
-			database := filepath.Join(share, "GeoLite2-Country.mmdb")
+			database := filepath.Join(share, "cc", ".country.mmdb")
 			if err := errors.Join(os.WriteFile(database, nil, 0o600), os.Chtimes(database, time.Unix(filed, 0), time.Unix(filed, 0))); err != nil {
 				t.Fatal(err)
 			}

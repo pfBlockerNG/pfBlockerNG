@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // The Match lists of Reputation (issue #5158): the files in match/generated that an Alias Match group takes as its source.
@@ -330,7 +332,7 @@ func TestAnAliasMatchGroupGetsTheMatchListAtTheNextUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	touch(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), string(mmdb))
+	touch(t, filepath.Join(fx.geoip, "cc", geoip.Lookup), string(mmdb))
 	touch(t, filepath.Join(fx.src, "A.txt"), "111.235.160.1\n111.235.160.2\n111.235.160.3\n")
 	file := filepath.Join(fx.db, "match", "generated", exemptList)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryWhitelistAction": "match",

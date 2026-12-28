@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // moveGeoIP moves the GeoIP 4.0, the one upgrade source, kept in the shared folder from into dir, Core's own (issue #4450),
@@ -44,6 +46,18 @@ func moveGeoIP(from, dir string, logf func(string, ...any)) {
 		if err := os.Rename(src, dst); err != nil {
 			logf("GeoIP: %s was not moved into %s: %v", src, dir, err)
 		}
+	}
+}
+
+// linkCountryDatabase puts the country database of dir beside the country lists of an earlier version in ccDir, where the lookups read it: a
+// conversion publishes each list with the database it was made from (geoip.Lookup, issue #291), and theirs did not.
+func linkCountryDatabase(dir, ccDir string, logf func(string, ...any)) {
+	database, err := filepath.EvalSymlinks(filepath.Join(dir, "GeoLite2-Country.mmdb"))
+	if err == nil {
+		err = os.Link(database, filepath.Join(ccDir, geoip.Lookup))
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrExist) {
+		logf("GeoIP: the country database was not put beside the country lists: %v", err)
 	}
 }
 

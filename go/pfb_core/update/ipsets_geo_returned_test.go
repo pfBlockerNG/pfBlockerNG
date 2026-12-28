@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // Scenario: a scheduled Update recomputes the lists for a returned country database (issue #5159)
@@ -31,7 +33,7 @@ func TestAScheduledUpdateRecomputesForTheReturnedDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	touch(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), string(mmdb))
+	touch(t, filepath.Join(fx.geoip, "cc", geoip.Lookup), string(mmdb))
 	want("with it", Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, "111.235.160.0/24", "93.184.217.1")
 }
 
@@ -47,7 +49,7 @@ func TestAnUpdateRecomputesForANewCountryDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	database := filepath.Join(fx.geoip, "GeoLite2-Country.mmdb")
+	database := filepath.Join(fx.geoip, "cc", geoip.Lookup)
 	touch(t, database, string(mmdb))
 	fx.reply(t)
 	recorded := func() uint {

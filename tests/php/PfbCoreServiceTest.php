@@ -427,7 +427,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	private function dnsFlags(): array
 	{
-		return ['--dns-host', '--firewall-events', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
+		return ['--dns-host', '--firewall-events', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/cc/.country.mmdb'];
 	}
 
 	/** @return list<string> the flags of the feed phase (issue #3975) Core is started with */

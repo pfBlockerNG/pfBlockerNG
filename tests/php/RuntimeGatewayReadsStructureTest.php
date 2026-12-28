@@ -27,7 +27,7 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 
 	/** The registered IP keys a raw array read of which would bypass the registry default (the DNSBL ones are pinned by RuntimeToggleOwnershipStructureTest). */
 	private const KEYS = [
-		'ip_placeholder', 'maxmind_locale', 'maxmind_account', 'maxmind_key', 'asn_reporting', 'asn_token',
+		'ip_placeholder', 'geoip_provider', 'maxmind_locale', 'maxmind_account', 'maxmind_key', 'asn_reporting', 'asn_token',
 		'inbound_interface', 'inbound_deny_action', 'outbound_interface', 'outbound_deny_action',
 		'pass_order', 'autorule_suffix',
 	];

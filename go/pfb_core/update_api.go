@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
@@ -306,9 +307,10 @@ func withFilePending(get method, stateDir string, st *settings.Store) method {
 	return get
 }
 
-// withCountryDataAge is GetUpdateFailures with the age of the MaxMind data (update.CountryDataOld, issue #5907), while pfBlockerNG is on
-// and has MaxMind access. Data that no check of this Core is recorded for, as 4.0's, is as old as the database.
-func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Scheduler, geoipDir string, now func() time.Time) method {
+// withCountryDataAge is GetUpdateFailures with the age of the country data (update.CountryDataOld, issue #5907), while pfBlockerNG is on
+// and has MaxMind access, or uses IPinfo, with or without a token. Data that no check of this Core is recorded for, as 4.0's, is as old as
+// the database in ccDir.
+func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Scheduler, ccDir string, now func() time.Time) method {
 	failures := get.call
 	get.call = func(ctx context.Context, params []byte) (any, error) {
 		res, err := failures(ctx, params)
@@ -318,10 +320,20 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 		}
 		extras, xerr := st.GetClear("extras")
 		ingest, ierr := st.GetClear("ingest")
-		account, _ := extras["maxmindAccount"].(string)
-		key, _ := extras["maxmindKey"].(string)
-		if xerr != nil || ierr != nil || account == "" || key == "" || ingest["packageDisabled"] == true {
+		text := func(name string) string { v, _ := extras[name].(string); return v }
+		provider, stop := text("countryProvider"), ""
+		switch {
+		case xerr != nil || ierr != nil || ingest["packageDisabled"] == true:
 			return res, nil
+		case provider == geoip.IPinfo:
+			if text("ipinfoToken") == "" {
+				stop = "token_missing"
+			}
+		case text("maxmindAccount") == "" || text("maxmindKey") == "":
+			return res, nil
+		}
+		if stop == "" && ingest["scheduledWorkDisabled"] == true {
+			stop = "updates_off"
 		}
 		view, err := sched.View()
 		if err != nil {
@@ -329,11 +341,11 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 		}
 		checked := view.LastSuccessfulCheck["extra:dcc"]
 		if checked == 0 {
-			if data, err := os.Stat(filepath.Join(geoipDir, countryDatabase)); err == nil {
+			if data, err := os.Stat(filepath.Join(ccDir, geoip.Lookup)); err == nil {
 				checked = data.ModTime().Unix()
 			}
 		}
-		if f, old := update.CountryDataOld(answer["failures"], checked, ingest["scheduledWorkDisabled"] == true, now()); old {
+		if f, old := update.CountryDataOld(answer["failures"], checked, provider, stop, now()); old {
 			answer["failures"] = append(answer["failures"], f)
 			update.SortFailures(answer["failures"])
 		}

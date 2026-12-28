@@ -38,7 +38,7 @@ type openWork struct {
 // failureCodes are the codes a Failure has: the protocol document explains each, and a test holds both to the sources.
 var failureCodes = []string{
 	"archive_not_publishable", "asn_data_missing", "asn_not_in_data", "baseline_commit_failed", "baseline_unavailable", "below_min_content", "bind_address_family_missing", "bind_address_unspecified", "blacklist_not_archive", "bypass_migration_refused", "cancelled", "category_not_in_data",
-	"compressed_mime_not_allowed", "continent_set_failed", "converter_script_needed", "country_conversion_failed", "country_data_missing", "country_data_old", "country_database_missing", "country_lookup_failed", "country_not_in_data",
+	"compressed_mime_not_allowed", "continent_set_failed", "converter_script_needed", "country_conversion_failed", "country_data_missing", "country_data_old", "country_database_missing", "country_lookup_failed", "country_not_in_data", "country_set_empty",
 	"credential_missing", "curl_incomplete", "custom_source_unavailable", "dnsbl_parse_failed", "dnsbl_snapshot_failed",
 	"dnsbl_unlocks_unreadable", "download_too_large", "et_reprocess_failed", "extra_failed", "extraction_failed",
 	"feed_directory_invalid", "feed_directory_missing", "feed_directory_unavailable",
@@ -260,8 +260,8 @@ func (u *updater) configured() func(work string) bool {
 			case "asn": // a failure of the asn.csv.gz that an earlier version downloaded closes (issue #291)
 				return name == "asn.mmdb" && x.Settings.ASNToken != ""
 			}
-			// geoip: so does one of the CSV archive
-			return name != "GeoLite2-Country-CSV.zip" && x.Settings.MaxMindAccount != "" && x.Settings.MaxMindKey != ""
+			// geoip: so does one of the CSV archive, and of the provider that is no longer chosen
+			return (name == x.Settings.CountryDownload() || work == conversionWork) && x.Settings.CountryAccess()
 		}
 		return true
 	}

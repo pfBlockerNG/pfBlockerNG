@@ -122,11 +122,11 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		$doc = self::fixture();
 		$this->assertSame(1, $doc['schema']);
 		$this->assertSame('extras', $doc['projection']);
-		$this->assertSame(['maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'top1mProvider', 'top1mToken'],
+		$this->assertSame(['countryProvider', 'maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'top1mProvider', 'top1mToken'],
 			array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
-		foreach (['defaults', 'account-word', 'account-zero', 'account-not-a-word', 'account-array', 'key-word', 'key-not-a-word', 'key-array',
+		foreach (['defaults', 'country-maxmind', 'country-ipinfo', 'country-unknown', 'country-array', 'account-word', 'account-zero', 'account-not-a-word', 'account-array', 'key-word', 'key-not-a-word', 'key-array',
 			'locale-en', 'locale-fr', 'locale-pt-BR', 'locale-de', 'locale-ja', 'locale-zh-CN', 'locale-es', 'locale-upper-case', 'locale-unknown', 'locale-path',
 			'locale-array', 'csv-disabled-on', 'ipinfo-token', 'ipinfo-token-symbols', 'ipinfo-token-crlf',
 			'ipinfo-token-nul', 'ipinfo-token-array', 'provider-tranco', 'provider-cisco', 'provider-openpagerank', 'provider-majestic', 'provider-cloudflare',
@@ -135,7 +135,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
-		foreach (['account-dash', 'key-space', 'locale-unknown', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
+		foreach (['account-dash', 'key-space', 'country-unknown', 'locale-unknown', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
 			'top1m-token-carriage-return'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
@@ -153,6 +153,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		pfb_global();
 		$pfb = $GLOBALS['pfb'];
 		$seen = [
+			'countryProvider' => static fn(): string => (string) PfbConfig::read('ip/geoip_provider'),
 			'account'     => static fn(): string => $pfb['maxmind_account'],
 			'key'         => static fn(): string => $pfb['maxmind_key'],
 			'locale'      => static fn(): string => $pfb['maxmind_locale'],
@@ -207,6 +208,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 	public static function fields(): array
 	{
 		return [
+			'the country provider'   => ['countryProvider', 'ipinfo', self::IP . '/geoip_provider', 'ipinfo'],
 			'the account'            => ['maxmindAccount', '424242', self::IP . '/maxmind_account', '424242'],
 			'the key'                => ['maxmindKey', 'New_Key_9', self::IP . '/maxmind_key', 'New_Key_9'],
 			'the key cleared'        => ['maxmindKey', '', self::IP . '/maxmind_key', ''],

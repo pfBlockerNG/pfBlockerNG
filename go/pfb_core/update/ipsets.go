@@ -42,7 +42,7 @@ type IPSets struct {
 	StateDir string            // Core's own: ipsets.state, the pipeline's state from one Update to the next
 	Store    *resources.Store
 	Geo      ipset.GeoLookup // the country lookup of dMax and of a feed's reputation stage (CountryLookup); nil: none
-	// GeoRelease is the build time of Geo's database: each MaxMind release has its own (issue #5907).
+	// GeoRelease is the build time of Geo's database: each release of each provider has its own (issue #5907).
 	GeoRelease uint
 }
 
@@ -76,6 +76,7 @@ type IPOut struct {
 	Removed   []string         // every ip-set and ip-aggregate the store holds as removed, in id order
 	Issues    []apply.Issue
 	Closing   *ipset.Sanity // the closing pass's verdict, nil when it did not run: the closing report's
+	NoCountry []string      // the sets of country lists that hold no network, by id, in the order of the groups
 	Countries bool          // no list rests on a Reputation step that had no country lookup; false for DNSBLIPOnly, which reads none
 }
 
@@ -110,6 +111,12 @@ type ipGroup struct {
 	keepsStates                  bool // States Removal is off
 	lists                        []ipList
 	refused                      []string // the rows left out of lists (withoutRefused)
+}
+
+// noCountry tells a set that has country lists, and no other list with a network, when none of them has one either.
+func (g ipGroup) noCountry() bool {
+	return !slices.ContainsFunc(g.lists, func(l ipList) bool { return l.text != "" }) &&
+		slices.ContainsFunc(g.lists, func(l ipList) bool { return l.geo || l.country })
 }
 
 const ipStateName = "ipsets.state"
@@ -315,6 +322,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			out.Issues = append(out.Issues, apply.Issue{Resource: c.set.Resource, Stage: "apply", Code: "set_id_taken", Message: msg})
 		default:
+			if g.noCountry() {
+				out.NoCountry = append(out.NoCountry, c.set.Resource)
+			}
 			if err := publish(c.set, cfg.Agg, bodies[c.group], g.refused, s.kept(g)); err != nil {
 				return out, err
 			}

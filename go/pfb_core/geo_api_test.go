@@ -207,8 +207,9 @@ func TestGeoLookupAnswersTheCountryAndTheASOfAnAddress(t *testing.T) {
 	if got := lookup("216.160.83.56"); got != "|" {
 		t.Errorf("without the databases: %q", got)
 	}
-	for name, from := range map[string]string{"GeoLite2-Country.mmdb": "dns/decider/testdata/GeoLite2-Country-Test.mmdb", "asn.mmdb": "geoip/testdata/asn-test.mmdb"} {
-		r.write(t, filepath.Join(r.dbDir, name), readFile(t, from))
+	for path, from := range map[string]string{filepath.Join(r.ccDir, ".country.mmdb"): "dns/decider/testdata/GeoLite2-Country-Test.mmdb",
+		filepath.Join(r.dbDir, "asn.mmdb"): "geoip/testdata/asn-test.mmdb"} {
+		r.write(t, path, readFile(t, from))
 	}
 	if got := lookup("216.160.83.56"); got != "US|" {
 		t.Errorf("216.160.83.56: %q, want US and no AS", got)

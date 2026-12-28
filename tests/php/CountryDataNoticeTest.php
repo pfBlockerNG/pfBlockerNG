@@ -65,6 +65,9 @@ final class CountryDataNoticeTest extends TestCase
 			'a refused request'      => [['reason' => 'http_status', 'status' => 403], 'MaxMind refused the Account ID or the License Key'],
 			'a server error'         => [['reason' => 'http_status', 'status' => 503], 'No download from MaxMind has succeeded since'],
 			'no reason known'        => [[], 'No download from MaxMind has succeeded since'],
+			'IPinfo refuses the token' => [['provider' => 'ipinfo', 'reason' => 'http_status', 'status' => 403], 'IPinfo refused the token'],
+			'IPinfo without a token' => [['provider' => 'ipinfo', 'reason' => 'token_missing'], 'IPinfo needs a token'],
+			'IPinfo, no reason known' => [['provider' => 'ipinfo'], 'No download from IPinfo has succeeded since'],
 			'the conversion fails'   => [['reason' => 'country_conversion_failed'], 'could not be made into country lists'],
 		];
 	}
@@ -77,7 +80,30 @@ final class CountryDataNoticeTest extends TestCase
 		$this->assertCount(1, $notices);
 		$this->assertStringContainsString('has not been updated since 2025-12-04.', $notices[0]);
 		$this->assertStringContainsString($reason, $notices[0]);
+		$ipinfo = ($params['provider'] ?? '') === 'ipinfo';
+		$this->assertSame([!$ipinfo, $ipinfo], [str_contains($notices[0], 'MaxMind'), str_contains($notices[0], 'IPinfo')], 'only the provider in use is named');
 		$this->assertSame('/pfblockerng/pfblockerng_ip.php', array_values($GLOBALS['pfb_test_file_notices'])[0]['url']);
+	}
+
+	/** Issue #291: IPinfo leaves an alias of represented countries empty, and one notice names each, once, until none is left. */
+	public function testTheAliasesThatIPinfoLeavesEmptyAreNamed(): void
+	{
+		$empty = static fn(string ...$ids): array => ['failures' => array_map(static fn(string $id): array => ['resource' => $id, 'stage' => 'parse',
+			'code' => 'country_set_empty', 'since' => self::SINCE, 'group' => explode('/', $id)[1]], $ids)];
+		$both = $empty('ip-set/Europe/ipv4', 'ip-set/Registered/ipv6');
+		$notices = $this->noticesAfter($both);
+		$this->assertCount(1, $notices);
+		$this->assertStringContainsString('pfB_Europe_v4, pfB_Registered_v6', $notices[0]);
+		$this->assertStringContainsString('IPinfo', $notices[0]);
+		$this->assertSame($notices, $this->noticesAfter($both), 'the same aliases are told once');
+
+		$old = self::old()['failures'];
+		$this->assertCount(2, $this->noticesAfter(['failures' => [...$old, ...$both['failures']]]), 'old data is a notice of its own');
+		$fewer = $this->noticesAfter($empty('ip-set/Europe/ipv4'));
+		$this->assertCount(1, $fewer, 'the data is current, and the notice of both aliases gives way');
+		$this->assertStringContainsString('pfB_Europe_v4', $fewer[0]);
+		$this->assertStringNotContainsString('pfB_Registered_v6', $fewer[0]);
+		$this->assertSame([], $this->noticesAfter(['failures' => []]));
 	}
 
 	public function testItIsFiledOnceAndClosesWhenTheDataIsCurrent(): void

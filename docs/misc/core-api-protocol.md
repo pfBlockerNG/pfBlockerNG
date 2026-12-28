@@ -1200,13 +1200,14 @@ TLD Allow rows lost their PHP readers with the manifest writer, issue #3977); `C
 
 ### Projection `extras`
 
-What the Extras stage of an Update (the MaxMind, IPinfo ASN and TOP1M downloads, map #3813) reads of the package settings
+What the Extras stage of an Update (the country, IPinfo ASN and TOP1M downloads, map #3813) reads of the package settings
 (issue #4031), published as `settings/extras`. The key and the two tokens are **secrets**: the adapter's read carries them to Core
 in clear, as it carries feed credentials, and only Core's API hides them. Whether the TOP1M whitelist is on is
 `policy/dnsbl`'s `top1m`.
 
 | Field | Type, default | config.xml (PHP reader) |
 |---|---|---|
+| `countryProvider` | enum `maxmind` `ipinfo`, `maxmind` | ip `geoip_provider`, the source of the country data (issue #291): `ipinfo`, else `maxmind` |
 | `maxmindAccount` | string `[A-Za-z0-9_]*`, `""` | ip `maxmind_account`, as `pfb_global()` filters it (`$pfb['maxmind_account']`): a word, not `0`, else `""` |
 | `maxmindKey` | secret string `[A-Za-z0-9_]*`, `""` | ip `maxmind_key`, the same rule (`$pfb['maxmind_key']`) |
 | `maxmindLocale` | enum `en` `fr` `pt-BR` `de` `ja` `zh-CN` `es`, `en` | ip `maxmind_locale`: a locale the IP page offers, else `en` |
@@ -1219,7 +1220,7 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
   UTF-8 is URL-encoded or header-stripped by PHP and reads as `""`: Core's tokens go into a URL or an HTTP header as they are.
 - **Writes.** Only a changed field is stored, in its registered key; `""` clears a secret (no page can). An unchanged write, its
   secrets in clear, writes nothing. A secret takes part in the revision, which is keyed.
-- **Core refuses what it reads.** An account or key outside `[A-Za-z0-9_]`, a locale or provider outside its tokens, a token with a
+- **Core refuses what it reads.** An account or key outside `[A-Za-z0-9_]`, a country provider, locale or TOP1M provider outside its tokens, a token with a
   control character, and `0` as the account, the key or the IPinfo token (the Outpost reads a stored `0` as none).
 
 Parity fixture: `tests/core/fixtures/settings_extras_parity.json`. `CoreSettingsExtrasParityTest` (PHPUnit) freezes it against
@@ -1562,7 +1563,7 @@ they are made of data that Core has, and again when that changes.
 
 An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
 scheduled run, unless its MaxMind, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
-succeeds counts as a check (`lastSuccessfulCheck`): the MaxMind downloads for `extra:dcc`, the archives for `extra:bl`, and each feed that
+succeeds counts as a check (`lastSuccessfulCheck`): the country download for `extra:dcc`, the archives for `extra:bl`, and each feed that
 `forceDownload` downloads, a Custom Source included when each of its domain names had an answer, but no country, AS number or Blacklist category. A
 scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted and a
 Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources
@@ -1655,8 +1656,10 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 - **Old country data** (`country_data_old`, resource `extra/geoip`, issue #5907) is no failure an Update found: Core adds it to the
-  answer while pfBlockerNG is on, has the MaxMind Account ID and License Key, and the last successful check of the country data is
+  answer while pfBlockerNG is on, has the MaxMind Account ID and License Key or uses IPinfo (`countryProvider`), and the last successful check of the country data is
   seven days old or more. Without a recorded check, the file time of the country database counts. Nothing is deleted.
+- **An empty set of countries** (`country_set_empty`) closes with the next Update that builds the IP lists and finds a network in the set, or lists made
+  from MaxMind's data. A download of the provider that is no longer chosen closes with the next Update.
 
 Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
 two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
@@ -1696,10 +1699,11 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download; the next daily run tries again, from the files that are there |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
-| `country_data_old` | download | the MaxMind country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or `updates_off` while `scheduledWorkDisabled` is true, which stops the daily check (Scheduled Feed Updates off does not); none when no reason is known |
+| `country_data_old` | download | the country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or what stops the daily check: `token_missing` with IPinfo and no `ipinfoToken`, or `updates_off` while `scheduledWorkDisabled` is true (Scheduled Feed Updates off does not stop it); no `reason` when none is known. `provider` is `ipinfo` with IPinfo, and not there with MaxMind |
 | `country_database_missing` | dedup | there is no GeoIP database, and dMax, or Max with a country excluded, needs one: an Update that recomputes the lists without it makes no whole /24 for either, and keeps the listed addresses; a feed that did not change keeps the /24s Max made earlier |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: an Update that recomputes the lists makes no whole /24 for dMax, nor for Max while a country is excluded; a feed that did not change keeps the /24s Max made earlier |
 | `country_not_in_data` | download | the GeoIP data has no list of the country for the group's type; the last list stays |
+| `country_set_empty` | parse | the set of a GeoIP alias or group holds nothing, as the data of IPinfo has no network for the countries it selects: IPinfo knows no represented country (`XX_rep`), no proxy and no satellite provider (issue #291). Not raised with MaxMind's data |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a Custom Source could not be stored |
@@ -1787,10 +1791,10 @@ id or an Extra) that has had one, `{}` when none has; its feeds are the metrics 
 or, for an Update that was interrupted, at which Core recorded it. A feed's is that of the last Update, of any trigger, that downloaded it or was told that its file is unchanged, also when the apply of that
 Update deferred, and for a feed set to `Never` too (issue #5886). An Update that asks the feed's source for
 nothing, such as a Reload or an apply from saved downloads, leaves the time as it is, but for the schedule of a feed on `hold` that has its list and its saved download. So does a
-download that failed, or a Custom Source of which only a part of the domain names had an answer. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers or was told that they had not changed (issue #6101). That of `extra:dcc` is the check of the MaxMind country data (issue #5863): the
-last Update, of any trigger, that asked MaxMind and in which every MaxMind download succeeded, an unchanged file included. TOP1M
+download that failed, or a Custom Source of which only a part of the domain names had an answer. That of `extra:bl` is the last Update, of any trigger, that downloaded the archives of all selected providers or was told that they had not changed (issue #6101). That of `extra:dcc` is the check of the country data (issue #5863): the
+last Update, of any trigger, that asked its provider and in which the download succeeded, an unchanged file included. TOP1M
 and the ASN data, which the same Extra downloads, do not count, whether they succeed or fail. A daily run that succeeds without asking
-MaxMind, as with no account or key saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is
+the provider, as with no account, key or token saved, leaves that time as it is and is completed for the schedule. An item's `lastRun` is
 the later of its last successful check and the slot it completed last. When the model cannot be built (the settings are not initialized, or hold a value the schedule refuses) the call is
 `unavailable` with the reason.
 

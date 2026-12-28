@@ -614,6 +614,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if countriesDir == "" && geoipDir != "" {
 		countriesDir = filepath.Join(geoipDir, "cc")
 	}
+	if geoipDir != "" {
+		linkCountryDatabase(geoipDir, countriesDir, logger.Printf) // before anything looks a country up
+	}
 	store.UseData(entryData(countriesDir, asnTable, dbDir))
 	var events *eventlog.Log // nil without --firewall-events
 	if *firewallLogs {
@@ -683,7 +686,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer holes.close()
 	}
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
-	methods["GetUpdateFailures"] = withCountryDataAge(methods["GetUpdateFailures"], store, sched, geoipDir, time.Now)
+	methods["GetUpdateFailures"] = withCountryDataAge(methods["GetUpdateFailures"], store, sched, countriesDir, time.Now)
 	if *dnsOnly {
 		refuseChanges(methods) // before pfB-DNS adds its own
 	} else {
@@ -732,7 +735,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if bans == nil { // DNS-only mode: no bouncer runs, and the tables keep what they hold
 		bans = &crowdSecHost{}
 	}
-	(&lister{store: resourceStore, settings: store, stateDir: *stateDir, dbDir: dbDir, geoipDir: geoipDir, events: events, dns: host, crowdSec: bans,
+	(&lister{store: resourceStore, settings: store, stateDir: *stateDir, dbDir: dbDir, geoipDir: geoipDir, ccDir: countriesDir, events: events, dns: host, crowdSec: bans,
 		now: time.Now, turn: make(chan struct{}, 1)}).wrap(methods)
 	if outpost != nil {
 		outpost.wrap(methods)

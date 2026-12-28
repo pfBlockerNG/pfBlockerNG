@@ -24,11 +24,9 @@ const (
 	maxASNLine    = 256 << 10
 )
 
-// The databases --geoip-dir holds, as an Update leaves them.
-const (
-	countryDatabase = "GeoLite2-Country.mmdb"
-	asnDatabase     = "asn.mmdb"
-)
+// asnDatabase is the ASN database in --geoip-dir, as an Update leaves it. The country database of the lookups is beside the country lists
+// (geoip.Lookup).
+const asnDatabase = "asn.mmdb"
 
 // wrapGeo adds SearchASN and GetGeoISOs (#4453): the category editor's ASN search and its GeoIP source list, read from
 // the ASN table and the country folder Core writes, so root never opens them. It also adds GeoLookup (#4724): the country and the AS of an address, for the Reports pages.
@@ -93,13 +91,14 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 		}
 		found := map[string]any{"country": "", "asn": ""}
 		for _, db := range []struct {
-			field, file, what string
+			field, path, what string
 			look              func(db, ip string) (string, error)
-		}{{"country", countryDatabase, "the GeoIP database", geoip.Country}, {"asn", asnDatabase, "the ASN database", geoip.ASN}} {
+		}{{"country", filepath.Join(l.ccDir, geoip.Lookup), "the GeoIP database", geoip.Country},
+			{"asn", filepath.Join(l.geoipDir, asnDatabase), "the ASN database", geoip.ASN}} {
 			if l.geoipDir == "" {
 				break
 			}
-			answer, err := db.look(filepath.Join(l.geoipDir, db.file), p.Address)
+			answer, err := db.look(db.path, p.Address)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) { // one that is missing has nothing: the user set none up
 				return nil, newError(codeInternal, db.what+" cannot be read") // the error names its path
 			}

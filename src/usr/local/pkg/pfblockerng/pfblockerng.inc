@@ -3171,8 +3171,8 @@ const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 const PFB_DNS_STOPPED_NOTICE = 'pfBlockerNG pfB-DNS stopped';
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core).
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
-// The GeoIP country database DNS Reply Logging reads (the gateway's --maxmind-db)
-const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb';
+// The country database DNS Reply Logging reads (the gateway's --maxmind-db): the one the country lists were made from (geoip.Lookup)
+const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/pfb_core/geoip/cc/.country.mmdb';
 // issue #3848: the parts the gateway's applied status reports `degraded` (the closed set of its ctl_status.go, in its order), each with
 // what is lost; the status panel, the widget and the startup notice say it as "<label>: <reason>"
 const PFB_DNS_PROXY_DEGRADED = [
@@ -5010,7 +5010,7 @@ function pfb_core_table_projections(): array {
 }
 
 /**
- * Core's `extras` fields (issue #4031), a table as pfb_core_policy_ip_fields() describes one: the MaxMind account and key as pfb_global()
+ * Core's `extras` fields (issue #4031), a table as pfb_core_policy_ip_fields() describes one: the source of the country data (MaxMind for any but `ipinfo`), the MaxMind account and key as pfb_global()
  * filters them (a word, not `0`), the locale the IP page offers (`en` for any other), the IPinfo and TOP1M tokens when they hold no control
  * character, the TOP1M source as its gateway adapter reads it. The key and the two tokens are secrets: Core's API hides them, not this read.
  *
@@ -5021,6 +5021,7 @@ function pfb_core_extras_fields(): array {
 	$token = static fn(string $v): bool => preg_match('/^[^\p{C}]+$/Du', $v) === 1;
 	$same = static fn(array $tokens): array => array_combine($tokens, $tokens);
 	return [
+		'countryProvider'    => ['ip/geoip_provider', 'enum', $same(['maxmind', 'ipinfo'])],
 		'maxmindAccount'     => ['ip/maxmind_account', 'value', $word],
 		'maxmindKey'         => ['ip/maxmind_key', 'value', $word],
 		'maxmindLocale'      => ['ip/maxmind_locale', 'enum', $same(['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es'])],
@@ -18411,10 +18412,9 @@ function pfb_feeds_catalog_notice(callable $call): void {
 }
 
 /**
- * The notice while Core lists the MaxMind country data as old (issue #5907): one for each date and reason, whether or not it was
- * dismissed, closed once the data is current. A reason that comes back is not told again for the same date: the notice that stands stays.
- * One that cannot be recorded (a full RAM disk) is not filed, else each quarter hour would file it. The reason updates_off has no text:
- * the file that sets it stops the maintenance that calls this too.
+ * The notices about the country data that Core's failures call for: that it is old (issue #5907), one for each date and reason, and which
+ * aliases IPinfo's data leaves empty (issue #291). The reason updates_off has no text: the file that sets it stops the maintenance that
+ * calls this too.
  */
 function pfb_country_data_notice(callable $call): void {
 	global $pfb;
@@ -18424,21 +18424,42 @@ function pfb_country_data_notice(callable $call): void {
 		return;
 	}
 	$text = '';
+	$empty = [];
 	foreach ($failures as $failure) {
-		if (($failure['code'] ?? '') === 'country_data_old') {
+		$code = $failure['code'] ?? '';
+		if ($code === 'country_set_empty') {
+			$empty[] = 'pfB_' . ($failure['group'] ?? '') . (str_ends_with((string) ($failure['resource'] ?? ''), '/ipv6') ? '_v6' : '_v4');
+		} elseif ($code === 'country_data_old') {
 			$reason = $failure['params']['reason'] ?? '';
-			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data has not been updated since %s. MaxMind requires current data.'), date('Y-m-d', (int) ($failure['since'] ?? 0))) . ' ' . match (TRUE) {
-				$reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE) => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
+			$ipinfo = ($failure['params']['provider'] ?? '') === 'ipinfo';
+			$refused = $reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE);
+			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data has not been updated since %s.'), date('Y-m-d', (int) ($failure['since'] ?? 0)))
+				. ($ipinfo ? ' ' : ' ' . gettext('MaxMind requires current data.') . ' ') . match (TRUE) {
+				$reason === 'token_missing' => gettext('IPinfo needs a token: enter it in Firewall > pfBlockerNG > IP.'),
+				$refused && $ipinfo => gettext('IPinfo refused the token: correct it in Firewall > pfBlockerNG > IP.'),
+				$refused => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
 				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
+				$ipinfo => gettext('No download from IPinfo has succeeded since: see Firewall > pfBlockerNG > Logs.'),
 				default => gettext('No download from MaxMind has succeeded since: see Firewall > pfBlockerNG > Logs.'),
 			};
 		}
 	}
-	$told = "{$pfb['outpostdir']}/country_data.notified";
-	$texts = @file($told, FILE_IGNORE_NEW_LINES) ?: [];	// each text told since the data was current
+	pfb_notice_once($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', "{$pfb['outpostdir']}/country_data.notified");
+	pfb_notice_once($empty === [] ? '' : sprintf(gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IPinfo has no network for the countries they select: %s. '
+		. 'IPinfo does not know represented countries, proxies and satellite providers.'), implode(', ', $empty)),
+		'pfBlockerNG GeoIP aliases', '/pfblockerng/pfblockerng_category.php?type=geoip', "{$pfb['outpostdir']}/country_empty.notified");
+}
+
+/**
+ * Has the notice $id say $text, or closes it when $text is ''. The file $told holds each text told since the notice was last closed: none of
+ * them is told again, whether or not it was dismissed, and the notice that stands stays. One that cannot be recorded (a full RAM disk) is
+ * not filed, else each quarter hour would file it.
+ */
+function pfb_notice_once(string $text, string $id, string $url, string $told): void {
+	$texts = @file($told, FILE_IGNORE_NEW_LINES) ?: [];
 	if ($text === '') {
 		if ($texts !== []) {
-			pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
+			pfb_core_dns_notice('', $id);
 			unlink_if_exists($told);
 		}
 		return;
@@ -18451,8 +18472,8 @@ function pfb_country_data_notice(callable $call): void {
 		unlink_if_exists("{$told}.new");
 		return;
 	}
-	pfb_core_dns_notice('', 'pfBlockerNG GeoIP');
-	pfb_core_dns_notice($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php');
+	pfb_core_dns_notice('', $id);
+	pfb_core_dns_notice($text, $id, $url);
 }
 
 /** $value of the catalog with the text of each {"i18n": key}, and with a list of them, a group's or feed's info, as one text of a line each. */

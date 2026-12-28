@@ -52,6 +52,7 @@ trait SyncPolicyFixtureTrait
 			'apply/pfb_table_limit',
 
 			'ip/enable_rdns',
+			'ip/geoip_provider',
 			'ip/maxmind_locale',
 			'ip/asn_reporting',
 			'ip/inbound_interface',

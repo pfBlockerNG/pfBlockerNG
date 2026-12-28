@@ -341,6 +341,7 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerng/config/0/pfb_dns_listen_added',
 		// issue #3450: IP-page scalars registered as plain strings
 		'installedpackages/pfblockerngipsettings/config/0/ip_placeholder',
+		'installedpackages/pfblockerngipsettings/config/0/geoip_provider',
 		'installedpackages/pfblockerngipsettings/config/0/maxmind_locale',
 		'installedpackages/pfblockerngipsettings/config/0/maxmind_account',
 		'installedpackages/pfblockerngipsettings/config/0/maxmind_key',

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedplan"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
@@ -504,8 +505,8 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 		want        []string
 	}{
 		{"the country lookup", func(t *testing.T, fx *loopFixture) {
-			touch(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), "not a MaxMind database")
-		}, func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb")) },
+			touch(t, filepath.Join(fx.geoip, "cc", geoip.Lookup), "not a MaxMind database")
+		}, func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.geoip, "cc", geoip.Lookup)) },
 			[]string{"geoip dedup country_lookup_failed 1000"}},
 		{"the DNSBL", func(t *testing.T, fx *loopFixture) {
 			fx.settings["policy/dnsbl"]["safeSearch"] = true
@@ -880,7 +881,7 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 
 // notCodes are the words of the sources below that look like a code and are none, and the reason of a country_data_old that is no failure.
 var notCodes = []string{"not_applied", "asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
-	"nxdomain_log", "nodata_log", "dnsbl_psl", "updates_off"}
+	"nxdomain_log", "nodata_log", "dnsbl_psl", "token_missing", "updates_off"}
 
 // Every code the sources of an Update name is in failureCodes, which names no other, and the protocol document explains each.
 func TestTheListOfCodesIsComplete(t *testing.T) {

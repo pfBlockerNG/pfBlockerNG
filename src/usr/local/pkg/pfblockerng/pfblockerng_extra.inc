@@ -2242,6 +2242,15 @@ function pfb_cfg_registry(): array
 			'sync'           => 'policy',
 			'no_grandfather' => 'pfblockerng_ip.php and pfblockerng_apply.inc already resolve absence to 127.1.7.7',
 		],
+		// issue #291: where the country data comes from, maxmind or ipinfo (Core's extras.countryProvider)
+		'ip/geoip_provider' => [
+			'default'        => 'maxmind',
+			'zero_reads_default' => TRUE,
+			'read_adapter'   => NULL,
+			'write_adapter'  => NULL,
+			'sync'           => 'local',
+			'no_grandfather' => 'new setting; absence is MaxMind, the one source before it',
+		],
 		'ip/maxmind_locale' => [
 			'default'        => 'en',
 			'zero_reads_default' => TRUE,

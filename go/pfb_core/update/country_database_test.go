@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // Reputation without the MaxMind country database (issue #5864).
@@ -100,7 +102,7 @@ func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(fx.geoip, "GeoLite2-Country.mmdb")
+	path := filepath.Join(fx.geoip, "cc", geoip.Lookup)
 	touch(t, path, string(mmdb))
 	must(t, fx, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}, 2000, false)
 	wantOpen(t, fx, "after a DNSBL Update", databaseMissing+" 1000")

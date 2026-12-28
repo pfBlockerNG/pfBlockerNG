@@ -61,7 +61,7 @@ final class PfbDiagExportTest extends TestCase
 			'policy/clients' => $this->clients(),
 			'ingest' => ['proxyUrl' => 'http://proxy.corp.example:3128', 'proxyUser' => self::SECRET, 'proxyPassword' => ['present' => TRUE],
 				'suppressionCidrV4' => 12, 'selfAddresses' => [['address' => '203.0.113.77'], ['address' => '198.51.200.9']]],
-			'extras' => ['maxmindAccount' => self::SECRET, 'maxmindLocale' => 'pt-BR'],
+			'extras' => ['maxmindAccount' => self::SECRET, 'maxmindLocale' => 'pt-BR', 'countryProvider' => 'ipinfo'],
 			'pfbdns' => ['dnsName' => 'dns.acme.example', 'customServers' => 'dot 9.9.9.9 ' . self::SECRET . ".dns.example.com\ndoq 192.168.7.20"],
 			'futures' => ['surprise' => self::SECRET, 'count' => 7]];
 		$out = [];
@@ -88,7 +88,7 @@ final class PfbDiagExportTest extends TestCase
 			. '<pfblockerng><config>' . $x('enable_cb', 'on') . $x('pfb_quiet_hours', '01:00-05:00') . '<hooks><row>' . $x('script', "curl -H 'Authorization: {$s}'")
 			. '</row></hooks>' . $x('brand_new_setting', $s) . '</config></pfblockerng>'
 			. '<pfblockerngsync><config>' . $x('varsyncpassword', $s) . $x('varsyncipaddress', '10.9.8.7') . '</config></pfblockerngsync>'
-			. '<pfblockerngipsettings><config>' . $x('maxmind_key', $s) . $x('maxmind_account', $s) . $x('asn_token', $s) . $x('maxmind_locale', 'de')
+			. '<pfblockerngipsettings><config>' . $x('maxmind_key', $s) . $x('maxmind_account', $s) . $x('asn_token', $s) . $x('maxmind_locale', 'de') . $x('geoip_provider', 'ipinfo')
 			. $x('v4suppression', $list("192.168.7.20/32 # my private note\n198.51.100.9\n10.0.0.0/8\n198.51.200.9\n198.51.201.9\n198.51.202.9"))
 			. $x('spoa_listen', '198.51.202.9:10090') . '</config></pfblockerngipsettings>'
 			. '<pfblockerngcredentials><config>' . $x('id', 'acme') . '<item>' . $x('name', 'token_name') . $x('value', $s) . '</item></config></pfblockerngcredentials>'
@@ -159,7 +159,7 @@ final class PfbDiagExportTest extends TestCase
 	public function testWhatADiagnosisNeedsStays(bool $standIns, bool $cdata): void
 	{
 		$xml = $this->export($standIns, $cdata);
-		foreach (['enable_cb' => 'on', 'pfb_quiet_hours' => '01:00-05:00', 'aliasname' => 'PRI1', 'maxmind_locale' => 'de', 'maxmind_account' => 'REDACTED',
+		foreach (['enable_cb' => 'on', 'pfb_quiet_hours' => '01:00-05:00', 'aliasname' => 'PRI1', 'maxmind_locale' => 'de', 'geoip_provider' => 'ipinfo', 'maxmind_account' => 'REDACTED',
 			'pfb_regex_list' => '^ads[0-9]+\\.', 'credential' => 'acme', 'title' => 'UT1', 'brand_new_setting' => 'REDACTED',
 			'tld_wildcard_exclusion' => 'REDACTED', 'wg_tokens' => 'REDACTED', 'id' => 'acme'] as $name => $want) {
 			$this->assertSame($want, $this->value($xml, $name), $name);
@@ -173,6 +173,7 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame(['present' => TRUE], $core['ingest']['proxyPassword'], 'Core says that a secret is set');
 		$this->assertSame(12, $core['ingest']['suppressionCidrV4']);
 		$this->assertSame('pt-BR', $core['extras']['maxmindLocale']);
+		$this->assertSame('ipinfo', $core['extras']['countryProvider']);
 		$this->assertSame(['surprise' => 'REDACTED', 'count' => 7], $core['futures']);
 		$this->assertSame('X-Api', $core['feeds/ipv4']['feeds'][1]['headers'][0]['name']);
 		$this->assertStringContainsString('dot 9.9.9.9 REDACTED', $core['pfbdns']['customServers']);

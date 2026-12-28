@@ -53,7 +53,7 @@ final class PfbDiagExport
 			aliasaddr_in aliasaddr_out aliasports_in aliasports_out autoproto_in autoproto_out
 			safesearch_enable safesearch_youtube safesearch_doh safesearch_doh_list
 			suppression suppression_cidr suppression_cidr_v6 enable_dup enable_agg enable_log enable_rdns database_cc enable_float fw_self_outbound
-			killstates ip_placeholder maxmind_locale asn_reporting inbound_interface inbound_deny_action outbound_interface outbound_deny_action
+			killstates ip_placeholder geoip_provider maxmind_locale asn_reporting inbound_interface inbound_deny_action outbound_interface outbound_deny_action
 			pass_order autorule_suffix spoa_enable spoa_aliases
 			enable_rep enable_pdup enable_dedup p24_max_var p24_pmax_var p24_dmax_var ccwhite ccblack ccexclude et_header et_update etblock etmatch
 			countries4 countries6 pfb_table_limit
@@ -70,7 +70,7 @@ final class PfbDiagExport
 			schedule_override schedule_weekday schedule_hour schedule_minute config.id config.name item.name kind code asn provider category
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
 			sets.id values.name headers.name credentialSets.id rows.id groups.name feeds.id feeds.name entries.ref entries.name categoryProviders.id appsecFailureAction appsecTimeout
-			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader maxmindLocale top1mProvider postScript
+			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader countryProvider maxmindLocale top1mProvider postScript
 			preScript catalogFeed updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain

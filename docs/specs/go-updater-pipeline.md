@@ -120,11 +120,11 @@ The order is today's order (Appendix A), so the parity corpus compares stage by 
    ASN, TOP1M and the Blacklist archives; GeoIP and ASN conversion when their source changed. A failed download
    keeps the previous data and does not stop the Update; a due Extra that failed is `attempted`, but for `extra:dcc` as below. An
    Extra whose data is missing is due, which folds in today's
-   on-demand fetches (`apply.inc:2428,2553,3761`). `extra:dcc` is `success` when every MaxMind download it made succeeded, due or
-   not and whatever became of TOP1M, ASN and the country conversion; a due one that succeeded without asking MaxMind is
+   on-demand fetches (`apply.inc:2428,2553,3761`). `extra:dcc` is `success` when every country download it made succeeded, due or
+   not and whatever became of TOP1M, ASN and the country conversion; a due one that succeeded without asking for country data is
    `retry-cap-reached` (#5863). `extra:bl` is `success` when the archives of all selected providers were downloaded or had not changed (a 304, #6101), due or not; a due
-   one that ended well without all of them, as when a provider's feed names no file, is `retry-cap-reached` (#5886). Without MaxMind
-   access and without its country database there is no country conversion to run or fail.
+   one that ended well without all of them, as when a provider's feed names no file, is `retry-cap-reached` (#5886). Without access to the provider of the country data
+   and without its country database there is no country conversion to run or fail.
    A database that the country lists were not made from (the marker `.geoip.unconverted` beside it) is converted by the next due
    `extra:dcc`, whether or not its downloads succeed, once per run (issue #5899).
 6. **Change detection** per feed of the work list, IPv4, IPv6, DNSBL, groups in config order (`cron.inc:352`).
@@ -483,6 +483,13 @@ one. The conversion fails, and the previous lists stay, when the database cannot
 configured language, or has a name that is not UTF-8 or holds a line break. A country code that is not two capital letters names no
 country.*
 
+*Amendment 2026-12-28 (issue #291): the country data comes from MaxMind or from IPinfo Lite (`extras.countryProvider`), and one conversion makes
+the same files from either. IPinfo Lite is `ipinfo_lite.mmdb`, downloaded with the token of the ASN data. It splits a country's networks by AS,
+so the conversion joins neighboring networks of the same country. It gives the country an address is located in and no other: `XX_rep`, the proxies and the
+satellite providers stay in the catalog, with no network, and the country names are the English ones of `countries.json`. Each generation of
+the country folder also holds the database it was made from, `.country.mmdb`, as a hard link. All of Core's country lookups read that file, so
+they change with the lists, in one step.*
+
 *Amendment 2026-11-21 (issue #4034, slice 5c): the ASN choices are the ASN table, `pfblockerng_asn.txt`, which the ASN
 conversion (`go/pfb_core/geoip`, `ASNTable`) writes from IPinfo's `asn.csv` as today's `pfblockerng.sh asn_table` does:
 one `AS<number> [ <name> ]` line per AS number, in AS-number order, the first row of a number kept, and a name cut at
@@ -755,6 +762,12 @@ at the next scheduled or manual Update when the configured one differs (an `appl
 local CSVs and only while they are there. A locale whose conversion failed waits for the daily run (issue #5899).*
 
 *Amendment 2026-12-28 (issue #291): the conversion after a locale change reads `GeoLite2-Country.mmdb`, no longer local CSVs.*
+
+*Amendment 2026-12-28 (issue #291): a change of the provider of the country data works like a change of the locale. The next scheduled or
+manual Update downloads the new provider's database, which is missing, and converts it. Until that conversion succeeds the lists, the lookups
+and the files of the former provider stay. Then its files are removed, the sets, the feeds of countries and the lists of Reputation
+are built from the new lists, and a set of countries that is empty with IPinfo's data is an open failure (`country_set_empty`). Without
+access to the chosen provider nothing changes, and `country_data_old` says why once the data is a week old.*
 
 *Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,

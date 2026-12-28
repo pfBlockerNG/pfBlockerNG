@@ -4,6 +4,7 @@ package geoiptest
 import (
 	"bytes"
 	"encoding/binary"
+	"hash/crc32"
 	"maps"
 	"net/netip"
 	"os"
@@ -158,7 +159,7 @@ func Write(t testing.TB, path string, languages []any, networks []Network) {
 	out.Write(data.Bytes())
 	out.WriteString("\xab\xcd\xefMaxMind.com")
 	writeValue(t, &out, map[string]any{"binary_format_major_version": 2, "binary_format_minor_version": 0, "record_size": 32, "ip_version": 6,
-		"node_count": len(tree), "database_type": "test", "languages": languages})
+		"node_count": len(tree), "database_type": "test", "languages": languages, "build_epoch": int(crc32.ChecksumIEEE(data.Bytes()))}) // others for other data
 	// renamed into place as a download is, so that it is another file than the one before it
 	if err := os.WriteFile(path+".new", out.Bytes(), 0o644); err != nil {
 		t.Fatal(err)

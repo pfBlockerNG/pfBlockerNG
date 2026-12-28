@@ -1636,6 +1636,7 @@ final class CfgGatewayTest extends TestCase
 			'v6suppression',
 			// issue #3450: the remaining IP-page scalars
 			'ip_placeholder',
+			'geoip_provider',
 			'maxmind_locale',
 			'maxmind_account',
 			'maxmind_key',

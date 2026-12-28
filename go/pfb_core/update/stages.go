@@ -272,14 +272,17 @@ func (u *updater) workList() error {
 	if err := u.startVariants(); err != nil {
 		return err
 	}
-	now, locale := time.Now(), settingText(u.snap["extras"], "maxmindLocale")
+	now, locale, extras := time.Now(), settingText(u.snap["extras"], "maxmindLocale"), extrasSettings(u.snap)
+	if extras.CountryProvider == geoip.IPinfo {
+		locale = geoip.IPinfo
+	}
 	u.extras = Extras{
 		RunVerb: func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 			return extrasRun(fetcher, ctx, v)
 		},
-		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extrasSettings(u.snap), Enabled: true,
+		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extras, Enabled: true,
 		Locale: locale,
-		Convert: geoip.Conversion{DB: filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"), CCDir: u.ccDir(), LogDir: cmp.Or(u.loop.LogDir, u.loop.GeoIPDir),
+		Convert: geoip.Conversion{DB: filepath.Join(u.loop.GeoIPDir, extras.CountryDatabase()), CCDir: u.ccDir(), LogDir: cmp.Or(u.loop.LogDir, u.loop.GeoIPDir),
 			Locale: locale, Now: now, Log: u.extrasLog, Errors: extrasErrors}.Run,
 		ASNTable: u.asnConversion(now).Run,
 		Log:      u.extrasLog, Errors: extrasErrors,
@@ -392,7 +395,7 @@ func Proxy(ingest map[string]any) (*url.URL, error) {
 // extrasSettings is what the Extras verbs read of the snapshot.
 func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	x, sched := snap["extras"], snap["schedule"]
-	s := feedfetch.ExtrasSettings{MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
+	s := feedfetch.ExtrasSettings{CountryProvider: str(x, "countryProvider"), MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
 		ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
 		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
 	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && str(p, "top1m") == "on" })
@@ -742,6 +745,21 @@ func (u *updater) ipStage() error {
 	return u.runLists("ipv4", "ipv6")
 }
 
+// emptiedByIPinfo names the sets of ids, whose country lists have no network, while IPinfo makes them: it knows no represented country, no
+// proxy and no satellite provider, so what selects those alone blocks nothing (issue #291).
+func (u *updater) emptiedByIPinfo(ids []string) {
+	const work = "country-sets"
+	u.did(work)
+	if madeOf(u.ccDir()) != geoip.IPinfo {
+		return
+	}
+	for _, id := range ids {
+		u.sinks.Line(true, "\n[ %s ] is empty: the data of IPinfo has no network for the countries it selects\n", setGroup(id))
+		u.did(work, Failure{Resource: id, Stage: "parse", Code: "country_set_empty", Group: setGroup(id),
+			Message: "the set is empty: the data of IPinfo has no network for the countries it selects"})
+	}
+}
+
 // publishIP is stages 13 to 16: the IP sets (recompute, suppression, the canonical sets and the Uber unions run inside
 // IPSets.Build), the closing report, and the geo-catalog. A dnsbl Update builds and publishes DNSBLIP's sets alone, from
 // the lists its DNSBL build just wrote (issue #4564).
@@ -754,7 +772,7 @@ func (u *updater) publishIP() error {
 		StateDir: u.stateDir, Store: u.store}
 	before := len(u.issues)
 	missing := false
-	geo, db, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
+	geo, db, err := CountryLookup(filepath.Join(u.ccDir(), geoip.Lookup))
 	switch {
 	case err == nil:
 		defer db.Close()
@@ -763,7 +781,7 @@ func (u *updater) publishIP() error {
 		missing = true
 	default:
 		u.issues = append(u.issues, apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_lookup_failed",
-			Message: "the MaxMind country database cannot be opened: until it can, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"})
+			Message: "the country database cannot be opened: until it can, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"})
 	}
 	holes, err := IPHoles(u.store)
 	if err != nil { // as an unreadable manifest's DNSBL unlocks: built without them
@@ -778,7 +796,7 @@ func (u *updater) publishIP() error {
 	}
 	if missing && reputationSettings(u.snap["policy/ip"]).NeedsCountry() {
 		issue := apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_database_missing",
-			Message: "there is no MaxMind country database: until there is one, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"}
+			Message: "there is no country database: until there is one, an Update makes no whole /24 for dMax, nor for Max while countries are excluded"}
 		u.issues = append(u.issues, issue)
 		u.did(countryWork, u.buildFailures([]apply.Issue{issue})...)
 	}
@@ -794,6 +812,7 @@ func (u *updater) publishIP() error {
 		u.did(countryWork)
 	}
 	if err == nil && !only {
+		u.emptiedByIPinfo(out.NoCountry)
 		u.keepLists(keptIP)
 		u.closing(out.Closing)
 	}
