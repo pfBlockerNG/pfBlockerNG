@@ -4642,9 +4642,9 @@ function pfb_ip_group_name_becomes_reserved(mixed $name): bool
  * A name that becomes a reserved one (pfb_ip_group_name_becomes_reserved()): storing it as the reserved name would make the
  * group share an alias or a rule marker with the package.
  *
- * <Type>_Aggregated (issue #4602): while that aggregate is not selected, every Update removes the alias file and the table
- * of its name, so the group's own alias is always empty. It is kept when that aggregate is selected, or the one of its
- * List Action, which holds its addresses.
+ * <Type>_Aggregated (issue #4602, #6257): while that aggregate is selected, its addresses are in the alias of the group's
+ * rule: a group of another type whose List Action makes a rule is left out. Otherwise it is kept when the aggregate of its
+ * own type is selected and holds its addresses. While no such aggregate is selected, they are in use nowhere.
  *
  * @param array<string,mixed> $list  The stored group.
  */
@@ -4659,8 +4659,16 @@ function pfb_ip_group_left_out(array $list): bool
 		return FALSE;
 	}
 	$invert = pfb_dnsbl_toggle_enabled($list['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($list['autoaddrnot_out'] ?? '');
-	preg_match("/{$types}/", $invert ? 'Native' : (string) ($list['action'] ?? ''), $own);
-	return array_intersect([$named[1], $own[0] ?? ''], explode(',', PfbConfig::read('gen/pfb_agg_types'))) === [];
+	$action = (string) ($list['action'] ?? '');
+	$type_of = static fn(string $text): string => preg_match("/{$types}/", $text, $own) === 1 ? $own[0] : '';
+	$own_type = $invert ? 'Native' : $type_of($action);
+	$selected = explode(',', (string) PfbConfig::read('gen/pfb_agg_types'));
+	// Invert changes where the addresses are, not the rule.
+	if (in_array($named[1], $selected, TRUE) && !str_starts_with($action, 'Alias_') &&
+	    ($named[1] !== $own_type || $named[1] !== $type_of($action))) {
+		return TRUE;
+	}
+	return !in_array($own_type, $selected, TRUE);
 }
 
 /**

@@ -876,6 +876,144 @@ PHP;
 			'the configured start command must not be credited when the supervisor never ran it');
 	}
 
+	/** The temporary file is made before Unbound is stopped. A full folder leaves a running Resolver alone (issue #6261). */
+	public function testARunningResolverIsLeftRunningWhenTheStartFileCannotBeMade(): void
+	{
+		$startProbe = "{$this->dir}/start-ran";
+		$start = $this->makeStartScript('unstageable-running.sh',
+			'touch ' . escapeshellarg($startProbe) . "\nexit 0");
+		$root = dirname(__DIR__, 2);
+		$prelude = "ini_set('open_basedir', implode(PATH_SEPARATOR, array("
+			. var_export($root, TRUE) . ', ' . var_export($this->dir, TRUE)
+			. ", \$pfb_test_tmp, '/usr', '/bin', '/etc', '/dev', '/proc')));\n"
+			. "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_calls'] = [];\n"
+			. "\$GLOBALS['pfb_test_sigkillbypid_calls'] = [];\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_effect'] = static function (string \$name, string \$sig): void {\n"
+			. "\tif (\$name === 'unbound' && \$sig === 'TERM') { \$GLOBALS['pfb_test_process_running']['unbound'] = FALSE; }\n"
+			. "};\n"
+			. "\$GLOBALS['pfb_test_after_start'] = static fn (): array => array(\n"
+			. "\t'name' => \$GLOBALS['pfb_test_sigkillbyname_calls'],\n"
+			. "\t'pid' => \$GLOBALS['pfb_test_sigkillbypid_calls'],\n"
+			. "\t'running' => \$GLOBALS['pfb_test_process_running']['unbound'],\n"
+			. ");\n";
+
+		$run = $this->runIsolatedStart(escapeshellarg($start), ini: ['sys_temp_dir=/tmp'], prelude: $prelude);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertIsArray($run['payload']);
+		$this->assertFalse($run['payload']['final']['start_completed']);
+		$this->assertSame(-1, $run['payload']['final']['retval']);
+		$this->assertSame(['name' => [], 'pid' => [], 'running' => TRUE], $run['payload']['after'], 'a running Resolver is not signalled');
+		$this->assertFileDoesNotExist($startProbe);
+		$this->assertStringContainsString('could not stage output', $run['payload']['errlog']);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
+	/** tempnam() can still create an empty file when the folder is full, and only the write fails (issue #6261). */
+	public function testARunningResolverIsLeftRunningWhenTheStartFileCannotBeWritten(): void
+	{
+		$startProbe = "{$this->dir}/start-ran";
+		$start = $this->makeStartScript('unwritable-running.sh',
+			'touch ' . escapeshellarg($startProbe) . "\nexit 0");
+		$prelude = "pcntl_signal(SIGXFSZ, SIG_IGN);\n"
+			. "\$limits = posix_getrlimit(POSIX_RLIMIT_FSIZE);\n"
+			. "\$hard = \$limits[1] === 'unlimited' ? POSIX_RLIMIT_INFINITY : \$limits[1];\n"
+			. "posix_setrlimit(POSIX_RLIMIT_FSIZE, 0, \$hard);\n"
+			. "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_calls'] = [];\n"
+			. "\$GLOBALS['pfb_test_sigkillbypid_calls'] = [];\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_effect'] = static function (string \$name, string \$sig): void {\n"
+			. "\tif (\$name === 'unbound' && \$sig === 'TERM') { \$GLOBALS['pfb_test_process_running']['unbound'] = FALSE; }\n"
+			. "};\n"
+			. "\$GLOBALS['pfb_test_after_start'] = static fn (): array => array(\n"
+			. "\t'name' => \$GLOBALS['pfb_test_sigkillbyname_calls'],\n"
+			. "\t'pid' => \$GLOBALS['pfb_test_sigkillbypid_calls'],\n"
+			. "\t'running' => \$GLOBALS['pfb_test_process_running']['unbound'],\n"
+			. ");\n";
+
+		$run = $this->runIsolatedStart(escapeshellarg($start), prelude: $prelude);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertIsArray($run['payload']);
+		$this->assertSame(['name' => [], 'pid' => [], 'running' => TRUE], $run['payload']['after'], 'a running Resolver is not signalled');
+		$this->assertFalse($run['payload']['final']['start_completed']);
+		$this->assertSame(-1, $run['payload']['final']['retval']);
+		$this->assertFileDoesNotExist($startProbe);
+		// A zero file-size limit blocks the log file as well, so the message is taken from the return.
+		$this->assertSame(array('could not stage Unbound start output'), $run['payload']['final']['result']);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
+	/** A Resolver that is already stopped is still started when the temporary file can be made (issue #6261). */
+	public function testAStoppedResolverIsStillStartedWhenTheStartFileCanBeMade(): void
+	{
+		$startProbe = "{$this->dir}/start-ran";
+		$start = $this->makeStartScript('stage-ok.sh', 'touch ' . escapeshellarg($startProbe) . "\nexit 0");
+
+		$run = $this->runIsolatedStart(escapeshellarg($start));
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertIsArray($run['payload']);
+		$this->assertTrue($run['payload']['final']['start_completed']);
+		$this->assertFileExists($startProbe);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
+	/** The file made before the stop is removed when Unbound cannot be stopped (issue #6261). */
+	public function testTheStartFileIsRemovedWhenUnboundCannotBeStopped(): void
+	{
+		$run = $this->runIsolatedStart('true', prelude: "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n");
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertIsArray($run['payload']);
+		$this->assertSame(PFB_UNBOUND_STOP_FAILED, $run['payload']['final']['retval']);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
+	/** The file made before the stop is removed when the Resolver is disabled and is not started (issue #6261). */
+	public function testTheStartFileIsRemovedWhenTheResolverIsDisabled(): void
+	{
+		$startProbe = "{$this->dir}/start-ran";
+		$start = $this->makeStartScript('disabled-should-not-run.sh',
+			'touch ' . escapeshellarg($startProbe) . "\nexit 0");
+		$prelude = "\$GLOBALS['config']['unbound'] = ['python' => '', 'python_script' => 'pfb_unbound'];\n"
+			. "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_effect'] = static function (string \$name, string \$sig): void {\n"
+			. "\tif (\$name === 'unbound' && \$sig === 'TERM') { \$GLOBALS['pfb_test_process_running']['unbound'] = FALSE; }\n"
+			. "};\n";
+
+		$run = $this->runIsolatedStart(escapeshellarg($start), prelude: $prelude);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertIsArray($run['payload']);
+		$this->assertTrue($run['payload']['final']['start_completed']);
+		$this->assertSame(0, $run['payload']['final']['retval']);
+		$this->assertFileDoesNotExist($startProbe);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
+	/** A disabled Resolver is only stopped: that needs no file, so a full folder does not keep it running (issue #6261). */
+	public function testADisabledResolverIsStoppedWithoutAStartFile(): void
+	{
+		$prelude = "\$GLOBALS['config']['unbound'] = ['python' => '', 'python_script' => 'pfb_unbound'];\n"
+			. "pcntl_signal(SIGXFSZ, SIG_IGN);\n"
+			. "\$limits = posix_getrlimit(POSIX_RLIMIT_FSIZE);\n"
+			. "posix_setrlimit(POSIX_RLIMIT_FSIZE, 0, \$limits[1] === 'unlimited' ? POSIX_RLIMIT_INFINITY : \$limits[1]);\n"
+			. "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_effect'] = static function (string \$name, string \$sig): void {\n"
+			. "\tif (\$name === 'unbound' && \$sig === 'TERM') { \$GLOBALS['pfb_test_process_running']['unbound'] = FALSE; }\n"
+			. "};\n"
+			. "\$GLOBALS['pfb_test_after_start'] = static fn (): bool => \$GLOBALS['pfb_test_process_running']['unbound'];\n";
+
+		$run = $this->runIsolatedStart('true', prelude: $prelude);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertFalse($run['payload']['after'], 'the disabled Resolver is stopped');
+		$this->assertTrue($run['payload']['final']['start_completed']);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
 	public function testUnstageableOutputIsIncompleteAndNeverRunsStart(): void
 	{
 		$startProbe = "{$this->dir}/start-ran";
