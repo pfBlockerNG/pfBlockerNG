@@ -822,8 +822,10 @@ pfb_unbound_conf_ensure();
 // and start_service()/stop_service() act only on a registered one (issue #3562). The registration is written at once: a rollback
 // reads config.xml afresh, and its stop must reach the service too. A write that fails still leaves this process's copy registered,
 // so the restart goes ahead (stopping instead would leave the moved Resolver unserved); it is only reported.
+// issue #6113: with every service registered already, the settings changed so far are still written before a restart that can roll back.
 update_status("Creating DNS proxy service...");
-if (pfb_package_services_register(parse_xml_config_pkg(PFB_PACKAGE_XML, 'packagegui')['service'] ?? [])) {
+if (pfb_package_services_register(parse_xml_config_pkg(PFB_PACKAGE_XML, 'packagegui')['service'] ?? [])
+    || (pfb_dns_proxy_saved() !== NULL && !pfb_dns_proxy_ready())) {
 	$pfb_written = write_config('pfBlockerNG: registered the package services before the DNS proxy restart', FALSE, TRUE);
 	if ($pfb_written === FALSE || $pfb_written === -1) {
 		pfb_logger("\nDNS proxy: the package services could not be written to config.xml; a rollback of the DNS proxy could not stop it", 2);
@@ -851,7 +853,11 @@ unlink_if_exists($pfb['dns_proxy_rc_kept']);
 update_status(" done.\n");
 
 if ($ufound) {
+	// The restart reads config.xml again: the settings this installation has not written yet stay (issue #6113).
+	$pfb_kept = config_get_path('');
 	$final = pfb_stop_start_unbound('');
+	config_set_path('', $pfb_kept);
+	unset($pfb_kept);
 	// issue #3216: the restart mirrors its own progress (dots, "\nStarting Unbound Resolver")
 	// to the pkg output and leaves the line open -- close it so the status below, and the
 	// migration rows after it, are not appended to that line.

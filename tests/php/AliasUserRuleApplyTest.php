@@ -362,4 +362,45 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertNotSame($before, config_get_path('aliases/alias'), 'given: the description changed');
 		$this->assertSame('198.51.100.7', $this->aliasFile(), 'given: the addresses changed');
 	}
+
+	/** @return array<string, array{string}> */
+	public static function userRuleKinds(): array
+	{
+		return ['port forward' => ['nat/rule'], 'filter rule' => ['filter/rule']];
+	}
+
+	/**
+	 * Issue #5404: the two aliases of the DNSBL VIP are not registered while the VIP or its permit rule is off. One a user's rule
+	 * names stays as it is, pass after pass; one that only pfBlockerNG's own rule names goes.
+	 */
+	#[DataProvider('userRuleKinds')]
+	public function testAnUnregisteredDnsblAliasStaysWhileAUsersRuleNamesIt(string $path): void
+	{
+		$vips  = ['name' => 'pfB_DNSBL_VIPs', 'address' => '10.10.10.1 fd00::1', 'descr' => 'pfBlockerNG DNSBL VIPs', 'type' => 'host', 'detail' => 'x||x'];
+		$ports = ['name' => 'pfB_DNSBL_Ports', 'address' => '8081 8443', 'descr' => 'pfBlockerNG DNSBL VIP Ports', 'type' => 'port', 'detail' => 'x||x'];
+		$own   = ['type' => 'pass', 'interface' => 'lan', 'source' => ['any' => ''], 'destination' => ['address' => 'pfB_DNSBL_VIPs', 'port' => 'pfB_DNSBL_Ports'],
+			'descr' => 'pfB_DNSBL_Permit', 'tracker' => '1700000002'];
+		$users = ['destination' => ['address' => 'pfB_DNSBL_VIPs']] + ($path === 'nat/rule' ? self::PORT_FORWARD : self::FILTER_RULE);
+		$mine  = ['name' => 'Office', 'address' => '192.0.2.50', 'descr' => '', 'type' => 'host', 'detail' => ''];
+		config_set_path('aliases/alias', [$ports, $vips, $mine]);
+		config_set_path('filter/rule', [$own]);
+		config_set_path($path, [...config_get_path($path, []), $users]);
+		$watch = self::group('Watch', 'Alias_Deny');
+
+		$this->updatePass(TRUE, $watch);
+
+		$this->assertSame([self::ALIAS, 'pfB_DNSBL_VIPs', 'Office'], self::aliases());
+		$this->assertSame($vips, config_get_path('aliases/alias/1'), 'the alias is unchanged');
+		$after = config_get_path('aliases/alias');
+
+		$this->updatePass(TRUE, $watch);
+
+		$this->assertSame($after, config_get_path('aliases/alias'), 'the next pass changes no alias');
+		$this->assertArrayNotHasKey('aliases', pfb_sync_copied_read($this->dir)['findings'], 'a kept alias is no copied one');
+
+		config_set_path($path, []);
+		$this->updatePass(TRUE, $watch);
+
+		$this->assertSame([self::ALIAS, 'Office'], self::aliases(), 'without the rule the alias goes');
+	}
 }

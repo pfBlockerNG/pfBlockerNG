@@ -1009,4 +1009,51 @@ final class FirewallRuleTest extends TestCase
 			'the client rule keeps its Custom Source');
 		$this->assertOtherBucketsEmpty(...$clients);
 	}
+
+	/** @return array<string, array{string, string, string, list<string>}> action, protocol in, protocol out, the buckets that get a rule */
+	public static function issue4099Protocols(): array
+	{
+		$cases = [];
+		foreach (['Deny', 'Permit', 'Match'] as $type) {
+			$in  = strtolower($type) . '_inbound';
+			$out = strtolower($type) . '_outbound';
+			$cases += [
+				"{$type}_Inbound, unknown"               => ["{$type}_Inbound", 'no-such-proto', '', []],
+				"{$type}_Inbound, not a protocol"        => ["{$type}_Inbound", 'not a protocol', '', []],
+				"{$type}_Inbound, unknown outbound only" => ["{$type}_Inbound", 'tcp', 'no-such-proto', [$in]],
+				"{$type}_Outbound, unknown"              => ["{$type}_Outbound", '', 'no-such-proto', []],
+				"{$type}_Both, unknown inbound"          => ["{$type}_Both", 'no-such-proto', 'tcp/udp', [$out]],
+				"{$type}_Both, unknown outbound"         => ["{$type}_Both", 'any', 'no-such-proto', [$in]],
+				"{$type}_Both, both unknown"             => ["{$type}_Both", 'x', 'y', []],
+				"{$type}_Both, both known"               => ["{$type}_Both", 'tcp', 'udp', [$in, $out]],
+			];
+		}
+		return $cases;
+	}
+
+	/**
+	 * Issue #4099: a Custom Protocol pfSense does not know (a sync, a restored backup, a config edit) makes no rule in its direction,
+	 * and the log names the alias. "any" is not put in its place: that is another rule than the one chosen.
+	 */
+	#[DataProvider('issue4099Protocols')]
+	public function testIssue4099UnknownProtocolMakesNoRuleAndIsLogged(string $action, string $in, string $out, array $buckets): void
+	{
+		$log = tempnam(sys_get_temp_dir(), 'pfb');
+		$GLOBALS['pfb'] += ['log' => $log, 'errlog' => '/dev/null', 'runlog' => '/dev/null', 'extraslog' => '/dev/null'];
+		$GLOBALS['pfb']['fw_self'] = PfbToggle::On;
+
+		pfb_firewall_rule($action, 'pfB_A', '_v4', 'off', 'default', 'default', '', '', '', $in, '', '', '', '', $out);
+		$text = (string) file_get_contents($log);
+		unlink($log);
+
+		$twins = array_map(static fn (string $bucket): string => str_replace('_outbound', '_self', $bucket),
+			array_filter($buckets, static fn (string $bucket): bool => str_ends_with($bucket, '_outbound')));
+		$this->assertOtherBucketsEmpty(...$buckets, ...$twins);
+		foreach ($buckets as $bucket) {
+			$this->assertBucketGrew($bucket);
+			$this->assertSame(str_ends_with($bucket, '_inbound') ? $in : $out, $this->lastRule($bucket)['protocol']);
+		}
+		$expected = count(str_ends_with($action, '_Both') ? ['in', 'out'] : ['one']) - count($buckets);
+		$this->assertSame($expected, substr_count($text, 'pfB_A'), $text);
+	}
 }

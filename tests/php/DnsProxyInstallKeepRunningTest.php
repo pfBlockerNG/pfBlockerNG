@@ -167,4 +167,24 @@ final class DnsProxyInstallKeepRunningTest extends TestCase
 		$this->assertNull($this->krMarker());
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['dns_proxy_rc_kept']);
 	}
+
+	/** Issue #6113: a proxy that does not become ready is rolled back, and the rollback reads config.xml again. */
+	public function testTheSettingsChangedSoFarAreWrittenBeforeAProxyThatDoesNotServeIsRestarted(): void
+	{
+		foreach (['dead' => ['yes', []], 'serving' => NULL] as $proxy => $first) {
+			$this->upgradeLeavesTheProxyServing('', $proxy === 'dead' ? ['proxy' => 'dead'] : []);
+			pfb_package_services_register(parse_xml_config_pkg(PFB_PACKAGE_XML, 'packagegui')['service'] ?? []);
+			config_set_path('installedpackages/pfblockerng/config/0/changed_by_the_upgrade', 'yes');
+			$written = [];
+			$GLOBALS['pfb_test_write_config_hook'] = function () use (&$written): void {
+				$written[] = [config_get_path('installedpackages/pfblockerng/config/0/changed_by_the_upgrade'), $this->krProxyCalls()];
+			};
+
+			$this->runInstallProxyBlock();
+			unset($GLOBALS['pfb_test_write_config_hook']);
+
+			$this->assertSame($proxy === 'dead' ? ['restart_service pfb_dns_proxy'] : [], $this->krProxyCalls(), "given: {$proxy}");
+			$this->assertSame($first, $written[0] ?? NULL, "{$proxy}: the first write, although every service is registered already");
+		}
+	}
 }

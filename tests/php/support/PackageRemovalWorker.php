@@ -25,8 +25,8 @@ declare(strict_types=1);
  * failing for good, not only through the removal's own attempt), `state` (the directory), `iniGone` (the module's ini is missing
  * when the hook starts), and two ways the proxy's start can go wrong: `startThrows` (the service handler throws) and
  * `proxyWontStart` (the rc script returns and nothing serves). `unmigratedPolicy`: the DNSBL logging policy was never migrated
- * (no apply has run since the key was introduced) and the Resolver is enabled, so the disable pass's policy upgrade turns the
- * uninstall's disable back off and the pass moves the Resolver again. `lockAfterMove`: another save holds the config lock from
+ * (no apply has run since the key was introduced) and the Resolver is enabled, so the disable pass's policy upgrade reads
+ * config.xml again. `lockAfterMove`: the pass also loses the uninstall's mask there and moves the Resolver again, and another save holds the config lock from
  * the moment the Resolver was moved again until the recovery announces itself. `marker` (with `interface`): a Resolver pfB-DNS
  * never moved (no block of ours, on `interface`, loopback by default) beside this stored pfb_dns_saved, which is no snapshot
  * unless empty: nothing to restore from, and no evidence that anything was moved. `refuseWrite` ({match, answer}): pfSense answers
@@ -332,6 +332,10 @@ $GLOBALS['pfb_test_write_config_hook'] = static function (string $desc): void {
 	}
 	unset($GLOBALS['pfb_test_write_config_result']);
 	worker_persist();
+	// lockAfterMove: the pass loses the uninstall's mask here, so that it moves the Resolver again
+	if (!empty($GLOBALS['worker_scenario']['lockAfterMove']) && str_contains($desc, 'migrated DNSBL global logging policy')) {
+		unset($GLOBALS['pfb']['hook_lifecycle']);
+	}
 	// lockAfterMove: another save takes the config lock just after the Resolver was moved again
 	if (!empty($GLOBALS['worker_scenario']['lockAfterMove']) && str_contains($desc, 'Moved the DNS Resolver')) {
 		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
@@ -387,7 +391,7 @@ if (is_file("{$state}/config.json")) {
 	config_set_path("{$dnsbl}/pfb_control", 'on');
 	config_set_path("{$dnsbl}/pfb_py_cache_max", '777');	// a cap the apply writes into the ini: the recovery must not reset it to the default
 	// The DNSBL logging policy an earlier apply already migrated (issue #3288): without the key the disable pass's policy
-	// upgrade calls pfb_global() again, which re-reads enable_cb and turns the uninstall's disable back on (unmigratedPolicy).
+	// upgrade calls pfb_global() again, which re-reads enable_cb (unmigratedPolicy).
 	if (empty($scenario['unmigratedPolicy'])) {
 		config_set_path("{$dnsbl}/global_log_mode", 'default');
 	}

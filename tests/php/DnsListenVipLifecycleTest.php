@@ -389,6 +389,39 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->assertContains('IPv4', $GLOBALS['pfb']['dns_listen_vip_conflict']);
 	}
 
+	/** @return array<string, array{string, bool}> */
+	public static function unusableIpv4Addresses(): array
+	{
+		return [
+			'loopback fresh'           => ['127.0.0.1', FALSE],
+			'loopback owned'           => ['127.0.0.1', TRUE],
+			'another loopback address' => ['127.53.0.1', FALSE],
+			'multicast fresh'          => ['224.0.0.5', FALSE],
+			'multicast owned'          => ['224.0.0.5', TRUE],
+			'reserved'                 => ['240.0.0.1', FALSE],
+			'broadcast'                => ['255.255.255.255', FALSE],
+		];
+	}
+
+	/** Issue #4088: an address no client can use as its DNS server does not become the VIP, and no DHCP scope gets it. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('unusableIpv4Addresses')]
+	public function testAutoReceiverRejectsAnIpv4AddressNoClientCanUse(string $address, bool $owned): void
+	{
+		PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');
+		if ($owned) {
+			pfb_dns_listen_vips_apply();
+			$this->assertNotSame([], config_get_path('virtualip/vip', []), 'the owned IPv4 listener VIP exists before the sync');
+		}
+		$vips = config_get_path('virtualip/vip', []);
+		$dhcp = config_get_path('dhcpd', []);
+		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		PfbConfig::write('gen/pfb_dns_listen_auto4', $address);
+		pfb_dns_listen_vips_apply();
+		$this->assertSame($vips, config_get_path('virtualip/vip', []));
+		$this->assertSame($dhcp, config_get_path('dhcpd', []));
+		$this->assertContains('IPv4', $GLOBALS['pfb']['dns_listen_vip_conflict']);
+	}
+
 	public static function rejectedSyncedAddresses(): array
 	{
 		return [
@@ -401,6 +434,10 @@ final class DnsListenVipLifecycleTest extends TestCase
 			'unspecified fresh' => ['::', FALSE],
 			'unspecified owned' => ['::', TRUE],
 			'unspecified spelling' => ['::0', FALSE],
+			'loopback fresh' => ['::1', FALSE],
+			'loopback owned' => ['::1', TRUE],
+			'multicast fresh' => ['ff02::53', FALSE],
+			'multicast owned' => ['ff02::53', TRUE],
 		];
 	}
 
