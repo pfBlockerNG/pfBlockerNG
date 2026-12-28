@@ -115,6 +115,7 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         f"PfbConfig::writeSectionRawSystem('{LOCAL_ROOT}/config/0', array('pfb_dns' => '"
         + ("" if toggle else "on")
         + "', 'pfb_dns_interface' => 'sender-only-interface'));\n"
+        "config_set_path('unbound/port', '5399');\n"  # The Resolver of the sender differs, so a copy of it shows.
         "PfbConfig::writeSectionRawSystem(PFB_SECTIONS['sync'], "
         f"array('syncscope' => 'all', 'varsynconchanges' => '{transport}'));\n"
     )
