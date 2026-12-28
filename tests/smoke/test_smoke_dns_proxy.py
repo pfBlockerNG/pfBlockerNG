@@ -2474,6 +2474,31 @@ def test_starts_that_race_each_other_leave_exactly_one_proxy(rig: Rig, proxy_on:
 
 
 # --------------------------------------------------------------------------- #
+# An Update that changes unbound.conf and nothing else
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.timeout(900)
+def test_an_update_that_changes_only_unbound_conf_restarts_unbound(rig: Rig, proxy_on: State) -> None:
+    """Unbound runs from the unbound.conf an Update made live (issue #6236).
+
+    Given pfB-DNS serving, no setting changed, and a line in unbound.conf that names an earlier version's include,
+      which an Update removes (as a comment, so that Unbound could start from it too),
+    When an Update runs,
+    Then the line is gone, and Unbound is a new process that answers.
+    """
+    vm, line = rig.vm, "# include: /var/unbound/pfb_dnsbl.*conf"
+    _wait_proxy_serves(rig)
+    _sh(vm, f"echo '{line}' >> {h.UNBOUND_CONF}")
+    before = h.unbound_pid(vm)
+    h.apply_update(vm)
+    assert line not in h.read_log_file(vm, h.UNBOUND_CONF), "before: the Update did not change unbound.conf"
+    h.wait_unbound_ready(vm)
+    assert h.unbound_pid(vm) != before, "Unbound still runs from the unbound.conf the Update replaced"
+    _wait_proxy_serves(rig)
+
+
+# --------------------------------------------------------------------------- #
 # Toggle off + apply: everything is back
 # --------------------------------------------------------------------------- #
 
