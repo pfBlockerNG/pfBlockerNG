@@ -4570,7 +4570,9 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE, ?array &$live 
 			$packed = $valid_synced ? @inet_pton($synced) : FALSE;
 			// 0.0.0.0 and :: bind every interface, so they are not a dedicated listener VIP.
 			$unspecified = $packed !== FALSE && $packed === inet_pton($fam['family'] === AF_INET ? '0.0.0.0' : '::');
-			$listen_synced_address = $valid_synced && !$unspecified && !is_linklocal($synced) && pfb_ipv4_from_mapped($synced) === NULL
+			// issue #4088: nor is an address no client can reach: link-local, loopback, multicast (224.0.0.0 and up, ff00::/8).
+			$multicast = $packed !== FALSE && ord($packed[0]) >= ($fam['family'] === AF_INET ? 0xe0 : 0xff);
+			$listen_synced_address = $valid_synced && !$unspecified && !$multicast && pfb_dns_proxy_usable_address($synced) && pfb_ipv4_from_mapped($synced) === NULL
 			    ? pfb_pick_free_dnsbl_vip($fam['family'], $interface, $synced, [$synced]) : NULL;
 			// Keep the owned VIP until its replacement is known to be usable.
 			if ($listen_synced_address === NULL) {
