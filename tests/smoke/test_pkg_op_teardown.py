@@ -181,6 +181,7 @@ def test_pkg_reinstall_keeps_live_delete_tears_down(repo_vm: SmokeVM) -> None:
             header="pkg-op-697",
         )
         h.inject(vm, spec)
+        h.settled_core_update(vm)
         h.reload(vm, "updatednsbl")
 
         given = h.dns_probe(vm, domain, "A")
@@ -281,6 +282,7 @@ def test_pkg_delete_with_dnsbl_off_gives_unbound_port_53_back(repo_vm: SmokeVM) 
         pkg_update(vm)
         pkg_install_from_repo(vm)
         _enable_dnsbl(vm, dnsbl=False)
+        h.settled_core_update(vm)
         h.reload(vm, "update")
         h.wait_until(lambda: vm.ssh(aside).returncode == 0, timeout=120.0, what="Unbound moved behind pfB-DNS")
         given = h.dns_probe(vm, "localhost", "A")

@@ -94,7 +94,7 @@ def test_pkg_delete_waits_for_the_in_flight_feed_pass(repo_vm: SmokeVM) -> None:
 
         vm.ssh(f"rm -rf {_DIR} && mkdir -p {_DIR}")
         # The install starts an Update that `pkg` does not wait for; its apply takes the lock too.
-        h.wait_until(lambda: not h.core_update_view(vm)["running"], timeout=300.0, interval=1.0)
+        h.settled_core_update(vm)
 
         # AND: another process holds the feed-pass lock.
         vm.ssh(f"rm -f {_READY} {_STOP}; cat > {_HOLDER} << 'PFBEOF'\n{_HOLDER_PHP}\nPFBEOF")

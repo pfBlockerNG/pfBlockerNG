@@ -321,6 +321,7 @@ def test_pkg_upgrade_preserves_config_values(repo_vm: SmokeVM, tmp_path: Path) -
         # write must precede the canary plant or it destroys the canaries and the
         # preservation assert blames the upgrade (issue #820's false positive).
         _setup_dnsbl_feed(repo_vm)
+        h.settled_core_update(repo_vm)
         h.reload(repo_vm, "updatednsbl")
 
         # BEFORE state DNS probe: the blocked domain must return NOERROR + VIP.
@@ -378,6 +379,7 @@ def test_pkg_upgrade_preserves_config_values(repo_vm: SmokeVM, tmp_path: Path) -
 
         # DNS contract: re-reload so the upgraded build's DNSBL is live, then
         # probe the SAME blocked domain. Must still return NOERROR + VIP.
+        h.settled_core_update(repo_vm)
         h.reload(repo_vm, "updatednsbl")
         after_answer = h.dns_probe(repo_vm, _BLOCKED_DOMAIN, "A")
         assert h.is_null_ip(after_answer), (

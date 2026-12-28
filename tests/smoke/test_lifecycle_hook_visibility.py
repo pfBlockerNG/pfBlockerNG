@@ -31,8 +31,6 @@ DESELECTED from the default ``python -m pytest``; runs only via::
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from . import helpers as h
@@ -49,6 +47,7 @@ from .test_pkg_op_teardown import _TEARDOWN_LINE, _enable_dnsbl
 # name must be present here for the case params below to request it. noqa keeps the
 # (module-level "unused") fixture import.
 from .test_repo_install import (  # noqa: F401
+    NETGATE_OFF_CONF,
     NETGATE_REPO_NAME,
     OURS_REPO_DIR,
     PKG_NAME,
@@ -117,13 +116,6 @@ def _gui_log_tail(vm: SmokeVM, logpath: str, *, chars: int = 3000) -> str:
     return r.stdout[-chars:]
 
 
-def _settled_update(vm: SmokeVM) -> dict[str, Any] | None:
-    """Core's last Update once none runs: the ``before`` of the Update the next package operation starts."""
-    h.wait_until(lambda: not h.core_update_view(vm)["running"], timeout=300.0, interval=1.0)
-    last: dict[str, Any] | None = h.core_update_view(vm)["update"]
-    return last
-
-
 @pytest.mark.timeout(900)  # install + terminal reinstall + GUI reinstall; budget ~15 min
 def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) -> None:
     """An ADR-12 update hook fires with ``PFB_POST_INSTALL=1`` on a reinstall, both via
@@ -171,7 +163,7 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
         # ---- WHEN (terminal): pkg install -f -y <name> (op 'reinstall') ----------- #
         log_pre_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line)
         log_post_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line)
-        update_before = _settled_update(vm)
+        update_before = h.settled_core_update(vm)
         proc = vm.ssh("env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-f", "-y", PKG_NAME, timeout=600)
         combined = proc.stdout + proc.stderr
         assert proc.returncode == 0, f"terminal `pkg install -f` exited {proc.returncode}:\n{combined[-3000:]}"
@@ -200,13 +192,15 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
         )
 
         # ---- WHEN (GUI): pfSense-upgrade -i <name> -f ("Update now" shortcut) ------ #
+        if vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0:
+            pytest.skip("the terminal reinstall passed; pfSense-upgrade -i stops where Netgate refuses the guest")
         h.clear_hook_markers(vm, token)
         assert not h.hook_marker_exists(vm, pre_marker), "pre marker present before GUI reinstall (stale state?)"
         assert not h.hook_marker_exists(vm, post_marker), "post marker present before GUI reinstall (stale state?)"
 
         log_pre_before_gui = h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line)
         log_post_before_gui = h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line)
-        update_before = _settled_update(vm)
+        update_before = h.settled_core_update(vm)
         gui_proc = vm.ssh(PFSENSE_UPGRADE, "-y", "-l", GUI_LOG_REINSTALL, "-i", PKG_NAME, "-f", timeout=600)
         gui_log = _gui_log_tail(vm, GUI_LOG_REINSTALL)
         assert gui_proc.returncode == 0, (
@@ -289,6 +283,7 @@ def test_uninstall_runs_hook_tears_down_and_is_gui_visible(repo_vm: SmokeVM) -> 
             header="lchookvis",
         )
         h.inject(vm, spec)
+        h.settled_core_update(vm)
         h.reload(vm, "updatednsbl")
 
         given = h.dns_probe(vm, domain, "A")
