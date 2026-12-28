@@ -792,6 +792,8 @@ def test_dnsbl_blocks_beside_an_admins_own_resolver_script(rig: Rig) -> None:
     Given pfB-DNS off, DNSBL on, and an unbound.conf whose one python-script is an admin's, which passes queries on,
     When an Update runs,
     Then unbound.conf has both scripts and a python for each, and the client gets the VIP for a listed name.
+    When DNSBL is turned off and applied,
+    Then the admin's script keeps its python, and Unbound runs as a new process.
     """
     vm, script = rig.vm, "/var/unbound/smoke_other.py"
     passes_on = (
@@ -823,9 +825,18 @@ def test_dnsbl_blocks_beside_an_admins_own_resolver_script(rig: Rig) -> None:
         h.wait_unbound_ready(vm)
         answer, raw = _query(rig.client, rig.names.blocked)
         assert h.is_vip(answer), f"{rig.names.blocked} is not blocked: {answer}\n{raw}\n{conf}"
+        before = h.unbound_pid(vm)
+        _set_dnsbl(vm, False)
+        _apply(vm)
+        conf = h.read_log_file(vm, h.UNBOUND_CONF)
+        assert "python-script: smoke_other.py" in conf and "pfb_unbound.py" not in conf, conf
+        assert pythons(conf) == 1, conf
+        h.wait_unbound_ready(vm)
+        assert h.unbound_pid(vm) != before, "Unbound was not restarted"
     finally:
         _php_ok(vm, "services_unbound_configure();", "the Resolver as config.xml has it")
         _sh(vm, f"rm -f {script}")
+        _set_dnsbl(vm, True)
         _apply(vm)
         h.wait_until(lambda: h.is_vip(_query(rig.client, rig.names.blocked)[0]), timeout=240.0, interval=3.0)
 
