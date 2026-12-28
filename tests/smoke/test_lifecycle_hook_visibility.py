@@ -151,6 +151,7 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
         assert pkg_installed_version(vm) is None, f"{PKG_NAME} unexpectedly present before the install"
         pkg_install_from_repo(vm)
         assert pkg_installed_version(vm) is not None, "the from-repo install did not register the package"
+        update_before = h.settled_core_update(vm)
         # the hooks fire in an Update that builds; the apply of a switched-off package builds nothing (#4587)
         h.set_package_enabled(vm, True)
 
@@ -163,7 +164,6 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
         # ---- WHEN (terminal): pkg install -f -y <name> (op 'reinstall') ----------- #
         log_pre_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line)
         log_post_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line)
-        update_before = h.settled_core_update(vm)
         proc = vm.ssh("env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-f", "-y", PKG_NAME, timeout=600)
         combined = proc.stdout + proc.stderr
         assert proc.returncode == 0, f"terminal `pkg install -f` exited {proc.returncode}:\n{combined[-3000:]}"

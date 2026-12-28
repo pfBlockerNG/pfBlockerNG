@@ -17,6 +17,11 @@ pkg: https://update00.atx.netgate.com/pfSense_core/latest/meta.txz: Bad Request
         pytest.param(_REFUSED, True, id="netgate-refuses"),
         pytest.param(_REFUSED + "Unable to update repository pfblockerng\n", False, id="ours-fails-too"),
         pytest.param(_REFUSED.replace("Bad Request", "Operation timed out"), False, id="netgate-times-out"),
+        pytest.param(
+            _REFUSED + "pkg: https://update01.atx.netgate.com/pfSense/latest/meta.txz: Operation timed out\n",
+            False,
+            id="netgate-refuses-and-times-out",
+        ),
         pytest.param("pkg: database is locked\n", False, id="no-repository-named"),
     ],
 )

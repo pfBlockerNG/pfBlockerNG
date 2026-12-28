@@ -649,7 +649,9 @@ def netgate_repos_refused(output: str) -> bool:
     Netgate's servers do so for a guest whose device ID they do not accept (issue #4491), as the 26.10 image's.
     """
     failed = set(re.findall(r"^Unable to update repository (\S+)$", output, re.M))
-    return bool(failed) and failed <= {NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"} and ": Bad Request" in output
+    errors = re.findall(r"^pkg: https?://\S+: (.+)$", output, re.M)
+    netgate = {NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"}
+    return bool(failed) and failed <= netgate and set(errors) == {"Bad Request"}
 
 
 def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
@@ -667,7 +669,12 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     """
     remote = ("env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f")
     result = _pkg_retry(vm, *remote, timeout=timeout)
-    if result.returncode != 0 and netgate_repos_refused(result.stdout + result.stderr):
+    # A Plus guest has a licensed device ID, so a refusal there stays an error.
+    if (
+        result.returncode != 0
+        and own_variant().variant != "Plus"
+        and netgate_repos_refused(result.stdout + result.stderr)
+    ):
         off = "".join(f"{name}: {{ enabled: no }}\n" for name in (NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"))
         _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
         result = _pkg_retry(vm, *remote, timeout=timeout)
