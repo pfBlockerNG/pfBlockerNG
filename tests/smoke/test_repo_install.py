@@ -1849,14 +1849,12 @@ def pkg_query_deps(vm: SmokeVM, *, timeout: float = 60.0) -> str:
 @pytest.mark.timeout(600)
 def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     """ADR-20 P6 CASE 1 — the box's package installs from its variant-keyed
-    ``<variant>/`` catalog (arch-less, NO_ARCH — issue #1806); its own php + Python
-    deps resolve; origin is our repo.
+    ``<variant>/`` catalog; its own php deps resolve; origin is our repo.
 
     Scenario: package installed from the variant-correct catalog for THIS box.
       Background: hermetic file:// catalog at ``<own.catalog>/`` directly (no ABI
-      leaf). The variant (ABI / php / Python flavor) comes from the ci-metadata
-      matrix (SMOKE_ABI / SMOKE_PHP_VERSION / SMOKE_PY_FLAVOR), so each leg asserts
-      the deps ITS OWN matrix row declares — no hardcoded flavor.
+      leaf). The variant (ABI / php) comes from the ci-metadata matrix
+      (SMOKE_ABI / SMOKE_PHP_VERSION), so each leg asserts what ITS OWN matrix row declares — no hardcoded flavor.
 
     The oracle is conformance to this leg's own matrix row, never a comparison with
     another row (issue #2464). Two rows may legitimately share a build target — CE 2.9
@@ -1866,13 +1864,12 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     Given the package ABSENT and a variant-keyed catalog under ``<variant>/``
       built from the branch .pkg by the pure-Python generator,
     When ``pkg install -y <pkgname>`` resolves from this catalog,
-    Then ``pkg query '%dn %dv' <pkgname>`` shows the php dep AND the Python flavor this
-      leg's matrix row declares, the built .pkg's manifest ABI is the NO_ARCH wildcard on
-      that row's FreeBSD major, the version matches the branch .pkg, and the origin is
-      our repo.
+    Then ``pkg query '%dn %dv' <pkgname>`` shows the php dep this leg's matrix row
+      declares and no Python, the built .pkg's manifest ABI is that row's, the version matches
+      the branch .pkg, and the origin is our repo.
     Assert BEFORE: ``pkg query '%n' <pkgname>`` returns empty (package absent).
-    Assert AFTER: dep list contains this row's php + Python flavor; manifest ABI matches
-      this row's FreeBSD major; version and origin correct.
+    Assert AFTER: dep list contains this row's php and no Python; manifest ABI is this row's;
+      version and origin correct.
     """
     pkg = os.environ.get("SMOKE_PKG")
     assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file"
@@ -1914,14 +1911,12 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     version = pkg_installed_version(repo_vm)
     assert version is not None, "variant install: pkg query %v returned empty after install"
 
-    # AND the .pkg this leg built declares the ABI its own matrix row implies: the NO_ARCH
-    # wildcard on that row's FreeBSD major (issue #1806 — the catalog is arch-less, so the
-    # manifest carries "FreeBSD:<major>:*", never the concrete guest ABI).
-    own_major = own.abi.split(":")[1]
+    # AND the .pkg this leg built declares the ABI of its own matrix row, architecture included: a build
+    # carries the binaries of one architecture (issue #4322).
     manifest_abi = read_compact_manifest(Path(pkg)).get("abi")
-    assert manifest_abi == f"FreeBSD:{own_major}:*", (
-        f"built .pkg declares abi {manifest_abi!r}, but this leg's matrix row "
-        f"({own.variant} / {own.catalog} / {own.abi}) implies 'FreeBSD:{own_major}:*'"
+    assert manifest_abi == own.abi, (
+        f"built .pkg declares abi {manifest_abi!r}, but this leg's matrix row ({own.variant} / {own.catalog}) "
+        f"is {own.abi}"
     )
 
 
