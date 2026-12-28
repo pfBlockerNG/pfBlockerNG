@@ -406,7 +406,7 @@ final class DnsblParseRulesReuseTest extends TestCase
 			. 'pfb_dnsbl_staging_first_line\(\s*"\{\$pfbfolder\}\/\{\$header\}\.txt"\s*\)\s*,\s*'
 			. '"\{\$pfborig\}\/\{\$header\}\.rules"\s*\)\s*;\s*'
 			. 'if\s*\(\s*!\$scheduled_selected\s*\)\s*\{\s*'
-			. '\$pfb_row_script_pre\s*=\s*\$pfb_row_script_post\s*=\s*FALSE\s*;\s*'
+			. 'if\s*\(\s*\$reuse_unset\s*\)\s*\{[^\n]*\n\s*\$pfb_row_script_pre\s*=\s*\$pfb_row_script_post\s*=\s*FALSE\s*;\s*\}\s*'
 			. '\$staging_current_generation\s*=\s*TRUE\s*;\s*\}/',
 			$code
 		), 'the loop must read {orig}/{header}.rules, and a feed that is not due must not fetch for the stamp');
