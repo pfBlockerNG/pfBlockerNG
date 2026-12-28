@@ -125,6 +125,67 @@ final class TickExtrasOrderingTest extends TestCase
 		$this->assertSame(['dcc', 'bl', 'apply'], $order);
 	}
 
+	/** @return array<string, array{bool, bool, bool, list<string>}> a new database, DNSBL on, a feed due => the jobs */
+	public static function categoryRefreshes(): array
+	{
+		return [
+			'a new database and no feed due'      => [TRUE, TRUE, FALSE, ['dcc', 'bl', 'feed: whole Update']],
+			'a new database and a feed due'       => [TRUE, TRUE, TRUE, ['dcc', 'bl', 'feed: whole Update']],
+			'no new database and no feed due'     => [FALSE, TRUE, FALSE, ['dcc', 'bl']],
+			'no new database and a feed due'      => [FALSE, TRUE, TRUE, ['dcc', 'bl', 'feed: when a feed changed']],
+			'a new database while DNSBL is off'   => [TRUE, FALSE, FALSE, ['dcc', 'bl']],
+		];
+	}
+
+	/** issue #4101: a category database that the schedule downloaded again starts an Update, whether a feed is due or not. */
+	#[PHPUnit\Framework\Attributes\DataProvider('categoryRefreshes')]
+	public function testANewCategoryDatabaseStartsAnUpdate(bool $new, bool $dnsbl, bool $feedDue, array $expected): void
+	{
+		if (!$feedDue) {
+			PfbConfig::writeSectionRawSystem('installedpackages/pfblockernglistsv4/config', []);
+		}
+		$GLOBALS['pfb']['dnsbl'] = $dnsbl ? PfbToggle::On : PfbToggle::Off;
+		mkdir("{$this->dir}/work");
+		$order = [];
+		$extras = function (string $job) use (&$order, $new): bool {
+			$order[] = $job;
+			if ($new && $job === 'bl') {
+				touch("{$this->dir}/work/work.update");
+			}
+			return TRUE;
+		};
+		$feed = function (bool $whole) use (&$order): void {
+			$order[] = 'feed: ' . ($whole ? 'whole Update' : 'when a feed changed');
+			@unlink("{$this->dir}/work/work.update");
+		};
+		pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, $extras, $feed, static fn (): bool => self::fail('no other Update'));
+		$this->assertSame($expected, $order);
+
+		$order = [];
+		pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, $extras, $feed);
+		$this->assertNotContains('feed: whole Update', $order, 'once for each download');
+	}
+
+	/** issue #4101: the saved changes that wait are applied by a whole Update, which reads the new database too. */
+	public function testANewCategoryDatabaseNeedsNoSecondUpdateAfterAPendingApply(): void
+	{
+		PfbConfig::writeSectionRawSystem('installedpackages/pfblockernglistsv4/config', []);
+		$GLOBALS['pfb']['dnsbl'] = PfbToggle::On;
+		mkdir("{$this->dir}/work");
+		pfb_due_ledger_write_entry('cron', ['last_run' => time() - 60, 'next_due' => time() - 1, 'jitter' => 0, 'pending_apply' => TRUE], $this->dir);
+		$order = [];
+		pfblockerng_tick([], NULL, NULL, 5.0, NULL, NULL, 5.0, function (string $job) use (&$order): bool {
+			$order[] = $job;
+			return $job !== 'bl' || touch("{$this->dir}/work/work.update");
+		}, static function () use (&$order): void {
+			$order[] = 'feed';
+		}, function () use (&$order): bool {
+			$order[] = 'apply';
+			return unlink("{$this->dir}/work/work.update");
+		});
+		$this->assertSame(['dcc', 'bl', 'apply'], $order);
+	}
+
 	public function testSuccessfulExtrasDoNotRepeatTheSameOccurrence(): void
 	{
 		$order = [];
