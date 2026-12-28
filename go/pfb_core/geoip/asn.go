@@ -68,6 +68,7 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 			done(open...)
 			of, open = rec, open[:0]
 		}
+		of.Name = cmp.Or(of.Name, rec.Name)
 		if rec.ASN != "" {
 			open = join(open, res.Prefix(), done)
 		}

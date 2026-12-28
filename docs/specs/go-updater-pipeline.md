@@ -503,7 +503,7 @@ What the amendments below say of a missing token and of empty selections with IP
 With IPinfo as the source of both the country and the ASN data, the file is downloaded once: `asn.mmdb` is then a hard link to the
 `ipinfo_lite.mmdb` of that download, and a download that is refused fails both. The ASN table is still made before `asn.mmdb` is replaced, so a table that
 cannot be made keeps the ASN data in service while the country data is updated. IPinfo Lite splits the networks of an AS by country, so
-neighboring networks of the same AS are joined where they are read, and a network of no AS is left out. An `asn.mmdb` of the former kind is
+neighboring networks of the same AS are joined where they are read, whatever the source, and a network of no AS is left out. An `asn.mmdb` of the former kind is
 read until the next download replaces it.*
 
 *Amendment 2026-11-21 (issue #4034, slice 5c): the ASN choices are the ASN table, `pfblockerng_asn.txt`, which the ASN

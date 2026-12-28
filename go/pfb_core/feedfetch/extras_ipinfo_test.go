@@ -187,9 +187,36 @@ func TestOneDownloadOfIPinfoLiteServesBothSources(t *testing.T) {
 					t.Errorf("%s is %q, want %q", filepath.Base(path), got, want)
 				}
 			}
+			one, _ := os.Stat(country)
+			two, _ := os.Stat(asn)
+			if res.OK && !os.SameFile(one, two) {
+				t.Error("the two databases are two files, want one file with two names")
+			}
 			if got := names(t, share); slices.Contains(got, "asn.mmdb.raw") || slices.Contains(got, "ipinfo_lite.mmdb.raw") {
 				t.Errorf("the share has %q, want no part of a download", got)
 			}
 		})
+	}
+}
+
+// Scenario: a run is cut off while it gives the country database its second name (issue #6251)
+//
+// GIVEN that name, asn.mmdb.raw, left behind
+// WHEN the ASN data alone is downloaded next, and what arrives is refused
+// THEN the country database is as it was: nothing was written through the other name.
+func TestADownloadOfASNDataDoesNotWriteToTheCountryDatabase(t *testing.T) {
+	port, _ := extrasPort(t, []byte("<html><body>Unknown token</body></html>\n"), time.Time{})
+	share := t.TempDir()
+	country := filepath.Join(share, "ipinfo_lite.mmdb")
+	if err := os.WriteFile(country, []byte("in service"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(country, filepath.Join(share, "asn.mmdb.raw")); err != nil {
+		t.Fatal(err)
+	}
+	res := extrasFetcher().DownloadExtras(t.Context(), feedfetch.ExtrasConfig{DBDir: t.TempDir(), ASNToken: "tok"}, []feedfetch.Extra{{Kind: "asn",
+		URL: "http://ipinfo.io:" + port + "/ipinfo_lite.mmdb?token=", Dir: share, Download: "asn.mmdb", File: "asn.mmdb"}})
+	if got, _ := os.ReadFile(country); res.OK || string(got) != "in service" {
+		t.Errorf("the country database is %q after a refused ASN download (ok %v), want it untouched", got, res.OK)
 	}
 }

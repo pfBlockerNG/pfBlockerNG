@@ -108,7 +108,9 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 			}
 			res.Report += "\t" + x.Name + " ... " + outcome + "\n"
 		default:
-			same := slices.IndexFunc(extras[:i], func(country Extra) bool { return country.Kind == "geoip" && country.URL == x.URL })
+			// What a run that was cut off left can be the country database itself under a second name, which a download would write over.
+			os.Remove(filepath.Join(x.Dir, x.Download+".raw"))
+			same := slices.IndexFunc(extras[:i], func(country Extra) bool { return country.URL == x.URL })
 			if x.Kind == "asn" && same >= 0 { // IPinfo Lite is both databases: one download serves both rows (issue #6251)
 				if r = res.Rows[same].Result; r.OK {
 					r = publishASNFrom(ctx, cfg, filepath.Join(extras[same].Dir, extras[same].File), x)
@@ -422,7 +424,6 @@ func publishASN(ctx context.Context, cfg ExtrasConfig, raw, target string) Resul
 // publishASNFrom is publishASN for a row whose database is the country database at path: asn.mmdb becomes a second name of that file.
 func publishASNFrom(ctx context.Context, cfg ExtrasConfig, path string, x Extra) Result {
 	raw := filepath.Join(x.Dir, x.Download+".raw")
-	os.Remove(raw) // what a run that was cut off left
 	defer os.Remove(raw)
 	if os.Link(path, raw) != nil {
 		return publishRefused

@@ -320,10 +320,12 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 	cs, lists = countries{}, map[string][]byte{}
 	seen := map[uintptr]*located{} // networks share records: each is decoded once
 	byCode := map[string]*located{}
-	open := joiner{}
+	open := map[string][]netip.Prefix{}
 	add := func(list string, network netip.Prefix) { write(lists, list, network) }
 	if lite {
-		add = func(list string, network netip.Prefix) { open.add(lists, list, network) }
+		add = func(list string, network netip.Prefix) {
+			open[list] = join(open[list], network, func(networks ...netip.Prefix) { write(lists, list, networks...) })
+		}
 	}
 	n := 0
 	for res := range reader.Networks() {
@@ -390,17 +392,9 @@ func write(lists map[string][]byte, name string, networks ...netip.Prefix) {
 	lists[name] = b
 }
 
-// joiner makes one entry of the neighbouring networks of a list that are one network together: IPinfo Lite splits a country's networks by
-// AS. It holds, by list, the networks that one that follows can still complete.
-type joiner map[string][]netip.Prefix
-
-// add adds the network that follows in address order, and writes those before it that nothing can complete any more.
-func (j joiner) add(lists map[string][]byte, name string, network netip.Prefix) {
-	j[name] = join(j[name], network, func(networks ...netip.Prefix) { write(lists, name, networks...) })
-}
-
 // join adds the network that follows in address order to open, the networks that one that follows can still complete, and returns open. It
-// makes one of those that are one network together, and gives done those that nothing can complete any more.
+// makes one of those that are one network together, as IPinfo Lite splits a country's networks by AS and an AS's by country, and gives done
+// those that nothing can complete any more.
 func join(open []netip.Prefix, network netip.Prefix, done func(...netip.Prefix)) []netip.Prefix {
 	for len(open) > 0 {
 		last := open[len(open)-1]
