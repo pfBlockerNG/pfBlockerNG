@@ -153,20 +153,20 @@ def test_a_manual_update_moves_the_schedules_last_run_only_when_it_checks_the_fe
     vm = core_vm
     await_idle(vm)
     with h.scheduled_updates_on(vm):
-        feeds = schedule_feeds(vm)
-        assert feeds is not None, (
-            "precondition: Core's schedule must hold the feed group (a `null` entry proves nothing)"
-        )
         before = h.core_update_view(vm)["update"]
-
-        for download in ("none", "scheduled"):
+        feeds: dict[str, Any] | None = None
+        # The first check saves the feed: without a saved copy a plain Update would ask the source too.
+        for download in ("scheduled", "none", "scheduled"):
             reply = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "forceDownload": download})
             assert reply["status"] == 200, f"StartUpdate (forceDownload={download}) was not admitted: {reply}"
             view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
             before = view["update"]
+            assert before["result"] == "success", f"the Update (forceDownload={download}) did not succeed: {before}"
             after = schedule_feeds(vm)
             assert after is not None, f"Core's schedule lost the feed group (forceDownload={download})"
-            if download == "none":
+            if feeds is None:
+                feeds = after
+            elif download == "none":
                 assert after["lastRun"] == feeds["lastRun"], (
                     f"a manual Update that downloaded nothing moved lastRun: before={feeds} after={after}"
                 )

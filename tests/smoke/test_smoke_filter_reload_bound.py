@@ -182,7 +182,7 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
         spec = h.IpCase(aliasname="smokefrbstall", feed_url=feed, header="smokefrbstall")
         h.inject(deployed_vm, spec)
 
-        deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
+        deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER, _STALL_PIDFILE)
 
         # Only lines written by this pass may satisfy the assertions.
         lines_before = int(deployed_vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
@@ -209,7 +209,13 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
 
         log_tail = deployed_vm.ssh("/usr/bin/tail", "-n", f"+{lines_before + 1}", h.PFB_LOG).stdout
         assert "TIMED OUT" not in log_tail, f"a detached reload must never surface an expiry: {log_tail!r}"
-        assert "applying Filter Reload" in log_tail, f"the pass fired no reload, so nothing stalled: {log_tail!r}"
+        # the double writes its pid once it runs
+        h.wait_until(
+            lambda: deployed_vm.ssh("/bin/test", "-s", _STALL_PIDFILE).returncode == 0,
+            timeout=15.0,
+            interval=1.0,
+            what="the pass to fire the reload double, so that something stalls",
+        )
         update = h.core_update_view(deployed_vm)["update"]
         assert update != update_before, f"the trigger started no Update: Core's last is still {update_before}"
         assert update["result"] == "success", f"a stalled reload must not fail the Update that fired it: {update}"

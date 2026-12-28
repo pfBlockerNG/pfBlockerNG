@@ -259,11 +259,11 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
     h.deploy(vm)
     await_core_up(vm)
     h.set_pfb_keep(vm, True)
-    # An Update that changes a firewall rule removes every pfB_ table no list uses, the two staged below among them. The
-    # rules earlier modules left are settled here, so the upgrade's own Update changes none (issue #5176).
-    h.set_package_enabled(vm, True)
-    h.reload(vm, "update", wait_unbound=False)
     try:
+        # An Update that changes a firewall rule removes every pfB_ table no list uses, the two staged below among them.
+        # The rules earlier modules left are settled here, so the upgrade's own Update changes none (issue #5176).
+        h.set_package_enabled(vm, True)
+        h.reload(vm, "update", wait_unbound=False)
         # Given the downgrade to an older build, and what earlier layouts left
         hv.install_build(vm, prev_pkg, "previous", node="A", phase="the downgrade (#4586)")
         h.set_package_enabled(vm, True)  # the older build starts its filter service only then

@@ -719,6 +719,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         )
         try:
             h.inject_dnsbl_lists(vm, [(null_b, "Deny")])
+            since = h.pfb_dns_applied(vm)
             failed = vm.ssh(
                 h.PHP_BIN, h.PFB_CLI, "pfb_trigger", "scope=dnsbl", "force=false", "trigger=cron", timeout=180.0
             )
@@ -728,6 +729,9 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             assert failed_apply["retry"] == "accounting" and not failed_apply["pending"], failed_apply
             assert failed_apply["applied"] == prior_apply["applied"], (prior_apply, failed_apply)
             assert _epochs(vm) == epochs, "failed reconciliation changed authority"
+            h.wait_pfb_dns_swap(vm, since=since)
+            status = h.core_call(vm, "GetDNSStatus")["body"]
+            assert status["snapshot"] == "served", f"pfB-DNS does not serve the failed apply's lists: {status}"
             answer, raw = _ask(gw.client, "udp", held)
             assert answer.rcode == "NOERROR" and answer.records and not h.is_null_ip(answer), (
                 f"a failed statistics save must not hold the new lists back: {answer}\n{raw}"

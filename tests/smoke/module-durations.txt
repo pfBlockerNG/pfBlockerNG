@@ -22,7 +22,7 @@ test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[update] 3.3
 test_core_scheduled_maintenance.py 2.48
 test_core_scheduled_maintenance.py::test_core_scheduled_maintenance_applies_and_retries 2.48
 test_core_update.py 81.50
-test_core_update.py::test_a_manual_update_leaves_the_schedules_last_run_alone 7.91
+test_core_update.py::test_a_manual_update_moves_the_schedules_last_run_only_when_it_checks_the_feeds 7.91
 test_core_update.py::test_a_second_start_update_while_one_runs_gets_conflict 7.24
 test_core_update.py::test_start_update_runs_a_manual_update_and_it_ends_with_its_log 59.43
 test_core_update.py::test_the_maintenance_does_not_write_the_php_schedule_state 6.92

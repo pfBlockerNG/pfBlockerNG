@@ -230,7 +230,7 @@ jobs:
           # 3 since #855: the hybrid splitter breaks the test_smoke_feeds ceiling,
           # so a third CE shard now buys real wall-clock (~11 min legs).
           # 4 since #4982: three shards had grown to within 2 s of the smoke
-          # job's 45-minute limit (tests/test_issue3721_smoke_shard_budget.py).
+          # job's limit, then 45 minutes (tests/test_issue3721_smoke_shard_budget.py).
           SHARDS_INPUT: ${{ inputs.shards || '4' }}
           EVENT_NAME: ${{ github.event_name }}
           # issue #1855: release-scoped veto rule. resolve-legs.sh stamps every leg
