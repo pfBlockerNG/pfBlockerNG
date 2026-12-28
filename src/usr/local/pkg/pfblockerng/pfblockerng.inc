@@ -375,9 +375,6 @@ $pfb['base_rule_reg'] = array('ipprotocol' => 'inet');
 // Floating rules, base rule array
 $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotocol' => 'inet');
 
-// Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
-const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
-
 // What a control-character message may call a field of a section that is not in the registry; any other key is not shown.
 const PFB_SYNC_FIELD_NAMES = array(
 	'aliasname', 'description', 'action', 'cron', 'dow', 'schedule_override', 'schedule_weekday', 'schedule_hour', 'schedule_minute',
@@ -3663,13 +3660,24 @@ function pfb_dnsbl_save_feed_ips(bool $parse_ok, string $base, array $v4, array 
 		}
 		$staged[$path] = "{$path}.new";
 	}
+	// issue #4928: each replaced file keeps a second name until both are in place, so a failure puts the first one back.
+	$replaced = array();
 	foreach ($staged as $path => $tmp) {
-		if (!@rename($tmp, $path)) {
+		@unlink("{$path}.old");
+		if ((file_exists($path) && !@link($path, "{$path}.old")) || !@rename($tmp, $path)) {
+			@unlink("{$path}.old");
+			foreach ($replaced as $done) {
+				file_exists("{$done}.old") ? @rename("{$done}.old", $done) : @unlink($done);
+			}
 			foreach ($staged as $left) {
 				@unlink($left);
 			}
 			return FALSE;
 		}
+		$replaced[] = $path;
+	}
+	foreach ($replaced as $path) {
+		@unlink("{$path}.old");
 	}
 	// Every staged file is in place: the family that carried no IPs loses its previous file.
 	foreach (array("{$base}_v4.ip", "{$base}_v6.ip") as $path) {
@@ -4570,7 +4578,9 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE, ?array &$live 
 			$packed = $valid_synced ? @inet_pton($synced) : FALSE;
 			// 0.0.0.0 and :: bind every interface, so they are not a dedicated listener VIP.
 			$unspecified = $packed !== FALSE && $packed === inet_pton($fam['family'] === AF_INET ? '0.0.0.0' : '::');
-			$listen_synced_address = $valid_synced && !$unspecified && !is_linklocal($synced) && pfb_ipv4_from_mapped($synced) === NULL
+			// issue #4088: nor is an address no client can reach: link-local, loopback, multicast (224.0.0.0 and up, ff00::/8).
+			$multicast = $packed !== FALSE && ord($packed[0]) >= ($fam['family'] === AF_INET ? 0xe0 : 0xff);
+			$listen_synced_address = $valid_synced && !$unspecified && !$multicast && pfb_dns_proxy_usable_address($synced) && pfb_ipv4_from_mapped($synced) === NULL
 			    ? pfb_pick_free_dnsbl_vip($fam['family'], $interface, $synced, [$synced]) : NULL;
 			// Keep the owned VIP until its replacement is known to be usable.
 			if ($listen_synced_address === NULL) {
@@ -5552,8 +5562,8 @@ function pfb_global() {
 		$pfb['curl_defaults'][CURLOPT_TCP_FASTOPEN]		= TRUE;
 	}
 
-	// Set pfBlockerNG to disabled on 're-install'
-	if (isset($pfb['install']) && $pfb['install']) {
+	// Set pfBlockerNG to disabled on 're-install'. An uninstall stays disabled, however often its pass reads the settings (issue #4093).
+	if (!empty($pfb['install']) || ($pfb['hook_lifecycle'] ?? '') === 'uninstall') {
 		$pfb['enable'] = $pfb['dnsbl'] = PfbToggle::Off;
 		$pfb['install']	= FALSE;
 	}
@@ -28214,6 +28224,19 @@ function pfb_firewall_rule($action, $pfb_alias, $vtype, $pfb_log, $agateway_in='
 	$rule = array();
 	$rule_out = NULL;
 
+	// issue #4099: pfSense cannot load a rule with a protocol it does not know (stored by a sync, a restore or a config edit).
+	foreach (['Inbound' => [$aproto_in, 'Outbound'], 'Outbound' => [$aproto_out, 'Inbound']] as $direction => [$protocol, $other]) {
+		if (empty($protocol) || !preg_match("/_(?:{$direction}|Both)$/D", $action) || isset(get_ipprotocols()[$protocol])) {
+			continue;
+		}
+		pfb_logger("\n[ {$pfb_alias} ] The {$direction} Custom Protocol [ " . substr(htmlspecialchars($protocol), 0, 100) . ' ] is not known: no '
+		    . strtolower($direction) . " rule is made. Select the protocol again in the settings of this group.\n", 2);
+		if (!str_ends_with($action, '_Both')) {
+			return;
+		}
+		$action = str_replace('_Both', "_{$other}", $action);
+	}
+
 	// issue #3382: a floating rule matches on the interface traffic ENTERS, so every floating
 	// auto-rule is direction 'in', outbound ones included (a floating 'out' never saw client egress).
 	switch ($action) {
@@ -33168,13 +33191,12 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// hooks fired so external consumers reconfigure to the off state), a no-op if already off.
 	$pfb['save'] = $pfb['install'] = TRUE;
 	// #684: publish the pkg transition to the hooks fired by the disable pass below (they get
-	// PFB_PRE_UNINSTALL=1). Context only -- pfBlockerNG does not branch on it.
+	// PFB_PRE_UNINSTALL=1). pfb_global() keeps pfBlockerNG off while it is set (issue #4093).
 	$pfb['hook_lifecycle'] = 'uninstall';
 
 	update_status("Removing pfBlockerNG...");
 	sync_package_pfblockerng();
-	// issue #3515: the disable pass can move the Resolver again (pfb_dns_wanted() reads enable_cb, which its policy upgrade may
-	// re-read), so it is put back once more; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
+	// issue #3515: checked once more after the pass; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
 	}

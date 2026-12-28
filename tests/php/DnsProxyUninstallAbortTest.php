@@ -436,20 +436,19 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	}
 
 	/**
-	 * The Resolver can be moved AGAIN inside the disable pass: the pass reads the DNSBL logging policy, which no apply has migrated
-	 * yet, and the upgrade's pfb_global() re-reads enable_cb, turning the uninstall's disable off for the rest of the pass, so
-	 * pfB-DNS is wanted again. This is the one way the restore after the pass has work to do.
+	 * The disable pass reads the DNSBL logging policy, which no apply has migrated yet, and the upgrade's pfb_global() reads
+	 * config.xml again, where pfBlockerNG is still on. The pass stays a disable pass (issue #4093), so pfB-DNS is not wanted and the
+	 * Resolver is not moved again.
 	 */
-	public function testRemovalWhosePassMovedTheResolverAgainStillGivesItBack(): void
+	public function testAPassThatReadsTheSettingsAgainDoesNotMoveTheResolverAgain(): void
 	{
 		$removal = $this->removal('none', 'on', ['unmigratedPolicy' => TRUE]);
 
 		$writes = $this->writes($removal);
-		$restored = array_search('Restored the DNS Resolver settings the DNS proxy had moved', $writes, TRUE);
-		$moved = array_search('Moved the DNS Resolver onto loopback for the DNS proxy', $writes, TRUE);
-		$this->assertNotFalse($restored, 'before: the restore ahead of the pass put the Resolver back: ' . json_encode($writes));
-		$this->assertNotFalse($moved, 'before: the pass moved the Resolver again: ' . json_encode($writes));
-		$this->assertLessThan($moved, $restored, 'in that order');
+		$this->assertContains('Restored the DNS Resolver settings the DNS proxy had moved', $writes, 'before: the Resolver was put back ahead of the pass');
+		$this->assertNotSame([], array_filter($writes, static fn (string $write): bool => str_contains($write, 'migrated DNSBL global logging policy')),
+			'before: the pass read the settings again: ' . json_encode($writes));
+		$this->assertNotContains('Moved the DNS Resolver onto loopback for the DNS proxy', $writes);
 
 		$this->assertSame(0, $removal['exit'], 'the removal goes ahead: ' . json_encode($removal['notices']));
 		$this->assertFalse($removal['snapshot'], 'nothing is left moved');

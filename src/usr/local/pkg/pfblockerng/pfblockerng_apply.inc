@@ -6446,6 +6446,17 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	$exist_aliases = config_get_path('aliases/alias', []);
 
+	// issue #5404: an alias of the DNSBL VIP that this pass does not register stays while a user's rule names it.
+	$pfb_user_rules = json_encode(array_filter([...config_get_path('filter/rule', []), ...config_get_path('nat/rule', [])],
+	    static fn (array $rule): bool => !str_starts_with($rule['descr'] ?? '', 'pfB_')), JSON_INVALID_UTF8_SUBSTITUTE);
+	foreach ($exist_aliases as $cbalias) {
+		if (in_array($cbalias['name'], ['pfB_DNSBL_Ports', 'pfB_DNSBL_VIPs'], TRUE) && !in_array($cbalias['name'], $new_aliases_list, TRUE)
+		    && str_contains((string) $pfb_user_rules, "\"{$cbalias['name']}\"")) {
+			$new_aliases_list[] = $cbalias['name'];
+			$new_aliases[] = $cbalias;
+		}
+	}
+
 	// Copied-object detector: only the pfB aliases, before the non-pfB ones are appended below.
 	$pfb_alias_is_managed = static fn (array $alias): bool => str_starts_with($alias['name'], 'pfB_');
 	$pfb_aliases_current  = array_values(array_filter($exist_aliases, $pfb_alias_is_managed));

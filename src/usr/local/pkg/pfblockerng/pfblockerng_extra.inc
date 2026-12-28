@@ -893,6 +893,9 @@ function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 // Tests: tests/php/CfgGatewayTest.php (round-trip, default, inventory).
 // ---------------------------------------------------------------------------
 
+// Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
+const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
+
 // issue #1931: the one greppable home of every real config.xml section path. Registry
 // keys below are '<alias>/<bare-key>'; PfbConfig resolves the alias through this map.
 const PFB_SECTIONS = [
@@ -5997,7 +6000,7 @@ function pfb_due_ledger_is_due_from_entry(?array $entry, int $now): bool
 		// Absent (new install, wiped RAM-disk) ⇒ due now; jitter applied on mark_ran.
 		return TRUE;
 	}
-	return $entry['next_due'] <= $now;
+	return $entry['next_due'] <= $now || pfb_schedule_recorded_ahead($entry['last_run'], $now);
 }
 
 /**
@@ -6325,6 +6328,34 @@ function pfb_schedule_state_valid(mixed $state): bool
 		}
 	}
 	return TRUE;
+}
+
+/**
+ * TRUE when a time was recorded while the clock was ahead: it is more than five minutes later than now (issue #4098). Never in the
+ * first 30 minutes after a boot: a box without a battery starts with its clock behind, until NTP sets it.
+ */
+function pfb_schedule_recorded_ahead(int $time, int $now): bool
+{
+	global $pfb;
+
+	// hrtime() counts from the boot; $pfb['uptime'] (seconds) stands in for it in the tests.
+	return $time > $now + 300 && ($pfb['uptime'] ?? hrtime(TRUE) / 1e9) >= 1800;
+}
+
+/** The state without the times recorded while the clock was ahead: they would hold back every check until that time. */
+function pfb_schedule_state_drop_future(array $state, int $now): array
+{
+	$with = ['last_successful_check' => [], 'last_completed_occurrence' => ['completion_outcome'], 'pending_occurrence' => ['pending_attempted']];
+	foreach ($state['items'] as $id => $item) {
+		foreach ($with as $time => $fields) {
+			if (pfb_schedule_recorded_ahead($item[$time] ?? 0, $now)) {
+				$item = array_diff_key($item, array_flip([$time, ...$fields]));
+			}
+		}
+		$state['items'][$id] = $item;
+	}
+	$state['items'] = array_filter($state['items']);
+	return $state;
 }
 
 function pfb_schedule_state_read(string $ledger_dir, float $timeout_s = 5.0): ?array
@@ -7664,6 +7695,7 @@ function pfblockerng_tick(
 	if (!$runtime_ready || !$cache_ready) {
 		logger(LOG_NOTICE, localize_text('Tick: scheduled feed runtime unavailable; cron selection suppressed.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 	}
+	$clock_was_ahead = $runtime_ready && pfb_schedule_state_drop_future($runtime_state, $now) !== $runtime_state;
 	// Set only when this tick backgrounds a manual pass that can still be writing logs.
 	$dispatched = FALSE;
 
@@ -7748,7 +7780,7 @@ function pfblockerng_tick(
 	// Active schedule cache and durable markers have one owner: the scheduled process.
 	// Hold both locks through Extras, feed checks, apply work, and final cache publication.
 	if ($cron_pending || $scheduled_due || $extras_due || $runtime_pending || $manifest_due
-		|| ($runtime_ready && !$cache_ready)) {
+		|| ($runtime_ready && !$cache_ready) || $clock_was_ahead) {
 		$dispatch_owner = !isset($GLOBALS['pfb_schedule_dispatch_lock'])
 			|| !is_resource($GLOBALS['pfb_schedule_dispatch_lock']);
 		$feed_pass_owner = !isset($GLOBALS['pfb_feed_pass_lock'])
@@ -7771,6 +7803,9 @@ function pfblockerng_tick(
 			try {
 				do {
 				$dcc_changed = $bl_changed = FALSE;
+				if ($clock_was_ahead && pfb_schedule_state_update(static fn (array $state): array => pfb_schedule_state_drop_future($state, $now), $state_dir)) {
+					logger(LOG_WARNING, localize_text('Tick: times recorded for scheduled checks lie in the future and were dropped.'), LOG_PREFIX_PKG_PFBLOCKERNG);
+				}
 				$runtime_model = pfb_schedule_runtime_config();
 				$runtime_state = pfb_schedule_state_read($state_dir);
 				$runtime_ready = $runtime_model !== NULL && $runtime_state !== NULL;

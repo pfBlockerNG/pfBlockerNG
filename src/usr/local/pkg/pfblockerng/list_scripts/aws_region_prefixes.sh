@@ -87,7 +87,8 @@ fi
 # fields the script uses, so memory does not grow with the size of the document or of
 # an entry; a value nested under either field is read past. An entry that is not an
 # object fails the parse, and the last good list stays. An entry whose region is not
-# a string yields an empty line, so the check below drops and counts it. The array,
+# a string, or whose prefix holds a line break or another control character, yields an
+# empty line, so the check below drops and counts it. The array,
 # field and region names are passed as jq variables, never spliced into the program.
 # jq's exit status is checked before anything is published.
 # shellcheck disable=SC2016  # $array, $field and $region are jq variables, not shell ones
@@ -101,6 +102,7 @@ if ! "${pathjq}" -nr --stream --arg array "${jqarray}" --arg field "${jqfield}" 
 			or ((.[0] | length) == 3 and (.[0][2] == "region" or .[0][2] == $field)))))
 	| if (.region | type) != "string" then ""
 	  elif $region == "" or (.region | startswith($region)) then .[$field]
+	    | if type == "string" and (explode | any(. < 32 or . == 127)) then "" else . end
 	  else empty end' "${alias}" > "${rawfile}"; then
 	echo "AWS pre-script: jq failed to parse ${alias}"
 	exit 1
