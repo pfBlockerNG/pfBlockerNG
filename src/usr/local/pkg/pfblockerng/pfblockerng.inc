@@ -21955,6 +21955,47 @@ function pfb_stop_start_unbound($type) {
 	// TRUE only after the supervisor's completion record has been validated. Pre-start,
 	// supervision, and expiry failures leave it FALSE.
 	$final = array('start_completed' => FALSE);
+
+	// issue #6261: these files have to be writable before Unbound is stopped.
+	// tempnam() can still create an empty file when the folder is full, so the write is the check.
+	// A failed write leaves the running Resolver alone and removes every file made here.
+	$outfile = @tempnam(sys_get_temp_dir(), 'pfbus');
+	$ready = $release = $command_started = $done = '';
+	$stage_files = array();
+	if (is_string($outfile) && $outfile !== '') {
+		$ready = "{$outfile}.ready";
+		$release = "{$outfile}.release";
+		$command_started = "{$outfile}.started";
+		$done = "{$outfile}.done";
+		$stage_files = array($outfile, $ready, $release, $command_started, $done);
+	}
+	$stage_ok = $stage_files !== array();
+	foreach ($stage_files as $stage_file) {
+		if (@file_put_contents($stage_file, 'x') === FALSE || @file_put_contents($stage_file, '') === FALSE) {
+			$stage_ok = FALSE;
+			break;
+		}
+	}
+	if (!$stage_ok) {
+		foreach ($stage_files as $stage_file) {
+			@unlink($stage_file);
+		}
+		$final['result'] = array('could not stage Unbound start output');
+		$final['retval'] = -1;
+		pfb_logger("\nUnbound Resolver start could not stage output; not run", 2);
+		return $final;
+	}
+	// The launcher waits until .release exists, so the probe copies must not stay.
+	@unlink($ready);
+	@unlink($release);
+	@unlink($command_started);
+	@unlink($done);
+	$drop_staged = static function () use ($stage_files): void {
+		foreach ($stage_files as $stage_file) {
+			@unlink($stage_file);
+		}
+	};
+
 	$pidfile = "{$g['varrun_path']}/unbound.pid";
 	$term_by_name = !isvalidpid($pidfile);
 	if (!$term_by_name) {
@@ -21995,6 +22036,7 @@ function pfb_stop_start_unbound($type) {
 		// outlive the pid -- add a `sockstat -46l` check here if the double-bind is ever
 		// seen with no surviving unbound process.
 		if (is_process_running('unbound')) {
+			$drop_staged();
 			$final['result'] = array('Unbound could not be stopped; Resolver not restarted');
 			$final['retval'] = PFB_UNBOUND_STOP_FAILED;
 			pfb_logger("\nUnbound still running after TERM and KILL; not starting a " .
@@ -22021,23 +22063,12 @@ function pfb_stop_start_unbound($type) {
 
 	// issue #3515: this restart only reloads the Resolver's configuration; a Resolver the admin disabled stays stopped
 	if (config_get_path('unbound') !== NULL && !config_path_enabled('unbound')) {
+		$drop_staged();
 		pfb_logger("\nThe DNS Resolver is disabled: Unbound is not started", 1);
 		return array('start_completed' => TRUE, 'retval' => 0, 'result' => array());
 	}
 
 	pfb_logger("\nStarting Unbound Resolver", 1);
-	$outfile = @tempnam(sys_get_temp_dir(), 'pfbus');
-	if ($outfile === FALSE) {
-		$final['result'] = array('could not stage Unbound start output');
-		$final['retval'] = -1;
-		pfb_logger("\nUnbound Resolver start could not stage output; not run", 2);
-		return $final;
-	}
-
-	$ready = "{$outfile}.ready";
-	$release = "{$outfile}.release";
-	$command_started = "{$outfile}.started";
-	$done = "{$outfile}.done";
 	$proc = NULL;
 	$pid = 0;
 	$group_ready = FALSE;
