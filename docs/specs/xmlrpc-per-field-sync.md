@@ -864,10 +864,13 @@ sync removes them from the receiver's rows, which go back to their own source an
 
 - **An older sender.** Its Suppression lists arrive in the IP settings, and the receiver converts each to an Exempt group and its Custom
   Source, which keeps its ID. In *Policy and lists*, a type of group that the payload does not have is one that the sender does not have,
-  so only the converted group is left of it. In *All settings (legacy)*, it joins the receiver's own groups.
+  so only the converted group is left of it. In *All settings (legacy)*, it joins the receiver's own groups. A list that the sender
+  emptied removes `User_IPv4_Whitelist` or `User_IPv6_Whitelist` there, also one that "+" on the Alerts page made, as the former lists
+  were overwritten too.
 - **Lists and global settings only (legacy)** never carried the Suppression lists, as they were IP settings. So the receiver keeps its own
   Exempt groups with their sources and leaves out those of the sender, whatever the sender's version (`pfb_sync_exempt_local()`). A
-  source that another group of the sender uses too stays one source while both nodes have the same text or address in it. Otherwise the
-  receiver's becomes a source of its own, with a number behind its name.
+  source of theirs is one with a source of the sender only when both are the same feed of the catalog, or when their address or text,
+  format, state, use of credentials, headers and scripts are all equal. Otherwise it stays a source of its own, with a number behind its
+  name where the name is taken. When the sender sends no groups of a type, the receiver keeps all its groups and sources of that type.
 - That holds for the pfSense HA sync only. The XMLRPC replication targets use `merge_installedpackages_section`, which replaces each
   section and calls no hook, so there the receiver gets the sender's Exempt groups and loses its own.

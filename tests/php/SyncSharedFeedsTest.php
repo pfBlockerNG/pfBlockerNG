@@ -317,6 +317,11 @@ final class SyncSharedFeedsTest extends TestCase
 		$deny = self::group('D', [self::ref(self::C)]);
 		$c = self::feed(self::C, 'C');
 		$d = ['D Deny_Both' => ['C' => 'https://C.example/']];
+		$download = static function (array $here, array $there, bool $two) use ($exempt): array {
+			[$mine, $sent] = [$here + self::feed(self::A, 'Mine'), $there + self::feed(self::A, 'Mine')];
+			return [[$mine], [$exempt('E', self::A)], [$sent], [self::group('D', [self::ref($sent['id'])])],
+				['D Deny_Both' => ['Mine' => $sent['url']], 'E Exempt' => [$two ? 'Mine_2' : 'Mine' => $mine['url']]]];
+		};
 		return [
 			'the sender has none'                     => [...$here, [$c], [$deny], $d + ["{$list} Exempt" => [$list => 'here']]],
 			'the sender has its own'                  => [...$here, [$c, self::typed(self::B, $list, 'there')], [$exempt($list, self::B), $deny], $d + ["{$list} Exempt" => [$list => 'here']]],
@@ -330,6 +335,14 @@ final class SyncSharedFeedsTest extends TestCase
 				['D Deny_Both' => [$list => 'here'], "{$list} Exempt" => [$list => 'here']]],
 			'a download that a Deny group uses too'   => [[$c], [$exempt('E', self::C)], [$c], [$deny], $d + ['E Exempt' => ['C' => 'https://C.example/']]],
 			'a download that the sender does not have' => [[self::feed(self::A, 'Mine')], [$exempt('E', self::A)], [$c], [$deny], $d + ['E Exempt' => ['Mine' => 'https://Mine.example/']]],
+			'that ID with another address'            => $download([], ['url' => 'https://other.example/'], TRUE),
+			'that name with another address'          => $download([], ['id' => self::B, 'url' => 'https://other.example/'], TRUE),
+			'that address with another script'        => $download(['script_pre' => 'ip_pre_mine.sh'], [], TRUE),
+			'that address with another format'        => $download(['format' => 'regex'], [], TRUE),
+			'that address with other headers'         => $download(['headers' => 'X-A: b'], [], TRUE),
+			'that address by another ID'              => $download([], ['id' => self::B], FALSE),
+			'a feed of the catalog, with its former address here' => [[self::feed(self::C, 'C', ['script_pre' => 'ip_pre_mine.sh'])], [$exempt('E', self::C)],
+				[['url' => 'https://catalog.example/'] + $c], [$deny], ['D Deny_Both' => ['C' => 'https://catalog.example/'], 'E Exempt' => ['C' => 'https://catalog.example/']]],
 			'a group of that name'                    => [[self::typed(self::A, $list, 'here')], [$exempt('D', self::A)], [$c], [$deny], $d + ['D_2 Exempt' => [$list => 'here']]],
 		];
 	}
@@ -351,6 +364,35 @@ final class SyncSharedFeedsTest extends TestCase
 		$GLOBALS['config'] = $node;
 		$this->receive(self::v4($sent_feeds, $sent_groups) + ['pfblockerngipsettings' => ['config' => [['suppression' => 'on']]]], self::LISTS);
 		$this->assertCount(count($sent_groups), config_get_path('installedpackages/pfblockernggroupsv4/config'), 'the scope with the IP settings takes the groups of the sender');
+	}
+
+	/** Two sources with the same text stay two: one is on in the group, the other off. */
+	#[TestWith(['there'])]
+	#[TestWith(['same'])]
+	public function testTwoSourcesOfAnExemptGroupNeverBecomeOne(string $sent): void
+	{
+		$GLOBALS['config'] = ['installedpackages' => self::v4([self::typed(self::A, 'X', 'same'), self::typed(self::C, 'X_2', 'same')],
+			[['action' => 'Exempt'] + self::group('E', [self::ref(self::A), ['state' => 'Disabled'] + self::ref(self::C)])])];
+		$this->receive(self::v4([self::typed(self::B, 'X', $sent)], [self::group('D', [self::ref(self::B)])]), self::LISTS);
+		$items = array_column(config_get_path('installedpackages/pfblockernggroupsv4/config'), 'item', 'aliasname')['E'];
+		$this->assertSame(['Enabled', 'Disabled'], array_column($items, 'state'));
+		$this->assertCount(2, array_unique(array_column($items, 'feed')));
+		$texts = array_column(config_get_path('installedpackages/pfblockerngfeedsv4/config'), 'text', 'id');
+		$this->assertSame(['same', 'same'], array_map(static fn(array $i): string => base64_decode($texts[$i['feed']]), $items));
+	}
+
+	/** A sender without groups of a type says nothing about them, so this node's stay, and the sources that they use. */
+	#[TestWith([[]])]
+	#[TestWith([['pfblockernggroupsv4' => '']])]
+	#[TestWith([['pfblockernggroupsv4' => []]])]
+	public function testASenderWithoutGroupsLeavesThoseHere(array $sent): void
+	{
+		foreach ([[], [['action' => 'Exempt'] + self::group('E', [self::ref(self::A)])]] as $exempt) {
+			$GLOBALS['config'] = ['installedpackages' => self::v4([self::typed(self::A, 'E', 'here'), self::feed(self::C, 'C')], [self::group('D', [self::ref(self::C)]), ...$exempt])];
+			$stored = $GLOBALS['config'];
+			$this->receive(['pfblockerngfeedsv4' => ['config' => [self::feed(self::B, 'Other')]]] + $sent, self::LISTS);
+			$this->assertSame($stored, $GLOBALS['config'], count($exempt) . ' Exempt groups here');
+		}
 	}
 
 	public function testAFeedWithoutAnIdOrANameIsNoSourceOfAnExemptGroup(): void

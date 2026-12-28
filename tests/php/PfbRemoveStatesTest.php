@@ -568,6 +568,7 @@ final class PfbRemoveStatesTest extends TestCase
 
 	/** A Custom Source counts as the settings have it, whether an Update has parsed it or not. */
 	#[TestWith(['ipv4', "# mine\r\n198.51.100.9 # office\r\n", '198.51.100.9', '198.51.100.10'])]
+	#[TestWith(['ipv4', "198.51.100.9\u{A0}# office", '198.51.100.9', '198.51.100.10'])]
 	#[TestWith(['ipv4', '198.51.100.0/25', '198.51.100.9', '198.51.100.200'])]
 	#[TestWith(['ipv4', '198.51.100.7-198.51.100.9', '198.51.100.9', '198.51.100.10'])]
 	#[TestWith(['ipv6', '3fff:0:0:1::1-3fff:0:0:1::9', '3fff:0:0:1::9', '3fff:0:0:1::a'])]

@@ -314,6 +314,7 @@ final class ExemptConvertTest extends TestCase
 	/** The scope with all settings mirrors the sender: a list that it emptied, of an earlier version or a stored '' of this one, exempts nothing here any more. */
 	#[TestWith([[]])]
 	#[TestWith([['pfblockerngfeedsv4' => '', 'pfblockernggroupsv4' => '']])]
+	#[TestWith([['pfblockerngfeedsv4' => [], 'pfblockernggroupsv4' => []]])]
 	public function testAListThatTheSenderEmptiedGoes(array $sections): void
 	{
 		config_set_path(self::FEEDS['ipv4'], [self::typed('Mine')]);
