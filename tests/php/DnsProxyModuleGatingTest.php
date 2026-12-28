@@ -835,6 +835,38 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame("dnsbl_cache stage\n", file_get_contents("{$this->tmp}/stage.log"), 'staged, and not removed again');
 	}
 
+	/** With pfB-DNS on, both unbound.conf and config.xml name the observer. That is no conf that could not be saved: DNSBL goes off as usual. */
+	public function testDnsblGoesOffWhileTheResolverRunsTheObserver(): void
+	{
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		foreach (self::OBSERVER_KEYS as $key => $value) {
+			config_set_path("unbound/{$key}", $value);
+		}
+		$this->writeUnboundConf(self::CONF_WITH_OBSERVER);
+		pfb_global();
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
+			'script' => '/bin/true', 'dnsbl_file' => "{$this->tmp}/pfb_dnsbl", 'dnsbl_unlock' => "{$this->tmp}/dnsbl_unlock",
+			'dnsbl_cache' => "{$this->tmp}/pfb_py_cache.sqlite", 'dnsbl_python_unmount' => TRUE, 'reuse_dnsbl' => '', 'save' => TRUE,
+			'install' => FALSE, 'dnsbl' => PfbToggle::Off,
+		]);
+		// Up, except while the pass restarts it
+		$GLOBALS['pfb_test_process_running']['unbound'] = static fn (): bool
+			=> !in_array('pfb_stop_start_unbound', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE);
+
+		try {
+			pfb_update_unbound('disabled', TRUE, FALSE);
+		} finally {
+			unset($GLOBALS['pfb_test_process_running']['unbound']);
+		}
+
+		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString('Starting Unbound Resolver', $log, 'the Resolver is restarted');
+		$this->assertStringContainsString('DNSBL is disabled', $log);
+		$this->assertStringNotContainsString('not switched off yet', $log . @file_get_contents($GLOBALS['pfb']['errlog']));
+		$this->assertArrayNotHasKey('dnsbl_python_unmount', $GLOBALS['pfb'], 'an unmount that was asked for is done');
+	}
+
 	/** With pfB-DNS on, a patch that cannot be written asks for no restart: that would stop a running Resolver at every Update. */
 	public function testAPatchForTheObserverThatCannotBeWrittenIsNoChange(): void
 	{

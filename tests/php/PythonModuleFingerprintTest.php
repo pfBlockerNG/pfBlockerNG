@@ -65,6 +65,7 @@ final class PythonModuleFingerprintTest extends TestCase
 		chmod("{$this->tmp}/mounted_grep", 0755);
 		$GLOBALS['pfb']['grep'] = "{$this->tmp}/mounted_grep";
 		$this->seedConfig();
+		config_set_path('unbound/enable', '');	// a Resolver that is off has nothing to restart
 	}
 
 	protected function tearDown(): void

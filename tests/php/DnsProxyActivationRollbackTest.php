@@ -1608,6 +1608,33 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertCount(1, $this->notices());
 	}
 
+	/** A rollback that finds the Resolver off keeps DNSBL ready for its next start, as an Update does (issue #6207), and starts nothing. */
+	#[DataProvider('dnsblStates')]
+	public function testARollbackWithTheResolverOffKeepsTheModuleReady(bool $dnsbl): void
+	{
+		// Given an activation whose proxy did not become ready, and the Resolver disabled meanwhile
+		$this->activate($dnsbl);
+		$this->proxyStartFails();
+		$this->disableTheResolver();
+		$GLOBALS['pfb']['script'] = "{$this->tmp}/stage.sh";
+		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->tmp}/stage.log") . "\n");
+		chmod($GLOBALS['pfb']['script'], 0755);
+		$before = $this->startAttempts();
+
+		// When it is rolled back
+		$this->assertTrue(pfb_dns_proxy_roll_back());
+
+		// Then the module is named and its files stay with DNSBL on; with DNSBL off nothing is named and they go
+		$this->assertSame('', $this->toggleStored(), 'pfB-DNS is off');
+		$this->assertSame($dnsbl ? 'pfb_unbound' : '', config_get_path('unbound/python_script'));
+		$this->assertSame($dnsbl, config_path_enabled('unbound', 'python'));
+		$this->assertSame($dnsbl, str_contains((string) file_get_contents("{$this->tmp}/unbound.conf"), 'python-script: pfb_unbound.py'));
+		$this->assertSame(!$dnsbl, str_contains((string) file_get_contents("{$this->tmp}/stage.log"), 'teardown'));
+		$this->assertFalse(config_path_enabled('unbound'), 'the Resolver stays disabled');
+		$this->assertSame($before, $this->startAttempts(), 'and nothing starts it');
+		$this->assertSame([], pfb_sync_status_list_open($GLOBALS['pfb']['dbdir'], 'dnsbl'), 'a Resolver that is off is no DNSBL problem');
+	}
+
 	/** @return array<string,array{bool}> */
 	public static function dnsblStates(): array
 	{

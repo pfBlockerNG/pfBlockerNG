@@ -484,18 +484,57 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 	}
 
 	/**
-	 * The contract belongs to Python mode: with the resolver not wired to pfb_unbound.py
-	 * the manifest is not its blocklist source, so its absence dispatches nothing.
+	 * issue #6207: DNSBL and the Resolver are on and the Resolver's settings do not name the module, so nothing is blocked.
+	 * Every file is there. An Update writes the setting again; one that does not help is repeated once an hour.
 	 */
-	public function testMissingManifestIsIgnoredWhenPythonModeIsNotLive(): void
+	#[\PHPUnit\Framework\Attributes\DataProvider('lostScripts')]
+	public function testAModuleThatTheResolverDoesNotNameStartsAnUpdate(array $python): void
 	{
-		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_script' => ''];
+		$this->tick();
+		$this->assertSame(0, $this->feedRuns, 'before: nothing is due');
+		$GLOBALS['config']['unbound'] = ['enable' => ''] + $python;
+
+		$this->tick();
+		$this->assertSame(1, $this->feedRuns);
+		$this->assertSame([TRUE], $this->feedArguments, 'the scheduled run is told why');
+
+		$this->tick();
+		$this->assertSame(1, $this->feedRuns, 'not again at once');
+	}
+
+	/** @return array<string,array{array<string,string>}> */
+	public static function lostScripts(): array
+	{
+		return [
+			'nothing is named'                    => [['python_order' => '', 'python_script' => '']],
+			'the settings were never there'       => [[]],
+			'Python is off'                       => [['python_script' => 'pfb_unbound']],
+			'Python is off, another name is left' => [['python_script' => 'mine']],
+			'Python is on without a name'         => [['python' => '', 'python_script' => '']],
+			'the observer, and pfB-DNS is off'    => [['python' => '', 'python_script' => 'pfb_upstream_observer']],
+		];
+	}
+
+	/** An Update would not change these: the Resolver is off, or it runs a script of the administrator's own. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('scriptsThatStay')]
+	public function testNoUpdateIsStartedForAScriptThatStays(array $unbound): void
+	{
+		$GLOBALS['config']['unbound'] = $unbound;
+		$GLOBALS['pfb']['unbound_state'] = isset($unbound['enable']) ? PfbToggle::On : PfbToggle::Off;
 		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
 
 		$this->tick();
 
-		$this->assertSame(0, $this->feedRuns,
-			'without the Python integration live there is no manifest contract to repair');
+		$this->assertSame(0, $this->feedRuns);
+	}
+
+	/** @return array<string,array{array<string,string>}> */
+	public static function scriptsThatStay(): array
+	{
+		return [
+			'the Resolver is off'     => [['python_script' => '']],
+			"the administrator's own" => [['enable' => '', 'python' => '', 'python_script' => 'mine']],
+		];
 	}
 
 	/**
