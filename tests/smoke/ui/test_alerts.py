@@ -12,7 +12,7 @@ JS would send (mirroring ``test_log.py``'s manual-POST pattern).
 What this file establishes -- the same oracle discipline as ``test_functional.py``:
 the behavioral oracle is the box's EFFECTIVE state, never the HTTP response body;
 the response may prove only authenticated rendering and reachability. For the
-config-store actions (whitelist / TLD-exclusion / IP suppression) that is the
+config-store actions (whitelist / TLD-exclusion / Exempt IP) that is the
 ``config.xml`` node the handler writes (read via :func:`helpers.config_get`,
 base64-decoded -- these are pfBlockerNG textarea fields). For the marquee
 Lock/Unlock action -- whose store is the set of temporary unlocks Core holds and
@@ -56,8 +56,6 @@ ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 # config.xml nodes the alerts handlers write (all base64 textarea fields).
 CFG_WHITELIST = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
 CFG_TLD_WILDCARD_EXCLUSION = "installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard_exclusion"
-CFG_V4SUPPRESSION = "installedpackages/pfblockerngipsettings/config/0/v4suppression"
-CFG_V6SUPPRESSION = "installedpackages/pfblockerngipsettings/config/0/v6suppression"
 
 # The dynamic per-row IPv4 alias list the alerts `$clists['ipwhitelist4']`
 # collection reads Permit aliases from (alerts.php:170-251).
@@ -68,7 +66,7 @@ GROUPS_OF = {"v4": CFG_IPV4_GROUPS, "v6": helpers.CFG_IP_V6_GROUPS, "dnsbl": hel
 # CIDR) -- see _ip_unlock_hosts() below. Named in assertion messages.
 IP_UNLOCK_STORE = "Core's temporary IP unlocks"
 
-# Issue #4706, #4770: a suppression or a Permit entry is a setting. The Alerts page stores it, marks it pending (the
+# Issue #4706, #4770: an Exempt or a Permit entry is a setting. The Alerts page stores it, marks it pending (the
 # marker below, which the pending-changes banner reads) and says the next Update applies it; it changes no pf table.
 PENDING_MARKER = "/usr/local/etc/pfb_pending_changes"
 NEXT_UPDATE = "It takes effect at the next Update."
@@ -127,10 +125,10 @@ def _post_action(webui: WebUI, data: dict[str, str], *, timeout: float = 300.0) 
     )
 
 
-def _suppression_entries(vm: helpers.SmokeVM, cfg_path: str) -> set[str]:
+def _list_entries(vm: helpers.SmokeVM, cfg_path: str) -> set[str]:
     """Return the ENTRY TOKENS of a pfBlockerNG textarea config node.
 
-    The alerts handlers store the whitelist / TLD-exclusion / IP-suppression lists
+    The alerts handlers store the whitelist / TLD-exclusion lists
     base64-encoded (``base64_encode`` in the handler; ``pfb_text_area_decode``
     base64-decodes on read), one entry per CRLF line as ``<token> [# comment]``. The
     handler keys its in-memory store by the FIRST whitespace-delimited token of each
@@ -383,9 +381,7 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
     original = helpers.config_get(vm, CFG_WHITELIST)
     try:
         # BEFORE: the unique domain is not in the whitelist.
-        assert domain not in _suppression_entries(vm, CFG_WHITELIST), (
-            f"{domain} already in the DNSBL Whitelist before the add"
-        )
+        assert domain not in _list_entries(vm, CFG_WHITELIST), f"{domain} already in the DNSBL Whitelist before the add"
 
         # ADD: addwhitelistdom into the DNSBL Whitelist (dnsbl_exclude false). 'table'
         # is PFB_FILTER_WORD and only checked non-empty for this branch.
@@ -401,7 +397,7 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
         )
         assert not looks_like_login_page(resp.text), "addwhitelistdom POST returned the login form (session lost)"
         assert "Alert Settings" in resp.text, "addwhitelistdom redirect did not render the Alerts page"
-        entries_after_add = _suppression_entries(vm, CFG_WHITELIST)
+        entries_after_add = _list_entries(vm, CFG_WHITELIST)
         assert domain in entries_after_add, (
             f"{domain} not written to the DNSBL whitelist config node after addwhitelistdom"
         )
@@ -421,7 +417,7 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
             },
         )
         assert not looks_like_login_page(resp.text), "wildcard-after-exact POST returned the login form"
-        entries_after_wildcard = _suppression_entries(vm, CFG_WHITELIST)
+        entries_after_wildcard = _list_entries(vm, CFG_WHITELIST)
         assert f".{domain}" in entries_after_wildcard, (
             f".{domain} not written when exact apex was already listed (issue #3198)"
         )
@@ -430,7 +426,7 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
         # RESTORE via entry_delete=delete_domain (reverse transition + entry_delete coverage).
         resp = _post_action(webui, {"entry_delete": "delete_domain", "domain": domain, "table": "DNSBL"})
         assert not looks_like_login_page(resp.text), "entry_delete POST returned the login form (session lost)"
-        entries_after_delete = _suppression_entries(vm, CFG_WHITELIST)
+        entries_after_delete = _list_entries(vm, CFG_WHITELIST)
         assert domain not in entries_after_delete, (
             f"{domain} still in the DNSBL Whitelist after entry_delete=delete_domain"
         )
@@ -451,13 +447,13 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
             },
         )
         assert not looks_like_login_page(resp.text), "wildcard whitelist POST returned the login form"
-        assert f".{domain}" in _suppression_entries(vm, CFG_WHITELIST), (
+        assert f".{domain}" in _list_entries(vm, CFG_WHITELIST), (
             f".{domain} not written to the DNSBL Whitelist after wildcard add"
         )
 
         resp = _post_action(webui, {"entry_delete": "delete_domainwildcard", "domain": domain, "table": "DNSBL"})
         assert not looks_like_login_page(resp.text), "wildcard whitelist delete returned the login form"
-        assert f".{domain}" not in _suppression_entries(vm, CFG_WHITELIST), (
+        assert f".{domain}" not in _list_entries(vm, CFG_WHITELIST), (
             f".{domain} still in the DNSBL Whitelist after entry_delete=delete_domainwildcard"
         )
     finally:
@@ -486,7 +482,7 @@ def test_addwhitelistdom_exclude_writes_tld_exclusion_and_entry_delete_removes_i
     original = helpers.config_get(vm, CFG_TLD_WILDCARD_EXCLUSION)
     try:
         # BEFORE: not in the TLD Exclusion list.
-        assert domain not in _suppression_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
+        assert domain not in _list_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
             f"{domain} already in the TLD Exclusion list before the add"
         )
 
@@ -502,14 +498,14 @@ def test_addwhitelistdom_exclude_writes_tld_exclusion_and_entry_delete_removes_i
             },
         )
         assert not looks_like_login_page(resp.text), "addwhitelistdom (exclude) POST returned the login form"
-        assert domain in _suppression_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
+        assert domain in _list_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
             f"{domain} not written to the TLD Exclusion config node after addwhitelistdom exclude=true"
         )
 
         # RESTORE via entry_delete=delete_exclusion (reverse + delete_exclusion coverage).
         resp = _post_action(webui, {"entry_delete": "delete_exclusion", "domain": domain, "table": "DNSBL"})
         assert not looks_like_login_page(resp.text), "entry_delete (exclusion) POST returned the login form"
-        assert domain not in _suppression_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
+        assert domain not in _list_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), (
             f"{domain} still in the TLD Exclusion list after entry_delete=delete_exclusion"
         )
     finally:
@@ -522,8 +518,8 @@ def test_addwhitelistdom_exclude_writes_tld_exclusion_and_entry_delete_removes_i
 
 
 # --------------------------------------------------------------------------- #
-# addsuppress (alerts.php addsuppress branch): add the EXACT host (v4 or v6) to
-# the correct-family Suppression customlist. A suppression is a setting (issue
+# addexempt (alerts.php addexempt branch): add the EXACT host (v4 or v6) to
+# the correct-family Exempt Custom Source. An Exempt entry is a setting (issue
 # #4770): the page changes no pf table, and the next Update carves the host out
 # of whichever entry blocks it (tests/smoke/test_smoke_suppression.py covers
 # that carve). Validator: a valid IP (either family) + a non-empty table word,
@@ -536,21 +532,21 @@ def test_addwhitelistdom_exclude_writes_tld_exclusion_and_entry_delete_removes_i
 
 
 @pytest.mark.ui_render
-def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exact_host(
+def test_alerts_invalid_actions_leave_state_unchanged_and_addexempt_writes_exact_host(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
     """Reject hostile action values, then add the EXACT host (never a network line).
 
     Branch coverage for strict Alerts action dispatch and the any-mask/v4+v6
-    suppression validator, with config, pf, and IP unlock state as oracles:
+    Exempt validator, with config, pf, and IP unlock state as oracles:
 
     * REJECT first (proves the node's before-value): an invalid IPv4 makes the
       handler exit before any write -- the node is UNCHANGED.
     * REJECT a hostile valid-word action: ``ip_remove=ip_white`` with a valid
       IP/table must not reach another action seam or change any effective state.
     * ACCEPT with no live table match: a valid IPv4 against a table with no
-      matching entry still writes the ``ip/32`` line -- the retired mechanism's
+      matching entry still writes the host -- the retired mechanism's
       "blocked by a CIDR other than /24" refusal is gone, and the ADR-53
       rework always writes the EXACT host (never the old ``{ip}/24`` network
       line the pre-rework code wrote for its cidr=24 choice).
@@ -561,19 +557,18 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
     vm = smoke_vm
     # A documentation-range (RFC 5737) IPv4.
     valid_ip = "198.51.100.7"
-    host_entry = f"{valid_ip}/32"
+    host_entry = valid_ip
     table = "pfBlockerNGsmoke"
-    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
     try:
         # REJECT: an invalid IPv4 -> handler exits, no write. This also pins the
         # before-state of the config node (the host entry must be absent).
-        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
-            f"{host_entry} already in v4suppression before the test"
+        assert host_entry not in helpers.exempt_entries(vm, "v4"), (
+            f"{host_entry} already in the Exempt list before the test"
         )
-        resp = _post_action(webui, {"addsuppress": "true", "ip": "999.999.999.999", "table": table})
-        assert not looks_like_login_page(resp.text), "addsuppress (invalid) POST returned the login form"
-        assert helpers.config_get(vm, CFG_V4SUPPRESSION) == original, (
-            "v4suppression config node changed after a REJECTED (invalid IP) addsuppress POST"
+        resp = _post_action(webui, {"addexempt": "true", "ip": "999.999.999.999", "table": table})
+        assert not looks_like_login_page(resp.text), "addexempt (invalid) POST returned the login form"
+        assert helpers.exempt_entries(vm, "v4") == set(), (
+            "the Exempt list changed after a REJECTED (invalid IP) addexempt POST"
         )
 
         # REJECT: a valid IP/table paired with another action word must stay
@@ -630,26 +625,21 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
 
         # ACCEPT: a valid IPv4 against a table with no live match -> still writes
         # the exact host (no mask choice exists any more; no refusal either).
-        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": table})
-        assert not looks_like_login_page(resp.text), "addsuppress (valid, no live match) POST returned the login form"
-        assert host_entry in _suppression_entries(vm, CFG_V4SUPPRESSION), (
-            f"{host_entry} not written to v4suppression after a valid addsuppress POST"
+        resp = _post_action(webui, {"addexempt": "true", "ip": valid_ip, "table": table})
+        assert not looks_like_login_page(resp.text), "addexempt (valid, no live match) POST returned the login form"
+        assert host_entry in helpers.exempt_entries(vm, "v4"), (
+            f"{host_entry} not written to the Exempt list after a valid addexempt POST"
         )
     finally:
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         helpers.reset(vm)
 
 
-def test_addsuppress_v4_stores_the_host_for_the_next_update_and_leaves_the_table(
+def test_addexempt_v4_stores_the_host_for_the_next_update_and_leaves_the_table(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The "+" stores the host's suppression for the next Update and changes no pf table (issue #4770).
+    """The "+" stores the host's Exempt entry for the next Update and changes no pf table (issue #4770).
 
     True multi-step transition (before/after rule): a local IPv4 feed lists an
     RFC 2544 benchmarking ``/16`` (``198.18.0.0/16``) plus a separate sibling
@@ -658,24 +648,23 @@ def test_addsuppress_v4_stores_the_host_for_the_next_update_and_leaves_the_table
     * SETUP: inject the feed as a Deny alias; a force IP update settles it.
     * BEFORE: the target host AND the sibling both match the live pf table
       (``pfctl -T test``); the target's exact-host entry is absent from
-      ``v4suppression``; nothing is pending.
-    * WHEN: the "+" (``addsuppress``) is driven for the target host only.
-    * THEN: ``v4suppression`` gained the EXACT ``ip/32`` host line, the change
+      the Exempt list; nothing is pending.
+    * WHEN: the "+" (``addexempt``) is driven for the target host only.
+    * THEN: the Exempt list gained the EXACT host, the change
       is pending, and the page says the next Update applies it; the live table
       still blocks the target and the sibling.
 
     Teardown drops the injected list + derived pf state (``helpers.reset``),
-    the pending marker, and restores ``v4suppression`` to its original value.
+    the pending marker, and removes the Exempt group.
     """
     vm = smoke_vm
     target = "198.18.5.9"  # inside 198.18.0.0/16
     sibling = "198.19.50.5"  # a SEPARATE feed entry, RFC 2544 space, outside the /16 hole
-    host_entry = f"{target}/32"
+    host_entry = target
 
     feed_url = helpers.write_local_feed(vm, "ui_punch4.txt", f"198.18.0.0/16\n{sibling}\n")
     spec = helpers.IpCase(aliasname="uipunch4", feed_url=feed_url, header="uipunch4")
     table = spec.alias
-    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
 
     helpers.inject(vm, spec)
     helpers.reload(vm, "updateip")
@@ -686,72 +675,66 @@ def test_addsuppress_v4_stores_the_host_for_the_next_update_and_leaves_the_table
         members = helpers.pfctl_table_members(vm, table)
         assert members, f"pf table {table} never populated after the settling update"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert matched, f"{target} expected to match pf table {table} before suppression; pfctl said: {raw!r}"
+        assert matched, f"{target} expected to match pf table {table} before the exemption; pfctl said: {raw!r}"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, sibling)
-        assert matched, f"{sibling} expected to match pf table {table} before suppression; pfctl said: {raw!r}"
-        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
-            f"{host_entry} already in v4suppression before the test"
+        assert matched, f"{sibling} expected to match pf table {table} before the exemption; pfctl said: {raw!r}"
+        assert host_entry not in helpers.exempt_entries(vm, "v4"), (
+            f"{host_entry} already in the Exempt list before the test"
         )
 
         _clear_pending(vm)
 
         # WHEN: drive the "+" for the target host against the containing-/16 table.
-        resp = _post_action(webui, {"addsuppress": "true", "ip": target, "table": table})
-        assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
+        resp = _post_action(webui, {"addexempt": "true", "ip": target, "table": table})
+        assert not looks_like_login_page(resp.text), "addexempt POST returned the login form (session lost)"
 
-        # THEN: v4suppression gained the EXACT host, pending for the next Update ...
-        assert host_entry in _suppression_entries(vm, CFG_V4SUPPRESSION), (
-            f"{host_entry} not written to v4suppression after addsuppress"
+        # THEN: the Exempt list gained the EXACT host, pending for the next Update ...
+        assert host_entry in helpers.exempt_entries(vm, "v4"), (
+            f"{host_entry} not written to the Exempt list after addexempt"
         )
-        assert _pending(vm), f"addsuppress did not mark the change pending ({PENDING_MARKER} absent)"
-        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after addsuppress"
+        assert _pending(vm), f"addexempt did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after addexempt"
         # ... and the page changed no table: both addresses still match it.
         for address in (target, sibling):
             matched, raw = helpers.pfctl_table_test_raw(vm, table, address)
             assert matched, (
-                f"{address} no longer matches pf table {table} after addsuppress -- the page changed the "
+                f"{address} no longer matches pf table {table} after addexempt -- the page changed the "
                 f"live table, which only the next Update may do; pfctl said: {raw!r}"
             )
     finally:
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
-def test_deny_config_write_operator_suppress_saves_nothing_and_keeps_the_unlock(
+def test_deny_config_write_operator_exempt_saves_nothing_and_keeps_the_unlock(
     smoke_vm: helpers.SmokeVM,
     deployed_vm: helpers.SmokeVM,
     webgui_protocol: str,
 ) -> None:
-    """A Suppress that config.xml refuses is reported as not saved and changes nothing.
+    """An Exempt that config.xml refuses is reported as not saved and changes nothing.
 
     * GIVEN: a Deny table whose ``/16`` blocks the target host, a temporary unlock of
       the host held by Core, and a webConfigurator user holding the pfBlockerNG
       privilege plus "User - Config: Deny Config Write" (``user-config-readonly``), so
       pfSense's ``write_config()`` refuses their saves.
-    * WHEN: that user drives the "+" (``addsuppress``) for the host.
+    * WHEN: that user drives the "+" (``addexempt``) for the host.
     * THEN: the page says nothing was saved and not that the next Update applies it,
-      ``v4suppression`` holds no entry for the host, nothing is pending, and Core
-      still holds the host's temporary unlock (a refused Suppress ends no unlock).
+      the Exempt list holds no entry for the host, nothing is pending, and Core
+      still holds the host's temporary unlock (a refused Exempt ends no unlock).
 
     Failability: dropping the write check brings back the "next Update" message and
     the pending marker, and ends the unlock as exempt -> each assertion fails.
     """
     vm = smoke_vm
     target = "198.18.7.9"
-    host_entry = f"{target}/32"
+    host_entry = target
     username = f"pfbro{uuid.uuid4().hex[:10]}"
     password = uuid.uuid4().hex
 
     feed_url = helpers.write_local_feed(vm, "ui_punch_ro.txt", "198.18.0.0/16\n")
     spec = helpers.IpCase(aliasname="uipunchro", feed_url=feed_url, header="uipunchro")
     table = spec.alias
-    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
     orig_nextuid = helpers.config_get(vm, "system/nextuid")
 
     helpers.inject(vm, spec)
@@ -759,7 +742,7 @@ def test_deny_config_write_operator_suppress_saves_nothing_and_keeps_the_unlock(
     helpers.apply_filter_sync(vm)
     user_created = False
     try:
-        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), f"{host_entry} already suppressed"
+        assert host_entry not in helpers.exempt_entries(vm, "v4"), f"{host_entry} already exempt"
         helpers.await_core_idle(vm)
         helpers.set_ip_unlocks(vm, {target: table})
         assert _ip_unlock_hosts(vm).get(target) == table, f"setup: Core does not hold the unlock of {target}"
@@ -778,28 +761,23 @@ def test_deny_config_write_operator_suppress_saves_nothing_and_keeps_the_unlock(
         )
         scoped.login()
 
-        resp = _post_action(scoped, {"addsuppress": "true", "ip": target, "table": table})
-        assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
+        resp = _post_action(scoped, {"addexempt": "true", "ip": target, "table": table})
+        assert not looks_like_login_page(resp.text), "addexempt POST returned the login form (session lost)"
         assert "nothing was saved" in resp.text, (
-            "the refused Suppress did not say that nothing was saved (did the handler run?)"
+            "the refused Exempt did not say that nothing was saved (did the handler run?)"
         )
-        assert NEXT_UPDATE not in resp.text, "the refused Suppress was announced for the next Update"
-        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
-            f"{host_entry} reached v4suppression although the write was refused"
+        assert NEXT_UPDATE not in resp.text, "the refused Exempt was announced for the next Update"
+        assert host_entry not in helpers.exempt_entries(vm, "v4"), (
+            f"{host_entry} reached the Exempt list although the write was refused"
         )
-        assert not _pending(vm), f"the refused Suppress marked a change pending ({PENDING_MARKER} exists)"
+        assert not _pending(vm), f"the refused Exempt marked a change pending ({PENDING_MARKER} exists)"
         assert _ip_unlock_hosts(vm).get(target) == table, (
-            f"the refused Suppress ended the temporary unlock of {target} ({IP_UNLOCK_STORE}: {_ip_unlock_hosts(vm)})"
+            f"the refused Exempt ended the temporary unlock of {target} ({IP_UNLOCK_STORE}: {_ip_unlock_hosts(vm)})"
         )
     finally:
         if user_created:
             _delete_scoped_user(vm, username, orig_nextuid)
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
@@ -910,28 +888,25 @@ def test_deny_config_write_operator_dnsbl_unlock_is_refused(
             helpers.set_dnsbl_unlocks(vm, held)
 
 
-def test_addsuppress_v6_stores_the_host_for_the_next_update_and_leaves_the_table(
+def test_addexempt_v6_stores_the_host_for_the_next_update_and_leaves_the_table(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The "+" stores a v6 host's suppression for the next Update and changes no pf table (issue #4770).
+    """The "+" stores a v6 host's Exempt entry for the next Update and changes no pf table (issue #4770).
 
-    Same multi-step shape as the v4 case above, over the ``v6suppression``
-    node: an RFC 3849 documentation ``/64`` (``2001:db8:18:1::/64``) feed plus a
-    sibling entry in a SEPARATE ``/64``. BEFORE both addresses match the live
-    table and nothing is pending; the "+" stores the exact ``ip/128`` host line
-    in ``v6suppression``, marks it pending and says the next Update applies it,
-    while both addresses still match the table. Teardown mirrors the v4 case.
+    Same multi-step shape as the v4 case above, over the IPv6 Exempt list: a feed
+    with a documentation ``/64`` (``2001:db8:18:1::/64``) plus a sibling entry in a
+    SEPARATE ``/64``. The "+" stores the exact host, marks it pending and says that
+    the next Update applies it, while both addresses still match the live table.
     """
     vm = smoke_vm
     target = "2001:db8:18:1::42"  # inside 2001:db8:18:1::/64
     sibling = "2001:db8:18:2::9"  # a SEPARATE feed entry, a different /64, outside the hole
-    host_entry = f"{target}/128"
+    host_entry = target
 
     feed_url = helpers.write_local_feed(vm, "ui_punch6.txt", f"2001:db8:18:1::/64\n{sibling}\n")
     spec = helpers.IpCase(aliasname="uipunch6", feed_url=feed_url, header="uipunch6", family="v6")
     table = spec.alias
-    original = helpers.config_get(vm, CFG_V6SUPPRESSION)
 
     helpers.inject(vm, spec)
     helpers.reload(vm, "updateip")
@@ -940,55 +915,50 @@ def test_addsuppress_v6_stores_the_host_for_the_next_update_and_leaves_the_table
         members = helpers.pfctl_table_members(vm, table)
         assert members, f"pf table {table} never populated after the settling update"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert matched, f"{target} expected to match pf table {table} before suppression; pfctl said: {raw!r}"
+        assert matched, f"{target} expected to match pf table {table} before the exemption; pfctl said: {raw!r}"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, sibling)
-        assert matched, f"{sibling} expected to match pf table {table} before suppression; pfctl said: {raw!r}"
-        assert host_entry not in _suppression_entries(vm, CFG_V6SUPPRESSION), (
-            f"{host_entry} already in v6suppression before the test"
+        assert matched, f"{sibling} expected to match pf table {table} before the exemption; pfctl said: {raw!r}"
+        assert host_entry not in helpers.exempt_entries(vm, "v6"), (
+            f"{host_entry} already in the Exempt list before the test"
         )
 
         _clear_pending(vm)
 
-        resp = _post_action(webui, {"addsuppress": "true", "ip": target, "table": table})
-        assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
+        resp = _post_action(webui, {"addexempt": "true", "ip": target, "table": table})
+        assert not looks_like_login_page(resp.text), "addexempt POST returned the login form (session lost)"
 
-        assert host_entry in _suppression_entries(vm, CFG_V6SUPPRESSION), (
-            f"{host_entry} not written to v6suppression after addsuppress"
+        assert host_entry in helpers.exempt_entries(vm, "v6"), (
+            f"{host_entry} not written to the Exempt list after addexempt"
         )
-        assert _pending(vm), f"addsuppress did not mark the change pending ({PENDING_MARKER} absent)"
-        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after addsuppress"
+        assert _pending(vm), f"addexempt did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after addexempt"
         for address in (target, sibling):
             matched, raw = helpers.pfctl_table_test_raw(vm, table, address)
             assert matched, (
-                f"{address} no longer matches pf table {table} after addsuppress -- the page changed the "
+                f"{address} no longer matches pf table {table} after addexempt -- the page changed the "
                 f"live table, which only the next Update may do; pfctl said: {raw!r}"
             )
     finally:
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V6SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v6suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
-def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
+def test_addexempt_v4_already_covered_by_broader_entry_skips_duplicate(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
     """The "+" recognises a host already covered by a BROADER manual entry (ADR-53 review H6).
 
-    Before this fix, the addsuppress dedup only matched an EXACT host_line --
+    Before this fix, the addexempt dedup only matched an EXACT host_line --
     a host already covered by a wider existing entry (e.g. a /20 added earlier
     by hand) still got its own redundant '/32' appended. Given a broader
-    v4suppression entry already covering the target (seeded directly, as a
+    an Exempt entry already covering the target (seeded directly, as a
     prior manual "+"/edit would leave it -- NOT the exact host, so an
     exact-match-only dedup would miss it): clicking "+" must (1) leave
-    v4suppression WITHOUT a new exact host_line for the target -- only the
-    pre-existing broader entry remains; (2) surface the "already covered by an
-    existing ... Suppression entry" savemsg.
+    the Exempt list WITHOUT a new exact host_line for the target -- only the
+    pre-existing broader entry remains; (2) say which
+    entry exempts the target already.
     """
     vm = smoke_vm
     target = "198.18.9.20"  # inside the broader /20 below
@@ -998,72 +968,95 @@ def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
     feed_url = helpers.write_local_feed(vm, "ui_punch4_covered.txt", f"198.18.0.0/16\n{sibling}\n")
     spec = helpers.IpCase(aliasname="uipunch4cov", feed_url=feed_url, header="uipunch4cov")
     table = spec.alias
-    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
 
     helpers.inject(vm, spec)
     helpers.reload(vm, "updateip")
     helpers.apply_filter_sync(vm)
     try:
-        # GIVEN: a broader manual suppression entry already covers the target
+        # GIVEN: a broader manual Exempt entry already covers the target
         # -- seeded directly via config (mirroring a prior manual "+"/edit),
         # NOT the exact host, so an exact-match-only dedup would miss it.
-        broader_b64 = base64.b64encode(f"{broader_entry}\r\n".encode()).decode()
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{broader_b64}');\n"
-            "write_config('pfBlockerNG smoke: seed broader v4suppression entry');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm, v4=[broader_entry])
 
         # BEFORE: the target still matches the live table (the broader
-        # suppression entry is config-only: no Update ran since it was seeded).
+        # Exempt entry is config-only: no Update ran since it was seeded).
         members = helpers.pfctl_table_members(vm, table)
         assert members, f"pf table {table} never populated after the settling update"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
         assert matched, (
-            f"{target} expected to match pf table {table} before the covered-host addsuppress; pfctl said: {raw!r}"
+            f"{target} expected to match pf table {table} before the covered-host addexempt; pfctl said: {raw!r}"
         )
 
         # WHEN: click "+" on the target -- already covered by the broader /20.
-        resp = _post_action(webui, {"addsuppress": "true", "ip": target, "table": table})
-        assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
+        resp = _post_action(webui, {"addexempt": "true", "ip": target, "table": table})
+        assert not looks_like_login_page(resp.text), "addexempt POST returned the login form (session lost)"
 
         # THEN: no redundant exact-host entry was appended -- only the
-        # pre-existing broader entry remains in v4suppression.
-        entries = _suppression_entries(vm, CFG_V4SUPPRESSION)
+        # pre-existing broader entry remains in the Exempt list.
+        entries = helpers.exempt_entries(vm, "v4")
         assert entries == {broader_entry}, (
-            f"expected v4suppression to still hold ONLY the broader entry {broader_entry!r} (no redundant "
+            f"expected the Exempt list to still hold ONLY the broader entry {broader_entry!r} (no redundant "
             f"{target}/32 appended); got {entries}"
         )
 
-        # THEN: the savemsg names the "already covered" case, not "added".
-        assert "already covered by an existing" in resp.text, (
-            "expected the 'already covered by an existing ... Suppression entry' savemsg after a "
-            "covered-host addsuppress POST; response body did not contain it"
+        # THEN: the savemsg names the entry that covers the host.
+        assert f"is exempt already: [ {broader_entry} ]" in resp.text, (
+            f"the page did not say that {broader_entry} exempts {target} already"
         )
     finally:
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         helpers.reset(vm)
 
 
+def test_addexempt_asks_which_custom_source_when_several_fit(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6162: "+" asks which Exempt Custom Source gets the address, and adds it to the one that is posted.
+
+    * GIVEN: an Exempt group of the user's with a Custom Source, and no ``User_IPv4_Whitelist``.
+    * THEN: the page offers that source, a new one in its group, and the list that is missing.
+    * WHEN: the address is posted for that source, and another one for the missing list.
+    * THEN: each is in its own Custom Source, and the second is in an Exempt group of that name.
+    """
+    vm = smoke_vm
+    name = "uiexemptoffice"
+    rowid = _seed_source_group(vm, "v4", name, "Exempt", ["198.51.100.1"])
+    try:
+        page = webui.get(ALERTS_PAGE).text
+        for option in ("User_IPv4_Whitelist:+", f"{name}:{name}_typed", f"{name}:+"):
+            assert f'"{option}"' in page, f"the page does not offer {option!r}"
+
+        table = "pfBlockerNGsmoke"
+        _post_action(
+            webui,
+            {"addexempt": "true", "ip": "198.51.100.8", "table": table, "exempt_list": f"{name}:{name}_typed"},
+        )
+        assert _source_entries(vm, "v4", f"{name}_typed") == {"198.51.100.1", "198.51.100.8"}
+        assert helpers.exempt_entries(vm, "v4") == set(), "the address also reached the user's own list"
+
+        _post_action(
+            webui,
+            {"addexempt": "true", "ip": "198.51.100.9", "table": table, "exempt_list": "User_IPv4_Whitelist:+"},
+        )
+        assert helpers.exempt_entries(vm, "v4") == {"198.51.100.9"}
+        assert _source_entries(vm, "v4", f"{name}_typed") == {"198.51.100.1", "198.51.100.8"}
+    finally:
+        helpers.set_exempt(vm)
+        _del_source_group(vm, "v4", rowid)
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
+
+
 # --------------------------------------------------------------------------- #
-# entry_delete=delete_ip (issue #422): un-suppress a customlist entry. Before
+# entry_delete=delete_ip (issue #422): un-exempt a customlist entry. Before
 # #422 the handler only recognised an exact '/32' customlist key or a containing
 # '/24' -- any OTHER mask (e.g. a manually-added /28) made the lookup miss -- and
 # the entry_delete VALIDATION GATE was PFB_FILTER_IPV4, so an IPv6 domain was
-# rejected. pfb_ip_suppressed_match() (longest-prefix, any mask, either family)
+# rejected. pfb_ip_covering_entry() (longest-prefix, any mask, either family)
 # resolves the ALERTED HOST to its covering customlist entry and removes it. A
-# suppression is a setting (issue #4706): the next Update restores the block, and
+# setting (issue #4706): the next Update restores the block, and
 # the page changes no pf table itself.
 # --------------------------------------------------------------------------- #
 
 
-def test_delete_ip_v4_unsuppresses_broader_entry_for_the_next_update(
+def test_delete_ip_v4_removes_the_broader_entry_for_the_next_update(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
@@ -1072,65 +1065,56 @@ def test_delete_ip_v4_unsuppresses_broader_entry_for_the_next_update(
     Before #422 the handler only understood an exact '/32' or a containing '/24'
     customlist key -- a manually-added /28 (or any other mask) made the lookup
     MISS entirely: "not found", customlist and pf table both left untouched. The
-    longest-prefix pfb_ip_suppressed_match() fixes the lookup for any mask.
+    longest-prefix pfb_ip_covering_entry() fixes the lookup for any mask.
 
-    Given: a live Deny v4 pf table (built exactly like the addsuppress carve
+    Given: a live Deny v4 pf table (built exactly like the addexempt carve
     tests -- inject a feed + Force IP Update) whose feed does NOT cover the
-    suppressed /28 hole, plus a manually-seeded v4suppression entry
+    exempt /28 hole, plus a manually-seeded Exempt entry
     '198.51.100.0/28' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the ALERTED HOST (not the
     customlist entry itself -- the handler must resolve host -> covering /28).
-    Then: the /28 entry is gone from v4suppression, the change is pending and
+    Then: the /28 entry is gone from the Exempt list, the change is pending and
     the page says the next Update applies it; the host still does not match the
     pf table, which only the next Update changes.
     """
     vm = smoke_vm
     target = "198.51.100.5"  # inside the /28 hole below (RFC 5737 TEST-NET-2)
-    supp_entry = "198.51.100.0/28"  # broader than the retired /32|/24-only lookup
+    exempt_entry = "198.51.100.0/28"  # broader than the retired /32|/24-only lookup
     sibling = "198.51.100.200"  # outside the /28 -- feeds the table so it EXISTS
 
     feed_url = helpers.write_local_feed(vm, "ui_unsupp4.txt", f"{sibling}/32\n")
     spec = helpers.IpCase(aliasname="uiunsupp4", feed_url=feed_url, header="uiunsupp4")
     table = spec.alias
-    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
 
     helpers.inject(vm, spec)
     helpers.reload(vm, "updateip")
     helpers.apply_filter_sync(vm)
     try:
-        # GIVEN: seed the broader manual suppression entry directly (mirrors a
-        # prior manual customlist edit, not one produced by addsuppress here).
-        supp_b64 = base64.b64encode(f"{supp_entry} # smoke-unsuppress\r\n".encode()).decode()
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{supp_b64}');\n"
-            "write_config('pfBlockerNG smoke: seed v4suppression /28 for unsuppress');\n"
-            "echo 'OK';",
-        )
+        # GIVEN: seed the broader manual Exempt entry directly (mirrors a
+        # prior manual customlist edit, not one produced by addexempt here).
+        helpers.set_exempt(vm, v4=[f"{exempt_entry} # smoke-trash"])
 
         # BEFORE: the table exists (the sibling populated it) and does NOT cover
-        # the suppressed hole; the /28 entry is present in v4suppression.
+        # the exempt hole; the /28 entry is present in the Exempt list.
         members = helpers.pfctl_table_members(vm, table)
         assert members, f"pf table {table} never populated after the settling update"
-        assert supp_entry in _suppression_entries(vm, CFG_V4SUPPRESSION), (
-            f"{supp_entry} not present in v4suppression before the un-suppress POST"
+        assert exempt_entry in helpers.exempt_entries(vm, "v4"), (
+            f"{exempt_entry} not present in the Exempt list before the un-exempt POST"
         )
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert not matched, (
-            f"{target} unexpectedly matches pf table {table} before the un-suppress; pfctl said: {raw!r}"
-        )
+        assert not matched, f"{target} unexpectedly matches pf table {table} before the un-exempt; pfctl said: {raw!r}"
 
         _clear_pending(vm)
 
         # WHEN: entry_delete=delete_ip for the ALERTED HOST -- the handler must
-        # resolve host -> covering /28 itself via pfb_ip_suppressed_match().
+        # resolve host -> covering /28 itself via pfb_ip_covering_entry().
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /28 entry is gone from v4suppression, pending for the next Update ...
-        entries = _suppression_entries(vm, CFG_V4SUPPRESSION)
-        assert supp_entry not in entries, (
-            f"{supp_entry} still present in v4suppression after entry_delete=delete_ip; entries={entries}"
+        # THEN: the /28 entry is gone from the Exempt list, pending for the next Update ...
+        entries = helpers.exempt_entries(vm, "v4")
+        assert exempt_entry not in entries, (
+            f"{exempt_entry} still present in the Exempt list after entry_delete=delete_ip; entries={entries}"
         )
         assert _pending(vm), f"delete_ip did not mark the change pending ({PENDING_MARKER} absent)"
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ip"
@@ -1141,17 +1125,12 @@ def test_delete_ip_v4_unsuppresses_broader_entry_for_the_next_update(
             f"table, which only the next Update may do; pfctl said: {raw!r}"
         )
     finally:
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
-def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
+def test_delete_ip_v6_removes_the_entry_for_the_next_update(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
@@ -1161,46 +1140,37 @@ def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
     domain was rejected outright (a savemsg, no config write) before ever reaching
     the delete_ip handler. The gate is now PFB_FILTER_IP (both families).
 
-    Given: a live Deny v6 pf table, plus a manually-seeded v6suppression entry
+    Given: a live Deny v6 pf table, plus a manually-seeded Exempt entry
     '2001:db8:aa::/64' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the host.
-    Then: the /64 entry is gone from v6suppression, the change is pending and the
+    Then: the /64 entry is gone from the Exempt list, the change is pending and the
     page says the next Update applies it; the host still does not match the pf
     table.
     """
     vm = smoke_vm
-    target = "2001:db8:aa::5"  # inside the suppressed /64 (RFC 3849)
-    supp_entry = "2001:db8:aa::/64"
+    target = "2001:db8:aa::5"  # inside the exempt /64 (RFC 3849)
+    exempt_entry = "2001:db8:aa::/64"
     sibling = "2001:db8:bb::1"  # a SEPARATE /64 -- feeds the table so it EXISTS
 
     feed_url = helpers.write_local_feed(vm, "ui_unsupp6.txt", f"{sibling}/128\n")
     spec = helpers.IpCase(aliasname="uiunsupp6", feed_url=feed_url, header="uiunsupp6", family="v6")
     table = spec.alias
-    original = helpers.config_get(vm, CFG_V6SUPPRESSION)
 
     helpers.inject(vm, spec)
     helpers.reload(vm, "updateip")
     helpers.apply_filter_sync(vm)
     try:
-        supp_b64 = base64.b64encode(f"{supp_entry} # smoke-unsuppress\r\n".encode()).decode()
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V6SUPPRESSION}', '{supp_b64}');\n"
-            "write_config('pfBlockerNG smoke: seed v6suppression /64 for unsuppress');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm, v6=[f"{exempt_entry} # smoke-trash"])
 
         # BEFORE: the table exists (the sibling populated it) and does NOT cover
-        # the suppressed hole; the /64 entry is present in v6suppression.
+        # the exempt hole; the /64 entry is present in the Exempt list.
         members = helpers.pfctl_table_members(vm, table)
         assert members, f"pf table {table} never populated after the settling update"
-        assert supp_entry in _suppression_entries(vm, CFG_V6SUPPRESSION), (
-            f"{supp_entry} not present in v6suppression before the un-suppress POST"
+        assert exempt_entry in helpers.exempt_entries(vm, "v6"), (
+            f"{exempt_entry} not present in the Exempt list before the un-exempt POST"
         )
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert not matched, (
-            f"{target} unexpectedly matches pf table {table} before the un-suppress; pfctl said: {raw!r}"
-        )
+        assert not matched, f"{target} unexpectedly matches pf table {table} before the un-exempt; pfctl said: {raw!r}"
 
         # WHEN: entry_delete=delete_ip for the IPv6 host -- REJECTED outright
         # before #422 (PFB_FILTER_IPV4 gate), so this POST alone is part of the
@@ -1210,10 +1180,10 @@ def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /64 entry is gone from v6suppression, pending for the next Update ...
-        entries = _suppression_entries(vm, CFG_V6SUPPRESSION)
-        assert supp_entry not in entries, (
-            f"{supp_entry} still present in v6suppression after entry_delete=delete_ip; entries={entries}"
+        # THEN: the /64 entry is gone from the Exempt list, pending for the next Update ...
+        entries = helpers.exempt_entries(vm, "v6")
+        assert exempt_entry not in entries, (
+            f"{exempt_entry} still present in the Exempt list after entry_delete=delete_ip; entries={entries}"
         )
         assert _pending(vm), f"delete_ip did not mark the change pending ({PENDING_MARKER} absent)"
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ip"
@@ -1224,12 +1194,7 @@ def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
             f"table, which only the next Update may do; pfctl said: {raw!r}"
         )
     finally:
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{CFG_V6SUPPRESSION}', '{original}');\n"
-            "write_config('pfBlockerNG smoke: restore v6suppression');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
@@ -1324,7 +1289,7 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
 # admitted -- a /24-/32 CIDR the client posted itself) either unblocked the
 # WHOLE entry (every sibling with it) or silently missed (no exact-token match
 # in the table at all). This flow now shares pfb_live_punch_plan() with the
-# Suppression "+" (addsuppress) -- same covering-CIDR carve, any mask, either
+# Exempt "+" (addexempt) -- same covering-CIDR carve, any mask, either
 # family -- so only the alerted host is affected, siblings are spared.
 # --------------------------------------------------------------------------- #
 
@@ -2043,11 +2008,11 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
             helpers.reset(vm)
 
 
-def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
+def test_ip_unlock_and_exempt_are_not_offered_for_a_custom_list_entry(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """Issue #4718: an alert that names a Custom Source offers no Unlock and no Suppress: neither would cover its entry.
+    """Issue #4718: an alert that names a Custom Source offers no Unlock and no Exempt: neither would cover its entry.
 
     Given: a Deny group whose feed lists one host and whose Custom Source lists another, both applied by an Update.
     When: the block log holds an alert of each, and the Alerts page is opened.
@@ -2117,7 +2082,7 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
         unchanged (the primary oracle -- pre-fix it gains an entry); the
         table's actual member is unchanged (still matches); the response is
         not the login page and its savemsg names the "not currently blocked"
-        case (the same resp.text savemsg idiom the covered-host addsuppress
+        case (the same resp.text savemsg idiom the covered-host addexempt
         test above uses).
     """
     vm = smoke_vm
@@ -2181,32 +2146,32 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
 
 
 # --------------------------------------------------------------------------- #
-# Suppression-icon render eligibility (convert_ip_log, alerts.php:3057 -- issue
+# Exempt-icon render eligibility (convert_ip_log, alerts.php:3057 -- issue
 # #422, ADR-53 follow-up). Before this fix the gate was
-# ``$pfb_ipv4 && !$pfb_geoip && $mask_suppression`` -- TRUE only for a v4 host
+# ``$pfb_ipv4 && !$pfb_geoip && $mask_v4_host`` -- TRUE only for a v4 host
 # evaluated against an exact /32 or /24 mask. A v6 Block row, or a v4 row
 # evaluated against any OTHER mask, got NEITHER the "+" (add) nor the trash-can
-# (un-suppress) icon at all. The gate is now family/mask-agnostic
+# (un-exempt) icon at all. The gate is now family/mask-agnostic
 # (``$rtype == 'Block' && !$pfb_geoip``), and the covered-vs-not lookup itself
-# is prefix-aware (pfb_ip_suppressed_match()), so a host covered by a BROADER
+# is prefix-aware (pfb_ip_covering_entry()), so a host covered by a BROADER
 # manual entry (not just an exact /32 or /24 key) now gets the trash-can too.
 # --------------------------------------------------------------------------- #
 
 
-def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
+def test_alerts_rows_render_exempt_icons_for_v6_and_broad_v4(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """Alerts render the Suppression icon for a v6 row and a broad-mask v4 row.
+    """Alerts render the Exempt icon for a v6 row and a broad-mask v4 row.
 
-    Scenario: suppress-icon render eligibility, any family/mask.
+    Scenario: Exempt-icon render eligibility, any family/mask.
 
     Background: three synthetic Block rows are appended directly to
     ip_block.log (the same CSV-injection technique as issue #361's rendering
     test), each exercising one branch the retired v4-only /32|/24 gate could
     not reach: (a) a v6 host, (b) a v4 host evaluated against a broad /16 mask,
-    (c) a v4 host covered by a manually-seeded BROADER (/28) v4suppression
-    entry, with the master Suppression toggle forced ON.
+    (c) a v4 host covered by a manually-seeded BROADER (/28)
+    entry of an Exempt group.
 
     Given: DNSBL is untouched; the three rows above are appended to
         ip_block.log, none of their icon markers rendered beforehand.
@@ -2219,13 +2184,12 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
             lookup would have missed (the row would have gotten the "+" instead).
 
     Cleanup: the appended log lines are truncated back off in ``finally``, the
-    master Suppression toggle + v4suppression are restored to their original
-    values, and the seeded deny-folder feed files are removed.
+    Exempt group is removed, and the seeded deny-folder feed files are removed.
 
     NB: each row's evaluated IP must exist (line-start match) in a deny-folder
     feed file named after the row's feed column -- convert_ip_log() re-validates
-    every row against the on-disk feeds and STRIPS the suppression icon from a
-    "Not listed!" row (alerts.php, "Remove Suppression Icon for 'Not Listed'
+    every row against the on-disk feeds and STRIPS the Exempt icon from a
+    "Not listed!" row (alerts.php, "Remove Exempt Icon for 'Not Listed'
     events"), so without the seeded feed files every assert here fails for the
     wrong reason.
     """
@@ -2234,8 +2198,8 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
     v6_host = helpers.IPV6_FOREIGN  # 2001:db8:dead:beef::1
     v6_local = helpers.IPV6_LOCAL_HOST
     v4_broad_host = "198.51.100.77"  # RFC 5737 TEST-NET-2, evaluated against a /16
-    v4_supp_host = "203.0.113.9"  # RFC 5737 TEST-NET-3, covered by the seeded /28
-    supp_entry = "203.0.113.0/28"
+    v4_exempt_host = "203.0.113.9"  # RFC 5737 TEST-NET-3, covered by the seeded /28
+    exempt_entry = "203.0.113.0/28"
 
     ts = time.strftime("%b %d %H:%M:%S")  # e.g. "Jun 18 12:00:00"
     # ip_block.log CSV format (23 fields, see the issue #361 test above):
@@ -2252,17 +2216,14 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
         f"{v4_broad_host},10.0.0.5,12345,443,"
         "in,US,pfB_Deny_v4,"
         "198.51.0.0/16,pfB_TestFeed_v4,Unknown,Unknown,Unknown,,,+\n"
-        # (c) v4, inbound -> $host covered by the seeded v4suppression /28.
+        # (c) v4, inbound -> $host covered by the seeded /28.
         f"{ts},100,em0,WAN,block,4,6,TCP,"
-        f"{v4_supp_host},10.0.0.6,12345,443,"
+        f"{v4_exempt_host},10.0.0.6,12345,443,"
         "in,US,pfB_Deny_v4,"
         "203.0.113.0/28,pfB_TestFeed_v4,Unknown,Unknown,Unknown,,,+\n"
     )
 
     ip_block_log = helpers.IP_BLOCK_LOG
-    supp_master_path = "installedpackages/pfblockerngipsettings/config/0/suppression"
-    original_supp = helpers.config_get(vm, CFG_V4SUPPRESSION)
-    original_master = helpers.config_get(vm, supp_master_path)
 
     # The deny-folder feed files that make the three rows "listed" (see the
     # docstring NB): file name = the CSV feed column + .txt, line-start match
@@ -2278,15 +2239,8 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
     original_size = size_result.stdout.strip()
 
     try:
-        # GIVEN: master Suppression forced ON + a /28 v4suppression entry covering (c).
-        supp_b64 = base64.b64encode(f"{supp_entry} # smoke-icon\r\n".encode()).decode()
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{supp_master_path}', 'on');\n"
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{supp_b64}');\n"
-            "write_config('pfBlockerNG smoke: seed suppression for icon test');\n"
-            "echo 'OK';",
-        )
+        # GIVEN: a /28 entry of an Exempt group covering (c).
+        helpers.set_exempt(vm, v4=[f"{exempt_entry} # smoke-icon"])
 
         # GIVEN: the rows' evaluated IPs exist in their deny-folder feed files,
         # so convert_ip_log()'s feed re-validation keeps the icons (docstring NB).
@@ -2306,7 +2260,7 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
         for marker in (
             f"PFBIPSUP|add|{v6_host}",
             f"PFBIPSUP|add|{v4_broad_host}",
-            f"DNSBLWT|delete_ip|{v4_supp_host}",
+            f"DNSBLWT|delete_ip|{v4_exempt_host}",
         ):
             assert marker not in pre.text, f"Precondition failed: {marker!r} already present before the synthetic rows"
 
@@ -2332,19 +2286,19 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
 
         # THEN (a): v6 Block row -> "+" icon (never rendered under the v4-only gate).
         assert f"PFBIPSUP|add|{v6_host}" in html_body, (
-            f"'+' suppression icon missing for v6 host {v6_host!r} -- the retired v4-only gate "
+            f"'+' Exempt icon missing for v6 host {v6_host!r} -- the retired v4-only gate "
             "would have skipped this row entirely"
         )
         # THEN (b): v4 row evaluated against a broad /16 -> "+" icon (the retired
         # gate required an exact /32 or /24 mask).
         assert f"PFBIPSUP|add|{v4_broad_host}" in html_body, (
-            f"'+' suppression icon missing for v4 host {v4_broad_host!r} evaluated against a /16 "
-            "mask -- the retired mask_suppression gate only accepted /32 or /24"
+            f"'+' Exempt icon missing for v4 host {v4_broad_host!r} evaluated against a /16 "
+            "mask -- the retired mask gate only accepted /32 or /24"
         )
         # THEN (c): v4 row covered by a manual /28 -> trash-can icon (prefix-aware match).
-        assert f"DNSBLWT|delete_ip|{v4_supp_host}" in html_body, (
-            f"trash-can (un-suppress) icon missing for v4 host {v4_supp_host!r} covered by the "
-            f"broader {supp_entry!r} entry -- an exact-/32|/24-only lookup would have missed it"
+        assert f"DNSBLWT|delete_ip|{v4_exempt_host}" in html_body, (
+            f"trash-can (un-exempt) icon missing for v4 host {v4_exempt_host!r} covered by the "
+            f"broader {exempt_entry!r} entry -- an exact-/32|/24-only lookup would have missed it"
         )
     finally:
         truncate_result = subprocess.run(
@@ -2359,20 +2313,14 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
             f"rc={truncate_result.returncode}, stderr={truncate_result.stderr!r}"
         )
         vm.ssh(f"rm -f {deny_feed_v4} {deny_feed_v6}", timeout=15)
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{supp_master_path}', '{original_master}');\n"
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original_supp}');\n"
-            "write_config('pfBlockerNG smoke: restore suppression for icon test');\n"
-            "echo 'OK';",
-        )
+        helpers.set_exempt(vm)
 
 
 # --------------------------------------------------------------------------- #
 # Issue #798 dedup oracle: convert_ip_log() rendered the "Permit Whitelist
-# icon" via TWO byte-for-byte duplicated blocks -- the Suppression-icon gate's
+# icon" via TWO byte-for-byte duplicated blocks -- the Exempt-icon gate's
 # whitelist sub-path ("Check if host is in a Permit Whitelist Alias", reached
-# only for a Block row not covered by any Suppression entry) and the
+# only for a Block row not covered by any Exempt entry) and the
 # standalone "IP Whitelist Icon" fallback block below it (reached by every
 # OTHER row -- Permit, Match, GeoIP -- since a Block/non-GeoIP row is excluded
 # from it per its own gate comment). Issue #798 extracts the shared "is $host
@@ -2426,15 +2374,15 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     keep rendering identically across the extraction.
 
     Background: a Permit v4 alias (``Wlorc798``, action containing ``Permit``) has
-    one Custom Source host, ``203.0.113.77``. Master IP Suppression is ON and
-    ``203.0.113.77`` is in no Suppression list, so the Suppression-icon gate falls
+    one Custom Source host, ``203.0.113.77``,
+    which is in no Exempt group, so the Exempt-icon gate falls
     into its whitelist sub-path. A second host, ``203.0.113.88``, is NOT in the
     alias's Custom Source.
 
     The fallback block's ``$supp_ip`` is only ever PRINTED for ``$rtype ==
     'Block'`` rows (convert_ip_log()'s icon assembly drops it for
     Permit/Match rows), so the only row class whose icons the fallback gate
-    (``!(Block && !geoip) && !$mask_suppression``) visibly renders is a
+    (``!(Block && !geoip) && !$mask_v4_host``) visibly renders is a
     **GeoIP Block row** with an eval mask outside {/32, /24, /25-/31} -- that
     is what pins path (b).
 
@@ -2442,16 +2390,16 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     When:
         (a) a synthetic Block ``ip_block.log`` row for ``203.0.113.77`` (listed in
             a deny-folder feed file, so it is never "Not listed!") is appended,
-            with master Suppression ON and the host in no Suppression list.
+            with the host in no Exempt group.
         (b) a synthetic GeoIP Block ``ip_block.log`` row (alias ``pfB_Europe_v4``
             -- the continent prefix makes ``$pfb_geoip`` TRUE, which excludes the
-            row from the Suppression-icon gate) for ``203.0.113.88``, evaluated
-            against a ``/23`` (so ``$mask_suppression``/``$mask_unlock`` are both
+            row from the Exempt-icon gate) for ``203.0.113.88``, evaluated
+            against a ``/23`` (so ``$mask_v4_host``/``$mask_unlock`` are both
             FALSE and the row reaches the FALLBACK gate), listed in a GeoIP
             continent-folder feed file, is appended.
     Then:
         (a) the trash-can un-whitelist icon renders for ``203.0.113.77`` --
-            ``DNSBLWT|delete_ipwhitelist|203.0.113.77`` (the Suppression gate's
+            ``DNSBLWT|delete_ipwhitelist|203.0.113.77`` (the Exempt gate's
             whitelist sub-path, via ``pfb_whitelist_trash_icon()``).
         (b) the "+" whitelist icon renders for ``203.0.113.88`` --
             ``PFBIPWHITE|203.0.113.88`` (the fallback block's else-branch).
@@ -2462,7 +2410,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
 
     Cleanup (``finally``, order-independent): the log is truncated back to its
     original size, the seeded deny/GeoIP feed files are removed, the seeded
-    Permit alias config row is deleted, and Suppression (master + v4 list) is
+    Permit alias config row is deleted.
     restored to its original value.
     """
     vm = smoke_vm
@@ -2471,7 +2419,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     plus_host = "203.0.113.88"  # same block, NOT in the seeded Permit alias
 
     ts = time.strftime("%b %d %H:%M:%S")  # e.g. "Jun 18 12:00:00"
-    # ip_block.log CSV format (23 fields, see the suppress-icon
+    # ip_block.log CSV format (23 fields, see the Exempt-icon
     # test above): ts,rule,real_iface,friendly_iface,action,ipv,proto_id,proto,
     # src_ip,dst_ip,src_port,dst_port,dir,geoip,alias,ip_eval,feed,rhost,chost,asn,asn_domain,asn_name,dup
     block_csv = (
@@ -2492,10 +2440,6 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     # GeoIP rows re-validate against $pfb['ccdir'] (alerts.php: $folder for
     # $pfb_geoip), filtered by the row's feed column + '.txt'.
     geo_feed = "/usr/local/share/pfb_core/geoip/cc/798GeoFeed.txt"
-    supp_master_path = "installedpackages/pfblockerngipsettings/config/0/suppression"
-
-    original_master = helpers.config_get(vm, supp_master_path)
-    original_v4supp = helpers.config_get(vm, CFG_V4SUPPRESSION)
 
     rowid = _seed_source_group(vm, "v4", "Wlorc798", "Permit_Inbound", [trash_host])
 
@@ -2508,24 +2452,8 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     original_block_size = block_size_result.stdout.strip()
 
     try:
-        # GIVEN: master Suppression ON, host NOT in any Suppression list
-        # (v4suppression blanked so pfb_ip_suppressed_match() cannot accidentally
-        # cover trash_host), and one Permit alias whose ONLY Custom Source entry is
-        # trash_host.
-        setup_result = helpers.php_eval(
-            vm,
-            f"config_set_path('{supp_master_path}', 'on');\n"
-            f"config_set_path('{CFG_V4SUPPRESSION}', '');\n"
-            "write_config('pfBlockerNG smoke: seed #798 whitelist-icon oracle');\n"
-            "echo 'OK';",
-        )
-        assert setup_result.returncode == 0 and "OK" in setup_result.stdout, (
-            f"Failed to seed the #798 whitelist-icon oracle: rc={setup_result.returncode}, "
-            f"stdout={setup_result.stdout!r}"
-        )
-
         # GIVEN: both rows' evaluated IPs exist in their folder feed files (the
-        # suppress-icon test's docstring NB applies here too: convert_ip_log()
+        # Exempt-icon test's docstring NB applies here too: convert_ip_log()
         # re-validates every row against the on-disk feeds and strips the icon
         # from a "Not listed!" row; the GeoIP row validates against ccdir).
         seed_result = vm.ssh(
@@ -2567,10 +2495,10 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         )
         html_body = resp.text
 
-        # THEN (a): the Suppression-icon gate's whitelist sub-path -- trash_host
+        # THEN (a): the Exempt-icon gate's whitelist sub-path -- trash_host
         # is covered by the Permit alias -> trash-can un-whitelist icon.
         assert f"DNSBLWT|delete_ipwhitelist|{trash_host}" in html_body, (
-            f"trash-can un-whitelist icon missing for {trash_host!r} -- the Suppression-icon "
+            f"trash-can un-whitelist icon missing for {trash_host!r} -- the Exempt-icon "
             "gate's whitelist sub-path (pfb_whitelist_trash_icon()) did not render; "
             f"nearby body excerpt: {html_body[:200]!r}"
         )
@@ -2594,13 +2522,6 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         )
         vm.ssh(f"rm -f {deny_feed} {geo_feed}", timeout=15)
         _del_source_group(vm, "v4", rowid)
-        helpers.php_eval(
-            vm,
-            f"config_set_path('{supp_master_path}', '{original_master}');\n"
-            f"config_set_path('{CFG_V4SUPPRESSION}', '{original_v4supp}');\n"
-            "write_config('pfBlockerNG smoke: restore suppression for #798 whitelist-icon oracle');\n"
-            "echo 'OK';",
-        )
 
 
 # --------------------------------------------------------------------------- #
@@ -2960,7 +2881,7 @@ def test_crowdsec_alert_renders_as_logged_with_the_status_lookup(webui: "WebUI",
       feed ``CrowdSec``, evaluated ``Unknown``) and the Alerts page is GET-ted,
     Then that row names the bouncer's rule in the Rule cell's tooltip, links the address to the CrowdSec Status
       subtab's lookup, shows the feed and evaluated cell as
-      logged (no drift strike, no "Not listed!"), and offers none of pfBlockerNG's suppress, unlock or whitelist
+      logged (no drift strike, no "Not listed!"), and offers none of pfBlockerNG's Exempt, unlock or whitelist
       actions, which do not apply to the bouncer's decisions.
     """
     vm = smoke_vm
@@ -3045,7 +2966,7 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """issue #1526: Unlocked panel rows show suppression/whitelist plus beside re-lock.
+    """issue #1526: Unlocked panel rows show Exempt/whitelist plus beside re-lock.
 
     The panel reads only the unlock stores. Seed both stores (the state after a
     successful unlock POST; the IP's from a feed a live table blocks), GET Alerts so
@@ -3088,7 +3009,7 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
 
         assert f"IPLCK|{host}|{table}" in panel, f"Unlocked panel missing Re-Lock for {host}: {panel!r}"
         assert f"PFBIPSUP|add|{host}|{table}" in panel, (
-            f"issue #1526: Unlocked panel missing suppression plus for {host}: {panel!r}"
+            f"issue #1526: Unlocked panel missing Exempt plus for {host}: {panel!r}"
         )
         assert f"DNSBL_LCK|{domain}|{dnsbl_type}" in panel, f"Unlocked panel missing Re-Lock for {domain}: {panel!r}"
         assert f"DNSBLWT|add|{domain}|{dnsbl_type}" in panel, (
@@ -3166,7 +3087,7 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
     _build_a_dnsbl_manifest(vm, "ui2670")
     dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
-        assert domain not in _suppression_entries(vm, CFG_WHITELIST), (
+        assert domain not in _list_entries(vm, CFG_WHITELIST), (
             f"Precondition failed: {domain} already in the DNSBL whitelist"
         )
         helpers.set_dnsbl_unlocks(vm, {**dnsbl_before, domain: dnsbl_type})
@@ -3188,7 +3109,7 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             },
         )
         assert not looks_like_login_page(resp.text), "addwhitelistdom POST returned the login form (session lost)"
-        assert domain in _suppression_entries(vm, CFG_WHITELIST), (
+        assert domain in _list_entries(vm, CFG_WHITELIST), (
             f"{domain} not written to the DNSBL whitelist after addwhitelistdom"
         )
 
