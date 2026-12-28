@@ -279,7 +279,7 @@ func TestAnExactPermitOfAPolicyIsForItsNameAlone(t *testing.T) {
 }
 
 // Issue #386: the client of a policy that denies .* and permits a few domains gets those alone, one that Baseline blocks and one behind
-// a CNAME included; a client without policies gets Baseline's answers. No policy judges the names under in-addr.arpa.
+// a CNAME included; a client without policies gets Baseline's answers. No policy judges a PTR query under in-addr.arpa.
 func TestAPolicyBlocksEverythingExceptWhatItPermits(t *testing.T) {
 	b := baseline("ads.example", "x.allowed.example")
 	b.with(kid, layer("p.kid", nil, func(l *Layer) {

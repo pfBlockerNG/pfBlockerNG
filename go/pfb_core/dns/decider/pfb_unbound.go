@@ -1308,9 +1308,9 @@ func (m *pfbUnbound) blocks(q *layerQuery, l *queryLayer) bool {
 	return l.snap.settings.pythonBlacklist
 }
 
-// judged is whether l judges the name asked and its aliases. Not an 'in-addr.arpa' name, nor any by a Baseline that has nothing to say.
+// judged is whether l judges the name asked and its aliases. Not the name of a PTR query under 'in-addr.arpa', nor any by a Baseline that has nothing to say.
 func (m *pfbUnbound) judged(q *layerQuery, l *queryLayer) bool {
-	return !strings.HasSuffix(q.name, ".in-addr.arpa") && (m.blocks(q, l) || l.snap.policyID != "" || l.key != "" && !l.snap.settings.dnsblDisabled)
+	return !(q.qType == RR_TYPE_PTR && strings.HasSuffix(q.name, ".in-addr.arpa")) && (m.blocks(q, l) || l.snap.policyID != "" || l.key != "" && !l.snap.settings.dnsblDisabled)
 }
 
 // exactOnly is whether the query is for DS or DNSKEY of a name only an exact-match entry of l lists: those go to Unbound (issue #4606).
