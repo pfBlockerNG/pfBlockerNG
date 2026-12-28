@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -75,6 +76,53 @@ func TestListingAnArchiveIsBounded(t *testing.T) {
 	}
 	if err := structural(context.Background(), mimeZip, listed(t, mimeZip, 100000, 8), io.Discard); err == nil {
 		t.Error("the structural test, which every feed passes first, accepts a zip of 100000 members")
+	}
+}
+
+// Scenario: a zip64 end record can declare any number of members, and memory for all of them is set aside before one is read.
+//
+// Given a zip that holds one member and declares 131073, a number that passes for 1 where 16 bits of it are compared, when it
+// is read, then that fails.
+func TestAZipThatDeclaresTooManyMembersIsRefused(t *testing.T) {
+	const declared = 2<<16 + 1
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "list.txt", Method: zip.Store})
+	if err == nil {
+		_, err = w.Write(make([]byte, 30*declared)) // archive/zip believes a number the file has the room for
+	}
+	if err != nil || zw.Close() != nil {
+		t.Fatal(err)
+	}
+	data, end := b.Bytes()[:b.Len()-22], b.Bytes()[b.Len()-22:]
+	size, offset := binary.LittleEndian.Uint32(end[12:]), binary.LittleEndian.Uint32(end[16:])
+	at := uint64(len(data))
+	le := binary.LittleEndian
+	archive := func(members uint64) string {
+		z := append(bytes.Clone(data), "PK\x06\x06"...)
+		z = le.AppendUint64(z, 44)
+		z = append(z, 45, 0, 45, 0)
+		z = append(z, make([]byte, 8)...)
+		for _, v := range []uint64{members, members, uint64(size), uint64(offset)} {
+			z = le.AppendUint64(z, v)
+		}
+		z = append(z, "PK\x06\x07\x00\x00\x00\x00"...)
+		z = le.AppendUint64(z, at)
+		z = le.AppendUint32(z, 1)
+		z = append(z, "PK\x05\x06\x00\x00\x00\x00"...)
+		z = append(z, bytes.Repeat([]byte{0xff}, 12)...)
+		z = append(z, 0, 0)
+		path := filepath.Join(t.TempDir(), "archive")
+		if err := os.WriteFile(path, z, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if names, ok := zipNames(archive(1)); !ok || len(names) != 1 {
+		t.Fatalf("a zip64 that declares its one member: listed %d names, ok %v", len(names), ok)
+	}
+	if names, ok := zipNames(archive(declared)); ok {
+		t.Errorf("a zip that declares %d members and holds %d is listed", declared, len(names))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -123,8 +124,9 @@ func structural(ctx context.Context, mime, path string, out io.Writer) error {
 	return nil
 }
 
-// listingReader fails the reads past left bytes until listed is set. zip.NewReader keeps every directory entry it finds, however
-// many the end record declares, so what it reads is what bounds it.
+// listingReader fails the reads past left bytes until listed is set: zip.NewReader keeps every directory entry it finds, however
+// many the end record declares. It sets memory aside for the declared ones first, so a zip64 end record that declares more than fit
+// fails as well; the other kind cannot declare more than 65535.
 type listingReader struct {
 	r      io.ReaderAt
 	left   int
@@ -137,7 +139,11 @@ func (l *listingReader) ReadAt(p []byte, off int64) (int, error) {
 			return 0, errListing
 		}
 	}
-	return l.r.ReadAt(p, off)
+	n, err := l.r.ReadAt(p, off)
+	if !l.listed && n >= 40 && string(p[:4]) == "PK\x06\x06" && binary.LittleEndian.Uint64(p[32:]) > maxListing/memberCost {
+		return 0, errListing
+	}
+	return n, err
 }
 
 // openZip reads the central directory, of at most maxListing bytes. A member name that would leave its directory is no fault
