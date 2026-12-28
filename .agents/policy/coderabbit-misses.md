@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f1dbfed2d`  core: remove the lists of each group's own feeds  (#6179) — skipped, over 100 files; Leveret triaged, Codex clean on 3265b4411
+- `c300fafa0`  core, www: shared feeds and Custom Sources  (#6178) — asked twice, never answered; Leveret and Codex triaged
 - `1d8761b0a`  core: read all ASN data from asn.mmdb, and download no asn.csv  (#6186) — asked twice, no review
 - `05241e915`  core: a DNS trace goes the way of a client's query, and names what decided (#6177)  (#6185) — not requested (owner); Leveret triaged, Codex clean on b89d8309e
 - `5726945e2`  smoke: read the PHP log from the saved offset, and wait for the server labels  (#6174) — reviewed e6873f07e; only a rebase after
