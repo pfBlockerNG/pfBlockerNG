@@ -13,8 +13,8 @@ require_once __DIR__ . '/UpdatePassTrait.php';
  *
  * While that aggregate is not selected on the IP page, every Update removes the alias file and the table of its name, so
  * the group blocks nothing and nothing says so. An Update leaves such a group out, as it does a reserved Header, and
- * reports it once. A group whose addresses are in use is not left out: the aggregate of its name or of its List Action is
- * selected.
+ * reports it once. The same for a group whose own type is another one than the selected aggregate of its name (issue #6257).
+ * A group whose addresses are in use in the aggregate of its List Action is not left out.
  *
  * Real update passes on a temp tree (UpdatePassTrait).
  */
@@ -110,11 +110,13 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 	public static function inUseProvider(): array
 	{
 		return [
-			'the aggregate of its name is selected'                 => ['Deny_Aggregated', 'Deny_Both', 'Deny', 'denydir'],
-			'the same, with another List Action'                    => ['Permit_Aggregated', 'Deny_Both', 'Permit', 'denydir'],
 			'the aggregate of its List Action holds its addresses'  => ['Permit_Aggregated', 'Deny_Both', 'Deny', 'denydir'],
 			'the same for an Alias List Action'                     => ['Permit_Aggregated', 'Alias_Deny', 'Deny', 'denydir'],
 			'the same for a Native one'                             => ['Deny_Aggregated', 'Alias_Native', 'Native', 'nativedir'],
+			'Deny'   => ['Deny_Aggregated', 'Deny_Both', 'Deny', 'denydir'],
+			'Permit' => ['Permit_Aggregated', 'Permit_Outbound', 'Permit', 'permitdir'],
+			'Match'  => ['Match_Aggregated', 'Match_Both', 'Match', 'matchdir'],
+			'Native' => ['Native_Aggregated', 'Alias_Native', 'Native', 'nativedir'],
 		];
 	}
 
@@ -128,6 +130,70 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 		$this->assertTrue($this->made($name, $folder)['member'], 'its list is there for the aggregate');
 		$this->assertTrue($this->made($name, $folder)['alias']);
 		$this->assertSame([], self::notices());
+	}
+
+	/** A stored group named for one aggregate must not apply another type's rule to it (issue #6257). */
+	public function testAGroupNamedForOneAggregateIsNotAppliedAsAnother(): void
+	{
+		self::selected('Permit');
+		$groups = [self::group('Permit_Aggregated', 'Deny_Both', '192.0.2.9'), self::group('Office', 'Permit_Outbound', '198.51.100.8')];
+
+		$this->updatePass(TRUE, ...$groups);
+
+		$this->assertGreaterThan(0, $this->made('Office', 'permitdir')['rules'], 'the Permit group still makes its rule');
+		$applied = [];
+		foreach (config_get_path('filter/rule', []) as $rule) {
+			foreach (['source', 'destination'] as $side) {
+				if (($rule[$side]['address'] ?? '') === 'pfB_Permit_Aggregated_v4') {
+					$applied[] = ($rule['type'] ?? '') . ' ' . ($rule['descr'] ?? '');
+				}
+			}
+		}
+		$this->assertSame([], $applied);
+		$this->assertFalse($this->made('Permit_Aggregated', 'denydir')['member']);
+		$this->assertCount(1, self::notices());
+		$this->assertSame($groups, config_get_path(self::V4));
+
+		$GLOBALS['pfb_test_file_notices'] = $GLOBALS['pfb_test_write_config_calls'] = [];
+		$this->assertSame(0, $this->updatePass(TRUE, ...$groups));
+		$this->assertCount(1, self::notices());
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** A group whose name and List Action are the same type keeps blocking (issue #6257). */
+	public function testAGroupOfItsOwnTypeStillBlocks(): void
+	{
+		self::selected('Deny');
+
+		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Deny_Both'));
+
+		$this->assertGreaterThan(0, $this->made('Deny_Aggregated')['rules']);
+		$this->assertSame("192.0.2.1\n", (string) file_get_contents("{$GLOBALS['pfb']['aliasdir']}/pfB_Deny_Aggregated_v4.txt"));
+		$this->assertSame([], self::notices());
+	}
+
+	/** @return array<string, array{string, string, string}> name, List Action, selected aggregates */
+	public static function mismatchedProvider(): array
+	{
+		return [
+			'Permit name, Deny action, Permit selected' => ['Permit_Aggregated', 'Deny_Both', 'Permit'],
+			'Deny name, Permit action, Deny selected'   => ['Deny_Aggregated', 'Permit_Both', 'Deny'],
+			'Deny name, Permit action, both selected'   => ['Deny_Aggregated', 'Permit_Both', 'Deny,Permit'],
+			'Native name, Deny action, Native selected' => ['Native_Aggregated', 'Deny_Both', 'Native'],
+		];
+	}
+
+	#[DataProvider('mismatchedProvider')]
+	public function testAMismatchedAggregateNameIsLeftOut(string $name, string $action, string $selected): void
+	{
+		self::selected($selected);
+
+		$this->updatePass(TRUE, self::group($name, $action));
+
+		$this->assertSame(0, $this->made($name)['rules']);
+		$this->assertFalse($this->made($name)['member']);
+		$this->assertCount(1, self::notices());
+		$this->assertSame([self::group($name, $action)], config_get_path(self::V4));
 	}
 
 	public function testAnInvertedGroupCountsAsNative(): void
