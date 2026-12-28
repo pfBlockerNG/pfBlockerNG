@@ -44,7 +44,7 @@ _PKG_DOUBLE = r"""#!/bin/sh
 printf '%s\n' "$*" >> "${STUB_LOG}"
 # A successful pkg still writes warnings, for example after an OS upgrade.
 if [ -n "${STUB_WARN:-}" ]; then
-    printf '%s\n' "pkg: warning: repository ABI differs after an OS upgrade" >&2
+    printf '%s\n' "pkg: Warning: repository ABI differs after an OS upgrade" >&2
 fi
 case "$1" in
     query)
@@ -1243,7 +1243,7 @@ def test_a_warning_on_stderr_does_not_hide_the_installed_repository(box: Box, re
 
     assert proc.returncode == 0, proc.stderr
     log = box.log.read_text()
-    assert "pkg: warning: repository ABI differs after an OS upgrade" in log, log
+    assert "pkg: Warning: repository ABI differs after an OS upgrade" in log, log
     assert box.mutations() == []
     assert "nothing to restore" in log, log
     assert "failed — not restoring" not in log, log
@@ -1263,7 +1263,7 @@ def test_a_warning_on_stderr_still_restores_the_newest_build(box: Box, restore: 
 
     assert proc.returncode == 0, proc.stderr
     log = box.log.read_text()
-    assert "pkg: warning: repository ABI differs after an OS upgrade" in log, log
+    assert "pkg: Warning: repository ABI differs after an OS upgrade" in log, log
     assert f"install -y -f {_PKG}-3.3.12" in box.mutations(), box.mutations()
     assert f"restored {_PKG}-3.3.12 from pfblockerng-stable" in log, log
     assert "failed — not restoring" not in log, log
