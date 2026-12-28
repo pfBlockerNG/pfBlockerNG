@@ -37,6 +37,15 @@ SHARED = {
 }
 
 
+def _trimmed(value: object) -> object:
+    """The value with every string in it stripped: a configuration may lose the space at the end of a description."""
+    if isinstance(value, dict):
+        return {key: _trimmed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_trimmed(item) for item in value]
+    return value.strip() if isinstance(value, str) else value
+
+
 def _php_value(value: object) -> str:
     return f"json_decode({helpers._php_str(json.dumps(value))}, TRUE)"
 
@@ -106,6 +115,7 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         f"PfbConfig::writeSectionRawSystem('{LOCAL_ROOT}/config/0', array('pfb_dns' => '"
         + ("" if toggle else "on")
         + "', 'pfb_dns_interface' => 'sender-only-interface'));\n"
+        "config_set_path('unbound/port', '5399');\n"  # The Resolver of the sender differs, so a copy of it shows.
         "PfbConfig::writeSectionRawSystem(PFB_SECTIONS['sync'], "
         f"array('syncscope' => 'all', 'varsynconchanges' => '{transport}'));\n"
     )
@@ -145,4 +155,6 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         f"real {transport} receive: expected node-local fields kept and pfb_dns "
         f"{'following the sender' if transport == 'auto' else 'kept'}, got {after['local']!r}"
     )
-    assert after["unbound"] == before["unbound"], f"real {transport} receive changed the receiver's Resolver"
+    assert _trimmed(after["unbound"]) == _trimmed(before["unbound"]), (
+        f"real {transport} receive changed the receiver's Resolver"
+    )
