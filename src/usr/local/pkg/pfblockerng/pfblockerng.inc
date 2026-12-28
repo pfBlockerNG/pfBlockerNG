@@ -10711,6 +10711,25 @@ function pfb_wizard_dnsvip_settings(bool $auto, $vip4, $vip6): array {
 	return $settings;
 }
 
+// #6255: an IPv6 VIP alone cannot serve the block page, the same check the DNSBL page uses.
+// Both empty stays allowed: the wizard's fresh install answers no block with a VIP. '' means nothing to refuse.
+function pfb_wizard_ipv6_vip_alone_error(bool $auto, $vip4, $vip6): string {
+	if ($auto) {
+		return '';
+	}
+	$vip4 = ($vip4 === 'none') ? '' : (string) $vip4;
+	$vip6 = ($vip6 === 'none') ? '' : (string) $vip6;
+	if ($vip6 === '' || $vip4 !== '') {
+		return '';
+	}
+	$interface = get_configured_vip_interface($vip6);
+	if (!is_string($interface) || $interface === '') {
+		$interface = (string) pfb_cfg_registry()['dnsbl/dnsbl_interface']['default'];
+	}
+	[$valid, $error] = pfb_validate_vips($interface, $vip4, $vip6);
+	return $valid ? '' : 'DNSBL: ' . $error;
+}
+
 /*
  * ADR-19 software-update decision core (pure; pinned by tests/php/SoftwareUpdateDecisionTest.php).
  *

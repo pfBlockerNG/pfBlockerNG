@@ -167,6 +167,8 @@ function step3_submitphpaction() {
 	// must still be valid. The check runs before the Back button leaves too: wizard.php has already stored the step's bound
 	// fields, so a value that is not a port would otherwise be kept and written at Finish. wizard.php writes nothing when
 	// there are input errors; clearing a refused value only keeps it out of the form shown again.
+	// #6255: an IPv6 VIP with no IPv4 VIP is refused the same way, before Back leaves with it stored.
+	$pfb_auto = (isset($_POST['pfb_dnsvip_auto']) && $_POST['pfb_dnsvip_auto'] == 'on');
 	if ($_POST) {
 		$pfb_port_bad = FALSE;
 		foreach (array('pfb_dnsport', 'pfb_dnsport_ssl') as $pfb_port_field) {
@@ -178,6 +180,12 @@ function step3_submitphpaction() {
 		}
 		if ($pfb_port_bad) {
 			$input_errors[] = 'DNSBL Ports: A valid port must be defined.';
+		}
+		$pfb_vip_error = pfb_wizard_ipv6_vip_alone_error($pfb_auto, $_POST['pfb_dnsvip4'] ?? '', $_POST['pfb_dnsvip6'] ?? '');
+		if ($pfb_vip_error !== '') {
+			$input_errors[] = $pfb_vip_error;
+			config_del_path('pfblockerng_wizard/step3/pfb_dnsvip4');
+			config_del_path('pfblockerng_wizard/step3/pfb_dnsvip6');
 		}
 		if ($input_errors) {
 			$stepid = 2;
@@ -193,7 +201,6 @@ function step3_submitphpaction() {
 	// Map the manual VIP selects' 'none' sentinel to no VIP (manual mode only; Auto VIP disables them). This only
 	// rewrites $_POST: wizard.php has already stored the step's bound fields, so pfb_wizard_dnsvip_settings() maps a
 	// stored 'none' at step 4 (#4276).
-	$pfb_auto = (isset($_POST['pfb_dnsvip_auto']) && $_POST['pfb_dnsvip_auto'] == 'on');
 	if (!$pfb_auto) {
 		if ($_POST['pfb_dnsvip4'] == 'none') {
 			$_POST['pfb_dnsvip4'] = '';
@@ -209,6 +216,20 @@ function step4_submitphpaction() {
 	// wizard.php increments $stepid after this action: a refusal sets 3, so the Finalize step (4) is re-rendered.
 
 	pfb_wizard_skip_check();
+
+	// #6255: the DNSBL step's fields are already stored. Refuse an IPv6 VIP alone before the reset.
+	$pfb_vip_error = pfb_wizard_ipv6_vip_alone_error(
+		(pfb_cfg_toggle_read(config_get_path('pfblockerng_wizard/step3/pfb_dnsvip_auto')) === PfbToggle::On),
+		config_get_path('pfblockerng_wizard/step3/pfb_dnsvip4'),
+		config_get_path('pfblockerng_wizard/step3/pfb_dnsvip6')
+	);
+	if ($pfb_vip_error !== '') {
+		$input_errors[] = $pfb_vip_error;
+		config_del_path('pfblockerng_wizard/step3/pfb_dnsvip4');
+		config_del_path('pfblockerng_wizard/step3/pfb_dnsvip6');
+		$stepid = 3;
+		return;
+	}
 
 	// Load all pfBlockerNG Feeds
 	$feed_info_raw = json_decode(@file_get_contents("{$pfb['feeds']}"), TRUE);
