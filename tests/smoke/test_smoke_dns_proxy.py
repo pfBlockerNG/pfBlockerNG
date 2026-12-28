@@ -803,6 +803,10 @@ def test_dnsbl_blocks_beside_an_admins_own_resolver_script(rig: Rig) -> None:
         "    qstate.ext_state[id] = MODULE_FINISHED if done else MODULE_WAIT_MODULE\n"
         "    return True\n"
     )
+
+    def pythons(conf: str) -> int:
+        return len(re.findall(r"\bpython\b", " ".join(re.findall(r"^\s*module-config:.*", conf, re.MULTILINE))))
+
     try:
         _sh(
             vm,
@@ -811,10 +815,11 @@ def test_dnsbl_blocks_beside_an_admins_own_resolver_script(rig: Rig) -> None:
         )
         conf = h.read_log_file(vm, h.UNBOUND_CONF)
         assert "python-script: smoke_other.py" in conf and "pfb_unbound.py" not in conf, f"before: not set up:\n{conf}"
-        assert len(re.findall(r"^\s*module-config:.*\bpython\b", conf, re.MULTILINE)) == 1, conf
+        assert pythons(conf) == 1, conf
         _apply(vm)
         conf = h.read_log_file(vm, h.UNBOUND_CONF)
         assert "python-script: smoke_other.py" in conf and "python-script: pfb_unbound.py" in conf, conf
+        assert pythons(conf) == 2, conf
         h.wait_unbound_ready(vm)
         answer, raw = _query(rig.client, rig.names.blocked)
         assert h.is_vip(answer), f"{rig.names.blocked} is not blocked: {answer}\n{raw}\n{conf}"

@@ -661,6 +661,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		return [
 			'before the validator' => ['python validator iterator', 'python python validator iterator', $other],
 			'after the validator'  => ['validator python iterator', 'python validator python iterator', $other],
+			'the admin\'s script has no python either' => ['validator iterator', 'python python validator iterator', $other],
 			'an Update added our script without a python' => ['python validator iterator', 'python python validator iterator', "{$other}\npython:\npython-script: pfb_unbound.py\n"],
 		];
 	}
@@ -681,6 +682,17 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
 		$this->assertTrue(pfb_unbound_dnsbl('disabled'));
 		$this->assertSame("server:\nmodule-config: \"" . preg_replace('/python /', '', $after, 1) . "\"\npython:\npython-script: other.py\n\n", $this->patchedConf());
+	}
+
+	/** The one python in the list belongs to the admin's script, which comes first (issue #6275). */
+	public function testDnsblOffLeavesTheOnlyPythonToAnAdminsScript(): void
+	{
+		$conf = "server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: other.py\n";
+		$this->writeUnboundConf("{$conf}\npython:\npython-script: pfb_unbound.py\n");
+
+		$this->assertTrue(pfb_unbound_dnsbl('disabled'));
+
+		$this->assertSame("{$conf}\n", $this->patchedConf());
 	}
 
 	/** @return array<string,array{string}> */
