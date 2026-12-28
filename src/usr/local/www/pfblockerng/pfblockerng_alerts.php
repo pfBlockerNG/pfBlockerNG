@@ -989,6 +989,12 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 			exit;
 		}
+		if ($cl_added) {
+			// The next Update parses a staged Custom List again only with its flag, as after a Save in the group editor.
+			$aname = substr($list, strlen('DNSBL_'));
+			touch("{$pfb['dnsdir']}/{$aname}_custom.update");
+			pfb_mark_pending_changes();
+		}
 		if ($wl_removed) {
 			// Refresh the query-time whiteDB so the domain is no longer allowed.
 			pfb_unbound_python_whitelist('alerts');
@@ -1482,14 +1488,9 @@ if (isset($_POST) && !empty($_POST)) {
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
 				break;
 			case 'delete_ip':
-				// ADR-53 un-suppress rework (#422): the old flow only understood an
-				// exact '/32' or a containing '/24' customlist entry and "healed" a
-				// legacy exploded /24 block by re-adding up to 254 sibling hosts.
-				// ADR-53 tables hold covering CIDRs, not sibling explosions, so that
-				// loop no longer applies -- re-adding the removed suppression entry
-				// itself restores exactly the coverage it carved out, any mask,
-				// either family; any pre-ADR-53 exploded state self-heals on the
-				// next reload (the persisted engines rebuild the canonical set).
+				// #422, #4092: delete the entry that covers the clicked host, any mask, either family, and put that host
+				// alone back into the table. A Suppress click takes one host out; what else a wider entry kept out is
+				// known only from the lists, which the next Update builds again without the entry.
 				$ip	= trim($entry, "'");
 				$is_v6	= strpos($ip, ':') !== FALSE;
 				$family	= $is_v6 ? 6 : 4;
@@ -1523,7 +1524,7 @@ if (isset($_POST) && !empty($_POST)) {
 					try {
 						// issue #1505: check the re-add before touching the customlist --
 						// a failed re-add must leave the suppression entry in place.
-						$apply = pfb_pfctl_checked_op($pfb['pfctl'], trim($table, "'"), 'add', $match);
+						$apply = pfb_pfctl_checked_op($pfb['pfctl'], trim($table, "'"), 'add', $ip);
 						if ($apply['ok']) {
 							$data = '';
 							foreach (array_diff_key($clists[$supp_key]['data'], [$match => TRUE]) as $line) {
@@ -1534,7 +1535,7 @@ if (isset($_POST) && !empty($_POST)) {
 							if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
 								// The suppression stays stored, so the live re-add is put back.
 								$pfb_found = FALSE;
-								$restored = pfb_pfctl_checked_undo($pfb['pfctl'], trim($table, "'"), 'add', $match, $apply);
+								$restored = pfb_pfctl_checked_undo($pfb['pfctl'], trim($table, "'"), 'add', $ip, $apply);
 								$savemsg = pfb_alerts_write_refused_msg("[ {$match} ] was not removed from the {$type} customlist", $table, $restored);
 								break;
 							}
@@ -1546,11 +1547,15 @@ if (isset($_POST) && !empty($_POST)) {
 							// same in-memory refresh the addsuppress handler applies.
 							$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'];
 							pfb_create_suppression_file();
+							pfb_mark_pending_changes();
 
-							$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added it back into the aliastable [ {$table} ]";
+							$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added [ {$ip} ] into the aliastable [ {$table} ]";
+							if (str_contains($match, '/') && !str_ends_with($match, $is_v6 ? '/128' : '/32')) {
+								$savemsg .= ". Other listed addresses in [ {$match} ] are blocked again by the next Update.";
+							}
 						} else {
 							$pfb_found = FALSE;
-							$savemsg = "The re-add of [ {$match} ] into aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
+							$savemsg = "The re-add of [ {$ip} ] into aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
 						}
 					} finally {
 						if (!$was_held) {

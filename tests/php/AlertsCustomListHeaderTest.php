@@ -23,13 +23,17 @@ final class AlertsCustomListHeaderTest extends TestCase
 
 	/** @var array<string, mixed> */
 	private array $savedGlobals = [];
+	private string $tmp = '';
 
 	protected function setUp(): void
 	{
 		foreach (['pfb', 'config', 'pfb_test_write_config_calls', 'pfb_test_block_calls'] as $name) {
 			$this->savedGlobals[$name] = $GLOBALS[$name] ?? NULL;
 		}
-		$GLOBALS['pfb'] = ['filterlogentries' => FALSE];
+		$this->tmp = sys_get_temp_dir() . '/pfb_alerts_block_' . bin2hex(random_bytes(6));
+		mkdir($this->tmp);
+		// a stored add flags its Custom List in dnsdir and marks the change pending
+		$GLOBALS['pfb'] = ['filterlogentries' => FALSE, 'dnsdir' => $this->tmp, 'pending_marker' => "{$this->tmp}/pending"];
 		$GLOBALS['config'] = [];
 	}
 
@@ -43,6 +47,7 @@ final class AlertsCustomListHeaderTest extends TestCase
 				$GLOBALS[$name] = $value;
 			}
 		}
+		rmdir_recursive($this->tmp);
 	}
 
 	/**

@@ -32,6 +32,7 @@ WIZARD_MESSAGE = "Wizard settings have been saved."
 # The apostrophe in "wizard's" may arrive HTML-encoded, so match the rest of the notice.
 EXPIRED_NOTICE = "setup token expired. Use Run Now to load the lists."
 CFG_ENABLE = "installedpackages/pfblockerng/config/0/enable_cb"
+CFG_FAMILY = "installedpackages/pfblockerng/config/0/settings_family"
 STAND_IN_PIDFILE = "/var/run/pfb_smoke_wizard_reload.pid"
 WIZARD_LOG = "/var/log/pfblockerng/wizard.log"
 WIZARD_LOG_BACKUP = "/root/pfb_smoke_wizard_reload.log"
@@ -77,6 +78,17 @@ def _finish_wizard(webui: WebUI) -> str:
         f"the Update link does not carry a 32-hex token: {query!r}"
     )
     return query
+
+
+def _package_family(vm: helpers.SmokeVM) -> str:
+    """The settings family of the installed package's version, or '' when the version names none."""
+    result = helpers.php_eval(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        "echo 'FAMILY=[' . pfb_settings_family_from_version((string) pfb_pkg_ver()) . ']';",
+    )
+    assert result.returncode == 0 and "FAMILY=[" in result.stdout, f"could not read the family: {result.stdout!r}"
+    return result.stdout.split("FAMILY=[", 1)[1].split("]", 1)[0]
 
 
 def _open_reload(webui: WebUI, query: str) -> str:
@@ -148,9 +160,13 @@ def test_wizard_finish_link_runs_once_and_only_in_the_finishing_browser(
     When the Update link it sends is opened with a wrong token, then in another administrator's
       browser, then in the finishing browser, and then there again,
     Then only the finishing browser's first open dispatches the wizard run (the message shows), with no
-      expired-token notice; the replayed link shows that notice instead.
+      expired-token notice; the replayed link shows that notice instead. The settings Finish wrote record the
+      installed package's settings family, so the next upgrade keeps them (issue #4095).
     """
+    family = _package_family(enabled_box) or helpers.config_get(enabled_box, CFG_FAMILY)
     query = _finish_wizard(webui)
+    stored = helpers.config_get(enabled_box, CFG_FAMILY)
+    assert stored == family, f"Finish must record the settings family {family!r}; config.xml has {stored!r}"
 
     assert WIZARD_MESSAGE not in _open_reload(webui, "wizard=reload&token=wrong"), "a wrong token started the run"
     assert WIZARD_MESSAGE not in _open_reload(other_browser, query), (

@@ -102,7 +102,8 @@ def test_block_removes_the_whitelist_entry_of_a_mixed_case_name(
     """Given a whitelisted name and a DNSBL Group,
 
     When  the name is blocked from its report row, posted with capital letters as the row spells it,
-    Then  its whitelist entry is gone, an unrelated entry stays, and the Custom List holds the name in lower case.
+    Then  its whitelist entry is gone, an unrelated entry stays, the Custom List holds the name in lower case, and the
+          list is flagged for a new parse by the next Update.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uicaseblock")
@@ -112,7 +113,9 @@ def test_block_removes_the_whitelist_entry_of_a_mixed_case_name(
     rowid = _free_list_rowid(vm, helpers.CFG_DNSBL_LISTS)
     base = f"{helpers.CFG_DNSBL_LISTS}/{rowid}"
     group = {"aliasname": "Uicase", "action": "unbound", "logging": "enabled", "custom": ""}
+    flag = "/var/db/pfblockerng/dnsbl/Uicase_custom.update"
     try:
+        assert vm.ssh(f"mkdir -p /var/db/pfblockerng/dnsbl && rm -f {flag}").returncode == 0, f"could not clear {flag}"
         seeded = helpers.php_eval(
             vm,
             f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(group)});\n"
@@ -139,7 +142,9 @@ def test_block_removes_the_whitelist_entry_of_a_mixed_case_name(
         assert entries == {keep}, f"expected only {keep!r} after blocking {domain.upper()!r}; whitelist has {entries!r}"
         custom = _suppression_entries(vm, f"{base}/custom")
         assert custom == {domain}, f"expected {domain!r} in the Custom List; it has {custom!r}"
+        assert vm.ssh(f"test -e {flag}").returncode == 0, f"{flag} is missing: the next Update would skip the new entry"
     finally:
+        vm.ssh(f"rm -f {flag}")
         try:
             _del_list_row(vm, helpers.CFG_DNSBL_LISTS, rowid)
         finally:

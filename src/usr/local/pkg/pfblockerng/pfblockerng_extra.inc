@@ -9005,7 +9005,7 @@ function pfb_ip_suppressed(string $ip, array $entries): bool
  * returns the MOST SPECIFIC (longest-prefix) covering entry instead of a
  * bool (issue #422, follow-up to ADR-53). Feeds two Alerts surfaces
  * that need to act on the actual customlist line, not just a yes/no: the
- * un-suppress ('delete_ip') handler (which entry to remove + re-add) and the
+ * un-suppress ('delete_ip') handler (which entry to remove) and the
  * suppressed-row icon detection in the Alerts render loop.
  *
  * Skip/strip rules are identical to the pre-#422 pfb_ip_suppressed() (that
