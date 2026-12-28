@@ -566,22 +566,25 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
 
     * REJECT first (proves the node's before-value): an invalid IPv4 makes the
       handler exit before any write -- the node is UNCHANGED.
+    * REJECT a table that is no pfBlockerNG feed alias (issue #5205): a valid IPv4
+      posted with it stores nothing, and the page says that the table is refused.
     * REJECT a hostile valid-word action: ``ip_remove=ip_white`` with a valid
       IP/table must not reach another action seam or change any effective state.
-    * ACCEPT with no live table match: a valid IPv4 against a table with no
-      matching entry still writes the ``ip/32`` line -- the retired mechanism's
-      "blocked by a CIDR other than /24" refusal is gone, and the ADR-53
-      rework always writes the EXACT host (never the old ``{ip}/24`` network
-      line the pre-rework code wrote for its cidr=24 choice).
+    * ACCEPT with no live table match: a valid IPv4 against a pfBlockerNG Deny
+      alias whose table has no matching entry leaves the table as it was and
+      still writes the ``ip/32`` line -- the retired mechanism's "blocked by a
+      CIDR other than /24" refusal is gone, and the ADR-53 rework always writes
+      the EXACT host (never the old ``{ip}/24`` network line the pre-rework code
+      wrote for its cidr=24 choice).
 
-    Config is restored to its original base64 value in ``finally`` (a
-    non-resident table's pfctl calls are no-ops, so nothing on pf needs cleanup).
+    ``finally`` restores v4suppression to its original base64 value and drops the
+    injected alias's pf state (``helpers.reset``).
     """
     vm = smoke_vm
     # A documentation-range (RFC 5737) IPv4.
     valid_ip = "198.51.100.7"
     host_entry = f"{valid_ip}/32"
-    table = "pfBlockerNGsmoke"
+    foreign_table = "pfBlockerNGsmoke"  # no pfB_ prefix and no such alias
     original = helpers.config_get(vm, CFG_V4SUPPRESSION)
     try:
         # REJECT: an invalid IPv4 -> handler exits, no write. This also pins the
@@ -589,10 +592,19 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
         assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
             f"{host_entry} already in v4suppression before the test"
         )
-        resp = _post_action(webui, {"addsuppress": "true", "ip": "999.999.999.999", "table": table})
+        resp = _post_action(webui, {"addsuppress": "true", "ip": "999.999.999.999", "table": foreign_table})
         assert not looks_like_login_page(resp.text), "addsuppress (invalid) POST returned the login form"
         assert helpers.config_get(vm, CFG_V4SUPPRESSION) == original, (
             "v4suppression config node changed after a REJECTED (invalid IP) addsuppress POST"
+        )
+
+        # REJECT: a valid IPv4 with a table that is not pfBlockerNG's -> refused, no write.
+        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": foreign_table})
+        assert not looks_like_login_page(resp.text), "addsuppress (foreign table) POST returned the login form"
+        refusal = f"Table [ {foreign_table} ] is not a pfBlockerNG alias table; nothing was changed."
+        assert refusal in html.unescape(resp.text), f"the page does not say {refusal!r}"
+        assert helpers.config_get(vm, CFG_V4SUPPRESSION) == original, (
+            "v4suppression config node changed after a REJECTED (foreign table) addsuppress POST"
         )
 
         # REJECT: a valid IP/table paired with another action word must stay
@@ -650,14 +662,30 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
             "hostile ip_remove action changed pf state"
         )
         assert _ip_unlock_hosts(vm) == unlock_before, "hostile ip_remove action changed IP unlock state"
-        helpers.reset(vm)
 
-        # ACCEPT: a valid IPv4 against a table with no live match -> still writes
-        # the exact host (no mask choice exists any more; no refusal either).
-        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": table})
+        # ACCEPT: a valid IPv4 against a Deny alias with no live match -> still writes
+        # the exact host (no mask choice exists any more; no refusal either). The alias
+        # and its table are still there, so only the row's action goes back to Deny_Both.
+        restore_result = helpers.php_eval(
+            vm,
+            f"config_set_path({helpers._php_str(f'{CFG_IPV4_LISTS}/0/action')}, {helpers._php_str(spec.action)});\n"
+            "write_config('pfBlockerNG smoke: classify the alias as Deny again');\n"
+            "echo 'OK';",
+        )
+        assert restore_result.returncode == 0 and "OK" in restore_result.stdout, (
+            f"failed to classify {hostile_table} as Deny again: "
+            f"rc={restore_result.returncode} stdout={restore_result.stdout!r}"
+        )
+        assert not helpers.pfctl_table_test(vm, hostile_table, valid_ip), (
+            f"{valid_ip} unexpectedly matched {hostile_table} before addsuppress"
+        )
+        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": hostile_table})
         assert not looks_like_login_page(resp.text), "addsuppress (valid, no live match) POST returned the login form"
         assert host_entry in _suppression_entries(vm, CFG_V4SUPPRESSION), (
             f"{host_entry} not written to v4suppression after a valid addsuppress POST"
+        )
+        assert sorted(helpers.pfctl_table_members(vm, hostile_table)) == table_before, (
+            "addsuppress of an address with no live match changed pf state"
         )
     finally:
         helpers.php_eval(
