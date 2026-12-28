@@ -482,6 +482,7 @@ pfb_channel_install() {
     _candidate=""
     _conf_previous=""
     _conf_owned=""
+    _conf_unproven=0
     _restore_tmp=""
     # Absent is quiet: a fresh box never creates the previous-conf directory.
     # A directory that is still there could not be removed (issue #4613).
@@ -493,7 +494,17 @@ pfb_channel_install() {
             printf 'install.sh: leaving %s\n' "$1" >&2
         fi
     }
+    # From the catalogue refresh until our package is found there, every exit gives the
+    # previous conf back, as long as the one in place is still this run's (issue #4613).
+    _restore_previous_conf() {
+        [ -n "${_conf_previous}" ] && [ "${_conf_unproven}" -eq 1 ] && _conf_is_ours || return 0
+        _publication_command mv "${_conf_previous}" "${REPOS_DIR}/" ||
+            printf 'install.sh: could not restore %s — previous conf saved at %s\n' \
+                "${CONF_PATH}" "${_conf_previous}" >&2
+        _conf_previous=""
+    }
     _candidate_cleanup() {
+        _restore_previous_conf
         rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}" || :
         [ -z "${_restore_tmp:-}" ] || rm -f "${_restore_tmp}" || :
         if [ -n "${_conf_stage}" ]; then
@@ -753,9 +764,10 @@ pfb_channel_install() {
         printf '==> Hook up to date\n'
     fi
     _check_published_conf "repository conf changed before package refresh and was left in place"
-    # The previous conf stays until the catalogue refresh succeeds (issue #4613).
+    # The previous conf stays until the catalogue offers our package (issue #4613).
 
     _exit_on_install_signals
+    _conf_unproven=1
 
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
@@ -768,24 +780,11 @@ pfb_channel_install() {
     for _repo in ${_repos}; do
         printf '==> pkg update -f -r %s (refreshing the pfBlockerNG catalog)\n' "${_repo}"
         _pkg update -f -r "${_repo}" || {
-            # Put the previous conf back only while this run's conf is still the
-            # one in place. A conf replaced meanwhile stays (issue #4613).
-            if [ -n "${_conf_previous}" ] && _conf_is_ours; then
-                if mv "${_conf_previous}" "${REPOS_DIR}/"; then
-                    _conf_previous=""
-                else
-                    printf 'install.sh: could not restore %s — previous conf saved at %s\n' \
-                        "${CONF_PATH}" "${_conf_previous}" >&2
-                    _conf_previous=""
-                fi
-            fi
             _remove_created_conf
             pfb_pkg_die 4 "$(printf '%s update -f -r %s failed — the catalog was not refreshed. Repo '\''%s'\'' is unreachable or serving an unreadable catalog. Inspect with: %s -d update -r %s' \
                 "${PKG_BIN}" "${_repo}" "${_repo}" "${PKG_BIN}" "${_repo}")"
         }
     done
-    rm -f "${_conf_previous}"
-    _conf_previous=""
 
     # 5. Pick the newest offered version with the SAME comparator pkg install itself
     #    resolves by (issue #2393) — rquery order is catalogue order, not version order.
@@ -812,6 +811,8 @@ pfb_channel_install() {
         pfb_pkg_die 4 "repo '${REPO_NAME}' does not offer ${CANONICAL_PKG} — run \`pkg update -f\`, and check the ${PFB_CHANNEL} catalogue has a build for this pfSense edition/version"
     }
     printf '==> Target: %s-%s (repo %s)\n' "${CANONICAL_PKG}" "${OFFERED}" "${REPO_NAME}"
+    rm -f "${_conf_previous}"
+    _conf_previous=""
 
     # 6. Only now retire every OTHER project conf — the target is proven usable, so
     #    this cannot strand the box (issue #2148).

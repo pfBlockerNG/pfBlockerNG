@@ -1513,6 +1513,49 @@ def test_a_failed_catalogue_refresh_leaves_a_conf_replaced_during_the_refresh() 
         assert _mutating_lines(_pkg_log(root).read_text()) == []
 
 
+def test_a_catalogue_without_our_package_keeps_the_working_conf() -> None:
+    """The conf goes back too when the catalogue can be read but offers no build (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+
+        proc = _run_install(root, "stable", catalog=())
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert conf.read_text() == original
+        assert _mutating_lines(_pkg_log(root).read_text()) == []
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_during_the_catalogue_refresh_keeps_the_working_conf(signum: signal.Signals) -> None:
+    """Ctrl-C at a slow catalogue leaves the box with the conf it had (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+        argv, env = _prepare_install(root, "stable")
+        pkg = Path(env["PKG_BIN"])
+        real = pkg.with_name("pkg.real")
+        pkg.rename(real)
+        pkg.write_text(
+            "#!/bin/sh\n"
+            f'[ "$1" != update ] || {{ kill -{signum.name[3:]} "$PFB_TEST_INSTALL_PID"; sleep 1; exit 1; }}\n'
+            f'exec "{real}" "$@"\n'
+        )
+        pkg.chmod(0o755)
+
+        proc = subprocess.run(
+            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+        assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
+        assert conf.read_text() == original
+
+
 # --------------------------------------------------------------------------- #
 # 14. Verify failure: pkg info -l lists a path that does not exist on disk
 # --------------------------------------------------------------------------- #

@@ -85,7 +85,7 @@ the piped form cannot report:
 e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://pkg.pfblockerng.com/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; (exit "$e")
 ```
 
-`stable` is the release channel; `testing`, `edge` and `nightly` are the others.
+stable is the release channel; testing, edge, or nightly track another.
 
 Four channels are available, selected with `--channel`. They all publish the
 **same** package name — `pfSense-pkg-pfBlockerNG` — from separate catalogs, so
