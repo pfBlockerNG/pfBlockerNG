@@ -639,6 +639,19 @@ def _pkg_retry(vm: SmokeVM, *remote: str, timeout: float) -> subprocess.Complete
     return _pkg_retry_until(vm, *remote, deadline=time.monotonic() + timeout, timeout=timeout)
 
 
+# Sorted after every conf pfSense or a test writes, so its `enabled: no` is the one that counts.
+NETGATE_OFF_CONF = "/usr/local/etc/pkg/repos/zz_netgate_off.conf"
+
+
+def netgate_repos_refused(output: str) -> bool:
+    """Whether a failed ``pkg update`` failed only on Netgate's repositories, refused with ``Bad Request``.
+
+    Netgate's servers do so for a guest whose device ID they do not accept (issue #4491), as the 26.10 image's.
+    """
+    failed = set(re.findall(r"^Unable to update repository (\S+)$", output, re.M))
+    return bool(failed) and failed <= {NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"} and ": Bad Request" in output
+
+
 def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     """``pkg update -f`` so the freshly-written catalog is re-read.
 
@@ -647,9 +660,17 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     AND the real Netgate ``pfSense`` / ``pfSense-core`` repos — and exits ``rc=0``.
     A clean update of our repo is itself evidence pfSense accepts the unsigned
     third-party repo.
+
+    On a guest Netgate refuses (``netgate_repos_refused``), Netgate's repos are switched off and the update runs
+    again: the image carries the package's dependencies, so our repos alone serve every case but the one that names
+    Netgate's.
     """
     remote = ("env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f")
     result = _pkg_retry(vm, *remote, timeout=timeout)
+    if result.returncode != 0 and netgate_repos_refused(result.stdout + result.stderr):
+        off = "".join(f"{name}: {{ enabled: no }}\n" for name in (NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"))
+        _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
+        result = _pkg_retry(vm, *remote, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(
             f"guest cmd {remote!r} failed: rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
@@ -3438,6 +3459,9 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
         assert names_before == [], f"BEFORE: expected nothing installed, found {names_before}"
         confs_before = project_confs_present(repo_vm)
         assert confs_before == set(), f"BEFORE: expected no project conf, found {sorted(confs_before)}"
+
+        if repo_vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0:
+            pytest.skip("Netgate's servers refuse this guest, so no other repository supplies a dependency")
 
         # GIVEN: one dependency only another repository can supply, deleted ALONE.
         dependency = _netgate_leaf_dependency(repo_vm, Path(pkg))

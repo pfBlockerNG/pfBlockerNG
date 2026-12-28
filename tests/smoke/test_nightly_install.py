@@ -55,6 +55,7 @@ from .test_repo_install import (
     build_guest_repo,
     pin_pages_hosts,
     pkg_annotation,
+    pkg_update,
     poll_catalog_served,
     read_compact_version,
     rename_pkg,
@@ -131,10 +132,6 @@ def pkg_q(vm: SmokeVM, fmt: str, name: str, *, timeout: float = 60.0) -> str:
     """``pkg query <fmt> <name>`` (e.g. ``%v``/``%R``) — empty string if absent."""
     r = vm.ssh("pkg", "query", fmt, name, timeout=timeout)
     return r.stdout.strip() if r.returncode == 0 else ""
-
-
-def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
-    _ssh_check(vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f", timeout=timeout)
 
 
 def pkg_install(vm: SmokeVM, name: str, *, timeout: float = 600.0) -> str:

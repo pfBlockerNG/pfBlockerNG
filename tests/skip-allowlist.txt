@@ -71,6 +71,7 @@ smoke:tests.smoke.test_smoke_matrix::test_false_green_guard_vm  # strict xfail i
 # smoke -- the `repo` marker's live-URL cases; the 08:00 repo-install schedule passes no smoke_*_live_url (issue #2389).
 smoke:tests.smoke.test_nightly_install::test_install_from_live_nightly_url  # SMOKE_NIGHTLY_LIVE_URL is dispatch-only; the schedule never passes it (issue #2389)
 smoke:tests.smoke.test_repo_install::test_install_from_live_pages_url  # SMOKE_REPO_LIVE_URL is dispatch-only; the schedule never passes it (issue #2389)
+smoke:tests.smoke.test_repo_install::test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo[stable]  # Netgate's servers refuse the 26.10 image's device ID, so its repositories supply nothing there (issue #4491)
 smoke:tests.smoke.test_repo_install::test_live_nightly_downgrade_requires_selected_semantic_repo  # needs both live URLs; the schedule passes neither (issue #2389)
 
 # smoke -- the HA pair fixture is CE-only: its peer_vm skips on a Plus leg (issue #3454).
