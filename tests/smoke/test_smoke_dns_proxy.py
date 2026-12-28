@@ -785,6 +785,46 @@ def test_dnsbl_off_with_python_after_the_validator_leaves_unbound_running(rig: R
         h.wait_until(lambda: h.is_vip(_query(rig.client, rig.names.blocked)[0]), timeout=240.0, interval=3.0)
 
 
+@pytest.mark.timeout(900)
+def test_dnsbl_blocks_beside_an_admins_own_resolver_script(rig: Rig) -> None:
+    """Our script gets a python of its own beside that of an admin's script (issue #6275).
+
+    Given pfB-DNS off, DNSBL on, and an unbound.conf whose one python-script is an admin's, which passes queries on,
+    When an Update runs,
+    Then unbound.conf has both scripts and a python for each, and the client gets the VIP for a listed name.
+    """
+    vm, script = rig.vm, "/var/unbound/smoke_other.py"
+    passes_on = (
+        "def init(id, cfg): return True\n"
+        "def deinit(id): return True\n"
+        "def inform_super(id, qstate, superqstate, qdata): return True\n"
+        "def operate(id, event, qstate, qdata):\n"
+        "    done = event == MODULE_EVENT_MODDONE\n"
+        "    qstate.ext_state[id] = MODULE_FINISHED if done else MODULE_WAIT_MODULE\n"
+        "    return True\n"
+    )
+    try:
+        _sh(
+            vm,
+            f"printf %s {shlex.quote(passes_on)} > {script} && chmod 644 {script}"
+            f" && sed -i '' 's/python-script: pfb_unbound.py/python-script: smoke_other.py/' {h.UNBOUND_CONF}",
+        )
+        conf = h.read_log_file(vm, h.UNBOUND_CONF)
+        assert "python-script: smoke_other.py" in conf and "pfb_unbound.py" not in conf, f"before: not set up:\n{conf}"
+        assert len(re.findall(r"^\s*module-config:.*\bpython\b", conf, re.MULTILINE)) == 1, conf
+        _apply(vm)
+        conf = h.read_log_file(vm, h.UNBOUND_CONF)
+        assert "python-script: smoke_other.py" in conf and "python-script: pfb_unbound.py" in conf, conf
+        h.wait_unbound_ready(vm)
+        answer, raw = _query(rig.client, rig.names.blocked)
+        assert h.is_vip(answer), f"{rig.names.blocked} is not blocked: {answer}\n{raw}\n{conf}"
+    finally:
+        _php_ok(vm, "services_unbound_configure();", "the Resolver as config.xml has it")
+        _sh(vm, f"rm -f {script}")
+        _apply(vm)
+        h.wait_until(lambda: h.is_vip(_query(rig.client, rig.names.blocked)[0]), timeout=240.0, interval=3.0)
+
+
 # --------------------------------------------------------------------------- #
 # Toggle on + apply: what the box looks like
 # --------------------------------------------------------------------------- #

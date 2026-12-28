@@ -654,16 +654,33 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('', $this->patchedConf());
 	}
 
-	/** Unbound gives each python in the list the next script, so the one of an admin's own script does not load the module. */
-	public function testTheModuleGetsItsOwnPythonBesideAnAdminsScript(): void
+	/** @return array<string,array{string,string,string}> the list before and after, and the scripts in the file */
+	public static function confsWithAnAdminsScript(): array
 	{
-		$this->writeUnboundConf("server:\nmodule-config: \"validator python iterator\"\npython:\npython-script: other.py\n");
+		$other = "python:\npython-script: other.py\n";
+		return [
+			'before the validator' => ['python validator iterator', 'python python validator iterator', $other],
+			'after the validator'  => ['validator python iterator', 'python validator python iterator', $other],
+			'an Update added our script without a python' => ['python validator iterator', 'python python validator iterator', "{$other}\npython:\npython-script: pfb_unbound.py\n"],
+		];
+	}
+
+	/** Unbound gives each python in the list the next script, so ours needs one beside that of an admin's own script (issue #6275). */
+	#[DataProvider('confsWithAnAdminsScript')]
+	public function testTheModuleGetsItsOwnPythonBesideAnAdminsScript(string $before, string $after, string $scripts): void
+	{
+		$this->writeUnboundConf("server:\nmodule-config: \"{$before}\"\n{$scripts}");
 
 		$this->assertTrue(pfb_unbound_dnsbl('enabled'));
 
 		$patched = $this->patchedConf();
-		$this->assertStringContainsString('module-config: "python validator python iterator"', $patched);
-		$this->assertStringContainsString("python-script: other.py\n\npython:\npython-script: pfb_unbound.py\n", $patched);
+		$this->assertSame("server:\nmodule-config: \"{$after}\"\npython:\npython-script: other.py\n\npython:\npython-script: pfb_unbound.py\n", $patched);
+
+		// The next Update changes nothing, and DNSBL off leaves the admin's script with its python.
+		$this->writeUnboundConf($patched);
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+		$this->assertTrue(pfb_unbound_dnsbl('disabled'));
+		$this->assertSame("server:\nmodule-config: \"" . preg_replace('/python /', '', $after, 1) . "\"\npython:\npython-script: other.py\n\n", $this->patchedConf());
 	}
 
 	/** @return array<string,array{string}> */
