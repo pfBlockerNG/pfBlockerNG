@@ -387,9 +387,11 @@ func usedBy(set feedset.Set, l *feedset.List) []string {
 	return names
 }
 
-// listResource is what an issue of l names: the set of an IP list's first group, whose table the notices name, else the list by its name.
+// listResource is what an issue of l names: the set of an IP list's first group that has one, whose table the notices name, else the list by its name.
 func (u *updater) listResource(l *feedset.List) string {
-	if groups := usedBy(u.shared.set, l); l.Kind != "dnsbl" && len(groups) > 0 {
+	set := u.shared.set
+	set.Groups = slices.DeleteFunc(slices.Clone(set.Groups), func(g feedset.Group) bool { return g.Action == "Exempt" })
+	if groups := usedBy(set, l); l.Kind != "dnsbl" && len(groups) > 0 {
 		if id, ok := apply.SetID(groups[0], l.Kind); ok {
 			return id
 		}

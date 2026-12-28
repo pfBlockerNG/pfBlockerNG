@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // exempt adds an Exempt group with a Custom Source of nets, all of one family, to settings, and the list that it was parsed to.
@@ -119,5 +121,56 @@ func TestTheExemptListsFollowTheSizeLimits(t *testing.T) {
 	got, err := ExemptLists(t.Context(), settings, s.FeedDirs["ipv4"], map[string]bool{"pfB_A_v4": true}, []netip.Addr{wide, small})
 	if err != nil || len(got[wide]) != 0 || len(got[small]) != 1 || got[small][0].Entry != "192.0.2.1" {
 		t.Errorf("expected the list of A for 192.0.2.1 alone, actual %+v, %v", got, err)
+	}
+}
+
+// Scenario: what an Exempt group holds by the settings, before and after an Update parsed it
+// GIVEN Custom Sources of Exempt groups whose parsed lists are missing or of another text
+// WHEN the exempt networks are read
+// THEN the typed addresses, networks and ranges are those of the text, within the size limits; a text with a domain name has the
+// addresses of its parsed list too, and one with a script only those.
+func TestTheTypedAddressesOfAnExemptGroupAreThoseOfTheSettings(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		kind, text, script, parsed, want string
+	}{
+		"not parsed yet":         {"ipv4", "# mine\n192.0.2.1 # office\n198.51.100.0/24\n10.0.0.0/7\n2001:db8::1\n", "", "", "192.0.2.1/32 198.51.100.0/24"},
+		"IPv6":                   {"ipv6", "2001:db8::1\n2001:DB8:1::/48\n2001:db8::/31\n", "", "", "2001:db8:1::/48 2001:db8::1/128"},
+		"a range":                {"ipv4", "192.0.2.1-192.0.2.4", "", "", "192.0.2.1/32 192.0.2.2/31 192.0.2.4/32"},
+		"an earlier text parsed": {"ipv4", "192.0.2.1", "", "192.0.2.9\n", "192.0.2.1/32"},
+		"a domain name":          {"ipv4", "192.0.2.1\nsite.example", "", "192.0.2.1\n203.0.113.5\n", "192.0.2.1/32 203.0.113.5/32"},
+		"a script":               {"ipv4", "192.0.2.1", "ip_pre_mine.sh", "203.0.113.5\n", "203.0.113.5/32"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			f := typedFeed("free", "Free", c.text)
+			f["preScript"] = c.script
+			if c.parsed != "" {
+				touch(t, filepath.Join(dir, "free.parsed.ip"), c.parsed)
+			}
+			got, err := exemptions(map[string]map[string]any{"feeds/" + c.kind: {"feeds": []any{f}, "groups": []any{uses("Free", "Exempt", "none", "free")}}}, c.kind, dir)
+			nets := strings.Fields(got)
+			slices.Sort(nets)
+			if err != nil || strings.Join(slices.Compact(nets), " ") != c.want {
+				t.Errorf("expected %s, actual %q, %v", c.want, nets, err)
+			}
+		})
+	}
+}
+
+// GIVEN a feed that an Exempt group uses first WHEN an issue of it is filed
+// THEN it names the set of the first group that has one, or else the feed: an Exempt group has no set.
+func TestAnIssueOfAnExemptFeedNamesNoSetOfItsGroup(t *testing.T) {
+	t.Parallel()
+	for want, groups := range map[string][]any{
+		"ip-set/D/ipv4":   {uses("Free", "Exempt", "none", "f"), uses("D", "Deny_Both", "deny", "f")},
+		"feed/ipv4:Typed": {uses("Free", "Exempt", "none", "f")},
+	} {
+		u := &updater{}
+		u.shared.set = feedset.Read(map[string]map[string]any{"feeds/ipv4": {"feeds": []any{typedFeed("f", "Typed", "192.0.2.1")}, "groups": groups}}, "")
+		if got := u.listResource(u.shared.set.Lists[0]); got != want {
+			t.Errorf("expected %s, actual %s", want, got)
+		}
 	}
 }

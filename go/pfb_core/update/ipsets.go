@@ -18,6 +18,7 @@ import (
 
 	"github.com/oschwald/maxminddb-golang/v2"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
@@ -25,6 +26,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
+	"go4.org/netipx"
 )
 
 // IPSets is the group-level part of stage 12 and stages 13 to 16 of the Update loop (docs/specs/go-updater-pipeline.md §3):
@@ -928,7 +930,9 @@ func readList(path string) (string, error) {
 }
 
 // exemptions are the networks that the Exempt groups of family take out of the Deny lists (issue #6162), one with its prefix length on each
-// line: what is on in those groups, as it was parsed into dir. A network outside the size limits, which a download can have, is skipped.
+// line: what is on in those groups, as it was parsed into dir, but for what the user typed: that counts as the settings have it, as an Update
+// of scope dnsbl parses no IP list. A network outside the size limits, which a download can have, is skipped.
+// shortcut: a typed address that left a text with domain names counts until that is parsed again, tell the two apart if users miss it
 func exemptions(all map[string]map[string]any, family, dir string) (string, error) {
 	lowest, _ := settings.ExemptBits(family)
 	var out strings.Builder
@@ -937,6 +941,21 @@ func exemptions(all map[string]map[string]any, family, dir string) (string, erro
 			continue
 		}
 		for _, u := range g.Uses {
+			plain := u.List.Origin == feedset.Typed && u.List.PreScript == "" && u.List.PostScript == "" // a script makes another list of the text
+			if plain {
+				for _, l := range customsource.Read(u.List.Text, family) {
+					if l.Kind == customsource.Address {
+						for _, p := range typedNetworks(l.Value, family) {
+							if p.Bits() >= lowest {
+								out.WriteString(p.String() + "\n")
+							}
+						}
+					}
+				}
+			}
+			if plain && !u.List.Names {
+				continue
+			}
 			text, err := readList(filepath.Join(dir, u.List.Stem+".parsed.ip"))
 			if err != nil {
 				return "", err
@@ -949,6 +968,23 @@ func exemptions(all map[string]map[string]any, family, dir string) (string, erro
 		}
 	}
 	return out.String(), nil
+}
+
+// typedNetworks are those of value, an address, a network or a range of family.
+func typedNetworks(value, family string) (out []netip.Prefix) {
+	each := []string{value}
+	if r, err := netipx.ParseIPRange(value); err == nil {
+		each = nil
+		for _, p := range r.Prefixes() {
+			each = append(each, p.String())
+		}
+	}
+	for _, s := range each {
+		if p, err := apply.Network(s, family); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func digestOf(text string) string {
