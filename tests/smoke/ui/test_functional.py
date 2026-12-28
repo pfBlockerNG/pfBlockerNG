@@ -3476,7 +3476,7 @@ def test_wizard_finish_does_not_store_an_ipv6_vip_alone(webui: WebUI, smoke_vm: 
         resp = webui.post(WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT)
         assert not looks_like_login_page(resp.text), "Finish POST returned the login form (session lost)"
         assert _IPV6_VIP_ALONE in resp.text, "Finish must refuse a stored IPv6 VIP with no IPv4 VIP"
-        assert re.search(r"<h2[^>]*>\s*pfBlockerNG Finalize\s*<", resp.text), "Finish must stay on the Finalize step"
+        assert 'name="pfb_dnsvip6"' in resp.text, "Finish must show the DNSBL step, where the VIP can be changed"
         assert helpers.pfb_config_digest(vm) == digest, "the refused Finish must not write config.xml"
     finally:
         try:

@@ -227,7 +227,7 @@ function step4_submitphpaction() {
 		$input_errors[] = $pfb_vip_error;
 		config_del_path('pfblockerng_wizard/step3/pfb_dnsvip4');
 		config_del_path('pfblockerng_wizard/step3/pfb_dnsvip6');
-		$stepid = 3;
+		$stepid = 2;	// the DNSBL step: Finalize has no field to correct it
 		return;
 	}
 

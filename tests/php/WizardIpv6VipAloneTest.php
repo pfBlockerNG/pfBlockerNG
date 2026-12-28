@@ -102,7 +102,8 @@ final class WizardIpv6VipAloneTest extends TestCase
 		}
 
 		$this->assertSame([self::MESSAGE], $this->errors());
-		$this->assertSame(3, $GLOBALS['stepid'], 'Finish stays on the Finalize step');
+		$this->assertSame(2, $GLOBALS['stepid'], 'the DNSBL step is shown, where the VIP can be changed');
+		$this->assertNull(config_get_path('pfblockerng_wizard/step3/pfb_dnsvip4'));
 		$this->assertNull(config_get_path('pfblockerng_wizard/step3/pfb_dnsvip6'));
 		$this->assertSame('on', config_get_path('installedpackages/pfblockerng/config/0/enable_cb'), 'Finish did not rebuild the configuration');
 		$this->assertNull(config_get_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsvip6'));
