@@ -130,13 +130,14 @@ function pfb_ip_regex_matches(string $family, string $line, array $config, ?stri
 			return $found;
 		}
 		$outside = array_flip(preg_match_all($pattern, $bare, $matches) ? $matches[0] : []);
-		// A column separator may be part of the URL, so an IPv4 network wider than /8 counts only outside the URL and all
-		// that follows it up to a blank or angle bracket (issue #5998).
-		$bare = $family === 'v4' ? (string) preg_replace('/' . PFB_IP_URL . '[^\s<>]*+/i', ' ', $row) : $bare;
-		$apart = array_flip(preg_match_all($pattern, $bare, $matches) ? $matches[0] : []);
+		// A column separator may be part of the URL. An IPv4 network wider than /8, or an IPv6 one wider than /16,
+		// counts only outside the URL and the rest of that column, up to a blank or angle bracket (issue #5998, #6258).
+		$wide = $family === 'v6' ? 16 : 8;
+		$tail = (string) preg_replace('/' . PFB_IP_URL . '[^\s<>]*+/i', ' ', $row);
+		$apart = array_flip(preg_match_all($pattern, $tail, $matches) ? $matches[0] : []);
 		foreach ($found as $i => $match) {
 			[$address, $bits] = explode('/', $match, 2) + [1 => NULL];
-			if ($bits !== NULL && !array_key_exists($match, (int) $bits < 8 ? $apart : $outside)) {
+			if ($bits !== NULL && !array_key_exists($match, (int) $bits < $wide ? $apart : $outside)) {
 				$found[$i] = $address;
 			}
 		}
@@ -907,6 +908,34 @@ function pfb_ip_range_in_url(string $row, int $start, int $length, array $pair, 
 	return TRUE;
 }
 
+// TRUE when this range stands only in the part of a URL column that follows the URL (issue #6258).
+// A failed search says it does, so a wide range there is not loaded whole.
+function pfb_ip_range_only_in_url_tail(string $row, array $pair, array $config): bool {
+	$bare = preg_replace('/' . PFB_IP_URL . '[^\s<>]*+/i', ' ', $row);
+	if (!is_string($bare) || $bare === $row) {
+		return !is_string($bare);
+	}
+	// Every range that is still there is outside that column, so it keeps its networks.
+	if (!preg_match_all($config['range'], $bare, $found)) {
+		return TRUE;
+	}
+	foreach ($found[1] as $i => $first) {
+		if (preg_replace('/\b0+(?=\d)/', '', [$first, $found[2][$i]]) === $pair) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+// The networks of an IPv4 range. One of more than 2^24 addresses that stands only right after a URL is its first address
+// (issue #6258). As in ip_range_to_subnet_array(), the end may come before the start.
+function pfb_ip_range_networks(string $row, array $pair, array $config): array {
+	if (abs((int) ip2long($pair[1]) - (int) ip2long($pair[0])) >= (1 << 24) && pfb_ip_range_only_in_url_tail($row, $pair, $config)) {
+		return [$pair[0]];
+	}
+	return ip_range_to_subnet_array($pair[0], $pair[1]);
+}
+
 /**
  * Parse one generic IP-feed line without touching run state or emitting output.
  * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
@@ -1112,7 +1141,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['line'] = $line;
 					return $result;
 				}
-				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
+				$a_cidr = pfb_ip_range_networks($result['line'], $matches, $config);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
 						$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
@@ -1191,7 +1220,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$raw_line  = preg_replace($config['range'], ' ', $raw_line);
 		}
 		if (!empty($pfb_range)) {
-			$a_cidr = ip_range_to_subnet_array($pfb_range[0], $pfb_range[1]);
+			$a_cidr = pfb_ip_range_networks($result['line'], $pfb_range, $config);
 			if (!empty($a_cidr)) {
 				foreach ($a_cidr as $cidr) {
 					$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
@@ -6639,6 +6668,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					file_notice('pfBlockerNG Rules', localize_text('Removed firewall rules that are no longer made by any group: %s',
 					    implode(', ', array_unique(array_column($pfb_leftover, 'descr')))), 'pfBlockerNG', '/firewall_rules.php', 2);
 				}
+			} elseif (!$pfb['autorules'] && $pfb['enable'] !== PfbToggle::On) {
+				// issue #6260: nothing is placed, so the rules that stay keep their order.
+				$new_rules = array_values(array_diff_key($rules, array_filter($rules, $pfb_rule_own)));
 			}
 
 			// Copied-object detector: only the pfB-owned rules, before the write decision below.

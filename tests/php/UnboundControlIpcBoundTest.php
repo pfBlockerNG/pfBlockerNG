@@ -550,8 +550,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 
 		$this->assertSame([], $this->startAttempts(),
 			'a staging failure must happen before the configured start command');
-		$this->assertSame(["stop", "stop"], file($stopChecks, FILE_IGNORE_NEW_LINES),
-			'staging failure must not repeat the restart stop phase');
+		$this->assertFileDoesNotExist($stopChecks, 'the running Resolver must not be stopped for a start that cannot be prepared');
 		$this->assertSame($newConfig, file_get_contents("{$this->dir}/unbound.conf"));
 		$this->assertSame($oldConfig, file_get_contents("{$this->dir}/resolver/unbound.bk"));
 		$this->assertFileDoesNotExist("{$this->dir}/unbound.conf.error");

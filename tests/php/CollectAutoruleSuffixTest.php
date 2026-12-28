@@ -36,7 +36,7 @@ final class CollectAutoruleSuffixTest extends TestCase
 	{
 		$rules = [
 			['descr' => 'user rule, not pfB'],
-			['descr' => 'pfB_Deny auto rule'],
+			['descr' => 'pfB_Deny auto rule', 'source' => ['address' => 'pfB_Deny']],
 		];
 
 		$result = pfb_collect_autorule_suffix($rules);
@@ -78,8 +78,8 @@ final class CollectAutoruleSuffixTest extends TestCase
 	public function testOnlyFirstPreexistingSuffixIsCollected(): void
 	{
 		$rules = [
-			['descr' => 'pfB_Deny auto rule'],
-			['descr' => 'pfB_Permit AR'],
+			['descr' => 'pfB_Deny auto rule', 'source' => ['address' => 'pfB_Deny']],
+			['descr' => 'pfB_Permit AR', 'destination' => ['address' => 'pfB_Permit']],
 		];
 
 		$result = pfb_collect_autorule_suffix($rules);
@@ -106,5 +106,31 @@ final class CollectAutoruleSuffixTest extends TestCase
 
 		$this->assertFalse($result['found']);
 		$this->assertSame('', $result['suffix']);
+	}
+
+	/** A rule the user wrote, even one described pfB_, does not name the automatic rules (issue #6259). */
+	public function testAHandWrittenRuleDoesNotSetTheSuffix(): void
+	{
+		$rules = [
+			['descr' => 'pfB_mine allow the printer', 'source' => ['any' => '']],
+			['descr' => 'pfB_mine AR', 'source' => ['any' => '']],
+			['descr' => 'pfB_Other_v4 AR of the printer', 'source' => ['address' => 'pfB_Other_v4']],
+			['descr' => 'pfB_PRI1_v4 auto rule', 'source' => ['address' => 'pfB_PRI1_v4']],
+		];
+
+		$result = pfb_collect_autorule_suffix($rules);
+
+		$this->assertTrue($result['found']);
+		$this->assertSame(' auto rule', $result['suffix']);
+	}
+
+	/** Rules made without a suffix leave the choice to the setting, or to a rule that has one. */
+	public function testAMadeRuleWithoutASuffixDoesNotCount(): void
+	{
+		$plain = ['descr' => 'pfB_PRI1_v4', 'destination' => ['address' => 'pfB_PRI1_v4']];
+
+		$this->assertSame(['found' => FALSE, 'suffix' => ''], pfb_collect_autorule_suffix([$plain]));
+		$this->assertSame(['found' => TRUE, 'suffix' => ' AR'],
+			pfb_collect_autorule_suffix([$plain, ['descr' => 'pfB_Other_v4 AR', 'source' => ['address' => 'pfB_Other_v4']]]));
 	}
 }
