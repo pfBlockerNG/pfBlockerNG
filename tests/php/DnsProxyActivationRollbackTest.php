@@ -1580,6 +1580,54 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame(2, $notices[0]['priority']);
 	}
 
+	/**
+	 * The stand-down of the cron tick gives Unbound's script slot back too: pfSense starts Unbound with what config.xml names as soon
+	 * as the DNS Resolver is enabled again, and no pass has to run in between.
+	 */
+	#[DataProvider('dnsblStates')]
+	public function testAResolverEnabledAgainAfterTheTickStoodPfbDnsDownRunsTheScriptOfToday(bool $dnsbl): void
+	{
+		// Given pfB-DNS serving with Unbound on the observer, and the Resolver then disabled
+		$this->activate($dnsbl);
+		$this->proxyServes();
+		$this->disableTheResolver();
+
+		// When a tick stands pfB-DNS down, the Resolver is enabled again, and another tick runs
+		$this->tick();
+		$this->assertSame('', $this->toggleStored(), 'pfB-DNS is off');
+		$this->assertNull(pfb_dns_proxy_saved(), 'the Resolver is restored');
+		$writes = count($GLOBALS['pfb_test_write_config_calls']);
+		config_set_path('unbound/enable', '');
+		$this->tick();
+
+		// Then the slot holds the DNSBL module with DNSBL on, and nothing with DNSBL off
+		$this->assertSame($dnsbl ? 'pfb_unbound' : '', config_get_path('unbound/python_script'));
+		$this->assertSame($dnsbl, config_path_enabled('unbound', 'python'));
+		$this->assertSame($dnsbl, pfb_unbound_py_mode_active(), 'DNSBL is live in Unbound');
+		$this->assertSame(2, $writes, 'pfB-DNS off, and the Resolver restored with its script in one write');
+		$this->assertCount(1, $this->notices());
+	}
+
+	/** @return array<string,array{bool}> */
+	public static function dnsblStates(): array
+	{
+		return ['DNSBL on' => [TRUE], 'DNSBL off' => [FALSE]];
+	}
+
+	/** A script of the admin's own in the slot is not touched. */
+	public function testAStandDownLeavesAScriptOfTheAdminAlone(): void
+	{
+		$this->activate(TRUE);
+		$this->proxyServes();
+		$this->disableTheResolver();
+		config_set_path('unbound/python_script', 'mine');
+
+		$this->tick();
+
+		$this->assertSame('', $this->toggleStored(), 'pfB-DNS is off');
+		$this->assertSame('mine', config_get_path('unbound/python_script'));
+	}
+
 	public function testTheApplyAfterTheStandDownRaisesNoSecondNotice(): void
 	{
 		// Given a stood-down Resolver

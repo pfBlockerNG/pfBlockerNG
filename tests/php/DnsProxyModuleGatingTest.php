@@ -781,21 +781,94 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 	public function testModuleFilesAreStagedWhileTheModuleOrAnyPythonScriptIsInUnbound(): void
 	{
-		// The staging exec targets an absolute appliance path with no test seam, so the decision
-		// is pinned in the source: the proxy imports the staged module, and Unbound's boot hook
-		// (pfb_upstream_observer_include.inc) must stay staged while the observer is in Unbound.
-		$ref = new ReflectionFunction('pfb_unbound_dnsbl');
-		$body = implode('', array_slice(
-			(array) file((string) $ref->getFileName()),
-			$ref->getStartLine() - 1,
-			$ref->getEndLine() - $ref->getStartLine() + 1
-		));
+		// The proxy imports the staged module, and Unbound's boot hook (pfb_upstream_observer_include.inc) must stay
+		// staged while the observer is in Unbound.
+		$GLOBALS['pfb']['script'] = "{$this->tmp}/stage.sh";
+		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->tmp}/stage.log") . "\n");
+		chmod($GLOBALS['pfb']['script'], 0755);
+		$asked = function (string $mode): string {
+			@unlink("{$this->tmp}/stage.log");
+			pfb_unbound_dnsbl($mode);
+			return trim((string) @file_get_contents("{$this->tmp}/stage.log"));
+		};
+		$plain = "server:\nmodule-config: \"validator iterator\"\n";
 
-		$this->assertMatchesRegularExpression(
-			"/if \\(\\\$mode == 'enabled' \\|\\| \\\$script !== NULL\\) \\{\\s*(?:\\/\\/[^\\n]*\\n\\s*)*exec\\('[^']*dnsbl_cache stage/",
-			$body,
-			'staging must follow the mode or the script Unbound is given, never tear down under a snapshot'
-		);
+		$this->writeUnboundConf($plain);
+		$this->assertSame('dnsbl_cache stage', $asked('enabled'));
+		$this->assertSame('dnsbl_cache teardown', $asked('disabled'), 'nothing names a script');
+
+		$this->writeUnboundConf(self::CONF_WITH_OBSERVER);
+		$this->assertSame('dnsbl_cache stage', $asked('disabled'), 'the conf in use names one');
+
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		$this->writeUnboundConf($plain);
+		$this->assertSame('dnsbl_cache stage', $asked('disabled'), 'pfB-DNS owns the Resolver');
+	}
+
+	/** config.xml names the observer, so its file stays when unbound.conf could not be saved with it: pfSense starts Unbound with what config.xml names. */
+	public function testTheObserverStaysWhenTheConfThatNamesItCannotBeSaved(): void
+	{
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		foreach (self::OBSERVER_KEYS as $key => $value) {
+			config_set_path("unbound/{$key}", $value);
+		}
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
+			'script' => "{$this->tmp}/stage.sh", 'dnsbl_file' => "{$this->tmp}/pfb_dnsbl", 'dnsbl_unlock' => "{$this->tmp}/dnsbl_unlock",
+			'dnsbl_cache' => "{$this->tmp}/pfb_py_cache.sqlite", 'dnsbl_python_unmount' => FALSE, 'reuse_dnsbl' => '', 'save' => TRUE,
+			'install' => FALSE, 'dnsbl' => PfbToggle::Off, 'errlog' => "{$this->tmp}/error.log",
+		]);
+		file_put_contents($GLOBALS['pfb']['script'], "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->tmp}/stage.log") . "\n");
+		chmod($GLOBALS['pfb']['script'], 0755);
+		$plain = "server:\nmodule-config: \"validator iterator\"\n";
+		$this->writeUnboundConf($plain);
+		mkdir("{$GLOBALS['pfb']['dbdir']}/resolver/unbound.bk/in", 0700, TRUE);	// no file can be renamed over it; root too
+
+		$changed = pfb_unbound_dnsbl('disabled');
+		$this->assertTrue($changed, 'the pass wants the observer in unbound.conf');
+		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
+		pfb_update_unbound('disabled', $changed, FALSE);
+
+		$this->assertSame($plain, file_get_contents("{$GLOBALS['pfb']['dnsbldir']}/unbound.conf"), 'it could not be saved');
+		$this->assertSame(PFB_DNS_PROXY_OBSERVER, config_get_path('unbound/python_script'));
+		$this->assertSame("dnsbl_cache stage\n", file_get_contents("{$this->tmp}/stage.log"), 'staged, and not removed again');
+	}
+
+	/** With pfB-DNS on, a patch that cannot be written asks for no restart: that would stop a running Resolver at every Update. */
+	public function testAPatchForTheObserverThatCannotBeWrittenIsNoChange(): void
+	{
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		$this->writeUnboundConf("server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n");
+		@mkdir($GLOBALS['pfb']['dbdir'], 0755, TRUE);
+		touch("{$GLOBALS['pfb']['dbdir']}/resolver");	// no folder can be made there
+
+		$this->assertFalse(pfb_unbound_dnsbl('disabled'));
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+	}
+
+	/** @return array<string,array{string,bool,bool}> */
+	public static function unwritablePatchRows(): array
+	{
+		return [
+			'DNSBL off, the conf names the module' => ['disabled', TRUE, TRUE],
+			'DNSBL off, only another line to remove' => ['disabled', FALSE, FALSE],
+			'DNSBL on with the Resolver off, the conf names the module' => ['', TRUE, FALSE],
+		];
+	}
+
+	/** A patch that cannot be written is a change only while DNSBL is off and the conf still names our script. Else every Update would restart the Resolver. */
+	#[DataProvider('unwritablePatchRows')]
+	public function testAPatchThatCannotBeWrittenIsAChangeOnlyToSwitchDnsblOff(string $mode, bool $named, bool $change): void
+	{
+		$this->writeUnboundConf("server:\ninclude: /var/unbound/pfb_dnsbl.*conf\n"
+			. ($named ? "module-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n" : "module-config: \"validator iterator\"\n"));
+		@mkdir($GLOBALS['pfb']['dbdir'], 0755, TRUE);
+		touch("{$GLOBALS['pfb']['dbdir']}/resolver");	// no folder can be made there
+
+		$this->assertSame($change, pfb_unbound_dnsbl($mode));
+		$this->assertStringContainsString('could not be saved', (string) file_get_contents($GLOBALS['pfb']['errlog']), 'there was a patch to write');
 	}
 
 	// -----------------------------------------------------------------------

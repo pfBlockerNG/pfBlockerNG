@@ -259,7 +259,7 @@ update_status(" done.\n");
 // issue #3539: only while a block answers with the VIP; the conf is written because the rc script launches lighttpd only when it exists.
 pfb_global();
 if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb['unbound_state'] === PfbToggle::On &&
-    !empty($pfb['dnsbl_vip_demand']) && !empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl'])) {
+    pfb_dnsbl_vip_servable() && !empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl'])) {
 
 	update_status("Creating DNSBL web server config ...");
 	if (pfb_dnsbl_conf_write(pfb_create_lighttpd())) {

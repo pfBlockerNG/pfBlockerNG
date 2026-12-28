@@ -4143,6 +4143,8 @@ function pfb_dnsbl_stale_vip_warning(PfbToggle $auto, ?string $vip4, ?string $vi
 		. 'This happens when a VIP is deleted and re-created.';
 }
 
+const PFB_DNSBL_VIP4_REQUIRED = 'an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page';
+
 // v6 stays OPTIONAL (ADR-13 §7 pivot): a missing v6 VIP never fails validation, even when
 // the resolver listens on IPv6 — pfb_global surfaces that as a non-blocking warning, not a
 // force-disable. The validator only checks the VIPs that ARE configured (existence,
@@ -4186,6 +4188,10 @@ function pfb_validate_vips(string $interface, string|null $vip4 = '', string|nul
 		} elseif ($enabled6 && count(where_is_ipaddr_configured(get_configured_vip_ipv6($vip6), '' , TRUE, TRUE, ''))) {
 			return [FALSE, gettext('IPv6 VIP overlaps with an existing subnet')];
 		}
+	}
+	// Last: a selected IPv6 VIP with a problem of its own is reported as that.
+	if (!$enabled4) {
+		return [FALSE, gettext(PFB_DNSBL_VIP4_REQUIRED)];
 	}
 
 	return [TRUE, null];
@@ -5373,6 +5379,9 @@ function pfb_global() {
 				// manual reference must NOT force-disable DNSBL here, or the auto bootstrap
 				// can never run (mode would compute to 'disabled' and creation would be skipped).
 				$pfb['dnsbl_vip_finding'] = "DNSBL auto-VIP: VIP validation deferred to auto-create ({$vips_valid_result[1]})";
+			} elseif ($vips_valid_result[1] === gettext(PFB_DNSBL_VIP4_REQUIRED)) {
+				// issue #4334: DNSBL goes on without the block page (pfb_dnsbl_vip_servable()).
+				$pfb['dnsbl_vip_finding'] = "DNSBL: {$vips_valid_result[1]}";
 			} else {
 				// Manual mode: a genuinely invalid/missing/mismatched VIP disables DNSBL.
 				$pfb['dnsbl'] = PfbToggle::Off;
@@ -16475,6 +16484,14 @@ function pfb_dnsbl_nat_enabled(string $iface, PfbToggle $nonat): bool {
 	return $iface !== 'lo0' && $nonat !== PfbToggle::On;
 }
 
+// issue #4096: the block page, its NAT and its rules all need the IPv4 VIP. Without one they are not made, and a name
+// that would be answered with the VIP gets the null address.
+function pfb_dnsbl_vip_servable(): bool {
+	global $pfb;
+
+	return !empty($pfb['dnsbl_vip_demand']) && !empty($pfb['dnsbl_vip4']);
+}
+
 // When the web server is held, a file already there stays and a missing one is made.
 // A running server is restarted only with both files there, because the rc script
 // stops it first.
@@ -16535,7 +16552,10 @@ function pfb_create_dnsbl($mode) {
 
 	// issue #3539: the web server, its NAT and certificate exist only while a block answers with the VIP; any other mode or
 	// no demand strips all of them, with or without ports or a VIP.
-	$serve = $mode == 'enabled' && !empty($pfb['dnsbl_vip_demand']);
+	$serve = $mode == 'enabled' && pfb_dnsbl_vip_servable();
+	if ($mode == 'enabled' && !$serve && !empty($pfb['dnsbl_vip_demand'])) {
+		pfb_logger("\nThe DNSBL block page is not served: there is no IPv4 VIP. Blocked names are answered with 0.0.0.0 and ::", 1);
+	}
 
 	if (!$serve || (!empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl']) && ($pfb['dnsbl'] === PfbToggle::On))) {
 
@@ -16906,13 +16926,14 @@ function pfb_unbound_dnsbl($mode) {
 		write_config('pfBlockerNG: saving Unbound custom options');
 	}
 
-	if ($mode == 'enabled' || $script !== NULL) {
+	if ($mode == 'enabled' || $script !== NULL || pfb_unbound_conf_names_script()) {
 		// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
 		// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
-		// is given any python script: the observer's boot hook is a staged file too.
-		exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1', $output, $status);
+		// is given any python script: the observer's boot hook is a staged file too. And while the unbound.conf in use
+		// still names one: pfb_update_unbound() removes the files once a conf without it is in place.
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache stage >/dev/null 2>&1', $output, $status);
 	} else {
-		exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1', $output, $status);
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1', $output, $status);
 	}
 	if ($status === 1) {
 		pfb_logger("\nThe files of the DNS Resolver's folder could not all be written", 2);
@@ -17001,7 +17022,8 @@ function pfb_unbound_dnsbl($mode) {
 		$resolver = pfb_unbound_resolver_dir(TRUE);
 		if (!pfb_unbound_py_atomic_write("{$resolver}/unbound.tmp", implode('', $conf))) {
 			pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
-			return FALSE;
+			// DNSBL off and the conf still names our script: pfb_update_unbound() has to run, to start a Resolver that is down.
+			return $mode == 'disabled' && $script === NULL && pfb_unbound_conf_names_script();
 		}
 		return TRUE;
 	}
@@ -18090,6 +18112,14 @@ function pfb_unbound_conf_read(string $path): string|false {
 		}
 	}
 	return FALSE;
+}
+
+/** TRUE while unbound.conf names a script of ours: Unbound does not start without that file and the Python folders. */
+function pfb_unbound_conf_names_script(): bool {
+	global $pfb;
+
+	$conf = (string) pfb_own_content("{$pfb['dnsbldir']}/unbound.conf");
+	return str_contains($conf, 'python-script: pfb_unbound.py') || str_contains($conf, 'python-script: ' . PFB_DNS_PROXY_OBSERVER . '.py');
 }
 
 /**
@@ -19909,13 +19939,16 @@ function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
 	$decisiondb_max = $pfb['dnsbl_decisiondb_max'] ?? '10000';
 	$forwarding = config_path_enabled('unbound', 'forwarding') ? 'on' : 'off';
 	$now ??= date('Y-m-d H:i:s', time());
+	$null_vips = !empty($pfb['dnsbl_vip_demand']) && !pfb_dnsbl_vip_servable();
+	$vip4 = $null_vips ? '0.0.0.0' : $pfb['dnsbl_vip4'];
+	$vip6 = $null_vips ? '::' : $pfb['dnsbl_vip6'];
 
 	$pfb_py_conf = <<<EOF
 ; pfBlockerNG DNSBL Unbound python configuration file
 ; pfb_unbound.ini [ File created: {$now} ]
 [MAIN]
-dnsbl_ipv4	= {$pfb['dnsbl_vip4']}
-dnsbl_ipv6	= {$pfb['dnsbl_vip6']}
+dnsbl_ipv4	= {$vip4}
+dnsbl_ipv6	= {$vip6}
 python_enable	= {$python_enable}
 metrics_client_ip	= {$metrics_client_ip}
 python_reply	= {$python_reply}
@@ -21024,7 +21057,7 @@ function pfb_dns_proxy_stand_down(): bool {
 		return FALSE;
 	}
 
-	$restored = pfb_dns_proxy_resolver(FALSE);
+	$restored = pfb_dns_proxy_resolver(FALSE, stand_down: TRUE);
 	if ($restored || pfb_dns_proxy_owns_resolver()) {
 		pfb_dns_proxy_rollback_notice(pfb_dns_proxy_owns_resolver()
 		    ? "pfB-DNS: {$what}, so pfB-DNS was turned off, but the DNS Resolver could not be restored yet (see the notice before this one). " .
@@ -21087,9 +21120,11 @@ function pfb_dns_proxy_stand_down(): bool {
  *
  * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port (FALSE is returned,
  *        nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
+ * @param bool $stand_down OFF for a Resolver the admin disabled: the restore also takes the observer out of Unbound's script slot, because
+ *        pfSense starts Unbound with that slot once the Resolver is enabled again. Every other caller sets the slot itself.
  * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
  */
-function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
+function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL, bool $stand_down = FALSE): bool {
 	global $pfb;
 
 	$lock = pfb_dns_config_lock();
@@ -21104,7 +21139,7 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 		return FALSE;
 	}
 	try {
-		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line);
+		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line, $stand_down);
 		// As in the update pass: a refused listener VIP or DNS server list write stays pending, so the next Update retries it.
 		if (!pfb_dns_listen_vips_apply()) {
 			pfb_mark_pending_changes();
@@ -21256,7 +21291,7 @@ function pfb_dns_proxy_edns_line(string $admin_code): ?string {
  *        instead of the refusal a move that has not happened yet gets: "Listen Port {port}" (FALSE returned, nothing changed), or
  *        an interface:, port: or include: line of the admin's in Custom Options (TRUE returned: the saved copy changed)
  */
-function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): bool {
+function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, bool $stand_down = FALSE): bool {
 	$saved = pfb_dns_proxy_saved();
 	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
 	$has_marker = pfb_dns_proxy_block_present();
@@ -21298,6 +21333,15 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 			}
 		}
 		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
+		if ($stand_down && config_get_path('unbound/python_script') === PFB_DNS_PROXY_OBSERVER) {
+			if (pfb_dnsbl_active()) {
+				config_set_path('unbound/python_script', 'pfb_unbound');
+			} else {
+				config_del_path('unbound/python');
+				config_set_path('unbound/python_order', '');
+				config_set_path('unbound/python_script', '');
+			}
+		}
 
 		$log = 'Restored the DNS Resolver settings the DNS proxy had moved';
 		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$log}"))) {
@@ -22764,6 +22808,12 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	if (!pfb_unbound_conf_publish()) {
 		pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
 	}
+	$conf_names_script = pfb_unbound_conf_names_script();
+	// config.xml too: with pfB-DNS on it names the observer, also when the conf could not be saved with it.
+	$config_names_script = in_array(config_get_path('unbound/python_script', ''), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+	if ($mode != 'enabled' && !$conf_names_script && !$config_names_script) {
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache teardown >/dev/null 2>&1');
+	}
 
 	// When pfBlockerNG is disabled and 'keep blocklists' is disabled.
 	// Runtime values are PfbToggle enums; anything other than On is disabled.
@@ -22774,7 +22824,17 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// Disable DNSBL
 	if (($pfb['enable'] !== PfbToggle::On || $pfb['dnsbl'] !== PfbToggle::On) && !$pfb['install']) {
 
-		pfb_reload_unbound('disabled', $pfbpython);
+		// config.xml names no script of ours and unbound.conf still does: it could not be saved. The Python folders stay
+		// mounted, and a running Resolver is not stopped.
+		$conf_kept = $conf_names_script && !$config_names_script;
+		if ($conf_kept) {
+			$pfb['dnsbl_python_unmount'] = FALSE;
+			pfb_logger("\nDNSBL is not switched off yet. The DNS Resolver " . (is_process_running('unbound')
+			    ? 'is not restarted and still blocks with DNSBL' : 'keeps its earlier configuration'), 2);
+		}
+		if (!$conf_kept || !is_process_running('unbound')) {
+			pfb_reload_unbound('disabled', $pfbpython);
+		}
 		if (is_service_running('pfb_dnsbl')) {
 			pfb_logger("\nStop Service DNSBL", 1);
 			stop_service('pfb_dnsbl');
@@ -22786,7 +22846,9 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 			pfb_unbound_python_unmount();
 			unset($pfb['dnsbl_python_unmount']);
 		}
-		pfb_logger("\nDNSBL is disabled\n", 1);
+		if (!$conf_kept) {
+			pfb_logger("\nDNSBL is disabled\n", 1);
+		}
 		return;
 	}
 

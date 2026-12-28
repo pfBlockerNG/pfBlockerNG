@@ -4786,7 +4786,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		$pfb_dnsbl_vip_hold = FALSE;
 	}
 	// issue #3539: the VIP's port alias and floating rules stay for as long as the web server serves (demand, or a generation still held).
-	$pfb_dnsbl_vip_served = !empty($pfb['dnsbl_vip_demand']) || $pfb_dnsbl_vip_hold;
+	// issue #4096: without an IPv4 VIP they would have no address.
+	$pfb_dnsbl_vip_served = pfb_dnsbl_vip_servable() || ($pfb_dnsbl_vip_hold && !empty($pfb['dnsbl_vip4']));
 
 
 	#################################

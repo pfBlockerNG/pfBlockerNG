@@ -123,6 +123,23 @@ final class DnsblSaveVipDemandTest extends TestCase
 		$this->assertSame([self::NO_VIP_ERROR], $errors);
 	}
 
+	/** issue #4334: the save refuses it only while a block answers with the VIP. */
+	public function testAnIpv6VipAloneIsRefusedWhileAVipIsDemanded(): void
+	{
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_6' => '2001:db8::10'];
+		$post = self::post(['dnsbl_interface' => 'opt-double', 'pfb_dnsvip6' => '_vip_test_6']);
+		$this->seedGroups('default');
+		try {
+			[$quiet] = $this->validate($post);
+			[$errors] = $this->validate(array_replace($post, ['global_log' => 'enabled']));
+		} finally {
+			unset($GLOBALS['pfb_test_vip_list']);
+		}
+
+		$this->assertSame([], $quiet);
+		$this->assertSame(['DNSBL: an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page'], $errors);
+	}
+
 	public function testPostedRegexListUnderTheVipMechanismDemandsAVip(): void
 	{
 		[$errors] = $this->validate(self::post(['global_log' => 'enabled', 'pfb_regex' => 'on', 'pfb_regex_list' => "ads\\..*"]));

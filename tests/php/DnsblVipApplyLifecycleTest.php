@@ -1957,4 +1957,222 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'auto');
 		$this->assertSame([], pfblockerng_plugin_xmlrpc_send(), 'the aborted apply of a received policy must not hand pfSense HA sync a pfBlockerNG path');
 	}
+
+	// ------------------------------------------------------------------------------------------
+	// DNSBL switched off while unbound.conf cannot be saved
+	// ------------------------------------------------------------------------------------------
+
+	private const RESOLVER_CONF = "server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n";
+
+	/** DNSBL was on, the Resolver runs with its module, and DNSBL is off in the settings now. The staging script is the real one. */
+	private function arrangeSwitchedOff(bool $up): void
+	{
+		$this->arrange(['save' => FALSE, 'dnsbl' => FALSE, 'up' => $up]);
+		$this->publishTo(TRUE);
+		$this->modelMountedModule();
+		$GLOBALS['pfb']['filter_configure_sync'] = '/bin/true';
+		$this->accountingDatabase()->close();
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound'];
+		file_put_contents("{$this->dir}/unbound.conf", self::RESOLVER_CONF);
+		foreach (['access_lists', 'host_entries', 'domainoverrides', 'remotecontrol'] as $name) {
+			touch("{$this->dir}/{$name}.conf");	// what pfSense writes beside it
+		}
+		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
+		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\n"
+			. 'export pfbchroot=' . escapeshellarg($this->dir) . ' pfbpkgdir=' . escapeshellarg($package) . ' pfbowner=' . posix_geteuid()
+			. ' errorlog=' . escapeshellarg("{$this->dir}/stage.log") . "\nexec sh " . escapeshellarg("{$package}/pfblockerng.sh") . " \"\$@\"\n");
+		chmod("{$this->dir}/stage.sh", 0755);
+		$GLOBALS['pfb']['script'] = "{$this->dir}/stage.sh";
+		exec(escapeshellarg($GLOBALS['pfb']['script']) . ' dnsbl_cache stage 2>/dev/null');
+		$this->assertFileExists("{$this->dir}/pfb_unbound.py", 'before: the module is there');
+		@unlink((string) $GLOBALS['pfb_test_unbound_start_log']);
+	}
+
+	private function resolverStarts(): int
+	{
+		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
+		return is_file($log) ? count((array) file($log)) : 0;
+	}
+
+	/** Neither works for root either. */
+	private function refuseTheConf(string $where): void
+	{
+		if ($where === 'the new file') {
+			touch("{$this->dir}/resolver");		// no folder can be made there
+		} else {
+			mkdir("{$this->dir}/resolver/unbound.bk/in", 0700, TRUE);	// no file can be renamed over it
+		}
+	}
+
+	/** @return array<string,array{string}> */
+	public static function refusedConfRows(): array
+	{
+		return ['the new file cannot be written' => ['the new file'], 'the new file cannot be put in place' => ['the backup']];
+	}
+
+	/** The old unbound.conf names the module: a Resolver that is stopped then, or that loses the file, does not start again. */
+	#[DataProvider('refusedConfRows')]
+	public function testARunningResolverKeepsRunningWhenDnsblIsSwitchedOffAndItsConfCannotBeSaved(string $where): void
+	{
+		$this->arrangeSwitchedOff(TRUE);
+		$this->refuseTheConf($where);
+
+		$this->runPass();
+
+		$this->assertSame(self::RESOLVER_CONF, file_get_contents("{$this->dir}/unbound.conf"), 'the conf is the old one');
+		$this->assertSame(0, $this->resolverStarts(), 'the Resolver is not restarted');
+		$this->assertStringNotContainsString('Stopping Unbound', $this->passLog());
+		$this->assertStringNotContainsString('Unmounting', $this->passLog(), 'the Resolver needs its Python folders');
+		$this->assertFileExists("{$this->dir}/pfb_unbound.py", 'the conf still names the module');
+		$errors = (string) file_get_contents($GLOBALS['pfb']['errlog']);
+		$this->assertStringContainsString('The DNS Resolver configuration could not be saved', $errors);
+		$this->assertStringContainsString('The DNS Resolver is not restarted and still blocks with DNSBL', $errors);
+		$this->assertStringNotContainsString('DNSBL is disabled', $this->passLog(), 'it is not off yet');
+
+		if ($where === 'the backup') {
+			$this->refuseTheConf($where);	// the pass removed what was in the way
+		}
+		$this->runPass();
+		$this->assertSame(0, $this->resolverStarts(), 'nor by an Update that cannot save it either');
+
+		// The next Update that can save the file switches DNSBL off.
+		rmdir_recursive("{$this->dir}/resolver");
+		@unlink("{$this->dir}/resolver");
+		$this->runPass();
+
+		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertGreaterThan(0, $this->resolverStarts(), 'the Resolver is restarted without the module');
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_unbound.py");
+		$this->assertStringContainsString('Unmounting', $this->passLog());
+		$this->assertStringContainsString('DNSBL is disabled', $this->passLog());
+	}
+
+	/** A Resolver that is down is started as before, and finds what its old conf names. */
+	#[DataProvider('refusedConfRows')]
+	public function testAStoppedResolverIsStartedWithWhatItsOldConfNames(string $where): void
+	{
+		$this->arrangeSwitchedOff(FALSE);
+		$this->refuseTheConf($where);
+
+		$this->runPass();
+
+		$this->assertGreaterThan(0, $this->resolverStarts());
+		$this->assertFileExists("{$this->dir}/pfb_unbound.py");
+		$this->assertStringNotContainsString('Unmounting', $this->passLog());
+		$this->assertStringContainsString('DNSBL is not switched off yet', (string) file_get_contents($GLOBALS['pfb']['errlog']));
+	}
+
+	/** With a conf that can be saved, one pass does all of it, and the next one leaves the Resolver alone. */
+	public function testSwitchingDnsblOffTakesTheModuleAwayInOnePass(): void
+	{
+		$this->arrangeSwitchedOff(TRUE);
+
+		$this->runPass();
+
+		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertGreaterThan(0, $starts = $this->resolverStarts());
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_unbound.py");
+		$this->assertFileExists("{$this->dir}/pfb_unbound_include.inc", 'the hook stays');
+
+		$this->runPass();
+		$this->assertSame($starts, $this->resolverStarts());
+
+		// With nothing to save, a folder that cannot be written changes nothing, also for a Resolver that is down.
+		rmdir_recursive("{$this->dir}/resolver");
+		$this->refuseTheConf('the new file');
+		$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(FALSE);
+		$this->runPass();
+		$this->assertSame($starts, $this->resolverStarts());
+	}
+
+	// ------------------------------------------------------------------------------------------
+	// A block answers with the VIP, and there is no IPv4 VIP
+	// ------------------------------------------------------------------------------------------
+
+	private const NO_VIP4 = 'The DNSBL block page is not served: there is no IPv4 VIP';
+
+	/** @return array<string,array{bool}> */
+	public static function noIpv4VipRows(): array
+	{
+		return ['automatic VIPs, no IPv4 address is free' => [TRUE], 'manual VIPs, only an IPv6 one is selected' => [FALSE]];
+	}
+
+	/** DNSBL goes on blocking with the null address. Nothing is made with an empty address, and the log says why. */
+	#[DataProvider('noIpv4VipRows')]
+	public function testWithoutAnIpv4VipNothingIsServedAndDnsblGoesOnBlocking(bool $auto): void
+	{
+		// Before: served at the VIP
+		$this->arrange(['served' => TRUE, 'demand' => TRUE, 'up' => TRUE]);
+		$this->modelMountedModule();
+		$this->runPass();
+		$this->assertPortsAliasAndFloatingRules(TRUE, 'before');
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf']);
+		$this->assertSame(['172.16.53.1', ''], $this->moduleVips(), 'before: a blocked name gets the VIP');
+		$this->assertStringNotContainsString(self::NO_VIP4, $this->passLog());
+		$before = [config_get_path('virtualip/vip'), config_get_path(self::DNSBL . '/pfb_dnsvip4')];
+
+		// The IPv4 VIP goes, an IPv6 one is there
+		$v6 = ['mode' => 'ipalias', 'interface' => $auto ? 'opt1' : 'opt-double', 'type' => 'single', 'subnet' => 'fd00:53:53:53:53:53:53:1',
+			'subnet_bits' => '128', 'descr' => $auto ? PFB_AUTO_VIP_DESCR_V6 : 'my own', 'uniqid' => '_test_6'];
+		config_set_path('virtualip/vip', [$v6]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip4', '');
+		config_set_path(self::DNSBL . '/pfb_dnsvip6', '_vip_test_6');
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_6' => $v6['subnet']];
+		$GLOBALS['pfb_test_configured_subnets'] = ['172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8'];
+		if (!$auto) {
+			PfbConfig::write('dnsbl/pfb_dnsvip_auto', '');
+			PfbConfig::write('dnsbl/dnsbl_interface', 'opt-double');
+		}
+		file_put_contents($GLOBALS['pfb']['log'], '');
+		try {
+			$this->runPass();
+		} finally {
+			unset($GLOBALS['pfb_test_configured_subnets'], $GLOBALS['pfb_test_vip_list']);
+		}
+
+		$this->assertSame(PfbToggle::On, $GLOBALS['pfb']['dnsbl'], 'DNSBL stays on');
+		$this->assertSame('pfb_unbound', config_get_path('unbound/python_script'), 'the Resolver runs the module');
+		$this->assertSame(['0.0.0.0', '::'], $this->moduleVips(), 'a blocked name gets the null address');
+		$this->assertSame([], $this->dnsblNat());
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf'], 'no web server configuration without an address');
+		$this->assertSame([], array_slice($this->events('restart_service'), 1), 'the web server is not started again');
+		$this->assertNotSame([], $this->events('stop_service'));
+		$this->assertPortsAliasAndFloatingRules(FALSE, 'no IPv4 VIP');
+		$this->assertNotContains('pfB_DNSBL_VIPs', array_column(config_get_path('aliases/alias', []), 'name'));
+		$this->assertStringContainsString(self::NO_VIP4, $this->passLog());
+		if (!$auto) {
+			$this->assertStringContainsString('DNSBL: an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page', $this->passLog());
+		}
+
+		// The IPv4 VIP is back: served again
+		config_set_path('virtualip/vip', $before[0]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip4', $before[1]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip6', '');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+		PfbConfig::write('dnsbl/dnsbl_interface', 'opt1');
+		$this->runPass();
+		$this->assertSame(['172.16.53.1', ''], $this->moduleVips());
+		$this->assertPortsAliasAndFloatingRules(TRUE, 'after');
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf']);
+	}
+
+	/** @return array{string,string} what the module answers a blocked A and AAAA with, from its settings */
+	private function moduleVips(): array
+	{
+		$ini = (string) file_get_contents($GLOBALS['pfb']['unbound_py_conf']);
+		$this->assertSame(1, preg_match('/^dnsbl_ipv4\t= (.*)\ndnsbl_ipv6\t= (.*)$/m', $ini, $found), $ini);
+		return [$found[1], $found[2]];
+	}
+
+	/** A web server that is held for the lists still in use has no rule without an address either. */
+	public function testAHeldWebServerWhoseVipIsGoneHasNoRuleWithoutAnAddress(): void
+	{
+		$this->arrange(['served' => TRUE, 'demand' => FALSE, 'up' => FALSE]);
+		config_set_path('virtualip/vip', []);
+
+		$this->runPass();
+
+		$this->assertFileExists($GLOBALS['pfb']['dnsbl_conf'], 'the web server is held');
+		$this->assertPortsAliasAndFloatingRules(FALSE, 'held without a VIP');
+	}
 }
