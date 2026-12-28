@@ -5997,7 +5997,7 @@ function pfb_due_ledger_is_due_from_entry(?array $entry, int $now): bool
 		// Absent (new install, wiped RAM-disk) ⇒ due now; jitter applied on mark_ran.
 		return TRUE;
 	}
-	return $entry['next_due'] <= $now || $entry['last_run'] > $now + PFB_SCHEDULE_CLOCK_SLACK;
+	return $entry['next_due'] <= $now || pfb_schedule_recorded_ahead($entry['last_run'], $now);
 }
 
 /**
@@ -6327,8 +6327,17 @@ function pfb_schedule_state_valid(mixed $state): bool
 	return TRUE;
 }
 
-/** Seconds a recorded time may be later than now; a later one was recorded while the clock was ahead (issue #4098). */
-const PFB_SCHEDULE_CLOCK_SLACK = 300;
+/**
+ * TRUE when a time was recorded while the clock was ahead: it is more than five minutes later than now (issue #4098). Never in the
+ * first 30 minutes after a boot: a box without a battery starts with its clock behind, until NTP sets it.
+ */
+function pfb_schedule_recorded_ahead(int $time, int $now): bool
+{
+	global $pfb;
+
+	// hrtime() counts from the boot; $pfb['uptime'] (seconds) stands in for it in the tests.
+	return $time > $now + 300 && ($pfb['uptime'] ?? hrtime(TRUE) / 1e9) >= 1800;
+}
 
 /** The state without the times recorded while the clock was ahead: they would hold back every check until that time. */
 function pfb_schedule_state_drop_future(array $state, int $now): array
@@ -6336,7 +6345,7 @@ function pfb_schedule_state_drop_future(array $state, int $now): array
 	$with = ['last_successful_check' => [], 'last_completed_occurrence' => ['completion_outcome'], 'pending_occurrence' => ['pending_attempted']];
 	foreach ($state['items'] as $id => $item) {
 		foreach ($with as $time => $fields) {
-			if (($item[$time] ?? 0) > $now + PFB_SCHEDULE_CLOCK_SLACK) {
+			if (pfb_schedule_recorded_ahead($item[$time] ?? 0, $now)) {
 				$item = array_diff_key($item, array_flip([$time, ...$fields]));
 			}
 		}
@@ -7792,7 +7801,7 @@ function pfblockerng_tick(
 				do {
 				$dcc_changed = $bl_changed = FALSE;
 				if ($clock_was_ahead && pfb_schedule_state_update(static fn (array $state): array => pfb_schedule_state_drop_future($state, $now), $state_dir)) {
-					logger(LOG_WARNING, localize_text('Tick: the clock was ahead when scheduled checks were recorded; they are due again.'), LOG_PREFIX_PKG_PFBLOCKERNG);
+					logger(LOG_WARNING, localize_text('Tick: times recorded for scheduled checks lie in the future and were dropped.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 				}
 				$runtime_model = pfb_schedule_runtime_config();
 				$runtime_state = pfb_schedule_state_read($state_dir);

@@ -231,12 +231,24 @@ final class DueLedgerTest extends TestCase
 	// pfb_due_ledger_is_due_from_entry — pure, no I/O.
 	// -----------------------------------------------------------------------
 
-	/** Issue #4098: a job recorded as run while the clock was ahead is due, one recorded a moment after this tick started is not. */
-	public function testAJobRecordedWhileTheClockWasAheadIsDue(): void
+	/**
+	 * Issue #4098: a job recorded as run while the clock was ahead is due, one recorded a moment after this tick started is not.
+	 * In the first 30 minutes after a boot it is the clock that may be behind, so nothing is due before its time.
+	 */
+	public function testAJobRecordedWhileTheClockWasAheadIsDueOnceTheBoxIsUpHalfAnHour(): void
 	{
 		$now = 1700000000;
-		$this->assertTrue(pfb_due_ledger_is_due_from_entry(['last_run' => $now + 86400, 'next_due' => $now + 87300, 'jitter' => 0], $now));
-		$this->assertFalse(pfb_due_ledger_is_due_from_entry(['last_run' => $now + 5, 'next_due' => $now + 905, 'jitter' => 0], $now));
+		$saved = $GLOBALS['pfb'] ?? NULL;
+		try {
+			foreach ([0 => FALSE, 1799 => FALSE, 1800 => TRUE, 864000 => TRUE] as $uptime => $due) {
+				$GLOBALS['pfb']['uptime'] = $uptime;
+				$this->assertSame($due, pfb_due_ledger_is_due_from_entry(['last_run' => $now + 86400, 'next_due' => $now + 87300, 'jitter' => 0], $now), "up {$uptime} s");
+				$this->assertFalse(pfb_due_ledger_is_due_from_entry(['last_run' => $now + 5, 'next_due' => $now + 905, 'jitter' => 0], $now));
+				$this->assertTrue(pfb_due_ledger_is_due_from_entry(['last_run' => $now - 900, 'next_due' => $now, 'jitter' => 0], $now));
+			}
+		} finally {
+			$GLOBALS['pfb'] = $saved;
+		}
 	}
 
 	/**

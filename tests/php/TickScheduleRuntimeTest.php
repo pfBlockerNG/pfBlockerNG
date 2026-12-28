@@ -41,6 +41,7 @@ final class TickScheduleRuntimeTest extends TestCase
 		}
 		$GLOBALS['pfb']['enable'] = PfbToggle::On;
 		$GLOBALS['pfb']['blconfig'] = [];
+		$GLOBALS['pfb']['uptime'] = 1800;
 		$GLOBALS['pfb']['php'] = $this->recorder();
 		$GLOBALS['config'] = [];
 
@@ -561,8 +562,33 @@ final class TickScheduleRuntimeTest extends TestCase
 		$this->assertSame($other, $items['dnsbl:other'], 'a time that is not ahead stays');
 		$cache = pfb_due_ledger_read_cache($this->dir, $model['config_hash']);
 		$this->assertLessThanOrEqual(time() + 86400, $cache['cron']['next_due'], 'the next check is the next one of the daily schedule');
-		$logged = array_filter(array_column($GLOBALS['pfb_test_logger_calls'], 'message'), static fn (string $message): bool => str_contains($message, 'clock'));
+		$logged = array_filter(array_column($GLOBALS['pfb_test_logger_calls'], 'message'), static fn (string $message): bool => str_contains($message, 'lie in the future and were dropped'));
 		$this->assertCount(1, $logged);
+	}
+
+	/**
+	 * A box without a battery boots with its clock behind, so that every recorded time lies in the future until NTP sets the clock.
+	 * Nothing is dropped and nothing is downloaded in the first 30 minutes after a boot (issue #4098).
+	 */
+	public function testAClockThatIsBehindAfterABootDropsNothing(): void
+	{
+		$GLOBALS['pfb']['uptime'] = 1799;
+		$ahead = time() + 3 * 86400;
+		$state = ['schema' => 1, 'items' => ['ipv4:runtime_v4' => [
+			'last_successful_check' => $ahead, 'last_completed_occurrence' => $ahead, 'completion_outcome' => 'success',
+		]]];
+		$this->assertTrue(pfb_schedule_state_write($state, $this->stateDir));
+		$model = pfb_schedule_runtime_config();
+		$this->assertIsArray($model);
+		$this->assertTrue(pfb_schedule_cache_refresh($model, $state, $ahead, new DateTimeZone(date_default_timezone_get()), $this->dir));
+		$GLOBALS['pfb_test_logger_calls'] = [];
+
+		$this->tick();
+
+		$this->assertSame(0, $this->feedRuns);
+		$this->assertSame($state, pfb_schedule_state_read($this->stateDir));
+		$this->assertSame([], array_filter(array_column($GLOBALS['pfb_test_logger_calls'], 'message'),
+			static fn (string $message): bool => str_contains($message, 'dropped')));
 	}
 
 	public function testDurablePendingFeedWakesEvenWhenValidCachePointsToFuture(): void
