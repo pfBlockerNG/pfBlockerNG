@@ -183,6 +183,12 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	pfsensealias=/var/db/aliastables/
 	pfbdomain=/var/db/pfblockerng/dnsbl/
 	pfbdomainorig=/var/db/pfblockerng/dnsblorig/
+	# dnsbl_cache: the folder of the Resolver, the folder of the package, and who owns the files (root, the Resolver's user and group)
+	pfbchroot=/var/unbound
+	pfbpkgdir=/usr/local/pkg/pfblockerng
+	pfbowner=0
+	pfbunbound=unbound
+	pfbgroup=unbound
 
 	# issue #1250: repeat offenders in the selected/exempt (ccwhite=match)
 	# countries, consolidated into one file
@@ -403,14 +409,6 @@ aliastables() {
 # BEFORE the file that imports it, so a
 # load racing the staging loop never sees the importer without its dependency.
 dnsbl_cache() {
-	# Overridable for unit tests; default to the live locations.
-	pfbchroot="${pfbchroot:-/var/unbound}"
-	pfbpkgdir="${pfbpkgdir:-/usr/local/pkg/pfblockerng}"
-	pfbdb="${pfbdb:-/var/db/pfblockerng}"
-	dnsblarchive="${dnsblarchive:-/usr/local/etc/pfb_dnsbl_cache.tar}"
-	pathtar="${pathtar:-/usr/bin/tar}"
-	errorlog="${errorlog:-/var/log/pfblockerng/error.log}"
-
 	# The shipped (static) DNSBL Python files + their launcher -- the ONE definition of the set.
 	PFB_PY_SHIPPED='dnsbl_psl pfb_dnsbl_regex_rules.py pfb_unbound.py pfb_unbound_include.inc pfb_py_hsts.txt pfb_python.sh pfb_upstream_observer.py pfb_upstream_observer_include.inc'
 	# Names that stay while DNSBL and pfB-DNS are off: pfSense loads the hook of the script the Resolver names.
@@ -497,7 +495,7 @@ dnsbl_cache() {
 
 	# Whether $1 is a regular file of root's, under that one name.
 	dnsbl_cache_roots() {
-		[ -n "$(find "${1}" -prune -type f -links 1 -user "${pfbowner:-0}" 2>/dev/null)" ]
+		[ -n "$(find "${1}" -prune -type f -links 1 -user "${pfbowner}" 2>/dev/null)" ]
 	}
 
 	# A regular file of this user with one name stays. Any other regular file with one name is copied to a new one.
@@ -542,9 +540,9 @@ dnsbl_cache() {
 				_status=1
 			fi
 		else
-			_kept="$(find "${_hold}/${_base}" -prune -type f -user "${pfbunbound:-unbound}" 2>/dev/null)" || _kept=''
+			_kept="$(find "${_hold}/${_base}" -prune -type f -user "${pfbunbound}" 2>/dev/null)" || _kept=''
 			if [ -z "${_kept}" ]; then
-				_kept="$(find "${_hold}/${_base}" -prune -type f -user "${pfbowner:-0}" \( -perm -0004 -o \( -group "${pfbgroup:-unbound}" -perm -0040 \) \) 2>/dev/null)" || _kept=''
+				_kept="$(find "${_hold}/${_base}" -prune -type f -user "${pfbowner}" \( -perm -0004 -o \( -group "${pfbgroup}" -perm -0040 \) \) 2>/dev/null)" || _kept=''
 			fi
 			if [ -n "${_kept}" ]; then
 				dnsbl_cache_put "${_hold}/${_base}" "$1" data || _status=1
@@ -604,7 +602,7 @@ dnsbl_cache() {
 			dnsbl_cache_put /dev/null "${_f}" || _failed=1
 		fi
 		_f="${pfbchroot}/leases"
-		if [ -z "$(find "${_f}" -prune -type d -user "${pfbowner:-0}" 2>/dev/null)" ]; then
+		if [ -z "$(find "${_f}" -prune -type d -user "${pfbowner}" 2>/dev/null)" ]; then
 			dnsbl_cache_remove "${_f}"
 			if ! mkdir "${_f}"; then
 				_failed=1
@@ -637,7 +635,7 @@ dnsbl_cache() {
 
 	# Whether $1 is a real folder of root's that nobody else can write to.
 	dnsbl_cache_closed() {
-		[ -n "$(find "${1}" -prune -type d -user "${pfbowner:-0}" ! -perm -0020 ! -perm -0002 2>/dev/null)" ]
+		[ -n "$(find "${1}" -prune -type d -user "${pfbowner}" ! -perm -0020 ! -perm -0002 2>/dev/null)" ]
 	}
 
 	# Make $1, a path in the folder, a real folder of root's. A folder is taken over where it is, never moved or removed:
@@ -656,7 +654,7 @@ dnsbl_cache() {
 			fi
 			_real="$(cd "${pfbchroot}" && pwd -P)/${1}"
 			# From inside the folder, so that nothing else gets the owner or the mode.
-			( cd "${_p}" && [ "$(pwd -P)" = "${_real}" ] && chown "${pfbowner:-0}" . && chmod 0755 . ) && dnsbl_cache_closed "${_p}"
+			( cd "${_p}" && [ "$(pwd -P)" = "${_real}" ] && chown "${pfbowner}" . && chmod 0755 . ) && dnsbl_cache_closed "${_p}"
 			return
 		fi
 		if [ ! -e "${_p}" ] && [ ! -L "${_p}" ]; then
@@ -727,7 +725,7 @@ dnsbl_cache() {
 
 	# Whether the archive takes $1: a regular file with one name, or a folder of root's with what is in it.
 	dnsbl_cache_saves() {
-		[ -n "$(find "${1}" -prune \( -type f -links 1 -o -type d -user "${pfbowner:-0}" \) 2>/dev/null)" ]
+		[ -n "$(find "${1}" -prune \( -type f -links 1 -o -type d -user "${pfbowner}" \) 2>/dev/null)" ]
 	}
 
 	# At the boot of a RAM disk nothing has made the log folder yet. This is the one pfb_log_folder_reset() accepts.
@@ -841,7 +839,7 @@ dnsbl_cache() {
 			_restored=0
 			pfb_archive_extract "${dnsblarchive}" || _restored=1
 			# A count of this user is removed, also with a second name. The module writes a new one.
-			if [ -n "$(find "${pfbchroot}/pfb_py_count" -prune -user "${pfbowner:-0}" 2>/dev/null)" ]; then
+			if [ -n "$(find "${pfbchroot}/pfb_py_count" -prune -user "${pfbowner}" 2>/dev/null)" ]; then
 				rm -f "${pfbchroot}/pfb_py_count"
 			fi
 			dnsbl_cache_stage || _restored=1

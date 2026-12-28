@@ -22,6 +22,7 @@ Describe 'pfblockerng.sh dnsbl_cache TOP1M sidecar boundaries'
     pfbunbound="$(id -u)"   # who unbound is here
     dnsblarchive="${sandbox}/pfb_dnsbl_cache.tar"
     pathtar='/usr/bin/tar'
+    errorlog="${sandbox}/error.log"
     outside="${sandbox}/outside absolute"
     mkdir -p "${pfbpkgdir}"
   }

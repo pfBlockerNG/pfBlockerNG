@@ -74,6 +74,18 @@ pfb_script_with() {
 	chmod +x "${_sw_to}"
 }
 
+# Write pfblockerng.sh to ${sandbox}/pfblockerng.sh for a run as a command: $1 is the folder of the Resolver, $2 the numeric id of
+# root, and everything else it uses is in ${sandbox}. Further arguments: as pfb_script_with.
+pfb_sandbox_script() {
+	_ss_chroot="$1"
+	_ss_owner="$2"
+	shift 2
+	pfb_script_with "${PFB_PKGDIR}/pfblockerng.sh" "${sandbox}/pfblockerng.sh" '/usr/local/pkg/pfblockerng' "${sandbox}/pkg" \
+		'/var/unbound' "${_ss_chroot}" '/var/db/' "${sandbox}/var-db/" '/var/log/pfblockerng' "${sandbox}/var-log" \
+		'/usr/local/etc/' "${sandbox}/etc/" 'pfbowner=0' "pfbowner=${_ss_owner}" "$@" &&
+		mkdir -p "${sandbox}/pkg" "${sandbox}/var-db/rrd" "${sandbox}/var-log" "${sandbox}/etc"
+}
+
 # Source pfblockerng.sh as a library: PFB_SOURCED=1 makes it define its functions
 # and return before running any top-level init or the argument dispatch.
 pfb_source() {
@@ -81,6 +93,9 @@ pfb_source() {
 	PFB_SOURCED=1
 	# shellcheck disable=SC1091
 	. "${PFB_PKGDIR}/pfblockerng.sh"
+	# What the script sets when it is started, for the functions of dnsbl_cache. A spec sets its own folders, and its own users where they matter.
+	# shellcheck disable=SC2034
+	pathtar=/usr/bin/tar pfbowner=0 pfbunbound=unbound pfbgroup=unbound
 }
 
 # Write an executable mmdblookup stand-in at $1 that prints $2 verbatim (no

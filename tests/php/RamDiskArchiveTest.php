@@ -48,6 +48,8 @@ final class RamDiskArchiveTest extends TestCase
 			dnsblarchive=@DNSBL@
 			errorlog=@LOG@
 			pfbowner=$(id -u)
+			pfbunbound=unbound
+			pfbgroup=unbound
 			dnsbl_cache "$2" 2>/dev/null
 			;;
 		*) exit 2 ;;
