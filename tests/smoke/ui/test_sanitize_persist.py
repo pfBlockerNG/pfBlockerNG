@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_e2e
 
 DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
-IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 EDIT_HOOKS_PAGE = "/pfblockerng/pfblockerng_edit_hooks.php"
 
@@ -162,50 +161,15 @@ def test_dnsbl_whitelist_comment_control_char_stripped(
     assert _decoded(after) == expected, f"whitelist control-char not stripped: got {_decoded(after)!r}"
 
 
-def test_ip_suppression_cr_only_rows_persist_as_lf(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """``v4suppression`` save normalizes bare-CR row separators to LF.
-
-    Design note: the save-time validator (``pfblockerng_ip.php``) still splits
-    on the LITERAL substring ``"\\r\\n"`` (a separate, pre-existing quirk this
-    issue does not touch), so a genuinely CR-only multi-row body would be
-    handed to ``pfb_validate_suppression_line`` as ONE dirty multi-address
-    string and rejected outright -- confounding this test with an unrelated
-    abort. A leading ``#`` comment sidesteps it: ``pfb_validate_suppression_line``
-    returns early (no validation at all) whenever the line it is given starts
-    with ``#`` -- exactly the shape of a real suppression list with a header
-    comment -- so the encode-time sanitizer is the sole variable under test.
-
-    RED (before commit 2): ``base64_encode($_POST['v4suppression'])`` stores
-    the bare ``\\r`` separators verbatim.
-
-    GREEN (after): ``pfb_text_area_encode()`` normalizes them to ``\\n``.
-
-    The header comment carries a per-run UUID token (not just the fixed
-    RFC 5737 addresses) so the computed ``expected`` value is unique across
-    re-runs on an unreset box -- the persisted value is asserted EQUAL to
-    that computed expectation (not merely "changed from before"), and a
-    before-state read still guards against a stale box already holding this
-    run's exact expected value.
-    """
-    vm = smoke_vm
-    token = uuid.uuid4().hex[:12]
-    addr1, addr2, addr3 = "198.51.100.1/32", "198.51.100.2/32", "198.51.100.3/32"
-    raw = f"# smoke cr-only header {token}\r{addr1}\r{addr2}\r{addr3}"
-    expected = f"# smoke cr-only header {token}\n{addr1}\n{addr2}\n{addr3}"
-    cfg = "installedpackages/pfblockerngipsettings/config/0/v4suppression"
-
-    before = helpers.config_get(vm, cfg)
-    assert _decoded(before) != expected, (
-        f"v4suppression already holds this run's expected value (stale/colliding state): {expected!r}"
-    )
-    resp = webui.post(IP_PAGE, {"v4suppression": raw}, timeout=SETTINGS_SAVE_TIMEOUT)
-    assert not looks_like_login_page(resp.text), "IP POST returned the login form (session lost)"
-
-    after = helpers.config_get(vm, cfg)
-    assert _decoded(after) == expected, f"v4suppression CR rows not normalized to LF: got {_decoded(after)!r}"
+def test_custom_source_cr_only_rows_persist_as_lines(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Custom Source whose rows are separated by a bare CR is stored with a line for each of them."""
+    name = f"smkcr{uuid.uuid4().hex[:12]}"
+    try:
+        tce._save_feed(webui, "ipv4", query={"new": "typed"}, name=name, text="# header\r198.51.100.1\r198.51.100.2")
+        text = _decoded(helpers.stored_feed(smoke_vm, "v4", name)["text"])
+        assert text.replace("\r\n", "\n").rstrip("\n") == "# header\n198.51.100.1\n198.51.100.2"
+    finally:
+        tce._drop_feeds(smoke_vm, "ipv4", name)
 
 
 def test_general_allowlist_control_chars_stripped(

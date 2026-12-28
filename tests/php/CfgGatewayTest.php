@@ -1216,7 +1216,7 @@ final class CfgGatewayTest extends TestCase
 	}
 
 	/**
-	 * issue #3413: the global Suppression CIDR Limit keys are plain scalars registered with no grandfather,
+	 * issue #3413: the global CIDR Limit keys are plain scalars registered with no grandfather,
 	 * because an absent key already means Disabled, which is today's behaviour; a fresh install is seeded
 	 * 8 / 32 by the installer's seed seam instead (SuppressionCidrLimitInstallTest).
 	 *
@@ -1488,7 +1488,7 @@ final class CfgGatewayTest extends TestCase
 			'pfb_py_cache_max',
 			'tld_wildcard',
 			'aliaslog',
-			// issue #3413: global Suppression CIDR Limit (IPv4 / IPv6), IP settings section
+			// issue #3413: global CIDR Limit (IPv4 / IPv6), IP settings section
 			'suppression_cidr',
 			'suppression_cidr_v6',
 			// ADR-36: NAT DNS-redirect fields

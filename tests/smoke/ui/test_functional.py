@@ -1028,7 +1028,7 @@ def _post_and_confirm_general(
 # IP settings (installedpackages/pfblockerngipsettings/config/0)
 #
 # Two reject behaviours on this page: HARD-ABORT validators (ip_placeholder,
-# maxmind_account, maxmind_key, asn_token, v4suppression) leave config UNCHANGED;
+# maxmind_account, maxmind_key, asn_token) leave config UNCHANGED;
 # the SOFT-COERCE select (asn_reporting) coerces to its default. The interface
 # multiselects are unvalidated (implode comma-join). No test overrides
 # maxmind_locale, so no GeoIP conversion is asked for -- every flow is hermetic.
@@ -1097,184 +1097,39 @@ def test_ip_maxmind_account_valid_and_reject_unchanged(
         webui.post(IP_PAGE, {field: original}, timeout=SAVE_TIMEOUT)
 
 
-def test_ip_v4suppression_mask_validation_base64_and_reject_unchanged(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """``v4suppression`` accepts v4 masks /8-/32 (ADR-53 P4); out-of-range masks abort.
-
-    Textarea, one subnet per line. Validation (``pfb_validate_suppression_line()``,
-    ADR-53 P4): per non-comment line, the mask must fall in [/8, /32] AND
-    ``is_subnetv4`` must pass; either failure -> ``$input_errors`` -> the WHOLE save
-    aborts -> config UNCHANGED. STORAGE IS BASE64 (``base64_encode`` on save,
-    ``base64_decode`` on read), so the oracle compares config_get against base64 of
-    the expected textarea content. A valid '10.20.30.0/24' stores
-    base64('10.20.30.0/24'); a '/16' ('10.20.0.0/16') is now ALSO valid -- Phase 3's
-    iprange --except engine swap made suppression mask-agnostic, so Phase 4 lifted
-    the UI ceiling from /24 to /8, wider than the old /32-or-/24-only rule -- and
-    stores base64 of its own textarea; a '/7' ('10.20.0.0/7') is below the /8 floor
-    -> rejected -> config unchanged. An empty textarea stores base64('') = '' so
-    clearing/restoring to empty is clean. NO egress, NO reload.
-    """
-    import base64
-
-    vm = smoke_vm
-    cfg = "installedpackages/pfblockerngipsettings/config/0/v4suppression"
-    valid_text = "10.20.30.0/24"
-    valid_b64 = base64.b64encode(valid_text.encode()).decode()
-    original = helpers.config_get(vm, cfg)
-    try:
-        assert original != valid_b64, f"v4suppression already holds {valid_text!r} (base64) before the valid POST"
-        # VALID /24 (the legacy-accepted shape) -> base64 of the textarea is stored.
-        assert _post_and_get(webui, vm, IP_PAGE, {"v4suppression": valid_text}, cfg) == valid_b64
-        # VALID /16 -- NEW in ADR-53 P4: the widened /8-/32 range now accepts a
-        # containing-block mask that the pre-Phase-4 /32-or-/24-only rule rejected.
-        wide_text = "10.20.0.0/16"
-        wide_b64 = base64.b64encode(wide_text.encode()).decode()
-        assert _post_and_get(webui, vm, IP_PAGE, {"v4suppression": wide_text}, cfg) == wide_b64
-        # Restore: an empty textarea stores base64('') = '' (clean clear).
-        got_clear = _post_and_get(webui, vm, IP_PAGE, {"v4suppression": ""}, cfg)
-        assert got_clear == "", f"clearing v4suppression should store '' (base64 of empty), got {got_clear!r}"
-        # REJECT: a /7 is below the /8 floor -> aborts the whole save -> config UNCHANGED (stays '').
-        got = _post_and_get(webui, vm, IP_PAGE, {"v4suppression": "10.20.0.0/7"}, cfg)
-        assert got == "", f"below-floor /7 mask must leave v4suppression unchanged at '', got {got!r}"
-    finally:
-        # Restore whatever was there originally (re-encode if it was a plain capture
-        # -- config_get returns the stored base64 verbatim, so re-post that decoded).
-        restore = ""
-        if original:
-            try:
-                restore = base64.b64decode(original).decode()
-            except Exception:
-                restore = ""
-        webui.post(IP_PAGE, {"v4suppression": restore}, timeout=SAVE_TIMEOUT)
-
-
-def test_ip_v6suppression_mask_validation_base64_and_reject_unchanged(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """``v6suppression`` accepts v6 masks /32-/128 (ADR-53 P6); out-of-range masks abort.
-
-    Textarea, one subnet per line -- the v6 sibling of v4suppression's Tier B just
-    above (this is the multi-step save->persist flow ADR-53 requires for the NEW v6
-    textarea -- CLAUDE.md's "front-end changes require Tier B" for a new field).
-    Validation (``pfb_validate_suppression_line()``, family='ipv6', ADR-53 P6): per
-    non-comment line, the mask must fall in [/32, /128] AND ``is_subnetv6`` must
-    pass; either failure -> ``$input_errors`` -> the WHOLE save aborts -> config
-    UNCHANGED. STORAGE IS BASE64, so the oracle compares config_get against base64
-    of the expected textarea content. A valid host mask '2001:db8::1/128' stores
-    base64('2001:db8::1/128'); a containing '2001:db8::/64' is ALSO valid (any mask
-    in the accepted range, not just /128) and stores base64 of its own textarea; a
-    '2001:db8::/31' is below the /32 floor -> rejected -> config unchanged. An empty
-    textarea stores base64('') = '' so clearing/restoring to empty is clean. NO
-    egress, NO reload.
-    """
-    import base64
-
-    vm = smoke_vm
-    cfg = "installedpackages/pfblockerngipsettings/config/0/v6suppression"
-    valid_text = "2001:db8::1/128"
-    valid_b64 = base64.b64encode(valid_text.encode()).decode()
-    original = helpers.config_get(vm, cfg)
-    try:
-        assert original != valid_b64, f"v6suppression already holds {valid_text!r} (base64) before the valid POST"
-        # VALID /128 host mask -> base64 of the textarea is stored.
-        assert _post_and_get(webui, vm, IP_PAGE, {"v6suppression": valid_text}, cfg) == valid_b64
-        # VALID /64 -- a containing block within the accepted /32-/128 range.
-        wide_text = "2001:db8::/64"
-        wide_b64 = base64.b64encode(wide_text.encode()).decode()
-        assert _post_and_get(webui, vm, IP_PAGE, {"v6suppression": wide_text}, cfg) == wide_b64
-        # Restore: an empty textarea stores base64('') = '' (clean clear).
-        got_clear = _post_and_get(webui, vm, IP_PAGE, {"v6suppression": ""}, cfg)
-        assert got_clear == "", f"clearing v6suppression should store '' (base64 of empty), got {got_clear!r}"
-        # REJECT: a /31 is below the /32 floor -> aborts the whole save -> config UNCHANGED (stays '').
-        got = _post_and_get(webui, vm, IP_PAGE, {"v6suppression": "2001:db8::/31"}, cfg)
-        assert got == "", f"below-floor /31 mask must leave v6suppression unchanged at '', got {got!r}"
-    finally:
-        restore = ""
-        if original:
-            try:
-                restore = base64.b64decode(original).decode()
-            except Exception:
-                restore = ""
-        webui.post(IP_PAGE, {"v6suppression": restore}, timeout=SAVE_TIMEOUT)
-
-
-def _widget_suppression_count(webui: WebUI) -> int:
-    """GET the widget's AJAX refresh endpoint and parse the ``Suppression||<n>||-`` line.
+def _widget_exempt_count(webui: WebUI) -> int:
+    """GET the widget's AJAX refresh endpoint and parse the ``Exempt||<n>||-`` line.
 
     ``pfBlockerNG_get_header('js')`` (hit via ``?getNewWidget=1``, the same AJAX
     path the dashboard widget's own JS polls) prints one ``<Type>||<value>||-``
-    line per stat -- plain text, no HTML markup to scrape, the cheapest way to
-    read the widget's Suppression count (ADR-53 P8: v4+v6 folded into one total,
-    ``pfblockerng.widget.php`` ~:720).
+    line per stat -- plain text, no HTML markup to scrape.
     """
     resp = webui.get(WIDGET_PAGE, params={"getNewWidget": "1"})
     assert not looks_like_login_page(resp.text), "widget AJAX GET returned the login form (session lost)"
     for line in resp.text.splitlines():
         parts = line.split("||")
-        if parts and parts[0] == "Suppression":
+        if parts and parts[0] == "Exempt":
             return int(parts[1].replace(",", ""))
-    raise AssertionError(f"no 'Suppression||<n>||-' line in widget AJAX response: {resp.text!r}")
+    raise AssertionError(f"no 'Exempt||<n>||-' line in widget AJAX response: {resp.text!r}")
 
 
-def test_widget_suppression_count_folds_v4_and_v6(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """The widget's Suppression stat is a v4+v6 TOTAL, not v4-only (ADR-53 P8).
+def test_widget_counts_the_exempt_entries_of_both_families(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The widget counts the entries of the Exempt groups of IPv4 and IPv6, without comments (issue #6162).
 
-    Before ADR-53 P8, the widget read only v4suppression; a v6-only entry was
-    invisible in the stat. True transition test (CLAUDE.md before/after rule):
-    given ONE v4 entry seeded (count == 1, matching even the OLD v4-only
-    reader), THEN a v6 entry is ALSO seeded alongside it (v4 untouched) and the
-    count becomes 2 -- provable only if the widget folds v6suppression in too.
+    Given: no Exempt group
+    When:  an IPv4 group with one entry and a comment is added, then an IPv6 one beside it
+    Then:  the count is 0, then 1, then 2
     """
-    import base64
-
-    vm = smoke_vm
-    v4_cfg = "installedpackages/pfblockerngipsettings/config/0/v4suppression"
-    v6_cfg = "installedpackages/pfblockerngipsettings/config/0/v6suppression"
-    original_v4 = helpers.config_get(vm, v4_cfg)
-    original_v6 = helpers.config_get(vm, v6_cfg)
+    v4 = ["# a comment", "203.0.113.9 # a host"]
     try:
-        # GIVEN: both families start empty.
-        webui.post(IP_PAGE, {"v4suppression": ""}, timeout=SAVE_TIMEOUT)
-        webui.post(IP_PAGE, {"v6suppression": ""}, timeout=SAVE_TIMEOUT)
-
-        # WHEN: one v4 entry is seeded -- BEFORE state.
-        webui.post(IP_PAGE, {"v4suppression": "203.0.113.9/32"}, timeout=SAVE_TIMEOUT)
-        count_v4_only = _widget_suppression_count(webui)
-        assert count_v4_only == 1, (
-            f"expected Suppression=1 with one v4 entry seeded (v6 still empty); widget reported {count_v4_only}"
-        )
-
-        # THEN: a v6 entry is ALSO seeded (v4 untouched -- webui.post() scrapes
-        # + re-posts the form's current fields, so the v4 textarea round-trips
-        # unchanged) -- the count must rise to 2, provable only if v6suppression
-        # is folded into the same stat.
-        webui.post(IP_PAGE, {"v6suppression": "2001:db8:53::9/128"}, timeout=SAVE_TIMEOUT)
-        count_v4_v6 = _widget_suppression_count(webui)
-        assert count_v4_v6 == 2, (
-            f"expected Suppression=2 after adding one v6 entry alongside the existing v4 one "
-            f"(ADR-53 P8 v4+v6 fold-in); widget reported {count_v4_v6} -- stayed v4-only if this held at 1"
-        )
+        helpers.set_exempt(smoke_vm)
+        before = _widget_exempt_count(webui)
+        helpers.set_exempt(smoke_vm, v4=v4)
+        assert _widget_exempt_count(webui) == before + 1
+        helpers.set_exempt(smoke_vm, v4=v4, v6=["2001:db8:53::9"])
+        assert _widget_exempt_count(webui) == before + 2
     finally:
-        restore_v4 = ""
-        if original_v4:
-            try:
-                restore_v4 = base64.b64decode(original_v4).decode()
-            except Exception:
-                restore_v4 = ""
-        restore_v6 = ""
-        if original_v6:
-            try:
-                restore_v6 = base64.b64decode(original_v6).decode()
-            except Exception:
-                restore_v6 = ""
-        webui.post(IP_PAGE, {"v4suppression": restore_v4}, timeout=SAVE_TIMEOUT)
-        webui.post(IP_PAGE, {"v6suppression": restore_v6}, timeout=SAVE_TIMEOUT)
+        helpers.set_exempt(smoke_vm)
 
 
 def test_ip_asn_reporting_select_coerces_bogus_to_disabled(
@@ -1323,7 +1178,7 @@ def test_ip_global_suppression_cidr_limit_round_trips_and_coerces_out_of_range(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The IP tab's global 'Suppression CIDR Limit' selects persist a value and coerce out-of-range ones.
+    """The IP tab's global 'CIDR Limit' selects persist a value and coerce out-of-range ones.
 
     Scenario (issue #3413): one limit for every IP list and DNSBLIP, so it must reach config.xml.
       Given the key holds neither probe value,

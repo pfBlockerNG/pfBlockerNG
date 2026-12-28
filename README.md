@@ -27,8 +27,8 @@ sync on top.
 ## Features
 
 - **IP blocking** — IPv4/IPv6 feeds become firewall rules (Deny / Permit /
-  Match, inbound/outbound), with dedup, CIDR aggregation, and suppression of
-  your own networks.
+  Match, inbound/outbound), with dedup, CIDR aggregation, and Exempt groups for
+  addresses that must never be blocked.
 - **GeoIP** — block or permit by continent or country (MaxMind GeoLite2, IPinfo Lite or IP2Location LITE).
 - **DNSBL** — domain blocklists enforced in front of the Unbound resolver;
   Null (`0.0.0.0` / `::`), NXDOMAIN or NODATA responses, SafeSearch enforcement, and per-name reports.

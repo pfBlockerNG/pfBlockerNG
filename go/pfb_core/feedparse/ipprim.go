@@ -635,7 +635,7 @@ func sanitizeIPv4(addr string, custom bool, floor string, supp bool) (address st
 			return "", false, messages
 		}
 		if floor != "Disabled" && !phpEmpty(mask) && phpStringLess(mask, floor) {
-			messages = append(messages, "\n  Suppression CIDR Limit: "+ipFinal+"/"+mask)
+			messages = append(messages, "\n  CIDR Limit: "+ipFinal+"/"+mask)
 			mask = "32"
 		}
 		if !phpFilterIP(ipFinal, true, true, true, true) {
@@ -689,7 +689,7 @@ func sanitizeIPv6(addr string, custom bool, floor string, supp bool) (string, bo
 	}
 	if supp && !custom {
 		if floor != "Disabled" && mask != "" && ctypeDigit(mask) && digitsInt(mask) > 0 && int64(digitsInt(mask)) < phpIntval(floor) {
-			messages = append(messages, "\n  Suppression CIDR Limit: "+sIP+"/"+mask)
+			messages = append(messages, "\n  CIDR Limit: "+sIP+"/"+mask)
 			clamped = true
 		}
 		if !phpFilterIP(sIP, false, true, true, true) {

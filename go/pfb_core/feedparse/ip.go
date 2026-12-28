@@ -6,7 +6,7 @@ import (
 )
 
 // IPConfig is what the former PHP pfb_ip_parse_line() read for one feed: the list family (VType "_v4" or "_v6"), the
-// parser (PFType "auto" or "regex"), whether it is a custom list, the Suppression CIDR Limit of each family ("Disabled"
+// parser (PFType "auto" or "regex"), whether it is a custom list, the CIDR Limit of each family ("Disabled"
 // or a decimal string) and whether Suppression is on. Resolved, of a custom list, leaves out the private and reserved addresses that
 // Suppression takes from a feed, and no more: what the list holds came from resolving domains and AS numbers (issue #5332).
 type IPConfig struct {

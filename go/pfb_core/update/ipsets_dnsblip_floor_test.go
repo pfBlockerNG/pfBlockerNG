@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Scenario: the IP tab's global IPv4 Suppression CIDR Limit clamps a range a DNSBL feed adds to DNSBLIP (issue #3413).
+// Scenario: the IP tab's global IPv4 CIDR Limit clamps a range a DNSBL feed adds to DNSBLIP (issue #3413).
 // Today's pass parses DNSBLIP_v4.txt as an IP feed, so the limit holds for DNSBLIP as for any feed, and an IP Update
 // applies a changed limit to it.
 //

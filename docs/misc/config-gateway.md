@@ -432,16 +432,16 @@ Authorization = property of **write**, not call site (generalises
     by `PFB_FILTER_TOKEN` (`pfblockerng.inc`) — base64url/JWT charset
     (`[A-Za-z0-9._~+/=-]`), NOT `PFB_FILTER_WORD` (which would reject real token).
   - **`suppression_cidr` / `suppression_cidr_v6`** (issue #3413, plain strings — `NULL`/`NULL`
-    adapters): the IP tab's global Suppression CIDR Limit, IPv4 `Disabled` or 1-17 and IPv6
+    adapters): the IP tab's global CIDR Limit, IPv4 `Disabled` or 1-17 and IPv6
     `Disabled` or 1-64. Default `Disabled`, so an absent key keeps an existing install's behaviour
     (`no_grandfather`); a fresh install is seeded `8` / `32` by `pfb_install_suppression_cidr_seed()`
     (below). `pfb_global()` publishes them as `$pfb['supp_cidr']` / `$pfb['supp_cidr_v6']`, and Core's build of the IP sets
-    resolves the limit of each group (`suppressionCidrV4`/`V6` of the `ingest` projection, `go/pfb_core/update/ipsets.go`): the
+    resolves the limit of each group (`cidrLimitV4`/`V6` of the `ingest` projection, `go/pfb_core/update/ipsets.go`): the
     group's own numeric `suppression_cidr` (a 3.3 per-list IPv4 field, unchanged) wins over the global IPv4
     limit; IPv6 is global only (the devel-only per-list `suppression_cidr_v6` is no longer read, written or
     rendered, and a stale stored key is ignored); a `geoip` row ignores the global limits and the
     list's own. The synthesized DNSBLIP list has no row of its own, so it takes the
-    global limits. They apply only while IP-tab Suppression is on, and a changed limit takes effect with the
+    global limits. They apply only while **Private and Reserved Address Filter** (`suppression`) is on, and a changed limit takes effect with the
     next Update that builds the IP lists: no feed is parsed again for it.
 - **Gateway decider** (Go, `decider/pfb_unbound_idn.go`): **`IdnMode` enum** keeps internal cases
   `All = 'on'`, `Confusable = 'confusable'`, `Off = 'off'`. It is Core's `idnMode` setting as it is:
@@ -638,8 +638,8 @@ fail-closed on conflicting pair with `file_notice()` naming keys and never value
 `pfb_registry_pass()` (`pfblockerng.inc`) replaces rename migration's scalar half,
 grandfather helpers, and #1898 seeding pass with **one registry-driven loop**, called at
 end of `pfblockerng_install.inc` after `pfb_run_migrations()` and after ADR-53
-`pfBlockerNGSuppress` alias conversion (which keys on literal absence of
-`ip/v4suppression` and must observe pre-pass state). After restoring the target settings
+`pfBlockerNGSuppress` alias conversion (which keys on literal absence of the
+former key `v4suppression` of the IP section, so the conversion to Exempt groups leaves that key empty, issue #6162). After restoring the target settings
 family, the installer captures each section's mode before migrations via
 `pfb_registry_section_modes()` and supplies it to the pass:
 `OLDCFG` iff the pre-migration section was non-empty under `pfb_gconfig_operator_view()`
@@ -679,7 +679,7 @@ pass call in installer) and raw-bystander regression in
 | ADR-02 python-mode force | not a grandfather — forces unregistered keys regardless of value | migration, after the #1907 exception |
 | Row rename `filter_alexa` → `filter_top1m` | feed rows are not registered scalars | the residual `issue1898-legacy-key-rename` migration |
 | `gen/settings_family` | the mode instrument, valued by the installing package | recorded by `pfb_settings_family_record()`; the pass skips it entirely |
-| Fresh-install Suppression CIDR Limit seed (`ip/suppression_cidr`, `ip/suppression_cidr_v6`) | same reason as the PSL feed policy seed: an ABSENT grandfather map is OLDCFG-only, and a seeded IP section would flip the pass's mode for the section's other fields | `pfb_install_suppression_cidr_seed()` (`pfblockerng.inc`), called by the installer after `pfb_install_registry_writeback()` with the installer's pre-migration section modes (a General-tab upgrade is corrected to OLDCFG first, so it is never seeded); the setup wizard writes `8` / `32` itself because it rebuilds the IP section |
+| Fresh-install CIDR Limit seed (`ip/suppression_cidr`, `ip/suppression_cidr_v6`) | same reason as the PSL feed policy seed: an ABSENT grandfather map is OLDCFG-only, and a seeded IP section would flip the pass's mode for the section's other fields | `pfb_install_suppression_cidr_seed()` (`pfblockerng.inc`), called by the installer after `pfb_install_registry_writeback()` with the installer's pre-migration section modes (a General-tab upgrade is corrected to OLDCFG first, so it is never seeded); the setup wizard writes `8` / `32` itself because it rebuilds the IP section |
 | Fresh-install Require Converter Scripts seed (`gen/pfb_require_converter_scripts`) | absence must read as off outside the installer too (a restored backup, a sync from an older version), so the registry default cannot be on | `pfb_install_converter_scripts_seed()` (`pfblockerng.inc`), called right after the Suppression CIDR Limit seed with the same modes; the setup wizard writes `on` itself because it rebuilds the General section |
 
 **Consequence for future fields:** after pass, bare `!isset($cfg[$key])` no longer means

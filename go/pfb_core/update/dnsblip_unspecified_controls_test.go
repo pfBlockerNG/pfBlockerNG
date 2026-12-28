@@ -13,7 +13,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
-// Scenario: the IP sets drop the unspecified address only from DNSBLIP's own IPv6 list, before the Suppression CIDR Limit
+// Scenario: the IP sets drop the unspecified address only from DNSBLIP's own IPv6 list, before the CIDR Limit
 // clamps it (issue #4469)
 // GIVEN an IPv6 feed V whose list holds '::' beside 2001:db8::1, and a standing DNSBLIP_v6 list holding ::/8 and '::1'
 // WHEN Suppression is on with an IPv6 limit of 48, so DNSBLIP's ::/8 is clamped to its bare host '::'

@@ -348,6 +348,11 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 					}
 				}
 
+				// issue #6162: an Exempt group takes no typed network that is too wide
+				if (!$input_errors && in_array('Exempt', $post_data ?? [], TRUE)) {
+					$input_errors = array_map(htmlspecialchars(...), pfb_feeds_faults($gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), $rowdata));
+				}
+
 				// Save postdata and Table re-ordering
 				if (!$input_errors) {
 					$pfb_written = write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE);

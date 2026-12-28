@@ -440,22 +440,6 @@ def test_absent_aliaslog_renders_enabled(
             "b25lCnR3bw==",
             "one\ntwo",
         ),
-        (
-            "installedpackages/pfblockerngipsettings/config/0/v4suppression",
-            IP_PAGE,
-            "pfBlockerNG",
-            "v4suppression",
-            "MA==",
-            "0",
-        ),
-        (
-            "installedpackages/pfblockerngipsettings/config/0/v6suppression",
-            IP_PAGE,
-            "pfBlockerNG",
-            "v6suppression",
-            "IG9uZQp0d28g",
-            " one\ntwo ",
-        ),
     ],
 )
 def test_gateway_backed_textareas_keep_decoded_content(

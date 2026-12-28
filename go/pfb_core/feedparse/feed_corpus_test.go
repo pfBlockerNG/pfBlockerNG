@@ -142,7 +142,7 @@ func (c ipFeedCaseJSON) load() (ipFeedCase, error) {
 	}
 	for _, floor := range []string{*k.FloorV4, *k.FloorV6} {
 		if floor == "" || (floor != "Disabled" && strings.Trim(floor, "0123456789") != "") {
-			return ipFeedCase{}, errors.New("a Suppression CIDR Limit is Disabled or a decimal string")
+			return ipFeedCase{}, errors.New("a CIDR Limit is Disabled or a decimal string")
 		}
 	}
 	if *e.Placeholder != "" && *e.Placeholder != PlaceholderEmpty && *e.Placeholder != PlaceholderSuppressed {

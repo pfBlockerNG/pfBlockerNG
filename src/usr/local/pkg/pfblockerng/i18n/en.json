@@ -645,7 +645,7 @@
 	"ip.placeholder.help.range": "This address should be in an Isolated Range that is not used in your Network.",
 	"ip.placeholder.label": "Placeholder IP Address",
 	"ip.reserved_filter.help": "Leave private and reserved addresses out of the downloaded lists, and apply the **CIDR Limit** below.",
-	"ip.reserved_filter.help.exempt": "To keep an address out of the block lists, use the **+** icon on **Reports** > **Alerts**, or a Custom Source in an IP group with the action **Exempt**. This setting does not affect those groups.",
+	"ip.reserved_filter.help.exempt": "To keep an address out of the block lists, use the **+** icon on **Reports** > **Alerts**, or a Custom Source in an IP group with the action **Exempt**. That also works while this setting is off.",
 	"ip.reserved_filter.help.ranges": "IPv4: RFC1918, loopback, documentation, multicast, CGN, benchmarking and 6to4 addresses. IPv6: ULA (`fc00::/7`), link-local, loopback, documentation, multicast and NAT64 addresses.",
 	"ip.reserved_filter.label": "Private and Reserved Address Filter",
 	"ip.reverse_dns.help": "Perform a reverse DNS (PTR) lookup to resolve the hostname of each blocked IP address shown in the Alerts and logs.",

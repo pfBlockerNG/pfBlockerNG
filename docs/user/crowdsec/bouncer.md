@@ -173,7 +173,7 @@ With **Log blocked packets** on, each drop by a CrowdSec rule is listed in **Fir
 - The feed is `CrowdSec` and the evaluated entry `Unknown`: the firewall log does not say which decision matched. The
   shield icon next to the address opens the Status subtab's lookup for it, which shows the matching decisions with
   their origin, scenario and expiry.
-- pfBlockerNG's suppress, unlock and whitelist actions are not offered: the decisions belong to the CrowdSec engine,
+- pfBlockerNG's exempt, unlock and whitelist actions are not offered: the decisions belong to the CrowdSec engine,
   and the CrowdSec rules come before pfBlockerNG's own.
 
 ### Timing

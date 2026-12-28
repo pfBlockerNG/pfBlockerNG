@@ -251,7 +251,7 @@ may open the wizard itself until you finish or skip it.
 | Had TLD blacklist and whitelist together | **TLD Allow list** and **TLD Blacklist** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, then set it enabled on the group edit page |
 | Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force parse** and **Force download** are separate (see below) |
-| Only had IPv4 suppression | IP has **IPv4 Suppression** and **IPv6 Suppression**; interface/rules sit higher on the page |
+| Had an IPv4 Suppression list | It is the Custom Source `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
 | Looked at package logs only under Logs | You can also enable syslog and use **Status → System Logs → Packages → pfBlockerNG** |
 
 Saving a page often does **not** apply lists immediately. Look for a yellow
@@ -279,28 +279,30 @@ View** to watch the live log.
 Open **Firewall → pfBlockerNG → IP**. Most of v3 is still here. New or moved
 pieces are in different sections — not all of them are under Advanced.
 
-### IPv6 suppression (its own section)
+### Exempt groups (in place of the Suppression list)
 
-v3 only had an IPv4 suppression list. v4 has a matching **IPv6 Suppression**
-list (`/32` through `/128`), below IPv4 Suppression.
+v3 had an IPv4 Suppression list on the IP page. v4 has groups with the action
+**Exempt** on **IPv4** and **IPv6** instead. They take their addresses out of the
+block lists, and make no rule and no alias.
 
-- [ ] Enable **Suppression** at the top of the IP page (still on by default)
-- [ ] Open **IPv6 Suppression**, add a test IPv6 address you do **not** want
-      blocked, save
+- [ ] After an upgrade, **IPv4** has the group `User_IPv4_Whitelist` with the
+      entries and comments of your old list
+- [ ] Add an **IPv6** group with the action **Exempt** and a Custom Source with a
+      test IPv6 address you do **not** want blocked, save
 - [ ] **Update → Run Now**, **Force parse** on, Scope **IP**
 - [ ] Confirm that address is no longer in the deny table / still reaches you.
       Use an IPv6 you **already saw blocked** in Reports, or skip this if you
       have no IPv6 deny hits yet — an unused address proves nothing
 
-The **+** icon on Reports still adds the matching family (IPv4 or IPv6) to
-the right list.
+The **+** icon on Reports adds the address to `User_IPv4_Whitelist` or
+`User_IPv6_Whitelist`.
 
-### Suppression CIDR Limit
+### CIDR Limit
 
-**Suppression CIDR Limit** sits beside the **Suppression** setting (checkbox **Enable**) on
-the IP page.
+**CIDR Limit** sits below **Private and Reserved Address Filter** (the former
+**Suppression** checkbox) on the IP page, and applies only while that is on.
 
-- [ ] Set the IPv4 **Suppression CIDR Limit** to 8, save, then **Update → Run Now**,
+- [ ] Set the IPv4 **CIDR Limit** to 8, save, then **Update → Run Now**,
       **Force parse** on, Scope **IP**
 - [ ] A feed range such as `8.8.8.8/1` now shows as the single address `8.8.8.8/32`
       in the list's alias, and in `pfB_DNSBLIP_v4` when a DNSBL feed listed it
@@ -754,7 +756,7 @@ applied as add/remove on the live table.
 - [ ] Nothing forced, Scope **Both**, Run Now — this is everyday use
 - [ ] Confirm the log talks about skipped/unchanged lists when nothing
       moved
-- [ ] **Force parse** on, Scope **IP** after you edited suppression by hand
+- [ ] **Force parse** on, Scope **IP** after you edited an Exempt group by hand
 
 ### Pending changes
 
@@ -827,8 +829,8 @@ apply at the next schedule check, normally within 15 minutes, or when you
 
 - [ ] General, IPv4, IPv6, GeoIP, Reputation, and CrowdSec sub-tabs open
 - [ ] Your old IPv4 lists are still listed
-- [ ] IPv6 suppression saves (empty is fine)
-- [ ] Suppression CIDR Limit (IPv4 and IPv6) saves and comes back after reload
+- [ ] The Exempt groups hold the entries of your old Suppression list
+- [ ] CIDR Limit (IPv4 and IPv6) saves and comes back after reload
 - [ ] Force Global IP Logging is in the state you expect
 
 ### DNSBL

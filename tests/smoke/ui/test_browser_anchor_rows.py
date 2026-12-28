@@ -127,8 +127,8 @@ def test_log_status_row_has_visible_initial_content(
 
 @pytest.mark.parametrize(
     ("path", "section_id"),
-    [(DNSBL_PAGE, "DNSBL_Whitelist_customlist"), (IP_PAGE, "IPv4_Suppression_customlist")],
-    ids=["dnsbl-whitelist", "ip-v4suppression"],
+    [(DNSBL_PAGE, "DNSBL_Whitelist_customlist")],
+    ids=["dnsbl-whitelist"],
 )
 def test_widget_link_target_section_id_exists(
     browser_page: Page,

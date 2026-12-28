@@ -410,7 +410,7 @@ if ($gtype === 'ipv4') {
 		'CIDR Limit',
 		$pconfig['suppression_cidr'],
 		$choices['suppression_cidr']
-	))->setHelp('When <strong>Private and Reserved Address Filter</strong> is on in <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding countries, AS numbers and <strong>Custom Sources</strong>).<br />'
+	))->setHelp('When <strong>Private and Reserved Address Filter</strong> is on in <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding countries, AS numbers and <strong>Custom Sources</strong>, and not with the action <strong>Exempt</strong>).<br />'
 		. 'Default: <strong>Disabled</strong> (uses <strong>CIDR Limit</strong> on <strong>IP</strong>)')
 	  ->setAttribute('style', 'width: auto');
 	$form->add($section);

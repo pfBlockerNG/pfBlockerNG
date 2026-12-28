@@ -18,7 +18,7 @@ Both functions are in `pfblockerng_extra.inc`:
 | `pfb_text_html($key, $values, $html)` | HTML, with the text and `$values` escaped | Help, and everything else the page prints |
 
 ```php
-pfb_text('ip.suppression_list.ipv4.error.mask', ['entry' => $entry])
+pfb_text('feed.error.line', ['line' => $line, 'value' => $value])
 pfb_text_html('ip.attribution.asn', [], ['link' => '<a href="https://ipinfo.io">IPinfo</a>'])
 ```
 
@@ -30,7 +30,7 @@ text is shown itself.
 ## Add a text
 
 1. Add the key to `en.json`. The file is flat and sorted by key. Name the setting and the purpose, not the place on the page:
-   `ip.suppression.label`, `ip.suppression.help`, `ip.placeholder.error.address`. A text for more than one page starts with `common.`.
+   `ip.reserved_filter.label`, `ip.reserved_filter.help`, `ip.placeholder.error.address`. A text for more than one page starts with `common.`.
 2. Write whole sentences: one key for a paragraph or a list item, never half a sentence. A value is a named placeholder, such as `{min}`.
 3. Write no HTML. `**bold**` and `` `code` `` are the only markup, and only `pfb_text_html()` turns them into HTML. The page adds paragraphs,
    lists and line breaks.

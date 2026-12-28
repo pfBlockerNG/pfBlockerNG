@@ -11,16 +11,16 @@ files use `uuid-<hex>.com` names. Per the smoke-domain rule, DNSBL fixtures NEVE
 use RFC-6761 TLDs (`.test`/`.example`/`.invalid` — Unbound's built-in local-zones
 shadow them).
 
-**Exception (issue #760):** a fixture exercised under the global Suppression
-checkbox ON (`tests/smoke/test_smoke_suppression.py`) must NOT use RFC
+**Exception (issue #760):** a fixture exercised with the checkbox **Private and
+Reserved Address Filter** ON (`tests/smoke/test_smoke_suppression.py`) must NOT use RFC
 5737/3849/2544/6598 (or any other reserved-class) address — `sanitize_ipaddr()`/
-`pfb_sanitize_ipaddr_v6()` drop those classes unconditionally whenever Suppression is
+`pfb_sanitize_ipaddr_v6()` drop those classes unconditionally whenever that filter is
 on, which would silently empty the fixture before it ever reached the pf table.
 Those fixtures use public, non-reserved space instead — arbitrary octets/hextets
 (e.g. `81.169.0.0/16`, `2606:4700::/32`), chosen only as inert content, never
 dialed, and never a literal with harness meaning elsewhere in this suite (e.g.
 `1.1.1.1`/`1.0.0.1`, the smoke image's baked DNS-forwarder default) or a
-well-known public resolver address; see the "IP suppression..." sections below.
+well-known public resolver address; see the IP carve sections below.
 
 Line shapes match the real parsers — IP `auto` in `pfblockerng.inc`
 (`~:10410-10560`), DNSBL plain/hosts/ABP in `pfb_unbound.py`
@@ -104,17 +104,17 @@ All bodies are inert (RFC 5737 IPs). The recoverable ZIP fixture extracts to
 libmagic/libarchive behaviour ever shifts; the tests read each file's exact bytes for the
 on-box `file(1)` guard (`_fixture_bytes`), so the served feed and the guard never drift.
 
-## IP suppression carve fixtures (ADR-53, `IpCase`, `test_smoke_suppression.py`)
+## IP carve fixtures of the Exempt groups (ADR-53, `IpCase`, `test_smoke_suppression.py`)
 
 Delivered via `write_local_feed` (a committed, documented fixture body copied onto the guest
 as a local file), not the HTTP `mock_feeds` path -- these tests exercise the persisted
-suppression engine (`pfblockerng.sh suppress()` for v4, `pfb_suppress_file_v6()` for v6), not
+engine that opens the lists for the Exempt groups (`ipset.Suppress` in Core), not
 the HTTP-fetch contract Part C already covers.
 
 | File | Contents | Purpose |
 | --- | --- | --- |
-| `ip_suppress_v4.txt` | `81.169.0.0/16` (public, non-reserved) + two well-separated public bare hosts (`83.246.7.7`, `82.165.5.5`) | Containing-range carve (a `/32`/`/24` suppression carves the `/16`), plus whole-token bare-host removal |
-| `ip_suppress_v6.txt` | `2606:4700:53::/64` (public, non-reserved) + two well-separated public bare hosts (`2606:4700:99::10`, `2606:4700:aa::20`) | Same shape, IPv6 (`/128` suppression carves the `/64`) |
+| `ip_suppress_v4.txt` | `81.169.0.0/16` (public, non-reserved) + two well-separated public bare hosts (`83.246.7.7`, `82.165.5.5`) | Containing-range carve (an exempt `/32`/`/24` carves the `/16`), plus whole-token bare-host removal |
+| `ip_suppress_v6.txt` | `2606:4700:53::/64` (public, non-reserved) + two well-separated public bare hosts (`2606:4700:99::10`, `2606:4700:aa::20`) | Same shape, IPv6 (an exempt `/128` carves the `/64`) |
 
 The bare hosts are deliberately non-adjacent to each other and to the CIDR block: iprange's
 minimal-CIDR aggregation would otherwise merge two adjacent addresses into one covering entry,
@@ -125,9 +125,9 @@ throughout, per the issue #760 exception above.
 
 ## IP reserved-class / CIDR-floor fixtures (issue #760, `IpCase`, `test_smoke_suppression.py`)
 
-Scenarios D/E of the same module -- a THIRD Suppression-gated mechanism, distinct from the
+Scenarios D/E of the same module -- a THIRD mechanism of that filter, distinct from the
 carve engine above: `sanitize_ipaddr()`/`pfb_sanitize_ipaddr_v6()`'s unconditional reserved-class
-drop (§1) and the global IPv6 Suppression CIDR Limit `suppression_cidr_v6` (§3, #3413).
+drop (§1) and the global IPv6 CIDR Limit `suppression_cidr_v6` (§3, #3413).
 
 | File | Contents | Purpose |
 | --- | --- | --- |

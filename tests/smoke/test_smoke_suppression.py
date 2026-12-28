@@ -5,12 +5,12 @@ proof.
 Two independent mechanisms exist for the same set-subtraction invariant:
 
 * The **update-time engine** (this module): Core's IP build (``go/pfb_core/ipset``,
-  ``Suppress()`` per family), which the Update runs from a config
-  ``v4suppression``/``v6suppression`` entry.
+  ``Suppress()`` per family), which the Update runs from the Custom Sources of the
+  groups with the action Exempt (issue #6162, the Suppression lists before that).
 * The **live punch** of a temporary IP Unlock (``pfb_live_punch_plan()``,
   ``tests/smoke/ui/test_alerts.py``'s ``test_ip_unlock_*`` tests): a DIFFERENT
   code path that mutates the live pf table directly, independent of any reload.
-  The Alerts "+" no longer uses it: it stores the suppression for the next
+  The Alerts "+" no longer uses it: it stores the entry for the next
   Update, which this module's engine applies (issue #4770).
 
 This module covers the FIRST mechanism only -- config -> reload -> engine ->
@@ -27,12 +27,12 @@ Scenario H. Scenario B below still injects a companion v4 Deny alias alongside
 the v6 target -- now exercising the MIXED-family case (both families active
 in the same pass), not working around the fixed bug.
 
-Scenarios D, E and F cover a THIRD mechanism gated by the same Suppression checkbox
-(``$pfb['supp'] == 'on'``) but otherwise unrelated to the carve engines above --
+Scenarios D, E and F cover a THIRD mechanism gated by the checkbox Private and
+Reserved Address Filter (``$pfb['supp'] == 'on'``) but otherwise unrelated to the carve engines above --
 ``sanitize_ipaddr()``/``pfb_sanitize_ipaddr_v6()``'s per-line reserved-class drop and
-the Suppression CIDR Limit: the IP tab's global IPv6 limit on an IP list (issue #760 §3,
+the CIDR Limit: the IP tab's global IPv6 limit on an IP list (issue #760 §3,
 #3413) and the same global IPv4 limit on the synthesized DNSBLIP list (#3413). They reuse
-this module's ``deployed_vm``/``_clean_suppression`` infra (the Suppression checkbox + the
+this module's ``deployed_vm``/``_clean_suppression`` infra (the checkbox + the
 ``IpCase``/``inject_ip_lists`` plumbing) rather than a new module, since that
 infra is exactly what they need and duplicating it would buy nothing.
 
@@ -66,9 +66,9 @@ CFG_IP_SETTINGS = h.CFG_IP_SETTINGS
 #
 # NOTE (issue #760): these used to be RFC 5737/3849 documentation addresses, matching
 # the smoke-fixture convention (tests/smoke/fixtures/README.md). Every test in this
-# module runs with the global Suppression checkbox ON (``_set_suppression``), and
+# module runs with the checkbox Private and Reserved Address Filter ON (``_set_exempt``), and
 # issue #760 §1 made ``sanitize_ipaddr()``/``pfb_sanitize_ipaddr_v6()`` drop documentation
-# space UNCONDITIONALLY whenever Suppression is on -- so RFC 5737/3849 fixture data
+# space UNCONDITIONALLY whenever that filter is on -- so RFC 5737/3849 fixture data
 # would now be silently dropped before ever reaching the pf table, breaking every
 # BEFORE-state assertion in this module. Switched to public, non-reserved space
 # instead; ``ip_suppress_v4.txt`` / ``ip_suppress_v6.txt`` were updated to match (see
@@ -99,56 +99,21 @@ def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
         h.collect_host_diagnostics(smoke_vm)
 
 
-def _set_suppression(vm: SmokeVM, *, v4: list[str] | None = None, v6: list[str] | None = None) -> None:
-    """Enable the master "Enable Suppression" toggle and set BOTH customlists.
-
-    ``v4``/``v6`` are raw textarea lines (e.g. ``"81.169.3.4/32"``) -- every
-    suppression line MUST carry an explicit mask: ``pfb_validate_suppression_line``
-    rejects a bare host (``is_subnetv4()``/``is_subnetv6()`` both require
-    ``/bits``). ``None``/empty clears that family's list. Same base64/CRLF
-    TEXTAREA shape as every other pfBlockerNG customlist (``helpers._b64_textarea``).
-    """
-    snippet = (
-        f"$ip = config_get_path({h._php_str(CFG_IP_SETTINGS)}, array());\n"
-        "$ip['suppression'] = 'on';\n"
-        f"$ip['v4suppression'] = {h._php_str(h._b64_textarea(v4 or []))};\n"
-        f"$ip['v6suppression'] = {h._php_str(h._b64_textarea(v6 or []))};\n"
-        f"config_set_path({h._php_str(CFG_IP_SETTINGS)}, $ip);\n"
-        "write_config('pfBlockerNG smoke: ADR-53 suppression');\n"
-        "echo 'OK';"
-    )
-    result = h.php_eval(vm, snippet)
-    if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"_set_suppression failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
-
-
-def _wipe_suppression(vm: SmokeVM) -> None:
-    """Force BOTH suppression customlists empty and confirm the write actually took.
-
-    Self-encapsulated per-test baseline (CLAUDE.md test-coverage mandate): a
-    stale v4suppression/v6suppression entry left by one test must never leak
-    into the NEXT test's BEFORE-state assertion. Fails LOUDLY -- never a
-    silent best-effort -- if the readback disagrees with what was just written.
-    """
-    _set_suppression(vm, v4=[], v6=[])
-    v4_after = h.config_get(vm, f"{CFG_IP_SETTINGS}/v4suppression")
-    v6_after = h.config_get(vm, f"{CFG_IP_SETTINGS}/v6suppression")
-    if v4_after or v6_after:
-        raise AssertionError(
-            "wipe of v4suppression/v6suppression did not take -- expected both empty, "
-            f"got v4suppression={v4_after!r} v6suppression={v6_after!r}"
-        )
+def _set_exempt(vm: SmokeVM, *, v4: list[str] | None = None, v6: list[str] | None = None) -> None:
+    """Turn the filter for private and reserved addresses on, and make both Exempt groups hold exactly these lines."""
+    h.config_set(vm, f"{CFG_IP_SETTINGS}/suppression", "on")
+    h.set_exempt(vm, v4=v4, v6=v6)
 
 
 _CIDR_LIMIT_KEYS = ("suppression_cidr", "suppression_cidr_v6")
 
 
-def _set_suppression_cidr_limits(vm: SmokeVM, *, v4: str | None = None, v6: str | None = None) -> None:
-    """Set the IP tab's GLOBAL Suppression CIDR Limit (issue #3413) -- IPv4 and/or IPv6.
+def _set_cidr_limits(vm: SmokeVM, *, v4: str | None = None, v6: str | None = None) -> None:
+    """Set the IP tab's GLOBAL CIDR Limit (issue #3413) -- IPv4 and/or IPv6.
 
     ``v4``/``v6`` are a mask-width string (``'1'``..``'17'`` / ``'1'``..``'64'``) or ``'Disabled'``;
     ``None`` leaves that family's key untouched. The limit reaches every IP list without its own
-    IPv4 value and the synthesized DNSBLIP list, and only while Suppression is on.
+    IPv4 value and the synthesized DNSBLIP list, and only while Private and Reserved Address Filter is on.
     """
     for key, value in zip(_CIDR_LIMIT_KEYS, (v4, v6), strict=True):
         if value is not None:
@@ -157,11 +122,11 @@ def _set_suppression_cidr_limits(vm: SmokeVM, *, v4: str | None = None, v6: str 
 
 @pytest.fixture(autouse=True)
 def _clean_suppression(deployed_vm: SmokeVM) -> Iterator[None]:
-    """Wipe both suppression customlists and the global CIDR limits before AND after every test.
+    """Remove both Exempt groups and disable the global CIDR limits before AND after every test.
 
     Each test injects its OWN uniquely-named alias, so there is no pf-table
-    collision between tests; the v4suppression/v6suppression config nodes and the
-    global Suppression CIDR Limit (a fresh install seeds 8 / 32, issue #3413) are
+    collision between tests; the Exempt groups and the
+    global CIDR Limit (a fresh install seeds 8 / 32, issue #3413) are
     the only state that could otherwise leak test-to-test. The limits are set to
     ``Disabled`` for the test and the box's own values restored afterwards, failing
     LOUDLY if either write did not take. Teardown also drops the finishing test's
@@ -169,12 +134,12 @@ def _clean_suppression(deployed_vm: SmokeVM) -> Iterator[None]:
     assertion starts from a genuinely clean table.
     """
     saved = {key: h.config_get_state(deployed_vm, f"{CFG_IP_SETTINGS}/{key}") for key in _CIDR_LIMIT_KEYS}
-    _wipe_suppression(deployed_vm)
-    _set_suppression_cidr_limits(deployed_vm, v4="Disabled", v6="Disabled")
+    _set_exempt(deployed_vm)
+    _set_cidr_limits(deployed_vm, v4="Disabled", v6="Disabled")
     limits = [h.config_get(deployed_vm, f"{CFG_IP_SETTINGS}/{key}") for key in _CIDR_LIMIT_KEYS]
     assert limits == ["Disabled", "Disabled"], f"reset of the global CIDR limits did not take: {limits!r}"
     yield
-    _wipe_suppression(deployed_vm)
+    _set_exempt(deployed_vm)
     for key, state in saved.items():
         h.config_restore_state(deployed_vm, f"{CFG_IP_SETTINGS}/{key}", state)
     h.reset(deployed_vm)
@@ -218,9 +183,9 @@ def test_suppression_v4_carves_containing_range_spares_sibling(deployed_vm: Smok
     requirement, proven via the update-time path.
 
     Given: the v4 fixture feed (``81.169.0.0/16`` + two bare hosts) is loaded
-    as a Deny list; suppression is enabled but empty; a settling update runs.
+    as a Deny list; there is no Exempt group; a settling update runs.
 
-    When: v4suppression is set to the target host's exact /32 and a second
+    When: the IPv4 Exempt group holds the target host's exact /32 and a second
     update runs.
 
     Then: BEFORE the config change, both the target (inside the /16) and an
@@ -251,24 +216,24 @@ def test_suppression_v4_carves_containing_range_spares_sibling(deployed_vm: Smok
     h.reload(deployed_vm, "updateip", wait_unbound=False)
     h.apply_filter_sync(deployed_vm)
 
-    # BEFORE: both addresses match the freshly-loaded, UNSUPPRESSED table.
+    # BEFORE: both addresses match the freshly-loaded, table without an Exempt group.
     members = h.pfctl_table_members(deployed_vm, spec.alias)
     assert members, f"pf table {spec.alias} never populated after the settling update"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, target)
-    assert matched, f"expected {target} to MATCH {spec.alias} before suppression; pfctl said: {raw!r}"
+    assert matched, f"expected {target} to MATCH {spec.alias} before it is exempt; pfctl said: {raw!r}"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, sibling)
-    assert matched, f"expected {sibling} to MATCH {spec.alias} before suppression; pfctl said: {raw!r}"
+    assert matched, f"expected {sibling} to MATCH {spec.alias} before it is exempt; pfctl said: {raw!r}"
 
-    # WHEN: configure suppression for the target host only, then re-run.
-    _set_suppression(deployed_vm, v4=[host_entry])
+    # WHEN: exempt the target host only, then re-run.
+    _set_exempt(deployed_vm, v4=[host_entry])
     h.reload(deployed_vm, "updateip", wait_unbound=False)
     h.apply_filter_sync(deployed_vm)
 
     # THEN: the target is carved out; the sibling -- an unrelated feed entry -- is untouched.
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, target)
-    assert not matched, f"expected {target} to NO LONGER match {spec.alias} after suppression; pfctl said: {raw!r}"
+    assert not matched, f"expected {target} to NO LONGER match {spec.alias} after it is exempt; pfctl said: {raw!r}"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, sibling)
-    assert matched, f"expected {sibling} to STILL match {spec.alias} after suppression; pfctl said: {raw!r}"
+    assert matched, f"expected {sibling} to STILL match {spec.alias} after it is exempt; pfctl said: {raw!r}"
 
     # AND: the member file holds covering CIDRs, never a host explosion.
     lines = _member_lines(deployed_vm, spec)
@@ -297,10 +262,10 @@ def test_suppression_v6_carves_containing_range_spares_sibling(deployed_vm: Smok
     workaround for a v6-only $pfb['supp_update'] gating bug, now fixed).
 
     Given: the v6 fixture feed (``2606:4700:53::/64`` + two bare hosts) is
-    loaded as a Deny list, alongside the v4 companion; suppression enabled but
-    empty; a settling update runs.
+    loaded as a Deny list, alongside the v4 companion; no Exempt group;
+    a settling update runs.
 
-    When: v6suppression is set to the target host's exact /128 and a second
+    When: the IPv6 Exempt group holds the target host's exact /128 and a second
     update runs.
 
     Then: BEFORE, the target and a sibling both match; AFTER, the target no
@@ -328,22 +293,22 @@ def test_suppression_v6_carves_containing_range_spares_sibling(deployed_vm: Smok
     members = h.pfctl_table_members(deployed_vm, v6spec.alias)
     assert members, f"pf table {v6spec.alias} never populated after the settling update"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, v6spec.alias, target)
-    assert matched, f"expected {target} to MATCH {v6spec.alias} before suppression; pfctl said: {raw!r}"
+    assert matched, f"expected {target} to MATCH {v6spec.alias} before it is exempt; pfctl said: {raw!r}"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, v6spec.alias, sibling)
-    assert matched, f"expected {sibling} to MATCH {v6spec.alias} before suppression; pfctl said: {raw!r}"
+    assert matched, f"expected {sibling} to MATCH {v6spec.alias} before it is exempt; pfctl said: {raw!r}"
 
-    # WHEN: configure v6 suppression, then re-run BOTH aliases -- the v6
+    # WHEN: exempt the IPv6 host, then re-run BOTH aliases -- the v6
     # alias's own re-parse now flips $pfb['supp_update'] on its own (fixed);
     # the companion v4 alias re-parses alongside it, exercising the
     # mixed-family case in the same pass.
-    _set_suppression(deployed_vm, v6=[host_entry])
+    _set_exempt(deployed_vm, v6=[host_entry])
     h.reload(deployed_vm, "updateip", wait_unbound=False)
     h.apply_filter_sync(deployed_vm)
 
     matched, raw = h.pfctl_table_test_raw(deployed_vm, v6spec.alias, target)
-    assert not matched, f"expected {target} to NO LONGER match {v6spec.alias} after suppression; pfctl said: {raw!r}"
+    assert not matched, f"expected {target} to NO LONGER match {v6spec.alias} after it is exempt; pfctl said: {raw!r}"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, v6spec.alias, sibling)
-    assert matched, f"expected {sibling} to STILL match {v6spec.alias} after suppression; pfctl said: {raw!r}"
+    assert matched, f"expected {sibling} to STILL match {v6spec.alias} after it is exempt; pfctl said: {raw!r}"
 
     lines = _member_lines(deployed_vm, v6spec)
     carved = _carved_only(lines, V6_BARE_HOSTS)
@@ -360,22 +325,22 @@ def test_suppression_v6_carves_containing_range_spares_sibling(deployed_vm: Smok
 
 
 def test_suppression_v4_bare_host_removed(deployed_vm: SmokeVM) -> None:
-    """A masked suppression entry over a BARE FEED HOST removes just that
+    """A masked exempt entry over a BARE FEED HOST removes just that
     token; a /16 entry it never intersects is left byte-identical -- proving
     the engine only carves entries that actually contain a hole, and that a
-    plain host suppression keeps working identically to the pre-ADR-53
+    a plain exempt host keeps working identically to the pre-ADR-53
     mechanism (upgrade parity, ADR-53 §2.2).
 
     Given: the v4 fixture feed, settled; BEFORE a host inside the /16 and
     BOTH bare hosts match.
 
-    When: v4suppression is set to ONE bare host's exact /32 (no intersection
+    When: the IPv4 Exempt group holds ONE bare host's exact /32 (no intersection
     with the /16 at all).
 
     Then: that bare host no longer matches; the OTHER bare host and a host
     inside the untouched /16 still match; the member file holds exactly the
     /16 line plus the surviving bare host (2 lines) -- never a carve of an
-    entry the suppression list never touched.
+    entry the Exempt group never touched.
     """
     feed_body = (FIXTURES_DIR / "ip_suppress_v4.txt").read_text()
     feed_url = h.write_local_feed(deployed_vm, "smoke_adr53_v4c1.txt", feed_body)
@@ -393,9 +358,9 @@ def test_suppression_v4_bare_host_removed(deployed_vm: SmokeVM) -> None:
     assert members, f"pf table {spec.alias} never populated after the settling update"
     for ip in (inside_16, removed_host, kept_host):
         matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, ip)
-        assert matched, f"expected {ip} to MATCH {spec.alias} before suppression; pfctl said: {raw!r}"
+        assert matched, f"expected {ip} to MATCH {spec.alias} before it is exempt; pfctl said: {raw!r}"
 
-    _set_suppression(deployed_vm, v4=[host_entry])
+    _set_exempt(deployed_vm, v4=[host_entry])
     h.reload(deployed_vm, "updateip", wait_unbound=False)
     h.apply_filter_sync(deployed_vm)
 
@@ -406,7 +371,7 @@ def test_suppression_v4_bare_host_removed(deployed_vm: SmokeVM) -> None:
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, inside_16)
     assert matched, (
         f"expected {inside_16} (inside the untouched /16) to STILL match {spec.alias} -- "
-        f"a bare-host suppression must never touch an unrelated /16 entry; pfctl said: {raw!r}"
+        f"a bare exempt host must never touch an unrelated /16 entry; pfctl said: {raw!r}"
     )
 
     lines = _member_lines(deployed_vm, spec)
@@ -417,14 +382,14 @@ def test_suppression_v4_bare_host_removed(deployed_vm: SmokeVM) -> None:
 
 
 def test_suppression_v4_subnet_mask_carves_at_granularity(deployed_vm: SmokeVM) -> None:
-    """A /24-mask suppression entry (not just /32) carves the containing /16
+    """A /24-mask exempt entry (not just /32) carves the containing /16
     at /24 granularity -- proves the engine is mask-agnostic (ADR-53 §2.1's
-    UI mask lift to /8-/32) for a wider suppression range, not just a host.
+    UI mask lift to /8-/32) for a wider exempt range, not just a host.
 
     Given: the v4 fixture feed, settled; BEFORE a host inside the target /24
     and a sibling /24 (both inside the /16) match.
 
-    When: v4suppression is set to the CONTAINING /24 (not a /32).
+    When: the IPv4 Exempt group holds the CONTAINING /24 (not a /32).
 
     Then: the target /24 no longer matches anywhere inside it; a sibling /24
     (a different /24 inside the same /16) still matches; the member file
@@ -447,15 +412,15 @@ def test_suppression_v4_subnet_mask_carves_at_granularity(deployed_vm: SmokeVM) 
     assert members, f"pf table {spec.alias} never populated after the settling update"
     for ip in (hole_ip, sibling_ip):
         matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, ip)
-        assert matched, f"expected {ip} to MATCH {spec.alias} before suppression; pfctl said: {raw!r}"
+        assert matched, f"expected {ip} to MATCH {spec.alias} before it is exempt; pfctl said: {raw!r}"
 
-    _set_suppression(deployed_vm, v4=[hole_subnet])
+    _set_exempt(deployed_vm, v4=[hole_subnet])
     h.reload(deployed_vm, "updateip", wait_unbound=False)
     h.apply_filter_sync(deployed_vm)
 
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, hole_ip)
     assert not matched, (
-        f"expected {hole_ip} (inside the suppressed /24) to NO LONGER match {spec.alias}; pfctl said: {raw!r}"
+        f"expected {hole_ip} (inside the exempt /24) to NO LONGER match {spec.alias}; pfctl said: {raw!r}"
     )
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, sibling_ip)
     assert matched, f"expected {sibling_ip} (a different /24) to STILL match {spec.alias}; pfctl said: {raw!r}"
@@ -475,19 +440,19 @@ def test_suppression_v4_subnet_mask_carves_at_granularity(deployed_vm: SmokeVM) 
 
 
 def test_suppression_drops_reserved_classes_keeps_public(deployed_vm: SmokeVM) -> None:
-    """Under Suppression, a feed's RESERVED-CLASS entries (documentation, multicast,
+    """With Private and Reserved Address Filter on, a feed's RESERVED-CLASS entries (documentation, multicast,
     NAT64, CGN) are dropped OUTRIGHT at parse time -- issue #760 §1's "IPv6
-    suppression is thinner" gap. Unlike Scenarios A-C, this is not the
-    suppression-LIST carve engine: ``sanitize_ipaddr()``/``pfb_sanitize_ipaddr_v6()``
+    filter is thinner" gap. Unlike Scenarios A-C, this is not the
+    Exempt carve engine: ``sanitize_ipaddr()``/``pfb_sanitize_ipaddr_v6()``
     (``pfblockerng.inc`` ~8018-8028 v4, ~8090-8097 v6) drop these classes
-    unconditionally whenever Suppression is on, with no suppression-list entry
+    unconditionally whenever that filter is on, with no Exempt entry
     needed.
 
     Given: a v6 feed mixing one public (non-reserved) entry with a documentation
     (2001:db8::1), a multicast (ff02::1) and a NAT64 (64:ff9b::1) entry, plus a
     companion v4 feed mixing one public entry with a CGN (100.64.0.1) entry;
-    Suppression is enabled with both suppression lists empty (this module's
-    default) -- these are unconditional drops, not suppression-list carves.
+    the filter is on without an Exempt group (this module's
+    default) -- these are unconditional drops, not carves of an Exempt group.
 
     When: a force update loads both feeds in one pass.
 
@@ -531,18 +496,18 @@ def test_suppression_drops_reserved_classes_keeps_public(deployed_vm: SmokeVM) -
 
 
 # --------------------------------------------------------------------------- #
-# Scenario E -- the global IPv6 Suppression CIDR Limit clamps a wide range (issue #760 §3, #3413)
+# Scenario E -- the global IPv6 CIDR Limit clamps a wide range (issue #760 §3, #3413)
 # --------------------------------------------------------------------------- #
 
 
 def test_suppression_cidr_v6_floor_clamps_wide_cidr_to_bare_host(deployed_vm: SmokeVM) -> None:
-    """The IP tab's global IPv6 "Suppression CIDR Limit" (``suppression_cidr_v6``, issue #3413;
+    """The IP tab's global IPv6 "CIDR Limit" (``suppression_cidr_v6``, issue #3413;
     the per-list IPv6 field of issue #760 §3 is gone) clamps a feed CIDR wider than the limit
     down to a bare host -- never a silent full-range load -- while an unrelated host entry is
     left untouched.
 
     Given: a v6 feed with a network-aligned /48 (``2606:4700:aaaa::/48``) and a
-    separate bare host (``2606:4700:bbbb::99``) in a different /48; Suppression
+    separate bare host (``2606:4700:bbbb::99``) in a different /48; the filter
     is enabled (module default) with the global IPv6 limit ``Disabled`` for the settling
     update.
 
@@ -576,7 +541,7 @@ def test_suppression_cidr_v6_floor_clamps_wide_cidr_to_bare_host(deployed_vm: Sm
     assert matched, f"expected {sibling} to MATCH {spec.alias} before the floor is set; pfctl said: {raw!r}"
 
     # WHEN: set the global limit above the feed's /48, then re-run.
-    _set_suppression_cidr_limits(deployed_vm, v6="56")
+    _set_cidr_limits(deployed_vm, v6="56")
     h.reload(deployed_vm, "updateip", wait_unbound=False)
     h.apply_filter_sync(deployed_vm)
 
@@ -593,16 +558,16 @@ def test_suppression_cidr_v6_floor_clamps_wide_cidr_to_bare_host(deployed_vm: Sm
 
 
 # --------------------------------------------------------------------------- #
-# Scenario F -- the global Suppression CIDR Limit clamps a DNSBL feed range in DNSBLIP (issue #3413)
+# Scenario F -- the global CIDR Limit clamps a DNSBL feed range in DNSBLIP (issue #3413)
 # --------------------------------------------------------------------------- #
 
 
 def test_dnsblip_global_suppression_cidr_limit_clamps_wide_dnsbl_feed_range(deployed_vm: SmokeVM) -> None:
-    """The IP tab's global IPv4 "Suppression CIDR Limit" (issue #3413) clamps a range a DNSBL feed
+    """The IP tab's global IPv4 "CIDR Limit" (issue #3413) clamps a range a DNSBL feed
     adds to ``pfB_DNSBLIP_v4`` down to a bare host, through the real IP download loop (the hop the
     PHPUnit tests, which parse DNSBLIP lines directly, do not cover).
 
-    Given: a DNSBL feed with a wide ``83.246.7.0/16`` line, List Action ``Deny_Both`` and Suppression
+    Given: a DNSBL feed with a wide ``83.246.7.0/16`` line, List Action ``Deny_Both`` and the filter
     on (module default); the global IPv4 limit ``Disabled`` for the settling update.
 
     When: BEFORE -- the limit is Disabled, so the /16 loads as written (an address inside it matches).
@@ -632,7 +597,7 @@ def test_dnsblip_global_suppression_cidr_limit_clamps_wide_dnsbl_feed_range(depl
         matched, raw = h.pfctl_table_test_raw(vm, table, inside)
         assert matched, f"expected {inside} (inside the un-limited /16) to MATCH {table}; pfctl said: {raw!r}"
 
-        _set_suppression_cidr_limits(vm, v4="17")
+        _set_cidr_limits(vm, v4="17")
         h.reload(vm, "updateip", wait_unbound=False)
         h.apply_filter_sync(vm)
 
