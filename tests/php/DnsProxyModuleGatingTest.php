@@ -848,6 +848,29 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
 	}
 
+	/** @return array<string,array{string,bool,bool}> */
+	public static function unwritablePatchRows(): array
+	{
+		return [
+			'DNSBL off, the conf names the module' => ['disabled', TRUE, TRUE],
+			'DNSBL off, only another line to remove' => ['disabled', FALSE, FALSE],
+			'DNSBL on with the Resolver off, the conf names the module' => ['', TRUE, FALSE],
+		];
+	}
+
+	/** A patch that cannot be written is a change only while DNSBL is off and the conf still names our script. Else every Update would restart the Resolver. */
+	#[DataProvider('unwritablePatchRows')]
+	public function testAPatchThatCannotBeWrittenIsAChangeOnlyToSwitchDnsblOff(string $mode, bool $named, bool $change): void
+	{
+		$this->writeUnboundConf("server:\ninclude: /var/unbound/pfb_dnsbl.*conf\n"
+			. ($named ? "module-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n" : "module-config: \"validator iterator\"\n"));
+		@mkdir($GLOBALS['pfb']['dbdir'], 0755, TRUE);
+		touch("{$GLOBALS['pfb']['dbdir']}/resolver");	// no folder can be made there
+
+		$this->assertSame($change, pfb_unbound_dnsbl($mode));
+		$this->assertStringContainsString('could not be saved', (string) file_get_contents($GLOBALS['pfb']['errlog']), 'there was a patch to write');
+	}
+
 	// -----------------------------------------------------------------------
 	// F1 -- forwarding mode: Unbound runs the upstream-block observer, never pfb_unbound.py
 	// -----------------------------------------------------------------------
