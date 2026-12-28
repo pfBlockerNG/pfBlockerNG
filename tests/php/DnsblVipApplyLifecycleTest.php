@@ -2383,6 +2383,29 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertUnboundStartsWithTheModule();
 	}
 
+	/** @return array<string,array{array<string,string>}> */
+	public static function noScriptRows(): array
+	{
+		return [
+			'Python is on without a name'         => [['python' => '', 'python_order' => 'pre_validator', 'python_script' => '']],
+			'Python is off, another name is left' => [['python_order' => 'pre_validator', 'python_script' => 'mine']],
+		];
+	}
+
+	/** Unbound runs no script in these states, so there is none of the administrator's own to keep. */
+	#[DataProvider('noScriptRows')]
+	public function testDnsblGetsReadyWhereTheResolverRunsNoScript(array $unbound): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		$this->withoutTheScript();
+		$GLOBALS['config']['unbound'] = $unbound;
+
+		$this->nextPass();
+
+		$this->assertUnboundStartsWithTheModule();
+	}
+
 	/** Each Update with other lists makes a new folder for them. With the Resolver off nothing reads the earlier ones: they go before the archive is written. */
 	public function testChangingListsLeaveOneFolderAndOneInTheArchive(): void
 	{

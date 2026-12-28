@@ -509,6 +509,8 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			'nothing is named'                    => [['python_order' => '', 'python_script' => '']],
 			'the settings were never there'       => [[]],
 			'Python is off'                       => [['python_script' => 'pfb_unbound']],
+			'Python is off, another name is left' => [['python_script' => 'mine']],
+			'Python is on without a name'         => [['python' => '', 'python_script' => '']],
 			'the observer, and pfB-DNS is off'    => [['python' => '', 'python_script' => 'pfb_upstream_observer']],
 		];
 	}
