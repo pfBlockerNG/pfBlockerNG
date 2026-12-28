@@ -746,6 +746,45 @@ def test_before_the_toggle_unbound_hosts_the_module_and_serves_53_and_853(rig: R
     assert h.is_vip(rig.baseline["blocked_dot"]), f"baseline blocked name over DoT: {rig.baseline['blocked_dot']}"
 
 
+@pytest.mark.timeout(900)
+def test_dnsbl_off_with_python_after_the_validator_leaves_unbound_running(rig: Rig) -> None:
+    """Turning DNSBL off takes the module's python out of the list where pfSense put it (issue #6272).
+
+    Given pfB-DNS off, DNSBL on, and the Resolver with DNSSEC and Python Module Order at Post Validator,
+    When DNSBL is turned off and applied,
+    Then unbound.conf has neither python nor a script, and Unbound runs as a new process.
+    """
+    vm = rig.vm
+    keys = ("unbound/dnssec", "unbound/python_order")
+    prior = {key: h.config_get_state(vm, key) for key in keys}
+    try:
+        _php_ok(
+            vm,
+            "config_set_path('unbound/dnssec', '');\n"
+            "config_set_path('unbound/python_order', 'post_validator');\n"
+            "write_config('pfBlockerNG smoke: Post Validator for #6272');\n"
+            "services_unbound_configure();",
+            "Python Module Order",
+        )
+        h.wait_unbound_ready(vm)
+        conf = h.read_log_file(vm, h.UNBOUND_CONF)
+        assert "validator python iterator" in conf and SCRIPT_LINE.search(conf), f"before: not Post Validator:\n{conf}"
+        before = h.unbound_pid(vm)
+        _set_dnsbl(vm, False)
+        _apply(vm)
+        conf = h.read_log_file(vm, h.UNBOUND_CONF)
+        assert conf and "python" not in conf, f"python is left in unbound.conf:\n{conf}"
+        h.wait_unbound_ready(vm)
+        assert h.unbound_pid(vm) != before, "Unbound was not restarted"
+    finally:
+        for key in keys:
+            h.config_restore_state(vm, key, prior[key])
+        _php_ok(vm, "services_unbound_configure();", "the Resolver as it was")
+        _set_dnsbl(vm, True)
+        _apply(vm)
+        h.wait_until(lambda: h.is_vip(_query(rig.client, rig.names.blocked)[0]), timeout=240.0, interval=3.0)
+
+
 # --------------------------------------------------------------------------- #
 # Toggle on + apply: what the box looks like
 # --------------------------------------------------------------------------- #
