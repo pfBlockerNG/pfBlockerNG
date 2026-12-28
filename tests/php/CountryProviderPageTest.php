@@ -95,7 +95,7 @@ final class CountryProviderPageTest extends TestCase
 	{
 		$credit = pfb_asn_credit();
 		$this->assertStringContainsString('href="https://ipinfo.io"', $credit);
-		$this->assertStringContainsString('uses the IP2Location ASN LITE database for <a target="_blank" rel="noopener noreferrer" href="https://www.ip2location.com">autonomous system lookup</a>', $credit);
+		$this->assertStringContainsString('uses the IP2Location LITE ASN database for <a target="_blank" rel="noopener noreferrer" href="https://www.ip2location.com">autonomous system lookup</a>', $credit);
 		$this->assertSame(2, substr_count($credit, 'Creative Commons Attribution-ShareAlike 4.0'));
 	}
 
@@ -131,6 +131,20 @@ final class CountryProviderPageTest extends TestCase
 		], pfb_country_empty_selections(), 'a group that Core does not use is not named: off, without a valid action or name, the second of a name, or one with the name of a continent in use');
 	}
 
+	/** The IP page's check of a token that is submitted: run as the page has it, up to the check of the next field. */
+	public function testASavedTokenOfIP2LocationIsAWord(): void
+	{
+		$page = (string) file_get_contents(self::SRC . 'www/pfblockerng/pfblockerng_ip.php');
+		$this->assertSame(1, preg_match('/\$pfb_ip2location_token_post = .*?\n\t\t}\n/s', $page, $m));
+		$errors = static function (string $token) use ($m): array {
+			$_POST = ['ip2location_token' => $token];
+			$input_errors = [];
+			eval($m[0]);
+			return $input_errors;
+		};
+		$this->assertSame([[], [], ['IP2Location Token Invalid']], [$errors('AbC_123'), $errors(''), $errors('a b!')], 'a blank one keeps the stored token');
+	}
+
 	public function testTheHelpSaysWhatASwitchBrings(): void
 	{
 		$this->pfctl(['pfB_Europe_v4' => 120000, 'bogons' => 34]);
@@ -146,6 +160,7 @@ final class CountryProviderPageTest extends TestCase
 		$help = pfb_country_provider_help();
 		$this->assertStringContainsString('<li>pfB_Europe_v4: NL_rep, DE_rep</li>', $help);
 		$this->assertStringContainsString('<li>pfB_a&lt;b&gt;_v4: FR_rep</li>', $help);
+		$this->assertStringContainsString('empty with a source that does not know them:', $help, 'Kosovo is in the list too, and only IP2Location does not know it');
 
 		config_del_path('system/maximumtableentries');
 		$GLOBALS['pfb_test_table_entries_limit'] = '300000';

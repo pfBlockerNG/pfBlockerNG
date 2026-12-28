@@ -164,7 +164,7 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 		keep = []bool{s.CountryAccess(), s.Top1M, s.ASNAccess()}
 	case "bu":
 		if !s.CountryAccess() {
-			log("\nTerminating MaxMind download due to invalid Account or Key")
+			log("\nTerminating the country data download: the credentials of its source are missing")
 			return nil
 		}
 		return table[:1]

@@ -1661,7 +1661,8 @@ there (a feed, the last list script of a feed, a Group Policy, Baseline's TOP1M 
   answer while pfBlockerNG is on, has the MaxMind Account ID and License Key or uses IPinfo or IP2Location (`countryProvider`), and the last successful check of the country data is
   seven days old or more. Without a recorded check, the file time of the country database counts. Nothing is deleted.
 - **An empty set of countries** (`country_set_empty`) closes with the next Update that builds the IP lists and finds a network in the set, or lists made
-  from MaxMind's data. A download of the provider that is no longer chosen closes with the next Update.
+  from MaxMind's data. A download of the provider of the country data that is no longer chosen closes with the next Update; one of the ASN data,
+  which has one resource for either provider, with the next download, by the next daily check.
 
 Any other setting that changes inside such work closes nothing by itself: a list script taken away from one of a feed's
 two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,

@@ -325,9 +325,9 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 		switch {
 		case xerr != nil || ierr != nil || ingest["packageDisabled"] == true:
 			return res, nil
-		case geoip.Provider(provider) == "MaxMind" && (text("maxmindAccount") == "" || text("maxmindKey") == ""):
+		case !geoip.Lite(provider) && (text("maxmindAccount") == "" || text("maxmindKey") == ""):
 			return res, nil
-		case geoip.Provider(provider) != "MaxMind" && text(provider+"Token") == "":
+		case geoip.Lite(provider) && text(provider+"Token") == "":
 			stop = "token_missing"
 		case ingest["scheduledWorkDisabled"] == true:
 			stop = "updates_off"

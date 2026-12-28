@@ -62,6 +62,9 @@ func Provider(locale string) string {
 	return cmp.Or(name, "MaxMind")
 }
 
+// Lite tells such a database from MaxMind's.
+func Lite(locale string) bool { return lites[locale] != "" }
+
 //go:embed countries.json
 var countriesJSON []byte
 
@@ -307,6 +310,10 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 		c.refuse("no names in the language " + c.Locale)
 		return
 	}
+	field := []any{"country_code"}
+	if c.Locale == IP2Location {
+		field = []any{"country", "iso_code"}
+	}
 	os.WriteFile(c.maxmindVer(), []byte(cmp.Or(edition, "MaxMind GeoLite2")+" Date/Time Stamp\nLast-Modified: "+
 		info.ModTime().UTC().Format(time.DateTime)+"\n"), 0o644)
 
@@ -330,11 +337,7 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 		l := seen[res.Offset()]
 		if l == nil && lite {
 			var code string
-			path := []any{"country_code"}
-			if c.Locale == IP2Location {
-				path = []any{"country", "iso_code"}
-			}
-			if res.DecodePath(&code, path...) != nil {
+			if res.DecodePath(&code, field...) != nil {
 				c.refuse(unreadable)
 				return
 			}
@@ -451,7 +454,7 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 			cs[uint64(k.id)] = k.entry()
 			addProxies(k.iso + "_rep")
 		}
-		if lites[c.Locale] != "" { // it tells none of these: they are empty, so that a feed of one does not keep the networks of MaxMind's
+		if Lite(c.Locale) { // it tells none of these: they are empty, so that a feed of one does not keep the networks of MaxMind's
 			lists[k.iso+"_rep_v4"] = nil
 			addProxies(k.iso)
 		}

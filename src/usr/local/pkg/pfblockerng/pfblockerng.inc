@@ -3139,7 +3139,7 @@ function pfb_country_saved_message(array $was, array $now): string {
 	};
 	$asn = '';
 	if ($now['asn_provider'] !== $was['asn_provider']) {
-		$asn = pfb_text(empty($now[PFB_TOKEN_SOURCES[$now['asn_provider']][1]]) ? 'ip.asn_provider.credentials_missing' : 'ip.asn_provider.changed');
+		$asn = empty($now[PFB_TOKEN_SOURCES[$now['asn_provider']][1]]) ? pfb_text('ip.asn_provider.credentials_missing') : pfb_text('ip.asn_provider.changed');
 	}
 	return trim("{$country} {$asn}");
 }
@@ -4215,7 +4215,11 @@ function pfb_maxmind_version(): string {
 	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
 	$data = is_string($data) ? $data : '';
-	$source = $data === '' ? PFB_TOKEN_SOURCES[$GLOBALS['pfb']['geoip_provider'] ?? ''][0] ?? 'MaxMind' : (preg_match('/^(IPinfo|IP2Location) /', $data, $m) === 1 ? $m[1] : 'MaxMind');
+	if ($data === '') {
+		$source = PFB_TOKEN_SOURCES[$GLOBALS['pfb']['geoip_provider'] ?? ''][0] ?? 'MaxMind';
+	} else {
+		$source = preg_match('/^(IPinfo|IP2Location) /', $data, $m) === 1 ? $m[1] : 'MaxMind';
+	}
 	return "{$source}: " . (preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '');
 }
 
@@ -5123,6 +5127,7 @@ function pfb_core_table_projections(): array {
 function pfb_core_extras_fields(): array {
 	$word = static fn(string $v): bool => $v !== '0' && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1;
 	$token = static fn(string $v): bool => preg_match('/^[^\p{C}]+$/Du', $v) === 1;
+	$source_token = static fn(string $v): bool => $v !== '0' && $token($v);	// the registry reads a stored 0 as none
 	$same = static fn(array $tokens): array => array_combine($tokens, $tokens);
 	return [
 		'countryProvider'    => ['ip/geoip_provider', 'enum', $same(['maxmind', 'ipinfo', 'ip2location'])],
@@ -5130,8 +5135,8 @@ function pfb_core_extras_fields(): array {
 		'maxmindAccount'     => ['ip/maxmind_account', 'value', $word],
 		'maxmindKey'         => ['ip/maxmind_key', 'value', $word],
 		'maxmindLocale'      => ['ip/maxmind_locale', 'enum', $same(['en', 'fr', 'pt-BR', 'de', 'ja', 'zh-CN', 'es'])],
-		'ipinfoToken'        => ['ip/asn_token', 'value', $source = static fn(string $v): bool => $v !== '0' && $token($v)],	// the registry reads a stored 0 as none
-		'ip2locationToken'   => ['ip/ip2location_token', 'value', $source],
+		'ipinfoToken'        => ['ip/asn_token', 'value', $source_token],
+		'ip2locationToken'   => ['ip/ip2location_token', 'value', $source_token],
 		'top1mProvider'      => ['dnsbl/top1m_source', 'adapted', $same(array_column(PfbTop1mSource::cases(), 'value'))],
 		'top1mToken'         => ['dnsbl/top1m_token', 'value', $token],
 	];
@@ -20614,7 +20619,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
 		'geoip_token_missing' => $token_missing('country', $pfb['geoip_provider'] ?? ''),
-		'asn_token_missing'   => $token_missing('asn', $pfb['asn_provider'] ?? ''),
+		'asn_token_missing'   => $token_missing('asn', isset(PFB_TOKEN_SOURCES[$pfb['asn_provider'] ?? '']) ? $pfb['asn_provider'] : 'ipinfo'),
 		'top1m_token_missing' => ($pfb['dnsbl_top1m'] ?? NULL) === PfbToggle::On
 					&& is_array(pfb_top1m_active_provider()['auth'] ?? NULL)
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',

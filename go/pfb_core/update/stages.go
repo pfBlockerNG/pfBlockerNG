@@ -273,7 +273,7 @@ func (u *updater) workList() error {
 		return err
 	}
 	now, locale, extras := time.Now(), settingText(u.snap["extras"], "maxmindLocale"), extrasSettings(u.snap)
-	if geoip.Provider(extras.CountryProvider) != "MaxMind" {
+	if geoip.Lite(extras.CountryProvider) {
 		locale = extras.CountryProvider
 	}
 	u.extras = Extras{
@@ -751,7 +751,7 @@ func (u *updater) emptiedByProvider(ids []string) {
 	provider := madeOf(u.ccDir())
 	why := "is empty: the data of " + geoip.Provider(provider) + " has no network for the countries it selects"
 	var empty []Failure
-	if geoip.Provider(provider) != "MaxMind" {
+	if geoip.Lite(provider) {
 		for _, id := range ids {
 			u.sinks.Line(true, "\n[ %s ] "+why+"\n", setGroup(id))
 			empty = append(empty, Failure{Resource: id, Stage: "parse", Code: "country_set_empty", Params: map[string]any{"provider": provider}, Group: setGroup(id), Message: "the set " + why})

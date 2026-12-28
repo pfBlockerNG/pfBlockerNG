@@ -93,7 +93,7 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 		// bu (:381-388): the MaxMind database only; nothing without the account and key.
 		{name: "bu", verb: "bu", want: []Extra{verbGeoIP}},
 		{name: "bu without a MaxMind account", verb: "bu", edit: func(s *ExtrasSettings) { s.MaxMindAccount = "" },
-			log: "\nTerminating MaxMind download due to invalid Account or Key"},
+			log: "\nTerminating the country data download: the credentials of its source are missing"},
 		// al (:390-396): the TOP1M row only, whether TOP1M is on or not.
 		{name: "al", verb: "al", want: []Extra{verbTop1M}},
 		{name: "al with TOP1M off", verb: "al", edit: func(s *ExtrasSettings) { s.Top1M = false }, want: []Extra{verbTop1M}},

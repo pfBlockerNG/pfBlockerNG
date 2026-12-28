@@ -61,9 +61,10 @@ def test_ip2location_serves_either_kind_of_data_with_its_own_token(webui: WebUI,
     token = "PFBIP2LTESTTOKEN0002"
     try:
         helpers.config_set(smoke_vm, f"{SECTION}/ip2location_token", "")
+        helpers.config_set(smoke_vm, f"{SECTION}/asn_provider", "ipinfo")
         page = webui.get(PAGE).text
         assert "IP2Location LITE database" in page, "the IP page does not credit IP2Location"
-        assert "IP2Location ASN LITE database" in page, "the IP page does not credit IP2Location for the ASN data"
+        assert "IP2Location LITE ASN database" in page, "the IP page does not credit IP2Location for the ASN data"
 
         saved = _save(webui, "maxmind", asn_provider="ip2location")
         assert helpers.config_get(smoke_vm, f"{SECTION}/asn_provider") == "ip2location", "the choice was not stored"
@@ -74,6 +75,7 @@ def test_ip2location_serves_either_kind_of_data_with_its_own_token(webui: WebUI,
         assert helpers.config_get(smoke_vm, f"{SECTION}/ip2location_token") == token, "the token was not stored"
         kept = _save(webui, "ip2location", asn_provider="ip2location", ip2location_token="")
         assert helpers.config_get(smoke_vm, f"{SECTION}/ip2location_token") == token, "a blank token cleared it"
+        assert helpers.config_get(smoke_vm, f"{SECTION}/geoip_provider") == "ip2location", "the choice was not stored"
         assert token not in kept, "the stored token is shown"
         assert "IP2Location requires a token!" not in webui.get(GEOIP_PAGE).text, "the stored token is not seen"
 

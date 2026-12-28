@@ -158,7 +158,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	if recorded, changed := x.localeChanged(); changed && x.Convert != nil {
 		if x.Log != nil {
 			what := "MaxMind locale"
-			if geoip.Provider(recorded) != "MaxMind" || geoip.Provider(x.Locale) != "MaxMind" {
+			if geoip.Lite(recorded) || geoip.Lite(x.Locale) {
 				what = "country data"
 			}
 			fmt.Fprintf(x.Log, "\n  %s changed (%q to %q): converting the country lists again\n", what, recorded, x.Locale)

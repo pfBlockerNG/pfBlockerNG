@@ -282,7 +282,7 @@ $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. '<dt>All downloadable data</dt><dd>All feeds, and what is set up and in use of the following:'
 	. '<ul><li>GeoIP and ASN, with <strong>Run Scope</strong> set to <strong>IP</strong> or <strong>Both</strong></li>'
 	. '<li>TOP1M and DNSBL Category, with <strong>DNSBL</strong> or <strong>Both</strong></li></ul>'
-	. 'Data that is missing is downloaded whatever the <strong>Run Scope</strong>. MaxMind limits the downloads of an account per day, and each run counts.</dd>'
+	. 'Data that is missing is downloaded whatever the <strong>Run Scope</strong>. A provider can limit the downloads of an account, as MaxMind does per day, and each run counts.</dd>'
 	. '</dl><p>A download that fails keeps the data it would replace. Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again '
 	. 'only if it has a <strong>Pre-process Script</strong> or a <strong>Post-process Script</strong>, or if a setting for its processing changed.</p></div>');
 $section->add($group);

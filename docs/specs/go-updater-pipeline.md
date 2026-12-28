@@ -496,7 +496,8 @@ The files are the MMDB ones, `DB1LITEMMDB` and `DBASNLITEMMDB`, taken out of the
 with status 200 and the text `NO PERMISSION`, which counts as a refused credential. Its country database, `ip2location_lite.mmdb`, is converted
 as IPinfo's is, with the same names of the countries, and has no network for Kosovo. The ASN database is `asn.mmdb` from either source: its
 readers tell the two apart by the fields of a record, and the ASN table has the same shape. A new source of the ASN data is downloaded
-at the next daily check, and the database of the former one answers until then.*
+at the next daily check, and the database of the former one answers until then.
+What the amendments below say of a missing token and of empty selections with IPinfo holds for IP2Location too.*
 
 *Amendment 2026-11-21 (issue #4034, slice 5c): the ASN choices are the ASN table, `pfblockerng_asn.txt`, which the ASN
 conversion (`go/pfb_core/geoip`, `ASNTable`) writes from IPinfo's `asn.csv` as today's `pfblockerng.sh asn_table` does:

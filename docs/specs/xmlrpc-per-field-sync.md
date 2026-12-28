@@ -578,7 +578,7 @@ Off-box suites; each behaviour test runs RED before its production change, per
    records a refusal, and never reaches the legacy merge. A payload without `syncscope` and with
    `varsynconchanges = auto` still takes the legacy merge unchanged.
 6. A payload that injects local or unknown leaves (`inbound_interface`, `dnsbl_interface`,
-   `maxmind_key`, `asn_token`, `top1m_token`, a Blacklist `item` `username` and `password`,
+   `maxmind_key`, `asn_token`, `ip2location_token`, `top1m_token`, a Blacklist `item` `username` and `password`,
    `srcint`, `script_pre`, `agateway_in`, a `hooks` row, `widget-*`) changes none of the receiver's
    values for them. The receive record lists their paths and its incoming and accepted digests
    differ.

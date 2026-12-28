@@ -112,14 +112,61 @@ func TestIP2LocationIsAskedWithItsOwnToken(t *testing.T) {
 	}
 }
 
-// Scenario: the token is in no log and no failure, whatever its length and wherever the answer repeats it.
+// Scenario Outline: the token is in no refusal, wherever the answer repeats it: in its middle, across the end of what is kept of it, and, for one so
+// short that it shows as plain text (redact), in the address.
 func TestTheTokenOfIP2LocationIsHidden(t *testing.T) {
-	port, _ := extrasPort(t, []byte("bad request token=ip2l-secret/1 or token=ip2l-secret%2F1\n"), time.Time{})
-	var log strings.Builder
-	res := extrasFetcher().DownloadExtras(t.Context(), feedfetch.ExtrasConfig{DBDir: t.TempDir(), IP2LocationToken: "ip2l-secret/1"}, []feedfetch.Extra{{Kind: "geoip",
-		URL: "http://ip2location.com:" + port + "/download/?file=X&token=", Dir: t.TempDir(), Download: "a.mmdb", File: "a.mmdb", IP2Location: true}})
-	log.WriteString(res.Rows[0].Reason + res.Rows[0].Detected)
-	if got := log.String(); strings.Contains(got, "ip2l-secret") || strings.Count(got, "[redacted]") != 2 {
-		t.Errorf("the refusal is %q", got)
+	for _, tc := range []struct{ name, token, answer, want string }{
+		{"in the middle", "ip2l-secret/1", "bad request token=ip2l-secret/1 or token=ip2l-secret%2F1\n", "bad request token=[redacted] or token=[redacted]"},
+		{"across the end", "ip2l-secret/1", strings.Repeat("x", 250) + "ip2l-secret/1", strings.Repeat("x", 250) + "[redac"},
+		{"a short one", "abc", "no file at http://ip2location.com:{port}/download/?file=X&token=abc", "no file at http://ip2location.com:{port}/download/?file=X&token=[redacted]"},
+	} {
+		var port string
+		srvURL, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(strings.ReplaceAll(tc.answer, "{port}", port))) })
+		u, err := url.Parse(srvURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port = u.Port()
+		res := extrasFetcher().DownloadExtras(t.Context(), feedfetch.ExtrasConfig{DBDir: t.TempDir(), IP2LocationToken: tc.token}, []feedfetch.Extra{{Kind: "geoip",
+			URL: "http://ip2location.com:" + port + "/download/?file=X&token=", Dir: t.TempDir(), Download: "a.mmdb", File: "a.mmdb", IP2Location: true}})
+		if got, want := res.Rows[0].Detected, strings.ReplaceAll(tc.want, "{port}", port); got != want {
+			t.Errorf("%s: the refusal says %q, want %q", tc.name, got, want)
+		}
+	}
+}
+
+// Scenario Outline: an archive that the firewall has no room for (#2658)
+// GIVEN an earlier database
+// WHEN the archive, or the database in it, is larger than what is allowed THEN the row is refused, and the earlier database stays.
+func TestAnArchiveOfIP2LocationWithoutRoomKeepsTheDatabase(t *testing.T) {
+	const database = "new\x00\xab\xcd\xefMaxMind.com"
+	body := zipped(t, "IP2LOCATION-LITE-DB1.MMDB", database)
+	for _, tc := range []struct {
+		name          string
+		free, ceiling int
+		stage, reason string
+	}{
+		{"room for both", len(body), len(database), "", ""},
+		{"no space for the archive", len(body) - 1, len(database), "size", "staging_space_low"},
+		{"a database past the ceiling", len(body), len(database) - 1, "extract", "zip publish failed (tar exit 153) -- output exceeded the extraction size ceiling"},
+	} {
+		port, _ := extrasPort(t, []byte(body), time.Time{})
+		share := t.TempDir()
+		file := filepath.Join(share, "a.mmdb")
+		if err := os.WriteFile(file, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f := extrasFetcher()
+		f.FreeBytes = func(string) (uint64, bool) { return uint64(tc.free), true }
+		f.SetExtractMax(int64(tc.ceiling))
+		res := f.DownloadExtras(t.Context(), feedfetch.ExtrasConfig{DBDir: t.TempDir(), IP2LocationToken: "tok"}, []feedfetch.Extra{{Kind: "asn",
+			URL: "http://ip2location.com:" + port + "/download/?file=X&token=", Dir: share, Download: "a.mmdb", File: "a.mmdb", IP2Location: true}})
+		want := "old"
+		if tc.reason == "" {
+			want = database
+		}
+		if got, _ := os.ReadFile(file); string(got) != want || res.Rows[0].Stage != tc.stage || res.Rows[0].Reason != tc.reason {
+			t.Errorf("%s: (stage, reason, database) = (%q, %q, %q), want (%q, %q, %q)", tc.name, res.Rows[0].Stage, res.Rows[0].Reason, got, tc.stage, tc.reason, want)
+		}
 	}
 }

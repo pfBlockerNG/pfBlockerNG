@@ -283,11 +283,11 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	}
 
 	if x.IP2Location {
-		if r := f.unzipDatabase(ctx, x, raw); r != nil {
-			return *r
+		if r := f.unzipDatabase(ctx, cfg, x, raw); !r.OK {
+			return r
 		}
 	}
-	mime, detected, ok := f.extraVerdict(ctx, raw, src.host, x.IP2Location)
+	mime, detected, ok := f.extraVerdict(ctx, raw, x.IP2Location || src.host == "ipinfo.io")
 	if !ok {
 		return refused("mime", "mime_not_allowed", detected)
 	}
@@ -331,33 +331,32 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 
 // unzipDatabase replaces raw, what IP2Location served for x, with the database in that archive. IP2Location answers with status 200 and a text
 // when it serves none: "NO PERMISSION" for a token it does not know, which is refused as a 401.
-func (f *Fetcher) unzipDatabase(ctx context.Context, x Extra, raw string) *Result {
-	refuse := func(r Result) *Result { return &r }
+func (f *Fetcher) unzipDatabase(ctx context.Context, cfg ExtrasConfig, x Extra, raw string) Result {
 	in, err := os.Open(raw)
 	if err != nil {
-		return refuse(refused("structural", "probe_failed", filepath.Base(raw)))
+		return refused("structural", "probe_failed", filepath.Base(raw))
 	}
 	defer in.Close()
 	b := head(in)
 	if mime := classify(b); mime == mimeText || mime == mimeHTML {
-		text := output.OneLine(strings.TrimSpace(string(b)), maxAnswer)
+		text := output.OneLine(cfg.redact(strings.TrimSpace(string(b)), x), maxAnswer) // redacted before it is cut, which could leave a part of the token
 		if strings.HasPrefix(text, "NO PERMISSION") {
 			r := transferRefused(http.StatusUnauthorized)
 			r.Detected = text
-			return &r
+			return r
 		}
-		return refuse(refused("structural", "not_a_maxmind_db", text))
+		return refused("structural", "not_a_maxmind_db", text)
 	}
 	if f.extractShort(raw, x.Dir) {
-		return refuse(refused("size", "staging_space_low", filepath.Base(raw)))
+		return refused("size", "staging_space_low", filepath.Base(raw))
 	}
 	archive, err := openZip(in)
 	if err != nil {
-		return refuse(refused("structural", "probe_failed", filepath.Base(raw)))
+		return refused("structural", "probe_failed", filepath.Base(raw))
 	}
 	at := slices.IndexFunc(archive.File, func(m *zip.File) bool { return m.Mode().IsRegular() && isDatabase(strings.ToLower(m.Name)) })
 	if at < 0 {
-		return refuse(extractRefused(x.Kind, errNoDatabase, filepath.Base(raw)))
+		return extractRefused(x.Kind, errNoDatabase, filepath.Base(raw))
 	}
 	os.Remove(raw) // in stays open
 	out, err := os.OpenFile(raw, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -365,18 +364,18 @@ func (f *Fetcher) unzipDatabase(ctx context.Context, x Extra, raw string) *Resul
 		err = errors.Join(copyZipMember(ctx, archive.File[at], &capWriter{w: out, left: f.ceiling()}), out.Close())
 	}
 	if err != nil {
-		return refuse(extractRefused(mimeZip, err, filepath.Base(raw)))
+		return extractRefused(mimeZip, err, filepath.Base(raw))
 	}
-	return nil
+	return accepted
 }
 
-// extraVerdict is pfb_filter(FILE_MIME) with its host exception: an octet stream from ipinfo.io (the binary asn.mmdb), or one
-// that Core unpacked, is taken for text/plain before any structural recovery.
-func (f *Fetcher) extraVerdict(ctx context.Context, raw, host string, unpacked bool) (mime, detected string, ok bool) {
+// extraVerdict is pfb_filter(FILE_MIME) with one exception: where a database is served as it is (ipinfo.io), or Core unpacked it, an octet
+// stream is taken for text/plain before any structural recovery.
+func (f *Fetcher) extraVerdict(ctx context.Context, raw string, database bool) (mime, detected string, ok bool) {
 	if h, err := os.Open(raw); err == nil {
 		served := classify(head(h))
 		h.Close()
-		if served == mimeOctet && (unpacked || host == "ipinfo.io") {
+		if served == mimeOctet && database {
 			return mimeText, "", true
 		}
 	}

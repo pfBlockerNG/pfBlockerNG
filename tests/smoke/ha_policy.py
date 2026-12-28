@@ -257,6 +257,7 @@ LOCAL_SEEDS: dict[str, tuple[str, str]] = {
     f"{DNS}/pfb_dns_max_conn_queries": ("64", "16"),
     f"{DNS}/pfb_dns_idle_timeout": ("60", "15"),
     f"{IP}/geoip_provider": ("ipinfo", "maxmind"),
+    f"{IP}/asn_provider": ("ip2location", "ipinfo"),
     f"{IP}/maxmind_locale": ("de", "fr"),
     f"{IP}/asn_reporting": ("on", ""),
     f"{IP}/enable_rdns": ("on", ""),

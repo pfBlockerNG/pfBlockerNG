@@ -81,7 +81,7 @@ type Fetcher struct {
 	// Whois only.
 	Lookup    func(ctx context.Context, network, host string) ([]netip.Addr, error) // one family's addresses ("ip4" or "ip6"); nil is the system resolver
 	Now       func() time.Time                                                      // the batch clock; nil is time.Now
-	ASNDB     string                                                                // IPinfo's asn.mmdb, which the AS entries are read from
+	ASNDB     string                                                                // asn.mmdb, which the AS entries are read from
 	EnsureASN func(ctx context.Context)                                             // the first-use asn.mmdb download; nil leaves a missing file missing
 
 	asns       asnMap // made of ASNDB at the first AS entry

@@ -40,13 +40,12 @@ func CountryDataOld(open []Failure, checked int64, provider, stop string, now ti
 	why := map[string]string{
 		"updates_off":   ": scheduled work is disabled (scheduledWorkDisabled), so nothing checks for new data",
 		"token_missing": ": the settings have no token (" + provider + "Token), so nothing asks for new data"}[stop]
-	name := geoip.Provider(provider)
-	if name != "MaxMind" {
+	if geoip.Lite(provider) {
 		if params == nil {
 			params = map[string]any{}
 		}
 		params["provider"] = provider
 	}
 	return Failure{Resource: "extra/geoip", Stage: "download", Code: "country_data_old", Params: params, Since: checked,
-		Message: "the " + name + " country data was not updated since " + time.Unix(checked, 0).UTC().Format(time.DateOnly) + why}, true
+		Message: "the " + geoip.Provider(provider) + " country data was not updated since " + time.Unix(checked, 0).UTC().Format(time.DateOnly) + why}, true
 }

@@ -263,6 +263,8 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->groupWith(['kind' => 'asn', 'asn' => 'AS64500']);
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'an AS number does not need MaxMind');
 		$this->assertSame('IPinfo', $this->gather()['asn_token_missing']);
+		$GLOBALS['pfb']['asn_provider'] = 'maxmind';
+		$this->assertSame('IPinfo', $this->gather()['asn_token_missing'], 'Core reads an unknown source as IPinfo');
 
 		$GLOBALS['pfb']['asn_token'] = 't';
 		$this->assertSame('', $this->gather()['asn_token_missing']);
