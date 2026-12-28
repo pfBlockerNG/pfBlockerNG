@@ -220,9 +220,62 @@ final class IpUrlPrefixTest extends TestCase
 		}
 	}
 
-	public function testAWideIpv6NetworkRightAfterAUrlKeepsItsPrefixLength(): void
+	/**
+	 * A range of more than 2^24 addresses right after a URL loads as its first address. One of 2^24 addresses, and every
+	 * range that is not in that place, stays whole (issue #6258).
+	 *
+	 * @return array<string, array{string, list<string>|null}>
+	 */
+	public static function rangesAfterAUrl(): array
 	{
-		$this->assertSame(['2001:4860::/7'], pfb_ip_parse_line('http://name.example/list,2001:4860::/7', self::config('_v6', 'regex'))['entries']);
+		return [
+			'more than 2^24'       => ['http://name.example/?a=1,8.0.0.0-200.0.0.0', ['8.0.0.0']],
+			'one past a /8'        => ['http://name.example/list,10.0.0.0-11.0.0.0', ['10.0.0.0']],
+			'in the tail, another range after a blank' => ['http://name.example/list,8.0.0.0-200.0.0.0 9.0.0.0-9.0.0.1', ['8.0.0.0']],
+			'exactly 2^24 stays'   => ['http://name.example/list,10.0.0.0-10.255.255.255', ['10.0.0.0/8']],
+			'no URL stays whole'   => ['8.0.0.0-200.0.0.0', NULL],
+			'before the URL'       => ['8.0.0.0-200.0.0.0,http://name.example/list', NULL],
+			'after a blank'        => ['http://name.example/list 8.0.0.0-200.0.0.0', NULL],
+			'two ranges before a URL' => ['8.0.0.0-200.0.0.0,9.0.0.0-9.0.0.1,http://name.example/list', NULL],
+			'after a blank, beside another range' => ['http://name.example/list 8.0.0.0-200.0.0.0,9.0.0.0-9.0.0.1', NULL],
+			'end before the start' => ['http://name.example/list,200.0.0.0-8.0.0.0', NULL],
+		];
+	}
+
+	/** @param list<string>|null $entries null: the same networks as the range with no URL */
+	#[DataProvider('rangesAfterAUrl')]
+	public function testAWideRangeRightAfterAUrlLoadsAsItsFirstAddress(string $line, ?array $entries): void
+	{
+		$whole = pfb_ip_parse_line('8.0.0.0-200.0.0.0', self::config('_v4', 'auto'))['entries'];
+		$this->assertGreaterThan(1, count($whole));
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, self::config('_v4', $pftype));
+			$this->assertSame([$entries ?? $whole, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+		}
+	}
+
+	/** @return array<string, array{string, list<string>}> */
+	public static function wideIpv6NetworksAfterAUrl(): array
+	{
+		return [
+			'wider than /16'           => ['http://name.example/?a=1,2000::/3', ['2000::']],
+			'/7'                       => ['http://name.example/list,2001:4860::/7', ['2001:4860::']],
+			'first length that is cut' => ['http://name.example/list,2000::/15', ['2000::']],
+			'first length that stays'  => ['http://name.example/list,2000::/16', ['2000::/16']],
+			'no URL'                   => ['2000::/3', ['2000::/3']],
+			'before the URL'           => ['2000::/3,http://name.example/list', ['2000::/3']],
+			'after a blank'            => ['http://name.example/list 2000::/3', ['2000::/3']],
+		];
+	}
+
+	/** @param list<string> $entries */
+	#[DataProvider('wideIpv6NetworksAfterAUrl')]
+	public function testAWideIpv6NetworkRightAfterAUrlLoadsAsItsAddress(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, self::config('_v6', $pftype));
+			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+		}
 	}
 
 	/** @return array{vtype:string,pftype:string,custom:bool,cidr_floor_v4:string,cidr_floor_v6:string,suppression:string,range:string,ipv4:string,range6:string,ipv6:string} */
