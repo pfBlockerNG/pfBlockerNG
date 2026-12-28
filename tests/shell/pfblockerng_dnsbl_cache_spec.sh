@@ -30,7 +30,7 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
   # shellcheck disable=SC2034  # consumed by the sourced dnsbl_cache() at runtime
   setup_sandbox() {
     sandbox="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbdc.XXXXXX")"
-    # Overridable locations the sourced dnsbl_cache() reads.
+    # The locations the sourced dnsbl_cache() reads.
     pfbchroot="${sandbox}/chroot"
     pfbpkgdir="${sandbox}/pkg"
     pfbdb="${sandbox}/db"
