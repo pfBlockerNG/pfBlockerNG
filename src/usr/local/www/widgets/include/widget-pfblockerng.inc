@@ -53,8 +53,19 @@ function pfb_widget_attr($value): string {
 }
 
 // The status line the DNSBL icon carries while DNSBL answers with the VIP: plain text, encoded
-// where it is printed.
-function pfb_widget_dnsbl_active_message($vip, $port, $port_ssl): string {
+// where it is printed. #6254: an IPv6 VIP alone is the address named; with none set,
+// the line has no VIP part. $vip6 defaults empty so an IPv4 VIP alone keeps this same line.
+function pfb_widget_dnsbl_active_message($vip, $port, $port_ssl, $vip6 = ''): string {
+	$vip = (string) $vip;
+	$vip6 = (string) $vip6;
+	if ($vip === '' && $vip6 === '') {
+		return pfb_widget_text('DNSBL is Active.');
+	}
+	if ($vip !== '' && $vip6 !== '') {
+		$vip = "{$vip} and {$vip6}";
+	} elseif ($vip === '') {
+		$vip = $vip6;
+	}
 	return pfb_widget_text("DNSBL is Active on vip: {$vip} ports: {$port} & {$port_ssl}");
 }
 
