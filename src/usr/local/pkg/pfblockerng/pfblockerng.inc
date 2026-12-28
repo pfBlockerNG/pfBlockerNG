@@ -5565,8 +5565,8 @@ function pfb_global() {
 		$pfb['curl_defaults'][CURLOPT_TCP_FASTOPEN]		= TRUE;
 	}
 
-	// Set pfBlockerNG to disabled on 're-install'
-	if (isset($pfb['install']) && $pfb['install']) {
+	// Set pfBlockerNG to disabled on 're-install'. An uninstall stays disabled, however often its pass reads the settings (issue #4093).
+	if (!empty($pfb['install']) || ($pfb['hook_lifecycle'] ?? '') === 'uninstall') {
 		$pfb['enable'] = $pfb['dnsbl'] = PfbToggle::Off;
 		$pfb['install']	= FALSE;
 	}
@@ -33194,13 +33194,12 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// hooks fired so external consumers reconfigure to the off state), a no-op if already off.
 	$pfb['save'] = $pfb['install'] = TRUE;
 	// #684: publish the pkg transition to the hooks fired by the disable pass below (they get
-	// PFB_PRE_UNINSTALL=1). Context only -- pfBlockerNG does not branch on it.
+	// PFB_PRE_UNINSTALL=1). pfb_global() keeps pfBlockerNG off while it is set (issue #4093).
 	$pfb['hook_lifecycle'] = 'uninstall';
 
 	update_status("Removing pfBlockerNG...");
 	sync_package_pfblockerng();
-	// issue #3515: the disable pass can move the Resolver again (pfb_dns_wanted() reads enable_cb, which its policy upgrade may
-	// re-read), so it is put back once more; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
+	// issue #3515: checked once more after the pass; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
 	}
