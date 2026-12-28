@@ -1977,7 +1977,6 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		foreach (['access_lists', 'host_entries', 'domainoverrides', 'remotecontrol'] as $name) {
 			touch("{$this->dir}/{$name}.conf");	// what pfSense writes beside it
 		}
-		touch("{$GLOBALS['pfb']['dnsbl_file']}.conf");	// lists were loaded: the pass asks for a reload
 		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng';
 		file_put_contents("{$this->dir}/stage.sh", "#!/bin/sh\n[ \"\$1\" = dnsbl_cache ] || exit 0\n"
 			. 'export pfbchroot=' . escapeshellarg($this->dir) . ' pfbpkgdir=' . escapeshellarg($package) . ' pfbowner=' . posix_geteuid()
@@ -2030,10 +2029,15 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertStringContainsString('The DNS Resolver is not restarted and still blocks with DNSBL', $errors);
 		$this->assertStringNotContainsString('DNSBL is disabled', $this->passLog(), 'it is not off yet');
 
+		if ($where === 'the backup') {
+			$this->refuseTheConf($where);	// the pass removed what was in the way
+		}
+		$this->runPass();
+		$this->assertSame(0, $this->resolverStarts(), 'nor by an Update that cannot save it either');
+
 		// The next Update that can save the file switches DNSBL off.
 		rmdir_recursive("{$this->dir}/resolver");
 		@unlink("{$this->dir}/resolver");
-		$GLOBALS['pfb']['domain_clear'] = FALSE;	// a pass of its own process
 		$this->runPass();
 
 		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
@@ -2055,6 +2059,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertGreaterThan(0, $this->resolverStarts());
 		$this->assertFileExists("{$this->dir}/pfb_unbound.py");
 		$this->assertStringNotContainsString('Unmounting', $this->passLog());
+		$this->assertStringContainsString('DNSBL is not switched off yet', (string) file_get_contents($GLOBALS['pfb']['errlog']));
 	}
 
 	/** With a conf that can be saved, one pass does all of it, and the next one leaves the Resolver alone. */
@@ -2069,7 +2074,13 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/pfb_unbound.py");
 		$this->assertFileExists("{$this->dir}/pfb_unbound_include.inc", 'the hook stays');
 
-		$GLOBALS['pfb']['domain_clear'] = FALSE;	// a pass of its own process
+		$this->runPass();
+		$this->assertSame($starts, $this->resolverStarts());
+
+		// With nothing to save, a folder that cannot be written changes nothing, also for a Resolver that is down.
+		rmdir_recursive("{$this->dir}/resolver");
+		$this->refuseTheConf('the new file');
+		$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(FALSE);
 		$this->runPass();
 		$this->assertSame($starts, $this->resolverStarts());
 	}

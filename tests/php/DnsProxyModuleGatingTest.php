@@ -835,6 +835,19 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame("dnsbl_cache stage\n", file_get_contents("{$this->tmp}/stage.log"), 'staged, and not removed again');
 	}
 
+	/** With pfB-DNS on, a patch that cannot be written asks for no restart: that would stop a running Resolver at every Update. */
+	public function testAPatchForTheObserverThatCannotBeWrittenIsNoChange(): void
+	{
+		$this->setProxy(TRUE);
+		$this->seedMovedResolver();
+		$this->writeUnboundConf("server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_unbound.py\n");
+		@mkdir($GLOBALS['pfb']['dbdir'], 0755, TRUE);
+		touch("{$GLOBALS['pfb']['dbdir']}/resolver");	// no folder can be made there
+
+		$this->assertFalse(pfb_unbound_dnsbl('disabled'));
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+	}
+
 	// -----------------------------------------------------------------------
 	// F1 -- forwarding mode: Unbound runs the upstream-block observer, never pfb_unbound.py
 	// -----------------------------------------------------------------------

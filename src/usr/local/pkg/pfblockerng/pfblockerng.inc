@@ -17021,7 +17021,8 @@ function pfb_unbound_dnsbl($mode) {
 		$resolver = pfb_unbound_resolver_dir(TRUE);
 		if (!pfb_unbound_py_atomic_write("{$resolver}/unbound.tmp", implode('', $conf))) {
 			pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
-			return FALSE;
+			// DNSBL off and the conf still names our script: pfb_update_unbound() has to run, to start a Resolver that is down.
+			return $mode == 'disabled' && $script === NULL && pfb_unbound_conf_names_script();
 		}
 		return TRUE;
 	}
@@ -22828,7 +22829,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		if ($conf_kept) {
 			$pfb['dnsbl_python_unmount'] = FALSE;
 			pfb_logger("\nDNSBL is not switched off yet. The DNS Resolver " . (is_process_running('unbound')
-			    ? 'is not restarted and still blocks with DNSBL' : 'starts with its earlier configuration'), 2);
+			    ? 'is not restarted and still blocks with DNSBL' : 'keeps its earlier configuration'), 2);
 		}
 		if (!$conf_kept || !is_process_running('unbound')) {
 			pfb_reload_unbound('disabled', $pfbpython);
