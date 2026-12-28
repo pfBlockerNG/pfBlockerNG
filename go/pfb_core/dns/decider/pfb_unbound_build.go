@@ -442,6 +442,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		top1mSpared[key] = &spared
 	}
 
+	importantRules := false // whether evaluate compares the bands of what matches a name
 	// zoneRanked holds the zone keys that need more than one entry, lowest rank first: a '.host^' or TOP1M-filtered
 	// winner leaves names to the next one. Linked once every row is in.
 	zoneRanked := map[string][]*blockEntry{}
@@ -449,6 +450,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return (!high.subdomainsOnly || low.subdomainsOnly) && (!high.hasTop1m || low.hasTop1m)
 	}
 	addZone := func(key string, entry *blockEntry, filtered bool) {
+		if entry.band == PRIO_USER_BLOCK {
+			importantRules = true // else a feed's narrower entry would answer first (issue #6264)
+		}
 		if filtered {
 			// Every filtered zone shares one immutable name set, retained by the snapshot.
 			entry.top1m, entry.hasTop1m = top1m, true
@@ -510,9 +514,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path.
 	var abpRules []rule
-	// ADR-31 §2.2.3: a permit feed that inserts a band-2 allow must engage the numeric band-aware resolution, so a
-	// higher-band block still wins.
-	numeric := false // whether a rule needs the bands compared
 
 	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
 	// it to the exact name; both are tallied. It returns whether the allow still covers the names below domain.
@@ -546,7 +547,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				rows = append(rows, row)
 			}
 			permits := feedRow.mode == "permit"
-			numeric = numeric || len(rows) > 0 // a Deny too: else a feed's exact entry would answer before a TLD
+			importantRules = importantRules || permits && len(rows) > 0
 			if feedRow.content == "regex" {
 				db, band := sourceBlocks, PRIO_USER_BLOCK
 				if permits {
@@ -625,7 +626,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				newEntry := whiteEntry{wildcard: wildcard, important: user, band: band, hasBand: true, index: idx, hasIndex: true}
 				if existing, found := whiteDB[domain]; !found || whiteEntryBelowBand(existing) < band {
 					whiteAdd(whiteDB, domain, newEntry)
-					numeric = true
+					importantRules = true // ADR-31 §2.2.3: a higher-band block still wins over a permit feed
 				}
 			}
 			continue
@@ -710,7 +711,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	allowRegexDB := &regexDB{}
 	userRegexDB := &regexDB{}
 	userAllowRegexDB := &regexDB{}
-	importantRules := numeric
 	regexCount := 0
 	if len(abpRules) > 0 {
 		result := reconcile(abpRules, nil, exclusion, rejects)

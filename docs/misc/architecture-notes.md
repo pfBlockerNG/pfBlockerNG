@@ -46,7 +46,8 @@ ABP parser: it adds `@@` allow exceptions, regex (feed block `regexDB` / feed al
 anchored patterns folded to dicts), and `$important`/`$badfilter` precedence resolved by a
 numeric scale (bands), with a build-emitted `important_rules` flag preserving a byte-identical
 fast path when no ABP precedence feature or user regex is loaded (a loaded Regex List or
-Custom_List regex raises the flag, so a user regex outranks a plain feed block). (ADR-62 retired PHP's feed-level detection
+Custom_List regex raises the flag, so a user regex outranks a plain feed block; so does a Custom Source's block of
+a domain with its subdomains, which outranks a feed's entry for one of them, #6264). (ADR-62 retired PHP's feed-level detection
 that used to route a whole feed here — see below; which lines reach `parseAbp()` is now a
 per-line decision, not a feed-level one.) At load, a feed or user regex rule is served when RE2 (Go's `regexp`) compiles it,
 case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
@@ -221,7 +222,7 @@ used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and 
 rank as those of the Regex List, or allow at the rank of the DNSBL Whitelist, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name,
 and the log can then name TLD Allow or IDN Blocking where the TLD Blacklist blocks as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
-source, a Regex List, a Group Policy), the first match is still the one logged. As with a Custom Source
+source, a Custom Source's block of a domain with its subdomains, a Regex List, a Group Policy), the first match is still the one logged. As with a Custom Source
 entry, the rule that wins also gives the logging and blocking mode. The TOP1M list of a Group Policy is
 a downloaded list, so it does not open such a name either, as in Baseline. A snapshot file from before
 has the user's rules at 5 and 6. It needs no new version: the user's allows still lift the settings,

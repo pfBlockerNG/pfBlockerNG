@@ -584,7 +584,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 
 	// Resolution stratum. FAST PATH (important_rules False): the historical "a block is found, then an allow overrides
 	// it": whiteDB checked as a plain override. The numeric band resolution is the important_rules branch, reached
-	// once an ABP feed (or user regex / Custom_List) loads a feed @@ / $important / feed-regex.
+	// once a rule that needs it is loaded (build) or a Group Policy is.
 	if isFound {
 		if !cfg.importantRules {
 			if cfg.whiteDB {

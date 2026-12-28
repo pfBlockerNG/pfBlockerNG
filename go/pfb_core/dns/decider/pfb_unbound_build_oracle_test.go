@@ -500,8 +500,12 @@ func bldResultDiff(got *buildResult, want *bldWant) string {
 			add("%s", diff)
 		}
 	}
-	if got.importantRules != want.ImportantRules {
-		add("important_rules = %v, want %v", got.importantRules, want.ImportantRules)
+	wantImportant := want.ImportantRules // Python has it false for a zone of the user's too (issue #6264)
+	for _, entry := range want.ZoneDB {
+		wantImportant = wantImportant || entry.Band.band() == PRIO_USER_BLOCK
+	}
+	if got.importantRules != wantImportant {
+		add("important_rules = %v, want %v", got.importantRules, wantImportant)
 	}
 	if got.regexCount != want.RegexCount {
 		add("regex_count = %d, want %d", got.regexCount, want.RegexCount)

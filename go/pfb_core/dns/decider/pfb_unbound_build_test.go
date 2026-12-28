@@ -1821,7 +1821,7 @@ func TestBuildUserRuleLoadsAfter1500FeedRules(t *testing.T) {
 	}
 }
 
-func TestBuildImportantRulesFollowsTheUserRegexThatLoaded(t *testing.T) {
+func TestBuildImportantRulesFollowsTheUserRulesThatLoaded(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		custom []string
@@ -1831,7 +1831,8 @@ func TestBuildImportantRulesFollowsTheUserRegexThatLoaded(t *testing.T) {
 		{"allow", []string{bldMineAllow}, true},
 		{"both", []string{bldMine, bldMineAllow}, true},
 		{"refused-by-RE2", []string{"/^(?=ads)ads\\.example$/"}, false},
-		{"plain-custom-rows", []string{"||x.example^", "@@||y.example^"}, false},
+		{"block-with-subdomains", []string{"||x.example^"}, true}, // issue #6264
+		{"plain-custom-rows", []string{"x.example", "@@||y.example^"}, false},
 		{"no-custom-list", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
