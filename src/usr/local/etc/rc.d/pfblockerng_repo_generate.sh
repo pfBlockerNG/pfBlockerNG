@@ -150,6 +150,13 @@ _detect_catalog() {
     [ -r "${PFB_VERSION_FILE}" ] && IFS= read -r _dc_ver < "${PFB_VERSION_FILE}"
     _dc_mm="$(printf '%s' "${_dc_ver}" | cut -d- -f1 | cut -d. -f1,2)"
     [ -n "${_dc_mm}" ] || return 1
+    # Both halves of major.minor must be digits. "26", "2.", ".8" and "BETA"
+    # are not a catalogue name; writing one replaces a working conf (issue #4613).
+    _dc_major="${_dc_mm%%.*}"
+    _dc_minor="${_dc_mm#*.}"
+    [ "${_dc_major}" != "${_dc_mm}" ] || return 1
+    case "${_dc_major}" in '' | *[!0-9]*) return 1 ;; esac
+    case "${_dc_minor}" in '' | *[!0-9]*) return 1 ;; esac
     # From 26.10, the product label may still say Plus during the first boot.
     if _is_unified_version "${_dc_mm}"; then
         _dc_edition='pfsense'
@@ -405,24 +412,48 @@ _regen_one() {
     # it 0600; chmod =rw, with no who, gives it the mode the umask gives a new file.
     # It already exists, so >| writes into it even with set -C on.
     _ro_tmp="$(mktemp "${_ro_conf}.XXXXXX" 2>/dev/null)" || _ro_tmp=''
+    _ro_ready=0
     if [ -n "${_ro_tmp}" ] && _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" "$(_detect_arch)" >| "${_ro_tmp}" 2>/dev/null \
-        && chmod '=rw' "${_ro_tmp}" 2>/dev/null && mv "${_ro_tmp}" "${_ro_conf}" 2>/dev/null; then
+        && chmod '=rw' "${_ro_tmp}" 2>/dev/null; then
+        _ro_ready=1
+        # Read the base again at publish. It can move while this file is staged,
+        # and the conf then has to stay as it is (issue #4613).
+        if [ -z "${PFB_BASE_URL:-}" ]; then
+            _ro_now="$(_base_from_conf "${_ro_conf}" "${_ro_channel}")"
+            _ro_now_rc=$?
+            if [ "${_ro_now_rc}" -ne "${_ro_rc}" ] || { [ "${_ro_now_rc}" -eq 0 ] && [ "${_ro_now}" != "${_ro_base}" ]; }; then
+                rm -f "${_ro_tmp}" 2>/dev/null
+                printf '[%s] WARNING: %s base changed while it was rewritten — leaving it unchanged\n' \
+                    "${name}" "${_ro_conf}" >&2
+                return 0
+            fi
+        fi
+        mv "${_ro_tmp}" "${_ro_conf}" 2>/dev/null || _ro_ready=0
+    fi
+    if [ "${_ro_ready}" -eq 1 ]; then
         printf '[%s] INFO: regenerated %s -> %s\n' "${name}" "${_ro_conf}" "${_ro_url}" >&2
         _REGEN_CATALOG="${_ro_catalog}"
+        _REGEN_CHANNEL="${_ro_channel}"
     else
         [ -z "${_ro_tmp}" ] || rm -f "${_ro_tmp}" 2>/dev/null
         printf '[%s] WARNING: could not rewrite %s\n' "${name}" "${_ro_conf}" >&2
     fi
 }
 
-# The catalogue this run regenerated a conf for (empty: none was regenerated).
+# The catalogue and channel this run regenerated (empty: none was).
 _REGEN_CATALOG=''
+_REGEN_CHANNEL=''
 
 # Write this script's exact bytes to the restore copy, atomically: the copy may be
 # running at that moment (rc.start_packages starts both), and a rename leaves the
 # running shell on the file it opened.
 _refresh_restore() {
     if cmp -s "${_pfb_self}" "${PFB_RESTORE_HOOK}" 2>/dev/null && [ -x "${PFB_RESTORE_HOOK}" ]; then
+        return 0
+    fi
+    # A directory at the copy's name would take the file inside it (issue #4613).
+    if [ -e "${PFB_RESTORE_HOOK}" ] && [ ! -f "${PFB_RESTORE_HOOK}" ]; then
+        printf '[%s] WARNING: could not write the restore script %s\n' "${name}" "${PFB_RESTORE_HOOK}" >&2
         return 0
     fi
     _rr_dir="${PFB_RESTORE_HOOK%/*}"
@@ -445,6 +476,23 @@ _restore_log() {
 # $2 = the box's catalogue (<varver>). Runs in the background, so nothing here can
 # hold up boot; every outcome is logged and every path returns 0.
 RESTORE_PKG='pfSense-pkg-pfBlockerNG'
+# One pkg query: its output in _rp_out, its status in _rp_rc, and in _rp_err the message
+# of a failed one. pkg also exits non-zero without a message when nothing matched, and
+# writes warnings at any time, so a warning is no message (issue #4613). The log keeps all.
+_rp_pkg() {
+    _rp_msg="${PFB_REPAIR_MARKER}.msg"
+    _rp_err='no room for the messages of pkg'
+    _rp_rc=1
+    _rp_out=''
+    true >"${_rp_msg}" 2>/dev/null || return 1
+    _rp_out="$("$@" 2>"${_rp_msg}")"
+    _rp_rc=$?
+    _rp_err="$(grep -iv 'warning' "${_rp_msg}")"
+    [ -z "${_rp_out}" ] || printf '%s\n' "${_rp_out}"
+    cat "${_rp_msg}"
+    rm -f "${_rp_msg}"
+    return "${_rp_rc}"
+}
 _restore_package() {
     _rp_repo="pfblockerng-$1"
     _rp_catalog="$2"
@@ -452,18 +500,33 @@ _restore_package() {
     # pkg 1.x uses only the last of several -r.
     _rp_repos="${_rp_repo}"
     [ -z "$(_detect_arch)" ] || _rp_repos="${_rp_repos} ${_rp_repo}-arch"
-    _rp_from="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
-    if [ -z "${_rp_from}" ]; then
-        _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
+    _rp_pkg "${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}"
+    if [ "${_rp_rc}" -ne 0 ]; then
+        # No stderr is pkg's way of saying nothing matched. A message is the
+        # query itself failing, which must not be logged as "not installed".
+        if [ -z "${_rp_err}" ]; then
+            _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
+        else
+            _restore_log "pkg query of the installed package failed — not restoring"
+        fi
         return 0
     fi
+    _rp_from="${_rp_out}"
     # pkg's name for a package added from a file, such as a branch build under test.
     if [ "${_rp_from}" = 'unknown-repository' ]; then
         _restore_log "${RESTORE_PKG} was added from a file, not a repository — leaving it"
         return 0
     fi
-    _rp_built="$("${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}" 2>/dev/null |
-        sed -n 's/^pfb_build_record .*"route"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    _rp_pkg "${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}"
+    if [ "${_rp_rc}" -ne 0 ]; then
+        if [ -n "${_rp_err}" ]; then
+            _restore_log "pkg query of the build record failed — not restoring"
+            return 0
+        fi
+        # Nothing matched: there is no build record.
+        _rp_out=''
+    fi
+    _rp_built="$(printf '%s\n' "${_rp_out}" | sed -n 's/^pfb_build_record .*"route"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
     # Nightly builds once per runtime tuple and serves that build to every catalogue
     # sharing it (issue #2926), so its route may name another catalogue: there the
     # repository alone decides.
@@ -484,19 +547,58 @@ _restore_package() {
             return 0
         fi
     done
-    # The newest build the catalogues offer, by pkg's own comparator: catalogue
-    # order is not version order (issue #2393).
-    _rp_offered=''
-    for _rp_v in $(for _rp_r in ${_rp_repos}; do
-        "${PFB_PKG_BIN}" rquery -r "${_rp_r}" '%v' "${RESTORE_PKG}" 2>/dev/null
-    done); do
-        if [ -z "${_rp_offered}" ] ||
-            [ "$("${PFB_PKG_BIN}" version -t "${_rp_v}" "${_rp_offered}" 2>/dev/null)" = '>' ]; then
-            _rp_offered="${_rp_v}"
+    # Newest by pkg's comparator; catalogue order is not version order (#2393).
+    # pkg exits 1 for an empty catalogue, and one of the two is empty by design: an
+    # error there is logged, and the other one still counts (issue #4613). A
+    # comparison that prints none of < = > does not install.
+    _rp_versions=''
+    _rp_unread=''
+    for _rp_r in ${_rp_repos}; do
+        _rp_pkg "${PFB_PKG_BIN}" rquery -r "${_rp_r}" '%v' "${RESTORE_PKG}"
+        if [ "${_rp_rc}" -ne 0 ]; then
+            if [ -n "${_rp_err}" ]; then
+                _restore_log "pkg rquery -r ${_rp_r} failed"
+                _rp_unread=1
+            fi
+            continue
         fi
+        _rp_versions="${_rp_versions}
+${_rp_out}"
+    done
+    _rp_offered=''
+    for _rp_v in ${_rp_versions}; do
+        if [ -z "${_rp_offered}" ]; then
+            _rp_offered="${_rp_v}"
+            continue
+        fi
+        _rp_pkg "${PFB_PKG_BIN}" version -t "${_rp_v}" "${_rp_offered}"
+        case "${_rp_out}" in
+            '<' | '=' | '>') ;;
+            *)
+                _restore_log "pkg version comparison failed — not restoring"
+                return 0
+                ;;
+        esac
+        [ "${_rp_out}" = '>' ] || continue
+        _rp_offered="${_rp_v}"
     done
     if [ -z "${_rp_offered}" ]; then
-        _restore_log "${_rp_repo} offers no ${RESTORE_PKG} — not restoring"
+        if [ -n "${_rp_unread}" ]; then
+            _restore_log "pkg rquery of ${RESTORE_PKG} failed — not restoring"
+        else
+            _restore_log "${_rp_repo} offers no ${RESTORE_PKG} — not restoring"
+        fi
+        return 0
+    fi
+    # The package can be removed while the catalogue update runs. Look again
+    # before installing; a failed look does not install either (issue #4613).
+    _rp_pkg "${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}"
+    if [ "${_rp_rc}" -ne 0 ]; then
+        if [ -z "${_rp_err}" ]; then
+            _restore_log "${RESTORE_PKG} is no longer installed — not restoring"
+        else
+            _restore_log "pkg query of the installed package failed — not restoring"
+        fi
         return 0
     fi
     # The exact version our catalogue offers, and no -r: -r would confine the
@@ -505,11 +607,20 @@ _restore_package() {
     # either: the post-install step starts pfBlockerNG's daemons, and FreeBSD's
     # timeout reaps and finally kills every descendant. pkg's own fetch timeout
     # still bounds a stalled download.
-    if ! "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"; then
+    # The output goes to the log and is read there: those daemons keep it open, so a pipe
+    # would wait for them. pkg can exit 0 after a package script failed.
+    _rp_size="$(wc -c <"${PFB_REPAIR_LOG}")"
+    if ! "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}" >>"${PFB_REPAIR_LOG}" 2>&1 ||
+        tail -c "+$((_rp_size + 1))" "${PFB_REPAIR_LOG}" | grep -q 'pkg: .* script failed'; then
         _restore_log "pkg install -f ${RESTORE_PKG}-${_rp_offered} failed — not restored"
         return 0
     fi
-    _rp_now="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
+    _rp_pkg "${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}"
+    if [ "${_rp_rc}" -ne 0 ]; then
+        _rp_now=''
+    else
+        _rp_now="${_rp_out}"
+    fi
     if [ "${_rp_now%-arch}" = "${_rp_repo}" ]; then
         _restore_log "restored ${RESTORE_PKG}-${_rp_offered} from ${_rp_now}"
     else
@@ -534,8 +645,14 @@ _restore_spawn() {
         _restore_log "${_rs_count} pfBlockerNG channel confs exist and a box subscribes to one — not restoring"
         return 0
     fi
-    if [ -z "${_REGEN_CATALOG}" ]; then
+    if [ -z "${_REGEN_CATALOG}" ] || [ "${_rs_channel}" != "${_REGEN_CHANNEL}" ]; then
         _restore_log "the ${_rs_channel} conf was not regenerated for this box — not restoring from it"
+        return 0
+    fi
+    # Claim this boot only after the log opens. The open is in a subshell: a
+    # failed redirection must not end this shell, as boot must not fail.
+    # A failed open leaves no marker, so a later start can still repair (issue #4613).
+    if ! (true >>"${PFB_REPAIR_LOG}") 2>/dev/null; then
         return 0
     fi
     # pfSense empties /var/run at every boot, so the marker's existence is the boot's
@@ -572,8 +689,14 @@ pfblockerng_repo_generate_start() {
         [ ! -x "${PFB_RESTORE_HOOK}" ] || _rs_listed=1
         _refresh_restore
         if [ "${_pfb_verb}" = 'start' ] && [ -f "${PFB_RESTORE_HOOK}" ]; then
-            [ "${_rs_listed}" -eq 1 ] || sh "${PFB_RESTORE_HOOK}" start
-            return 0
+            # On for the same words as rc.subr checkyesno. Unset is YES.
+            # Regenerate here, and do not start a repair (issue #4613).
+            case "${pfblockerng_repo_restore_enable:-YES}" in
+                [Yy][Ee][Ss] | [Tt][Rr][Uu][Ee] | [Oo][Nn] | 1)
+                    [ "${_rs_listed}" -eq 1 ] || sh "${PFB_RESTORE_HOOK}" start
+                    return 0
+                    ;;
+            esac
         fi
     fi
     # The restore copy outlives the package: with no channel conf it touches nothing.

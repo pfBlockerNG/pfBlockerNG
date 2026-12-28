@@ -334,7 +334,7 @@ final class ReentryTimeoutSettingTest extends TestCase
 		$src = (string) file_get_contents(self::SHELL);
 
 		$resolver = strpos($src, "\npfb_reentry_timeout() {");
-		$init     = strpos($src, 'if [ -z "${PFB_SOURCED:-}" ]; then');
+		$init     = strpos($src, 'if [ -z "${PFB_SOURCED:-}" ] || [ "${0##*/}" = pfblockerng.sh ]; then');
 		$this->assertNotFalse($resolver, 'pfblockerng.sh must define pfb_reentry_timeout()');
 		$this->assertNotFalse($init, 'pfblockerng.sh must keep its PFB_SOURCED init guard');
 		$this->assertLessThan($init, $resolver,

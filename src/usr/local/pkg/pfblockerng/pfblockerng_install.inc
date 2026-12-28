@@ -1091,8 +1091,7 @@ unset($pfb_psl_feed_policy_fresh_install);
 // signature_type: none over HTTPS, which pkg cannot fetch on Plus during a system
 // upgrade) is the moment the trusted fingerprint and the signed-repo conf land.
 update_status("Refreshing the pkg repository configuration...");
-pfb_repo_conf_regenerate();
-update_status(" done.\n");
+update_status(pfb_repo_conf_regenerate() ? " done.\n" : " failed.\n");
 
 unset($g['pfblockerng_install']);	// Remove 'Install flag'
 update_status("Upgrading... done\n\nCustom commands completed ... ");

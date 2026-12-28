@@ -126,4 +126,21 @@ final class SoftwareCacheMatchGuardTest extends TestCase
 		);
 		$this->assertFalse($other_name, 'a cache naming another package is refused');
 	}
+
+	/** A catalogue value that is not text names no URL, and says nothing doing it (issue #4613). */
+	public function testArrayCatalogueIsRejectedSilently(): void
+	{
+		[$verdict, $seen] = $this->match(
+			[
+				'pkgname'   => 'pfSense-pkg-pfBlockerNG',
+				'repo'      => 'pfblockerng-stable',
+				'catalogue' => ['https://pkg.example/stable/ce-2.7'],
+			],
+			'pfSense-pkg-pfBlockerNG',
+			'pfblockerng-stable'
+		);
+
+		$this->assertFalse($verdict, 'a cache from another catalogue URL is not this install');
+		$this->assertSame([], $seen, 'the matcher must not emit a diagnostic: ' . implode(' | ', $seen));
+	}
 }
