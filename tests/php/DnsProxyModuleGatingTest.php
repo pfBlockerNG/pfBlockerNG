@@ -653,10 +653,20 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('', $this->patchedConf());
 	}
 
-	/** Each patch restarts Unbound (issue #6236), so a line the pass cannot change must not make one at every Update. */
-	public function testACommentAboutModuleConfigMakesNoPatch(): void
+	/** @return array<string,array{string}> */
+	public static function confsThatLoadTheModule(): array
 	{
-		$this->writeUnboundConf("# module-config: use the default\n" . self::CONF_WITH_MODULE);
+		return [
+			'a comment without a quoted value' => ["# module-config: use the default\n" . self::CONF_WITH_MODULE],
+			'Python Module Order: Post Validator' => [str_replace('python validator iterator', 'validator python iterator', self::CONF_WITH_MODULE)],
+		];
+	}
+
+	/** Each patch restarts Unbound (issue #6236), and Unbound needs a script for each python in the list. */
+	#[DataProvider('confsThatLoadTheModule')]
+	public function testAConfThatLoadsTheModuleAlreadyMakesNoPatch(string $conf): void
+	{
+		$this->writeUnboundConf($conf);
 
 		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
 
