@@ -1,11 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // Scenario (#6167): the Outpost asks whether pfSense moved Unbound aside by reading its config, before it serves anything.
@@ -51,13 +56,67 @@ func TestAConfigOverTheLimitDoesNotSayUnboundWasMoved(t *testing.T) {
 	}
 	l := newListeners(dir, dir, "", t.Logf)
 	l.conf = conf
-	if !l.aside() {
-		t.Fatal("before-state: the clause is not found")
+	if aside, err := l.aside(); !aside {
+		t.Fatalf("before-state: the clause is not found: %v", err)
 	}
 	if err := os.Truncate(conf, 256<<20+1); err != nil {
 		t.Fatal(err)
 	}
-	if l.aside() {
+	if aside, _ := l.aside(); aside {
 		t.Error("a config a byte over the limit says that Unbound was moved")
+	}
+}
+
+// Scenario (#6167): the Outpost has Unbound, and its config becomes one that cannot be read.
+//
+// Given Unbound moved aside, when a pipe or a config over the limit takes the config's place, then the Outpost says so once and asks
+// nothing of Unbound, as the settings job reads the same path; and when pfSense then writes one without the clause, it is taken aside again.
+func TestAConfigThatCannotBeReadIsNotTakenForOneWithoutTheClause(t *testing.T) {
+	for _, c := range []struct {
+		name, says string
+		replace    func(conf string) error
+	}{
+		{"a pipe", "not a regular file", func(conf string) error { return syscall.Mkfifo(conf, 0o644) }},
+		{"over the limit, with the clause", "more than 268435456 bytes", func(conf string) error {
+			if err := os.WriteFile(conf, []byte(movedConf), 0o644); err != nil {
+				return err
+			}
+			return os.Truncate(conf, 256<<20+1)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+			l := newTestListeners(t, p)
+			var log strings.Builder
+			l.logf = func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
+			confOf(t, l, movedConf)
+			askHeld(t, l, link.ListenersUp)
+
+			if err := os.Remove(l.conf); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.replace(l.conf); err != nil {
+				t.Fatal(err)
+			}
+			l.recheck()
+			l.recheck()
+			if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound"}) {
+				t.Errorf("Unbound calls %v, want none for a config that cannot be read", got)
+			}
+			if n := strings.Count(log.String(), c.says); n != 1 {
+				t.Errorf("%q logged %d times, want once; log:\n%s", c.says, n, log.String())
+			}
+
+			if err := os.Remove(l.conf); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(l.conf, []byte(unmovedConf), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			l.recheck()
+			if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "move:bound"}) {
+				t.Errorf("a config without the clause: Unbound calls %v, want one more move", got)
+			}
+		})
 	}
 }

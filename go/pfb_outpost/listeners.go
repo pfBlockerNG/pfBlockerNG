@@ -175,13 +175,15 @@ func (l *listeners) follow(conf string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.conf = conf
-	l.tookOver = l.tookOver || l.aside()
+	if !l.tookOver {
+		l.tookOver, _ = l.aside()
+	}
 }
 
-// aside is whether unbound.conf holds the hook's clause.
-func (l *listeners) aside() bool {
+// aside is whether unbound.conf holds the hook's clause, and why it could not be read.
+func (l *listeners) aside() (bool, error) {
 	conf, err := unboundacl.ReadConf(l.conf)
-	return err == nil && bytes.Contains(conf, []byte(takeoverLine))
+	return err == nil && bytes.Contains(conf, []byte(takeoverLine)), err
 }
 
 // recheck takes Unbound aside again when pfSense regenerated unbound.conf without the hook's clause while the Outpost has Unbound. pfSense
@@ -194,7 +196,9 @@ func (l *listeners) recheck() {
 	if info, err := os.Stat(l.conf); l.tookOver && err == nil &&
 		(l.seen == nil || !info.ModTime().Equal(l.seen.ModTime()) || info.Size() != l.seen.Size()) {
 		l.seen = info
-		if !l.aside() {
+		if aside, err := l.aside(); err != nil {
+			l.logf("the DNS Resolver's config cannot be read, so Unbound is left as it is: %v", err) // the settings job reads it too
+		} else if !aside {
 			l.logf("pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook; taking it aside again")
 			again = true
 		}
@@ -410,8 +414,10 @@ func (l *listeners) release() {
 			delete(l.refused, key)
 		}
 	}
-	if !l.tookOver && !l.aside() { // aside: the hook moved it after a refused move gave it back
-		return
+	if !l.tookOver {
+		if aside, _ := l.aside(); !aside { // aside: the hook moved it after a refused move gave it back
+			return
+		}
 	}
 	held, err := l.unbound("start")
 	l.tookOver = held || err != nil
