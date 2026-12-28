@@ -19,7 +19,7 @@ func TestReadStagedSkipsOnlyHashLedAdblockArrayRows(t *testing.T) {
 ["d","#hash.example"]
 {"kind":"abp","raw":"#object"}
 `
-	rows, invalid, err := dnsbl.ReadStaged(strings.NewReader(staged))
+	rows, _, invalid, err := dnsbl.ReadStaged(strings.NewReader(staged))
 	if err != nil {
 		t.Fatal(err)
 	}

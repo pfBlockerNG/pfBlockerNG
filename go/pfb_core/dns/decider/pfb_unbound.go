@@ -391,14 +391,22 @@ func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted b
 }
 
 // regexes is the count of the regex patterns s holds: Baseline's, block and allow, and those that only Group Policies block by, each
-// pattern of a DNSBL group (or of the policies' own lists) once however many policies have it.
+// pattern of a DNSBL group (or of the policies' own lists) once however many policies have it. Those of a Custom Source of regular
+// expressions are entries of its group instead: they are not reported as DNSBL_Regex.
 func (s *snapshot) regexes() int {
-	n := s.regexDB.len() + s.allowRegexDB.len() + s.userRegexDB.len() + s.userAllowRegexDB.len()
+	n := 0
+	for _, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
+		for _, e := range db.items() {
+			if e.log == "" {
+				n++
+			}
+		}
+	}
 	counted := map[[2]string]bool{} // by group and pattern
 	add := func(l *snapshot, step int) {
 		for _, db := range []*regexDB{l.regexDB, l.userRegexDB} {
 			for _, e := range db.items() {
-				if key := [2]string{e.groupOwner, e.re.String()}; !counted[key] {
+				if key := [2]string{e.groupOwner, e.re.String()}; !counted[key] && e.log == "" {
 					counted[key], n = true, n+step
 				}
 			}

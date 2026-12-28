@@ -292,6 +292,9 @@ func (r *run) noUsableEntry(read feedparse.Reading, strict int, postFailed bool)
 
 func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Result {
 	l, cfg := r.list, r.dnsblConfig(r.list)
+	if l.Content != "" {
+		return r.parseContent(content, post)
+	}
 	// An Adblock list is parsed as Adblock (issue #4272): its kind is read from the whole list first.
 	var err error
 	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg.Custom); err == nil {
@@ -358,6 +361,43 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	return result
 }
 
+// parseContent makes the rows of a Custom Source of regular expressions or TLDs (issue #6162). The body that a feed is published as is sorted: each
+// line of a regular expression is led by its number, so that they are matched in their order, and those without a description are named by it. The tag
+// of a row is the content: the rows that stay when a later parse fails are read as what they are.
+func (r *run) parseContent(content io.Reader, post feedparse.PostScript) Result {
+	l := r.list
+	text, err := io.ReadAll(content)
+	if err != nil {
+		return failed("parse", "dnsbl_parse_failed")
+	}
+	var rows []string
+	unread := 0
+	for _, line := range customsource.Read(string(text), l.Content) {
+		if line.Kind != customsource.Rule {
+			unread++
+			continue
+		}
+		if l.Content == "regex" {
+			line.Value = fmt.Sprintf("%06d %s", len(rows)+1, line.Value)
+		}
+		row, _ := json.Marshal([2]string{l.Content, line.Value}) // of strings: it cannot fail
+		rows = append(rows, string(row))
+	}
+	ran := post.RunDNSBL(r.ctx, feedPath(r.files, ".orig"), feedPath(r.files, ".post"))
+	if ran.Reason == feedparse.PreScriptCancelled || r.ctx.Err() != nil {
+		return failed("post-script", "cancelled")
+	}
+	if len(rows) == 0 && unread > 0 {
+		return r.noUsableEntry(feedparse.Reading{Unread: unread}, 0, ran.Reason != "")
+	}
+	for suffix, lines := range map[string][]string{".parsed.ndjson": rows, ".parsed.v4.ip": nil, ".parsed.v6.ip": nil} {
+		if newFile(feedPath(r.files, suffix), writeLines(lines)) != nil {
+			return failed("parse", "dnsbl_parse_failed")
+		}
+	}
+	return Result{Outcome: r.made(), PostScriptFailed: ran.Reason != ""}
+}
+
 // input is the record of what a parse of l makes its lists of: the normalized content at path, the settings that the parse reads and whether
 // a list script ran, but not which (issue #6095); "" when the content cannot be read.
 func (s *Stage) input(path string, l *feedset.List, script bool) string {
@@ -369,6 +409,9 @@ func (s *Stage) input(path string, l *feedset.List, script bool) string {
 	if l.Kind == "dnsbl" {
 		// Whether a group denies with it, and the length cap, decide which regex rules count toward the caps.
 		settings = fmt.Sprintf("%+v %t %t", s.dnsblConfig(l), l.Denies, l.Denies && s.RegexCap)
+	}
+	if l.Content != "" { // no other list is parsed again by an upgrade
+		settings = l.Content
 	}
 	return digest.Bytes([]byte(fmt.Sprintf("%s\n%s\n%t %t", content, settings, l.Names, script)))
 }

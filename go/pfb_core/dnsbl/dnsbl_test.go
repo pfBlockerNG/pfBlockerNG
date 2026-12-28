@@ -448,7 +448,7 @@ func TestReadStagedTakesWhatTodaysReaderTakes(t *testing.T) {
 		` ["d","spaced.example"] `,
 		`["d","last.example"]`, // no newline at the end
 	}, "\n")
-	rows, invalid, err := dnsbl.ReadStaged(strings.NewReader(staged))
+	rows, _, invalid, err := dnsbl.ReadStaged(strings.NewReader(staged))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestReadStagedTakesWhatTodaysReaderTakes(t *testing.T) {
 // Hostile rows: a line longer than a row can be is skipped and counted, without holding it, and the next line is read.
 func TestReadStagedSkipsALineOverTheBound(t *testing.T) {
 	long := `["d","` + strings.Repeat("a", 3*resources.MaxMemberLength) + `"]`
-	rows, invalid, err := dnsbl.ReadStaged(strings.NewReader(`["d","a.example"]` + "\n" + long + "\n" + `["d","b.example"]` + "\n"))
+	rows, _, invalid, err := dnsbl.ReadStaged(strings.NewReader(`["d","a.example"]` + "\n" + long + "\n" + `["d","b.example"]` + "\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +475,7 @@ func TestReadStagedSkipsALineOverTheBound(t *testing.T) {
 
 func TestReadStagedReportsAReadError(t *testing.T) {
 	failing := io.MultiReader(strings.NewReader(`["d","a.example"]`+"\n"), errReader{})
-	if _, _, err := dnsbl.ReadStaged(failing); err == nil || !reflect.DeepEqual(err, errBroken) {
+	if _, _, _, err := dnsbl.ReadStaged(failing); err == nil || !reflect.DeepEqual(err, errBroken) {
 		t.Errorf("err = %v, want %v", err, errBroken)
 	}
 }

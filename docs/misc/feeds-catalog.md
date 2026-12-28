@@ -64,7 +64,7 @@ A firewall stores each feed once per type, and its groups refer to feeds by `id`
 | Feed of the catalog | `id` is the catalog's ID | Core takes the address, the way the credentials are sent and the Pre-process Script from the catalog whenever it checks, downloads or builds the feed |
 | Own version of one | An `id` of its own, and `catalog_feed` with the catalog's ID | What the user stored. `catalog_feed` only tells the pages where it came from |
 | Own feed | An `id` of its own | What the user stored |
-| Custom Source | An `id` of its own, and `text` | The typed content |
+| Custom Source | An `id` of its own, and `text`. In DNSBL, `content` when that is no list of domains: `regex` or `tlds` | The typed content |
 
 - So a feed that moves needs only a new `url` in the catalog. No part of pfBlockerNG writes a new address into the configuration by itself.
 - A stored feed of the catalog keeps its own `url`, credential cells and `script_pre` beside the ID. Core uses those when the catalog in use has no

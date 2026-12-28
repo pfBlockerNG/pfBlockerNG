@@ -105,6 +105,15 @@ type regexEntry struct {
 	band        int
 	groupOwner  string
 	groupOrigin string
+	log         string // the Logging of its group, which it is reported under; "" for a rule reported as DNSBL_Regex, with the global Logging
+}
+
+// report is the Logging of a rule that blocks, and the group that the logs and Reports name.
+func (e *regexEntry) report(builtinLogFlag string) (log, group string) {
+	if e.log == "" {
+		return builtinLogFlag, "DNSBL_Regex" // issue #3291
+	}
+	return e.log, e.groupOwner
 }
 
 // regexDB is an insertion-ordered dict[str, regexEntry]; re-assigning a key keeps its position, as in Python.

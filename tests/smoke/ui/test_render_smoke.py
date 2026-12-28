@@ -268,7 +268,9 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("feed_edit_dnsbl", "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl", ("Override Default Schedule",)),
     Page("source_edit_ipv6", "/pfblockerng/pfblockerng_feed_edit.php?type=ipv6&new=typed", ("Domain Name Lookups",)),
     Page(
-        "source_edit_dnsbl", "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed", ("Adblock rule per line",)
+        "source_edit_dnsbl",
+        "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed",
+        ("Adblock rule per line", "regular expression per line", "top-level domain per line"),
     ),
     # threats.php REQUIRES a host/domain/port param -- with none it print_info_box()es and exit()s
     # before rendering $pgtitle. A syntactically-valid param renders the lookup page chrome; the

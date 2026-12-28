@@ -31,6 +31,7 @@
 	"feeds/dnsbl.feeds.bindAddress": false,
 	"feeds/dnsbl.feeds.bindAddressV6": false,
 	"feeds/dnsbl.feeds.catalogFeed": false,
+	"feeds/dnsbl.feeds.content": false,
 	"feeds/dnsbl.feeds.credential": false,
 	"feeds/dnsbl.feeds.credentials": true,
 	"feeds/dnsbl.feeds.format": false,

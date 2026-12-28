@@ -231,7 +231,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$ip = $projection !== 'feeds/dnsbl';
 		$feed = ['typed' => FALSE, 'text' => '', 'updateFrequency' => 'Never', 'ownTime' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'preScript' => '', 'postScript' => '',
 			'catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '',
-			'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''];
+			'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''] + ($ip ? [] : ['content' => 'domains']);
 		$group = ['action' => 'Disabled'] + ($projection === 'feeds/ipv4' ? ['suppressionCidr' => 0] : []) + ($ip ? ['listClass' => 'none'] : []);
 		$entry = ['kind' => 'feed'] + ($ip ? ['name' => '', 'preScript' => '', 'postScript' => ''] : ['action' => 'deny']);
 		return ['feeds' => array_map(static fn(array $f): array => $f + $feed, $input['feeds']),

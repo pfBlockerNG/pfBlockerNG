@@ -124,6 +124,7 @@ type fileRegex struct {
 	Important               bool
 	Band                    int
 	GroupOwner, GroupOrigin string
+	Log                     string // "" in a file written without it
 }
 
 type fileReject struct {
@@ -239,7 +240,14 @@ func snapshotRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, bud
 // cappedRetainedBytes is snapshotRetainedBytes of a set capRegexFeeds has capped.
 func cappedRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
 	bodies := map[string][]string{}
+	patterns, charged := slices.Clone(userRegex), map[[2]string]bool{} // a source has its programs once to block and once to allow
 	for _, f := range set.Feeds {
+		if use := [2]string{f.Name, f.Mode}; f.Content == "regex" && !charged[use] {
+			charged[use] = true
+			for _, entry := range sourceRegexEntries(f.Rows) {
+				patterns = append(patterns, entry.pattern)
+			}
+		}
 		bodies[f.Name] = f.Rows
 	}
 	entries = len(set.Top1m)
@@ -250,7 +258,6 @@ func cappedRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budge
 	if retained > budget {
 		return retained, entries
 	}
-	patterns := slices.Clone(userRegex)
 	for _, r := range feedRegexRules(set) {
 		patterns = append(patterns, r.keyOrPattern)
 	}
@@ -327,7 +334,7 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 			provenance = "user"
 		}
 		manifest.feeds = append(manifest.feeds, manifestFeed{raw: f.Name, feed: f.Name, group: f.Group, logFlag: f.LogFlag,
-			mode: mode, provenance: provenance,
+			mode: mode, provenance: provenance, content: f.Content,
 			top1m: f.Top1m && provenance != "user"}) // what the administrator lists comes before TOP1M
 		bodies[f.Name] = f.Rows
 	}
@@ -474,7 +481,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	}
 	for i, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for name, e := range db.items() {
-			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.re.String(), e.important, e.band, e.groupOwner, e.groupOrigin})
+			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.re.String(), e.important, e.band, e.groupOwner, e.groupOrigin, e.log})
 		}
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(s.rejects), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
@@ -788,7 +795,7 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 				return fmt.Errorf("regex %s: %w", row.Name, err)
 			}
 			dst.set(row.Name, &regexEntry{re: re, important: row.Important, band: row.Band, groupOwner: row.GroupOwner,
-				groupOrigin: row.GroupOrigin})
+				groupOrigin: row.GroupOrigin, log: row.Log})
 		}
 	}
 	for _, r := range hdr.Rejects {

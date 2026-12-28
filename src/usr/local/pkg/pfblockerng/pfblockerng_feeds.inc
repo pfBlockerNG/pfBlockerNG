@@ -715,6 +715,9 @@ function pfb_entry_ref(mixed $entry): string {
 	};
 }
 
+/** What a DNSBL Custom Source is a list of when it is no list of domains (issue #6162): its `content` cell, and Core's field of a feed. */
+const PFB_FEED_CONTENTS = ['regex', 'tlds'];
+
 /**
  * One stored feed of $gtype as Core's native feed, whatever is wrong with it (pfb_shared_feed_faults()). An interface without an address, or
  * that is gone, gives bind addresses that no interface has.
@@ -727,6 +730,9 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 		'updateFrequency' => in_array($cell('cron'), PFB_CORE_FEED_CRON, TRUE) ? $cell('cron') : 'Never', 'ownTime' => $cell('schedule_override') === 'on',
 		'weekday' => pfb_core_schedule_token($stored['schedule_weekday'] ?? NULL, 1, 7, 7), 'hour' => pfb_core_schedule_token($stored['schedule_hour'] ?? NULL, 0, 23, 0),
 		'minute' => pfb_core_schedule_token($stored['schedule_minute'] ?? NULL, 0, 45, 0, 15), 'preScript' => pfb_core_script_name($cell('script_pre')), 'postScript' => pfb_core_script_name($cell('script_post'))];
+	if ($gtype === 'dnsbl') {
+		$native['content'] = $native['typed'] && in_array($cell('content'), PFB_FEED_CONTENTS, TRUE) ? $cell('content') : 'domains';
+	}
 	if ($native['typed']) {
 		if ($native['updateFrequency'] === 'Never' && $gtype !== 'dnsbl' && preg_match(PFB_TYPED_NAME, $native['text']) === 1) {
 			$native['updateFrequency'] = 'Weekly';	// Core refuses names that are never looked up
@@ -794,7 +800,7 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 		'basicUser' => $string, 'basicPassword' => $string, 'bindAddress' => $string, 'bindAddressV6' => $string,
 		'headers' => $of(static fn(mixed $v): bool => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
 			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [], 'not a list of name and value'),
-	] + pfb_shared_script_checks(), $prefix);
+	] + ($gtype === 'dnsbl' ? ['content' => $one(['domains', ...PFB_FEED_CONTENTS])] : []) + pfb_shared_script_checks(), $prefix);
 	if ($faults !== [] || !is_array($feed)) {
 		return $faults;
 	}
@@ -810,6 +816,7 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 	$credential = pfb_core_feed_credential_fault($feed);
 	return match (TRUE) {
 		$feed['text'] !== ''                => $fault('text', 'a feed that is downloaded has none'),
+		($feed['content'] ?? 'domains') !== 'domains' => $fault('content', 'a feed that is downloaded has none'),
 		$feed['catalogFeed'] === $feed['id'] => $fault('catalogFeed', 'a feed is no variant of itself'),
 		$credential !== NULL                => $fault('credential', $credential),
 		isset($on[$feed['id']]) && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))
@@ -1028,7 +1035,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 	$gtype = substr($projection, 6);
 	[$feeds, $groups] = [pfb_shared_feeds_stored($projection, 0), pfb_shared_feeds_stored($projection, 1)];
 	$now = pfb_core_shared_feeds($projection, $interfaces);
-	$new = ['ownTime' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'text' => ''] + PFB_FEED_DOWNLOAD_FIELDS;	// what a new feed stores no cell for
+	$new = ['ownTime' => FALSE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'text' => '', 'content' => 'domains'] + PFB_FEED_DOWNLOAD_FIELDS;	// what a new feed stores no cell for
 	unset($new['state'], $new['format']);
 	$merged_feeds = pfb_core_merge_keyed($feeds, $now['feeds'], $wanted['feeds'], 'id', 'id', static function (?int $n, array $feed) use ($feeds, $now, $new, $interfaces): array {
 		$same = $n !== NULL && $feed['typed'] === $now['feeds'][$n]['typed'];
@@ -1037,7 +1044,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 		$srcint = (string) pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces);
 		$stored = pfb_shared_cells_patch($same ? $feeds[$n] : [], $was, $feed['typed'] ? array_diff_key($feed, ['format' => '']) : $feed, [
 			'id' => ['id', $feed['id']], 'catalogFeed' => ['catalog_feed', $feed['catalogFeed']], 'name' => ['name', $feed['name']], 'text' => ['text', base64_encode($feed['text'])],
-			'url' => ['url', $url], 'credentials' => ['url', $url], 'format' => ['format', $feed['format']], 'credential' => ['credential', $feed['credential']],
+			'content' => ['content', ($feed['content'] ?? 'domains') === 'domains' ? '' : $feed['content']], 'url' => ['url', $url], 'credentials' => ['url', $url], 'format' => ['format', $feed['format']], 'credential' => ['credential', $feed['credential']],
 			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
 			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]], 'bindAddress' => ['srcint', $srcint], 'bindAddressV6' => ['srcint', $srcint],
 			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]],

@@ -344,6 +344,33 @@ def test_an_address_that_core_refuses_is_not_saved(webui: WebUI, smoke_vm: helpe
     assert _stored(vm, CFG_FEEDS["dnsbl"]) == before
 
 
+@pytest.mark.parametrize(
+    ("content", "bad", "reason", "good"),
+    [
+        ("regex", "^ads[0-9]+\\.\n(ads", "line 2 is not a regular expression", "^ads[0-9]+\\. # Ad servers"),
+        ("tlds", "xyz\n||lan^", "line 2: ||lan^ is no top-level domain", "xyz # spam"),
+    ],
+)
+def test_a_custom_source_of_another_content(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, content: str, bad: str, reason: str, good: str
+) -> None:
+    """A line is checked by Core as what the source is a list of, and the choice is stored with it (issue #6162)."""
+    vm = smoke_vm
+    name = f"smk{content}"
+    before = _stored(vm, CFG_FEEDS["dnsbl"])
+    try:
+        typed = {"new": "typed"}
+        _save_feed(webui, "dnsbl", query=typed, name=name, contentkind=content, text=bad, expect_rejection=reason)
+        assert _stored(vm, CFG_FEEDS["dnsbl"]) == before
+        _save_feed(webui, "dnsbl", query=typed, name=name, contentkind=content, text=good)
+        feed = next(f for f in _stored(vm, CFG_FEEDS["dnsbl"]) if f["name"] == name)
+        assert (feed["content"], base64.b64decode(feed["text"]).decode()) == (content, good)
+        _save_feed(webui, "dnsbl", feed["id"])  # the form shows what is stored
+        assert next(f for f in _stored(vm, CFG_FEEDS["dnsbl"]) if f["name"] == name) == feed
+    finally:
+        _drop_feeds(vm, "dnsbl", name)
+
+
 def test_an_own_version_takes_the_place_of_a_catalog_feed(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """A feed of the catalog has the catalog's address; its own version is another feed, in the chosen groups."""
     vm = smoke_vm

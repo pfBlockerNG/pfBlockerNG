@@ -129,6 +129,30 @@ final class SharedFeedsAdapterTest extends TestCase
 			[$feed['typed'], $feed['text'], $feed['updateFrequency'], $feed['ownTime'], $feed['weekday'], $feed['hour'], $feed['minute'], $feed['url'], $feed['format']]);
 	}
 
+	/** Issue #6162: what a DNSBL source is a list of; a value that is none, as of a later version, is domains, as is that of a download. */
+	public function testTheContentOfACustomSource(): void
+	{
+		$typed = static fn(string $id, string $name, array $more = []): array => $more + ['id' => $id, 'name' => $name, 'text' => base64_encode('xyz'), 'state' => 'Enabled', 'cron' => 'Never'];
+		self::store('dnsbl', [$typed(self::A, 'A', ['content' => 'regex']), $typed(self::B, 'B', ['content' => 'later']), $typed(self::C, 'C'), self::feed(self::D, 'D', ['content' => 'tlds'])], []);
+		$this->assertSame(['regex', 'domains', 'domains', 'domains'], array_column(self::read('dnsbl')['feeds'], 'content'));
+		self::store('ipv4', [$typed(self::A, 'A', ['content' => 'regex', 'text' => base64_encode('192.0.2.1')])], []);
+		$this->assertArrayNotHasKey('content', self::read('ipv4')['feeds'][0]);
+
+		$wanted = self::wire(self::read('dnsbl'));
+		$wanted['feeds'][0]['content'] = 'domains';
+		$wanted['feeds'][2]['content'] = 'tlds';
+		$wanted['feeds'][] = ['id' => '00000005-1111-4111-8111-000000000005', 'name' => 'E'] + $wanted['feeds'][2];
+		$this->save('dnsbl', $wanted);
+		$stored = config_get_path('installedpackages/pfblockerngfeedsdnsbl/config');
+		$this->assertSame([NULL, 'later', 'tlds', 'tlds', 'tlds'], array_map(static fn(array $f): ?string => $f['content'] ?? NULL, $stored), 'only what changed is written');
+
+		foreach ([[2, 'asn'], [2, TRUE], [3, 'regex']] as [$n, $content]) {	// one that is none, and one of a download
+			$bad = $wanted;
+			$bad['feeds'][$n]['content'] = $content;
+			$this->assertSame(["feeds/dnsbl.feeds[{$n}].content"], array_column(pfb_core_shared_feeds_faults($bad, 'feeds/dnsbl', self::interfaces()), 'field'));
+		}
+	}
+
 	/** Core refuses all of its settings over names that are never looked up. */
 	#[DataProvider('textsWithoutALookup')]
 	public function testACustomSourceThatIsNeverLookedUp(string $gtype, string $text, string $frequency): void

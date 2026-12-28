@@ -217,7 +217,8 @@ at the rank of the DNSBL Whitelist (issue #6119). A leading dot in a Custom Sour
 subdomains, as in the DNSBL Whitelist. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, and `.github.io` while Private Domains count) is still that
 name alone (`pslListed`), while a TLD that it lacks (`.lan`) is blocked whole. As Permit it covers all below it. Without the dot, a line used as Permit is that name and its `www.` name, and one
 used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom Source used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom Source alone
-(`subtreeLine`), and drops it for a downloaded feed. On the numeric path they are asked also when a feed's list holds the name,
+(`subtreeLine`), and drops it for a downloaded feed. A Custom Source of regular expressions or TLDs (issue #6162, `content` of its manifest row) skips the parser: its patterns
+rank as those of the Regex List, or allow at the rank of the DNSBL Whitelist, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name,
 and the log can then name TLD Allow or IDN Blocking where the TLD Blacklist blocks as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
 source, a Regex List, a Group Policy), the first match is still the one logged. As with a Custom Source
@@ -262,21 +263,24 @@ See `legacy/ADRs/ADR_62_DNSBL_Unified_Line_Parsing/`.
 ### DNSBL interchange format — compact NDJSON (issues #1083 and #1177)
 
 Core's DNSBL feed stage (`go/pfb_core/update/feedrun`) writes each feed's parsed rows as `<feed ID>.parsed.ndjson`: one
-JSON value per physical line, a compact two-string array with one of two tags.
+JSON value per physical line, a compact two-string array with one of four tags.
 
 ```text
 ["d",D]
 ["a",R]
+["regex",N]
+["tlds",S]
 ```
 
-`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). There is no wildcard tag: the decider's build classifies
+`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). The last two are the rows of a Custom Source of regular expressions (a line led by its
+six-digit number) and of TLDs (issue #6162). All rows of its file have the one tag, which says what they are while a later parse fails. There is no wildcard tag: the decider's build classifies
 each `d` row as an exact domain or a wildcard/ZONE entry. The reader (`dnsbl.ReadStaged`, `go/pfb_core/dnsbl`) also takes
 the issue #1083 objects (`{"kind":"domain","domain":D,"log":L,"feed":F,"group":G}`, `{"kind":"abp","raw":R}`) and
 rejects every other shape. The schema carries no version field, so any change must stay backwards-compatible:
 issue #1177 changed the writer to compact arrays while the reader kept the object shapes.
 
 Core's DNSBL publication turns the staged rows into `dnsbl/feed-<name>` bodies (a domain or an ABP rule per line,
-as the `.raw` files hold them) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
+as the `.raw` files hold them; for a Custom Source of another content, a numbered regular expression or a TLD) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
 the `.raw` files the build reads.
 
 ### Feed-at-suffix policy — issue #2371

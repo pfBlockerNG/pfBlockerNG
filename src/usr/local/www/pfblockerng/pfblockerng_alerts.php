@@ -879,7 +879,8 @@ if (isset($_POST) && !empty($_POST)) {
 	elseif (isset($_POST['addwhitelistdom']) && !empty($_POST['addwhitelistdom'])) {
 
 		$domain	= pfb_alerts_post_domain($_POST['domain'], 'alerts addwhitelistdom');
-		$table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts addwhitelistdom');
+		// The feed of the row; a Custom Source of regular expressions has the name of the pattern after a # (issue #6162)
+		$table	= pfb_filter(is_string($_POST['table'] ?? NULL) ? strstr("{$_POST['table']}#", '#', TRUE) : '', PFB_FILTER_WORD, 'alerts addwhitelistdom');
 
 		// If Domain or Table field is empty, exit.
 		if (empty($domain) || empty($table)) {

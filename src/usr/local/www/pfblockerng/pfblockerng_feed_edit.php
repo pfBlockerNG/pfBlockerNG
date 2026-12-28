@@ -68,7 +68,7 @@ foreach (array('schedule_weekday', 'schedule_hour', 'schedule_minute') as $key) 
 }
 $shown = $input_errors ? array_filter($_POST, 'is_string') : $feed + $schedule;
 $shown += array('name' => '', 'url' => '', 'format' => 'auto', 'state' => 'Enabled', 'srcint' => '', 'cron' => $typed ? 'Weekly' : 'Never', 'script_pre' => '', 'script_post' => '',
-	'schedule_override' => '', 'credential' => '', 'basic_user' => '', 'basic_password' => '', 'text' => '') + $schedule;
+	'schedule_override' => '', 'credential' => '', 'basic_user' => '', 'basic_password' => '', 'text' => '', 'contentkind' => $feed['content'] ?? 'domains') + $schedule;
 if ($locked) {	// what the form shows and does not post
 	$shown = array('script_pre' => $feed['script_pre'] ?? '', 'credential' => $feed['credential'] ?? '')
 		+ (str_contains($catalog[$id]['url'], '_API_KEY_') ? array() : array('url' => $feed['url'])) + $shown;
@@ -102,10 +102,16 @@ if ($locked) {
 }
 
 if ($typed) {
+	if ($gtype === 'dnsbl') {
+		$section->addInput(new Form_Select('contentkind', pfb_text('feed.content.label'), $shown['contentkind'],
+			array('domains' => pfb_text('feed.content.domains'), 'regex' => pfb_text('feed.content.regex'), 'tlds' => pfb_text('feed.content.tlds'))));
+	}
 	$help = match ($gtype) {
 		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
 		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
-		'dnsbl' => pfb_text_html('feed.text.help.dnsbl'),
+		'dnsbl' => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', array(),
+			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a>'))
+			. '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
 	};
 	$section->addInput(new Form_Textarea('text', pfb_text('feed.text.label'), $input_errors ? $shown['text'] : (string) base64_decode($shown['text'])))
 		->setHelp($help . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn') . '<br />' . pfb_text_html('feed.text.help.suppression')))
@@ -224,6 +230,15 @@ events.push(function() {
 	}
 	$('#schedule_override, #cron').on('change', syncSchedule);
 	syncSchedule();
+
+	// the help of the content that is chosen
+	function syncContent() {
+		$('[data-content]').each(function() {
+			$(this).toggle($(this).data('content') === $('#contentkind').val());
+		});
+	}
+	$('#contentkind').on('change', syncContent);
+	syncContent();
 
 	// each kind of authentication has its own fields, and without a set there is none
 	function syncCredentials() {

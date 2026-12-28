@@ -160,6 +160,22 @@ func loadUserRegexEntries(text string) []userRegexEntry {
 	return entries
 }
 
+// sourceRegexEntries is the patterns of a Custom Source of regular expressions, whose rows are led by their number (issue #6162).
+func sourceRegexEntries(rows []string) []userRegexEntry {
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		_, lines[i], _ = strings.Cut(row, " ")
+		// A description without a letter or digit that a name can have makes no name: the number does.
+		if pattern, description := regexrules.SplitRegexLine(lines[i]); description != nil {
+			label, _ := regexrules.SplitRegexLine(*description)
+			if !strings.ContainsFunc(label, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' }) {
+				lines[i] = pattern
+			}
+		}
+	}
+	return loadUserRegexEntries(strings.Join(lines, "\n"))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // _RefusalLog, _dnsbl_compile_regex_rules, _dnsbl_compile_user_regex (5801-5930)
 
@@ -256,7 +272,8 @@ func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
 type manifestFeed struct {
 	raw, feed, group, logFlag string
 	mode, provenance          string
-	top1m                     bool // the Group's "TOP1M Whitelist" box (issue #3648); Python reads `row.get("top1m") is True`
+	content                   string // of a Custom Source: "regex" or "tlds", "" for domains and rules
+	top1m                     bool   // the Group's "TOP1M Whitelist" box (issue #3648); Python reads `row.get("top1m") is True`
 }
 
 type buildManifest struct{ feeds []manifestFeed }
@@ -495,7 +512,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	var abpRules []rule
 	// ADR-31 §2.2.3: a permit feed that inserts a band-2 allow must engage the numeric band-aware resolution, so a
 	// higher-band block still wins.
-	permitAllowInserted := false
+	numeric := false // whether a rule needs the bands compared
 
 	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
 	// it to the exact name; both are tallied. It returns whether the allow still covers the names below domain.
@@ -514,10 +531,46 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return wildcard, true
 	}
 
+	sourceBlocks, sourceAllows := &regexDB{}, &regexDB{} // the regular expressions of Custom Sources
 	for _, feedRow := range manifest.feeds {
 		feed := feedRow.feed
 		group := feedRow.group
 		logFlag := feedRow.logFlag
+		// issue #6162: a Custom Source of regular expressions or TLDs is the user's own block, or allow, as one of domains is.
+		if feedRow.content != "" {
+			var rows []string
+			for row, err := range lineReader(feedRow.raw) {
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, row)
+			}
+			permits := feedRow.mode == "permit"
+			numeric = numeric || len(rows) > 0 // a Deny too: else a feed's exact entry would answer before a TLD
+			if feedRow.content == "regex" {
+				db, band := sourceBlocks, PRIO_USER_BLOCK
+				if permits {
+					db, band = sourceAllows, PRIO_USER_ALLOW
+				}
+				for name, entry := range dnsblCompileUserRegex(sourceRegexEntries(rows), staticCap).items() {
+					if _, taken := db.get(feed + "#" + name); taken { // the first group of a shared source answers: outranks
+						continue
+					}
+					entry.band, entry.groupOwner, entry.groupOrigin, entry.log = band, group, "custom", orDefault(logFlag, "0")
+					db.set(feed+"#"+name, entry)
+				}
+				continue
+			}
+			for _, tld := range rows { // whole, whether it is a public suffix or not
+				idx := indexFor(feed, group)
+				if permits {
+					whiteAdd(whiteDB, tld, whiteEntry{wildcard: true, important: true, band: PRIO_USER_ALLOW, hasBand: true, index: idx, hasIndex: true})
+				} else {
+					addZone(tld, &blockEntry{log: logFlag, index: idx, band: PRIO_USER_BLOCK}, false)
+				}
+			}
+			continue
+		}
 		// ADR-31: permit-mode feeds -- every host line is a band-2 wildcard allow, but at a public suffix (allowAtSuffix). One of a Custom
 		// Source is the user's own allow, as the DNSBL Whitelist's (issue #6119): its lines are read as those, at its band, and at a suffix too.
 		if feedRow.mode == "permit" {
@@ -572,7 +625,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				newEntry := whiteEntry{wildcard: wildcard, important: user, band: band, hasBand: true, index: idx, hasIndex: true}
 				if existing, found := whiteDB[domain]; !found || whiteEntryBelowBand(existing) < band {
 					whiteAdd(whiteDB, domain, newEntry)
-					permitAllowInserted = true
+					numeric = true
 				}
 			}
 			continue
@@ -657,7 +710,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	allowRegexDB := &regexDB{}
 	userRegexDB := &regexDB{}
 	userAllowRegexDB := &regexDB{}
-	importantRules := permitAllowInserted
+	importantRules := numeric
 	regexCount := 0
 	if len(abpRules) > 0 {
 		result := reconcile(abpRules, nil, exclusion, rejects)
@@ -737,6 +790,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		// user `@@/re/` could not override a plain feed block there.
 		importantRules = importantRules || userRegexDB.len() > 0 || userAllowRegexDB.len() > 0
 	}
+
+	regexDBUpdate(userRegexDB, sourceBlocks)
+	regexDBUpdate(userAllowRegexDB, sourceAllows)
 
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
 	// itself (issue #4284). zoneEntryFor resolves that one the same way.

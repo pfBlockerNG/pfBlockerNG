@@ -283,3 +283,56 @@ func TestTheReferencesOfSharedFeedsAreChecked(t *testing.T) {
 		t.Errorf("refused %q, want %q", got, want)
 	}
 }
+
+// GIVEN a DNSBL feed whose content is regular expressions or TLDs (issue #6162) WHEN it is saved THEN each line is checked as one of them, and only a
+// typed DNSBL feed has a content.
+func TestSharedFeedsContent(t *testing.T) {
+	long := strings.Repeat("a", 201)
+	for _, c := range []struct {
+		projection, more, dns string
+		want                  []string
+	}{
+		{"feeds/dnsbl", `, "typed": true, "content": "tlds", "text": "xyz # spam\n.lan\nco.uk"`, "", nil},
+		{"feeds/dnsbl", `, "typed": true, "content": "tlds", "text": "xyz\n||lan^"`, "", []string{"feeds[0].text typed_line"}},
+		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "^ads[0-9]+\\. # Ad servers\n# off\n` + long + `"`, "", nil},
+		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "ok\na(\n(?=b)"`, "", []string{"feeds[0].text typed_regex", "feeds[0].text typed_regex"}},
+		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "a\u200bb"`, "", []string{"feeds[0].text typed_line"}},
+		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "ok\n` + long + `"`, `"dns": {"regexCap": true}, `, []string{"feeds[0].text typed_regex_too_long"}},
+		{"feeds/dnsbl", `, "typed": true, "content": "asn", "text": "x"`, "", []string{"feeds[0].content not_allowed"}},
+		{"feeds/dnsbl", `, "content": "tlds"` + aURL, "", []string{"feeds[0].content not_of_a_download"}},
+		{"feeds/ipv4", `, "typed": true, "content": "tlds", "text": "192.0.2.1"`, "", []string{"feeds[0].content unknown_field"}},
+	} {
+		st := sharedStore(t)
+		_, err := st.Save(t.Context(), changes(t, fmt.Sprintf(`{%s%q: {"feeds": [%s]}}`, c.dns, c.projection, feedJSON(typed, "Mine", c.more))))
+		var got []string
+		for _, f := range validationErr(t, "Save", err) {
+			got = append(got, strings.TrimPrefix(f.Field, c.projection+".")+" "+f.Code)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s%s: %v, want %v", c.dns, c.more, got, c.want)
+		}
+	}
+}
+
+// GIVEN a stored source WHEN its content or its text changes THEN what the change brings is checked: the whole text as the other content, but no pattern
+// that the source had before, which the length limit may have come after.
+func TestSharedFeedsContentChange(t *testing.T) {
+	st := sharedStore(t)
+	long := strings.Repeat("a", 201)
+	for _, c := range []struct {
+		change string
+		want   []string
+	}{
+		{`"typed": true, "content": "regex", "text": "` + long + `\nads"`, nil},
+		{`"text": "` + long + ` # named\nads\nmore"`, nil},
+		{`"text": "` + long + `\nb` + long + `"`, []string{"feeds[0].text typed_regex_too_long"}},
+		{`"content": "domains"`, []string{"feeds[0].text typed_line", "feeds[0].text typed_line", "feeds[0].text typed_line"}},
+	} {
+		if got := saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"feeds": [{"id": %q, "name": "Mine", %s}]}`, typed, c.change)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.change, got, c.want)
+		}
+		if _, err := st.Save(t.Context(), changes(t, `{"dns": {"regexCap": true}}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

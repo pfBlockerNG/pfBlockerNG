@@ -227,6 +227,20 @@ def test_the_credential_fields_follow_the_chosen_set(browser_page: Page, webui: 
     expect(page.locator("#auth")).to_have_value("none")
 
 
+def test_the_help_follows_the_content_of_a_custom_source(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """Only the help of the chosen content is there (issue #6162)."""
+    page = browser_page
+    _open(page, webui, f"{FEED_PAGE}?type=dnsbl&new=typed")
+    for chosen in ("domains", "regex", "tlds"):
+        page.locator("#contentkind").select_option(chosen)
+        for content in ("domains", "regex", "tlds"):
+            help_text = page.locator(f"[data-content={content}]")
+            expect(help_text).to_be_visible(visible=content == chosen, timeout=JS_TIMEOUT_MS)
+        _shot(page, screenshot_dir, f"custom_source_{chosen}")
+
+
 @pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
 def test_a_custom_source_fits_a_phone(browser_page: Page, webui: WebUI, screenshot_dir: Path, gtype: str) -> None:
     """The text has room to type in, and nothing makes the page wider than the screen."""

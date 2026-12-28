@@ -69,6 +69,8 @@ var (
 	lookupFrequency        = reason.New("lookup_frequency", "the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly")
 	typedLine              = reason.New("typed_line", "line %d is nothing this type can use: %q", "line", "value")
 	typedOtherFamily       = reason.New("typed_other_family", "line %d is an address of the other family: %q", "line", "value")
+	typedRegex             = reason.New("typed_regex", "line %d is no regular expression that DNSBL can use: %s", "line", "detail")
+	typedRegexTooLong      = reason.New("typed_regex_too_long", `line %[1]d is over the %[2]d-character length cap ("Limit regex length to %[2]d characters")`, "line", "max")
 	typedASNumber          = reason.New("typed_as_number", "line %d is an AS number, which is an entry of its own in a group: %q", "line", "value")
 	noCountryData          = reason.New("no_country_data", "there is no GeoIP data to take the country %q from: download it first", "country")
 	unknownCountry         = reason.New("unknown_country", "the GeoIP data has no country %q", "country")

@@ -55,6 +55,7 @@ type Feed struct {
 	Provenance string   // "user" for a Custom_List; anything else is "feed"
 	Mode       string   // "permit" for a permit feed; anything else is "deny"
 	Top1m      bool     // the group's "TOP1M Whitelist" box
+	Content    string   // of a Custom Source: "regex" or "tlds"; "" for domains and rules
 	Rows       []string // domains and ABP rules, in any order; Publish filters and sorts them in place
 }
 
@@ -99,13 +100,14 @@ var pslMarkers = [4]string{
 	"// ===BEGIN PRIVATE DOMAINS===", "// ===END PRIVATE DOMAINS===",
 }
 
-// ReadStaged reads a feed's staged NDJSON rows and returns their texts. It takes what PHP's retired pfb_dnsbl_ndjson_parse_row()
+// ReadStaged reads a feed's staged NDJSON rows and returns their texts, and the content of a Custom Source whose rows are no domains and rules
+// (Feed.Content), which ["regex",line] and ["tlds",name] name (issue #6162). Besides those it takes what PHP's retired pfb_dnsbl_ndjson_parse_row()
 // takes: ["d",domain] and ["a",rule], and the schema-v1 objects {"kind":"domain","domain","log","feed","group"} and
 // {"kind":"abp","raw"}. A line of any other shape, not UTF-8, holding a lone UTF-16 surrogate escape, or longer than
 // maxStagedLine, is skipped and counted in invalid; blank lines are skipped uncounted. A long line is never held whole.
 // An ["a",rule] row led by "#" is skipped uncounted: the parse stages no such line (#4468), so the row is a banner or an
 // element-hiding rule an earlier parse left in the feed folder, which the decider ignores and the store cannot hold.
-func ReadStaged(r io.Reader) (rows []string, invalid int, err error) {
+func ReadStaged(r io.Reader) (rows []string, content string, invalid int, err error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
 		line, long, err := readLine(br)
@@ -119,14 +121,17 @@ func ReadStaged(r io.Reader) (rows []string, invalid int, err error) {
 				invalid++
 			case tag == "a" && text[0] == '#':
 			default:
+				if tag == "regex" || tag == "tlds" {
+					content = tag
+				}
 				rows = append(rows, text)
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return rows, invalid, nil
+			return rows, content, invalid, nil
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, "", 0, err
 		}
 	}
 }
@@ -147,7 +152,7 @@ func readLine(br *bufio.Reader) (line []byte, long bool, err error) {
 	}
 }
 
-// parseRow is PHP's retired pfb_dnsbl_ndjson_parse_row(): the tag of a row ("d", "a", "domain" or "abp"), its text, and
+// parseRow is PHP's retired pfb_dnsbl_ndjson_parse_row(): the tag of a row ("d", "a", "regex", "tlds", "domain" or "abp"), its text, and
 // whether the line is one.
 func parseRow(line []byte) (tag, text string, ok bool) {
 	// json_decode() refuses what is not UTF-8 and a lone surrogate escape, where encoding/json substitutes U+FFFD.
@@ -166,7 +171,7 @@ func parseRow(line []byte) (tag, text string, ok bool) {
 		}
 		tag, _ = a[0].(string)
 		text, _ = a[1].(string)
-		return tag, text, text != "" && (tag == "d" || tag == "a")
+		return tag, text, text != "" && slices.Contains([]string{"d", "a", "regex", "tlds"}, tag)
 	}
 	o, _ := v.(map[string]any)
 	if trimmed[0] != '{' || o == nil {
@@ -430,8 +435,9 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 			Provenance string `json:"provenance"`
 			Mode       string `json:"mode"`
 			Top1m      bool   `json:"top1m"`
+			Content    string `json:"content,omitempty"`
 			memberRow
-		}{"feed", i + 1, f.Name, f.Group, f.LogFlag, provenance, mode, f.Top1m, member(byName[f.Name])})
+		}{"feed", i + 1, f.Name, f.Group, f.LogFlag, provenance, mode, f.Top1m, f.Content, member(byName[f.Name])})
 	}
 	for _, b := range bodies {
 		if !strings.HasPrefix(b.id, FeedPrefix) {
