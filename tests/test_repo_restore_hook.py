@@ -268,6 +268,19 @@ def test_each_run_of_the_owned_hook_refreshes_the_restore_script(box: Box) -> No
     assert box.restore.read_bytes() == box.hook.read_bytes()
 
 
+def test_an_identical_restore_copy_that_cannot_run_is_made_executable(box: Box) -> None:
+    """rc.start_packages starts only an executable script. A copy whose bytes already
+    match the hook, but which cannot be run, is made executable (issue #4613)."""
+    box.restore.write_bytes(box.hook.read_bytes())
+    box.restore.chmod(0o644)
+
+    proc = box.run(box.hook, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.restore.read_bytes() == box.hook.read_bytes()
+    assert box.restore.stat().st_mode & stat.S_IXUSR, proc.stderr
+
+
 def test_at_boot_the_owned_hook_leaves_the_conf_to_the_restore_script(box: Box, restore: Path) -> None:
     """rc.start_packages starts both scripts at once; only the restore script may rewrite the
     conf, so two writers never race on it."""
