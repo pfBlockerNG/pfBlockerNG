@@ -1709,12 +1709,14 @@ function pfb_ip_limit_ledger(array $list, string $alias, string $origdir, string
 		$ledger_dir);
 }
 
-/** @return array<string, int> the time each DNSBL Custom List was flagged for a new parse, by its header */
-function pfb_dnsbl_custom_flag_times(string $dnsdir): array {
+/** @return array<string, int> the time each Custom List in the folders was flagged for a new parse, by the path of its flag */
+function pfb_custom_flag_times(string ...$folders): array {
 	clearstatcache();
 	$times = [];
-	foreach (glob("{$dnsdir}/*_custom.update") ?: [] as $flag) {
-		$times[basename($flag, '.update')] = (int) @filemtime($flag);
+	foreach ($folders as $folder) {
+		foreach (glob("{$folder}/*_custom*.update") ?: [] as $flag) {
+			$times[$flag] = (int) @filemtime($flag);
+		}
 	}
 	return $times;
 }
@@ -1728,8 +1730,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// A received policy's apply record moved after this point is left for the next pass.
 	// shortcut: second resolution, a receive whose record opens in the pass's first second has it settled here, while its surviving pending mark re-applies it next pass.
 	$pfb_pass_started = time();
-	// The flags of the DNSBL Custom Lists before the configuration is read: one set later is for a change this pass does not have.
-	$pfb_custom_flags = pfb_dnsbl_custom_flag_times($pfb['dnsdir']);
+	// The flags of the Custom Lists before the configuration is read: one set later is for a change this pass does not have.
+	$pfb_custom_flags = pfb_custom_flag_times($pfb['dnsdir'], $pfb['denydir'], $pfb['permitdir'], $pfb['matchdir'], $pfb['nativedir']);
 	pfb_global();
 	pfb_sweep_legacy_debug_copies();
 	// A no-demand generation hold skips VIP management; it must not report a conflict from an earlier pass.
@@ -4114,7 +4116,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// is stranded like #1002 but via the download-failure path. (#1031)
 								// The flag of a Custom List that was saved after this pass read the configuration stays for the next pass.
 								if (pfb_dnsbl_update_marker_clear_active($orig_content_stale) && (!$custom ||
-								    ($pfb_custom_flags[$header] ?? NULL) === (pfb_dnsbl_custom_flag_times($pfbfolder)[$header] ?? NULL))) {
+								    ($pfb_custom_flags["{$pfbfolder}/{$header}.update"] ?? NULL) === (pfb_custom_flag_times($pfbfolder)["{$pfbfolder}/{$header}.update"] ?? NULL))) {
 									unlink_if_exists("{$pfbfolder}/{$header}.update");
 								}
 							}
@@ -5926,7 +5928,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Remove update file indicator -- skip if this row fell through to the
 							// stale-.orig download-failure fallback, else a pending rebuild is
 							// stranded like #1002 but via the download-failure path. (#1022)
-							if (pfb_ip_update_marker_clear_active($orig_content_stale)) {
+							// The flag of a Custom List that was saved after this pass read the configuration stays for the next pass.
+							if (pfb_ip_update_marker_clear_active($orig_content_stale) && (!$custom ||
+							    ($pfb_custom_flags["{$pfbfolder}/{$header}.update"] ?? NULL) === (pfb_custom_flag_times($pfbfolder)["{$pfbfolder}/{$header}.update"] ?? NULL))) {
 								unlink_if_exists("{$pfbfolder}/{$header}.update");
 							}
 						}
