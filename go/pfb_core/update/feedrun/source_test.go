@@ -104,6 +104,24 @@ func TestAnASNumberIsTakenFromTheASNData(t *testing.T) {
 	}
 }
 
+// GIVEN an AS number with a pre-script WHEN it has no range of the family any more, so that the script leaves no content THEN its list is empty.
+func TestAnASNumberWithoutARangeHasAnEmptyListWithAScriptToo(t *testing.T) {
+	stage := testStage(t)
+	stage.ScriptDirs = []string{t.TempDir()}
+	stage.Fetcher.ASNDB = filepath.Join(t.TempDir(), "asn.mmdb")
+	writeFile(t, filepath.Join(stage.ScriptDirs[0], "ip_pre_own.star"), "def transform(text, family):\n    return [l for l in text.splitlines() if l and not l.startswith('#')]\n")
+	l := &feedset.List{Kind: "ipv6", Stem: "asn-AS64500", Name: "AS64500", Origin: feedset.ASN, Ref: "AS64500", State: "enabled", Format: "auto",
+		PreScript: "ip_pre_own.star"}
+	for data, want := range map[string]string{"2001:db8::,2001:db8::ffff": "2001:db8::/112\n", "198.51.100.0,198.51.100.255": ""} {
+		geoiptest.WriteASN(t, stage.Fetcher.ASNDB, "2001:db8::,2001:db8::ffff,AS64500,Example\n")
+		stage.Run(t.Context(), l, Job{Ask: Anew})
+		geoiptest.WriteASN(t, stage.Fetcher.ASNDB, data+",AS64500,Example\n")
+		if got := stage.Run(t.Context(), l, Job{Ask: Anew}); got.Outcome == Failed || parsedList(t, stage, l) != want {
+			t.Errorf("%s: the run = %+v, the list %q, want %q", data, got, parsedList(t, stage, l), want)
+		}
+	}
+}
+
 // Given the files of a category provider, when a category is taken, then its domains are the list, and one that the provider no longer has
 // keeps its last list.
 func TestACategoryIsTakenFromItsProvidersFiles(t *testing.T) {
@@ -192,8 +210,8 @@ func TestTheNamesOfACustomSourceAreLookedUp(t *testing.T) {
 	} {
 		step.change()
 		got := stage.Run(t.Context(), l, Job{Ask: step.ask})
-		if got.Outcome != step.outcome || !slices.Equal(got.FailedNames, step.failed) {
-			t.Fatalf("%s: the run = %+v, want %s with %q failed", step.what, got, step.outcome, step.failed)
+		if got.Outcome != step.outcome || !slices.Equal(got.FailedNames, step.failed) || got.Answered != (step.ask == Check && step.failed == nil) {
+			t.Fatalf("%s: the run = %+v, want %s with %q failed, and answered only when every name was", step.what, got, step.outcome, step.failed)
 		}
 		if names := asked(); !slices.Equal(names, step.asked) {
 			t.Errorf("%s: it asked for %q, want %q", step.what, names, step.asked)
@@ -225,6 +243,22 @@ func TestAPutBackListStaysUntilItsNamesAnswer(t *testing.T) {
 	hosts["one.example"] = []string{"203.0.113.2"}
 	if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed || parsedList(t, stage, l) != "198.51.100.1\n203.0.113.2\n" {
 		t.Errorf("the run with an answer = %+v, the list %q", got, parsedList(t, stage, l))
+	}
+}
+
+// GIVEN a Custom Source whose name has an address WHEN DNSBL blocks that name, and so answers 0.0.0.0 THEN the list keeps the address.
+func TestANameThatDNSBLBlocksKeepsItsLastAddresses(t *testing.T) {
+	hosts := map[string][]string{"bad.example": {"93.184.216.1"}}
+	stage, _ := names(t, hosts)
+	stage.Suppression = true
+	l := namesFeed("bad.example\n")
+	if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Changed {
+		t.Fatalf("the run = %+v, want changed", got)
+	}
+	hosts["bad.example"] = []string{"0.0.0.0", "::"}
+	got := stage.Run(t.Context(), l, Job{Ask: Check})
+	if list := parsedList(t, stage, l); list != "93.184.216.1\n" || !slices.Equal(got.FailedNames, []string{"bad.example"}) {
+		t.Errorf("the run = %+v, the list %q; want the last address and the name reported", got, list)
 	}
 }
 
@@ -304,7 +338,7 @@ func TestAFeedsFilesAreNamedByItsID(t *testing.T) {
 	if list := readFile(t, filepath.Join(stage.Dirs["ipv4"], uuid+".parsed.ip")); list != "198.51.100.1\n" {
 		t.Errorf("the list = %q", list)
 	}
-	if !strings.Contains(log.String(), "[ Spamhaus ]") || strings.Contains(log.String(), uuid) {
+	if !strings.Contains(log.String(), "[ Spamhaus_v4 ]") || strings.Contains(log.String(), uuid) {
 		t.Errorf("the log = %q, want it to name the feed and not its files", log.String())
 	}
 }

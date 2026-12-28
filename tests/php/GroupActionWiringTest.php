@@ -32,28 +32,12 @@ final class GroupActionWiringTest extends TestCase
 		$root = dirname(__DIR__, 2);
 		$paths = [
 			"{$root}/src/usr/local/www/pfblockerng/pfblockerng_category.php",
-			"{$root}/src/usr/local/www/pfblockerng/pfblockerng_category_edit.php",
+			"{$root}/src/usr/local/pkg/pfblockerng/pfblockerng_feed_pages.inc",
 			"{$root}/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc",
 		];
 		foreach ($paths as $path) {
 			$source = php_strip_whitespace($path);
 			$this->assertNotSame('', $source, "page source missing: {$path}");
-			$this->assertStringContainsString('pfb_group_action_valid(', $source, "shared validator missing: {$path}");
-		}
-	}
-
-	/**
-	 * Alerts and cron are appliance-only entrypoints (one exits during dispatch). Keep their
-	 * wiring pin executable-code-only; comments/docblocks cannot satisfy it.
-	 */
-	public function testOffApplianceEntrypointsUseTheSharedValidator(): void
-	{
-		$root = dirname(__DIR__, 2);
-		foreach ([
-			"{$root}/src/usr/local/www/pfblockerng/pfblockerng_alerts.php",
-		] as $path) {
-			$source = php_strip_whitespace($path);
-			$this->assertNotSame('', $source, "entrypoint source missing: {$path}");
 			$this->assertStringContainsString('pfb_group_action_valid(', $source, "shared validator missing: {$path}");
 		}
 	}

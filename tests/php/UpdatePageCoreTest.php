@@ -89,7 +89,7 @@ final class UpdatePageCoreTest extends TestCase
 	/** @return array<string, array{string}> */
 	public static function pagesThatSavedSchedules(): array
 	{
-		return ['General' => ['pfblockerng_general.php'], 'Group edit' => ['pfblockerng_category_edit.php']];
+		return ['General' => ['pfblockerng_general.php']];
 	}
 
 	#[DataProvider('pagesThatSavedSchedules')]

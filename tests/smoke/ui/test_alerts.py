@@ -61,7 +61,8 @@ CFG_V6SUPPRESSION = "installedpackages/pfblockerngipsettings/config/0/v6suppress
 
 # The dynamic per-row IPv4 alias list the alerts `$clists['ipwhitelist4']`
 # collection reads Permit aliases from (alerts.php:170-251).
-CFG_IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
+CFG_IPV4_GROUPS = helpers.CFG_IP_V4_GROUPS
+GROUPS_OF = {"v4": CFG_IPV4_GROUPS, "v6": helpers.CFG_IP_V6_GROUPS, "dnsbl": helpers.CFG_DNSBL_GROUPS}
 
 # The temporary IP unlocks are Core's (issue #1508), keyed by the EXACT alerted host since issue #1412 (never a feed
 # CIDR) -- see _ip_unlock_hosts() below. Named in assertion messages.
@@ -145,6 +146,38 @@ def _suppression_entries(vm: helpers.SmokeVM, cfg_path: str) -> set[str]:
         text = base64.b64decode(raw).decode("utf-8", "replace")
     except (ValueError, UnicodeError):
         return set()
+    return {line.split()[0] for line in text.splitlines() if line.strip()}
+
+
+def _seed_source_group(vm: helpers.SmokeVM, family: str, name: str, action: str, lines: list[str]) -> int:
+    """Store the group ``name`` with a Custom Source, ``<name>_typed``, that holds ``lines``; return its place."""
+    source = {
+        "id": str(uuid.uuid4()),
+        "name": f"{name}_typed",
+        "text": helpers._b64_textarea(lines),
+        "state": "Enabled",
+    }
+    entry = {"kind": "feed", "state": "Enabled", "feed": source["id"]} | (
+        {"action": "Deny"} if family == "dnsbl" else {}
+    )
+    groups = GROUPS_OF[family]
+    feeds = helpers._php_str(helpers._FEEDS_OF[family])
+    rowid = _free_list_rowid(vm, groups)
+    group = {"aliasname": name, "action": action, "logging": "enabled"}
+    seeded = helpers.php_eval(
+        vm,
+        f"config_set_path({feeds}, [...config_get_path({feeds}, []), {helpers._php_kv_array(source)}]);\n"
+        f"config_set_path('{groups}/{rowid}', {helpers._php_kv_array(group)} + "
+        f"['item' => [{helpers._php_kv_array(entry)}]]);\n"
+        "write_config('pfBlockerNG smoke: seed a group with a Custom Source');\necho 'OK';",
+    )
+    assert seeded.returncode == 0 and "OK" in seeded.stdout, f"group {name} not seeded: {seeded.stdout!r}"
+    return rowid
+
+
+def _source_entries(vm: helpers.SmokeVM, family: str, name: str) -> set[str]:
+    """The entries of the Custom Source ``name``, without their comments."""
+    text = base64.b64decode(helpers.stored_feed(vm, family, name)["text"]).decode("utf-8", "replace")
     return {line.split()[0] for line in text.splitlines() if line.strip()}
 
 
@@ -556,7 +589,6 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
             header="uihostile",
         )
         hostile_table = spec.alias
-        custom_path = f"{CFG_IPV4_LISTS}/0/custom"
         helpers.inject(vm, spec)
         helpers.reload(vm, "updateip")
         helpers.apply_filter_sync(vm)
@@ -571,7 +603,7 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
         # preconditions raw ip_white forwarding needs to mutate state.
         classify_result = helpers.php_eval(
             vm,
-            f"config_set_path({helpers._php_str(f'{CFG_IPV4_LISTS}/0/action')}, 'Permit_Inbound');\n"
+            f"config_set_path({helpers._php_str(f'{CFG_IPV4_GROUPS}/0/action')}, 'Permit_Inbound');\n"
             "write_config('pfBlockerNG smoke: classify hostile-dispatch alias as Permit');\n"
             "echo 'OK';",
         )
@@ -586,14 +618,10 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
             f"{hostile_ip} unexpectedly matched {hostile_table} before hostile action"
         )
         config_before = _config_sha256(vm)
-        custom_before = helpers.config_get(vm, custom_path)
         unlock_before = _ip_unlock_hosts(vm)
         resp = _post_action(webui, {"ip_remove": "ip_white", "ip": hostile_ip, "table": hostile_table})
         assert not looks_like_login_page(resp.text), "hostile ip_remove POST returned the login form"
         assert _config_sha256(vm) == config_before, "hostile ip_remove action changed config.xml"
-        assert helpers.config_get(vm, custom_path) == custom_before, (
-            "hostile ip_remove action changed the Permit customlist"
-        )
         assert sorted(helpers.pfctl_table_members(vm, hostile_table)) == table_before, (
             "hostile ip_remove action changed pf state"
         )
@@ -1208,7 +1236,7 @@ def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
 
 # --------------------------------------------------------------------------- #
 # ip_white and entry_delete=delete_ipwhitelist: a Permit entry is a setting
-# (issue #4706, #4770). Adding or removing one stores the alias's customlist for
+# (issue #4706, #4770). Adding or removing one stores the alias's Custom Source for
 # the next Update; the page changes no pf table. A missing entry writes nothing.
 # --------------------------------------------------------------------------- #
 
@@ -1217,20 +1245,20 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """Adding and removing a Permit entry store the customlist for the next Update and change no pf table.
+    """Adding and removing a Permit entry store the Custom Source for the next Update and change no pf table.
 
     Scenario: a Permit entry is a setting (issue #4706, #4770).
 
-    Given: a Permit v4 alias (``Wl4706``) whose only customlist host is
+    Given: a Permit v4 alias (``Wl4706``) whose only Custom Source host is
     ``192.0.2.150``, and NO Update has ever run for it -- so its pf table
     ``pfB_Wl4706_v4`` does not exist on the box -- and nothing pending.
     When: ``ip_white`` adds ``192.0.2.152`` to it.
-    Then: the customlist holds both hosts, the change is pending, the page says
+    Then: the Custom Source holds both hosts, the change is pending, the page says
     the next Update applies it, and the table still does not exist.
     When: ``entry_delete=delete_ipwhitelist`` removes ``192.0.2.150``.
-    Then: the customlist holds only ``192.0.2.152``, the change is pending, the
+    Then: the Custom Source holds only ``192.0.2.152``, the change is pending, the
     page says so, and the table still does not exist.
-    Finally: deleting a host absent from the customlist leaves config.xml unchanged.
+    Finally: deleting a host absent from the Custom Source leaves config.xml unchanged.
     """
     vm = smoke_vm
     host = "192.0.2.150"  # RFC 5737 TEST-NET-1 -- unused elsewhere in this module
@@ -1238,29 +1266,13 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
     aliasname = "Wl4706"
     table = f"pfB_{aliasname}_v4"
 
-    rowid = _free_list_rowid(vm, CFG_IPV4_LISTS)
-    base = f"{CFG_IPV4_LISTS}/{rowid}"
-    custom_path = f"{base}/custom"
-    permit_row = {
-        "aliasname": aliasname,
-        "action": "Permit_Inbound",
-        "custom": helpers._b64_textarea([host]),
-    }
+    source = f"{aliasname}_typed"
+    rowid = _seed_source_group(vm, "v4", aliasname, "Permit_Inbound", [host])
 
     try:
-        setup_result = helpers.php_eval(
-            vm,
-            f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(permit_row)});\n"
-            "write_config('pfBlockerNG smoke: seed #4706 Permit alias');\n"
-            "echo 'OK';",
-        )
-        assert setup_result.returncode == 0 and "OK" in setup_result.stdout, (
-            f"Failed to seed the Permit alias row: rc={setup_result.returncode}, stdout={setup_result.stdout!r}"
-        )
-
-        # GIVEN: the seeded customlist holds the host, the table was never built, and nothing is pending.
-        entries = _suppression_entries(vm, custom_path)
-        assert entries == {host}, f"the seeded {table} customlist is not {{{host}}} before the add: {entries}"
+        # GIVEN: the seeded Custom Source holds the host, the table was never built, and nothing is pending.
+        entries = _source_entries(vm, "v4", source)
+        assert entries == {host}, f"the seeded {table} Custom Source is not {{{host}}} before the add: {entries}"
         tables = helpers.pfctl_tables(vm)
         assert table not in tables, f"{table} unexpectedly already exists on the box before the add: {tables}"
         _clear_pending(vm)
@@ -1270,8 +1282,8 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
         assert not looks_like_login_page(resp.text), "ip_white POST returned the login form (session lost)"
 
         # THEN: stored and pending for the next Update; no table was made or changed.
-        entries = _suppression_entries(vm, custom_path)
-        assert entries == {host, added}, f"the {table} customlist is not {{{host}, {added}}} after ip_white: {entries}"
+        entries = _source_entries(vm, "v4", source)
+        assert entries == {host, added}, f"after ip_white, {source} is not {{{host}, {added}}}: {entries}"
         assert _pending(vm), f"ip_white did not mark the change pending ({PENDING_MARKER} absent)"
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after ip_white"
         tables = helpers.pfctl_tables(vm)
@@ -1283,8 +1295,8 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
         assert not looks_like_login_page(resp.text), "delete_ipwhitelist POST returned the login form (session lost)"
 
         # THEN: stored and pending for the next Update; still no table.
-        entries = _suppression_entries(vm, custom_path)
-        assert entries == {added}, f"the {table} customlist is not {{{added}}} after delete_ipwhitelist: {entries}"
+        entries = _source_entries(vm, "v4", source)
+        assert entries == {added}, f"the {table} Custom Source is not {{{added}}} after delete_ipwhitelist: {entries}"
         assert _pending(vm), f"delete_ipwhitelist did not mark the change pending ({PENDING_MARKER} absent)"
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ipwhitelist"
         tables = helpers.pfctl_tables(vm)
@@ -1299,7 +1311,7 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
         config_after = _config_sha256(vm)
         assert config_after == config_before, "missing Permit entry unexpectedly created a config.xml revision"
     finally:
-        _del_list_row(vm, CFG_IPV4_LISTS, rowid)
+        _del_source_group(vm, "v4", rowid)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
 
 
@@ -1950,13 +1962,13 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
 ) -> None:
     """Issue #4716: one Unlock lifts the block of an IP in every Deny table's feeds, and a Lock blocks it again.
 
-    Given: one Deny group lists the target itself, a second lists a range around it, a third has it in its Custom List,
-        and a Permit group lists it too.
+    Given: one Deny group lists the target itself, a second lists a range around it, a third has it in its Custom
+        Source, and a Permit group lists it too.
     When: the target is unlocked from the third group's alert.
-    Then: the page refuses it, naming the Custom List, and Core holds no unlock.
+    Then: the page refuses it, naming the Custom Source, and Core holds no unlock.
     When: the target is unlocked from the first group's alert.
     Then: neither of the two feeds' tables or mirrors covers it, the rest of the range stays blocked, and the Custom
-        List and the Permit table hold it.
+        Source and the Permit table hold it.
     When: an Update applies the tables during the unlock.
     Then: that is still so.
     When: the target is locked from the second group's alert.
@@ -1992,7 +2004,7 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
         assert blocked(wide, neighbour), f"{wide.alias} no longer blocks the neighbour {neighbour} {when}"
         assert target not in mirror(exact), f"the mirror of {exact.alias} holds {target} {when}"
         assert "198.18.12.0/24" not in mirror(wide), f"the mirror of {wide.alias} holds the whole range {when}"
-        assert blocked(custom), f"{custom.alias} no longer blocks {target}, which its Custom List holds, {when}"
+        assert blocked(custom), f"{custom.alias} no longer blocks {target}, which its Custom Source holds, {when}"
         assert blocked(permit), f"the Permit table {permit.alias} lost {target} {when}"
 
     helpers.inject_ip_lists(vm, [exact, wide, custom, permit])
@@ -2035,11 +2047,11 @@ def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """Issue #4718: an alert that names a Custom List offers no Unlock and no Suppress, which would not cover its entry.
+    """Issue #4718: an alert that names a Custom Source offers no Unlock and no Suppress: neither would cover its entry.
 
-    Given: a Deny group whose feed lists one host and whose Custom List lists another, both applied by an Update.
+    Given: a Deny group whose feed lists one host and whose Custom Source lists another, both applied by an Update.
     When: the block log holds an alert of each, and the Alerts page is opened.
-    Then: the feed's alert offers Unlock and the "+", and the Custom List's alert is shown with neither.
+    Then: the feed's alert offers Unlock and the "+", and the Custom Source's alert is shown with neither.
     """
     vm = smoke_vm
     feed_host, custom_host = "198.19.13.1", "198.19.13.2"
@@ -2075,8 +2087,8 @@ def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
         assert not looks_like_login_page(page), "the Alerts page returned the login form (session lost)"
         for icon in ("IPULCK|", "PFBIPSUP|add|"):
             assert f"{icon}{feed_host}|{spec.alias}" in page, f"the feed's alert offers no {icon}"
-            assert f"{icon}{custom_host}|" not in page, f"the Custom List's alert offers {icon}"
-        assert f"{name}_custom_v4" in page, "the Custom List's alert is not shown"
+            assert f"{icon}{custom_host}|" not in page, f"the Custom Source's alert offers {icon}"
+        assert f"{name}_custom_v4" in page, "the Custom Source's alert is not shown"
     finally:
         try:
             restored = vm.ssh("/usr/bin/truncate", "-s", size, log, timeout=15)
@@ -2372,7 +2384,7 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
 
 
 def _free_list_rowid(vm: helpers.SmokeVM, cfg_root: str) -> int:
-    """Return a free numeric index under a pfblockernglistsv{4,6}/config root.
+    """Return a free numeric index under a config root of groups.
 
     Mirrors ``test_category_edit.py``'s ``_free_rowid``: ``max(existing numeric
     keys) + 1`` via the config API, so the seeded alias slot never clobbers a
@@ -2387,16 +2399,21 @@ def _free_list_rowid(vm: helpers.SmokeVM, cfg_root: str) -> int:
     return int(helpers._php_read_scalar(vm, pre, "$free"))
 
 
-def _del_list_row(vm: helpers.SmokeVM, cfg_root: str, rowid: int) -> None:
-    """Delete ``{cfg_root}/{rowid}`` -- cleanup of the alias slot this test created."""
+def _del_source_group(vm: helpers.SmokeVM, family: str, rowid: int) -> None:
+    """Delete what ``_seed_source_group`` stored: the group at ``rowid`` and the feeds that it has."""
+    group = f"{GROUPS_OF[family]}/{rowid}"
+    feeds = helpers._php_str(helpers._FEEDS_OF[family])
     snippet = (
-        f"config_del_path({helpers._php_str(f'{cfg_root}/{rowid}')});\n"
-        "write_config('pfBlockerNG smoke: drop #798 whitelist-icon oracle alias row');\n"
+        f"$ids = array_column(config_get_path('{group}/item', []), 'feed');\n"
+        f"config_set_path({feeds}, array_values(array_filter(config_get_path({feeds}, []), "
+        "fn($f) => !in_array($f['id'] ?? '', $ids, TRUE))));\n"
+        f"config_del_path('{group}');\n"
+        "write_config('pfBlockerNG smoke: drop a seeded group with its Custom Source');\n"
         "echo 'OK';"
     )
     result = helpers.php_eval(vm, snippet)
     if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"_del_list_row({cfg_root}/{rowid}) failed: rc={result.returncode} {result.stdout!r}")
+        raise RuntimeError(f"_del_source_group({group}) failed: rc={result.returncode} {result.stdout!r}")
 
 
 def test_alerts_rows_render_whitelist_icons_oracle(
@@ -2409,10 +2426,10 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     keep rendering identically across the extraction.
 
     Background: a Permit v4 alias (``Wlorc798``, action containing ``Permit``) has
-    one customlist host, ``203.0.113.77``. Master IP Suppression is ON and
+    one Custom Source host, ``203.0.113.77``. Master IP Suppression is ON and
     ``203.0.113.77`` is in no Suppression list, so the Suppression-icon gate falls
     into its whitelist sub-path. A second host, ``203.0.113.88``, is NOT in the
-    alias's customlist.
+    alias's Custom Source.
 
     The fallback block's ``$supp_ip`` is only ever PRINTED for ``$rtype ==
     'Block'`` rows (convert_ip_log()'s icon assembly drops it for
@@ -2440,7 +2457,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
             ``PFBIPWHITE|203.0.113.88`` (the fallback block's else-branch).
 
     Both id strings, and the condition each path needs (host present vs. absent
-    in a Permit alias's customlist), are exactly what step 2's helper extraction
+    in a Permit alias's Custom Source), are exactly what step 2's helper extraction
     must preserve for this test to stay green.
 
     Cleanup (``finally``, order-independent): the log is truncated back to its
@@ -2480,13 +2497,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     original_master = helpers.config_get(vm, supp_master_path)
     original_v4supp = helpers.config_get(vm, CFG_V4SUPPRESSION)
 
-    rowid = _free_list_rowid(vm, CFG_IPV4_LISTS)
-    base = f"{CFG_IPV4_LISTS}/{rowid}"
-    permit_row = {
-        "aliasname": "Wlorc798",
-        "action": "Permit_Inbound",
-        "custom": helpers._b64_textarea([trash_host]),
-    }
+    rowid = _seed_source_group(vm, "v4", "Wlorc798", "Permit_Inbound", [trash_host])
 
     helpers.ensure_core_log(vm, ip_block_log)
     block_size_result = vm.ssh("stat", "-f", "%z", ip_block_log, timeout=15)
@@ -2499,13 +2510,12 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     try:
         # GIVEN: master Suppression ON, host NOT in any Suppression list
         # (v4suppression blanked so pfb_ip_suppressed_match() cannot accidentally
-        # cover trash_host), and one Permit alias whose ONLY customlist entry is
+        # cover trash_host), and one Permit alias whose ONLY Custom Source entry is
         # trash_host.
         setup_result = helpers.php_eval(
             vm,
             f"config_set_path('{supp_master_path}', 'on');\n"
             f"config_set_path('{CFG_V4SUPPRESSION}', '');\n"
-            f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(permit_row)});\n"
             "write_config('pfBlockerNG smoke: seed #798 whitelist-icon oracle');\n"
             "echo 'OK';",
         )
@@ -2583,7 +2593,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
             f"rc={truncate_block.returncode}, stderr={truncate_block.stderr!r}"
         )
         vm.ssh(f"rm -f {deny_feed} {geo_feed}", timeout=15)
-        _del_list_row(vm, CFG_IPV4_LISTS, rowid)
+        _del_source_group(vm, "v4", rowid)
         helpers.php_eval(
             vm,
             f"config_set_path('{supp_master_path}', '{original_master}');\n"

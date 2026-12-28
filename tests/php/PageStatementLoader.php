@@ -144,3 +144,18 @@ function pfb_test_general_save(array $post): array
 
 	return pfb_test_page_eval($region . "\n}\n}", pfb_test_general_save_vars($region, $post));
 }
+
+/** What the page $relpath prints: its whole source, without pfSense's own files and the reset of the settings the test has made. */
+function pfb_test_page_render(string $relpath): string
+{
+	$source = preg_replace('/^\s*(?:<\?php )?(?:require_once|include_once|include)\(.*?\);(?: ?\?>)?$|^pfb_global\(\);$/m', '', pfb_test_page_source($relpath));
+	ob_start();
+	try {
+		(static function (string $pfb_page_source): void {
+			eval('?>' . $pfb_page_source);
+		})($source);
+	} finally {
+		$html = (string) ob_get_clean();
+	}
+	return $html;
+}

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_browser
 
 LIST_SCRIPTS_PAGE = "/pfblockerng/pfblockerng_edit_list_scripts.php"
+FEED_EDITOR = "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4"
 
 
 def _probe_core() -> str:
@@ -138,13 +139,13 @@ def test_a_shipped_list_script_is_shown_to_read_only(
     page.screenshot(path=str(screenshot_dir / "edit_list_scripts_shipped.png"), full_page=True)
 
 
-def test_the_ip_list_editor_offers_a_starlark_post_script(
+def test_the_feed_editor_offers_a_starlark_post_script(
     browser_page: Page, webui: WebUI, probe_list_script: str
 ) -> None:
-    """A Starlark IP post-script made on Edit List Scripts is a choice of the IP list editor's post-script picker."""
+    """A Starlark IP post-script made on Edit List Scripts is a choice of the feed editor's post-script picker."""
     page = browser_page
-    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
-    expect(page.locator(f"select[name='script_post-0'] option[value='{probe_list_script}']")).to_have_count(
+    _open(page, webui, FEED_EDITOR)
+    expect(page.locator(f"select[name='script_post'] option[value='{probe_list_script}']")).to_have_count(
         1, timeout=JS_TIMEOUT_MS
     )
 
@@ -207,30 +208,15 @@ def test_a_hook_is_deleted_from_the_keyboard(browser_page: Page, webui: WebUI) -
         _delete_row_if_present(page, webui, HOOKS_PAGE, f"tr[data-pfb-hook='{hook}']")
 
 
-def test_an_added_feed_row_starts_without_a_script(browser_page: Page, webui: WebUI, screenshot_dir: Path) -> None:
-    """pfSense's Add copies the last feed row; the new one must not take over its script (#5976)."""
-    page = browser_page
-    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
-    # As the server renders a saved script: a copy of a row keeps the marked option, not a choice made in the browser
-    marked = "(select, name) => select.add(new Option(name, name, true, true))"
-    page.locator("select[name='script_pre-0']").evaluate(marked, "ip_pre_pfB_AWS_EU.star")
-    page.locator("select[name='script_post-0']").evaluate(marked, "ip_post_probe.star")
-    page.click("#addrow")
-    for slot in ("pre", "post"):
-        expect(page.locator(f"select[name='script_{slot}-1']")).to_have_value("", timeout=JS_TIMEOUT_MS)
-    expect(page.locator("select[name='script_pre-0']")).to_have_value("ip_pre_pfB_AWS_EU.star")
-    page.screenshot(path=str(screenshot_dir / "category_edit_feed_scripts.png"), full_page=True)
-
-
-def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page: Page, webui: WebUI) -> None:
+def test_built_in_list_scripts_are_offered_to_feeds_but_not_edited(browser_page: Page, webui: WebUI) -> None:
     """The AWS region pre-scripts ship as Core's built-ins (issue #4454).
 
-    The IP list editor offers them. Edit List Scripts lists them (issue #6132), and creates no script that a built-in
+    The feed editor offers them. Edit List Scripts lists them (issue #6132), and creates no script that a built-in
     would shadow.
     """
     page = browser_page
-    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
-    expect(page.locator("select[name='script_pre-0'] option[value='ip_pre_pfB_AWS_EU.star']")).to_have_count(
+    _open(page, webui, FEED_EDITOR)
+    expect(page.locator("select[name='script_pre'] option[value='ip_pre_pfB_AWS_EU.star']")).to_have_count(
         1, timeout=JS_TIMEOUT_MS
     )
 

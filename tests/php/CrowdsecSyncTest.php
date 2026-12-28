@@ -109,7 +109,7 @@ final class CrowdsecSyncTest extends TestCase
 
 	private function receive(array $payload): void
 	{
-		$GLOBALS['config'] = self::node('RECEIVER', 'policy', 'auto');
+		$GLOBALS['config'] = self::node('RECEIVER', PFB_SYNC_POLICY, 'auto');
 		$result = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $payload]);
 		foreach ($result as $path => $value) {
 			if ($path !== 'xmlrpc_recv_result') {
@@ -128,7 +128,7 @@ final class CrowdsecSyncTest extends TestCase
 	#[DataProvider('transports')]
 	public function testPolicyScopeSendsExactlyThePolicySettingsAndNeverTheKey(string $transport): void
 	{
-		$payload = $this->send('policy', $transport);
+		$payload = $this->send(PFB_SYNC_POLICY, $transport);
 
 		$this->assertSame('on', $payload['pfblockerngdnsblsettings']['config'][0]['pfb_dnsbl'] ?? NULL, 'vacuity guard: policy is sent');
 		$sent = $payload['pfblockerngcrowdsec']['config'][0] ?? NULL;
@@ -144,8 +144,8 @@ final class CrowdsecSyncTest extends TestCase
 
 	public function testAReceiverTakesThePolicyAndKeepsItsOwnKeyLogLevelAndInterfaces(): void
 	{
-		$payload = $this->send('policy', 'auto');
-		$GLOBALS['config'] = self::node('RECEIVER', 'policy', 'auto');
+		$payload = $this->send(PFB_SYNC_POLICY, 'auto');
+		$GLOBALS['config'] = self::node('RECEIVER', PFB_SYNC_POLICY, 'auto');
 		$this->assertSame(self::crowdsec('RECEIVER'), config_get_path(self::CROWDSEC), 'before-state');
 
 		$this->receive($payload);
@@ -161,8 +161,8 @@ final class CrowdsecSyncTest extends TestCase
 
 	public function testAReceiverWithoutAKeyGetsTheEnableButNoKey(): void
 	{
-		$payload = $this->send('policy', 'manual');
-		$GLOBALS['config'] = self::node('RECEIVER', 'policy', 'auto', []);
+		$payload = $this->send(PFB_SYNC_POLICY, 'manual');
+		$GLOBALS['config'] = self::node('RECEIVER', PFB_SYNC_POLICY, 'auto', []);
 
 		$result = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $payload]);
 		foreach ($result as $path => $value) {
@@ -202,7 +202,7 @@ final class CrowdsecSyncTest extends TestCase
 		$older = [
 			'pfblockerngdnsblsettings' => ['config' => [0 => ['pfb_dnsbl' => 'on']]],
 			'pfblockerngsafesearch'    => ['safesearch_enable' => 'on'],
-			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		];
 
 		$this->receive($older);
@@ -220,13 +220,13 @@ final class CrowdsecSyncTest extends TestCase
 	 */
 	private function receiveCaptcha(?array $captcha, array $own = self::CAPTCHA): void
 	{
-		$payload = $this->send('policy', 'auto');
+		$payload = $this->send(PFB_SYNC_POLICY, 'auto');
 		if ($captcha === NULL) {
 			unset($payload['pfblockerngcrowdsec']);
 		} else {
 			$payload['pfblockerngcrowdsec']['config'][0] += $captcha;
 		}
-		$GLOBALS['config'] = self::node('RECEIVER', 'policy', 'auto', self::crowdsec('RECEIVER') + $own);
+		$GLOBALS['config'] = self::node('RECEIVER', PFB_SYNC_POLICY, 'auto', self::crowdsec('RECEIVER') + $own);
 		$GLOBALS['pfb']['enable'] = PfbToggle::On;
 		foreach (pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $payload]) as $path => $value) {
 			config_set_path($path, $value);

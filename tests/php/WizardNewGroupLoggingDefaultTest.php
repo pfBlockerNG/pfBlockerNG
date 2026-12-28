@@ -2,64 +2,47 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\TestCase;
 
-/**
- * New wizard DNSBL groups seed the Default token (issue #3288: a fresh producer
- * stores 'default', not a copied concrete mechanism -- Default is LIVE inheritance
- * of the global mechanism, never a value baked in at creation time). IP groups stay
- * unchanged. Executes the same source region as ScheduleProducerCanonicalizationTest.
- */
-
+/** The groups that the wizard's last step writes, with their feeds (issue #6119). */
+#[CoversNothing]
 final class WizardNewGroupLoggingDefaultTest extends TestCase
 {
-	private static function sourceRegion(string $path, string $after, string $start, string $end): string
+	private const FIRST = '11111111-1111-4111-8111-111111111111';
+
+	public static function setUpBeforeClass(): void
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . $path);
-		if ($source === FALSE) {
-			throw new RuntimeException("test bootstrap: failed to read {$path}");
+		require_once __DIR__ . '/PageStatementLoader.php';
+		if (!function_exists('pfb_wizard_group')) {
+			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group(', 'function step3_submitphpaction('));
 		}
-		$after_offset = strpos($source, $after);
-		$start_offset = $after_offset === FALSE ? FALSE : strpos($source, $start, $after_offset);
-		$end_offset = $start_offset === FALSE ? FALSE : strpos($source, $end, $start_offset);
-		if ($start_offset === FALSE || $end_offset === FALSE) {
-			throw new RuntimeException("test bootstrap: producer region not found in {$path}");
-		}
-		return substr($source, $start_offset, $end_offset - $start_offset);
 	}
 
-	/** Runs the REAL per-alias $add-assembly region for one $key ('pfblockerngdnsbl' / 'pfblockernglistsv4'). */
-	private function wizardGroupAdd(string $key): array
+	private static function info(): array
 	{
-		$add = [];
-		$alias = $key === 'pfblockerngdnsbl' ? 'ADs_Basic' : 'PRI1';
-		$info = ['description' => 'wizard fixture', 'feeds' => []];
-		$pfb_general_schedule = ['pfb_schedule_weekday' => '7', 'pfb_schedule_hour' => '0', 'pfb_schedule_minute' => '0'];
-		eval(self::sourceRegion(
-			'/src/usr/local/www/wizards/pfblockerng_wizard.inc',
-			'// Selected Alias/Groups to add to default installation',
-			"\t\t\tif (strpos(\$key, 'dnsbl') !== FALSE)",
-			"\n\t\t\t\$new_config[\$key]['config'][] = \$add;"
-		));
-		return $add;
+		$feed = static fn(int $n, array $more = []): array => $more + ['id' => str_repeat((string) $n, 8) . '-1111-4111-8111-111111111111', 'header' => "F{$n}", 'url' => "https://f{$n}.example/"];
+		return ['description' => 'wizard fixture', 'feeds' => [$feed(1, ['script' => 'ip_pre_pfB_F1.star']), $feed(2, ['register' => 'https://r.example/']), $feed(3, ['credential' => 'paid']),
+			$feed(4, ['status' => 'discontinued'])]];
 	}
 
-	public function testNewDnsblGroupSeedsDefaultLogging(): void
+	/** A feed that needs a registration or credentials, or is discontinued, is left out. A DNSBL group follows the general logging (issue #3288). */
+	public function testTheGroupsAndTheirFeeds(): void
 	{
-		$add = $this->wizardGroupAdd('pfblockerngdnsbl');
-		$this->assertArrayHasKey('logging', $add);
-		$this->assertSame(
-			'default',
-			$add['logging'],
-			"the wizard's default DNSBL group must seed Logging/Blocking Mode to 'default' (live inheritance of "
-			. "the global mechanism), not a copied concrete mechanism (issue #3288; supersedes #3285's 'disabled_log' seed)"
-		);
+		$feed = ['id' => self::FIRST, 'name' => 'F1', 'format' => 'auto', 'state' => 'Enabled', 'url' => 'https://f1.example/', 'script_pre' => 'ip_pre_pfB_F1.star'];
+		$group = static fn(string $name): array => ['aliasname' => $name, 'description' => 'wizard fixture'];
+		$use = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => self::FIRST];
+		$this->assertEquals([[$feed + ['cron' => '01hour']], $group('PRI1') + ['action' => 'Deny_Outbound', 'aliaslog' => 'enabled', 'item' => [$use]]],
+			pfb_wizard_group('ipv4', 'PRI1', self::info()));
+		$this->assertEquals([[$feed + ['cron' => 'EveryDay']], $group('ADs_Basic') + ['action' => 'unbound', 'logging' => 'default', 'order' => 'default', 'item' => [$use + ['action' => 'Deny']]]],
+			pfb_wizard_group('dnsbl', 'ADs_Basic', self::info()));
 	}
 
-	public function testNewIpv4GroupIsUnaffectedAndCarriesNoLoggingKey(): void
+	public function testTheStepStoresThemWhereCoreReadsThem(): void
 	{
-		$add = $this->wizardGroupAdd('pfblockernglistsv4');
-		$this->assertArrayNotHasKey('logging', $add, "the wizard's IPv4 group must never gain a logging key");
-		$this->assertSame('enabled', $add['aliaslog'], "the wizard's IPv4 group aliaslog default must stay unchanged");
+		$scope = pfb_test_page_eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', '// Groups of the default installation', '// foreign structure: bulk wizard init writes'),
+			['new_config' => [], 'feed_info_raw' => ['ipv4' => ['PRI1' => self::info()], 'dnsbl' => ['ADs_Basic' => self::info()]]]);
+		$this->assertSame(['pfblockerngfeedsv4', 'pfblockernggroupsv4', 'pfblockerngfeedsdnsbl', 'pfblockernggroupsdnsbl'], array_keys($scope['new_config']));
+		$this->assertSame(['PRI1', self::FIRST], [$scope['new_config']['pfblockernggroupsv4']['config'][0]['aliasname'], $scope['new_config']['pfblockerngfeedsv4']['config'][0]['id']]);
 	}
 }

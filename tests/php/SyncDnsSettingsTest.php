@@ -125,7 +125,7 @@ final class SyncDnsSettingsTest extends TestCase
 	{
 		config_set_path(self::LOCAL, self::local('on') + self::VALUES);
 		pfb_run_migrations();
-		foreach (['policy' => ['config' => [0 => ['pfb_dns' => 'on']]], 'lists' => NULL] as $scope => $dns) {
+		foreach ([PFB_SYNC_POLICY => ['config' => [0 => ['pfb_dns' => 'on']]], 'lists' => NULL] as $scope => $dns) {
 			config_set_path(PFB_SECTIONS['sync'], ['syncscope' => $scope, 'varsynconchanges' => 'manual']);
 			$GLOBALS['pfb_test_xmlrpc_calls'] = [];
 			pfblockerng_do_xmlrpc_sync('192.0.2.2', '443', 'https', 'admin', 'password', 5);

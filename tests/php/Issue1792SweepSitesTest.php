@@ -30,7 +30,6 @@ final class Issue1792SweepSitesTest extends TestCase
 	private const DNSBL_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
 	private const IP_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_ip.php';
 	private const ALERTS_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
-	private const BLACKLIST_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_blacklist.php';
 	private bool $hadConfig;
 	private mixed $originalConfig;
 
@@ -152,24 +151,4 @@ final class Issue1792SweepSitesTest extends TestCase
 	}
 
 	// --- family 4: blacklist category translation '0' falls back to EN -----
-
-	public function testZeroCategoryTranslationSurvives(): void
-	{
-		$out = pfb_test_1792_eval_site(self::BLACKLIST_PAGE, '$category_lang = ', [
-			'l' => ['cat_key', '0'],
-			'e' => ['cat_key', 'English name'],
-		]);
-		$this->assertSame('0', $out['category_lang'],
-			'a category translation of literally "0" is a real translation, not an absence');
-	}
-
-	public function testEmptyCategoryTranslationStillFallsBackToEn(): void
-	{
-		$out = pfb_test_1792_eval_site(self::BLACKLIST_PAGE, '$category_lang = ', [
-			'l' => ['cat_key', ''],
-			'e' => ['cat_key', 'English name'],
-		]);
-		$this->assertSame('English name', $out['category_lang'],
-			'the load-bearing EMPTY-translation -> EN fallback must survive the sweep');
-	}
 }

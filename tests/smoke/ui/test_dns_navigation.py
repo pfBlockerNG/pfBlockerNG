@@ -407,10 +407,10 @@ def test_breadcrumb_parent_is_dns_for_the_dns_family_and_ip_for_ip_pages(
 
 
 @pytest.mark.parametrize(("path", "gtype"), _EDITOR_CASES, ids=[case[0] for case in _EDITOR_CASES])
-def test_editor_keeps_its_type_rowid_and_act_hidden_fields(path: str, gtype: str, webui: WebUI) -> None:
-    """The editor posts its list type back in a hidden ``type`` field, with ``rowid`` and ``act`` beside it."""
-    fields = scrape_form_fields(webui.get(f"{path}&rowid=7&act=add").text)
-    expected = {"type": gtype, "rowid": "7", "act": "add"}
+def test_editor_keeps_its_type_and_rowid_hidden_fields(path: str, gtype: str, webui: WebUI) -> None:
+    """The editor posts its list type back in a hidden ``type`` field, with ``rowid`` beside it."""
+    fields = scrape_form_fields(webui.get(f"{path}&rowid=7").text)
+    expected = {"type": gtype, "rowid": "7"}
     assert {key: fields.get(key) for key in expected} == expected, (
         f"{path}: editor query parameters changed in the form: {fields}"
     )

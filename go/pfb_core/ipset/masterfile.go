@@ -75,7 +75,7 @@ type ClosingIn struct {
 // Sanity is the closing report's verdict. Original counts the rows before processing. Checked is whether the masterfile check
 // ran (Dedup on); without it the fields about it are zero. Final counts the masterfile rows, MasterCat and Deny the categories
 // and deny rows without the placeholder, Passed is that they are equal, and DupMaster and DupDeny are the rows repeated within
-// the lists of one scope (the last 30), Custom Lists left out: they keep a row that another list holds. Empty names the lists holding the placeholder row.
+// the lists of one scope (the last 30), Custom Sources left out: they keep a row that another list holds. Empty names the lists holding the placeholder row.
 type Sanity struct {
 	Original, Final    int
 	MasterCat, Deny    int

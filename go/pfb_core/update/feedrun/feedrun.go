@@ -328,7 +328,7 @@ func (s *Stage) sinks() output.Sinks {
 
 // say writes a line about l to the update log, and with failure to the error log too.
 func (s *Stage) say(l *feedset.List, failure bool, format string, args ...any) {
-	s.sinks().Line(failure, "\n[ %s ] %s\n", l.Name, fmt.Sprintf(format, args...))
+	s.sinks().Line(failure, "\n[ %s ] %s\n", l.LogName(), fmt.Sprintf(format, args...))
 }
 
 func familySuffix(kind string) string {

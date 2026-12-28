@@ -165,6 +165,9 @@ final class AlertsReputationMarkerTest extends TestCase
 		mkdir($dir);
 		touch("{$dir}/pfB_A_v4.txt");
 		$GLOBALS['pfb']['aliasdir'] = $dir;
+		$config = $GLOBALS['config'] ?? NULL;
+		$GLOBALS['config'] = [];
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', [['id' => 'a', 'name' => 'A_custom', 'text' => '']]);
 		try {
 			foreach ([TRUE, FALSE] as $custom) {
 				foreach (['Reputation' => self::NET, 'A1_v4' => '192.0.2.9', 'A_custom_v4' => '192.0.2.9'] as $feed => $entry) {
@@ -177,6 +180,7 @@ final class AlertsReputationMarkerTest extends TestCase
 			$this->answer = NULL;
 			$this->assertStringNotContainsString('id="IPULCK|', $this->row('A_custom_v4', '192.0.2.9', self::NET), 'Core is down: the feed decides');
 		} finally {
+			$GLOBALS['config'] = $config;
 			unlink("{$dir}/pfB_A_v4.txt");
 			rmdir($dir);
 		}

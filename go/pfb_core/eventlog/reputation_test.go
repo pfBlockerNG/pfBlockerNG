@@ -144,7 +144,7 @@ func TestReputationIsThatOfTheListThatHoldsTheAddress(t *testing.T) {
 }
 
 // Scenario (#6049): Reputation never acts on the list of a continent
-// GIVEN a /24 that Reputation blocks in the group C, whose Custom List has addresses there, and a continent that has them too
+// GIVEN a /24 that Reputation blocks in the group C, whose Custom Source has addresses there, and a continent that has them too
 // WHEN a packet of one is logged, and the row is checked
 // THEN the row of the continent has no /24. That of a combined list has it, and so has that of an older group with a continent's name.
 func TestARowOfAContinentHasNoReputationOfAnotherAlias(t *testing.T) {

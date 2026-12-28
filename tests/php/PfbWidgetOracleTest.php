@@ -450,7 +450,7 @@ final class PfbWidgetOracleTest extends TestCase
 	{
 		$GLOBALS['config'] = [
 			'installedpackages' => [
-				'pfblockernglistsv4' => [
+				'pfblockernggroupsv4' => [
 					'config' => [
 						0 => ['aliasname' => 'Example'],
 					],
@@ -467,7 +467,7 @@ final class PfbWidgetOracleTest extends TestCase
 		$html = ob_get_clean();
 
 		$this->assertStringContainsString(
-			'pfblockerng_category_edit.php?type=ipv4&act=edit&rowid=0',
+			'pfblockerng_category_edit.php?type=ipv4&amp;rowid=0',
 			$html,
 			'a recognized item must build the alias-editor deep link'
 		);
@@ -481,7 +481,7 @@ final class PfbWidgetOracleTest extends TestCase
 		// message by a substring match (which would silently find nothing here).
 		$GLOBALS['config'] = [
 			'installedpackages' => [
-				'pfblockernglistsv4' => [
+				'pfblockernggroupsv4' => [
 					'config' => [
 						0 => ['aliasname' => 'Example'],
 					],
@@ -498,7 +498,7 @@ final class PfbWidgetOracleTest extends TestCase
 		$html = ob_get_clean();
 
 		$this->assertStringContainsString(
-			'pfblockerng_category_edit.php?type=ipv4&act=edit&rowid=0',
+			'pfblockerng_category_edit.php?type=ipv4&amp;rowid=0',
 			$html,
 			'the deep link must appear even when the message text never mentions the alias'
 		);
@@ -530,29 +530,13 @@ final class PfbWidgetOracleTest extends TestCase
 	// (c) pfBlockerNG_get_failed() — issue #4471: Core's items name their feed or set.
 	// -----------------------------------------------------------------------
 
-	/**
-	 * Groups as the editors store them: a decoy group first, so the link's rowid proves which group matched.
-	 *
-	 * @return array<string,mixed>
-	 */
+	/** Groups and feeds as their pages store them. The items that link one are in FeedPagesTest::testTheLinkOfAFailure(). @return array<string,mixed> */
 	private static function coreGroupsConfig(): array
 	{
-		return [
-			'installedpackages' => [
-				'pfblockernglistsv4' => ['config' => [
-					0 => ['aliasname' => 'Decoy', 'row' => [['header' => 'Other']]],
-					1 => ['aliasname' => 'Example', 'row' => [['header' => 'Decoy4'], ['header' => 'Spamhaus']]],
-				]],
-				'pfblockernglistsv6' => ['config' => [
-					0 => ['aliasname' => 'Decoy', 'row' => [['header' => 'Other']]],
-					1 => ['aliasname' => 'Example6', 'row' => [['header' => 'Ipv6Feed']]],
-				]],
-				'pfblockerngdnsbl' => ['config' => [
-					0 => ['aliasname' => 'Decoy', 'row' => [['header' => 'Other']]],
-					1 => ['aliasname' => 'Ads', 'row' => [['header' => 'EasyPrivacy']]],
-				]],
-			],
-		];
+		return ['installedpackages' => [
+			'pfblockernggroupsv4' => ['config' => [['aliasname' => 'Decoy'], ['aliasname' => 'Example']]],
+			'pfblockerngfeedsdnsbl' => ['config' => [['id' => '11111111-1111-4111-8111-111111111111', 'name' => 'EasyPrivacy', 'url' => 'https://a.example/']]],
+		]];
 	}
 
 	/** Render the failed list for one entry, filed as pfb_outpost_issues() files a Core issue (facility by resource). */
@@ -562,7 +546,7 @@ final class PfbWidgetOracleTest extends TestCase
 		$pfb = $this->basePfb();
 		$pfb['maxfails'] = 3;
 		$facility = str_starts_with($item, 'dnsbl/') || str_starts_with($item, 'feed/dnsbl:')
-			|| str_starts_with($item, 'feed/blacklist:') || str_starts_with($item, 'feed/custom:dnsbl:') ? 'dnsbl' : 'ip';
+			|| str_starts_with($item, 'feed/blacklist:') ? 'dnsbl' : 'ip';
 		pfb_sync_status_open($facility, $item, 'core', $message, $this->dir);
 		$GLOBALS['pfb'] = $pfb;
 
@@ -571,33 +555,22 @@ final class PfbWidgetOracleTest extends TestCase
 		return (string) ob_get_clean();
 	}
 
-	/** @return array<string,array{string,string,string,string}> item, editor type, rowid, the label the link shows */
+	/** @return array<string,array{string,string,string}> item, the page it links, the label the link shows */
 	public static function coreItemsWithAGroup(): array
 	{
 		return [
-			'a DNSBL feed'              => ['feed/dnsbl:EasyPrivacy', 'dnsbl', '1', 'EasyPrivacy'],
-			'an IPv4 feed'              => ['feed/ipv4:Spamhaus_v4', 'ipv4', '1', 'Spamhaus_v4'],
-			'an IPv6 feed'              => ['feed/ipv6:Ipv6Feed_v6', 'ipv6', '1', 'Ipv6Feed_v6'],
-			'an IPv4 group custom list' => ['feed/custom:ipv4:Example', 'ipv4', '1', 'Example_custom_v4'],
-			'an IPv6 group custom list' => ['feed/custom:ipv6:Example6', 'ipv6', '1', 'Example6_custom_v6'],
-			'a DNSBL group custom list' => ['feed/custom:dnsbl:Ads', 'dnsbl', '1', 'Ads_custom'],
-			'an IPv4 set'               => ['ip-set/Example/ipv4', 'ipv4', '1', 'pfB_Example'],
-			'an IPv6 set'               => ['ip-set/Example6/ipv6', 'ipv6', '1', 'pfB_Example6'],
+			'a feed' => ['feed/dnsbl:EasyPrivacy', 'pfblockerng_feed_edit.php?type=dnsbl&amp;id=11111111-1111-4111-8111-111111111111', 'EasyPrivacy'],
+			'a set'  => ['ip-set/Example/ipv4', 'pfblockerng_category_edit.php?type=ipv4&amp;rowid=1', 'pfB_Example'],
 		];
 	}
 
 	#[DataProvider('coreItemsWithAGroup')]
-	public function testGetFailedCoreItemLinksTheGroupItNames(string $item, string $type, string $rowid, string $label): void
+	public function testGetFailedCoreItemLinksWhatItNames(string $item, string $page, string $label): void
 	{
 		$html = $this->renderCoreIssue($item, 'rows_left_out: 2 rows are left out: the store cannot hold them');
 
-		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
-		    . "type={$type}&amp;act=edit&amp;rowid={$rowid}\" title=\"Click to view Alias\">{$label}</a>";
-		$this->assertStringContainsString(
-			"<li>{$link}: rows_left_out: 2 rows are left out: the store cannot hold them&emsp;",
-			$html,
-			"Core's item {$item} must name {$label} and link the editor of the group that holds it"
-		);
+		$this->assertStringContainsString("<li><a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/{$page}\">{$label}</a>"
+			. ': rows_left_out: 2 rows are left out: the store cannot hold them&emsp;', $html);
 	}
 
 	/** @return array<string,array{string}> Core items no configured group answers: each shows as itself */
@@ -608,7 +581,6 @@ final class PfbWidgetOracleTest extends TestCase
 			'a set whose group is of the other family'     => ['ip-set/Example/ipv6'],
 			'a DNSBL feed no group holds'                  => ['feed/dnsbl:Missing'],
 			'an IPv4 feed no group holds'                  => ['feed/ipv4:Missing_v4'],
-			'a custom list of no group'                    => ['feed/custom:ipv6:Nogroup'],
 			'a Blacklist category feed'                    => ['feed/blacklist:ut1:adult'],
 			'an aggregate set'                             => ['ip-aggregate/deny/ipv4'],
 			'the DNSBL snapshot'                           => ['dnsbl/snapshot'],
@@ -631,7 +603,7 @@ final class PfbWidgetOracleTest extends TestCase
 			$html,
 			"Core's item {$item} matches no group: it must still be named, as a plain label"
 		);
-		$this->assertStringNotContainsString('pfblockerng_category_edit.php', $html, "{$item} must not link a group");
+		$this->assertStringNotContainsString('_edit.php', $html, "{$item} must not link a group");
 	}
 
 	public function testGetFailedCoreItemWithMarkupIsEscapedNeverLinked(): void
@@ -644,113 +616,7 @@ final class PfbWidgetOracleTest extends TestCase
 			'an item is printable ASCII of Core\'s choosing: it must render escaped'
 		);
 		$this->assertStringNotContainsString('<script>', $html);
-		$this->assertStringNotContainsString('pfblockerng_category_edit.php', $html);
-	}
-
-	/** @return array<string,array{string,string,string}> item, editor type, the custom list's name as Core files it */
-	public static function coreCustomListFeedItems(): array
-	{
-		return [
-			'a DNSBL group custom list' => ['feed/dnsbl:Ads_custom', 'dnsbl', 'Ads_custom'],
-			'an IPv4 group custom list' => ['feed/ipv4:Example_custom_v4', 'ipv4', 'Example_custom_v4'],
-			'an IPv6 group custom list' => ['feed/ipv6:Example6_custom_v6', 'ipv6', 'Example6_custom_v6'],
-		];
-	}
-
-	#[DataProvider('coreCustomListFeedItems')]
-	public function testGetFailedCoreCustomListFeedLinksItsGroup(string $item, string $type, string $label): void
-	{
-		// Core owns a group's custom list as feed "<group>_custom[_v4|_v6]" (stages.go issueResource): it is the group's
-		// Amended 2026-12-07 (owner-authorized, #4471 review B1): Core names that feed only for a group whose custom list is
-		// non-empty (dnsblset.go dnsblFeeds, ipsets.go), so the owning group now holds one; the shared setup stays as it was.
-		$config = self::coreGroupsConfig();
-		foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $section) {
-			$config['installedpackages'][$section]['config'][1]['custom'] = base64_encode("example.com\n");
-		}
-		$html = $this->renderCoreIssue($item, 'rows_left_out: 2 rows are left out: the store cannot hold them', $config);
-
-		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
-		    . "type={$type}&amp;act=edit&amp;rowid=1\" title=\"Click to view Alias\">{$label}</a>";
-		$this->assertStringContainsString(
-			"<li>{$link}: rows_left_out: 2 rows are left out: the store cannot hold them&emsp;",
-			$html,
-			"Core's item {$item} is its group's custom list: it must link that group"
-		);
-	}
-
-	/** @return array<string,array{string,string,string,string}> section, editor type, feed-name suffix, item */
-	public static function customNameOnAnotherGroupsHeaderItems(): array
-	{
-		return [
-			'a DNSBL feed'  => ['pfblockerngdnsbl', 'dnsbl', '', 'feed/dnsbl:Foo_custom'],
-			'an IPv4 feed'  => ['pfblockernglistsv4', 'ipv4', '_v4', 'feed/ipv4:Foo_custom_v4'],
-		];
-	}
-
-	#[DataProvider('customNameOnAnotherGroupsHeaderItems')]
-	public function testGetFailedCustomNameOfAGroupWithoutACustomListLinksTheHeadersGroup(
-		string $section, string $type, string $suffix, string $item
-	): void {
-		// issue #4471 review B1: group Foo has no custom list, so Core builds no feed "Foo_custom<suffix>" for it
-		// (dnsblset.go dnsblFeeds, ipsets.go); the feed of that name is the header a later group holds, and the
-		// projection (pfb_core_feed_groups) gives it to that group. The widget must link that group, not Foo.
-		$row = static fn(string $header): array => ['header' => $header, 'state' => 'Enabled', 'format' => 'auto',
-			'url' => "http://ok.example/{$header}.txt"];
-		$config = ['installedpackages' => [$section => ['config' => [
-			0 => ['aliasname' => 'Foo', 'row' => [$row('Other')]],
-			1 => ['aliasname' => 'Owner', 'row' => [$row('Foo_custom'), $row('Second')]],
-		]]]];
-		$html = $this->renderCoreIssue($item, 'feed_failed: download failed', $config);
-
-		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
-		    . "type={$type}&amp;act=edit&amp;rowid=1\" title=\"Click to view Alias\">Foo_custom{$suffix}</a>";
-		$this->assertStringContainsString(
-			"<li>{$link}: feed_failed: download failed&emsp;",
-			$html,
-			"{$item} is the header group 1 holds; group 0 Foo has no custom list, so the name is not Foo's"
-		);
-	}
-
-	/** @return array<string,array{string}> items that name, verbatim, what a damaged or imported config stores */
-	public static function hostileConfigItems(): array
-	{
-		return [
-			'a feed row header' => ['feed/dnsbl:Evil"><script>x</script>'],
-			'a custom list'     => ['feed/custom:dnsbl:Evil"><script>x</script>'],
-			'a set'             => ['ip-set/Evil"><script>x</script>/ipv4'],
-		];
-	}
-
-	#[DataProvider('hostileConfigItems')]
-	public function testGetFailedHostileStoredNamesNeverLinkAndStayEscaped(string $item): void
-	{
-		// Groups the editors would refuse, as a config import can still store them: a scalar entry, a markup name and header
-		$evil = 'Evil"><script>x</script>';
-		$GLOBALS['config'] = ['installedpackages' => [
-			'pfblockernglistsv4' => ['config' => ['not a group', ['aliasname' => $evil, 'row' => ['not a row', ['header' => $evil]]]]],
-			'pfblockerngdnsbl'   => ['config' => ['not a group', ['aliasname' => $evil, 'row' => ['not a row', ['header' => $evil]]],
-				['aliasname' => 'Ads', 'row' => [['header' => 'EasyPrivacy']]]]],
-		]];
-		$pfb = $this->basePfb();
-		$pfb['maxfails'] = 3;
-		$facility = str_starts_with($item, 'feed/dnsbl:') ? 'dnsbl' : 'ip';
-		pfb_sync_status_open($facility, $item, 'core', 'feed_failed: boom', $this->dir);
-		pfb_sync_status_open('dnsbl', 'feed/dnsbl:EasyPrivacy', 'core', 'feed_failed: fine', $this->dir);
-		$GLOBALS['pfb'] = $pfb;
-
-		ob_start();
-		pfBlockerNG_get_failed();
-		$html = (string) ob_get_clean();
-
-		$this->assertStringContainsString(htmlspecialchars($item) . ': feed_failed: boom', $html, 'the hostile item is named, escaped');
-		$this->assertStringNotContainsString('<script>', $html, 'no stored markup reaches the page');
-		$this->assertSame(
-			1,
-			substr_count($html, 'pfblockerng_category_edit.php'),
-			'only the well-formed group may be linked: a stored name with markup never matches'
-		);
-		$this->assertStringContainsString('type=dnsbl&amp;act=edit&amp;rowid=2" title="Click to view Alias">EasyPrivacy</a>', $html,
-			'the scalar entries are skipped, and the good group behind them still links');
+		$this->assertStringNotContainsString('_edit.php', $html);
 	}
 
 	/** @return array<string,array{string,string,string}> facility, item, message of entries the package itself files */

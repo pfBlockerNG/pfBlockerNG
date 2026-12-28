@@ -30,9 +30,19 @@ func clientSettings(t *testing.T, policies string, more ...string) map[string]ma
 		"dns":{"tldWildcard":true,"cnameValidation":true,"idnMode":"on","noAaaa":true,"noAaaaList":[{"domain":"base.example"}],"pslAllowPrivate":true},
 		"policy/dnsbl":{"enabled":true,"regex":true,"regexList":[{"pattern":"^base"}],"whitelist":[{"domain":"base.example"}]},
 		"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.0/24"}]}],"policies":[` + policies + `]` + strings.Join(more, "") + `}}`
-	var given map[string]map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(doc), &given); err != nil {
+	var earlier map[string]map[string]any
+	if err := json.Unmarshal([]byte(doc), &earlier); err != nil {
 		t.Fatal(err)
+	}
+	return stored(t, earlier)
+}
+
+// stored is what Core holds of settings as an earlier version stored them, defaults included.
+func stored(t *testing.T, earlier map[string]map[string]any) map[string]map[string]any {
+	t.Helper()
+	var given map[string]map[string]json.RawMessage
+	if b, err := json.Marshal(converted(t, earlier)); err != nil || json.Unmarshal(b, &given) != nil {
+		t.Fatalf("the settings are no document: %v", err)
 	}
 	st, err := settings.Open(t.TempDir(), settings.Production())
 	if err != nil {
@@ -172,7 +182,7 @@ func TestAPolicyOnlyGroupIsNotInBaseline(t *testing.T) {
 func TestAPolicyThatCannotBeBuiltWholeIsReported(t *testing.T) {
 	t.Parallel()
 	in := clientSettings(t, kidsPolicy+`,`+strings.NewReplacer("p.kids", "p.two", "Kids", "Two", `{"group":"UT1"}`, `{"group":"Ads"}`).Replace(kidsPolicy))
-	in["schedule"]["categoryUpdates"] = false // behind Core's back
+	in["feeds/dnsbl"]["groups"] = slices.DeleteFunc(in["feeds/dnsbl"]["groups"].([]any), func(g any) bool { return str(g.(map[string]any), "name") == "UT1" }) // behind Core's back
 	_, policies, issues := dnsblTree(t).policyLayers(in, publishedFeeds())
 	layers := policies.Layers
 	if len(layers) != 1 || layers[0].ID != "p.two" || len(layers[0].Set.Top1m) > 0 {
@@ -238,7 +248,7 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 		if c.feed == nil {
 			c.feed = []string{`^game[0-9]\.example$`, `^play[0-9]\.example$`}
 		}
-		stagedRegex(t, s, "Games_feed", c.feed)
+		stagedRegex(t, s, feedID("dnsbl", "Games_feed"), c.feed)
 		in := clientSettings(t, c.policies, c.more)
 		in["policy/dnsbl"]["regex"] = !c.off
 		out, err := s.Build(t.Context(), DNSBLInput{Settings: in})

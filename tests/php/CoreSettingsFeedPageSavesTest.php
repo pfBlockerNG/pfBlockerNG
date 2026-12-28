@@ -11,18 +11,14 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #3937: Core reads the IP and DNSBL groups through its settings adapter, so every page write of them tells Core
  * (SettingsChanged, forced: no GetSettings first, no parameters) after a successful write_config() only. A failed write tells Core
- * nothing; a Core that does not answer never undoes the save and leaves the failure for DNS General to show. The writers: the Groups
- * editor's save (pfblockerng_category_edit.php), the group list's removal of an empty entry, delete and reorder
- * (pfblockerng_category.php), and, issue #3968, the Blacklist page's save, whose fields Core's scheduler reads as `extra:bl`
- * (pfblockerng_blacklist.php). Each case runs the page's own statements, from before its write_config() through the notice, over the
+ * nothing; a Core that does not answer never undoes the save and leaves the failure for DNS General to show. The writers here: the group
+ * list's removal of an empty entry, delete and reorder (pfblockerng_category.php). Each case runs the page's own statements, from before its write_config() through the notice, over the
  * doubles, against a Core stand-in (support/CoreSettingsStandIn.php) that records every request it gets.
  */
 final class CoreSettingsFeedPageSavesTest extends TestCase
 {
-	private const EDIT = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 	private const LIST = 'src/usr/local/www/pfblockerng/pfblockerng_category.php';
-	private const BLACKLIST = 'src/usr/local/www/pfblockerng/pfblockerng_blacklist.php';
-	private const V4 = 'installedpackages/pfblockernglistsv4/config';
+	private const V4 = 'installedpackages/pfblockernggroupsv4/config';
 
 	private string $dir;
 	/** @var ?array{0: resource, 1: array<int, resource>, 2: string} the running stand-in */
@@ -94,9 +90,6 @@ final class CoreSettingsFeedPageSavesTest extends TestCase
 	{
 		$group = ['aliasname' => 'Spam', 'action' => 'Deny_Inbound', 'cron' => 'Never'];
 		return [
-			'the Groups editor saves a group' => [self::EDIT,
-				'$savemsg = "Saved [ Type:{$type}, Name:{$name} ] configuration";', 'pfb_mark_pending_changes();',
-				['type' => 'IPv4', 'name' => 'Spam'], 'pfBlockerNG: Saved [ Type:IPv4, Name:Spam ] configuration'],
 			'the group list removes an empty entry' => [self::LIST,
 				"// Remove any empty '<config></config>' XML tags", 'if (!empty($action) && isset($gtype) && isset($rowid)) {',
 				['rowdata' => [[], $group], 'rowdata_path' => self::V4], 'pfBlockerNG: Removed empty rowdata'],
@@ -106,9 +99,6 @@ final class CoreSettingsFeedPageSavesTest extends TestCase
 			'the group list saves its order' => [self::LIST,
 				'// Save postdata and Table re-ordering', "\n\t\t\t}\n\t}\n\texit;",
 				['input_errors' => [], 'type' => 'IPv4'], 'pfBlockerNG: Saved page order format/settings for [ IPv4 ]'],
-			'the Blacklist page saves' => [self::BLACKLIST,
-				"\$pfb_written = write_config('[ pfBlockerNG ] save DNSBL Category settings');", 'if ($savemsg) {',
-				['config_mod' => TRUE], '[ pfBlockerNG ] save DNSBL Category settings'],
 		];
 	}
 
@@ -117,10 +107,8 @@ final class CoreSettingsFeedPageSavesTest extends TestCase
 	{
 		config_set_path(self::V4, [['aliasname' => 'Spam', 'action' => 'Deny_Inbound', 'cron' => 'Never']]);
 		$code = pfb_test_page_region($page, $start, $end);
-		// The editor, order and Blacklist snippets end inside a block, and the last two open after a closing brace: balance them.
-		if ($page === self::EDIT) {
-			$code .= "\n}";
-		} elseif (str_starts_with($start, '// Save postdata') || $page === self::BLACKLIST) {
+		// The order snippet opens after a closing brace and ends inside a block: balance it.
+		if (str_starts_with($start, '// Save postdata')) {
 			$code = 'if (TRUE) {' . $code . "\n}";
 		}
 		$post = $_POST;

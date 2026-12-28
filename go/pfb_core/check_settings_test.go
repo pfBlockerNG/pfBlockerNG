@@ -105,7 +105,8 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 		`{"dns":{"decisionCacheMax":7000},"ingest":{"skipFeedLimit":3},"policy/dnsbl":{"logging":"enabled"}}`,
 		`{"ingest":{"sinkholeV4":"10.10.10.1"}}`,
 		`{"extras":{"maxmindCsvDisabled":true}}`,
-		`{"feeds/ipv4":{"groups":[{"name":"a","feeds":[{"header":"NL","format":"geoip","state":"hold","url":"NL"}]}]}}`,
+		`{"feeds/ipv4":{"feeds":[` + feedJSON("a_b", `"state":"hold","url":"https://a.example/l"`) + `],"groups":[{"name":"a","entries":[` +
+			entryJSON("a_b") + `]}]}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a-b"}]}}`, // a group without an action needs no set
 		`{"dns":{"noAaaaList":[{"domain":"*.example.com"}]}}`,
 	} {
@@ -216,6 +217,16 @@ func TestCheckSettingsReportsWhatTheLoadLeavesOut(t *testing.T) {
 			t.Errorf("%s: report %+v, want %d field errors and the one fault naming the projection, \"!!!\" and why",
 				tc.doc, r, tc.errors)
 		}
+	}
+}
+
+// GIVEN a group and a feed of one name, once a load has cleaned the group's THEN the group stays.
+func TestCheckSettingsKeepsAGroupBesideAFeedOfItsName(t *testing.T) {
+	doc := `{"feeds/ipv4":{"feeds":[` + feedJSON("ab", `"url":"https://a.example/l"`) + `],` +
+		`"groups":[{"name":"a b","action":"Deny_Both","listClass":"deny","entries":[` + entryJSON("ab") + `]}]}}`
+	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
+	if r := report(t, stdout); code != 0 || len(r.Faults) != 0 || len(r.Sets) != 1 {
+		t.Errorf("exit %d, stdout %s, stderr %q; want 0, no fault and the group's set", code, stdout, stderr)
 	}
 }
 

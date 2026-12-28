@@ -80,9 +80,9 @@ final class SyncPolicyApplyRecordTest extends TestCase
 			config_set_path('installedpackages/pfblockerngipsettings/config/0/' . $key, $value);
 		}
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
-		config_set_path('installedpackages/pfblockernglistsv4/config', []);
-		config_set_path('installedpackages/pfblockernglistsv6/config', []);
-		config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+		config_set_path('installedpackages/pfblockernggroupsv4/config', []);
+		config_set_path('installedpackages/pfblockernggroupsv6/config', []);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', []);
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 	}
 
@@ -166,7 +166,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 	}
 
 	/** @return array<string,mixed> */
-	private static function policyPayload(string $scope = 'policy'): array
+	private static function policyPayload(string $scope = PFB_SYNC_POLICY): array
 	{
 		return [
 			'pfblockerngsafesearch' => ['safesearch_enable' => 'on'],

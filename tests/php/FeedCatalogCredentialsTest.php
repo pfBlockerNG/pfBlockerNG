@@ -140,20 +140,20 @@ final class FeedCatalogCredentialsTest extends TestCase
 	public static function feeds(): array
 	{
 		return [
-			'open'    => [['url' => 'https://a.example/l', 'header' => 'A', 'info' => 'x'], ['state' => 'Disabled', 'url' => 'https://a.example/l', 'header' => 'A']],
+			'open'    => [['url' => 'https://a.example/l', 'header' => 'A', 'info' => 'x'], ['url' => 'https://a.example/l']],
 			'a field' => [['url' => 'https://a.example/{token}', 'header' => 'A', 'credential' => 'paid'],
-				['state' => 'Disabled', 'url' => 'https://a.example/{token}', 'header' => 'A', 'credential' => 'paid']],
+				['url' => 'https://a.example/{token}', 'credential' => 'paid']],
 			'Basic'   => [['url' => 'https://a.example/l', 'header' => 'A', 'credential' => 'paid', 'basic' => ['user', 'token']],
-				['state' => 'Disabled', 'url' => 'https://a.example/l', 'header' => 'A', 'credential' => 'paid', 'basic_user' => 'user', 'basic_password' => 'token']],
+				['url' => 'https://a.example/l', 'credential' => 'paid', 'basic_user' => 'user', 'basic_password' => 'token']],
 			'headers' => [['url' => 'https://a.example/l', 'header' => 'A', 'credential' => 'paid', 'headers' => ['Key' => '{token}', 'X-B' => 'b']],
-				['state' => 'Disabled', 'url' => 'https://a.example/l', 'header' => 'A', 'credential' => 'paid',
+				['url' => 'https://a.example/l', 'credential' => 'paid',
 					'headers' => ['item' => [['name' => 'Key', 'value' => '{token}'], ['name' => 'X-B', 'value' => 'b']]]]],
-			'none'    => [[], ['state' => 'Disabled', 'url' => '', 'header' => '']],
+			'none'    => [[], ['url' => '']],
 		];
 	}
 
 	#[DataProvider('feeds')]
-	public function testAnAddedFeedIsDisabledAndUsesItsCredentialSet(array $feed, array $row): void
+	public function testAFeedOfTheCatalogUsesItsCredentialSet(array $feed, array $row): void
 	{
 		$this->assertSame($row, pfb_catalog_feed_row($feed));
 	}
@@ -198,15 +198,15 @@ final class FeedCatalogCredentialsTest extends TestCase
 	/** The setup wizard enables what it installs, so it leaves out each feed that waits for credentials. */
 	public function testTheWizardInstallsNoFeedThatNeedsCredentials(): void
 	{
-		if (!function_exists('pfb_wizard_group_rows')) {
-			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group_rows(', '// issue #3539: the DNSBL settings section'));
+		if (!function_exists('pfb_wizard_group')) {
+			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group(', 'function step3_submitphpaction('));
 		}
 		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
 		$catalog = pfb_feeds_catalog();
 		$paid = $installed = [];
 		foreach (array_merge(...array_map('array_values', [$catalog['ipv4'], $catalog['ipv6'], $catalog['dnsbl']])) as $group) {
 			$paid = [...$paid, ...array_column(array_filter($group['feeds'], static fn(array $feed): bool => isset($feed['credential'])), 'header')];
-			$installed = [...$installed, ...array_column(pfb_wizard_group_rows($group), 'header')];
+			$installed = [...$installed, ...array_column(pfb_wizard_group('ipv4', 'G', $group)[0], 'name')];
 		}
 		$this->assertContains('QFeeds_Malware_IP', $paid);
 		$this->assertNotSame([], $installed);

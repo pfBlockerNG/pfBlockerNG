@@ -18,6 +18,7 @@ primitives.
 
 from __future__ import annotations
 
+import base64
 import os
 
 import pytest
@@ -300,10 +301,9 @@ def test_abp_inject_snippet_emits_custom_list() -> None:
         custom_domains=["evil.example.com", "ads.example.net"],
     )
     snippet = h._dnsbl_inject_snippet(spec)
-    # The domains ride along CRLF-joined (the shape pfb_text_area_decode splits on)
-    # inside the base64-encoded literal.
-    crlf_literal = h._php_str("evil.example.com\r\nads.example.net")
-    assert f"$list['custom'] = base64_encode({crlf_literal});" in snippet
+    # CRLF-joined, the shape pfb_text_area_decode splits on, and encoded: PHP gets no raw line end.
+    encoded = base64.b64encode(b"evil.example.com\r\nads.example.net").decode()
+    assert f"$list['custom'] = '{encoded}';" in snippet
 
 
 # --------------------------------------------------------------------------- #

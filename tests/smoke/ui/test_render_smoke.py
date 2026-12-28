@@ -171,24 +171,22 @@ PAGE_TABLE: tuple[Page, ...] = (
         ),
     ),
     # feeds.php is split into IPv4/IPv6/DNSBL ?type sub-tabs (ADR-16 Phase 3). Each type
-    # is probed; the type-specific marker is the active type's "Feed Settings" alias-name
-    # StaticText label ("IPv4 alias name(s):" etc.), which renders ONLY for the active
-    # type -- so it distinguishes the three views (the panel title is shared by all). The
+    # is probed; test_browser_feeds.py checks that each shows its own type alone. The
     # coverage guard strips "?", so all three collapse to the one base path.
     Page(
         "feeds_ipv4",
         "/pfblockerng/pfblockerng_feeds.php?type=ipv4",
-        ("Pre-defined Feeds", "IPv4 alias name(s):"),
+        ("Predefined Feeds", "Names of Predefined Groups"),
     ),
     Page(
         "feeds_ipv6",
         "/pfblockerng/pfblockerng_feeds.php?type=ipv6",
-        ("Pre-defined Feeds", "IPv6 alias name(s):"),
+        ("Predefined Feeds", "Names of Predefined Groups"),
     ),
     Page(
         "feeds_dnsbl",
         "/pfblockerng/pfblockerng_feeds.php?type=dnsbl",
-        ("Pre-defined Feeds", "DNSBL group name(s):"),
+        ("Predefined Feeds", "Names of Predefined Groups"),
     ),
     # issue #4983: the credential sets of feeds, and the editor of a new one
     Page(
@@ -236,11 +234,11 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_update.php",
         ("Update Settings", "Schedule"),
     ),
-    # blacklist.php is always the DNSBL Category view; the long info line is a stable literal.
+    # blacklist.php is always the DNSBL Category view.
     Page(
         "blacklist",
         "/pfblockerng/pfblockerng_blacklist.php",
-        ("DNSBL Category Feeds are processed first", "DNSBL Category"),
+        ("DNSBL Category Settings", "Category Providers"),
     ),
     # category.php: default IP view (?type=ipv4) AND the DNSBL view (?type=dnsbl).
     Page("category_ip", "/pfblockerng/pfblockerng_category.php?type=ipv4", ("Summary", "pfBlockerNG")),
@@ -252,63 +250,25 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category.php?type=geoip",
         ("Summary", "MaxMind Account ID and License Key"),
     ),
-    # category_edit.php: default IP view AND the DNSBL view. "Override Default Schedule"
-    # is unique to this page now that the IP tab also has an Advanced Settings section.
+    # category_edit.php, the group editor (issue #6119): each type, and a group filled in for an address of Alerts
     Page(
         "category_edit_ip",
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
-        (
-            "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
-            "It is downloaded again if its saved download is lost",  # the HOLD help (issue #6055)
-            "Override Default Schedule",
-            "schedule_override",
-            "schedule_weekday",
-            "schedule_hour",
-            "schedule_minute",
-        ),
+        ("Suppression CIDR Limit",),  # issue #3413: the per-group IPv4 override of the IP tab's global limit
     ),
-    # The guide must say what no script touches (#5976). The DNSBL pre-script warning (#1926) shows only when
-    # a DNSBL script exists, and none ships: HelpTextHouseStyleTest pins it.
-    Page(
-        "category_edit_dnsbl",
-        "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl",
-        (
-            "No script runs on the <strong>Custom List</strong>",
-            "It is downloaded again if its saved download is lost",  # the HOLD help (issue #6055)
-            "Override Default Schedule",
-            "schedule_override",
-            "schedule_weekday",
-            "schedule_hour",
-            "schedule_minute",
-        ),
-    ),
-    # ?type=ipv6 renders the IPv6 editor, which carries no per-list "Suppression CIDR Limit"
-    # (issue #3413: IPv6 is limited by the IP tab's global select only) -- the select renders on
-    # the ipv4 entry above; this entry guards the ipv6-gated blocks against a PHP render regression.
-    Page(
-        "category_edit_ipv6",
-        "/pfblockerng/pfblockerng_category_edit.php?type=ipv6",
-        (
-            "Override Default Schedule",
-            "schedule_override",
-            "schedule_weekday",
-            "schedule_hour",
-            "schedule_minute",
-        ),
-    ),
-    # issue #1211: the fresh add/addgroup-row $pconfig block (:868-914) reads keys a
-    # fresh row never populates. This GET exercises that exact path (no config write --
-    # act=addgroup/atype without $_POST['save'] never persists). NOTE: this tier CANNOT
-    # observe the "Undefined array key" defect class itself -- the smoke guest runs at
-    # error_reporting E_ALL ^ (E_WARNING|E_NOTICE|E_DEPRECATED) with display_errors=off
-    # (issue #1218), so a regression here would only be caught by a FATAL (a bad `??`
-    # default that breaks rendering). CategoryEditFreshRowPconfigTest (PHPUnit, full
-    # error_reporting) is the oracle for the guard itself; this entry is render-hermeticity
-    # coverage only.
+    Page("category_edit_dnsbl", "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", ("Add an Entry",)),
+    Page("category_edit_ipv6", "/pfblockerng/pfblockerng_category_edit.php?type=ipv6", ("Add an Entry",)),
     Page(
         "category_edit_fresh_addgroup_whitelist",
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=addgroup&atype=Whitelist%7C192.0.2.55%7Csmoke-1211",
-        ("Override Default Schedule",),
+        ("192.0.2.55 # smoke-1211",),
+    ),
+    # feed_edit.php, the feed editor: a feed, and a Custom Source, whose content is typed
+    Page("feed_edit_ipv4", "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", ("Override Default Schedule",)),
+    Page("feed_edit_dnsbl", "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl", ("Override Default Schedule",)),
+    Page("source_edit_ipv6", "/pfblockerng/pfblockerng_feed_edit.php?type=ipv6&new=typed", ("Domain Name Lookups",)),
+    Page(
+        "source_edit_dnsbl", "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed", ("Adblock rule per line",)
     ),
     # threats.php REQUIRES a host/domain/port param -- with none it print_info_box()es and exit()s
     # before rendering $pgtitle. A syntactically-valid param renders the lookup page chrome; the
@@ -718,43 +678,14 @@ def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> Non
         assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
 
 
-def test_feed_editor_help_says_a_key_in_the_source_shows_in_the_logs(webui: WebUI) -> None:
-    """The feed editor's help says the logs show a source as written, so a key typed into it shows (#5492)."""
-    text = (
-        "The logs name a source as it is written, with <code>{field}</code>, so the values of a set stay out of "
-        "the lines pfBlockerNG writes: a key typed into the source itself shows there."
-    )
+def test_feed_editor_help_says_a_key_in_the_address_shows_in_the_logs(webui: WebUI) -> None:
+    """The feed editor's help says the logs show an address as written, so a key typed into it shows (#5492)."""
+    text = "The logs show it as it is written here, so keep a key or password in a credential set instead."
     for kind in ("ipv4", "ipv6", "dnsbl"):
-        path = f"/pfblockerng/pfblockerng_category_edit.php?type={kind}"
+        path = f"/pfblockerng/pfblockerng_feed_edit.php?type={kind}"
         resp = webui.get(path)
         assert resp.status_code == 200, f"{path}: expected HTTP 200, actual {resp.status_code}"
         assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
-
-
-# Dual-marked ui_e2e because its fixture mutates config.xml.
-@pytest.mark.ui_e2e
-def test_every_feed_of_a_group_renders_its_field_labels(webui: WebUI, two_feed_group: tuple[str, int]) -> None:
-    """Each feed of a group carries its field labels, and pfSense is told to keep them on Add and Delete (#6131)."""
-    gtype, rowid = two_feed_group
-    path = f"/pfblockerng/pfblockerng_category_edit.php?type={gtype}&rowid={rowid}"
-    resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("Source Definitions",))
-    assert result.ok, f"{path}: {result.detail}"
-    first, second = resp.text.index('name="url-0"'), resp.text.index('name="url-1"')
-    feeds = {"first": resp.text[first:second], "last": resp.text[second:]}
-    for feed, body in feeds.items():
-        for label in (
-            "Source",
-            "Header/Label",
-            "Credentials",
-            "Authentication",
-            "Pre-process Script",
-            "Post-process Script",
-        ):
-            assert re.search(rf'class="help-block">\s*{label}\s*<', body), (
-                f"{path}: expected the {feed} feed to show the label {label!r}, actual: it does not"
-            )
-    assert "var retainhelp = true;" in resp.text, f"{path}: expected retainhelp to be set, actual: it is not"
 
 
 # Dual-marked ui_e2e because this test mutates config.xml, as the write-only credential test below is.
@@ -1598,30 +1529,30 @@ def test_widget_upstream_row_renders_as_a_dnsbl_group(
         assert "filterip=Upstream" not in resp.text, "the Upstream row must not link to IP-filtered alerts"
 
 
-def test_category_edit_offers_starlark_pre_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """Issue #4365: the IP list editor's pre-script picker offers the shipped Starlark
+def test_feed_edit_offers_starlark_pre_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """Issue #4365: the feed editor's pre-script picker offers the shipped Starlark
     (``.star``) AWS region scripts, and its help states the ``transform(text, family)``
     contract Core runs them by. Both needles are absent while the picker globs only
     ``.sh``/``.py``.
     """
-    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4"
+    path = "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
-    assert result.ok, f"category edit render oracle failed: {result.detail}"
+    assert result.ok, f"feed editor render oracle failed: {result.detail}"
     for needle in ('value="ip_pre_pfB_AWS_EU.star"', "transform(text, family)"):
-        assert needle in resp.text, f"IP list editor is missing the Starlark pre-script marker {needle!r}"
+        assert needle in resp.text, f"feed editor is missing the Starlark pre-script marker {needle!r}"
 
 
-def test_category_edit_offers_starlark_post_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """Issue #4365: the IP list editor's post-script help names how a post-script file is called and their
+def test_feed_edit_offers_starlark_post_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """Issue #4365: the feed editor's post-script help names how a post-script file is called and their
     ``transform(text, family)`` contract, and points at the Edit List Scripts tab that creates them.
     """
-    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4"
+    path = "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
-    assert result.ok, f"category edit render oracle failed: {result.detail}"
+    assert result.ok, f"feed editor render oracle failed: {result.detail}"
     for needle in ("<code>ip_post_</code>", "transform(text, family)", "Edit List Scripts"):
-        assert needle in resp.text, f"IP list editor is missing the Starlark post-script marker {needle!r}"
+        assert needle in resp.text, f"feed editor is missing the Starlark post-script marker {needle!r}"
 
 
 def test_dnsbl_idn_blocking_fields_render(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
@@ -2253,91 +2184,26 @@ def test_general_require_converter_scripts_renders_and_saves(
         helpers.config_restore_state(smoke_vm, cfg_path, prior)
 
 
-def test_feeds_custom_panel_heading_renders(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """The second Feeds panel — the one listing user-configured feeds that don't match the
-    predefined catalog — is headed "Custom Feeds", not the former "Unknown user defined Feeds".
-
-    The heading is the shared panel title (renders on every ?type sub-tab, outside the
-    row-rendering guard), so it is a stable render marker. This is a dedicated assertion rather
-    than an entry in PAGE_TABLE because the render oracle matches markers with ``any()``: adding
-    "Custom Feeds" to a tuple that already carries a present marker would pass on the old heading
-    too (coverage theater). Asserting the new string present AND the old string absent gives an
-    unambiguous fail-before / pass-after for the rename.
-    """
-    path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
-    resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
-    assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    body = resp.text
-    assert "CCT_IP" not in body, "Feeds page still offers the discontinued CCT_IP feed"
-    assert "Custom Feeds" in body, "Feeds page is missing the 'Custom Feeds' panel heading"
-    assert "Unknown user defined Feeds" not in body, (
-        "Feeds page still shows the old 'Unknown user defined Feeds' heading"
-    )
-
-
-def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
+def test_feeds_page_shows_the_own_feeds_apart_from_the_catalog(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """issue #5136: the Feeds tab names the pre-script a feed needs, and the form that adds it has it selected."""
-    script = "ip_pre_pfB_ProjectHoneyPot.star"
+    """The feeds of this firewall have their own table, and the catalog's offers no discontinued feed (#6119)."""
     path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    assert f"needs the Pre-process Script {script}." in resp.text
-
-    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=HoneyPot_IPs"
-    resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-process Script",))
-    assert result.ok, f"group editor render oracle failed: {result.detail}"
-    assert scrape_form_fields(resp.text).get("script_pre-0") == f"catalog:{script}"
+    assert resp.text.index("Your Feeds") < resp.text.index('id="pfb_feeds"') < resp.text.index('id="pfb_table"')
+    assert "CCT_IP" not in resp.text, "Feeds page still offers the discontinued CCT_IP feed"
 
 
-# Dual-marked ui_e2e because setup writes one config row; the module-level
-# ui_render marker keeps this live render regression in the Tier-A gate.
-@pytest.mark.ui_e2e
-def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
-    smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
-) -> None:  # noqa: ARG001
-    """A configured non-first SFS alternate renders it and every later alternate (#1702)."""
+def test_feed_that_needs_a_script_names_it(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """issue #5136: the Feeds tab names the pre-script that a feed of the catalog runs through."""
     path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
-    rowid = _free_rowid(smoke_vm, CFG_IPV4)
-    base = f"{CFG_IPV4}/{rowid}"
-    matched_url = catalog_feed("ipv4", "sfs_7d")["url"]
-    headers = ("SFS_7d", "SFS_30d", "SFS_90d", "SFS_180d", "SFS_365d")
-    try:
-        seed = helpers.php_eval(
-            smoke_vm,
-            f"config_set_path({helpers._php_str(f'{base}/aliasname')}, 'SFS');\n"
-            f"config_set_path({helpers._php_str(f'{base}/action')}, 'Deny_Both');\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/state')}, 'Enabled');\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/url')}, {helpers._php_str(matched_url)});\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/header')}, 'SFS_7d');\n"
-            "write_config('pfBlockerNG smoke #1702: seed non-first alternate');\n"
-            "echo 'OK';",
-        )
-        assert seed.returncode == 0 and "OK" in seed.stdout, (
-            f"failed to seed SFS alternate row: rc={seed.returncode}, stdout={seed.stdout!r}, stderr={seed.stderr!r}"
-        )
-        assert helpers.config_get(smoke_vm, f"{base}/row/0/url") == matched_url, (
-            "non-first alternate setup did not persist"
-        )
-
-        resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
-        assert result.ok, f"Feeds render oracle failed: {result.detail}"
-
-        markers = [f'value="alt_{header}"' for header in headers]
-        positions = [resp.text.find(marker) for marker in markers]
-        assert all(position >= 0 for position in positions), (
-            f"configured alternate and later rows did not all render: {dict(zip(headers, positions, strict=True))}"
-        )
-        assert positions == sorted(positions), (
-            f"alternate rows did not preserve source order: {dict(zip(headers, positions, strict=True))}"
-        )
-    finally:
-        _del_rowid(smoke_vm, CFG_IPV4, rowid)
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
+    assert result.ok, f"Feeds render oracle failed: {result.detail}"
+    row = row_containing(resp.text, f'href="{html.escape(catalog_feed("ipv4", "honeypot_ips")["url"])}"')
+    assert "uses the Pre-process Script ip_pre_pfB_ProjectHoneyPot.star." in row, row
 
 
 @pytest.mark.parametrize(
@@ -2353,16 +2219,17 @@ def test_feeds_tab_lists_qfeeds_under_its_group(
 ) -> None:
     """Each Feeds sub-tab offers its Q-Feeds row under the matrix group (issue #3595).
 
-    One row carries the group, the provider link, the registration link that issues
-    the API token, and the feed link with the catalog header.
+    One row carries the provider link, the registration link that issues the API
+    token, and the feed link with the catalog header.
     """
     feed = catalog_feed(ftype, feed_id)
     path = f"/pfblockerng/pfblockerng_feeds.php?type={ftype}"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     row = row_containing(resp.text, f'href="{html.escape(feed["url"])}"')
-    assert re.search(rf">\s*{re.escape(group)}\s*<", row), f"{header} row is not under {group}: {row}"
+    under = resp.text[: resp.text.index(row)].rpartition('<th colspan="2">')[2]
+    assert re.match(rf"{re.escape(group)}(&emsp;)?<", under), f"{header} row is not under {group}: {under[:200]}"
     assert f'href="{html.escape(feed["website"])}">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
     assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
         f"{header} row lacks the registration link: {row}"
@@ -2380,7 +2247,7 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     """
     path = "/pfblockerng/pfblockerng_feeds.php?type=dnsbl"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     # By its header: a new release of the feeds catalog can change an address
     assert "Abuse_ThreatFox" in resp.text, "Malicious2 group did not render"
@@ -3557,118 +3424,42 @@ def test_category_page_renders_reorder_wiring(
         assert not sortable_row, f'GeoIP rows must NOT carry class="sortable" (reorder disallowed, issue #1201): {path}'
 
 
-# ADR-63 Phase 4 (issue #1147): pfblockerng_category_edit.php's staged reorder
-# wiring is gated server-side on sort=='no-sort' -- a fresh (hermetic) box
-# always renders sort mode, so the wiring's ABSENCE there is a hermetic check;
-# its PRESENCE needs one seeded no-sort row (dual-marked ui_e2e, like the
-# maxmind_key never-leak test above -- it mutates config.xml as setup).
-_CATEGORY_EDIT_IPV4_PAGE = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4"
-_CATEGORY_EDIT_IPV6_PAGE = "/pfblockerng/pfblockerng_category_edit.php?type=ipv6"
-_CATEGORY_EDIT_DNSBL_PAGE = "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl"
-
-
-@pytest.mark.parametrize(
-    "path",
-    (
-        pytest.param(_CATEGORY_EDIT_IPV4_PAGE, id="ipv4"),
-        pytest.param(_CATEGORY_EDIT_IPV6_PAGE, id="ipv6"),
-        pytest.param(_CATEGORY_EDIT_DNSBL_PAGE, id="dnsbl"),
-    ),
-)
-def test_category_edit_flex_help_states_certificate_verification_disabled(
-    path: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+@pytest.mark.parametrize("gtype", ["ipv4", "ipv6", "dnsbl"])
+def test_feed_editor_flex_help_says_what_the_retry_leaves_out(
+    gtype: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001
-    """issue #2661: Flex help names what the TLS retry actually disables.
-
-    Given a category-edit Feeds page (IPv4, IPv6, or DNSBL — the State guideline
-    is shared across all three),
-    When GET,
-    Then the Guidelines infoblock says Flex retries with certificate verification
-    disabled, and the old 'Downgrade the SSL Connection' wording is gone.
-
-    Fail-before / pass-after: the new phrases are absent and the old sentence is
-    present on devel; the production edit inverts both.
-    """
+    """issue #2661: the help of Flex says that the retry checks no certificate, and what that means for the content."""
+    path = f"/pfblockerng/pfblockerng_feed_edit.php?type={gtype}"
     resp = webui.get(path)
-    body = resp.text
-    result = evaluate_render(path, resp.status_code, body, ("Override Default Schedule",))
-    assert result.ok, f"{path}: category-edit render oracle failed: {result.detail}"
-    assert "certificate verification disabled" in body, (
-        f"{path} is missing Flex help that certificate verification is disabled (issue #2661)"
-    )
-    assert "widened cipher list" in body, f"{path} is missing Flex help that the cipher list is widened (issue #2661)"
-    assert "Not Recommended" in body, f"{path} dropped the Flex 'Not Recommended' framing (issue #2661)"
-    assert "unauthenticated" in body, (
-        f"{path} is missing Flex help that the feed contents are then unauthenticated (issue #2661)"
-    )
-    assert "Downgrade the SSL Connection" not in body, (
-        f"{path} still uses the unspecific Flex 'Downgrade the SSL Connection' wording (issue #2661)"
-    )
+    result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
+    assert result.ok, f"{path}: feed editor render oracle failed: {result.detail}"
+    for text in ("retries without certificate verification after a TLS failure", "the content is then unauthenticated"):
+        assert text in resp.text, f"{path}: expected the help of Flex to say {text!r}, actual: it does not"
 
 
-@pytest.mark.parametrize(
-    "path",
-    (
-        pytest.param(_CATEGORY_EDIT_IPV4_PAGE, id="ipv4"),
-        pytest.param(_CATEGORY_EDIT_DNSBL_PAGE, id="dnsbl"),
-    ),
-)
-def test_category_edit_sort_mode_renders_no_reorder_wiring(
-    path: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
-) -> None:
-    """ADR-63 P4: a fresh (sort-mode, no seeded rows) category-edit page emits NO
-    staged-reorder wiring and NO retired Lmove/Xmove markup (issue #1147's old
-    mechanism, deleted this phase).
-
-    Hermetic -- a fresh box has no saved alias, so ``$rowdata[$rowid]['sort']``
-    is unset (never 'no-sort'), the branch this phase gates the wiring on.
-    """
-    resp = webui.get(path)
-    assert resp.status_code == 200, f"GET {path} -> HTTP {resp.status_code} (expected 200)"
-    body = resp.text
-    assert "pfb_reorder_init(" not in body, f"pfb_reorder_init( must not render in sort mode on {path}"
-    assert 'class="pfb-gutter"' not in body, f"pfb-gutter container class must not render in sort mode on {path}"
-    assert 'name="Lmove' not in body, f"retired Lmove markup found on {path}"
-    assert 'name="Xmove' not in body, f"retired Xmove markup found on {path}"
-
-
+# ADR-63 Phase 4 (issue #1147): the rows of a group can be moved only when its sort is manual, which a new group's is
+# not. Dual-marked ui_e2e because it stores a group.
 @pytest.mark.ui_e2e
-def test_category_edit_no_sort_mode_renders_reorder_wiring(
-    smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+@pytest.mark.parametrize("sort", ["sort", "no-sort"])
+def test_group_editor_moves_rows_only_when_the_sort_is_manual(
+    sort: str, smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001
-    """ADR-63 P4: a no-sort category-edit page emits the staged-reorder wiring +
-    the gutter container class, still with zero retired Lmove/Xmove markup.
-    """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
-    base = f"{CFG_DNSBL}/{rowid}"
+    group = {"aliasname": "pfbrenderns", "action": "unbound", "sort": sort}
     try:
         seed = helpers.php_eval(
             vm,
-            f"config_set_path({helpers._php_str(f'{base}/aliasname')}, 'pfbrenderns');\n"
-            f"config_set_path({helpers._php_str(f'{base}/action')}, 'unbound');\n"
-            f"config_set_path({helpers._php_str(f'{base}/sort')}, 'no-sort');\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/format')}, 'auto');\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/state')}, 'Disabled');\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/url')}, '');\n"
-            f"config_set_path({helpers._php_str(f'{base}/row/0/header')}, 'pfbrenderns0');\n"
-            "write_config('ADR-63 P4 smoke: seed no-sort render row');\n"
+            f"config_set_path('{CFG_DNSBL}/{rowid}', {helpers._php_kv_array(group)});\n"
+            "write_config('ADR-63 P4 smoke: seed a group');\n"
             "echo 'OK';",
         )
-        assert seed.returncode == 0 and "OK" in seed.stdout, (
-            f"failed to seed no-sort category row: rc={seed.returncode}, stdout={seed.stdout!r}, stderr={seed.stderr!r}"
-        )
-
+        assert seed.returncode == 0 and "OK" in seed.stdout, f"group not seeded: {seed.stdout!r} {seed.stderr!r}"
         path = f"/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid={rowid}"
         resp = webui.get(path)
-        assert resp.status_code == 200, f"GET {path} -> HTTP {resp.status_code} (expected 200)"
-        body = resp.text
-        assert "pfb_reorder_init('#sourcedefinitions .panel-body'" in body, (
-            f"pfb_reorder_init wiring missing in no-sort mode on {path}"
-        )
-        assert 'class="pfb-gutter"' in body, f"pfb-gutter container class missing in no-sort mode on {path}"
-        assert 'name="Lmove' not in body, f"retired Lmove markup found on {path}"
-        assert 'name="Xmove' not in body, f"retired Xmove markup found on {path}"
+        result = evaluate_render(path, resp.status_code, resp.text, ("Add an Entry",))
+        assert result.ok, f"{path}: group editor render oracle failed: {result.detail}"
+        assert ("pfb_reorder_init('#pfb_entries > tbody'" in resp.text) == (sort == "no-sort")
     finally:
         _del_rowid(vm, CFG_DNSBL, rowid)
 
@@ -3760,35 +3551,19 @@ def test_corrupt_group_actions_render_repairably(
             f"config_set_path({helpers._php_str(f'{dnsbl_base}/description')}, '');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_base}/action')}, "
             f"array('bogus' => {helpers._php_str(dns_corrupt_action)}));\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_base}/cron')}, 'Never');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_base}/logging')}, 'enabled');\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_base}/custom')}, base64_encode('bad.example'));\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_base}/row/0/format')}, 'auto');\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_base}/row/0/state')}, 'Disabled');\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_base}/row/0/url')}, '');\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_base}/row/0/header')}, 'pfbrepairdns0');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/aliasname')}, 'pfbvaliddns1346');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/description')}, '');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/action')}, 'unbound');\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/cron')}, 'Never');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/logging')}, 'enabled');\n"
-            f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/custom')}, base64_encode('valid.example'));\n"
             f"config_set_path({helpers._php_str(f'{ipv4_base}/aliasname')}, 'pfbrepairip');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_base}/description')}, '');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_base}/action')}, {helpers._php_str(ip_corrupt_action)});\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_base}/cron')}, 'Never');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_base}/aliaslog')}, 'enabled');\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_base}/custom')}, base64_encode('192.0.2.1'));\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_base}/row/0/format')}, 'auto');\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_base}/row/0/state')}, 'Disabled');\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_base}/row/0/url')}, '');\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_base}/row/0/header')}, 'pfbrepairip0');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_valid_base}/aliasname')}, 'pfbvalidip1346');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_valid_base}/description')}, '');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_valid_base}/action')}, 'Permit_Inbound');\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_valid_base}/cron')}, 'Never');\n"
             f"config_set_path({helpers._php_str(f'{ipv4_valid_base}/aliaslog')}, 'enabled');\n"
-            f"config_set_path({helpers._php_str(f'{ipv4_valid_base}/custom')}, base64_encode('192.0.2.200'));\n"
             f"$geoip = config_get_path({helpers._php_str(f'{geoip_root}/0')}, array());\n"
             "if (!is_array($geoip)) { $geoip = array(); }\n"
             "$geoip += array('countries4' => '', 'countries6' => '', 'aliaslog' => 'enabled', "
@@ -3923,13 +3698,13 @@ def test_corrupt_group_actions_render_repairably(
 
         path = f"/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid={effective_rowids['dnsbl']}"
         resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
+        result = evaluate_render(path, resp.status_code, resp.text, ("Add an Entry",))
         assert result.ok, f"Category Edit DNSBL corrupt-action render failed: {result.detail}"
         assert_disabled_selected(resp.text, path)
 
         path = f"/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid={effective_rowids['ipv4']}"
         resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
+        result = evaluate_render(path, resp.status_code, resp.text, ("Add an Entry",))
         assert result.ok, f"Category Edit IPv4 corrupt-action render failed: {result.detail}"
         assert "PermitBogus" not in resp.text, f"invalid persisted action leaked into repair form on {path}"
         assert_disabled_selected(resp.text, path)
@@ -4016,16 +3791,6 @@ def test_corrupt_group_actions_render_repairably(
                 restore_errors.append(f"{file_path}: verification failed: {exc!r}")
 
         assert not restore_errors, f"corrupt-action fixture restore failed: {restore_errors}"
-
-
-def test_wizard_schedule_producer_is_canonical() -> None:
-    """Issue #2316: the shipped wizard emits only canonical schedule fields."""
-    source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/wizards/pfblockerng_wizard.inc"
-    source = source_path.read_text(encoding="utf-8")
-
-    for schedule_field in ("schedule_override", "schedule_weekday", "schedule_hour", "schedule_minute"):
-        assert f"$add['{schedule_field}']" in source
-    assert "$add['dow']" not in source
 
 
 # The setup wizard's DNSBL step. Core wizard.php renders ONE step per GET, indexed by a 0-based `stepid` (verified
@@ -4878,6 +4643,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
         "/pfblockerng/pfblockerng_blacklist.php",
         "/pfblockerng/pfblockerng_category.php",
         "/pfblockerng/pfblockerng_category_edit.php",
+        "/pfblockerng/pfblockerng_feed_edit.php",
         "/pfblockerng/pfblockerng_threats.php",
         "/pfblockerng/pfblockerng_hooks.php",
         "/widgets/widgets/pfblockerng.widget.php",

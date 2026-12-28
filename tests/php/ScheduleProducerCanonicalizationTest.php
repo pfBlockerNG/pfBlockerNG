@@ -14,54 +14,38 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		'pfb_schedule_minute' => '30',
 	];
 
-	private static function sourceRegion(string $path, string $after, string $start, string $end): string
+	private array $priorPfb;
+
+	protected function setUp(): void
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . $path);
-		if ($source === FALSE) {
-			throw new RuntimeException("test bootstrap: failed to read {$path}");
-		}
-		$after_offset = strpos($source, $after);
-		$start_offset = $after_offset === FALSE ? FALSE : strpos($source, $start, $after_offset);
-		$end_offset = $start_offset === FALSE ? FALSE : strpos($source, $end, $start_offset);
-		if ($start_offset === FALSE || $end_offset === FALSE) {
-			throw new RuntimeException("test bootstrap: producer region not found in {$path}");
-		}
-		return substr($source, $start_offset, $end_offset - $start_offset);
+		$this->priorPfb = $GLOBALS['pfb'];
+		$GLOBALS['pfb']['feeds'] = sys_get_temp_dir() . '/pfb_easylist_' . bin2hex(random_bytes(8));
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['ipv4' => [], 'ipv6' => [], 'dnsbl' => ['EasyList' => ['description' => ['i18n' => 'e'], 'info' => [['i18n' => 'e']],
+			'action' => 'unbound', 'feeds' => [['header' => 'On', 'url' => 'https://on.example/'], ['header' => 'Off', 'url' => 'https://off.example/']]]]], ['en' => ['e' => 'E']]));
+	}
+
+	protected function tearDown(): void
+	{
+		unlink($GLOBALS['pfb']['feeds']);
+		$GLOBALS['pfb'] = $this->priorPfb;
 	}
 
 	private function easyListGroup(string $cron, mixed $dow, array $general = self::GENERAL): array
 	{
-		$add = [
-			'row' => [['header' => 'easy', 'url' => 'https://example.test/easy', 'state' => 'Enabled']],
-		];
-		$ex_easylists = [
-			'action' => 'unbound', 'cron' => $cron, 'dow' => $dow, 'logging' => 'enabled', 'order' => 'default',
-		];
-		$pfb_general_schedule = $general;
-		eval(self::sourceRegion(
-			'/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc',
-			'// Upgrade EasyList to new Format',
-			"\t\t\$add['action']",
-			"\n\n\t\t\$dnsblcfg"
-		));
-		return $add;
+		$migrated = pfb_easylist_group_migrate(['installedpackages/pfblockerng/config/0' => $general, 'installedpackages/pfblockerngdnsbl/config' => [],
+			'installedpackages/pfblockerngdnsbleasylist' => ['config' => [['row' => [['header' => 'On', 'state' => 'Enabled'], ['header' => 'Off', 'state' => 'Disabled']],
+				'action' => 'unbound', 'cron' => $cron, 'dow' => $dow, 'logging' => 'enabled', 'order' => 'default']]]]);
+		return $migrated['installedpackages/pfblockerngdnsbl/config'][0];
 	}
 
-	private function wizardGroup(string $key, array $general = self::GENERAL): array
+	/** The feeds are those of the catalog whose list was on (the former page once met only plain texts there), and without one there is no group. */
+	public function testTheEasyListUpgradeTakesTheSourcesFromTheCatalog(): void
 	{
-		$add = [
-			'row' => [['header' => 'wizard', 'url' => 'https://example.test/wizard', 'state' => 'Enabled']],
-		];
-		$alias = $key === 'pfblockerngdnsbl' ? 'ADs_Basic' : 'PRI1';
-		$info = ['description' => 'wizard fixture', 'feeds' => [['header' => 'wizard', 'url' => 'https://example.test/wizard']]];
-		$pfb_general_schedule = $general;
-		eval(self::sourceRegion(
-			'/src/usr/local/www/wizards/pfblockerng_wizard.inc',
-			'// Selected Alias/Groups to add to default installation',
-			"\t\t\tif (strpos(\$key, 'dnsbl') !== FALSE)",
-			"\n\t\t\t\$new_config[\$key]['config'][] = \$add;"
-		));
-		return $add;
+		$group = $this->easyListGroup('EveryDay', '1');
+		$this->assertSame(['EasyList', [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://on.example/', 'header' => 'On']]], [$group['aliasname'], $group['row']]);
+		$page = 'installedpackages/pfblockerngdnsbleasylist';
+		$this->assertNull(pfb_easylist_group_migrate([$page => [], 'installedpackages/pfblockerngdnsbl/config' => []]));
+		$this->assertSame([$page => NULL], pfb_easylist_group_migrate([$page => ['config' => [['row' => [['header' => 'Off', 'state' => 'Disabled']]]]]]));
 	}
 
 	private function schedule(array $group): array
@@ -101,24 +85,6 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		$this->assertArrayNotHasKey('dow', $invalid);
 	}
 
-	public function testWizardGroupsInheritDefaultWithCompleteCanonicalRecords(): void
-	{
-		$ipv4 = $this->wizardGroup('pfblockernglistsv4');
-		$dnsbl = $this->wizardGroup('pfblockerngdnsbl');
-		$expected = [
-			'schedule_override' => '', 'schedule_weekday' => '7',
-			'schedule_hour' => '2', 'schedule_minute' => '30',
-		];
-
-		$this->assertSame($expected, $this->schedule($ipv4));
-		$this->assertSame($expected, $this->schedule($dnsbl));
-		$this->assertArrayNotHasKey('dow', $ipv4);
-		$this->assertArrayNotHasKey('dow', $dnsbl);
-		$this->assertSame(['Deny_Outbound', '01hour'], [$ipv4['action'] ?? NULL, $ipv4['cron'] ?? NULL], 'the wizard IPv4 group schedules hourly');
-		$this->assertNotEmpty($ipv4['row'] ?? [], 'the wizard IPv4 group keeps its feed row');
-		$this->assertNotEmpty($dnsbl['row'] ?? [], 'the wizard DNSBL group keeps its feed row');
-	}
-
 	public function testProducerFallbacksCanonicalizeInvalidGeneralTokens(): void
 	{
 		$invalid = [
@@ -132,6 +98,5 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		];
 
 		$this->assertSame($expected, $this->schedule($this->easyListGroup('EveryDay', ['bad'], $invalid)));
-		$this->assertSame($expected, $this->schedule($this->wizardGroup('pfblockernglistsv4', $invalid)));
 	}
 }

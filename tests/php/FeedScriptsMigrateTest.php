@@ -76,17 +76,6 @@ final class FeedScriptsMigrateTest extends TestCase
 		$this->assertSame($want, pfb_feed_group_scripts($want), 'a second run changes nothing');
 	}
 
-	/** A group that arrives with its scripts on it (an older sender, a restored backup) opens with them on each feed: a save would lose them. */
-	public function testTheGroupPageOpensAnOldGroupWithItsScriptsOnTheFeeds(): void
-	{
-		$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_category_edit.php', '// Add empty row placeholder if no rows defined',
-			"// Issue #4983: the columns of a feed's credential set");
-		$page = pfb_test_page_eval($region, ['rowid' => 0, 'input_errors' => [], 'pfb_catalog_feeds' => [], 'rowdata' => [
-			['script_pre' => 'ip_pre_a.sh', 'sort' => 'no', 'row' => [['header' => 'A', 'state' => 'Enabled'], ['header' => 'B', 'state' => 'Enabled', 'script_pre' => '']]]]]);
-
-		$this->assertSame(['ip_pre_a.sh', ''], array_column($page['rowdata'][0]['row'], 'script_pre'));
-	}
-
 	/** A receiver of whole groups that has an older version reads a script on the group alone: the upgrade log of the sender says so. */
 	#[TestWith(['manual', 1])]
 	#[TestWith(['auto', 1])]

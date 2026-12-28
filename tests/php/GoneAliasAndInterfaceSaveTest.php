@@ -8,14 +8,12 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
 
-/** Issue #5979 -- a save does not clear, unseen, an Advanced In/Outbound alias or a cURL Interface that is gone. */
+/** Issue #5979 -- a save does not clear, unseen, an Advanced In/Outbound alias that is gone. */
 #[CoversFunction('pfb_adv_alias_field_errors')]
 final class GoneAliasAndInterfaceSaveTest extends TestCase
 {
-	private const GROUP = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 	/** The pages, and what follows the loop that checks the posted select fields. */
 	private const PAGES = [
-		self::GROUP                                           => "if (empty(\$_POST['aliasname']))",
 		'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php' => '// Validate Select field (array) options',
 		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc' => '// Validate Select field (array) options',
 	];
@@ -107,38 +105,13 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 
 	public function testOnlyThePrefixMakesAPfbAlias(): void
 	{
-		$this->assertSame([], self::save(self::GROUP, ['aliasports_in' => 'my_pfB_Ports']));
+		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', ['aliasports_in' => 'my_pfB_Ports']));
 	}
 
-	/** A crafted array is not a text for the form that shows it again. The other two pages make each alias a text first. */
+	/** A crafted array is not a text for the form that shows it again. The DNSBL page makes each alias a text first. */
 	public function testAnArrayIsNoAliasOnAGeoipPage(): void
 	{
 		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', ['aliasaddr_in' => ['Nets']]));
 		$this->assertSame('', $_POST['aliasaddr_in']);
-	}
-
-	/** @return array<string, array{string, array<string, string>, array<string, string>}> the stored interface, the options, and what a save makes of each posted one */
-	public static function interfaces(): array
-	{
-		$listed = ['' => 'Default', 'lo0' => 'Localhost', 'igb0' => 'WAN'];
-		return [
-			'an enabled interface' => ['igb0', $listed, ['igb0' => 'igb0', '' => '', 'igb7' => '']],
-			'none'                 => ['', $listed, ['' => '', 'igb7' => '']],
-			'one that is gone'     => ['igb1', $listed + ['igb1' => 'igb1 (not available)'], ['igb1' => 'igb1', '' => '', 'igb0' => 'igb0', 'igb7' => '']],
-		];
-	}
-
-	#[DataProvider('interfaces')]
-	public function testAGroupKeepsItsInterfaceThatIsGone(string $stored, array $offered, array $saves): void
-	{
-		$source = pfb_test_page_region(self::GROUP, '$options_srcint', "// Validate input fields\n");
-		$vars   = pfb_test_page_eval($source, ['src_interfaces' => ['igb0' => 'WAN', 'lo0' => 'Localhost'], 'pfb_script_row' => ['srcint' => $stored]]);
-
-		$this->assertEqualsCanonicalizing($offered, $vars['options_srcint']);
-		$this->assertSame('', array_key_first($vars['options_srcint']), 'Default comes first');
-		foreach ($saves as $posted => $saved) {
-			self::save(self::GROUP, ['srcint' => $posted], ['srcint' => $vars['options_srcint']]);
-			$this->assertSame($saved, $_POST['srcint']);
-		}
 	}
 }

@@ -182,7 +182,7 @@ function pfb_apply_settings(): array {
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 
-	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
+	$ip_types		= array( 'ipv4' => '_v4', 'ipv6' => '_v6');
 	$cont_types		= array( 'countries4' => '_v4', 'countries6' => '_v6');
 
 	#################################
@@ -219,8 +219,8 @@ function pfb_apply_settings(): array {
 	}
 
 	if (!$pfb['autorules']) {
-		foreach ($ip_types as $ip_type => $vtype) {
-			foreach(config_get_path("installedpackages/{$ip_type}/config", []) as $list) {
+		foreach ($ip_types as $gtype => $vtype) {
+			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $list) {
 				if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4')) {
 					continue;
 				}

@@ -20,7 +20,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // retryApplyDelay is how long after an Update's end the apply refused meanwhile starts: it replaces the ended Update's log and
@@ -65,7 +64,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), DownloadMissing: downloadMissing(stateDir, loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
+		ManifestMissing: manifestMissing(loop, st), DownloadMissing: downloadMissing(stateDir, loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
 		NoticeApply: applyDue(stateDir, st, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
@@ -143,31 +142,6 @@ func recordedLifecycle(st *settings.Store, req update.Request) update.Request {
 		req.Lifecycle, req.PkgOp = lifecycle, pkgOp
 	}
 	return req
-}
-
-// feedFailed is the scheduler's test of issue #4599 for a loop with a database folder (nil otherwise): an enabled feed of the
-// model has the fail marker its feed stage leaves after a failed download, <name>.fail, in its kind's folder: "original" for
-// IPv4 and IPv6 feeds, "dnsbl" for DNSBL feeds. The retry is scheduled work: the off switch holds it back.
-func feedFailed(loop *update.Loop, st *settings.Store) func(schedule.Model) bool {
-	if loop == nil || loop.DBDir == "" {
-		return nil
-	}
-	folders := map[string]string{"ipv4": "original", "ipv6": "original", "dnsbl": "dnsbl"}
-	return func(m schedule.Model) bool {
-		snap, err := st.Get([]string{"ingest"})
-		if err != nil || !snap.Initialized || snap.Projections[0].Value["scheduledWorkDisabled"] == true {
-			return false
-		}
-		for _, e := range m.Entries {
-			kind, name, _ := strings.Cut(e.ID, ":")
-			if folder, ok := folders[kind]; ok && e.Enabled && feedstage.ValidName(name) {
-				if _, err := os.Lstat(filepath.Join(loop.DBDir, folder, name+".fail")); err == nil {
-					return true
-				}
-			}
-		}
-		return false
-	}
 }
 
 // downloadMissing is the scheduler's test of issue #6116 for a loop with a database folder (nil otherwise): an Update downloads a feed whose

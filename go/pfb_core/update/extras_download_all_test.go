@@ -233,7 +233,7 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	if a, d := fx.published(t, "original", "A_v4.parsed.ip"), fx.published(t, "dnsbl", "D.parsed.ndjson"); a != "93.184.216.9" || !strings.Contains(d, "new.example") {
 		t.Errorf("the feed on Hold has %q and that of the list set to Never %q, want their new content", a, d)
 	}
-	open, err := ReadFailures(fx.state)
+	open, err := fx.failures()
 	if err != nil {
 		t.Fatal(err)
 	}

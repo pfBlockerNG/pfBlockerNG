@@ -216,87 +216,18 @@ if (isset($_GET) && isset($_GET['view']) || isset($_REQUEST) && isset($_REQUEST[
 // $clists is read later in contexts PHPStan can't prove are guarded; default it so it is
 // defined even when the (!$alert_summary) collection block below is skipped (empty = no lists).
 $clists = array();
+$pfb_source_notes = array();
 
-// Collect all Whitelist/Suppression/Permit/Exclusion customlists
+// Collect the Custom Sources of the Permit and DNSBL groups, and the Whitelist, Suppression and Exclusion lists
 if (!$alert_summary) {
 
-	foreach (array('ipwhitelist4' => 4, 'ipwhitelist6' => 6, 'dnsbl' => 'dnsbl') as $type => $vtype) {
-		$c_config = $clists[$type] = array();
-
-		if ($vtype == 'dnsbl') {
-			// foreign structure: pfblockerngdnsbl is a dynamic per-feed list section, not in registry
-			$c_config = config_get_path('installedpackages/pfblockerngdnsbl');
-		} else {
-			// foreign structure: pfblockernglistsv4/v6 are dynamic per-feed list sections, not in registry
-			$c_config = config_get_path("installedpackages/pfblockernglistsv{$vtype}");
-		}
-
-		if (isset($c_config) &&
-		    !empty($c_config['config'])) {
-
-			foreach ($c_config['config'] as $row => $data) {
-				$group_action = $data['action'] ?? NULL;
-				$group_type = $type == 'dnsbl' ? 'dnsbl' : 'ipv4';
-				if (pfb_group_action_valid($group_action, $group_type) &&
-				    (strpos($group_action, 'Permit') !== FALSE || $group_action == 'unbound')) {
-
-					if ($type == 'dnsbl') {
-						$lname = "DNSBL_{$data['aliasname']}";
-						// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
-						$clists[$type][$lname]['base64'] = config_get_path("installedpackages/pfblockerngdnsbl/config/{$row}/custom");
-						$clists[$type][$lname]['base64_idx'] = $row;
-
-						// issue #3288: the shared resolver every consumer reuses -- resolves
-						// Default live-inheritance / Override precedence / the legacy
-						// projection identically to the DNSBL settings and category pages.
-						$d_log = pfb_dnsbl_effective_logging(
-							// foreign structure: pfblockerngdnsbl/config/{row}/logging is a dynamic per-row key, not in registry
-							config_get_path("installedpackages/pfblockerngdnsbl/config/{$row}/logging"),
-							$pfb['dnsbl_global_log'],
-							$pfb['dnsbl_global_mode'],
-							$pfb['dnsbl_policy_legacy']
-						);
-
-						// issue #3291: the one mechanism -> DNSBL logging flag mapping shared with the manifest.
-						$d_type = pfb_dnsbl_mechanism_flag($d_log);
-						$clists[$type][$lname]['log'] = $d_type;
-					} else {
-						$lname = "pfB_{$data['aliasname']}_v{$vtype}";
-						// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
-						$clists[$type][$lname]['base64'] = config_get_path("installedpackages/pfblockernglistsv{$vtype}/config/{$row}/custom");
-						$clists[$type][$lname]['base64_idx'] = $row;
-					}
-					$clists[$type][$lname]['data']	= array();
-
-					$clists[$type]['options'][] = $lname;	// List of all Permit Aliases/DNSBL Customlists
-
-					// issue #1782: $idn=TRUE -- matches pfblockerng_apply.inc:1758's decode of
-					// this SAME per-row 'custom' field; a Unicode key here would never match
-					// a $domain derived from a punycode log field.
-					$decoded = pfb_text_area_decode($data['custom'], TRUE, TRUE, TRUE);
-					if (!empty($decoded)) {
-						foreach ($decoded as $line) {
-
-							// Create string (Domain and Comment if found)
-							if (isset($line[1])) {
-								$clists[$type][$lname]['data'][$line[0]] = "{$line[0]} {$line[1]}\r\n";
-							} else {
-								$line[0] = trim($line[0]);
-								$clists[$type][$lname]['data'][$line[0]] = "{$line[0]}\r\n";
-							}
-						}
-					}
-				}
-			}
-		}
+	foreach (array('ipwhitelist4' => 'ipv4', 'ipwhitelist6' => 'ipv6', 'dnsbl' => 'dnsbl') as $type => $gtype) {
+		$clists[$type] = pfb_custom_sources($gtype);
+		$pfb_source_notes += pfb_custom_source_notes($gtype, $clists[$type]);
 
 		// Add Default pfBlockerNG IP Whitelist
 		if (empty($clists[$type]['options'])) {
-			if ($type == 'dnsbl') {
-				$clists[$type]['options'][] = "Create new DNSBL Group";
-			} else {
-				$clists[$type]['options'][] = "Create new pfB_Whitelist_v{$vtype}";
-			}
+			$clists[$type]['options'][] = $gtype == 'dnsbl' ? "Create new DNSBL Group" : 'Create new pfB_Whitelist_' . substr($gtype, 2);
 		}
 	}
 
@@ -846,15 +777,15 @@ if (isset($_POST) && !empty($_POST)) {
 		exit;
 	}
 
-	// Add Domain to DNSBL Customlist
+	// Add Domain to a Custom Source of a DNSBL group
 	elseif (isset($_POST['dnsbl_add']) && !empty($_POST['dnsbl_add'])) {
 
 		$domain	= pfb_filter($_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_add');
-		$list	= pfb_filter($_POST['dnsbl_customlist'], PFB_FILTER_WORD, 'alerts dnsbl_add');
+		[$list, $source] = pfb_custom_source_posted($_POST['dnsbl_customlist'] ?? NULL);
 
-		// If Domain or customlist field is empty, exit.
-		if (empty($domain) || empty($list)) {
-			$savemsg = gettext('Cannot Add domain to DNSBL Group customlist - Domain name or customlist value missing');
+		// If Domain or DNSBL group field is empty, exit.
+		if (empty($domain) || !isset($clists['dnsbl'][$list]['group'])) {
+			$savemsg = gettext('Cannot add the domain to a DNSBL Group - Domain name or DNSBL Group missing');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -863,10 +794,10 @@ if (isset($_POST) && !empty($_POST)) {
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts dnsbl_add');
 		}
-		// Issue #37: adding a domain to a Custom_List is the user's "block this"
+		// Issue #37: adding a domain to a Custom Source is the user's "block this"
 		// intent. If the same domain sits in the DNSBL Whitelist, the two user stores
 		// would silently disagree -- the whitelist would keep it resolving
-		// despite the new Custom_List block. Newest action wins: strip it from
+		// despite the new block. Newest action wins: strip it from
 		// the whitelist so the block takes effect. (The dead file_put_contents into
 		// pfb_py_data/pfb_py_zone was removed: under ADR-06 the resolver builds the
 		// DNSBL structures from the manifest raws, never those legacy CSVs -- see
@@ -897,35 +828,29 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 			$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 			PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-			// issue #1872: this description is user-facing (Diagnostics > Config History),
-			// so it spells the field the way the UI does -- "Custom List", not the
-			// code-level "Custom_List".
-			$history[] = "Removed [ {$wl_base} ] from DNSBL Whitelist (added to Custom List)";
+			$history[] = "Removed [ {$wl_base} ] from DNSBL Whitelist (added to a Custom Source)";
 		}
 	
-		$savemsg = gettext(" Added domain [ {$domain} ] to the DNSBL Group [ $list ] customlist. You may need to flush your OS/Browser DNS Cache!");
-
 		// Save changes
-		if (!isset($clists['dnsbl'][$list]['data'][$domain])) {
-			$data = '';
-			if (isset($clists['dnsbl'][$list]) && is_array($clists['dnsbl'][$list]['data'])) {
-				foreach ($clists['dnsbl'][$list]['data'] as $line) {
-					$data .= "{$line}";
-				}
-			}
-
-			if (!empty($descr)) {
-				$data .= "{$domain} # {$descr}\r\n";
+		// Issue #6119: '.<domain>', '<domain>^' in a list of Adblock rules, is the domain with all its subdomains. A public suffix is blocked alone.
+		$suffix = $_POST['dnsbl_wildcard'] == 'true' && pfb_psl_is_public_suffix($domain) === TRUE;
+		$subtree = $_POST['dnsbl_wildcard'] == 'true' && !$suffix;
+		$entry = $subtree ? ".{$domain}" : $domain;
+		$held = array($entry, ".{$domain}", "{$domain}^");
+		if (array_intersect_key($clists['dnsbl'][$list]['data'], array_flip($held))) {
+			$savemsg = "Domain [ {$entry} ] already exists in DNSBL Group [ {$list} ]";
+		} else {
+			$added = pfb_custom_source_add('dnsbl', $clists['dnsbl'][$list]['group'], $source, empty($descr) ? $entry : "{$entry} # {$descr}");
+			if ($added === '') {
+				$savemsg = "Domain [ {$entry} ] was not added: DNSBL Group [ {$list} ] has several Custom Sources, and none of them was selected.";
+				[$history, $wl_removed] = array(array(), FALSE);	// nor does it leave the whitelist
 			} else {
-				$data .= "{$domain}\r\n";
+				$savemsg = "Added domain [ {$entry} ] to the Custom Source [ {$added} ] of DNSBL Group [ {$list} ]. You may need to flush your OS/Browser DNS Cache!";
+				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
 			}
-			$clists['dnsbl'][$list]['base64'] = pfb_text_area_encode($data);
-			// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
-			config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$list]['base64_idx']}/custom", $clists['dnsbl'][$list]['base64']);
-			$history[] = "Added [ {$domain} ] to DNSBL Group [ {$list} ] customlist";
-		}
-		else {
-			$savemsg = gettext("Domain [ {$domain} ] already exists in DNSBL Group [ $list ] customlist");
+			if ($suffix) {
+				$savemsg .= " Its subdomains are not blocked: [ {$domain} ] is in the Public Suffix List.";
+			}
 		}
 
 		// Issue #37: note the reverse-direction reconciliation in the UI message.
@@ -933,9 +858,9 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg .= gettext(' Removed [ ') . "{$wl_base}" . gettext(' ] from the DNSBL Whitelist.');
 		}
 
-		// Issue #4706: the Custom_List and the whitelist are settings; as their pages' saves do, the next Update applies them.
+		// Issue #4706: the Custom Source and the whitelist are settings; as their pages' saves do, the next Update applies them.
 		if ($history && pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE))) {
-			$savemsg = "Domain [ {$domain} ], DNSBL Group [ {$list} ] customlist:" . PFB_ALERTS_NOT_SAVED;
+			$savemsg = "Domain [ {$domain} ], DNSBL Group [ {$list} ]:" . PFB_ALERTS_NOT_SAVED;
 		} elseif ($history) {
 			pfb_alerts_setting_saved('pfb_core_call');
 			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
@@ -1145,41 +1070,19 @@ if (isset($_POST) && !empty($_POST)) {
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
 			// user's "stop blocking this" intent, so also strip it (its www. and, when
-			// wildcarded, leading-dot forms) from every user DNSBL Group Custom_List --
-			// the stores then agree at rest, not merely via query-time band precedence
-			// (the whitelist outranks a Custom_List). The dead 'grep -vF' of
-			// pfb_py_data/pfb_py_zone was removed: under ADR-06 the resolver builds the
-			// DNSBL structures from the manifest raws, never those legacy CSVs.
+			// wildcarded, the forms with all subdomains) from every Custom Source that a DNSBL group
+			// blocks with -- the stores then agree at rest, not merely via query-time band
+			// precedence (the whitelist outranks a group).
+			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", "{$domain}^") : array($domain, "www.{$domain}");
 			$cl_changed = array();
-			if (isset($clists['dnsbl']) && is_array($clists['dnsbl'])) {
-				$variants = array($domain, "www.{$domain}");
-				if ($wildcard) {
-					$variants[] = ".{$domain}";
+			foreach ($clists['dnsbl'] ?? array() as $linfo) {
+				if (isset($linfo['group'])) {	// not the 'options'
+					$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $linfo['group'], $variants));
 				}
-				foreach ($clists['dnsbl'] as $lname => $linfo) {
-					if (!is_array($linfo) || !isset($linfo['data']) || !is_array($linfo['data'])) {
-						continue;	// skip the 'options' helper key
-					}
-					foreach ($variants as $variant) {
-						if (isset($clists['dnsbl'][$lname]['data'][$variant])) {
-							unset($clists['dnsbl'][$lname]['data'][$variant]);
-							$cl_changed[$lname] = TRUE;
-						}
-					}
-				}
-			}
-			foreach (array_keys($cl_changed) as $lname) {
-				$data = '';
-				foreach ($clists['dnsbl'][$lname]['data'] as $line) {
-					$data .= "{$line}";
-				}
-				$clists['dnsbl'][$lname]['base64'] = pfb_text_area_encode($data);
-				// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
-				config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$lname]['base64_idx']}/custom", $clists['dnsbl'][$lname]['base64']);
-				$history[] = "Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)";
 			}
 			if (!empty($cl_changed)) {
-				$savemsg .= gettext(' Also removed from DNSBL Group customlist(s): ') . implode(', ', array_keys($cl_changed)) . '.';
+				$history[] = "Removed [ {$domain} ] from Custom Source [ " . implode(' ], [ ', $cl_changed) . ' ] (whitelisted)';
+				$savemsg .= gettext(' Also removed from Custom Source(s): ') . implode(', ', $cl_changed) . '.';
 			}
 		}
 
@@ -1436,29 +1339,21 @@ if (isset($_POST) && !empty($_POST)) {
 				$type	= "IPv{$vtype} Permit {$table_2}";
 				$ix	= ip_explode(trim($entry, "'"));	// Explode IP into evaluation strings
 
-				if (isset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]])) {
-					unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
-
-					$data = '';
-					foreach ($clists['ipwhitelist' . $vtype][$table_2]['data'] as $line) {
-						$data .= "{$line}";
-					}
-
-					$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
-					// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
-					config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
-					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+				$group	= $clists['ipwhitelist' . $vtype][$table_2]['group'] ?? NULL;
+				$changed = $group === NULL ? array() : pfb_custom_source_remove("ipv{$vtype}", $group, array($ix[0]));
+				if ($changed !== array()) {
+					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type}", FALSE))) {
 						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
-						$savemsg = "The IP [ {$entry} ] was not deleted from the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NOT_SAVED;
+						$savemsg = "The IP [ {$entry} ] was not deleted from the [ {$table} ] Permit Alias." . PFB_ALERTS_NOT_SAVED;
 						break;
 					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
-					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NEXT_UPDATE;
+					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias, Custom Source(s): " . implode(', ', $changed) . '.' . PFB_ALERTS_NEXT_UPDATE;
 				}
 				else {
 					$pfb_found = FALSE;
-					$savemsg = "IP: [ {$entry} ] was not found in {$type} customlist!";
+					$savemsg = "IP: [ {$entry} ] was not found in {$type}!";
 				}
 				break;
 			default:
@@ -1553,7 +1448,7 @@ if (isset($_POST) && !empty($_POST)) {
 	elseif (isset($_POST['ip_white']) && $_POST['ip_white'] == 'true') {
 
 		$ip	= pfb_filter($_POST['ip'], PFB_FILTER_IP, 'alerts ip_white');
-		$table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts ip_white');
+		[$table, $source] = pfb_custom_source_posted($_POST['table'] ?? NULL);
 
 		$vtype = '6';
 		if (strpos($table, '_v4') !== FALSE) {
@@ -1575,11 +1470,11 @@ if (isset($_POST) && !empty($_POST)) {
 		// Create new IP Whitelist Alias
 		if (str_starts_with($table, 'NEW_')) {
 			$table = substr($table, 4);
-			header("Location: /pfblockerng/pfblockerng_category_edit.php?type=ipv{$vtype}&act=addgroup&atype=Whitelist|{$ip}|{$descr}#Customlist");
+			header("Location: /pfblockerng/pfblockerng_category_edit.php?type=ipv{$vtype}&act=addgroup&atype=" . urlencode("Whitelist|{$ip}|{$descr}"));
 			exit;
 		}
 
-		$result = pfb_alerts_ip_action('ip_white', $ip, $table, $descr, $clists, 'pfb_core_call');
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, $descr, $clists, 'pfb_core_call', 0, $source);
 		if ($result['redirect']) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($result['savemsg']));
 			exit;
@@ -2403,7 +2298,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. "IP Aliasname:&emsp;[ {$h_type} ]\n\n"
 			. "Whitelisting Options:\n\n"
 			. "1) Suppress the IP.\n"
-			. "2) Whitelist the IP to an existing 'Permit' Alias customlist.\n\n"
+			. "2) Whitelist the IP to an existing 'Permit' Alias.\n\n"
 			. "Click 'OK' to continue";
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $id_ops . $permit_option
 			. '" title="' . $supp_txt . '"></i>';
@@ -3256,11 +3151,10 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$eval_ip = $eval_new;
 	}
 
-	// The list that holds the IP is a group's own Custom List, <group>_custom_v4 or _v6: no Unlock covers its entries, and a
-	// Suppression only those that Enable Domain/AS resolved, which the row does not tell (issues #4718 and #5516). A feed named so counts only when that group exists too.
+	// The list that holds the IP is a Custom Source: no Unlock covers its entries, and a Suppression only those that a domain name
+	// resolved to, which the row does not tell (issues #4718 and #5516).
 	// Core says it of a /24 of Reputation, which can be in that list while the row names another feed (issue #5134).
-	$custom_list = $attribution['custom'] ?? preg_match('/^(\w+)_custom(_v[46])$/', (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
-		&& is_file("{$pfb['aliasdir']}/pfB_{$cl[1]}{$cl[2]}.txt");
+	$custom_list = $attribution['custom'] ?? in_array(!empty($feed_new) ? $feed_new : $fields[15], pfb_custom_source_lists("ipv{$vtype}"), TRUE);
 
 	// HTML-encoded copies of the IP/alias tokens that get folded into the icon
 	// id/title/href markup below (the raw values stay for lookup paths).
@@ -3272,7 +3166,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			$h_host . '" title="Click for Threat source IP Lookup for [ ' . $h_host . ' ]"></a>';
 
 	// Suppression Icon -- any family, any mask (ADR-53 follow-up, issue #422).
-	// GeoIP rows stay excluded (maintainer constraint). A Custom List row offers
+	// GeoIP rows stay excluded (maintainer constraint). A Custom Source row offers
 	// only to remove the IP from a list that already holds it (issue #4718).
 	$supp_ip = $unlock_ip = '&nbsp;&nbsp;&nbsp;';
 	if ($crowdsec) {
@@ -3315,7 +3209,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 						. "Whitelisting Options:\n\n"
 						. "1) Suppress the IP. The next Update removes the IP from the table\n"
 						. "&emsp;and keeps it suppressed until it's removed from the customlist\n\n"
-						. "2) Whitelist the IP to an existing 'Permit' Alias customlist, which the next Update applies. Ensure that this\n"
+						. "2) Whitelist the IP to an existing 'Permit' Alias, which the next Update applies. Ensure that this\n"
 						. "&emsp;Permit Alias/Rule is above the Block/Reject rules (Rule Order option)\n\n"
 						. "&emsp;If no 'Whitelist' is found, a default 'Whitelist' will be created.\n"
 						. "&emsp;A forced IP reload is required to add the associated Firewall Permit Rule: use 'Run Now' on 'Update' with 'Run Scope' set to 'IP' and 'Force parse' enabled.\n\n"
@@ -3346,10 +3240,10 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// that same exact host (Core holds each unlock under the posted host,
 	// issue #1508). An unlock covers every Deny table and its own (issue
 	// #4716): a host unlocked from another Native table alone still shows the
-	// Unlock icon here. A Custom List row has none (issue #4718).
+	// Unlock icon here. A Custom Source row has none (issue #4718).
 	if ($rtype == 'Block' && !$pfb_geoip && $of_a_list && !$custom_list) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
-			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom List entries keep blocking the IP.\n"
+			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom Source entries keep blocking the IP.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
 		if (!in_array($table, $ip_unlock[$host] ?? [], TRUE)) {
@@ -5224,9 +5118,10 @@ function add_description(mode) {
 
 function select_whitelist(mode, permit_list) {
 
+	var notes = <?=json_encode((object) $pfb_source_notes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
 	var buttons = {};
 	$.each(permit_list, function(index, val) {
-		buttons[index + ') ' + val] = function() {
+		buttons[index + ') ' + val.replace(/:\+$/, '') + (notes[val] ? ' ' + notes[val] : '')] = function() {
 								// Rename 'Create new IP Whitelist'
 								if (val.indexOf("Create new") >= 0) {
 									val = val.replace('Create new ', 'NEW_');
@@ -5246,8 +5141,8 @@ function select_whitelist(mode, permit_list) {
 		s_title = 'Whitelist';
 		d_title = 'Select a Permit IP alias:';
 	} else {
-		s_title = 'DNSBL group Custom List';
-		d_title = 'Select the DNSBL group whose Custom List receives this domain:';
+		s_title = 'DNSBL group';
+		d_title = 'Select the DNSBL group whose Custom Source receives this domain:';
 	}
 
 	$('<div></div>').appendTo('body')

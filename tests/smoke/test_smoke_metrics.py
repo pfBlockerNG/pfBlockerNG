@@ -585,10 +585,10 @@ def _epochs(vm: SmokeVM) -> dict[tuple[str, str], str]:
 def _group_action(vm: SmokeVM, alias: str, action: str) -> None:
     _php_ok(
         vm,
-        f"$lists = config_get_path({h._php_str(h.CFG_DNSBL_LISTS)}, array());"
+        f"$lists = config_get_path({h._php_str(h.CFG_DNSBL_GROUPS)}, array());"
         f"foreach ($lists as &$list) {{ if ($list['aliasname'] === {h._php_str(alias)}) {{"
         f"$list['action'] = {h._php_str(action)}; }} }} unset($list);"
-        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, $lists);"
+        f"config_set_path({h._php_str(h.CFG_DNSBL_GROUPS)}, $lists);"
         "write_config('pfBlockerNG smoke: metric group enabled state');",
         "set group action",
     )
@@ -635,7 +635,13 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
     ]
     state_path = f"/var/tmp/{aliases[0]}-metrics-state.json"
     paths = ", ".join(
-        h._php_str(path) for path in (h.CFG_DNSBL_LISTS, h.CFG_DNSBL_SETTINGS, f"{h.CFG_GLOBAL}/pfb_metrics_export")
+        h._php_str(path)
+        for path in (
+            h.CFG_DNSBL_GROUPS,
+            h.CFG_DNSBL_FEEDS,
+            h.CFG_DNSBL_SETTINGS,
+            f"{h.CFG_GLOBAL}/pfb_metrics_export",
+        )
     )
     _php_ok(
         vm,
@@ -1003,7 +1009,8 @@ def _save_client_privacy(vm: SmokeVM, gui: WebUI, on: bool, *, refused: bool = F
 
 
 def _snapshot_endpoint_metric_config(vm: SmokeVM, state_path: str) -> None:
-    paths = ", ".join(h._php_str(path) for path in (h.CFG_DNSBL_LISTS, h.CFG_DNSBL_SETTINGS, h.CFG_GLOBAL))
+    sections = (h.CFG_DNSBL_GROUPS, h.CFG_DNSBL_FEEDS, h.CFG_DNSBL_SETTINGS, h.CFG_GLOBAL)
+    paths = ", ".join(h._php_str(path) for path in sections)
     _php_ok(
         vm,
         "$state = array();"

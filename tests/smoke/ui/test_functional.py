@@ -2432,7 +2432,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         assert sentinel_after == (False, ""), f"Finish kept the old pfBlockerNG section: {sentinel_after!r}"
         enable = helpers.config_get_state(vm, "installedpackages/pfblockerng/config/0/enable_cb")
         assert enable == (True, "on"), f"the wizard's defaults are not in config.xml: enable_cb {enable!r}"
-        group = helpers.config_get_state(vm, "installedpackages/pfblockerngdnsbl/config/0/aliasname")
+        group = helpers.config_get_state(vm, f"{helpers.CFG_DNSBL_GROUPS}/0/aliasname")
         assert group == (True, "ADs_Basic"), f"the wizard's default DNSBL group is not in config.xml: {group!r}"
         dns = helpers.config_get_state(vm, helpers.dns_config_path("pfb_dns"))
         assert dns == (True, "on"), (

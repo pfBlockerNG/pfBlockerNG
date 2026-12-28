@@ -8,12 +8,11 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
 
-/** Issue #5748 -- the pickers of the Hooks page and of the group editor select the credential sets that a row stores and no other; and what `pfb_name_select()` gives every picker. */
+/** Issue #5748 -- the picker of the Hooks page selects the credential sets that a row stores and no other; and what `pfb_name_select()` gives every picker. */
 #[CoversFunction('pfb_name_select')]
 final class CredentialSetPickerTest extends TestCase
 {
 	private const HOOKS = 'src/usr/local/www/pfblockerng/pfblockerng_hooks.php';
-	private const GROUP = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 
 	private array $priorConfig;
 
@@ -53,42 +52,6 @@ final class CredentialSetPickerTest extends TestCase
 		$scope = pfb_test_page_eval(pfb_test_page_statement(self::HOOKS, '/\$credentials = /'),
 			['row' => $row, 'r_id' => 0] + $scope);
 		$this->assertPicker('hook_credentials-0[]', $want, ['1', '01', '10', '1e1', 'telegram'], (string) $scope['credentials']);
-	}
-
-	/** @return array<string, array{0: string}> the stored set of a feed */
-	public static function feedRows(): array
-	{
-		return ['none' => [''], 'a name' => ['telegram'], 'a number' => ['1'], 'an equal number' => ['01'],
-			'an equal number, exponent' => ['1e1'], 'a set this firewall lacks' => ['001']];
-	}
-
-	/** config.xml edited by hand: an element with children reads as an array. */
-	public function testAFeedWhoseStoredSetIsNotATextSelectsNone(): void
-	{
-		$this->assertFeedPicker(['item' => ['1']], '');
-	}
-
-	#[DataProvider('feedRows')]
-	public function testAFeedRowSelectsTheSetItStoresAlone(string $stored): void
-	{
-		$this->assertFeedPicker($stored, $stored);
-	}
-
-	private function assertFeedPicker(mixed $stored, string $want): void
-	{
-		$row = ['credential' => $stored];
-		$group = new class {
-			public ?object $input = NULL;
-			public function add(object $input): object
-			{
-				return $this->input = $input;
-			}
-		};
-		$scope = pfb_test_page_eval(pfb_test_page_region(self::GROUP, "\$pfb_credential_options = array('' =>", '$pfb_show_credentials = '),
-			['rowdata' => [['row' => [$row]]], 'rowid' => 0]);
-		pfb_test_page_eval(pfb_test_page_statement(self::GROUP, '/\$group->add\([^;]*?\'credential-\' \. \$r_id/'),
-			['row' => $row, 'r_id' => 0, 'group' => $group] + $scope);
-		$this->assertPicker('credential-0', [$want], ['', '1', '01', '10', '1e1', 'telegram'], (string) $group->input);
 	}
 
 	/** pfSense shows the title as the label of the picker's row. */

@@ -58,31 +58,25 @@ def _feed_log_count(vm: SmokeVM, header: str, phrase: str, *, timeout: float = 3
         return 0
 
 
-def _set_dnsbl_row_state(vm: SmokeVM, header: str, state: str, *, timeout: float = 30.0) -> None:
-    """Flip one DNSBL row's ``state`` field in-place, post-:func:`h.inject`.
+def _set_dnsbl_feed_state(vm: SmokeVM, name: str, state: str, *, timeout: float = 30.0) -> None:
+    """Set the ``state`` of one stored DNSBL feed in-place, post-:func:`h.inject`.
 
-    ``DnsblCase`` rows are always emitted 'Enabled' (helpers.py:2307/2484) — no per-row state
-    override exists on the dataclass. This reaches into the already-written config for
-    the one test that needs a 'Hold' row, rather than widening ``DnsblCase`` for it.
+    ``DnsblCase`` feeds are always 'Enabled' — no per-feed state override exists on the dataclass. This reaches into
+    the already-written config for the one test that needs a 'Hold' feed, rather than widening ``DnsblCase`` for it.
     """
     snippet = (
-        f"$lists = config_get_path({h._php_str(h.CFG_DNSBL_LISTS)}, array());\n"  # noqa: SLF001
-        "foreach ($lists as $li => $l) {\n"
-        "    if (!isset($l['row'])) { continue; }\n"
-        "    foreach ($l['row'] as $ri => $r) {\n"
-        f"        if (($r['header'] ?? '') === {h._php_str(header)}) {{\n"  # noqa: SLF001
-        f"            $lists[$li]['row'][$ri]['state'] = {h._php_str(state)};\n"  # noqa: SLF001
-        "        }\n"
-        "    }\n"
-        "}\n"
-        f"config_set_path({h._php_str(h.CFG_DNSBL_LISTS)}, $lists);\n"  # noqa: SLF001
-        "write_config('pfBlockerNG smoke #1083: DNSBL row state override');\n"
+        f"$feeds = config_get_path({h._php_str(h.CFG_DNSBL_FEEDS)}, array());\n"  # noqa: SLF001
+        f"$n = array_search({h._php_str(name)}, array_column($feeds, 'name'), TRUE);\n"  # noqa: SLF001
+        "if ($n === FALSE) { throw new RuntimeException('no such feed'); }\n"
+        f"$feeds[$n]['state'] = {h._php_str(state)};\n"  # noqa: SLF001
+        f"config_set_path({h._php_str(h.CFG_DNSBL_FEEDS)}, $feeds);\n"  # noqa: SLF001
+        "write_config('pfBlockerNG smoke #1083: DNSBL feed state override');\n"
         "echo 'OK';"
     )
     res = h.php_eval(vm, snippet, timeout=timeout)
     if res.returncode != 0 or "OK" not in res.stdout:
         raise RuntimeError(
-            f"_set_dnsbl_row_state({header!r}, {state!r}) failed: rc={res.returncode} {res.stderr!r} {res.stdout!r}"
+            f"_set_dnsbl_feed_state({name!r}, {state!r}) failed: rc={res.returncode} {res.stderr!r} {res.stdout!r}"
         )
 
 
@@ -175,7 +169,7 @@ def test_adr62_abp_full_shape_set_no_marker(deployed_vm: SmokeVM, client_vm: Smo
         )
         assert not h.is_null_ip(ans_elem), f"{elem} wrongly null-blocked by an element-hiding line: {ans_elem}"
 
-        marker = f"{h.PFB_COREDBDIR}/dnsbl/{header}.abp"
+        marker = f"{h.PFB_COREDBDIR}/dnsbl/{h.feed_stem(deployed_vm, 'dnsbl', header)}.abp"
         marker_check = deployed_vm.ssh("/bin/test", "-e", marker)
         assert marker_check.returncode != 0, (
             f"'.abp' marker file {marker} exists on-box — the marker mechanism is retired (ADR-62 Decision 5), "

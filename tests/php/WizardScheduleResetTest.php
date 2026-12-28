@@ -38,7 +38,8 @@ final class WizardScheduleResetTest extends TestCase
 		try {
 			$GLOBALS['config'] = ['installedpackages' => [
 				'pfblockerng' => ['config' => [$expected]],
-				'pfblockernglistsv4' => ['config' => [['aliasname' => 'removed']]],
+				'pfblockernggroupsv4' => ['config' => [['aliasname' => 'removed']]],
+				'pfblockerngfeedsv4' => ['config' => [['name' => 'removed']]],
 			]];
 			eval(substr($source, $capture, $remove + strlen("\n\tpfb_remove_config_settings();") - $capture));
 

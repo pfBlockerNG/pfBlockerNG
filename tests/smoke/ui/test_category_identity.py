@@ -26,10 +26,9 @@ from .test_category_edit import (
     _del_rowid,
     _dnsbl_payload,
     _free_rowid,
-    _loaded_name,
     _post_form,
 )
-from .webui import extract_csrf_token
+from .webui import extract_csrf_token, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -37,7 +36,12 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_e2e
 
 CHANGED_REFUSAL = "The group was not deleted: it was changed by another save."
-SAVE_CHANGED_REFUSAL = "this group was changed by another save, so these settings were not saved"
+SAVE_CHANGED_REFUSAL = "This group was changed by another save, so these settings were not saved"
+
+
+def _loaded_name(body: str) -> str:
+    """The name of the group that the form was loaded for."""
+    return str(scrape_form_fields(body)["aliasname_loaded"])
 
 
 def test_group_delete_refuses_a_name_that_is_not_the_group_at_the_row(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
@@ -213,7 +217,7 @@ def test_group_edit_form_carries_the_stored_name_as_its_loaded_name(
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
-    row = {"aliasname": name, "description": "smoke loaded name", "action": "unbound", "cron": "Never"}
+    row = {"aliasname": name, "description": "smoke loaded name", "action": "unbound"}
     snippet = (
         f"config_set_path({helpers._php_str(f'{CFG_DNSBL}/{rowid}')}, {helpers._php_kv_array(row)});\n"
         "write_config('pfBlockerNG smoke: seed DNSBL group');\n"
@@ -271,7 +275,8 @@ def test_group_save_without_a_loaded_name_is_refused_and_its_form_shows_none(
 
     Given: group B stored at a row, and a save posted for that row by a page rendered before the field existed
     When:  it is refused, and the form it answers with is saved again as rendered
-    Then:  the answer carries no loaded name (not B's), the second Save is refused as well, and B is as it was
+    Then:  the answer carries no loaded name (not B's), so the second Save is one of a new group, refused for
+           B's name, and B is as it was
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
@@ -293,7 +298,7 @@ def test_group_save_without_a_loaded_name_is_refused_and_its_form_shows_none(
         _post_form(
             webui,
             _dnsbl_payload(rowid, name, description="must not save either", aliasname_loaded=_loaded_name(first.text)),
-            expect_rejection=SAVE_CHANGED_REFUSAL,
+            expect_rejection=f"The name {name} is already used by another group of this type.",
         )
         assert helpers.config_get(vm, f"{path}/description") == "stored", "a refused save must change nothing"
     finally:

@@ -845,7 +845,11 @@ func TestSuffixPolicyWithPrivateRecognitionOff(t *testing.T) {
 		{"private honor is not demoted while icann arms the gate", "honor", "apex", "", "zone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := bld2371Build(t, []string{"github.io"}, bld2371Options{privatePolicy: tc.private, icannPolicy: tc.icann, provenance: tc.provenance, privateOff: true})
+			line := "github.io"
+			if tc.provenance == "user" {
+				line = ".github.io"
+			}
+			result := bld2371Build(t, []string{line}, bld2371Options{privatePolicy: tc.private, icannPolicy: tc.icann, provenance: tc.provenance, privateOff: true})
 			entry, isZone := bldBlock(result, "github.io")
 			row := bldRejectRow(result, "FEED", "GRP")
 			switch tc.want {
@@ -934,6 +938,8 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 	strict := bld2371Options{privatePolicy: "ignore", icannPolicy: "ignore"}
 	permit, user := strict, strict
 	permit.mode, user.provenance = "permit", "user"
+	both := user
+	both.mode = "permit"
 	for _, tc := range []struct {
 		line, below string
 		opts        bld2371Options
@@ -943,6 +949,7 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 		{"example.com", "a.example.com", permit},
 		{"mysite.github.io", "a.mysite.github.io", permit},
 		{"@@||github.io^", "one.github.io", user},
+		{".github.io", "one.github.io", both},
 	} {
 		result := bld2371Build(t, []string{tc.line}, tc.opts)
 		if !whitelisted(tc.below, result.whiteDB) || len(result.rejects) != 0 {
@@ -955,6 +962,13 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 	cfg.userWhitelist = []string{".github.io"}
 	if result := bldMustBuild(t, []manifestFeed{bldFeed("feed.raw", "FEED", "GRP")}, cfg, bldReader("@@||github.io^")); whitelistLookupBand("one.github.io", result.whiteDB) != PRIO_USER_ALLOW {
 		t.Errorf("the narrowed allow of a feed narrowed the DNSBL Whitelist: %v", result.whiteDB)
+	}
+	// an exact entry of the DNSBL Whitelist does not narrow a Custom Source on Permit, which covers the names below too
+	custom := bldFeed("feed.raw", "FEED", "GRP")
+	custom.mode, custom.provenance = "permit", "user"
+	cfg.userWhitelist = []string{"example.com"}
+	if result := bldMustBuild(t, []manifestFeed{custom}, cfg, bldReader(".example.com")); whitelistLookupBand("a.example.com", result.whiteDB) != PRIO_USER_ALLOW {
+		t.Errorf("a Custom Source on Permit beside the same exact Whitelist entry: %v", result.whiteDB)
 	}
 	if result := bld2371Build(t, []string{`/(a|b)\.github\.io$/`, `@@/(a|b)\.github\.io$/`}, strict); result.regexDB.len() != 1 || result.allowRegexDB.len() != 1 {
 		t.Errorf("%d block and %d allow patterns, want one each", result.regexDB.len(), result.allowRegexDB.len())

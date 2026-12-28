@@ -12,8 +12,9 @@ func TestAManualUpdateAfterAReceiveCarriesItsTokenAndBuildsItsGroup(t *testing.T
 	holdQuarters(t) // no quarter hour fires: only the manual Update runs
 	f := newFakeUpdate(t)
 	f.release()
-	adapter := newFakeAdapter(t, `{"version":1,"revision":6,"settings":{"feeds/ipv4":{"groups":[{"name":"Beta","action":"Deny_Inbound",`+
-		`"updateFrequency":"Never","feeds":[{"header":"Feed2","state":"enabled","url":"https://example.org/Feed2.txt"}]}]}},`+
+	adapter := newFakeAdapter(t, `{"version":1,"revision":6,"settings":{"feeds/ipv4":{"feeds":[`+
+		feedJSON("Feed2", `"url":"https://example.org/Feed2.txt"`)+`],`+
+		`"groups":[{"name":"Beta","action":"Deny_Inbound","entries":[`+entryJSON("Feed2")+`]}]}},`+
 		`"platform":{"pendingToken":"rx1","pendingApply":true}}`)
 	flags, _ := loopFlags(t)
 	c := startCore(t, scratchDir(t), append([]string{"--update-cmd", f.path, "--update-loop", "--settings-backend-cmd", adapter.path}, flags...)...)

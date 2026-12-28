@@ -404,12 +404,6 @@ function pfb_ip_suppression_enabled(mixed $stored): bool
 	return pfb_cfg_toggle_read($stored) === PfbToggle::On;
 }
 
-/** Keep list-editor mounting independent from the row-reorder mode. */
-function pfb_editor_mount_lists_for_sort(array $fields, string $sort, bool $enabled): string
-{
-	return pfb_editor_mount_lists($fields, $enabled);
-}
-
 /**
  * A picker of names with only $chosen selected (issues #5748 and #5806). pfSense's Form_Select compares loosely, so the names `1` and
  * `01` are one value to it: each name carries a prefix while it compares, and the page gets the names as they are.
@@ -713,7 +707,7 @@ function pfb_category_script_help(string $listPrefix): array
 		<dd>Script that runs after the feed is parsed, for example to report on it. Default: none. It cannot add or remove entries: it gets a copy of the downloaded feed, which is discarded afterwards.'
 			. $languages('post', 'gets the text of that copy and returns its rows', 'runs on that copy') . '</dd>
 	<dt>Scripts:</dt>
-		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too. The choices show once there is a script for this type of list. No script runs on the <strong>Custom List</strong>.</dd>',
+		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too.</dd>',
 		'warning' => $listPrefix === 'dnsbl' ? '<p><span class="text-danger"><strong>Warning:</strong></span> A pre-process script must not remove lines with IP addresses or Adblock rules: '
 			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>' : '',
 	];
@@ -806,14 +800,6 @@ function pfb_general_toggle_label(): string
 function pfb_general_toggle_help(): string
 {
 	return pfb_editor_toggle_help();
-}
-
-function pfb_category_editor_render(bool $enabled, string $sort): array
-{
-	return [
-		'asset' => pfb_editor_asset('cm-regex.min.js', $enabled),
-		'mount' => pfb_editor_mount_lists_for_sort(['custom'], $sort, $enabled),
-	];
 }
 
 function pfb_category_edit_js_asset_render(string $path = '/usr/local/www/pfblockerng/pfBlockerNG.js'): string
@@ -969,6 +955,9 @@ function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 // current canonical string; write(read(v)) == v for every canonical value.
 // Tests: tests/php/CfgGatewayTest.php (round-trip, default, inventory).
 // ---------------------------------------------------------------------------
+
+/** The sections of the stored groups, by type (issue #6119); here because pfSense's alias page loads this file alone. */
+const PFB_GROUPS_SECTIONS = ['ipv4' => 'pfblockernggroupsv4', 'ipv6' => 'pfblockernggroupsv6', 'dnsbl' => 'pfblockernggroupsdnsbl'];
 
 // issue #1931: the one greppable home of every real config.xml section path. Registry
 // keys below are '<alias>/<bare-key>'; PfbConfig resolves the alias through this map.
@@ -2411,17 +2400,17 @@ function pfb_cfg_registry(): array
 		// XMLRPC sync section (pfblockerngsync/config/0)
 		// -------------------------------------------------------------------
 
-		// issue #3452: XMLRPC send scope, 'policy' | 'all' | 'lists' (replaces the issue #2123
+		// issue #3452: XMLRPC send scope, PFB_SYNC_POLICY | 'all' | 'lists' (replaces the issue #2123
 		// "Sync interfaces" checkbox). Transports read the stored leaf, never this default.
 		// The section's dynamic destination row blob (row/*) and its credentials stay foreign.
 		'sync/syncscope' => [
-			'default'       => 'policy',
+			'default'       => PFB_SYNC_POLICY,
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
 			// Same gate as the Sync page Save: a scope change widens what the targets receive.
 			'write_priv'    => 'system_hasync.php',
-			'no_grandfather' => 'migration issue3452 runs before the registry pass; absent with no sync section = fresh/never-saved = policy',
+			'no_grandfather' => 'migration issue3452 runs before the registry pass; absent with no sync section = fresh/never-saved = PFB_SYNC_POLICY; pfb_feeds_convert_stored() replaces a stored policy',
 		],
 
 		// -------------------------------------------------------------------
@@ -2852,6 +2841,12 @@ function pfb_cfg_registry(): array
 }
 
 /**
+ * The sync scope of policy and lists, as stored and as the first leaf of its payload. It was `policy` while a group had its feeds as rows:
+ * a version of that time merges `policy` as a whole snapshot and would delete the groups it does not find, and refuses any other word (issue #6119).
+ */
+const PFB_SYNC_POLICY = 'policy2';
+
+/**
  * pfb_sync_local_paths — the deny-list schema for the synced sections that are NOT settings
  * sections (issue #3450; docs/specs/xmlrpc-per-field-sync.md, "Ownership classification").
  *
@@ -2859,21 +2854,21 @@ function pfb_cfg_registry(): array
  * in this schema: they are an allowlist, and a key syncs there if and only if its registry
  * entry says 'sync' => 'policy'. Every other synced section is policy except what is listed:
  *
- *   'row'         leaf keys that are local in every group row `config/<N>/<key>`.
- *   'feed'        leaf keys that are local in every feed row `config/<N>/row/<M>/<key>`.
+ *   'row'         leaf keys that are local in every row `config/<N>/<key>`.
+ *   'script'      leaf keys that are local there and in every entry of a group `config/<N>/item/<M>/<key>`, unless pfBlockerNG ships the script.
  *   'section'     section-relative key paths that are local; '*' matches exactly one path
  *                 segment (any list index). A matching path's whole subtree is local.
  *   'policy_only' section => key prefixes. In that section only top-level keys starting with
  *                 a listed prefix are policy ('feed_' covers 'feed_alt_'); every other key
  *                 is local.
  *
- * @return array{row:list<string>,feed:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>}
+ * @return array{row:list<string>,script:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>}
  */
 function pfb_sync_local_paths(): array
 {
 	return [
-		'row'         => ['srcint', 'script_pre', 'script_post', 'agateway_in', 'agateway_out', 'infolists'],
-		'feed'        => PFB_FEED_SCRIPT_CELLS,
+		'row'         => ['srcint', 'agateway_in', 'agateway_out', 'infolists'],
+		'script'      => PFB_FEED_SCRIPT_CELLS,
 		'section'     => ['pfblockerngblacklist' => ['item/*/username', 'item/*/password']],
 		'policy_only' => ['pfblockerngglobal' => ['feed_']],
 	];
@@ -4307,6 +4302,93 @@ function pfb_decision_cache_max_migrate(array $cfg): ?array
 }
 
 /**
+ * The Advanced Inbound settings of 2.x under their names of today. $sections are the IPv4 and IPv6 groups, the DNSBL settings and the GeoIP pages.
+ *
+ * @param array<string, mixed> $sections
+ * @return ?array<string, mixed> NULL when nothing has a former name
+ */
+function pfb_adv_inbound_rename_migrate(array $sections): ?array
+{
+	$migrated = $sections;
+	foreach ($migrated as &$groups) {
+		if (!is_array($groups)) {
+			continue;
+		}
+		if (array_key_exists(0, $groups) && empty($groups[0])) {	// an empty <config></config>
+			unset($groups[0]);
+		}
+		foreach ($groups as &$group) {
+			if (!is_array($group)) {
+				continue;
+			}
+			foreach (['autoports' => 'aliasports', 'autodest' => 'aliasdest'] as $switch => $alias) {
+				$to = $switch === 'autoports' ? ['autoports_in', 'aliasports_in'] : ['autoaddr_in', 'aliasaddr_in'];
+				if (isset($group[$switch])) {
+					if ($group[$switch] === 'on' && !empty($group[$alias]) && !isset($group[$to[0]])) {
+						[$group[$to[0]], $group[$to[1]]] = ['on', $group[$alias]];
+					}
+					unset($group[$switch], $group[$alias]);
+				}
+			}
+			if (isset($group['autonot'])) {
+				if ($group['autonot'] === 'on') {
+					$group['autonot_in'] ??= 'on';
+				}
+				unset($group['autonot']);
+			}
+			if (isset($group['autoproto'])) {
+				$group['autoproto_in'] = $group['autoproto'];
+				unset($group['autoproto']);
+			}
+		}
+		unset($group);
+	}
+	unset($groups);
+	return $migrated === $sections ? NULL : $migrated;
+}
+
+/**
+ * The EasyList page of 2.x as a DNSBL group, whose feeds are those of the package's catalog: Core may be waiting for this.
+ *
+ * @param array<string, mixed> $sections the General settings, the former page's and the DNSBL groups
+ * @return ?array<string, mixed> NULL without such a page; else its section is NULL, to be removed
+ */
+function pfb_easylist_group_migrate(array $sections): ?array
+{
+	[$general, $easylist, $groups] = ['installedpackages/pfblockerng/config/0', 'installedpackages/pfblockerngdnsbleasylist', 'installedpackages/pfblockerngdnsbl/config'];
+	if (empty($sections[$easylist])) {
+		return NULL;
+	}
+	$old = $sections[$easylist]['config'][0] ?? [];
+	$enabled = array_column(array_filter(is_array($old['row'] ?? NULL) ? $old['row'] : [], static fn(mixed $row): bool => is_array($row) && ($row['state'] ?? '') === 'Enabled'), 'header');
+	$rows = [];
+	foreach (pfb_feeds_catalog(package: TRUE)['dnsbl']['EasyList']['feeds'] ?? [] as $feed) {
+		if (in_array($feed['header'], $enabled, TRUE)) {
+			$rows[] = ['format' => 'auto', 'state' => 'Enabled', 'url' => $feed['url'], 'header' => $feed['header']];
+		}
+	}
+	if ($rows !== []) {
+		$general = $sections[$general] ?? [];
+		$weekday = pfb_schedule_numeric_token($old['dow'] ?? NULL, 1, 7);
+		$sections[$groups] = [...(is_array($sections[$groups] ?? NULL) ? $sections[$groups] : []), [
+			'aliasname'         => ($old['aliasname'] ?? '') ?: 'EasyList',
+			'description'       => $old['description'] ?? '',
+			'row'               => $rows,
+			'action'            => $old['action'] ?? '',
+			'cron'              => $old['cron'] ?? '',
+			'schedule_override' => ($old['cron'] ?? '') === 'Weekly' && $weekday !== NULL ? 'on' : '',
+			'schedule_weekday'  => $weekday ?? pfb_schedule_numeric_token($general['pfb_schedule_weekday'] ?? NULL, 1, 7) ?? '7',
+			'schedule_hour'     => pfb_schedule_numeric_token($general['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0',
+			'schedule_minute'   => pfb_schedule_minute_token($general['pfb_schedule_minute'] ?? NULL) ?? '0',
+			'logging'           => $old['logging'] ?? '',
+			'order'             => $old['order'] ?? '',
+		]];
+	}
+	$sections[$easylist] = NULL;
+	return $sections;
+}
+
+/**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
  * Returns an array of migration descriptor maps, in the order they must run.
@@ -4502,16 +4584,21 @@ function pfb_migration_registry(): array
 			'message'  => 'pfBlockerNG: moved the list scripts of each group to its feeds (issue #5976)',
 			'since'    => '4.1.0',
 		],
-		// issue #5692: a feed with exactly the source of a catalog feed takes it from the catalog. After the two steps above, which change sources and scripts.
+		// Two steps of the installer for settings of 2.x, here since issue #6119: Core's read converts the former groups too, and needs them before that.
 		[
-			'id'       => 'issue5692-feeds-by-catalog-id',
-			'sections' => [
-				'installedpackages/pfblockernglistsv4/config',
-				'installedpackages/pfblockernglistsv6/config',
-				'installedpackages/pfblockerngdnsbl/config',
-			],
-			'apply'    => 'pfb_catalog_feeds_link',
-			'message'  => 'pfBlockerNG: linked the feeds that have the feeds catalog\'s source to it (issue #5692)',
+			'id'       => 'issue6119-adv-inbound-rename',
+			'sections' => array_map(static fn(string $s): string => "installedpackages/{$s}/config", ['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsblsettings',
+				'pfblockerngafrica', 'pfblockerngantarctica', 'pfblockerngasia', 'pfblockerngeurope', 'pfblockerngnorthamerica', 'pfblockerngoceania',
+				'pfblockerngsouthamerica', 'pfblockerngtopspammers', 'pfblockerngproxyandsatellite']),
+			'apply'    => 'pfb_adv_inbound_rename_migrate',
+			'message'  => 'pfBlockerNG: renamed the Advanced Inbound settings of an earlier version (issue #6119)',
+			'since'    => '4.1.0',
+		],
+		[
+			'id'       => 'issue6119-easylist-group',
+			'sections' => ['installedpackages/pfblockerng/config/0', 'installedpackages/pfblockerngdnsbleasylist', 'installedpackages/pfblockerngdnsbl/config'],
+			'apply'    => 'pfb_easylist_group_migrate',
+			'message'  => 'pfBlockerNG: moved the EasyList page of an earlier version to a DNSBL group (issue #6119)',
 			'since'    => '4.1.0',
 		],
 		[
@@ -4646,10 +4733,15 @@ function pfb_dns_legacy_shared_value(array $old, string $key): mixed
  * section, calls apply($cfg), and when the result is non-NULL writes it back
  * and calls write_config() with the entry's message. Each migration's own
  * apply() is responsible for run-once / idempotency (NULL = already done).
+ *
+ * @param list<string> $of only the entries that have one of these sections, whose changes the caller writes
  */
-function pfb_run_migrations(): void
+function pfb_run_migrations(array $of = []): void
 {
 	foreach (pfb_migration_registry() as $migration) {
+		if ($of !== [] && array_intersect($of, $migration['sections'] ?? []) === []) {
+			continue;
+		}
 		// issue #1898: an entry may declare a LIST of sections instead of one. Its apply()
 		// then receives, and returns, a section => blob map, and the whole set is persisted
 		// under a SINGLE write_config() -- so a migration spanning several sections is
@@ -4663,16 +4755,23 @@ function pfb_run_migrations(): void
 			$result = ($migration['apply'])($blobs);
 			if ($result !== NULL) {
 				foreach ($result as $section => $data) {
+					if ($data === $blobs[$section]) {	// issue #6119: an absent section of the former groups stays absent
+						continue;
+					}
 					// issue #1895: upgrade migrations run with no web session in scope.
 					// issue #1921: RAW write-back keeps bystander values byte-identical so
 					// pfb_registry_pass() receives exact stored inputs for rename/grandfather decisions.
 					if (is_array($data)) {
 						PfbConfig::writeSectionRawSystem($section, $data);
+					} elseif ($data === NULL) {
+						PfbConfig::deleteSection($section);
 					} else {
 						config_set_path($section, $data);
 					}
 				}
-				write_config($migration['message']);
+				if ($of === []) {
+					write_config($migration['message']);
+				}
 			}
 			continue;
 		}
@@ -4700,8 +4799,8 @@ function pfb_run_migrations(): void
  * pfBlockerNG's stored Advanced Inbound/Outbound references.
  *
  * pfSense's alias rename does not update installedpackages/*, so rewrite
- * the four alias keys everywhere pfBlockerNG stores them: the multi-row IP/
- * DNSBL feed list sections AND the single-config DNSBL-settings and GeoIP
+ * the four alias keys everywhere pfBlockerNG stores them: the sections of
+ * the groups AND the single-config DNSBL-settings and GeoIP
  * continent sections (config/0), through the PfbConfig section gateway, and
  * the alias of exempt destinations of pfB-ZTA. Does
  * NOT persist (write_config is the caller's job). Returns TRUE if anything
@@ -4720,10 +4819,8 @@ function pfb_alias_rename_followup(string $old_name, string $new_name): bool
 	$changed = FALSE;
 	$keys    = ['aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out'];
 
-	// Multi-row list sections: each feed row can carry the four alias keys.
-	$list_sections = ['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'];
-
-	foreach ($list_sections as $section) {
+	// Each group can carry the four alias keys.
+	foreach (PFB_GROUPS_SECTIONS as $section) {
 		$path = "installedpackages/{$section}/config";
 		$rows = PfbConfig::readSection($path);
 		if (empty($rows)) {
@@ -5173,28 +5270,6 @@ function pfb_header_reserved_error(string $header): string
 }
 
 /**
- * The headers of the groups of a type but the one at $rowid, each with the name of its group (issue #5832): a header names one file
- * of the type, so Core runs the first feed of a header alone. A feed that is disabled or that Core does not take has its header too.
- *
- * @return array<int|string, string>
- */
-function pfb_feed_headers_elsewhere(string $conf_type, int $rowid): array
-{
-	$headers = [];
-	foreach (PfbConfig::readSection("installedpackages/{$conf_type}/config") as $n => $group) {
-		if ($n === $rowid || !is_array($group['row'] ?? NULL)) {
-			continue;
-		}
-		foreach ($group['row'] as $row) {
-			if (is_string($row['header'] ?? NULL)) {
-				$headers[$row['header']] ??= "the group [ " . ($group['aliasname'] ?? '') . ' ]';
-			}
-		}
-	}
-	return $headers;
-}
-
-/**
  * pfb_ip_group_name_reserved_error — reject an IPv4/IPv6 group name whose alias
  * pfB_<name>_v4/_v6 is one pfBlockerNG builds itself (issue #4593): DNSBL-IP
  * (pfB_DNSBLIP_v4) or a GeoIP continent (pfB_Africa_v4). Such a group would share
@@ -5211,56 +5286,6 @@ function pfb_ip_group_name_reserved_error(string $name): string
 		return "Name '{$name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.";
 	}
 	return '';
-}
-
-/**
- * pfb_custom_list_header_errors — the pairs of a source and a Custom List that saving one group would create, and
- * that would use the same files (issue #5237): a Custom List is stored and parsed under the name '<group>_custom', so
- * a source with that Header, in any group of the same type, overwrites it and is overwritten by it. The state of the
- * source or of the group does not matter, as turning one on later creates no new pair. A pair that is already stored
- * is no error, so it does not stop an unrelated save. Core's own rule is `custom_list_header`.
- *
- * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
- * @param  int|string $rowid                 Key of the group being saved; a new group's is not in $groups.
- * @param  string $name                      Its submitted Name.
- * @param  bool $has_custom                  Whether it is submitted with a Custom List.
- * @param  list<string> $headers             Its submitted Headers.
- * @return list<string>                      One message per new pair.
- */
-function pfb_custom_list_header_errors(array $groups, int|string $rowid, string $name, bool $has_custom, array $headers): array
-{
-	$pairs = static function (array $groups): array {
-		$owners = $pairs = [];
-		foreach ($groups as $key => $group) {
-			if ($group['custom']) {
-				$owners["{$group['name']}_custom"][$key] = $group['name'];
-			}
-		}
-		foreach ($groups as $key => $group) {
-			foreach ($group['headers'] as $header) {
-				foreach ($owners[$header] ?? [] as $owner_key => $owner) {
-					$pairs["{$key}|{$header}|{$owner_key}"] = "The Header '{$header}' of the group '{$group['name']}' and the Custom List of the group '{$owner}' would use the same files. "
-						. "Change that Header, or rename the group '{$owner}' or remove its Custom List.";
-				}
-			}
-		}
-		return $pairs;
-	};
-
-	// Names as Core cleans them when it loads the settings, and so names the files (issue #3977).
-	$strip = static fn(mixed $text): string => preg_replace('/\W/', '', is_scalar($text) ? (string) $text : '');
-	$before = [];
-	foreach ($groups as $key => $group) {
-		$rows = is_array($group['row'] ?? NULL) ? $group['row'] : [];
-		$before[$key] = [
-			'name'    => $strip($group['aliasname'] ?? ''),
-			'custom'  => !empty($group['custom']),
-			'headers' => array_map(static fn(mixed $row): string => $strip($row['header'] ?? ''), $rows),
-		];
-	}
-	$after = [$rowid => ['name' => $strip($name), 'custom' => $has_custom, 'headers' => array_map($strip, $headers)]] + $before;
-
-	return array_values(array_diff_key($pairs($after), $pairs($before)));
 }
 
 /**
@@ -5281,24 +5306,6 @@ function pfb_normalize_row_header(string $header): array
 		'changed'        => $normalized !== $header,
 		'reserved_error' => pfb_header_reserved_error($normalized),
 	];
-}
-
-/**
- * pfb_reserved_header_skip_active — TRUE iff a list-row Header collides with a
- * reserved package-owned name (issue #1270) and the row is NOT the package's
- * own synthesized entry for that name. Each loop that walks the list rows (the
- * Outpost apply's expected-alias walk among them) must refuse the same collision,
- * so the check is one shared, directly-callable predicate rather than re-inlined
- * per loop.
- *
- * @param  bool   $is_reserved_owner  TRUE for the loop's OWN synthesized
- *                                     DNSBLIP row (its `isset($list['dnsblip'])`
- *                                     marker) — exempt from its own guard.
- * @param  string $header             The row's raw Header value.
- */
-function pfb_reserved_header_skip_active(bool $is_reserved_owner, string $header): bool
-{
-	return !$is_reserved_owner && pfb_header_reserved_error($header) !== '';
 }
 
 /** Canonical client transport only; never infer it from an upstream resolver. */
@@ -6680,11 +6687,13 @@ const PFB_UPDATE_SETTINGS_KEYS = [
 ];
 
 /**
- * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. A group keeps whether it
- * has a custom list and which rows have a URL, not what they are; one that is off keeps its place alone.
+ * The settings of config.xml, as loaded, that the Outpost apply uses: one string of base64 characters. Of the IP groups, those that have
+ * an alias (pfb_ip_alias_groups()).
  * The raw stored values, which PfbConfig does not give: the apply reads them through PfbConfig once they are back in place.
+ *
+ * @param ?callable(): array<string, array{string, string}> $interfaces as pfb_ip_alias_groups()
  */
-function pfb_update_settings_export(): string
+function pfb_update_settings_export(?callable $interfaces = NULL): string
 {
 	global $pfb;
 	$settings = [];	// config path => stored value, NULL for none
@@ -6696,24 +6705,9 @@ function pfb_update_settings_export(): string
 		$path = 'installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config';
 		$settings[$path] = config_get_path($path);
 	}
-	foreach (['pfblockernglistsv4', 'pfblockernglistsv6'] as $type) {
-		$path = "installedpackages/{$type}/config";
-		$groups = config_get_path($path);
-		foreach (is_array($groups) ? $groups : [] as $i => $group) {
-			if (!is_array($group) || ($group['action'] ?? '') === 'Disabled') {
-				$groups[$i] = ['action' => 'Disabled'];
-				continue;
-			}
-			unset($groups[$i]['description']);	// free text of any length, which the apply does not use
-			if (!empty($group['custom'])) {
-				$groups[$i]['custom'] = 'set';
-			}
-			foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $j => $row) {
-				$row = array_intersect_key((array) $row, ['url' => 0, 'state' => 0, 'header' => 0]);
-				$groups[$i]['row'][$j] = empty($row['url']) ? $row : ['url' => 'set'] + $row;
-			}
-		}
-		$settings[$path] = $groups;
+	foreach (['ipv4', 'ipv6'] as $gtype) {
+		$path = 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config';
+		$settings[$path] = config_get_path($path) === NULL ? NULL : pfb_ip_alias_groups($gtype, $interfaces);
 	}
 	$packed = (string) gzdeflate(json_encode($settings, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
 	return base64_encode(hash_hmac('sha256', $packed, pfb_core_revision_key(), TRUE) . $packed);
@@ -7404,36 +7398,22 @@ function pfb_outpost_expected_aliases(): array
 		}
 	}
 
-	foreach (['pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6'] as $ip_type => $vtype) {
-		$lists = config_get_path("installedpackages/{$ip_type}/config", []);
-		$lists = is_array($lists) ? $lists : [];
+	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $vtype) {
+		$groups = array_map(static fn(array $group, int $n): array => $group + ['section' => PFB_GROUPS_SECTIONS[$gtype], 'key' => $n],
+			$found = pfb_ip_alias_groups($gtype), array_keys($found));
 		if (pfb_dnsbl_active() && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
-			$lists[] = ['aliasname' => 'DNSBLIP', 'vtype' => $vtype, 'key' => 0, 'dnsblip' => '', 'action' => $pfb['dnsbl_ip'],
-				'aliaslog' => $pfb['dnsblconfig']['aliaslog'] ?? NULL,
-				'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => "{$pfb['dbdir']}/DNSBLIP{$vtype}.txt", 'header' => 'DNSBLIP']]];
+			$groups[] = ['aliasname' => 'DNSBLIP', 'action' => $pfb['dnsbl_ip'], 'aliaslog' => $pfb['dnsblconfig']['aliaslog'] ?? NULL, 'lists' => ['DNSBLIP'],
+				'section' => 'pfblockerngdnsblsettings', 'key' => 0];
 		}
-		foreach ($lists as $key => $list) {
-			if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || $list['action'] === 'Disabled') {
+		foreach ($groups as $group) {
+			$alias = "pfB_{$group['aliasname']}{$vtype}";
+			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply'))) {
 				continue;
 			}
-			$alias = "pfB_{$list['aliasname']}{$vtype}";
-			// As configuredGroups() in ipsets.go: a feed that is on, in any row, or a custom list makes the group
-			if (empty(pfb_filter($alias, PFB_FILTER_WORD, 'Outpost apply')) || (!pfb_schedule_group_active_rows($list['row'] ?? NULL) && empty($list['custom']))) {
-				continue;
-			}
-			pfb_determine_list_detail($list['action'], '', isset($list['dnsblip']) ? 'pfblockerngdnsblsettings' : $ip_type, $list['key'] ?? $key);
-			$urlvalue = '';
-			foreach ($list['row'] ?? [] as $row) {
-				if (!empty($row['url']) && $row['state'] != 'Disabled' && !pfb_reserved_header_skip_active(isset($list['dnsblip']), $row['header'] ?? '')
-					&& !empty(pfb_filter("{$row['header']}{$vtype}", PFB_FILTER_WORD, 'Outpost apply'))) {
-					$urlvalue .= "{$row['header']}{$vtype},";
-				}
-			}
-			if (!empty($list['custom'])) {
-				$urlvalue .= "{$list['aliasname']}_custom{$vtype},";
-			}
-			$adescr = "pfBlockerNG {$pfbarr['descr']} Alias" . (($list['stateremoval'] ?? '') == 'disabled' ? ' [s]' : '');
-			$add($alias, $list['action'], $vtype, "{$adescr} [ {$urlvalue} ]", $list['aliaslog'] ?? NULL);
+			pfb_determine_list_detail($group['action'], '', $group['section'], $group['key']);
+			$adescr = "pfBlockerNG {$pfbarr['descr']} Alias" . (($group['stateremoval'] ?? '') == 'disabled' ? ' [s]' : '');
+			$names = implode('', array_map(static fn(string $name): string => "{$name}{$vtype},", $group['lists']));
+			$add($alias, $group['action'], $vtype, "{$adescr} [ {$names} ]", $group['aliaslog'] ?? NULL);
 		}
 	}
 
@@ -7619,62 +7599,22 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 }
 
 /**
- * The DNSBL groups the configuration holds (DNSBL_<name>: each DNSBL group and each selected Blacklist category), as the
- * update pass proved them: NULL when the configuration is not complete enough to prove a deletion (a group without a name or
- * a valid action, a selected category that names no title), which then prunes nothing.
+ * The DNSBL groups the configuration holds, as DNSBL_<name>: NULL when it is not complete enough to prove a deletion (a group without a
+ * name or a valid action), which then prunes nothing.
  *
  * @return ?list<string>
  */
 function pfb_outpost_dnsbl_configured(): ?array
 {
-	global $pfb;
-	$configured = array();
-	$config_complete = TRUE;
-	$source_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', array());
-	if (!is_array($source_groups)) {
-		$config_complete = FALSE;
-	} else {
-		foreach ($source_groups as $source_group) {
-			if (!is_array($source_group) || empty($source_group['aliasname'])
-			    || !pfb_group_action_valid($source_group['action'] ?? NULL, 'dnsbl')) {
-				$config_complete = FALSE;
-				break;
-			}
-			$configured[] = 'DNSBL_' . $source_group['aliasname'];
+	$configured = [];
+	$groups = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', []);
+	foreach (is_array($groups) ? $groups : [NULL] as $group) {
+		if (!is_array($group) || empty($group['aliasname']) || !pfb_group_action_valid($group['action'] ?? NULL, 'dnsbl')) {
+			return NULL;
 		}
+		$configured["DNSBL_{$group['aliasname']}"] = TRUE;
 	}
-	$blacklist = $pfb['blconfig'] ?? array();
-	if (!is_array($blacklist)) {
-		$config_complete = FALSE;
-	} elseif (!empty($blacklist['blacklist_selected'])) {
-		$selected = array_flip(explode(',', $blacklist['blacklist_selected']));
-		if (!is_array($blacklist['item'] ?? NULL)) {
-			$config_complete = FALSE;
-		} else {
-			foreach ($blacklist['item'] as $item) {
-				if (!is_array($item) || empty($item['xml'])) {
-					$config_complete = FALSE;
-					break;
-				}
-				if (isset($selected[$item['xml']])) {
-					unset($selected[$item['xml']]);
-				} else {
-					continue;
-				}
-				if (!empty($item['selected'])) {
-					if (empty($item['title'])) {
-						$config_complete = FALSE;
-						break;
-					}
-					$configured[] = 'DNSBL_' . $item['title'];
-				}
-			}
-			if ($selected !== array()) {
-				$config_complete = FALSE;
-			}
-		}
-	}
-	return $config_complete ? array_values(array_unique($configured)) : NULL;
+	return array_keys($configured);
 }
 
 /**
@@ -7695,8 +7635,7 @@ function pfb_outpost_dnsbl_stats(array $groups, ?int $regexes = NULL, array $iss
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
 	// as the update pass did: a group the person disabled keeps its row and counter, which Core marks disabled since it is in
 	// no alias_dnsbl_all (SaveDNSBLStats, issue #4449)
-	$lists = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
-	foreach (is_array($lists) ? $lists : [] as $list) {
+	foreach (pfb_shared_feeds_stored('feeds/dnsbl', 1) as $list) {
 		$name = is_array($list) && !empty($list['aliasname']) ? "DNSBL_{$list['aliasname']}" : '';
 		if ($name !== '' && ($list['action'] ?? '') === 'Disabled' && !isset($rows[$name])) {
 			$pfb['dnsbl_info_stats'][] = ['groupname' => $name, 'timestamp' => date('Y-m-d H:i:s'), 'entries' => '0'];
@@ -9616,12 +9555,12 @@ const PFB_ALERTS_CONFIG_READONLY = "Your account has 'Deny Config Write', so it 
  * Apply an Alerts IP mutation after the page has filtered its inputs. Issue #1508: Core holds the temporary IP unlocks and is
  * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
  * Outpost punch or restore the live table and its alias file. A Suppress and a Whitelist store their customlist entry for the next
- * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt.
+ * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt. A Whitelist goes to the Custom Source $source of the group.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @return array{redirect: bool, savemsg: string}
  */
-function pfb_alerts_ip_action($action, string $ip, string $table, string $descr, array $clists, callable $call, int $expires = 0): array
+function pfb_alerts_ip_action($action, string $ip, string $table, string $descr, array $clists, callable $call, int $expires = 0, string $source = ''): array
 {
 	$result = ['redirect' => TRUE, 'savemsg' => ''];
 
@@ -9696,9 +9635,8 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 
 	if ($action === 'ip_white') {
 		$vtype = strpos($table, '_v4') !== FALSE ? '4' : '6';
-		$list_key = 'ipwhitelist' . $vtype;
-		$metadata = $clists[$list_key][$table] ?? NULL;
-		if (!is_array($metadata) || !isset($metadata['base64_idx'])) {
+		$metadata = $clists['ipwhitelist' . $vtype][$table] ?? NULL;
+		if (!is_array($metadata) || !isset($metadata['group'])) {
 			$result['savemsg'] = "Cannot Whitelist - Permit alias [ {$table} ] metadata missing.";
 			return $result;
 		}
@@ -9714,23 +9652,18 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			return $result;
 		}
 
-		$whitelist_string = !empty($descr) ? "{$ip} # {$descr}\r\n" : "{$ip}\r\n";
-		$custom = '';
-		foreach ($data as $line) {
-			$custom .= "{$line}";
+		$added = pfb_custom_source_add("ipv{$vtype}", $metadata['group'], $source, empty($descr) ? $ip : "{$ip} # {$descr}");
+		if ($added === '') {
+			$result['savemsg'] = "The IP [ {$ip} ] was not added: the [ {$table} ] Permit Alias has several Custom Sources, and none of them was selected.";
+			return $result;
 		}
-		$custom .= $whitelist_string;
-		$clists[$list_key][$table]['base64'] = pfb_text_area_encode($custom);
-		$base64_idx = $metadata['base64_idx'];
-		// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not a registered config field
-		config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$base64_idx}/custom", $clists[$list_key][$table]['base64']);
 		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE))) {
 			// not stored: nothing is pending and the address's temporary unlock stays
-			$result['savemsg'] = "The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NOT_SAVED;
+			$result['savemsg'] = "The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias." . PFB_ALERTS_NOT_SAVED;
 			return $result;
 		}
 		pfb_alerts_setting_saved($call);
-		$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NEXT_UPDATE;
+		$result['savemsg'] = "The IP [ {$ip} ] has been added to the Custom Source [ {$added} ] of the [ {$table} ] Permit Alias." . PFB_ALERTS_NEXT_UPDATE;
 		// issue #2670: durable permit replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
 		return $result;

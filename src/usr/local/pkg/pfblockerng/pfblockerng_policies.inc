@@ -124,12 +124,11 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 	if ($binary === NULL) {
 		return [gettext('The change could not be checked, so nothing was saved: a pfBlockerNG program is missing. Reinstall the package.')];
 	}
-	$groups = array_map(static fn(array $g): array => ['name' => $g['name'], 'action' => $g['action']], pfb_core_feed_groups('feeds/dnsbl', 'pfb_core_interface_addresses'));
-	$schedule = pfb_policy_category_settings();
+	$groups = array_map(static fn(array $g): array => ['name' => $g['name'], 'action' => $g['action']], pfb_core_shared_feeds('feeds/dnsbl', 'pfb_core_interface_addresses')['groups']);
 	$files = [];
 	foreach ([$now, $wanted] as $clients) {
 		$file = tmpfile();
-		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'schedule' => $schedule, 'policy/clients' => $clients,
+		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'policy/clients' => $clients,
 			'dns' => ['regexCap' => PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On]], JSON_UNESCAPED_UNICODE);
 		if ($file === FALSE || $json === FALSE || fwrite($file, $json) !== strlen($json)) {
 			return [gettext('The change could not be checked, so nothing was saved: there is no room for a temporary file.')];
@@ -165,25 +164,10 @@ function pfb_policy_error_text(string $field, string $message, array $clients): 
 	return "{$text}: {$message}";
 }
 
-/** The Blacklist categories of `schedule`, with no more than which are on. @return array<string, mixed> */
-function pfb_policy_category_settings(): array {
-	$blacklist = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
-	return ['categoryUpdates' => !empty($blacklist['blacklist_enable']) && $blacklist['blacklist_enable'] !== 'Disable',
-		'categoryProviders' => array_values(array_map(static fn(array $p): array => ['id' => $p['id'], 'title' => $p['title'], 'selected' => $p['selected']],
-			pfb_core_schedule_providers($blacklist)))];
-}
-
-/** The DNSBL groups a policy can name, the Blacklist categories last, and whether each is on. @return array<string, bool> */
+/** The DNSBL groups a policy can name, and whether each is on. @return array<string, bool> */
 function pfb_policy_dnsbl_groups(): array {
-	$groups = array_map(static fn(string $action): bool => $action === 'unbound',
-		array_column(pfb_core_feed_groups('feeds/dnsbl', 'pfb_core_interface_addresses'), 'action', 'name'));
-	$categories = pfb_policy_category_settings();
-	foreach ($categories['categoryProviders'] as $provider) {
-		if ($provider['title'] !== '') {
-			$groups[$provider['title']] = !empty($groups[$provider['title']]) || ($categories['categoryUpdates'] && $provider['selected']); // a feed group may have its name
-		}
-	}
-	return $groups;
+	return array_map(static fn(string $action): bool => $action === 'unbound',
+		array_column(pfb_core_shared_feeds('feeds/dnsbl', 'pfb_core_interface_addresses')['groups'], 'action', 'name'));
 }
 
 /**
@@ -569,12 +553,16 @@ function pfb_policy_dnsbl_group_refusal(string $group): ?string {
 
 /** Give the DNSBL group $from its new name where policies name it, in this copy of config.xml: the caller, which renames the group, writes it. */
 function pfb_policy_dnsbl_group_renamed(string $from, string $to): void {
+	pfb_policy_clients_put(pfb_core_policy_clients_settings(), pfb_policy_clients_renamed($from, $to));
+}
+
+/** The stored settings of the Group Policies with $to for the DNSBL group $from. @return array<string, mixed> */
+function pfb_policy_clients_renamed(string $from, string $to): array {
 	$clients = pfb_core_policy_clients_settings();
 	$rename = static fn(array $groups): array => array_map(static fn(string $g): array => ['group' => $g],
 		array_values(array_unique(array_map(static fn(array $g): string => $g['group'] === $from ? $to : $g['group'], $groups))));	// $to may be there as a missing group
-	$renamed = ['policyOnlyGroups' => $rename($clients['policyOnlyGroups']),
+	return ['policyOnlyGroups' => $rename($clients['policyOnlyGroups']),
 		'policies' => array_map(static fn(array $p): array => ['dnsblGroups' => $rename($p['dnsblGroups'])] + $p, $clients['policies'])] + $clients;
-	pfb_policy_clients_put($clients, $renamed);
 }
 
 /** Forget that the DNSBL group $group served only policies, in this copy of config.xml: the caller, which deletes the group, writes it. */

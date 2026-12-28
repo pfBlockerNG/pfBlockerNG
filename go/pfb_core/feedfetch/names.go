@@ -17,7 +17,8 @@ const (
 )
 
 // NameAnswer is what a lookup of one domain name gave: its addresses of the family that was asked for, each once and sorted, so that the same
-// answer always looks the same. A name that has addresses of the other family alone did not fail.
+// answer always looks the same. A name that has addresses of the other family alone did not fail. One whose only answer is 0.0.0.0 or ::
+// did: DNSBL, or another DNS blocklist, blocks it, which says nothing about its addresses.
 type NameAnswer struct {
 	Addrs  []netip.Addr
 	Failed bool
@@ -62,7 +63,7 @@ func (f *Fetcher) name(ctx context.Context, name, family, other string, limit ti
 	found, err := f.lookup(ctx, family, name)
 	var addrs []netip.Addr
 	for _, a := range found {
-		if a = a.Unmap(); a.Is6() == (family == "ip6") {
+		if a = a.Unmap(); a.Is6() == (family == "ip6") && !a.IsUnspecified() {
 			addrs = append(addrs, a.WithZone(""))
 		}
 	}
@@ -73,7 +74,7 @@ func (f *Fetcher) name(ctx context.Context, name, family, other string, limit ti
 			return NameAnswer{Failed: true}
 		}
 		found, err = f.lookup(ctx, other, name)
-		return NameAnswer{Failed: err != nil || len(found) == 0}
+		return NameAnswer{Failed: err != nil || !slices.ContainsFunc(found, func(a netip.Addr) bool { return !a.Unmap().IsUnspecified() })}
 	}
 	slices.SortFunc(addrs, netip.Addr.Compare)
 	return NameAnswer{Addrs: slices.Compact(addrs)}

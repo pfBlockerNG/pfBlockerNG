@@ -24,14 +24,9 @@ func spoaListFiles(t *testing.T, files map[string]string) string {
 	return db
 }
 
-// spoaWith is the settings of a SPOA that answers from the lists under the alias filter, with the IPv4 groups.
-func spoaWith(filter string, groups ...any) map[string]map[string]any {
-	return map[string]map[string]any{"spoa": {"enabled": true, "aliases": filter}, "feeds/ipv4": {"groups": groups}}
-}
-
-func ipGroupOf(name, action, header, customList string) map[string]any {
-	return map[string]any{"name": name, "action": action, "customList": customList,
-		"feeds": []any{map[string]any{"header": header, "state": "enabled", "url": "https://example.org/" + header}}}
+// spoaWith is the settings of a SPOA that answers from the lists under the alias filter.
+func spoaWith(filter string) map[string]map[string]any {
+	return map[string]map[string]any{"spoa": {"enabled": true, "aliases": filter}}
 }
 
 // spoaBlock is the alias txn.pfb.alias names for ip, "" when HAProxy is told that no list blocks it; alias: the message's argument.
@@ -55,20 +50,18 @@ func spoaBlock(t *testing.T, eng *spoaEngine, ip, alias string) string {
 	return v["alias"].String
 }
 
-// GIVEN deny, permit, match and native groups WHEN the alias filter, or HAProxy's alias argument, names them THEN only the Deny
+// GIVEN the lists of deny, permit, match and native groups WHEN the alias filter, or HAProxy's alias argument, names them THEN only the Deny
 // group's addresses are blocked, also one that a permit list holds too: the filter selects Deny lists (#4391).
 func TestASPOAFilterBlocksNothingThatNoDenyListHolds(t *testing.T) {
 	db := spoaListFiles(t, map[string]string{
-		"deny/Bad_v4.txt":        "198.51.100.0/24\n",
-		"permit/Partners_v4.txt": "203.0.113.5\n198.51.100.7\n",
-		"match/Seen_v4.txt":      "203.0.113.6\n",
-		"native/Plain_v4.txt":    "203.0.113.7\n",
+		"deny/Bad.Feed_v4.txt":        "198.51.100.0/24\n",
+		"permit/Partners.Feed_v4.txt": "203.0.113.5\n198.51.100.7\n",
+		"match/Seen.Feed_v4.txt":      "203.0.113.6\n",
+		"native/Plain.Feed_v4.txt":    "203.0.113.7\n",
 	})
-	groups := []any{ipGroupOf("Bad", "Deny_Inbound", "Bad", ""), ipGroupOf("Partners", "Permit_Inbound", "Partners", ""),
-		ipGroupOf("Seen", "Match_Both", "Seen", ""), ipGroupOf("Plain", "Alias_Native", "Plain", "")}
 	for _, filter := range []string{"", "pfB_Bad_v4,pfB_Partners_v4,pfB_Seen_v4,pfB_Plain_v4"} {
 		t.Run("filter "+filter, func(t *testing.T) {
-			eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter, groups...)})
+			eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter)})
 			eng.Reload()
 			for _, alias := range []string{"", "pfB_Partners_v4", "pfB_Seen_v4", "pfB_Plain_v4"} {
 				for _, ip := range []string{"203.0.113.5", "203.0.113.6", "203.0.113.7"} {
@@ -84,25 +77,23 @@ func TestASPOAFilterBlocksNothingThatNoDenyListHolds(t *testing.T) {
 	}
 }
 
-// GIVEN a Deny group with a custom list, and DNSBLIP's lists WHEN SPOA answers, with no filter, under one that names their pf aliases
+// GIVEN the lists of a Deny group with a Custom Source, and DNSBLIP's lists WHEN SPOA answers, with no filter, under one that names their pf aliases
 // and for a message that asks for one of them THEN each address is blocked by the pf alias that holds it (#4391).
-func TestSPOANamesACustomListAndDNSBLIPByTheirPFAliases(t *testing.T) {
+func TestSPOANamesACustomSourceAndDNSBLIPByTheirPFAliases(t *testing.T) {
 	db := spoaListFiles(t, map[string]string{
-		"deny/Feed_v4.txt":       "198.51.100.1\n",
-		"deny/Foo_custom_v4.txt": "198.51.100.2\n",
-		"deny/DNSBLIP_v4.txt":    "198.51.100.3\n",
-		"deny/DNSBLIP_v6.txt":    "2001:db8::3\n",
-		"deny/pfB_Africa_v4.txt": "198.51.100.5\n",
-		"deny/Aliased_v4.txt":    "198.51.100.6\n",
-		"deny/Other_v4.txt":      "198.51.100.4\n",
+		"deny/Foo.Feed_v4.txt":       "198.51.100.1\n",
+		"deny/Foo.Foo_custom_v4.txt": "198.51.100.2\n",
+		"deny/DNSBLIP_v4.txt":        "198.51.100.3\n",
+		"deny/DNSBLIP_v6.txt":        "2001:db8::3\n",
+		"deny/pfB_Africa_v4.txt":     "198.51.100.5\n",
+		"deny/Own.Aliased_v4.txt":    "198.51.100.6\n",
+		"deny/Other.Other_v4.txt":    "198.51.100.4\n",
 	})
-	groups := []any{ipGroupOf("Foo", "Deny_Inbound", "Feed", "198.51.100.2"), ipGroupOf("Other", "Deny_Inbound", "Other", ""),
-		ipGroupOf("Own", "Alias_Deny", "Aliased", "")}
 	want := map[string]string{"198.51.100.1": "pfB_Foo_v4", "198.51.100.2": "pfB_Foo_v4", "198.51.100.3": "pfB_DNSBLIP_v4", "2001:db8::3": "pfB_DNSBLIP_v6",
 		"198.51.100.5": "pfB_Africa_v4", "198.51.100.6": "pfB_Own_v4"}
 	for filter, other := range map[string]string{"": "pfB_Other_v4", "pfB_Foo_v4,pfB_DNSBLIP_v4,pfB_DNSBLIP_v6,pfB_Africa_v4,pfB_Own_v4": ""} {
 		t.Run("filter "+filter, func(t *testing.T) {
-			eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter, groups...)})
+			eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter)})
 			eng.Reload()
 			for ip, alias := range want {
 				for _, asked := range []string{"", alias} {
@@ -118,37 +109,40 @@ func TestSPOANamesACustomListAndDNSBLIPByTheirPFAliases(t *testing.T) {
 	}
 }
 
-// GIVEN feeds whose headers look like another list's file name WHEN SPOA answers THEN each list keeps its own pf alias: a feed's list is
-// always its header and the family's suffix, and a group has a custom list only when it holds one (#4391).
-func TestAFeedHeaderTakesNoOtherListsAlias(t *testing.T) {
-	db := spoaListFiles(t, map[string]string{
-		"deny/DNSBLIP_v4.txt":       "198.51.100.1\n",
-		"deny/DNSBLIP_v4_v4.txt":    "198.51.100.2\n",
-		"deny/Foo_custom_v4.txt":    "198.51.100.3\n",
-		"deny/Foo_custom_v4_v4.txt": "198.51.100.4\n",
-		"deny/Baz_custom_v4.txt":    "198.51.100.5\n",
-	})
-	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("",
-		ipGroupOf("Foo", "Deny_Inbound", "Feed", "198.51.100.3"), ipGroupOf("One", "Deny_Inbound", "DNSBLIP_v4", ""),
-		ipGroupOf("Two", "Deny_Inbound", "Foo_custom_v4", ""), ipGroupOf("Three", "Deny_Inbound", "Baz_custom", ""),
-		ipGroupOf("Baz", "Deny_Inbound", "Plain", ""))})
-	eng.Reload()
-	for ip, want := range map[string]string{"198.51.100.1": "pfB_DNSBLIP_v4", "198.51.100.2": "pfB_One_v4", "198.51.100.3": "pfB_Foo_v4",
-		"198.51.100.4": "pfB_Two_v4", "198.51.100.5": "pfB_Three_v4"} {
-		if got := spoaBlock(t, eng, ip, want); got != want {
-			t.Errorf("%s with alias %q is blocked by %q, want %s", ip, want, got, want)
+// GIVEN a filter that names a feed, alone or as the list of one address family, which was its whole name before issue #6119 WHEN SPOA answers THEN
+// that list's addresses are blocked, and no other's.
+func TestASPOAFilterNamesAFeed(t *testing.T) {
+	db := spoaListFiles(t, map[string]string{"deny/Edge.Threats_v4.txt": "198.51.100.1\n", "deny/Edge.Threats_v6.txt": "2001:db8::1\n", "deny/Edge.Other_v4.txt": "198.51.100.2\n"})
+	for filter, want := range map[string][]string{"Threats": {"pfB_Edge_v4", "pfB_Edge_v6", ""}, "Threats_v4": {"pfB_Edge_v4", "", ""}} {
+		eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter)})
+		eng.Reload()
+		for i, ip := range []string{"198.51.100.1", "2001:db8::1", "198.51.100.2"} {
+			if got := spoaBlock(t, eng, ip, ""); got != want[i] {
+				t.Errorf("filter %s: %s is blocked by %q, want %q", filter, ip, got, want[i])
+			}
 		}
 	}
 }
 
-// GIVEN a custom list an Update wrote, which the settings no longer hold WHEN SPOA reads the lists before the next Update THEN the list still
-// answers for its group's pf alias, as the pf table still holds it (#4391).
-func TestAClearedCustomListKeepsItsAliasUntilTheNextUpdate(t *testing.T) {
-	db := spoaListFiles(t, map[string]string{"deny/Foo_custom_v4.txt": "198.51.100.3\n"})
-	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("", ipGroupOf("Foo", "Deny_Inbound", "Feed", ""))})
+// GIVEN feeds whose names look like another list's file name, and one that two groups use WHEN SPOA answers THEN each list keeps its own pf
+// alias: the one of its group (#4391).
+func TestAFeedNameTakesNoOtherListsAlias(t *testing.T) {
+	db := spoaListFiles(t, map[string]string{
+		"deny/DNSBLIP_v4.txt":           "198.51.100.1\n",
+		"deny/One.DNSBLIP_v4_v4.txt":    "198.51.100.2\n",
+		"deny/Foo.Foo_custom_v4.txt":    "198.51.100.3\n",
+		"deny/Two.Foo_custom_v4_v4.txt": "198.51.100.4\n",
+		"deny/Three.Baz_custom_v4.txt":  "198.51.100.5\n",
+		"deny/Foo.Both_v4.txt":          "198.51.100.6\n",
+		"deny/Two.Both_v4.txt":          "198.51.100.7\n",
+	})
+	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
 	eng.Reload()
-	if got := spoaBlock(t, eng, "198.51.100.3", "pfB_Foo_v4"); got != "pfB_Foo_v4" {
-		t.Errorf("blocked by %q, want pfB_Foo_v4", got)
+	for ip, want := range map[string]string{"198.51.100.1": "pfB_DNSBLIP_v4", "198.51.100.2": "pfB_One_v4", "198.51.100.3": "pfB_Foo_v4",
+		"198.51.100.4": "pfB_Two_v4", "198.51.100.5": "pfB_Three_v4", "198.51.100.6": "pfB_Foo_v4", "198.51.100.7": "pfB_Two_v4"} {
+		if got := spoaBlock(t, eng, ip, want); got != want {
+			t.Errorf("%s with alias %q is blocked by %q, want %s", ip, want, got, want)
+		}
 	}
 }
 

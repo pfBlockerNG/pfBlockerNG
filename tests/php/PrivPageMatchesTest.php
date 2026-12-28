@@ -45,6 +45,7 @@ final class PrivPageMatchesTest extends TestCase
 		'pfblockerng/pfblockerng_update.php',
 		'pfblockerng/pfblockerng_feeds.php',
 		'pfblockerng/pfblockerng_credentials.php',
+		'pfblockerng/pfblockerng_feed_edit.php',
 		'pfblockerng/pfblockerng_diagnostics.php',
 		'pfblockerng/pfblockerng_user_groups.php',
 		'pfblockerng/pfblockerng_group_policies.php',
@@ -145,6 +146,7 @@ final class PrivPageMatchesTest extends TestCase
 			'user group editor'   => ['/pfblockerng/pfblockerng_user_groups.php?act=group&id=a'],
 			'policies (bare)'     => ['/pfblockerng/pfblockerng_group_policies.php'],
 			'policy editor'       => ['/pfblockerng/pfblockerng_group_policies.php?act=policy&id=a'],
+			'feed editor'         => ['/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed'],
 			'credentials editor'  => ['/pfblockerng/pfblockerng_credentials.php?act=edit&id=a'],
 			'safesearch (bare)'   => ['/pfblockerng/pfblockerng_safesearch.php'],
 			// Query-string surfaces: 403 before the fix, authorised after.

@@ -100,12 +100,14 @@ class DnsblRebootObservation:
     lost: LostFeeds
 
 
-def _feed_files(vm: SmokeVM) -> list[str]:
-    """The files of this module's feeds in the database folder: their sources, downloads and parsed lists."""
+def _feed_files(vm: SmokeVM, stems: list[str]) -> list[str]:
+    """The files of this module's feeds in the database folder: their sources, downloads and parsed lists.
+
+    ``stems`` are what Core names the files of the feeds themselves (:func:`helpers.feed_stem`).
+    """
+    names = " -o ".join(f"-name '{name}'" for name in ("smoke*", "issue468.txt", *(f"{stem}.*" for stem in stems)))
     # Core writes and removes files of its own there meanwhile.
-    found = vm.ssh(
-        "/usr/bin/find /var/db/pfblockerng -ignore_readdir_race -type f '(' -name 'smoke*' -o -name issue468.txt ')'"
-    )
+    found = vm.ssh(f"/usr/bin/find /var/db/pfblockerng -ignore_readdir_race -type f '(' {names} ')'")
     if found.returncode != 0:
         raise RuntimeError(f"the feed files could not be listed: rc={found.returncode} {found.stderr!r}")
     return sorted(found.stdout.split())
@@ -206,7 +208,9 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
     wild_sinkholes_before = _sinkholes(vm, wild_sub_domain)
 
     # MFS proof sentinel, then reboot.
-    files_before = _feed_files(vm)
+    stems = [h.feed_stem(vm, "dnsbl", name) for name in ("smoke468", "smoke5002")]
+    stems.append(h.feed_stem(vm, "v4", ip_spec.header))
+    files_before = _feed_files(vm, stems)
     vm.ssh("/usr/bin/touch", VAR_WIPE_SENTINEL)
     h.reboot_vm(vm, power_cut=True)
     h.wait_unbound_ready(vm)
@@ -252,7 +256,7 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         pass  # the test of the statistics reports what Core served
     db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng/core").stdout
 
-    files_after = _feed_files(vm)
+    files_after = _feed_files(vm, stems)
 
     # issue #5002: every feed's source is gone, so this Update can fetch none. The wait ends once pfB-DNS serves what
     # the Update left.
@@ -264,7 +268,7 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         local_blocked_after=_sinkholes(vm, domain),
         table_before=table_before,
         table_after=h.pfctl_table_members(vm, ip_spec.alias),
-        http_issue=h.core_issue(vm, "feed/dnsbl:smoke5002", facility="dnsbl"),
+        http_issue=h.core_issue(vm, f"feed/dnsbl:{h.feed_stem(vm, 'dnsbl', 'smoke5002')}", facility="dnsbl"),
         ip_issue=h.core_issue(vm, "ip-set/smoke5002ip/ipv4"),
     )
 
@@ -349,7 +353,9 @@ def test_an_update_after_a_ramdisk_reboot_keeps_the_feeds_it_cannot_fetch(
     assert lost.http_blocked_before, f"precondition: {lost.http_domain} must sinkhole before the reboot"
     assert lost.table_before == [LOST_FEED_IP], f"precondition: the IPv4 table holds {lost.table_before}"
 
-    assert obs.files_before, "precondition: the feeds must have files before the reboot"
+    assert any(name.endswith(".orig") for name in obs.files_before), (
+        f"precondition: the feeds must have their downloads before the reboot: {obs.files_before}"
+    )
     assert not obs.files_after, f"precondition: the reboot must take the feeds' files, still there: {obs.files_after}"
     assert lost.http_issue and lost.ip_issue, (
         f"the failed downloads must be reported: DNSBL issue {lost.http_issue!r}, IPv4 issue {lost.ip_issue!r}"

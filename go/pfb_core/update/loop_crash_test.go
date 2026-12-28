@@ -111,7 +111,7 @@ func (sb *e2eSandbox) prepare(t *testing.T, c e2eCase, i int) {
 	sb.feeds.set(c.Steps[i].Serve)
 	reply := strings.ReplaceAll(string(c.Expect[i].Snapshot), "{{FEEDS}}", sb.server.URL)
 	reply = strings.ReplaceAll(reply, "192.168.89.0/24", "127.0.0.0/8")
-	if err := os.WriteFile(filepath.Join(sb.dir, "reply"), []byte(reply), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(sb.dir, "reply"), []byte(convertedReply(t, reply)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{"stages", "requests"} {

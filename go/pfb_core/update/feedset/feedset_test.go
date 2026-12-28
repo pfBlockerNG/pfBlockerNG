@@ -20,7 +20,7 @@ const (
 // snapshot is the settings of value as Core's store answers them once it took them, beside others.
 func snapshot(t *testing.T, value string, others map[string]map[string]any) map[string]map[string]any {
 	t.Helper()
-	st, err := settings.Open(t.TempDir(), settings.SharedFeeds())
+	st, err := settings.Open(t.TempDir(), settings.Production())
 	if err != nil {
 		t.Fatal(err)
 	}

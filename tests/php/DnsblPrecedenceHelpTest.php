@@ -25,10 +25,10 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		$this->assertSame(1, preg_match('/<ol id="dnsbl_precedence">(.*?)<\/ol>/s', $source, $m), 'the DNSBL page lists the levels');
 		$last = -1;
 		foreach ([
-			'Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and <code>@@</code> lines in a <strong>Custom List</strong>.',
-			'Your blocks: <strong>Custom List</strong> and <strong>Regex List</strong>.',
+			'Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.',
+			'Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>, and <strong>Regex List</strong>.',
 			'Blocks from your settings: <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.',
-			'Allows of a feed: <code>@@</code> lines, and the domains of a source set to <strong>Permit</strong>.',
+			'Allows of a feed: <code>@@</code> lines, and the domains of a feed set to <strong>Permit</strong>.',
 			'Blocks of a feed.',
 		] as $level) {
 			$pos = strpos($m[1], '<li>' . $level . '</li>');
@@ -63,14 +63,6 @@ final class DnsblPrecedenceHelpTest extends TestCase
 			$this->assertGreaterThan($last, $pos, "out of order: {$text}");
 			$last = $pos;
 		}
-	}
-
-	public function testPermitSaysWhatStillTakesPrecedence(): void
-	{
-		$source = self::page('pfblockerng_category_edit.php');
-		$precedence = 'over ordinary feed blocks. <strong>Custom List</strong> entries, <strong>DNSBL Whitelist</strong>, <strong>Regex List</strong>, blocks from your settings and rules marked <code>%s</code> still take precedence.';
-		$this->assertStringContainsString('allows matching domains ' . sprintf($precedence, '$important'), $source);
-		$this->assertStringContainsString('allows them ' . sprintf($precedence, '\\$important'), $source);
 	}
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void

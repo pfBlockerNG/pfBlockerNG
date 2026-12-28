@@ -31,24 +31,21 @@ func wantOneFieldError(t *testing.T, list json.RawMessage, field, code, params, 
 	}
 }
 
-// ipv4Group is a document with one IPv4 group of the given members; ipv4Feed one whose only feed has them.
-func ipv4Group(members string) string {
-	return `{"feeds/ipv4":{"groups":[{"name":"g",` + members + `}]}}`
-}
+// ipv4Feed is a document with one IPv4 group, whose only feed has the given members.
 func ipv4Feed(members string) string {
-	return ipv4Group(`"feeds":[{"header":"h",` + members + `}]`)
+	return `{"feeds/ipv4":{"feeds":[` + feedJSON("h", members) + `],"groups":[{"name":"g","entries":[` + entryJSON("h") + `]}]}}`
 }
 
 // #5120: a platform that shows its own texts looks each refusal up by its code and fills in the params, so each check has one
 // code, what varies in its sentence is a param, and the English message stays as it was.
 func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
-	const feed, suppression = "feeds/ipv4.groups[0].feeds[0].", "must be a lower-case "
+	const feed, suppression = "feeds/ipv4.feeds[0].", "must be a lower-case "
 	for _, tc := range []struct{ current, doc, field, code, params, message string }{
 		{"", `{"nosuch":{}}`, "nosuch", "unknown_projection", "", "no such projection"},
 		{"", `{"dns":{"nosuch":1}}`, "dns.nosuch", "unknown_field", "", "no such field"},
 		{"", `{"dns":{"noAaaaList":1}}`, "dns.noAaaaList", "not_a_list", "", "must be a list"},
 		{"", `{"dns":{"noAaaaList":[1]}}`, "dns.noAaaaList[0]", "not_an_object", "", "must be an object"},
-		{"", `{"feeds/ipv4":{"groups":[{"bindAddress":""}]}}`, "feeds/ipv4.groups[0].name", "required", "", "required"},
+		{"", `{"feeds/ipv4":{"groups":[{"action":"Disabled"}]}}`, "feeds/ipv4.groups[0].name", "required", "", "required"},
 		{"", `{"feeds/ipv4":{"groups":[{"name":"a"},{"name":"a"}]}}`, "feeds/ipv4.groups[1].name", "duplicate_key", "",
 			"repeats an earlier item's"},
 		{"", `{"dns":{"control":1}}`, "dns.control", "not_a_boolean", "", "must be true or false"},
@@ -87,19 +84,18 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", `{"feeds/geoip":{"groups":[]}}`, "feeds/geoip.groups", "continents_incomplete", `{"count":9}`,
 			"must hold each of the 9 continents once"},
 		{"", `{"schedule":{"minute":7}}`, "schedule.minute", "not_a_quarter_hour", "", "must be 0, 15, 30 or 45"},
-		{"", ipv4Group(`"bindAddress":"x"`), "feeds/ipv4.groups[0].bindAddress", "invalid_bind_address", "", "must be an IP address or empty"},
-		{"", ipv4Group(`"bindAddressV6":"192.0.2.1"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_family", "", "must be an IPv6 address or empty"},
-		{"", ipv4Group(`"bindAddressV6":"::ffff:192.0.2.1"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_family", "", "must be an IPv6 address or empty"},
-		{"", ipv4Group(`"bindAddressV6":"fe80::1%em0"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_family", "", "must be an IPv6 address or empty"},
-		{"", ipv4Group(`"bindAddressV6":"x"`), "feeds/ipv4.groups[0].bindAddressV6", "invalid_bind_address_family", "", "must be an IPv6 address or empty"},
+		{"", ipv4Feed(`"url":"https://a.example/l","bindAddress":"x"`), feed + "bindAddress", "invalid_bind_address", "",
+			"must be an IP address or empty"},
+		{"", ipv4Feed(`"url":"https://a.example/l","bindAddressV6":"192.0.2.1"`), feed + "bindAddressV6", "invalid_bind_address_family", "",
+			"must be an IPv6 address or empty"},
+		{"", ipv4Feed(`"url":"https://a.example/l","bindAddressV6":"::ffff:192.0.2.1"`), feed + "bindAddressV6", "invalid_bind_address_family", "",
+			"must be an IPv6 address or empty"},
+		{"", ipv4Feed(`"url":"https://a.example/l","bindAddressV6":"fe80::1%em0"`), feed + "bindAddressV6", "invalid_bind_address_family", "",
+			"must be an IPv6 address or empty"},
+		{"", ipv4Feed(`"url":"https://a.example/l","bindAddressV6":"x"`), feed + "bindAddressV6", "invalid_bind_address_family", "",
+			"must be an IPv6 address or empty"},
 		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"Top"}]}}`, "feeds/ipv4.groups[0].name", "reserved_group_name", `{"name":"Top"}`,
 			`"Top" is reserved: pfBlockerNG builds the alias pfB_Top_v4/_v6 itself`},
-		{"", `{"feeds/ipv4":{"groups":[{"name":"a","feeds":[{"header":"h","url":"https://a.example/l"}]},` +
-			`{"name":"b","feeds":[{"header":"h","url":"https://b.example/l"}]}]}}`, "feeds/ipv4.groups[1].feeds[0].header", "duplicate_header", "",
-			"repeats a header of another group: it names one file of the type"},
-		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"g","customList":"192.0.2.1","feeds":[{"header":"g_custom","url":"https://a.example/l"}]}]}}`,
-			"feeds/ipv4.groups[0].feeds[0].header", "custom_list_header", `{"group":"g"}`,
-			`is the header of the own entries of the group "g": it names one file of the type`},
 		{"", ipv4Feed(`"url":"host::module","credentials":"u:p"`), feed + "credentials", "credentials_need_scheme", "", "need a scheme:// url"},
 		{"", ipv4Feed(`"url":"https://u:hunter2@a.example/l"`), feed + "url", "credentials_in_url", "",
 			"holds credentials: put them in credentials"},
@@ -107,8 +103,6 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", ipv4Feed(`"url":""`), feed + "url", "url_required", "", "required unless the feed is disabled"},
 		{"", ipv4Feed(`"url":"https://a.example/_API_KEY_/l"`), feed + "url", "api_key_placeholder", "",
 			"holds the _API_KEY_ placeholder: add the API key or disable the feed"},
-		{`{}`, ipv4Feed(`"url":"NL","format":"geoip","state":"hold"`), feed + "state", "geoip_hold", "",
-			"a GeoIP feed cannot be on hold: MaxMind requires current data"},
 		{"", ipv4Feed(`"url":"https://a.example/l","basicUser":"u"`), feed + "credential", "credential_set_missing", "",
 			"headers and Basic credentials need a credential set"},
 		{"", ipv4Feed(`"url":"https://a.example/l","credential":"c","credentials":"u:p"`), feed + "credential", "credential_set_and_own", "",
@@ -160,7 +154,7 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 // #5120: a secret that its own field refuses is named by neither the message nor the params, as before.
 func TestCheckSettingsNamesNoRefusedSecret(t *testing.T) {
 	for _, tc := range []struct{ doc, field string }{
-		{ipv4Feed(`"url":"https://a.example/l","credentials":"hunter2<"`), "feeds/ipv4.groups[0].feeds[0].credentials"},
+		{ipv4Feed(`"url":"https://a.example/l","credentials":"hunter2<"`), "feeds/ipv4.feeds[0].credentials"},
 		{`{"schedule":{"categoryProviders":[{"id":"p","password":"hunter2\u0001"}]}}`, "schedule.categoryProviders[0].password"},
 		{`{"credentials":{"sets":[{"id":"c","values":[{"name":"k","value":"hunter2\u0001"}]}]}}`, "credentials.sets[0].values[0].value"},
 	} {
@@ -177,22 +171,19 @@ func TestCheckSettingsNamesNoRefusedSecret(t *testing.T) {
 
 // #5120: the faults stay the sentences they are, and faultCodes holds each one's code and params, in the same order.
 func TestCheckSettingsAnswersACodeWithEachFault(t *testing.T) {
-	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"ab"},{"name":"a b"},`+
-		`{"name":"g","feeds":[{"header":"pfB_ Top","url":"https://a.example/l"}]}]}}`)
+	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"ab"},{"name":"a b"}]}}`)
 	if code != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want 0", code, stdout, stderr)
 	}
 	got := decoded(t, stdout).(map[string]any)
 	if want := decoded(t, `[
 		"feeds/ipv4: the name \"!!!\" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed",
-		"feeds/ipv4: the name \"a b\" is left out: it becomes \"ab\", which another one holds",
-		"feeds/ipv4: the header \"pfB_ Top\" is left out: it becomes \"pfB_Top\", which pfBlockerNG reserves"]`); !reflect.DeepEqual(got["faults"], want) {
+		"feeds/ipv4: the name \"a b\" is left out: it becomes \"ab\", which another one holds"]`); !reflect.DeepEqual(got["faults"], want) {
 		t.Errorf("faults %v\nwant   %v", got["faults"], want)
 	}
 	if want := decoded(t, `[
 		{"code":"left_out_empty","params":{"projection":"feeds/ipv4","field":"name","value":"!!!"}},
-		{"code":"left_out_taken","params":{"projection":"feeds/ipv4","field":"name","value":"a b","becomes":"ab"}},
-		{"code":"left_out_reserved","params":{"projection":"feeds/ipv4","field":"header","value":"pfB_ Top","becomes":"pfB_Top"}}
+		{"code":"left_out_taken","params":{"projection":"feeds/ipv4","field":"name","value":"a b","becomes":"ab"}}
 		]`); !reflect.DeepEqual(got["faultCodes"], want) {
 		t.Errorf("faultCodes %v\nwant       %v", got["faultCodes"], want)
 	}

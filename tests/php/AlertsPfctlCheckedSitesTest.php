@@ -245,7 +245,7 @@ SH
 
 	public function testDeleteIpWhitelistV4NotFoundSkipsWrite(): void
 	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => []]]];
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['group' => 0, 'data' => []]]];
 
 		$GLOBALS['pfb_test_core_call'] = $this->core();
 
@@ -424,9 +424,44 @@ SH
 		$this->assertFileDoesNotExist($update_path, 'missing alias metadata must not touch the update flag');
 	}
 
+	/** Store the group at 0 with the Custom Sources $texts, the first named Mine. */
+	private static function permitGroup(string $gtype, string ...$texts): void
+	{
+		$feeds = array_map(static fn(int $n, string $text): array => ['id' => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa{$n}", 'name' => $n === 0 ? 'Mine' : "Mine_{$n}", 'text' => base64_encode($text)],
+			array_keys($texts), $texts);
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $feeds);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', [['aliasname' => 'Whitelist', 'action' => 'Permit_Both',
+			'item' => array_map(static fn(array $f): array => ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $f['id']], $feeds)]]);
+	}
+
+	/** Of a group with several Custom Sources, the page says which one gets the address. */
+	public function testIpWhiteAddsToTheSourceThatWasSelected(): void
+	{
+		self::permitGroup('ipv4', '192.0.2.1', '192.0.2.2');
+		$clists = ['ipwhitelist4' => pfb_custom_sources('ipv4')];
+		$white = fn(string $source): string => pfb_alerts_ip_action('ip_white', '198.51.100.34', 'pfB_Whitelist_v4', 'memo', $clists, $this->core(), 0, $source)['savemsg'];
+
+		$this->assertStringContainsString('was not added', $white(''));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+		$this->assertStringContainsString('Custom Source [ Mine_1 ]', $white('Mine_1'));
+		$this->assertSame(['192.0.2.1', "192.0.2.2\r\n198.51.100.34 # memo\r\n"],
+			array_map(static fn(array $f): string => (string) base64_decode($f['text']), pfb_shared_feeds_stored('feeds/ipv4', 0)));
+	}
+
+	public function testIpWhiteAddsToANewSourceWhenTheUserAsks(): void
+	{
+		self::permitGroup('ipv4', '192.0.2.1');
+		$clists = ['ipwhitelist4' => pfb_custom_sources('ipv4')];
+		$message = pfb_alerts_ip_action('ip_white', '198.51.100.34', 'pfB_Whitelist_v4', 'memo', $clists, $this->core(), 0, '+')['savemsg'];
+
+		$this->assertStringContainsString('Custom Source [ Whitelist_custom ]', $message);
+		$this->assertSame(['192.0.2.1', "198.51.100.34 # memo\r\n"],
+			array_map(static fn(array $f): string => (string) base64_decode($f['text']), pfb_shared_feeds_stored('feeds/ipv4', 0)));
+	}
+
 	public function testIpWhiteDuplicateSkipsPfctlAndRedirect(): void
 	{
-		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.32' => "198.51.100.32\r\n"]]]];
+		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['group' => 0, 'data' => ['198.51.100.32' => "198.51.100.32\r\n"]]]];
 
 		$result = pfb_alerts_ip_action('ip_white', '198.51.100.32', 'pfB_Whitelist_v4', '', $clists, $this->core());
 
@@ -540,7 +575,7 @@ SH
 		$ip = '198.51.100.32';
 		$table = 'pfB_Whitelist_v4';
 		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '',
-			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]]],
+			['ipwhitelist4' => [$table => ['group' => 0, 'data' => [$ip => "{$ip}\r\n"]]]],
 			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]],
 				['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']));
 
@@ -555,7 +590,7 @@ SH
 		$held = [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000],
 			['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]];
 
-		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['group' => 0, 'data' => []]]],
 			$this->core($held));
 
 		$this->assertStringContainsString('added', $result['savemsg']);
@@ -568,7 +603,7 @@ SH
 		$ip = '198.51.100.32';
 		$table = 'pfB_Whitelist_v4';
 		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '',
-			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]]],
+			['ipwhitelist4' => [$table => ['group' => 0, 'data' => [$ip => "{$ip}\r\n"]]]],
 			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
 		$this->assertFalse($result['redirect']);
@@ -665,7 +700,8 @@ SH
 		$v = str_contains($ip, ':') ? '6' : '4';
 		$table = "pfB_Permit_v{$v}";
 		$other = $v === '6' ? '2001:db8:1::1' : '192.0.2.1';
-		$clists = ["ipwhitelist{$v}" => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n", $other => "{$other}\r\n"]]]];
+		$clists = ["ipwhitelist{$v}" => [$table => ['group' => 0, 'data' => [$ip => "{$ip}\r\n", $other => "{$other}\r\n"]]]];
+		self::permitGroup("ipv{$v}", "{$ip}\r\n{$other}\r\n");
 		$mirror = $this->seedMirror($table, "{$ip}\n{$other}\n");
 		$GLOBALS['pfb_test_core_call'] = $this->core();
 
@@ -674,8 +710,8 @@ SH
 		});
 
 		$this->assertTrue($result['pfb_found'], $result['savemsg']);
-		$this->assertSame(base64_encode("{$other}\n"), $GLOBALS['config']['installedpackages']["pfblockernglistsv{$v}"]['config'][0]['custom'] ?? NULL,
-			'the entry must leave the stored customlist, and the other entry stay');
+		$this->assertSame(base64_encode("{$other}\r\n"), pfb_shared_feeds_stored("feeds/ipv{$v}", 0)[0]['text'],
+			'the entry must leave the stored Custom Source, and the other entry stay');
 		$this->assertSame("{$ip}\n{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
 	}
@@ -701,12 +737,14 @@ SH
 		$table = "pfB_Whitelist_v{$v}";
 		$other = $v === '6' ? '2001:db8:1::1' : '192.0.2.1';
 		$mirror = $this->seedMirror($table, "{$other}\n");
-		$clists = ["ipwhitelist{$v}" => [$table => ['base64_idx' => 0, 'data' => []]]];
+		self::permitGroup("ipv{$v}", $other);
+		$clists = ["ipwhitelist{$v}" => [$table => ['group' => 0, 'data' => []]]];
 
 		$result = $this->maybeBusy($busy, fn (): array => pfb_alerts_ip_action('ip_white', $ip, $table, '', $clists, $this->core()));
 
 		$this->assertTrue($result['redirect']);
-		$this->assertSame(base64_encode("{$ip}\n"), $GLOBALS['config']['installedpackages']["pfblockernglistsv{$v}"]['config'][0]['custom'] ?? NULL);
+		$this->assertSame(base64_encode("{$other}\r\n{$ip}\r\n"), pfb_shared_feeds_stored("feeds/ipv{$v}", 0)[0]['text']);
+		$this->assertStringContainsString('Custom Source [ Mine ]', $result['savemsg']);
 		$this->assertSame("{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
 	}
@@ -758,7 +796,7 @@ SH
 		$GLOBALS['pfb_test_write_config_result'] = $refused;
 		$GLOBALS['pfb_test_config_read_calls'] = [];
 
-		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['group' => 0, 'data' => []]]],
 			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
 		$this->assertTrue($result['redirect']);
@@ -782,7 +820,8 @@ SH
 	#[DataProvider('refusedWrites')]
 	public function testRemovingAPermitEntryWhoseWriteIsRefusedSavesNothing(mixed $refused): void
 	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['group' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+		self::permitGroup('ipv4', '198.51.100.9');
 		$GLOBALS['pfb_test_core_call'] = $this->core();
 		$GLOBALS['pfb_test_write_config_result'] = $refused;
 		$GLOBALS['pfb_test_config_read_calls'] = [];
@@ -859,7 +898,7 @@ SH
 		return [
 			'Suppress, entry exists'       => ['addsuppress', $ip, ['ipsuppression' => ['data' => ["{$ip}/32" => "{$ip}/32\r\n"]]]],
 			'Suppress, a range covers it'  => ['addsuppress', $ip, ['ipsuppression' => ['data' => ['198.51.100.0/24' => "198.51.100.0/24\r\n"]]]],
-			'Whitelist, entry exists'      => ['ip_white', $ip, ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]]]],
+			'Whitelist, entry exists'      => ['ip_white', $ip, ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['group' => 0, 'data' => [$ip => "{$ip}\r\n"]]]]],
 		];
 	}
 

@@ -57,10 +57,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .conftest import mask_page_identity, wait_for_document_ready
+from .feeds_catalog import catalog_feed
 
 # Tier-B dep: guard the import so collecting this module without Playwright
 # installed (this dev venv, or any host that skips the browser tier) does not
-# hard-error. Everything below references `expect` from the imported module.
+# hard-error. Everything below references `expect` from the imported module.from .feeds_catalog import catalog_feed
+
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
 
@@ -221,14 +223,15 @@ def test_state_select_greyed_when_disabled(
 ) -> None:
     """`pfb_chg_state_bkgd()` greys a `Disabled` `state-*` select; clears otherwise.
 
-    Before: the placeholder source row's ``#state-0`` defaults to ``Disabled``,
-    so the on-load ``.each()`` pass greyed it (inline ``background-color`` ==
+    Before: a feed whose credentials this firewall lacks is added off, so its
+    ``#state-0`` is ``Disabled`` and the on-load ``.each()`` pass greyed it (inline ``background-color`` ==
     ``lightgrey``). After: select a non-``Disabled`` value and fire the bound
     ``click`` handler -> the grey is cleared. Both branches of the greying
     condition are exercised.
     """
     page = browser_page
-    _open(page, webui, ADVANCED_IP_EDITOR)
+    feed = catalog_feed("ipv4", "qfeeds_malware_ip")["id"]
+    _open(page, webui, f"{ADVANCED_IP_EDITOR}&act=add&atype={feed}")
 
     state = page.locator("#state-0")
     expect(state).to_be_attached(timeout=JS_TIMEOUT_MS)

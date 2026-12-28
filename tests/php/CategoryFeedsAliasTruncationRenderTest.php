@@ -47,22 +47,6 @@ final class CategoryFeedsAliasTruncationRenderTest extends TestCase
 		return self::renderCategoryCell('aliasname', array('aliasname' => $alias));
 	}
 
-	private static function renderFeedsAlias(string $alias): string
-	{
-		$code = self::slice(
-			self::source('pfblockerng_feeds.php'),
-			"\t\t\t\t\t\t\t\t\$title = '';",
-			"\n\t\t\t\t\t?>"
-		);
-		$row         = array('aliasname' => $alias, 'rowid' => 17);
-		$p_aliasname = '';
-		$feedtype    = 'ipv4';
-
-		ob_start();
-		eval($code);
-		return (string) ob_get_clean();
-	}
-
 	/** @return array<string, array{string, string}> */
 	public static function hostileAliasProvider(): array
 	{
@@ -90,20 +74,6 @@ final class CategoryFeedsAliasTruncationRenderTest extends TestCase
 			$html,
 			'Category alias truncated an 18-character value against a 20-character gate -- '
 			. 'the gate is measuring escaped bytes (' . strlen(htmlspecialchars($alias)) . ' of them)'
-		);
-	}
-
-	public function testFeedsGateDoesNotEllipsiseWhenNothingIsRemoved(): void
-	{
-		// Exactly the cut length: mb_substr(0, 15) returns the whole string, so an
-		// ellipsis here names a truncation that did not happen.
-		$alias = str_repeat('a', 15);
-		$html  = self::renderFeedsAlias($alias);
-
-		$this->assertStringNotContainsString(
-			'...',
-			$html,
-			'Feeds alias rendered an ellipsis although mb_substr() removed no character'
 		);
 	}
 
@@ -135,15 +105,5 @@ final class CategoryFeedsAliasTruncationRenderTest extends TestCase
 		$this->assertStringContainsString($prefix, $html, 'Category alias display split an entity or UTF-8 character');
 		$this->assertStringContainsString('title="' . htmlspecialchars($alias) . '"', $html, 'Category title lost the full alias');
 		$this->assertTrue(mb_check_encoding($html, 'UTF-8'), 'Category alias render must remain valid UTF-8');
-	}
-
-	#[DataProvider('hostileAliasProvider')]
-	public function testFeedsAliasTruncatesRawCharactersBeforeEscaping(string $alias, string $prefix): void
-	{
-		$html = self::renderFeedsAlias($alias);
-
-		$this->assertStringContainsString($prefix, $html, 'Feeds alias display split an entity or UTF-8 character');
-		$this->assertStringContainsString('title="' . htmlspecialchars($alias) . '"', $html, 'Feeds title lost the full alias');
-		$this->assertTrue(mb_check_encoding($html, 'UTF-8'), 'Feeds alias render must remain valid UTF-8');
 	}
 }

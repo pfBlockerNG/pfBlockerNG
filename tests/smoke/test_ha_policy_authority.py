@@ -24,8 +24,8 @@ stays on both nodes, so the only update pass B ever runs is the receive-triggere
 
   Scenario: B is unreachable (R13, X6) / B fails its apply (X3) / the feed header contract (X4)
     Then  A's record carries the client's transport error (manual) or only "handed" (automatic, with core's own
-          failure line); B holds A's policy while its apply failed with the pending mark kept; headers
-          reach B as the producer normalised them and B's findings list exactly what cannot take effect
+          failure line); B holds A's policy while its apply failed with the pending mark kept; B refuses a feed
+          name that cannot be one, and its findings list exactly what cannot take effect
 
 Deviations from a naive reading, each from source (see the tests' docstrings): core's XMLRPC server swallows a call
 from the host it syncs to (``xmlrpc.php`` ``loop_detected``), so a deliberate role flip also clears A's HA sync
@@ -66,11 +66,14 @@ from .ha_pair import (
 )
 from .ha_policy import (
     DNSBL,
+    FEEDS_V4,
     FINDINGS_FILE,
+    GROUPS_V4,
     IP,
-    LISTS_V4,
+    PKGS,
     SETTLE_TIMEOUT,
     SYNC,
+    SYNC_POLICY,
     TRANSPORTS,
     Baseline,
     Sync,
@@ -83,13 +86,14 @@ from .ha_policy import (
     assert_sent,
     configure_sender,
     core_ha_on,
-    core_sync_quiet,
     diff_leaves,
     emit,
     feed_path,
     group_local_values,
+    identities,
     in_flight,
     ip_group,
+    list_sections,
     node_state,
     node_time,
     php_json,
@@ -131,7 +135,7 @@ from .ui.webui import WebUI, extract_csrf_token, looks_like_login_page
 
 pytestmark = pytest.mark.smoke
 
-V4 = f"{LISTS_V4}/config"
+V4 = f"{PKGS}/{GROUPS_V4}/config"
 GATE = f"{SYNC}/syncscope"
 COPIED_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_copied.json"
 SYSTEM_LOG = "/var/log/system.log"
@@ -143,7 +147,7 @@ SYNC_TIMEOUT = 10  # varsynctimeout: an unreachable target fails in seconds, not
 # What the client may report for a peer it cannot reach (never an authentication or fault class).
 TRANSPORT_ERRORS = ("connection error", "timeout")
 COPIED_REPORT = "Copied pfB objects differ from this node's generated objects"
-SCOPES = ("policy", "all", "lists")
+SCOPES = (SYNC_POLICY, "all", "lists")
 
 
 # --------------------------------------------------------------------------- #
@@ -268,7 +272,7 @@ def save_sync_page(client: WebUI, fields: dict[str, str]) -> None:
 
 
 def aliasnames(vm: SmokeVM) -> list[str]:
-    rows = read_sections(vm, ["pfblockernglistsv4"])["pfblockernglistsv4"]["config"]
+    rows = read_sections(vm, [GROUPS_V4])[GROUPS_V4]["config"]
     return [str(row["aliasname"]) for row in rows]
 
 
@@ -394,11 +398,9 @@ def test_invalid_payload_is_refused_whole(ha_pair: HaPair, baseline: Baseline, u
     a, b = ha_pair.primary, ha_pair.secondary
     dup = f"pfbha_dup{token()}"
     configure_sender(ha_pair, "manual", timeout=SYNC_TIMEOUT)
-    write_feed(a, dup, "198.51.100.31")
-    rows = list(read_sections(a, ["pfblockernglistsv4"])["pfblockernglistsv4"]["config"])
-    first = len(rows)
-    rows += [ip_group(dup, feed_path(dup)), ip_group(dup, feed_path(dup))]
-    write_sections(a, {"pfblockernglistsv4": {"config": rows}}, "pfBlockerNG smoke: HA duplicate aliasname")
+    first = add_deny_group(ha_pair, baseline, dup, "198.51.100.31")
+    rows = read_sections(a, [GROUPS_V4])[GROUPS_V4]["config"]
+    write_sections(a, {GROUPS_V4: {"config": [*rows, rows[first]]}}, "pfBlockerNG smoke: HA duplicate aliasname")
     before = node_state(b)
     banners = apply_banners(b)
     assert receive_state(b) == {}, f"B starts with a receive record: {receive_state(b)!r}"
@@ -410,7 +412,7 @@ def test_invalid_payload_is_refused_whole(ha_pair: HaPair, baseline: Baseline, u
     show("B's receive record", sync.receive)
     assert_sent(sync, "manual", digest)
     last = refused(sync)
-    reason = f"pfb_sync_policy_merge: invalid incoming value at pfblockernglistsv4/*/{first + 1}"
+    reason = f"pfb_sync_policy_merge: invalid incoming value at {GROUPS_V4}/*/{first + 1}"
     assert last.get("reason") == reason, f"B's refusal reason: expected {reason!r}, got {last.get('reason')!r}"
     after = node_state(b)
     assert after.installedpackages_sha256 == before.installedpackages_sha256, (
@@ -486,8 +488,8 @@ def test_malformed_and_unauthenticated_requests_change_nothing(
         ),
         (
             "section that is not an array",
-            replaced("pfblockernglistsv4", "text"),
-            "pfb_sync_policy_merge: invalid incoming value at pfblockernglistsv4",
+            replaced(GROUPS_V4, "text"),
+            f"pfb_sync_policy_merge: invalid incoming value at {GROUPS_V4}",
         ),
         (
             "non-empty array at a scalar key",
@@ -529,7 +531,8 @@ def test_malformed_and_unauthenticated_requests_change_nothing(
 
     last_before_auth = receive_state(b)
     changed = json.loads(json.dumps(base))
-    changed[packages]["pfblockernglistsv4"]["config"].append(ip_group(alias, feed_path(alias)))
+    for name, section in list_sections("v4", [ip_group(alias, feed_path(alias))]).items():
+        changed[packages][name]["config"] += section["config"]
     write_feed(a, alias, "198.51.100.32")
     write_feed(b, alias, "198.51.100.32")
     wrong = send_payload(ha_pair, changed, password="not-" + ha_pair.sync_password)
@@ -706,7 +709,7 @@ def test_sync_page_save_flips_the_role(ha_pair: HaPair, baseline: Baseline, undo
     """Saving B's Sync page (a real page POST) lets B's next apply send to A, and so does a later local edit.
 
     Before the save B holds A's accepted policy and stays silent (it would send otherwise: same stored targets,
-    same scope). In ``policy`` scope core's XMLRPC server on A drops a call that comes from the host A itself syncs
+    same scope). In the scope Policy and lists core's XMLRPC server on A drops a call that comes from the host A itself syncs
     to (``xmlrpc.php`` loop guard), so a deliberate role flip includes clearing A's System > HA sync target (spec
     amendment 2026-10-18). What pfBlockerNG owes under that behaviour is asserted, not core's guard: while A still
     syncs to B and B sends an edit, B's record claims at most "sent, acceptance unconfirmed" (record and rendered
@@ -726,10 +729,10 @@ def test_sync_page_save_flips_the_role(ha_pair: HaPair, baseline: Baseline, undo
     # A's package is a plain receiver for the rest of the row.
     set_leaves(
         a,
-        {SYNC: {"syncscope": "policy", "varsynconchanges": "disabled"}},
+        {SYNC: {"syncscope": SYNC_POLICY, "varsynconchanges": "disabled"}},
         "pfBlockerNG smoke: HA A plain receiver",
     )
-    if scope == "policy":
+    if scope == SYNC_POLICY:
         # A is the HA primary again (hasync -> B, the spec's topology): core's XMLRPC server on A drops a call from the
         # host A itself syncs to (xmlrpc.php loop guard), so B's first send below must not show on A.
         core_ha_on(ha_pair)
@@ -769,7 +772,7 @@ def test_sync_page_save_flips_the_role(ha_pair: HaPair, baseline: Baseline, undo
         return t0_a, send_state(b)
 
     alias = f"pfbha_g{token()}"
-    if scope == "policy":
+    if scope == SYNC_POLICY:
         # B's edit is what the guard drops: a delivered call would visibly change A, so "A unchanged" is not vacuous.
         dropped = f"pfbha_h{token()}"
         add_deny_group(ha_pair, baseline, dropped, "198.51.100.63", on=b, tag="B")
@@ -843,7 +846,7 @@ def test_sync_page_save_flips_the_role(ha_pair: HaPair, baseline: Baseline, undo
     show("B's send record after a local edit", sent)
     (attempt,) = sent["attempts"]
     assert (attempt["target"], attempt["outcome"]) == (f"{PRIMARY_SYNC_IP}:443", "sent"), f"B's attempt: {attempt!r}"
-    if scope == "policy":
+    if scope == SYNC_POLICY:
         wait_apply(a, since=t0_a)
         settle(a)
         wait_filter_idle(a)
@@ -854,9 +857,9 @@ def test_sync_page_save_flips_the_role(ha_pair: HaPair, baseline: Baseline, undo
             "A's policy is not B's after the edit"
         )
     assert alias in aliasnames(a), f"B's local edit never reached A: A holds {aliasnames(a)}"
-    if scope != "policy":
-        assert read_sections(a, ["pfblockernglistsv4"]) == read_sections(b, ["pfblockernglistsv4"]), (
-            "A's IPv4 groups are not the sections B sent"
+    if scope != SYNC_POLICY:
+        assert read_sections(a, [FEEDS_V4, GROUPS_V4]) == read_sections(b, [FEEDS_V4, GROUPS_V4]), (
+            "A's IPv4 feeds and groups are not the sections B sent"
         )
 
 
@@ -867,7 +870,7 @@ def test_carp_demotion_leaves_b_silent(ha_pair: HaPair, baseline: Baseline, undo
     Red when: B (now master) originates a send, A's receive record moves, or B's own apply pass did not really run.
     """
     a, b = ha_pair.primary, ha_pair.secondary
-    receive_from_a(ha_pair, baseline, "policy", f"pfbha_c{token()}", "198.51.100.71")
+    receive_from_a(ha_pair, baseline, SYNC_POLICY, f"pfbha_c{token()}", "198.51.100.71")
     a_receive = receive_state(a)
     undo.callback(restore_carp, ha_pair)
     set_carp_maintenance(a, True)
@@ -896,7 +899,7 @@ def test_one_unreachable_target_does_not_block_the_other(ha_pair: HaPair, baseli
     entry carries anything but a transport error class.
     """
     a, b = ha_pair.primary, ha_pair.secondary
-    section = sender_section("manual", scope="policy", password=ha_pair.sync_password, timeout=SYNC_TIMEOUT)
+    section = sender_section("manual", scope=SYNC_POLICY, password=ha_pair.sync_password, timeout=SYNC_TIMEOUT)
     live = section["row"][0]
     section["row"] = [{**live, "varsyncipaddress": DEAD_IP}, live]
     set_leaves(a, {SYNC: section}, "pfBlockerNG smoke: HA two targets", secret_values=[ha_pair.sync_password])
@@ -1059,19 +1062,18 @@ def test_a_failed_apply_keeps_the_change_pending(ha_pair: HaPair, baseline: Base
 def test_feed_header_contract_and_effective_findings(
     ha_pair: HaPair, baseline: Baseline, undo: ExitStack, transport: Transport
 ) -> None:
-    """A stores a header the apply would normalise and a reserved one; B stores what the producer contract says.
+    """A stores a feed name that a list name cannot be, and a reserved one: B refuses the first and stores the second.
 
-    The producer's apply persists the ``\\W`` strip before the manual send, so B receives ``PfbHeader1``. Core's
-    automatic sync reads A's stored config as it is: the raw header is refused whole by B until A's apply has
-    normalised it. A reserved name (``DNSBLIP``) passes validation untouched and B's apply skips it: B's findings
-    file lists exactly that string, plus the drift string once B's policy is edited locally.
+    The pages and the conversion store only names that ``pfb_normalize_row_header()`` leaves as they are, so another one
+    comes from an edited configuration: B refuses that policy whole. A reserved name (``DNSBLIP``) passes validation
+    untouched and B's apply skips it: B's findings file lists exactly that string, plus the drift string once B's policy
+    is edited locally.
 
-    Red when: B stores a header A's apply did not normalise, accepts the raw header, or its findings differ by one
-    character from the contract.
+    Red when: B accepts the raw name, or its findings differ by one character from the contract.
     """
     a, b = ha_pair.primary, ha_pair.secondary
     alias = f"pfbha_h{token()}"
-    raw, normalized, reserved = "Pfb Header!1", "PfbHeader1", "DNSBLIP"
+    raw, name, reserved = "Pfb Header!1", "PfbHeader1", "DNSBLIP"
     configure_sender(ha_pair, transport, timeout=SYNC_TIMEOUT)
     write_feed(a, f"{alias}r", "198.51.100.92")
     write_feed(b, f"{alias}r", "198.51.100.92")
@@ -1080,50 +1082,34 @@ def test_feed_header_contract_and_effective_findings(
         {**group["row"][0], "header": raw},
         {"header": reserved, "url": feed_path(f"{alias}r"), "state": "Enabled", "format": "auto"},
     ]
-    index = add_deny_group(ha_pair, baseline, alias, "198.51.100.91", on=a, tag="A", group=group)
-    headers = [f"{V4}/{index}/row/0/header", f"{V4}/{index}/row/1/header"]
-    assert read_leaves(a, headers) == dict(zip(headers, [raw, reserved], strict=True)), (
-        "premise: A stores the raw headers"
-    )
-
+    add_deny_group(ha_pair, baseline, alias, "198.51.100.91", on=a, tag="A", group=group)
+    index = identities(read_sections(a, [FEEDS_V4])[FEEDS_V4]).index(raw)
+    names = [f"{PKGS}/{FEEDS_V4}/config/{n}/name" for n in (index, index + 1)]
     if transport == "automatic":
         core_ha_on(ha_pair)
-        refused_sync = sync_once(ha_pair, "automatic")
-        reason = f"pfb_sync_policy_merge: invalid incoming value at pfblockernglistsv4/*/{index}/*/0/*"
-        last = refused(refused_sync)
-        show("B's receive record for the raw header", refused_sync.receive)
-        assert last.get("reason") == reason, (
-            f"B's refusal of a raw header: expected {reason!r}, got {last.get('reason')!r}"
-        )
-        assert alias not in aliasnames(b), "B stored a group whose header A's apply had not normalised"
-        # The producer's own apply persists the normalisation. Its filter reload would make core sync by itself (the
-        # "filter sync" event), so the pass runs with the HA sync target taken off, and the sync runs that pass queued
-        # must have started before the target goes back on for the explicit send.
-        set_leaves(a, {"hasync": None}, "pfBlockerNG smoke: HA A without core HA sync")
-        h.reload(a, "update", wait_unbound=False)
-        settle(a)
-        wait_filter_idle(a)
-        core_sync_quiet()
-        core_ha_on(ha_pair)
+
+    refused_sync = sync_once(ha_pair, transport)
+
+    reason = f"pfb_sync_policy_merge: invalid incoming value at {FEEDS_V4}/*/{index}/*"
+    last = refused(refused_sync)
+    show("B's receive record for the raw name", refused_sync.receive)
+    assert last.get("reason") == reason, f"B's refusal of a raw name: expected {reason!r}, got {last.get('reason')!r}"
+    assert alias not in aliasnames(b), "B stored a group of a policy that it refused"
+    set_leaves(a, {names[0]: name}, "pfBlockerNG smoke: HA a name that can be one")
 
     sync = sync_once(ha_pair, transport)
     wait_filter_idle(b)
     show("A's send record", sync.send)
     show("B's receive record", sync.receive)
     digest = node_state(a).digest
-    assert read_leaves(a, headers) == dict(zip(headers, [normalized, reserved], strict=True)), (
-        "A's apply did not normalise the header"
-    )
     assert_sent(sync, transport, digest)
     assert_receive(sync, "changed", digest)
     apply = sync.receive.get("apply") or {}
     assert apply.get("outcome") == "applied", f"B's apply record: expected applied, got {apply!r}"
     show("B's update passes for the receive", sync.passes)
-    assert read_leaves(b, headers) == dict(zip(headers, [normalized, reserved], strict=True)), (
-        "B did not store the normalised headers"
-    )
+    assert read_leaves(b, names) == dict(zip(names, [name, reserved], strict=True)), "B did not store the names"
 
-    skipped = f"Header skipped as reserved: {reserved} (pfblockernglistsv4)"
+    skipped = f"Header skipped as reserved: {reserved} ({FEEDS_V4})"
     findings = read_json_file(b, FINDINGS_FILE) or {}
     show("B's findings", findings)
     assert findings.get("findings") == [skipped], (

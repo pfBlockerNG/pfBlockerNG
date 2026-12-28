@@ -14,11 +14,7 @@ Tests 1-5 pin the persist-boundary sanitizers wired in commit 2 of #1723
 (``pfb_text_area_encode()`` for multi-line textarea fields,
 ``pfb_sanitize_text()`` for single-line fields) -- RED before that commit
 (raw bytes/control chars persist, or the field is dropped entirely by an
-unrelated pre-existing control-char gate), GREEN after. Test 6 is a LIVE PIN
-of step 1 (the pfb_filter IDN/Unicode commit, same branch): the DNSBL
-custom-list IDN acceptance is already GREEN at red time -- it never touches
-the encode wiring, it is here so the whole #1723 story has one CI-visible
-regression guard for the IDN half too.
+unrelated pre-existing control-char gate), GREEN after.
 """
 
 from __future__ import annotations
@@ -288,269 +284,36 @@ def test_category_edit_description_sanitized(
         tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
 
 
-def test_category_edit_custom_list_accepts_idn_row(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """Unicode-label custom-list rows save cleanly (live pin of step 1's IDN change).
+def test_a_custom_source_stores_the_names_as_typed(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Custom Source takes names in Unicode, a wildcard one too, and drops a line that holds a NUL.
 
-    NOT a persist-boundary sanitization test -- step 1 (the pfb_filter
-    IDN/Unicode commit, same branch) already widened ``pfb_filter()``/the
-    category-edit custom-list
-    validator to accept IDN/Unicode domains; the first row was already
-    GREEN at red time and stays green through commit 2 (the encode wiring never
-    touches this validator); the second row was refused before #5053.
-    It exists so #1723 pins BOTH halves of the "standardize
-    text fields" story with one live CI guard each.
-
-    Given a free DNSBL rowid, saving a custom-list row whose label is a
-    Unicode string (``"bü" + unique_domain()`` -- never an RFC 6761 TLD) must
-    NOT abort the whole save (the DNSBL custom-list validator idn_to_ascii()s
-    a non-ctype_print row before validating it as a domain) -- proven by the
-    aliasname (written in the SAME ``if (!$input_errors)`` block as the custom
-    row) landing, and the custom field itself being non-empty afterward.
+    Given: lines with a name in Unicode, one that encoding detection reads as Latin-1 (#5053), one with a leading dot
+           (#1740), and one with a NUL, which no browser can type
+    When:  the source is saved, its lines separated as a browser separates them, and then saved again as it is shown
+    Then:  all but the last line are stored as typed, one per line, and the second save changes nothing (#1729)
     """
     vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
-    aliasname = "smokeidnrow"
-    # The second name is valid UTF-8 that encoding detection read as Latin-1, so the page refused it (#5053).
-    custom_row = "bü" + helpers.unique_domain("pfbidn") + "\n丣." + helpers.unique_domain("pfbidn")
+    typed = [f"{start}{helpers.unique_domain('pfbidn')}" for start in ("bü", "丣.", ".bü")]
+    text = "\r\n".join([*typed, "bü\x00" + helpers.unique_domain("pfbnul")])
     try:
-        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
+        tce._save_feed(webui, "dnsbl", query={"new": "typed"}, name="smokeidn", text=text)
+        source = helpers.stored_feed(vm, "dnsbl", "smokeidn")
+        assert _decoded(source["text"]) == "\n".join(typed)
 
-        tce._post_form(
-            webui,
-            tce._dnsbl_payload(rowid, aliasname, custom=custom_row),
-        )
-
-        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, (
-            "IDN custom-list row aborted the whole save (aliasname did not persist) -- "
-            "the custom-list validator rejected the Unicode label"
-        )
-        # The rows carry no CR/control chars/trailing whitespace, so
-        # pfb_text_area_encode()'s pfb_sanitize_text_area() pass is a no-op -- the
-        # decoded persisted value must equal the typed rows exactly, not merely be
-        # non-empty.
-        assert _decoded(helpers.config_get(vm, f"{base}/custom")) == custom_row, (
-            f"IDN custom-list row: 'custom' field does not match the typed row, "
-            f"got {_decoded(helpers.config_get(vm, f'{base}/custom'))!r}"
-        )
+        tce._save_feed(webui, "dnsbl", source["id"])
+        assert helpers.stored_feed(vm, "dnsbl", "smokeidn") == source
     finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
+        tce._drop_feeds(vm, "dnsbl", "smokeidn")
 
 
-def test_category_edit_custom_list_nul_row_is_dropped(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """A custom-list row holding a NUL byte is dropped by the ingestion sanitizer; the others save.
-
-    A browser cannot type a NUL, so the row is hand-made: fail closed on that row only.
-    RED before the fix: the sanitizer stripped the NUL and stored both rows.
-    """
+def test_a_feeds_name_and_address_are_sanitized(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The feed editor drops a byte order mark and outer spaces of name and address before its checks (#1737)."""
     vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
-    aliasname = "smokenulrow"
-    keep = "keep." + helpers.unique_domain("pfbnul")
-    bad = "b\u00fc\x00" + helpers.unique_domain("pfbnul")
     try:
-        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
-
-        tce._post_form(
-            webui,
-            tce._dnsbl_payload(rowid, aliasname, custom=keep + "\n" + bad),
-        )
-
-        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, "the save did not land"
-        assert _decoded(helpers.config_get(vm, f"{base}/custom")) == keep
+        tce._save_feed(webui, "dnsbl", name="\u00a0smokesan\ufeff", url="\u00a0https://192.0.2.1/list.txt\ufeff")
+        assert helpers.stored_feed(vm, "dnsbl", "smokesan")["url"] == "https://192.0.2.1/list.txt"
     finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
-
-
-def test_category_edit_crlf_resave_keeps_the_custom_list(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """An identical (CRLF) custom-list resave keeps the persisted list (#1729 review).
-
-    A browser submits a textarea CRLF-joined, and ``pfb_text_area_encode()``
-    persists it LF-only. Given a DNSBL alias saved once with a CRLF-joined
-    custom list, when the identical form is re-POSTed, then the persisted
-    ``custom`` value is unchanged.
-    """
-    vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
-    aliasname = "smokenoopresave"
-    raw_custom = "\r\n".join([helpers.unique_domain("pfbnoopa"), helpers.unique_domain("pfbnoopb")])
-    try:
-        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
-
-        tce._post_form(webui, tce._dnsbl_payload(rowid, aliasname, custom=raw_custom))
-        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, "first save did not persist the alias"
-        first_custom = helpers.config_get(vm, f"{base}/custom")
-        assert first_custom, "first save did not persist a custom list"
-
-        tce._post_form(webui, tce._dnsbl_payload(rowid, aliasname, custom=raw_custom))
-
-        assert helpers.config_get(vm, f"{base}/custom") == first_custom, (
-            "an identical (CRLF) resave must not change the persisted custom list"
-        )
-    finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
-
-
-def test_category_edit_custom_list_accepts_wildcard_idn_row(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """A leading-dot (wildcard) Unicode custom-list row saves cleanly (issue #1740).
-
-    ``.example.com`` is pfBlockerNG's wildcard form. The custom-list validator
-    punycode-converts a non-ASCII row BEFORE handing it to ``pfb_filter()``,
-    and ``idn_to_ascii()`` rejects a leading dot outright -- so the wildcard
-    IDN row was emptied and then reported as ``Invalid Domain name entry``,
-    while its ASCII twin and the read path both accept it.
-
-    Live counterpart of ``tests/php/CategoryEditIdnWildcardTest.php``: the
-    aliasname is written in the SAME ``if (!$input_errors)`` block as the
-    custom row, so its landing proves the row did not abort the save, and the
-    row itself must persist byte-for-byte (no CR/LF/control chars in it, so
-    the encode-time sanitizer is a no-op).
-    """
-    vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
-    aliasname = "smokeidnwildcard"
-    custom_row = ".bü" + helpers.unique_domain("pfbidnw")
-    try:
-        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
-
-        tce._post_form(
-            webui,
-            tce._dnsbl_payload(rowid, aliasname, custom=custom_row),
-        )
-
-        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, (
-            "wildcard IDN custom-list row aborted the whole save (aliasname did not persist) -- "
-            "the custom-list validator rejected the leading-dot Unicode label"
-        )
-        assert _decoded(helpers.config_get(vm, f"{base}/custom")) == custom_row, (
-            f"wildcard IDN custom-list row: 'custom' field does not match the typed row, "
-            f"got {_decoded(helpers.config_get(vm, f'{base}/custom'))!r}"
-        )
-    finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
-
-
-def test_category_edit_rowhelper_header_sanitized(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """DNSBL alias rowhelper ``header-0`` sanitizes BOM/NBSP at ingestion (#1737).
-
-    Companion to ``CategoryEditPostGuardTest`` (PHPUnit oracle, off-appliance):
-    ``pfblockerng_category_edit.php``'s rowhelper ``header-N``/``url-N`` fields
-    used to sanitize only in the PERSIST loop, after the validation loop had
-    already evaluated the raw (unsanitized) bytes. A new ingestion-prologue
-    loop now runs ``pfb_sanitize_text()`` on every ``header-N``/``url-N`` POST
-    key right before validation, so both loops see the same bytes. The row is
-    kept ``state-0='Disabled'`` -- the header check is non-empty-, not state-,
-    gated (issue #1270), and an empty ``url-0`` on a Disabled row skips every
-    url-N check, so the header sanitizer is the sole variable under test.
-
-    RED (before the fix): the NBSP/BOM survive into the validation loop's own
-    ``\\W`` header check unchanged -- a NBSP is ``\\W``, so the whole save is
-    REJECTED and the seeded (empty) header is left unchanged.
-    GREEN (after): the ingestion prologue strips the NBSP/BOM before the
-    validation loop ever runs, so the row validates and persists as ``'hdr'``.
-    """
-    vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
-    aliasname = "smokehdrsan"
-    try:
-        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
-        assert helpers.config_get(vm, f"{base}/row/0/header") == "", f"rowid {rowid} not free (header already set)"
-
-        raw = "\u00a0hdr\ufeff"
-        expected = "hdr"
-        tce._post_form(
-            webui,
-            tce._dnsbl_payload(rowid, aliasname, **{"header-0": raw}),
-        )
-
-        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, (
-            "the save aborted (aliasname did not persist) -- the header guard rejected the sanitized value"
-        )
-        assert helpers.config_get(vm, f"{base}/row/0/header") == expected, (
-            f"header not sanitized at ingestion: expected {expected!r}, got "
-            f"{helpers.config_get(vm, f'{base}/row/0/header')!r}"
-        )
-    finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
-
-
-def test_category_edit_rowhelper_url_sanitized(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """DNSBL alias rowhelper ``url-0`` sanitizes BOM/NBSP at ingestion (#1737).
-
-    Companion to ``test_category_edit_rowhelper_header_sanitized`` above -- the
-    #1737 contract update sanitizes BOTH ``header-N`` and ``url-N`` at
-    ingestion, but that test keeps the row ``state-0='Disabled'`` so the
-    empty ``url-0`` skips every state-gated url check entirely -- it never
-    proves the ingestion sanitizer runs ahead of THOSE. This test keeps
-    ``state-0='Enabled'``/``format-0='geoip'`` instead (the deterministic,
-    no-network-fetch shape ``test_dnsbl_url_geoip_value_persists_byte_identical``
-    in ``test_category_edit.py`` already uses -- 'auto'/'regex'/'rsync' would
-    need a real resolvable feed host) so the row actually persists through
-    BOTH the non-empty-gated control-char guard AND the state-gated geoip
-    ``PFB_FILTER_ALNUM`` prefix check, not just the former.
-
-    RED (before the fix): the raw BOM (category Cf) is itself inside the
-    row's own ``\\p{C}`` url-N guard (issue #1104), run on the RAW value
-    before any sanitize -- the save is REJECTED outright and the seeded
-    (empty) url is left unchanged (mirrors
-    ``test_category_edit_rowhelper_header_sanitized``'s RED story).
-    GREEN (after): ``pfb_sanitize_text()`` strips the BOM + Unicode-trims the
-    leading NBSP BEFORE the validation loop runs, so the row validates
-    (geoip's prefix check sees a clean ``'US'``) and persists as ``'US CA'``.
-    """
-    vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
-    aliasname = "smokeurlsan"
-    orig_key, orig_account = tce._capture_maxmind_creds(vm)
-    try:
-        tce._seed_maxmind_test_creds(vm)
-        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
-        assert helpers.config_get(vm, f"{base}/row/0/url") == "", f"rowid {rowid} not free (url already set)"
-
-        raw = "\u00a0US CA\ufeff"
-        expected = "US CA"
-        tce._post_form(
-            webui,
-            tce._dnsbl_payload(
-                rowid,
-                aliasname,
-                **{"state-0": "Enabled", "header-0": "hdr", "format-0": "geoip", "url-0": raw},
-            ),
-        )
-
-        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, (
-            "the save aborted (aliasname did not persist) -- the url guard rejected the sanitized value"
-        )
-        assert helpers.config_get(vm, f"{base}/row/0/url") == expected, (
-            f"url not sanitized at ingestion: expected {expected!r}, got "
-            f"{helpers.config_get(vm, f'{base}/row/0/url')!r}"
-        )
-    finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
-        tce._restore_maxmind_creds(vm, orig_key, orig_account)
+        tce._drop_feeds(vm, "dnsbl", "smokesan")
 
 
 def test_dnsbl_whitelist_accepts_single_dot_wildcard_row(

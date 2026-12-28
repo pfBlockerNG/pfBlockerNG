@@ -389,9 +389,9 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"lapiUrl":"","logLevel":"info","spoa":false},"dns":` + allDnsFields +
 		`,"events":{"asn":false,"etHeader":"","rdns":false,"syslog":false}` +
 		`,"extras":{"ipinfoToken":"","maxmindAccount":"","maxmindKey":"","maxmindLocale":"en","top1mProvider":"tranco","top1mToken":""}` +
-		`,"feeds/dnsbl":{"groups":[]},"feeds/geoip":{"groups":[` +
+		`,"feeds/dnsbl":{"feeds":[],"groups":[]},"feeds/geoip":{"groups":[` +
 		`{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Top"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Africa"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Antarctica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Asia"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Europe"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_NAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Oceania"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_SAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_PS"}` +
-		`]},"feeds/ipv4":{"groups":[]},"feeds/ipv6":{"groups":[]},` +
+		`]},"feeds/ipv4":{"feeds":[],"groups":[]},"feeds/ipv6":{"feeds":[],"groups":[]},` +
 		`"hooks":{"rows":[]},"ingest":{"dnsblIp":false,"dnsblParseMode":"ports","feedHostAllowlist":[],"feedHostFilter":true,"feedSanity":false,"packageDisabled":false,"proxyPassword":"","proxyUnusable":false,"proxyUrl":"",` +
 		`"proxyUser":"","requireConverterScripts":true,"scheduledWorkDisabled":false,"selfAddresses":[],"skipFeedLimit":0,"suppression":true,"suppressionCidrV4":0,"suppressionCidrV6":0},` +
 		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,"feedCatalogUpdates":"notify",` +
@@ -402,12 +402,12 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqConnections":128,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
 		`"idleTimeout":30,"interfaces":"all","mode":"unbound","servers":"system","tcpConnections":128,"tcpQueries":512,"transport":"normal","udpQueries":512,"vipOnly":false,"ztaExempt":"","ztaInterfaces":"","ztaMode":"off"},` +
 		`"policy/clients":{"policies":[],"policyOnlyGroups":[],"userGroups":[],"users":[]},` +
-		`"policy/dnsbl":{"blacklistLogging":"disabled_log","dnsblIpAction":"Disabled","enabled":false,"groups":[],"logging":"disabled_log","regex":false,"regexList":[],` +
+		`"policy/dnsbl":{"dnsblIpAction":"Disabled","enabled":false,"groups":[],"logging":"disabled_log","regex":false,"regexList":[],` +
 		`"safeSearch":false,"safeSearchDoh":false,"safeSearchDohList":[],"safeSearchYoutube":"Disable","tldAllow":false,"tldAllowBgtld":[],"tldAllowCctld":[],"tldAllowGtld":[],` +
 		`"tldAllowItld":[],"tldBlacklist":[],"tldExclusions":[],"top1m":false,"top1mCount":1000,"top1mInclusions":[],"whitelist":[]},` +
 		`"policy/ip":{"aggregate":false,"aggregates":[],"countryBlacklistAction":"none","countryWhitelist":[],"countryWhitelistAction":"ignore","dMax":false,"dMaxLimit":0,` +
 		`"dedup":false,"etBlock":[],"etMatch":[],"max":false,"maxLimit":0,"pMax":false,"pMaxLimit":0,"suppressionV4":[],"suppressionV6":[]},"schedule":{"categoryFrequency":"Never",` +
-		`"categoryProviders":[],"categoryUpdates":false,"groups":[],"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false}}}`; f.lastWrite() != want {
+		`"categoryProviders":[],"categoryUpdates":false,"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false}}}`; f.lastWrite() != want {
 		t.Errorf("the adapter was sent\n %s\n want\n %s", f.lastWrite(), want)
 	}
 	if f.runs() != 4 || f.request() != `{"version":1,"op":"read"}` {

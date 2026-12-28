@@ -150,6 +150,13 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		return out
 	}
 
+	if p.cfg.Custom && !p.cfg.ABPFeed {
+		if domain, ok := subtreeLine(line); ok {
+			out.Rows = []DNSBLRow{{Text: rowText(domain)}}
+			return out
+		}
+	}
+
 	// An Adblock feed's other lines are dropped (path rules such as '.imgur.com/lumbar.gif'), except a hostname, a hosts
 	// line or a hostname mask (issue #4272).
 	if p.cfg.ABPFeed {
@@ -277,6 +284,21 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	}
 	out.Rows = []DNSBLRow{{Text: rowText(strings.ToLower(line))}}
 	return out
+}
+
+// subtreeLine is the domain of a typed line that begins with a dot, which stands for all its subdomains too, with that dot (issue #6119): a
+// top-level domain may stand there alone. A comment may follow. ok is false for any other line.
+func subtreeLine(line string) (domain string, ok bool) {
+	domain, rest, _ := strings.Cut(strings.ReplaceAll(pfbStrip(line), "\t", " "), " ")
+	if rest = strings.TrimLeft(rest, " "); !strings.HasPrefix(domain, ".") || rest != "" && rest[0] != '#' {
+		return "", false
+	}
+	if domain = strings.TrimSuffix(domain, "."); !ctypePrint(domain) {
+		domain = idnToASCIIWildcard(domain)
+	}
+	domain = strings.ToLower(domain)
+	last := domain[strings.LastIndexByte(domain, '.')+1:]
+	return domain, domainOK(domain) && strings.Trim(last, "0123456789") != ""
 }
 
 // pfb_dnsbl_is_skippable_control_line(): blank, '!', '//' and non-IPv6 '[...]' lines.

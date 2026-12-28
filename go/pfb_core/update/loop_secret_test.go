@@ -50,7 +50,7 @@ func TestNoFileOfAnUpdateHoldsAFeedsCredentials(t *testing.T) {
 	if !strings.Contains(readOr(t, filepath.Join(sb.dir, "requests")), "404") {
 		t.Errorf("the apply request records no failed fetch of E2E1B: the failure path did not run:\n%s", readOr(t, filepath.Join(sb.dir, "requests")))
 	}
-	for _, name := range []string{"index.json", "pfblockerng.log", "error.log", "E2E1B_v4.fail", filepath.Base(sb.log.Name()),
+	for _, name := range []string{"index.json", "pfblockerng.log", "error.log", feedID("ipv4", "E2E1B") + ".fail", filepath.Base(sb.log.Name()),
 		filepath.Base(sb.log.Name()) + ".status", filepath.Base(sb.log.Name()) + ".result", "requests"} {
 		if !scanned[name] {
 			t.Errorf("the scan never read %s: the run's files are not where the test looks", name)

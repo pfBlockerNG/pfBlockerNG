@@ -370,7 +370,7 @@ func (fx *loopFixture) serveHook(j link.Job, _ *net.UnixConn, files []*os.File) 
 // reply writes the adapter's answer from fx.settings and fx.token.
 func (fx *loopFixture) reply(t *testing.T) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": fx.settings, "platform": map[string]any{"pendingToken": fx.token, "applySettings": "c3RhcnQ="}})
+	b, err := json.Marshal(map[string]any{"version": 1, "revision": 3, "settings": converted(t, fx.settings), "platform": map[string]any{"pendingToken": fx.token, "applySettings": "c3RhcnQ="}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func (fx *loopFixture) runLoop(t *testing.T, loop *Loop, req Request) (Result, e
 		t.Fatal(err)
 	}
 	defer result.Close()
-	u := &updater{loop: *loop, req: req, stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log}, program: filepath.Join(fx.applyDir, "apply.sh"),
+	u := &updater{loop: *loop, req: fx.asked(req), stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log}, program: filepath.Join(fx.applyDir, "apply.sh"),
 		logPath: fx.log.Name(), lock: lock, result: result, log: fx.log}
 	runErr := u.run()
 	res, err := readResult(result)
@@ -412,7 +412,7 @@ func (fx *loopFixture) runLoop(t *testing.T, loop *Loop, req Request) (Result, e
 		t.Fatalf("the outcome lines cannot be read as version 1: %v", err)
 	}
 	os.Remove(fx.log.Name() + ".result") // as a settled worker leaves it for the next admission: no result without a status
-	return res, runErr
+	return fx.renamed(res), runErr
 }
 
 func (fx *loopFixture) applyRuns(t *testing.T) int {
@@ -512,7 +512,6 @@ func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 	fx.reply(t)
 	mkdirs(t, filepath.Join(fx.db, "UT1"), filepath.Join(fx.geoip, "cc"))
 	touch(t, filepath.Join(fx.db, "UT1", "UT1_ads"), "category.example\n")
-	touch(t, filepath.Join(fx.db, "UT1", "UT1.update"), "")
 	touch(t, filepath.Join(fx.geoip, "cc", ".geo_catalog"), `{"kind":"page","name":"Top"}`+"\n")
 	touch(t, filepath.Join(fx.db, "geoip.update"), "")
 
@@ -578,7 +577,7 @@ func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 	if res.GeoIPReady == nil || !*res.GeoIPReady {
 		t.Errorf("geoipReady = %v, want true: the loop's conversion ran or was not needed", res.GeoIPReady)
 	}
-	for _, gone := range []string{filepath.Join(fx.db, "geoip.update"), filepath.Join(fx.db, "UT1", "UT1.update")} {
+	for _, gone := range []string{filepath.Join(fx.db, "geoip.update")} {
 		if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s is still there (%v): consumed once its consumers succeeded", gone, err)
 		}
@@ -705,7 +704,7 @@ func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	touch(t, filepath.Join(fx.src, "B.txt"), "93.184.217.9\n")
-	touch(t, filepath.Join(fx.db, "original", "B_v4.fail"), "")
+	touch(t, fx.file("original", "B_v4.fail"), "")
 	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +735,7 @@ func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 
 // Ordering case: a narrower scope leaves other work pending.
 //
-// GIVEN the Updater's state with the DNSBL feed D left pending by an earlier Update
+// GIVEN the Updater's state with the DNSBL feed D left pending by an earlier Update, whose apply is owed
 // WHEN a manual Update of scope ip runs
 // THEN D stays pending, and the request has scope ip and no DNSBL data.
 func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
@@ -744,11 +743,11 @@ func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	touch(t, filepath.Join(fx.state, updaterStateName), `{"pendingFeeds":["dnsbl:D"]}`)
+	touch(t, filepath.Join(fx.state, updaterStateName), `{"applyOwed":true,"pendingFeeds":["`+feedID("dnsbl", "D")+`"]}`)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := readUpdaterState(fx.state).PendingFeeds; !slices.Equal(got, []string{"dnsbl:D"}) {
+	if got := fx.record().PendingFeeds; !slices.Equal(got, []string{"dnsbl:D"}) {
 		t.Errorf("pending = %q, want dnsbl:D still pending", got)
 	}
 	req := fx.request(t)
@@ -841,7 +840,7 @@ func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {
 	touch(t, filepath.Join(fx.applyDir, "exit"), "75")
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.6\n")
 	c := &Command{Path: filepath.Join(fx.applyDir, "apply.sh"), Loop: fx.loop()}
-	res, err := c.Run(context.Background(), Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, fx.log)
+	res, err := c.Run(context.Background(), fx.asked(Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}), fx.log)
 	if !errors.Is(err, ErrDeferred) {
 		t.Fatalf("Run = %v, want ErrDeferred (skipped)", err)
 	}
@@ -855,7 +854,7 @@ func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {
 	}
 	// Nothing the deferred apply saw is a baseline: the next publication drops it.
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.7\n")
-	if _, err := c.Run(context.Background(), Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, fx.log); !errors.Is(err, ErrDeferred) {
+	if _, err := c.Run(context.Background(), fx.asked(Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}), fx.log); !errors.Is(err, ErrDeferred) {
 		t.Fatal(err)
 	}
 	if _, _, err := s.Body("ip-set/Abuse/ipv4", g.Generation, resources.PartMembers, 0); !errors.Is(err, resources.ErrNotFound) {
@@ -957,7 +956,7 @@ func TestAnUnreadableIPSetsStateRebuildsTheSameSets(t *testing.T) {
 	if err != nil || json.Unmarshal(b, &st) != nil {
 		t.Fatalf("%s = %q, %v; want it replaced with a valid state", ipStateName, b, err)
 	}
-	if st.Deny["A_v4"] != "93.184.216.1\n" || st.Deny["B_v4"] != "93.184.217.1\n" {
+	if st.Deny["Abuse.A_v4"] != "93.184.216.1\n" || st.Deny["Abuse.B_v4"] != "93.184.217.1\n" {
 		t.Errorf("%s holds deny %q, want the Abuse feeds' results A_v4 and B_v4", ipStateName, st.Deny)
 	}
 }

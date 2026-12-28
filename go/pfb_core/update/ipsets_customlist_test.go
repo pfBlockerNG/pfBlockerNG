@@ -9,12 +9,12 @@ import (
 	"testing"
 )
 
-// A Deny group's Custom List beside the feeds (issues #5316, #5552 and #5516): typed, its addresses are the user's own; with Enable
+// A Deny group's Custom Source beside the feeds (issues #5316, #5552 and #5516): typed, its addresses are the user's own; with Enable
 // Domain/AS, they are what its domains and AS numbers resolve to. De-Duplication takes no row of either. A /24 that pMax or dMax
 // makes goes to a feed, else to a resolved list, else to a typed one, else to DNSBLIP. The Suppression list opens a resolved list as
 // it does a feed, and takes no typed address.
 
-// customOf is a Deny group of a Custom List alone, whose list is <name>_custom, with Enable Domain/AS when resolved.
+// customOf is a Deny group of a Custom Source alone, whose list is <name>_custom, with Enable Domain/AS when resolved.
 func customOf(name, action string, resolved bool) map[string]any {
 	g := group(name, action, "deny")
 	g["customList"], g["whoisConvert"] = "a list", resolved
@@ -33,11 +33,11 @@ func reputationModes(limit int64) map[string]map[string]any {
 
 func noCountry(string) string { return "" }
 
-// Scenario Outline: De-Duplication keeps every row of a Custom List (issue #5552)
+// Scenario Outline: De-Duplication keeps every row of a Custom Source (issue #5552)
 // GIVEN De-Duplication on and the groups in this order
 // WHEN the sets are built
-// THEN a Custom List, typed or resolved, keeps the rows an earlier list covers, a feed loses those an earlier list covers, a
-// Custom List included, and the closing check reports no fault.
+// THEN a Custom Source, typed or resolved, keeps the rows an earlier list covers, a feed loses those an earlier list covers, a
+// Custom Source included, and the closing check reports no fault.
 func TestDeduplicationKeepsEveryRowOfACustomList(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -55,10 +55,10 @@ func TestDeduplicationKeepsEveryRowOfACustomList(t *testing.T) {
 		{"typed after a resolved one", []any{customOf("R", "Deny_Both", true), customOf("C", "Deny_Both", false)},
 			map[string]string{"R_custom_v4": "192.0.2.9\n", "C_custom_v4": "192.0.2.9\n"},
 			map[string][]string{"ip-set/R/ipv4": {"192.0.2.9"}, "ip-set/C/ipv4": {"192.0.2.9"}}},
-		{"a feed after a Custom List and a feed", []any{denyOf("F", "Deny_Both"), customOf("C", "Deny_Both", false), denyOf("G", "Deny_Both")},
+		{"a feed after a Custom Source and a feed", []any{denyOf("F", "Deny_Both"), customOf("C", "Deny_Both", false), denyOf("G", "Deny_Both")},
 			map[string]string{"F_v4": "192.0.2.1\n", "C_custom_v4": "192.0.2.1\n192.0.2.128/25\n", "G_v4": "192.0.2.1\n192.0.2.200\n192.0.2.3\n"},
 			map[string][]string{"ip-set/F/ipv4": {"192.0.2.1"}, "ip-set/C/ipv4": {"192.0.2.1", "192.0.2.128/25"}, "ip-set/G/ipv4": {"192.0.2.3"}}},
-		{"a feed whose name ends as a Custom List's", []any{denyOf("F", "Deny_Both"), denyOf("Own_custom", "Deny_Both")},
+		{"a feed whose name ends as a Custom Source's", []any{denyOf("F", "Deny_Both"), denyOf("Own_custom", "Deny_Both")},
 			map[string]string{"F_v4": "192.0.2.9\n", "Own_custom_v4": "192.0.2.9\n192.0.2.10\n"},
 			map[string][]string{"ip-set/F/ipv4": {"192.0.2.9"}, "ip-set/Own_custom/ipv4": {"192.0.2.10"}}},
 	} {
@@ -87,7 +87,7 @@ func TestDeduplicationKeepsEveryRowOfACustomList(t *testing.T) {
 // Scenario Outline: which list gets the /24 that pMax or dMax makes, and which rows stay (issues #5316 and #5516)
 // GIVEN a limit of 2 rows for each /24, a /24 over it, and the groups in this order
 // WHEN the sets are built with pMax, dMax or the pMax pass after dMax, De-Duplication on or off
-// THEN the /24 goes to a feed, else to a resolved Custom List, else to a typed one, and the rows of the other kinds stay.
+// THEN the /24 goes to a feed, else to a resolved Custom Source, else to a typed one, and the rows of the other kinds stay.
 func TestAReputationNetworkLeavesTheRowsOfACustomList(t *testing.T) {
 	t.Parallel()
 	const hosts = "192.0.2.10\n192.0.2.11\n192.0.2.12\n"
@@ -119,7 +119,7 @@ func TestAReputationNetworkLeavesTheRowsOfACustomList(t *testing.T) {
 			map[string][]string{"ip-set/A/ipv4": net, "ip-set/B/ipv4": {}}},
 		{"typed holds the /24 itself", []any{feed("A"), typed("B")}, map[string]string{"A_v4": hosts, "B_custom_v4": "192.0.2.0/24\n"},
 			map[string][]string{"ip-set/A/ipv4": net, "ip-set/B/ipv4": net}},
-		{"a feed whose name ends as a Custom List's", []any{feed("A_custom"), feed("B")},
+		{"a feed whose name ends as a Custom Source's", []any{feed("A_custom"), feed("B")},
 			map[string]string{"A_custom_v4": "192.0.2.20\n", "B_v4": hosts}, map[string][]string{"ip-set/A_custom/ipv4": net, "ip-set/B/ipv4": {}}},
 	} {
 		for mode, policy := range reputationModes(2) {
@@ -141,10 +141,10 @@ func TestAReputationNetworkLeavesTheRowsOfACustomList(t *testing.T) {
 	}
 }
 
-// Scenario Outline: no address of a Custom List rests on the /24 of DNSBLIP, which a dnsbl Update builds from its own list alone (issue #5316)
-// GIVEN a limit of 2 rows for each /24, and a Custom List, typed or resolved, that only goes over it together with DNSBLIP
+// Scenario Outline: no address of a Custom Source rests on the /24 of DNSBLIP, which a dnsbl Update builds from its own list alone (issue #5316)
+// GIVEN a limit of 2 rows for each /24, and a Custom Source, typed or resolved, that only goes over it together with DNSBLIP
 // WHEN the sets are built, and a dnsbl Update then builds DNSBLIP
-// THEN the /24 is the Custom List's, before and after.
+// THEN the /24 is the Custom Source's, before and after.
 func TestDNSBLIPLeavesTheReputationNetworkToACustomList(t *testing.T) {
 	t.Parallel()
 	for _, resolved := range []bool{false, true} {
@@ -171,8 +171,8 @@ func TestDNSBLIPLeavesTheReputationNetworkToACustomList(t *testing.T) {
 	}
 }
 
-// Scenario Outline: an address a Custom List keeps beside an earlier list counts once towards the /24's limit (issue #5552)
-// GIVEN De-Duplication on, a limit of 3, a feed, and a Custom List after it
+// Scenario Outline: an address a Custom Source keeps beside an earlier list counts once towards the /24's limit (issue #5552)
+// GIVEN De-Duplication on, a limit of 3, a feed, and a Custom Source after it
 // WHEN the sets are built with pMax, dMax or the pMax pass after dMax
 // THEN the rows the feed covers do not count, and those no list holds do.
 func TestAKeptCustomListRowCountsOnce(t *testing.T) {
@@ -202,10 +202,10 @@ func TestAKeptCustomListRowCountsOnce(t *testing.T) {
 	}
 }
 
-// Scenario Outline: the Suppression list and a Custom List (issue #5516)
-// GIVEN a suppressed address that a Deny group's feed and its Custom List both hold
+// Scenario Outline: the Suppression list and a Custom Source (issue #5516)
+// GIVEN a suppressed address that a Deny group's feed and its Custom Source both hold
 // WHEN the sets are built, De-Duplication on or off
-// THEN a typed Custom List keeps it, and a resolved one loses it as the feed does, but not with Suppression off or a Permit action.
+// THEN a typed Custom Source keeps it, and a resolved one loses it as the feed does, but not with Suppression off or a Permit action.
 func TestTheSuppressionListOpensAResolvedCustomListOnly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -239,7 +239,7 @@ func TestTheSuppressionListOpensAResolvedCustomListOnly(t *testing.T) {
 	}
 }
 
-// Scenario Outline: an address typed into a Custom List stays blocked whatever the lists before it hold (issues #5316 and #5552)
+// Scenario Outline: an address typed into a Custom Source stays blocked whatever the lists before it hold (issues #5316 and #5552)
 // GIVEN De-Duplication and a pMax limit of 2, a suppressed address, and an earlier list whose rows cover it or reach the limit with it
 // WHEN the sets are built
 // THEN the earlier list is opened at the address, and the typed list still holds it.
@@ -272,9 +272,9 @@ func TestATypedAddressIsBlockedThoughItIsSuppressedElsewhere(t *testing.T) {
 }
 
 // Scenario: lists built before the upgrade take the new rules with the first Update that builds the IP lists
-// GIVEN a state in which De-Duplication took a typed address, as an earlier Core left it: its digests know no kind of Custom List
+// GIVEN a state in which De-Duplication took a typed address, as an earlier Core left it: its digests know no kind of Custom Source
 // WHEN an Update builds the sets and no list changed
-// THEN the Custom List holds the address again.
+// THEN the Custom Source holds the address again.
 func TestAStateSavedBeforeTheCustomListRulesIsRecomputed(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
@@ -299,7 +299,7 @@ func TestAStateSavedBeforeTheCustomListRulesIsRecomputed(t *testing.T) {
 }
 
 // Scenario: the nftables platforms keep De-Duplication and CIDR Aggregation on
-// GIVEN both on, a feed whose merged rows hold a suppressed address, a feed and a typed Custom List of another group that hold it, and
+// GIVEN both on, a feed whose merged rows hold a suppressed address, a feed and a typed Custom Source of another group that hold it, and
 // neighbors of it in both lists
 // WHEN the sets are built
 // THEN the first set is opened at the address, and the second holds the typed rows, merged, and none of its feed's that the first covers.

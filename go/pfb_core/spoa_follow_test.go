@@ -110,17 +110,17 @@ func TestASPOAFilterChangeNamesTheListsAsTheirUpdateDid(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(db, "deny"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(db, "deny", "F_v4.txt"), []byte("198.51.100.0/24\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(db, "deny", "G.F_v4.txt"), []byte("198.51.100.0/24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	group := func(state string) map[string]any {
-		return map[string]any{"groups": []any{map[string]any{"name": "G", "action": "Deny_Inbound",
-			"feeds": []any{map[string]any{"header": "F", "state": state, "url": "https://example.org/f.txt"}}}}}
+	group := func(enabled bool) map[string]any {
+		return map[string]any{"feeds": []any{map[string]any{"id": feedID("F"), "name": "F", "url": "https://example.org/f.txt"}},
+			"groups": []any{map[string]any{"name": "G", "action": "Deny_Inbound", "entries": []any{map[string]any{"ref": feedID("F"), "enabled": enabled}}}}}
 	}
-	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}, "feeds/ipv4": group("enabled")}}
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}, "feeds/ipv4": group(true)}}
 	eng, _, settingsChanged := spoaOver(t, db, b)
 	eng.Reload() // the Update's end
-	setSettings(b, map[string]map[string]any{"spoa": {"enabled": true, "aliases": "pfB_G_v4"}, "feeds/ipv4": group("disabled")})
+	setSettings(b, map[string]map[string]any{"spoa": {"enabled": true, "aliases": "pfB_G_v4"}, "feeds/ipv4": group(false)})
 	settingsChanged()
 	acts, blocked, err := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check",
 		Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("198.51.100.7"))}}}})

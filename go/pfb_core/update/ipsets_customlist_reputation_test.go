@@ -20,8 +20,8 @@ func rowsHold(t *testing.T, rows []string, addr string) bool {
 	})
 }
 
-// Scenario Outline: a /24 that Reputation makes of Custom List rows leaves out the suppressed addresses nobody typed (issue #5746)
-// GIVEN a limit of 2 rows for each /24, Custom Lists that alone hold a /24 over it, and a Suppression entry in that /24
+// Scenario Outline: a /24 that Reputation makes of Custom Source rows leaves out the suppressed addresses nobody typed (issue #5746)
+// GIVEN a limit of 2 rows for each /24, Custom Sources that alone hold a /24 over it, and a Suppression entry in that /24
 // WHEN the sets are built with Max, pMax, dMax or the pMax pass after dMax, De-Duplication on or off
 // THEN the rest of the /24 is blocked, and so is what was typed, and no other address of the Suppression entry; with Suppression off
 // the whole /24 is.

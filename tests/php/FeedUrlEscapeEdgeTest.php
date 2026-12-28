@@ -2,22 +2,20 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-
-require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * issue #4472, review round 1 -- the edges of the `&amp;` decode:
  *
- * Scenario M: a URL escaped more times than any fixed bound (40 layers) -> Core still gets the feed (its row is not dropped
- *             from the projection) and one upgrade repairs it fully, so a second finds nothing.
+ * Scenario M: a URL escaped more times than any fixed bound (40 layers) -> Core still gets the feed (its address is not refused)
+ *             and one upgrade repairs it fully, so a second finds nothing.
  * Scenario A: Core's settings API is sent a URL holding a literal `&amp;` -> it is refused (it would never read back as written),
  *             with a reason that names the entity and how to write it instead.
  * Scenario F: one Save posts an ASN row and an escaped non-ASN row -> each row is decoded by its OWN format.
  */
 final class FeedUrlEscapeEdgeTest extends TestCase
 {
-	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_category_edit.php';
 	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
 
 	private array $savedPost = [];
@@ -48,11 +46,9 @@ final class FeedUrlEscapeEdgeTest extends TestCase
 		return 'https://h.example/l?a=1&' . str_repeat('amp;', $n) . 'b=2';
 	}
 
-	public function testAFortyLayerRowStillReachesCoreClean(): void
+	public function testAFortyLayerAddressStillReachesCoreClean(): void
 	{
-		$feeds = pfb_core_feed_rows_native(['row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => self::layers(40), 'header' => 'Deep']]], 'dnsbl');
-
-		$this->assertSame('https://h.example/l?a=1&b=2', $feeds[0]['url'] ?? NULL, 'the row projects, with every layer decoded: ' . json_encode($feeds));
+		$this->assertSame(['https://h.example/l?a=1&b=2', ''], pfb_core_feed_url_read(self::layers(40), 'auto'));
 	}
 
 	public function testOneUpgradeRepairsAFortyLayerUrlFullyAndASecondFindsNothing(): void
@@ -69,35 +65,26 @@ final class FeedUrlEscapeEdgeTest extends TestCase
 		$this->assertNotContains('pfBlockerNG: repaired feed URLs an earlier release had HTML-escaped (issue #4472)', $GLOBALS['pfb_test_write_config_calls']);
 	}
 
-	public function testCoreRefusesALiteralAmpEntityNamingIt(): void
+	/** @return array<string, array{string, string, ?string}> */
+	public static function amps(): array
 	{
-		$feed = ['header' => 'Lit', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&amp;b=2', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE];
-
-		$faults = pfb_core_feed_faults($feed, 'ipv4', 'feeds[0]');
-
-		$this->assertSame([['field' => 'feeds[0].url', 'message' => 'holds the HTML entity &amp;, which is read back as &: write & (or %26amp; if the server needs that text)']], $faults);
-	}
-
-	public function testCoreStillTakesAPlainUrlAndAnAsnWithAmpText(): void
-	{
-		$this->assertSame([], pfb_core_feed_faults(['header' => 'Ok', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l?a=1&b=2', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE], 'ipv4', 'f'));
-		$this->assertSame([], pfb_core_feed_faults(['header' => 'Asn', 'state' => 'enabled', 'format' => 'asn', 'url' => 'AS64500 a&amp;b', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'catalogSource' => FALSE, 'catalogScript' => FALSE], 'ipv4', 'f'));
-	}
-
-	public function testEachPostedRowIsDecodedByItsOwnFormat(): void
-	{
-		$ingest = pfb_test_page_region(self::PAGE,
-			'// issue #1737: rowhelper header-N/url-N single-line columns sanitize at',
-			'$pfb_schedule_context = get_defined_vars();');
-		$persist = pfb_test_page_region(self::PAGE, '$rowhelper_exist = array();', '// Remove all undefined rowhelpers');
-
-		$_POST = [
-			'format-0' => 'asn', 'state-0' => 'Enabled', 'url-0' => 'AS64500 a&amp;b', 'header-0' => 'Asn',
-			'format-1' => 'auto', 'state-1' => 'Enabled', 'url-1' => 'https://h.example/l?a=1&amp;amp;b=2', 'header-1' => 'Auto',
+		return [
+			'an address with the entity'       => ['https://h.example/l?a=1&amp;b=2', '', 'f.url'],
+			'credentials with the entity'      => ['https://h.example/l', 'u:p&amp;w', 'f.url'],
+			'an address with a plain one'      => ['https://h.example/l?a=1&b=2', '', NULL],
+			'credentials with a plain one'     => ['https://h.example/l', 'u:p&w&amp', NULL],
 		];
-		pfb_test_page_eval($ingest . "\n" . $persist, ['conf_type' => 'pfblockerngdnsbl', 'rowid' => 0]);
+	}
 
-		$this->assertSame(htmlentities('AS64500 a&amp;b'), config_get_path(self::DNSBL . '/0/row/0/url'), 'row 0 (ASN) is not decoded, only escaped as ever');
-		$this->assertSame('https://h.example/l?a=1&b=2', config_get_path(self::DNSBL . '/0/row/1/url'), 'row 1 (auto) is decoded');
+	#[DataProvider('amps')]
+	public function testCoreRefusesALiteralAmpEntityNamingIt(string $url, string $credentials, ?string $field): void
+	{
+		$fixture = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_credentials_parity.json'), TRUE);
+		$feed = ['url' => $url, 'credentials' => $credentials, 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []] + $fixture['feeds'][0]['feed'];
+
+		$faults = pfb_shared_feed_faults($feed, 'ipv4', 'f', static fn(): array => [], []);
+
+		$this->assertSame($field === NULL ? [] : [$field], array_column($faults, 'field'), json_encode($faults));
+		$this->assertSame($field !== NULL, str_contains(json_encode($faults), '&amp; is &'));
 	}
 }

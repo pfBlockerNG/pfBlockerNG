@@ -176,7 +176,7 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 			"TIME,SetUser,/mirror,asked_ /mirror as /mirror, key-t24, Basic U0VUdXNlcjIyOg==, SETuser22 ; set my_set of token, tag,2\n",
 		"pfblockerng.log": "Core Updater: settings revision 3\n" +
 			"\n[ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n" +
-			"\n[ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n<0>first\nupdate: second\nno endfeed ipv4:A_v4: \n" +
+			"\n[ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n<0>first\nupdate: second\nno endfeed A_v4: \n" +
 			"  Feed /0 CIDR clamped to single host: 93.184.216.0/0\n" + loudParse + loudReject +
 			"\n===[ FINAL Processing ]=====================================\n   [ Original IP count   ]  [ 2 ]\n   [ Final IP Count  ]  [ 2 ]\n" +
 			"Database Sanity check [  PASSED  ]\n" +
@@ -223,7 +223,7 @@ update: [ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain fro
 script: <0>first
 script: update: second
 script: no end
-update: feed ipv4:A_v4:
+update: feed A_v4:
 update: Feed /0 CIDR clamped to single host: 93.184.216.0/0
 ip_parse_error: TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3
 <3>update: [!] Parse Errors [ A_v4 ]: 1

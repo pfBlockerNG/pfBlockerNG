@@ -65,23 +65,17 @@ def _post_with_array_field(
     smoke_vm: helpers.SmokeVM,
     page: str,
     array_field: str,
-    extra_fields: dict[str, str] | None = None,
 ) -> None:
     """Scrape the page's own form, replace one field with an array value, POST.
 
     Scenario: an authenticated save whose ``{array_field}[]`` carries an array.
       Given the page's own scraped field set (valid CSRF token included),
       When the field is re-sent in PHP array syntax and the save is POSTed
-        (``extra_fields``, if given, overrides sibling scalar fields so the
-        crafted field's own validation line is actually reached -- e.g. a
-        rowhelper ``state-N`` must be non-``Disabled`` before its sibling
-        ``url-N``/``header-N`` are read),
       Then the handler answers HTTP 200 (a normal validation reject, never a
         TypeError-driven 500), the session survives, and no candidate
         ``php_error.log`` gained a gated-class diagnostic during the request. Every crafted
-        aliasname/custom/url-0 case here is rejected by validation before
-        ``write_config()`` (an empty/invalid aliasname at rowid 0), so the
-        box is never mutated.
+        case of the group and feed editors is rejected by validation before
+        ``write_config()`` (an empty name), so the box is never mutated.
     """
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
@@ -98,8 +92,6 @@ def _post_with_array_field(
     payload = scrape_form_fields(got.text)
     payload.pop(array_field, None)
     payload[f"{array_field}[]"] = "crafted"
-    if extra_fields:
-        payload.update(extra_fields)
     payload["save"] = "Save"
 
     timeout_stored = None
@@ -136,51 +128,47 @@ def _post_with_array_field(
     guard.assert_no_growth()
 
 
-# (page, field, extra_fields) covering every array-TypeError class the theme spans
+# (page, field) covering every array-TypeError class the theme spans
 # (issue #1070): representatives of the pfb_filter-routed classes -- ON_OFF,
 # WORD, and NUM -- plus (issue #1106) the category_edit ingress-guard cluster.
-# All resolve to the same graceful-reject assertion. extra_fields is None except
-# for the url-0 case, which needs a
-# non-Disabled sibling state-N before its own validation line is reached.
-_ARRAY_FIELD_CASES: list[tuple[str, str, dict[str, str] | None]] = [
-    ("/pfblockerng/pfblockerng_sync.php", "varsynctimeout", None),  # pfb_filter NUM (pre-loop)
-    ("/pfblockerng/pfblockerng_ip.php", "enable_dup", None),  # pfb_filter ON_OFF
-    ("/pfblockerng/pfblockerng_ip.php", "asn_token", None),  # pfb_filter WORD
+# All resolve to the same graceful-reject assertion.
+_ARRAY_FIELD_CASES: list[tuple[str, str]] = [
+    ("/pfblockerng/pfblockerng_sync.php", "varsynctimeout"),  # pfb_filter NUM (pre-loop)
+    ("/pfblockerng/pfblockerng_ip.php", "enable_dup"),  # pfb_filter ON_OFF
+    ("/pfblockerng/pfblockerng_ip.php", "asn_token"),  # pfb_filter WORD
     # issue #1777: ip.php's own ingress guard, on the two ADR-40 fields whose
     # sinks sit below the #1723 sanitize loops -- array_key_exists() (a fatal
     # TypeError on an array) and a (string) cast.
-    ("/pfblockerng/pfblockerng_ip.php", "pfb_alias_delta_mode", None),
-    ("/pfblockerng/pfblockerng_ip.php", "pfb_alias_delta_batch", None),
-    ("/pfblockerng/pfblockerng_general.php", "enable_cb", None),  # pfb_filter ON_OFF
-    ("/pfblockerng/pfblockerng_general.php", "pfb_log_trim_margin_pct", None),  # is_array/ctype_digit
+    ("/pfblockerng/pfblockerng_ip.php", "pfb_alias_delta_mode"),
+    ("/pfblockerng/pfblockerng_ip.php", "pfb_alias_delta_batch"),
+    ("/pfblockerng/pfblockerng_general.php", "enable_cb"),  # pfb_filter ON_OFF
+    ("/pfblockerng/pfblockerng_general.php", "pfb_log_trim_margin_pct"),  # is_array/ctype_digit
     # issue #2851: the nested-pass budget reaches an untyped resolver, so an array must
     # resolve to the finite default rather than a TypeError.
-    ("/pfblockerng/pfblockerng_general.php", "pfb_reentry_timeout", None),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_scheduled_feed_updates", None),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_weekday", None),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_hour", None),
-    ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_minute", None),
+    ("/pfblockerng/pfblockerng_general.php", "pfb_reentry_timeout"),
+    ("/pfblockerng/pfblockerng_general.php", "pfb_scheduled_feed_updates"),
+    ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_weekday"),
+    ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_hour"),
+    ("/pfblockerng/pfblockerng_general.php", "pfb_schedule_minute"),
     # issue #1106: category_edit's own ingress guard (bypasses pfb_filter entirely).
-    ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "aliasname", None),  # preg_match/strlen
-    ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "custom", None),  # explode
-    ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "atype", None),  # str_starts_with
-    (
-        "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl",
-        "url-0",  # strpos/pfb_filter(URL) in the rowhelper state-loop
-        {"state-0": "Enabled", "header-0": "hdr", "format-0": "auto"},
-    ),
+    ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "aliasname"),  # preg_match/strlen
+    ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "entry-0"),  # explode
+    ("/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", "atype"),  # str_starts_with
+    # issue #6119: the feed editor reads its fields itself; without a name, no save is stored
+    ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", "url"),
+    ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", "cron"),
+    ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed", "text"),
 ]
 
 
-@pytest.mark.parametrize(("page", "field", "extra_fields"), _ARRAY_FIELD_CASES)
+@pytest.mark.parametrize(("page", "field"), _ARRAY_FIELD_CASES)
 def test_array_valued_field_rejected_gracefully(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     page: str,
     field: str,
-    extra_fields: dict[str, str] | None,
 ) -> None:
-    _post_with_array_field(webui, smoke_vm, page, field, extra_fields)
+    _post_with_array_field(webui, smoke_vm, page, field)
 
 
 def test_unknown_scalar_logtype_rejected_gracefully(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:

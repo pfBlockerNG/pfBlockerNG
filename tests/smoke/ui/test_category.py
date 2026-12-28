@@ -30,7 +30,7 @@ Handler facts pinned from the PHP source (read end to end):
   key/value appends to ``$input_errors`` and the ``if (!$input_errors)`` guard
   skips the ENTIRE write (config UNCHANGED) and the handler echoes
   ``json_encode($input_errors)``. ``$rowdata_path`` for ``type=ipv4`` is
-  ``installedpackages/pfblockernglistsv4/config``.
+  ``installedpackages/pfblockernggroupsv4/config``.
 * ``act=del`` (pfblockerng_category.php:82-83,158-172): reads the top-level
   ``$_POST['rowid']``, requires the row's ``aliasname`` to be a clean word
   (``PFB_FILTER_WORD``), then ``config_del_path("{$rowdata_path}/{$rowid}")`` and
@@ -71,15 +71,15 @@ pytestmark = pytest.mark.ui_e2e
 
 # The Category page and the config root it edits for ?type=ipv4 (the page's
 # documented default tab). pfblockerng_category.php:99-101 sets
-# $conf_type='pfblockernglistsv4' for gtype 'ipv4', so $rowdata_path is this node.
+# $conf_type='pfblockernggroupsv4' for gtype 'ipv4', so $rowdata_path is this node.
 CATEGORY_PAGE = "/pfblockerng/pfblockerng_category.php"
 IPV4_PAGE = f"{CATEGORY_PAGE}?type=ipv4"
-IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
+IPV4_LISTS = helpers.CFG_IP_V4_GROUPS
 
 # The other two ids[]-persisting gtypes' config nodes (pfblockerng_category.php:92-114
 # switch: same $rowdata_path mechanism as ipv4, different $conf_type).
-IPV6_LISTS = "installedpackages/pfblockernglistsv6/config"
-DNSBL_GROUPS = "installedpackages/pfblockerngdnsbl/config"
+IPV6_LISTS = helpers.CFG_IP_V6_GROUPS
+DNSBL_GROUPS = helpers.CFG_DNSBL_GROUPS
 CONF_NODE_BY_GTYPE = {"ipv4": IPV4_LISTS, "ipv6": IPV6_LISTS, "dnsbl": DNSBL_GROUPS}
 
 # GeoIP has NO $rowdata_path (pfblockerng_category.php:117-138) -- one representative
@@ -149,20 +149,16 @@ def _seed_single_ipv4_row(vm: helpers.SmokeVM, aliasname: str, action: str) -> N
     A single deterministic row makes ``rowid=0`` address THIS row for both
     ``act=update`` and ``act=del``. ``aliasname`` must be word-only
     (``PFB_FILTER_WORD``) -- the del handler rejects a non-word alias
-    (pfblockerng_category.php:160). The row carries a feed row so it is a valid,
-    fully-formed list entry.
+    (pfblockerng_category.php:160).
     """
     row = {
         "aliasname": aliasname,
         "action": action,
-        "cron": "Never",
         "aliaslog": "enabled",
         "description": "pfBlockerNG smoke category row",
     }
-    feed = {"header": "smoketest", "url": f"{helpers.PFB_DBDIR}/{aliasname}", "state": "Enabled", "format": "auto"}
     snippet = (
         f"$list = {helpers._php_kv_array(row)};\n"
-        f"$list['row'] = array({helpers._php_kv_array(feed)});\n"
         f"config_set_path({helpers._php_str(IPV4_LISTS)}, array($list));\n"
         "write_config('pfBlockerNG smoke: seed IPv4 category row');\n"
         "echo 'OK';"
@@ -177,18 +173,11 @@ def _page_url(gtype: str) -> str:
     return f"{CATEGORY_PAGE}?type={gtype}"
 
 
-def _php_row_literal(row: dict[str, str], feed: dict[str, str]) -> str:
-    """Render one category-list row (with its single-entry ``row`` sub-array) as a PHP literal."""
-    base = ", ".join(f"{helpers._php_str(k)} => {helpers._php_str(v)}" for k, v in row.items())
-    return f"array({base}, 'row' => array({helpers._php_kv_array(feed)}))"
-
-
 def _seed_three_rows(vm: helpers.SmokeVM, node: str, gtype: str, aliasnames: list[str]) -> None:
     """Replace ``node`` with exactly THREE known rows at indices 0, 1, 2.
 
     Each row is fully-formed (F5): ``logging`` for dnsbl, ``aliaslog`` for
-    ipv4/ipv6, plus a local feed row so it is a valid list entry (mirrors
-    :func:`_seed_single_ipv4_row`). ``aliasnames`` must be word-only and its
+    ipv4/ipv6. ``aliasnames`` must be word-only and its
     order becomes the seeded row order (index i <- aliasnames[i]).
     """
     log_field = "logging" if gtype == "dnsbl" else "aliaslog"
@@ -198,12 +187,10 @@ def _seed_three_rows(vm: helpers.SmokeVM, node: str, gtype: str, aliasnames: lis
         row = {
             "aliasname": name,
             "action": action,
-            "cron": "Never",
             log_field: "enabled",
             "description": f"pfBlockerNG smoke {gtype} row {name}",
         }
-        feed = {"header": "smoketest", "url": f"{helpers.PFB_DBDIR}/{name}", "state": "Enabled", "format": "auto"}
-        entries.append(_php_row_literal(row, feed))
+        entries.append(helpers._php_kv_array(row))
     list_literal = "array(" + ", ".join(entries) + ")"
     snippet = (
         f"config_set_path({helpers._php_str(node)}, {list_literal});\n"
@@ -262,7 +249,7 @@ def test_category_update_row_action_changes_config(
     Branch coverage of the action validator (pfblockerng_category.php:238-243):
 
     * VALID: ``Deny_Outbound`` passes ``pfb_group_action_valid()`` -> the handler writes
-      ``installedpackages/pfblockernglistsv4/config/0/action`` -> config holds the
+      ``installedpackages/pfblockernggroupsv4/config/0/action`` -> config holds the
       new value. The seed starts at ``Deny_Inbound`` so the change is a real
       transition (before != after), proving the POST caused it.
     * REJECT: ``BogusAction`` fails the shared group validator -> ``$input_errors`` -> the
@@ -309,14 +296,12 @@ def test_category_update_rejects_cross_group_and_array_actions(
         row = {
             "aliasname": "pfbactdns",
             "action": "unbound",
-            "cron": "Never",
             "logging": "disabled_log",
             "description": "pfBlockerNG smoke DNSBL action row",
         }
-        feed = {"header": "pfbactdns", "url": f"{helpers.PFB_DBDIR}/pfbactdns", "state": "Enabled", "format": "auto"}
         seed = helpers.php_eval(
             vm,
-            f"config_set_path({helpers._php_str(DNSBL_GROUPS)}, array({_php_row_literal(row, feed)}));\n"
+            f"config_set_path({helpers._php_str(DNSBL_GROUPS)}, array({helpers._php_kv_array(row)}));\n"
             "write_config('pfBlockerNG smoke: seed DNSBL category row');\n"
             "echo 'OK';",
             timeout=AJAX_TIMEOUT,
@@ -362,44 +347,6 @@ def test_category_update_rejects_cross_group_and_array_actions(
     finally:
         _restore_node(vm, IPV4_LISTS, ipv4_snap)
         _restore_node(vm, DNSBL_GROUPS, dnsbl_snap)
-
-
-def test_category_update_row_cron_valid_and_reject_unchanged(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """``act=update`` saves a valid per-row cron frequency; a bogus value leaves config UNCHANGED.
-
-    Branch coverage of the cron validator (pfblockerng_category.php:244-248): the
-    value must be a key of ``$cron_values`` (Never,01hour,...,Weekly). A valid
-    ``12hours`` is written to
-    ``installedpackages/pfblockernglistsv4/config/0/cron``; a bogus ``99hours``
-    is not a key -> ``$input_errors`` -> the whole save aborts -> config
-    UNCHANGED. The seed starts at ``Never`` so ``12hours`` is a real transition.
-    """
-    vm = smoke_vm
-    alias = "pfbcatcron"
-    cfg = f"{IPV4_LISTS}/0/cron"
-    snap = _snapshot_lists(vm)
-    try:
-        _seed_single_ipv4_row(vm, alias, "Deny_Both")
-        # BEFORE: seeded cron is 'Never'.
-        assert helpers.config_get(vm, cfg) == "Never", "seed did not land cron 'Never' at row 0"
-        # VALID cron key -> written through.
-        postdata = urlencode({"aliasname-0": alias, "cron-0": "12hours"})
-        _ajax_post(webui, {"act": "update", "type": "ipv4", "rowid": "0", "postdata": postdata})
-        assert helpers.config_get(vm, cfg) == "12hours", "valid act=update did not change the row cron"
-        # Restore (reverse transition).
-        postdata = urlencode({"aliasname-0": alias, "cron-0": "Never"})
-        _ajax_post(webui, {"act": "update", "type": "ipv4", "rowid": "0", "postdata": postdata})
-        assert helpers.config_get(vm, cfg) == "Never", "restore act=update did not revert the row cron"
-        # REJECT: a non-whitelisted cron aborts the whole save -> config UNCHANGED.
-        postdata = urlencode({"aliasname-0": alias, "cron-0": "99hours"})
-        _ajax_post(webui, {"act": "update", "type": "ipv4", "rowid": "0", "postdata": postdata})
-        got = helpers.config_get(vm, cfg)
-        assert got == "Never", f"bogus cron must leave config unchanged at 'Never', got {got!r}"
-    finally:
-        _restore_lists(vm, snap)
 
 
 def test_category_update_via_get_does_not_mutate_config(
@@ -460,7 +407,7 @@ def test_category_delete_row_removes_config_node(
     """``act=del`` deletes the addressed row; the row's config node is gone afterward.
 
     True lifecycle transition: seed one row, assert it is PRESENT
-    (``installedpackages/pfblockernglistsv4/config/0/aliasname`` == the seeded
+    (``installedpackages/pfblockernggroupsv4/config/0/aliasname`` == the seeded
     name), POST ``act=del`` with ``rowid=0``, then assert the node is GONE
     (config_get returns '' for the removed leaf; the request names the group, as the page's
     trash icon does). The del handler

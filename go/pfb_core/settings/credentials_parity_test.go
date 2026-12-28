@@ -59,10 +59,11 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 			}
 		})
 	}
-	save := func(t *testing.T, feed map[string]any) (*Store, error) {
+	save := func(t *testing.T, feed map[string]any, on bool) (*Store, error) {
 		st, _ := initialized(t)
-		groups := jsonOf(t, []any{map[string]any{"name": "G", "feeds": []any{feed}}})
-		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": json.RawMessage(groups)}})
+		value := map[string]any{"feeds": []any{feed},
+			"groups": []any{map[string]any{"name": "G", "entries": []any{map[string]any{"ref": feed["id"], "enabled": on}}}}}
+		_, err := st.Save(t.Context(), changes(t, jsonOf(t, map[string]any{"feeds/ipv4": value})))
 		return st, err
 	}
 	for _, c := range doc.Rows {
@@ -70,7 +71,7 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 			continue // the adapter leaves the row out: nothing reaches Core
 		}
 		t.Run("rows/"+c.ID, func(t *testing.T) {
-			st, err := save(t, c.Native)
+			st, err := save(t, c.Native, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +79,7 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			feed := got["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0]
+			feed := items(got, "feeds")[0]
 			if have, want := jsonOf(t, feed), jsonOf(t, c.Native); have != want {
 				t.Errorf("read %s, want %s", have, want)
 			}
@@ -86,8 +87,10 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 	}
 	for _, c := range doc.Feeds {
 		t.Run("feeds/"+c.ID, func(t *testing.T) {
-			if _, err := save(t, c.Feed); (err == nil) != c.Valid {
-				t.Errorf("accepted %v (%v), want %v", err == nil, err, c.Valid)
+			for _, on := range []bool{true, false} {
+				if _, err := save(t, c.Feed, on); (err == nil) != c.Valid {
+					t.Errorf("a feed whose group has it on (%v): accepted %v (%v), want %v", on, err == nil, err, c.Valid)
+				}
 			}
 		})
 	}

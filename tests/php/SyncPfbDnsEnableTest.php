@@ -129,7 +129,7 @@ final class SyncPfbDnsEnableTest extends TestCase
 	}
 
 	/** Switches this process to the receiving node and runs core's receive on $payload. @return array<string,mixed> */
-	private function receive(array $payload, string $enable, string $dnsbl = '', string $scope = 'policy'): array
+	private function receive(array $payload, string $enable, string $dnsbl = '', string $scope = PFB_SYNC_POLICY): array
 	{
 		$GLOBALS['config'] = self::node('RECEIVER', $enable, $dnsbl, $scope, 'auto');
 
@@ -154,12 +154,12 @@ final class SyncPfbDnsEnableTest extends TestCase
 	#[DataProvider('transports')]
 	public function testPolicySyncMakesAReceiverWithPfbDnsOffStorePfbDnsOnWithoutMovingTheResolver(string $transport): void
 	{
-		[, $payload] = $this->send('policy', $transport);
+		[, $payload] = $this->send(PFB_SYNC_POLICY, $transport);
 		$this->assertSame('on', $payload['pfblockerngdnsblsettings']['config'][0]['pfb_dnsbl'] ?? NULL, 'vacuity guard: DNSBL policy is sent');
 		$this->assertSame(['config' => [0 => ['pfb_dns' => 'on']]], $payload['pfblockerngdns'] ?? NULL, 'the enable is the only pfB-DNS leaf on the wire');
 		$this->assertStringNotContainsString('SENDER-', serialize($payload), 'no node-local pfB-DNS value of the sender is on the wire');
 
-		$GLOBALS['config'] = self::node('RECEIVER', '', '', 'policy', 'auto');
+		$GLOBALS['config'] = self::node('RECEIVER', '', '', PFB_SYNC_POLICY, 'auto');
 		$this->assertSame('', config_get_path(self::DNS . '/pfb_dns'), 'before-state: the receiver has pfB-DNS off');
 		$this->assertSame('', config_get_path(self::DNSBL . '/pfb_dnsbl'), 'before-state: the receiver has DNSBL off');
 		$unbound = $GLOBALS['config']['unbound'];
@@ -175,7 +175,7 @@ final class SyncPfbDnsEnableTest extends TestCase
 
 	public function testReceivedEnableJoinsTheAcceptedAndIncomingDigestsAndLiftsSuppressionWhenEditedLocally(): void
 	{
-		[, $payload] = $this->send('policy', 'auto');
+		[, $payload] = $this->send(PFB_SYNC_POLICY, 'auto');
 		$this->receive($payload, '');
 		$this->assertSame('on', config_get_path(self::DNS . '/pfb_dns'), 'vacuity guard: the enable arrived');
 
@@ -198,7 +198,7 @@ final class SyncPfbDnsEnableTest extends TestCase
 		$older = [
 			'pfblockerngdnsblsettings' => ['config' => [0 => ['pfb_dnsbl' => 'on']]],
 			'pfblockerngsafesearch'    => ['safesearch_enable' => 'on'],
-			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		];
 		$this->assertArrayNotHasKey('pfblockerngdns', $older);
 
@@ -210,11 +210,11 @@ final class SyncPfbDnsEnableTest extends TestCase
 
 	public function testExplicitOffFromAnUpgradedSenderStillTurnsTheReceiverOff(): void
 	{
-		[, $payload] = $this->send('policy', 'manual', '');
+		[, $payload] = $this->send(PFB_SYNC_POLICY, 'manual', '');
 		// Core's array_get_path() answers its default for '', so an explicit Off travels as [] (the merge reads [] as '').
 		$this->assertSame(['config' => [0 => ['pfb_dns' => []]]], $payload['pfblockerngdns'] ?? NULL, 'the sender states Off explicitly');
 
-		$GLOBALS['config'] = self::node('RECEIVER', 'on', 'on', 'policy', 'auto');
+		$GLOBALS['config'] = self::node('RECEIVER', 'on', 'on', PFB_SYNC_POLICY, 'auto');
 		$this->assertSame('on', config_get_path(self::DNS . '/pfb_dns'), 'before-state');
 
 		$this->receive($payload, 'on', 'on');
@@ -228,8 +228,8 @@ final class SyncPfbDnsEnableTest extends TestCase
 	public static function wire(): iterable
 	{
 		$leaf = ['config' => [0 => ['pfb_dns' => 'on']]];
-		yield 'policy over replication targets' => ['policy', 'manual', $leaf];
-		yield 'policy over HA sync'             => ['policy', 'auto', $leaf];
+		yield 'policy over replication targets' => [PFB_SYNC_POLICY, 'manual', $leaf];
+		yield 'policy over HA sync'             => [PFB_SYNC_POLICY, 'auto', $leaf];
 		yield 'all over HA sync'                => ['all', 'auto', $leaf];
 		// merge_installedpackages_section replaces the section wholesale and calls no hook, so it cannot carry one leaf.
 		yield 'all over replication targets'    => ['all', 'manual', NULL];

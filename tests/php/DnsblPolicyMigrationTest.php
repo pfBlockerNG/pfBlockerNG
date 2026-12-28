@@ -566,6 +566,19 @@ final class DnsblPolicyMigrationTest extends TestCase
 		$this->assertSame('default', $persisted[0]['groups'][0]['logging'] ?? NULL);
 	}
 
+	/** A restored configuration of an earlier version: its groups are converted before the first apply brings the policy up to date (issue #6119). */
+	public function testUpgradeConvertsTheGroupsOfSharedFeedsAndTakesThemAsAnExistingInstallation(): void
+	{
+		$path = 'installedpackages/pfblockernggroupsdnsbl/config';
+		config_set_path($path, [['aliasname' => 'Ads', 'logging' => 'enabled'], ['aliasname' => 'Own', 'logging' => 'nxdomain']]);
+
+		$this->assertTrue(pfb_dnsbl_policy_upgrade());
+
+		$this->assertSame(['default', 'nxdomain'], array_column(config_get_path($path), 'logging'));
+		$this->assertSame(['global_log_mode' => 'default', 'global_log' => 'disabled_log'], config_get_path(self::DNSBL_SECTION), 'no new installation: nothing else is filled in');
+		$this->assertNull(config_get_path(self::GROUPS_SECTION));
+	}
+
 	/**
 	 * A subsequent ordinary section write (what ANY Save handler's normal
 	 * read-modify-write does) after the facade has already run must never disturb

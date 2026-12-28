@@ -40,90 +40,35 @@ window.onload = function() {
 	}
 }
 
-// 'GeoIP ISOs'/ASNs Auto-Complete for Source (URL) field lookup
-function pfb_autocomplete_function(input_type, destroy, pageload) {
-
-	var rowid = input_type.attr('id').split('-')[1];
-	var url_fld = '#url-' + rowid;
-	var hdr_fld = '#header-' + rowid;
-
-	if (input_type.val() == 'geoip') {
-
-		// clear source field when clicking 'geoip' selectbox
-		if (!pageload) {
-			$(url_fld).val('');
-			$(hdr_fld).val('');
-		}
-
-		$(url_fld).autocomplete( {
-			minLength: 0,
-			source: geoiparray,
-			select: function(event,ui) {
-					$(url_fld).val('');
-					$(hdr_fld).val('');
-				},
-			change: function(event,ui) {
-					if (ui.item == null) {
-						$(url_fld).val('');
-						$(hdr_fld).val('');
-						$(url_fld).focus();
-					}
-					else {
-						var header = ui.item.label.split(' ')[0];
-						$(hdr_fld).val(header);
-					}
+// Issue #6119: put what the search field of the group editor found ({value, name, label}) in its table, and give its row. An entry that
+// is there already stays the only one of its kind.
+function pfb_group_entry_add(document, item) {
+	var body = document.querySelector('#pfb_entries tbody');
+	var inputs = Array.from(body.querySelectorAll('[name^="entry-"]'));
+	var there = inputs.find(function(input) { return input.value === item.value; });
+	if (there) {
+		return there.closest('tr');
+	}
+	var n = 1 + Math.max(-1, ...inputs.map(function(input) { return Number(input.name.split('-')[1]); }));
+	var named = /^(country|asn)\|/.test(item.value);
+	var row = document.getElementById(named ? 'pfb_entry_named' : 'pfb_entry_plain').content.querySelector('tr').cloneNode(true);
+	row.querySelectorAll('[name], [id]').forEach(function(field) {
+		['name', 'id'].forEach(function(attribute) {
+			if (field.hasAttribute(attribute)) {
+				field.setAttribute(attribute, field.getAttribute(attribute).replace(/-N$/, '-' + n));
 			}
-		})
-	}
-
-	else if (input_type.val() == 'asn') {
-
-		$(url_fld).autocomplete( {
-			minLength: 3,
-			delay: 200,
-			source: '/pfblockerng/pfblockerng_category_edit.php',
-			select: function(event,ui) {
-					$(url_fld).val('');
-					$(hdr_fld).val('');
-				},
-			change: function(event,ui) {
-					if (ui.item == null) {
-						$(url_fld).val('');
-						$(hdr_fld).val('');
-						$(url_fld).focus();
-					}
-					else {
-						var header = ui.item.label.split(' ')[0];
-						$(hdr_fld).val(header);
-					}
-				}
 		});
-	}
-
-	else if (destroy && $(url_fld).data('ui-autocomplete')) {
-		$(url_fld).autocomplete('destroy');
-		$(url_fld).removeData('autocomplete');
-	}
-}
-
-// 'GeoIP ISOs'/ASNs Auto-Complete for Source (URL) field lookup
-function pfb_autocomplete() {
-
-	$("[id^='format-']").each(function() {
-		pfb_autocomplete_function($(this), false, true);		// on page load
-
-		$(this).click(function() {
-			pfb_autocomplete_function($(this), true, false);	// on click
-		})
 	});
+	row.querySelector('[name^="entry-"]').value = item.value;
+	row.querySelector('.pfb-entry-kind').textContent = item.label;
+	if (named) {
+		row.querySelector('[name^="name-"]').value = item.name;
+	} else {
+		row.querySelector('.pfb-entry-name').textContent = item.name;
+	}
+	body.appendChild(row);
+	return row;
 }
-
-
-// Remove label columns that contain 'XXXX' (To gain full page width)
-function pfb_remove_label() {
-	$("label:contains('XXXX')").remove();
-}
-
 
 // Greyout 'Disabled' State fields
 // Greyout selects whose value is 'Disabled' (live on change + on initial load).
@@ -141,30 +86,6 @@ function pfb_greyout(sel) {
 			$(this).css({'background-color': 'lightgrey', 'color': '#212121'});
 		}
 	});
-}
-
-// Issue #5907: MaxMind requires current country data, so a GeoIP feed is not offered HOLD, and a group with only GeoIP feeds not Never.
-// rows holds the format, state and url field of each feed; followsFrequency is whether more than the feeds follows the Update Frequency.
-function pfb_geoip_choices(rows, cron, followsFrequency) {
-	function offer(select, value, offered, instead) {
-		Array.from(select.options).forEach(function(option) {
-			if (option.value === value) {
-				option.disabled = option.hidden = !offered;
-			}
-		});
-		if (!offered && select.value === value) {
-			select.value = instead;
-			select.pfbReplaced = true;	// given back once it is offered again, unless the user chose another meanwhile
-		} else if (offered && select.pfbReplaced) {
-			select.value = select.value === instead ? value : select.value;
-			select.pfbReplaced = false;
-		}
-	}
-	rows.forEach(function(row) {
-		offer(row.state, 'Hold', row.format.value !== 'geoip', 'Enabled');
-	});
-	var feeds = rows.filter(function(row) { return row.url.value !== ''; });	// not the empty row
-	offer(cron, 'Never', followsFrequency || !feeds.length || feeds.some(function(row) { return row.format.value !== 'geoip'; }), 'EveryDay');
 }
 
 function pfb_chg_state_bkgd() {
@@ -281,46 +202,12 @@ function pfb_reorder_read_order(container, rowSelector) {
 
 events.push(function() {
 
-	pfb_remove_label();
-
 	// Greyout 'Disabled' Action fields
 	pfb_greyout("select[id^='action']");
 
 	// Greyout 'Disabled' State fields
 	pfb_chg_state_bkgd();
-	$('#addrow').click(function() {
-		pfb_chg_state_bkgd();
-	});
-
-	// Change all 'state' fields to 'Enabled'
-	$('#chgstate').click(function() {
-
-		if (action.length > 0) {
-			$('#act').val(action);
-		}
-		if (atype.length > 0) {
-			$('#atype').val(atype);
-		}
-		$('#chgstate').val('Enable All');
-	});
-
-	if (pagetype == 'dnsbl') {
-
-		// issue #1209: gutter renumbering lives in category_edit.php's own
-		// events.push wiring now (index-recomputed, padding-correct on add/delete).
-		$('#addrow').click(function() {
-			pfb_remove_label();
-		})
-	}
-	else if (pagetype == 'advanced') {
-
-		if (geoiparray != 'disabled') {
-			pfb_autocomplete();
-			$('#addrow').click(function() {
-				pfb_autocomplete();
-				pfb_remove_label();
-			})
-		}
+	if (pagetype == 'advanced') {
 
 		// Lock user-input when Disabled
 		function enable_change_port_in() {

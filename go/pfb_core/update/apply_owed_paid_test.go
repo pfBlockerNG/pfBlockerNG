@@ -51,23 +51,22 @@ func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
 //
 //	Given a changed CIDR limit of a group that is not downloaded again by itself, which waits for an apply
 //	When a manual Update runs and succeeds
-//	Then the set holds the members of the new lists, and nothing is owed but by one of the IP scope that parsed a saved download for the change;
+//	Then the set holds the members of the new lists, and nothing is owed;
 //	When an apply runs THEN nothing is owed any more.
 func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
 	const newSet = "93.184.216.0 93.184.217.1 93.184.220.1"
 	for _, tc := range []struct {
 		name, frequency, state, scope, force string
-		owed                                 bool
 	}{
-		{"no force, scheduled", "01hour", "enabled", "both", "none", false},
-		{"no force, Never", "Never", "enabled", "both", "none", false},
-		{"no force, Hold", "01hour", "hold", "both", "none", false},
-		{"forced download, scheduled", "01hour", "enabled", "both", "download", false},
-		{"forced download, Never", "Never", "enabled", "both", "download", false},
-		{"forced download of the IP scope, Never", "Never", "enabled", "ip", "download", true},
-		{"forced download, Hold", "01hour", "hold", "both", "download", false},
-		{"forced both, Never", "Never", "enabled", "both", "both", false},
-		{"forced parse, Never", "Never", "enabled", "both", "parse", false},
+		{"no force, scheduled", "01hour", "enabled", "both", "none"},
+		{"no force, Never", "Never", "enabled", "both", "none"},
+		{"no force, Hold", "01hour", "hold", "both", "none"},
+		{"forced download, scheduled", "01hour", "enabled", "both", "download"},
+		{"forced download, Never", "Never", "enabled", "both", "download"},
+		{"forced download of the IP scope, Never", "Never", "enabled", "ip", "download"},
+		{"forced download, Hold", "01hour", "hold", "both", "download"},
+		{"forced both, Never", "Never", "enabled", "both", "both"},
+		{"forced parse, Never", "Never", "enabled", "both", "parse"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -81,8 +80,8 @@ func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
 			fx.replyPending(t, true)
 			must(t, fx, Request{Trigger: "manual", Scope: tc.scope, Force: tc.force}, 1000, false)
 			set := func() string { return strings.Join(e2eSets(t, fx.storeOf())["pfB_Abuse_v4"], " ") }
-			if got := set(); got != newSet || owed(t, fx) != tc.owed {
-				t.Errorf("after the manual Update: the set holds %q (want %q), owed %v (want %v)", got, newSet, owed(t, fx), tc.owed)
+			if got := set(); got != newSet || owed(t, fx) {
+				t.Errorf("after the manual Update: the set holds %q (want %q), owed %v (want false)", got, newSet, owed(t, fx))
 			}
 			must(t, fx, Request{Trigger: "apply"}, 2000, false)
 			if got := set(); got != newSet || owed(t, fx) {

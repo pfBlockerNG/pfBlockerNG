@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -104,7 +105,7 @@ func (r *run) download() *Result {
 		}
 		// ADR-48's reject line, in the update log and the error log (owner, 2026-11-29)
 		r.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",
-			controlToSpace(r.list.Name), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason), controlToSpace(ingested.Detected))
+			controlToSpace(r.list.LogName()), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason), controlToSpace(ingested.Detected))
 	}
 	r.mark()
 	return refuse("fetch", r.safeReason(ingested.Reason, "feed_fetch_failed"))
@@ -148,11 +149,21 @@ func (s *Stage) Try(l *feedset.List) string {
 	return l.ID() + " " + source
 }
 
-// Stale reports whether l is to be made of Core's own data, which is there, as it was never made of it or the data is new since.
+// NoData reports whether l is a category of a provider that was never downloaded: nothing can say yet whether the provider has it.
+func (s *Stage) NoData(l *feedset.List) bool {
+	if l.Origin != feedset.Category {
+		return false
+	}
+	_, err := os.Stat(filepath.Dir(l.Source))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// Stale reports whether l is to be made of Core's own data, which is there, as it was never made of it or the data is new since. So is a
+// category that its provider's data has no more: its run says so.
 func (s *Stage) Stale(l *feedset.List) bool {
 	path := s.data(l)
 	if path == "" || !regularExists(path) {
-		return false
+		return path != "" && l.Origin == feedset.Category && !s.NoData(l) && s.HasCopy(l)
 	}
 	recorded, err := os.ReadFile(filepath.Join(s.Dirs[l.Kind], l.Stem+sourceRecord))
 	source, _ := s.sourceIdentity(l)

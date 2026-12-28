@@ -385,6 +385,23 @@ func parsePslAuthority(data []byte) (pslRules, error) {
 	return parsePslRules(text)
 }
 
+// pslListed is whether name, as the build keys it, is itself a public suffix that the list has, its Private Domains included only with
+// includePrivate. A top-level domain that the list does not have is none.
+func pslListed(name string, rules pslRules, includePrivate bool) bool {
+	resolution := pslResolveLabels(strings.Split(name, "."), rules)
+	suffix := resolution.icannSuffix
+	sets, combined := rules.index()
+	if includePrivate {
+		suffix, sets = resolution.publicSuffix, combined
+	}
+	if name != suffix || strings.Contains(name, ".") {
+		return name == suffix
+	}
+	_, exact := sets.exact[name]
+	_, wildcard := sets.wildcard[name]
+	return exact || wildcard
+}
+
 // selectedTldRoots freezes the configured TLD-Allow selections for one matcher snapshot.
 func selectedTldRoots(values []string) []string {
 	var roots []string

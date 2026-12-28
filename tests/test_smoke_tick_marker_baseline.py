@@ -16,6 +16,8 @@ import pytest
 
 from tests.smoke import test_smoke_tick as tick
 
+_FEED_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+_FAIL_MARKER = f"{tick.h.PFB_COREDBDIR}/original/{_FEED_ID}.fail"
 _BEFORE = {"trigger": "apply", "startedAt": 90, "finishedAt": 91, "result": "success"}
 
 
@@ -27,9 +29,9 @@ def _maintenance_fixture(
     class VM(tick.SmokeVM):
         def ssh(self, *args: str, timeout: float = 60.0) -> Any:
             state["ssh"].append(args)
-            if args == ("touch", tick._FAIL_MARKER):
+            if args == ("touch", _FAIL_MARKER):
                 state["marker"] = True
-            if args == ("test", "-e", tick._FAIL_MARKER):
+            if args == ("test", "-e", _FAIL_MARKER):
                 return SimpleNamespace(returncode=0 if state["marker"] else 1, stdout="", stderr="")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -48,6 +50,7 @@ def _maintenance_fixture(
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(tick.h, "run_maintenance", run_maintenance)
+    monkeypatch.setattr(tick.h, "feed_stem", lambda _vm, _family, _name: _FEED_ID)
     monkeypatch.setattr(tick, "_pending_apply", lambda _vm: state["pending"])
     monkeypatch.setattr(tick.h, "scheduled_updates_on", scheduled_on)
     monkeypatch.setattr(tick.h, "php_eval", lambda _vm, _snippet: SimpleNamespace(returncode=0, stdout="OK", stderr=""))
@@ -65,7 +68,7 @@ def test_a_maintenance_that_asks_nothing_and_leaves_both_is_accepted_and_cleans_
     tick.test_maintenance_asks_core_for_no_update(vm)
 
     assert state["runs"] == 1
-    assert ("rm", "-f", tick._FAIL_MARKER) in state["ssh"], "the planted .fail marker must be removed again"
+    assert ("rm", "-f", _FAIL_MARKER) in state["ssh"], "the planted .fail marker must be removed again"
     assert state.get("settled"), "the change the test marked must be settled again"
 
 
@@ -88,7 +91,7 @@ def test_a_maintenance_that_consumes_the_fail_marker_is_rejected(monkeypatch: py
 
     with pytest.raises(AssertionError, match="consumed the .fail marker"):
         tick.test_maintenance_asks_core_for_no_update(vm)
-    assert ("rm", "-f", tick._FAIL_MARKER) in state["ssh"], "the cleanup must run on a failure too"
+    assert ("rm", "-f", _FAIL_MARKER) in state["ssh"], "the cleanup must run on a failure too"
 
 
 def _reboot_ledger_fixture(

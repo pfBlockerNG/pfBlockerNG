@@ -836,3 +836,26 @@ stores all three, does not use them, and takes the source and script that the ro
 that it had for such a feed must be selected again. A sender that ends the choice of the
 catalog's script ends it on the receiver, which then runs the script its row has. An older sender knows none of the three, so its
 sync removes them from the receiver's rows, which go back to their own source and script.
+
+## Amendment 2026-12-27 — shared feeds (#6119)
+
+- **Sections.** `pfblockernglistsv4`, `pfblockernglistsv6` and `pfblockerngdnsbl` are replaced by a pair for each type:
+  `pfblockerngfeedsv4` and `pfblockernggroupsv4`, `pfblockerngfeedsv6` and `pfblockernggroupsv6`, `pfblockerngfeedsdnsbl` and
+  `pfblockernggroupsdnsbl`. The 19 sections are now 22. Every scope sends feeds and groups together.
+- **Scope word.** *Policy and lists* is stored and sent as `policy2` (`PFB_SYNC_POLICY`). A release that knows only the former
+  sections merges `policy` as a complete snapshot, so it would delete each group that the new payload does not have. It refuses
+  any other word, and records the refusal, so its groups stay. A stored `policy` becomes `policy2` with the conversion of the feeds.
+- **An older sender.** The receiver accepts `policy` too. It converts the former sections of a payload to feeds and groups before
+  the merge, and those that the legacy scopes send automatically before it stores them. A feed that the receiver already has
+  keeps its ID, so a repeated payload changes nothing. One that no group of the payload uses is left out, as the sender does not
+  know such feeds. Sections in a shape that no release sends are refused whole.
+- **An older receiver** refuses *Policy and lists*, as above. The legacy scopes send it sections that it does not know, and it keeps
+  its former groups. It does lose the selected categories of DNSBL Category, which are entries of groups now. **Upgrade the receiving firewall first.**
+- **Feeds** are rows identified by `id`, a UUIDv4 that is unique in the section on each side. A feed's `name` follows the rule of the
+  former `header`. A feed of the user's own has another random ID on each firewall that was upgraded by itself. So a feed of the
+  receiver with an ID that the sender does not have, and the name of a sent feed whose ID the receiver does not have, takes the sent ID.
+  The Outpost records the pair, and Core moves the feed's files and history to the new ID.
+- **Local cells.** `srcint` stays local in a feed. `script_pre` and `script_post` are local in a feed and in an entry of a group
+  (`config/<N>/item/<M>`), under the rule of issue #5136: a script that pfBlockerNG ships is policy and fills an empty selection only.
+  An entry keeps its scripts by what it refers to, wherever the sender has it now. `pfb_sync_local_paths()` lists the two under `script`.
+- `catalog_source` and `catalog_script` of the 2026-12-25 amendment (#5692) no longer exist. `catalog_feed` is policy.

@@ -44,7 +44,7 @@ final class GeneralApplySettingsTest extends TestCase
 
 	public function testWhileTheApplySendsThemToThePeersThePolicySyncedFieldsChangeTheApplySettingsToo(): void
 	{
-		$GLOBALS['config']['installedpackages']['pfblockerngsync']['config'][0] = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
+		$GLOBALS['config']['installedpackages']['pfblockerngsync']['config'][0] = ['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY];
 		$this->assertChangedBy([...self::APPLY_KEYS, ...self::SYNCED_KEYS], self::OTHER_KEYS);
 	}
 

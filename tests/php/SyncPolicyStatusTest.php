@@ -24,6 +24,7 @@ final class SyncPolicyStatusTest extends TestCase
 {
 	use SyncPolicyFixtureTrait;
 
+	private const ENTRY = ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL'];
 	private const SENTINEL = 'LEAK_SENTINEL_KEY_7f3a';
 
 	private string $dir;
@@ -72,12 +73,6 @@ final class SyncPolicyStatusTest extends TestCase
 
 	// ---- fixtures ----------------------------------------------------------------------
 
-	/** @return array<string,string> */
-	private static function feedRow(): array
-	{
-		return ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feeds.example/alpha', 'header' => 'HdrAlpha'];
-	}
-
 	/** @return array<string,mixed> the receiver's stored sections: every local leaf holds a RECV- value */
 	private static function receiverSections(): array
 	{
@@ -87,16 +82,16 @@ final class SyncPolicyStatusTest extends TestCase
 				'inbound_interface' => 'wan', 'maxmind_key' => 'RECV-maxmind', 'asn_token' => 'RECV-asn',
 			]]],
 			'pfblockerngdnsblsettings' => ['config' => [0 => ['dnsbl_interface' => 'lan', 'top1m_token' => 'RECV-top1m']]],
-			'pfblockernglistsv4'       => ['config' => [0 => [
-				'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow() + ['script_pre' => 'RECV-pre']],
-				'srcint' => 'RECV-srcint', 'agateway_in' => 'RECV-gw',
+			'pfblockernggroupsv4'       => ['config' => [0 => [
+				'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'item' => [0 => self::ENTRY + ['script_pre' => 'RECV-pre']],
+				'agateway_out' => 'RECV-gw-out', 'agateway_in' => 'RECV-gw',
 			]]],
 			'pfblockerngblacklist'     => ['item' => [0 => [
-				'title' => 'Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1', 'selected' => 'on',
+				'title' => 'Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1',
 				'username' => 'RECV-user', 'password' => 'RECV-pass',
 			]]],
 			'pfblockerngglobal'        => ['feed_foo' => 'on', 'alertrefresh' => 'RECV-alert'],
-			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		];
 	}
 
@@ -111,9 +106,9 @@ final class SyncPolicyStatusTest extends TestCase
 			'installedpackages/pfblockerngdnsblsettings/config/0/top1m_token'       => 'RECV-top1m',
 			'installedpackages/pfblockerngblacklist/item/0/username'                => 'RECV-user',
 			'installedpackages/pfblockerngblacklist/item/0/password'                => 'RECV-pass',
-			'installedpackages/pfblockernglistsv4/config/0/srcint'                  => 'RECV-srcint',
-			'installedpackages/pfblockernglistsv4/config/0/row/0/script_pre'        => 'RECV-pre',
-			'installedpackages/pfblockernglistsv4/config/0/agateway_in'             => 'RECV-gw',
+			'installedpackages/pfblockernggroupsv4/config/0/agateway_out'            => 'RECV-gw-out',
+			'installedpackages/pfblockernggroupsv4/config/0/item/0/script_pre'        => 'RECV-pre',
+			'installedpackages/pfblockernggroupsv4/config/0/agateway_in'             => 'RECV-gw',
 			'installedpackages/pfblockerngglobal/alertrefresh'                      => 'RECV-alert',
 		];
 	}
@@ -129,9 +124,9 @@ final class SyncPolicyStatusTest extends TestCase
 			'pfblockerngdnsblsettings/config/0/top1m_token',
 			'pfblockerngblacklist/item/0/username',
 			'pfblockerngblacklist/item/0/password',
-			'pfblockernglistsv4/config/0/srcint',
-			'pfblockernglistsv4/config/0/row/0/script_pre',
-			'pfblockernglistsv4/config/0/agateway_in',
+			'pfblockernggroupsv4/config/0/agateway_out',
+			'pfblockernggroupsv4/config/0/item/0/script_pre',
+			'pfblockernggroupsv4/config/0/agateway_in',
 			'pfblockerng/hooks/row/0/script',
 			'pfblockerngglobal/widget-pfblockerng',
 		];
@@ -142,14 +137,14 @@ final class SyncPolicyStatusTest extends TestCase
 	{
 		return [
 			'pfblockerng'          => ['config' => [0 => ['pfb_keep' => $keep]]],
-			'pfblockernglistsv4'   => ['config' => [0 => [
-				'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow()],
+			'pfblockernggroupsv4'   => ['config' => [0 => [
+				'aliasname' => 'Alpha', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'item' => [0 => self::ENTRY],
 			]]],
 			'pfblockerngblacklist' => ['blacklist_enable' => 'on', 'item' => [0 => [
-				'title' => 'Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1', 'selected' => 'on',
+				'title' => 'Title', 'xml' => 'shallalist', 'feed' => 'f', 'size' => '1',
 			]]],
 			'pfblockerngglobal'    => ['feed_foo' => 'on'],
-			'pfblockerngsync'      => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockerngsync'      => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		];
 	}
 
@@ -229,8 +224,8 @@ final class SyncPolicyStatusTest extends TestCase
 	public function testEmptyRowsKeepIncomingAndAcceptedDigestsEqual(): void
 	{
 		$payload = self::cleanPayload();
-		$payload['pfblockernglistsv4']['config'][1]                = '';
-		$payload['pfblockernglistsv4']['config'][0]['row'][1]      = '';
+		$payload['pfblockernggroupsv4']['config'][1]                = '';
+		$payload['pfblockernggroupsv4']['config'][0]['item'][1]     = '';
 		$this->receive($payload);
 
 		$last = $this->last();
@@ -241,8 +236,8 @@ final class SyncPolicyStatusTest extends TestCase
 	public function testGappedRowKeysKeepIncomingAndAcceptedDigestsEqual(): void
 	{
 		$payload = self::cleanPayload();
-		$second  = ['aliasname' => 'Beta', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => self::feedRow()]];
-		$payload['pfblockernglistsv4']['config'] = [0 => $payload['pfblockernglistsv4']['config'][0], 2 => $second];
+		$second  = ['aliasname' => 'Beta', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'item' => [0 => self::ENTRY]];
+		$payload['pfblockernggroupsv4']['config'] = [0 => $payload['pfblockernggroupsv4']['config'][0], 2 => $second];
 		$this->receive($payload);
 
 		$last = $this->last();
@@ -357,7 +352,7 @@ final class SyncPolicyStatusTest extends TestCase
 		$scope = self::injectedPayload();
 		$scope['pfblockerngsync']['config'][0]['syncscope'] = 'all';
 		$dup = self::injectedPayload();
-		$dup['pfblockernglistsv4']['config'][1] = $dup['pfblockernglistsv4']['config'][0];
+		$dup['pfblockernggroupsv4']['config'][1] = $dup['pfblockernggroupsv4']['config'][0];
 
 		foreach (['syncscope all' => $scope, 'duplicate aliasname' => $dup] as $why => $payload) {
 			$this->receive($payload);

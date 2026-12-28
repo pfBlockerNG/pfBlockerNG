@@ -13,6 +13,7 @@ import (
 type Holder struct {
 	Feed, Entry string
 	GeoIP       bool
+	Mark        string // Typed or Resolved for a Custom Source, "" for any other list
 	// Made: Entry is none of the list's own, but of a /24 that Reputation blocks. Own is the list's own entry for the address, "" for none.
 	Made bool
 	Own  string
@@ -39,7 +40,7 @@ func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, r
 		if p.table != x.folder(class) || p.alias != alias && alias != combined {
 			continue
 		}
-		h := Holder{}
+		h := Holder{Mark: p.mark}
 		if h.Feed, h.Entry = p.table.find(addr, []uint32{p.list}); h.Feed == "" {
 			continue
 		}

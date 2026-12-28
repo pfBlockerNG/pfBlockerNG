@@ -63,7 +63,7 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 	{
 		config_set_path(self::AFRICA, ['action' => 'Deny_Both', 'countries4' => 'US,DE', 'countries6' => 'GB', 'description' => 'kept']);
 		config_set_path(self::EUROPE, ['action' => 'Deny_Both', 'countries4' => 'FR', 'autoaddrnot_in' => 'on']);
-		config_set_path('installedpackages/pfblockernglistsv4/config/0', ['aliasname' => 'G', 'action' => 'Permit_Both', 'autoaddrnot_out' => 'on', 'cron' => 'Never']);
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0', ['aliasname' => 'G', 'action' => 'Permit_Both', 'autoaddrnot_out' => 'on', 'cron' => 'Never']);
 		$this->configXmlOnDisk();
 	}
 
@@ -278,7 +278,7 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 
 	public function testTheListClassOfAnIpGroupIsNeverStoredAndAnActionChangeLeavesTheInversionsAlone(): void
 	{
-		$section = 'installedpackages/pfblockernglistsv4/config/0';
+		$section = 'installedpackages/pfblockernggroupsv4/config/0';
 		$before = $GLOBALS['config'];
 		$read = $this->read();
 		$this->assertSame('native', $read['settings']['feeds/ipv4']['groups'][0]['listClass'], 'before-state: inverted, so native');

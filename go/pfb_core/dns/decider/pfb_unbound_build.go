@@ -518,41 +518,59 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		feed := feedRow.feed
 		group := feedRow.group
 		logFlag := feedRow.logFlag
-		// ADR-31: permit-mode feeds -- every host line is a band-2 wildcard allow, but at a public suffix (allowAtSuffix).
+		// ADR-31: permit-mode feeds -- every host line is a band-2 wildcard allow, but at a public suffix (allowAtSuffix). One of a Custom
+		// Source is the user's own allow, as the DNSBL Whitelist's (issue #6119): its lines are read as those, at its band, and at a suffix too.
 		if feedRow.mode == "permit" {
+			band, user := PRIO_FEED_ALLOW, feedRow.provenance == "user"
+			if user {
+				band = PRIO_USER_ALLOW
+			}
 			for rawLine, err := range lineReader(feedRow.raw) {
 				if err != nil {
 					return nil, err
 				}
 				// Skip ABP/comment control lines -- in a permit feed every plain host is an allow; ABP directives are
-				// ignored (v1). The skip set matches the plain-block loop's broadened capture below (ADR-62 delta D4).
+				// ignored (v1), but ||host^ in a Custom Source, which allows what it blocks on Deny. The skip set matches the
+				// plain-block loop's broadened capture below (ADR-62 delta D4).
 				stripped := pyStrip(rawLine)
 				if stripped == "" || strings.HasPrefix(stripped, "!") || strings.HasPrefix(stripped, "[") {
 					continue
 				}
+				var domain, bucket string
+				wildcard := true
 				if dnsblIsAbpRuleLine(stripped) {
+					if !user {
+						continue
+					}
+					r := parseAbp(stripped, RULE_PROV_USER, feed, group, logFlag, rejects)
+					if r == nil || r.badfilter || r.target != RULE_TARGET_DOMAIN {
+						continue
+					}
+					domain, wildcard = r.keyOrPattern, r.wildcard
+				} else if entry := parseEntry(stripped); entry == nil {
 					continue
+				} else if user {
+					domain, wildcard, bucket = whitelistLine(stripped)
+				} else {
+					domain, bucket = normaliseVerdict(entry.value, false)
 				}
-				entry := parseEntry(stripped)
-				if entry == nil {
-					continue
-				}
-				domain, bucket := normaliseVerdict(entry.value, false)
 				if domain == "" {
 					if bucket != "" {
 						tallyReject(rejects, feed, group, bucket)
 					}
 					continue
 				}
-				// Insert as band-2 allow into whiteDB: a wildcard (@@||host^ shape), or exact where allowAtSuffix narrowed it. A wildcard allow
-				// that is there already covers all that this one does.
-				wildcard, keep := allowAtSuffix(domain, true, feed, group)
-				if !keep {
-					continue
+				// Insert the allow into whiteDB: a wildcard (@@||host^ shape), or exact where allowAtSuffix narrowed it. One that is there and
+				// gives the names below as strong an allow already covers all that this one does.
+				if !user {
+					var keep bool
+					if wildcard, keep = allowAtSuffix(domain, true, feed, group); !keep {
+						continue
+					}
 				}
 				idx := indexFor(feed, group)
-				newEntry := whiteEntry{wildcard: wildcard, important: false, band: PRIO_FEED_ALLOW, hasBand: true, index: idx, hasIndex: true}
-				if !whiteEntryWildcard(whiteDB[domain]) {
+				newEntry := whiteEntry{wildcard: wildcard, important: user, band: band, hasBand: true, index: idx, hasIndex: true}
+				if existing, found := whiteDB[domain]; !found || whiteEntryBelowBand(existing) < band {
 					whiteAdd(whiteDB, domain, newEntry)
 					permitAllowInserted = true
 				}
@@ -589,7 +607,10 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if entry == nil {
 				continue
 			}
-			domain, bucket := normaliseVerdict(entry.value, false)
+			// In a Custom Source the leading dot alone says whether the subdomains are blocked too, not Wildcard Blocking (issue #6119).
+			user := provenance == RULE_PROV_USER
+			subtree := user && strings.HasPrefix(stripped, ".")
+			domain, bucket := normaliseVerdict(entry.value, subtree)
 			if domain == "" {
 				if bucket != "" {
 					tallyReject(rejects, feed, group, bucket)
@@ -611,7 +632,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 			}
 			idx := indexFor(feed, group)
-			cls, key := tldWildcardClassify(domain, pslClassification, exclusion, config.pslIncludePrivate, blacklistRoots)
+			cls, key := DNSBL_CLASS_DATA, domain
+			if subtree && !pslListed(domain, psl, config.pslIncludePrivate) { // one line never blocks all sites under a public suffix
+				cls = DNSBL_CLASS_ZONE
+			} else if !user {
+				cls, key = tldWildcardClassify(domain, pslClassification, exclusion, config.pslIncludePrivate, blacklistRoots)
+			}
 			// Non-ABP block: band 1 (downloaded feed) or the user block (USER Custom_List); never $important (the plain path has no
 			// $options grammar).
 			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}

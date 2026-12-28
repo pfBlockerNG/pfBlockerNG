@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
@@ -202,7 +202,7 @@ func (u *updater) buildFailures(issues []apply.Issue) []Failure {
 	}
 	var out []Failure
 	for _, issue := range issues {
-		if u.shared != nil && issue.Code != "feed_files_removed" { // whose name is that of files that no list has
+		if u.shared != nil {
 			if l := u.shared.find(issue.Resource); l != nil {
 				out = append(out, listFailure(u.shared.set, l, issue))
 				continue
@@ -307,7 +307,8 @@ func (u *updater) configured() func(work string) bool {
 	}
 	if u.shared != nil {
 		for _, l := range u.shared.set.Lists {
-			feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = true, true
+			// the source of a feed on hold that has its copy is asked no more: no later Update could close the failure
+			feeds["feed/"+l.ID()], feeds["reload/"+l.ID()] = l.State != "hold" || !(&feedrun.Stage{Dirs: u.loop.listDirs()}).Complete(l), true
 			feeds["scripts/"+l.ID()] = l.PreScript != "" || l.PostScript != ""
 		}
 	}
@@ -319,14 +320,7 @@ func (u *updater) configured() func(work string) bool {
 	return func(work string) bool {
 		kind, rest, _ := strings.Cut(work, "/")
 		switch kind {
-		case "feed", "reload":
-			id, _ := strings.CutPrefix(rest, "blacklist:") // a category another feed's name stops is still selected
-			provider, category, _ := strings.Cut(id, ":")
-			return feeds[work] || id != rest && x.Settings.BlacklistEnabled && slices.ContainsFunc(x.Settings.Providers,
-				func(p feedfetch.BlacklistProvider) bool {
-					return p.ID == provider && p.Selected && slices.Contains(strings.Split(p.Categories, ","), category)
-				})
-		case "scripts", "group": // an earlier version's group/<kind>:<group> is no work any more, so it closes
+		case "feed", "reload", "scripts", "group": // an earlier version's group/<kind>:<group> is no work any more, so it closes
 			return feeds[work]
 		case "policy":
 			return policies[rest]

@@ -101,7 +101,7 @@ final class CrowdsecTriggersTest extends TestCase
 	}
 
 	/** @return array<string,mixed> a node's whole config: master enable, CrowdSec section, sync settings */
-	private static function node(string $master, string $crowdsec, string $scope = 'policy'): array
+	private static function node(string $master, string $crowdsec, string $scope = PFB_SYNC_POLICY): array
 	{
 		return ['installedpackages' => [
 			'pfblockerng'              => ['config' => [0 => ['enable_cb' => $master]]],
@@ -112,7 +112,7 @@ final class CrowdsecTriggersTest extends TestCase
 	}
 
 	/** The receiver at $before takes what a sender at $after sends in $scope, as core's xmlrpc.php does, then core's recv_done runs. */
-	private function receive(array $before, array $after, string $scope = 'policy'): void
+	private function receive(array $before, array $after, string $scope = PFB_SYNC_POLICY): void
 	{
 		$GLOBALS['config'] = $after;
 		$payload = [];
@@ -122,7 +122,7 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertNotSame([], $payload, "the sender sends something in scope {$scope}");
 
 		$GLOBALS['config'] = $before;
-		if ($scope !== 'policy') {
+		if ($scope !== PFB_SYNC_POLICY) {
 			// The legacy receive takes a payload only from a sender in the automatic mode, and writes what changed
 			array_set_path($payload, 'installedpackages/pfblockerngsync/config/0/varsynconchanges', 'auto');
 		}
@@ -206,7 +206,7 @@ final class CrowdsecTriggersTest extends TestCase
 	/** @return iterable<string, array{array<string, string>, bool}> the Sync section, whether the save sends to the peer */
 	public static function syncs(): iterable
 	{
-		yield 'manual, scope policy' => [['varsynconchanges' => 'manual', 'syncscope' => 'policy'], TRUE];
+		yield 'manual, with the settings of the policy sync' => [['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY], TRUE];
 		yield 'manual, scope all, which carries no CrowdSec setting'   => [['varsynconchanges' => 'manual', 'syncscope' => 'all'], FALSE];
 		yield 'manual, scope lists, which carries none either' => [['varsynconchanges' => 'manual', 'syncscope' => 'lists'], FALSE];
 		yield 'auto, which pfSense sends itself' => [['varsynconchanges' => 'auto', 'syncscope' => 'policy'], FALSE];

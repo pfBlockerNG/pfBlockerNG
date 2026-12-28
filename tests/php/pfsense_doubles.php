@@ -771,6 +771,10 @@ if (!function_exists('update_status')) {
 	// pfblockerng_install.inc progress text: recorded in $GLOBALS['pfb_test_update_status'] for the tests that read it; a test that does resets it first.
 	function update_status($status) {
 		$GLOBALS['pfb_test_update_status'][] = $status;
+		if (!empty($GLOBALS['pfb_test_update_status_prints'])) {	// as pfSense's does: a print, then a flush of the buffer
+			print($status);
+			ob_flush();
+		}
 	}
 }
 
@@ -2243,6 +2247,8 @@ if (!class_exists('Form_Input', FALSE)) {
 	// takes the chained setters a page calls on it.
 	class Form_Input
 	{
+		public string $help = '';
+
 		/** @param array<string, mixed> $attributes */
 		public function __construct(
 			public string $name,
@@ -2255,6 +2261,7 @@ if (!class_exists('Form_Input', FALSE)) {
 
 		public function setHelp(mixed $help): static
 		{
+			$this->help = (string) $help;
 			return $this;
 		}
 
@@ -2265,6 +2272,17 @@ if (!class_exists('Form_Input', FALSE)) {
 
 		public function addClass(string ...$classes): static
 		{
+			return $this;
+		}
+
+		public function removeClass(string $class): static
+		{
+			return $this;
+		}
+
+		public function setAttribute(string $key, mixed $value = NULL): static
+		{
+			$this->attributes[$key] = $value;
 			return $this;
 		}
 
@@ -2303,6 +2321,132 @@ if (!class_exists('Form_Select', FALSE)) {
 	}
 }
 
+if (!class_exists('Form_Section', FALSE)) {
+	// The other parts of pfSense's Form_* classes, for a whole page (pfb_test_page_render()): the labels, fields and help texts, without the layout.
+	class Form_StaticText extends Form_Input
+	{
+		public function __construct(?string $title, private mixed $text)
+		{
+			parent::__construct('', $title);
+		}
+
+		public function __toString(): string
+		{
+			return (string) $this->text;
+		}
+	}
+
+	class Form_Button extends Form_Input
+	{
+		public function __construct(string $name, ?string $title, private ?string $link = NULL, private ?string $icon = NULL)
+		{
+			parent::__construct($name, $title, $link === NULL ? 'submit' : 'button', $title);
+		}
+	}
+
+	class Form_Checkbox extends Form_Input
+	{
+		public function __construct(string $name, ?string $title, private ?string $description, private bool $checked, string $value = 'yes')
+		{
+			parent::__construct($name, $title, 'checkbox', $value);
+		}
+
+		public function __toString(): string
+		{
+			return '<label><input name="' . htmlspecialchars($this->name) . '" type="checkbox" value="' . htmlspecialchars((string) $this->value) . '"' . ($this->checked ? ' checked' : '')
+				. "/> {$this->description}</label>";
+		}
+	}
+
+	class Form_Textarea extends Form_Input
+	{
+		public function __construct(string $name, ?string $title, string $value)
+		{
+			parent::__construct($name, $title, 'textarea', $value);
+		}
+
+		public function __toString(): string
+		{
+			return '<textarea name="' . htmlspecialchars($this->name) . '">' . htmlspecialchars((string) $this->value) . '</textarea>';
+		}
+	}
+
+	class Form_Section
+	{
+		/** @var list<Form_Input|Form_Section> */
+		private array $parts = [];
+
+		public function __construct(private ?string $title)
+		{
+		}
+
+		public function add(Form_Input|Form_Section $part): Form_Input|Form_Section
+		{
+			return $this->parts[] = $part;
+		}
+
+		public function addInput(Form_Input $input): Form_Input
+		{
+			return $this->parts[] = $input;
+		}
+
+		public function addPassword(Form_Input $input): Form_Input
+		{
+			$this->parts[] = $input;
+			return $this->parts[] = new Form_Input("{$input->name}_confirm", NULL, 'password', $input->value);
+		}
+
+		public function addClass(string ...$classes): static
+		{
+			return $this;
+		}
+
+		public function __toString(): string
+		{
+			$html = "<h2>{$this->title}</h2>";
+			foreach ($this->parts as $part) {
+				$html .= $part instanceof Form_Input ? "<div><label>{$part->title}</label>{$part}<span class=\"help-block\">{$part->help}</span></div>" : $part;
+			}
+			return $html;
+		}
+	}
+
+	class Form_Group extends Form_Section
+	{
+	}
+
+	class Form extends Form_Section
+	{
+		public function __construct(mixed $button = NULL)
+		{
+			parent::__construct(NULL);
+		}
+
+		public function addGlobal(Form_Input $input): Form_Input
+		{
+			return $this->addInput($input);
+		}
+
+		public function __toString(): string
+		{
+			return '<form method="post">' . parent::__toString() . '</form>';
+		}
+	}
+}
+
+defined('COLLAPSIBLE') || define('COLLAPSIBLE', 0x08);
+defined('SEC_CLOSED') || define('SEC_CLOSED', 0x04);
+if (!function_exists('isAjax')) {
+	function isAjax() { return isset($_SERVER['HTTP_X_REQUESTED_WITH']); }
+}
+if (!function_exists('print_callout')) {
+	function print_callout($msg, $class = 'info', $heading = '') { print("<div class=\"callout\">{$msg}</div>"); }
+}
+if (!function_exists('print_input_errors')) {
+	/** pfSense's guiconfig.inc prints each error as it is: the page escapes it. */
+	function print_input_errors($input_errors) { print('<div class="input-errors"><ul><li>' . implode('</li><li>', $input_errors) . '</li></ul></div>'); }
+}
+
 // Stand-ins for the functions of pfSense that expand a firewall alias.
 
 if (!function_exists('alias_make_table')) {
@@ -2324,4 +2468,12 @@ function pfb_test_feeds_bundle(array $catalog, array $texts = ['en' => []]): str
 {
 	return "signature\n" . json_encode(['format' => 1, 'version' => 'v2026-12-23.1.aaaaaaa', 'catalog' => $catalog, 'scripts' => [], 'texts' => $texts],
 		JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+}
+
+if (!function_exists('get_ipprotocols')) {
+	/** The protocols of pfSense's firewall rules, by the value that a rule stores. */
+	function get_ipprotocols($type = ''): array
+	{
+		return ['any' => 'Any', 'tcp' => 'TCP', 'udp' => 'UDP', 'tcp/udp' => 'TCP/UDP', 'icmp' => 'ICMP'];
+	}
 }

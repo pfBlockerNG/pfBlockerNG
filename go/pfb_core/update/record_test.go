@@ -287,7 +287,7 @@ func TestTheStartKeepsNoCountsOfAnEarlierDay(t *testing.T) {
 	if err := timedRun(t, fx, manual(), 1_000_000, 1_000_010); err != nil {
 		t.Fatal(err)
 	}
-	if st := readUpdaterState(fx.state); len(st.Failures) != 0 || st.FailuresDay == "1969-01-01" {
+	if st := fx.record(); len(st.Failures) != 0 || st.FailuresDay == "1969-01-01" {
 		t.Errorf("the counts of %s are %v, want none", st.FailuresDay, st.Failures)
 	}
 }

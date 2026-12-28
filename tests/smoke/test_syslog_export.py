@@ -38,6 +38,7 @@ import os
 import subprocess
 import tempfile
 import time
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -487,31 +488,21 @@ def _trigger_ip_block(client: SmokeVM, *, port: int = 80, timeout: float = 30.0)
 
 
 def _set_ip_attribution_rows(vm: SmokeVM, feed_a: str, feed_b: str, *, timeout: float = 60.0) -> None:
-    """Give the fixture's existing IP alias two attribution-source rows."""
-    row_a = {
-        "header": "pfb_syslog_ip",
-        "url": feed_a,
-        "state": "Enabled",
-        "format": "auto",
-    }
-    row_b = {
-        "header": "pfb_syslog_ip_b",
-        "url": feed_b,
-        "state": "Enabled",
-        "format": "auto",
-    }
+    """Give the fixture's IP group two sources: the feed it has, now at ``feed_a``, and one at ``feed_b``."""
     snippet = (
-        f"$lists = config_get_path({h._php_str(h.CFG_IP_V4_LISTS)}, array());\n"
-        "$found = false;\n"
-        "foreach ($lists as &$list) {\n"
-        "if (($list['aliasname'] ?? '') === 'pfb_syslog_iptest') {\n"
-        f"$list['row'] = array({h._php_kv_array(row_a)}, {h._php_kv_array(row_b)});\n"
-        "$found = true;\n"
+        f"$feeds = config_get_path({h._php_str(h.CFG_IP_V4_FEEDS)}, array());\n"
+        f"$groups = config_get_path({h._php_str(h.CFG_IP_V4_GROUPS)}, array());\n"
+        "$found = array_column($feeds, 'name') === array('pfb_syslog_ip')\n"
+        "    && array_column($groups, 'aliasname') === array('pfb_syslog_iptest');\n"
+        "if ($found) {\n"
+        f"$feeds[0]['url'] = {h._php_str(feed_a)};\n"
+        f"$second = {h._php_kv_array({'id': str(uuid.uuid4()), 'name': 'pfb_syslog_ip_b', 'url': feed_b})};\n"
+        "$feeds[] = $second + $feeds[0];\n"
+        "$groups[0]['item'][] = array('feed' => $second['id']) + $groups[0]['item'][0];\n"
         "}\n"
-        "}\n"
-        "unset($list);\n"
-        f"config_set_path({h._php_str(h.CFG_IP_V4_LISTS)}, $lists);\n"
-        "write_config('pfBlockerNG smoke: IP attribution source rows');\n"
+        f"config_set_path({h._php_str(h.CFG_IP_V4_FEEDS)}, $feeds);\n"
+        f"config_set_path({h._php_str(h.CFG_IP_V4_GROUPS)}, $groups);\n"
+        "write_config('pfBlockerNG smoke: IP attribution source feeds');\n"
         "echo $found ? 'OK' : 'NOTFOUND';"
     )
     result = h.php_eval(vm, snippet, timeout=timeout)
@@ -860,8 +851,8 @@ def test_ip_attribution_follows_a_feed_ownership_change(deployed_vm: SmokeVM, cl
             f"ownership move changed pf enforcement: before={sorted(membership_before)!r} "
             f"after={sorted(membership_after)!r} rc={table.returncode}"
         )
-        feed_a_output = h.read_log_file(vm, f"{h.PFB_COREDBDIR}/deny/{feed_a_header}.txt")
-        feed_b_output = h.read_log_file(vm, f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.txt")
+        feed_a_output = h.read_log_file(vm, f"{h.PFB_COREDBDIR}/deny/pfb_syslog_iptest.{feed_a_header}.txt")
+        feed_b_output = h.read_log_file(vm, f"{h.PFB_COREDBDIR}/deny/pfb_syslog_iptest.{feed_b_header}.txt")
         assert TEST_IP_BLOCK_DST not in feed_a_output and TEST_IP_BLOCK_DST in feed_b_output, (
             "refetched attribution sources did not move the host from FeedA to FeedB: "
             f"FeedA={feed_a_output!r} FeedB={feed_b_output!r}"
@@ -908,15 +899,7 @@ def test_ip_attribution_follows_a_feed_ownership_change(deployed_vm: SmokeVM, cl
         _set_syslog_enabled(vm, on=original_syslog == "on")
         h.force_ip_refetch(vm, feed_a_header)
         h.reload(vm, "update")
-        vm.ssh(
-            "/bin/rm",
-            "-f",
-            feed_b_path,
-            f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.txt",
-            f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.update",
-            f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.fail",
-            timeout=30,
-        )
+        vm.ssh("/bin/rm", "-f", feed_b_path, timeout=30)  # the feed's own files went with it at the Update
 
 
 # --------------------------------------------------------------------------- #

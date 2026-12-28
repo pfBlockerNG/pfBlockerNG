@@ -17,9 +17,9 @@ import (
 )
 
 // issue #4716 (owner, 2026-12-15): an unlock lifts what a suppression would, the rows of feeds. A table that also lists the
-// address through GeoIP or a Custom List keeps blocking it, and its set's metadata "kept" names the files of those lists.
+// address through GeoIP or a Custom Source keeps blocking it, and its set's metadata "kept" names the files of those lists.
 
-// keepIn republishes the set id with a Custom List that holds 192.0.2.1 and returns the list's file.
+// keepIn republishes the set id with a Custom Source that holds 192.0.2.1 and returns the list's file.
 func keepIn(t *testing.T, store *resources.Store, id, class string) string {
 	t.Helper()
 	list := filepath.Join(t.TempDir(), "custom.txt")
@@ -32,10 +32,10 @@ func keepIn(t *testing.T, store *resources.Store, id, class string) string {
 	return list
 }
 
-// Scenario: an unlock opens no table whose Custom List or GeoIP holds the address; its end blocks it in every table that holds it,
+// Scenario: an unlock opens no table whose Custom Source or GeoIP holds the address; its end blocks it in every table that holds it,
 // since what the lists hold then does not tell what was opened.
 //
-// GIVEN 192.0.2.1 in the Deny tables Abuse, Spam and the aggregate, and in the Custom List of Spam's group
+// GIVEN 192.0.2.1 in the Deny tables Abuse, Spam and the aggregate, and in the Custom Source of Spam's group
 // WHEN the page unlocks it from pfB_Abuse_v4, and then locks it
 // THEN the Outpost punches Abuse and the aggregate alone, and restores all three.
 func TestAnIPUnlockOpensNoTableWhoseCustomListHoldsTheAddress(t *testing.T) {
@@ -68,8 +68,8 @@ func TestAnIPUnlockFromATableWhoseCustomListHoldsTheAddressIsRefused(t *testing.
 			_, err := ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call(t.Context(), []byte(`{"unlocks":[{"address":"192.0.2.1","table":"`+c.table+
 				`","expires":`+strconv.FormatInt(now.Add(time.Hour).Unix(), 10)+`}]}`))
 			var refused *apiError
-			if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "Custom List") || !strings.Contains(refused.Message, c.table) {
-				t.Errorf("the unlock = %v, want %d naming the Custom List and %s", err, http.StatusConflict, c.table)
+			if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "Custom Source") || !strings.Contains(refused.Message, c.table) {
+				t.Errorf("the unlock = %v, want %d naming the Custom Source and %s", err, http.StatusConflict, c.table)
 			}
 			if got, held := tables.did(), storedHoles(t, store); len(got) != 0 || len(held) != 0 {
 				t.Errorf("the Outpost ran %q and Core holds %v, want nothing changed", got, held)
@@ -78,11 +78,11 @@ func TestAnIPUnlockFromATableWhoseCustomListHoldsTheAddressIsRefused(t *testing.
 	}
 }
 
-// Scenario: an unlocked table whose Custom List gets the address during the unlock blocks it again at the end, also when the
+// Scenario: an unlocked table whose Custom Source gets the address during the unlock blocks it again at the end, also when the
 // Update that wrote the list did not reload pf, and also when the list cannot be read.
 //
 // GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, with Spam punched too
-// WHEN Spam's Custom List gets the address, or becomes unreadable, and the unlock is locked
+// WHEN Spam's Custom Source gets the address, or becomes unreadable, and the unlock is locked
 // THEN the Outpost restores Spam as well.
 func TestAnIPUnlocksEndBlocksATableWhoseCustomListGotTheAddress(t *testing.T) {
 	for name, unreadable := range map[string]bool{"holds it": false, "is unreadable": true} {
@@ -233,7 +233,7 @@ func TestAnUnreadableDenySetIsNamedAndTheOthersAreUnlocked(t *testing.T) {
 	ran(t, tables, 0, "punch", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4")
 }
 
-// Scenario: an unlock from a table that dropped the address is refused when the Deny tables hold it through Custom Lists alone.
+// Scenario: an unlock from a table that dropped the address is refused when the Deny tables hold it through Custom Sources alone.
 func TestAnIPUnlockThatWouldOpenNothingIsRefused(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)

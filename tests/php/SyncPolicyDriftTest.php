@@ -46,8 +46,8 @@ final class SyncPolicyDriftTest extends TestCase
 		$GLOBALS['config'] = ['installedpackages' => [
 			'pfblockerng'              => ['config' => [0 => ['pfb_keep' => 'old', 'pfb_schedule_hour' => '1']]],
 			'pfblockerngipsettings'    => ['config' => [0 => ['inbound_interface' => 'wan']]],
-			'pfblockernglistsv4'       => ['config' => [0 => self::group('Alpha', 'LOCAL-a')]],
-			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockernggroupsv4'       => ['config' => [0 => self::group('Alpha', 'LOCAL-a')]],
+			'pfblockerngsync'          => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		]];
 	}
 
@@ -75,11 +75,11 @@ final class SyncPolicyDriftTest extends TestCase
 	// ---- fixtures ----------------------------------------------------------------------
 
 	/** @return array<string,mixed> */
-	private static function group(string $alias, ?string $srcint = NULL): array
+	private static function group(string $alias, ?string $gateway = NULL): array
 	{
-		return ['aliasname' => $alias, 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'row' => [0 => [
-			'format' => 'auto', 'state' => 'Enabled', 'url' => "https://feeds.example/{$alias}", 'header' => "Hdr{$alias}",
-		]]] + ($srcint === NULL ? [] : ['srcint' => $srcint]);
+		return ['aliasname' => $alias, 'action' => 'Deny_Inbound', 'sort' => 'no-sort', 'item' => [0 => [
+			'kind' => 'country', 'state' => 'Enabled', 'code' => "Code{$alias}",
+		]]] + ($gateway === NULL ? [] : ['agateway_in' => $gateway]);
 	}
 
 	/** @return array<string,mixed> a policy payload: two v4 rows and two settings keys */
@@ -87,8 +87,8 @@ final class SyncPolicyDriftTest extends TestCase
 	{
 		return [
 			'pfblockerng'        => ['config' => [0 => ['pfb_keep' => 'new', 'pfb_schedule_hour' => '7']]],
-			'pfblockernglistsv4' => ['config' => [0 => self::group('Alpha'), 1 => self::group('Bravo')]],
-			'pfblockerngsync'    => ['config' => [0 => ['syncscope' => 'policy']]],
+			'pfblockernggroupsv4' => ['config' => [0 => self::group('Alpha'), 1 => self::group('Bravo')]],
+			'pfblockerngsync'    => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
 		];
 	}
 
@@ -167,7 +167,7 @@ final class SyncPolicyDriftTest extends TestCase
 		$this->receive(self::payload());
 
 		config_set_path('installedpackages/pfblockerngipsettings/config/0/inbound_interface', 'lan');
-		config_set_path('installedpackages/pfblockernglistsv4/config/0/srcint', 'LOCAL-changed');
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/agateway_in', 'LOCAL-changed');
 
 		$this->assertFalse(pfb_sync_receive_drift($this->dir));
 	}
@@ -177,10 +177,10 @@ final class SyncPolicyDriftTest extends TestCase
 	public function testListRowReorderIsDrift(): void
 	{
 		$this->receive(self::payload());
-		$rows = config_get_path('installedpackages/pfblockernglistsv4/config');
+		$rows = config_get_path('installedpackages/pfblockernggroupsv4/config');
 		$this->assertCount(2, $rows, 'fixture: two rows were received');
 
-		config_set_path('installedpackages/pfblockernglistsv4/config', array_reverse($rows));
+		config_set_path('installedpackages/pfblockernggroupsv4/config', array_reverse($rows));
 
 		$this->assertTrue(pfb_sync_receive_drift($this->dir));
 	}

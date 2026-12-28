@@ -33,10 +33,10 @@ final class CoreSettingsBackendTest extends TestCase
 	private const ENTRY = __DIR__ . '/bin/cli_dispatch_entry.php';
 
 	/** The feed projections of a config.xml with no group (issue #3937): every read and write carries them beside `dns`. */
-	private const FEEDS = ['feeds/ipv4' => ['groups' => []], 'feeds/ipv6' => ['groups' => []], 'feeds/dnsbl' => ['groups' => []]];
+	private const FEEDS = ['feeds/ipv4' => ['feeds' => [], 'groups' => []], 'feeds/ipv6' => ['feeds' => [], 'groups' => []], 'feeds/dnsbl' => ['feeds' => [], 'groups' => []]];
 
 	/** The `schedule` projection of a config.xml that holds nothing of it (issue #3941): every field its default, after the feed projections. */
-	private const SCHEDULE = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'groups' => [], 'categoryUpdates' => FALSE,
+	private const SCHEDULE = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'categoryUpdates' => FALSE,
 		'categoryFrequency' => 'Never', 'categoryProviders' => []];
 
 	/** The native field => [registry key, default native, default stored, other native, other stored]: the table the adapter must honour. */
@@ -189,7 +189,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$geoip = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_feeds_geoip_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$policyDnsbl = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_dnsbl_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		// A DNSBL section that holds a key but no global_log_mode is a box saved before the mode: its logging is the legacy VIP response
-		$policyDnsbl['logging'] = $policyDnsbl['blacklistLogging'] = $logging ?? pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), [])['mechanism'];
+		$policyDnsbl['logging'] = $logging ?? pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), [])['mechanism'];
 		return ['dns' => $dns] + self::FEEDS + ['schedule' => self::SCHEDULE, 'ingest' => $ingest, 'policy/ip' => $policyIp, 'feeds/geoip' => $geoip, 'policy/dnsbl' => $policyDnsbl,
 			'extras' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'hooks' => ['rows' => []], 'maintenance' => $maintenance,
 			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
@@ -733,12 +733,12 @@ final class CoreSettingsBackendTest extends TestCase
 	 *
 	 * @return array{stdout: string, stderr: string, exit: int}
 	 */
-	private function verb(string $stdin): array
+	private function verb(string $stdin, array $config = []): array
 	{
 		$in = "{$this->dir}/stdin";
 		file_put_contents($in, $stdin);
 		$command = [PHP_BINARY, self::ENTRY, 'core_settings'];
-		$process = proc_open($command, [0 => ['file', $in, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		$process = proc_open($command, [0 => ['file', $in, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, NULL, ['PFB_TEST_CONFIG' => json_encode($config)] + getenv());
 		$this->assertIsResource($process);
 		stream_set_blocking($pipes[1], FALSE);
 		stream_set_blocking($pipes[2], FALSE);
@@ -767,6 +767,22 @@ final class CoreSettingsBackendTest extends TestCase
 			$run['stdout'],
 			'nothing but the reply on stdout: ' . $run['stderr']
 		);
+	}
+
+	/** Issue #6119: so does the conversion of groups of an earlier version, with its categories, its policies and its notices. */
+	public function testTheVerbConvertsTheGroupsOfAnEarlierVersion(): void
+	{
+		$run = $this->verb('{"version":1,"op":"read"}', [
+			'installedpackages/pfblockerngdnsbl/config' => [['aliasname' => 'G', 'action' => 'unbound', 'cron' => 'Never', 'custom' => base64_encode('x.example'),
+				'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://a.example/l', 'header' => 'Own']]]],
+			'installedpackages/pfblockerngblacklist' => ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'ut1',
+				'item' => [['title' => 'UT1', 'xml' => 'ut1', 'feed' => 'https://ut1.example/', 'selected' => 'adult']]],
+		]);
+
+		$this->assertSame(0, $run['exit'], $run['stderr']);
+		$settings = json_decode($run['stdout'], TRUE)['settings']['feeds/dnsbl'] ?? NULL;
+		$this->assertSame(['Own', 'G_custom'], array_column($settings['feeds'] ?? [], 'name'), $run['stdout'] . $run['stderr']);
+		$this->assertSame(['UT1', 'G'], array_column($settings['groups'], 'name'), 'the categories come first, as they did');
 	}
 
 	/** Issue #1621: the verb ends before the last includes of pfblockerng.inc, and its dns op needs what lists the aliases. */

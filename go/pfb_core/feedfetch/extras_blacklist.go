@@ -93,11 +93,7 @@ func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req 
 		return *r
 	}
 	if r := published(replaceDir, filepath.Join(cfg.DBDir, name), "blacklist", filepath.Base(base), func(dir string) error {
-		err := f.extractCategories(ctx, mime, base, name, dir)
-		if err == nil {
-			err = touch(filepath.Join(dir, name+".update")) // the schedule parses categories in use again only with it
-		}
-		if err != nil {
+		if err := f.extractCategories(ctx, mime, base, name, dir); err != nil {
 			return err
 		}
 		// The validators and the source of the old categories go before these replace them: a run killed in between leaves none, and the next

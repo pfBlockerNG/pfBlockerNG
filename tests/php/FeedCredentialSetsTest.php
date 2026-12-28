@@ -152,14 +152,14 @@ final class FeedCredentialSetsTest extends TestCase
 		$this->assertSame(['token' => 's3cret', 'user' => 'me'], self::stored()['qfeeds']);
 	}
 
-	/** A set that any feed names, a disabled one too, cannot be deleted; the refusal says where it is used. */
+	/** A set that any feed names, one in no group too, cannot be deleted; the refusal says where it is used. */
 	public function testASetInUseIsNotDeleted(): void
 	{
-		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'Ads', 'row' => [['header' => 'Paid', 'state' => 'Disabled', 'credential' => 'qfeeds']]]]);
-		config_set_path('installedpackages/pfblockernglistsv6/config', ['', ['aliasname' => 'Bad', 'row' => [['header' => 'Six', 'credential' => 'qfeeds'], ['header' => 'Free']]]]);
+		config_set_path('installedpackages/pfblockerngfeedsdnsbl/config', [['id' => 'a', 'name' => 'Paid', 'credential' => 'qfeeds']]);
+		config_set_path('installedpackages/pfblockerngfeedsv6/config', ['', ['id' => 'b', 'name' => 'Six', 'credential' => 'qfeeds'], ['id' => 'c', 'name' => 'Free']]);
 
-		$this->assertSame(['qfeeds' => ['IPv6: Bad / Six', 'DNSBL: Ads / Paid']], pfb_credential_set_uses());
-		$this->assertStringContainsString('IPv6: Bad / Six, DNSBL: Ads / Paid', (string) pfb_credential_set_delete('qfeeds'));
+		$this->assertSame(['qfeeds' => ['IPv6: Six', 'DNSBL: Paid']], pfb_credential_set_uses());
+		$this->assertStringContainsString('IPv6: Six, DNSBL: Paid', (string) pfb_credential_set_delete('qfeeds'));
 		$this->assertArrayHasKey('qfeeds', self::stored());
 
 		$this->assertNull(pfb_credential_set_delete('other'));
@@ -257,11 +257,8 @@ final class FeedCredentialSetsTest extends TestCase
 	#[DataProvider('authentications')]
 	public function testTheSelectedAuthenticationIsStoredAndShownAgain(array $cells, array $want): void
 	{
-		$post = ['credential-3' => 'qfeeds', 'format-3' => 'auto', 'state-3' => 'Enabled', 'url-3' => 'https://f.example/l'];
-		foreach ($cells as $name => $value) {
-			$post["{$name}-3"] = $value;
-		}
-		$row = pfb_feed_posted_row($post, '3');
+		$post = $cells + ['credential' => 'qfeeds', 'format' => 'auto', 'state' => 'Enabled', 'url' => 'https://f.example/l'];
+		$row = pfb_feed_posted_row($post);
 		$this->assertSame([], pfb_feed_credential_errors($row));
 		$stored = pfb_feed_credential_cells($row);
 		$this->assertSame(['credential' => 'qfeeds'] + $want, $stored);
@@ -284,11 +281,8 @@ final class FeedCredentialSetsTest extends TestCase
 	#[DataProvider('refusedAuthentications')]
 	public function testAnIncompleteAuthenticationIsRefused(array $cells, string $reason): void
 	{
-		$post = ['credential-0' => 'qfeeds', 'format-0' => 'auto', 'state-0' => 'Disabled', 'url-0' => 'https://f.example/l'];
-		foreach ($cells as $name => $value) {
-			$post["{$name}-0"] = $value;
-		}
-		$errors = implode("\n", pfb_feed_credential_errors(pfb_feed_posted_row($post, '0')));
+		$post = $cells + ['credential' => 'qfeeds', 'format' => 'auto', 'state' => 'Disabled', 'url' => 'https://f.example/l'];
+		$errors = implode("\n", pfb_feed_credential_errors(pfb_feed_posted_row($post)));
 		$this->assertStringContainsString($reason, $errors);
 		$this->assertStringNotContainsString('ey.J0-x', $errors);
 	}
@@ -321,13 +315,13 @@ final class FeedCredentialSetsTest extends TestCase
 			pfb_feed_credential_cells(['credential' => 'q', 'basic_user' => 'user', 'basic_password' => '', 'headers' => 'Key: {token}&"x"']));
 	}
 
-	/** A custom feed may send its credentials without encryption, and the save says so; a disabled one sends nothing. */
+	/** A custom feed may send its credentials without encryption, and the page says so. */
 	public function testFeedsThatSendCredentialsOverHttpAreNamed(): void
 	{
-		$row = static fn(string $header, string $url, string $set, string $state = 'Enabled'): array => ['header' => $header, 'url' => $url, 'credential' => $set, 'state' => $state];
+		$row = static fn(string $name, string $url, string $set): array => ['name' => $name, 'url' => $url, 'credential' => $set];
 		$this->assertSame(['A', 'E', 'F'], pfb_feed_credentials_over_http([
 			$row('A', 'http://a.example/', 's'), $row('B', 'https://b.example/', 's'), $row('C', 'http://c.example/', ''),
-			$row('D', 'http://d.example/', 's', 'Disabled'), $row('E', 'HTTP://e.example/', 's', 'Flex'),
+			$row('E', 'HTTP://e.example/', 's'),
 			$row('F', 'http://me:pw@f.example/', ''), $row('G', 'http://g.example/me@home', ''),	// a login in the source itself
 		]));
 	}

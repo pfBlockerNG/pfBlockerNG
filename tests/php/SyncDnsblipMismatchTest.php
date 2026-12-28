@@ -71,10 +71,10 @@ final class SyncDnsblipMismatchTest extends TestCase
 			'R4 all settings still sync (legacy all scope)', FALSE, 'all', 'auto', PfbToggle::On, PfbToggle::On, 'Deny_Both', 'on',
 		];
 		yield 'R4a policy scope carries DNSBL policy to the peer' => [
-			'R4a policy scope carries DNSBL policy to the peer', FALSE, 'policy', 'auto', PfbToggle::On, PfbToggle::On, 'Deny_Both', 'on',
+			'R4a policy scope carries DNSBL policy to the peer', FALSE, PFB_SYNC_POLICY, 'auto', PfbToggle::On, PfbToggle::On, 'Deny_Both', 'on',
 		];
 		yield 'R4b policy scope with manual sync' => [
-			'R4b policy scope with manual sync', FALSE, 'policy', 'manual', PfbToggle::On, PfbToggle::On, 'Deny_Both', 'on',
+			'R4b policy scope with manual sync', FALSE, PFB_SYNC_POLICY, 'manual', PfbToggle::On, PfbToggle::On, 'Deny_Both', 'on',
 		];
 		yield 'R4c empty scope is not lists' => [
 			'R4c empty scope is not lists', FALSE, '', 'auto', PfbToggle::On, PfbToggle::On, 'Deny_Both', 'on',

@@ -57,7 +57,7 @@ func TestReputationDoesNotCountTheNetworksOfACountry(t *testing.T) {
 }
 
 // Scenario: a feed counts for Reputation whatever its name is (issue #5753)
-// GIVEN a limit of 2, and a feed and a Custom List's group whose names start with pfB, each with three addresses of a /24
+// GIVEN a limit of 2, and a feed and a Custom Source's group whose names start with pfB, each with three addresses of a /24
 // WHEN the sets are built with Max, pMax, dMax or the pMax pass after dMax
 // THEN both /24s are blocked as a whole.
 func TestAFeedWhoseNameStartsWithPfBCounts(t *testing.T) {

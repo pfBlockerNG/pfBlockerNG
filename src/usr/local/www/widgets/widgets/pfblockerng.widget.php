@@ -377,9 +377,6 @@ function pfBlockerNG_get_failed() {
 
 	if (!empty($entries)) {
 
-		$list_type = array( 'pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl' );
-		// a Core feed kind: its groups' config section and the suffix Core's feed names carry
-		$core_kinds = ['ipv4' => ['pfblockernglistsv4', '_v4'], 'ipv6' => ['pfblockernglistsv6', '_v6'], 'dnsbl' => ['pfblockerngdnsbl', '']];
 		$emheight = ($pfb['maxfails'] * 1.37) + 0.1;
 		$response .= "\r";
 		$response .= "<ol style=\"white-space: nowrap; text-overflow: ellipsis; max-height: {$emheight}em; overflow-y: scroll;\"><small>";
@@ -387,97 +384,16 @@ function pfBlockerNG_get_failed() {
 		$tab6 = "\t\t\t\t\t";
 		$tab7 = "\t\t\t\t\t\t";
 		$counter = 1;
-		// issue #1497: read at the link build below only when $pfb_found is TRUE,
-		// which is set in the same loop iteration that assigns both -- provably
-		// paired, but PHPStan can't correlate that across the nested foreach/break 2.
-		$key = '';
-		$type = '';
-
 		foreach ($entries as $entry) {
 			$text = htmlspecialchars($entry['message']);
 
-			// A recognized item is the structured, code-controlled field a link is
-			// built from -- never the free-text message (that coupling is exactly
-			// the log-format fragility this ADR retires).
-			if (str_starts_with($entry['item'], 'pfB_')) {
-				$pfb_prefix = 'pfB_';
-			} elseif (str_starts_with($entry['item'], 'DNSBL_')) {
-				$pfb_prefix = 'DNSBL_';
+			// Built from the item, never from the free-text message. An item of Core's (issue #4471) that nothing stored answers is named by itself.
+			$link = pfb_failed_item_link($entry['item']);
+			if ($link !== NULL) {
+				$final = '<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($link[1]) . '">' . htmlspecialchars($link[0]) . "</a>: {$text}";
+			} elseif (preg_match('#^(?:(?:feed|ip-set|ip-aggregate|dnsbl)/|(?:geoip|core-updater|pending-marker)$)#D', $entry['item'])) {
+				$final = htmlspecialchars($entry['item']) . ": {$text}";
 			} else {
-				$pfb_prefix = '';
-			}
-
-			$pfb_found = FALSE;
-			$f_alias   = '';
-			if ($pfb_prefix !== '') {
-				$f_alias = substr($entry['item'], strlen($pfb_prefix));
-				// Remove trailing IP type
-				$suffix = substr($f_alias, -3);
-				if ($suffix == '_v4' || $suffix == '_v6') {
-					$f_alias = substr($f_alias, 0, -3);
-				}
-
-				if (!empty(pfb_filter($f_alias, PFB_FILTER_WORD, 'widget'))) {
-					foreach ($list_type as $conf_type => $type) {
-						// foreign structure: pfblockernglistsv4/v6/dnsbl list sections are not in registry
-						foreach (config_get_path("installedpackages/{$conf_type}/config", []) as $key => $alias) {
-							if ($alias['aliasname'] == $f_alias) {
-								$pfb_found = TRUE;
-								break 2;
-							}
-						}
-					}
-				}
-			}
-
-			if ($pfb_found) {
-				$link   = "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/pfblockerng_category_edit.php?type={$type}&act=edit&rowid={$key}\" ";
-				$link  .= "\"title=\"Click to view Alias\" >{$pfb_prefix}{$f_alias}</a>";
-				// Prepend, never splice into $text: the message is free-text and is not
-				// guaranteed to contain "{$pfb_prefix}{$f_alias}" verbatim -- a guaranteed
-				// link beats a fragile substring match against writer-authored wording.
-				$final = "{$link}: {$text}";
-			}
-			elseif ($pfb_prefix === '' && preg_match('#^(?:(?:feed|ip-set|ip-aggregate|dnsbl)/|(?:geoip|core-updater|pending-marker)$)#D', $entry['item'])) {
-				// issue #4471: Core's issues (pfb_outpost_issues()) name a feed or set by resource id. Link the group that
-				// holds it; anything no group answers is named by the item itself.
-				$c_kind = $c_group = $c_feed = NULL;
-				$c_label = '';
-				if (preg_match('#^ip-set/(\w+)/(ipv4|ipv6)$#D', $entry['item'], $m)) {
-					[$c_kind, $c_group, $c_label] = [$m[2], $m[1], "pfB_{$m[1]}"];
-				} elseif (preg_match('#^feed/custom:(ipv4|ipv6|dnsbl):(\w+)$#D', $entry['item'], $m)) {
-					[$c_kind, $c_group, $c_label] = [$m[1], $m[2], $m[2] . '_custom' . $core_kinds[$m[1]][1]];
-				} elseif (preg_match('#^feed/(ipv4|ipv6|dnsbl):(\w+)$#D', $entry['item'], $m)) {
-					[$c_kind, $c_feed, $c_label] = [$m[1], $m[2], $m[2]];
-				}
-				$c_href = NULL;
-				if ($c_kind !== NULL) {
-					[$c_section, $c_suffix] = $core_kinds[$c_kind];
-					// foreign structure: pfblockernglistsv4/v6/dnsbl list sections are not in registry
-					foreach (config_get_path("installedpackages/{$c_section}/config", []) as $c_key => $c_alias) {
-						if (!is_array($c_alias)) {
-							continue;
-						}
-						$c_rows = is_array($c_alias['row'] ?? NULL) ? $c_alias['row'] : [];
-						$c_name = is_string($c_alias['aliasname'] ?? NULL) ? $c_alias['aliasname'] : NULL;
-						// a group owns its rows' feeds and, only when its custom list is non-empty, the feed Core names after that
-						// list, "<group>_custom<suffix>" (dnsblset.go dnsblFeeds, ipsets.go); without one the name is a header
-						$c_custom = is_string($c_alias['custom'] ?? NULL) && (string) base64_decode($c_alias['custom']) !== '';
-						$c_holds = $c_group !== NULL
-						    ? $c_name === $c_group
-						    : ($c_custom && $c_name !== NULL && "{$c_name}_custom{$c_suffix}" === $c_feed)
-						    || in_array($c_feed, array_map(fn ($row) => is_array($row) ? ($row['header'] ?? '') . $c_suffix : '', $c_rows), TRUE);
-						if ($c_holds) {
-							$c_href = '/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $c_kind, 'act' => 'edit', 'rowid' => $c_key]);
-							break;
-						}
-					}
-				}
-				$final = $c_href === NULL ? htmlspecialchars($entry['item']) . ": {$text}"
-				    : '<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($c_href) . '" title="Click to view Alias">'
-				    . htmlspecialchars($c_label) . "</a>: {$text}";
-			}
-			else {
 				$final = $text;
 			}
 

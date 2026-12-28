@@ -67,17 +67,17 @@ final class PfbDiagExport
 			pfb_dns_cache_max pfb_dns_cache_size pfb_dns_max_* pfb_dns_idle_timeout
 			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
 			aliasname format state header credential catalog_feed catalog_source catalog_script script_pre script_post cron dow order sort logging srcint filter_top1m whois_convert stateremoval
-			schedule_override schedule_weekday schedule_hour schedule_minute config.id item.name
+			schedule_override schedule_weekday schedule_hour schedule_minute config.id config.name item.name kind code asn provider category
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
-			sets.id values.name headers.name credentialSets.id rows.id groups.id groups.name categoryProviders.id appsecFailureAction appsecTimeout
+			sets.id values.name headers.name credentialSets.id rows.id groups.name feeds.id feeds.name entries.ref entries.name categoryProviders.id appsecFailureAction appsecTimeout
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader maxmindLocale top1mProvider postScript
 			preScript catalogFeed updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldBlacklist.tld tldExclusions.domain tldWildcard
-			top1m top1mInclusions.tld aliases.alias blacklistLogging dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
-			countryWhitelistAction etBlock.category etMatch.category suppressionV4.cidr suppressionV6.cidr categoryFrequency categories spoa.aliases',
+			top1m top1mInclusions.tld aliases.alias dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
+			countryWhitelistAction etBlock.category etMatch.category suppressionV4.cidr suppressionV6.cidr categoryFrequency spoa.aliases',
 		'secret' => 'pfb_dns_custom_servers.host maxmind_account maxmind_key asn_token top1m_token api_key captcha_secret captcha_site_key basic_user basic_password username password
 			value apiKey captchaSecret captchaSiteKey ipinfoToken maxmindAccount maxmindKey top1mToken basicUser basicPassword credentials proxyUser
 			proxyPassword',
@@ -90,8 +90,8 @@ final class PfbDiagExport
 		'server-address' => 'pfb_dns_custom_servers.address',
 		'servers' => 'customServers',
 		'json64' => 'pfb_dns_custom_servers pfb_client_policies',
-		'list' => 'customList denyRegex.pattern permitRegex.pattern regexList.pattern',
-		'list64' => 'custom v4suppression v6suppression whitelist pfb_regex_list pfb_noaaaa_list tld_wildcard_blacklist tld_wildcard_exclusion',
+		'list' => 'feeds.text denyRegex.pattern permitRegex.pattern regexList.pattern',
+		'list64' => 'custom config.text v4suppression v6suppression whitelist pfb_regex_list pfb_noaaaa_list tld_wildcard_blacklist tld_wildcard_exclusion',
 		'address64' => 'pfb_gp_bypass_list pfb_feed_internal_allowlist',
 		'name:user' => 'users.name users.user',
 		'name:user-group' => 'userGroups.name',
@@ -337,8 +337,8 @@ final class PfbDiagExport
 			return $m[1] . (($m[2] ?? '') === '' ? '' : self::REDACTED . '@') . $this->host($m[3], $own) . ($m[4] ?? '')
 				. ($path === '' || $path === '/' ? $path : '/' . self::REDACTED) . ($query === NULL ? '' : '?' . self::REDACTED);
 		}
-		// an AS number, a country or a continent with its name, a domain to look up, or a file of the GeoIP database; else a path or an rsync module
-		return preg_match('~^(?:(?:(?i:AS)\d+|[A-Z][A-Z0-9](?:_rep)?)(?: \[.*\])?|[A-Za-z_]+ \[(?:Continent|GeoIP)\]|[\w-]+(?:\.[\w-]+)+|/usr/local/share/(?:GeoIP|pfb_core/geoip)/[\w./-]+)$~Du', $url) === 1
+		// the ID of a feed, an AS number, a country or a continent with its name, a domain to look up, or a file of the GeoIP database; else a path or an rsync module
+		return preg_match(PFB_FEED_ID, $url) === 1 || preg_match('~^(?:(?:(?i:AS)\d+|[A-Z][A-Z0-9](?:_rep)?)(?: \[.*\])?|[A-Za-z_]+ \[(?:Continent|GeoIP)\]|[\w-]+(?:\.[\w-]+)+|/usr/local/share/(?:GeoIP|pfb_core/geoip)/[\w./-]+)$~Du', $url) === 1
 			? $this->scan($url) : self::REDACTED;
 	}
 

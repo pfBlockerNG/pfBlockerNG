@@ -50,7 +50,7 @@ type IPSets struct {
 // IPInput is what one Update hands the IP sets.
 type IPInput struct {
 	// Settings are the snapshot's projections: feeds/ipv4, feeds/ipv6, policy/ip and ingest.
-	// With shared feeds (issue #6119), feeds/ipv4 and feeds/ipv6 are of the schema settings.SharedFeeds.
+	// With shared feeds (issue #6119), feeds/ipv4 and feeds/ipv6 are of settings.Production.
 	Settings map[string]map[string]any
 	// Changed are the feeds the per-feed stage parsed this Update: their file stems, which are those of feedset.List with shared feeds.
 	Changed map[string]bool
@@ -66,7 +66,7 @@ type IPInput struct {
 	// is applied with them.
 	DNSBLIPOnly bool
 	// Holes are the live temporary IP unlocks (issues #1508, #4716): each Deny set, and the set of the table one names, is
-	// published without its address unless GeoIP or a Custom List of the set holds it (punched).
+	// published without its address unless GeoIP or a Custom Source of the set holds it (punched).
 	Holes []IPHole
 	// Refused are the aliases that the last apply reported as failed (issue #5214).
 	Refused map[string]bool
@@ -90,7 +90,7 @@ type ipList struct {
 	cidr            int    // the CIDR limit of its group (issue #6119), 0 for none
 	geo, changed    bool
 	custom, dnsblip bool
-	resolved        bool // a custom list with Enable Domain/AS
+	resolved        bool // a Custom Source of domain names
 	country         bool // a GeoIP row
 }
 
@@ -395,7 +395,7 @@ func reputationSettings(policy map[string]any) ipset.Settings {
 		CC: strings.Join(cc, ","), CCWhite: str(policy, "countryWhitelistAction"), CCBlack: str(policy, "countryBlacklistAction")}
 }
 
-// kept are the files of g's GeoIP and Custom Lists, which no unlock opens, a resolved one included. Build has written them.
+// kept are the files of g's GeoIP and Custom Sources, which no unlock opens, a resolved one included. Build has written them.
 func (s IPSets) kept(g ipGroup) []string {
 	var files []string
 	for _, l := range g.lists {
@@ -790,7 +790,11 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) err
 		}
 		for _, l := range g.lists {
 			list := g.class + "/" + l.name
-			if l.custom && l.name != l.stem { // the name of a Custom Source does not say that it is one
+			switch { // the name of a Custom Source does not say that it is one
+			case !l.custom || l.name == l.stem:
+			case l.resolved:
+				list += " resolved"
+			default:
 				list += " typed"
 			}
 			aliases[c.set.Name] = append(aliases[c.set.Name], list)

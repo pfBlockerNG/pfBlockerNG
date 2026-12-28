@@ -17,9 +17,9 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfblockerng_plugin_xmlrpc_recv_done')]
 final class ListScriptStarMigrateTest extends TestCase
 {
-	private const V4 = 'installedpackages/pfblockernglistsv4/config';
-	private const V6 = 'installedpackages/pfblockernglistsv6/config';
-	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
+	private const V4 = 'installedpackages/pfblockerngfeedsv4/config';
+	private const V6 = 'installedpackages/pfblockerngfeedsv6/config';
+	private const DNSBL = 'installedpackages/pfblockerngfeedsdnsbl/config';
 
 	// What 3.3.20 and 4.0.0.b10 shipped (git ls-tree of both tags), frozen: the retired names never change.
 	private const SHIPPED = ['AF', 'ALL_REGIONS', 'AP', 'AP_EAST', 'AP_NORTHEAST', 'AP_SOUTH', 'AP_SOUTHEAST', 'CA', 'CN', 'CN_NORTH',
@@ -52,18 +52,17 @@ final class ListScriptStarMigrateTest extends TestCase
 
 	public function testEveryShippedNameMovesToItsStarlarkScriptAndNoOtherNameMoves(): void
 	{
-		$shipped = array_map(static fn (string $r): array => ['aliasname' => $r, 'script_pre' => "ip_pre_AWS_{$r}.sh"], self::SHIPPED);
+		$shipped = array_map(static fn (string $r): array => ['name' => $r, 'script_pre' => "ip_pre_AWS_{$r}.sh"], self::SHIPPED);
 		$sections = [
 			self::V4 => [...$shipped,
-				['aliasname' => 'mine', 'script_pre' => 'ip_pre_AWS_Mine.sh'],	// the administrator's own AWS script: kept
-				['aliasname' => 'case', 'script_pre' => 'ip_pre_aws_eu.sh'],	// not a name we shipped: kept
-				['aliasname' => 'prefix_case', 'script_pre' => 'ip_pre_aws_EU.sh'],	// a shipped region under another prefix case: kept
-				['aliasname' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],
-				['aliasname' => 'none', 'script_pre' => ''],
+				['name' => 'mine', 'script_pre' => 'ip_pre_AWS_Mine.sh'],	// the administrator's own AWS script: kept
+				['name' => 'case', 'script_pre' => 'ip_pre_aws_eu.sh'],	// not a name we shipped: kept
+				['name' => 'prefix_case', 'script_pre' => 'ip_pre_aws_EU.sh'],	// a shipped region under another prefix case: kept
+				['name' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],
+				['name' => 'none', 'script_pre' => ''],
 			],
-			self::V6 => [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py'],	// no shipped .py was replaced: kept
-				['aliasname' => 'feeds', 'row' => [['script_pre' => ''], ['script_pre' => 'ip_pre_AWS_EU.sh'], ['script_pre' => 'ip_pre_custom.sh']]]],
-			self::DNSBL => [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']],	// no DNSBL script was ever shipped: kept
+			self::V6 => [['name' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py']],	// no shipped .py was replaced: kept
+			self::DNSBL => [['name' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']],	// no DNSBL script was ever shipped: kept
 		];
 
 		$migrated = pfb_list_scripts_star_migrate($sections);
@@ -80,8 +79,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			array_column(array_slice($migrated[self::V4], count(self::SHIPPED)), 'script_pre'));
 		$this->assertSame('ip_pre_AWS_US.py', $migrated[self::V6][0]['script_pre']);
 		$this->assertSame('dnsbl_pre_AWS_EU.sh', $migrated[self::DNSBL][0]['script_pre']);
-		$this->assertSame('EU', $migrated[self::V4][11]['aliasname'], 'the rest of the row is untouched');
-		$this->assertSame(['', 'ip_pre_pfB_AWS_EU.star', 'ip_pre_custom.sh'], array_column($migrated[self::V6][1]['row'], 'script_pre'), 'issue #5976: a feed\'s own');
+		$this->assertSame('EU', $migrated[self::V4][11]['name'], 'the rest of the row is untouched');
 
 		// A second run finds nothing left to move.
 		$this->assertNull(pfb_list_scripts_star_migrate($migrated));
@@ -96,12 +94,15 @@ final class ListScriptStarMigrateTest extends TestCase
 	 */
 	public function testAnUpgradeReplacesTheShippedScriptsWithoutCore(): void
 	{
-		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		config_set_path(self::V6, [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.sh']]);
+		foreach (['v4' => 'EU', 'v6' => 'US'] as $family => $region) {
+			config_set_path("installedpackages/pfblockernglists{$family}/config", [['aliasname' => 'G', 'action' => 'Deny_Both', 'cron' => 'EveryDay',
+				'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://a.example/', 'header' => 'A', 'script_pre' => "ip_pre_AWS_{$region}.sh"]]]]);
+		}
 		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh", "#!/bin/sh\n# edited by the administrator\n");
 		file_put_contents("{$this->dir}/ip_pre_AWS_EU.sh", "#!/bin/sh\n");
 		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_Mine.sh", "#!/bin/sh\n");
 
+		$this->assertTrue(pfb_feeds_convert_stored());
 		$this->retire();
 
 		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
@@ -113,7 +114,7 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_AWS_Mine.sh", 'the import sends it to Core');
 
 		$this->retire();
-		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'only the conversion writes');
 	}
 
 	/** WHEN no list names a retired script THEN the shipped files still go, and config.xml is not written. */

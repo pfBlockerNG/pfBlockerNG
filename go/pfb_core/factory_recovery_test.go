@@ -22,7 +22,7 @@ func TestFactoryCompletionAndRestartRecoverTheReceiptBeforeTheNextAdmission(t *t
 	f := newFakeUpdate(t)
 	c := startCore(t, dir, "--update-cmd", f.path)
 	c.initialize()
-	f.result(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"},"attempted":["ipv4:Feed1_v4"]}`)
+	f.result(`{"version":1,"outcomes":{"` + feed1 + `":"success"},"attempted":["` + feed1 + `"]}`)
 	releasePath := filepath.Join(f.dir, "release")
 	f.release()
 	if got := c.post("StartUpdate", `{"requestId":"factory-1","trigger":"retry"}`); got.status != 200 {
@@ -43,11 +43,11 @@ func TestFactoryCompletionAndRestartRecoverTheReceiptBeforeTheNextAdmission(t *t
 	if err := json.Unmarshal(status, &receipt); err != nil {
 		t.Fatal(err)
 	}
-	oldOccurrence, ok := receipt.Occurrences["ipv4:Feed1_v4"]
+	oldOccurrence, ok := receipt.Occurrences[feed1]
 	if !ok {
 		t.Fatalf("old receipt has no Feed1_v4 occurrence: %+v", receipt.Occurrences)
 	}
-	if got := receipt.Result.Outcomes["ipv4:Feed1_v4"]; got != "success" {
+	if got := receipt.Result.Outcomes[feed1]; got != "success" {
 		t.Fatalf("old receipt Feed1_v4 outcome = %q, want success", got)
 	}
 	if err := os.Remove(releasePath); err != nil {
@@ -91,7 +91,7 @@ func TestFactoryCompletionAndRestartRecoverTheReceiptBeforeTheNextAdmission(t *t
 	if err := json.Unmarshal(mustRead(t, filepath.Join(restart.state, "schedule_state.json")), &saved); err != nil {
 		t.Fatal(err)
 	}
-	item, ok := saved.Items["ipv4:Feed1_v4"]
+	item, ok := saved.Items[feed1]
 	if !ok || item.LastCompletedOccurrence == nil || *item.LastCompletedOccurrence != oldOccurrence || item.CompletionOutcome != "success" {
 		t.Fatalf("recovered feed state before second outcome = %+v, want occurrence %d completed from the old receipt", item, oldOccurrence)
 	}
@@ -154,7 +154,7 @@ func unsetSettled(t *testing.T, path string) {
 
 func restorePending(t *testing.T, path string, occurrence int64) {
 	t.Helper()
-	state := fmt.Sprintf(`{"schema":1,"items":{"ipv4:Feed1_v4":{"pending_occurrence":%d}}}`, occurrence)
+	state := fmt.Sprintf(`{"schema":1,"items":{"`+feed1+`":{"pending_occurrence":%d}}}`, occurrence)
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,9 @@ func writeUnsettledReceipt(t *testing.T, logPath string) {
 	if err := os.WriteFile(logPath, []byte("previous-update\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true","request":{"trigger":"apply"},"startedAt":1,"finishedAt":50,"exitCode":0,"occurrences":{"ipv4:Feed1_v4":1},"result":{"outcomes":{"ipv4:Feed1_v4":"success"}}}`
+	body := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
+		`"request":{"trigger":"apply"},"startedAt":1,"finishedAt":50,"exitCode":0,` +
+		`"occurrences":{"` + feed1 + `":1},"result":{"outcomes":{"` + feed1 + `":"success"}}}`
 	if err := os.WriteFile(logPath+".status", []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

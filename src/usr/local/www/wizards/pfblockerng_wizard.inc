@@ -127,19 +127,6 @@ function step2_submitphpaction() {
 	config_set_path('pfblockerng_wizard/step2/outbound_interface', implode(',', (array)$_POST['outbound_interface']));
 }
 
-// issue #3539: the DNSBL rows the wizard installs for one catalog group -- feeds that need
-// registration or credentials (issue #4983) and discontinued feeds are left out.
-function pfb_wizard_group_rows(array $info): array {
-	$rows = array();
-	foreach (($info['feeds'] ?? array()) as $row) {
-		if (isset($row['register']) || isset($row['credential']) || (isset($row['status']) && $row['status'] == 'discontinued')) {
-			continue;
-		}
-		$rows[] = array('format' => 'auto', 'state' => 'Enabled') + pfb_catalog_feed_row($row);
-	}
-	return $rows;
-}
-
 // issue #3539: the DNSBL settings section the wizard writes (slice order is config order). The wizard sets up a fresh
 // install, so it stores the fresh-install policy; its ADs_Basic group follows it.
 function pfb_wizard_dnsbl_section(): array {
@@ -148,14 +135,23 @@ function pfb_wizard_dnsbl_section(): array {
 		'global_log_mode' => $registry['dnsbl/global_log_mode']['default'], 'global_log' => $registry['dnsbl/global_log']['default']);
 }
 
-// The ADs_Basic group step 4 writes.
-function pfb_wizard_dnsbl_group(array $info): array {
-	$group = array('aliasname' => 'ADs_Basic', 'description' => $info['description'] ?? '');
-	$rows = pfb_wizard_group_rows($info);
-	if (!empty($rows)) {
-		$group['row'] = $rows;
+/**
+ * The catalog's group $info as step 4 stores it, without the feeds that need a registration or credentials (issue #4983) or are discontinued.
+ *
+ * @return array{0: list<array<string, mixed>>, 1: array<string, mixed>} its feeds, and the group
+ */
+function pfb_wizard_group(string $gtype, string $name, array $info): array {
+	$feeds = $items = array();
+	foreach ($info['feeds'] ?? array() as $entry) {
+		if (isset($entry['register']) || isset($entry['credential']) || ($entry['status'] ?? '') == 'discontinued') {
+			continue;
+		}
+		$feeds[] = $feed = pfb_feed_of_catalog($entry, $gtype === 'dnsbl' ? 'EveryDay' : '01hour', array_column($feeds, 'name'));
+		$items[] = array('kind' => 'feed', 'state' => 'Enabled', 'feed' => $feed['id']) + ($gtype === 'dnsbl' ? array('action' => 'Deny') : array());
 	}
-	return $group + array('action' => 'unbound', 'cron' => 'EveryDay', 'logging' => 'default', 'order' => 'default');
+	return array($feeds, array('aliasname' => $name, 'description' => $info['description'] ?? '')
+		+ ($gtype === 'dnsbl' ? array('action' => 'unbound', 'logging' => 'default', 'order' => 'default') : array('action' => 'Deny_Outbound', 'aliaslog' => 'enabled'))
+		+ array('item' => $items));
 }
 
 function step3_submitphpaction() {
@@ -262,35 +258,11 @@ ZXRnYXRlLmNvbQ0K
 ";
 	}
 
-	// Selected Alias/Groups to add to default installation
-	$new = array();
-	$new['pfblockernglistsv4']		= $new['pfblockerngdnsbl'] = array();
-	$new['pfblockernglistsv4']['PRI1']	= $feed_info_raw['ipv4']['PRI1'];
-	$new['pfblockerngdnsbl']['ADs_Basic']	= $feed_info_raw['dnsbl']['ADs_Basic'];
-
-	foreach ($new as $key => $data) {
-		foreach ($data as $alias => $info) {
-
-			if (strpos($key, 'dnsbl') !== FALSE) {
-				$add = pfb_wizard_dnsbl_group($info);
-			} else {
-				$add			= array();
-				$add['aliasname']	= $alias;
-				$add['description']	= $info['description'];
-				$rows = pfb_wizard_group_rows($info);
-				if (!empty($rows)) {
-					$add['row'] = $rows;
-				}
-				$add['action']		= 'Deny_Outbound';
-				$add['cron']		= '01hour';
-				$add['aliaslog']	= 'enabled';
-			}
-			$add['schedule_override']	= '';
-			$add['schedule_weekday']	= pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_weekday'] ?? NULL, 1, 7) ?? '7';
-			$add['schedule_hour']		= pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0';
-			$add['schedule_minute']		= pfb_schedule_minute_token($pfb_general_schedule['pfb_schedule_minute'] ?? NULL) ?? '0';
-			$new_config[$key]['config'][] = $add;
-		}
+	// Groups of the default installation
+	foreach (array('ipv4' => 'PRI1', 'dnsbl' => 'ADs_Basic') as $gtype => $name) {
+		[$feeds, $group] = pfb_wizard_group($gtype, $name, $feed_info_raw[$gtype][$name]);
+		$new_config[PFB_FEEDS_SECTIONS[$gtype]]['config'] = $feeds;
+		$new_config[PFB_GROUPS_SECTIONS[$gtype]]['config'] = array($group);
 	}
 
 	// foreign structure: bulk wizard init writes the whole installedpackages blob; not routed per-key

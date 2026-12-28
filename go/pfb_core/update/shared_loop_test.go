@@ -16,23 +16,9 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
-// Whole Updates with shared feeds (issue #6119), each compared with the Update that today's settings make of the same data.
-
-// sharedProduction is Production with the feeds of settings.SharedFeeds.
-func sharedProduction() settings.Schema {
-	s := settings.Production()
-	for i, p := range s.Projections {
-		for _, shared := range settings.SharedFeeds().Projections {
-			if p.ID == shared.ID {
-				s.Projections[i] = shared
-			}
-		}
-	}
-	return s
-}
+// Whole Updates with shared feeds (issue #6119), some compared with what earlier versions made of the same data.
 
 // feedID is the id the conversion gives the feed or Custom Source name of a type.
 func feedID(kind, name string) string {
@@ -54,10 +40,13 @@ func copied[T any](t *testing.T, v T) T {
 }
 
 // converted is conf, settings with the feeds in their groups, as the shared feeds that the upgrade makes of them: a feed for each row and
-// each Custom List, a Whois feed as a Custom Source, an entry for each country, and for the categories of a provider a group of its title.
+// each Custom Source, a Whois feed as a Custom Source, an entry for each country, and for the categories of a provider a group of its title.
 func converted(t *testing.T, conf map[string]map[string]any) map[string]map[string]any {
 	t.Helper()
 	out := copied(t, conf)
+	if _, shared := out["feeds/ipv4"]["feeds"]; shared {
+		return out
+	}
 	move := func(from, to map[string]any, fields ...string) {
 		for _, f := range fields {
 			if v, ok := from[f]; ok {
@@ -71,6 +60,7 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 			for _, r := range rows(p["categoryProviders"]) {
 				entries := []any{}
 				for _, c := range strings.Split(str(r, "categories"), ",") {
+					named("dnsbl:category-"+str(r, "id")+"-"+strings.ReplaceAll(c, "-", "_"), "blacklist:"+str(r, "id")+":"+c)
 					entries = append(entries, map[string]any{"kind": "category", "ref": str(r, "id") + "/" + c})
 				}
 				groups = append(groups, map[string]any{"name": str(r, "title"), "action": "unbound", "entries": entries})
@@ -79,28 +69,40 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 		for _, g := range rows(out["feeds/"+kind]["groups"]) {
 			entries := []any{}
 			for _, row := range rows(g["feeds"]) {
+				earlier := kind + ":" + str(row, "header")
+				if kind != "dnsbl" {
+					earlier += "_" + short(kind)
+				}
 				if own := map[string]string{"geoip": "country", "asn": "asn"}[str(row, "format")]; own != "" {
 					ref, _, _ := strings.Cut(str(row, "url"), " ")
+					named(kind+":"+own+"-"+ref, earlier)
 					entries = append(entries, map[string]any{"kind": own, "ref": ref, "name": str(row, "header")})
 					continue
 				}
 				feed := map[string]any{"id": feedID(kind, str(row, "header")), "name": str(row, "header")}
+				named(kind+":"+str(feed, "id"), earlier)
 				if str(row, "format") == "whois" {
 					feed["typed"], feed["text"], feed["updateFrequency"] = true, str(row, "url"), "Weekly"
 					feeds, entries = append(feeds, feed), append(entries, map[string]any{"ref": feed["id"]})
 					continue
 				}
-				move(row, feed, "format", "url", "credentials", "credential", "preScript", "postScript")
-				if s := str(row, "state"); s != "disabled" {
+				move(row, feed, "format", "url", "credentials", "credential", "basicUser", "basicPassword", "headers", "preScript", "postScript")
+				if s := str(row, "state"); s != "" && s != "disabled" {
 					feed["state"] = s
 				}
-				move(g, feed, "updateFrequency", "preScript", "postScript")
+				move(g, feed, "updateFrequency", "bindAddress", "bindAddressV6")
 				entry := map[string]any{"ref": feed["id"], "enabled": str(row, "state") != "disabled"}
 				move(row, entry, "action")
 				feeds, entries = append(feeds, feed), append(entries, entry)
 			}
 			if text := str(g, "customList"); text != "" {
-				name := str(g, "name") + "_custom"
+				name := strings.Map(func(r rune) rune { // as the upgrade does
+					if r == '_' || r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+						return r
+					}
+					return -1
+				}, str(g, "name")) + "_custom"
+				named(kind+":"+feedID(kind, name), "custom:"+kind+":"+str(g, "name"))
 				feeds = append(feeds, map[string]any{"id": feedID(kind, name), "name": name, "typed": true, "text": text, "updateFrequency": "Weekly"})
 				entries = append(entries, map[string]any{"ref": feedID(kind, name)})
 			}
@@ -110,15 +112,17 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 		}
 		out["feeds/"+kind] = map[string]any{"feeds": feeds, "groups": groups}
 	}
+	delete(out["schedule"], "groups")
+	for _, p := range rows(out["schedule"]["categoryProviders"]) {
+		delete(p, "categories")
+	}
+	delete(out["policy/dnsbl"], "blacklistLogging")
 	return out
 }
 
 // useShared has the loop of fx read the settings of fx as shared feeds from here on.
 func (fx *loopFixture) useShared(t *testing.T) {
 	t.Helper()
-	old := loopSchema
-	loopSchema = sharedProduction
-	t.Cleanup(func() { loopSchema = old })
 	fx.settings = converted(t, fx.settings)
 	fx.reply(t)
 }
@@ -169,12 +173,12 @@ func (fx *loopFixture) result(t *testing.T) map[string]any {
 }
 
 // Scenario: the upgrade changes no list
-// GIVEN feeds, Custom Lists, a Whois feed, countries, continents and categories in groups of every action, a feed that fails, and De-Duplication,
+// GIVEN feeds, Custom Sources, a Whois feed, countries, continents and categories in groups of every action, a feed that fails, and De-Duplication,
 // Suppression, DNSBLIP and the combined lists on
-// WHEN the same Updates run on today's settings and on the shared feeds made of them: the first one, one after a source changed, and one
-// after a group left
-// THEN the store, the DNSBL feeds, the lists and the failures are the same each time.
-func TestSharedFeedsGiveTheListsOfTodaysSettings(t *testing.T) {
+// WHEN Updates run on the shared feeds made of those settings: the first one, one after a source changed, and one after a group left
+// THEN the store, the DNSBL feeds, the lists and the failures are the same each time as those that the version before shared feeds made of the
+// settings themselves, which testdata/lists_before_shared_feeds.json holds.
+func TestSharedFeedsGiveTheListsOfEarlierSettings(t *testing.T) {
 	old := loopLookup
 	t.Cleanup(func() { loopLookup = old })
 	loopLookup = func(_ context.Context, network, _ string) ([]netip.Addr, error) {
@@ -183,87 +187,77 @@ func TestSharedFeedsGiveTheListsOfTodaysSettings(t *testing.T) {
 		}
 		return nil, &net.DNSError{IsNotFound: true}
 	}
-	results := map[bool][]map[string]any{}
-	for _, shared := range []bool{false, true} {
-		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
-			fx := newLoopFixture(t)
-			fx.everySetKind(t)
-			cc := filepath.Join(fx.geoip, "cc")
-			ut1 := filepath.Join(fx.db, "ut1")
-			mkdirs(t, cc, ut1)
-			for path, text := range map[string]string{
-				filepath.Join(cc, ".geoip_isos"): "ZA\nFR\nNL\n", filepath.Join(cc, "ZA_v4.txt"): "93.184.220.0/24\n", filepath.Join(cc, "ZA_v6.txt"): "2606:4700:1::/48\n",
-				filepath.Join(cc, "FR_v4.txt"): "93.184.221.0/24\n", filepath.Join(cc, "NL_v4.txt"): "93.0.0.0/9\n",
-				filepath.Join(ut1, "ut1_games"): "games.example\nmore.games.example\n", filepath.Join(ut1, "ut1_mixed_adult"): "adult.example\n",
-				filepath.Join(fx.src, "W.txt"): "20.0.0.0/8\n93.184.216.1\n21.1.1.1\n", filepath.Join(fx.src, "P.txt"): "ads.example\n",
-			} {
-				touch(t, path, text)
-			}
-			fx.asns(t, "7")
-			row := func(header, format, url string) map[string]any {
-				return map[string]any{"header": header, "state": "enabled", "format": format, "url": url}
-			}
-			local := func(name string) string { return "file://" + filepath.Join(fx.src, name+".txt") }
-			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any),
-				map[string]any{"name": "Wide", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "suppressionCidr": 12, "customList": "22.0.0.0/8\n93.184.216.1",
-					"feeds": []any{row("W", "auto", local("W")), row("NL", "geoip", "NL"), row("Example", "asn", "AS64500 Example"), row("Who", "whois", "www.example.com"), row("Lost", "auto", local("Lost"))}},
-				map[string]any{"name": "Leaves", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "customList": "23.1.1.1"})
-			permit := row("P", "auto", local("P"))
-			permit["action"] = "permit"
-			fx.settings["feeds/dnsbl"]["groups"] = append(fx.settings["feeds/dnsbl"]["groups"].([]any),
-				map[string]any{"name": "Pass", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{permit}, "customList": "typed.example\n||abp.example^"})
-			fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryFrequency": "Weekly", "categoryProviders": []any{
-				map[string]any{"id": "ut1", "title": "UT1", "selected": true, "categories": "games,mixed-adult", "feed": "https://example.org/ut1"}}}
-			fx.settings["ingest"]["suppression"] = true
-			fx.settings["ingest"]["suppressionCidrV4"] = 16
-			fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "21.1.1.0/24"}}
-			today := fx.settings
-			set := func() {
-				if fx.settings = today; shared {
-					fx.settings = converted(t, today)
-				}
-				fx.reply(t)
-			}
-			if shared {
-				fx.useShared(t)
-			}
-			update := func() {
-				t.Helper()
-				if _, err := fx.run(t, manual()); err != nil {
-					t.Fatal(err)
-				}
-				results[shared] = append(results[shared], fx.result(t))
-			}
-			set()
-			update()
-			touch(t, filepath.Join(fx.src, "W.txt"), "20.0.0.0/8\n21.1.1.1\n24.1.1.1\n")
-			touch(t, filepath.Join(fx.src, "D.txt"), "other.example\n")
-			update()
-			today = copied(t, today)
-			today["feeds/ipv4"]["groups"] = slices.DeleteFunc(today["feeds/ipv4"]["groups"].([]any), func(g any) bool { return g.(map[string]any)["name"] == "Leaves" })
-			set()
-			update()
-		})
+	var results []map[string]any
+	fx := newLoopFixture(t)
+	fx.everySetKind(t)
+	cc := filepath.Join(fx.geoip, "cc")
+	ut1 := filepath.Join(fx.db, "ut1")
+	mkdirs(t, cc, ut1)
+	for path, text := range map[string]string{
+		filepath.Join(cc, ".geoip_isos"): "ZA\nFR\nNL\n", filepath.Join(cc, "ZA_v4.txt"): "93.184.220.0/24\n", filepath.Join(cc, "ZA_v6.txt"): "2606:4700:1::/48\n",
+		filepath.Join(cc, "FR_v4.txt"): "93.184.221.0/24\n", filepath.Join(cc, "NL_v4.txt"): "93.0.0.0/9\n",
+		filepath.Join(ut1, "ut1_games"): "games.example\nmore.games.example\n", filepath.Join(ut1, "ut1_mixed_adult"): "adult.example\n",
+		filepath.Join(fx.src, "W.txt"): "20.0.0.0/8\n93.184.216.1\n21.1.1.1\n", filepath.Join(fx.src, "P.txt"): "ads.example\n",
+	} {
+		touch(t, path, text)
 	}
-	if len(results[true]) != len(results[false]) {
-		t.Fatalf("%d Updates with shared feeds and %d without ended: there is nothing to compare", len(results[true]), len(results[false]))
+	fx.asns(t, "7")
+	row := func(header, format, url string) map[string]any {
+		return map[string]any{"header": header, "state": "enabled", "format": format, "url": url}
 	}
-	if got := results[true][0]["deny/Who_v4"]; got != "93.184.223.1\n" {
-		t.Errorf("the list of the Whois feed = %q: that both agree shows nothing", got)
+	local := func(name string) string { return "file://" + filepath.Join(fx.src, name+".txt") }
+	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any),
+		map[string]any{"name": "Wide", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "suppressionCidr": 12, "customList": "22.0.0.0/8\n93.184.216.1",
+			"feeds": []any{row("W", "auto", local("W")), row("NL", "geoip", "NL"), row("Example", "asn", "AS64500 Example"), row("Who", "whois", "www.example.com"), row("Lost", "auto", local("Lost"))}},
+		map[string]any{"name": "Leaves", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "customList": "23.1.1.1"})
+	permit := row("P", "auto", local("P"))
+	permit["action"] = "permit"
+	fx.settings["feeds/dnsbl"]["groups"] = append(fx.settings["feeds/dnsbl"]["groups"].([]any),
+		map[string]any{"name": "Pass", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{permit}, "customList": "typed.example\n||abp.example^"})
+	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryFrequency": "Weekly", "categoryProviders": []any{
+		map[string]any{"id": "ut1", "title": "UT1", "selected": true, "categories": "games,mixed-adult", "feed": "https://example.org/ut1"}}}
+	fx.settings["ingest"]["suppression"] = true
+	fx.settings["ingest"]["suppressionCidrV4"] = 16
+	fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "21.1.1.0/24"}}
+	today := fx.settings
+	set := func() {
+		fx.settings = converted(t, today)
+		fx.reply(t)
 	}
-	for i, want := range results[false] {
-		got := results[true][i]
-		if len(want) < 40 {
-			t.Errorf("Update %d made %d things: that both agree shows little", i+1, len(want))
+	update := func() {
+		t.Helper()
+		if _, err := fx.run(t, manual()); err != nil {
+			t.Fatal(err)
 		}
+		results = append(results, copied(t, fx.result(t)))
+	}
+	set()
+	update()
+	touch(t, filepath.Join(fx.src, "W.txt"), "20.0.0.0/8\n21.1.1.1\n24.1.1.1\n")
+	touch(t, filepath.Join(fx.src, "D.txt"), "other.example\n")
+	update()
+	today = copied(t, today)
+	today["feeds/ipv4"]["groups"] = slices.DeleteFunc(today["feeds/ipv4"]["groups"].([]any), func(g any) bool { return g.(map[string]any)["name"] == "Leaves" })
+	set()
+	update()
+	var earlier []map[string]any
+	b, err := os.ReadFile(filepath.Join("testdata", "lists_before_shared_feeds.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &earlier); err != nil || len(earlier) != len(results) {
+		t.Fatalf("%d Updates to compare with %d: %v", len(earlier), len(results), err)
+	}
+	for i, want := range earlier {
+		got := results[i]
 		for _, key := range slices.Sorted(maps.Keys(want)) {
 			if !reflect.DeepEqual(got[key], want[key]) {
-				t.Errorf("Update %d, %s:\n shared %v\n today  %v", i+1, key, got[key], want[key])
+				t.Errorf("Update %d, %s:\n now    %v\n before %v", i+1, key, got[key], want[key])
 			}
 			delete(got, key)
 		}
 		for _, key := range slices.Sorted(maps.Keys(got)) {
-			t.Errorf("Update %d, %s: only with shared feeds: %v", i+1, key, got[key])
+			t.Errorf("Update %d, %s: not made before: %v", i+1, key, got[key])
 		}
 	}
 }

@@ -10,10 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
-
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // WHEN DNSBL is on but pfB-DNS is off THEN DNSBL is not active: every dnsbl/* leaves the store, no DNSBL object is given to
@@ -120,15 +117,13 @@ func TestAFailedCleanupLeavesTheFeedToTheNextUpdate(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(s.FeedDir, "Old.*")); len(left) != 0 {
 		t.Errorf("Old's files after the next Update: %q, want none", left)
 	}
-	want := []apply.Issue{{Resource: "feed/dnsbl:Old", Stage: "parse", Code: "feed_files_removed",
-		Message: "no configured feed names it, so its files are removed (a row the settings do not project counts as removed)"}}
-	if !reflect.DeepEqual(out.Issues, want) {
-		t.Errorf("issues = %+v, want %+v", out.Issues, want)
+	if len(out.Issues) != 0 {
+		t.Errorf("issues = %+v, want none", out.Issues)
 	}
 }
 
 // WHEN a stale feed's file cannot be inspected (an error other than its absence) THEN the build fails before the parsed rows
-// are touched, so the next Update finds the feed again, removes every file and raises the issue.
+// are touched, so the next Update finds the feed again and removes every file.
 func TestAFileTheCleanupCannotInspectLeavesTheFeedToTheNextUpdate(t *testing.T) {
 	s, settings := sideListTree(t) // Old is staged and no longer configured
 	touch(t, filepath.Join(s.FeedDir, "Old.orig"), "raw\n")
@@ -157,9 +152,7 @@ func TestAFileTheCleanupCannotInspectLeavesTheFeedToTheNextUpdate(t *testing.T) 
 	if left, _ := filepath.Glob(filepath.Join(s.FeedDir, "Old.*")); len(left) != 0 {
 		t.Errorf("Old's files after the next Update: %q, want none", left)
 	}
-	want := []apply.Issue{{Resource: "feed/dnsbl:Old", Stage: "parse", Code: "feed_files_removed",
-		Message: "no configured feed names it, so its files are removed (a row the settings do not project counts as removed)"}}
-	if !reflect.DeepEqual(out.Issues, want) {
-		t.Errorf("issues = %+v, want %+v", out.Issues, want)
+	if len(out.Issues) != 0 {
+		t.Errorf("issues = %+v, want none", out.Issues)
 	}
 }

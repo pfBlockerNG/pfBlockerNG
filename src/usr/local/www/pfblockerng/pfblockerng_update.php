@@ -148,7 +148,7 @@ if (pfb_cron_disabled()) {
 
 $status = 'Next schedule check:'
 	. "&emsp;<strong>{$cronreal}</strong>&emsp;(in <strong><span style=\"color: red;\">{$nextcron}</span></strong>). "
-	. 'Feed groups update at their own <strong>Update Frequency</strong>.';
+	. 'Each feed updates at its own <strong>Update Frequency</strong>.';
 
 // Ask Core whether an Update runs (captured once: reused by the status line AND the auto-tail decision below).
 $pfb_task_running = pfb_update_running('pfb_core_call');
@@ -199,8 +199,8 @@ function pfb_schedule_entry_html(?string $error, ?array $entry, bool $unreachabl
 /**
  * Format the DNSBL Category ('bl') schedule row.
  *
- * Unlike the feed/extras jobs, the category job is only scheduled when the DNSBL Category feature is enabled with at least one
- * category selected. When the feature is off, "Not scheduled" reads as if a scheduled job is missing, so report WHY it is not
+ * Unlike the feed/extras jobs, the category job is only scheduled when the DNSBL Category feature is enabled and a group that is
+ * on uses a category of a provider that is on. When the feature is off, "Not scheduled" reads as if a scheduled job is missing, so report WHY it is not
  * scheduled instead.
  */
 function pfb_dnsbl_category_schedule_html(array $pfb, ?array $entry, ?string $error = NULL, bool $unreachable = FALSE): string {
@@ -209,11 +209,8 @@ function pfb_dnsbl_category_schedule_html(array $pfb, ?array $entry, ?string $er
 	    empty($bl['blacklist_enable']) || $bl['blacklist_enable'] === 'Disable') {
 		return '<em>Disabled</em>';
 	}
-	// Enabled — but is any category actually selected? An item counts only when it is in
-	// blacklist_selected AND flagged selected.
-	$selected = !empty($bl['blacklist_selected']) ? array_flip(explode(',', $bl['blacklist_selected'])) : array();
-	foreach (($bl['item'] ?? array()) as $item) {
-		if (isset($selected[$item['xml']]) && !empty($item['selected'])) {
+	foreach (pfb_category_providers_on($bl) as $provider) {
+		if (pfb_category_provider_uses($provider) !== []) {
 			return pfb_schedule_entry_html($error, $entry, $unreachable);	// active — show Core's schedule
 		}
 	}
@@ -279,9 +276,9 @@ foreach (PfbForceDownload::cases() as $pfb_choice) {
 $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. '<div class="infoblock"><dl>'
 	. '<dt>None</dt><dd>Nothing. The update downloads what it would by itself.</dd>'
-	. '<dt>Scheduled feeds</dt><dd>Every enabled feed. One that has its list and its saved download is left out when it is on <strong>HOLD</strong>, '
-	. 'or when the <strong>Update Frequency</strong> of its group is <strong>Never</strong>.</dd>'
-	. '<dt>All feeds</dt><dd>Every enabled feed, those on <strong>HOLD</strong> and in groups set to <strong>Never</strong> included. The settings do not change.</dd>'
+	. '<dt>Scheduled feeds</dt><dd>Every enabled feed. One that has its list and its saved download is left out when it is on <strong>Hold</strong>, '
+	. 'or when its <strong>Update Frequency</strong> is <strong>Never</strong>.</dd>'
+	. '<dt>All feeds</dt><dd>Every enabled feed, those set to <strong>Hold</strong> or <strong>Never</strong> included. The settings do not change.</dd>'
 	. '<dt>All downloadable data</dt><dd>All feeds, and what is set up and in use of the following:'
 	. '<ul><li>MaxMind and ASN, with <strong>Run Scope</strong> set to <strong>IP</strong> or <strong>Both</strong></li>'
 	. '<li>TOP1M and DNSBL Category, with <strong>DNSBL</strong> or <strong>Both</strong></li></ul>'

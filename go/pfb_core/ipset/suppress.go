@@ -94,8 +94,8 @@ func suppressV4(in SuppressIn) Suppressed {
 	return out
 }
 
-// suppressTyped is the suppression of a typed IPv4 Custom List, whose members are the list after Reputation and typed its text: a hole
-// takes no typed address (issue #5746), and gives back one that went into the /24 of another Custom List, which the hole opens.
+// suppressTyped is the suppression of a typed IPv4 Custom Source, whose members are the list after Reputation and typed its text: a hole
+// takes no typed address (issue #5746), and gives back one that went into the /24 of another Custom Source, which the hole opens.
 // ok is false when that changes nothing: the rows then stay as they are.
 func suppressTyped(members, typed, holes string) (rows []string, ok bool) {
 	read := func(text string, mask bool, each func(lo, hi netip.Addr)) {

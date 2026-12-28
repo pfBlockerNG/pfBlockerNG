@@ -101,10 +101,13 @@ const disabledReply = `{"version":1,"revision":7,"settings":{"ingest":{"schedule
 const secretReply = `{"version":1,"revision":9,"settings":{
 "extras":{"maxmindKey":"MMKEYsecret01","ipinfoToken":"IPINFOsecret02","top1mToken":"TOP1Msecret03"},
 "ingest":{"proxyPassword":"PROXYsecret04"},
-"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","feeds":[{"header":"FourA","url":"https://example.org/a","credentials":"u:FEEDFOURsecret05"}]}]},
-"feeds/ipv6":{"groups":[{"name":"Beta","action":"Deny_Inbound","feeds":[{"header":"SixB","url":"https://example.org/b","credentials":"u:FEEDSIXsecret06"}]}]},
-"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","feeds":[{"header":"DnsC","url":"https://example.org/c","credentials":"u:DNSBLsecret07"}]}]},
-"schedule":{"categoryProviders":[{"id":"prov","selected":true,"categories":"cat1","password":"PROVIDERsecret08"}]},
+"feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","entries":[{"ref":"aaaaaaaa-1111-4111-8111-111111111111"}]}],
+	"feeds":[{"id":"aaaaaaaa-1111-4111-8111-111111111111","name":"FourA","url":"https://example.org/a","credentials":"u:FEEDFOURsecret05"}]},
+"feeds/ipv6":{"groups":[{"name":"Beta","action":"Deny_Inbound","entries":[{"ref":"bbbbbbbb-1111-4111-8111-111111111111"}]}],
+	"feeds":[{"id":"bbbbbbbb-1111-4111-8111-111111111111","name":"SixB","url":"https://example.org/b","credentials":"u:FEEDSIXsecret06"}]},
+"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","entries":[{"ref":"cccccccc-1111-4111-8111-111111111111"}]}],
+	"feeds":[{"id":"cccccccc-1111-4111-8111-111111111111","name":"DnsC","url":"https://example.org/c","credentials":"u:DNSBLsecret07"}]},
+"schedule":{"categoryProviders":[{"id":"prov","selected":true,"password":"PROVIDERsecret08"}]},
 "crowdsec":{"apiKey":"CROWDSECsecret10","captchaSecret":"CAPTCHAsecret11"},
 "credentials":{"sets":[{"id":"s","values":[{"name":"key","value":"SETsecret12"}]}]}},
 "platform":{"pendingToken":"TOKENsecret09"}}`
@@ -153,7 +156,7 @@ func (fx *loopFixture) updater(t *testing.T, req Request) *updater {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { result.Close() })
-	return &updater{loop: *fx.loop(), req: req, stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log},
+	return &updater{loop: *fx.loop(), req: fx.asked(req), stateDir: fx.state, sinks: output.Sinks{Transcript: fx.log},
 		program: filepath.Join(fx.applyDir, "apply.sh"), logPath: fx.log.Name(), lock: lock, result: result, log: fx.log}
 }
 

@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// Scenario Outline: a Custom List leaves the /24 to a list of an earlier kind only if that one blocks at least the same directions (#5316)
+// Scenario Outline: a Custom Source leaves the /24 to a list of an earlier kind only if that one blocks at least the same directions (#5316)
 // GIVEN a limit of 3 rows for each /24, a /24 over it, and the groups in this order, of several directions
 // WHEN the sets are built with pMax, dMax or the pMax pass after dMax, De-Duplication on or off
-// THEN each direction that a list blocked has the /24, and a Custom List keeps its rows beside a list of an earlier kind that stands in for it.
+// THEN each direction that a list blocked has the /24, and a Custom Source keeps its rows beside a list of an earlier kind that stands in for it.
 func TestAReputationNetworkOfACustomListIsInAListForEveryDirection(t *testing.T) {
 	t.Parallel()
 	const hosts, host = "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n", "192.0.2.200\n"

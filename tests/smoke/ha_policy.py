@@ -20,10 +20,12 @@ Guest work goes through ``/bin/sh`` (``SmokeVM.ssh``) or pfSsh snippets (``helpe
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import secrets
 import subprocess
 import time
+import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -43,10 +45,16 @@ DNSBL = f"{PKGS}/pfblockerngdnsblsettings/config/0"
 DNS = f"{PKGS}/pfblockerngdns/config/0"
 CROWDSEC = f"{PKGS}/pfblockerngcrowdsec/config/0"
 SYNC = f"{PKGS}/pfblockerngsync/config/0"
-LISTS_V4 = f"{PKGS}/pfblockernglistsv4"
-LISTS_V6 = f"{PKGS}/pfblockernglistsv6"
+# Issue #6119: a feed is stored once and groups refer to it by its ID.
+FEEDS_V4, GROUPS_V4 = "pfblockerngfeedsv4", "pfblockernggroupsv4"
+FEEDS_V6, GROUPS_V6 = "pfblockerngfeedsv6", "pfblockernggroupsv6"
+# The sections of an earlier version: the package converts one that is there, and so replaces the groups of its family.
+FORMER_LISTS = ("pfblockernglistsv4", "pfblockernglistsv6")
 BLACKLIST = f"{PKGS}/pfblockerngblacklist"
 GLOBAL = f"{PKGS}/pfblockerngglobal"
+
+# The stored ``syncscope`` of "Policy and lists" (PFB_SYNC_POLICY)
+SYNC_POLICY = "policy2"
 
 RECEIVE_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_receive.json"
 SEND_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_send.json"
@@ -66,14 +74,11 @@ CORE_RESTART_TIMEOUT = 300.0
 
 # The package's own pinned row-local leaves (pfb_sync_local_paths()['row'], without its retired tags).
 ROW_LOCAL_LEAVES = ("srcint", "agateway_in", "agateway_out")
-# Those of each feed row ('feed', #5976): its list scripts, which a group had before.
+# Those of each feed ('script', #5976): its list scripts.
 FEED_LOCAL_LEAVES = ("script_pre", "script_post")
 # What the receive merge gives a row it has never seen (pfb_sync_policy_merge(): the editor's local defaults).
-NEW_ROW_DEFAULTS = {
-    "srcint": "",
-    "agateway_in": "default",
-    "agateway_out": "default",
-}
+NEW_FEED_DEFAULTS = {"srcint": ""}
+NEW_GROUP_DEFAULTS = {"agateway_in": "default", "agateway_out": "default"}
 BLACKLIST_CREDENTIAL_LEAVES = ("username", "password")
 
 # The four scalar credential leaves (settings sections); the other two are every Blacklist item's username/password.
@@ -143,12 +148,12 @@ def diff_leaves(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str
 def unexpected_additions(added: Mapping[str, Any], new_rows: Iterable[str]) -> dict[str, Any]:
     """The added leaves that are NOT a new row's editor defaults.
 
-    ``new_rows`` are section-relative row prefixes, e.g. ``installedpackages/pfblockernglistsv4/config/3``. A new
-    group may bring exactly the leaves of :data:`NEW_ROW_DEFAULTS` at those defaults (the merge's "new-row local
-    defaults"); a new Blacklist item row may bring empty ``username`` / ``password``.
+    ``new_rows`` are section-relative row prefixes, e.g. ``installedpackages/pfblockernggroupsv4/config/3``. A new
+    group or feed may bring exactly its leaves of :data:`NEW_GROUP_DEFAULTS` or :data:`NEW_FEED_DEFAULTS` at those
+    defaults (the merge's "new-row local defaults"); a new Blacklist item row may bring empty ``username`` / ``password``.
     """
     prefixes = tuple(f"{row}/" for row in new_rows)
-    allowed = {**NEW_ROW_DEFAULTS, **dict.fromkeys(BLACKLIST_CREDENTIAL_LEAVES, "")}
+    allowed = {**NEW_GROUP_DEFAULTS, **NEW_FEED_DEFAULTS, **dict.fromkeys(BLACKLIST_CREDENTIAL_LEAVES, "")}
     return {
         path: value
         for path, value in added.items()
@@ -161,11 +166,37 @@ def unexpected_additions(added: Mapping[str, Any], new_rows: Iterable[str]) -> d
 def ip_group(
     alias: str, feed: str, *, action: str = "Deny_Inbound", local: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
-    """One IP list group as the category editor stores it (policy leaves, one feed row, ``local`` leaves of either)."""
+    """One IP list group with its feed as a row, as a test writes it down; :func:`list_sections` gives the stored form."""
     own = dict(local or {})
     scripts = {leaf: own.pop(leaf) for leaf in FEED_LOCAL_LEAVES if leaf in own}
     row = {"header": alias, "url": feed, "state": "Enabled", "format": "auto", **scripts}
     return {"aliasname": alias, "action": action, "cron": "EveryDay", **own, "row": [row]}
+
+
+def feed_id(name: str) -> str:
+    """The ID of the feed ``name``: the same on both nodes."""
+    return str(uuid.UUID(bytes=hashlib.md5(name.encode(), usedforsecurity=False).digest(), version=4))
+
+
+def list_sections(family: str, groups: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """``groups`` of :func:`ip_group` as the two sections that store them (``family``: ``v4`` or ``v6``).
+
+    The rows, the frequency and the Source Interface of a group become its feeds'; its entries refer to them.
+    """
+    feeds: list[dict[str, Any]] = []
+    stored: list[dict[str, Any]] = []
+    for group in groups:
+        own = dict(group)
+        rows = own.pop("row", [])
+        owned: dict[str, Any] = {leaf: own.pop(leaf) for leaf in ("cron", "srcint") if leaf in own}
+        items = []
+        for row in rows:
+            feed = dict(row)
+            name = feed.pop("header")
+            items.append({"kind": "feed", "state": feed.pop("state"), "feed": feed_id(name)})
+            feeds.append({"id": feed_id(name), "name": name, **feed, "state": "Enabled", **owned})
+        stored.append({**own, "item": items})
+    return {f"pfblockerngfeeds{family}": {"config": feeds}, f"pfblockernggroups{family}": {"config": stored}}
 
 
 def blacklist_item(xml: str, *, username: str = "", password: str = "") -> dict[str, str]:
@@ -175,7 +206,6 @@ def blacklist_item(xml: str, *, username: str = "", password: str = "") -> dict[
         "xml": xml,
         "feed": f"https://feeds.invalid/{xml}.tar.gz",
         "size": "1",
-        "selected": "",
         "username": username,
         "password": password,
     }
@@ -246,7 +276,7 @@ LOCAL_SEEDS: dict[str, tuple[str, str]] = {
     f"{GEN}/log_syslog": ("on", ""),
     f"{GEN}/pfb_metrics_client_ip": ("on", ""),
     # B's own scope is not the sender's: B stays a receiver whatever A sends (R14).
-    f"{SYNC}/syncscope": ("policy", "lists"),
+    f"{SYNC}/syncscope": (SYNC_POLICY, "lists"),
     **{f"{GEN}/log_max_{sink}": ("15000", "25000") for sink in _LOG_SINKS},
     **{f"{GEN}/log_max_days_{sink}": ("7", "30") for sink in _LOG_SINKS},
 }
@@ -567,7 +597,7 @@ def hasync_section(password: str) -> dict[str, str]:
 
 
 def configure_sender(
-    pair: HaPair, transport: Transport, *, scope: str = "policy", timeout: int = 150, core_sync: bool | None = None
+    pair: HaPair, transport: Transport, *, scope: str = SYNC_POLICY, timeout: int = 150, core_sync: bool | None = None
 ) -> None:
     """Store the sender's sync section on A as the Sync page does, in the automatic or the manual mode.
 
@@ -829,17 +859,19 @@ def add_deny_group(
     """Append one IPv4 deny group to ``on``'s policy (node A by default), whose feed file exists on BOTH nodes.
 
     Each node reads its own copy of the same feed path. The group carries node ``tag``'s row-local values unless a
-    ready-made ``group`` is given; ``rows`` are extra feed rows of it. Returns the new group's row index.
+    ready-made ``group`` is given; ``rows`` are extra feed rows of it. Returns the new group's place among the groups.
     """
     node = pair.primary if on is None else on
     for vm in (pair.primary, pair.secondary):
         write_feed(vm, alias, address)
-    tree = read_sections(node, ["pfblockernglistsv4"])["pfblockernglistsv4"]
-    assert isinstance(tree, dict) and tree.get("config"), f"the node has no IPv4 groups to add {alias} to: {tree!r}"
+    stored = read_sections(node, [FEEDS_V4, GROUPS_V4])
+    for name, tree in stored.items():
+        assert isinstance(tree, dict) and tree.get("config"), f"the node has no {name} to add {alias} to: {tree!r}"
     base = group or ip_group(alias, feed_path(alias), local=group_local_values(tag, baseline.gateway))
-    tree["config"] = [*tree["config"], {**base, "row": [*base["row"], *rows]}]
-    write_sections(node, {"pfblockernglistsv4": tree}, f"pfBlockerNG smoke: HA group {alias}")
-    return len(tree["config"]) - 1
+    new = list_sections("v4", [{**base, "row": [*base["row"], *rows]}])
+    trees = {name: {**tree, "config": [*tree["config"], *new[name]["config"]]} for name, tree in stored.items()}
+    write_sections(node, trees, f"pfBlockerNG smoke: HA group {alias}")
+    return len(trees[GROUPS_V4]["config"]) - 1
 
 
 def seed_node(vm: SmokeVM, tag: str, gateway: str) -> None:
@@ -857,8 +889,9 @@ def seed_node(vm: SmokeVM, tag: str, gateway: str) -> None:
     write_sections(
         vm,
         {
-            "pfblockernglistsv4": {"config": v4},
-            "pfblockernglistsv6": {"config": v6},
+            **list_sections("v4", v4),
+            **list_sections("v6", v6),
+            **dict.fromkeys(FORMER_LISTS),
             "pfblockerngblacklist": {"item": items},
         },
         "pfBlockerNG smoke: HA policy baseline",
@@ -985,20 +1018,17 @@ def _rows(section: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
 
 
 def identities(section: Mapping[str, Any] | None) -> list[str]:
-    """The ``aliasname`` of each group, or the ``xml`` of each Blacklist provider, in stored order."""
-    return [str(row.get("aliasname") or row.get("xml")) for row in _rows(section)]
+    """The ``aliasname`` of each group, the ``name`` of each feed or the ``xml`` of each Blacklist provider, in stored order."""
+    return [str(row.get("aliasname") or row.get("name") or row.get("xml")) for row in _rows(section)]
 
 
 def local_by_identity(section: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Each row's receiver-local leaves, its feeds' included, keyed by its identity: a row's position says nothing."""
-    keep = (*ROW_LOCAL_LEAVES, *BLACKLIST_CREDENTIAL_LEAVES)
-    own: dict[str, dict[str, Any]] = {}
-    for row in _rows(section):
-        leaves = {k: row[k] for k in keep if k in row}
-        for feed in _rows({"config": row.get("row") or []}):
-            leaves.update({f"{feed.get('header')}/{k}": feed[k] for k in FEED_LOCAL_LEAVES if k in feed})
-        own[str(row.get("aliasname") or row.get("xml"))] = leaves
-    return own
+    """Each row's receiver-local leaves, keyed by its identity: a row's position says nothing."""
+    keep = (*ROW_LOCAL_LEAVES, *FEED_LOCAL_LEAVES, *BLACKLIST_CREDENTIAL_LEAVES)
+    return {
+        name: {k: row[k] for k in keep if k in row}
+        for name, row in zip(identities(section), _rows(section), strict=True)
+    }
 
 
 def findings(vm: SmokeVM) -> list[str]:
@@ -1023,7 +1053,7 @@ def policy_payload(vm: SmokeVM) -> dict[str, Any]:
         "$stored = pfb_sync_stored_sections();\n"
         "$gate = PFB_SECTIONS['sync'] . '/syncscope';\n"
         "$payload = array();\n"
-        "array_set_path($payload, $gate, 'policy');\n"
+        f"array_set_path($payload, $gate, '{SYNC_POLICY}');\n"
         "foreach (pfb_sync_policy_projection($stored) as $path => $leaf) {\n"
         "    if ($leaf === FALSE) { continue; }\n"
         "    array_set_path($payload, $path, is_array($leaf) ? $leaf : ($leaf === TRUE ? '' : (string) $leaf));\n"
@@ -1034,8 +1064,8 @@ def policy_payload(vm: SmokeVM) -> dict[str, Any]:
         gate = payload["installedpackages"]["pfblockerngsync"]["config"][0]["syncscope"]
     except (KeyError, IndexError, TypeError):
         gate = None
-    assert gate == "policy", (
-        f"payload gate leaf: expected 'policy', got {gate!r} in {payload.get('installedpackages')!r}"
+    assert gate == SYNC_POLICY, (
+        f"payload gate leaf: expected {SYNC_POLICY!r}, got {gate!r} in {payload.get('installedpackages')!r}"
     )
     return payload
 

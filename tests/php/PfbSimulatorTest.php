@@ -911,7 +911,7 @@ final class PfbSimulatorTest extends TestCase
 			'a lock' => ['dns', 'end_lock', ['domain' => 'ads.example'], '/pfblockerng/pfblockerng_alerts.php'],
 			'the Resolver ACL' => ['dns', 'allow_client', ['client' => '192.0.2.8'], '/services_unbound_acls.php'],
 			'Suppression' => ['ip', 'suppress_address', ['address' => '198.51.100.7'], '/pfblockerng/pfblockerng_ip.php'],
-			'a Custom List, IPv4' => ['ip', 'remove_custom_entry', ['table' => 'pfB_A_v4', 'feed' => 'A_custom_v4', 'entry' => '198.51.100.7', 'address' => '198.51.100.7'], '/pfblockerng/pfblockerng_category.php?type=ipv4'],
+			'a Custom Source, IPv4' => ['ip', 'remove_custom_entry', ['table' => 'pfB_A_v4', 'feed' => 'A_custom_v4', 'entry' => '198.51.100.7', 'address' => '198.51.100.7'], '/pfblockerng/pfblockerng_category.php?type=ipv4'],
 			'a Permit, IPv6' => ['ip', 'permit_address', ['address' => '2001:db8::1'], '/pfblockerng/pfblockerng_category.php?type=ipv6'],
 			'CrowdSec' => ['ip', 'end_crowdsec_decision', ['table' => 'crowdsec_v4', 'entry' => '198.51.100.7', 'address' => '198.51.100.7'], '/pfblockerng/pfblockerng_crowdsec_status.php?lookup=198.51.100.7'],
 		];

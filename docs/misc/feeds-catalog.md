@@ -12,7 +12,8 @@ it, takes the list scripts from it and serves the catalog and the texts through 
 
 The pages of pfSense get the catalog from `pfb_feeds_catalog()`: the one that Core serves, or the shipped one while Core does not answer and
 during an installation, when the Core that runs may still be the former package's.
-Its texts are then plain text. The program that Core runs for its settings reads no catalog, because Core waits for it.
+Its texts are then plain text. The program that Core runs for its settings never asks Core,
+which waits for it: the one step of it that needs the catalog, the conversion of groups of an earlier version, reads the shipped one.
 
 Core looks for a newer release once a day, as the **Catalog Updates** setting of the Feeds page says (`gen/pfb_feeds_catalog_updates`:
 `notify`, `auto` or `off`). With `notify`, the quarter-hour maintenance files one notice for each release that waits
@@ -37,8 +38,7 @@ fails without one while **Require Converter Scripts** is on:
 "script": "ip_pre_pfB_ProjectHoneyPot.star"
 ```
 
-- Adding the feed, or its whole group, from the Feeds page selects **Catalog default** as that feed's **Pre-process Script**
-  ("A feed's ID" below). A feed that is already in a list keeps its own selection, and its info text on that page names the script it needs.
+- A feed of the catalog always runs the catalog's script ("A feed's ID" below). A user who wants another one makes their own version of the feed.
 - Each feed has its own Pre-process Script (#5976), so feeds with and without one can share a group. An install upgraded from
   scripts per group has the group's script on each of its feeds, so a script that can tell its own
   provider's document passes other text on, unchanged but for the final line end. Project HoneyPot's refuses whatever else opens with a
@@ -48,50 +48,44 @@ fails without one while **Require Converter Scripts** is on:
 - A script comes with the catalog, in the feeds bundle (above). A new one is named `<type>_pre_pfB_<Name>.star`.
   Core looks for no CSV in what a `dnsbl_pre_pfB_` script returns (#6138): it returns one address, domain or rule per row, never the rows of a CSV list.
 
-When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
-present and does not offer it again. A row that does not take its source from the catalog (below) keeps the URL it has, until an administrator changes it.
+When a feed moves, its former URL goes into `past_urls`. The upgrade from an earlier version (below) recognizes a row with one of them as the feed.
 
 ## A feed's ID
 
-Every feed and alternate of the catalog has an `id`, unique within its type (IPv4, IPv6 or DNSBL) and permanent: never change one or give it to another feed.
-A feed of a list can hold that ID (issue #5692), in these cells of its row:
+Every feed and alternate of the catalog has an `id`, a UUID, unique within its type (IPv4, IPv6 or DNSBL) and permanent: never change one or give it to another feed.
+Its `header` (the name) and `url` can change freely. `legacy_id` is the ID that the feed had in a build before the UUIDs; only the upgrade reads it.
 
-| Cell | Meaning |
-|---|---|
-| `catalog_feed` | The ID |
-| `catalog_source` | `on`: Core takes the address and the way the credentials are sent from the catalog whenever it checks or downloads the feed |
-| `catalog_script` | `on`: Core takes the Pre-process Script from the catalog whenever it builds the list |
+A firewall stores each feed once per type, and its groups refer to feeds by `id` (issue #6119, `pfblockerng_feeds.inc`). There are four kinds:
 
-- So a feed that moves needs only a new `url` in the catalog, and nobody edits a list. No part of pfBlockerNG writes a new address into the configuration by itself.
-- The row keeps its own `url`, credential cells and `script_pre` beside them. Core uses those when the catalog in use has no feed with that
-  ID, and so does an older version of pfBlockerNG, which ignores the three cells.
-- A row with the format GeoIP, Whois, ASN or RSync always has its own source, and so has a feed whose catalog URL holds `_API_KEY_`, which the user
-  fills in.
-- Everything else of the row, such as its name, state, format and action, is the user's. The catalog only fills it in when the feed is added.
-- Core records the source that a feed's saved download came from (`<header>.orig.src`) and sends no `If-None-Match` or `If-Modified-Since` of one source to
-  another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download that reaches the feed (one on Hold, or in a
-  group updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed, and a
+| Kind | Stored | Its source |
+|---|---|---|
+| Feed of the catalog | `id` is the catalog's ID | Core takes the address, the way the credentials are sent and the Pre-process Script from the catalog whenever it checks, downloads or builds the feed |
+| Own version of one | An `id` of its own, and `catalog_feed` with the catalog's ID | What the user stored. `catalog_feed` only tells the pages where it came from |
+| Own feed | An `id` of its own | What the user stored |
+| Custom Source | An `id` of its own, and `text` | The typed content |
+
+- So a feed that moves needs only a new `url` in the catalog. No part of pfBlockerNG writes a new address into the configuration by itself.
+- A stored feed of the catalog keeps its own `url`, credential cells and `script_pre` beside the ID. Core uses those when the catalog in use has no
+  feed with that ID.
+- A feed whose catalog URL holds `_API_KEY_` keeps its stored address and credentials, because the user fills them in. Its script still comes from the catalog.
+- The name, state, schedule and Post-process Script of a feed are the user's. The catalog only gives a new one its name.
+- Core records the source that a feed's saved download came from (`<feed ID>.orig.src`, with `-v6` after the ID for IPv6) and sends no `If-None-Match` or `If-Modified-Since` of one source to
+  another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download that reaches the feed (one on Hold, or
+  updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed, and a
   changed setting is followed from the download of the former source until then, unless another parser would read that now.
   The first check after an upgrade from a version without the record downloads the whole list too.
-- A feed that no longer exists stays in the catalog with the status `discontinued`, and a script that lists may name stays in the
+- A feed that no longer exists stays in the catalog with the status `discontinued`, and a script that feeds may name stays in the
   bundle.
 
-How a row gets the cells (`pfblockerng_credentials.inc`):
+How a feed gets its ID:
 
-- **Added** from the Feeds page or by the setup wizard (`pfb_catalog_feed_row()`): all three, but no
-  `catalog_source` for a feed whose address holds `_API_KEY_`, which the user fills in.
-- **Upgraded** (`pfb_catalog_feeds_link()`): a row with exactly the source of one catalog feed is linked to it, so the upgrade changes no
-  download. Where two feeds share an address, the name decides. The script is the catalog's only if the row had that one already.
-  The step reads the catalog of the package, which is the one an installation has at hand: if Core uses a newer one that has moved the feed
-  since, the list follows it at the next check. The step runs at each installation, so it also links such a row that was added by hand since;
-  a row with **Use my own source** has an ID already and stays as it is.
-- **Offered:** the Feeds page has a link icon at a feed that a list has by its address, or by one of its `past_urls`, without the ID. It opens the
-  group with the feed linked (`act=link`), and the user's Save stores it. A feed without a script takes the catalog's too
-  if its address changes, because the new one may need it.
+- **Added** from the Feeds page, a group's page or the setup wizard (`pfb_feed_of_catalog()`): the catalog's.
+- **Upgraded** (`pfb_feeds_convert_stored()`): the feed that a row was becomes the catalog's feed if it downloads and reads exactly what the
+  catalog says, and otherwise the user's own version of it. A row without a Pre-process Script counts as one with the catalog's (issue #6138).
 
-On the Groups page a feed with an ID has a selection of its own. **Use the catalog's source** shows the source and locks it; **Use my own source**
-replaces the source as a whole. The row keeps the ID either way, so one click goes back. The pages show such a row through `pfb_catalog_row_now()`, by the same rules
-as Core (`settings.Store.UseCatalog`): change both together. The Feeds page finds a feed with an ID by that ID alone, whatever its address.
+The Feeds page finds a feed of the catalog by its ID alone, whatever its address or name. A feed's own page shows the source of a feed of the catalog and
+locks it; **Make my own version** opens a new feed with the same source, free to change. The pages show the source through `pfb_feed_now()`, by the same
+rules as Core (`follow()` in `go/pfb_core/settings/catalog.go`): change both together.
 
 ## Credential sets
 
@@ -119,7 +113,7 @@ fields go:
 
 - The Feeds page links such a feed to the set's `register` page, so the feed has no `register` of its own.
 - A feed that uses a set must use HTTPS.
-- Adding the feed fills in the group's row (`pfb_catalog_feed_row()`). The values come from the set that the user stores on
+- Adding the feed takes them over (`pfb_feed_of_catalog()`). The values come from the set that the user stores on
   **Feeds > Credentials** under the same ID.
 - `"secret": false` makes the Credentials page show the stored value. The checks of pfBlockerNG/feeds accept it only for `username`.
 
@@ -144,7 +138,7 @@ A feed added by an older version has its key or login in its source. The upgrade
 - A feed in the state FLEX stays as it is. Core never relaxes the certificate check for a feed with a set, so it could stop downloading.
 - A value already in the set stays. A feed with another key keeps that key in its source. Of two keys, an enabled feed's goes first.
 - A firewall that sends its feeds by HA sync moves nothing on its own, because an older version on another firewall cannot read the new
-  source. **Feeds > Credentials** then lists the feeds and has a button that moves them.
+  source. **Feeds > Credentials** then lists the feeds and has a button that moves them (`pfb_feed_credentials_move()`). Such a feed keeps its ID.
 
 A changed `url` in the catalog therefore also decides which stored feeds an upgrade recognises.
 

@@ -25,8 +25,8 @@ func extrasBox(t *testing.T) Extras {
 	x := Extras{GeoIPShare: filepath.Join(root, "share"), DBDir: filepath.Join(root, "db"), CCDir: filepath.Join(root, "share", "cc"),
 		Enabled: true, Settings: feedfetch.ExtrasSettings{MaxMindAccount: "1", MaxMindKey: "k", Top1M: true, BlacklistEnabled: true,
 			// spare is selected without a category: today's dispatch and on-demand fetch both leave it out.
-			Providers: []feedfetch.BlacklistProvider{{ID: "ut1", Selected: true, Categories: "ads"}, {ID: "shalla", Categories: "ads"},
-				{ID: "spare", Selected: true}, {ID: "olbat", Selected: true, Categories: "ads,porn"}}}}
+			Providers: []feedfetch.BlacklistProvider{{ID: "ut1", Selected: true}, {ID: "shalla"},
+				{ID: "spare"}, {ID: "olbat", Selected: true}}}}
 	for _, p := range []string{
 		"share/GeoLite2-Country.mmdb", "share/GeoLite2-Country-Blocks-IPv4.csv", "share/cc/.geoip_isos",
 		"share/cc/Top_Spammers_v4.info", "db/top-1m.csv", "db/top-1m.csv.zip.orig", "db/ut1/ut1_ads", "db/olbat/olbat_ads",
@@ -155,8 +155,6 @@ func TestABlacklistOnDemandFetchTakesTheMissingProvidersAlone(t *testing.T) {
 		{"two missing, in settings order", nil, []string{"db/olbat", "db/ut1"}, []string{"scheduled", "ut1,olbat"}},
 		{"the Blacklist disabled", func(x *Extras) { x.Settings.BlacklistEnabled = false }, []string{"db/ut1"}, nil},
 		{"pfBlockerNG off", func(x *Extras) { x.Enabled = false }, []string{"db/ut1"}, nil},
-		{"a provider without a category", func(x *Extras) { x.Settings.Providers[0].Categories = "" }, []string{"db/ut1"}, nil},
-		{"a provider whose category is 0, empty to PHP", func(x *Extras) { x.Settings.Providers[0].Categories = "0" }, []string{"db/ut1"}, nil},
 		{"an unselected provider", func(x *Extras) { x.Settings.Providers[0].Selected = false }, []string{"db/ut1"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

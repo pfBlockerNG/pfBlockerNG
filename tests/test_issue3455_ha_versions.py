@@ -212,3 +212,29 @@ def test_package_writes_keeps_pfblockerng_merges_and_empty_ones_but_not_core_ha_
 
 def test_package_writes_sees_nothing_when_only_core_synced(hv: ModuleType) -> None:
     assert hv.package_writes(_merged("aliases, filter, nat, schedules")) == []
+
+
+def test_without_lists_leaves_out_what_the_conversion_changes_and_nothing_else(hv: ModuleType) -> None:
+    item = {"xml": "bl_a", "selected": "x", "username": "u"}
+    sections = {
+        "pfblockernglistsv4": {"config": [{"aliasname": "g"}]},
+        "pfblockernggroupsv4": {"config": [{"aliasname": "g"}]},
+        "pfblockerngblacklist": {"blacklist_freq": "Never", "item": [item]},
+        "pfblockerngglobal": {"feed_a": "on"},
+    }
+
+    kept = {"xml": "bl_a", "username": "u"}
+    assert hv.without_lists(sections) == {
+        "pfblockerngblacklist": {"blacklist_freq": "Never", "item": [kept]},
+        "pfblockerngglobal": {"feed_a": "on"},
+    }
+    assert item["selected"] == "x", "the given sections stay as they are"
+
+
+def test_group_names_reads_either_form(hv: ModuleType) -> None:
+    groups = {"config": [{"aliasname": "a"}, {"aliasname": "b"}]}
+
+    assert (
+        hv.group_names({"pfblockernglistsv4": groups}) == hv.group_names({"pfblockernggroupsv4": groups}) == ["a", "b"]
+    )
+    assert hv.group_names({"pfblockernggroupsv4": ""}) == []

@@ -138,20 +138,19 @@ final class CoreSettingsChangedTest extends TestCase
 		$this->assertNotSame($held, self::projected(), 'the change moved the projection');
 	}
 
-	public function testATickTellsCoreWhenOnlyAFeedGroupChangedInConfigXml(): void
+	public function testATickTellsCoreWhenOnlyAFeedChangedInConfigXml(): void
 	{
-		// Given Core at the revision the adapter answers for a config.xml with one IPv4 group
-		$group = 'installedpackages/pfblockernglistsv4/config/0';
-		config_set_path($group, ['aliasname' => 'Spam', 'action' => 'Deny_Inbound', 'cron' => 'Never',
-			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/drop.txt', 'header' => 'Drop']]]);
+		// Given Core at the revision the adapter answers for a config.xml with one IPv4 feed
+		$feed = 'installedpackages/pfblockerngfeedsv4/config/0';
+		config_set_path($feed, ['id' => 'aaaaaaaa-1111-4111-8111-111111111111', 'name' => 'Drop', 'url' => 'https://example.org/drop.txt', 'cron' => 'Never']);
 		$held = self::projected();
 		$core = $this->core(['GetSettings' => self::held($held)]);
 		$this->assertNull(pfb_core_settings_changed($core), 'before-state: Core agrees');
 		$this->assertSame(['GetSettings'], $this->methods());
 
-		// When only the group's feed source changes (the DNS settings stay as they are)
+		// When only the feed's address changes (the DNS settings stay as they are)
 		$dns = pfb_core_dns_settings();
-		config_set_path("{$group}/row/0/url", 'https://example.org/edrop.txt');
+		config_set_path("{$feed}/url", 'https://example.org/edrop.txt');
 		$this->assertSame($dns, pfb_core_dns_settings());
 		$core = $this->core(['GetSettings' => self::held($held), 'SettingsChanged' => self::held(self::projected())]);
 

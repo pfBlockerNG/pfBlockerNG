@@ -194,6 +194,7 @@ final class PfbPendingChangesTest extends TestCase
 			}
 		}
 		$this->assertSame([], $unnamed);
+		$this->assertSame('Feeds', pfb_pending_page_name('pfblockerng_feed_edit.php', 'dnsbl'));
 		$this->assertSame(['GeoIP', 'GeoIP', ''], [pfb_pending_page_name('pfblockerng_North_America.php', ''), pfb_pending_page_name('pfblockerng_category.php', 'geoip'),
 			pfb_pending_page_name('pfblockerng.php', '')]);
 	}

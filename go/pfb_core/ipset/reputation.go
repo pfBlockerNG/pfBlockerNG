@@ -213,7 +213,7 @@ type RecomputeIn struct {
 
 // RecomputeOut is the pass result. Lists are the surviving rows per feed, in Feeds order. Master is the new masterfile. The
 // match lists are the reputation artifacts the pass writes (MatchExempt nil for none); DropRep and DropExempt name the previous
-// ones it supersedes (none when GeoIP is unavailable, which keeps them). Covered is, by name, the rows a Custom List keeps though
+// ones it supersedes (none when GeoIP is unavailable, which keeps them). Covered is, by name, the rows a Custom Source keeps though
 // an earlier list covers them: they do not count towards a /24's limit.
 type RecomputeOut struct {
 	Lists       []List
@@ -783,7 +783,7 @@ type PMaxOut struct {
 
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (no Country and none ending "_v6")
 // becomes one "x.y.z.0/24" row in the first list of the earliest Kind, in byte order of name with DNSBLIP last, that held it, and in each later one
-// that held it and that no earlier holder of the row covers. A Custom List that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
+// that held it and that no earlier holder of the row covers. A Custom Source that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
 // whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.

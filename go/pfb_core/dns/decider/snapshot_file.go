@@ -294,7 +294,10 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	}
 	var rules pslRules
 	privatePolicy, icannPolicy := settings.pslFeedPrivatePolicy, settings.pslFeedIcannPolicy
-	if settings.pythonTldWildcard || settings.tldAllow || privatePolicy != "honor" || icannPolicy != "honor" {
+	dotted := slices.ContainsFunc(set.Feeds, func(f dnsbl.Feed) bool { // a denied domain with its subdomains, unless it is a public suffix
+		return f.Provenance == "user" && f.Mode != "permit" && slices.ContainsFunc(f.Rows, func(row string) bool { return strings.HasPrefix(row, ".") })
+	})
+	if dotted || settings.pythonTldWildcard || settings.tldAllow || privatePolicy != "honor" || icannPolicy != "honor" {
 		var err error
 		if rules, err = parsePslAuthority(set.PSL); err != nil {
 			return nil, &valueError{"PSL authority: " + err.Error()}

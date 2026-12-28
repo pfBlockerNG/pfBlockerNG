@@ -718,6 +718,23 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 	return result
 }
 
+// whitelistLine is the name of a line of the DNSBL Whitelist, or of a Custom Source on Permit, and whether it allows all the names below too, which
+// a leading dot says. The domain is "" for a line refused, for the reason bucket.
+func whitelistLine(line string) (domain string, wildcard bool, bucket string) {
+	body, www := line, len(line) >= 4 && pysem.Lower(line[:4]) == "www."
+	if www {
+		body = line[4:]
+	}
+	wildcard = strings.HasPrefix(body, ".")
+	domain, bucket = normaliseVerdict(body, wildcard)
+	if domain == "" && www {
+		// `www.com`: the remainder is one label but the whole name is valid; the query-time lookup matches it exactly.
+		wildcard = false
+		domain, bucket = normaliseVerdict(line, false)
+	}
+	return domain, wildcard, bucket
+}
+
 // dnsblNormaliseWhitelist returns an unordered map where Python returns an insertion-ordered dict.
 func dnsblNormaliseWhitelist(userWhitelist []string, tally rejectTally, source string) map[string]whiteEntry {
 	whiteDB := map[string]whiteEntry{}
@@ -726,24 +743,13 @@ func dnsblNormaliseWhitelist(userWhitelist []string, tally rejectTally, source s
 		if line == "" {
 			continue
 		}
-		body, wwwStripped := line, false
-		if len(line) >= 4 && pysem.Lower(line[:4]) == "www." {
-			body, wwwStripped = line[4:], true
-		}
-		domain, bucket := normaliseVerdict(body, strings.HasPrefix(body, "."))
-		if domain == "" && wwwStripped {
-			// `www.com`: the remainder is one label but the whole name is valid; the query-time
-			// lookup matches it exactly. `line` starts with "www." here, so it is never a wildcard.
-			body = line
-			domain, bucket = normaliseVerdict(line, false)
-		}
+		domain, wildcard, bucket := whitelistLine(line)
 		if domain == "" {
 			if tally != nil && bucket != "" {
 				tallyReject(tally, source, "DNSBL", bucket)
 			}
 			continue
 		}
-		wildcard := strings.HasPrefix(body, ".")
 		newEntry := whiteEntry{wildcard: wildcard, important: true, band: PRIO_USER_ALLOW, hasBand: true}
 		// issue #3191: colliding `.apex` / `www.apex` / bare apex widen, never last-wins demote.
 		whiteAdd(whiteDB, domain, newEntry)

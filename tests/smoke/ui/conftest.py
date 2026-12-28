@@ -187,7 +187,6 @@ def webgui_protocol(smoke_vm: SmokeVM) -> str:
     forced HTTPS redirect); this confirms it on the actual image. Empty/absent
     defaults to ``http`` (pfSense's own default when the key is unset).
     """
-    from .. import helpers
 
     proto = helpers.config_get(smoke_vm, "system/webgui/protocol").strip().lower()
     return proto or "http"
@@ -210,7 +209,6 @@ def deployed_vm(smoke_vm: SmokeVM) -> SmokeVM:
     (:func:`~tests.smoke.helpers.seed_geoip_dataset`) so the GeoIP continent pages exist
     for the whole session's PAGE_TABLE sweep, once per session.
     """
-    from .. import helpers
 
     helpers.deploy(smoke_vm)
     helpers.seed_geoip_dataset(smoke_vm)
@@ -351,7 +349,6 @@ def _ui_config_baseline(webui: WebUI, smoke_vm: SmokeVM) -> dict[str, str]:
     two describe the exact same config state. Mutable (a dict, not a bare str) so
     :func:`_ui_pfb_isolation` can re-snapshot the digest in place after a restore.
     """
-    from .. import helpers
 
     # Single-string ssh convention (verbatim under the guest /bin/sh); both paths are
     # fixed internal constants (PR #965 Copilot review: no extra /bin/sh -c layer).
@@ -415,7 +412,6 @@ def _ui_pfb_isolation(request: pytest.FixtureRequest) -> Iterator[None]:
     baseline = request.getfixturevalue("_ui_config_baseline")
     vm = request.getfixturevalue("smoke_vm")
     yield
-    from .. import helpers
 
     current = helpers.pfb_config_digest(vm)
     if current != baseline["digest"]:
@@ -547,44 +543,3 @@ def browser_page(browser_context: BrowserContext) -> Iterator[Page]:
         with contextlib.suppress(Exception):
             page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
         page.close()
-
-
-@pytest.fixture(params=["ipv4", "dnsbl"])
-def two_feed_group(request: pytest.FixtureRequest, smoke_vm: SmokeVM) -> Iterator[tuple[str, int]]:
-    """A stored group sorted by hand, as type and rowid: PfbLabelA is a feed of the catalog, PfbLabelB the user's own.
-
-    The firewall has a credential set, so each feed has the choice of one.
-    """
-    from .test_category_edit import CFG_DNSBL, CFG_IPV4, _del_rowid, _free_rowid
-    from .test_credentials import SECTION as CREDENTIAL_SECTION
-
-    vm = smoke_vm
-    gtype: str = request.param
-    root, catalog_id = {"ipv4": (CFG_IPV4, "abuse_feodo_c2"), "dnsbl": (CFG_DNSBL, "easylist")}[gtype]
-    rowid = _free_rowid(vm, root)
-    group = {"aliasname": "pfbfeedlabels", "action": "Disabled", "cron": "Never", "sort": "no-sort", "custom": ""}
-    feed = {"format": "auto", "state": "Disabled", "url": "https://lists.example/a"}
-    rows = ", ".join(
-        helpers._php_kv_array(row)
-        for row in (
-            feed | {"header": "PfbLabelA", "catalog_feed": catalog_id},
-            feed | {"header": "PfbLabelB"},
-        )
-    )
-    credentials = helpers._php_str(CREDENTIAL_SECTION)
-    try:
-        seeded = helpers.php_eval(
-            vm,
-            f"config_set_path({helpers._php_str(f'{root}/{rowid}')}, "
-            f"{helpers._php_kv_array(group)} + array('row' => array({rows})));\n"
-            f"config_set_path({credentials}, "
-            "['config' => [['id' => 'smokeset', 'item' => [['name' => 'token', 'value' => 't0ken']]]]]);\n"
-            "write_config('pfBlockerNG smoke: feed labels test group');\n"
-            "echo 'OK';",
-            timeout=120.0,
-        )
-        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"seeding failed: {seeded.stdout!r} {seeded.stderr!r}"
-        yield gtype, rowid
-    finally:
-        helpers.php_eval(vm, f"config_del_path({credentials});\nwrite_config('pfBlockerNG smoke: no credential sets');")
-        _del_rowid(vm, root, rowid)

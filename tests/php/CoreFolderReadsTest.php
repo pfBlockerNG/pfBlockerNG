@@ -98,7 +98,6 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => "the Logs page's Core logs, read through Core",
-		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: usr/local/share/pfb_core' => 'help text: a local feed path, which Core reads',
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => "unmounts the Unbound chroot's mounts of it",
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => "defines Core's database folder and its lists",
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng/core' => "the folders a file:// feed may sit in, which the Outpost's localfeed job holds (issue #4454)",
@@ -106,7 +105,6 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng_extra.inc :: pfb_core_db_feed_migrate :: /var/db/pfblockerng/core' => "rewrites a stored local feed path to Core's subfolder (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_feed_local_dirs :: $pfb[\'dbdir\']' => "the folders a file:// feed may sit in, which the Outpost's localfeed job holds (issue #4454)",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => "passes the folder on Core's command line, and the Outpost the folder to make and hand to Core's account (issue #4229)",
-		self::PKG . 'pfblockerng_extra.inc :: pfb_outpost_expected_aliases :: $pfb[\'dbdir\']' => "names Core's DNSBLIP list as a feed source for Core",
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng/core' => 'help text',
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 	];

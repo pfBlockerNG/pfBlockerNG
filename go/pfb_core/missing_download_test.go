@@ -27,7 +27,7 @@ func (w *waitingCore) asksAt() []string {
 // loseGood takes the saved download of Good, and starts Core with Due due or not.
 func (w *waitingCore) loseGood(due bool) {
 	w.t.Helper()
-	if err := os.Remove(filepath.Join(w.loopDir("dbDir"), "original", "Good_v4.orig")); err != nil {
+	if err := os.Remove(filepath.Join(w.loopDir("dbDir"), "original", feedID("Good")+".orig")); err != nil {
 		w.t.Fatal(err)
 	}
 	if !due {
@@ -42,8 +42,8 @@ func (w *waitingCore) loseGood(due bool) {
 
 var goodKept = map[string]func(w *waitingCore){
 	"scheduled": func(*waitingCore) {},
-	"Never":     func(w *waitingCore) { w.abuse["updateFrequency"] = "Never" },
-	"Hold":      func(w *waitingCore) { w.abuse["feeds"].([]any)[0].(map[string]any)["state"] = "hold" },
+	"Never":     func(w *waitingCore) { w.good["updateFrequency"] = "Never" },
+	"Hold":      func(w *waitingCore) { w.good["state"] = "hold" },
 }
 
 // Scenario Outline: the download of a feed that is not due is missing, and no change waits

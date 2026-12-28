@@ -28,12 +28,10 @@ type ExtrasSettings struct {
 	BlacklistEnabled           bool                // schedule's categoryUpdates: blacklist_enable set and not Disable
 }
 
-// BlacklistProvider is one of schedule's categoryProviders: Selected is its membership of blacklist_selected, Categories
-// the categories selected of it (the item's selected, a CSV).
+// BlacklistProvider is one of schedule's categoryProviders: Selected is that it is on and that a DNSBL group that is on uses a category of it.
 type BlacklistProvider struct {
 	ID, Title, Feed, Username, Password string
 	Selected                            bool
-	Categories                          string
 }
 
 // ExtrasVerb is one run of a verb.

@@ -103,7 +103,7 @@ def test_reset_pfb_baseline_clears_injected_config(deployed_vm: SmokeVM) -> None
     enable_cb_key = h.CFG_GLOBAL + "/enable_cb"
 
     # GIVEN a clean baseline: no IP list config, the control name not in host_entries.conf.
-    assert _section_count(vm, h.CFG_IP_V4_LISTS) == 0, "IP list section non-empty before any inject"
+    assert _section_count(vm, h.CFG_IP_V4_GROUPS) == 0, "IP group section non-empty before any inject"
     assert not _host_entry_present(vm, control_name), f"{control_name} in host_entries.conf before it was added"
 
     # WHEN we inject an IP list + a smoke control Host Override.
@@ -111,7 +111,8 @@ def test_reset_pfb_baseline_clears_injected_config(deployed_vm: SmokeVM) -> None
     h.inject(vm, spec)
 
     # THEN all three config surfaces are LIVE (the before-state the wipe below must clear).
-    assert _section_count(vm, h.CFG_IP_V4_LISTS) == 1, "inject did not write the IP list section"
+    assert _section_count(vm, h.CFG_IP_V4_GROUPS) == 1, "inject did not write the IP group section"
+    assert _section_count(vm, h.CFG_IP_V4_FEEDS) == 1, "inject did not write the IP feed section"
     assert h.config_get(vm, enable_cb_key) == "on", "inject did not set enable_cb — fixture broken"
     assert _host_entry_present(vm, control_name), f"{control_name} not in host_entries.conf after set_control_records"
 
@@ -119,8 +120,10 @@ def test_reset_pfb_baseline_clears_injected_config(deployed_vm: SmokeVM) -> None
     h.reset_pfb_baseline(vm)
 
     # THEN every injected config surface is gone (reset() would keep all three).
-    surviving = _section_count(vm, h.CFG_IP_V4_LISTS)
-    assert surviving == 0, f"IP list section survived reset_pfb_baseline ({surviving} rows; reset() keeps it)"
+    surviving = _section_count(vm, h.CFG_IP_V4_GROUPS)
+    assert surviving == 0, f"IP group section survived reset_pfb_baseline ({surviving} rows; reset() keeps it)"
+    surviving = _section_count(vm, h.CFG_IP_V4_FEEDS)
+    assert surviving == 0, f"IP feed section survived reset_pfb_baseline ({surviving} rows)"
     leftover_cb = h.config_get(vm, enable_cb_key)
     assert leftover_cb == "", f"enable_cb survived reset_pfb_baseline: {leftover_cb!r} (reset() leaves it 'on')"
     assert not _host_entry_present(vm, control_name), f"{control_name} survived reset_pfb_baseline in host_entries.conf"
@@ -174,25 +177,27 @@ def test_inject_ip_lists_resets_untouched_family(deployed_vm: SmokeVM) -> None:
 
     # GIVEN a v6-only inject_ip_lists call.
     h.inject_ip_lists(vm, [v6spec])
-    assert _section_count(vm, h.CFG_IP_V6_LISTS) == 1, "inject_ip_lists did not write the v6 list section"
+    assert _section_count(vm, h.CFG_IP_V6_GROUPS) == 1, "inject_ip_lists did not write the v6 list section"
 
     # WHEN a LATER call injects only a v4 spec.
     h.inject_ip_lists(vm, [v4spec])
 
     # THEN the untouched v6 root is reset to empty (not left holding the prior v6 list) ...
-    leaked = _section_count(vm, h.CFG_IP_V6_LISTS)
-    assert leaked == 0, f"v6 list root leaked forward from a prior inject_ip_lists call ({leaked} rows)"
+    leaked = _section_count(vm, h.CFG_IP_V6_GROUPS)
+    assert leaked == 0, f"v6 group root leaked forward from a prior inject_ip_lists call ({leaked} rows)"
+    leaked = _section_count(vm, h.CFG_IP_V6_FEEDS)
+    assert leaked == 0, f"a v6 feed that no group uses any more stayed stored ({leaked} rows)"
     # ... and the v4 root holds exactly the new spec.
-    assert _section_count(vm, h.CFG_IP_V4_LISTS) == 1, "inject_ip_lists did not write the v4 list section"
+    assert _section_count(vm, h.CFG_IP_V4_GROUPS) == 1, "inject_ip_lists did not write the v4 list section"
 
     # WHEN a THIRD call injects only a v6 spec (the mirror direction).
     h.inject_ip_lists(vm, [v6spec2])
 
     # THEN the now-untouched v4 root is reset to empty too ...
-    leaked_v4 = _section_count(vm, h.CFG_IP_V4_LISTS)
+    leaked_v4 = _section_count(vm, h.CFG_IP_V4_GROUPS)
     assert leaked_v4 == 0, f"v4 list root leaked forward from a prior inject_ip_lists call ({leaked_v4} rows)"
     # ... and the v6 root holds exactly the newest spec.
-    assert _section_count(vm, h.CFG_IP_V6_LISTS) == 1, "inject_ip_lists did not write the v6 list section (3rd call)"
+    assert _section_count(vm, h.CFG_IP_V6_GROUPS) == 1, "inject_ip_lists did not write the v6 list section (3rd call)"
 
 
 def test_inject_resets_untouched_family(deployed_vm: SmokeVM) -> None:
@@ -217,25 +222,25 @@ def test_inject_resets_untouched_family(deployed_vm: SmokeVM) -> None:
 
     # GIVEN a v6-only inject() call.
     h.inject(vm, v6spec)
-    assert _section_count(vm, h.CFG_IP_V6_LISTS) == 1, "inject did not write the v6 list section"
+    assert _section_count(vm, h.CFG_IP_V6_GROUPS) == 1, "inject did not write the v6 list section"
 
     # WHEN a LATER call injects only a v4 spec.
     h.inject(vm, v4spec)
 
     # THEN the untouched v6 root is reset to empty (not left holding the prior v6 list) ...
-    leaked = _section_count(vm, h.CFG_IP_V6_LISTS)
+    leaked = _section_count(vm, h.CFG_IP_V6_GROUPS)
     assert leaked == 0, f"v6 list root leaked forward from a prior inject() call ({leaked} rows)"
     # ... and the v4 root holds exactly the new spec.
-    assert _section_count(vm, h.CFG_IP_V4_LISTS) == 1, "inject did not write the v4 list section"
+    assert _section_count(vm, h.CFG_IP_V4_GROUPS) == 1, "inject did not write the v4 list section"
 
     # WHEN a THIRD call injects only a v6 spec (the mirror direction).
     h.inject(vm, v6spec2)
 
     # THEN the now-untouched v4 root is reset to empty too ...
-    leaked_v4 = _section_count(vm, h.CFG_IP_V4_LISTS)
+    leaked_v4 = _section_count(vm, h.CFG_IP_V4_GROUPS)
     assert leaked_v4 == 0, f"v4 list root leaked forward from a prior inject() call ({leaked_v4} rows)"
     # ... and the v6 root holds exactly the newest spec.
-    assert _section_count(vm, h.CFG_IP_V6_LISTS) == 1, "inject did not write the v6 list section (3rd call)"
+    assert _section_count(vm, h.CFG_IP_V6_GROUPS) == 1, "inject did not write the v6 list section (3rd call)"
 
 
 def test_reset_pfb_baseline_clears_geoip_dataset(deployed_vm: SmokeVM) -> None:

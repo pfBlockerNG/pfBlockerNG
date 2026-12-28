@@ -34,7 +34,7 @@ func categoryArchive(t *testing.T, members ...string) []byte {
 // Feature: a check for a new category archive downloads it only when it changed (issue #6101)
 //
 // GIVEN a provider whose server says "not modified" to the validator of its last answer, an ETag or a Last-Modified time
-// WHEN the archive is checked again THEN nothing is downloaded, the check succeeds, and no category is marked for parsing
+// WHEN the archive is checked again THEN nothing is downloaded, and the check succeeds
 // AND a changed archive is published, a forced download and one without the categories ask without a validator,
 // AND so does a check of another source, AND an archive that was refused is asked for again: the validator stays that of the categories in use.
 func TestACategoryArchiveIsDownloadedOnlyWhenItChanged(t *testing.T) {
@@ -61,43 +61,39 @@ func TestACategoryArchiveIsDownloadedOnlyWhenItChanged(t *testing.T) {
 			}
 			dir, path := t.TempDir(), "/ut1.tar.gz"
 			live := filepath.Join(dir, "ut1")
-			check := func(when string, force, ok bool, wantAsked string, downloads int, published bool, want string) {
+			check := func(when string, force, ok bool, wantAsked string, downloads int, want string) {
 				t.Helper()
-				os.Remove(filepath.Join(live, "ut1.update")) // the Update that parsed the last download took it
 				sent, asked = 0, ""
 				res := extrasFetcher().DownloadExtras(context.Background(), feedfetch.ExtrasConfig{DBDir: dir, Force: force},
 					[]feedfetch.Extra{{Kind: "blacklist", URL: "http://ut1.example:" + u.Port() + path, Dir: dir, Download: "ut1.tar.gz", File: "ut1.tar.gz", Provider: "ut1"}})
 				got, _ := os.ReadFile(filepath.Join(live, "ut1_adult"))
-				_, err := os.Stat(filepath.Join(live, "ut1.update"))
-				if res.OK != ok || asked != wantAsked || sent != downloads || (err == nil) != published || string(got) != want {
-					t.Errorf("%s: (ok, validator, downloads, to parse, list) = (%v, %q, %d, %v, %q), want (%v, %q, %d, %v, %q)\n%+v", when,
-						res.OK, asked, sent, err == nil, got, ok, wantAsked, downloads, published, want, res.Rows)
+				if res.OK != ok || asked != wantAsked || sent != downloads || string(got) != want {
+					t.Errorf("%s: (ok, validator, downloads, list) = (%v, %q, %d, %q), want (%v, %q, %d, %q)\n%+v", when,
+						res.OK, asked, sent, got, ok, wantAsked, downloads, want, res.Rows)
 				}
 			}
-			check("the first download", false, true, "", 1, true, "one.example\n")
-			check("an unchanged archive", false, true, h.one, 0, false, "one.example\n")
-			check("a forced download", true, true, "", 1, true, "one.example\n")
+			check("the first download", false, true, "", 1, "one.example\n")
+			check("an unchanged archive", false, true, h.one, 0, "one.example\n")
+			check("a forced download", true, true, "", 1, "one.example\n")
 			body, version = categoryArchive(t, "bl/adult/domains", "two.example\n"), h.two
-			check("a changed archive", false, true, h.one, 1, true, "two.example\n")
+			check("a changed archive", false, true, h.one, 1, "two.example\n")
 			status = http.StatusInternalServerError
-			check("a forced download that fails", true, false, "", 1, false, "two.example\n")
-			check("the check after it", false, true, h.two, 0, false, "two.example\n")
+			check("a forced download that fails", true, false, "", 1, "two.example\n")
+			check("the check after it", false, true, h.two, 0, "two.example\n")
 			status = http.StatusOK
 			body, version = categoryArchive(t, "bl/readme", "no category\n"), h.three
-			check("an archive without a category", false, false, h.two, 1, false, "two.example\n")
+			check("an archive without a category", false, false, h.two, 1, "two.example\n")
 			body = categoryArchive(t, "bl/adult/domains", "three.example\n")
-			check("the archive repaired", false, true, h.two, 1, true, "three.example\n")
+			check("the archive repaired", false, true, h.two, 1, "three.example\n")
 			if err := os.RemoveAll(live); err != nil {
 				t.Fatal(err)
 			}
-			check("no categories left", false, true, "", 1, true, "three.example\n")
-			for _, file := range []string{"ut1_adult", "ut1.update"} {
-				os.Remove(filepath.Join(live, file))
-			}
-			check("an empty folder", false, true, "", 1, true, "three.example\n")
+			check("no categories left", false, true, "", 1, "three.example\n")
+			os.Remove(filepath.Join(live, "ut1_adult"))
+			check("an empty folder", false, true, "", 1, "three.example\n")
 			path = "/moved/ut1.tar.gz"
-			check("another source", false, true, "", 1, true, "three.example\n")
-			check("the same source again", false, true, h.three, 0, false, "three.example\n")
+			check("another source", false, true, "", 1, "three.example\n")
+			check("the same source again", false, true, h.three, 0, "three.example\n")
 		})
 	}
 }
@@ -124,27 +120,6 @@ func TestACategoryArchiveIsAskedForWithItsOwnValidator(t *testing.T) {
 			t.Errorf("(ok, validators) = (%v, %q), want (true, %q)", res.OK, asked, want)
 		}
 		answers = []string{"Last-Modified", day}
-	}
-}
-
-// GIVEN an archive whose marker, which has its categories parsed, cannot be written WHEN it is published THEN the check fails, so the next one
-// downloads it again instead of taking a "not modified" for lists that were never parsed. A folder of the marker's name stands in for a full disk.
-func TestACategoryArchiveWithoutItsMarkerIsRefused(t *testing.T) {
-	srvURL, _ := countingServer(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"v1"`)
-		w.Write(categoryArchive(t, "bl/adult/domains", "one.example\n", "ut1.update/domains", "x.example\n"))
-	})
-	u, err := url.Parse(srvURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	res := extrasFetcher().DownloadExtras(context.Background(), feedfetch.ExtrasConfig{DBDir: dir}, []feedfetch.Extra{{Kind: "blacklist",
-		URL: "http://ut1.example:" + u.Port() + "/ut1.tar.gz", Dir: dir, Download: "ut1.tar.gz", File: "ut1.tar.gz", Provider: "ut1"}})
-	_, published := os.Stat(filepath.Join(dir, "ut1", "ut1_adult"))
-	_, stored := os.Stat(filepath.Join(dir, "ut1.tar.gz.orig.etag"))
-	if res.OK || published == nil || stored == nil {
-		t.Errorf("(ok, published, validator stored) = (%v, %v, %v), want none", res.OK, published == nil, stored == nil)
 	}
 }
 

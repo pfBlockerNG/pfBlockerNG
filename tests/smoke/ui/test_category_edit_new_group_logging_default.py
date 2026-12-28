@@ -56,17 +56,19 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed
 from .render_oracle import evaluate_render
-from .test_category import _php_row_literal
 from .test_category_edit import (
     CFG_DNSBL,
     CFG_IPV4,
     _del_rowid,
     _dnsbl_payload,
+    _form,
     _free_rowid,
     _ipv4_payload,
-    _loaded_name,
+    _post,
     _post_form,
+    _stored,
 )
 from .webui import looks_like_login_page, scrape_form_fields
 
@@ -82,7 +84,8 @@ POST_TIMEOUT = 120.0
 
 # Real, current, shipped catalog entries (core/share/feeds.bundle) -- the same
 # 'ADs_Basic'/'StevenBlack_ADs'/'PRI1' the setup wizard defaults to.
-_ADD_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype=StevenBlack_ADs"
+_STEVENBLACK = catalog_feed("dnsbl", "stevenblack_ads")["id"]
+_ADD_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype={_STEVENBLACK}"
 _ADDGROUP_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=addgroup&atype=ADs_Basic"
 
 # The seven valid, non-inherited-by-migration explicit choices a group's OWN
@@ -165,17 +168,10 @@ def _seed_raw_legacy_dnsbl_group(vm: helpers.SmokeVM, rowid: int, aliasname: str
     row = {
         "aliasname": aliasname,
         "action": "unbound",
-        "cron": "Never",
         "description": "pfBlockerNG smoke #3288 legacy-system group",
     }
-    feed = {
-        "header": aliasname,
-        "url": f"{helpers.PFB_DBDIR}/{aliasname}",
-        "state": "Enabled",
-        "format": "auto",
-    }
     snippet = (
-        f"config_set_path({helpers._php_str(f'{CFG_DNSBL}/{rowid}')}, {_php_row_literal(row, feed)});\n"
+        f"config_set_path({helpers._php_str(f'{CFG_DNSBL}/{rowid}')}, {helpers._php_kv_array(row)});\n"
         "write_config('pfBlockerNG smoke: seed legacy-system DNSBL group');\n"
         "echo 'OK';"
     )
@@ -212,12 +208,12 @@ def _alias_name_parked(vm: helpers.SmokeVM, cfg_root: str, aliasname: str) -> It
 
 @pytest.mark.ui_render
 def test_add_new_dnsbl_alias_renders_default_selected(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """A brand-new DNSBL alias via ``act=add`` (matching a real catalog feed
-    header) renders 'Default' selected -- live inheritance of the global
+    """A brand-new DNSBL alias via ``act=add`` (the ID of a real catalog
+    feed) renders 'Default' selected -- live inheritance of the global
     mechanism, not a concrete value copied in at creation (issue #3288)."""
     with _alias_name_parked(smoke_vm, CFG_DNSBL, "ADs_Basic"):
         resp = webui.get(_ADD_DNSBL_PAGE)
-        result = evaluate_render(_ADD_DNSBL_PAGE, resp.status_code, resp.text, ("Override Default Schedule",))
+        result = evaluate_render(_ADD_DNSBL_PAGE, resp.status_code, resp.text, (f"feed|{_STEVENBLACK}",))
         assert result.ok, f"Tier-A render oracle failed for act=add: {result.detail}"
         assert _logging_selected(resp.text, "default"), (
             "a brand-new DNSBL alias must render Logging/Blocking Mode = 'default' selected (issue #3288)"
@@ -232,7 +228,7 @@ def test_addgroup_new_dnsbl_alias_renders_default_selected(webui: WebUI, smoke_v
     same 'default' default."""
     with _alias_name_parked(smoke_vm, CFG_DNSBL, "ADs_Basic"):
         resp = webui.get(_ADDGROUP_DNSBL_PAGE)
-        result = evaluate_render(_ADDGROUP_DNSBL_PAGE, resp.status_code, resp.text, ("Override Default Schedule",))
+        result = evaluate_render(_ADDGROUP_DNSBL_PAGE, resp.status_code, resp.text, ("Entries",))
         assert result.ok, f"Tier-A render oracle failed for act=addgroup: {result.detail}"
         assert _logging_selected(resp.text, "default"), (
             "a brand-new DNSBL alias (addgroup/Feeds tab) must render 'default' selected (issue #3288)"
@@ -249,7 +245,7 @@ def test_manual_new_dnsbl_group_renders_default_selected(webui: WebUI, smoke_vm:
     not just the Feeds-tab catalog shortcuts."""
     rowid = _free_rowid(smoke_vm, CFG_DNSBL)
     resp = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
-    result = evaluate_render(CATEGORY_PAGE, resp.status_code, resp.text, ("Override Default Schedule",))
+    result = evaluate_render(CATEGORY_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the manual new-group route: {result.detail}"
     assert _logging_selected(resp.text, "default"), (
         "a manually-created (no act=add/addgroup) brand-new DNSBL group must default to 'default' too"
@@ -264,7 +260,7 @@ def test_addgroup_ipv4_renders_no_logging_select(webui: WebUI) -> None:
     page (same mechanism, different type) must render NO logging select at all."""
     page = f"{CATEGORY_PAGE}?type=ipv4&act=addgroup&atype=PRI1"
     resp = webui.get(page)
-    result = evaluate_render(page, resp.status_code, resp.text, ("Override Default Schedule",))
+    result = evaluate_render(page, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the IPv4 addgroup page: {result.detail}"
     assert 'name="logging"' not in resp.text, "an IPv4 group must never render the DNSBL-only logging select"
 
@@ -560,24 +556,20 @@ def test_addgroup_form_carries_no_loaded_name_and_its_save_is_accepted(webui: We
     Then:  the loaded name is empty (the row is free), and the group is stored under the name saved
     """
     vm = smoke_vm
-    page = webui.get(_ADDGROUP_DNSBL_PAGE)
-    assert page.ok and not looks_like_login_page(page.text), "addgroup GET failed"
-    fields = scrape_form_fields(page.text)
+    fields = _form(webui, CATEGORY_PAGE, {"type": "dnsbl", "act": "addgroup", "atype": "ADs_Basic"})
     free = _free_rowid(vm, CFG_DNSBL)
     assert fields["rowid"] == str(free), (
         f"before-state: addgroup must target the next free row {free}: {fields['rowid']!r}"
     )
-    loaded = _loaded_name(page.text)
+    loaded = fields["aliasname_loaded"]
     assert loaded == "", f"the addgroup form must carry no loaded name, not the catalog's alias name: {loaded!r}"
 
     name = f"smoke3955add{uuid.uuid4().hex[:8]}"
     with _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
         try:
-            _post_form(
-                webui,
-                _dnsbl_payload(free, name, act="addgroup", atype="ADs_Basic", aliasname_loaded=loaded),
-            )
-            assert helpers.config_get(vm, f"{CFG_DNSBL}/{free}/aliasname") == name, "the addgroup save did not persist"
+            _post(webui, CATEGORY_PAGE, fields | {"aliasname": name, "save": "save"})
+            stored = _stored(vm, f"{CFG_DNSBL}/{free}")
+            assert stored["aliasname"] == name and stored["item"], f"the group was not stored with its feeds: {stored}"
         finally:
             _del_rowid(vm, CFG_DNSBL, free)
 
@@ -597,28 +589,14 @@ def test_catalog_feed_add_form_carries_the_existing_groups_name_and_its_save_is_
         rowid = _free_rowid(vm, CFG_DNSBL)
         try:
             _post_form(webui, _dnsbl_payload(rowid, "ADs_Basic", logging="nxdomain_log"))
-            page = webui.get(_ADD_DNSBL_PAGE)
-            assert page.ok and not looks_like_login_page(page.text), "catalog add GET failed"
-            assert scrape_form_fields(page.text)["rowid"] == str(rowid), (
-                "before-state: the add form edits the stored group"
-            )
-            loaded = _loaded_name(page.text)
+            form = _form(webui, CATEGORY_PAGE, {"type": "dnsbl", "act": "add", "atype": _STEVENBLACK})
+            assert form["rowid"] == str(rowid), "before-state: the add form edits the stored group"
+            loaded = form["aliasname_loaded"]
             assert loaded == "ADs_Basic", f"the add form must carry the stored group's name: {loaded!r}"
 
-            _post_form(
-                webui,
-                _dnsbl_payload(
-                    rowid,
-                    "ADs_Basic",
-                    description="feed added",
-                    logging="nxdomain_log",
-                    act="add",
-                    atype="StevenBlack_ADs",
-                    aliasname_loaded=loaded,
-                ),
-            )
-            assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/description") == "feed added", (
-                "the add save did not persist"
-            )
+            _post(webui, CATEGORY_PAGE, form | {"description": "feed added", "save": "save"})
+            stored = _stored(vm, f"{CFG_DNSBL}/{rowid}")
+            assert stored["description"] == "feed added"
+            assert [entry["feed"] for entry in stored["item"]] == [_STEVENBLACK]
         finally:
             _del_rowid(vm, CFG_DNSBL, rowid)

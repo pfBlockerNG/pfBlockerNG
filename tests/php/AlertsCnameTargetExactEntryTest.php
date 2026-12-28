@@ -7,11 +7,11 @@ use PHPUnit\Framework\TestCase;
 /**
  * Whitelisting a domain from the Alerts tab also whitelists its associated CNAMEs, and each CNAME target is whitelisted
  * as the single name it is: the wildcard option covers the domain the administrator named, never the subdomains of a
- * target the domain's zone owner chose. The same holds for the user's DNSBL Group Custom_Lists: whitelisting removes the
- * named domain (and its www. and wildcard forms) from them, and leaves any Custom_List row for a CNAME target in place.
+ * target the domain's zone owner chose. The same holds for the user's DNSBL Group Custom Sources: whitelisting removes the
+ * named domain (and its www. and wildcard forms) from them, and leaves any Custom Source row for a CNAME target in place.
  *
  * The whitelist block is cut out of the addwhitelistdom handler in two pieces (the CNAME lookup up to the whitelist save,
- * then the Custom_List reconcile) and run with a drill fixture that answers with a fixed CNAME chain.
+ * then the Custom Source reconcile) and run with a drill fixture that answers with a fixed CNAME chain.
  */
 final class AlertsCnameTargetExactEntryTest extends TestCase
 {
@@ -41,7 +41,7 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 	}
 
 	/**
-	 * Whitelist $domain with a drill that answers $targets as its CNAME chain, against one DNSBL Group Custom_List that
+	 * Whitelist $domain with a drill that answers $targets as its CNAME chain, against one DNSBL Group Custom Source that
 	 * holds $custom_rows.
 	 *
 	 * @param list<string> $targets
@@ -62,11 +62,11 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 
 		$source = (string) file_get_contents(self::ALERTS_PHP);
 		$lookup = $this->cut($source, "\t\t\$cname_list = array();", "\t\t\t// Save changes. Exact apex");
-		$reconcile = $this->cut($source, "\t\t\t\$cl_changed = array();", "\n\t\t}\n\n\t\t// Save Domain/CNAME(s) to the TLD Exclusion customlist");
+		$reconcile = $this->cut($source, "\t\t\t\$variants = \$wildcard", "\n\t\t}\n\n\t\t// Save Domain/CNAME(s) to the TLD Exclusion customlist");
 		$function = 'pfb_alerts_test_cname_exact_' . bin2hex(random_bytes(4));
-		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
+		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): string { global \$pfb, \$g; "
 			. '$dnsbl_exclude = FALSE; $descr = \'\'; $dnsbl_changed = FALSE; '
-			. $lookup . $reconcile . ' } return [$whitelist, $clists]; }');
+			. $lookup . $reconcile . ' } return $whitelist; }');
 
 		$GLOBALS['pfb'] = [
 			'extdns'    => '127.0.0.1',
@@ -77,19 +77,13 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 			'errlog'    => "{$this->tmp}/pfblockerng.errlog",
 		];
 		$GLOBALS['g'] = ['tmp_path' => $this->tmp];
-		$GLOBALS['config'] = [];
+		$GLOBALS['config'] = ['installedpackages' => ['pfblockerngfeedsdnsbl' => ['config' => [['id' => 'x', 'name' => 'Mine', 'text' => base64_encode(implode("\r\n", $custom_rows))]]],
+			'pfblockernggroupsdnsbl' => ['config' => [['aliasname' => 'Mine', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'x']]]]]]];
 
-		$data = [];
-		foreach ($custom_rows as $row) {
-			$data[$row] = "{$row}\r\n";
-		}
-		$clists = ['dnsblwhitelist' => ['data' => []], 'dnsbl' => [
-			'DNSBL_Mine' => ['data' => $data, 'base64' => '', 'base64_idx' => 0],
-			'options'    => ['DNSBL_Mine'],
-		]];
+		$clists = ['dnsblwhitelist' => ['data' => []], 'dnsbl' => pfb_custom_sources('dnsbl')];
 
-		[$whitelist, $clists] = $function($domain, $wildcard, $clists);
-		return ['whitelist' => $whitelist, 'custom' => array_keys($clists['dnsbl']['DNSBL_Mine']['data'])];
+		$whitelist = $function($domain, $wildcard, $clists);
+		return ['whitelist' => $whitelist, 'custom' => array_keys(pfb_custom_sources('dnsbl')['DNSBL_Mine']['data'])];
 	}
 
 	private function cut(string $source, string $from, string $to): string
@@ -123,9 +117,9 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 	}
 
 	/**
-	 * Given  a DNSBL Group Custom_List that blocks x.example.com, its www. form, and the CNAME target edge.example.net
+	 * Given  a DNSBL Group Custom Source that blocks x.example.com, its www. form, and the CNAME target edge.example.net
 	 * When   x.example.com is whitelisted (exact form)
-	 * Then   the named domain's rows leave the Custom_List and the CNAME target's row stays
+	 * Then   the named domain's rows leave the Custom Source and the CNAME target's row stays
 	 */
 	public function testTheCustomListKeepsACnameTargetTheAdministratorDidNotName(): void
 	{
@@ -136,9 +130,9 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 	}
 
 	/**
-	 * Given  a DNSBL Group Custom_List that blocks the wildcard and exact forms of x.example.com and of its CNAME target
+	 * Given  a DNSBL Group Custom Source that blocks the wildcard and exact forms of x.example.com and of its CNAME target
 	 * When   x.example.com is whitelisted with the wildcard option
-	 * Then   only x.example.com's forms leave the Custom_List; both forms of the CNAME target stay
+	 * Then   only x.example.com's forms leave the Custom Source; both forms of the CNAME target stay
 	 */
 	public function testAWildcardWhitelistStripsOnlyTheNamedDomainFromTheCustomList(): void
 	{
@@ -146,5 +140,13 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 			['.x.example.com', 'x.example.com', '.edge.example.net', 'edge.example.net']);
 
 		$this->assertSame(['.edge.example.net', 'edge.example.net'], $run['custom']);
+	}
+
+	/** issue #6119: only the wildcard option takes the lines out that block the subdomains too; an exact whitelist entry does not cover those. */
+	public function testAnExactWhitelistLeavesTheSubdomainsBlocked(): void
+	{
+		$rows = ['.x.example.com', 'x.example.com^', 'x.example.com'];
+		$this->assertSame(['.x.example.com', 'x.example.com^'], $this->whitelist('x.example.com', FALSE, [], $rows)['custom']);
+		$this->assertSame([], $this->whitelist('x.example.com', TRUE, [], $rows)['custom']);
 	}
 }

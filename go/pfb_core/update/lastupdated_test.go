@@ -35,19 +35,18 @@ func TestTheUpdateLogListsWhenEachEnabledFeedLastHadNewContent(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil { // G downloads once; from then on every run holds it
 		t.Fatal(err)
 	}
-	orig, dnsbl := filepath.Join(fx.db, "original"), filepath.Join(fx.db, "dnsbl")
 	const t0, t1, t2, t3, lastMod, dnsblLastMod = 500_000_000, 1_000_000_000, 2_000_000_000, 1_500_000_000, 1_900_000_000,
 		1_400_000_000
 	secs := func(n int64) string { return strconv.FormatInt(n, 10) }
-	touch(t, filepath.Join(orig, "A_v4.orig.changed"), secs(t2))
-	touch(t, filepath.Join(orig, "A_v4.orig.lastmod"), secs(lastMod))
-	touch(t, filepath.Join(orig, "B_v4.orig.changed"), secs(t1)+" since")
-	touch(t, filepath.Join(orig, "G_v4.orig.changed"), "-5")
-	if err := os.Chtimes(filepath.Join(orig, "G_v4.orig"), time.Unix(t0, 0), time.Unix(t0, 0)); err != nil {
+	touch(t, fx.file("original", "A_v4.orig.changed"), secs(t2))
+	touch(t, fx.file("original", "A_v4.orig.lastmod"), secs(lastMod))
+	touch(t, fx.file("original", "B_v4.orig.changed"), secs(t1)+" since")
+	touch(t, fx.file("original", "G_v4.orig.changed"), "-5")
+	if err := os.Chtimes(fx.file("original", "G_v4.orig"), time.Unix(t0, 0), time.Unix(t0, 0)); err != nil {
 		t.Fatal(err)
 	}
-	touch(t, filepath.Join(dnsbl, "D.orig.changed"), secs(t3))
-	touch(t, filepath.Join(dnsbl, "D.orig.lastmod"), secs(dnsblLastMod))
+	touch(t, fx.file("dnsbl", "D.orig.changed"), secs(t3))
+	touch(t, fx.file("dnsbl", "D.orig.lastmod"), secs(dnsblLastMod))
 	loop := fx.loop()
 	loop.Zoneinfo = "/usr/share/zoneinfo/Pacific/Kiritimati"
 	data, err := os.ReadFile(loop.Zoneinfo)
@@ -91,7 +90,7 @@ func TestTheUpdateLogListsWhenEachEnabledFeedLastHadNewContent(t *testing.T) {
 				at(dnsblLastMod))
 		}
 	}
-	if _, err := os.Stat(filepath.Join(orig, "E_v4.orig.changed")); err == nil {
+	if _, err := os.Stat(fx.file("original", "E_v4.orig.changed")); err == nil {
 		t.Errorf("E, whose download failed, has a stamp")
 	}
 }

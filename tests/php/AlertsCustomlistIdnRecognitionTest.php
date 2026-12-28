@@ -127,7 +127,9 @@ final class AlertsCustomlistIdnRecognitionTest extends TestCase
 	public function testGroupCustomlistRowKeyedByPunycodeNotUnicode(): void
 	{
 		self::underCLocale(function (): void {
-			$data = pfb_test_alerts_decode_group_customlist('dnsbl', 'DNSBL_TestGroup', self::enc('bücher.de'));
+			$GLOBALS['config']['installedpackages'] = ['pfblockerngfeedsdnsbl' => ['config' => [['id' => 'x', 'name' => 'Mine', 'text' => self::enc('bücher.de')]]],
+				'pfblockernggroupsdnsbl' => ['config' => [['aliasname' => 'TestGroup', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'x']]]]]];
+			$data = pfb_custom_sources('dnsbl')['DNSBL_TestGroup']['data'];
 
 			$this->assertArrayHasKey('xn--bcher-kva.de', $data, 'expected the punycode key the DNSBL feed pipeline/log carry');
 			$this->assertArrayNotHasKey('bücher.de', $data, 'a raw-Unicode key can never match a punycode-derived $domain');

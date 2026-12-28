@@ -243,8 +243,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 
 	removed, err := s.cleanup(feeds, feedset.Read(in.Settings, "").Held)
 	for _, name := range removed {
-		out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + name, Stage: "parse", Code: "feed_files_removed",
-			Message: "no configured feed names it, so its files are removed (a row the settings do not project counts as removed)"})
+		fmt.Fprintf(cmp.Or(s.Log, io.Discard), "\n[ DNSBL ] %s: no feed that is on has this ID, its files are removed\n", name)
 	}
 	if err != nil {
 		return out, err
@@ -478,8 +477,6 @@ func sharedDNSBLFeeds(settings map[string]map[string]any, policy map[string]map[
 // cleanup is today's removed-list cleanup of the DNSBL feed folder: every file of a feed whose parsed rows are there and
 // that is no configured feed now is removed, the parsed rows last, so a failed removal leaves the feed for the next Update
 // to find; the names of the feeds removed whole are returned. Its resource left the store with the publication.
-// Departure: a stored row the settings do not project (a header repeated in an earlier group, a hidden group) is still
-// configured today and keeps its files; Core cannot see it, so it counts as removed, and the caller raises an issue for it.
 // The files of the feeds held stay too.
 func (s DNSBLSet) cleanup(feeds []dnsblSource, held []*feedset.List) ([]string, error) {
 	parsed, err := filepath.Glob(filepath.Join(s.FeedDir, "*.parsed.ndjson"))
@@ -634,7 +631,7 @@ func (s DNSBLSet) writeDNSBLIP(lists []dnsblipList) ([]GeoSet, error) {
 	return sets, nil
 }
 
-// mechanismFlag is pfb_dnsbl_mechanism_flag(): a DNSBL logging mechanism as the manifest's log flag.
+// mechanismFlag is a DNSBL logging mechanism as the manifest's log flag.
 func mechanismFlag(mechanism string) string {
 	if flag, ok := map[string]string{"disabled": "2", "nxdomain_log": "3", "nxdomain": "4", "nodata_log": "5", "nodata": "6"}[mechanism]; ok {
 		return flag
@@ -660,7 +657,7 @@ func settingItems(v any, key string) []string {
 func regexCapMessage(over decider.RegexFeedRefusal) string {
 	list := "its download"
 	if over.Custom {
-		list = "the custom list"
+		list = "the Custom Source"
 	}
 	if over.Rules > regexrules.REGEX_FEED_MAX_RULES {
 		return fmt.Sprintf("its staged list holds %d regex rules, over the cap of %d per feed: none of its regex rules is "+
