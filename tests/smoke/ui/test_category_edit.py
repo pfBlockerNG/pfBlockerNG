@@ -940,7 +940,7 @@ def test_same_header_with_a_different_source_is_refused(webui: WebUI, smoke_vm: 
     root, make = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
     owner, other = f"smokehd{gtype}", f"smokhd2{gtype}"
     header, held = "smokehdr", "smokefree"
-    same, other_url = "https://feeds.example/same.txt", "https://feeds.example/other.txt"
+    same, other_url = "http://192.0.2.1/same.txt", "http://192.0.2.1/other.txt"
     first = _free_rowid(vm, root)
     second = first + 1
     try:
