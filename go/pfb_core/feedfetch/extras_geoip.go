@@ -373,6 +373,7 @@ func maxMindMembers(dir string, err error) error {
 func (s ExtrasSettings) RemoveFormerCountrySource(share string) {
 	if !s.countryRow().ipinfo() {
 		os.Remove(filepath.Join(share, "ipinfo_lite.mmdb"))
+		os.Remove(filepath.Join(share, "ipinfo_lite.mmdb.raw")) // of a download that was killed
 		return
 	}
 	removeArchive(share, "GeoLite2-Country.tar.gz", func(name string) bool { return slices.Contains(countryMembers, name) })
