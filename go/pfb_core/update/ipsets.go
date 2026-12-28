@@ -22,6 +22,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
@@ -60,7 +61,7 @@ type IPInput struct {
 	DNSBLIP []GeoSet
 	// DNSBLIPOnly is a dnsbl Update's (issue #4564), which supplies no GeoSets: DNSBLIP's sets alone are built, published or
 	// removed, and DNSBLIP's lists alone are written or pruned. No IP feed's list is read and the pipeline's state is neither
-	// resumed nor saved, so the sets are suppressed (with a deny action) but deduplicated against no other list: no other set
+	// resumed nor saved, so the sets lose what the Exempt groups hold (with a deny action) but are deduplicated against no other list: no other set
 	// is applied with them.
 	DNSBLIPOnly bool
 	// Holes are the live temporary IP unlocks (issues #1508, #4716): each Deny set, and the set of the table one names, is
@@ -93,7 +94,7 @@ type ipList struct {
 	country         bool // a GeoIP row
 }
 
-// kind is how De-Duplication, Reputation and Suppression treat the list.
+// kind is how De-Duplication, Reputation and the Exempt groups treat the list.
 func (l ipList) kind() ipset.Kind {
 	switch {
 	case l.resolved:
@@ -155,10 +156,18 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, fmt.Errorf("the IP sets need every folder given as an absolute path, not %q", dir)
 		}
 	}
-	policy, ingest := in.Settings["policy/ip"], in.Settings["ingest"]
+	policy := in.Settings["policy/ip"]
 	cfg := ipset.PipelineConfig{Settings: reputationSettings(policy)}
-	cfg.Dup, cfg.Agg, cfg.Supp, cfg.Geo = flag(policy, "dedup"), flag(policy, "aggregate"), flag(ingest, "suppression"), s.Geo
-	cfg.SuppV4, cfg.SuppV6 = holes(policy["suppressionV4"]), holes(policy["suppressionV6"])
+	cfg.Dup, cfg.Agg, cfg.Geo = flag(policy, "dedup"), flag(policy, "aggregate"), s.Geo
+	for family, holes := range map[string]**string{"ipv4": &cfg.SuppV4, "ipv6": &cfg.SuppV6} {
+		text, err := exemptions(in.Settings, family, s.FeedDirs[family])
+		if err != nil {
+			return out, err
+		}
+		if text != "" {
+			*holes = &text
+		}
+	}
 
 	groups, err := s.groups(in, cfg.Agg, &out)
 	if err != nil {
@@ -228,7 +237,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 	}
 
-	// Each set's lists as they stand after the recompute and the suppression.
+	// Each set's lists as they stand after the recompute and the Exempt groups.
 	final := map[string]map[string]string{} // class: list name: text
 	for _, c := range classes {
 		final[c] = map[string]string{}
@@ -479,7 +488,7 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 
 // withoutRefused is a list's text without the rows whose network the address guard refuses, and those rows, which the publication
 // reports. Read with the others, one would stand in for real rows in De-Duplication, take those it merges with along when it is
-// refused, and come out of Suppression in pieces that are published (issue #5132).
+// refused, and come out of what an Exempt group opens in pieces that are published (issue #5132).
 func withoutRefused(text, family string) (string, []string) {
 	var refused []string
 	for line := range strings.Lines(text) {
@@ -515,8 +524,8 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 		}
 		g := ipGroup{group: group.Name, family: family, class: group.ListClass, action: group.Action, keepsStates: group.KeepsStates}
 		limit := cidrLimit(settings["ingest"], family)
-		if group.SuppressionCIDR > 0 && flag(settings["ingest"], "suppression") {
-			limit = group.SuppressionCIDR
+		if group.CIDRLimit > 0 && flag(settings["ingest"], "reservedFilter") {
+			limit = group.CIDRLimit
 		}
 		var typed []ipList
 		for _, u := range group.Uses {
@@ -715,16 +724,16 @@ func (s IPSets) saveState(st ipState) error {
 }
 
 // writeList replaces path with text by a rename, unless it holds text already.
-// cidrLimit is the Suppression CIDR Limit of a family, 0 for none.
+// cidrLimit is the CIDR limit of a family, 0 for none.
 func cidrLimit(ingest map[string]any, family string) int {
-	if !flag(ingest, "suppression") {
+	if !flag(ingest, "reservedFilter") {
 		return 0
 	}
-	return num(ingest, map[string]string{"ipv4": "suppressionCidrV4", "ipv6": "suppressionCidrV6"}[family])
+	return num(ingest, map[string]string{"ipv4": "cidrLimitV4", "ipv6": "cidrLimitV6"}[family])
 }
 
 // cidrLimited is a list with a CIDR limit applied: a range wider than the limit becomes its bare address (issue #3413). The parse that
-// wrote the list ran the rest of what Suppression asks for.
+// wrote the list left out the private and reserved addresses.
 func cidrLimited(text string, limit int) string {
 	if limit <= 0 {
 		return text
@@ -918,16 +927,28 @@ func readList(path string) (string, error) {
 	return string(b), nil
 }
 
-// holes is a suppression list of the policy as the list file today's pass writes; nil for an empty list.
-func holes(v any) *string {
-	var text string
-	for _, r := range rows(v) {
-		text += str(r, "cidr") + "\n"
+// exemptions are the networks that the Exempt groups of family take out of the Deny lists (issue #6162), one with its prefix length on each
+// line: what is on in those groups, as it was parsed into dir. A network outside the size limits, which a download can have, is skipped.
+func exemptions(all map[string]map[string]any, family, dir string) (string, error) {
+	lowest, _ := settings.ExemptBits(family)
+	var out strings.Builder
+	for _, g := range feedset.Read(all, "").Groups {
+		if g.Kind != family || g.Action != "Exempt" {
+			continue
+		}
+		for _, u := range g.Uses {
+			text, err := readList(filepath.Join(dir, u.List.Stem+".parsed.ip"))
+			if err != nil {
+				return "", err
+			}
+			for row := range strings.Lines(text) {
+				if p, err := apply.Network(strings.TrimSpace(row), family); err == nil && p.Bits() >= lowest {
+					out.WriteString(p.String() + "\n")
+				}
+			}
+		}
 	}
-	if text == "" {
-		return nil
-	}
-	return &text
+	return out.String(), nil
 }
 
 func digestOf(text string) string {

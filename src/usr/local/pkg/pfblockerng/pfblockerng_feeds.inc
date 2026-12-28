@@ -900,7 +900,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 		$taken[$name] = TRUE;
 		$group = ['name' => $name, 'action' => pfb_group_action_valid($stored['action'] ?? NULL, $gtype) ? $stored['action'] : 'Disabled'];
 		if ($gtype === 'ipv4') {
-			$group['suppressionCidr'] = pfb_core_schedule_token($stored['suppression_cidr'] ?? NULL, 0, 32, 0);
+			$group['cidrLimit'] = pfb_core_schedule_token($stored['suppression_cidr'] ?? NULL, 0, 32, 0);
 		}
 		if ($gtype !== 'dnsbl') {
 			$group['listClass'] = pfb_core_list_class($group['action'], $stored);
@@ -920,7 +920,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 }
 
 /**
- * The stored groups of $gtype (`ipv4` or `ipv6`) that have an alias, as Core makes a set of them: on, with an entry that is on. Each by its
+ * The stored groups of $gtype (`ipv4` or `ipv6`) that have an alias, as Core makes a set of them: on, with an entry that is on, and not Exempt. Each by its
  * place, without its description and its entries, with `lists`, the names of the lists that it uses. The groups of an Update's start
  * (pfb_update_settings_with()) are these already.
  *
@@ -937,7 +937,7 @@ function pfb_ip_alias_groups(string $gtype, ?callable $interfaces = NULL): array
 	$names = array_column($feeds, 'name', 'id');
 	$found = [];
 	foreach ($groups as $n => $group) {
-		$on = $group['action'] === 'Disabled' ? [] : array_filter($group['entries'], static fn(array $entry): bool => $entry['enabled']);
+		$on = in_array($group['action'], ['Disabled', 'Exempt'], TRUE) ? [] : array_filter($group['entries'], static fn(array $entry): bool => $entry['enabled']);
 		if ($on !== []) {
 			$found[$n] = array_diff_key($stored[$n], ['description' => 0, 'item' => 0])
 				+ ['lists' => array_values(array_map(static fn(array $entry): string => $names[$entry['ref']] ?? $entry['name'], $on))];
@@ -982,7 +982,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
 		'action'  => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'entries' => $list,
-	] + ($gtype === 'ipv4' ? ['suppressionCidr' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
+	] + ($gtype === 'ipv4' ? ['cidrLimit' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
 		// Derived from the stored keys that the Outpost owns (pfb_core_list_class()): checked and never stored
 		+ ($gtype === 'dnsbl' ? [] : ['listClass' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_LIST_CLASSES, TRUE) ? NULL : 'not a valid value']);
 	foreach ($value['groups'] as $i => $group) {
@@ -1055,7 +1055,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 	$merged_groups = pfb_core_merge_keyed($groups, $now['groups'], $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now): array {
 		$was = $n === NULL ? ['entries' => []] : $now['groups'][$n];
 		$stored = pfb_shared_cells_patch($n === NULL ? [] : $groups[$n], $was, $group, ['name' => ['aliasname', $group['name']], 'action' => ['action', $group['action']],
-			'suppressionCidr' => ['suppression_cidr', ($group['suppressionCidr'] ?? 0) === 0 ? 'Disabled' : (string) $group['suppressionCidr']]]);
+			'cidrLimit' => ['suppression_cidr', ($group['cidrLimit'] ?? 0) === 0 ? 'Disabled' : (string) $group['cidrLimit']]]);
 		$items = is_array($stored['item'] ?? NULL) ? $stored['item'] : [];
 		$keyed = array_map(static fn(mixed $item): mixed => is_array($item) ? ['ref' => pfb_entry_ref($item)] + $item : $item, $items);
 		$merged = pfb_core_merge_keyed($keyed, $was['entries'], $group['entries'], 'ref', 'ref', static function (?int $i, array $entry) use ($items, $was): array {

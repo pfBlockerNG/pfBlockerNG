@@ -13,14 +13,11 @@ use PHPUnit\Framework\TestCase;
  *   - only the key of a field whose native value differs from what the read gives is written, in the one write_config();
  *     an unchanged write is a no-op, and a value the read normalizes (a limit of abc reads 0) stays until Core changes it;
  *   - a limit of 0 and a blacklist action of none store an empty value;
- *   - a suppression list that changes its entries keeps the lines it does not own (comments, blank lines, invalid lines) and the
- *     comments of the entries that stay, drops the lines of the entries that went, and appends each new entry; a reorder alone writes nothing;
  *   - a malformed projection is invalid_argument naming policy/ip.<field>, changing nothing.
  */
 #[CoversFunction('pfb_core_settings_backend')]
 #[CoversFunction('pfb_core_table_faults')]
 #[CoversFunction('pfb_core_table_merge')]
-#[CoversFunction('pfb_core_table_text_rewrite')]
 final class CoreSettingsPolicyIpBackendTest extends TestCase
 {
 	use ConfigXmlDiskTrait;
@@ -28,7 +25,6 @@ final class CoreSettingsPolicyIpBackendTest extends TestCase
 	private const IP = 'installedpackages/pfblockerngipsettings/config/0';
 	private const REP = 'installedpackages/pfblockerngreputation/config/0';
 	private const MESSAGE = '[pfBlockerNG] pfBlockerNG Core saved the settings';
-	private const V4_TEXT = "10.0.0.0/8 # lan\n# keep me\nbogus-line\n192.168.0.0/16\n\n172.16.0.0/12 # old\n";
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -64,8 +60,7 @@ final class CoreSettingsPolicyIpBackendTest extends TestCase
 	private function arrange(array $over = []): void
 	{
 		$sections = $over + [
-			self::IP  => ['enable_dup' => 'on', 'enable_agg' => '', 'v4suppression' => base64_encode(self::V4_TEXT), 'v6suppression' => base64_encode("2001:db8::/32 # lab\n"),
-				'inbound_deny_action' => 'block'],
+			self::IP  => ['enable_dup' => 'on', 'enable_agg' => '', 'inbound_deny_action' => 'block'],
 			self::REP => ['enable_rep' => '', 'enable_pdup' => 'on', 'enable_dedup' => '', 'p24_max_var' => '10', 'p24_pmax_var' => '', 'p24_dmax_var' => 'abc',
 				'ccwhite' => 'match', 'ccblack' => 'block', 'ccexclude' => 'US,DE', 'etblock' => 'ET_Cnc', 'etmatch' => '', 'et_update' => 'on'],
 		];
@@ -163,8 +158,6 @@ final class CoreSettingsPolicyIpBackendTest extends TestCase
 			'countries emptied'               => ['countryWhitelist', [], [$rep . 'ccexclude' => ['US,DE', '']]],
 			'ET block added'                  => ['etBlock', [['category' => 'ET_Cnc'], ['category' => 'ET_Spam']], [$rep . 'etblock' => ['ET_Cnc', 'ET_Cnc,ET_Spam']]],
 			'ET match from empty'             => ['etMatch', [['category' => 'ET_Bot']], [$rep . 'etmatch' => ['', 'ET_Bot']]],
-			'IPv6 entry added'                => ['suppressionV6', [['cidr' => '2001:db8::/32'], ['cidr' => 'fd00::/32']],
-				[$ip . 'v6suppression' => [base64_encode("2001:db8::/32 # lab\n"), base64_encode("2001:db8::/32 # lab\nfd00::/32")]]],
 		];
 	}
 
@@ -206,47 +199,6 @@ final class CoreSettingsPolicyIpBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'values read as their defaults and written back as they were read');
 	}
 
-	public function testASuppressionListKeepsItsCommentsAndInvalidLinesDropsTheEntriesThatWentAndAppendsTheNewOnes(): void
-	{
-		$before = $GLOBALS['config'];
-		$revision = $this->read()['revision'];
-		$this->assertSame([['cidr' => '10.0.0.0/8'], ['cidr' => '192.168.0.0/16'], ['cidr' => '172.16.0.0/12']], $this->read()['settings']['policy/ip']['suppressionV4'], 'before-state');
-
-		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['suppressionV4'] = [['cidr' => '192.168.0.0/16'], ['cidr' => '10.0.0.0/8'], ['cidr' => '172.31.0.0/16']];
-			return $policy;
-		});
-
-		$text = "10.0.0.0/8 # lan\n# keep me\nbogus-line\n192.168.0.0/16\n\n172.31.0.0/16";
-		$this->assertWrittenOnly([self::IP . '/v4suppression' => [base64_encode(self::V4_TEXT), base64_encode($text)]], $before, $reply, $revision);
-		$this->assertSame($text, base64_decode(config_get_path(self::IP . '/v4suppression')), 'the stored text');
-	}
-
-	public function testASuppressionListEmptiedKeepsOnlyTheLinesThatHoldNoEntry(): void
-	{
-		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['suppressionV4'] = [];
-			return $policy;
-		});
-
-		$this->assertSame("# keep me\nbogus-line\n", base64_decode(config_get_path(self::IP . '/v4suppression')), 'the stored text');
-		$this->assertSame([], $this->read()['settings']['policy/ip']['suppressionV4']);
-		$this->assertArrayHasKey('revision', $reply);
-	}
-
-	public function testAReorderedSuppressionListWritesNothing(): void
-	{
-		$before = $GLOBALS['config'];
-
-		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['suppressionV4'] = array_reverse($policy['suppressionV4']);
-			return $policy;
-		});
-
-		$this->assertSame(['version' => 1, 'revision' => $this->read()['revision']], $reply);
-		$this->assertNothingWritten($before, 'a reorder of a text area list');
-	}
-
 	public function testOneWriteCarriesADnsChangeAndAPolicyChange(): void
 	{
 		$read = $this->read();
@@ -275,7 +227,7 @@ final class CoreSettingsPolicyIpBackendTest extends TestCase
 			'a list that is a string' => [static fn(array $p): array => ['etBlock' => 'ET_Spam'] + $p, 'policy/ip.etBlock', 'not a list'],
 			'an item that is a string' => [static fn(array $p): array => ['etBlock' => ['ET_Spam']] + $p, 'policy/ip.etBlock[0]', 'not an object'],
 			'an invalid item'       => [static fn(array $p): array => ['countryWhitelist' => [['code' => 'usa']]] + $p, 'policy/ip.countryWhitelist[0].code', 'not a valid value'],
-			'a repeated item'       => [static fn(array $p): array => ['suppressionV6' => [['cidr' => 'fd00::/32'], ['cidr' => 'fd00::/32']]] + $p, 'policy/ip.suppressionV6[1].cidr', "repeats an earlier item's"],
+			'a repeated item'       => [static fn(array $p): array => ['etMatch' => [['category' => 'ET_Bot'], ['category' => 'ET_Bot']]] + $p, 'policy/ip.etMatch[1].category', "repeats an earlier item's"],
 			'an item with a field the list lacks' => [static fn(array $p): array => ['etMatch' => [['category' => 'ET_Bot', 'x' => 1]]] + $p, 'policy/ip.etMatch[0].x', 'no such field'],
 			'a projection that is no object' => [static fn(array $p): array => ['x'], 'policy/ip', 'not an object'],
 		];

@@ -11,7 +11,7 @@ func TestSavingPolicyIpStoresAnEditAndReadsItBack(t *testing.T) {
 	st, _ := initialized(t)
 
 	res, err := st.Save(t.Context(), changes(t, `{"policy/ip": {"dedup": true, "maxLimit": 25, "countryBlacklistAction": "block",
-		"countryWhitelist": [{"code": "US"}, {"code": "DE"}], "suppressionV6": [{"cidr": "2001:db8::/32"}]}}`))
+		"countryWhitelist": [{"code": "US"}, {"code": "DE"}], "etBlock": [{"category": "ET_Cnc"}]}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -21,18 +21,16 @@ func TestSavingPolicyIpStoresAnEditAndReadsItBack(t *testing.T) {
 	}
 	got := projection(t, get(t, st, "policy/ip"), "policy/ip").Value
 	if got["dedup"] != true || got["maxLimit"] != int64(25) || got["countryBlacklistAction"] != "block" || got["aggregate"] != false ||
-		jsonOf(t, got["countryWhitelist"]) != `[{"code":"US"},{"code":"DE"}]` || jsonOf(t, got["suppressionV6"]) != `[{"cidr":"2001:db8::/32"}]` {
+		jsonOf(t, got["countryWhitelist"]) != `[{"code":"US"},{"code":"DE"}]` || jsonOf(t, got["etBlock"]) != `[{"category":"ET_Cnc"}]` {
 		t.Errorf("policy/ip after Save = %s, want the edit over the defaults", jsonOf(t, got))
 	}
 }
 
 func TestSavingPolicyIpRefusesAHostileValueNamingItsFieldAndKeepsTheStoredValues(t *testing.T) {
 	for name, tc := range map[string]struct{ change, field string }{
-		"a limit above the range":       {`{"policy/ip": {"dMaxLimit": 51}}`, "policy/ip.dMaxLimit"},
-		"a country in lower case":       {`{"policy/ip": {"countryWhitelist": [{"code": "us"}]}}`, "policy/ip.countryWhitelist[0].code"},
-		"an IPv6 CIDR in the IPv4 list": {`{"policy/ip": {"suppressionV4": [{"cidr": "2001:db8::/32"}]}}`, "policy/ip.suppressionV4[0].cidr"},
-		"an IPv4 mask below /8":         {`{"policy/ip": {"suppressionV4": [{"cidr": "10.0.0.0/7"}]}}`, "policy/ip.suppressionV4[0].cidr"},
-		"an action off its tokens":      {`{"policy/ip": {"countryWhitelistAction": "none"}}`, "policy/ip.countryWhitelistAction"},
+		"a limit above the range":  {`{"policy/ip": {"dMaxLimit": 51}}`, "policy/ip.dMaxLimit"},
+		"a country in lower case":  {`{"policy/ip": {"countryWhitelist": [{"code": "us"}]}}`, "policy/ip.countryWhitelist[0].code"},
+		"an action off its tokens": {`{"policy/ip": {"countryWhitelistAction": "none"}}`, "policy/ip.countryWhitelistAction"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st, _ := initialized(t)

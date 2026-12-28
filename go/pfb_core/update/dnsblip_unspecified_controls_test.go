@@ -25,7 +25,7 @@ func TestTheUnspecifiedFilterLeavesOtherFeedsAndClampedRangesRefused(t *testing.
 	list := filepath.Join(filepath.Dir(s.StateDir), "DNSBLIP_v6.txt")
 	touch(t, list, "::/8\n::1\n")
 	settings := ipSettings(nil, []any{group("V", "Deny_Both", "deny", "V")})
-	settings["ingest"]["suppressionCidrV6"] = int64(48)
+	settings["ingest"]["cidrLimitV6"] = int64(48)
 	out := build(t, s, IPInput{Settings: settings, DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v6", Group: "DNSBLIP", Family: "ipv6",
 		Action: "Deny_Both", ListClass: "deny", Path: list}}})
 

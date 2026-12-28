@@ -161,7 +161,7 @@ func (r *run) sink() feedparse.Sink {
 }
 
 // ipConfig is how the parser reads l. The CIDR limit is a step of each group after it. A typed list keeps what the user typed, also the
-// private and reserved addresses that Suppression takes from any other.
+// private and reserved addresses that the filter takes from any other.
 func (s *Stage) ipConfig(l *feedset.List) feedparse.IPConfig {
 	read := feedparse.IPParseType(l.Format, l.Source)
 	if l.Origin != feedset.Download {
@@ -235,7 +235,7 @@ func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feed
 	return result
 }
 
-// parseNames parses a typed list that has domain names while Suppression is on: it takes the private and reserved addresses that a name
+// parseNames parses a typed list that has domain names while the filter for private and reserved addresses is on: it takes the private and reserved addresses that a name
 // resolved to, and keeps those that the user typed.
 func (r *run) parseNames(content io.Reader, cfg feedparse.IPConfig, out io.Writer) (feedparse.IPFeed, error) {
 	text, err := io.ReadAll(content)

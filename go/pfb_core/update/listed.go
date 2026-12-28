@@ -21,10 +21,10 @@ import (
 
 // What a set says of an address (SetEntry.State).
 const (
-	SetHeld       = "held"
-	SetUnlocked   = "unlocked"   // a temporary unlock took the address out of it, until Expires
-	SetSuppressed = "suppressed" // a feed of it lists the address, and Suppression keeps it out
-	SetUnknown    = "unknown"    // Core cannot tell; Reason says why
+	SetHeld     = "held"
+	SetUnlocked = "unlocked" // a temporary unlock took the address out of it, until Expires
+	SetExempt   = "exempt"   // a feed of it lists the address, and an Exempt group keeps it out
+	SetUnknown  = "unknown"  // Core cannot tell; Reason says why
 )
 
 // Why Core cannot tell what a set holds.
@@ -187,30 +187,27 @@ func ListKind(settings map[string]map[string]any) func(name string) string {
 	}
 }
 
-// SuppressedList is a list that has an address which Suppression keeps out of the set of Table.
-type SuppressedList struct {
+// ExemptList is a list that has an address which an Exempt group keeps out of the set of Table.
+type ExemptList struct {
 	Table, Class, Action string
 	Direction            []string
 	List, Entry          string
 }
 
-// SuppressedLists are the lists of tables, as they were parsed into feedDir, that have each of addrs in spite of Suppression, by the
-// settings. A set can hold such an address all the same: Suppression counts from the next Update on.
-func SuppressedLists(ctx context.Context, settings map[string]map[string]any, feedDir string, tables map[string]bool, addrs []netip.Addr) (map[netip.Addr][]SuppressedList, error) {
-	if !flag(settings["ingest"], "suppression") {
-		return nil, nil
-	}
-	found := map[netip.Addr][]SuppressedList{}
-	for family, field := range map[string]string{"ipv4": "suppressionV4", "ipv6": "suppressionV6"} {
-		text := holes(settings["policy/ip"][field])
-		if text == nil {
-			continue
-		}
-		suppressed, err := heldBy(strings.NewReader(*text), family, addrs)
+// ExemptLists are the lists of tables, as they were parsed into feedDir, that have each of addrs in spite of the Exempt groups, by the
+// settings. A set can hold such an address all the same: an Exempt group counts from the next Update on.
+func ExemptLists(ctx context.Context, settings map[string]map[string]any, feedDir string, tables map[string]bool, addrs []netip.Addr) (map[netip.Addr][]ExemptList, error) {
+	found := map[netip.Addr][]ExemptList{}
+	for _, family := range []string{"ipv4", "ipv6"} {
+		text, err := exemptions(settings, family, feedDir)
 		if err != nil {
 			return nil, err
 		}
-		if len(suppressed) == 0 {
+		exempt, err := heldBy(strings.NewReader(text), family, addrs)
+		if err != nil {
+			return nil, err
+		}
+		if len(exempt) == 0 {
 			continue
 		}
 		for _, g := range configuredGroups(settings, family) {
@@ -219,7 +216,7 @@ func SuppressedLists(ctx context.Context, settings map[string]map[string]any, fe
 				continue
 			}
 			for _, l := range g.lists {
-				if l.kind() == ipset.TypedCustom { // Suppression leaves what the administrator typed
+				if l.kind() == ipset.TypedCustom { // an Exempt group leaves what the administrator typed
 					continue
 				}
 				if err := ctx.Err(); err != nil {
@@ -229,13 +226,13 @@ func SuppressedLists(ctx context.Context, settings map[string]map[string]any, fe
 				if err != nil {
 					return nil, err
 				}
-				rows, err := heldBy(strings.NewReader(cidrLimited(text, l.cidr)), family, slices.Collect(maps.Keys(suppressed)))
+				rows, err := heldBy(strings.NewReader(cidrLimited(text, l.cidr)), family, slices.Collect(maps.Keys(exempt)))
 				if err != nil {
 					return nil, err
 				}
 				action, direction := actionOf(g.action)
 				for a, row := range rows {
-					found[a] = append(found[a], SuppressedList{table, g.class, action, direction, feedName(l.name), apply.Spell(row)})
+					found[a] = append(found[a], ExemptList{table, g.class, action, direction, feedName(l.name), apply.Spell(row)})
 				}
 			}
 		}

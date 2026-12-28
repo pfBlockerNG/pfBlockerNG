@@ -95,32 +95,32 @@ func (fx *loopFixture) groupOf(t *testing.T, id, name string) map[string]any {
 	return nil
 }
 
-// While Suppression is off the sets hold the addresses of the suppression lists too, so those end their connections.
-func TestTheSuppressionListsExemptOnlyWhileSuppressionIsOn(t *testing.T) {
+// The addresses of the Exempt groups end no connection, whatever the filter for private and reserved addresses is (issue #6162).
+func TestTheExemptGroupsEndNoConnection(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		fx := newLoopFixture(t)
 		fx.everySetKind(t)
-		fx.settings["ingest"]["suppression"] = on
-		fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "93.184.216.0/24"}}
-		fx.settings["policy/ip"]["suppressionV6"] = []any{map[string]any{"cidr": "2606:4700:8::/48"}}
+		fx.settings["ingest"]["reservedFilter"] = on
+		fx.exempt("feeds/ipv4", "93.184.216.0/24")
+		fx.exempt("feeds/ipv6", "2606:4700:8::/48")
 		k := fx.killStates(t)
 		if _, err := fx.run(t, manual()); err != nil {
 			t.Fatal(err)
 		}
 		got := k.sent("exempt")
 		if len(got) != 1 || !slices.Contains(got[0], "10.0.0.0/8") {
-			t.Fatalf("Suppression %v: exempt = %q, want one request with the private ranges", on, got)
+			t.Fatalf("filter %v: exempt = %q, want one request with the private ranges", on, got)
 		}
 		for _, cidr := range []string{"93.184.216.0/24", "2606:4700:8::/48"} {
-			if slices.Contains(got[0], cidr) != on {
-				t.Errorf("Suppression %v: %s exempt: %v", on, cidr, !on)
+			if !slices.Contains(got[0], cidr) {
+				t.Errorf("filter %v: expected %s to be exempt, actual %q", on, cidr, got[0])
 			}
 		}
 	}
 }
 
 // #4931: WHEN an Update loaded sets of every kind with Kill States on THEN the Outpost is asked once to test the Deny sets whose
-// list does not have States Removal off, and to leave out the private and similar ranges, the suppression lists and the Permit
+// list does not have States Removal off, and to leave out the private and similar ranges, the Exempt groups and the Permit
 // lists' own entries.
 func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 	fx := newLoopFixture(t)
@@ -142,8 +142,8 @@ func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 	touch(t, filepath.Join(fx.src, "P.txt"), "93.184.223.1\n")
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Mixed", "action": "Permit_Both", "listClass": "permit",
 		"updateFrequency": "01hour", "customList": "93.184.223.2", "feeds": []any{map[string]any{"header": "P", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "P.txt")}}})
-	fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "93.184.216.0/24"}}
-	fx.settings["policy/ip"]["suppressionV6"] = []any{map[string]any{"cidr": "2606:4700:8::/48"}}
+	fx.exempt("feeds/ipv4", "93.184.216.0/24")
+	fx.exempt("feeds/ipv6", "2606:4700:8::/48")
 	k := fx.killStates(t)
 	k.answer.Ended = 3
 	if _, err := fx.run(t, manual()); err != nil {

@@ -19,18 +19,18 @@ func TestListKind(t *testing.T) {
 	}
 }
 
-// GIVEN a feed with a wide network in a group whose CIDR limit cuts it WHEN an address outside of what is left is suppressed
+// GIVEN a feed with a wide network in a group whose CIDR limit cuts it WHEN an address outside of what is left is exempt
 // THEN the feed is not said to have it.
-func TestTheSuppressedListsKnowTheCIDRLimit(t *testing.T) {
+func TestTheExemptListsKnowTheCIDRLimit(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "id-a.parsed.ip"), "10.0.0.0/8\n")
 	for limit, want := range map[int64]int{0: 1, 24: 0} {
 		group := uses("One", "Deny_Both", "deny", "id-a")
-		group["suppressionCidr"] = limit
+		group["cidrLimit"] = limit
 		settings := shared([]any{sharedFeed("id-a", "A")}, []any{group})
-		settings["policy/ip"] = map[string]any{"suppressionV4": []any{map[string]any{"cidr": "10.1.1.0/24"}}}
+		exempt(t, IPSets{FeedDirs: map[string]string{"ipv4": dir}}, settings, "10.1.1.0/24")
 		addr := netip.MustParseAddr("10.1.1.1")
-		got, err := SuppressedLists(t.Context(), settings, dir, map[string]bool{"pfB_One_v4": true}, []netip.Addr{addr})
+		got, err := ExemptLists(t.Context(), settings, dir, map[string]bool{"pfB_One_v4": true}, []netip.Addr{addr})
 		if err != nil || len(got[addr]) != want {
 			t.Errorf("limit %d: %+v, %v; want %d lists", limit, got, err, want)
 		}

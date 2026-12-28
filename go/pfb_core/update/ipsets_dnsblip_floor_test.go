@@ -23,13 +23,13 @@ func TestTheSuppressionCIDRLimitClampsAWideDNSBLIPRange(t *testing.T) {
 			Changed: changed}}
 	}
 	settings := ipSettings(nil, nil)
-	settings["ingest"]["suppressionCidrV4"] = int64(0)
+	settings["ingest"]["cidrLimitV4"] = int64(0)
 	build(t, s, IPInput{Settings: settings, DNSBLIP: dnsblip(true)})
 	if got := body(t, s.Store, "ip-set/DNSBLIP/ipv4"); !slices.Equal(got, []string{"83.246.0.0/16"}) {
 		t.Fatalf("limit Disabled: DNSBLIP = %q, want [83.246.0.0/16]", got)
 	}
 
-	settings["ingest"]["suppressionCidrV4"] = int64(17)
+	settings["ingest"]["cidrLimitV4"] = int64(17)
 	build(t, s, IPInput{Settings: settings, DNSBLIP: dnsblip(false)})
 	if got := body(t, s.Store, "ip-set/DNSBLIP/ipv4"); !slices.Equal(got, []string{"83.246.7.0"}) {
 		t.Errorf("limit 17: DNSBLIP = %q, want the /16 clamped to [83.246.7.0]", got)

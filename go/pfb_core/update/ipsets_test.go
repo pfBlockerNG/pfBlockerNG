@@ -35,7 +35,7 @@ func group(name, action, class string, headers ...string) map[string]any {
 }
 
 func ipSettings(v4 []any, v6 []any) map[string]map[string]any {
-	return map[string]map[string]any{"policy/ip": {}, "ingest": {"suppression": true}, "feeds/ipv4": ownFeeds("ipv4", v4),
+	return map[string]map[string]any{"policy/ip": {}, "ingest": {"reservedFilter": true}, "feeds/ipv4": ownFeeds("ipv4", v4),
 		"feeds/ipv6": ownFeeds("ipv6", v6)}
 }
 
@@ -302,7 +302,7 @@ func TestTheCustomListAndAContinentAreNotSuppressed(t *testing.T) {
 	g := group("C", "Deny_Both", "deny", "A")
 	g["customList"] = "192.0.2.1"
 	settings := ipSettings([]any{g}, nil)
-	settings["policy/ip"] = map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
+	exempt(t, s, settings, "192.0.2.0/24")
 	build(t, s, IPInput{Settings: settings, Changed: map[string]bool{"A_v4": true},
 		GeoSets: []GeoSet{{Alias: "pfB_Asia_v4", Group: "Asia", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: continent, Changed: true}}})
 	for path, want := range map[string]string{filepath.Join(s.Folders["deny"], "C.A_v4.txt"): "198.51.100.1\n",

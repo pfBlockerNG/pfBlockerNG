@@ -271,7 +271,7 @@ func TableID(table string) (id string, ok bool) {
 }
 
 // punch is body without the addresses of holes, and the holes it left out (those a row held): each row that holds one is
-// replaced by the prefixes of the rest of it, as suppression carves it (ipset.Suppress), and every other row is left as it is.
+// replaced by the prefixes of the rest of it, as an Exempt group opens it (ipset.Suppress), and every other row is left as it is.
 func punch(body []string, family string, holes []netip.Addr) (out []string, carved []string) {
 	if len(holes) == 0 {
 		return body, nil

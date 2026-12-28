@@ -392,8 +392,8 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`,"feeds/dnsbl":{"feeds":[],"groups":[]},"feeds/geoip":{"groups":[` +
 		`{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Top"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Africa"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Antarctica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Asia"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Europe"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_NAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Oceania"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_SAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_PS"}` +
 		`]},"feeds/ipv4":{"feeds":[],"groups":[]},"feeds/ipv6":{"feeds":[],"groups":[]},` +
-		`"hooks":{"rows":[]},"ingest":{"dnsblIp":false,"dnsblParseMode":"ports","feedHostAllowlist":[],"feedHostFilter":true,"feedSanity":false,"packageDisabled":false,"proxyPassword":"","proxyUnusable":false,"proxyUrl":"",` +
-		`"proxyUser":"","requireConverterScripts":true,"scheduledWorkDisabled":false,"selfAddresses":[],"skipFeedLimit":0,"suppression":true,"suppressionCidrV4":0,"suppressionCidrV6":0},` +
+		`"hooks":{"rows":[]},"ingest":{"cidrLimitV4":0,"cidrLimitV6":0,"dnsblIp":false,"dnsblParseMode":"ports","feedHostAllowlist":[],"feedHostFilter":true,"feedSanity":false,"packageDisabled":false,"proxyPassword":"","proxyUnusable":false,"proxyUrl":"",` +
+		`"proxyUser":"","requireConverterScripts":true,"reservedFilter":true,"scheduledWorkDisabled":false,"selfAddresses":[],"skipFeedLimit":0},` +
 		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,"feedCatalogUpdates":"notify",` +
 		`"logMaxDaysDnsblParseErr":0,"logMaxDaysDnslog":0,"logMaxDaysDnsreplylog":0,"logMaxDaysErrlog":0,"logMaxDaysExtraslog":0,"logMaxDaysIpBlocklog":0,"logMaxDaysIpMatchlog":0,"logMaxDaysIpParseErr":0,"logMaxDaysIpPermitlog":0,"logMaxDaysLog":0,"logMaxDaysUnilog":0,` +
 		`"logMaxLinesDnsblParseErr":20000,"logMaxLinesDnslog":20000,"logMaxLinesDnsreplylog":20000,"logMaxLinesErrlog":20000,"logMaxLinesExtraslog":20000,` +
@@ -406,7 +406,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"safeSearch":false,"safeSearchDoh":false,"safeSearchDohList":[],"safeSearchYoutube":"Disable","tldAllow":false,"tldAllowBgtld":[],"tldAllowCctld":[],"tldAllowGtld":[],` +
 		`"tldAllowItld":[],"tldBlacklist":[],"tldExclusions":[],"top1m":false,"top1mCount":1000,"top1mInclusions":[],"whitelist":[]},` +
 		`"policy/ip":{"aggregate":false,"aggregates":[],"countryBlacklistAction":"none","countryWhitelist":[],"countryWhitelistAction":"ignore","dMax":false,"dMaxLimit":0,` +
-		`"dedup":false,"etBlock":[],"etMatch":[],"max":false,"maxLimit":0,"pMax":false,"pMaxLimit":0,"suppressionV4":[],"suppressionV6":[]},"schedule":{"categoryFrequency":"Never",` +
+		`"dedup":false,"etBlock":[],"etMatch":[],"max":false,"maxLimit":0,"pMax":false,"pMaxLimit":0},"schedule":{"categoryFrequency":"Never",` +
 		`"categoryProviders":[],"categoryUpdates":false,"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false}}}`; f.lastWrite() != want {
 		t.Errorf("the adapter was sent\n %s\n want\n %s", f.lastWrite(), want)
 	}

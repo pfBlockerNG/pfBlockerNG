@@ -16,7 +16,8 @@ func TestASharedRowSuppressedFromItsFeedStaysInTheCustomList(t *testing.T) {
 	g := group("G", "Deny_Both", "deny", "A")
 	g["customList"] = "192.0.2.1"
 	settings := ipSettings([]any{g}, nil)
-	settings["policy/ip"] = map[string]any{"dedup": true, "suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
+	settings["policy/ip"] = map[string]any{"dedup": true}
+	exempt(t, s, settings, "192.0.2.0/24")
 	build(t, s, IPInput{Settings: settings})
 	if got := body(t, s.Store, "ip-set/G/ipv4"); !slices.Equal(got, []string{"192.0.2.1", "198.51.100.1"}) {
 		t.Errorf("G = %q, want the shared row too, from the custom list", got)
@@ -34,16 +35,15 @@ func TestAMemberThatBecomesACustomListIsBuiltAgainUnsuppressed(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "X_custom_v4", "192.0.2.1\n")
-	policy := map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
 	before := ipSettings([]any{group("X", "Deny_Both", "deny", "X_custom")}, nil)
-	before["policy/ip"] = policy
+	exempt(t, s, before, "192.0.2.0/24")
 	build(t, s, IPInput{Settings: before})
 	if got := body(t, s.Store, "ip-set/X/ipv4"); len(got) != 0 {
 		t.Fatalf("before: X = %q, want the feed's row suppressed", got)
 	}
 	custom := map[string]any{"name": "X", "action": "Deny_Both", "listClass": "deny", "customList": "192.0.2.1"}
 	after := ipSettings([]any{custom}, nil)
-	after["policy/ip"] = policy
+	exempt(t, s, after, "192.0.2.0/24")
 	build(t, s, IPInput{Settings: after})
 	if got := body(t, s.Store, "ip-set/X/ipv4"); !slices.Equal(got, []string{"192.0.2.1"}) {
 		t.Errorf("after: X = %q, want the custom list's row, unsuppressed", got)

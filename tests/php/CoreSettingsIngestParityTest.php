@@ -183,7 +183,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 		$this->assertSame('ingest', $doc['projection']);
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
-		foreach (['defaults', 'suppression-on', 'suppression-off', 'cidr-disabled', 'cidr-v4-lowest', 'cidr-v4-highest-v6-highest', 'cidr-out-of-range', 'cidr-garbage',
+		foreach (['defaults', 'reserved-filter-on', 'reserved-filter-off', 'cidr-disabled', 'cidr-v4-lowest', 'cidr-v4-highest-v6-highest', 'cidr-out-of-range', 'cidr-garbage',
 			'dnsbl-ip-disabled', 'dnsbl-ip-deny-inbound', 'parse-mode-strict', 'parse-mode-ports', 'parse-mode-lenient', 'parse-mode-legacy-on', 'parse-mode-legacy-off', 'parse-mode-absent', 'filter-on', 'filter-off', 'filter-absent',
 			'allowlist-valid', 'allowlist-invalid-dropped', 'allowlist-base64-garbage', 'allowlist-spaces-and-blank-lines', 'allowlist-ipv6-zone',
 			'proxy-none', 'proxy-host-and-port', 'proxy-host-port-user-and-password', 'proxy-user-without-password', 'proxy-url-with-userinfo', 'proxy-url-with-crlf',
@@ -208,7 +208,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 			'package-disabled-string', 'scheduled-work-disabled-string', 'dnsbl-parse-mode-unknown', 'dnsbl-parse-mode-bool', 'skipfeed-limit-beyond-page', 'skipfeed-limit-negative', 'skipfeed-limit-string', 'feed-sanity-string', 'converter-scripts-string'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
-		$this->assertSame(['suppression', 'suppressionCidrV4', 'suppressionCidrV6', 'dnsblIp', 'dnsblParseMode', 'feedHostFilter', 'feedHostAllowlist', 'selfAddresses',
+		$this->assertSame(['reservedFilter', 'cidrLimitV4', 'cidrLimitV6', 'dnsblIp', 'dnsblParseMode', 'feedHostFilter', 'feedHostAllowlist', 'selfAddresses',
 			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'packageDisabled', 'skipFeedLimit', 'feedSanity',
 			'requireConverterScripts'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}

@@ -223,8 +223,9 @@ func TestAMergedTableHoldsExactlyTheAddressesOfItsLists(t *testing.T) {
 		}
 		settings := ipSettings(groups["ipv4"], groups["ipv6"])
 		settings["policy/ip"] = map[string]any{"aggregate": true, "dedup": r.IntN(2) == 0, "pMax": r.IntN(4) == 0, "pMaxLimit": int64(5),
-			"suppressionV4": cidrs(random("ipv4", 4).String()), "suppressionV6": cidrs(random("ipv6", 4).String()),
 			"aggregates": []any{map[string]any{"class": "deny"}, map[string]any{"class": "permit"}, map[string]any{"class": "match"}, map[string]any{"class": "native"}}}
+		exempt(t, s, settings, random("ipv4", 4).String())
+		exempt(t, s, settings, random("ipv6", 4).String())
 		build(t, s, IPInput{Settings: settings, Holes: holes})
 
 		networks := func(rows []string, family string) (out []netip.Prefix) {

@@ -31,7 +31,7 @@ type Stage struct {
 	CountryDir string            // the country lists; it and the folders of the category providers are in Fetcher.Policy.LocalDirs
 	Fetcher    *feedfetch.Fetcher
 
-	Suppression bool
+	Suppression bool // the filter for private and reserved addresses
 	DNSBLIP     bool
 	ParseMode   feedparse.ParseMode  // the Feed Line Parsing mode (issue #4272)
 	ICANN       *feedparse.ICANNTLDs // the TLDs an Adblock feed's hostnames need; nil keeps none

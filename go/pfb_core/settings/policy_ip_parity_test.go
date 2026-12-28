@@ -20,12 +20,11 @@ type policyIPFixture struct {
 	Projection string         `json:"projection"`
 	Defaults   map[string]any `json:"defaults"`
 	Cases      []struct {
-		ID              string          `json:"id"`
-		Description     string          `json:"description"`
-		Config          json.RawMessage `json:"config"`
-		SuppressionText json.RawMessage `json:"suppressionText"`
-		PolicyIP        map[string]any  `json:"policyIp"`
-		PHP             json.RawMessage `json:"php"`
+		ID          string          `json:"id"`
+		Description string          `json:"description"`
+		Config      json.RawMessage `json:"config"`
+		PolicyIP    map[string]any  `json:"policyIp"`
+		PHP         json.RawMessage `json:"php"`
 	} `json:"cases"`
 	Refused []struct {
 		ID          string         `json:"id"`
@@ -89,7 +88,7 @@ func TestTheProductionSchemaListsPolicyIpWritableAfterIngestWithTheFixturesField
 		names = append(names, f.Name)
 	}
 	want := []string{"dedup", "aggregate", "killStates", "max", "maxLimit", "pMax", "pMaxLimit", "dMax", "dMaxLimit", "countryWhitelistAction", "countryBlacklistAction",
-		"countryWhitelist", "etBlock", "etMatch", "suppressionV4", "suppressionV6", "aggregates"}
+		"countryWhitelist", "etBlock", "etMatch", "aggregates"}
 	if !slices.Equal(names, want) {
 		t.Errorf("policy/ip fields = %v, want %v", names, want)
 	}

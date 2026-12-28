@@ -50,7 +50,7 @@ func TestAnIPv6SuppressionKeepsTheMasterfileInStep(t *testing.T) {
 		{"nothing, a malformed row dropped", "2001:db8:f::/64\n", true, []string{"A_v4 192.0.2.1", "A_v6 2001:db8::/126", "BadA_v6 2001:db8:1::1/128"}},
 		{"De-Duplication off", "2001:db8::/64\n", false, before},
 	} {
-		p := ResumePipeline(PipelineConfig{Settings: Settings{Dup: tc.dedup, Supp: true}, SuppV6: &tc.holes, Feeds: []PipelineFeed{
+		p := ResumePipeline(PipelineConfig{Settings: Settings{Dup: tc.dedup}, SuppV6: &tc.holes, Feeds: []PipelineFeed{
 			{Name: "BadA_v6", Alias: "BadA", Text: "2001:db8:1::1\n"}, {Name: "A_v6", Alias: "A", Text: "2001:db8::/126\nbogus\n"},
 			{Name: "A_v4", Alias: "A", Text: "192.0.2.1\n"}}}, State{Master: before})
 		p.Pass([]string{"BadA_v6", "A_v6", "A_v4"}, nil)
@@ -89,7 +89,7 @@ func TestARowWithBlanksIsNoFaultOfTheClosingCheck(t *testing.T) {
 // THEN the masterfile still holds BadAds_v4's row, although Ads_v4's name is a part of that row.
 func TestSuppressingAnEmptyListKeepsTheMasterfileRowsOfItsNamesake(t *testing.T) {
 	holes := "203.0.113.1/32\n"
-	p := NewPipeline(PipelineConfig{Settings: Settings{Dup: true, Supp: true}, SuppV4: &holes, Feeds: []PipelineFeed{
+	p := NewPipeline(PipelineConfig{Settings: Settings{Dup: true}, SuppV4: &holes, Feeds: []PipelineFeed{
 		{Name: "BadAds_v4", Alias: "BadAds", Text: "192.0.2.1\n"}, {Name: "Ads_v4", Alias: "Ads", Text: "192.0.2.1\n"}}})
 	got := p.Pass([]string{"BadAds_v4", "Ads_v4"}, nil)
 	wantMaster(t, "after the pass", got.Deny, p.State().Master)
@@ -145,7 +145,7 @@ func randomUpdates(seed uint64, visit func(update int, cfg PipelineConfig, out P
 		return b.String()
 	}
 	settings := func() Settings {
-		s := Settings{Dup: !on(4), Agg: on(2), Rep: on(2), DRep: on(2), PRep: on(2), Supp: on(2), Max: r.IntN(5), DMax: r.IntN(5), PMax: r.IntN(5),
+		s := Settings{Dup: !on(4), Agg: on(2), Rep: on(2), DRep: on(2), PRep: on(2), Max: r.IntN(5), DMax: r.IntN(5), PMax: r.IntN(5),
 			CC: "US", CCWhite: pick("match", "block", ""), CCBlack: pick("match", "block", "")}
 		if !on(5) {
 			s.Geo = func(octets string) string { return map[string]string{"198.51.100": "US", "198.51.101": "DE"}[octets] }
@@ -186,7 +186,7 @@ func randomUpdates(seed uint64, visit func(update int, cfg PipelineConfig, out P
 			}
 			cfg.Placeholder = placeholder
 		}
-		if all {
+		if all && on(2) {
 			holes4, holes6 := list(V4, r.IntN(4)), list(V6, r.IntN(4))
 			cfg.SuppV4, cfg.SuppV6 = &holes4, &holes6
 		}

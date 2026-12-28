@@ -131,13 +131,13 @@ func TestSaveSettingsStoresAChangeToAWritableProjectionOfTheUpdateLoop(t *testin
 		t.Fatalf("before-state: dedup is off, got %s", got.body)
 	}
 
-	got := h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"policy/ip":{"dedup":true,"suppressionV4":[{"cidr":"10.0.0.0/8"}]},"extras":{"maxmindLocale":"de"}}}`)
+	got := h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"policy/ip":{"dedup":true,"etBlock":[{"category":"ET_Cnc"}]},"extras":{"maxmindLocale":"de"}}}`)
 	if got.status != http.StatusOK || !bytes.Contains(got.body, []byte(`"revision":2`)) {
 		t.Fatalf("SaveSettings = %d %s, want revision 2", got.status, got.body)
 	}
 
 	read := h.post("/v1/GetSettings", `{"projectionIds":["policy/ip","extras"]}`)
-	for _, want := range []string{`"dedup":true`, `"suppressionV4":[{"cidr":"10.0.0.0/8"}]`, `"maxmindLocale":"de"`, `"ipinfoToken":{"present":true}`} {
+	for _, want := range []string{`"dedup":true`, `"etBlock":[{"category":"ET_Cnc"}]`, `"maxmindLocale":"de"`, `"ipinfoToken":{"present":true}`} {
 		if !bytes.Contains(read.body, []byte(want)) {
 			t.Errorf("GetSettings after the save lacks %s (a secret Core was not given again stays set):\n%s", want, read.body)
 		}

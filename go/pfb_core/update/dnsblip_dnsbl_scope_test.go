@@ -53,22 +53,24 @@ func TestADNSBLUpdatePublishesAndAppliesTheDNSBLIPSetsAlone(t *testing.T) {
 	}
 }
 
-// Scenario: a DNSBL-only Update suppresses DNSBLIP as every Update does
-// GIVEN the IPv4 suppression list 151.101.1.0/24 and a DNSBL feed holding 151.101.1.7 and 151.101.2.9
+// Scenario: the Exempt groups open DNSBLIP in a DNSBL-only Update as in every one
+// GIVEN an IPv4 Exempt group of 151.101.1.0/24, whose list an ip Update made, and a DNSBL feed holding 151.101.1.7 and 151.101.2.9
 // WHEN a manual Update of scope dnsbl runs
-// THEN ip-set/DNSBLIP/ipv4 holds 151.101.2.9 alone: the suppressed address is left out, as an Update of scope both leaves
+// THEN ip-set/DNSBLIP/ipv4 holds 151.101.2.9 alone: the exempt address is left out, as an Update of scope both leaves
 // it out.
-func TestADNSBLUpdateSuppressesTheDNSBLIPSet(t *testing.T) {
+func TestADNSBLUpdateOpensTheDNSBLIPSetForTheExemptGroups(t *testing.T) {
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n151.101.1.7\n151.101.2.9\n")
-	fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "151.101.1.0/24"}}
+	fx.exempt("feeds/ipv4", "151.101.1.0/24")
 	fx.reply(t)
 
-	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}); err != nil {
-		t.Fatal(err)
+	for _, scope := range []string{"ip", "dnsbl"} {
+		if _, err := fx.run(t, Request{Trigger: "manual", Scope: scope, Force: "none"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if got := storeMembers(t, fx.storeOf(), "ip-set/DNSBLIP/ipv4"); !slices.Equal(got, []string{"151.101.2.9"}) {
-		t.Errorf("ip-set/DNSBLIP/ipv4 = %q, want [151.101.2.9]: 151.101.1.7 suppressed", got)
+		t.Errorf("ip-set/DNSBLIP/ipv4 = %q, want [151.101.2.9]: 151.101.1.7 is exempt", got)
 	}
 }
 

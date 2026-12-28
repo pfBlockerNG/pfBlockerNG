@@ -144,7 +144,7 @@ func (l *Loop) listDirs() map[string]string {
 func (u *updater) listStage(fetcher *feedfetch.Fetcher) *feedrun.Stage {
 	ingest := u.snap["ingest"]
 	s := &feedrun.Stage{Dirs: u.loop.listDirs(), ScriptDirs: u.loop.ScriptDirs, CountryDir: u.ccDir(), Fetcher: fetcher,
-		Suppression: flag(ingest, "suppression"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode")),
+		Suppression: flag(ingest, "reservedFilter"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode")),
 		RegexCap: settingBool(u.snap["dns"], "regexCap"), ConverterScripts: flag(ingest, "requireConverterScripts"), Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript,
 		ParseErrors: map[string]io.Writer{"ipv4": u.ipParseLog, "ipv6": u.ipParseLog, "dnsbl": u.dnsblParseLog}}
 	if u.service != nil {

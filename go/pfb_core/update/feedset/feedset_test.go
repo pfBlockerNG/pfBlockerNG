@@ -78,7 +78,7 @@ func stems(set Set) []string {
 // A feed of two groups is one list; one that is on in no enabled group is none.
 func TestReadGivesEachFeedOnce(t *testing.T) {
 	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s, %s, %s], "groups": [
-		{"name": "One", "action": "Deny_Both", "listClass": "deny", "suppressionCidr": 24, "entries": [{"ref": %q}, {"ref": %q}]},
+		{"name": "One", "action": "Deny_Both", "listClass": "deny", "cidrLimit": 24, "entries": [{"ref": %q}, {"ref": %q}]},
 		{"name": "Off", "action": "Disabled", "entries": [{"ref": %q}]},
 		{"name": "Two", "action": "Permit_Both", "listClass": "permit", "statesRemoval": false, "entries": [{"ref": %q}, {"ref": %q, "enabled": false}]}]}}`,
 		feed(idA, "A", ""), feed(idB, "B", ""), feed(idC, "C", ""), idB, idA, idC, idA, idC), nil), "")
@@ -91,7 +91,7 @@ func TestReadGivesEachFeedOnce(t *testing.T) {
 	if set.Groups[0].Uses[1].List != set.Groups[1].Uses[0].List {
 		t.Error("the two groups do not share the list of A")
 	}
-	if g := set.Groups[0]; g.SuppressionCIDR != 24 || g.ListClass != "deny" || g.KeepsStates || !set.Groups[1].KeepsStates {
+	if g := set.Groups[0]; g.CIDRLimit != 24 || g.ListClass != "deny" || g.KeepsStates || !set.Groups[1].KeepsStates {
 		t.Errorf("groups = %+v", set.Groups)
 	}
 }

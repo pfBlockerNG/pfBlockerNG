@@ -276,7 +276,7 @@ func TestTheStageOfTheListsHasTheSettingsOfTheParse(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		mode := map[bool]string{true: "strict", false: "tolerant"}[on]
 		u := &updater{ipParseLog: &ip, dnsblParseLog: &names, snap: map[string]map[string]any{"dns": {"regexCap": on},
-			"ingest": {"suppression": on, "dnsblIp": on, "dnsblParseMode": mode, "requireConverterScripts": on}}}
+			"ingest": {"reservedFilter": on, "dnsblIp": on, "dnsblParseMode": mode, "requireConverterScripts": on}}}
 		fetcher := &feedfetch.Fetcher{}
 		s := u.listStage(fetcher)
 		if s.Suppression != on || s.DNSBLIP != on || s.ParseMode != feedparse.ParseMode(mode) || s.RegexCap != on || s.ConverterScripts != on {

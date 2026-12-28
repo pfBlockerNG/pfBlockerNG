@@ -26,7 +26,7 @@ func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
 			fx := newLoopFixture(t)
 			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.0/22\n93.184.220.1\n")
 			must(t, fx, manual(), 500, false)
-			groupOf(fx, "feeds/ipv4")["suppressionCidr"], groupOf(fx, "feeds/ipv4")["updateFrequency"] = 24, tc.frequency
+			groupOf(fx, "feeds/ipv4")["cidrLimit"], groupOf(fx, "feeds/ipv4")["updateFrequency"] = 24, tc.frequency
 			fx.reply(t)
 			stopBefore(t, tc.stop, func() { _ = timedRun(t, fx, Request{Trigger: "apply"}, 1000, 1010) })
 			check := func(when, set string, debt bool) {
@@ -73,7 +73,7 @@ func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
 			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.0/22\n93.184.220.1\n")
 			must(t, fx, manual(), 500, false)
 			group := groupOf(fx, "feeds/ipv4")
-			group["suppressionCidr"], group["updateFrequency"] = 24, tc.frequency
+			group["cidrLimit"], group["updateFrequency"] = 24, tc.frequency
 			for _, row := range rows(group["feeds"]) {
 				row["state"] = tc.state
 			}

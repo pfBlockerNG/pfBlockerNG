@@ -192,10 +192,10 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		$this->configXmlOnDisk();
 
 		$maintenance = $this->writeProjection('maintenance', static fn(array $m): array => ['metricsExport' => !$m['metricsExport']] + $m);
-		$ingest = $this->writeProjection('ingest', static fn(array $i): array => ['suppression' => !$i['suppression']] + $i);
+		$ingest = $this->writeProjection('ingest', static fn(array $i): array => ['reservedFilter' => !$i['reservedFilter']] + $i);
 
 		$this->assertSame('invalid_argument', $maintenance['error']['code'] ?? NULL, json_encode($maintenance));
-		$this->assertSame(str_replace(['ingest.suppression', 'ingest'], ['maintenance.metricsExport', 'maintenance'], json_encode($ingest)), json_encode($maintenance), 'the two refusals differ only in the projection named');
+		$this->assertSame(str_replace(['ingest.reservedFilter', 'ingest'], ['maintenance.metricsExport', 'maintenance'], json_encode($ingest)), json_encode($maintenance), 'the two refusals differ only in the projection named');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 

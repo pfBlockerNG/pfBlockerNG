@@ -40,7 +40,7 @@ func TestAFailedApplyOfAChangedSettingAsksNoSource(t *testing.T) {
 			must(t, fx, manual(), 500, false)
 			rows(groupOf(fx, "feeds/ipv4")["feeds"])[0]["state"] = tc.state
 			touch(t, filepath.Join(fx.src, "A.txt"), "198.51.100.7\n")
-			groupOf(fx, "feeds/ipv4")["suppressionCidr"] = 24
+			groupOf(fx, "feeds/ipv4")["cidrLimit"] = 24
 			fx.reply(t)
 
 			failApply(t, fx, "", tc.exit)

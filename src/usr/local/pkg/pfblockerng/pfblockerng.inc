@@ -1622,10 +1622,10 @@ function pfb_category_schedule_validate(array $post, array $stored, array $gener
 	return ['errors' => $errors, 'values' => $errors === [] ? ['schedule_override' => $override] + $kept : []];
 }
 
-// DNSBL-IP is an IP group even though its setting lives on the DNSBL page.
+// DNSBL-IP takes the actions of a continent: those of an IP group without Exempt.
 // Invalid persisted/HA values fail closed before any autorule, path, or alias use.
 function pfb_dnsblip_action_value(mixed $action): string {
-	return pfb_group_action_valid($action, 'ipv4') ? (string) $action : 'Disabled';
+	return pfb_group_action_valid($action, 'geoip') ? (string) $action : 'Disabled';
 }
 
 // Reformat a stored timestamp string to ISO 8601 'YYYY-MM-DD HH:MM:SS' for display.
@@ -5007,8 +5007,8 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
 
 /**
  * Core's read-only `ingest` (issue #3975, docs/misc/core-api-protocol.md): the package settings and the platform facts its feed phase reads,
- * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `suppressionCidrV4` and `V6` are the IP page's global limits
- * (0: Disabled), a value the page never offers reading as 0 as a group's own `suppressionCidr` does. The allowlist is what
+ * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `cidrLimitV4` and `V6` are the IP page's global limits
+ * (0: Disabled), a value the page never offers reading as 0 as a group's own `cidrLimit` does. The allowlist is what
  * pfb_feed_internal_allowlist() returns less what Core's list cannot hold (a zone, a prefix length with a leading zero), each once. `selfAddresses`
  * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
@@ -5029,9 +5029,9 @@ function pfb_core_ingest_settings(): array {
 	$listed = static fn(array $values, callable $valid): array => array_values(array_unique(array_filter(array_map('strval', $values), $valid)));
 	$self = $listed(array_merge(array_values(get_configured_ip_addresses()), array_values(get_configured_ipv6_addresses())), 'pfb_core_ingest_self_valid');
 	return [
-		'suppression'       => $on('ip/suppression'),
-		'suppressionCidrV4' => $limit('ip/suppression_cidr', 17),
-		'suppressionCidrV6' => $limit('ip/suppression_cidr_v6', 64),
+		'reservedFilter'    => $on('ip/suppression'),
+		'cidrLimitV4'       => $limit('ip/suppression_cidr', 17),
+		'cidrLimitV6'       => $limit('ip/suppression_cidr_v6', 64),
 		'dnsblIp'           => pfb_dnsblip_action_value(pfb_core_table_text('dnsbl/action')) !== 'Disabled',	// an array stored there is no action, and no warning
 		'dnsblParseMode'    => PfbConfig::read('dnsbl/pfb_dnsbl_parse_mode')->value,
 		'feedHostFilter'    => pfb_feed_filter_enabled(),
@@ -5172,26 +5172,11 @@ function pfb_core_policy_ip_fields(): array {
 		'countryWhitelist'       => ['rep/ccexclude', 'csv', $token('code', '/^[A-Z][A-Z0-9]$/D')],
 		'etBlock'                => ['rep/etblock', 'csv', $token('category', '/^ET_[A-Za-z0-9_]+$/D')],
 		'etMatch'                => ['rep/etmatch', 'csv', $token('category', '/^ET_[A-Za-z0-9_]+$/D')],
-		'suppressionV4'          => ['ip/v4suppression', 'text', ['cidr', static fn(string $entry): bool => pfb_core_policy_cidr_valid($entry, 'ipv4')]],
-		'suppressionV6'          => ['ip/v6suppression', 'text', ['cidr', static fn(string $entry): bool => pfb_core_policy_cidr_valid($entry, 'ipv6')]],
 		// the Uber aggregate selection, read as pfb_global() reads it; an array stored there selects nothing, without a warning
 		'aggregates'             => ['', 'derived', ['list', ['class', static fn(string $v): bool => in_array($v, ['deny', 'permit', 'match', 'native'], TRUE)],
 			static fn(callable $interfaces): array => array_map(static fn(string $type): array => ['class' => strtolower($type)],
 				pfb_agg_types(pfb_core_table_text('gen/pfb_agg_types')))]],
 	];
-}
-
-/**
- * Whether $entry is a suppression entry Core's list can hold: one the IP page accepts (pfb_validate_suppression_line()) that is also a
- * CIDR of its family as netip.ParsePrefix reads it (an address, then / and a prefix length of plain digits within the page's range), lower-case, no zone.
- */
-function pfb_core_policy_cidr_valid(string $entry, string $family): bool {
-	$v6 = $family === 'ipv6';
-	[$min, $max] = $v6 ? [32, 128] : [8, 32];
-	return preg_match('/^([^\/%]+)\/(0|[1-9][0-9]{0,2})$/D', $entry, $parts) === 1 && $entry === strtolower($entry)
-		&& (int) $parts[2] >= $min && (int) $parts[2] <= $max
-		&& filter_var($parts[1], FILTER_VALIDATE_IP, $v6 ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4) !== FALSE
-		&& pfb_validate_suppression_line($entry, $family) === NULL;
 }
 
 /**
@@ -6744,19 +6729,19 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 	};
 }
 
-/** The list classes Core reads of an IP group or a GeoIP continent (issue #4031): where the apply pass keeps the list, `none` for a Disabled group. */
+/** The list classes Core reads of an IP group or a GeoIP continent (issue #4031): where the apply pass keeps the list, `none` for a Disabled or an Exempt group. */
 const PFB_CORE_LIST_CLASSES = ['none', 'deny', 'permit', 'match', 'native'];
 
 /**
  * The list class of a group or continent whose valid action is $action, from its stored keys (issue #4031): the folder pfb_determine_list_detail()
- * builds its list in. A Disabled one has none, an Advanced Inbound/Outbound inversion (stored on, any case) forces native, else the action
+ * builds its list in. A Disabled one has none, an Exempt one neither, an Advanced Inbound/Outbound inversion (stored on, any case) forces native, else the action
  * says: Match, Permit, Deny, or Alias_Native.
  *
  * @param array<mixed> $stored
  */
 function pfb_core_list_class(string $action, array $stored): string {
 	return match (TRUE) {
-		$action === 'Disabled'                                                                                                         => 'none',
+		$action === 'Disabled' || $action === 'Exempt'                                                                                 => 'none',
 		pfb_dnsbl_toggle_enabled($stored['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($stored['autoaddrnot_out'] ?? '') => 'native',
 		str_contains($action, 'Match')                                                                                                 => 'match',
 		str_contains($action, 'Permit')                                                                                                => 'permit',

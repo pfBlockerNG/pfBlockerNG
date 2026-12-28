@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_core_shared_feeds')]
 #[CoversFunction('pfb_core_shared_feeds_faults')]
 #[CoversFunction('pfb_core_shared_feeds_merge')]
+#[CoversFunction('pfb_ip_alias_groups')]
 final class SharedFeedsAdapterTest extends TestCase
 {
 	private const A = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -181,10 +182,19 @@ final class SharedFeedsAdapterTest extends TestCase
 			['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL', 'name' => 'Dutch', 'script_pre' => 'ip_pre_a.star'],
 			['kind' => 'asn', 'state' => 'Enabled', 'asn' => 'AS64500', 'name' => 'Net']], ['suppression_cidr' => '8'])]);
 		$none = ['name' => '', 'preScript' => '', 'postScript' => ''];
-		$this->assertEquals([['name' => 'G', 'action' => 'Deny_Both', 'suppressionCidr' => 8, 'listClass' => 'deny', 'entries' => [
+		$this->assertEquals([['name' => 'G', 'action' => 'Deny_Both', 'cidrLimit' => 8, 'listClass' => 'deny', 'entries' => [
 			['kind' => 'feed', 'ref' => self::A, 'enabled' => FALSE] + $none,
 			['kind' => 'country', 'ref' => 'NL', 'enabled' => TRUE, 'name' => 'Dutch', 'preScript' => 'ip_pre_a.star', 'postScript' => ''],
 			['kind' => 'asn', 'ref' => 'AS64500', 'enabled' => TRUE, 'name' => 'Net', 'preScript' => '', 'postScript' => '']]]], self::read('ipv4')['groups']);
+	}
+
+	#[TestWith(['ipv4'])]
+	#[TestWith(['ipv6'])]
+	public function testAnExemptGroupHasNoAlias(string $gtype): void
+	{
+		self::store($gtype, [self::feed(self::A, 'A')], [self::group('Block', [self::ref(self::A)]), self::group('Free', [self::ref(self::A)], ['action' => 'Exempt'])]);
+		$this->assertSame(['Block', 'Free'], array_column(self::read($gtype)['groups'], 'name'), 'what Core reads');
+		$this->assertSame(['Block'], array_column(pfb_ip_alias_groups($gtype, self::interfaces()), 'aliasname'), 'the groups with an alias');
 	}
 
 	public function testADnsblGroupAndItsEntries(): void
@@ -346,7 +356,7 @@ final class SharedFeedsAdapterTest extends TestCase
 		$wanted = self::wire(self::read('ipv4'));
 		$entries = $wanted['groups'][0]['entries'];
 		$wanted['groups'][0]['entries'] = [$entries[2], $entries[0]];
-		$wanted['groups'][0]['suppressionCidr'] = 24;
+		$wanted['groups'][0]['cidrLimit'] = 24;
 		$this->save('ipv4', $wanted);
 		$group = config_get_path('installedpackages/pfblockernggroupsv4/config')[0];
 		$this->assertEquals([self::ref(self::C), $gone, self::ref(self::A)], $group['item']);
@@ -368,7 +378,7 @@ final class SharedFeedsAdapterTest extends TestCase
 	{
 		self::store('ipv4', [self::feed(self::A, 'A'), $second + self::feed(self::B, 'B')], [self::group('G', [self::ref(self::A)])]);
 		$wanted = self::wire(self::read('ipv4'));
-		$wanted['groups'][0]['suppressionCidr'] = 24;
+		$wanted['groups'][0]['cidrLimit'] = 24;
 		$this->save('ipv4', $wanted);
 		$this->assertSame($second, array_intersect_key(config_get_path('installedpackages/pfblockerngfeedsv4/config/1'), $second), 'the second one stays');
 	}

@@ -3830,6 +3830,9 @@ function pfb_group_action_valid(mixed $action, string $gtype): bool {
 	if (!in_array($gtype, array('ipv4', 'ipv6', 'geoip'), TRUE)) {
 		return FALSE;
 	}
+	if ($action === 'Exempt') {
+		return $gtype !== 'geoip';
+	}
 	return in_array($action, array(
 		'Disabled',
 		'Deny_Inbound', 'Deny_Outbound', 'Deny_Both',
@@ -7427,7 +7430,7 @@ function pfb_outpost_expected_aliases(): array
 	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $vtype) {
 		$groups = array_map(static fn(array $group, int $n): array => $group + ['section' => PFB_GROUPS_SECTIONS[$gtype], 'key' => $n],
 			$found = pfb_ip_alias_groups($gtype), array_keys($found));
-		if (pfb_dnsbl_active() && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
+		if (pfb_dnsbl_active() && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'geoip') && $pfb['dnsbl_ip'] != 'Disabled') {
 			$groups[] = ['aliasname' => 'DNSBLIP', 'action' => $pfb['dnsbl_ip'], 'aliaslog' => $pfb['dnsblconfig']['aliaslog'] ?? NULL, 'lists' => ['DNSBLIP'],
 				'section' => 'pfblockerngdnsblsettings', 'key' => 0];
 		}

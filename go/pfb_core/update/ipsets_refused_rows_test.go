@@ -92,8 +92,8 @@ func TestARefusedRowChangesNothingButItself(t *testing.T) {
 				parsed(t, s, "B"+suffix, c.later+"\n"+c.open+"\n")
 				groups := map[string][]any{c.family: {first, later}}
 				settings := ipSettings(groups["ipv4"], groups["ipv6"])
-				settings["policy/ip"] = map[string]any{"dedup": true, "aggregate": agg, "aggregates": []any{map[string]any{"class": "deny"}},
-					"suppression" + strings.ToUpper(short(c.family)): []any{map[string]any{"cidr": c.hole}}}
+				settings["policy/ip"] = map[string]any{"dedup": true, "aggregate": agg, "aggregates": []any{map[string]any{"class": "deny"}}}
+				exempt(t, s, settings, c.hole)
 				out := build(t, s, IPInput{Settings: settings, GeoSets: geo, Holes: []IPHole{{Address: c.open, Table: "pfB_H" + suffix, Expires: 1}}})
 				name := fmt.Sprintf("CIDR Aggregation %v, %s, %s", agg, holder, c.row)
 				both := []string{c.own, c.later}

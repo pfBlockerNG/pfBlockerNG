@@ -16,7 +16,7 @@ import (
 
 // shared is the settings of settings.Production with the IPv4 feeds and groups.
 func shared(feeds, groups []any) map[string]map[string]any {
-	return map[string]map[string]any{"policy/ip": {}, "ingest": {"suppression": true}, "feeds/ipv4": {"feeds": feeds, "groups": groups},
+	return map[string]map[string]any{"policy/ip": {}, "ingest": {"reservedFilter": true}, "feeds/ipv4": {"feeds": feeds, "groups": groups},
 		"feeds/ipv6": {"feeds": []any{}, "groups": []any{}}}
 }
 
@@ -114,11 +114,11 @@ func TestEachGroupHasItsOwnCIDRLimit(t *testing.T) {
 			parsed(t, s, "country-NL", "22.0.0.0/8\n")
 			parsed(t, s, "id-m", "23.0.0.0/8\n")
 			own := uses("Own", "Deny_Both", "deny", "id-a")
-			own["suppressionCidr"] = int64(12)
+			own["cidrLimit"] = int64(12)
 			settings := shared([]any{sharedFeed("id-a", "A"), sharedFeed("id-b", "B"), typedFeed("id-m", "Mine", "23.0.0.0/8")}, []any{own,
 				uses("Global", "Deny_Both", "deny", "id-b"), uses("AS", "Deny_Both", "deny", local("asn", "AS64500", "Example")),
 				uses("Country", "Deny_Both", "deny", local("country", "NL", "NL")), uses("Typed", "Deny_Both", "deny", "id-m")})
-			settings["ingest"] = map[string]any{"suppression": tc.suppression, "suppressionCidrV4": int64(16)}
+			settings["ingest"] = map[string]any{"reservedFilter": tc.suppression, "cidrLimitV4": int64(16)}
 			wantBodies(t, s, IPInput{Settings: settings}, tc.want)
 		})
 	}
@@ -133,7 +133,7 @@ func TestAChangedCIDRLimitChangesTheSetOfItsGroup(t *testing.T) {
 	one, two := uses("One", "Alias_Deny", "deny", "id-a"), uses("Two", "Alias_Deny", "deny", "id-a")
 	in := IPInput{Settings: shared([]any{sharedFeed("id-a", "A")}, []any{one, two})}
 	wantBodies(t, s, in, map[string][]string{"ip-set/One/ipv4": {"20.0.0.0/8"}, "ip-set/Two/ipv4": {"20.0.0.0/8"}})
-	two["suppressionCidr"] = int64(24)
+	two["cidrLimit"] = int64(24)
 	wantBodies(t, s, in, map[string][]string{"ip-set/One/ipv4": {"20.0.0.0/8"}, "ip-set/Two/ipv4": {"20.0.0.0"}})
 }
 
@@ -149,7 +149,8 @@ func TestDeduplicationAndSuppressionKnowACustomSource(t *testing.T) {
 	parsed(t, s, "id-n", "20.0.2.1\n20.0.3.1\n")
 	settings := shared([]any{sharedFeed("id-a", "A"), typedFeed("id-t", "Typed", "20.0.2.1\n20.0.3.1"), typedFeed("id-n", "Names", "www.example.com")}, []any{
 		uses("One", "Deny_Both", "deny", "id-a"), uses("Two", "Deny_Both", "deny", "id-a"), uses("T", "Deny_Both", "deny", "id-t"), uses("N", "Deny_Both", "deny", "id-n")})
-	settings["policy/ip"] = map[string]any{"dedup": true, "suppressionV4": []any{map[string]any{"cidr": "20.0.3.0/24"}}}
+	settings["policy/ip"] = map[string]any{"dedup": true}
+	exempt(t, s, settings, "20.0.3.0/24")
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/One/ipv4": {"20.0.2.1"}, "ip-set/Two/ipv4": {},
 		"ip-set/T/ipv4": {"20.0.2.1", "20.0.3.1"}, "ip-set/N/ipv4": {"20.0.2.1"}})
 }

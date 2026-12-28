@@ -202,8 +202,6 @@
 	"policy/ip.countryWhitelistAction": false,
 	"policy/ip.etBlock.category": false,
 	"policy/ip.etMatch.category": false,
-	"policy/ip.suppressionV4.cidr": false,
-	"policy/ip.suppressionV6.cidr": false,
 	"schedule.categoryFrequency": false,
 	"schedule.categoryProviders.feed": false,
 	"schedule.categoryProviders.id": false,
