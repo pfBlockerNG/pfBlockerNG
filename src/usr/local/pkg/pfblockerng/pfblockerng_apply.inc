@@ -4407,9 +4407,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
-	// issue #6207: with DNSBL on and only the Resolver off (''), its settings and the module's files stay ready. pfSense starts Unbound with
-	// them when the Resolver is enabled again, and no Update runs then. A script of the administrator's own stays.
-	$pfb_unbound_mode = ($mode === '' && !pfb_unbound_python_foreign()) ? 'enabled' : $mode;
+	$pfb_unbound_mode = pfb_unbound_ready_mode($mode);
 
 	// Modify Unbound python configuration and mount lib/bin folders, as required
 	$pfbpython = pfb_unbound_python($pfb_unbound_mode, $pfb_dns_wanted);

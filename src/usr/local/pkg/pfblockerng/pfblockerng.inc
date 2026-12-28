@@ -8005,10 +8005,11 @@ function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?st
 		}
 
 		pfb_global();
-		$mode = ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb['unbound_state'] === PfbToggle::On) ? 'enabled' : 'disabled';
+		$mode = !pfb_dnsbl_active() ? 'disabled' : ($pfb['unbound_state'] === PfbToggle::On ? 'enabled' : '');
+		$ready_mode = pfb_unbound_ready_mode($mode);
 		// The Unbound reload below reads state only an apply pass sets; a rollback from the installer or a Reports page has none
 		$pfb += ['reuse_dnsbl' => '', 'save' => FALSE, 'install' => FALSE];
-		pfb_unbound_python($mode, FALSE);
+		pfb_unbound_python($ready_mode, FALSE);
 		if (pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_recovery_required()) {
 			// No ownership with recovery required: only a stored marker that is no snapshot. No restore was tried, so there is no
 			// earlier notice to point at, and nothing says whether the Resolver was moved.
@@ -8030,7 +8031,7 @@ function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?st
 			return FALSE;
 		}
 
-		pfb_update_unbound($mode, pfb_unbound_dnsbl($mode), TRUE);
+		pfb_update_unbound($mode, pfb_unbound_dnsbl($ready_mode), TRUE);
 		pfb_dns_proxy_rollback_notice("pfB-DNS: {$what}, so pfB-DNS was turned off and the DNS Resolver was restored to its previous settings" .
 		    ($mode == 'enabled' ? '; DNSBL runs in the DNS Resolver again, as before' : '') . ". {$next}");
 		return TRUE;
@@ -22193,6 +22194,14 @@ function pfb_unbound_py_mode_active() {
 function pfb_unbound_python_foreign(): bool {
 	return config_path_enabled('unbound', 'python') &&
 	    !in_array((string) config_get_path('unbound/python_script', ''), ['', 'pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+}
+
+/**
+ * The mode the module's settings and files are written for. issue #6207: with DNSBL on and only the Resolver off ('') they
+ * stay ready: pfSense starts Unbound with them when the Resolver is enabled again. An administrator's own script stays.
+ */
+function pfb_unbound_ready_mode(string $mode): string {
+	return ($mode === '' && !pfb_unbound_python_foreign()) ? 'enabled' : $mode;
 }
 
 // issue #3515: liveness of the process hosting the DNSBL module -- the DNS proxy in proxy mode, else Unbound.
