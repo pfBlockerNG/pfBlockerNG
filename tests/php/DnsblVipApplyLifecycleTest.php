@@ -1475,6 +1475,46 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertPortsAliasAndFloatingRules(FALSE, 'pass 3, converged publish');
 	}
 
+	/** A manual VIP stays in the configuration, so only the end of the hold takes the alias and the rules away. */
+	public function testTheAliasAndTheRulesOfAManualVipGoWhenItsHoldEnds(): void
+	{
+		// GIVEN a VIP of the administrator's own, served for a group that answers with it
+		$this->arrange(['save' => TRUE, 'served' => TRUE, 'demand' => TRUE, 'up' => TRUE]);
+		$vip = ['mode' => 'ipalias', 'interface' => 'opt-double', 'type' => 'single', 'subnet' => '203.0.113.10', 'subnet_bits' => '32',
+			'descr' => 'my own', 'uniqid' => '_test_4'];
+		config_set_path('virtualip/vip', [$vip]);
+		config_set_path(self::DNSBL . '/pfb_dnsvip4', '_vip_test_4');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', '');
+		PfbConfig::write('dnsbl/dnsbl_interface', 'opt-double');
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_4' => $vip['subnet']];
+		try {
+			$this->runPass();
+			$this->assertPortsAliasAndFloatingRules(TRUE, 'before, with demand');
+
+			// WHEN the demand ends while the earlier lists are still in use
+			config_set_path('installedpackages/pfblockerngdnsbl/config', []);
+			$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(FALSE);
+			$this->runPass();
+			$this->assertPortsAliasAndFloatingRules(TRUE, 'held');
+
+			// AND the new lists are in use after the next Update
+			$GLOBALS['pfb']['save'] = FALSE;
+			$this->publishTo(TRUE);
+			$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(TRUE);
+			$this->runPass();
+			$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_conf'], 'the hold is over');
+			$this->assertPortsAliasAndFloatingRules(FALSE, 'in the Update that ends the hold');
+
+			$GLOBALS['pfb']['save'] = TRUE;
+			$this->runPass();
+			$this->assertPortsAliasAndFloatingRules(FALSE, 'in an Update without a hold');
+		} finally {
+			unset($GLOBALS['pfb_test_vip_list']);
+		}
+		$this->assertSame([$vip], config_get_path('virtualip/vip'), 'the VIP is the administrator\'s');
+		$this->assertSame('203.0.113.10', $GLOBALS['pfb']['dnsbl_vip4']);
+	}
+
 	// ------------------------------------------------------------------------------------------
 	// Boot / install resync
 	// ------------------------------------------------------------------------------------------
