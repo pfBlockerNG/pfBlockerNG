@@ -151,7 +151,7 @@ func (b builder) job(l *feedset.List, due bool) (job feedrun.Job, runs bool) {
 		switch {
 		case b.Force != "parse" && (!kept || b.AllFeeds):
 			job.Ask, job.NoRetry = feedrun.Anew, job.NoRetry || kept
-		case !copied, !kept && s.Stale(l): // Core's own data is no download: the lists follow it (issue #291)
+		case !copied, l.Origin == feedset.Country && !kept && s.Stale(l): // lookups use the new data already (issue #291); a category waits (issue #5554)
 			job.Ask = feedrun.Check
 		}
 		return job, job.Parse || job.Ask != feedrun.Saved || outdated
