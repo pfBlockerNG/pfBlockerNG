@@ -2208,8 +2208,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
-	// Check if the DNSBL auto permit rule or a DNSBL IP action that makes a rule (#5476) is defined
-	if (!empty($pfb['dnsblconfig']['dnsbl_allow_int']) || in_array($pfb['dnsbl_ip'], $action, TRUE)) {
+	// Check if the DNSBL auto permit rule or a DNSBL IP action that makes a rule (#5476) is defined. The page keeps both
+	// settings when DNSBL, or the permit rule, is switched off: they make no rule then (issue #6233).
+	if ($pfb['dnsbl'] === PfbToggle::On && (in_array($pfb['dnsbl_ip'], $action, TRUE)
+	    || ($pfb['dnsbl_rule'] != 'Disabled' && !empty($pfb['dnsblconfig']['dnsbl_allow_int'])))) {
 		$pfb['autorules'] = TRUE;
 	}
 
