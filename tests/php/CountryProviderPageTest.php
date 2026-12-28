@@ -38,6 +38,7 @@ final class CountryProviderPageTest extends TestCase
 		$GLOBALS['pfb'] = $this->pfb;
 		$GLOBALS['config'] = $this->config;
 		unset($GLOBALS['pfb_test_table_entries_limit']);
+		$_POST = [];
 		rmdir_recursive($this->dir);
 	}
 
