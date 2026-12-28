@@ -198,6 +198,29 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 		$this->assertSame([self::group($name, $action)], config_get_path(self::V4));
 	}
 
+	/** @return array<string, array{string, string, string}> name, List Action, selected aggregates */
+	public static function invertedRuleProvider(): array
+	{
+		return [
+			'a Permit rule on the Deny lists'  => ['Deny_Aggregated', 'Permit_Both', 'Deny,Native'],
+			'a Deny rule on the Permit lists'  => ['Permit_Aggregated', 'Deny_Both', 'Permit,Native'],
+			'a Deny rule on the Native lists'  => ['Native_Aggregated', 'Deny_Both', 'Native'],
+			'the Deny lists, not its own'      => ['Deny_Aggregated', 'Deny_Both', 'Deny,Native'],
+		];
+	}
+
+	/** Advanced Invert moves the addresses to the Native lists, but the group still makes the rule of its List Action. */
+	#[DataProvider('invertedRuleProvider')]
+	public function testAnInvertedGroupThatMakesARuleIsLeftOut(string $name, string $action, string $selected): void
+	{
+		self::selected($selected);
+
+		$this->updatePass(TRUE, ['autoaddrnot_in' => 'on'] + self::group($name, $action));
+
+		$this->assertSame(0, $this->made($name)['rules']);
+		$this->assertCount(1, self::notices());
+	}
+
 	public function testAnInvertedGroupCountsAsNative(): void
 	{
 		// Advanced Invert turns the List Action into Alias Native, so its addresses are in that aggregate.

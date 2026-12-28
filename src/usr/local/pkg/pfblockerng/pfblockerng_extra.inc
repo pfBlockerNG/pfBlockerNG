@@ -4659,10 +4659,13 @@ function pfb_ip_group_left_out(array $list): bool
 		return FALSE;
 	}
 	$invert = pfb_dnsbl_toggle_enabled($list['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($list['autoaddrnot_out'] ?? '');
-	$action = $invert ? 'Alias_Native' : (string) ($list['action'] ?? '');
-	$own_type = preg_match("/{$types}/", $action, $own) === 1 ? $own[0] : '';
+	$action = (string) ($list['action'] ?? '');
+	$type_of = static fn(string $text): string => preg_match("/{$types}/", $text, $own) === 1 ? $own[0] : '';
+	$own_type = $invert ? 'Native' : $type_of($action);
 	$selected = explode(',', (string) PfbConfig::read('gen/pfb_agg_types'));
-	if (in_array($named[1], $selected, TRUE) && $named[1] !== $own_type && !str_starts_with($action, 'Alias_')) {
+	// Invert changes where the addresses are, not the rule.
+	if (in_array($named[1], $selected, TRUE) && !str_starts_with($action, 'Alias_') &&
+	    ($named[1] !== $own_type || $named[1] !== $type_of($action))) {
 		return TRUE;
 	}
 	return !in_array($own_type, $selected, TRUE);
