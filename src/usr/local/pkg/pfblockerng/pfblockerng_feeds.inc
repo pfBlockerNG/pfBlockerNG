@@ -1030,9 +1030,25 @@ function pfb_ip_alias_groups(string $gtype, ?callable $interfaces = NULL): array
 	return $found;
 }
 
+/** @return list<string> the addresses and networks typed in $text, a range as its networks, as Core's typedNetworks() has them */
+function pfb_exempt_typed(string $text, string $gtype): array {
+	$valid = $gtype === 'ipv4' ? 'validate_ipv4' : 'validate_ipv6';
+	$rows = [];
+	foreach (explode("\n", $text) as $line) {
+		$entry = trim(explode('#', $line, 2)[0]);
+		$ends = explode('-', $entry);
+		if (count($ends) === 2 && strpbrk($entry, '/%') === FALSE && $valid($ends[0]) && $valid($ends[1])) {
+			array_push($rows, ...(strcmp(inet_pton($ends[0]), inet_pton($ends[1])) <= 0 ? ip_range_to_subnet_array($ends[0], $ends[1]) : []));
+		} elseif ($valid($entry) && !preg_match('#/0\d#', $entry)) {	// Core takes no prefix length with a zero before it
+			$rows[] = $entry;
+		}
+	}
+	return $rows;
+}
+
 /**
- * Of the addresses $ips, those that an Exempt group of $gtype holds, by the lists that the last Update parsed: Core's exemptions() in
- * go/pfb_core/update, whose files have the stems of its feedset package.
+ * Of the addresses $ips, those that an Exempt group of $gtype holds: Core's exemptions() in go/pfb_core/update. What the user typed counts as
+ * the settings have it, everything else by the lists that the last Update parsed, whose files have the stems of Core's feedset package.
  *
  * @param list<string> $ips
  * @return array<string, true>
@@ -1041,7 +1057,9 @@ function pfb_exempt_ips(string $gtype, array $ips): array {
 	global $pfb;
 	$ips = array_combine($ips, array_map('inet_pton', $ips));
 	$held = $masked = [];
-	foreach ($ips === [] ? [] : pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses')['groups'] as $group) {
+	$shared = $ips === [] ? ['feeds' => [], 'groups' => []] : pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses');
+	$typed = array_column(array_filter($shared['feeds'], static fn(array $f): bool => $f['typed'] && "{$f['preScript']}{$f['postScript']}" === ''), 'text', 'id');
+	foreach ($shared['groups'] as $group) {
 		foreach ($group['action'] === 'Exempt' ? $group['entries'] : [] as $entry) {
 			if (!$entry['enabled']) {
 				continue;
@@ -1049,8 +1067,10 @@ function pfb_exempt_ips(string $gtype, array $ips): array {
 			$scripts = "{$entry['preScript']}\0{$entry['postScript']}";
 			$stem = $entry['kind'] === 'feed' ? $entry['ref'] : "{$entry['kind']}-{$entry['ref']}" . ($scripts === "\0" ? '' : '-' . substr(hash('sha256', $scripts), 0, 8));
 			$file = "{$pfb['origdir']}/{$stem}" . ($gtype === 'ipv6' ? '-v6' : '') . '.parsed.ip';
-			$list = is_file($file) ? @fopen($file, 'r') : FALSE;
-			while ($list !== FALSE && ($row = fgets($list)) !== FALSE) {
+			$text = $entry['kind'] === 'feed' ? $typed[$entry['ref']] ?? NULL : NULL;
+			$rows = $text === NULL ? [] : pfb_exempt_typed($text, $gtype);
+			$list = ($text === NULL || preg_match(PFB_TYPED_NAME, $text) === 1) && is_file($file) ? @fopen($file, 'r') : FALSE;
+			while (($row = array_pop($rows) ?? ($list === FALSE ? FALSE : fgets($list))) !== FALSE) {
 				[$address, $bits] = explode('/', trim($row), 2) + [1 => (string) PFB_EXEMPT_BITS[$gtype][1]];
 				$network = @inet_pton($address);
 				if ($network === FALSE || !ctype_digit($bits) || (int) $bits < PFB_EXEMPT_BITS[$gtype][0] || (int) $bits > PFB_EXEMPT_BITS[$gtype][1]) {

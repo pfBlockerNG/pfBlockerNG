@@ -566,6 +566,56 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->assertStringContainsString($other, $kills, 'an address that no Exempt group holds is killed');
 	}
 
+	/** A Custom Source counts as the settings have it, whether an Update has parsed it or not. */
+	#[TestWith(['ipv4', "# mine\r\n198.51.100.9 # office\r\n", '198.51.100.9', '198.51.100.10'])]
+	#[TestWith(['ipv4', '198.51.100.0/25', '198.51.100.9', '198.51.100.200'])]
+	#[TestWith(['ipv4', '198.51.100.7-198.51.100.9', '198.51.100.9', '198.51.100.10'])]
+	#[TestWith(['ipv6', '3fff:0:0:1::1-3fff:0:0:1::9', '3fff:0:0:1::9', '3fff:0:0:1::a'])]
+	#[TestWith(['ipv4', "198.51.100.9\nsite.example", '198.51.100.9', '198.51.100.10', ['203.0.113.5']])]
+	#[TestWith(['ipv4', "198.51.100.9\nsite.example", '203.0.113.5', '198.51.100.10', ['203.0.113.5']])]
+	#[TestWith(['ipv4', '198.51.100.9', '198.51.100.9', '203.0.113.5', ['203.0.113.5']])]
+	public function test_a_custom_source_exempts_what_the_settings_have(string $gtype, string $text, string $spared, string $other, ?array $parsed = NULL): void
+	{
+		$this->seedConfig();
+		$file = self::EXEMPT_ID . ($gtype === 'ipv6' ? '-v6' : '');
+		$this->seedExempt($gtype, $file, $parsed ?? []);
+		$parsed ?? unlink("{$this->root}/{$file}.parsed.ip");
+		$feeds = &$GLOBALS['config']['installedpackages']['pfblockerngfeeds' . substr($gtype, 2)]['config'];
+		$feeds[array_key_last($feeds)] = ['id' => self::EXEMPT_ID, 'name' => 'Free', 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Weekly'];
+		$state = $gtype === 'ipv4' ? $this->v4State(...) : $this->v6State(...);
+		$this->seedStates($state($spared), $state($other));
+		$this->seedTableMatches($spared, $other);
+
+		$kills = str_replace(' ', "\n", $this->runRemoveStates());
+
+		$this->assertStringNotContainsString("{$spared}\n", $kills);
+		$this->assertStringContainsString("{$other}\n", $kills);
+	}
+
+	/** An address with a zone is none that Core takes. */
+	public function test_a_range_with_a_zone_is_no_range(): void
+	{
+		$this->assertSame(['3fff::1'], pfb_exempt_typed("fe80::1%em0-fe80::2%em0\n3fff::1", 'ipv6'));
+	}
+
+	/** What Core does not take from the text, or takes from what a script made of it, is not exempt by the text. */
+	#[TestWith(['198.51.100.0/024'])]
+	#[TestWith(['198.51.100.10-198.51.100.8'])]
+	#[TestWith(['198.51.100.8 - 198.51.100.10'])]
+	#[TestWith(['198.0.0.0/7'])]
+	#[TestWith(['# 198.51.100.9'])]
+	#[TestWith(['198.51.100.9', ['script_pre' => 'ip_pre_mine.sh']])]
+	public function test_a_line_of_a_custom_source_that_core_does_not_take_spares_nothing(string $text, array $more = []): void
+	{
+		$this->seedConfig();
+		$this->seedExempt('ipv4', self::EXEMPT_ID, ['203.0.113.5']);
+		$feeds = &$GLOBALS['config']['installedpackages']['pfblockerngfeedsv4']['config'];
+		$feeds[array_key_last($feeds)] = ['id' => self::EXEMPT_ID, 'name' => 'Free', 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Weekly'] + $more;
+		$this->seedStates($this->v4State('198.51.100.9'));
+		$this->seedTableMatches('198.51.100.9');
+		$this->assertStringContainsString('198.51.100.9', $this->runRemoveStates());
+	}
+
 	/** A size that an Exempt group does not take, an entry or a group that is off, and a list that no Update parsed exempt nothing. */
 	#[TestWith([['198.0.0.0/7'], [], []])]
 	#[TestWith([['198.51.100.9'], ['state' => 'Disabled'], []])]
