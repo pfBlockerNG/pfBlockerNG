@@ -82,10 +82,10 @@ func TestHasNames(t *testing.T) {
 
 // A source of TLDs has one to a line, with an optional comment; it is told as DNSBL matches it: lower case, punycode, without a dot around it.
 func TestReadTLDs(t *testing.T) {
-	text := "# the worst\r\nxyz # spam\n.Top\nlan.\nco.uk#x\n\nрф\nexample.com\n*.zip\nco uk\n||xyz^\na/b\n.\n192.0.2.1\n123\nx..y\nxyz。"
+	text := "# the worst\r\nxyz # spam\n.Top\nlan.\nco.uk#x\n\nрф\nexample.com\n*.zip\nco uk\n||xyz^\na/b\n.\n192.0.2.1\n123\nx..y\nxyz。\n．xyz"
 	want := []Line{{2, Rule, "xyz"}, {3, Rule, "top"}, {4, Rule, "lan"}, {5, Rule, "co.uk"}, {7, Rule, "xn--p1ai"}, {8, Rule, "example.com"},
 		{9, Invalid, "*.zip"}, {10, Invalid, "co uk"}, {11, Invalid, "||xyz^"}, {12, Invalid, "a/b"}, {13, Invalid, "."}, {14, Invalid, "192.0.2.1"},
-		{15, Invalid, "123"}, {16, Invalid, "x..y"}, {17, Rule, "xyz"}}
+		{15, Invalid, "123"}, {16, Invalid, "x..y"}, {17, Rule, "xyz"}, {18, Rule, "xyz"}}
 	if got := Read(text, "tlds"); !reflect.DeepEqual(got, want) {
 		t.Errorf("have %v\nwant %v", got, want)
 	}

@@ -81,8 +81,7 @@ func HasNames(text, kind string) bool {
 
 // tldLine is a TLD as names end in it: any suffix, on the Public Suffix List or not.
 func tldLine(value string) (Kind, string) {
-	name, ok := feedparse.IDNToASCII(strings.Trim(value, "."))
-	name = strings.TrimSuffix(name, ".") // of a full stop in another script
+	name, ok := feedparse.IDNToASCII(strings.Trim(value, ".\u3002\uff0e\uff61")) // the full stops that it knows
 	if !ok || !feedparse.DomainOK("x."+name) || numericEnd(name) {
 		return Invalid, value
 	}
