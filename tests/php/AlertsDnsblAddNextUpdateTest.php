@@ -12,6 +12,7 @@ require_once __DIR__ . '/UpdatePassTrait.php';
  * A domain added with the "+" icon ("Add Domain to DNSBL") is in the group's Custom List, so the next Update must stage it,
  * also when the group's Custom List is already staged. As after a Save of that Custom List in the group editor, the change
  * waits for the Update: the list is flagged for a new parse and the change is pending. An add that stores nothing flags nothing.
+ * Whitelisting a domain takes it out of the Custom Lists, which is such a change too.
  *
  * The dnsbl_add handler is top-level page code: its body is cut out of the page and run in a namespace of its own, where the
  * redirect and the resolver reload are not made. The Updates are real passes (sync_package_pfblockerng()) on a temp tree.
@@ -117,6 +118,31 @@ final class AlertsDnsblAddNextUpdateTest extends TestCase
 		$this->assertCount(1, $GLOBALS['pfb_test_dnsbl_add_calls'], 'the handler ends in one redirect');
 	}
 
+	/** Whitelist $domain from its report row: the page's own code from the CNAME lookup's result to the save. */
+	private function whitelist(string $domain): void
+	{
+		$source = (string) file_get_contents(self::ALERTS_PHP);
+		$start = strpos($source, "\t\t\$cname_list = \$wl_cnames;");
+		$this->assertNotFalse($start, 'anchor: the CNAME targets of the domain');
+		$end = strpos($source, "\t\t\t// ADR-06: the user whitelist is applied at QUERY TIME", $start);
+		$this->assertNotFalse($end, 'anchor: the Unbound refresh after the save');
+		$body = str_replace('exit;', 'return;', substr($source, $start, $end - $start));
+
+		$namespace = 'AlertsWhitelistNextUpdate' . bin2hex(random_bytes(4));
+		eval("namespace {$namespace}; use PfbConfig; function header(string \$line): void {}"
+			. "function handler(string \$domain, array \$clists): void { global \$pfb; \$wl_cnames = []; \$wildcard = \$dnsbl_exclude = FALSE; \$descr = '';\n{$body}\n} }");
+
+		$lists = ['options' => ['DNSBL_Malware', 'DNSBL_Other']];
+		foreach (['DNSBL_Malware', 'DNSBL_Other'] as $row => $name) {
+			$lists[$name] = ['base64_idx' => $row, 'data' => []];
+			foreach (pfb_text_area_decode((string) config_get_path(self::GROUPS . "/{$row}/custom"), TRUE, TRUE, TRUE) as $line) {
+				$lists[$name]['data'][trim($line[0])] = trim($line[0]) . "\r\n";
+			}
+		}
+		$GLOBALS['pfb']['dnsbl_psl'] = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/dnsbl_psl';
+		("{$namespace}\\handler")($domain, ['dnsblwhitelist' => ['data' => []], 'dnsbl' => $lists]);
+	}
+
 	private function staged(string $header): string
 	{
 		return (string) @file_get_contents("{$GLOBALS['pfb']['dnsdir']}/{$header}.txt");
@@ -208,6 +234,44 @@ final class AlertsDnsblAddNextUpdateTest extends TestCase
 		$this->assertStringContainsString('DNSBL Changes found, Reloading', $this->pass());
 
 		$this->assertSame([], $this->flags());
+	}
+
+	/**
+	 * Given  a domain that is staged from the Custom List of one group
+	 * When   it is whitelisted from its report row, which takes it out of that Custom List, and the next Update runs
+	 * Then   that Update stages the list without it, and leaves the other group's list as staged
+	 */
+	public function testADomainThatWhitelistingTakesOutOfACustomListLeavesTheStagedList(): void
+	{
+		$this->add('c2.evil.example');
+		$this->pass();
+		$this->assertStringContainsString('c2.evil.example', $this->staged('Malware_custom'), 'before: the domain is staged');
+		$this->assertFalse(pfb_pending_changes(), 'before: the Update left nothing pending');
+
+		$this->whitelist('c2.evil.example');
+		$this->assertStringNotContainsString('c2.evil.example', base64_decode((string) config_get_path(self::GROUPS . '/0/custom')), 'given: the list lost it');
+		$pending = pfb_pending_changes();
+
+		$log = $this->pass();
+		$staged = $this->staged('Malware_custom');
+		$this->assertStringNotContainsString('c2.evil.example', $staged, $log);
+		$this->assertStringContainsString('old.example', $staged, 'the other entry stays');
+		$this->assertTrue($pending, 'the changed list waited for that Update');
+		$this->assertMatchesRegularExpression('/\[ Other_custom \]\s+exists\./', $log, 'the other group\'s list is not parsed again');
+	}
+
+	/** When a domain of no Custom List is whitelisted, or the change is not saved, Then no list is flagged and nothing is pending. */
+	public function testWhitelistingThatChangesNoCustomListFlagsNothing(): void
+	{
+		$this->whitelist('other.example');
+		$this->assertSame('pfBlockerNG: Added [ other.example ] to DNSBL Whitelist', $GLOBALS['pfb_test_write_config_calls'][0] ?? '', 'given: it was whitelisted');
+		$this->assertSame([], $this->flags());
+
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$this->whitelist('old.example');
+
+		$this->assertSame([], $this->flags());
+		$this->assertFalse(pfb_pending_changes());
 	}
 
 	/** Given a domain that is in the Custom List, When "+" adds it again, Then no list is flagged and nothing is pending. */

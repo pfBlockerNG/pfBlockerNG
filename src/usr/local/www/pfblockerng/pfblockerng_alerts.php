@@ -1254,6 +1254,11 @@ if (isset($_POST) && !empty($_POST)) {
 				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 				exit;
 			}
+			// The next Update parses a staged Custom List again only with its flag.
+			foreach (array_keys($cl_changed) as $lname) {
+				touch("{$pfb['dnsdir']}/" . substr($lname, strlen('DNSBL_')) . '_custom.update');
+				pfb_mark_pending_changes();
+			}
 
 			// ADR-06: the user whitelist is applied at QUERY TIME via the Python
 			// whiteDB. Refresh the whitelist input AND the manifest's
