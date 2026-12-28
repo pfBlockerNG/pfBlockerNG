@@ -1,7 +1,7 @@
 // Package geoip converts the MaxMind GeoLite2 Country database into the country and continent lists pfBlockerNG's GeoIP
 // aliases read (#4034): what the former PHP pfblockerng_uc_countries() wrote, and the per-country lists pfblockerng_get_countries()
 // splits out of the continent files, and the geo-catalog, the data that pfblockerng_get_countries() writes into the pages
-// (slice 5b). Nothing calls it yet (slice 9, #4038).
+// (slice 5b).
 package geoip
 
 import (
@@ -69,9 +69,6 @@ type knownCountry struct {
 var topSpammers = []string{"CN", "RU", "JP", "UA", "GB", "DE", "BR", "FR", "IN", "TR",
 	"IT", "KR", "PL", "ES", "VN", "AR", "CO", "TW", "MX", "CL"}
 
-var continentStems = []string{"Africa", "Antarctica", "Asia", "Europe", "North_America", "Oceania", "South_America",
-	proxyStem}
-
 const proxyStem = "Proxy_and_Satellite"
 
 // stemOf is the continent file of a continent code.
@@ -136,24 +133,19 @@ func locate(r record) *located {
 	prefix := ""
 	switch {
 	case r.Traits.Proxy:
-		prefix, l.owner = "A1", proxy
+		prefix, l.owner = "A1_", proxy
 	case r.Traits.Satellite:
-		prefix, l.owner = "A2", satellite
+		prefix, l.owner = "A2_", satellite
 	}
 	reg := r.Registered.iso()
 	switch {
-	case prefix != "" && l.iso == "" && reg == "":
-		l.names = append(l.names, prefix)
-	case l.iso != "" && prefix != "":
-		l.names = append(l.names, prefix+"_"+l.iso) // listed under Proxy and Satellite (#4126)
 	case l.iso != "":
-		l.names = append(l.names, l.iso)
+		l.names = append(l.names, prefix+l.iso) // one with a prefix is listed under Proxy and Satellite (#4126)
+	case prefix != "" && reg == "":
+		l.names = append(l.names, prefix[:2])
 	}
 	if l.registered = reg != "" && r.Registered.ID != r.Country.ID; l.registered {
-		if prefix != "" {
-			reg = prefix + "_" + reg
-		}
-		l.names = append(l.names, reg+"_rep")
+		l.names = append(l.names, prefix+reg+"_rep")
 	}
 	return l
 }
@@ -329,7 +321,8 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 	}
 	placed := false
 	top := make([]*country, len(topSpammers))
-	for _, g := range cs {
+	for _, id := range slices.Sorted(maps.Keys(cs)) { // the last id of a country names it in Top Spammers
+		g := cs[id]
 		placed = placed || g.continentEn != ""
 		if i := slices.Index(topSpammers, g.iso[0]); i >= 0 {
 			top[i] = g
@@ -395,7 +388,7 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 		c.continents(cs, top, s, lists, family, stamp)
 	}
 	for _, family := range []string{"4", "6"} {
-		for _, stem := range continentStems {
+		for _, stem := range stemOf {
 			if !s.has(stem + "_v" + family + ".txt") {
 				return nil, false
 			}
@@ -469,8 +462,7 @@ var splitFiles = []struct{ cont, file string }{
 // split is pfblockerng_get_countries()'s pass over the continent files that writes each ISO's list
 // ("<iso>_v<family>.txt") into the staged folder: a header starts an ISO's list afresh, its network lines follow, and a
 // header with no networks ("Total Networks: 0" or "NA") leaves it empty. Top Spammers names lists, it writes none.
-// An ISO code that is not a word is never a file name: today's PHP removes "<folder>/<iso>_v<family>.txt" for it
-// whatever it holds, a path outside the folder included (#4034 forbids it).
+// An ISO code that is not a word is never a file name (#4034). iso() and add() let none through, so this is a second check.
 // The same pass gathers what the continent pages and the Reputation tab list (#4034 slice 5b): it returns the
 // geo-catalog, the data today's PHP writes into those pages as source code (see catalog).
 // shortcut: a continent file is read as it stood when its pass began; PHP reads the open file, so a header naming that

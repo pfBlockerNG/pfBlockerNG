@@ -44,7 +44,7 @@ func extrasFetcher() *feedfetch.Fetcher {
 
 // A member one byte past the per-file extraction ceiling (#2658) refuses the row, and what was published stays; a ceiling
 // of exactly the member's size publishes the same archive, so the ceiling is what refused it. The members: a GeoIP tar
-// member, the one member of a GeoIP zip, a Blacklist category member, the TOP1M list in its zip.
+// member, a Blacklist category member, the TOP1M list in its zip.
 func TestAnExtrasMemberPastTheCeilingKeepsWhatWasPublished(t *testing.T) {
 	mmdb := append(make([]byte, 64<<10), "\xab\xcd\xefMaxMind.com"...)
 	domains := bytes.Repeat([]byte("big.example\n"), 64<<10/12)

@@ -920,7 +920,7 @@ def test_geoip_pages_render_the_seeded_csv_rows(
     When the conversion is rerun and the GeoIP pages that carry seeded rows are fetched (the
          seven below; the other GeoIP pages are covered for RENDER by PAGE_TABLE),
     Then every needle below renders — and each one is produced by specific corpus rows, so
-         deleting them (or gutting a whole CSV) fails this test.
+         deleting them (or a whole address family) fails this test.
 
     These assertions cannot live in ``PAGE_TABLE``: the render oracle matches markers with
     ``any()`` (``render_oracle.py``), and every GeoIP page already carries a data-INDEPENDENT
@@ -936,14 +936,14 @@ def test_geoip_pages_render_the_seeded_csv_rows(
 
     The needles, and the rows each one pins:
       * ``GB (5)`` / ``GB (21)`` — the United Kingdom's 5 IPv4 vs. 21 IPv6 networks: the counts
-                         differ between the two selects, so the pair proves BOTH Blocks CSVs
+                         differ between the two selects, so the pair proves BOTH families
                          reached the render (a v6-select fed from the v4 file could not pass)
       * ``GB_rep (1)`` — the registered-country ("exclave") path: 216.160.83.56/29 is a US
                          network registered to GB
       * ``US (3)`` / ``US_rep (4)`` — the United States' 3 direct IPv4 rows, plus the 4 GB
                          networks registered to the US
       * ``LY (1)``     — Libya, the corpus's only African country, has IPv6 networks ONLY, so its
-                         count can only come from the IPv6 CSV
+                         count can only come from the IPv6 networks
       * ``BT (1)``     — Bhutan's 67.43.156.0/24, the row the dMax reputation leg classifies
       * ``Proxy A1 (0)`` — the anonymous-proxy aggregate is EMPTY by data: real GeoLite2 (this
                          corpus included) ships no is_anonymous_proxy/is_satellite_provider rows

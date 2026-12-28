@@ -2,11 +2,9 @@ package feedfetch
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"context"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,14 +17,13 @@ import (
 // anything is written (ADR-46), and only plain files under MaxMind's names reach the share (maxMindMembers). Any other accepted body is
 // renamed over target. The body, or the archive's member of that name, must be a MaxMind DB (owner, #4058).
 func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target string) Result {
-	switch mime {
-	case mimeGzip, mimeTar:
+	if mime == mimeGzip || mime == mimeTar {
 		names, ok := tarNames(ctx, mime, raw)
 		if r := memberRefused(names, ok); r != nil {
 			return *r
 		}
 		return published(archiveMerge(raw), share, "geoip", filepath.Base(raw), func(dir string) error {
-			return checkedDatabases(dir, target, maxMindMembers(dir, f.extractTarStripped(ctx, mime, raw, dir)))
+			return maxMindMembers(dir, f.extractTarStripped(ctx, mime, raw, dir))
 		})
 	}
 	if os.Rename(raw, target) != nil {
@@ -39,10 +36,18 @@ func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target str
 // Core's own archive with the links to it (issue #291).
 func removeCountryCSVs(share string) {
 	const archive = "GeoLite2-Country-CSV.zip"
-	for _, pattern := range []string{"GeoLite2-Country-*.csv", archive, archive + ".orig", "." + archive, ".." + archive + ".*"} {
-		old, _ := filepath.Glob(filepath.Join(share, pattern))
-		for _, path := range old {
-			os.RemoveAll(path)
+	entries, _ := os.ReadDir(share)
+	for _, e := range entries {
+		name := e.Name()
+		switch name {
+		case "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv", archive, archive + ".orig", "." + archive, ".." + archive + ".lock":
+			os.Remove(filepath.Join(share, name))
+			continue
+		}
+		if locations, _ := path.Match("GeoLite2-Country-Locations-*.csv", name); locations {
+			os.Remove(filepath.Join(share, name)) // a file or a link: a folder that holds anything stays
+		} else if isGeneration("."+archive, strings.TrimSuffix(name, ".link")) {
+			os.RemoveAll(filepath.Join(share, name))
 		}
 	}
 }
@@ -224,16 +229,6 @@ func (f *Fetcher) writeMember(dir, name string, isDir, isReg bool, r io.Reader) 
 	return err
 }
 
-func copyZipMember(ctx context.Context, zf *zip.File, w io.Writer) error {
-	rc, err := zf.Open()
-	if err != nil {
-		return err
-	}
-	defer rc.Close()
-	_, err = io.Copy(w, ctxReader{ctx, rc})
-	return err
-}
-
 // mergeIntoDir publishes an archive's entries into target, the share (#4142). extract fills a generation reached through
 // one hidden link per archive, target/.<archive>, which swapDir swaps in one step, dropping the older ones (MaxMind requires current data, #5907), and each entry is a fixed link
 // through it (<entry> -> .<archive>/<entry>), so every entry of the archive switches with that one rename and a reader
@@ -343,7 +338,7 @@ type foreignMember string
 func (m foreignMember) Error() string { return "archive member MaxMind does not ship: " + string(m) }
 
 // maxMindMembers refuses an extraction (err already nil) whose top level holds anything but plain files under MaxMind's
-// names. The share also holds IPinfo's ASN database and other downloads' scratch and change-check files, so a foreign
+// names, or that has no database among them (owner, #4058). The share also holds IPinfo's ASN database and other downloads' scratch and change-check files, so a foreign
 // name, or a folder at any name, would replace or block them.
 func maxMindMembers(dir string, err error) error {
 	if err != nil {
@@ -358,28 +353,12 @@ func maxMindMembers(dir string, err error) error {
 			return foreignMember(e.Name())
 		}
 	}
+	db := filepath.Join(dir, "GeoLite2-Country.mmdb")
+	if _, err := os.Lstat(db); err != nil {
+		return errNoDatabase
+	}
+	if !maxMindDB(db) {
+		return errNotADatabase
+	}
 	return nil
-}
-
-// checkedDatabases refuses an extraction (err already nil) that holds a database file without the MaxMind DB marker, or,
-// on a database row (target names a .mmdb), one without that database: the whole publication then stays out of the share
-// (owner, #4058).
-func checkedDatabases(dir, target string, err error) error {
-	if err != nil {
-		return err
-	}
-	if isDatabase(target) {
-		if info, err := os.Lstat(filepath.Join(dir, filepath.Base(target))); err != nil || !info.Mode().IsRegular() {
-			return errNoDatabase
-		}
-	}
-	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type().IsRegular() && isDatabase(p) && !maxMindDB(p) {
-			return errNotADatabase
-		}
-		return nil
-	})
 }

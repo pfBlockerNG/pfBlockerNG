@@ -248,7 +248,7 @@ def test_reset_pfb_baseline_clears_geoip_dataset(deployed_vm: SmokeVM) -> None:
     not inherit a fake GeoIP corpus a prior module seeded (issue #1214).
 
     Scenario:
-      Given the MaxMind-DB test corpus is seeded (CSVs, mmdb, generated GUI pages),
+      Given the MaxMind-DB test corpus is seeded (mmdb, generated GUI pages),
       When reset_pfb_baseline runs,
       Then every seeded/generated GeoIP artifact is gone.
     """

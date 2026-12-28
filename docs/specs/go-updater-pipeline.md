@@ -754,6 +754,8 @@ only saves the setting: the Core Updater records the locale it converted the cou
 at the next scheduled or manual Update when the configured one differs (an `apply` Update runs no Extras stage), from the
 local CSVs and only while they are there. A locale whose conversion failed waits for the daily run (issue #5899).*
 
+*Amendment 2026-12-28 (issue #291): the conversion after a locale change reads `GeoLite2-Country.mmdb`, no longer local CSVs.*
+
 *Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,
 Keep Settings, the metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a

@@ -436,7 +436,9 @@ func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
 	}{"published by Core": {core: true}, "published by 4.0": {}, "a refused download": {core: true, refused: true}} {
 		t.Run(name, func(t *testing.T) {
 			share := t.TempDir()
-			kept := map[string]string{"asn.mmdb": "asn", "GeoLite2-City.mmdb": "city", "cc/US_v4.txt": "192.0.2.0/24\n", "other.csv": "x"}
+			kept := map[string]string{"asn.mmdb": "asn", "GeoLite2-City.mmdb": "city", "cc/US_v4.txt": "192.0.2.0/24\n", "other.csv": "x",
+				// names like the old ones that no version made
+				"GeoLite2-Country-mine.csv": "x", "GeoLite2-Country-Locations-mine.csv/a": "x", "..GeoLite2-Country-CSV.zip.mine/a": "x"}
 			if err := writeEntries(kept)(share); err != nil {
 				t.Fatal(err)
 			}
@@ -461,7 +463,7 @@ func TestTheCountryCSVsOfEarlierVersionsAreRemoved(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, e := range entries {
-				if old := strings.Contains(e.Name(), "GeoLite2-Country-"); old && !tc.refused {
+				if old := strings.Contains(e.Name(), "GeoLite2-Country-") && !strings.Contains(e.Name(), "mine"); old && !tc.refused {
 					t.Errorf("%s is still there", e.Name())
 				}
 			}

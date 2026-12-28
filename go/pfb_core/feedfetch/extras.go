@@ -275,16 +275,9 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	if mime == mimeBzip2 || mime == mimeZip || archive && x.Kind == "asn" {
 		return refused("extract", "archive_not_publishable", mime)
 	}
-	if isDatabase(target) {
-		// A database row takes a MaxMind DB and nothing else: a text page is not one, and a database is never scanned as
-		// text (owner, #4058; PHP renames any text body over it, and its sanity scan refuses the binary asn.mmdb).
-		if !archive && !maxMindDB(raw) {
-			return refused("structural", "not_a_maxmind_db", filepath.Base(raw))
-		}
-	} else if f.Sanity && (mime == mimeText || mime == mimeHTML) {
-		if why := sane(raw); why != "" {
-			return refused("plaintext", why, filepath.Base(raw))
-		}
+	// A row takes a MaxMind DB and nothing else: a text page is not one (owner, #4058).
+	if !archive && !maxMindDB(raw) {
+		return refused("structural", "not_a_maxmind_db", filepath.Base(raw))
 	}
 	touch(filepath.Join(cfg.DBDir, x.Kind+".update"))
 	if !t.lastMod.IsZero() {

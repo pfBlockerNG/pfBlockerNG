@@ -204,7 +204,7 @@ def deployed_vm(smoke_vm: SmokeVM) -> SmokeVM:
     ``pkg add`` resolves RUN_DEPENDS from the baked image offline (ADR-04), so no
     egress is required.
 
-    issue #1219/#1228: also seeds MaxMind's official test corpus (CSVs + the binary mmdb)
+    issue #1219/#1228: also seeds MaxMind's official test database
     and converts it through a Core Update here
     (:func:`~tests.smoke.helpers.seed_geoip_dataset`) so the GeoIP continent pages exist
     for the whole session's PAGE_TABLE sweep, once per session.

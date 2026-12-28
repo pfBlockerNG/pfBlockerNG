@@ -15,8 +15,7 @@ package geoip_test
 //	                lines, the catalog file cc/.geo_catalog left out) and catalog (the geo-catalog's digest, or null when the
 //	                published generation has none; see catalogDigest).
 //
-// Content is a string, {"b64": bytes}, or {"prefix", "repeat", "times", "suffix"} for a long line; a file that is not
-// UTF-8 reads as {"b64": bytes}. The root holds share/, cc/ (the country folder), db/geoip.txt (the ISO list) and log/
+// The root holds share/, cc/ (the country folder), db/geoip.txt (the ISO list) and log/
 // (maxmind_ver). A continent file's "# Generated from MaxMind Inc. on: <time>" line reads "{now}" on both sides.
 //
 // Paths are today's layout. Core publishes each generation in a folder of its own that cc links to, with the ISO list
@@ -28,7 +27,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -45,7 +43,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
@@ -53,44 +50,11 @@ import (
 
 const conversionCorpusDir = "../../../tests/geoip/fixtures/parity"
 
-type corpusContent struct {
-	text   *string
-	B64    *string `json:"b64"`
-	Prefix string  `json:"prefix"`
-	Repeat string  `json:"repeat"`
-	Times  int     `json:"times"`
-	Suffix string  `json:"suffix"`
-}
-
-func (c *corpusContent) UnmarshalJSON(b []byte) error {
-	if len(b) > 0 && b[0] == '"' {
-		return json.Unmarshal(b, &c.text)
-	}
-	type plain corpusContent
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	return d.Decode((*plain)(c))
-}
-
-func (c corpusContent) bytes(t *testing.T) []byte {
-	switch {
-	case c.text != nil:
-		return []byte(*c.text)
-	case c.B64 != nil:
-		b, err := base64.StdEncoding.DecodeString(*c.B64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	return []byte(c.Prefix + strings.Repeat(c.Repeat, c.Times) + c.Suffix)
-}
-
 type conversionExpect struct {
-	OK      bool                      `json:"ok"`
-	Files   map[string]*corpusContent `json:"files"`
-	Tree    string                    `json:"tree"`
-	Catalog *string                   `json:"catalog"`
+	OK      bool               `json:"ok"`
+	Files   map[string]*string `json:"files"`
+	Tree    string             `json:"tree"`
+	Catalog *string            `json:"catalog"`
 }
 
 type conversionCase struct {
@@ -104,23 +68,15 @@ type conversionCase struct {
 			Record  any          `json:"record"`
 		} `json:"networks"`
 	} `json:"database"`
-	DatabaseMtime time.Time                `json:"database_mtime"`
-	Seed          map[string]corpusContent `json:"seed"`
-	Expect        conversionExpect         `json:"expect"`
+	DatabaseMtime time.Time         `json:"database_mtime"`
+	Seed          map[string]string `json:"seed"`
+	Expect        conversionExpect  `json:"expect"`
 }
 
 var generatedLine = regexp.MustCompile(`(?m)^# Generated from MaxMind Inc\. on: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$`)
 
 func normalized(b []byte) []byte {
 	return generatedLine.ReplaceAll(b, []byte("# Generated from MaxMind Inc. on: {now}"))
-}
-
-// shown is a file's content as the corpus spells it.
-func shown(b []byte) any {
-	if utf8.Valid(b) {
-		return string(b)
-	}
-	return map[string]string{"b64": base64.StdEncoding.EncodeToString(b)}
 }
 
 func TestConversionCorpus(t *testing.T) {
@@ -175,7 +131,7 @@ func TestConversionCorpus(t *testing.T) {
 			}
 			locale := cmp.Or(c.Locale, "en")
 			for rel, content := range c.Seed {
-				write(seeded(rel), content.bytes(t))
+				write(seeded(rel), []byte(content))
 			}
 
 			conv := geoip.Conversion{
@@ -192,7 +148,7 @@ func TestConversionCorpus(t *testing.T) {
 			gotFiles := map[string]any{}
 			for rel := range c.Expect.Files {
 				if b, ok := published[rel]; ok {
-					gotFiles[rel] = shown(normalized(b))
+					gotFiles[rel] = string(normalized(b))
 				} else {
 					gotFiles[rel] = nil
 				}
@@ -213,7 +169,7 @@ func TestConversionCorpus(t *testing.T) {
 					wantFiles[rel] = nil
 					continue
 				}
-				wantFiles[rel] = shown(content.bytes(t))
+				wantFiles[rel] = *content
 			}
 			want := map[string]any{"ok": c.Expect.OK, "files": wantFiles, "tree": c.Expect.Tree, "catalog": nil}
 			if c.Expect.Catalog != nil {

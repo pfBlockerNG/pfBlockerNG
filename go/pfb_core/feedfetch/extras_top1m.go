@@ -1,6 +1,7 @@
 package feedfetch
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -549,4 +550,14 @@ func top1mSweep(keep []string, dirs ...string) {
 			}
 		}
 	}
+}
+
+func copyZipMember(ctx context.Context, zf *zip.File, w io.Writer) error {
+	rc, err := zf.Open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	_, err = io.Copy(w, ctxReader{ctx, rc})
+	return err
 }

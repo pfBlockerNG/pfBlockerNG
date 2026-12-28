@@ -127,6 +127,24 @@ func TestACountryRepeatedUnderManyGeonameIdsIsWrittenOnce(t *testing.T) {
 	}
 }
 
+// Top Spammers names the last geoname id of a country that has many, whatever the run.
+func TestTopSpammersNamesTheLastIdOfACountry(t *testing.T) {
+	var records []map[string]any
+	for i := range 20 {
+		r := us(1000+i, "AS", "Asia", "China")
+		r["country"].(map[string]any)["iso_code"] = "CN"
+		records = append(records, r)
+	}
+	c, log := recordRoot(t, records...)
+	if !c.Run(context.Background()) {
+		t.Fatalf("conversion failed:\n%s", log)
+	}
+	b, _ := os.ReadFile(filepath.Join(c.CCDir, "Top_Spammers_v4.info"))
+	if !strings.Contains(string(b), "# Country: China (1019)\n# ISO Code: CN\n") {
+		t.Errorf("Top Spammers = %q, want China with the id 1019", b)
+	}
+}
+
 // The entries that carry no geoname id (the Proxy and Satellite placeholders) are written once too: no ISO header
 // repeats in a continent file, however many networks name its country.
 func TestAPlaceholderEntryIsWrittenOncePerContinentFile(t *testing.T) {
