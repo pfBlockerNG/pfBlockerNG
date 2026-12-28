@@ -11,6 +11,7 @@ import io
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -367,7 +368,7 @@ def _detector_calls(module, path: Path):  # type: ignore[no-untyped-def]
 
     seen: list[object] = []
 
-    def detector(payload: object, **kwargs: object) -> object:
+    def detector(payload: Any, **kwargs: Any) -> object:
         seen.append(payload)
         if isinstance(payload, str):
             return from_path(payload, **kwargs)
@@ -432,7 +433,6 @@ def test_5039_detection_of_a_large_declared_feed_stays_within_a_bounded_sample(t
     assert len(payload) <= SAMPLE_LIMIT, f"expected at most {SAMPLE_LIMIT} bytes, actual {len(payload)}"
     assert len(payload) < len(data)
     assert payload == data[: len(payload)]
-    assert len(payload) % 4 == 0
     assert best is not None and best.encoding.replace("-", "_").lower() == "cp1251"
 
 
@@ -482,7 +482,8 @@ def test_5039_a_sample_never_ends_inside_a_character(tmp_path: Path, codec: str,
 
 def test_5039_a_character_whose_second_byte_is_ascii_stays_whole(tmp_path: Path) -> None:
     # Shift-JIS writes a fullwidth A as 0x82 0x60: the second byte alone looks like ASCII.
-    names = "".join(f"# 日本{n}.example\n" for n in range(9000))
+    words = CJK["shift_jis"].split()
+    names = "".join(f"# {words[n % len(words)]}-{words[(n * 3 + 1) % len(words)]}.example\n" for n in range(9000))
     text = "a" * (HEAD - 1) + "Ａ\n" + "ads.example.com\n" * 30_000 + names
     src = tmp_path / "feed.orig"
     src.write_bytes(text.encode("shift_jis"))
@@ -688,3 +689,59 @@ def test_5039_a_few_other_bytes_in_a_large_ascii_feed_do_not_bring_the_whole_fee
     assert seen
     assert all(isinstance(payload, bytes) and len(payload) <= SAMPLE_LIMIT for payload in seen)
     assert odd.splitlines()[0] in seen[0], "the row that failed the check is in the sample"
+
+
+NATIVE = {**CJK, "cp1251": "пример банк новости реклама погода", "cp1253": "παράδειγμα τράπεζα νέα αθήνα"}
+
+
+def _native_rows(codec: str, count: int, end: str = "\n") -> str:
+    words = NATIVE[codec].split()
+    return "".join(f"{words[n % len(words)]}-{words[(n * 3 + 1) % len(words)]}.example{end}" for n in range(count))
+
+
+def _kept(module: Any, src: Path, rows: str) -> bool:
+    best, _seen = _detector_calls(module, src)
+    return best is not None and rows in src.read_bytes().decode(best.encoding, "replace")
+
+
+@pytest.mark.parametrize("codec", NATIVE)
+@pytest.mark.parametrize("at", [100, 506 * 1024, 510 * 1024])
+@pytest.mark.parametrize("length", [512 * 1024, (1 << 20) + 4096])
+def test_5039_a_long_row_before_the_names_does_not_decide(tmp_path: Path, codec: str, at: int, length: int) -> None:
+    # A row over 1 MiB is dropped by the converter; a shorter one is one row among the others.
+    rows = _native_rows(codec, 8000)
+    word = NATIVE[codec].split()[0]
+    src = tmp_path / "feed.orig"
+    src.write_bytes(("a" * at + " " + word + " " + "a" * (length - at) + "\n" + rows).encode(codec))
+
+    kept = _kept(load_module(), src, rows)
+    assert kept
+
+
+@pytest.mark.parametrize("codec", NATIVE)
+def test_5039_a_feed_with_cr_line_ends_is_one_long_row(tmp_path: Path, codec: str) -> None:
+    rows = _native_rows(codec, 9000, "\r")
+    src = tmp_path / "feed.orig"
+    src.write_bytes(("ads.example.com\r" * 33_000 + rows).encode(codec))
+    assert SAMPLE_LIMIT < src.stat().st_size < 1 << 20
+
+    kept = _kept(load_module(), src, rows)
+    assert kept
+
+
+@pytest.mark.parametrize("last", ["0.0.0.0 bücher", "0.0.0.0 café", "müller"])
+def test_5039_the_last_row_needs_no_line_end(tmp_path: Path, last: str) -> None:
+    src = tmp_path / "feed.orig"
+    src.write_bytes(b"ads.example.com\n" * 40_000 + last.encode("latin-1"))
+
+    kept = _kept(load_module(), src, last)
+    assert kept
+
+
+def test_5039_utf16_without_a_zero_byte_at_the_start(tmp_path: Path) -> None:
+    text = "日本" * 3000 + "\n" + "ads.example.com\n" * 20_000
+    src = tmp_path / "feed.orig"
+    src.write_bytes(text.encode("utf-16-be"))
+
+    kept = _kept(load_module(), src, text)
+    assert kept

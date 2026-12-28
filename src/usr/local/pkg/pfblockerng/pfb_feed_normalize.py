@@ -9,7 +9,8 @@ pfb_feed_normalize_generate(); the caller never hands it valid UTF-8.
 Detection reads at most 512 KiB via charset_normalizer.from_bytes(): the first
 8 KiB, then the lines that are not valid UTF-8, which are the ones the codec is
 applied to. A bounded prefix alone would detect a long ASCII header as ascii and
-lose every high byte. UTF-16/32 has no such lines: there it is the prefix.
+lose every high byte. UTF-16/32 and EBCDIC have no such lines: there it is the
+start of the file.
 A codec the file declares about itself ("# charset=cp1251") is trusted
 only while it keeps ASCII as ASCII; a declaration that rewrites ASCII (an EBCDIC
 codec named in a comment would turn every rule into control characters) is
@@ -40,7 +41,6 @@ Any failure: message on stderr, exit 1, dst content undefined.
 from __future__ import annotations
 
 import codecs
-import os
 import sys
 from collections.abc import Iterator
 from typing import BinaryIO
@@ -49,6 +49,7 @@ ASCII = bytes(range(128))
 MAX_LINE = 1 << 20  # PFB_FEED_NORMALIZE_MAX_LINE in pfblockerng.inc
 SAMPLE_LIMIT = 512 * 1024  # issue #5039: detection must not grow with the feed
 HEAD = 8 * 1024
+LONG_LINE = 64 * 1024
 _BREAKS = [bytes([n]) for n in range(0x30)]
 
 
@@ -68,43 +69,42 @@ def declares_codec(buf: bytes) -> bool:
 def _whole(piece: bytes) -> bytes:
     # A cut may fall inside a character. No byte below 0x30 is part of one in the multi-byte codecs,
     # so what follows the last of them is left out.
-    return piece[: max(map(piece.rfind, _BREAKS)) + 1]
+    return piece[: max(map(piece.rfind, _BREAKS)) + 1] or piece
 
 
-def _read_wide(fin: BinaryIO, head: bytes) -> bytes:
-    # UTF-16/32: the start of the file. It stays 4-byte aligned, and does not end between two surrogates.
-    sample = head + fin.read(SAMPLE_LIMIT - len(head))
-    end = len(sample)
+def _whole_wide(sample: bytes) -> bytes:
+    # UTF-16/32: stay 4-byte aligned, and do not end between two surrogates.
+    end = len(sample) - len(sample) % 4
     while end > 4 and (0xD8 <= sample[end - 1] <= 0xDB or 0xD8 <= sample[end - 2] <= 0xDB):
         end -= 4
     return sample[:end]
 
 
 def _read_sample(src: str) -> bytes:
+    # What decode_lines() applies the codec to: the lines within the cap that are not valid UTF-8.
     with open(src, "rb") as fin:
-        head = fin.read(HEAD)
-        if os.fstat(fin.fileno()).st_size <= SAMPLE_LIMIT:
-            return head + fin.read(SAMPLE_LIMIT)
-        if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or head.count(0) * 64 >= len(head):
-            return _read_wide(fin, head)
-        parts = [_whole(head)]
-        total = len(parts[0])
-        fin.seek(total)
-        # decode_lines() applies the codec only to the lines that are not valid UTF-8: these are the sample.
-        decoder = codecs.getincrementaldecoder("utf-8")()
-        while total < SAMPLE_LIMIT and (piece := fin.readline(SAMPLE_LIMIT)):
-            ends = piece.endswith(b"\n")
+        start = fin.read(SAMPLE_LIMIT + 1)
+        if len(start) <= SAMPLE_LIMIT:
+            return start
+        start = start[:-1]
+        if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) or start.count(0) * 64 >= len(start):
+            return _whole_wide(start)
+        head = start[: start.rfind(b"\n", 0, HEAD) + 1]  # a declaration is looked for here
+        fin.seek(len(head))
+        parts, room = [], SAMPLE_LIMIT - len(head)
+        for line in capped_lines(fin, [0]):
             try:
-                decoder.decode(piece, final=ends)
-                continue
-            except UnicodeDecodeError:
-                decoder.reset()
-            if not ends or len(piece) > SAMPLE_LIMIT - total:
-                parts.append(_whole(piece[: SAMPLE_LIMIT - total]))
-                break
-            parts.append(piece)
-            total += len(piece)
-        return b"".join(parts) or head
+                line.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                if len(line) > LONG_LINE:  # a part of it, from the word with the first such byte
+                    begin = max(line.rfind(b, 0, exc.start) for b in _BREAKS) + 1
+                    line = _whole(line[begin : begin + LONG_LINE])
+                if len(line) > room:
+                    break
+                parts.append(line)
+                room -= len(line)
+    # No such line: the line end is not 0x0A (EBCDIC), or only rows over the cap have other bytes.
+    return head + b"".join(parts) if parts else _whole(start)
 
 
 def detect(from_bytes, src: str):  # type: ignore[no-untyped-def]
