@@ -242,6 +242,8 @@ final class LogCoreRoutingTest extends TestCase
 
 	public function testTheWidgetsMaxMindVersionIsReadThroughCore(): void
 	{
+		$pfb = $GLOBALS['pfb'];
+		$GLOBALS['pfb']['geoip_provider'] = 'maxmind';
 		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: 2026-03-04 09:05:03\n"),
 			'lines' => 2], 'error' => NULL]);
 		$this->assertSame('MaxMind: Last-Modified: 2026-03-04 09:05:03', pfb_maxmind_version());
@@ -251,8 +253,9 @@ final class LogCoreRoutingTest extends TestCase
 		$this->assertSame('MaxMind: ', pfb_maxmind_version());
 		$GLOBALS['pfb']['geoip_provider'] = 'ipinfo';
 		$this->answer(self::error(404, 'not_found'));
-		$this->assertSame('IPinfo: ', pfb_maxmind_version(), 'no database was read yet: the chosen source');
-		unset($GLOBALS['pfb']['geoip_provider']);
+		$chosen = pfb_maxmind_version();
+		$GLOBALS['pfb'] = $pfb;
+		$this->assertSame('IPinfo: ', $chosen, 'no database was read yet: the chosen source');
 
 		// issue #291: the provider of the database read last, whichever is chosen now
 		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("IPinfo Lite Date/Time Stamp\nLast-Modified: 2026-12-27 02:00:00\n"), 'lines' => 2], 'error' => NULL]);

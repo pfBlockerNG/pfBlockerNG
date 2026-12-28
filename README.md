@@ -172,7 +172,7 @@ the result to pfSense. What changes for you:
 - **Temporary DNSBL unlocks** from the Alerts page are held by Core and take
   effect within about 10 seconds, when pfB-DNS next reads them.
 - **Removed command-line verbs:** `pfblockerng.php dc`, `dcc`, `bu`, `al`,
-  `asn`, `asn_shell`, `bl`, `bls`, `uc`, `gc` and `ugc`. Core downloads MaxMind, ASN, TOP1M
+  `asn`, `asn_shell`, `bl`, `bls`, `uc`, `gc` and `ugc`. Core downloads GeoIP, ASN, TOP1M
   and the Blacklist categories in the Update that needs them, and converts the
   GeoIP lists again after a MaxMind locale change. `pfblockerng.php cron`,
   `update`, `updateip` and `updatednsbl` still work but are deprecated: each

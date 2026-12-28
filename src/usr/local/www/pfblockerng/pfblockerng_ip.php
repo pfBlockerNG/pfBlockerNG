@@ -650,8 +650,7 @@ $section->addInput(new Form_Select(
 	$options_maxmind_locale
 ))->setHelp($default($options_maxmind_locale['en'])
 	. pfb_text_html('ip.maxmind_locale.help') . '<br />'
-	. pfb_text_html('ip.maxmind_locale.help.background') . '<br />'
-	. pfb_text_html('ip.maxmind_locale.help.notice'))
+	. pfb_text_html('ip.maxmind_locale.help.update'))
   ->setAttribute('style', 'width: auto');
 
 $form->add($section);

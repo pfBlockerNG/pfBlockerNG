@@ -3082,7 +3082,7 @@ function pfb_ipinfo_empty_selections(): array {
 	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $family) {
 		foreach (pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses')['groups'] as $group) {
 			if ($group['action'] !== 'Disabled') {
-				$codes["pfB_{$group['name']}{$family}"] = array_column(array_filter($group['entries'],
+				$codes["pfB_{$group['name']}{$family}"] ??= array_column(array_filter($group['entries'],	// Core takes a continent before a group of its name
 					static fn(array $entry): bool => $entry['kind'] === 'country' && $entry['enabled']), 'ref');
 			}
 		}
