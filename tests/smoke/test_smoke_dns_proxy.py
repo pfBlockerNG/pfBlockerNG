@@ -8,7 +8,7 @@ on the gateway answers DNSBL decisions itself (from the module's lists and ini i
 other query to Unbound on loopback 5353 with a PROXYv2 header; with DNSBL off it boots no module and every query is
 forwarded. Core hosts the gateway (#4303): Core's rc script starts it; Unbound runs no pfBlockerNG python. This module
 sets the real config keys, runs the real apply (``pfb_trigger scope=dnsbl``) and watches the box and a LAN client VM,
-with no hand-made process and no hand-edited ``unbound.conf``, but for the line one case plants there for an Update to
+with no hand-made process and no hand-edited ``unbound.conf``, but for the lines two cases plant there for an Update to
 remove.
 
 Module setup, put back in ``finally``::
@@ -2496,6 +2496,37 @@ def test_an_update_that_changes_only_unbound_conf_restarts_unbound(rig: Rig, pro
     h.apply_update(vm)
     conf = h.read_log_file(vm, h.UNBOUND_CONF)
     assert conf and line not in conf, f"the Update did not take the line out of unbound.conf:\n{conf}"
+    h.wait_unbound_ready(vm)
+    assert h.unbound_pid(vm) != before, "Unbound still runs from the unbound.conf the Update replaced"
+    _wait_proxy_serves(rig)
+
+
+@pytest.mark.timeout(900)
+def test_an_update_takes_an_old_script_out_of_a_post_validator_unbound_conf(rig: Rig, proxy_on: State) -> None:
+    """Unbound starts from the unbound.conf an Update took an earlier version's script out of (issue #6272).
+
+    Given pfB-DNS serving, and an unbound.conf as pfSense writes it for an earlier version's script with Python Module
+      Order at Post Validator (python after the validator),
+    When an Update runs,
+    Then neither the script nor its python is left in unbound.conf, and Unbound is a new process that answers.
+    """
+    vm, order = rig.vm, 'module-config: "validator python iterator"'
+    _wait_proxy_serves(rig)
+    _sh(
+        vm,
+        f"sed -i '' 's/^module-config: .*/{order}/' {h.UNBOUND_CONF}"
+        f" && printf '\\npython:\\npython-script: pfb_unbound.py\\n' >> {h.UNBOUND_CONF}",
+    )
+    conf = h.read_log_file(vm, h.UNBOUND_CONF)
+    assert order in conf and "python-script: pfb_unbound.py" in conf, (
+        f"before: the script is not in unbound.conf:\n{conf}"
+    )
+    before = h.unbound_pid(vm)
+    h.apply_update(vm)
+    conf = h.read_log_file(vm, h.UNBOUND_CONF)
+    assert 'module-config: "validator iterator"' in conf and "python-script:" not in conf, (
+        f"the Update did not take the script and its python out of unbound.conf:\n{conf}"
+    )
     h.wait_unbound_ready(vm)
     assert h.unbound_pid(vm) != before, "Unbound still runs from the unbound.conf the Update replaced"
     _wait_proxy_serves(rig)

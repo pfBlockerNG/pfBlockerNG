@@ -452,6 +452,28 @@ final class DnsProxyModuleGatingTest extends TestCase
 	// F1 -- forwarding mode: Unbound runs the upstream-block observer, never pfb_unbound.py
 	// -----------------------------------------------------------------------
 
+	/** @return array<string,array{string,string}> the script and the pass */
+	public static function scriptsOfEarlierVersions(): array
+	{
+		return [
+			'the DNSBL module, DNSBL on'  => ['pfb_unbound', 'enabled'],
+			'the DNSBL module, DNSBL off' => ['pfb_unbound', 'disabled'],
+			'the observer, DNSBL on'      => ['pfb_upstream_observer', 'enabled'],
+		];
+	}
+
+	/** Issue #6272: with Python Module Order at Post Validator, python is not the first module. Unbound does not start with a python that has no script. */
+	#[DataProvider('scriptsOfEarlierVersions')]
+	public function testOurScriptTakesItsPythonAlongWhereverItIsInTheList(string $script, string $mode): void
+	{
+		$plain = "server:\nmodule-config: \"respip validator iterator\"\n";
+		$this->writeUnboundConf(str_replace('validator ', 'validator python ', $plain) . "python:\npython-script: {$script}.py\n");
+
+		$this->assertTrue(pfb_unbound_dnsbl($mode));
+
+		$this->assertSame($plain, $this->patchedConf());
+	}
+
 	private const CONF_WITH_OBSERVER = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_upstream_observer.py\n";
 	private const OBSERVER_KEYS = ['python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_upstream_observer'];
 	private const MODULE_KEYS = ['python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound'];
