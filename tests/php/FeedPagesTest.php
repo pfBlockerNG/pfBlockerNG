@@ -1001,8 +1001,8 @@ final class FeedPagesTest extends TestCase
 		config_set_path('installedpackages/pfblockernggroupsv6/config/0/action', 'Exempt');
 		config_set_path('installedpackages/pfblockernggroupsv6/config/1/action', 'Permit_Both');
 		$this->assertSame(['pfB_P_v6:Typed', 'pfB_P_v6:+'], pfb_custom_sources('ipv6')['options']);
-		$this->assertSame(['E' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['2001:db8::1' => "2001:db8::1\r\n"]],
-			'options' => ['E:Typed', 'E:+']], pfb_custom_sources('ipv6', 'Exempt'), 'issue #6162: an Exempt group makes no alias, so it goes by its own name');
+		$this->assertSame(['Exempt_E' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['2001:db8::1' => "2001:db8::1\r\n"]],
+			'options' => ['Exempt_E:Typed', 'Exempt_E:+']], pfb_custom_sources('ipv6', 'Exempt'), 'issue #6162: an Exempt group makes no alias, so it does not go by the name of one');
 
 		foreach (['regex', 'tlds'] as $content) {	// issue #6162: a domain is no line of such a source
 			$text = "bad.example\r\n";

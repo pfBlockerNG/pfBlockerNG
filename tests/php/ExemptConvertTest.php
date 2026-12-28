@@ -310,4 +310,82 @@ final class ExemptConvertTest extends TestCase
 		$this->assertSame($names, array_column(config_get_path(self::GROUPS['ipv4']), 'aliasname'));
 		$this->assertSame($id, array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[self::NAMES['ipv4']], 'the source keeps its ID');
 	}
+
+	/** The scope with all settings mirrors the sender: a list that it emptied, of an earlier version or a stored '' of this one, exempts nothing here any more. */
+	#[TestWith([[]])]
+	#[TestWith([['pfblockerngfeedsv4' => '', 'pfblockernggroupsv4' => '']])]
+	public function testAListThatTheSenderEmptiedGoes(array $sections): void
+	{
+		config_set_path(self::FEEDS['ipv4'], [self::typed('Mine')]);
+		config_set_path(self::GROUPS['ipv4'], [self::group('G', 'Deny_Both')]);
+		config_set_path(self::GROUPS['ipv6'], [self::group('Six', 'Deny_Both')]);
+		$before = $GLOBALS['config'];
+		$this->receive(['pfblockerngipsettings' => ['config' => [self::ip()]]], self::LEGACY);
+		$this->assertCount(1, self::exempt());
+
+		$empty = $sections + ['pfblockerngipsettings' => ['config' => [self::ip('')]]];
+		$this->receive($empty, self::LEGACY);
+		$this->assertSame([], self::exempt());
+		foreach (['FEEDS', 'GROUPS'] as $what) {
+			$path = constant("self::{$what}")['ipv4'];
+			$this->assertSame(array_get_path($before, $path), config_get_path($path), 'the others stay');
+		}
+		$stored = $GLOBALS['config'];
+		$this->receive($empty, self::LEGACY);
+		$this->assertSame($stored, $GLOBALS['config'], 'sent again');
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: list<array<string, mixed>>, 2: array<string, mixed>}> the Exempt group here, the other groups, and the IP settings that arrive */
+	public static function kept(): array
+	{
+		$name = self::NAMES['ipv4'];
+		$own = self::group($name, 'Exempt');
+		$other = ['kind' => 'country', 'state' => 'Enabled', 'code' => 'NL', 'name' => 'NL'];
+		return [
+			'another name'          => [['aliasname' => 'Office'] + $own, [], self::ip('')],
+			'another action'        => [['action' => 'Permit_Both'] + $own, [], self::ip('')],
+			'another entry'         => [['item' => [...$own['item'], $other]] + $own, [], self::ip('')],
+			'a sender without the key' => [$own, [], ['suppression' => 'on']],
+		];
+	}
+
+	/** What the user made or changed is not the converted list. */
+	#[DataProvider('kept')]
+	public function testAGroupOfTheUserOutlivesTheListOfTheSender(array $group, array $others, array $ip): void
+	{
+		config_set_path(self::FEEDS['ipv4'], [self::typed(self::NAMES['ipv4'])]);
+		config_set_path(self::GROUPS['ipv4'], [$group, ...$others]);
+		$this->receive(['pfblockerngipsettings' => ['config' => [$ip]]], self::LEGACY);
+		$this->assertSame([$group, ...$others], config_get_path(self::GROUPS['ipv4']));
+		$this->assertCount(1, config_get_path(self::FEEDS['ipv4']));
+	}
+
+	/** The source of the converted list stays while another group uses it. */
+	public function testASourceThatAnotherGroupUsesStays(): void
+	{
+		$name = self::NAMES['ipv4'];
+		config_set_path(self::FEEDS['ipv4'], [self::typed($name)]);
+		config_set_path(self::GROUPS['ipv4'], [self::group($name, 'Exempt'), self::group('P')]);
+		$this->receive(['pfblockerngipsettings' => ['config' => [self::ip('')]]], self::LEGACY);
+		$this->assertSame(['P'], array_column(config_get_path(self::GROUPS['ipv4']), 'aliasname'));
+		$this->assertSame([$name], array_column(config_get_path(self::FEEDS['ipv4']), 'name'));
+	}
+
+	/** "+" of Alerts while the converted source is off makes a second one in its group: the list of the sender still goes to the first. */
+	public function testTheConvertedGroupIsKnownByItsSource(): void
+	{
+		$name = self::NAMES['ipv4'];
+		$sent = ['pfblockerngipsettings' => ['config' => [self::ip('192.0.2.1/32', '', ['suppression' => ''])]]];
+		$this->receive($sent, self::LEGACY);
+		$this->assertSame("{$name}_custom", pfb_exempt_add('ipv4', '', '192.0.2.99'));
+		$groups = config_get_path(self::GROUPS['ipv4']);
+
+		$this->receive($sent, self::LEGACY);
+		$this->assertSame($groups, config_get_path(self::GROUPS['ipv4']));
+		$this->receive(['pfblockerngipsettings' => ['config' => [self::ip('192.0.2.2/32')]]], self::LEGACY);
+		$this->assertSame([$name => '192.0.2.2/32', "{$name}_custom" => '192.0.2.99'],
+			array_map(static fn(string $text): string => rtrim(base64_decode($text)), array_column(config_get_path(self::FEEDS['ipv4']), 'text', 'name')));
+		$groups[0]['item'][0]['state'] = 'Enabled';
+		$this->assertSame($groups, config_get_path(self::GROUPS['ipv4']), 'only its own entry follows the switch of the sender');
+	}
 }

@@ -638,11 +638,11 @@ const PFB_EXEMPT_NAMES = ['ipv4' => 'User_IPv4_Whitelist', 'ipv6' => 'User_IPv6_
 /** The shortest and the longest prefix length of a network that an Exempt group takes: Core's ExemptBits() in go/pfb_core/settings. */
 const PFB_EXEMPT_BITS = ['ipv4' => [8, 32], 'ipv6' => [32, 128]];
 
-/** Whether $group is one that pfb_exempt_convert() made: Exempt, with one entry, a Custom Source of its own name. */
-function pfb_exempt_group_own(mixed $group, array $feeds): bool {
+/** The place among the entries of $group of the Custom Source that pfb_exempt_convert() made with it, one of its own name; NULL when it made no such group. */
+function pfb_exempt_group_own(mixed $group, array $feeds): ?int {
 	$items = is_array($group) && ($group['action'] ?? NULL) === 'Exempt' && is_array($group['item'] ?? NULL) ? $group['item'] : [];
-	return count($items) === 1 && array_filter($feeds, static fn(mixed $f): bool => is_array($f) && isset($f['text']) && ($f['name'] ?? NULL) === $group['aliasname']
-		&& ($f['id'] ?? NULL) === pfb_entry_ref(reset($items))) !== [];
+	$ids = array_column(array_filter($feeds, static fn(mixed $f): bool => is_array($f) && isset($f['text']) && ($f['name'] ?? NULL) === $group['aliasname']), 'id');
+	return array_key_first(array_filter($items, static fn(mixed $item): bool => in_array(pfb_entry_ref($item), $ids, TRUE)));
 }
 
 /**
@@ -678,15 +678,17 @@ function pfb_exempt_former_line(string $line, string $gtype): bool {
  */
 function pfb_exempt_made(string $text, bool $on, string $gtype, array $feeds, array $groups, array $pairs): array {
 	$name = PFB_EXEMPT_NAMES[$gtype];
-	for ($n = 2; !in_array(TRUE, $own = array_map(static fn(mixed $g): bool => pfb_exempt_group_own($g, $feeds) && $g['aliasname'] === $name, $groups), TRUE)
+	for ($n = 2; !in_array(TRUE, $own = array_map(static fn(mixed $g): bool => pfb_exempt_group_own($g, $feeds) !== NULL && $g['aliasname'] === $name, $groups), TRUE)
 		&& in_array($name, [...array_column($feeds, 'name'), ...array_column($groups, 'aliasname')], TRUE); $n++) {
 		$name = PFB_EXEMPT_NAMES[$gtype] . "_{$n}";
 	}
 	$entry = ['kind' => 'feed', 'state' => $on ? 'Enabled' : 'Disabled'];
 	$at = array_search(TRUE, $own, TRUE);
 	if ($at !== FALSE) {
-		$id = pfb_entry_ref(reset($groups[$at]['item']));
-		$groups[$at]['item'] = [$entry + reset($groups[$at]['item'])];
+		$item = &$groups[$at]['item'][pfb_exempt_group_own($groups[$at], $feeds)];
+		$id = pfb_entry_ref($item);
+		$item = $entry + $item;
+		unset($item);
 		$feeds[array_search($id, array_map(static fn(mixed $f): mixed => is_array($f) ? $f['id'] ?? NULL : NULL, $feeds), TRUE)]['text'] = base64_encode($text);
 	} else {
 		$id = array_diff(array_column($pairs, 1, 0), array_column($feeds, 'id'))[$name] ?? pfb_feed_id_new();
@@ -1414,7 +1416,8 @@ function pfb_sync_rows(array $sections, string $section): array {
 
 /**
  * $incoming with each Suppression list of an earlier version as an Exempt group (issue #6162): beside the sender's groups, or beside
- * this node's $current ones when the sender sends none of that type and that does not say that it has none ($whole).
+ * this node's $current ones when the sender sends none of that type and that does not say that it has none ($whole). There, a list that the
+ * sender emptied takes the group away that it was here, unless the user gave that another entry.
  */
 function pfb_sync_incoming_exempt(array $incoming, array $current, bool $whole): array {
 	$ip = $incoming['pfblockerngipsettings']['config'][0] ?? NULL;
@@ -1425,6 +1428,17 @@ function pfb_sync_incoming_exempt(array $incoming, array $current, bool $whole):
 		$made = pfb_exempt_convert($ip, $gtype, pfb_sync_rows($from, $feeds), pfb_sync_rows($from, $groups), array_map(static fn(array $f): array => [$f['name'], $f['id']], $typed));
 		if ($made !== NULL) {
 			[$incoming[$feeds], $incoming[$groups], $incoming['pfblockerngipsettings']['config'][0][$key]] = [['config' => $made['feeds']], ['config' => $made['groups']], ''];
+		} elseif (!$whole && isset($ip[$key]) && !is_array($incoming[$feeds] ?? NULL) && !is_array($incoming[$groups] ?? NULL)) {
+			[$here, $left] = [pfb_sync_rows($current, $feeds), pfb_sync_rows($current, $groups)];
+			$at = array_key_first(array_filter($left, static fn(array $g): bool => count(is_array($g['item'] ?? NULL) ? $g['item'] : []) === 1 && pfb_exempt_group_own($g, $here) !== NULL
+				&& preg_match('/^' . PFB_EXEMPT_NAMES[$gtype] . '(_\d+)?$/D', $g['aliasname']) === 1));
+			if ($at !== NULL) {
+				$id = pfb_entry_ref(reset($left[$at]['item']));
+				unset($left[$at]);
+				$used = array_map('pfb_entry_ref', array_merge([], ...array_filter(array_column($left, 'item'), 'is_array')));
+				$incoming[$groups] = ['config' => array_values($left)];
+				$incoming[$feeds] = ['config' => array_values(array_filter($here, static fn(array $f): bool => ($f['id'] ?? NULL) !== $id || in_array($id, $used, TRUE)))];
+			}
 		}
 	}
 	return $incoming;

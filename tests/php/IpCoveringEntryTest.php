@@ -137,7 +137,25 @@ final class IpCoveringEntryTest extends TestCase
 		$this->assertNull(pfb_ip_covering_entry('8.8.8.8', ['1.2.3.4/abc']));
 	}
 
-	/** An entry of the other family, a name or a range is skipped, and a later entry still counts. */
+	/** A range has the addresses from its first to its last, and counts as the smallest network that has them all. */
+	public function testARangeHasItsAddresses(): void
+	{
+		$range = '10.0.0.4-10.0.0.9 # office';
+		foreach (['10.0.0.4', '10.0.0.7', '10.0.0.9'] as $ip) {
+			$this->assertSame($range, pfb_ip_covering_entry($ip, [$range]), $ip);
+		}
+		foreach (['10.0.0.3', '10.0.0.10', '::a00:7'] as $ip) {
+			$this->assertNull(pfb_ip_covering_entry($ip, [$range]), $ip);
+		}
+		$this->assertSame('2001:db8::1-2001:db8::ff', pfb_ip_covering_entry('2001:DB8::A', ['2001:db8::1-2001:db8::ff']));
+		$this->assertSame($range, pfb_ip_covering_entry('10.0.0.7', ['10.0.0.0/24', $range]), 'a smaller one than the network');
+		$this->assertSame('10.0.0.6/31', pfb_ip_covering_entry('10.0.0.7', [$range, '10.0.0.6/31']));
+		foreach (['10.0.0.9-10.0.0.4', '10.0.0.4-', '-10.0.0.9', '10.0.0.0-2001:db8::1', '10.0.0.0/24-10.0.1.0/24', '10.0.0.1-10.0.0.8-10.0.0.9'] as $none) {
+			$this->assertNull(pfb_ip_covering_entry('10.0.0.7', [$none]), $none);
+		}
+	}
+
+	/** An entry of the other family, a name or a range with blanks in it, which no list takes, is skipped, and a later entry still counts. */
 	public function testOtherEntriesAreSkipped(): void
 	{
 		$this->assertNull(pfb_ip_covering_entry('2001:db8::1', ['10.0.0.0/8', 'host.example']));

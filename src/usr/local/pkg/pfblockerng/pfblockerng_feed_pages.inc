@@ -1021,7 +1021,7 @@ function pfb_custom_sources(string $gtype, string $use = 'Permit'): array {
 		if (!pfb_group_action_valid($action, $gtype) || $action !== 'unbound' && !str_contains($action, $use)) {
 			continue;
 		}
-		$list = $use === 'Exempt' ? $group['aliasname'] : ($gtype === 'dnsbl' ? "DNSBL_{$group['aliasname']}" : "pfB_{$group['aliasname']}_" . substr($gtype, 2));
+		$list = $use === 'Exempt' ? "Exempt_{$group['aliasname']}" : ($gtype === 'dnsbl' ? "DNSBL_{$group['aliasname']}" : "pfB_{$group['aliasname']}_" . substr($gtype, 2));
 		$sources = pfb_custom_sources_of($gtype, $row);
 		$data = [];
 		foreach ($sources as $source) {
@@ -1066,7 +1066,7 @@ function pfb_custom_source_notes(string $gtype, array $lists): array {
  */
 function pfb_exempt_lists(string $gtype): array {
 	$lists = pfb_custom_sources($gtype, 'Exempt');
-	$name = PFB_EXEMPT_NAMES[$gtype];
+	$name = 'Exempt_' . PFB_EXEMPT_NAMES[$gtype];
 	$default = array_values(preg_grep("/^{$name}(_\d+)?$/D", array_keys($lists)))[0] ?? '';
 	$sources = count(array_merge(...array_values(array_column($lists, 'sources'))));
 	if ($default === '') {
@@ -1090,7 +1090,7 @@ function pfb_exempt_add(string $gtype, string $option, string $line): string {
 	if (isset($lists[$list]['group'])) {
 		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line);
 	}
-	if ($option !== '' && $option !== PFB_EXEMPT_NAMES[$gtype] . ':+') {
+	if ($option !== '' && $option !== 'Exempt_' . PFB_EXEMPT_NAMES[$gtype] . ':+') {
 		return '';
 	}
 	$made = pfb_exempt_made($line, TRUE, $gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);

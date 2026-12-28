@@ -1021,20 +1021,20 @@ def test_addexempt_asks_which_custom_source_when_several_fit(webui: WebUI, smoke
     rowid = _seed_source_group(vm, "v4", name, "Exempt", ["198.51.100.1"])
     try:
         page = webui.get(ALERTS_PAGE).text
-        for option in ("User_IPv4_Whitelist:+", f"{name}:{name}_typed", f"{name}:+"):
+        for option in ("Exempt_User_IPv4_Whitelist:+", f"Exempt_{name}:{name}_typed", f"Exempt_{name}:+"):
             assert f'"{option}"' in page, f"the page does not offer {option!r}"
 
         table = "pfBlockerNGsmoke"
         _post_action(
             webui,
-            {"addexempt": "true", "ip": "198.51.100.8", "table": table, "exempt_list": f"{name}:{name}_typed"},
+            {"addexempt": "true", "ip": "198.51.100.8", "table": table, "exempt_list": f"Exempt_{name}:{name}_typed"},
         )
         assert _source_entries(vm, "v4", f"{name}_typed") == {"198.51.100.1", "198.51.100.8"}
         assert helpers.exempt_entries(vm, "v4") == set(), "the address also reached the user's own list"
 
         _post_action(
             webui,
-            {"addexempt": "true", "ip": "198.51.100.9", "table": table, "exempt_list": "User_IPv4_Whitelist:+"},
+            {"addexempt": "true", "ip": "198.51.100.9", "table": table, "exempt_list": "Exempt_User_IPv4_Whitelist:+"},
         )
         assert helpers.exempt_entries(vm, "v4") == {"198.51.100.9"}
         assert _source_entries(vm, "v4", f"{name}_typed") == {"198.51.100.1", "198.51.100.8"}

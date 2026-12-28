@@ -8283,7 +8283,7 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
 
 /**
  * The most specific line of $entries that has $ip (issue #422), or NULL. The first of equals wins. A line may end in a comment; one without a
- * mask is one address; one that is no address or network, as a range, is skipped.
+ * mask is one address; a range counts as the smallest network that has it; any other line is skipped.
  *
  * @param string[] $entries
  */
@@ -8299,6 +8299,16 @@ function pfb_ip_covering_entry(string $ip, array $entries): ?string
 		}
 		// Strip a trailing inline '#' comment, same as pfb_text_area_decode().
 		$stripped = trim(strstr($entry, '#', TRUE) ?: $entry);
+
+		$ends = array_map(static fn(string $end): string => (string) @inet_pton($end), explode('-', $stripped));
+		if (count($ends) === 2) {
+			$at = (string) @inet_pton($ip);
+			if (strlen($ends[0]) !== strlen($at) || strlen($ends[1]) !== strlen($at) || strcmp($at, $ends[0]) < 0 || strcmp($at, $ends[1]) > 0) {
+				continue;
+			}
+			$differ = ltrim(implode(array_map(static fn(string $byte): string => sprintf('%08b', ord($byte)), str_split($ends[0] ^ $ends[1]))), '0');
+			$stripped = "{$ip}/" . (8 * strlen($at) - strlen($differ));
+		}
 
 		// ip_in_subnet() needs a mask
 		if (!str_contains($stripped, '/')) {

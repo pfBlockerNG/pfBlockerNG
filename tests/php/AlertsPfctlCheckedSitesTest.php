@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 
 /**
  * The Alerts page's IP actions run no pfctl. An Exempt entry or a Permit entry
@@ -510,7 +511,7 @@ SH
 	public static function exemptedProvider(): array
 	{
 		return ['the address itself' => ['198.51.100.41', '198.51.100.41 # Bob'], 'as a network of one' => ['198.51.100.41', '198.51.100.41/32'],
-			'a network around it' => ['198.51.100.41', '198.51.100.0/24'], 'IPv6' => ['2001:db8::41', '2001:db8::/64']];
+			'a network around it' => ['198.51.100.41', '198.51.100.0/24'], 'IPv6' => ['2001:db8::41', '2001:db8::/64'], 'a range' => ['198.51.100.41', '198.51.100.40-198.51.100.49 # Bob']];
 	}
 
 	#[DataProvider('exemptedProvider')]
@@ -565,15 +566,31 @@ SH
 		self::exemptGroups('ipv4', ['User_IPv4_Whitelist' => ['User_IPv4_Whitelist' => '192.0.2.1']]);
 		$this->assertSame([], $options(), 'one');
 		self::exemptGroups('ipv4', ['Office' => ['Typed' => '192.0.2.1']]);
-		$this->assertSame(['User_IPv4_Whitelist:+', 'Office:Typed', 'Office:+'], $options(), 'one of another group, and the missing list');
+		$this->assertSame(['Exempt_User_IPv4_Whitelist:+', 'Exempt_Office:Typed', 'Exempt_Office:+'], $options(), 'one of another group, and the missing list');
 		self::exemptGroups('ipv4', ['Office' => ['Typed' => '192.0.2.1'], 'User_IPv4_Whitelist' => ['User_IPv4_Whitelist' => '192.0.2.2']]);
-		$this->assertSame(['Office:Typed', 'Office:+', 'User_IPv4_Whitelist:User_IPv4_Whitelist', 'User_IPv4_Whitelist:+'], $options());
+		$this->assertSame(['Exempt_Office:Typed', 'Exempt_Office:+', 'Exempt_User_IPv4_Whitelist:User_IPv4_Whitelist', 'Exempt_User_IPv4_Whitelist:+'], $options());
+	}
+
+	/** What the page keeps beside the groups does not take the name of one. */
+	#[TestWith(['default'])]
+	#[TestWith(['options'])]
+	#[TestWith(['7'])]
+	public function testAnyNameOfAnExemptGroupWorks(string $name): void
+	{
+		self::exemptGroups('ipv4', [$name => ['Typed' => '192.0.2.1']]);
+		$this->assertStringContainsString('is exempt already', $this->exempt('192.0.2.1')['savemsg']);
+		$this->assertSame(1, pfb_exempt_count());
+		$options = pfb_exempt_lists('ipv4')['options'];
+		$this->assertCount(3, $options);
+		$this->assertStringContainsString('[ Typed ]', $this->exempt('192.0.2.7', $options[1])['savemsg']);
+		$this->assertStringContainsString('[ User_IPv4_Whitelist ]', $this->exempt('192.0.2.8')['savemsg']);
+		$this->assertStringContainsString('192.0.2.7', self::storedTexts('ipv4')['Typed']);
 	}
 
 	/** @return array<string, array{string, array<string, string>}> the option, and the source that then has the address */
 	public static function exemptOptions(): array
 	{
-		return ['a source of another group' => ['Office:Typed', 'Typed'], 'a new source' => ['Office:+', 'Office_custom'], 'the missing list' => ['User_IPv4_Whitelist:+', 'User_IPv4_Whitelist']];
+		return ['a source of another group' => ['Exempt_Office:Typed', 'Typed'], 'a new source' => ['Exempt_Office:+', 'Office_custom'], 'the missing list' => ['Exempt_User_IPv4_Whitelist:+', 'User_IPv4_Whitelist']];
 	}
 
 	#[DataProvider('exemptOptions')]
@@ -589,7 +606,7 @@ SH
 	public function testExemptToASourceThatIsNotThereSavesNothing(): void
 	{
 		self::exemptGroups('ipv4', ['User_IPv4_Whitelist' => ['One' => '192.0.2.1', 'Two' => '192.0.2.2']]);
-		foreach (['', 'Gone:Typed', 'User_IPv4_Whitelist:Gone', '../etc'] as $option) {
+		foreach (['', 'Exempt_Gone:Typed', 'Exempt_User_IPv4_Whitelist:Gone', '../etc'] as $option) {
 			$this->assertStringContainsString('was not added', $this->exempt('192.0.2.7', $option)['savemsg'], $option);
 			$this->assertSame(['One' => '192.0.2.1', 'Two' => '192.0.2.2'], self::storedTexts('ipv4'), $option);
 		}
