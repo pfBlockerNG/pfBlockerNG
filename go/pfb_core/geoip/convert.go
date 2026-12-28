@@ -5,6 +5,7 @@
 package geoip
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -594,12 +595,8 @@ func (c Conversion) split(s stage) []byte {
 			}
 			if content, ok := s[name]; ok {
 				isocode, country, total, complete := "", "", 0, false
-				lines := strings.SplitAfter(string(content), "\n")
-				if lines[len(lines)-1] == "" {
-					lines = lines[:len(lines)-1] // fgets() reads no line after the last line feed
-				}
-				for _, raw := range lines {
-					line := trim(raw)
+				for raw := range bytes.Lines(content) {
+					line := trim(string(raw))
 					list := isocode + "_v" + family + ".txt"
 					if !strings.HasPrefix(line, "#") {
 						if word(isocode) {
