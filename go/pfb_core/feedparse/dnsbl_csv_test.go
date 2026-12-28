@@ -30,10 +30,13 @@ func TestCSVScript(t *testing.T) {
 		"Bambenek below its banner":         {strings.Repeat("## a banner, with, commas\n", 5000) + "\n" + dga, "dnsbl_pre_pfB_Bambenek.star"},
 		"OTX":                               {otx, "dnsbl_pre_pfB_AlienVault_OTX.star"},
 		"Bambenek below a long line":        {"# " + strings.Repeat("x", 100000) + "\n" + dga, "dnsbl_pre_pfB_Bambenek.star"},
+		"Bambenek below a line too long":    {"# " + strings.Repeat("x", maxFeedLineBytes) + "\n" + dga, "dnsbl_pre_pfB_Bambenek.star"},
 		"ET IQRisk":                         {et, "dnsbl_pre_pfB_ET_IQRisk.star"},
 		"a format without a script":         {"timestamp,type,domain,ip\n1,x,a.example.com,198.51.100.7\n", ""},
 		"a list of domains":                 {"a.example.com\n" + dga, ""},
 		"a list from Bambenek":              {"# from osint.bambenekconsulting.com, a, b, c\na.example.com # see osint.bambenekconsulting.com, one, two\n", ""},
+		"an address with one of Bambenek":   {"https://ads.example.com/x?next=a,http://osint.bambenekconsulting.com/info\n", ""},
+		"a comment with one of Bambenek":    {"0.0.0.0 ads.example.com # Source,http://osint.bambenekconsulting.com/manual/\n", ""},
 		"a comment that looks like a table": {"# phish_id,url,phish_detail_url\na.example.com\n", ""},
 		"nothing":                           {"", ""},
 	} {

@@ -2177,7 +2177,7 @@ def test_general_require_converter_scripts_renders_and_saves(
             )
             assert "<strong>Edit List Scripts</strong>" in resp.text, "the help must say where a script is added"
             assert (
-                "A DNSBL feed in a CSV format that pfBlockerNG has a script for always needs that script." in resp.text
+                "A DNSBL feed in a CSV format that pfBlockerNG has a script for always needs a script." in resp.text
             ), "the help must say that the setting does not decide for a known CSV list (#6138)"
 
             webui.post(path, {"pfb_require_converter_scripts": posted}, timeout=120.0)
