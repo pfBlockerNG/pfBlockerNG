@@ -653,6 +653,38 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('', $this->patchedConf());
 	}
 
+	/** Unbound gives each python in the list the next script, so the one of an admin's own script does not load the module. */
+	public function testTheModuleGetsItsOwnPythonBesideAnAdminsScript(): void
+	{
+		$this->writeUnboundConf("server:\nmodule-config: \"validator python iterator\"\npython:\npython-script: other.py\n");
+
+		$this->assertTrue(pfb_unbound_dnsbl('enabled'));
+
+		$patched = $this->patchedConf();
+		$this->assertStringContainsString('module-config: "python validator python iterator"', $patched);
+		$this->assertStringContainsString("python-script: other.py\n\npython:\npython-script: pfb_unbound.py\n", $patched);
+	}
+
+	/** @return array<string,array{string}> */
+	public static function confsThatLoadTheModule(): array
+	{
+		return [
+			'a comment without a quoted value' => ["# module-config: use the default\n" . self::CONF_WITH_MODULE],
+			'Python Module Order: Post Validator' => [str_replace('python validator iterator', 'validator python iterator', self::CONF_WITH_MODULE)],
+		];
+	}
+
+	/** Each patch restarts Unbound (issue #6236), and Unbound needs a script for each python in the list. */
+	#[DataProvider('confsThatLoadTheModule')]
+	public function testAConfThatLoadsTheModuleAlreadyMakesNoPatch(string $conf): void
+	{
+		$this->writeUnboundConf($conf);
+
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'));
+
+		$this->assertSame('', $this->patchedConf());
+	}
+
 	public function testUnboundConfSwapsTheModuleForTheObserverWhileASnapshotExists(): void
 	{
 		// Given a conf that loads the module and a snapshot (the proxy owns the module).

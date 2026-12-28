@@ -8,7 +8,8 @@ query to Unbound on loopback 5353 with a PROXYv2 header; with DNSBL off the deci
 forwarded. Unbound runs the inert ``pfb_upstream_observer.py`` in every pfB-DNS mode, because pfSense runs the start
 hook ``<python_script>_include.inc`` only for a python script, and that hook starts the gateway in boot. This module
 sets the real config keys, runs the real apply (``pfb_trigger scope=dnsbl``) and watches the box and a LAN client VM,
-with no hand-made process and no hand-edited ``unbound.conf``.
+with no hand-made process and no hand-edited ``unbound.conf``, but for the line one case plants there for an Update to
+remove.
 
 Module setup, put back in ``finally``::
 
@@ -2178,6 +2179,37 @@ def test_starts_that_race_each_other_leave_exactly_one_proxy(rig: Rig, proxy_on:
         _force_stop_proxy(vm)
         _sh(vm, f"{PROXY_RC} start")
     _wait_proxy_serves(rig)
+
+
+# --------------------------------------------------------------------------- #
+# An Update that changes unbound.conf and nothing else
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.timeout(900)
+def test_an_update_that_changes_only_unbound_conf_restarts_unbound(rig: Rig, proxy_on: State) -> None:
+    """Unbound runs from the unbound.conf an Update made live (issue #6236).
+
+    Given pfB-DNS serving, no setting changed, and a line in unbound.conf that names an earlier version's include,
+      which an Update removes (as a comment, so that Unbound could start from it too),
+    When an Update runs,
+    Then the line is gone, and Unbound is a new process that answers. A second Update has nothing to change there, and
+      Unbound keeps its process.
+    """
+    vm, line = rig.vm, "# include: /var/unbound/pfb_dnsbl.*conf"
+    _wait_proxy_serves(rig)
+    _sh(vm, f"echo '{line}' >> {h.UNBOUND_CONF}")
+    assert line in h.read_log_file(vm, h.UNBOUND_CONF), "before: the line is not in unbound.conf"
+    before = h.unbound_pid(vm)
+    _apply(vm)
+    conf = h.read_log_file(vm, h.UNBOUND_CONF)
+    assert conf and line not in conf, f"the Update did not take the line out of unbound.conf:\n{conf}"
+    h.wait_unbound_ready(vm)
+    restarted = h.unbound_pid(vm)
+    assert restarted != before, "Unbound still runs from the unbound.conf the Update replaced"
+    _wait_proxy_serves(rig)
+    _apply(vm)
+    assert h.unbound_pid(vm) == restarted, "an Update that did not change unbound.conf restarted Unbound"
 
 
 # --------------------------------------------------------------------------- #
