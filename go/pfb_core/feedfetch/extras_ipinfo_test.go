@@ -1,6 +1,7 @@
 package feedfetch_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -130,4 +131,65 @@ func names(t *testing.T, dir string) (list []string) {
 		list = append(list, e.Name())
 	}
 	return list
+}
+
+// Scenario Outline: IPinfo is the source of the country data and of the ASN data (issue #6251)
+//
+// GIVEN the two rows, which have one address, and an earlier database of each
+// WHEN they are downloaded
+// THEN IPinfo is asked once: a new file is in service as both databases, a refused one as neither, and the ASN data of before stays when the
+// ASN table cannot be made of the new file.
+func TestOneDownloadOfIPinfoLiteServesBothSources(t *testing.T) {
+	const database = "new\x00\xab\xcd\xefMaxMind.com"
+	for _, tc := range []struct {
+		name, body         string
+		table              bool
+		country, asn       string
+		countryWhy, asnWhy string
+	}{
+		{"a database", database, true, database, database, "", ""},
+		{"no ASN table", database, false, database, "old", "", "publication_failed"},
+		{"an error page", "<html><body>Unknown token</body></html>\n", true, "old", "old", "not_a_maxmind_db", "not_a_maxmind_db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked := 0
+			srvURL, _ := countingServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				asked++
+				w.Write([]byte(tc.body))
+			})
+			u, err := url.Parse(srvURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			share := t.TempDir()
+			country, asn := filepath.Join(share, "ipinfo_lite.mmdb"), filepath.Join(share, "asn.mmdb")
+			// what a run that was cut off left is no obstacle
+			for _, path := range []string{country, asn, asn + ".raw"} {
+				if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			row := feedfetch.Extra{Kind: "geoip", URL: "http://ipinfo.io:" + u.Port() + "/ipinfo_lite.mmdb?token=", Dir: share, Download: "ipinfo_lite.mmdb",
+				File: "ipinfo_lite.mmdb"}
+			second := row
+			second.Kind, second.Download, second.File = "asn", "asn.mmdb", "asn.mmdb"
+			cfg := feedfetch.ExtrasConfig{DBDir: t.TempDir(), ASNToken: "tok", ASNTable: func(context.Context, string) bool { return tc.table }}
+			res := extrasFetcher().DownloadExtras(t.Context(), cfg, []feedfetch.Extra{row, second})
+			if asked != 1 {
+				t.Errorf("IPinfo was asked %d times, want once", asked)
+			}
+			if len(res.Rows) != 2 || res.Rows[0].Reason != tc.countryWhy || res.Rows[1].Reason != tc.asnWhy || res.OK != (tc.asnWhy == "") ||
+				res.Rows[1].Kind != "asn" || res.Rows[1].Download != "asn.mmdb" {
+				t.Errorf("the rows are %+v (ok %v), want the reasons %q and %q", res.Rows, res.OK, tc.countryWhy, tc.asnWhy)
+			}
+			for path, want := range map[string]string{country: tc.country, asn: tc.asn} {
+				if got, _ := os.ReadFile(path); string(got) != want {
+					t.Errorf("%s is %q, want %q", filepath.Base(path), got, want)
+				}
+			}
+			if got := names(t, share); slices.Contains(got, "asn.mmdb.raw") || slices.Contains(got, "ipinfo_lite.mmdb.raw") {
+				t.Errorf("the share has %q, want no part of a download", got)
+			}
+		})
+	}
 }

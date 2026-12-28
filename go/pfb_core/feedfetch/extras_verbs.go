@@ -65,9 +65,12 @@ func (s ExtrasSettings) ASNAccess() bool {
 // ip2location is the address of a file of IP2Location's, the token of the account to follow.
 const ip2location = "https://www.ip2location.com/download/?file=%s&token="
 
+// ipinfoLite is the address of the one file that has IPinfo's country data and its ASN data, the token of the account to follow.
+const ipinfoLite = "https://ipinfo.io/data/ipinfo_lite.mmdb?token="
+
 // asnRow is the row of the ASN data. Whose it is, the database itself tells its readers, so both have one name.
 func (s ExtrasSettings) asnRow() Extra {
-	x := Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Download: "asn.mmdb", File: "asn.mmdb"}
+	x := Extra{Kind: "asn", URL: ipinfoLite, Download: "asn.mmdb", File: "asn.mmdb"}
 	if s.ASNProvider == "ip2location" {
 		x.URL, x.IP2Location = fmt.Sprintf(ip2location, "DBASNLITEMMDB"), true
 	}
@@ -79,7 +82,7 @@ func (s ExtrasSettings) countryRow() Extra {
 	case "ip2location":
 		return Extra{Kind: "geoip", URL: fmt.Sprintf(ip2location, "DB1LITEMMDB"), Download: "ip2location_lite.mmdb", File: "ip2location_lite.mmdb", IP2Location: true}
 	case "ipinfo":
-		return Extra{Kind: "geoip", URL: "https://ipinfo.io/data/ipinfo_lite.mmdb?token=", Download: "ipinfo_lite.mmdb", File: "ipinfo_lite.mmdb"}
+		return Extra{Kind: "geoip", URL: ipinfoLite, Download: "ipinfo_lite.mmdb", File: "ipinfo_lite.mmdb"}
 	}
 	return Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 		Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}

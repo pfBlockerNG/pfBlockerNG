@@ -534,7 +534,7 @@
 	"ip.asn_provider.help.ip2location": "IP2Location updates its data twice a month, and does not know the domain of an AS.",
 	"ip.asn_provider.help.own": "The choice does not depend on the **Country Data Source**.",
 	"ip.asn_provider.ip2location": "IP2Location LITE",
-	"ip.asn_provider.ipinfo": "IPinfo",
+	"ip.asn_provider.ipinfo": "IPinfo Lite",
 	"ip.asn_provider.label": "ASN Data Source",
 	"ip.asn_reporting.12hour": "Enabled - ASN entries cached for 12 hours",
 	"ip.asn_reporting.1hour": "Enabled - ASN entries cached for 1 hour",

@@ -278,7 +278,7 @@ func TestRedactHidesALongerSecretWhole(t *testing.T) {
 // row's own, the token [redacted] (#5492).
 func TestRedactNamesARowsURLOfIPinfoWithoutItsToken(t *testing.T) {
 	country := ExtrasSettings{CountryProvider: "ipinfo"}.countryRow()
-	for _, row := range []Extra{{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token="}, country} {
+	for _, row := range []Extra{{Kind: "asn", URL: "https://ipinfo.io/data/ipinfo_lite.mmdb?token="}, country} {
 		for token, sent := range map[string]string{"ab1": "ab1", "a b+1": "a%20b%2B1", "LongToken1234": "LongToken1234"} {
 			in := `Get "` + row.URL + sent + `": dial tcp: refused`
 			got := ExtrasConfig{ASNToken: token}.redact(in, row)

@@ -499,6 +499,13 @@ readers tell the two apart by the fields of a record, and the ASN table has the 
 by an Update that downloads this data, at the latest that of the next daily check, and the database of the former one answers until then.
 What the amendments below say of a missing token and of empty selections with IPinfo holds for IP2Location too.*
 
+*Amendment 2026-12-28 (issue #6251): IPinfo's ASN data comes from IPinfo Lite too, instead of the ASN database that IPinfo calls its legacy download.
+With IPinfo as the source of both the country and the ASN data, the file is downloaded once: `asn.mmdb` is then a hard link to the
+`ipinfo_lite.mmdb` of that download, and a download that is refused fails both. The ASN table is still made before `asn.mmdb` is replaced, so a table that
+cannot be made keeps the ASN data in service while the country data is updated. IPinfo Lite splits the networks of an AS by country, so
+neighboring networks of the same AS are joined where they are read, and a network of no AS is left out. An `asn.mmdb` of the former kind is
+read until the next download replaces it.*
+
 *Amendment 2026-11-21 (issue #4034, slice 5c): the ASN choices are the ASN table, `pfblockerng_asn.txt`, which the ASN
 conversion (`go/pfb_core/geoip`, `ASNTable`) writes from IPinfo's `asn.csv` as today's `pfblockerng.sh asn_table` does:
 one `AS<number> [ <name> ]` line per AS number, in AS-number order, the first row of a number kept, and a name cut at

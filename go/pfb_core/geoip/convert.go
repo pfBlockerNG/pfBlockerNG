@@ -396,12 +396,17 @@ type joiner map[string][]netip.Prefix
 
 // add adds the network that follows in address order, and writes those before it that nothing can complete any more.
 func (j joiner) add(lists map[string][]byte, name string, network netip.Prefix) {
-	open := j[name]
+	j[name] = join(j[name], network, func(networks ...netip.Prefix) { write(lists, name, networks...) })
+}
+
+// join adds the network that follows in address order to open, the networks that one that follows can still complete, and returns open. It
+// makes one of those that are one network together, and gives done those that nothing can complete any more.
+func join(open []netip.Prefix, network netip.Prefix, done func(...netip.Prefix)) []netip.Prefix {
 	for len(open) > 0 {
 		last := open[len(open)-1]
 		whole := netip.PrefixFrom(last.Addr(), last.Bits()-1).Masked()
 		if !whole.Contains(network.Addr()) {
-			write(lists, name, open...)
+			done(open...)
 			open = open[:0]
 			break
 		}
@@ -410,7 +415,7 @@ func (j joiner) add(lists map[string][]byte, name string, network netip.Prefix) 
 		}
 		network, open = whole, open[:len(open)-1]
 	}
-	j[name] = append(open, network)
+	return append(open, network)
 }
 
 // maxmindVer is the file that shows the time of the database that was read last, also when the lists could not be made from it.

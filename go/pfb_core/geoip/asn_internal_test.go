@@ -170,3 +170,40 @@ func TestEachASNetworkReadsEveryNetwork(t *testing.T) {
 		t.Errorf("networks = %q, want %q", got, want)
 	}
 }
+
+// Scenario: the ASN data comes from IPinfo Lite, which splits the networks of an AS by country (issue #6251)
+// GIVEN an AS whose networks have several countries, a neighbour of another AS, one that is no whole network with its neighbour, and a
+// network of no AS
+// WHEN the networks and the AS choices are read
+// THEN the networks of an AS that are one together are one, that of no AS is left out, and the AS has its name.
+func TestIPinfoLiteGivesTheASNetworksAndChoices(t *testing.T) {
+	db, got := filepath.Join(t.TempDir(), "asn.mmdb"), ""
+	geoiptest.WriteLite(t, db, `198.51.100.0/26,US,AS64500
+198.51.100.64/26,CA,AS64500
+198.51.100.128/25,DE,AS64500
+198.51.101.0/25,US,AS64501
+198.51.101.128/25,US,AS64500
+198.51.102.0/24,CA,AS64500
+203.0.113.0/24,US,
+2001:db8::/33,US,AS64500
+2001:db8:8000::/33,CA,AS64500
+`)
+	if err := EachASNetwork(db, func(asn, name string, network netip.Prefix) { got += asn + "|" + name + "|" + network.String() + "\n" }); err != nil {
+		t.Fatal(err)
+	}
+	if want := `AS64500|Example, Inc.|198.51.100.0/24
+AS64501|Example, Inc.|198.51.101.0/25
+AS64500|Example, Inc.|198.51.101.128/25
+AS64500|Example, Inc.|198.51.102.0/24
+AS64500|Example, Inc.|2001:db8::/32
+`; got != want {
+		t.Errorf("the networks are\n%swant\n%s", got, want)
+	}
+	table := filepath.Join(t.TempDir(), "asn.txt")
+	if !(ASNTable{Table: table, Now: time.Now()}).Run(t.Context(), db) {
+		t.Fatal("no table was made")
+	}
+	if b, _ := os.ReadFile(table); string(b) != "AS64500 [ Example, Inc. ]\nAS64501 [ Example, Inc. ]\n" {
+		t.Errorf("the table is %q", b)
+	}
+}

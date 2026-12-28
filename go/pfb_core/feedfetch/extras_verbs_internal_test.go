@@ -20,7 +20,7 @@ var (
 		File: "ipinfo_lite.mmdb"}
 	verbTop1M = Extra{Kind: "top1m", URL: "https://tranco-list.eu/top-1m.csv.zip", Dir: "/db", Download: "top-1m.csv.zip",
 		File: "top-1m.csv", Provider: "tranco"}
-	verbASN         = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
+	verbASN         = Extra{Kind: "asn", URL: "https://ipinfo.io/data/ipinfo_lite.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
 	verbCountryIP2L = Extra{Kind: "geoip", URL: "https://www.ip2location.com/download/?file=DB1LITEMMDB&token=", Dir: "/share", Download: "ip2location_lite.mmdb",
 		File: "ip2location_lite.mmdb", IP2Location: true}
 	verbASNIP2L = Extra{Kind: "asn", URL: "https://www.ip2location.com/download/?file=DBASNLITEMMDB&token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb",

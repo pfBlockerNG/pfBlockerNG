@@ -2,6 +2,7 @@ package geoip
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,9 +20,10 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 )
 
-// EachASNetwork calls each for every network of the ASN database db (asn.mmdb, of IPinfo or IP2Location), IPv4 before IPv6 and in address order, with its AS
-// ("AS64500") and the name of that AS, either of them "" when the database has none. The error is a database that cannot be read whole: each
-// was then called for a part of the networks, or for none.
+// EachASNetwork calls each for every network with an AS in the ASN database db (asn.mmdb, of IPinfo or IP2Location), IPv4 before IPv6 and in
+// address order, with that AS ("AS64500") and its name, "" when the database has none. IPinfo Lite splits the networks of an AS by country:
+// those that are one together are one here. The error is a database that cannot be read whole: each was then called for a part of the
+// networks, or for none.
 func EachASNetwork(db string, each func(asn, name string, network netip.Prefix)) error {
 	if info, err := os.Stat(db); err != nil {
 		return err
@@ -34,9 +36,17 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 	}
 	defer reader.Close()
 	type record struct {
-		ASN  string `maxminddb:"asn"`
-		Name string `maxminddb:"name"`
+		ASN      string `maxminddb:"asn"`
+		Name     string `maxminddb:"name"`
+		LiteName string `maxminddb:"as_name"` // IPinfo Lite's; the legacy asn.mmdb, which an earlier version downloaded, has name
 		ip2locationAS
+	}
+	var of record           // the AS of open
+	var open []netip.Prefix // the networks before this one that it can still complete
+	done := func(networks ...netip.Prefix) {
+		for _, network := range networks {
+			each(of.ASN, of.Name, network)
+		}
 	}
 	seen := map[uintptr]record{} // networks share records: each is decoded once
 	for res := range reader.Networks() {
@@ -51,10 +61,18 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 			if rec.Number != 0 {
 				rec.ASN, rec.Name = rec.values()
 			}
+			rec.Name = cmp.Or(rec.Name, rec.LiteName)
 			seen[res.Offset()] = rec
 		}
-		each(rec.ASN, rec.Name, res.Prefix())
+		if rec.ASN != of.ASN {
+			done(open...)
+			of, open = rec, open[:0]
+		}
+		if rec.ASN != "" {
+			open = join(open, res.Prefix(), done)
+		}
 	}
+	done(open...)
 	return nil
 }
 

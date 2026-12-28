@@ -93,7 +93,7 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 		cfg.Timeout = extrasTimeout
 	}
 	res := ExtrasResult{OK: true}
-	for _, x := range extras {
+	for i, x := range extras {
 		req := Request{URL: x.URL, Timeout: cfg.Timeout}
 		var r Result
 		switch x.Kind {
@@ -108,6 +108,13 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 			}
 			res.Report += "\t" + x.Name + " ... " + outcome + "\n"
 		default:
+			same := slices.IndexFunc(extras[:i], func(country Extra) bool { return country.Kind == "geoip" && country.URL == x.URL })
+			if x.Kind == "asn" && same >= 0 { // IPinfo Lite is both databases: one download serves both rows (issue #6251)
+				if r = res.Rows[same].Result; r.OK {
+					r = publishASNFrom(ctx, cfg, filepath.Join(extras[same].Dir, extras[same].File), x)
+				}
+				break
+			}
 			if x.byToken() {
 				req.URL += rawURLEncode(cfg.token(x))
 			} else if x.Kind == "geoip" {
@@ -410,6 +417,17 @@ func publishASN(ctx context.Context, cfg ExtrasConfig, raw, target string) Resul
 		os.Remove(filepath.Join(filepath.Dir(target), old))
 	}
 	return accepted
+}
+
+// publishASNFrom is publishASN for a row whose database is the country database at path: asn.mmdb becomes a second name of that file.
+func publishASNFrom(ctx context.Context, cfg ExtrasConfig, path string, x Extra) Result {
+	raw := filepath.Join(x.Dir, x.Download+".raw")
+	os.Remove(raw) // what a run that was cut off left
+	defer os.Remove(raw)
+	if os.Link(path, raw) != nil {
+		return publishRefused
+	}
+	return publishASN(ctx, cfg, raw, filepath.Join(x.Dir, x.File))
 }
 
 // rawURLEncode is PHP's rawurlencode(): everything but letters, digits and "-_.~" is percent-encoded.

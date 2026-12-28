@@ -349,4 +349,4 @@ Licensed under the **Apache License, Version 2.0**.
 - Created by: [BBcan177](https://github.com/BBcan177).
 - Copyright © 2015–2026 Rubicon Communications, LLC (Netgate) and contributors.
 - GeoIP data by MaxMind Inc. (GeoLite2), IPinfo (IPinfo Lite) or [IP2Location LITE](https://lite.ip2location.com).
-- ASN data by IPinfo or [IP2Location LITE](https://lite.ip2location.com).
+- ASN data by IPinfo (IPinfo Lite) or [IP2Location LITE](https://lite.ip2location.com).
