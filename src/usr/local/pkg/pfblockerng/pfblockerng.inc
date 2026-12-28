@@ -21646,7 +21646,7 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		// the proxy's decider record (pfb_dns_proxy_decider_changed()) judges its code, so one restart is not asked twice.
 		$pfb_py_module_fp = pfb_unbound_py_module_fingerprint($pfb['unbound_py_module_src']);
 		$applied = pfb_read_small($pfb['unbound_py_module_applied'], 1024);
-		if ($module && $pfb_py_module_fp !== FALSE &&
+		if ($module && config_path_enabled('unbound') && $pfb_py_module_fp !== FALSE &&
 			(is_string($applied) ? trim($applied) : '') !== $pfb_py_module_fp) {
 			$pfbpython = TRUE;
 			pfb_logger("\nDNSBL Unbound python module changed -- Resolver restart required", 1);
@@ -22189,6 +22189,12 @@ function pfb_unbound_py_mode_active() {
 		pfb_dns_proxy_hosts_module();
 }
 
+/** The DNS Resolver runs a Python script that is not ours. */
+function pfb_unbound_python_foreign(): bool {
+	return config_path_enabled('unbound', 'python') &&
+	    !in_array((string) config_get_path('unbound/python_script', ''), ['', 'pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE);
+}
+
 // issue #3515: liveness of the process hosting the DNSBL module -- the DNS proxy in proxy mode, else Unbound.
 function pfb_unbound_py_host_running(): bool {
 	return pfb_dns_proxy_hosts_module() ? pfb_dns_proxy_running() : is_process_running('unbound');
@@ -22383,15 +22389,18 @@ function pfb_dnsbl_lists_configured(): bool {
 		|| (config_get_path('installedpackages/pfblockerngblacklist/blacklist_enable') == 'Enable');
 }
 
-// FALSE unless the package, DNSBL and the Resolver are on and Python mode is live: off publishes
-// nothing, so a missing file would retry every tick (issue #331: a manual VIP failure disables DNSBL at
-// runtime while the stored setting stays on). TRUE when configured lists lost a file, or settings are not this process's.
+// FALSE unless the package, DNSBL and the Resolver are on: off publishes nothing, so a missing file would retry every
+// tick (issue #331: a manual VIP failure disables DNSBL at runtime while the stored setting stays on). TRUE when the
+// Resolver's settings do not name the module (issue #6207; an administrator's own script stays), configured lists lost
+// a file, or settings are not this process's.
 function pfb_dnsbl_module_file_gone(array $pfb): bool {
 	if (($pfb['enable'] ?? PfbToggle::Off) !== PfbToggle::On
 	    || ($pfb['dnsbl'] ?? PfbToggle::Off) !== PfbToggle::On
-	    || ($pfb['unbound_state'] ?? PfbToggle::Off) !== PfbToggle::On
-	    || !pfb_unbound_py_mode_active()) {
+	    || ($pfb['unbound_state'] ?? PfbToggle::Off) !== PfbToggle::On) {
 		return FALSE;
+	}
+	if (!pfb_unbound_py_mode_active()) {
+		return !pfb_unbound_python_foreign();
 	}
 	if (pfb_dnsbl_lists_configured() && pfb_dnsbl_lists_missing($pfb)) {
 		return TRUE;

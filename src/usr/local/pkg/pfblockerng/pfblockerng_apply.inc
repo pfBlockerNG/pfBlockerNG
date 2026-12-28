@@ -4407,11 +4407,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
+	// issue #6207: with DNSBL on and only the Resolver off (''), its settings and the module's files stay ready. pfSense starts Unbound with
+	// them when the Resolver is enabled again, and no Update runs then. A script of the administrator's own stays.
+	$pfb_unbound_mode = ($mode === '' && !pfb_unbound_python_foreign()) ? 'enabled' : $mode;
+
 	// Modify Unbound python configuration and mount lib/bin folders, as required
-	$pfbpython = pfb_unbound_python($mode, $pfb_dns_wanted);
+	$pfbpython = pfb_unbound_python($pfb_unbound_mode, $pfb_dns_wanted);
 
 	// Modify Unbound.conf file, as required
-	$pfbupdate = pfb_unbound_dnsbl($mode);
+	$pfbupdate = pfb_unbound_dnsbl($pfb_unbound_mode);
 
 	// Modify DNSBL NAT and VIP and lighttpd web server conf, as required (held: after the reload below).
 	if (!$pfb_dnsbl_vip_hold) {
@@ -4733,7 +4737,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// zero-downtime swap waited / Unbound restarted). On a RAM-disk /var, re-archive
 		// the generated DNSBL state so the boot 'dnsbl_cache restore' brings it back after
 		// the next reboot. Gated like the IP side (archive only inside the change branch):
-		// DNSBL active ($mode === 'enabled', i.e. enable + dnsbl + resolver on) +
+		// DNSBL active (the Resolver may be off: its next start loads these files) +
 		// use_mfs_tmpvar. Read $pfb directly (not $mode) to keep the gate self-contained.
 		// #520 NOTE: an HSTS-only change now enters this branch too ($pfb_data_changed
 		// fingerprints the shipped pfb_py_hsts.txt), so the archive is re-saved even
@@ -4741,8 +4745,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// identical generated content. Deliberately NOT separately gated: the shipped
 		// HSTS list ships per-release (changes ~never), so the rare extra save isn't
 		// worth a second generated-only fingerprint.
-		if ($pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb['unbound_state'] === PfbToggle::On &&
-		    config_path_enabled('system', 'use_mfs_tmpvar')) {
+		if (pfb_dnsbl_active() && config_path_enabled('system', 'use_mfs_tmpvar')) {
 			pfb_dnsbl_cache('save');
 		}
 	}
