@@ -13870,8 +13870,7 @@ function pfb_own_file(string $path): bool {
  * only root writes in that folder, and Unbound's user could take either name beside unbound.conf
  * (issue #4201). The backup is a whole copy of its own (pfSense rewrites unbound.conf in place, so never a hard link), and the
  * patch goes live only once that backup is in place. TRUE when there is no patch of root's own; FALSE when the patch could not go live: it
- * is then dropped, so it does not hold the pass on the restart path, with any backup (a failed start must not roll one over
- * the conf it left alone), and the next pass builds it again from the unchanged conf.
+ * is then dropped with any backup (a failed start must not roll one over the conf it left alone), and the next pass builds it again from the unchanged conf.
  */
 function pfb_unbound_conf_publish(string $dir): bool {
 	if (!pfb_own_file("{$dir}/pfb/unbound.tmp")) {
@@ -13893,6 +13892,8 @@ function pfb_unbound_dnsbl($mode) {
 	pfb_global();
 	// issue #4201: this pass decides the patch afresh; one an earlier pass left before its rename is not published by this one
 	unlink_if_exists("{$pfb['dnsbldir']}/pfb/unbound.tmp");
+	// issue #6235: nor is the conf an interrupted pass kept put back when this one's start fails
+	unlink_if_exists("{$pfb['dnsbldir']}/pfb/unbound.bk");
 
 	// Reload config.xml to get any recent changes
 	config_read_file(FALSE, TRUE);
@@ -15863,14 +15864,13 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 
 	// DATA FAST PATH (no restart). #3977: pfB-DNS polls Core for the DNSBL data, so a data-only update while the DNS proxy hosts
-	// the module and is up, with NO config change staged (a pending unbound.tmp or an unmount-in-progress means the resolver config
-	// changed -> restart), has nothing left to do here. Otherwise fall through to the restart path below.
+	// the module and is up, with no unmount in progress (the resolver config changed -> restart), has nothing left to do here.
+	// Otherwise fall through to the restart path below.
 	if ($datapath &&
 	    $mode == 'enabled' &&
 	    pfb_unbound_py_host_running() &&
 	    !pfb_dns_proxy_dnsbl_restart_wanted() &&
-	    empty($pfb['dnsbl_python_unmount']) &&
-	    !file_exists("{$pfb['dnsbldir']}/pfb/unbound.tmp")) {
+	    empty($pfb['dnsbl_python_unmount'])) {
 		pfb_logger("\nReloading Unbound Resolver{$type} [ pfB-DNS takes the data from Core ]", 1);
 		$apply_ledger();
 		return TRUE;
@@ -16010,10 +16010,12 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython) {
 	}
 
 	// Backup existing unbound.conf and rename new unbound.conf file
+	$conf_changed = pfb_own_file("{$pfb['dnsbldir']}/pfb/unbound.tmp");
 	if (!pfb_unbound_conf_publish($pfb['dnsbldir'])) {
 		pfb_logger("\nDNS Resolver unbound.conf could not be backed up and replaced; the next update applies its changes\n", 2);
 		// the conf Unbound starts from may still load the python module: its folders stay mounted until a patch goes live
 		$pfb['dnsbl_python_unmount'] = FALSE;
+		$conf_changed = FALSE;
 	}
 
 	// When pfBlockerNG is disabled and 'keep blocklists' is disabled.
@@ -16043,11 +16045,11 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython) {
 	// Load new DNSBL updates
 	if (is_service_running('unbound')) {
 
-		// A feed/cron DNSBL-DATA update needs no restart when the reload introduces NO config change ($pfbpython FALSE ->
-		// unbound.conf/ini/mounts unchanged): pfB-DNS takes the data from Core (#3977). A config change ($pfbpython TRUE) ->
-		// $datapath FALSE -> the restart path. No resolver cache flush: pfB-DNS answers before Unbound and clears its own
+		// A feed/cron DNSBL-DATA update needs no restart when the reload introduces NO config change ($pfbpython FALSE, and no
+		// new unbound.conf went live, issue #6236): pfB-DNS takes the data from Core (#3977). A config change -> $datapath
+		// FALSE -> the restart path. No resolver cache flush: pfB-DNS answers before Unbound and clears its own
 		// decision cache on a new snapshot (#3977 owner decision, 2026-11-27).
-		pfb_reload_unbound($mode, $pfbpython, !$pfbpython);
+		pfb_reload_unbound($mode, $pfbpython, !$pfbpython && !$conf_changed);
 	}
 
 	// Start Unbound Service with new DNSBL Updates

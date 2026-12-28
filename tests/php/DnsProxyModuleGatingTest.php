@@ -295,6 +295,17 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'the rename after the pass must find no stale patch');
 	}
 
+	/** Issue #6235: the backup an interrupted Update left is not this pass's: a failed start would put it over the current conf. */
+	public function testAnUnboundBkAnEarlierPassLeftIsDroppedByAPassThatPatchesNothing(): void
+	{
+		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
+		file_put_contents("{$this->tmp}/pfb/unbound.bk", self::CONF_WITH_MODULE);
+
+		$this->assertFalse(pfb_unbound_dnsbl('enabled'), 'this pass has nothing to patch');
+
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk");
+	}
+
 	/** Issue #4201: the patch goes live with the conf it replaces kept whole as unbound.bk, a file of its own, for the rollback. */
 	public function testUnboundConfPublishKeepsTheReplacedConfAsAWholeBackup(): void
 	{
