@@ -5,7 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/UpdatePassTrait.php';
 
 /** Real Update passes with DNSBL on, on the temp tree of UpdatePassTrait; feeds are read from local files. */
-trait DnsblUpdatePassTrait
+trait DnsblAddressPassTrait
 {
 	use UpdatePassTrait {
 		setUp as private updatePassSetUp;

@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-require_once __DIR__ . '/DnsblUpdatePassTrait.php';
+require_once __DIR__ . '/DnsblAddressPassTrait.php';
 
 /**
  * Scenario: "DNSBL IPs" is on, so the addresses that DNSBL feeds list are blocked through pfB_DNSBLIP_v4 / _v6.
@@ -18,7 +18,7 @@ require_once __DIR__ . '/DnsblUpdatePassTrait.php';
 #[CoversFunction('sync_package_pfblockerng')]
 final class DnsblIpTablePassTest extends TestCase
 {
-	use DnsblUpdatePassTrait;
+	use DnsblAddressPassTrait;
 
 	private const V4 = '45.33.32.156';
 

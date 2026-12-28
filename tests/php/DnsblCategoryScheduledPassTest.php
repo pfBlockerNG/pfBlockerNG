@@ -5,7 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
-require_once __DIR__ . '/DnsblUpdatePassTrait.php';
+require_once __DIR__ . '/DnsblAddressPassTrait.php';
 
 /**
  * Scenario: DNSBL Category is on, and the schedule has downloaded its database again (issue #4101).
@@ -16,7 +16,7 @@ require_once __DIR__ . '/DnsblUpdatePassTrait.php';
 #[CoversFunction('sync_package_pfblockerng')]
 final class DnsblCategoryScheduledPassTest extends TestCase
 {
-	use DnsblUpdatePassTrait;
+	use DnsblAddressPassTrait;
 
 	/** The category "adult" of UT1 and the feed Ads, loaded; from now on the passes are scheduled ones with no feed due. */
 	private function given(): void
