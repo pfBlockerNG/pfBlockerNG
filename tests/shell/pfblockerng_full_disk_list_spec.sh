@@ -253,16 +253,18 @@ STUB
 				ln -s /dev/full "${consumer}.tmp"
 			}
 			Before 'copy_setup'
+			# A copy that ended up as the link to /dev/full has no end to read: look at that first.
+			copy_is() { [ ! -L "${consumer}" ] && [ "$(cat "${consumer}")" = "$1" ]; }
 			next_update_builds_it() {
 				rm -f "${consumer}.tmp"
 				silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
-				[ "$(cat "${consumer}")" = '10.0.0.0/8' ] && [ ! -e "${consumer}.tmp" ]
+				copy_is '10.0.0.0/8' && [ ! -e "${consumer}.tmp" ]
 			}
 
 			It 'keeps the last copy whole, says why, and builds it again on the next Update'
 				When call silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
 				The status should be defined
-				The contents of file "${consumer}" should equal 'old'
+				Assert copy_is 'old'
 				Assert [ ! -L "${consumer}.tmp" ]
 				The contents of file "${errorlog}" should include 'agg.lst ] could not be written in full'
 				Assert next_update_builds_it
@@ -273,7 +275,7 @@ STUB
 
 				When call silently pfb_aggregate aggregate v4 "${work}/members" "${agg_list}" "${consumer}" off
 				The status should be defined
-				The contents of file "${consumer}" should equal 'old'
+				Assert copy_is 'old'
 				The contents of file "${errorlog}" should include 'could not be written in full'
 			End
 		End

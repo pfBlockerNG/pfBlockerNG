@@ -40,6 +40,7 @@ final class SyncPolicyReservedGroupNameTest extends TestCase
 			'DNS Redirect'       => [self::V4, 'DNS_Re.direct'],
 			'an aggregate'       => [self::V4, 'Deny _Aggregated'],
 			'many of them'       => [self::V4, 'D-N-S-B-L-I-P------------------'],
+			'64 characters'      => [self::V4, 'DNSBLIP' . str_repeat('-', 57)],
 		];
 	}
 
@@ -79,6 +80,7 @@ final class SyncPolicyReservedGroupNameTest extends TestCase
 			'next to a reserved one'             => [self::V4, self::group('DNSBL-IP2'), TRUE],
 			'a DNSBL group'                      => ['pfblockerngdnsbl', self::group('DNSBL-IP'), TRUE],
 			'too long without them'              => [self::V4, self::group('DoT_Block_' . str_repeat('a', 15) . '.'), TRUE],
+			'too long with them'                 => [self::V4, self::group('DNSBLIP' . str_repeat('-', 58)), TRUE],
 			'a Header in another group'          => [self::V4, self::group('Watch', 'My-Feed'), FALSE],
 			'a Header, a reserved name itself'   => [self::V4, self::group('Asia', 'My-Feed'), FALSE],
 		];

@@ -33765,10 +33765,10 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 				continue;
 			}
 			$v  = is_array($row) ? ($row[$id] ?? NULL) : NULL;
-			// A group an Update leaves out keeps its special characters; the limits are those of its name without them.
+			// A group an Update leaves out keeps its special characters; the limits are those of its name without them, and 64 with them.
 			$name = $s !== 'pfblockerngdnsbl' && $id === 'aliasname' && pfb_ip_group_name_becomes_reserved($v) ? preg_replace('/\W/', '', $v) : $v;
 			$ok = is_string($v) && !isset($seen[$v]) && ($id === 'aliasname'
-			    ? $name !== '' && $name !== '0' && preg_match('/\W/', $name) === 0 && (strlen($name) <= 24 || $s === 'pfblockerngdnsbl')
+			    ? $name !== '' && $name !== '0' && preg_match('/\W/', $name) === 0 && (strlen($name) <= 24 && strlen($v) <= 64 || $s === 'pfblockerngdnsbl')
 			    : pfb_blacklist_identity_valid($v) && !str_contains($v, ','));
 			if (!$ok) {
 				$bad($side, $s, array_merge($p, array((string) $k)));
