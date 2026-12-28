@@ -4643,8 +4643,8 @@ function pfb_ip_group_name_becomes_reserved(mixed $name): bool
  * group share an alias or a rule marker with the package.
  *
  * <Type>_Aggregated (issue #4602, #6257): while that aggregate is selected, its addresses are in the alias of the group's
- * rule, so the group is kept only when its own type is that one. While it is not selected, every Update removes the alias
- * file and the table of that name; the group is kept when the aggregate of its own type is selected and holds its addresses.
+ * rule: a group of another type whose List Action makes a rule is left out. Otherwise it is kept when the aggregate of its
+ * own type is selected and holds its addresses. While no such aggregate is selected, they are in use nowhere.
  *
  * @param array<string,mixed> $list  The stored group.
  */
@@ -4659,12 +4659,13 @@ function pfb_ip_group_left_out(array $list): bool
 		return FALSE;
 	}
 	$invert = pfb_dnsbl_toggle_enabled($list['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($list['autoaddrnot_out'] ?? '');
-	$own_type = '';
-	if (preg_match("/{$types}/", $invert ? 'Native' : (string) ($list['action'] ?? ''), $own) === 1) {
-		$own_type = $own[0];
-	}
+	$action = $invert ? 'Alias_Native' : (string) ($list['action'] ?? '');
+	$own_type = preg_match("/{$types}/", $action, $own) === 1 ? $own[0] : '';
 	$selected = explode(',', (string) PfbConfig::read('gen/pfb_agg_types'));
-	return in_array($named[1], $selected, TRUE) ? $named[1] !== $own_type : !in_array($own_type, $selected, TRUE);
+	if (in_array($named[1], $selected, TRUE) && $named[1] !== $own_type && !str_starts_with($action, 'Alias_')) {
+		return TRUE;
+	}
+	return !in_array($own_type, $selected, TRUE);
 }
 
 /**
