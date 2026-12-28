@@ -2571,7 +2571,7 @@ function convert_dnsbl_log($mode, $fields) {
 		$unlock_type = $fields[5];
 	}
 
-	// issue #6271: the name the client asked for, not the evaluated one: an unlock does not reach the names below it
+	// issue #6271: the name the client asked for, not the evaluated one: an unlock reaches no name below it but its www.
 	$asked		= strtolower($fields[2]);	// the log has the client's spelling, unlocks are in lower case
 	$h_asked	= pfb_hsc($asked);
 	$id_ops		= pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($unlock_type);
