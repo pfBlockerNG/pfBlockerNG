@@ -456,4 +456,127 @@ final class DnsblIpTablePassTest extends TestCase
 		$log = $this->pass();
 		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), "the next Update collects the addresses\n{$log}");
 	}
+
+	/** A start with /var on a RAM disk: only the alias files are back. The sources of Ads and Mixed can be read, that of Dead never could. */
+	private function restartWithADeadFeed(): void
+	{
+		$this->given('on');
+		foreach (['dnsdir', 'dnsorigdir', 'denydir', 'origdir', 'snapdir'] as $folder) {
+			array_map('unlink', glob("{$GLOBALS['pfb'][$folder]}/*") ?: []);
+		}
+		array_map('unlink', glob("{$this->dir}/DNSBLIP_v*") ?: []);
+		$this->saveGroups($this->feedGroup('Ads'), $this->feedGroup('Mixed'), $this->feedGroup('Dead'));
+		$this->source('Mixed', "mixed.example\n");
+	}
+
+	/** Move the time of the first Update after the start back. */
+	private function age(int $seconds): void
+	{
+		foreach (['_v4', '_v6'] as $family) {
+			$fp = "{$this->dir}/DNSBLIP{$family}.txt.fp";
+			$aged = preg_replace_callback('/^\*(\d+)$/m', static fn (array $m): string => '*' . ((int) $m[1] - $seconds), (string) file_get_contents($fp), -1, $count);
+			$this->assertSame(1, $count, 'given: the time is on file');
+			file_put_contents($fp, $aged);
+		}
+	}
+
+	/** Nobody knows after such a start whether Dead gave an address, so all restored ones stay, but for one day only. */
+	public function testAFeedNeverReadSinceTheStartKeepsTheRestoredAddressesForADay(): void
+	{
+		$this->restartWithADeadFeed();
+		$log = $this->pass();
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+
+		$this->age(86000);
+		$log = $this->pass();
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+		$this->assertNothingLoaded($log);
+
+		$this->age(1000);
+		$log = $this->pass();
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+
+		// From now on Dead is a feed that never gave a list: an address leaves at once.
+		$this->source('Mixed', "mixed.example\n" . self::V4 . "\n");
+		$this->pass();
+		$this->assertSame(self::V4 . "\n", $this->tables()[0]);
+		$this->source('Mixed', "mixed.example\n");
+		$log = $this->pass();
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+		$this->assertStringNotContainsString('Dead', (string) file_get_contents("{$this->dir}/DNSBLIP_v4.txt.fp"));
+	}
+
+	/** Mixed was read after the start and is lost later: it is known to have given its addresses, so they stay after that day. */
+	public function testAFeedThatWasReadSinceTheStartKeepsItsAddressesWithoutALimit(): void
+	{
+		$this->restartWithADeadFeed();
+		$this->source('Mixed', "mixed.example\n" . self::V4 . "\n");
+		$this->pass();
+		unlink("{$GLOBALS['pfb']['dnsdir']}/Mixed.txt");
+		unlink("{$GLOBALS['pfb']['dnsdir']}/Mixed_v4.ip");
+		$this->mixedIsLost(FALSE);
+		$this->age(90000);
+
+		$log = $this->pass();
+
+		$this->assertSame([self::V4 . "\n", self::PLACEHOLDERS[1]], $this->tables(), $log);
+		$this->assertNothingLoaded($this->pass());
+	}
+
+	/** Settings are saved after the start, before the first Update: that Update still does not know the feeds. */
+	public function testSavedSettingsAfterTheStartKeepTheRestoredAddresses(): void
+	{
+		$this->restartWithADeadFeed();
+		$GLOBALS['pfb']['save'] = TRUE;
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['save'] = FALSE;
+
+		$log = $this->pass();
+
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+	}
+
+	/** Saved settings read no feed, so they change nothing about what was collected. */
+	public function testSavedSettingsLeaveTheCollectedAddresses(): void
+	{
+		$this->given('on');
+		$files = ["{$this->dir}/DNSBLIP_v4.txt", "{$this->dir}/DNSBLIP_v4.txt.fp"];
+		$before = array_map('file_get_contents', $files);
+
+		$GLOBALS['pfb']['save'] = TRUE;
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['save'] = FALSE;
+
+		$this->assertSame($before, array_map('file_get_contents', $files));
+		$this->assertNothingLoaded($this->pass());
+	}
+
+	/** Mixed is switched to Permit and lost in the same Update: its addresses do not need to be kept. */
+	public function testAPermitFeedThatCannotBeReadKeepsNothing(): void
+	{
+		$this->given('on');
+		$this->saveGroups($this->feedGroup('Mixed', ['action' => 'Permit']));	// the removed group Ads clears the folder
+
+		$log = $this->mixedIsLost(FALSE);
+
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsdir']}/Mixed.txt", 'given: the list of the feed is lost');
+		$this->assertSame(self::PLACEHOLDERS, $this->tables(), $log);
+	}
+
+	/** The first Update after an upgrade loads nothing, but it notes the feeds: from the second one on the addresses of a lost feed are kept. */
+	public function testAnUpgradedBoxKeepsTheAddressesOfAFeedFromTheSecondUpdateOn(): void
+	{
+		$this->given('on');
+		foreach (['_v4', '_v6'] as $family) {
+			$files = glob("{$GLOBALS['pfb']['dnsdir']}/*{$family}.ip") ?: [];
+			file_put_contents("{$this->dir}/DNSBLIP{$family}.txt.fp", pfb_dnsbl_loaded_fingerprint($files, TRUE));	// as earlier versions wrote it
+		}
+		$this->assertNothingLoaded($this->pass());
+		$this->saveGroups($this->feedGroup('Mixed'));
+
+		$log = $this->mixedIsLost(FALSE);
+
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsdir']}/Mixed.txt", 'given: the list of the feed is lost');
+		$this->assertSame([self::V4 . "\n", self::V6 . "\n"], $this->tables(), $log);
+	}
 }

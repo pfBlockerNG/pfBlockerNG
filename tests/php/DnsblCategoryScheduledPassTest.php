@@ -146,4 +146,29 @@ final class DnsblCategoryScheduledPassTest extends TestCase
 		$this->assertSame('new-site.example', $this->published('UT1_adult'), (string) @file_get_contents($GLOBALS['pfb']['log']));
 		$this->assertNoMark();
 	}
+
+	/** The folder of the lists and the database are gone, and the download of the database fails: the addresses of the category stay blocked. */
+	public function testACategoryWhoseDatabaseCannotBeDownloadedKeepsItsAddresses(): void
+	{
+		PfbConfig::write('ip/suppression', '');
+		PfbConfig::writeSystem('dnsbl/action', 'Deny_Both');
+		PfbConfig::writeSystem('dnsbl/aliaslog', 'enabled');
+		$this->given();
+		unset($GLOBALS['pfb']['scheduled_runtime_cron'], $GLOBALS['pfb']['scheduled_selected_ids']);
+		$this->database('old-site.example', '45.33.32.156');
+		$this->pass();
+		$table = "{$GLOBALS['pfb']['aliasdir']}/pfB_DNSBLIP_v4.txt";
+		$this->assertSame("45.33.32.156\n", file_get_contents($table), 'given: the address is blocked');
+		file_put_contents("{$this->dir}/bin/php.sh", "#!/bin/sh\nprintf '\\tUT1 ... Failed\\n'\n");
+		chmod("{$this->dir}/bin/php.sh", 0755);
+		$GLOBALS['pfb']['php'] = "{$this->dir}/bin/php.sh";
+		array_map('unlink', glob("{$this->dir}/ut1/*") ?: []);
+		array_map('unlink', glob("{$GLOBALS['pfb']['dnsdir']}/UT1_adult*") ?: []);
+
+		$log = $this->pass();
+
+		$this->assertStringContainsString('UT1 ... Failed', $log, 'given: the download fails');
+		$this->assertStringNotContainsString('[ UT1_adult ]', $log, 'given: the category is not read');
+		$this->assertSame("45.33.32.156\n", file_get_contents($table), $log);
+	}
 }

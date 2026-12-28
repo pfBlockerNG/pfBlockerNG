@@ -3527,7 +3527,8 @@ function pfb_dnsblip_rebuild_check(string $output, array $ip_files, string $fp_p
 // Collect the addresses of the DNSBL feeds into DNSBLIP$vtype.txt (issues #653, #4100, #4109). $permit: each configured
 // Header => TRUE when only Permit rows use it, whose addresses are left out; NULL: this pass read no DNSBL row, so it knows
 // neither. The .fp file holds the fingerprint, then the Headers the addresses came from; '-' stands for a fingerprint while
-// addresses are kept for a feed, '*' for Headers that are not known.
+// addresses are kept for a feed. '*<time>': since then the Headers are not known (no collected file, as after a start with
+// /var on a RAM disk); for one day any feed without a list may have given an address.
 function pfb_dnsblip_collect(string $vtype, ?array $permit): void {
 	global $pfb;
 	$out	= "{$pfb['dbdir']}/DNSBLIP{$vtype}.txt";
@@ -3539,27 +3540,32 @@ function pfb_dnsblip_collect(string $vtype, ?array $permit): void {
 	$rows	= static fn(string $file): array => array_values(array_unique(
 		array_diff(@file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array(), array($ph))));
 	$record	= trim((string) @file_get_contents("{$out}.fp"));
-	$from	= $have ? array_slice(explode("\n", $record), 1) : array('*');
+	$from	= $have ? array_slice(explode("\n", $record), 1) : array('*' . time());
+	$since	= preg_grep('/^\*/', $from);
+	$from	= array_diff($from, $since);
+	if ($since && abs(time() - (int) substr(reset($since), 1)) >= 86400) {
+		$since = array();
+	}
 
-	$files = $lost = array();
+	$files = array();
+	$lost = $permit === NULL;
 	foreach ($permit === NULL ? array() : (glob("{$pfb['dnsdir']}/*{$vtype}.ip") ?: array()) as $file) {
 		if (empty($permit[basename($file, "{$vtype}.ip")])) {
 			$files[basename($file, "{$vtype}.ip")] = $file;
 		}
 	}
 	foreach ($permit ?? array() as $header => $only) {
-		if (!$only && !file_exists("{$pfb['dnsdir']}/{$header}.txt") && array_intersect(array((string) $header, '*'), $from)) {
-			$lost[] = $header;
+		if (!$only && !file_exists("{$pfb['dnsdir']}/{$header}.txt") && ($since || in_array((string) $header, $from, TRUE))) {
+			$lost = TRUE;
 		}
 	}
 
 	// A feed whose addresses are in use has no list now: nothing leaves until a pass has the lists of all such feeds.
 	// Without a collected file, the alias file (restored at boot) holds what is in use.
-	$kept = ($lost || $permit === NULL) ? $rows($have ? $out : "{$pfb['aliasdir']}/pfB_DNSBLIP{$vtype}.txt") : array();
+	$kept = $lost ? $rows($have ? $out : "{$pfb['aliasdir']}/pfB_DNSBLIP{$vtype}.txt") : array();
 	if ($kept) {
 		$now = array_values(array_unique(array_merge($kept, ...array_map($rows, array_values($files)))));
-		$new = implode("\n", array_unique(array_merge(array('-'), $permit === NULL ? array('*') : array_diff($from, array('*')),
-			array_keys($files), $lost)));
+		$new = implode("\n", array_unique(array_merge(array('-'), $since, $from, array_keys($files))));
 		if (!$have || $now !== $kept) {
 			$data = implode("\n", $now) . "\n";
 			$built = pfb_dnsbl_concat_write_ok(@file_put_contents("{$out}.new", $data, LOCK_EX), $data) && @rename("{$out}.new", $out);
@@ -3571,7 +3577,7 @@ function pfb_dnsblip_collect(string $vtype, ?array $permit): void {
 	}
 
 	list($rebuild, $fp) = pfb_dnsblip_rebuild_check($out, array_values($files), "{$out}.fp");
-	$new = implode("\n", array_merge(array($permit === NULL ? "-\n*" : $fp), array_keys($files)));
+	$new = implode("\n", array_merge(array($permit === NULL ? '-' : $fp), array_keys($files)));
 	if ($rebuild) {
 		$built = $files ? pfb_dnsbl_concat_files($out, array_values($files))
 			: @file_put_contents($out, "{$ph}\n", LOCK_EX) !== FALSE;	// the empty placeholder IP
