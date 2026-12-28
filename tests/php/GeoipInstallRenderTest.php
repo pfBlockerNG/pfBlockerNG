@@ -92,7 +92,7 @@ final class GeoipInstallRenderTest extends TestCase
 	{
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
 		$this->assertMatchesRegularExpression(
-			'/if \(\$rendered === NULL\) \{ update_status\("\\\\nGeoIP tabs are rebuilt by the next Update\."\);/',
+			'/if \(\$rendered !== NULL\) \{ .* \} else \{ update_status\("\\\\nGeoIP tabs are rebuilt by the next Update\."\);/',
 			$install
 		);
 	}

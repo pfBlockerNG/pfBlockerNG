@@ -97,7 +97,7 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 		return [
 			'the IP page saves' => [self::IP,
 				"PfbConfig::writeSection('installedpackages/pfblockerngipsettings/config/0', \$pfb['iconfig']);",
-				['pfb.iconfig' => ['enable_dup' => 'on', 'maxmind_locale' => 'de']], '[pfBlockerNG] save IP settings'],
+				['pfb.iconfig' => ['enable_dup' => 'on', 'geoip_provider' => 'maxmind', 'maxmind_locale' => 'de'], 'pconfig' => ['geoip_provider' => 'maxmind', 'maxmind_locale' => 'en']], '[pfBlockerNG] save IP settings'],
 			'a GeoIP continent page saves' => [self::GEOIP,
 				'config_set_path("installedpackages/{$conf_type}/config/0", $pfb[\'geoipconfig\']);',
 				['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'continent_en' => 'Africa', 'pfb.geoipconfig' => ['action' => 'Deny_Both', 'countries4' => 'ZA']],
