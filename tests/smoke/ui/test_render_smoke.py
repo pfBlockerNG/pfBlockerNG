@@ -57,6 +57,12 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 
+# issue #6208: the List Action help of the group page and the continent pages.
+_RULE_PREFIX_HELP = (
+    "While pfBlockerNG creates any automatic rule, or when it is turned off, it removes rules with that prefix."
+)
+
+
 @dataclass(frozen=True)
 class Page:
     """One Tier-A page: a webConfigurator path + the markers that prove it rendered.
@@ -217,6 +223,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
             "ip_pre_AWS_ALL_REGIONS.sh",  # the pre-script picker lists the shipped list scripts
+            _RULE_PREFIX_HELP,
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -335,7 +342,11 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "geoip_africa",
         "/pfblockerng/pfblockerng_Africa.php",
-        ("Continent - Africa", "Libya [2215636] LY (1)"),
+        (
+            "Continent - Africa",
+            "Libya [2215636] LY (1)",
+            _RULE_PREFIX_HELP,
+        ),
     ),
     # The corpus has NO Antarctic/Oceanian/South American networks (tests/smoke/fixtures/
     # README.md), so every country on these three pages renders (0) -- the page still builds.
