@@ -25,8 +25,9 @@
 #
 # Published at https://${PFB_REPO_HOST}/install.sh; run ON the box:
 #   fetch -qo - https://${PFB_REPO_HOST}/install.sh | sh -s -- --channel stable
-# Unattended (exits non-zero on a failed or empty fetch):
-#   t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://${PFB_REPO_HOST}/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable; e=$?; [ -n "$t" ] && rm -f "$t"; (exit $e)
+# Unattended (exits non-zero on a failed or empty fetch, and still removes the temp file under set -e):
+#   e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://${PFB_REPO_HOST}/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; (exit "$e")
+# stable is the release channel; testing, edge, or nightly track another.
 #
 # Env (all overridable; forks/staging/tests set these):
 #   PKG_BIN           pkg(8) binary path (default: /usr/local/sbin/pkg)
@@ -354,13 +355,14 @@ Usage:
 
 Published at https://${PFB_REPO_HOST}/install.sh; run ON the box:
   fetch -qo - https://${PFB_REPO_HOST}/install.sh | sh -s -- --channel <stable|testing|edge|nightly>
-Unattended (exits non-zero on a failed or empty fetch):
+Unattended (exits non-zero on a failed or empty fetch, and still removes the temp file under set -e):
 USAGE
     # Single-quoted format: dash/set -u must not expand $t or $(mktemp) while
     # printing help. ${PFB_REPO_HOST} is the %s argument (issue #2756).
     # shellcheck disable=SC2016
-    printf '  t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://%s/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel <stable|testing|edge|nightly>; e=$?; [ -n "$t" ] && rm -f "$t"; (exit $e)\n' "${PFB_REPO_HOST}"
+    printf '  e=0; t=$(mktemp "${TMPDIR:-/tmp}/pfb-install.XXXXXX") && fetch -T 60 -o "$t" https://%s/install.sh && [ -s "$t" ] && /bin/sh "$t" --channel stable || e=$?; [ -n "$t" ] && rm -f "$t"; (exit "$e")\n' "${PFB_REPO_HOST}"
     cat <<'USAGE_TAIL'
+stable is the release channel; testing, edge, or nightly track another.
 
 Installs the boot-time repo-conf generator hook (ADR-39), subscribes this box to the
 named channel ALONE (retiring any other pfBlockerNG channel conf), then installs or
@@ -480,15 +482,39 @@ pfb_channel_install() {
     _candidate=""
     _conf_previous=""
     _conf_owned=""
+    _conf_unproven=0
+    _restore_tmp=""
+    # Absent is quiet: a fresh box never creates the previous-conf directory.
+    # A directory that is still there could not be removed (issue #4613).
+    _leave_dir() {
+        [ -n "${1:-}" ] || return 0
+        [ -d "$1" ] || return 0
+        rmdir "$1" 2>/dev/null || :
+        if [ -d "$1" ]; then
+            printf 'install.sh: leaving %s\n' "$1" >&2
+        fi
+    }
+    # From the catalogue refresh until our package is found there, every exit gives the
+    # previous conf back, as long as the one in place is still this run's (issue #4613).
+    _restore_previous_conf() {
+        [ -n "${_conf_previous}" ] && [ "${_conf_unproven}" -eq 1 ] && _conf_is_ours || return 0
+        _publication_command mv "${_conf_previous}" "${REPOS_DIR}/" ||
+            printf 'install.sh: could not restore %s — previous conf saved at %s\n' \
+                "${CONF_PATH}" "${_conf_previous}" >&2
+        _conf_previous=""
+    }
     _candidate_cleanup() {
+        _restore_previous_conf
         rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}" || :
+        [ -z "${_restore_tmp:-}" ] || rm -f "${_restore_tmp}" || :
         if [ -n "${_conf_stage}" ]; then
             # The generator stages its rewrite in a mktemp sibling of the conf (#4586).
             rm -f "${_conf_stage}/${CONF_NAME}".* || :
-            rmdir "${_conf_stage}/previous" "${_conf_stage}" 2>/dev/null || :
+            _leave_dir "${_conf_stage}/previous"
+            _leave_dir "${_conf_stage}"
         fi
-        [ -z "${_hook_stage}" ] || rmdir "${_hook_stage}" 2>/dev/null || :
-        [ -z "${_install_lock}" ] || rmdir "${_install_lock}" 2>/dev/null || :
+        _leave_dir "${_hook_stage}"
+        _leave_dir "${_install_lock}"
     }
     # Defer interrupts only while acquiring the lock or committing the file changes.
     _publication_exec() {
@@ -738,10 +764,10 @@ pfb_channel_install() {
         printf '==> Hook up to date\n'
     fi
     _check_published_conf "repository conf changed before package refresh and was left in place"
-    rm -f "${_conf_previous}"
-    _conf_previous=""
+    # The previous conf stays until the catalogue offers our package (issue #4613).
 
     _exit_on_install_signals
+    _conf_unproven=1
 
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
@@ -785,6 +811,8 @@ pfb_channel_install() {
         pfb_pkg_die 4 "repo '${REPO_NAME}' does not offer ${CANONICAL_PKG} — run \`pkg update -f\`, and check the ${PFB_CHANNEL} catalogue has a build for this pfSense edition/version"
     }
     printf '==> Target: %s-%s (repo %s)\n' "${CANONICAL_PKG}" "${OFFERED}" "${REPO_NAME}"
+    rm -f "${_conf_previous}"
+    _conf_previous=""
 
     # 6. Only now retire every OTHER project conf — the target is proven usable, so
     #    this cannot strand the box (issue #2148).
@@ -889,15 +917,26 @@ pfb_channel_install() {
     fi
 
     # The hook keeps an unowned copy of itself that restores our build after a pfSense
-    # upgrade replaced it (#4586). Write it once the install succeeded, so it exists
-    # before the next boot, and from this script's own hook when the package just
-    # installed ships an older one. Best effort, as every hook run refreshes the copy too.
+    # upgrade replaced it (#4586). The package is already installed. A copy that
+    # cannot be written is a warning; the install still finishes (issue #4613).
     _restore_copy="$(dirname "${ON_BOX_HOOK}")/pfblockerng_repo_restore.sh"
+    # Named before the copy so a signal during it still removes the staged file (issue #4613).
     _restore_tmp="$(dirname "${ON_BOX_HOOK}")/.pfblockerng_repo_restore.sh.$$"
+    _restore_warn=""
+    # A directory here would take the copy inside it (issue #4613).
+    if [ -e "${_restore_copy}" ] && [ ! -f "${_restore_copy}" ]; then
+        _restore_warn="${_restore_copy}"
     # A package whose hook writes the copy has already written it: keep that one.
-    if [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
-        { cp "${_hook_tmp}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
-            mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null || rm -f "${_restore_tmp}"
+    elif [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
+        if ! { cp "${_hook_tmp}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
+            mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null; then
+            rm -f "${_restore_tmp}"
+            _restore_warn="${_restore_copy}"
+        fi
+    fi
+    if [ -n "${_restore_warn}" ]; then
+        printf 'install.sh: WARNING: could not write %s — automatic recovery is unavailable\n' \
+            "${_restore_warn}" >&2
     fi
     rm -f "${_hook_tmp}"
     _hook_tmp=""

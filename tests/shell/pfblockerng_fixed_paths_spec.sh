@@ -28,7 +28,7 @@ Describe 'pfblockerng.sh sets its fixed paths itself (#6237)'
 
   # The copy prints the values its functions get, in place of running a command.
   values() {
-    setup '[ -n "${PFB_SOURCED:-}" ] && return 0 2>/dev/null' \
+    setup '[ -n "${PFB_SOURCED:-}" ] && [ "${0##*/}" != pfblockerng.sh ] && return 0 2>/dev/null' \
       'for _v in pfbchroot pfbpkgdir pfbdb dnsblarchive pathtar errorlog pfbowner pfbunbound pfbgroup; do eval "echo \"\${_v}=\${${_v}}\""; done; exit 0'
     start none | sed "s|${box}|BOX|"
   }
@@ -75,7 +75,7 @@ FIXED'
   End
 
   temporary() {
-    setup '[ -n "${PFB_SOURCED:-}" ] && return 0 2>/dev/null' \
+    setup '[ -n "${PFB_SOURCED:-}" ] && [ "${0##*/}" != pfblockerng.sh ] && return 0 2>/dev/null' \
       'pfb_ensure_tmpdir; [ -d "${tmpdir}" ] && echo made; rm -rf "${tmpdir:?}"; exit 0'
     env -u PFB_SOURCED pfb_tmpdir_ready=1 TMPDIR="${box}" PFB_REENTRY_TIMEOUT=600 PFB_IP_PLACEHOLDER=127.1.7.7 \
       sh "${box}/pfblockerng.sh" none 2>/dev/null

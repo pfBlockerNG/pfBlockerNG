@@ -124,7 +124,7 @@ SH);
 		$pfctl = escapeshellarg($GLOBALS['pfb']['pfctl']);
 		$db    = escapeshellarg($this->dir);
 		$grep  = escapeshellarg("{$this->dir}/bin/grepcidr");
-		$wrap  = "{$this->dir}/bin/pfblockerng.sh";
+		$wrap  = "{$this->dir}/bin/pfblockerng-under-test.sh";
 		file_put_contents($wrap, <<<SH
 #!/bin/sh
 case "\$1" in

@@ -65,7 +65,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		$this->script('grepcidr', $grepcidr[1]);
 		$this->script('geo.sh', "echo 'Could not find an entry for this IP address'");
 		$r = $this->root;
-		$this->script('pfblockerng.sh', "PFB_SOURCED=1; . '" . realpath(self::PKG) . "/pfblockerng.sh'\n" . <<<SH
+		$this->script('pfblockerng-under-test.sh', "PFB_SOURCED=1; . '" . realpath(self::PKG) . "/pfblockerng.sh'\n" . <<<SH
 			tmpdir="\$(mktemp -d '{$r}/tmp.XXXXXX')"
 			alias="\$2"; max="\$3"; dedup="\$4"; cc=US; ccwhite=off; ccblack=block; now=now
 			count=0; countb=0; countm=0; counts=0; countr=0
@@ -87,7 +87,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 			SH);
 		$GLOBALS['pfb'] = [
 			'pfctl'       => "{$r}/pfctl.sh",
-			'script'      => "{$r}/pfblockerng.sh",
+			'script'      => "{$r}/pfblockerng-under-test.sh",
 			'aliasdir'    => "{$r}/aliases",
 			'dbdir'       => $r,
 			'snapdir'     => "{$r}/snap",
@@ -137,7 +137,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 
 	private function runScript(string $args): void
 	{
-		exec("{$this->root}/pfblockerng.sh {$args} 2>&1", $out, $rc);
+		exec("{$this->root}/pfblockerng-under-test.sh {$args} 2>&1", $out, $rc);
 		$this->assertSame(0, $rc, implode("\n", $out));
 	}
 

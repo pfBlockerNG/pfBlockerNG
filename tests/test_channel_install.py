@@ -158,6 +158,16 @@ rquery)
     exit 0
     ;;
 update)
+    if [ -n "${PFB_STUB_LEAVE_LOCK:-}" ]; then
+        touch "${ROOT}/var/run/pfblockerng-install.lock/held"
+        for _stage in "${ROOT}/usr/local/etc/pkg/repos"/.pfb-conf.*; do
+            [ -d "${_stage}" ] || continue
+            touch "${_stage}/held"
+        done
+    fi
+    if [ -n "${PFB_STUB_REPLACE_CONF:-}" ]; then
+        printf '%s\n' "${PFB_STUB_REPLACE_CONF_BODY:-replaced}" > "${PFB_STUB_REPLACE_CONF}"
+    fi
     [ -n "${PFB_STUB_UPDATE_FAIL:-}" ] && exit 1
     exit 0
     ;;
@@ -881,6 +891,86 @@ def test_a_newer_package_keeps_the_restore_copy_its_install_step_wrote() -> None
         assert copy.read_bytes() == newer.read_bytes()
 
 
+def test_a_directory_at_the_restore_copy_name_is_refused() -> None:
+    """A directory where the restore copy should be must stay empty.
+
+    The package is already installed by then, so this is a warning that names
+    the destination and says automatic recovery is unavailable. The run still
+    ends as a finished install (issue #4613).
+    """
+    with tempfile.TemporaryDirectory() as root:
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+        copy.parent.mkdir(parents=True)
+        copy.mkdir()
+
+        proc = _run_install(root, "stable")
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert str(copy) in proc.stderr, proc.stderr
+        assert "WARNING" in proc.stderr, proc.stderr
+        assert "automatic recovery is unavailable" in proc.stderr, proc.stderr
+        assert "Done" in proc.stdout, proc.stdout
+        assert copy.is_dir() and list(copy.iterdir()) == []
+
+
+def test_a_restore_copy_that_cannot_be_written_is_reported() -> None:
+    """When the restore copy cannot be written, the run names that path and says
+    automatic recovery is unavailable. The package is already installed, so the
+    run still reports Done and exits 0 (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        argv, env = _prepare_install(root, "stable")
+        cp = Path(root, "bin", "cp")
+        cp.write_text('#!/bin/sh\ncase "$2" in\n    *pfblockerng_repo_restore*) exit 1 ;;\nesac\nexec /bin/cp "$@"\n')
+        cp.chmod(0o755)
+        env["PATH"] = f"{cp.parent}:{env['PATH']}"
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=30)
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "could not write" in proc.stderr, proc.stderr
+        assert str(copy) in proc.stderr, proc.stderr
+        assert "WARNING" in proc.stderr, proc.stderr
+        assert "automatic recovery is unavailable" in proc.stderr, proc.stderr
+        assert "Done" in proc.stdout, proc.stdout
+        assert not copy.exists()
+
+
+def test_a_signal_removes_the_staged_restore_copy() -> None:
+    """A signal while the restore copy is staged must remove that file (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        argv, env = _prepare_install(root, "stable")
+        cp = Path(root, "bin", "cp")
+        cp.write_text(
+            "#!/bin/sh\n"
+            'case "$2" in\n'
+            "    *.pfblockerng_repo_restore.sh.*)\n"
+            '        /bin/cp "$1" "$2" || exit $?\n'
+            '        kill -TERM "-$PFB_TEST_INSTALL_PID"\n'
+            "        sleep 30\n"
+            "        exit 1\n"
+            "        ;;\n"
+            "esac\n"
+            'exec /bin/cp "$@"\n'
+        )
+        cp.chmod(0o755)
+        env["PATH"] = f"{cp.parent}:{env['PATH']}"
+
+        proc = subprocess.run(
+            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+            start_new_session=True,
+        )
+
+        leftovers = sorted((Path(root) / "usr" / "local" / "etc" / "rc.d").glob(".pfblockerng_repo_restore.sh.*"))
+        assert proc.returncode == 143, proc.stdout + proc.stderr
+        assert leftovers == [], leftovers
+
+
 def test_conf_resolved_url_line_prints_to_stdout() -> None:
     """N1: the '==> Conf resolved:' header and the url: line it introduces belong
     on the SAME stream — splitting one logical message across stdout and stderr
@@ -1383,6 +1473,87 @@ def test_pkg_update_failure_fails_no_mutation_stub_removed() -> None:
         assert proc.returncode == 4, proc.stdout + proc.stderr
         assert not _conf_path(root, "testing").exists()
         assert _mutating_lines(_pkg_log(root).read_text()) == []
+
+
+def test_a_failed_catalogue_refresh_keeps_the_working_conf() -> None:
+    """A catalogue refresh that fails must put back the conf it replaced (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+
+        proc = _run_install(root, "stable", update_fails=True)
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert conf.read_text() == original
+        assert _mutating_lines(_pkg_log(root).read_text()) == []
+
+
+def test_a_failed_catalogue_refresh_leaves_a_conf_replaced_during_the_refresh() -> None:
+    """The previous conf goes back only while the conf in place is still this run's.
+
+    A conf replaced while the catalogue refreshes stays as it was left (issue #4613).
+    """
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+        replacement = "# replaced while the catalogue refreshed"
+
+        proc = _run_install(
+            root,
+            "stable",
+            update_fails=True,
+            extra_env={
+                "PFB_STUB_REPLACE_CONF": str(conf),
+                "PFB_STUB_REPLACE_CONF_BODY": replacement,
+            },
+        )
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert conf.read_text() == replacement + "\n", conf.read_text()
+        assert _mutating_lines(_pkg_log(root).read_text()) == []
+
+
+def test_a_catalogue_without_our_package_keeps_the_working_conf() -> None:
+    """The conf goes back too when the catalogue can be read but offers no build (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+
+        proc = _run_install(root, "stable", catalog=())
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert conf.read_text() == original
+        assert _mutating_lines(_pkg_log(root).read_text()) == []
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_during_the_catalogue_refresh_keeps_the_working_conf(signum: signal.Signals) -> None:
+    """Ctrl-C at a slow catalogue leaves the box with the conf it had (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        original = "# inherited stable conf\n"
+        conf = _seed_conf_file(root, _conf_name("stable"), original)
+        argv, env = _prepare_install(root, "stable")
+        pkg = Path(env["PKG_BIN"])
+        real = pkg.with_name("pkg.real")
+        pkg.rename(real)
+        pkg.write_text(
+            "#!/bin/sh\n"
+            f'[ "$1" != update ] || {{ kill -{signum.name[3:]} "$PFB_TEST_INSTALL_PID"; sleep 1; exit 1; }}\n'
+            f'exec "{real}" "$@"\n'
+        )
+        pkg.chmod(0o755)
+
+        proc = subprocess.run(
+            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+        assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
+        assert conf.read_text() == original
 
 
 # --------------------------------------------------------------------------- #
@@ -2822,6 +2993,19 @@ def test_failed_artifact_cleanup_still_releases_installer_lock() -> None:
         assert proc.returncode == 4, proc.stdout + proc.stderr
 
 
+def test_a_left_staging_directory_or_lock_is_reported() -> None:
+    """When the staging directory or the installer lock cannot be removed, the run says
+    which one it is leaving (issue #4613)."""
+    with tempfile.TemporaryDirectory() as root:
+        proc = _run_install(root, "stable", extra_env={"PFB_STUB_LEAVE_LOCK": "1"})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "Done" in proc.stdout, proc.stdout
+        assert "leaving" in proc.stderr, proc.stderr
+        assert "pfblockerng-install.lock" in proc.stderr, proc.stderr
+        assert ".pfb-conf." in proc.stderr, proc.stderr
+
+
 def test_overlapping_installer_exits_before_probing() -> None:
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable")
@@ -3208,9 +3392,9 @@ def test_a_repo_outranking_pfblockerng_fails_the_post_install_repo_proof() -> No
 
 
 @pytest.mark.parametrize("channel", ["stable", "nightly"])
-def test_a_catalogue_leaf_of_the_wrong_shape_is_refused_before_any_fetch(channel: str) -> None:
-    """After the channel comes exactly <varver>. A version
-    file carrying a slash makes the hook emit one segment too many; nothing is fetched."""
+def test_a_version_whose_major_is_not_digits_is_refused_before_any_fetch(channel: str) -> None:
+    """A version whose major is not digits is not a catalogue name. The hook leaves the
+    candidate unchanged and nothing is fetched (issue #4613)."""
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, channel)
         Path(root, "etc", "version").write_text("2/x.8.1\n")
@@ -3218,5 +3402,6 @@ def test_a_catalogue_leaf_of_the_wrong_shape_is_refused_before_any_fetch(channel
         proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
 
         assert proc.returncode == 4, proc.stdout + proc.stderr
-        assert "is not <base>/<channel>/<varver>" in proc.stderr, proc.stderr
+        assert "variant detection failed" in proc.stderr, proc.stderr
         assert not _fetch_log(root).exists(), "no fetch may run"
+        assert not _conf_path(root, channel).exists()

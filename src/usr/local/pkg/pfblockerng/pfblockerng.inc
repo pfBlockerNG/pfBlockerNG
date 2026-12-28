@@ -10910,7 +10910,7 @@ function pfb_channel_for_install(?string $repo, ?string $pkgname, ?string $recor
  * existing box, once — so that half is adopted rather than discarded; discarding it would
  * re-announce an already-notified version and blank the last-known latest.
  */
-function pfb_software_cache_matches_install(array $cache, string $pkgname, string $repo): bool {
+function pfb_software_cache_matches_install(array $cache, string $pkgname, string $repo, string $confdir = '/usr/local/etc/pkg/repos'): bool {
 	// The cache is a JSON file on disk, so a non-scalar can reach either half; casting one
 	// to string emits "Array to string conversion" on every call before returning the same
 	// FALSE (issue #2367). A half that is present but not scalar names nothing, so it is
@@ -10927,7 +10927,18 @@ function pfb_software_cache_matches_install(array $cache, string $pkgname, strin
 	if (!array_key_exists('repo', $cache)) {
 		return TRUE;
 	}
-	return is_scalar($cache['repo']) && (string) $cache['repo'] === $repo;
+	if (!is_scalar($cache['repo']) || (string) $cache['repo'] !== $repo) {
+		return FALSE;
+	}
+	// No catalogue key yet: adopt once. A different URL is a different catalogue
+	// even when the repo name is the same (issue #4613).
+	if (!array_key_exists('catalogue', $cache)) {
+		return TRUE;
+	}
+	if (!is_scalar($cache['catalogue'])) {
+		return FALSE;
+	}
+	return (string) $cache['catalogue'] === pfb_software_catalogue_token($repo, $confdir);
 }
 
 /*
@@ -11012,17 +11023,40 @@ function pfb_software_failed_at(array $cache, bool $cache_current): int {
 }
 
 /*
+ * The Status row. A known update stays "Update available" after a failed check: the
+ * failed-check row says the rest. Only "Up to date" and "Not checked yet" become
+ * "Last check failed" (issue #4613). Zero is the ordinary case.
+ */
+function pfb_software_status_label(bool $update_available, string $latest, int $failed_at): string {
+	if ($update_available) {
+		return 'Update available';
+	}
+	if ($failed_at > 0) {
+		return 'Last check failed';
+	}
+	if ($latest !== '') {
+		return 'Up to date';
+	}
+	return 'Not checked yet';
+}
+
+/*
  * Where "Check now" redirects after the check it forced (issue #2674).
  *
  * The handler POSTs, checks, and redirects, so before #2674 an admin who explicitly asked for
  * a fresh answer was silently re-served the old page. A failed forced check carries a query
  * token the page's render arm turns into a warning box; a successful one redirects clean, so a
- * benign load never raises it. Same shape as pfb_general_schedule_save_redirect().
+ * benign load never raises it. NULL was not attempted (pkg busy, no DNS): that is not a
+ * failure, and the page says the check was put off (issue #4613).
  */
 function pfb_software_check_redirect(
-	bool $check_ok,
-	string $failure_redirect = '/pfblockerng/pfblockerng_software.php?check=failed'
+	?bool $check_ok,
+	string $failure_redirect = '/pfblockerng/pfblockerng_software.php?check=failed',
+	string $deferred_redirect = '/pfblockerng/pfblockerng_software.php?check=deferred'
 ): string {
+	if ($check_ok === NULL) {
+		return $deferred_redirect;
+	}
 	return $check_ok ? '/pfblockerng/pfblockerng_software.php' : $failure_redirect;
 }
 
@@ -11048,6 +11082,25 @@ function pfb_update_available(?string $installed, ?string $latest): bool {
 function pfb_software_check_enabled(): bool {
 	// issue #1887: the ON default lives in the registry now; the accessor just asks.
 	return PfbConfig::read('gen/pfb_software_check') === PfbToggle::On;
+}
+
+/*
+ * Save always keeps the version-check setting. Check now keeps it only when the
+ * posted token differs from the stored one, so a check does not rewrite config.xml
+ * for a setting that did not change (issue #4613). Anything else does not.
+ */
+function pfb_software_post_keeps_check(array $post): bool {
+	if (isset($post['save'])) {
+		return TRUE;
+	}
+	$action = $post['pfb_sw_action'] ?? '';
+	if (!is_string($action) || $action !== 'check') {
+		return FALSE;
+	}
+	// Same filter the save uses. Only 'on' and '' are a real setting.
+	$posted = pfb_filter($post['pfb_software_check'] ?? '', PFB_FILTER_ON_OFF, 'software') ?: '';
+	$stored = pfb_software_check_enabled() ? 'on' : '';
+	return $posted !== $stored;
 }
 
 /*
@@ -11118,8 +11171,17 @@ function pfb_repo_conf_regenerate(
 	}
 	$out = [];
 	$ret = -1;
-	exec($timeout . ' ' . escapeshellarg($hook) . ' onestart 2>/dev/null', $out, $ret);
-	return $ret === 0;
+	// A url the hook did not write, and a base that changed meanwhile, are left
+	// alone on purpose. Only a rewrite, a variant, or a fingerprint that failed
+	// is not a completed refresh (issue #4613).
+	exec($timeout . ' ' . escapeshellarg($hook) . ' onestart 2>&1', $out, $ret);
+	if ($ret !== 0) {
+		return FALSE;
+	}
+	$text = implode("\n", $out);
+	return !str_contains($text, 'could not rewrite')
+		&& !str_contains($text, 'variant detection failed')
+		&& !str_contains($text, 'no trusted fingerprint');
 }
 
 /*
@@ -11440,6 +11502,14 @@ function pfb_software_repo_urls(string $repo, string $dir = '/usr/local/etc/pkg/
 	return array_combine($m[1], $m[2]);
 }
 
+/* The catalogue URLs a repo conf lists now, as one comparable string (issue #4613). */
+function pfb_software_catalogue_token(string $repo, string $confdir): string {
+	$urls = pfb_software_repo_urls($repo, $confdir);
+	ksort($urls);
+	$json = json_encode($urls, JSON_UNESCAPED_SLASHES);
+	return is_string($json) ? $json : '';
+}
+
 /*
  * The https notes.json beside a catalogue, from its http(s) repo URL. Only the published
  * pkg.pfblockerng.com/<channel>/<varver>[/<arch>] shape maps: staging prefixes, file:// and
@@ -11677,7 +11747,8 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	// pfb_software_cache_matches_install() is the whole question — name AND repo — and the
 	// Software page gates its DISPLAYED values on the identical call, so the two can never
 	// disagree about which cache is current.
-	$cache_matches_install = pfb_software_cache_matches_install($cache, $pkgname, $repo);
+	$confdir = is_string($io['confdir'] ?? NULL) ? $io['confdir'] : '/usr/local/etc/pkg/repos';
+	$cache_matches_install = pfb_software_cache_matches_install($cache, $pkgname, $repo, $confdir);
 	if ($read_succeeded) {
 		$latest = $live_latest;
 	} elseif ($cache_matches_install) {
@@ -11699,6 +11770,7 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	// rather than carried forward. last_checked stays put when the live catalog read failed.
 	$cache['pkgname']       = $pkgname;
 	$cache['repo']          = $repo;
+	$cache['catalogue']     = pfb_software_catalogue_token($repo, $confdir);
 	$cache['channel']       = $channel;
 	$cache['installed']     = $installed;
 	$cache['latest']        = $latest;
@@ -11728,7 +11800,7 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 		} elseif ($io === array() || isset($io['fetch_notes'])) {
 			// The last catalogue of the conf: the publisher keeps the notes beside the architecture's
 			// whichever of the two has the package (issue #4836).
-			$urls = pfb_software_repo_urls($repo, $io['confdir'] ?? '/usr/local/etc/pkg/repos');
+			$urls = pfb_software_repo_urls($repo, $confdir);
 			$fetch = $io['fetch_notes'] ?? 'pfb_software_fetch_notes';
 			$fetched = $fetch(pfb_software_notes_url(end($urls) ?: ''));
 			$notes = is_string($fetched) ? $fetched : null;

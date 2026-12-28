@@ -98,11 +98,10 @@ pfb_reentry_timeout_from_reader() {
 	unset _pfbrt_raw
 }
 
-# Top-level initialisation. Guarded so the script can be sourced for unit tests
-# (PFB_SOURCED=1) to exercise the functions below in isolation without running
-# any of this; the executable path runs it because PFB_SOURCED is unset. The
-# function definitions further down are always defined on source.
-if [ -z "${PFB_SOURCED:-}" ]; then
+# Top-level initialisation. A shell that sources this file sets PFB_SOURCED=1
+# and skips this. A program named pfblockerng.sh runs it even when that
+# variable is set (issue #6262).
+if [ -z "${PFB_SOURCED:-}" ] || [ "${0##*/}" = pfblockerng.sh ]; then
 	# The temporary folder of this run: none yet. exitnow() removes only one that this run made (#6237)
 	tmpdir=''
 	pfb_tmpdir_ready=''
@@ -3827,11 +3826,9 @@ closingprocess() {
 	echo "Table Usage Count         ${pfctlcount}"
 }
 
-# When sourced for unit testing (PFB_SOURCED=1) stop here: only the function
-# definitions above are wanted, not the init/dispatch below. `return` is valid at
-# the top level of a sourced script and is never reached on direct execution
-# (PFB_SOURCED is unset, so the && short-circuits).
-[ -n "${PFB_SOURCED:-}" ] && return 0 2>/dev/null
+# A sourced file stops here. A program named pfblockerng.sh does not, even
+# when PFB_SOURCED is set (issue #6262).
+[ -n "${PFB_SOURCED:-}" ] && [ "${0##*/}" != pfblockerng.sh ] && return 0 2>/dev/null
 
 # Call appropriate processes using script argument $1.
 case "${1}" in

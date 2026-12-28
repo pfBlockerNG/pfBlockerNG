@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,16 +42,34 @@ _WATCHDOG = 120
 # installed package's repository in a state file so a reinstall changes what %R reports.
 _PKG_DOUBLE = r"""#!/bin/sh
 printf '%s\n' "$*" >> "${STUB_LOG}"
+# A successful pkg still writes warnings, for example after an OS upgrade.
+if [ -n "${STUB_WARN:-}" ]; then
+    printf '%s\n' "pkg: Warning: repository ABI differs after an OS upgrade" >&2
+fi
 case "$1" in
     query)
         [ "$3" = "pfSense-pkg-pfBlockerNG" ] || exit 1
         case "$2" in
             %R)
+                if [ -f "${STUB_DIR}/query_fail" ]; then
+                    printf '%s\n' "${STUB_QUERY_ERR:-pkg: query failed}" >&2
+                    exit 1
+                fi
+                if [ -n "${STUB_QUERY_RC:-}" ]; then
+                    printf '%s\n' "${STUB_QUERY_ERR:-pkg: query failed}" >&2
+                    exit "${STUB_QUERY_RC}"
+                fi
                 [ -s "${STUB_DIR}/installed_repo" ] || exit 1
                 cat "${STUB_DIR}/installed_repo"
                 ;;
             '%At %Av')
                 [ -s "${STUB_DIR}/installed_repo" ] || exit 1
+                if [ -n "${STUB_ANNOTATION_RC:-}" ]; then
+                    if [ -z "${STUB_ANNOTATION_SILENT:-}" ]; then
+                        printf '%s\n' "${STUB_ANNOTATION_ERR:-pkg: annotation query failed}" >&2
+                    fi
+                    exit "${STUB_ANNOTATION_RC}"
+                fi
                 [ ! -f "${STUB_DIR}/annotations" ] || cat "${STUB_DIR}/annotations"
                 ;;
             *) exit 1 ;;
@@ -65,9 +85,36 @@ case "$1" in
         exit "${STUB_UPDATE_RC:-0}"
         ;;
     rquery)
+        _repo=""
+        _prev=""
+        for _a in "$@"; do
+            if [ "${_prev}" = "-r" ]; then
+                _repo="${_a}"
+            fi
+            _prev="${_a}"
+        done
+        if [ -n "${STUB_RQUERY_EMPTY:-}" ] && [ "${_repo}" = "${STUB_RQUERY_EMPTY}" ]; then
+            exit 1
+        fi
+        if [ -n "${STUB_RQUERY_FAIL:-}" ] && [ "${_repo}" = "${STUB_RQUERY_FAIL}" ]; then
+            printf '%s\n' "${STUB_RQUERY_ERR:-pkg: cannot query the remote catalogue}" >&2
+            exit 1
+        fi
+        if [ -n "${STUB_RQUERY_RC:-}" ]; then
+            printf '%s\n' "${STUB_RQUERY_ERR:-pkg: rquery failed}" >&2
+            exit "${STUB_RQUERY_RC}"
+        fi
         [ ! -f "${STUB_DIR}/offered" ] || cat "${STUB_DIR}/offered"
         ;;
     version)
+        if [ -n "${STUB_VERSION_OUT+x}" ]; then
+            printf '%s\n' "${STUB_VERSION_OUT}"
+            exit "${STUB_VERSION_RC:-0}"
+        fi
+        if [ -n "${STUB_VERSION_RC:-}" ]; then
+            printf '%s\n' "${STUB_VERSION_ERR:-pkg: version comparison failed}" >&2
+            exit "${STUB_VERSION_RC}"
+        fi
         if [ "$3" = "$4" ]; then
             echo '='
         elif [ "$(printf '%s\n%s\n' "$3" "$4" | sort -V | head -n 1)" = "$3" ]; then
@@ -77,6 +124,13 @@ case "$1" in
         fi
         ;;
     install)
+        [ -z "${STUB_INSTALL_ERR:-}" ] || printf '%s\n' "${STUB_INSTALL_ERR}" >&2
+        [ -z "${STUB_INSTALL_OUT:-}" ] || printf '%s\n' "${STUB_INSTALL_OUT}"
+        # A service of the package keeps the descriptors it was started with.
+        if [ -n "${STUB_SERVICE:-}" ]; then
+            sleep 100 &
+            echo "$!" > "${STUB_SERVICE}"
+        fi
         [ "${STUB_INSTALL_RC:-0}" -eq 0 ] || exit "${STUB_INSTALL_RC}"
         printf '%s\n' "${STUB_INSTALLS_FROM}" > "${STUB_DIR}/installed_repo"
         true > "${STUB_DIR}/annotations"
@@ -223,6 +277,19 @@ def test_the_install_step_leaves_a_restore_script_no_package_owns(box: Box) -> N
     assert box.pkg_calls() == [], "the install step must never call pkg: it runs inside a pkg transaction"
 
 
+def test_a_directory_at_the_restore_script_name_is_left_alone(box: Box) -> None:
+    """A directory where the restore script should be must stay empty. The run warns and
+    still exits 0, so boot is not failed (issue #4613)."""
+    box.restore.mkdir()
+
+    proc = box.run(box.hook, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert "could not write the restore script" in proc.stderr, proc.stderr
+    assert box.restore.is_dir()
+    assert list(box.restore.iterdir()) == []
+
+
 def test_each_run_of_the_owned_hook_refreshes_the_restore_script(box: Box) -> None:
     """A later package version can change the restore logic: the owned hook rewrites it."""
     box.restore.write_text("#!/bin/sh\n# restore logic of an older package\nexit 0\n")
@@ -232,6 +299,19 @@ def test_each_run_of_the_owned_hook_refreshes_the_restore_script(box: Box) -> No
 
     assert proc.returncode == 0, proc.stderr
     assert box.restore.read_bytes() == box.hook.read_bytes()
+
+
+def test_an_identical_restore_copy_that_cannot_run_is_made_executable(box: Box) -> None:
+    """rc.start_packages starts only an executable script. A copy whose bytes already
+    match the hook, but which cannot be run, is made executable (issue #4613)."""
+    box.restore.write_bytes(box.hook.read_bytes())
+    box.restore.chmod(0o644)
+
+    proc = box.run(box.hook, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.restore.read_bytes() == box.hook.read_bytes()
+    assert box.restore.stat().st_mode & stat.S_IXUSR, proc.stderr
 
 
 def test_at_boot_the_owned_hook_leaves_the_conf_to_the_restore_script(box: Box, restore: Path) -> None:
@@ -778,3 +858,582 @@ def test_a_rewrite_that_cannot_be_staged_leaves_the_conf_and_restores_nothing(
     assert box.conf("stable").read_text() == before
     assert sorted(path.name for path in (box.root / "repos").iterdir()) == ["pfblockerng-stable.conf"]
     assert box.mutations() == []
+
+
+@pytest.mark.parametrize("version", ["not-a-version", "26", "2.", ".8", "BETA"])
+def test_a_version_without_major_and_minor_leaves_the_working_conf(box: Box, version: str) -> None:
+    """A /etc/version with no major.minor is not a catalogue name (issue #4613).
+
+    Writing it would replace a working conf. The conf stays as it is, with the
+    same warning an empty version already produces, and the run still exits 0.
+    """
+    box.subscribe("stable", "plus-26.07")
+    before = box.conf("stable").read_text()
+    (box.root / "version").write_text(version + "\n")
+
+    proc = box.run(box.hook, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.conf("stable").read_text() == before
+    assert "variant detection failed — leaving" in proc.stderr
+    assert "regenerated" not in proc.stderr
+
+
+def _installs(box: Box) -> list[str]:
+    return [call for call in box.mutations() if call.startswith("install ")]
+
+
+def test_a_failed_post_install_script_is_not_logged_as_restored(box: Box, restore: Path) -> None:
+    """pkg can exit 0 after `pkg: POST-INSTALL script failed` (issue #4613).
+
+    That output is not a successful restore. The log keeps pkg's own line.
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+        STUB_INSTALL_OUT="pkg: POST-INSTALL script failed",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: POST-INSTALL script failed" in log, log
+    assert f"restored {_PKG}-" not in log, log
+    assert "failed — not restored" in log, log
+
+
+def test_a_failed_build_record_lookup_is_not_a_matching_build(box: Box, restore: Path) -> None:
+    """A failed annotation query is not an older build with no record (issue #4613).
+
+    It must not be logged as nothing to restore, and it must not install.
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfblockerng-stable", route="stable/plus-26.07")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_ANNOTATION_RC="1",
+        STUB_ANNOTATION_ERR="pkg: cannot read annotations",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: cannot read annotations" in log, log
+    assert "nothing to restore" not in log, log
+    assert "build record failed" in log, log
+    assert _installs(box) == []
+
+
+def test_a_failed_build_record_lookup_from_another_repository_installs_nothing(box: Box, restore: Path) -> None:
+    """The same failed lookup must not fall through into an install (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_ANNOTATION_RC="1",
+        STUB_ANNOTATION_ERR="pkg: cannot read annotations",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: cannot read annotations" in log, log
+    assert "nothing to restore" not in log, log
+    assert _installs(box) == []
+
+
+def test_a_failed_version_comparison_installs_nothing(box: Box, restore: Path) -> None:
+    """A failed `pkg version` comparison must not install an older build (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.9", "3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_VERSION_RC="1",
+        STUB_VERSION_ERR="pkg: version comparison failed",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: version comparison failed" in log, log
+    assert "version comparison failed — not restoring" in log, log
+    assert "restored" not in log, log
+    assert _installs(box) == []
+
+
+def test_a_failed_installed_package_query_stops_the_restore(box: Box, restore: Path) -> None:
+    """A failed query of the installed package is not 'not installed' (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_QUERY_RC="1",
+        STUB_QUERY_ERR="pkg: cannot read the package database",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: cannot read the package database" in log, log
+    assert "not installed" not in log, log
+    assert "nothing to restore" not in log, log
+    assert "query of the installed package failed" in log, log
+    assert box.mutations() == []
+
+
+def test_a_failed_remote_query_is_not_an_empty_catalogue(box: Box, restore: Path) -> None:
+    """A failed remote query is not a catalogue that offers nothing (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_RQUERY_RC="1",
+        STUB_RQUERY_ERR="pkg: cannot query the remote catalogue",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: cannot query the remote catalogue" in log, log
+    assert "offers no" not in log, log
+    assert "rquery" in log and "failed — not restoring" in log, log
+    assert _installs(box) == []
+
+
+def _sed_shim(box: Box, body: str) -> dict[str, str]:
+    """A sed(1) ahead of PATH. ``body`` is the shell that runs before the real sed."""
+    shims = box.root / "shims"
+    shims.mkdir()
+    real = shutil.which("sed")
+    assert real is not None
+    (shims / "sed").write_text(f'#!/bin/sh\n{body}\nexec {real} "$@"\n')
+    (shims / "sed").chmod(0o755)
+    return {"PATH": f"{shims}{os.pathsep}{box.env['PATH']}"}
+
+
+def test_a_base_that_changes_while_the_conf_is_staged_is_left_in_place(box: Box) -> None:
+    """The conf's base can move while the new conf is being written (issue #4613).
+
+    The published conf must stay the one that was there, not the base read earlier.
+    """
+    box.subscribe("stable", "plus-26.07")
+    before = box.conf("stable").read_text()
+    count = box.root / "sed.count"
+    env = _sed_shim(
+        box,
+        f"""case "$*" in
+  *{box.conf("stable")}*)
+    n=0
+    [ ! -f "{count}" ] || n=$(cat "{count}")
+    n=$((n + 1))
+    printf '%s\\n' "$n" > "{count}"
+    if [ "$n" -ge 2 ]; then
+      {shutil.which("sed")} "$@" | {shutil.which("sed")} 's|http://pkg.pfblockerng.com|http://mirror.example|'
+      exit $?
+    fi
+    ;;
+esac""",
+    )
+
+    proc = box.run(box.hook, "onestart", **env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.conf("stable").read_text() == before
+    assert "base changed" in proc.stderr
+
+
+def test_a_repair_stays_on_the_channel_this_run_regenerated(box: Box, restore: Path) -> None:
+    """A channel switch can retire the conf this run regenerated (issue #4613).
+
+    Repair must not then install from the channel that is left.
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.conf("testing").write_text('pfblockerng-testing: {\n  url: "https://mirror.example/pkgs",\n}\n')
+    box.install("pfSense")
+    box.offer("3.3.12")
+    env = _sed_shim(
+        box,
+        f"""case "$*" in
+  *{box.conf("testing")}*) rm -f "{box.conf("stable")}" ;;
+esac""",
+    )
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-testing", **env)
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == []
+
+
+def test_a_log_that_cannot_be_opened_does_not_use_up_the_boot(box: Box, restore: Path) -> None:
+    """The once-per-boot marker is only for a repair that actually started (issue #4613).
+
+    A log path that cannot be opened leaves no marker, so a later start in the
+    same boot can still repair. The run exits 0 either way.
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    box.log.mkdir()
+
+    first = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert first.returncode == 0, first.stderr
+    assert not box.marker.exists()
+    assert _installs(box) == []
+    box.log.rmdir()
+
+    second = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert second.returncode == 0, second.stderr
+    assert box.installed_repo() == "pfblockerng-stable"
+
+
+def _release_catalogue_updates(gate: Path, on_last: Callable[[], object] | None = None) -> None:
+    """Release the two catalogue updates a repair makes, and run on_last inside the second."""
+    for index in (1, 2):
+        assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
+        if index == 2 and on_last is not None:
+            on_last()
+        _fifo(lambda: str(gate.write_text("go\n")))
+
+
+def test_a_package_removed_before_the_install_is_not_put_back(box: Box, restore: Path) -> None:
+    """The package can be removed while the catalogue update runs (issue #4613).
+
+    The install looks again and does not put it back.
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    gate = box.root / "pkg" / "gate"
+    for fifo in (gate, Path(f"{gate}.in")):
+        os.mkfifo(fifo)
+    result: list[subprocess.CompletedProcess[str]] = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            box.run(restore, "start", STUB_GATE=str(gate), STUB_INSTALLS_FROM="pfblockerng-stable")
+        ),
+        daemon=True,
+    )
+    worker.start()
+    _release_catalogue_updates(gate, lambda: (box.root / "pkg" / "installed_repo").unlink())
+    worker.join(_WATCHDOG)
+
+    assert result, "the repair did not finish"
+    assert result[0].returncode == 0, result[0].stderr
+    assert _installs(box) == []
+    assert box.installed_repo() == ""
+
+
+def test_a_failed_requery_before_the_install_installs_nothing(box: Box, restore: Path) -> None:
+    """A failed look at the installed package, just before install, stops the install (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    gate = box.root / "pkg" / "gate"
+    for fifo in (gate, Path(f"{gate}.in")):
+        os.mkfifo(fifo)
+    result: list[subprocess.CompletedProcess[str]] = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            box.run(
+                restore,
+                "start",
+                STUB_GATE=str(gate),
+                STUB_INSTALLS_FROM="pfblockerng-stable",
+                STUB_QUERY_ERR="pkg: cannot read the package database",
+            )
+        ),
+        daemon=True,
+    )
+    worker.start()
+    _release_catalogue_updates(gate, lambda: (box.root / "pkg" / "query_fail").write_text("1\n"))
+    worker.join(_WATCHDOG)
+
+    assert result, "the repair did not finish"
+    assert result[0].returncode == 0, result[0].stderr
+    log = box.log.read_text()
+    assert "pkg: cannot read the package database" in log, log
+    assert "nothing to restore" not in log, log
+    assert _installs(box) == []
+    assert box.installed_repo() == "pfSense"
+
+
+def test_a_disabled_restore_service_regenerates_the_conf_itself(box: Box, restore: Path) -> None:
+    """With the restore service off, the owned hook still refreshes the conf (issue #4613).
+
+    It does not start a repair, and the run exits 0.
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(box.hook, "start", pfblockerng_repo_restore_enable="NO")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert box.pkg_calls() == []
+    assert not box.marker.exists()
+
+
+@pytest.mark.parametrize("setting", ["NO", "no", "No", "FALSE", "false", "False", "OFF", "off", "Off", "0"])
+def test_the_restore_service_is_off_for_every_checkyesno_no(box: Box, restore: Path, setting: str) -> None:
+    """rc.subr's checkyesno treats NO, FALSE, OFF and 0, in any case, as off.
+
+    The owned hook then regenerates the conf itself and does not start a repair
+    (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(box.hook, "start", pfblockerng_repo_restore_enable=setting)
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10", proc.stderr
+    assert box.pkg_calls() == []
+    assert not box.marker.exists()
+
+
+@pytest.mark.parametrize("setting", ["YES", "yes", "TRUE", "true", "ON", "on", "1"])
+def test_the_restore_service_stays_on_for_checkyesno_yes(box: Box, restore: Path, setting: str) -> None:
+    """YES, TRUE, ON and 1 leave the repair to the restore copy (issue #4613).
+
+    The copy is already in rc.start_packages' list, so this start does not
+    regenerate the conf itself and does not call pkg.
+    """
+    box.subscribe("stable", "plus-26.07")
+    before = box.conf("stable").read_text()
+
+    proc = box.run(box.hook, "start", pfblockerng_repo_restore_enable=setting)
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.conf("stable").read_text() == before
+    assert box.pkg_calls() == []
+    assert not box.marker.exists()
+
+
+def test_a_warning_on_stderr_does_not_hide_the_installed_repository(box: Box, restore: Path) -> None:
+    """pkg writes warnings to stderr when it succeeds, which is normal after an upgrade.
+
+    The repository name is on stdout. A warning must not make this box's own
+    package look like someone else's, and the repair must not install (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfblockerng-stable", route="stable/pfsense-26.10")
+
+    proc = box.run(restore, "start", STUB_WARN="1", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: Warning: repository ABI differs after an OS upgrade" in log, log
+    assert box.mutations() == []
+    assert "nothing to restore" in log, log
+    assert "failed — not restoring" not in log, log
+
+
+def test_a_warning_on_stderr_still_restores_the_newest_build(box: Box, restore: Path) -> None:
+    """The same warning on every pkg command must still leave a completed repair.
+
+    The build record, the offered versions and the `>` from `pkg version -t`
+    are stdout. stderr is only the log (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.9", "3.3.12")
+
+    proc = box.run(restore, "start", STUB_WARN="1", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: Warning: repository ABI differs after an OS upgrade" in log, log
+    assert f"install -y -f {_PKG}-3.3.12" in box.mutations(), box.mutations()
+    assert f"restored {_PKG}-3.3.12 from pfblockerng-stable" in log, log
+    assert "failed — not restoring" not in log, log
+    assert box.installed_repo() == "pfblockerng-stable"
+
+
+def test_a_package_script_failure_on_stderr_is_not_logged_as_restored(box: Box, restore: Path) -> None:
+    """`pkg install` reports a failed package script on stderr, and can still exit 0.
+
+    That text is not a successful restore (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+        STUB_INSTALL_ERR="pkg: POST-INSTALL script failed",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "pkg: POST-INSTALL script failed" in log, log
+    assert f"restored {_PKG}-" not in log, log
+    assert "failed — not restored" in log, log
+
+
+@pytest.mark.parametrize("empty", ["pfblockerng-stable", "pfblockerng-stable-arch"])
+def test_an_empty_catalogue_lets_the_other_one_restore(box: Box, restore: Path, empty: str) -> None:
+    """One of the two catalogues is empty by design and pkg exits 1 with no output.
+
+    That is not a failed query. The other catalogue still restores (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", STUB_RQUERY_EMPTY=empty, STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert f"install -y -f {_PKG}-3.3.12" in box.mutations(), box.mutations()
+    assert f"restored {_PKG}-3.3.12 from pfblockerng-stable" in log, log
+    assert "failed — not restoring" not in log, log
+
+
+@pytest.mark.parametrize("failed", ["pfblockerng-stable", "pfblockerng-stable-arch"])
+def test_an_error_in_one_catalogue_is_logged_and_the_other_one_is_used(box: Box, restore: Path, failed: str) -> None:
+    """pkg exits 1 for an empty catalogue, and right after an OS upgrade it may warn as well.
+
+    One of the two catalogues is empty by design (issue #4836), so an error there must not end the repair (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", STUB_RQUERY_FAIL=failed, STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert f"pkg rquery -r {failed} failed" in log, log
+    assert _installs(box) == [f"install -y -f {_PKG}-3.3.12"], log
+
+
+@pytest.mark.parametrize("empty", ["pfblockerng-stable", "pfblockerng-stable-arch"])
+def test_an_empty_catalogue_beside_a_warning_does_not_end_the_repair(box: Box, restore: Path, empty: str) -> None:
+    """The same with a warning on stderr from every pkg command (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", STUB_WARN="1", STUB_RQUERY_EMPTY=empty, STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _installs(box) == [f"install -y -f {_PKG}-3.3.12"], box.log.read_text()
+
+
+def test_a_build_record_that_is_simply_absent_does_not_stop_a_restore(box: Box, restore: Path) -> None:
+    """pkg query exits non-zero with no message when the package has no annotation.
+
+    That is no build record, not a failed lookup, so a package from another
+    repository is still restored (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_ANNOTATION_RC="1",
+        STUB_ANNOTATION_SILENT="1",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "build record failed" not in log, log
+    assert f"restored {_PKG}-3.3.12 from pfblockerng-stable" in log, log
+    assert f"install -y -f {_PKG}-3.3.12" in box.mutations(), box.mutations()
+
+
+def test_a_version_comparison_that_prints_no_order_installs_nothing(box: Box, restore: Path) -> None:
+    """`pkg version -t` is a failure when it prints none of <, = or >.
+
+    An exit status of 0 does not make `?` a reason to install (issue #4613).
+    """
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.9", "3.3.12")
+
+    proc = box.run(restore, "start", STUB_VERSION_OUT="?", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert "version comparison failed — not restoring" in log, log
+    assert "restored" not in log, log
+    assert _installs(box) == []
+
+
+def test_a_service_the_package_starts_does_not_hold_the_repair_up(box: Box, restore: Path) -> None:
+    """The post-install step starts services that run on with the output they inherited (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    pid = box.root / "service.pid"
+
+    started = time.monotonic()
+    try:
+        proc = box.run(restore, "start", STUB_SERVICE=str(pid), STUB_INSTALLS_FROM="pfblockerng-stable")
+        waited = time.monotonic() - started
+    finally:
+        os.kill(int(pid.read_text()), signal.SIGTERM)
+
+    assert proc.returncode == 0, proc.stderr
+    assert f"restored {_PKG}-3.3.12" in box.log.read_text()
+    assert waited < 60, "the repair waited for the service"
+
+
+def test_a_warning_beside_an_absent_build_record_does_not_stop_the_repair(box: Box, restore: Path) -> None:
+    """Right after an OS upgrade pkg warns in every call, also when nothing matches (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_WARN="1",
+        STUB_ANNOTATION_RC="1",
+        STUB_ANNOTATION_SILENT="1",
+        STUB_RQUERY_EMPTY="pfblockerng-stable-arch",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert _installs(box) == [f"install -y -f {_PKG}-3.3.12"], log
+    assert "rquery -r pfblockerng-stable-arch failed" not in log, log
+
+
+def test_a_failed_query_is_judged_by_its_own_message(box: Box, restore: Path) -> None:
+    """Asked a second time, pkg can succeed, and the first failure would look like no match (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    box.run(restore, "start", STUB_QUERY_RC="1", STUB_QUERY_ERR="pkg: sqlite error: database is locked")
+
+    assert [call for call in box.pkg_calls() if call.startswith("query %R")] == [f"query %R {_PKG}"]
+    assert "query of the installed package failed" in box.log.read_text()
