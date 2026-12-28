@@ -18262,6 +18262,7 @@ function pfb_unbound_conf_publish(): bool {
 	$backup = "{$dir}/unbound.bk";
 	$conf = "{$pfb['dnsbldir']}/unbound.conf";
 	if (!pfb_own_file($patch)) {
+		pfb_remove_nofollow($backup);	// issue #6235: left by an interrupted pass; a failed start must not put it back
 		return TRUE;
 	}
 	$next = file_get_contents($patch);
@@ -22935,6 +22936,9 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		}
 	}
 
+	// issue #6236: asked before the patch goes live, which removes it. A patch that could not go live stays, and
+	// pfb_reload_unbound() finds it there.
+	$conf_changed = pfb_own_file(pfb_unbound_resolver_dir() . '/unbound.tmp');
 	// The next pass builds a patch that could not be saved again.
 	if (!pfb_unbound_conf_publish()) {
 		pfb_logger(PFB_UNBOUND_CONF_NOT_SAVED, 2);
@@ -22990,10 +22994,10 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		// reload introduces NO config change ($pfbpython FALSE -> unbound.conf/ini/mounts
 		// unchanged). The manifest + per-feed raw were already published atomically by
 		// pfb_unbound_python_sources() above; flip the sentinel, no restart. A config
-		// change ($pfbpython TRUE) -> $datapath FALSE -> the restart path. The bulk
+		// change ($pfbpython TRUE, or a new unbound.conf) -> $datapath FALSE -> the restart path. The bulk
 		// fast path optionally flushes the full resolver cache after the applied-generation
 		// handshake; restart paths use Unbound's normal cache lifecycle.
-		$datapath = !$pfbpython;
+		$datapath = !$pfbpython && !$conf_changed;
 		$swapped = pfb_reload_unbound($mode, $pfbpython, $datapath);
 		if ($datapath && $swapped &&
 		    ($pfb['dnsbl_cache_flush'] ?? PfbToggle::Off) === PfbToggle::On) {

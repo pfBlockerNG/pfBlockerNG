@@ -29,7 +29,7 @@ final class PfbUpdateUnboundCachePolicyTest extends TestCase
 			'unbound_py_reject_stats', 'chroot_cmd', 'dnsbl_python_unmount',
 			'dnsbl_cache_flush',
 			'enable', 'dnsbl', 'save', 'dnsbl_tld_wildcard', 'domain_update', 'reuse_dnsbl',
-			'dnsbl_unlock', 'keep', 'install', 'errlog', 'log',
+			'dnsbl_unlock', 'keep', 'install', 'errlog', 'log', 'php',
 		] as $key) {
 			$this->savedPfb[$key] = array_key_exists($key, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$key] : FALSE;
 		}
@@ -201,6 +201,23 @@ final class PfbUpdateUnboundCachePolicyTest extends TestCase
 		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
 		$this->assertStringNotContainsString('zero-downtime swap', $log);
 		$this->assertStringContainsString('DNSBL update [', $log, 'the pass goes on');
+	}
+
+	/** Issue #6235: the backup an interrupted Update left is older than what pfSense wrote since. */
+	public function testAFailedStartDoesNotPutBackTheBackupOfAnEarlierUpdate(): void
+	{
+		$conf = "server:\n\tverbosity: 2\npython-script: pfb_unbound.py\n";
+		file_put_contents("{$this->dir}/unbound.conf", $conf);
+		mkdir("{$this->dir}/resolver", 0700);
+		file_put_contents("{$this->dir}/resolver/unbound.bk", "server:\n\tverbosity: 1\n");
+		config_set_path('unbound/enable', '');
+		$GLOBALS['pfb']['php'] = PHP_BINARY;
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;	// and the start in the tests fails
+
+		pfb_update_unbound('enabled', FALSE, FALSE);
+
+		$this->assertStringContainsString('DNSBL enabled FAIL  *** Fix error(s)', (string) file_get_contents($GLOBALS['pfb']['errlog']), 'before: the start failed');
+		$this->assertSame($conf, file_get_contents("{$this->dir}/unbound.conf"));
 	}
 
 	/** Only a regular file is the marker; anything else of that name is removed and asks for no reload. */

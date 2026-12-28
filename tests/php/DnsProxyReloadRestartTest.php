@@ -23,6 +23,7 @@ use PHPUnit\Framework\TestCase;
  * start attempts had happened and whether the proxy's rc script had been (re)generated.
  */
 #[CoversFunction('pfb_reload_unbound')]
+#[CoversFunction('pfb_update_unbound')]
 final class DnsProxyReloadRestartTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
@@ -314,6 +315,43 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertTrue($swapped, 'before: the swap took the fast path');
 		$this->assertSame([], $seen, 'the proxy applies the swap itself: no restart');
 		$this->assertSame($before, $this->startAttempts());
+	}
+
+	/** @return array<string,array{bool}> the Update changes unbound.conf */
+	public static function confChanges(): array
+	{
+		return [
+			'a new unbound.conf: Unbound restarts from it' => [TRUE],
+			'the same unbound.conf: the lists are swapped' => [FALSE],
+		];
+	}
+
+	/** Issue #6236: the Update makes the new unbound.conf live before it decides on the restart, and must still know of it then. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('confChanges')]
+	public function testAnUpdateRestartsUnboundOnlyWhenItChangedUnboundConf(bool $changed): void
+	{
+		// Given an Update that the live proxy could apply in place
+		$GLOBALS['pfb']['reuse_dnsbl'] = '';
+		$this->setProxyMode();
+		$this->seedSwapFixture();
+		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
+		$this->applyEveryPublishedGeneration();
+		if ($changed) {
+			mkdir("{$this->dir}/resolver", 0700);
+			file_put_contents("{$this->dir}/resolver/unbound.tmp", "server:\n");
+		}
+		$seen = [];
+		$this->observeServiceCalls($seen);
+		$before = $this->startAttempts();
+
+		// When it reaches Unbound
+		pfb_update_unbound('enabled', $changed, FALSE);
+
+		// Then
+		$this->assertSame($changed ? "server:\n" : "python-script: pfb_unbound.py\n", file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertSame($changed, $this->startAttempts() > $before, 'Unbound was started again');
+		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertSame(!$changed, str_contains($log, '[ zero-downtime swap ] completed'), $log);
 	}
 
 	public function testWithoutProxyModeTheRestartPathNeverTouchesTheProxyService(): void

@@ -213,14 +213,15 @@ final class UnboundFolderFilesTest extends TestCase
 		$this->assertSame(['db', 'unbound.conf'], $this->names(), 'nothing is left beside the conf');
 	}
 
-	public function testNoPatchLeavesTheConfAndTheBackupAlone(): void
+	/** Issue #6235: a backup that is there is an interrupted Update's, and a failed start of this one must not put it back. */
+	public function testNoPatchLeavesTheConfAloneAndDropsAnOlderBackup(): void
 	{
 		$this->stage('unbound.bk', 'OLDER');
 
 		$this->assertTrue(pfb_unbound_conf_publish());
 
 		$this->assertSame(self::LIVE, file_get_contents("{$this->dir}/unbound.conf"));
-		$this->assertSame('OLDER', file_get_contents("{$this->dir}/db/resolver/unbound.bk"));
+		$this->assertFileDoesNotExist("{$this->dir}/db/resolver/unbound.bk");
 	}
 
 	public function testTheConfGoesLiveAsANewFile(): void
