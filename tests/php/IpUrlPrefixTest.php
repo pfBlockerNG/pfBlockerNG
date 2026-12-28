@@ -175,6 +175,56 @@ final class IpUrlPrefixTest extends TestCase
 		$this->assertSame(['8.8.8.8'], pfb_ip_regex_matches('v4', 'http://name.example/?ip=8.8.8.8/1', pfb_ip_regex_config()));
 	}
 
+	/**
+	 * A comma, semicolon, pipe or quote after a URL starts a new column in some feeds and is part of the URL in others. Up to
+	 * the next blank or angle bracket a network wider than /8 loads as its address, which is right for both (issue #5998).
+	 *
+	 * @return array<string, array{string, list<string>}>
+	 */
+	public static function wideNetworksAfterAUrl(): array
+	{
+		$rows = [
+			'later value of a parameter'    => ['http://name.example/x?y=2;ip=8.8.8.1/1', ['8.8.8.1']],
+			'list of values'                => ['http://name.example/?ids=1,2,3,8.8.8.8/1', ['8.8.8.8']],
+			'widest'                        => ['http://name.example/?ids=1,8.8.8.8/0', ['8.8.8.8']],
+			'first length that is cut'      => ['http://name.example/list,8.0.0.0/7', ['8.0.0.0']],
+			'first length that stays'       => ['http://name.example/list,8.0.0.0/8', ['8.0.0.0/8']],
+			'beside a usual network'        => ['http://name.example/list,8.8.8.0/24,9.9.9.9/2', ['8.8.8.0/24', '9.9.9.9']],
+			'URL in a later column'         => ['c2,http://name.example/list,8.8.8.8/1', ['8.8.8.8']],
+			'URL with an address host'      => ['http://9.9.9.9/list,8.8.8.8/1', ['9.9.9.9', '8.8.8.8']],
+			'URL with a decoded host'       => ['http://0x08080404/list,8.8.8.8/1', ['8.8.4.4', '8.8.8.8']],
+			'after the second URL'          => ['http://a.example/ http://b.example/,8.8.8.8/1', ['8.8.8.8']],
+			'before a blank and a network'  => ['http://name.example/,8.8.8.8/1 9.0.0.0/7', ['8.8.8.8', '9.0.0.0/7']],
+			// Every other wide network keeps its prefix length.
+			'no URL'                        => ['8.0.0.0/7', ['8.0.0.0/7']],
+			'no URL, in a column'           => ['name,8.0.0.0/7', ['8.0.0.0/7']],
+			'before the URL'                => ['8.0.0.0/7,http://name.example/list', ['8.0.0.0/7']],
+			'before and after the URL'      => ['8.0.0.0/7,http://name.example/list,8.0.0.0/7', ['8.0.0.0/7']],
+			'after a URL and a blank'       => ['http://name.example/list 8.0.0.0/7', ['8.0.0.0/7']],
+			'after a URL and a tab'         => ["http://name.example/list\t8.0.0.0/7", ['8.0.0.0/7']],
+			'text of a link'                => ['<a href="http://name.example/">8.0.0.0/7</a>', ['8.0.0.0/7']],
+		];
+		foreach ([',', ';', '|', '"', "'"] as $byte) {
+			$rows["URL, {$byte}, network"] = ["http://name.example/list{$byte}8.8.8.8/1", ['8.8.8.8']];
+		}
+		return $rows;
+	}
+
+	/** @param list<string> $entries */
+	#[DataProvider('wideNetworksAfterAUrl')]
+	public function testAWideNetworkRightAfterAUrlLoadsAsItsAddress(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, self::config('_v4', $pftype));
+			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+		}
+	}
+
+	public function testAWideIpv6NetworkRightAfterAUrlKeepsItsPrefixLength(): void
+	{
+		$this->assertSame(['2001:4860::/7'], pfb_ip_parse_line('http://name.example/list,2001:4860::/7', self::config('_v6', 'regex'))['entries']);
+	}
+
 	/** @return array{vtype:string,pftype:string,custom:bool,cidr_floor_v4:string,cidr_floor_v6:string,suppression:string,range:string,ipv4:string,range6:string,ipv6:string} */
 	private static function config(string $vtype, string $pftype): array
 	{

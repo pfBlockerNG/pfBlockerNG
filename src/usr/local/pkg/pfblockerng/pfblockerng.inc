@@ -32650,6 +32650,13 @@ function pfb_rule_is_pfb_owned(mixed $rule): bool {
 		&& !str_starts_with($descr, PFB_DOT_BLOCK_DESCR_PFX);
 }
 
+// A rule pfBlockerNG made itself (issue #6208): the description is the alias the rule uses, or the name of a DNSBL rule, plus
+// an Auto Rule Suffix. An edited rule that keeps its description and alias still counts.
+function pfb_rule_is_pfb_made(mixed $rule): bool {
+	return pfb_rule_is_pfb_owned($rule) && in_array(preg_replace('/ (?:auto rule|AR)$/D', '', $rule['descr']),
+	    ['pfB_DNSBL_Ping', 'pfB_DNSBL_Permit', $rule['source']['address'] ?? '', $rule['destination']['address'] ?? ''], TRUE);
+}
+
 // Place each per-interface DoT/DoQ block rule (pfB_DoT_Block_<iface>) on its interface per the IP
 // "Firewall 'Auto' Rule Order" ($order) and float mode ($float), like the other pfB block rules: with
 // float mode off, order_1 / order_2 (pfSense Pass/Match before pfB_Block/Reject) put it just below the last pass rule on
