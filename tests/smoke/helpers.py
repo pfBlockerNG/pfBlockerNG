@@ -1565,8 +1565,14 @@ def await_core_update_end(vm: SmokeVM, *, before: dict[str, Any] | None, watchdo
 
 def settled_core_update(vm: SmokeVM) -> dict[str, Any] | None:
     """Core's last Update, once none runs: ``pkg`` returns while the Update an install starts still does (#3977)."""
-    wait_until(lambda: not core_update_view(vm)["running"], timeout=300.0, interval=1.0, what="no Update runs")
-    last: dict[str, Any] | None = core_update_view(vm)["update"]
+    view: dict[str, Any] = {}
+
+    def idle() -> bool:
+        view.update(core_update_view(vm))
+        return not view["running"]
+
+    wait_until(idle, timeout=300.0, interval=1.0, what="no Update runs")
+    last: dict[str, Any] | None = view["update"]
     return last
 
 

@@ -137,13 +137,13 @@ def pkg_q(vm: SmokeVM, fmt: str, name: str, *, timeout: float = 60.0) -> str:
 def pkg_install(vm: SmokeVM, name: str, *, timeout: float = 600.0) -> str:
     """``pkg install -y <name>`` across all enabled repos (no ``-r``/``-f``); return its output.
 
-    Output combines stdout+stderr so the caller can read the rc.packages POST-INSTALL
-    hook text (the install-hook success oracle) and any "Missing dependency" line.
+    The guest merges stderr into stdout, so the output is in the order it was written: the caller reads the
+    rc.packages POST-INSTALL hook text (the install-hook success oracle) after the start of an installation.
     """
-    r = vm.ssh("env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", name, timeout=timeout)
+    r = vm.ssh(f"env ASSUME_ALWAYS_YES=yes pkg install -y {name} 2>&1", timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(f"pkg install {name} failed: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
-    return r.stdout + r.stderr
+    return r.stdout
 
 
 def pkg_upgrade(vm: SmokeVM, name: str, *, timeout: float = 600.0) -> str:

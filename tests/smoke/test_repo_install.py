@@ -29,7 +29,9 @@ EGRESS IS OPEN for this flow (unlike the hermetic smoke cases): the real Netgate
 repos are LEFT ENABLED and reachable (`pkg update` must not rc=1 on them). The repo
 flow never enters a CaseContext (the only caller of `helpers.block_egress`), and the
 fixture forces egress open (`_ensure_egress_open`) so the flow is immune to any
-residual block. The real `pfSense` repo simply loses on priority.
+residual block. The real `pfSense` repo simply loses on priority. The exception is a
+guest Netgate's servers refuse (issue #4491): `pkg_update` switches those repos off
+there, for the rest of the session.
 
 HOW (throwaway spike — the reusable `scripts/build-repo.sh` generator is Phase 2,
 NOT built here):
@@ -114,7 +116,7 @@ DECOY_REPO_DIR = f"{GUEST_SPIKE_DIR}/decoy"
 UPGRADE_REPO_DIR = f"{GUEST_SPIKE_DIR}/upgrade"
 OURS_REPO_NAME = "pfblockerng"  # the %R origin a from-our-repo install reports (shared release repo)
 DECOY_REPO_NAME = "netgate-decoy"  # a controlled file:// stand-in for a competing repo
-NETGATE_REPO_NAME = "pfSense"  # the real base-system Netgate repo (left enabled; loses on priority)
+NETGATE_REPO_NAME = "pfSense"  # the real base-system Netgate repo (loses on priority; see NETGATE_OFF_CONF)
 GUEST_FILE_LIST = f"{GUEST_SPIKE_DIR}/installed_files.txt"
 
 # Phase-2 (ADR-17) catalog generator under test. ``build-repo.sh`` is the real,
@@ -665,7 +667,7 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
 
     On a guest Netgate refuses (``netgate_repos_refused``), Netgate's repos are switched off and the update runs
     again: the image carries the package's dependencies, so our repos alone serve every case but the one that names
-    Netgate's.
+    Netgate's. They stay off for the session, as the refusal is for the guest and not for one test.
     """
     remote = ("env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f")
     result = _pkg_retry(vm, *remote, timeout=timeout)
@@ -679,7 +681,10 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
         _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
         result = _pkg_retry(vm, *remote, timeout=timeout)
     # Only a guest with Netgate's repos off and none of ours yet has none: there is nothing to refresh.
-    if result.returncode != 0 and "No repositories are enabled." not in result.stdout:
+    none_left = (
+        "No repositories are enabled." in result.stdout and vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0
+    )
+    if result.returncode != 0 and not none_left:
         raise RuntimeError(
             f"guest cmd {remote!r} failed: rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         )
