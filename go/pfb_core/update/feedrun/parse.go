@@ -44,9 +44,16 @@ func (r *run) parse() Result {
 		r.say(l, true, "pre-script '%s' is not a list script of this group type and slot, or its file no longer exists; the last list stays", l.PreScript)
 		return failed("script", "script_failed")
 	}
-	if r.ConverterScripts && pre == "" && l.Origin != feedset.Typed { // before the reuse, so that the setting takes effect on a saved copy too
-		if kind := feedparse.NotPlainText(norm.Path); kind != "" {
-			return r.needsConverter(kind)
+	if pre == "" && l.Origin != feedset.Typed { // before the reuse, so that the setting takes effect on a saved copy too
+		if l.Kind == "dnsbl" { // whatever the setting is: Core reads no columns, and knows the script that does
+			if script := feedparse.CSVScript(norm.Path); script != "" {
+				return r.needsConverter("csv", script)
+			}
+		}
+		if r.ConverterScripts {
+			if kind := feedparse.NotPlainText(norm.Path); kind != "" {
+				return r.needsConverter(kind, "")
+			}
 		}
 	}
 	// A list script that was selected, removed or edited takes effect once the source is asked, or the list is parsed again by request: until
@@ -109,13 +116,17 @@ func (r *run) parse() Result {
 	return result
 }
 
-func (r *run) needsConverter(kind string) Result {
+// needsConverter refuses a download of that kind; script is the shipped pre-script that reads it, if there is one.
+func (r *run) needsConverter(kind, script string) Result {
 	what := map[string]string{"html": "a web page", "xml": "an XML document", "json": "a JSON document"}[kind]
 	refused := failed("parse", "converter_script_needed")
-	refused.NotPlainText = kind
+	refused.NotPlainText, refused.NeedsScript = kind, script
 	refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
 		"feed's Pre-process Script, or an address where the provider has the list in plain text; the Feeds page has the current " +
 		"addresses of the feeds pfBlockerNG offers. " + lastListStays
+	if script != "" {
+		refused.Detail = "the download is a CSV list, which only a script can read: select " + script + " as the feed's Pre-process Script. " + lastListStays
+	}
 	r.say(r.list, true, "%s", refused.Detail)
 	return refused
 }
@@ -280,8 +291,6 @@ func (r *run) noUsableEntry(read feedparse.Reading, strict int, postFailed bool)
 
 func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Result {
 	l, cfg := r.list, r.dnsblConfig(r.list)
-	// Not in dnsblConfig(), which is part of the record of a parse: a changed script waits for the list's own time (issue #6095).
-	cfg.ShippedScript = feedparse.ShippedDNSBLPreScript(l.PreScript)
 	// An Adblock list is parsed as Adblock (issue #4272): its kind is read from the whole list first.
 	var err error
 	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg.Custom); err == nil {

@@ -51,6 +51,47 @@ func TestAFeedThatIsNoPlainTextNeedsAConverterScript(t *testing.T) {
 	}
 }
 
+// GIVEN a DNSBL feed with a list, whatever the setting is
+// WHEN its next download is CSV in a format that has a shipped pre-script, and none is selected (issue #6138)
+// THEN the run fails before its parse and names that script, and the last list and download stay.
+func TestAKnownCSVListNeedsItsShippedScript(t *testing.T) {
+	t.Parallel()
+	const otx = "Indicator type,Indicator,Description\ndomain,ads.example,x\n"
+	for _, tc := range []struct{ name, text, script string }{
+		{"PhishTank", "phish_id,url,phish_detail_url,submission_time,verified,verification_time,online,target\n1,http://ads.example/,http://d.example/1,t,yes,t,yes,Other\n", "dnsbl_pre_pfB_PhishTank.star"},
+		{"Bambenek, compressed", zipped(t, "## a banner\nads.example,Domain used by X,2026-12-25,http://osint.bambenekconsulting.com/manual/cl.txt\n"), "dnsbl_pre_pfB_Bambenek.star"},
+		{"OTX", otx, "dnsbl_pre_pfB_AlienVault_OTX.star"},
+		{"ET IQRisk", "domain, category, score\nads.example,1,99\n", "dnsbl_pre_pfB_ET_IQRisk.star"},
+	} {
+		for _, on := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/%t", tc.name, on), func(t *testing.T) {
+				t.Parallel()
+				r, before, after, log := runEntryCase(t, entryCase{kind: "dnsbl", text: tc.text, converters: on})
+				if r.Outcome != "failed" || r.Stage != "parse" || r.Reason != "converter_script_needed" || r.NotPlainText != "csv" || r.NeedsScript != tc.script {
+					t.Errorf("the run = %+v, want failed at parse with converter_script_needed, csv and %s", r, tc.script)
+				}
+				if after != before {
+					t.Errorf("the list = %q, want the last one %q", after, before)
+				}
+				if !strings.Contains(r.Detail, tc.script) || !strings.Contains(r.Detail, "Pre-process Script") || strings.Count(log, r.Detail) != 1 {
+					t.Errorf("the text %q, the log %q: want the text to name the script and the setting, and the log to have it once", r.Detail, log)
+				}
+			})
+		}
+	}
+	// What the administrator typed is no download, an IP list has no such script, and a selected script decides for itself.
+	for name, tc := range map[string]entryCase{
+		"typed":  {kind: "dnsbl", typed: true},
+		"IP":     {kind: "ipv4"},
+		"script": {kind: "dnsbl", pre: "printf 'new.example\\n' > \"$1\"\n"},
+	} {
+		tc.text = otx
+		if r, _, _, _ := runEntryCase(t, tc); r.Reason == "converter_script_needed" {
+			t.Errorf("%s: the run = %+v, want no converter_script_needed", name, r)
+		}
+	}
+}
+
 // GIVEN a feed with a list
 // WHEN the setting is off, a pre-script runs, the text is the administrator's own, or the download is a list in lines
 // THEN the run goes on to its parse as without the setting.

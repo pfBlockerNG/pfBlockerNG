@@ -1004,7 +1004,7 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 | `packageDisabled` | bool, `false` | General `enable_cb` is not `on`: pfBlockerNG's master switch is off (issue #4563) |
 | `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
-| `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136); one whose pre-script is missing fails with `script_failed` first |
+| `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136); a CSV list that has a shipped script fails so whatever the setting is (issue #6138); one whose pre-script is missing fails with `script_failed` first |
 
 - **Suppression limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
   0, as a group's own `suppressionCidr` reads a value out of its range; today's PHP applies such a number as typed. A limit
@@ -1696,7 +1696,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `category_not_in_data` | download | the DNSBL Category provider's download does not have the category; the last list stays |
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |
-| `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
+| `converter_script_needed` | parse | the download is a web page, JSON or XML that Core has no reader for, or a CSV list that has a shipped script, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml`, `json` or `csv`, and for `csv` `script`, the script to select |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download; the next daily run tries again, from the files that are there |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
 | `country_data_old` | download | the country data had no successful check for seven days, or its conversion fails for as long; `since` is that check, or the first failed conversion; params: `reason`, the code of the open failure of the download or the conversion, with that code's own params, a failed download before a failed conversion, or what stops the daily check: `token_missing` with IPinfo and no `ipinfoToken`, or `updates_off` while `scheduledWorkDisabled` is true (Scheduled Feed Updates off does not stop it); no `reason` when none is known. `provider` is `ipinfo` with IPinfo, and not there with MaxMind |

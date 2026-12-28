@@ -38,6 +38,8 @@ import pytest
 from . import helpers as h
 from .conftest import STUB_DNS_A, SmokeVM, _StubDnsServer
 
+BAMBENEK = "dnsbl_pre_pfB_Bambenek.star"  # the shipped pre-script of the Bambenek feeds
+
 pytestmark = pytest.mark.smoke
 
 
@@ -290,29 +292,23 @@ def test_adr62_bracketed_ipv6_dnsblip_vs_adblock_marker(deployed_vm: SmokeVM, cl
 
 
 # --------------------------------------------------------------------------- #
-# Row 5 — a representative CSV feed type (Bambenek Consulting 'bbc': 4-col CSV,
-# domain detected via csvline[3] containing 'osint.bambenekconsulting.com'). The
-# CSV classify/extract switch is now pfb_dnsbl_csv_extract() (issue #1118),
-# unit-tested off-appliance by PfbDnsblCsvExtractTest; this row is its live
-# end-to-end wiring proof (the download loop has no other off-appliance driver).
+# Row 5 — a representative CSV feed (Bambenek Consulting: 4 columns, the domain in the
+# first). Core reads no CSV (issue #6138): the feed's shipped pre-script does.
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.timeout(300)
 def test_adr62_csv_bambenek_feed_blocks(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Row 5: a Bambenek Consulting ('bbc') CSV-format DNSBL row extracts and blocks.
+    """Row 5: the domain of a Bambenek Consulting CSV row blocks, taken out by the shipped pre-script.
 
     Given the CSV row's domain (col 0) RESOLVES via the stub before the feed loads.
-    When a single-line 4-column CSV body (``domain,comment,date,url``, with col 3
-      containing ``osint.bambenekconsulting.com`` — the bbc detection marker) loads,
-    Then the domain is null-blocked — ``pfb_dnsbl_csv_extract()`` (issue #1118)
-      extracts col 0 and the extracted domain flows through the SAME plain
-      pipeline (host-prefix/scheme/IDN/pfb_filter) as any other domain line.
+    When a single-line 4-column CSV body (``domain,comment,date,url``) loads with ``dnsbl_pre_pfB_Bambenek.star``,
+    Then the domain is null-blocked: the script returns col 0, which is read as any other domain line.
     """
     domain = h.unique_domain("adr62r5csv")
     body = f"{domain},bambenek-comment,20260101,http://osint.bambenekconsulting.com/manual/index.php\n"
     feed_url = h.write_local_feed(deployed_vm, "smoke_adr62_row5.txt", body)
-    spec = h.DnsblCase(aliasname="adr62row5", feed_url=feed_url, header="adr62row5")
+    spec = h.DnsblCase(aliasname="adr62row5", feed_url=feed_url, header="adr62row5", pre_script=BAMBENEK)
 
     before = h.dns_probe_client(client_vm, domain, "A")
     assert h.resolves_to(before, STUB_DNS_A), f"{domain} should resolve via stub BEFORE listing, got {before}"
@@ -440,8 +436,7 @@ def test_adr62_liteparser_first_url_line_salvaged_not_dropped(deployed_vm: Smoke
       (custom/bbc/pon/et), silently dropping the first line munging would have fixed.
     Given two bbc-CSV rows whose extracted domain (col 0) is a URL — ``https://<first>``
       then ``https://<second>`` — both RESOLVING via the stub before the feed loads,
-    When the feed loads (col 3 carries the Bambenek marker that selects the formerly
-      liteparser-trusted 'bbc' type),
+    When the feed loads with its shipped pre-script, which returns col 0 as it is,
     Then BOTH domains are null-blocked. Pre-#1117 the SECOND URL line was salvaged (the
       adaptive reset had flipped the flag) while the FIRST was dropped — so the
       second-line block is the control proving the feed loaded and the URL pipeline
@@ -449,13 +444,13 @@ def test_adr62_liteparser_first_url_line_salvaged_not_dropped(deployed_vm: Smoke
     """
     first_dom = h.unique_domain("adr62r8first")  # first URL line — dropped pre-#1117
     second_dom = h.unique_domain("adr62r8second")  # second URL line — salvaged pre-#1117 (control)
-    marker = "http://osint.bambenekconsulting.com/manual/index.php"  # bbc detector, pfblockerng.inc
+    marker = "http://osint.bambenekconsulting.com/manual/index.php"
     body = (
         f"https://{first_dom},bambenek-comment,20260101,{marker}\n"
         f"https://{second_dom},bambenek-comment,20260102,{marker}\n"
     )
     feed_url = h.write_local_feed(deployed_vm, "smoke_adr62_row8.txt", body)
-    spec = h.DnsblCase(aliasname="adr62row8", feed_url=feed_url, header="adr62row8")
+    spec = h.DnsblCase(aliasname="adr62row8", feed_url=feed_url, header="adr62row8", pre_script=BAMBENEK)
 
     for name in (first_dom, second_dom):
         before = h.dns_probe_client(client_vm, name, "A")

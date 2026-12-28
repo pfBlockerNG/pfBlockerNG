@@ -220,6 +220,19 @@ func TestAFailureNamesWhatTheDownloadIs(t *testing.T) {
 	}
 }
 
+// GIVEN a CSV list that has a shipped script, and a feed without one THEN the failure names the script, also with that setting off.
+func TestAFailureNamesTheScriptOfACSVList(t *testing.T) {
+	fx := newLoopFixture(t)
+	touch(t, filepath.Join(fx.src, "D.txt"), "domain, category, score\na.example.com,1,99\n")
+	fx.useShared(t)
+	fx.mustRun(t, manual())
+	open := readUpdaterState(fx.state).OpenWork
+	if len(open) != 1 || open[0].Code != "converter_script_needed" ||
+		!reflect.DeepEqual(open[0].Params, map[string]any{"kind": "csv", "script": "dnsbl_pre_pfB_ET_IQRisk.star"}) {
+		t.Errorf("open = %+v, want the format and the script", open)
+	}
+}
+
 // GIVEN an AS number in a group WHEN the ASN data is new and nothing is due THEN the quarter hour takes its networks.
 func TestTheQuarterHourTakesNewASNData(t *testing.T) {
 	fx := newLoopFixture(t)

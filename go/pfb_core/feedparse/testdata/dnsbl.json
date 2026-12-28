@@ -435,16 +435,6 @@
    ]
   },
   {
-   "id": "hash_end_marker_after_csv_header",
-   "description": "The end marker stops a CSV-mode feed too",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type,Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,a.example.com,desc\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "# Append critical updates below\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": true}}
-   ]
-  },
-  {
    "id": "hash_end_marker_after_spamhaus",
    "description": "The end marker wins over the Spamhaus marker on the same line",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
@@ -534,24 +524,8 @@
    ]
   },
   {
-   "id": "hash_h3x_header",
-   "description": "The h3x CSV header line switches the feed to CSV mode",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "#family,type,url,status,first_seen,first_active,last_active,last_update\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "ipv4,malware,http://evil.example.com/x,online,1,2,3,4\n", "expect": {"rows": [["d", "evil.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "ipv4,malware,btc://1abcDEF,online,1,2,3,4\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "ipv4,malware,evil2.example.net,online,1,2,3,4\n", "expect": {"rows": [["d", "evil2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "ipv4,malware,url,online,1,2,3\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "ipv4,malware,url,online,1,2,3,4,5\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "# comment\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "garbage\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
    "id": "hash_h3x_header_variants",
-   "description": "Near-miss h3x headers do not switch to CSV mode (exact string match)",
+   "description": "A line close to the header of the former h3x format is a comment, and columns below it fail, as below that header itself: Core reads no CSV (#6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -561,24 +535,15 @@
     {"line": "#family,type,url,status,first_seen,first_active,last_active\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "#FAMILY,TYPE,URL,STATUS,FIRST_SEEN,FIRST_ACTIVE,LAST_ACTIVE,LAST_UPDATE\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "#family,type,url,status,first_seen,first_active,last_active,last_update,extra\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "a,b,evil.example.com,d,e,f,g,h\n", "expect": {"rows": [["d", "evil.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "hash_h3x_header_crlf",
-   "description": "The h3x header with CRLF and BOM line endings",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "\ufeff#family,type,url,status,first_seen,first_active,last_active,last_update\r\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "ipv4,malware,evil.example.com,online,1,2,3,4\r\n", "expect": {"rows": [["d", "evil.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+    {"line": "a,b,evil.example.com,d,e,f,g,h\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["a,b,evil.example.com,d,e,f,g,h"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["d", "evil.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   },
   {
    "id": "csv_autodetect_unknown",
-   "description": "First data line with 2+ commas but no known header: CSV tried, logged, reset, next line re-detects",
+   "description": "A row of three or more columns fails wherever it stands, and is logged as it is; the old path logged none for the first row (#6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
-    {"line": "a,b,c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
+    {"line": "a,b,c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["a,b,c"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
     {"line": "plain.example.com\n", "expect": {"rows": [["d", "plain.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "d,e,f,g\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["d,e,f,g"], "scheme_skipped": 0, "stop": false}},
     {"line": "other.example.org\n", "expect": {"rows": [["d", "other.example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -596,276 +561,22 @@
    ]
   },
   {
-   "id": "csv_phishtank",
-   "description": "Phishtank CSV: header detected, 8 columns, spaces removed from the URL column",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "phish_id,url,phish_detail_url,submission_time,verified,verification_time,online,target\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "1,http://evil.example.com/login,http://phishtank.example/1,2024-01-01,yes,2024-01-02,yes,Other\n", "expect": {"rows": [["d", "evil.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2,http://ev il.example.net/x,http://phishtank.example/2,2024-01-01,yes,2024-01-02,yes,Other\n", "expect": {"rows": [["d", "evil.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "3,evil3.example.org,http://phishtank.example/3,2024-01-01,yes,2024-01-02,yes,Other\n", "expect": {"rows": [["d", "evil3.example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "4,,http://phishtank.example/4,2024-01-01,yes,2024-01-02,yes,Other\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "5,http://x.example/,d,e,f,g,h\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "6,http://y.example/,d,e,f,g,h,i,j\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "# comment\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "7,\"http://q,uoted.example.com/a\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["q,uoted.example.com"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_bambenek",
-   "description": "Bambenek CSV: detected from the 4th column on the first line",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [["d", "bbc-malicious.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "bbc2.example.net,Domain used by Y,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [["d", "bbc2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "bad,only,three\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "bbc3.example.org,a,b,c\n", "expect": {"rows": [["d", "bbc3.example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "\"sub,domain.example.com\",x,y,z\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["sub,domain.example.com"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
    "id": "csv_bambenek_header_not_data",
-   "description": "Bambenek-looking line that is not on the first data line is not detected",
+   "description": "A row of columns below a plain row fails, and is logged as it is (#5652, #6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "plain.example.com\n", "expect": {"rows": [["d", "plain.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["used"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_otx",
-   "description": "Alienvault OTX CSV: header, then only domain/hostname/URL indicators",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type,Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,otx1.example.com,desc\n", "expect": {"rows": [["d", "otx1.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "hostname,otx2.example.net,desc\n", "expect": {"rows": [["d", "otx2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "URL,http://otx3.example.org/x,desc\n", "expect": {"rows": [["d", "otx3.example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "FileHash-MD5,deadbeef,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "IPv4,1.2.3.4,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,otx4.example.com\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,otx5.example.com,desc,extra\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "DOMAIN,otx6.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,\"a,b.example.com\",desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["a,b.example.com"], "scheme_skipped": 0, "stop": false}},
-    {"line": "# c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_otx_header_trailing_space",
-   "description": "OTX header variant: only the exact (scrubbed) string selects the OTX type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type,Indicator,Description \n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,x.example.com,desc\n", "expect": {"rows": [["d", "x.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_otx_header_lowercase",
-   "description": "OTX header variant: only the exact (scrubbed) string selects the OTX type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type,Indicator,description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,x.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_otx_header_spaced",
-   "description": "OTX header variant: only the exact (scrubbed) string selects the OTX type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type, Indicator, Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,x.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_otx_header_quoted",
-   "description": "OTX header variant: only the exact (scrubbed) string selects the OTX type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "\"Indicator type\",Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,x.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_otx_header_extra_col",
-   "description": "OTX header variant: only the exact (scrubbed) string selects the OTX type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type,Indicator,Description,x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,x.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_ponomocup",
-   "description": "Ponomocup CSV: header on timestamp column, 9 columns, IP column collected when dnsbl_ip",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "timestamp,type,domain,ip,x,y,z,a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,malicious-pon.example.com,198.51.100.7,c,d,e,f,g\n", "expect": {"rows": [["d", "malicious-pon.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon2.example.net,2606:4700:4700::1111,c,d,e,f,g\n", "expect": {"rows": [["d", "pon2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon3.example.org,not-an-ip,c,d,e,f,g\n", "expect": {"rows": [["d", "pon3.example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,198.51.100.9,198.51.100.9,c,d,e,f,g\n", "expect": {"rows": [], "ip4": ["198.51.100.9"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon4.example.com,10.0.0.1,c,d,e,f,g\n", "expect": {"rows": [["d", "pon4.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon5.example.com,,c,d,e,f,g\n", "expect": {"rows": [["d", "pon5.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,short.example.com,1.2.3.4,c,d,e,f\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "garbage\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,198.51.100.8,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": ["198.51.100.8", "198.51.100.8"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,pon6.example.com,d,e,f,g,h,i\n", "expect": {"rows": [["d", "pon6.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2606:4700:4700::1111,pon,2606:4700:4700::1112,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": ["2606:4700:4700::1112", "2606:4700:4700::1112"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,198.51.100.0/24,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": ["198.51.100.0/24", "198.51.100.0/24"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,10.0.0.1,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": ["10.0.0.1", "10.0.0.1"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::ffff:198.51.100.7,pon,::ffff:198.51.100.8,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": ["198.51.100.8", "198.51.100.8"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_ponomocup_noip",
-   "description": "Ponomocup CSV with dnsbl_ip off: IP column ignored",
-   "config": {"dnsbl_ip": false, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "timestamp,type,domain,ip,x,y,z,a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon1.example.com,198.51.100.7,c,d,e,f,g\n", "expect": {"rows": [["d", "pon1.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon2.example.net,2606:4700:4700::1111,c,d,e,f,g\n", "expect": {"rows": [["d", "pon2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_ponomocup_custom",
-   "description": "Ponomocup CSV on a custom list: private ranges kept",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": true, "suppression": false},
-   "lines": [
-    {"line": "timestamp,type,domain,ip,x,y,z,a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon1.example.com,10.0.0.1,c,d,e,f,g\n", "expect": {"rows": [["d", "pon1.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon2.example.net,1.2.3.4/0,c,d,e,f,g\n", "expect": {"rows": [["d", "pon2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_ponomocup_supp",
-   "description": "Ponomocup CSV with Suppression: private/reserved IP column dropped",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": true},
-   "lines": [
-    {"line": "timestamp,type,domain,ip,x,y,z,a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon1.example.com,10.0.0.1,c,d,e,f,g\n", "expect": {"rows": [["d", "pon1.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon2.example.net,8.8.8.8,c,d,e,f,g\n", "expect": {"rows": [["d", "pon2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon3.example.net,fc00::1,c,d,e,f,g\n", "expect": {"rows": [["d", "pon3.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon4.example.net,2606:4700:4700::1111,c,d,e,f,g\n", "expect": {"rows": [["d", "pon4.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_et",
-   "description": "ET IQRisk CSV: header, 3 columns, first column is the domain",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "domain, category, score\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "et-malicious.example.com,Malware,99\n", "expect": {"rows": [["d", "et-malicious.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "et2.example.net,Phish,50\n", "expect": {"rows": [["d", "et2.example.net"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "short,1\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "et3.example.org,a,b,c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "\"q,d.example.com\",a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["q,d.example.com"], "scheme_skipped": 0, "stop": false}},
-    {"line": ",a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_et_header_nospace",
-   "description": "ET header variant: only the exact (scrubbed) string selects the ET type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "domain,category,score\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "a.example.com,Malware,9\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_et_header_trailing_space",
-   "description": "ET header variant: only the exact (scrubbed) string selects the ET type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "domain, category, score \n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "a.example.com,Malware,9\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_et_header_uppercase",
-   "description": "ET header variant: only the exact (scrubbed) string selects the ET type",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "DOMAIN, CATEGORY, SCORE\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "a.example.com,Malware,9\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_quoting",
-   "description": "CSV quirks once CSV mode is on: quotes, escaped quotes, leading spaces, empty fields",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "phish_id,url,phish_detail_url,submission_time,verified,verification_time,online,target\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "1,\"http://a.example.com/x\",d,e,f,g,h,i\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2,  \"http://b.example.com/x\",d,e,f,g,h,i\n", "expect": {"rows": [["d", "b.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "3,\"http://c.exa\"\"mple.com/x\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["c.exa\"mple.com"], "scheme_skipped": 0, "stop": false}},
-    {"line": "4,\"http://d.example.com/x\"junk,d,e,f,g,h,i\n", "expect": {"rows": [["d", "d.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "5,\"unterminated.example.com,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "6,   e.example.com   ,d,e,f,g,h,i\n", "expect": {"rows": [["d", "e.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "7,\"\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "8,,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "9,\"a,b\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["a,b"], "scheme_skipped": 0, "stop": false}},
-    {"line": "10,\"a\"\"\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["a\""], "scheme_skipped": 0, "stop": false}},
-    {"line": "11,\\\"f.example.com\\\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["\\\"f.example.com\\\""], "scheme_skipped": 0, "stop": false}},
-    {"line": "12,g.example.com,\"d,e\",f,g,h,i,j\n", "expect": {"rows": [["d", "g.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "13,\"multi\nline\",d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["multi\nline"], "scheme_skipped": 0, "stop": false}},
-    {"line": ",,,,,,,\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "\"1\",\"http://h.example.com/\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"\n", "expect": {"rows": [["d", "h.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "14,\thttp://i.example.com/\t,d,e,f,g,h,i\n", "expect": {"rows": [["d", "i.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_bom_crlf",
-   "description": "CSV header with BOM; rows with CRLF",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "\ufeffIndicator type,Indicator,Description\r\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,otx1.example.com,desc\r\n", "expect": {"rows": [["d", "otx1.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,otx2.example.com,desc", "expect": {"rows": [["d", "otx2.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_comment_in_csv",
-   "description": "Comment, blank and control lines inside a CSV feed",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "Indicator type,Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "# comment\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "! x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "// c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,a.example.com,desc # trailing\n", "expect": {"rows": [["d", "a.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,b.example.com,desc\n", "expect": {"rows": [["d", "b.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "[Adblock]\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "||abp.example.com^\n", "expect": {"rows": [["a", "||abp.example.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,c.example.com,desc\n", "expect": {"rows": [["d", "c.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "csv_first_line_blank_then_csv",
-   "description": "run_once is consumed by the first non-comment, non-control line",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "# c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "! x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,x.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "Indicator type,Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "domain,y.example.com,desc\n", "expect": {"rows": [["d", "y.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+    {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["used"], "scheme_skipped": 0, "stop": false}}
    ]
   },
   {
    "id": "csv_zero_first",
-   "description": "A \"0\" first data line consumes run_once; later CSV-looking lines are plain",
+   "description": "A row of columns below a \"0\" fails, and is logged as it is (#5652, #6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "0\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "a,b,c\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["a,b,c"], "scheme_skipped": 0, "stop": false}},
-    {"line": "Indicator type,Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["type,Indicator,Description"], "scheme_skipped": 0, "stop": false}},
+    {"line": "Indicator type,Indicator,Description\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["Indicator type,Indicator,Description"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["type,Indicator,Description"], "scheme_skipped": 0, "stop": false}},
     {"line": "domain,y.example.com,desc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["domain,y.example.com,desc"], "scheme_skipped": 0, "stop": false}}
    ]
   },
@@ -3088,12 +2799,12 @@
   },
   {
    "id": "oracle_wildcard_rows",
-   "description": "Lines from the wildcard-row validation tests",
+   "description": "Lines from the wildcard-row validation tests (a line of three or more columns fails whole since #6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["null"], "scheme_skipped": 0, "stop": false}},
-    {"line": "$pfb_whitelist .= \",localhost.localdomain,,\\n\";\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["="], "scheme_skipped": 0, "stop": false}},
+    {"line": "$pfb_whitelist .= \",localhost.localdomain,,\\n\";\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["$pfb_whitelist .= \",localhost.localdomain,,\\n\";"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["="], "scheme_skipped": 0, "stop": false}},
     {"line": "installedpackages/pfblockerng/config/0\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["installedpackages"], "scheme_skipped": 0, "stop": false}},
     {"line": "installedpackages/pfblockerngipsettings/config/0\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["installedpackages"], "scheme_skipped": 0, "stop": false}},
     {"line": "installedpackages/pfblockerngdnsblsettings/config/0\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["installedpackages"], "scheme_skipped": 0, "stop": false}},
@@ -3231,7 +2942,7 @@
   },
   {
    "id": "oracle_abp_regex_cidrs",
-   "description": "Regex rules from the IPv4 regex expansion tests (dnsbl_ip on)",
+   "description": "Regex rules from the IPv4 regex expansion tests (dnsbl_ip on) (a line of three or more columns fails whole since #6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3341,7 +3052,7 @@
     {"line": "/^ads\\d+\\.example\\.com$/\n", "expect": {"rows": [["a", "/^ads\\d+\\.example\\.com$/"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "/^(.*://)?204\\.11\\.56\\.\\d{1,3}(/.*)?$/\n", "expect": {"rows": [["a", "/^(.*://)?204\\.11\\.56\\.\\d{1,3}(/.*)?$/"]], "ip4": ["204.11.56.0/24"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "204.11.56.0/24\n", "expect": {"rows": [], "ip4": ["204.11.56.0/24"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "scheme group, no ^, 3-digit\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["group,"], "scheme_skipped": 0, "stop": false}},
+    {"line": "scheme group, no ^, 3-digit\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["scheme group, no ^, 3-digit"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["group,"], "scheme_skipped": 0, "stop": false}},
     {"line": "/((https?|tcp|iquic)://)?204\\.194\\.54\\.\\d{1,3}([:/].*)?$/\n", "expect": {"rows": [["a", "/((https?|tcp|iquic)://)?204\\.194\\.54\\.\\d{1,3}([:/].*)?$/"]], "ip4": ["204.194.54.0/24"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "204.194.54.0/24\n", "expect": {"rows": [], "ip4": ["204.194.54.0/24"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "/^5\\.8\\.44\\.\\d{1,3}(\\/.*)?$/\n", "expect": {"rows": [["a", "/^5\\.8\\.44\\.\\d{1,3}(\\/.*)?$/"]], "ip4": ["5.8.44.0/24"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3494,7 +3205,7 @@
   },
   {
    "id": "oracle_is_abp_rule_line",
-   "description": "Lines from the ABP rule-shape tests. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "Lines from the ABP rule-shape tests. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows. (a line of three or more columns fails whole since #6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3541,7 +3252,7 @@
     {"line": "|single\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["|single"], "scheme_skipped": 0, "stop": false}},
     {"line": "0.0.0.0 example.com ## comment\n", "expect": {"rows": [["d", "example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "example.com ## seen 2024\n", "expect": {"rows": [["d", "example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "12345,http://evil.example/path##frag,phish,online\n", "expect": {"rows": [["d", "evil.example"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "12345,http://evil.example/path##frag,phish,online\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["12345,http://evil.example/path##frag,phish,online"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["d", "evil.example"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "url with ##-fragment\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["with"], "scheme_skipped": 0, "stop": false}},
     {"line": "http://example.com/##banner\n", "expect": {"rows": [["d", "example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "# note ## x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3556,11 +3267,11 @@
     {"line": "yhost @-prefix line\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "@stray.example\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "comma-prefixed cosmetic, 4 commas\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["cosmetic,"], "scheme_skipped": 0, "stop": false}},
-    {"line": ",a,b,c,d##x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",a,b,c,d"], "scheme_skipped": 0, "stop": false}},
-    {"line": ",example.com,example.org##.ad\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",example.com,example.org"], "scheme_skipped": 0, "stop": false}},
-    {"line": ",a,,1,RealFeed,x##y\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",a,,1,RealFeed,x"], "scheme_skipped": 0, "stop": false}},
+    {"line": ",a,b,c,d##x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",a,b,c,d##x"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",a,b,c,d"], "scheme_skipped": 0, "stop": false}},
+    {"line": ",example.com,example.org##.ad\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",example.com,example.org##.ad"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",example.com,example.org"], "scheme_skipped": 0, "stop": false}},
+    {"line": ",a,,1,RealFeed,x##y\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",a,,1,RealFeed,x##y"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",a,,1,RealFeed,x"], "scheme_skipped": 0, "stop": false}},
     {"line": ",||x^\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",||x^"], "scheme_skipped": 0, "stop": false}},
-    {"line": ",,##x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",,"], "scheme_skipped": 0, "stop": false}},
+    {"line": ",,##x\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",,##x"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": [",,"], "scheme_skipped": 0, "stop": false}},
     {"line": "hosts-dialect header, marker+space\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["header,"], "scheme_skipped": 0, "stop": false}},
     {"line": "hosts-dialect header, marker+tab\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["header,"], "scheme_skipped": 0, "stop": false}},
     {"line": "##\tSection\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -5239,13 +4950,13 @@
   },
   {
    "id": "issue4468_hash_led_banner_csv",
-   "description": "issue #4468: after a BBcan177 feed's '#####' banner, the first data line is a four-column Bambenek row and the CSV format is detected from it; the old_expect lines are the old path's ABP rows, owner sign-off 2026-12-07 (#4468)",
+   "description": "issue #4468: a BBcan177 feed's '#####' banner gives no row; the old_expect lines are the old path's ABP rows, owner sign-off 2026-12-07 (#4468). The first data line below it is a Bambenek row of four columns, which fails: Core reads no CSV (#6138)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "# BBcan177 DGA feed\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [["d", "bbc-malicious.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+    {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt"], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["d", "bbc-malicious.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   },
   {
@@ -5267,18 +4978,6 @@
     {"line": "||127.0.0.1^\n", "expect": {"rows": [], "ip4": ["127.0.0.1"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||127.0.0.2^\n", "expect": {"rows": [], "ip4": ["127.0.0.2"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||127.255.255.254^\n", "expect": {"rows": [], "ip4": ["127.255.255.254"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
-   ]
-  },
-  {
-   "id": "issue4469_csv_ponomocup_unspecified_ip6",
-   "description": "issue #4469: a Ponomocup CSV row whose domain column is the unspecified IPv6 address collects no IP, as an Adblock rule on it collects none; loopback (::1) is still collected. Lines with an old_expect are a divergence, owner sign-off 2026-12-07 (#4469): the unspecified address is dropped; the old path collected it. An address in the ip column beside a domain is collected by neither path",
-   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
-   "lines": [
-    {"line": "timestamp,type,domain,ip,x,y,z,a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,::,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,0:0:0:0:0:0:0:0,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["0:0:0:0:0:0:0:0"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "2024-01-01,pon,pon7.example.com,::,c,d,e,f,g\n", "expect": {"rows": [["d", "pon7.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "198.51.100.7,pon,::1,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   },
   {

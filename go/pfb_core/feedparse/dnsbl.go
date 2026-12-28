@@ -7,14 +7,12 @@ import (
 
 // DNSBLConfig is what the DNSBL feed parse depends on besides the feed: whether IPs in a domain feed are collected
 // (dnsbl_ip), the Feed Line Parsing mode, a user list, the global Suppression setting, whether the feed is an Adblock feed
-// (DNSBLFeedIsABP(), issue #4272), the ICANN TLDs an Adblock feed's hostnames need and whether the lines are the rows of a shipped
-// pre-script (ShippedDNSBLPreScript()), which are no CSV.
+// (DNSBLFeedIsABP(), issue #4272) and the ICANN TLDs an Adblock feed's hostnames need.
 type DNSBLConfig struct {
 	DNSBLIP, Custom, Suppression bool
 	ParseMode                    ParseMode
 	ABPFeed                      bool
 	ICANN                        *ICANNTLDs
-	ShippedScript                bool
 }
 
 // DNSBLRow is a row of the staged feed: a domain, or an ABP rule for the decider, verbatim but for a Unicode host.
@@ -33,16 +31,14 @@ type DNSBLLine struct {
 	Messages      []string
 	SchemeSkipped int
 	Stop          bool
-	Unread        bool // the line gave no entry and is none of the parser's own forms, such as a comment or a CSV header
+	Unread        bool // the line gave no entry and is none of the parser's own forms, such as a comment
 	Address       bool // the line is an IP address, which a setting or Suppression may leave out
 }
 
-// DNSBLParser parses one DNSBL feed line by line; it carries the per-feed state (CSV detection, reverse format).
+// DNSBLParser parses one DNSBL feed line by line; it carries the per-feed state (reverse format).
 type DNSBLParser struct {
-	cfg                DNSBLConfig
-	csvType            string
-	csvParser, runOnce bool
-	revFormat          bool
+	cfg       DNSBLConfig
+	revFormat bool
 }
 
 func NewDNSBLParser(cfg DNSBLConfig) *DNSBLParser { return &DNSBLParser{cfg: cfg} }
@@ -175,20 +171,8 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	line = strings.ReplaceAll(strings.ReplaceAll(line, "\t", " "), "%20", "")
 
 	if strings.HasPrefix(line, "#") {
-		h := hashLineClassify(line)
-		if h.stop {
-			out.Stop = true
-			return out
-		}
-		if h.revFormat {
-			p.revFormat = true
-		}
-		if h.csvType != "" {
-			p.csvType = h.csvType
-		}
-		if h.csvParser && !p.cfg.ShippedScript {
-			p.csvParser = true
-		}
+		out.Stop = strings.Contains(line, "Append critical updates below")
+		p.revFormat = p.revFormat || strings.Contains(line, "The Spamhaus Project Ltd")
 		return out
 	}
 
@@ -198,23 +182,13 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	}
 	line = strBefore(line, " #")
 
-	var csvline []string
-	if p.csvParser {
-		csvline = phpStrGetCSV(line)
-	} else if !p.runOnce && !p.cfg.ShippedScript {
-		if strings.Count(line, ",") >= 2 {
-			csvline = phpStrGetCSV(line)
-			p.csvParser = true
-		}
-		p.runOnce = true
-	}
 	if phpEmpty(line) {
 		out.Unread = true
 		return out
 	}
-
-	line, skip := p.csvExtract(line, csvline, &out)
-	if skip {
+	// Which column of an unknown table holds the domain is not to be guessed: read as a hosts line, a row gives any name in it (issue #5652).
+	if isColumns(line) {
+		p.fail(&out, line)
 		return out
 	}
 	line = phpTrim(line)

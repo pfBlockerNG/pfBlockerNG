@@ -133,12 +133,6 @@ func (p PostScript) vet() (string, bool) {
 	return "", false
 }
 
-// ShippedDNSBLPreScript is whether name is a DNSBL pre-script of the feeds bundle: no other may have such a name. It takes the columns out
-// of its feed's CSV, so its rows must not be searched for a CSV format: an address in them could pass for the header of one (issue #6138).
-func ShippedDNSBLPreScript(name string) bool {
-	return strings.HasPrefix(filepath.Base(name), "dnsbl_pre_pfB_")
-}
-
 // ResolveListScript is pfb_resolve_list_script(): name's base name, as a regular file whose real path sits directly in one of
 // dirs, searched in order (a symlink may only point inside its folder). It returns the absolute in-folder path, which exec
 // follows: a name without a slash would be looked up on PATH. "" and "0" are no name, as PHP's empty() reads them.

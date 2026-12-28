@@ -225,6 +225,7 @@ class DnsblCase:
       aliasname     -> CFG_DNSBL_GROUPS/<n>/aliasname  (alias = DNSBL_<aliasname>)
       feed_url      -> the url of its feed in CFG_DNSBL_FEEDS  (a mock_feeds.feed_url)
       header        -> the name of that feed
+      pre_script    -> the Pre-process Script of that feed, "" for none
       mode          -> response shape: NULL/NULL_LOG/NXDOMAIN, set via per-list 'logging'
                        (on ``next`` python mode is always on; dnsbl_mode /
                        pfb_py_block are dead config keys)
@@ -274,6 +275,7 @@ class DnsblCase:
     feed_url: str
     mode: DnsblMode = DnsblMode.NULL_LOG
     header: str = "smoketest"
+    pre_script: str = ""
     wildcard: bool = False
     whitelist: list[str] = field(default_factory=list)
     dnsbl_ip_action: str = ""
@@ -3250,6 +3252,8 @@ def _dnsbl_list_php(spec: DnsblCase, row_action: str = "Deny") -> str:
     }
     if row_action == "Permit":
         row["action"] = "Permit"
+    if spec.pre_script:
+        row["script_pre"] = spec.pre_script
     rows = [row]
     rows += [{"header": hdr, "url": url, "state": "Enabled", "format": "auto"} for (hdr, url) in spec.extra_rows]
     rows_php = "array(" + ", ".join(_php_kv_array(r) for r in rows) + ")"

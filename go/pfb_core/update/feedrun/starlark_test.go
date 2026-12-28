@@ -47,33 +47,28 @@ func TestRunsAStarlarkPreScriptInCore(t *testing.T) {
 	}
 }
 
-// Core looks for no CSV format in the rows of a shipped pre-script, which has read the list's columns already (issue #6138). So no
-// address of the list, which its provider or a phisher writes, can make Core drop the rows after it. The rows of a user's own script
-// can still be CSV, and so can a feed without a script.
-func TestAShippedPreScriptsRowsAreNoCSV(t *testing.T) {
-	const otx = "Indicator type,Indicator,Description\ndomain,b.example.com,x\n"
-	for name, tc := range map[string]struct{ script, feed, want string }{
-		"an address like the header of a format": {"dnsbl_pre_pfB_Test.star", "https://a.example.com/timestamp,,\nb.example.com\n", "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"},
-		"one without a scheme":                   {"dnsbl_pre_pfB_Test.star", "a.example.com?key=timestamp,1,2\nb.example.com\n", "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"},
-		"the comment that names a format":        {"dnsbl_pre_pfB_Test.star", "#family,type,url,status,first_seen,first_active,last_active,last_update\nb.example.com\n", "[\"d\",\"b.example.com\"]\n"},
-		"a feed without a script":                {"", otx, "[\"d\",\"b.example.com\"]\n"},
-		"a user's own script":                    {"dnsbl_pre_own.star", otx, "[\"d\",\"b.example.com\"]\n"},
+// Core reads no columns in the rows of a pre-script either, so no address of the list, which its provider or a phisher writes, can make Core
+// drop the rows after it (issue #6138).
+func TestThePreScriptsRowsAreNoCSV(t *testing.T) {
+	for name, feed := range map[string]string{
+		"an address like the header of a format": "https://a.example.com/timestamp,,\nb.example.com\n",
+		"the comment that named a format":        "#family,type,url,status,first_seen,first_active,last_active,last_update\na.example.com\nb.example.com\n",
+		"a header and a row of columns":          "Indicator type,Indicator,Description\ndomain,c.example.com,x\na.example.com\nb.example.com\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			stage, _, source := localStage(t)
 			dir := t.TempDir()
-			if tc.script != "" {
-				writeFile(t, filepath.Join(dir, tc.script), "def transform(text, family):\n    return text.splitlines()\n")
-			}
+			writeFile(t, filepath.Join(dir, "dnsbl_pre_own.star"), "def transform(text, family):\n    return text.splitlines()\n")
 			stage.ScriptDirs, stage.ParseMode = []string{dir}, feedparse.ParseLenient
-			feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
-			feed.PreScript = tc.script
-			writeFile(t, source, tc.feed)
-			if got := runs(stage, feed, "none"); got.Outcome != "changed" {
+			list := testFeed("dnsbl", "enabled", "auto", "file://"+source)
+			list.PreScript = "dnsbl_pre_own.star"
+			writeFile(t, source, feed)
+			if got := runs(stage, list, "none"); got.Outcome != "changed" {
 				t.Fatalf("Run = %+v", got)
 			}
-			if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], feed.Stem+".parsed.ndjson")); got != tc.want {
-				t.Errorf("rows = %q, want %q", got, tc.want)
+			const want = "[\"d\",\"a.example.com\"]\n[\"d\",\"b.example.com\"]\n"
+			if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], list.Stem+".parsed.ndjson")); got != want {
+				t.Errorf("rows = %q, want %q", got, want)
 			}
 		})
 	}

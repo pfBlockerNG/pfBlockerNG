@@ -76,7 +76,7 @@ evaluates it, since it is inline code there.
 ## `dnsbl.json`: DNSBL feed lines (`pfb_dnsbl_parse_line()`)
 
 Case: `id`, `description`, `config` and `lines`; one case is one feed file, its lines parsed in order with the parser's
-per-feed state (CSV detection, reverse format, the hpHosts end marker) carried between them.
+per-feed state (the reverse format, the hpHosts end marker) carried between them.
 
 - `config`: `dnsbl_ip` (bool: IPs in a domain feed are collected), `parse_mode` (`strict`, `ports` or `lenient`: the Feed
   Line Parsing setting, issue #4272), `abp_feed` (bool: the feed is an Adblock feed, as `dnsbl_kind.json` decides it),

@@ -28,6 +28,8 @@ final class FeedsConvertTest extends TestCase
 	private const ASK = '44444444-4444-4444-8444-444444444444';
 	private const OPEN6 = '55555555-5555-4555-8555-555555555555';
 	private const DAY = '66666666-6666-4666-8666-666666666666';
+	private const LIST = '88888888-8888-4888-8888-888888888888';
+	private const PLAIN = '99999999-9999-4999-8999-999999999999';
 	private const YEAR = '77777777-7777-4777-8777-777777777777';
 
 	private array $priorPfb;
@@ -55,7 +57,10 @@ final class FeedsConvertTest extends TestCase
 				$feed(self::ASK, 'Ask', 'https://ask.example/?k=_API_KEY_'),
 				$feed(self::DAY, 'Day', 'https://twice.example/'), $feed(self::YEAR, 'Year', 'https://twice.example/'))],
 			'ipv6' => ['G6' => $group($feed(self::OPEN6, 'Open', 'https://open.example/new'))],
-			'dnsbl' => []], ['en' => ['d' => 'D']]));
+			'dnsbl' => ['P' => $group(
+				$feed(self::LIST, 'List', 'https://list.example/{token}/a.csv', ['script' => 'dnsbl_pre_pfB_List.star', 'credential' => 'paid',
+					'past_urls' => ['https://list.example/old.csv']]),
+				$feed(self::PLAIN, 'Plain', 'https://plain.example/new', ['past_urls' => ['https://plain.example/old']]))]], ['en' => ['d' => 'D']]));
 	}
 
 	protected function tearDown(): void
@@ -237,6 +242,31 @@ final class FeedsConvertTest extends TestCase
 			$this->assertSame($row['script_pre'] ?? NULL, $feed['script_pre'] ?? NULL, 'no script that the user did not select');
 		}
 		$this->assertSame(str_contains($row['url'], 'older') ? 'https://open.example/new' : $row['url'], $feed['url']);
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: ?string, 2: string}> a DNSBL row, its script after the conversion, and its catalog feed */
+	public static function csvRows(): array
+	{
+		$script = 'dnsbl_pre_pfB_List.star';
+		return [
+			'a former address'               => [self::row('Any', 'https://list.example/old.csv'), $script, self::LIST],
+			'http for https'                 => [self::row('Any', 'http://list.example/{token}/a.csv'), $script, self::LIST],
+			'a key typed into its address'   => [self::row('Any', 'https://list.example/secret/a.csv'), $script, self::LIST],
+			'a login typed into its address' => [self::row('Any', 'https://me:pw@list.example/old.csv'), $script, self::LIST],
+			'its former ID, at a former address' => [self::row('Any', 'http://list.example/old.csv', ['catalog_feed' => 'list']), $script, self::LIST],
+			'its script was another'         => [self::row('Any', 'https://list.example/old.csv', ['script_pre' => 'dnsbl_pre_a.star']), 'dnsbl_pre_a.star', self::LIST],
+			'its name alone'                 => [self::row('List', 'https://mirror.example/domains.txt'), NULL, self::LIST],
+			'its former ID, but a mirror'    => [self::row('Any', 'https://mirror.example/domains.txt', ['catalog_feed' => 'list']), NULL, self::LIST],
+			'a feed without a script'        => [self::row('Any', 'https://plain.example/old'), NULL, self::PLAIN],
+		];
+	}
+
+	/** Core read the columns of these lists itself, so a row at an address of the catalog's gets the script that does it now (issue #6138). */
+	#[DataProvider('csvRows')]
+	public function testADnsblFeedAtAnAddressOfTheCatalogGetsItsScript(array $row, ?string $script, string $id): void
+	{
+		$feed = self::feed(self::convert(['dnsbl' => [self::dnsbl('Mine', [$row])]]), $row['header'], 'dnsbl');
+		$this->assertSame([$script, $id], [$feed['script_pre'] ?? NULL, $feed['catalog_feed']]);
 	}
 
 	public function testEachTypeHasItsOwnFeeds(): void

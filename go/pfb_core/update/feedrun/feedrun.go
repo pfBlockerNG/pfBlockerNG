@@ -88,10 +88,11 @@ type Result struct {
 	SameCopy bool
 	// Followed: the run made no new list, and the saved copy was parsed instead, as a setting that its parse reads changed (issue #6095).
 	Followed                   bool
-	PostScriptFailed           bool     // after a post-script that failed the list is still published
-	UnreadLines, SchemeSkipped int      // of a list refused as no_usable_entry: the lines Core could not read, and those strict parsing skipped
-	NotPlainText               string   // what feedparse.NotPlainText names a download refused as converter_script_needed
-	FailedNames                []string // the names of a typed list without an answer, whose last addresses stay
+	PostScriptFailed           bool // after a post-script that failed the list is still published
+	UnreadLines, SchemeSkipped int  // of a list refused as no_usable_entry: the lines Core could not read, and those strict parsing skipped
+	// NotPlainText and NeedsScript: of a download refused as converter_script_needed, what it is, and for "csv" the shipped pre-script that reads it.
+	NotPlainText, NeedsScript string
+	FailedNames               []string // the names of a typed list without an answer, whose last addresses stay
 }
 
 func failed(stage, reason string) Result {

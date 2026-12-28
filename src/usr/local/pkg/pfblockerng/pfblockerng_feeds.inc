@@ -53,13 +53,17 @@ function pfb_feed_catalog_match(array $row, array $feeds): ?array {
 	if (($named = $by_former_id($former)) !== []) {
 		return reset($named);
 	}
-	$bare = static fn(string $url): string => preg_replace('~^https?://~', '', $url);
-	$at = static fn(array $feed): bool => array_filter([$feed['url'], ...$feed['past_urls'] ?? []],
-		static fn(string $known): bool => $bare(pfb_catalog_feed_url($url, $known)) === $bare($known)) !== [];
-	$found = $url === '' ? [] : (array_filter($feeds, static fn(array $feed): bool => $feed['url'] === $url) ?: array_filter($feeds, $at));
+	$found = $url === '' ? [] : (array_filter($feeds, static fn(array $feed): bool => $feed['url'] === $url)
+		?: array_filter($feeds, static fn(array $feed): bool => pfb_feed_at_address($url, $feed)));
 	$named = $found === [] ? $by_former_id($name)
 		: array_filter($found, static fn(array $feed): bool => in_array($name, [$feed['legacy_id'] ?? '', strtolower($feed['header'])], TRUE));
 	return reset($named) ?: reset($found) ?: NULL;
+}
+
+/** Whether $url is an address of the catalog's $feed, of today or a former one; http for https, a key and a login do not count. */
+function pfb_feed_at_address(string $url, array $feed): bool {
+	$bare = static fn(string $url): string => preg_replace('~^https?://~', '', $url);
+	return array_filter([$feed['url'], ...$feed['past_urls'] ?? []], static fn(string $known): bool => $bare(pfb_catalog_feed_url($url, $known)) === $bare($known)) !== [];
 }
 
 /** Whether a stored $row downloads and reads exactly what the catalog's $feed says: a key filled in to its address changes nothing. */
@@ -453,12 +457,16 @@ final class PfbFeedsConversion
 		}
 	}
 
-	/** $row with the ID that its catalog feed has now, if it is one, and with that feed's script where it has none (issue #6138). */
+	/**
+	 * $row with the ID that its catalog feed has now, if it is one, and with that feed's script where it has none (issue #6138). A DNSBL row
+	 * that differs from the feed gets the script too when it is at an address of the feed: Core read the columns of such a list itself.
+	 */
 	private function catalogRow(array $row): array
 	{
 		$feed = pfb_feed_catalog_match($row, $this->catalog);
 		$scripted = ['script_pre' => $feed['script'] ?? ''] + $row;
-		if ($feed !== NULL && ($row['script_pre'] ?? '') === '' && pfb_feed_is_catalogs($scripted, $feed)) {
+		if ($feed !== NULL && ($row['script_pre'] ?? '') === ''
+		    && (pfb_feed_is_catalogs($scripted, $feed) || $this->gtype === 'dnsbl' && pfb_feed_at_address((string) ($row['url'] ?? ''), $feed))) {
 			$row = $scripted;
 		}
 		return ($feed === NULL ? [] : ['catalog_feed' => $feed['id']]) + array_diff_key($row, $feed === NULL ? ['catalog_feed' => ''] : []);

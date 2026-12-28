@@ -328,6 +328,9 @@ func (u *updater) listIssue(l *feedset.List, r feedrun.Result) *apply.Issue {
 		issue.Params = map[string]any{"lines": r.UnreadLines, "skipped": r.SchemeSkipped}
 	case "converter_script_needed":
 		issue.Params = map[string]any{"kind": r.NotPlainText}
+		if r.NeedsScript != "" {
+			issue.Params["script"] = r.NeedsScript
+		}
 	}
 	return issue
 }

@@ -2314,6 +2314,13 @@ makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME g
   its commas, which the extraction turns into line ends in a list. A value on each
   line is text in lines, as Spamhaus serves it, whatever the values hold; so is one flat value on one line, and an empty one.
 
+**A CSV list needs its script** (issue #6138), whatever that setting is, because Core reads no columns. `feedparse.CSVScript` compares the first row of a
+DNSBL download with the four formats that have a shipped pre-script (PhishTank, AlienVault OTX, ET IQRisk, Bambenek). Without a pre-script such a feed fails at
+`parse` with `converter_script_needed`, kind `csv`, and the error names the script. In any other DNSBL list a row of three or more columns
+is a parse error, as Core cannot know which column has the domain; only a row that opens with an address such as `https://` is read, since its path may hold commas.
+The conversion to shared feeds selects the script for a DNSBL feed at an address of the catalog's feed, a former one included (`catalogRow()`), but
+not for one that only shares its name, whose address may be a mirror with plain domains.
+
 Anything in doubt is plain text: a wrong verdict would cost a good list its updates. So JSON cut short is, and XML cut short that has
 neither a declaration nor a document type: the parser then takes the entries it finds in it. So is a page or a document behind more than
 64 KiB of blanks and comments.
