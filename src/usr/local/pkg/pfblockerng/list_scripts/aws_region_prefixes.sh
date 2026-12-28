@@ -31,9 +31,8 @@ alias="${1}"
 prefix="${2}"
 region="${3}"
 
-# issue #714: resolve privileged binaries to absolute paths (override-with-default,
-# matching pfblockerng.sh's naming) instead of bare-name PATH lookup.
-pathjq="${pathjq:-/usr/local/bin/jq}"
+# issue #714: call jq by its absolute path instead of a bare-name PATH lookup.
+pathjq=/usr/local/bin/jq
 
 if [ -z "${alias}" ] || [ ! -f "${alias}" ]; then
 	echo "AWS pre-script: input file not found: ${alias}"

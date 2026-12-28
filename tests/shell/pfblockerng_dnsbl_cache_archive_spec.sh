@@ -364,8 +364,8 @@ listed.example'
 
   # $1: verb; $2: folder. The script itself, as PHP and the boot run it.
   script_status() {
-    env -u PFB_SOURCED pfbchroot="$2" pfbpkgdir="${pfbpkgdir}" pfbowner="$(( $(id -u) + 1 ))" pfbunbound="$(id -u)" \
-      sh "${PFB_PKGDIR}/pfblockerng.sh" dnsbl_cache "$1" >/dev/null 2>&1
+    pfb_sandbox_script "$2" "$(( $(id -u) + 1 ))" 'pfbunbound=unbound' "pfbunbound=$(id -u)" || return
+    env -u PFB_SOURCED sh "${sandbox}/pfblockerng.sh" dnsbl_cache "$1" >/dev/null 2>&1
     echo "status:$?"
     rm -rf "${sandbox}"
   }

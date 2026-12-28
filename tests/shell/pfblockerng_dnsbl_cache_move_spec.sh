@@ -14,6 +14,8 @@ Describe 'pfblockerng.sh dnsbl_cache gives a file its name'
     sandbox="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbmv.XXXXXX")"
     pfbchroot="${sandbox}/chroot"
     pfbpkgdir="${sandbox}/pkg"
+    pfbdb="${sandbox}/db"
+    dnsblarchive="${sandbox}/pfb_dnsbl_cache.tar"
     pfbowner="$(id -u)"
     errorlog="${sandbox}/error.log"
     mkdir -p "${pfbchroot}" "${pfbpkgdir}" "${sandbox}/outside"

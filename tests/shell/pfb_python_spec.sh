@@ -1,6 +1,6 @@
 #shellcheck shell=sh
-# pfb_python.sh resolver/exec contract. The dependency and pkg seams keep every
-# row off-appliance while preserving strict POSIX argument and failure behavior.
+# pfb_python.sh resolver/exec contract. Every row runs a copy of the script whose Python
+# folder and pkg are the test's own, so nothing of the machine it runs on is used.
 
 Describe 'pfb_python.sh'
   setup() {
@@ -8,7 +8,8 @@ Describe 'pfb_python.sh'
     bindir="${work}/bin"
     mkdir -p "${bindir}"
     marker="${work}/args"
-    wrapper="${PFB_PKGDIR}/pfb_python.sh"
+    pkg="${work}/pkg"
+    make_wrapper "${bindir}"
     cat > "${bindir}/python3.11" <<EOF
 #!/bin/sh
 printf '<%s>\n' "\$1" "\$2" "\$3" > "${marker}"
@@ -16,21 +17,27 @@ EOF
     chmod +x "${bindir}/python3.11"
   }
 
+  # $1: the folder of Python
+  make_wrapper() {
+    wrapper="${work}/pfb_python.sh"
+    pfb_script_with "${PFB_PKGDIR}/pfb_python.sh" "${wrapper}" '/usr/local/bin' "$1" '/usr/local/sbin/pkg' "${pkg}"
+  }
+
   cleanup() {
     rm -rf "${work}"
   }
 
   run_print() {
-    PFB_PYTHON_DEPENDENCIES="${deps}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" --print-interpreter
+    PFB_PYTHON_DEPENDENCIES="${deps}" "${wrapper}" --print-interpreter
   }
 
   run_args() {
-    PFB_PYTHON_DEPENDENCIES="${deps}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" "$@"
+    PFB_PYTHON_DEPENDENCIES="${deps}" "${wrapper}" "$@"
   }
 
   run_invalids() {
     for deps in '' '   ' 'python3x' 'python3.11' 'py3' "$(printf 'py311\npython312')"; do
-      if PFB_PYTHON_DEPENDENCIES="${deps}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" --print-interpreter 2>&1; then
+      if PFB_PYTHON_DEPENDENCIES="${deps}" "${wrapper}" --print-interpreter 2>&1; then
         return 1
       fi
     done
@@ -65,7 +72,6 @@ EOF
 
   It 'accepts every current package identity plus legacy devel after unknown names'
     setup
-    pkg="${work}/pkg"
     cat > "${pkg}" <<'EOF'
 #!/bin/sh
 if [ "$2" = '-g' ]; then
@@ -85,8 +91,7 @@ EOF
         pfSense-pkg-pfBlockerNG-nightly \
         PFSENSE-PKG-PFBLOCKERNG-EDGE
       do
-        PFB_PKG_TEST_NAME="${pkg_name}" PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${bindir}" \
-          "${wrapper}" --print-interpreter || return
+        PFB_PKG_TEST_NAME="${pkg_name}" "${wrapper}" --print-interpreter || return
       done
     }
     expected=$(printf '%s\n' "${bindir}/python3.11" "${bindir}/python3.11" "${bindir}/python3.11" \
@@ -99,7 +104,6 @@ EOF
 
   It 'fails clearly for package query, dependency query, and missing package failures'
     setup
-    pkg="${work}/pkg"
     cat > "${pkg}" <<'EOF'
 #!/bin/sh
 case "$PFB_PKG_TEST_MODE:$2" in
@@ -112,7 +116,7 @@ EOF
     chmod +x "${pkg}"
     run_pkg_failures() {
       for mode in names-fail deps-fail none; do
-        if PFB_PKG_TEST_MODE="${mode}" PFB_PKG_BIN="${pkg}" "${wrapper}" --print-interpreter 2>&1; then
+        if PFB_PKG_TEST_MODE="${mode}" "${wrapper}" --print-interpreter 2>&1; then
           return 1
         fi
       done
@@ -127,7 +131,6 @@ EOF
 
   It 'requires a live derived interpreter to be executable'
     setup
-    pkg="${work}/pkg"
     cat > "${pkg}" <<'EOF'
 #!/bin/sh
 if [ "$2" = '-g' ]; then
@@ -139,7 +142,8 @@ EOF
     chmod +x "${pkg}"
     empty_dir="${work}/empty"
     mkdir -p "${empty_dir}"
-    When run env PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${empty_dir}" "${wrapper}" --print-interpreter
+    make_wrapper "${empty_dir}"
+    When run "${wrapper}" --print-interpreter
     The status should be failure
     The stderr should include 'interpreter is not executable'
     cleanup
@@ -149,7 +153,6 @@ EOF
     sed "s|%%PYTHON_SUFFIX%%|${suffix}|g" "${wrapper}" > "${work}/installed.sh"
     chmod +x "${work}/installed.sh"
     wrapper="${work}/installed.sh"
-    pkg="${work}/pkg"
     cat > "${pkg}" <<EOF
 #!/bin/sh
 touch "${work}/pkg-called"
@@ -162,7 +165,7 @@ EOF
     setup
     suffix=311
     install_wrapper
-    When run env PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" --print-interpreter
+    When run "${wrapper}" --print-interpreter
     The status should be success
     The output should equal "${bindir}/python3.11"
     The stderr should equal ''
@@ -174,10 +177,34 @@ EOF
     setup
     suffix=311
     install_wrapper
-    When run env PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" 'a b' '$(touch should-not-run)' '*.txt'
+    When run "${wrapper}" 'a b' '$(touch should-not-run)' '*.txt'
     The status should be success
     The contents of file "${marker}" should equal "$(printf '<a b>\n<$(touch should-not-run)>\n<*.txt>\n')"
     The path "${work}/pkg-called" should not be exist
+    cleanup
+  End
+
+  # What the variables name: a Python and a pkg that say so when they run.
+  other_programs() {
+    mkdir -p "${work}/other"
+    printf '#!/bin/sh\ntouch "%s"\n' "${work}/other-python" > "${work}/other/python3.11"
+    printf '#!/bin/sh\ntouch "%s"\n' "${work}/other-pkg" > "${work}/other/pkg"
+    chmod +x "${work}/other/python3.11" "${work}/other/pkg"
+  }
+
+  It 'uses its own Python folder and pkg when the calling shell has variables for them (#6237)'
+    setup
+    other_programs
+    cat > "${pkg}" <<'EOF'
+#!/bin/sh
+if [ "$2" = '-g' ]; then echo 'pfSense-pkg-pfBlockerNG'; else echo 'python311'; fi
+EOF
+    chmod +x "${pkg}"
+    When run env PFB_PYTHON_DIR="${work}/other" PFB_PKG_BIN="${work}/other/pkg" "${wrapper}" one two three
+    The status should be success
+    The contents of file "${marker}" should equal "$(printf '<one>\n<two>\n<three>\n')"
+    The path "${work}/other-python" should not be exist
+    The path "${work}/other-pkg" should not be exist
     cleanup
   End
 
@@ -196,7 +223,7 @@ EOF
     setup
     suffix=broken
     install_wrapper
-    When run env PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" --print-interpreter
+    When run "${wrapper}" --print-interpreter
     The status should equal 127
     The stderr should include 'expected exactly one pyNN/pythonNN dependency'
     The path "${work}/pkg-called" should not be exist
@@ -207,7 +234,7 @@ EOF
     setup
     suffix=312
     install_wrapper
-    When run env PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" --print-interpreter
+    When run "${wrapper}" --print-interpreter
     The status should equal 127
     The output should equal ''
     The stderr should include "interpreter is not executable (expected ${bindir}/python3.12)"
@@ -219,7 +246,7 @@ EOF
     setup
     suffix=312
     install_wrapper
-    When run env PFB_PKG_BIN="${pkg}" PFB_PYTHON_DIR="${bindir}" "${wrapper}" 'a b'
+    When run "${wrapper}" 'a b'
     The status should equal 127
     The output should equal ''
     The stderr should include "interpreter is not executable (expected ${bindir}/python3.12)"

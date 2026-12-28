@@ -73,7 +73,7 @@ esac
 out=/results/$label
 mkdir -p "$out"
 export RACE_DIR=/sandbox/state ORACLE_REPO=/repo CORE_DIR=/core CORE_LABEL=${CORE_LABEL:-master}
-export PFB_PYTHON_DEPENDENCIES=py313 PFB_PYTHON_DIR=/opt/pybin PYTHONDONTWRITEBYTECODE=1
+export PFB_PYTHON_DEPENDENCIES=py313 PYTHONDONTWRITEBYTECODE=1
 fail=0
 note() { printf '%s\n' "$*" | tee -a "$out/summary.txt"; }
 check() { # description, command...
