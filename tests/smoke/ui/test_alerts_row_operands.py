@@ -155,19 +155,23 @@ def test_padlock_unlocks_the_name_asked_that_another_name_blocks(
     zone = helpers.unique_domain("uiopzone")
     alias = helpers.unique_domain("uiopalias")
     asked, other, feed = f"ads.{zone}", f"other.{zone}", "uioppadlockfeed"
-    stub_dns.register_cname(alias, f"cdn.{zone}")
     feed_path = helpers.write_local_feed(vm, "ui_operand_zone.txt", helpers.abp_feed(f"||{zone}^"))
     spec = helpers.DnsblCase(aliasname="uiopzone", feed_url=feed_path, header=feed, cname_validation=True)
 
-    helpers.set_dnsbl_enabled(vm, True)
-    helpers.inject(vm, spec)
-    helpers.use_system_dns_upstream(vm)
-    helpers.reload(vm, "update")
+    def post(action: str, domain: str, dnsbl_type: str) -> None:
+        resp = _post_action(webui, {"dnsbl_remove": action, "domain": domain, "dnsbl_type": dnsbl_type})
+        assert not looks_like_login_page(resp.text), f"{action} POST returned the login form (session lost)"
+
     try:
+        stub_dns.register_cname(alias, f"cdn.{zone}")
+        helpers.set_dnsbl_enabled(vm, True)
+        helpers.inject(vm, spec)
+        helpers.use_system_dns_upstream(vm)
+        helpers.reload(vm, "update")
         helpers.set_dnsbl_unlocks(vm, {zone: "TLD"})
         panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
         assert f'id="DNSBL_LCK|{zone}|TLD"' in panel, f"the panel does not offer to end the unlock of {zone}: {panel!r}"
-        _post_action(webui, {"dnsbl_remove": "lock", "domain": zone, "dnsbl_type": "TLD"})
+        post("lock", zone, "TLD")
         assert helpers.dnsbl_unlocks(vm) == {}, "the unlock of the wildcard's domain was not ended"
 
         for name in (asked, alias):
@@ -181,7 +185,7 @@ def test_padlock_unlocks_the_name_asked_that_another_name_blocks(
             icon, domain, dnsbl_type = _padlock(webui, name, feed)
             assert (icon, dnsbl_type) == ("DNSBL_ULCK", block_type), f"the padlock of {name}: {icon} {dnsbl_type}"
 
-            _post_action(webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": dnsbl_type})
+            post("unlock", domain, dnsbl_type)
             assert helpers.dnsbl_unlocks(vm) == {name: block_type}, "Core must hold the unlock of the name asked alone"
             helpers.dns_probe_until(vm, name, lambda answer: helpers.resolves_to(answer, STUB_DNS_A))
             still = helpers.dns_probe(vm, other, "A")
@@ -190,12 +194,13 @@ def test_padlock_unlocks_the_name_asked_that_another_name_blocks(
             panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
             assert f'id="DNSBLWT|add|{name}|{block_type}"' in panel, f"the panel's + is not the whitelist's: {panel!r}"
 
-            _post_action(webui, {"dnsbl_remove": "lock", "domain": name, "dnsbl_type": block_type})
+            post("lock", name, block_type)
             assert helpers.dnsbl_unlocks(vm) == {}, f"Lock did not end the unlock of {name}"
             helpers.dns_probe_until(vm, name, helpers.is_null_ip)
             assert _padlock(webui, name, feed) == ("DNSBL_ULCK", name, block_type)
     finally:
         stub_dns.clear_cname()
+        helpers.set_dnsbl_unlocks(vm, {})
         helpers.reset(vm)
 
 

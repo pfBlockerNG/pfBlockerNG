@@ -2593,7 +2593,7 @@ function convert_dnsbl_log($mode, $fields) {
 					. '" title="Unlock Domain: [ ' . $h_asked . '] from DNSBL?' . $tnote . '" ></i>';
 		}
 	} else {
-		if ($isWhitelist_found || isset($dnsbl_unlock[$asked]['lock'])) {	// a policy's row has the lock alone
+		if (isset($dnsbl_unlock[$asked]['lock'])) {
 			$s_txt = "{$allowed}Domain:&emsp;[ {$h_asked} ]\n\n"
 				. "End its temporary lock by selecting the Lock Icon!";
 

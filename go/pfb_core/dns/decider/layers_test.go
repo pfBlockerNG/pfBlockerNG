@@ -604,7 +604,7 @@ func TestTemporaryUnlocksAndLocksReachThePolicies(t *testing.T) {
 
 // Issue #6271: the Alerts page unlocks and relocks the name that the client asked for. That lifts, or puts back, its block also where a
 // wildcard above the name or a CNAME target is what is listed, of Baseline and of a policy. An unlock reaches the name and its www., a lock
-// the name and every name below it; no other name changes.
+// the name and every name below it; no other name changes. The locks here are of Baseline's Whitelist; for a policy's, see the test above.
 func TestAnUnlockOrALockOfTheNameAskedReachesNoOther(t *testing.T) {
 	b := baseline("tracker.example", "||wild.example^")
 	b.dns["cnameValidation"] = true

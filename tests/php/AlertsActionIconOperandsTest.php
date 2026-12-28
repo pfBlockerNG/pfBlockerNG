@@ -134,8 +134,14 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$this->assertSame([[self::NAME, 'python']], self::iconOperands($html, 'DNSBL_RELCK'), $html);
 		$this->assertSame([['delete_domain', self::NAME]], self::iconOperands($html, 'DNSBLWT'), $html);
 
-		$GLOBALS['dnsbl_unlock'] = [self::NAME => 'python'];
+		$GLOBALS['dnsbl_unlock'] = [self::NAME => ['type' => 'python', 'expires' => time() + 600, 'lock' => TRUE]];
 		$this->assertSame([[self::NAME, 'python']], self::iconOperands(self::renderDnsblRow(self::NAME), 'DNSBL_REULCK'));
+
+		// whitelisted while its unlock still runs: that is no lock
+		$GLOBALS['dnsbl_unlock'] = [self::NAME => ['type' => 'python', 'expires' => time() + 600]];
+		$html = self::renderDnsblRow(self::NAME);
+		$this->assertSame([[self::NAME, 'python']], self::iconOperands($html, 'DNSBL_LCK'), $html);
+		$this->assertStringNotContainsString('End its temporary lock', $html);
 	}
 
 	/**
@@ -205,9 +211,12 @@ final class AlertsActionIconOperandsTest extends TestCase
 
 	public function testPercentInANameSurvivesTheRoundTrip(): void
 	{
-		$literal = 'a%7Cb.example';
+		$literal = 'a%7Cb.example'; // the padlock has it in lower case, where even an unescaped one is no separator; the "+" has it as logged
 
-		$this->assertSame([[strtolower($literal), 'python']], self::iconOperands(self::renderDnsblRow($literal), 'DNSBL_ULCK'),
+		$html = self::renderDnsblRow($literal);
+		$this->assertSame([[strtolower($literal), 'python']], self::iconOperands($html, 'DNSBL_ULCK'), $html);
+		$this->assertStringContainsString('id="DNSBL_ULCK|a%257cb.example|', $html);
+		$this->assertSame([['add', $literal, 'FeedA']], self::iconOperands($html, 'DNSBLWT'),
 			'a literal %7C in a logged name must come back as text, never as a separator');
 	}
 
