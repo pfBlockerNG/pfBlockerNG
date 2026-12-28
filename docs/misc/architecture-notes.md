@@ -331,7 +331,7 @@ atomically, so no query sees a torn read and none is dropped. A bad or partial b
 serving. The swap is RAM-gated (`pfb_unbound_reload_ram_*.go`): a build that does not fit keeps the old generation and
 retries. The decision cache is cleared on a swap; blocks are never cached, so block-to-allow takes effect at once.
 
-On the Outpost, a data-only apply while pfB-DNS hosts the module and runs, with no Resolver config change staged, does
+On the Outpost, a data-only apply while pfB-DNS hosts the module and runs, with no new `unbound.conf` made live, does
 nothing but record the apply: `pfb_reload_unbound()` logs `pfB-DNS takes the data from Core` and returns (issue #3977).
 There is no reload sentinel, no applied-generation marker and no wait. Still restarted: an `unbound.conf`, mode or
 Resolver change, a host that is down, and a degraded `dnsbl` that a swap cannot end (`pfb_dns_proxy_dnsbl_restart_wanted()`,

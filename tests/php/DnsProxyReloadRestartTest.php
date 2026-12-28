@@ -24,6 +24,7 @@ use PHPUnit\Framework\TestCase;
  * start attempts had happened and whether the proxy's rc script had been (re)generated.
  */
 #[CoversFunction('pfb_reload_unbound')]
+#[CoversFunction('pfb_update_unbound')]
 final class DnsProxyReloadRestartTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
@@ -225,22 +226,41 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame($before, $this->startAttempts());
 	}
 
-	public function testADataUpdateWithAPatchOfUnboundConfStagedRestarts(): void
+	/** @return array<string,array{bool,bool,bool}> a patch of unbound.conf is staged, its backup can be made, and whether Unbound restarts */
+	public static function stagedPatches(): array
 	{
-		// Given a data update that could take the fast path, but for a patch of unbound.conf that is still to go live
+		return [
+			'a patch that goes live: Unbound restarts from it' => [TRUE, TRUE, TRUE],
+			'no patch: pfB-DNS takes the data from Core' => [FALSE, TRUE, FALSE],
+			'a patch that could not go live: the conf Unbound runs from is unchanged' => [TRUE, FALSE, FALSE],
+		];
+	}
+
+	/** Issue #6236: the Update makes its patch live before it decides on the restart, so a patch must still be known to it then. */
+	#[DataProvider('stagedPatches')]
+	public function testAnUpdateRestartsUnboundOnlyForAPatchOfUnboundConfThatWentLive(bool $patch, bool $backup, bool $restarts): void
+	{
+		// Given an Update that could take the data fast path, but for its patch of unbound.conf
 		$this->setProxyMode();
 		$this->seedSwapFixture();
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
 		pfb_test_core_hosts_dns(TRUE);
-		@mkdir("{$this->dir}/pfb");
-		file_put_contents("{$this->dir}/pfb/unbound.tmp", "server:\n");
+		mkdir("{$this->dir}/pfb");
+		if ($patch) {
+			file_put_contents("{$this->dir}/pfb/unbound.tmp", "server:\n");
+		}
+		if (!$backup) {
+			mkdir("{$this->dir}/pfb/unbound.bk"); // the copy cannot take this name
+		}
 		$seen = [];
 		$this->observeServiceCalls($seen);
 		$before = $this->startAttempts();
 
-		pfb_reload_unbound('enabled', FALSE, TRUE);
+		// When the Update reaches Unbound
+		pfb_update_unbound('enabled', $patch, FALSE);
 
-		$this->assertGreaterThan($before, $this->startAttempts(), 'Unbound starts again, from the patched conf');
+		// Then
+		$this->assertSame($restarts, $this->startAttempts() > $before);
 	}
 
 	public function testAnUpdateThatRestartsUnboundLogsNoMountsAndNeverCallsDnsblPython(): void
