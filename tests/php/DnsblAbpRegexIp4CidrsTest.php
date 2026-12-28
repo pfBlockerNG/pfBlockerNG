@@ -70,7 +70,7 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 	/**
 	 * Run the extracted ABP region over one (already scrubbed) feed line.
 	 *
-	 * @return array{rows: list<array{0: string, 1: string}>, ip4: list<string>, ip6: list<string>, ipcount: int, updateip: mixed, warnings: list<string>, budget: int, log: string}
+	 * @return array{rows: list<array{0: string, 1: string}>, ip4: list<string>, ip6: list<string>, ipcount: int, warnings: list<string>, budget: int, log: string}
 	 */
 	private function runRegion(string $feedLine, bool $custom = TRUE, PfbToggle $supp = PfbToggle::Off,
 		string $dnsblIp = 'Deny_Both', int $budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS): array
@@ -116,7 +116,6 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 			'ip4'      => $domain_data_ip,
 			'ip6'      => $domain_data_ip6,
 			'ipcount'  => $ipcount,
-			'updateip' => $pfb['updateip'] ?? FALSE,
 			'warnings' => $warnings,
 			'budget'   => $abp_regex_budget,
 			'log'      => (string) file_get_contents($this->mainLog),
@@ -537,7 +536,6 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 		$this->assertSame([], $out['ip6']);
 		$this->assertSame($expected, $out['ip4']);
 		$this->assertSame(count($expected), $out['ipcount']);
-		$this->assertSame($expected !== [], $out['updateip'] === TRUE);
 		// Staged exactly as with DNSBL IP disabled (today's behaviour): the new step never drops or edits a line.
 		$this->assertSame($this->runRegion($line, $custom, $supp, 'Disabled')['rows'], $out['rows']);
 		if ($cidrs !== []) {
@@ -549,7 +547,7 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 	{
 		$line = '/^5\.8\.4[4-7]\.\d{1,3}$/';
 		$out = $this->runRegion($line, dnsblIp: 'Disabled');
-		$this->assertSame([[], [], 0, FALSE], [$out['ip4'], $out['ip6'], $out['ipcount'], $out['updateip']]);
+		$this->assertSame([[], [], 0], [$out['ip4'], $out['ip6'], $out['ipcount']]);
 		$this->assertSame([['a', $line]], $out['rows']);
 	}
 
@@ -638,7 +636,7 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 		$GLOBALS['pfb_test_abp_regex_fault'] = new RuntimeException('x');
 		$out = $this->runRegion($line);
 		$this->assertSame([], $out['warnings']);
-		$this->assertSame([[], 0, FALSE, [['a', $line]]], [$out['ip4'], $out['ipcount'], $out['updateip'], $out['rows']]);
+		$this->assertSame([[], 0, [['a', $line]]], [$out['ip4'], $out['ipcount'], $out['rows']]);
 		$lines = $this->logLines();
 		$this->assertCount(1, $lines);
 		$this->assertStringContainsString('testfeed', $lines[0]);

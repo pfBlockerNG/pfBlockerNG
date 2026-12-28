@@ -3513,15 +3513,85 @@ function pfb_dnsbl_loaded_fingerprint(array $paths, bool $links = FALSE): string
    extracted from the DNSBL feeds). Rebuilding + re-filtering it on every IP update is wasteful when
    no source .ip changed. Decide via a content fingerprint of the .ip source set (ADR-42 style --
    mtime-agnostic, since a .ip file may be rewritten with identical content): rebuild iff the output
-   is missing, the stored fingerprint is missing, or the current fingerprint differs. Returns
+   is missing, the stored fingerprint (first line of $fp_path) is missing, or the current one differs. Returns
    [bool $rebuild, string $fp_now]; the caller persists $fp_now beside the output on a rebuild.
    Pure (read-only fs on the given paths). */
 function pfb_dnsblip_rebuild_check(string $output, array $ip_files, string $fp_path): array {
 	$fp_now  = pfb_dnsbl_loaded_fingerprint($ip_files, TRUE);	// pfb_dnsbl_concat_files() reads through links too
 	$rebuild = !is_file($output)
 		|| !is_file($fp_path)
-		|| trim((string) @file_get_contents($fp_path)) !== $fp_now;
+		|| explode("\n", trim((string) @file_get_contents($fp_path)))[0] !== $fp_now;
 	return array($rebuild, $fp_now);
+}
+
+// Collect the addresses of the DNSBL feeds into DNSBLIP$vtype.txt (issues #653, #4100, #4109). $permit: each configured
+// Header => TRUE when only Permit rows use it, whose addresses are left out; NULL: this pass read no DNSBL row, so it knows
+// neither. The .fp file holds the fingerprint, then the Headers the addresses came from; '-' stands for a fingerprint while
+// addresses are kept for a feed. '*<time>': since then the Headers are not known (no collected file, as after a start with
+// /var on a RAM disk); for one day any feed without a list may have given an address.
+function pfb_dnsblip_collect(string $vtype, ?array $permit): void {
+	global $pfb;
+	$out	= "{$pfb['dbdir']}/DNSBLIP{$vtype}.txt";
+	$have	= is_file($out);
+	if ($permit === NULL && $have) {
+		return;
+	}
+	$ph	= ($vtype === '_v6' ? '::' : '') . $pfb['ip_ph'];
+	$rows	= static fn(string $file): array => array_values(array_unique(
+		array_diff(@file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array(), array($ph))));
+	$record	= trim((string) @file_get_contents("{$out}.fp"));
+	$from	= $have ? array_slice(explode("\n", $record), 1) : array('*' . time());
+	$since	= preg_grep('/^\*/', $from);
+	$from	= array_diff($from, $since);
+	if ($since && abs(time() - (int) substr(reset($since), 1)) >= 86400) {
+		$since = array();
+	}
+
+	$files = array();
+	$lost = $permit === NULL;
+	foreach ($permit === NULL ? array() : (glob("{$pfb['dnsdir']}/*{$vtype}.ip") ?: array()) as $file) {
+		if (empty($permit[basename($file, "{$vtype}.ip")])) {
+			$files[basename($file, "{$vtype}.ip")] = $file;
+		}
+	}
+	foreach ($permit ?? array() as $header => $only) {
+		if (!$only && !file_exists("{$pfb['dnsdir']}/{$header}.txt") && ($since || in_array((string) $header, $from, TRUE))) {
+			$lost = TRUE;
+		}
+	}
+
+	// A feed whose addresses are in use has no list now: nothing leaves until a pass has the lists of all such feeds.
+	// Without a collected file, the alias file (restored at boot) holds what is in use.
+	$kept = $lost ? $rows($have ? $out : "{$pfb['aliasdir']}/pfB_DNSBLIP{$vtype}.txt") : array();
+	if ($kept) {
+		$now = array_values(array_unique(array_merge($kept, ...array_map($rows, array_values($files)))));
+		$new = implode("\n", array_unique(array_merge(array('-'), $since, $from, array_keys($files))));
+		if (!$have || $now !== $kept) {
+			$data = implode("\n", $now) . "\n";
+			$built = pfb_dnsbl_concat_write_ok(@file_put_contents("{$out}.new", $data, LOCK_EX), $data) && @rename("{$out}.new", $out);
+			pfb_dnsblip_finalize($out, $new, $built, $pfb['ip_cache'], $pfb['dnsbl_ip'], $vtype);
+		} elseif ($new !== $record) {
+			@file_put_contents("{$out}.fp", $new, LOCK_EX);
+		}
+		return;
+	}
+
+	list($rebuild, $fp) = pfb_dnsblip_rebuild_check($out, array_values($files), "{$out}.fp");
+	$new = implode("\n", array_merge(array($permit === NULL ? '-' : $fp), array_keys($files)));
+	if ($rebuild) {
+		$built = $files ? pfb_dnsbl_concat_files($out, array_values($files))
+			: @file_put_contents($out, "{$ph}\n", LOCK_EX) !== FALSE;	// the empty placeholder IP
+		pfb_dnsblip_finalize($out, $new, $built, $pfb['ip_cache'], $pfb['dnsbl_ip'], $vtype);
+		return;
+	}
+	if ($new !== $record) {
+		@file_put_contents("{$out}.fp", $new, LOCK_EX);
+	}
+	// Before issue #4100, Suppression kept the last list when no address was left. Without that list this pass makes a new one.
+	$list = pfb_dnsblip_action_folder($pfb['dnsbl_ip']) . "/DNSBLIP{$vtype}.txt";
+	if (!$files && array_diff($rows($list), $rows($out))) {
+		@unlink($list);
+	}
 }
 
 // Resolve the working folder a DNSBLIP feed lands in from its configured action
@@ -17668,7 +17738,7 @@ function pfb_dnsbl_hash_line_classify(string $line): array {
 // collected as its IPv4 range, any other v6 CIDR is sanitized, and a bare v6 stays raw.
 // $guard_value is the family-check target (equal to
 // $candidate_value at two sites; a distinct CSV column at the pon-feed CSV site).
-// $pfb['updateip']/$ipcount and any 'continue' differ per call site and stay there;
+// $ipcount and any 'continue' differ per call site and stay there;
 // this returns TRUE iff an IP was appended.
 function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value, bool $custom, array &$domain_data_ip, array &$domain_data_ip6, int $cap = PFB_DNSBL_IP_MAX_ROWS): bool {
 	if (pfb_dnsbl_ip_rows_over_cap($domain_data_ip, $domain_data_ip6, $cap)) {

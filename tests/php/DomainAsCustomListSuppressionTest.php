@@ -50,7 +50,7 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 			throw new RuntimeException('test bootstrap: the download loop parse config not found');
 		}
 		// The block that replaces a list whose parsed entries were all dropped, up to its closing brace.
-		if (!preg_match('/\n(\t+)(if \(empty\(\$ip_data\) && \$ip_suppressed.*?\n\1\})/s', $raw, $dropped)) {
+		if (!preg_match('/\n(\t+)(if \(empty\(\$ip_data\) && \(?\$ip_suppressed.*?\n\1\})/s', $raw, $dropped)) {
 			throw new RuntimeException('test bootstrap: the download loop "every entry dropped" block not found');
 		}
 		eval(
