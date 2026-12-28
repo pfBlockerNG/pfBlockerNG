@@ -502,9 +502,7 @@ func bldResultDiff(got *buildResult, want *bldWant) string {
 	}
 	wantImportant := want.ImportantRules // Python has it false for a zone of the user's too (issue #6264)
 	for _, entry := range want.ZoneDB {
-		for low := &entry; low != nil; low = low.Fallback {
-			wantImportant = wantImportant || low.Band.band() == PRIO_USER_BLOCK
-		}
+		wantImportant = wantImportant || entry.Band.band() == PRIO_USER_BLOCK
 	}
 	if got.importantRules != wantImportant {
 		add("important_rules = %v, want %v", got.importantRules, wantImportant)
