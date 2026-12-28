@@ -3,13 +3,16 @@ package update
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
@@ -206,5 +209,39 @@ func TestDamagedSettingsOfSharedDNSBLFeedsAreRefused(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(s.FeedDir, "id-a.parsed.ndjson")); err != nil {
 			t.Errorf("%s: %v, want the files of A kept", name, err)
 		}
+	}
+}
+
+// Scenario: Custom Sources of regular expressions and TLDs (issue #6162)
+// GIVEN one of each in a group that denies, the first also in one that permits
+// WHEN the set is built THEN the manifest and the snapshot have each with its content.
+func TestTheContentOfASourceReachesTheManifestAndTheSnapshot(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	s.Snapshot = filepath.Join(s.ListDir, "dnsbl.snapshot")
+	staged(t, s, "id-r", `000001 ^ads\. # Ads`)
+	staged(t, s, "id-t", "xyz")
+	of := func(id, name, content string) map[string]any {
+		f := typedFeed(id, name, "")
+		f["content"] = content
+		return f
+	}
+	dns, policy := coretest.Settings()
+	settings := sharedDNSBL([]any{of("id-r", "Patterns", "regex"), of("id-t", "TLDs", "tlds")}, []any{
+		uses("Block", "unbound", "", entryOf("feed", "id-r", "deny"), entryOf("feed", "id-t", "deny")),
+		uses("Allow", "unbound", "", entryOf("feed", "id-r", "permit"))}, nil)
+	settings["dns"], settings["policy/dnsbl"] = dns, policy
+	maps.Copy(policy, dnsblPolicy(nil))
+	dns["pfbDnsEnabled"] = true
+	out := buildDNSBL(t, s, DNSBLInput{Settings: settings})
+	var got []string
+	for _, f := range manifest(t, s.Store)["feed"] {
+		got = append(got, fmt.Sprint(f["feed"], " ", f["mode"], " ", f["content"]))
+	}
+	if want := []string{"Patterns deny regex", "TLDs deny tlds", "Patterns permit regex"}; !slices.Equal(got, want) {
+		t.Errorf("the manifest has %q, want %q", got, want)
+	}
+	if len(out.Issues) != 0 || out.DNSBL.Regexes == nil || *out.DNSBL.Regexes != 2 {
+		t.Errorf("issues %+v, regexes %v; want none and 2: the pattern blocks and permits", out.Issues, out.DNSBL.Regexes)
 	}
 }

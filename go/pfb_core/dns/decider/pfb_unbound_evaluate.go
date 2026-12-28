@@ -562,12 +562,11 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
 				isFound = true
 				feed = name
-				group = "DNSBL_Regex"
+				logType, group = rule.report(cfg.builtinLogFlag)
 				blockBand = rule.band
 				groupOwner = rule.groupOwner
 				groupOrigin = rule.groupOrigin
 				bEval = qName
-				logType = cfg.builtinLogFlag // issue #3291
 				break
 			}
 		}
@@ -606,10 +605,9 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 				blockBand = scanBand
 				if scanMeta.kind == "regex" {
 					feed = scanMeta.key
-					group = "DNSBL_Regex"
+					logType, group = scanMeta.regex.report(cfg.builtinLogFlag)
 					groupOwner = scanMeta.regex.groupOwner
 					groupOrigin = scanMeta.regex.groupOrigin
-					logType = cfg.builtinLogFlag // issue #3291
 					bType = "Python"
 					bEval = qName
 				} else {

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 )
@@ -31,7 +32,8 @@ type Line struct {
 
 var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 
-// Read is every line of text but the blank ones and the comments, for a source of the type kind (ipv4, ipv6 or dnsbl).
+// Read is every line of text but the blank ones and the comments, for a source of the type kind (ipv4, ipv6 or dnsbl), or of the content that a
+// DNSBL source has instead of domains: tlds or regex. A line of the last is told with its description, and whether RE2 takes it is not told here.
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
@@ -46,18 +48,25 @@ func Read(text, kind string) []Line {
 	for raw := range strings.SplitSeq(text, "\n") {
 		number++
 		value, _, _ := strings.Cut(raw, "#")
-		if kind == "dnsbl" { // a # may be a part of a rule: the parser decides
+		if kind == "dnsbl" || kind == "regex" { // a # may be a part of a rule: the parser decides
 			value = raw
 		}
 		if value = strings.TrimSpace(value); value == "" || strings.HasPrefix(value, "#") {
 			continue
 		}
 		l := Line{Number: number, Value: value}
-		if kind == "dnsbl" {
+		switch kind {
+		case "regex":
+			if !strings.ContainsFunc(value, func(r rune) bool { return unicode.Is(unicode.C, r) }) {
+				l.Kind = Rule
+			}
+		case "tlds":
+			l.Kind, l.Value = tldLine(value)
+		case "dnsbl":
 			if !(adblock.ABPFeed && value[0] == '.') && len(feedparse.NewDNSBLParser(plain).Line(value+"\n").Rows) > 0 || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
 				l.Kind = Rule
 			}
-		} else {
+		default:
 			l.Kind, l.Value = ipLine(value, kind == "ipv6")
 		}
 		out = append(out, l)
@@ -67,7 +76,22 @@ func Read(text, kind string) []Line {
 
 // HasNames reports whether the text of a source of the type kind has a domain name to look up.
 func HasNames(text, kind string) bool {
-	return kind != "dnsbl" && slices.ContainsFunc(Read(text, kind), func(l Line) bool { return l.Kind == Name })
+	return (kind == "ipv4" || kind == "ipv6") && slices.ContainsFunc(Read(text, kind), func(l Line) bool { return l.Kind == Name })
+}
+
+// tldLine is a TLD as names end in it: any suffix, on the Public Suffix List or not.
+func tldLine(value string) (Kind, string) {
+	name, ok := feedparse.IDNToASCII(strings.Trim(value, "."))
+	if !ok || !feedparse.DomainOK("x."+name) || numericEnd(name) {
+		return Invalid, value
+	}
+	return Rule, name
+}
+
+// numericEnd reports whether the last label of name is a number, as that of an IPv4 address is and that of no domain.
+func numericEnd(name string) bool {
+	last := name[strings.LastIndexByte(name, '.')+1:]
+	return strings.Trim(last, "0123456789") == "" && last != ""
 }
 
 func ipLine(value string, ipv6 bool) (Kind, string) {
@@ -81,8 +105,7 @@ func ipLine(value string, ipv6 bool) (Kind, string) {
 		return ASNumber, value
 	}
 	name, ok := feedparse.IDNToASCII(value)
-	last := name[strings.LastIndexByte(name, '.')+1:]
-	if !ok || strings.HasPrefix(name, ".") || !feedparse.DomainOK(name) || strings.Trim(last, "0123456789") == "" && last != "" {
+	if !ok || strings.HasPrefix(name, ".") || !feedparse.DomainOK(name) || numericEnd(name) {
 		return Invalid, value
 	}
 	return Name, name

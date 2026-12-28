@@ -248,6 +248,42 @@ final class FeedPagesTest extends TestCase
 		$this->assertEquals([['id' => $saved['id'], 'name' => 'New', 'text' => base64_encode('ads.example'), 'state' => 'Enabled']], self::stored('dnsbl'), 'nothing to look up, so no frequency');
 	}
 
+	/** Issue #6162: a DNSBL source is a list of domains, of regular expressions or of TLDs; the cell is there for the last two alone. */
+	public function testACustomSourceOfAnotherContent(): void
+	{
+		foreach (['regex', 'tlds'] as $content) {
+			self::store([], [], 'dnsbl');
+			$text = $content === 'regex' ? "^ads[0-9]+\\. # Ads\n  a\\#b" : 'xyz # spam';
+			$saved = pfb_feed_save(self::post(['new' => 'typed', 'text' => $text, 'contentkind' => $content]), 'dnsbl');
+			$this->assertSame([], $saved['errors']);
+			$this->assertEquals([['id' => $saved['id'], 'name' => 'New', 'text' => base64_encode($text), 'content' => $content, 'state' => 'Enabled']], self::stored('dnsbl'));
+			$page = self::page('feed_edit', ['type' => 'dnsbl', 'id' => $saved['id']]);
+			$this->assertSame($content, $page->querySelector('[name=contentkind] option[selected]')->getAttribute('value'));
+
+			foreach (['domains', 'other', ['regex'], NULL] as $posted) {
+				$this->assertSame([], pfb_feed_save(self::post(['id' => $saved['id'], 'text' => 'ads.example', 'contentkind' => $posted]), 'dnsbl')['errors']);
+				$this->assertArrayNotHasKey('content', self::stored('dnsbl')[0]);
+			}
+		}
+		pfb_feed_save(self::post(['new' => 'typed', 'text' => '192.0.2.1', 'contentkind' => 'regex']), 'ipv4');
+		$this->assertArrayNotHasKey('content', self::stored()[0], 'an IP source is a list of addresses');
+		$this->assertNull(self::page('feed_edit', ['type' => 'ipv4', 'new' => PFB_FEED_TYPED])->querySelector('[name=contentkind]'));
+		$this->assertNull(self::page('feed_edit', ['type' => 'dnsbl'])->querySelector('[name=contentkind]'), 'nor has a download one');
+	}
+
+	/** What Core says of a line is told in words of the kind of content that the user chose. */
+	public function testCoreRefusesALineOfAnotherContent(): void
+	{
+		$fault = static fn(string $code, array $params): array => ['field' => 'changes.feeds/dnsbl.feeds[0].text', 'message' => 'm', 'code' => $code, 'params' => $params];
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
+			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_regex', ['line' => 3, 'detail' => 'missing closing )']), $fault('typed_regex_too_long', ['line' => 4, 'max' => 200])]]], 'error' => NULL];
+		$errors = static fn(string $content): array => pfb_feed_save(self::post(['new' => 'typed', 'text' => 'x', 'contentkind' => $content]), 'dnsbl')['errors'];
+		$rest = ['New: line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: line 4 is longer than 200 characters. Limit regex length to 200 characters on DNS > DNSBL refuses it.'];
+		$this->assertSame(['New: line 2: a/b is no domain name and no rule that DNSBL can use.', ...$rest], $errors('domains'));
+		$this->assertSame(['New: line 2: a/b is no top-level domain.', ...$rest], $errors('tlds'));
+		$this->assertSame(['New: line 2: a/b has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
+	}
+
 	/** What the form says of the source of a catalog feed is not the user's to change. */
 	public function testACatalogFeedKeepsTheCatalogsSource(): void
 	{
@@ -927,6 +963,15 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['xn--bcher-kva.example' => "xn--bcher-kva.example\r\n"]],
 			'options' => ['DNSBL_D:Typed', 'DNSBL_D:+']], pfb_custom_sources('dnsbl'), 'as the logs have a name');
 		$this->assertSame(['options' => []], pfb_custom_sources('ipv6'));
+
+		foreach (['regex', 'tlds'] as $content) {	// issue #6162: a domain is no line of such a source
+			$text = "bad.example\r\n";
+			self::store([self::typed($text, ['content' => $content])], ['D' => [self::use(self::TYPED, ['action' => 'Deny'])]], 'dnsbl');
+			$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [], 'data' => []], 'options' => ['DNSBL_D:+']], pfb_custom_sources('dnsbl'));
+			$this->assertSame([], pfb_custom_source_remove('dnsbl', 0, ['bad.example']));
+			$this->assertSame('D_custom', pfb_custom_source_add('dnsbl', 0, '', 'one.example'));
+			$this->assertSame([$text, "one.example\r\n"], array_map(static fn(array $f): string => base64_decode($f['text']), self::stored('dnsbl')));
+		}
 	}
 
 	/** What the user typed stays as it is: only the line of the entry comes or goes. */
@@ -1201,6 +1246,8 @@ final class FeedPagesTest extends TestCase
 
 		$typed = self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED]));
 		$this->assertStringContainsString('Start a line with a dot to include all subdomains: .example.com. To block, this does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked.', $typed);
+		$this->assertStringContainsString('Enter one top-level domain per line, for example xyz. Every domain that ends in it is included, also when it is in the Public Suffix List, such as co.uk.', $typed);
+		$this->assertStringContainsString('Enter one regular expression per line, in RE2 syntax.', $typed);
 
 		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
 		$group = self::text($page);

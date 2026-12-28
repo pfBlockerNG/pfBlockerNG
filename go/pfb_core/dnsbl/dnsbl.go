@@ -55,6 +55,7 @@ type Feed struct {
 	Provenance string   // "user" for a Custom_List; anything else is "feed"
 	Mode       string   // "permit" for a permit feed; anything else is "deny"
 	Top1m      bool     // the group's "TOP1M Whitelist" box
+	Content    string   // of a Custom Source: "regex" or "tlds"; "" for domains and rules
 	Rows       []string // domains and ABP rules, in any order; Publish filters and sorts them in place
 }
 
@@ -430,8 +431,9 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 			Provenance string `json:"provenance"`
 			Mode       string `json:"mode"`
 			Top1m      bool   `json:"top1m"`
+			Content    string `json:"content,omitempty"`
 			memberRow
-		}{"feed", i + 1, f.Name, f.Group, f.LogFlag, provenance, mode, f.Top1m, member(byName[f.Name])})
+		}{"feed", i + 1, f.Name, f.Group, f.LogFlag, provenance, mode, f.Top1m, f.Content, member(byName[f.Name])})
 	}
 	for _, b := range bodies {
 		if !strings.HasPrefix(b.id, FeedPrefix) {

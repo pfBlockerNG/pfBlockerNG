@@ -750,6 +750,8 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `typed_as_number` | `line` (number), `value` (string) | `line {line} is an AS number, which is an entry of its own in a group: "{value}"` |
 | `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
 | `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
+| `typed_regex` | `line` (number), `detail` (string) | `line {line} is no regular expression that DNSBL can use: {detail}` |
+| `typed_regex_too_long` | `line` (number), `max` (number) | `line {line} is over the {max}-character length cap ("Limit regex length to {max} characters")` |
 | `unknown_asn` | `asn` (string) | `the ASN data has no AS number "{asn}"` |
 | `unknown_category` | `category` (string) | `the DNSBL Category provider has no category "{category}"` |
 | `unknown_country` | `country` (string) | `the GeoIP data has no country "{country}"` |
@@ -846,6 +848,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
 | `name` | string `[A-Za-z0-9_]+` | unique in the type, not `DNSBLIP` or a GeoIP continent alias; what logs and reports show |
 | `typed`, `text` | bool, `false`; UTF-8 string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content. In a DNSBL one, a domain with a leading dot is itself and all its subdomains, and may be a top-level domain, `.lan`. As Deny, one that the Public Suffix List has (`.com`, `.co.uk`; `.github.io` while `pslIncludePrivate` is on) is itself alone. Without the dot it is, as Permit, itself and its `www.` name, and as Deny itself alone: `tldWildcard` and `tldExclusions` are for downloaded feeds. Under an Adblock header a line with a leading dot is refused |
+| `content` (DNSBL only) | enum `domains`, `regex`, `tlds`; `domains` | what the `text` of a typed feed is a list of (issue #6162); a download has `domains`. `regex`: a line is an RE2 pattern and an optional description after a `#`, as in `regexList` of `policy/dnsbl`. `tlds`: a line is a domain name suffix, which blocks or allows every name under it and itself, on the Public Suffix List or not; what follows a `#` is a comment |
 | `state` | enum `enabled` `hold` `flex`, `enabled` | of a downloaded feed only. On and off belong to a group's entry |
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has a domain name, `Never` is refused; else it says nothing |
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in [`schedule`](#projection-schedule) | a time of its own instead of the Default Schedule |
@@ -3014,8 +3017,10 @@ The manifest's rows, one per line:
   lock, [SetTemporaryUnlocks](#settemporaryunlocks)), `{"kind": "tld_blacklist", "tld"}` and
   `{"kind": "tld_exclusion", "domain"}`, one per entry, the two TLD lists only while `dns.tldWildcard` is on;
 - `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit",
-  "top1m", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
-  feeds in, and the last four describe the feed's body;
+  "top1m", "content", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
+  feeds in, and the last four describe the feed's body. `content` is there only for a Custom Source of another content than
+  domains (issue #6162): `tlds`, whose rows are suffixes, or `regex`, whose rows are `<number> <pattern> # <description>`, the
+  number having six digits, so that the sorted rows keep the order of the source;
 - `{"kind": "member", "resource", "generation", "digest", "entries"}` per other body.
 
 A client sorts the `feed` rows by `position` and fetches each named body at the named generation. The store keeps only a

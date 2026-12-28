@@ -171,6 +171,9 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 	if ($typed) {
 		$content = pfb_sanitize_text_area(is_string($post['text'] ?? NULL) ? $post['text'] : '');
 		$feed += ['text' => base64_encode($content), 'state' => 'Enabled'];
+		if ($gtype === 'dnsbl' && in_array($post['contentkind'] ?? NULL, PFB_FEED_CONTENTS, TRUE)) {
+			$feed['content'] = $post['contentkind'];
+		}
 	} else {
 		$posted = pfb_feed_posted_row($post);
 		if ($posted['credential'] === '') {	// the page hides them then, whatever they hold
@@ -260,10 +263,17 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 	$texts = [];
 	foreach (is_array($error['fieldErrors'] ?? NULL) ? $error['fieldErrors'] : [] as $fault) {
 		$param = static fn(string $key): string => is_scalar($fault['params'][$key] ?? NULL) ? (string) $fault['params'][$key] : '';
-		$at = preg_match('/\b(feeds|groups)\[(\d+)\]/', (string) ($fault['field'] ?? ''), $m) === 1 ? (string) ($native[$m[1]][(int) $m[2]]['name'] ?? '') : '';
+		$of = preg_match('/\b(feeds|groups)\[(\d+)\]/', (string) ($fault['field'] ?? ''), $m) === 1 ? $native[$m[1]][(int) $m[2]] ?? [] : [];
+		$at = (string) ($of['name'] ?? '');
 		$texts[] = ($at === '' ? '' : "{$at}: ") . match ($fault['code'] ?? '') {
-			'typed_line'         => $gtype === 'dnsbl' ? pfb_text('feed.error.line_dnsbl', ['line' => $param('line'), 'value' => $param('value')])
-				: pfb_text('feed.error.line', ['line' => $param('line'), 'value' => $param('value')]),
+			'typed_line'         => match ($of['content'] ?? '') {
+				'regex'   => pfb_text('feed.error.line_regex', ['line' => $param('line'), 'value' => $param('value')]),
+				'tlds'    => pfb_text('feed.error.line_tld', ['line' => $param('line'), 'value' => $param('value')]),
+				'domains' => pfb_text('feed.error.line_dnsbl', ['line' => $param('line'), 'value' => $param('value')]),
+				default   => pfb_text('feed.error.line', ['line' => $param('line'), 'value' => $param('value')]),
+			},
+			'typed_regex'        => pfb_text('feed.error.regex', ['line' => $param('line'), 'reason' => $param('detail')]),
+			'typed_regex_too_long' => pfb_text('feed.error.regex_length', ['line' => $param('line'), 'count' => $param('max')]),
 			'typed_other_family' => pfb_text('feed.error.line_family', ['line' => $param('line'), 'value' => $param('value')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_country_data'    => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
@@ -977,12 +987,13 @@ function pfb_failed_item_link(string $item): ?array {
 	return NULL;
 }
 
-/** @return array<int, array<string, mixed>> the Custom Sources that the group at $row has on, for DNSBL to block with, by their place among the feeds */
+/** @return array<int, array<string, mixed>> the Custom Sources that the group at $row has on, for DNSBL to block domains with, by their place among the feeds */
 function pfb_custom_sources_of(string $gtype, int $row): array {
 	$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[$row] ?? NULL;
 	$on = array_column(array_filter(is_array($group) && is_array($group['item'] ?? NULL) ? $group['item'] : [], static fn(mixed $i): bool => is_array($i)
 		&& ($i['kind'] ?? '') === 'feed' && ($i['state'] ?? '') !== 'Disabled' && ($gtype !== 'dnsbl' || ($i['action'] ?? '') !== 'Permit')), 'feed');
-	return array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && isset($f['text']) && in_array($f['id'] ?? '', $on, TRUE));
+	return array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && isset($f['text'])
+		&& !in_array($f['content'] ?? '', PFB_FEED_CONTENTS, TRUE) && in_array($f['id'] ?? '', $on, TRUE));
 }
 
 /** @return list<string> the Custom Sources of $gtype by the names that the IP logs have them under */

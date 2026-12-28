@@ -224,3 +224,20 @@ func TestValidStem(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN Custom Sources of each content WHEN the set is read THEN a list says which it is of, and one of domains says nothing.
+func TestAListHasTheContentOfItsSource(t *testing.T) {
+	own := func(id, name, more string) string {
+		return fmt.Sprintf(`{"id": %q, "name": %q, "typed": true%s}`, id, name, more)
+	}
+	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/dnsbl": {"feeds": [%s, %s, %s], "groups": [{"name": "G", "action": "unbound", "entries": [{"ref": %q}, {"ref": %q}, {"ref": %q}]}]}}`,
+		own(idA, "A", `, "content": "regex", "text": "^a"`), own(idB, "B", `, "content": "tlds", "text": "xyz"`), own(idC, "C", `, "text": "c.example"`),
+		idA, idB, idC), nil), "")
+	got := map[string]string{}
+	for _, l := range set.Lists {
+		got[l.Name] = l.Content
+	}
+	if want := map[string]string{"A": "regex", "B": "tlds", "C": ""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("contents = %v, want %v", got, want)
+	}
+}

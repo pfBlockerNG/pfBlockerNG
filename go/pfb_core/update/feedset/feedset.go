@@ -42,12 +42,13 @@ type List struct {
 	Base   string // the stem of the catalog feed that a variant was made from, "" for none
 	Ref    string // a feed's id, a country's code, an AS number, or <provider>/<category>
 
-	State  string // enabled, hold or flex
-	Never  bool   // a download that is made once
-	Format string // auto, regex or rsync
-	Source string // the URL of a download, or the file of a category
-	Text   string // of a typed feed
-	Names  bool   // the text has domain names, which are looked up
+	State   string // enabled, hold or flex
+	Never   bool   // a download that is made once
+	Format  string // auto, regex or rsync
+	Source  string // the URL of a download, or the file of a category
+	Text    string // of a typed feed
+	Content string // what a typed DNSBL feed is a list of: "regex" or "tlds", "" for domains and rules
+	Names   bool   // the text has domain names, which are looked up
 
 	Username, Password string // the download's own credentials
 	// Credential is the credential set that a download names, "" for none. With one, Template is how it sends the set's values and Request
@@ -213,6 +214,9 @@ func feedList(kind string, f, credentialSets map[string]any) *List {
 	}
 	if f["typed"] == true {
 		l.Origin, l.Text = Typed, text(f, "text")
+		if content := text(f, "content"); content != "domains" {
+			l.Content = content
+		}
 		l.Names = customsource.HasNames(l.Text, kind)
 		return l
 	}

@@ -159,6 +159,7 @@ _ARRAY_FIELD_CASES: list[tuple[str, str]] = [
     ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", "url"),
     ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", "cron"),
     ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed", "text"),
+    ("/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed", "contentkind"),
 ]
 
 

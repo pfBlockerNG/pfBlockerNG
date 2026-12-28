@@ -217,7 +217,8 @@ at the rank of the DNSBL Whitelist (issue #6119). A leading dot in a Custom Sour
 subdomains, as in the DNSBL Whitelist. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, and `.github.io` while Private Domains count) is still that
 name alone (`pslListed`), while a TLD that it lacks (`.lan`) is blocked whole. As Permit it covers all below it. Without the dot, a line used as Permit is that name and its `www.` name, and one
 used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom Source used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom Source alone
-(`subtreeLine`), and drops it for a downloaded feed. On the numeric path they are asked also when a feed's list holds the name,
+(`subtreeLine`), and drops it for a downloaded feed. A Custom Source of regular expressions or TLDs (issue #6162, `content` of its manifest row) skips the parser: its patterns
+rank as those of the Regex List, or allow at the rank of the DNSBL Whitelist, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name,
 and the log can then name TLD Allow or IDN Blocking where the TLD Blacklist blocks as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
 source, a Regex List, a Group Policy), the first match is still the one logged. As with a Custom Source

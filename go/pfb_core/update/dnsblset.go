@@ -384,7 +384,7 @@ func dnsblFeeds(settings map[string]map[string]any) []dnsblSource {
 				f.Mode = "permit"
 			}
 			if u.List.Origin == feedset.Typed {
-				f.Provenance = "user"
+				f.Provenance, f.Content = "user", u.List.Content
 				typed = append(typed, f)
 			} else {
 				list = append(list, f)

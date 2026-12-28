@@ -71,7 +71,7 @@ final class PfbDiagExport
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
 			sets.id values.name headers.name credentialSets.id rows.id groups.name feeds.id feeds.name entries.ref entries.name categoryProviders.id appsecFailureAction appsecTimeout
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader countryProvider asnProvider maxmindLocale top1mProvider postScript
-			preScript catalogFeed updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
+			preScript catalogFeed content updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow

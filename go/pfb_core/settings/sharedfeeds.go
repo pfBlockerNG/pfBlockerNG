@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 const uuid = `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`
@@ -65,6 +66,7 @@ func sharedFeeds(kind string) Projection {
 			Field{Name: "postScript", Type: TypeString, Default: "", Pattern: script})
 		group = append(group, listClass(), statesRemoval())
 	} else {
+		feed = append(feed, Field{Name: "content", Type: TypeEnum, Default: "domains", Enum: []string{"domains", "regex", "tlds"}}) // of a typed feed (issue #6162)
 		entry = append(entry, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
 	}
 	if kind == "ipv4" {
@@ -82,7 +84,7 @@ func sharedFeeds(kind string) Projection {
 }
 
 // typedFields are what a typed feed has; any other field is a download's.
-var typedFields = []string{"id", "name", "typed", "text", "preScript", "postScript", "updateFrequency", "ownTime", "weekday", "hour", "minute"}
+var typedFields = []string{"id", "name", "typed", "text", "content", "preScript", "postScript", "updateFrequency", "ownTime", "weekday", "hour", "minute"}
 
 // checkSharedFeed checks one feed of the type kind, which has fields.
 func checkSharedFeed(kind string, fields []Field, item map[string]any) []FieldError {
@@ -95,7 +97,7 @@ func checkSharedFeed(kind string, fields []Field, item map[string]any) []FieldEr
 				return []FieldError{at(f.Name, notOfATypedFeed.With())}
 			}
 		}
-		if item["updateFrequency"] == "Never" && customsource.HasNames(item["text"].(string), kind) {
+		if item["updateFrequency"] == "Never" && customsource.HasNames(item["text"].(string), contentOf(kind, item)) {
 			return []FieldError{at("updateFrequency", lookupFrequency.With())}
 		}
 		return nil
@@ -103,6 +105,8 @@ func checkSharedFeed(kind string, fields []Field, item map[string]any) []FieldEr
 	switch {
 	case item["text"] != "":
 		return []FieldError{at("text", notOfADownload.With())}
+	case contentOf(kind, item) != kind:
+		return []FieldError{at("content", notOfADownload.With())}
 	case item["catalogFeed"] == item["id"]:
 		return []FieldError{at("catalogFeed", variantOfItself.With())}
 	}
@@ -110,6 +114,15 @@ func checkSharedFeed(kind string, fields []Field, item map[string]any) []FieldEr
 		return errs
 	}
 	return checkFeed(item)
+}
+
+// contentOf is what the text of a typed feed of the type kind is a list of, as customsource.Read takes it: the type itself, or the other content
+// that a DNSBL feed can have.
+func contentOf(kind string, feed map[string]any) string {
+	if content, _ := feed["content"].(string); content != "" && content != "domains" {
+		return content
+	}
+	return kind
 }
 
 // checkEntry checks one entry of a group by its kind. Only a country and an AS number have a name and scripts of their own.
@@ -183,16 +196,24 @@ const maxTypedErrors = 20
 func checkTypedText(before, after map[string]map[string]any) []FieldError {
 	var errs []FieldError
 	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
-		stored := map[any]any{}
+		stored := map[any]map[string]any{}
 		for _, f := range items(before["feeds/"+kind], "feeds") {
-			stored[f["id"]] = f["text"]
+			stored[f["id"]] = f
 		}
 		for i, f := range items(after["feeds/"+kind], "feeds") {
-			if f["text"] == "" || f["text"] == stored[f["id"]] {
+			was, content := stored[f["id"]], contentOf(kind, f)
+			same := was != nil && contentOf(kind, was) == content
+			if f["text"] == "" || same && f["text"] == was["text"] {
 				continue
 			}
+			held := map[string]bool{} // the patterns of before, as those of the Regex List: refusedRegexes
+			if content == "regex" && same {
+				for _, l := range customsource.Read(was["text"].(string), content) {
+					held[regexPattern(l.Value)] = true
+				}
+			}
 			refused := 0
-			for _, l := range customsource.Read(f["text"].(string), kind) {
+			for _, l := range customsource.Read(f["text"].(string), content) {
 				why := typedLine.With(l.Number, l.Value)
 				switch l.Kind {
 				case customsource.OtherFamily:
@@ -201,7 +222,12 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 					why = typedASNumber.With(l.Number, l.Value)
 				case customsource.Invalid:
 				default:
-					continue
+					if content != "regex" || held[regexPattern(l.Value)] {
+						continue
+					}
+					if why = typedRegexRefusal(l, after["dns"]["regexCap"] == true); why == nil {
+						continue
+					}
 				}
 				if refused++; refused > maxTypedErrors {
 					break
@@ -211,4 +237,16 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 		}
 	}
 	return errs
+}
+
+// typedRegexRefusal is regexRefusal of a line of a text, which the reason names.
+func typedRegexRefusal(l customsource.Line, capped bool) *reason.Reason {
+	why := regexRefusal(l.Value, capped)
+	if why == nil {
+		return nil
+	}
+	if limit, over := why.Params["max"]; over {
+		return typedRegexTooLong.With(l.Number, limit)
+	}
+	return typedRegex.With(l.Number, why.Params["detail"])
 }
