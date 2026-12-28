@@ -993,6 +993,27 @@ PHP;
 		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
 	}
 
+	/** A disabled Resolver is only stopped: that needs no file, so a full folder does not keep it running (issue #6261). */
+	public function testADisabledResolverIsStoppedWithoutAStartFile(): void
+	{
+		$prelude = "\$GLOBALS['config']['unbound'] = ['python' => '', 'python_script' => 'pfb_unbound'];\n"
+			. "pcntl_signal(SIGXFSZ, SIG_IGN);\n"
+			. "\$limits = posix_getrlimit(POSIX_RLIMIT_FSIZE);\n"
+			. "posix_setrlimit(POSIX_RLIMIT_FSIZE, 0, \$limits[1] === 'unlimited' ? POSIX_RLIMIT_INFINITY : \$limits[1]);\n"
+			. "\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
+			. "\$GLOBALS['pfb_test_sigkillbyname_effect'] = static function (string \$name, string \$sig): void {\n"
+			. "\tif (\$name === 'unbound' && \$sig === 'TERM') { \$GLOBALS['pfb_test_process_running']['unbound'] = FALSE; }\n"
+			. "};\n"
+			. "\$GLOBALS['pfb_test_after_start'] = static fn (): bool => \$GLOBALS['pfb_test_process_running']['unbound'];\n";
+
+		$run = $this->runIsolatedStart('true', prelude: $prelude);
+
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertFalse($run['payload']['after'], 'the disabled Resolver is stopped');
+		$this->assertTrue($run['payload']['final']['start_completed']);
+		$this->assertSame([], glob("{$this->dir}/pfbus*") ?: []);
+	}
+
 	public function testUnstageableOutputIsIncompleteAndNeverRunsStart(): void
 	{
 		$startProbe = "{$this->dir}/start-ran";

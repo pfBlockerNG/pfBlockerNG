@@ -21951,45 +21951,31 @@ function pfb_stop_start_unbound($type) {
 	// supervision, and expiry failures leave it FALSE.
 	$final = array('start_completed' => FALSE);
 
-	// issue #6261: these files have to be writable before Unbound is stopped.
-	// tempnam() can still create an empty file when the folder is full, so the write is the check.
-	// A failed write leaves the running Resolver alone and removes every file made here.
-	$outfile = @tempnam(sys_get_temp_dir(), 'pfbus');
-	$ready = $release = $command_started = $done = '';
-	$stage_files = array();
-	if (is_string($outfile) && $outfile !== '') {
-		$ready = "{$outfile}.ready";
-		$release = "{$outfile}.release";
-		$command_started = "{$outfile}.started";
-		$done = "{$outfile}.done";
-		$stage_files = array($outfile, $ready, $release, $command_started, $done);
-	}
-	$stage_ok = $stage_files !== array();
-	foreach ($stage_files as $stage_file) {
-		if (@file_put_contents($stage_file, 'x') === FALSE || @file_put_contents($stage_file, '') === FALSE) {
-			$stage_ok = FALSE;
-			break;
-		}
-	}
-	if (!$stage_ok) {
-		foreach ($stage_files as $stage_file) {
-			@unlink($stage_file);
-		}
+	// issue #6261: make the files of the start before Unbound is stopped. When they cannot be written the running Resolver
+	// stays as it is. tempnam() can make a file on a full disk, so each one gets a byte, and all of them are there at once.
+	// A disabled Resolver is only stopped (issue #3515) and needs none.
+	$starts = config_get_path('unbound') === NULL || config_path_enabled('unbound');
+	$outfile = $starts ? @tempnam(sys_get_temp_dir(), 'pfbus') : '';
+	$ready = "{$outfile}.ready";
+	$release = "{$outfile}.release";
+	$command_started = "{$outfile}.started";
+	$done = "{$outfile}.done";
+	$staged = $outfile ? array($outfile, $ready, $release, $command_started, $done) : array();
+	$drop_staged = static function () use ($staged): void {
+		array_map(static fn(string $file): bool => @unlink($file), $staged);
+	};
+	if ($starts && ($staged === array() || in_array(FALSE, array_map(static fn(string $file): int|false => @file_put_contents($file, 'x'), $staged), TRUE))) {
+		$drop_staged();
 		$final['result'] = array('could not stage Unbound start output');
 		$final['retval'] = -1;
 		pfb_logger("\nUnbound Resolver start could not stage output; not run", 2);
 		return $final;
 	}
-	// The launcher waits until .release exists, so the probe copies must not stay.
-	@unlink($ready);
-	@unlink($release);
-	@unlink($command_started);
-	@unlink($done);
-	$drop_staged = static function () use ($stage_files): void {
-		foreach ($stage_files as $stage_file) {
-			@unlink($stage_file);
-		}
-	};
+	if ($starts) {
+		// The launcher waits for .release and makes the others: only the output file stays, empty.
+		array_map('unlink', array_slice($staged, 1));
+		@file_put_contents($outfile, '');
+	}
 
 	$pidfile = "{$g['varrun_path']}/unbound.pid";
 	$term_by_name = !isvalidpid($pidfile);
@@ -22057,8 +22043,7 @@ function pfb_stop_start_unbound($type) {
 	}
 
 	// issue #3515: this restart only reloads the Resolver's configuration; a Resolver the admin disabled stays stopped
-	if (config_get_path('unbound') !== NULL && !config_path_enabled('unbound')) {
-		$drop_staged();
+	if (!$starts) {
 		pfb_logger("\nThe DNS Resolver is disabled: Unbound is not started", 1);
 		return array('start_completed' => TRUE, 'retval' => 0, 'result' => array());
 	}
