@@ -6,7 +6,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
-// A query name with a label that is not UTF-8 is evaluated with no TLD, and that writes no py_error.log row: the label is
+// A query name with a label that is not UTF-8 is evaluated by its printed name, and that writes no py_error.log row: the label is
 // the client's, so a client could otherwise add one row per query to a log of the module's own errors.
 func TestAQueryWithALabelThatIsNotUTF8WritesNoErrorRow(t *testing.T) {
 	f := newFrontend(ssBoot(t)) // a module with a feed: DNSBL evaluates every A query

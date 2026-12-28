@@ -742,7 +742,7 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 	}
 }
 
-// getTld is the TLD of the query: the second-to-last entry of the qname list (which carries the trailing root label),
+// getTld is the TLD of the query: the last label before the root, of the qname list or, where that is unreadable, of the printed name,
 // lowercased (RFC 4343: DNS names compare case-insensitively, but Unbound's qname_list keeps the client's wire case,
 // e.g. dns0x20, while tld_allow_list is stored lowercase, #720).
 func getTld(qstate *moduleQstate) string {
