@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -233,5 +234,27 @@ func Test4308ShutdownReturnsWhileARestartWaitsForReady(t *testing.T) {
 	case <-done:
 	case <-time.After(watchdog):
 		t.Fatal("STUCK/ENVIRONMENT: shutdown did not return while a restart was waiting for READY")
+	}
+}
+
+// A request that waits behind a silent client is read with a deadline of its own, not with what is left of it.
+func Test4308AWaitingRequestKeepsItsWholeDeadline(t *testing.T) {
+	k := newCtlRig(t, withDeadline(300*time.Millisecond))
+	pem := chainPEM(t, k.leaf(t))
+	silent := dialCtl(t, k.path)
+	select {
+	case <-k.handled:
+	case <-time.After(watchdog):
+		t.Fatal("the silent client was not taken up")
+	}
+	next := dialCtl(t, k.path)
+	if _, err := next.Write(ctlFrame(pem)); err != nil {
+		t.Fatal(err)
+	}
+	if reply := ctlReply(t, silent); !strings.HasPrefix(reply, "error: ") {
+		t.Fatalf("the silent client: reply %q, want an error", reply)
+	}
+	if got := ctlReply(t, next); got != "ok" {
+		t.Fatalf("the waiting client got %q, want ok", got)
 	}
 }

@@ -179,11 +179,13 @@ func (c *ctlServer) takeTicket() uint64 {
 	return ticket
 }
 
-// acquireTurn waits until ticket is the one that may run. The wait does not hold turnMu across noteWait.
-func (c *ctlServer) acquireTurn(ticket uint64) {
+// acquireTurn waits until ticket is the one that may run, and says whether it had to wait. The wait does not hold turnMu
+// across noteWait.
+func (c *ctlServer) acquireTurn(ticket uint64) (waited bool) {
 	c.turnMu.Lock()
 	notified := false
 	for c.turn != ticket {
+		waited = true
 		if !notified && c.noteWait != nil {
 			notified = true
 			fn := c.noteWait
@@ -195,6 +197,7 @@ func (c *ctlServer) acquireTurn(ticket uint64) {
 		c.turnCond.Wait()
 	}
 	c.turnMu.Unlock()
+	return waited
 }
 
 // releaseTurn lets the next accepted request run. A second release of the same ticket does nothing.
@@ -250,7 +253,10 @@ func (c *ctlServer) handle(conn *net.UnixConn, ticket uint64) {
 	_ = conn.SetReadDeadline(time.Now().Add(c.deadline))
 	// The credential is read before the turn, so a full set of connections is visible while one of them holds the turn.
 	uid, err := c.peerUID(conn)
-	c.acquireTurn(ticket)
+	if c.acquireTurn(ticket) {
+		// The time spent waiting for the turn does not count.
+		_ = conn.SetReadDeadline(time.Now().Add(c.deadline))
+	}
 	if err != nil || uid != ctlUID {
 		if c.refusing.CompareAndSwap(false, true) {
 			if err != nil {
