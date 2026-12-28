@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +126,11 @@ case "$1" in
     install)
         [ -z "${STUB_INSTALL_ERR:-}" ] || printf '%s\n' "${STUB_INSTALL_ERR}" >&2
         [ -z "${STUB_INSTALL_OUT:-}" ] || printf '%s\n' "${STUB_INSTALL_OUT}"
+        # A service of the package keeps the descriptors it was started with.
+        if [ -n "${STUB_SERVICE:-}" ]; then
+            sleep 100 &
+            echo "$!" > "${STUB_SERVICE}"
+        fi
         [ "${STUB_INSTALL_RC:-0}" -eq 0 ] || exit "${STUB_INSTALL_RC}"
         printf '%s\n' "${STUB_INSTALLS_FROM}" > "${STUB_DIR}/installed_repo"
         true > "${STUB_DIR}/annotations"
@@ -1098,7 +1105,7 @@ def test_a_log_that_cannot_be_opened_does_not_use_up_the_boot(box: Box, restore:
     assert box.installed_repo() == "pfblockerng-stable"
 
 
-def _release_catalogue_updates(gate: Path, on_last: Callable[[], None] | None = None) -> None:
+def _release_catalogue_updates(gate: Path, on_last: Callable[[], object] | None = None) -> None:
     """Release the two catalogue updates a repair makes, and run on_last inside the second."""
     for index in (1, 2):
         assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
@@ -1377,3 +1384,56 @@ def test_a_version_comparison_that_prints_no_order_installs_nothing(box: Box, re
     assert "version comparison failed — not restoring" in log, log
     assert "restored" not in log, log
     assert _installs(box) == []
+
+
+def test_a_service_the_package_starts_does_not_hold_the_repair_up(box: Box, restore: Path) -> None:
+    """The post-install step starts services that run on with the output they inherited (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    pid = box.root / "service.pid"
+
+    started = time.monotonic()
+    try:
+        proc = box.run(restore, "start", STUB_SERVICE=str(pid), STUB_INSTALLS_FROM="pfblockerng-stable")
+        waited = time.monotonic() - started
+    finally:
+        os.kill(int(pid.read_text()), signal.SIGTERM)
+
+    assert proc.returncode == 0, proc.stderr
+    assert f"restored {_PKG}-3.3.12" in box.log.read_text()
+    assert waited < 60, "the repair waited for the service"
+
+
+def test_a_warning_beside_an_absent_build_record_does_not_stop_the_repair(box: Box, restore: Path) -> None:
+    """Right after an OS upgrade pkg warns in every call, also when nothing matches (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(
+        restore,
+        "start",
+        STUB_WARN="1",
+        STUB_ANNOTATION_RC="1",
+        STUB_ANNOTATION_SILENT="1",
+        STUB_RQUERY_EMPTY="pfblockerng-stable-arch",
+        STUB_INSTALLS_FROM="pfblockerng-stable",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    log = box.log.read_text()
+    assert _installs(box) == [f"install -y -f {_PKG}-3.3.12"], log
+    assert "rquery -r pfblockerng-stable-arch failed" not in log, log
+
+
+def test_a_failed_query_is_judged_by_its_own_message(box: Box, restore: Path) -> None:
+    """Asked a second time, pkg can succeed, and the first failure would look like no match (issue #4613)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    box.run(restore, "start", STUB_QUERY_RC="1", STUB_QUERY_ERR="pkg: sqlite error: database is locked")
+
+    assert [call for call in box.pkg_calls() if call.startswith("query %R")] == [f"query %R {_PKG}"]
+    assert "query of the installed package failed" in box.log.read_text()

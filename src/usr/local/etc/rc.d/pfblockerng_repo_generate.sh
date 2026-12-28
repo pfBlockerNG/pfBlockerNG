@@ -476,30 +476,21 @@ _restore_log() {
 # $2 = the box's catalogue (<varver>). Runs in the background, so nothing here can
 # hold up boot; every outcome is logged and every path returns 0.
 RESTORE_PKG='pfSense-pkg-pfBlockerNG'
-# One pkg command. _rp_out is stdout; stderr is already the repair log. A
-# successful pkg still warns (an OS upgrade, another ABI). "both" keeps stderr
-# in _rp_out too: only install reports a failed package script there (issue #4613).
+# One pkg query: its output in _rp_out, its status in _rp_rc, and in _rp_err the message
+# of a failed one. pkg also exits non-zero without a message when nothing matched, and
+# writes warnings at any time, so a warning is no message (issue #4613). The log keeps all.
 _rp_pkg() {
-    _rp_err=''
-    _rp_keep=0
-    if [ "$1" = 'both' ]; then
-        _rp_keep=1
-        shift
-    fi
-    if [ "${_rp_keep}" -eq 1 ]; then
-        _rp_out="$("$@" 2>&1)"
-        _rp_rc=$?
-        _rp_err="${_rp_out}"
-    else
-        _rp_out="$("$@")"
-        _rp_rc=$?
-        # Non-zero with no stderr means nothing matched. Run it again to see
-        # the message without mixing it into stdout (issue #4613).
-        if [ "${_rp_rc}" -ne 0 ]; then
-            _rp_err="$( { "$@" >/dev/null; } 2>&1 )"
-        fi
-    fi
+    _rp_msg="${PFB_REPAIR_MARKER}.msg"
+    _rp_err='no room for the messages of pkg'
+    _rp_rc=1
+    _rp_out=''
+    true >"${_rp_msg}" 2>/dev/null || return 1
+    _rp_out="$("$@" 2>"${_rp_msg}")"
+    _rp_rc=$?
+    _rp_err="$(grep -iv 'warning' "${_rp_msg}")"
     [ -z "${_rp_out}" ] || printf '%s\n' "${_rp_out}"
+    cat "${_rp_msg}"
+    rm -f "${_rp_msg}"
     return "${_rp_rc}"
 }
 _restore_package() {
@@ -616,12 +607,11 @@ ${_rp_out}"
     # either: the post-install step starts pfBlockerNG's daemons, and FreeBSD's
     # timeout reaps and finally kills every descendant. pkg's own fetch timeout
     # still bounds a stalled download.
-    # pkg can exit 0 after a package script failed. That line is not success.
-    _rp_pkg both "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"
-    case "${_rp_out}" in
-        *'pkg: '*' script failed'*) _rp_rc=1 ;;
-    esac
-    if [ "${_rp_rc}" -ne 0 ]; then
+    # The output goes to the log and is read there: those daemons keep it open, so a pipe
+    # would wait for them. pkg can exit 0 after a package script failed.
+    _rp_size="$(wc -c <"${PFB_REPAIR_LOG}")"
+    if ! "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}" >>"${PFB_REPAIR_LOG}" 2>&1 ||
+        tail -c "+$((_rp_size + 1))" "${PFB_REPAIR_LOG}" | grep -q 'pkg: .* script failed'; then
         _restore_log "pkg install -f ${RESTORE_PKG}-${_rp_offered} failed — not restored"
         return 0
     fi
@@ -660,9 +650,9 @@ _restore_spawn() {
         return 0
     fi
     # Claim this boot only after the log opens. The open is in a subshell: a
-    # failed redirection would otherwise end this shell, and boot must not fail.
+    # failed redirection must not end this shell, as boot must not fail.
     # A failed open leaves no marker, so a later start can still repair (issue #4613).
-    if ! ( : >>"${PFB_REPAIR_LOG}" ) 2>/dev/null; then
+    if ! (true >>"${PFB_REPAIR_LOG}") 2>/dev/null; then
         return 0
     fi
     # pfSense empties /var/run at every boot, so the marker's existence is the boot's
@@ -699,11 +689,10 @@ pfblockerng_repo_generate_start() {
         [ ! -x "${PFB_RESTORE_HOOK}" ] || _rs_listed=1
         _refresh_restore
         if [ "${_pfb_verb}" = 'start' ] && [ -f "${PFB_RESTORE_HOOK}" ]; then
-            # Off for the same words as rc.subr checkyesno. Unset stays YES.
+            # On for the same words as rc.subr checkyesno. Unset is YES.
             # Regenerate here, and do not start a repair (issue #4613).
             case "${pfblockerng_repo_restore_enable:-YES}" in
-                [Nn][Oo] | [Ff][Aa][Ll][Ss][Ee] | [Oo][Ff][Ff] | 0) ;;
-                *)
+                [Yy][Ee][Ss] | [Tt][Rr][Uu][Ee] | [Oo][Nn] | 1)
                     [ "${_rs_listed}" -eq 1 ] || sh "${PFB_RESTORE_HOOK}" start
                     return 0
                     ;;
