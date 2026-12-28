@@ -115,6 +115,7 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 			'the same for a Native one'                             => ['Deny_Aggregated', 'Alias_Native', 'Native', 'nativedir'],
 			'an Alias List Action makes no rule'                    => ['Permit_Aggregated', 'Alias_Deny', 'Deny,Permit', 'denydir'],
 			'Deny'   => ['Deny_Aggregated', 'Deny_Both', 'Deny', 'denydir'],
+			'Deny, two aggregates' => ['Deny_Aggregated', 'Deny_Both', 'Deny,Permit', 'denydir'],
 			'Permit' => ['Permit_Aggregated', 'Permit_Outbound', 'Permit', 'permitdir'],
 			'Match'  => ['Match_Aggregated', 'Match_Both', 'Match', 'matchdir'],
 			'Native' => ['Native_Aggregated', 'Alias_Native', 'Native', 'nativedir'],

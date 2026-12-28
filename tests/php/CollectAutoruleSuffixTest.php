@@ -113,6 +113,8 @@ final class CollectAutoruleSuffixTest extends TestCase
 	{
 		$rules = [
 			['descr' => 'pfB_mine allow the printer', 'source' => ['any' => '']],
+			['descr' => 'pfB_mine AR', 'source' => ['any' => '']],
+			['descr' => 'pfB_Other_v4 AR of the printer', 'source' => ['address' => 'pfB_Other_v4']],
 			['descr' => 'pfB_PRI1_v4 auto rule', 'source' => ['address' => 'pfB_PRI1_v4']],
 		];
 
