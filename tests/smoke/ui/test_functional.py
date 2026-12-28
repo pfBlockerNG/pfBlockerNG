@@ -488,6 +488,29 @@ def test_software_page_toggle_post_roundtrip(
     )
 
 
+def test_software_page_check_now_keeps_the_setting_and_reports_the_check(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """**Check now** stores a changed "New version check", and a failed check is not "Up to date" (issue #4613)."""
+    page = "/pfblockerng/pfblockerng_software.php"
+    path = "installedpackages/pfblockerng/config/0/pfb_software_check"
+    original = helpers.config_get_state(smoke_vm, path)
+    try:
+        helpers.config_set(smoke_vm, path, "on")
+        with software_panel_forced(smoke_vm, "on"):
+            resp = webui.post(page, {"pfb_software_check": ""}, submit=("pfb_sw_action", "check"), timeout=180)
+            assert not looks_like_login_page(resp.text), "Check now returned the login form (session lost)"
+            assert helpers.config_get(smoke_vm, path) == "", "Check now dropped the changed setting"
+            status = re.search(r'id="pfb-sw-status">(.*?)</span>\s*(?:</|$)', resp.text, re.DOTALL)
+            assert status, "the Software page has no status"
+            if "could not read the pfBlockerNG repository catalogue" in resp.text:
+                assert "Up to date" not in status.group(1), "a failed check is shown as current"
+                assert "pfb-sw-check-failed" in resp.text
+    finally:
+        helpers.config_restore_state(smoke_vm, path, original)
+
+
 def test_reply_logging_off_survives_unrelated_dnsbl_save(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
