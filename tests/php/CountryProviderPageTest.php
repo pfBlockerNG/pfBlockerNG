@@ -139,7 +139,7 @@ final class CountryProviderPageTest extends TestCase
 
 		$this->pfctl(NULL);
 		$help = pfb_country_provider_help();
-		$this->assertStringNotContainsString('400,000', $help, 'pf did not answer: no number');
+		$this->assertStringNotContainsString('300,000', $help, 'pf did not answer: no number');
 		$this->assertStringContainsString('several times', $help);
 	}
 
