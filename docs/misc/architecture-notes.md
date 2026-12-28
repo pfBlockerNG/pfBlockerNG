@@ -2847,9 +2847,10 @@ coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #
 **Alerts un-suppress + row icons (issue #422 follow-up).** The trash-can revert (`delete_ip`)
 matches the covering suppression entry prefix-aware via `pfb_ip_suppressed_match()`
 (`pfblockerng_extra.inc` — longest prefix wins; also drives the suppressed-row icon detection),
-removes exactly that entry (either family, any mask) and `pfctl -T add`s it back — the union of
-the re-added entry with any covering CIDRs a live punch left behind equals the original coverage,
-and the next reload rebuilds the canonical set. The legacy 255-sibling-host revert loop is gone
+removes exactly that entry (either family, any mask) and `pfctl -T add`s the clicked host alone:
+together with the covering CIDRs a live punch left behind that is the original coverage. Other
+listed addresses a wider entry kept out come back with the next Update, so the change is marked
+pending; the rest of its range is never added (issue #4092). The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the

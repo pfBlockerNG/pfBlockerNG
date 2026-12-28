@@ -332,7 +332,7 @@ require $t['root'] . '/tests/php/bootstrap.php';
 $own = $t['own'];
 foreach (['dnsbl_unlock' => "{$own}/dnsbl_unlock", 'log' => "{$own}/pfblockerng.log", 'dnsbldir' => "{$own}/unbound",
 	'unbound_py_wh' => "{$own}/unbound/pfb_py_whitelist.txt", 'unbound_py_sources' => "{$own}/unbound/pfb_py_sources.json",
-	'pfctl' => "{$own}/pfctl", 'drill' => "{$own}/drill",
+	'dnsdir' => "{$own}/unbound", 'pending_marker' => "{$own}/pending", 'pfctl' => "{$own}/pfctl", 'drill' => "{$own}/drill",
 	'dnsbl_psl' => $t['root'] . '/src/usr/local/pkg/pfblockerng/dnsbl_psl'] as $key => $path) {
 	$GLOBALS['pfb'][$key] = $path;
 }

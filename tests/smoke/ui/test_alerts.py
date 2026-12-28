@@ -31,6 +31,7 @@ session-scoped VM for the sibling flows -- exercises the reverse branch too.
 from __future__ import annotations
 
 import base64
+import html
 import subprocess
 import time
 import uuid
@@ -565,22 +566,25 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
 
     * REJECT first (proves the node's before-value): an invalid IPv4 makes the
       handler exit before any write -- the node is UNCHANGED.
+    * REJECT a table that is no pfBlockerNG feed alias (issue #5205): a valid IPv4
+      posted with it stores nothing, and the page says that the table is refused.
     * REJECT a hostile valid-word action: ``ip_remove=ip_white`` with a valid
       IP/table must not reach another action seam or change any effective state.
-    * ACCEPT with no live table match: a valid IPv4 against a table with no
-      matching entry still writes the ``ip/32`` line -- the retired mechanism's
-      "blocked by a CIDR other than /24" refusal is gone, and the ADR-53
-      rework always writes the EXACT host (never the old ``{ip}/24`` network
-      line the pre-rework code wrote for its cidr=24 choice).
+    * ACCEPT with no live table match: a valid IPv4 against a pfBlockerNG Deny
+      alias whose table has no matching entry leaves the table as it was and
+      still writes the ``ip/32`` line -- the retired mechanism's "blocked by a
+      CIDR other than /24" refusal is gone, and the ADR-53 rework always writes
+      the EXACT host (never the old ``{ip}/24`` network line the pre-rework code
+      wrote for its cidr=24 choice).
 
-    Config is restored to its original base64 value in ``finally`` (a
-    non-resident table's pfctl calls are no-ops, so nothing on pf needs cleanup).
+    ``finally`` restores v4suppression to its original base64 value and drops the
+    injected alias's pf state (``helpers.reset``).
     """
     vm = smoke_vm
     # A documentation-range (RFC 5737) IPv4.
     valid_ip = "198.51.100.7"
     host_entry = f"{valid_ip}/32"
-    table = "pfBlockerNGsmoke"
+    foreign_table = "pfBlockerNGsmoke"  # no pfB_ prefix and no such alias
     original = helpers.config_get(vm, CFG_V4SUPPRESSION)
     try:
         # REJECT: an invalid IPv4 -> handler exits, no write. This also pins the
@@ -588,10 +592,19 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
         assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
             f"{host_entry} already in v4suppression before the test"
         )
-        resp = _post_action(webui, {"addsuppress": "true", "ip": "999.999.999.999", "table": table})
+        resp = _post_action(webui, {"addsuppress": "true", "ip": "999.999.999.999", "table": foreign_table})
         assert not looks_like_login_page(resp.text), "addsuppress (invalid) POST returned the login form"
         assert helpers.config_get(vm, CFG_V4SUPPRESSION) == original, (
             "v4suppression config node changed after a REJECTED (invalid IP) addsuppress POST"
+        )
+
+        # REJECT: a valid IPv4 with a table that is not pfBlockerNG's -> refused, no write.
+        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": foreign_table})
+        assert not looks_like_login_page(resp.text), "addsuppress (foreign table) POST returned the login form"
+        refusal = f"Table [ {foreign_table} ] is not a pfBlockerNG alias table; nothing was changed."
+        assert refusal in html.unescape(resp.text), f"the page does not say {refusal!r}"
+        assert helpers.config_get(vm, CFG_V4SUPPRESSION) == original, (
+            "v4suppression config node changed after a REJECTED (foreign table) addsuppress POST"
         )
 
         # REJECT: a valid IP/table paired with another action word must stay
@@ -649,14 +662,30 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
             "hostile ip_remove action changed pf state"
         )
         assert _ip_unlock_hosts(vm) == unlock_before, "hostile ip_remove action changed IP unlock state"
-        helpers.reset(vm)
 
-        # ACCEPT: a valid IPv4 against a table with no live match -> still writes
-        # the exact host (no mask choice exists any more; no refusal either).
-        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": table})
+        # ACCEPT: a valid IPv4 against a Deny alias with no live match -> still writes
+        # the exact host (no mask choice exists any more; no refusal either). The alias
+        # and its table are still there, so only the row's action goes back to Deny_Both.
+        restore_result = helpers.php_eval(
+            vm,
+            f"config_set_path({helpers._php_str(f'{CFG_IPV4_LISTS}/0/action')}, {helpers._php_str(spec.action)});\n"
+            "write_config('pfBlockerNG smoke: classify the alias as Deny again');\n"
+            "echo 'OK';",
+        )
+        assert restore_result.returncode == 0 and "OK" in restore_result.stdout, (
+            f"failed to classify {hostile_table} as Deny again: "
+            f"rc={restore_result.returncode} stdout={restore_result.stdout!r}"
+        )
+        assert not helpers.pfctl_table_test(vm, hostile_table, valid_ip), (
+            f"{valid_ip} unexpectedly matched {hostile_table} before addsuppress"
+        )
+        resp = _post_action(webui, {"addsuppress": "true", "ip": valid_ip, "table": hostile_table})
         assert not looks_like_login_page(resp.text), "addsuppress (valid, no live match) POST returned the login form"
         assert host_entry in _suppression_entries(vm, CFG_V4SUPPRESSION), (
             f"{host_entry} not written to v4suppression after a valid addsuppress POST"
+        )
+        assert sorted(helpers.pfctl_table_members(vm, hostile_table)) == table_before, (
+            "addsuppress of an address with no live match changed pf state"
         )
     finally:
         helpers.php_eval(
@@ -1174,8 +1203,8 @@ def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
 # and the entry_delete VALIDATION GATE itself was PFB_FILTER_IPV4, so an IPv6
 # domain was rejected before ever reaching the handler. pfb_ip_suppressed_match()
 # (longest-prefix, any mask, either family) fixes both: it resolves the ALERTED
-# HOST to its covering customlist entry, removes that entry, and re-adds it to
-# the live pf table -- restoring exactly the coverage it had carved out.
+# HOST to its covering customlist entry, removes that entry, and adds the host --
+# not the entry's whole range -- to the live pf table.
 # --------------------------------------------------------------------------- #
 
 
@@ -1196,12 +1225,13 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
     '198.51.100.0/28' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the ALERTED HOST (not the
     customlist entry itself -- the handler must resolve host -> covering /28).
-    Then: the /28 entry is gone from v4suppression, and the host now matches the
-    pf table (the removed entry was re-added, restoring the block it carved out).
+    Then: the /28 entry is gone from v4suppression, the host now matches the pf
+    table, and another address of the /28, which no feed lists, does not.
     """
     vm = smoke_vm
     target = "198.51.100.5"  # inside the /28 hole below (RFC 5737 TEST-NET-2)
     supp_entry = "198.51.100.0/28"  # broader than the retired /32|/24-only lookup
+    unlisted = "198.51.100.9"  # also inside the /28, in no feed
     sibling = "198.51.100.200"  # outside the /28 -- feeds the table so it EXISTS
 
     feed_url = helpers.write_local_feed(vm, "ui_unsupp4.txt", f"{sibling}/32\n")
@@ -1240,18 +1270,22 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /28 entry is gone from v4suppression ...
+        # THEN: the page says that the rest of the entry waits for the next Update,
+        notice = f"Other listed addresses in [ {supp_entry} ] are blocked again by the next Update."
+        assert notice in html.unescape(resp.text), f"the page does not say {notice!r}"
+        # and the /28 entry is gone from v4suppression ...
         entries = _suppression_entries(vm, CFG_V4SUPPRESSION)
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v4suppression after entry_delete=delete_ip; entries={entries}"
         )
-        # ... and the host now matches the pf table again -- the removed entry
-        # was re-added, restoring exactly the block it had carved out.
+        # ... and the host now matches the pf table again, the rest of the /28 does not.
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
         assert matched, (
             f"{target} does not match pf table {table} after un-suppressing the covering /28 -- "
             f"the block was not restored; pfctl said: {raw!r}"
         )
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, unlisted)
+        assert not matched, f"{unlisted} is in no feed but matches pf table {table}; pfctl said: {raw!r}"
     finally:
         helpers.php_eval(
             vm,
@@ -1277,12 +1311,13 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
     Given: a live Deny v6 pf table, plus a manually-seeded v6suppression entry
     '2001:db8:aa::/64' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the host.
-    Then: the /64 entry is gone from v6suppression, and the host now matches the
-    pf table again (the block is restored).
+    Then: the /64 entry is gone from v6suppression, the host now matches the pf
+    table again, and another address of the /64, which no feed lists, does not.
     """
     vm = smoke_vm
     target = "2001:db8:aa::5"  # inside the suppressed /64 (RFC 3849)
     supp_entry = "2001:db8:aa::/64"
+    unlisted = "2001:db8:aa::9"  # also inside the /64, in no feed
     sibling = "2001:db8:bb::1"  # a SEPARATE /64 -- feeds the table so it EXISTS
 
     feed_url = helpers.write_local_feed(vm, "ui_unsupp6.txt", f"{sibling}/128\n")
@@ -1320,7 +1355,10 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /64 entry is gone from v6suppression ...
+        # THEN: the page says that the rest of the entry waits for the next Update,
+        notice = f"Other listed addresses in [ {supp_entry} ] are blocked again by the next Update."
+        assert notice in html.unescape(resp.text), f"the page does not say {notice!r}"
+        # and the /64 entry is gone from v6suppression ...
         entries = _suppression_entries(vm, CFG_V6SUPPRESSION)
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v6suppression after entry_delete=delete_ip; entries={entries}"
@@ -1331,6 +1369,8 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
             f"{target} does not match pf table {table} after un-suppressing the covering /64 -- "
             f"the block was not restored; pfctl said: {raw!r}"
         )
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, unlisted)
+        assert not matched, f"{unlisted} is in no feed but matches pf table {table}; pfctl said: {raw!r}"
     finally:
         helpers.php_eval(
             vm,
