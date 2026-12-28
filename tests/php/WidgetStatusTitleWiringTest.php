@@ -32,6 +32,6 @@ final class WidgetStatusTitleWiringTest extends TestCase
 	public function testDnsblVipLineIsBuiltByTheHelper(): void
 	{
 		$this->assertDoesNotMatchRegularExpression('/"DNSBL is Active on vip: \{/', self::$src, 'the VIP and ports are interpolated raw into the status line');
-		$this->assertStringContainsString("pfb_widget_dnsbl_active_message(\$pfb['dnsbl_vip4'], \$pfb['dnsbl_port'], \$pfb['dnsbl_port_ssl'])", self::$src);
+		$this->assertStringContainsString("pfb_widget_dnsbl_active_message(\$pfb['dnsbl_vip4'], \$pfb['dnsbl_port'], \$pfb['dnsbl_port_ssl'], \$pfb['dnsbl_vip6'] ?? '')", self::$src);
 	}
 }

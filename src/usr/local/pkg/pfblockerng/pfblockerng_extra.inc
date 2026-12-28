@@ -4714,6 +4714,53 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 }
 
 /**
+ * pfb_same_header_errors — the pairs of sources that saving one group would create and that would use the same files
+ * (issue #6253): two groups of one type with the same Header and a different source. A download is kept under its Header
+ * whatever the List Action is. The same source twice is no error, nor is a pair that is already stored.
+ *
+ * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
+ * @param  int|string $rowid                 Key of the group being saved; a new group's is not in $groups.
+ * @param  array<string,mixed> $saved        The submitted group: aliasname, action, row (header, url, format, state).
+ * @return list<string>                      One message per new pair.
+ */
+function pfb_same_header_errors(array $groups, int|string $rowid, array $saved): array
+{
+	$text = static fn(array $from, string $field): string => is_scalar($from[$field] ?? NULL) ? trim((string) $from[$field]) : '';
+	$pairs = static function (array $groups) use ($text): array {
+		$uses = $found = [];
+		foreach ($groups as $key => $group) {
+			// What is off writes no file. Turning it on is a save, which checks it.
+			if (!is_array($group) || $text($group, 'action') === 'Disabled') {
+				continue;
+			}
+			foreach (is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+				$header = is_array($row) ? preg_replace('/\W/', '', $text($row, 'header')) : '';
+				if ($header === '' || $text($row, 'url') === '' || $text($row, 'state') === 'Disabled') {
+					continue;
+				}
+				$format = $text($row, 'format') ?: 'auto';
+				// An Update reads only the code of an ASN or a country, not the name behind it.
+				$source = in_array($format, ['asn', 'geoip'], TRUE) ? explode(' ', $text($row, 'url'), 2)[0] : $text($row, 'url');
+				$name = preg_replace('/\W/', '', $text($group, 'aliasname'));
+				foreach ($uses[$header] ?? [] as [$other, $other_name, $other_source]) {
+					if ($other !== $key && $other_source !== [$source, $format]) {
+						$ids = [(string) $other, (string) $key];
+						sort($ids);
+						$found[implode('|', $ids) . "|{$header}"] = "The Header '{$header}' of the group '{$other_name}' and the group '{$name}' would use the same files. "
+							. 'Change one of those Headers, or give both sources the same URL and Format.';
+					}
+				}
+				$uses[$header][] = [$key, $name, [$source, $format]];
+			}
+		}
+		return $found;
+	};
+	$after = $groups;
+	$after[$rowid] = $saved;
+	return array_values(array_diff_key($pairs($after), $pairs($groups)));
+}
+
+/**
  * pfb_custom_list_entry_errors — what pfb_custom_list_header_errors() returns for the stored group $rowid saved with a
  * Custom List, its name and Headers unchanged: the Alerts page adds entries to a Custom List itself (issue #5519).
  *

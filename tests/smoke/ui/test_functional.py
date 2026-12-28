@@ -3421,3 +3421,65 @@ def test_wizard_dnsbl_step_back_checks_the_ports_too(webui: WebUI, smoke_vm: hel
         assert "DNSBL Ports: A valid port must be defined." not in resp.text, "Back must still leave with valid ports"
     finally:
         helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)
+
+
+_IPV6_VIP_ALONE = "an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page"
+
+
+def test_wizard_dnsbl_step_refuses_an_ipv6_vip_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """An IPv6 VIP with no IPv4 VIP stays on the DNSBL step, with the DNSBL page's message (issue #6255).
+
+    Auto VIP is off. The IPv6 VIP is a real Localhost address, so the check is the missing-IPv4
+    message and not "VIP not found". The pair is not written into the wizard's stored fields.
+    """
+    vm = smoke_vm
+    vip6 = f"_vip{helpers.SMOKE_VIP6_UNIQID}"
+    wizard_vip6 = "pfblockerng_wizard/step3/pfb_dnsvip6"
+    _guest_ok(vm, "/bin/cp", "/conf/config.xml", WIZARD_CONFIG_BACKUP)
+    try:
+        assert helpers.config_get_state(vm, wizard_vip6) == (False, ""), "the wizard has no IPv6 VIP stored yet"
+        helpers.set_dnsbl_vip6(vm, True)
+        fields = {
+            "pfb_dnsvip_auto": "",
+            "pfb_dnsvip4": "none",
+            "pfb_dnsvip6": vip6,
+            "pfb_dnsport": "8081",
+            "pfb_dnsport_ssl": "8443",
+        }
+        digest = helpers.pfb_config_digest(vm)
+        resp = webui.post(WIZARD_DNSBL_STEP, fields, submit=("next", "Next"), timeout=SAVE_TIMEOUT)
+        assert not looks_like_login_page(resp.text), "DNSBL step POST returned the login form (session lost)"
+        assert _IPV6_VIP_ALONE in resp.text, "the DNSBL step must refuse an IPv6 VIP with no IPv4 VIP"
+        assert not re.search(r"<h2[^>]*>\s*pfBlockerNG Finalize\s*<", resp.text), (
+            "the DNSBL step must stay put when only an IPv6 VIP is chosen"
+        )
+        assert helpers.config_get_state(vm, wizard_vip6) == (False, ""), "the refused IPv6 VIP must not be stored"
+        assert helpers.pfb_config_digest(vm) == digest, "the refused DNSBL step must not write config.xml"
+    finally:
+        try:
+            helpers.set_dnsbl_vip6(vm, False)
+        finally:
+            helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)
+
+
+def test_wizard_finish_does_not_store_an_ipv6_vip_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Finish refuses an IPv6 VIP already stored with no IPv4 VIP, and does not rebuild the package (issue #6255)."""
+    vm = smoke_vm
+    vip6 = f"_vip{helpers.SMOKE_VIP6_UNIQID}"
+    _guest_ok(vm, "/bin/cp", "/conf/config.xml", WIZARD_CONFIG_BACKUP)
+    try:
+        helpers.set_dnsbl_vip6(vm, True)
+        helpers.config_set(vm, "pfblockerng_wizard/step3/pfb_dnsvip_auto", "")
+        helpers.config_set(vm, "pfblockerng_wizard/step3/pfb_dnsvip4", "none")
+        helpers.config_set(vm, "pfblockerng_wizard/step3/pfb_dnsvip6", vip6)
+        digest = helpers.pfb_config_digest(vm)
+        resp = webui.post(WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT)
+        assert not looks_like_login_page(resp.text), "Finish POST returned the login form (session lost)"
+        assert _IPV6_VIP_ALONE in resp.text, "Finish must refuse a stored IPv6 VIP with no IPv4 VIP"
+        assert 'name="pfb_dnsvip6"' in resp.text, "Finish must show the DNSBL step, where the VIP can be changed"
+        assert helpers.pfb_config_digest(vm) == digest, "the refused Finish must not write config.xml"
+    finally:
+        try:
+            helpers.set_dnsbl_vip6(vm, False)
+        finally:
+            helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)
