@@ -59,7 +59,7 @@ func TestNeighbouringNetworksOfACountryAreOneEntry(t *testing.T) {
 // Given its database, when the lists are made, then the pages offer every country under the names of Core's own table, with its networks, the
 // entries that only MaxMind can fill are there without a network, and the generation says what it was made from.
 func TestTheListsOfIPinfoHaveCoresNames(t *testing.T) {
-	c, log := liteRoot(t, "3.0.0.0/15,US,AS1\n1.0.1.0/24,CN,AS2\n2600::/12,US,AS1\n")
+	c, log := liteRoot(t, "3.0.0.0/15,US,AS1\n1.0.1.0/24,CN,AS2\n2600::/12,US,AS1\n2001:db8::/32,KP,AS3\n")
 	if !c.Run(t.Context()) {
 		t.Fatalf("the conversion failed: %s", log())
 	}
@@ -78,14 +78,20 @@ func TestTheListsOfIPinfoHaveCoresNames(t *testing.T) {
 		"Asia CN":                       {"China [1814991]", 1},
 		"Europe DE":                     {"Germany [2921044]", 0},
 		"Top_Spammers CN":               {"China (1814991)", 1},
+		"Top_Spammers CN_rep":           {"China (1814991)", 0},
+		"Asia KP_rep":                   {"North Korea [1873107]", 0}, // a country with IPv6 networks alone
 		"Proxy_and_Satellite A1_US_rep": {"Proxy", 0},
+		"Proxy_and_Satellite A1_US":     {"Proxy", 0},
+		"Proxy_and_Satellite A2_DE":     {"Satellite", 0},
 	} {
 		if r := rows[key]; r == nil || r["country"] != want.country || r["networks"] != want.networks {
 			t.Errorf("%s is %v, want %+v", key, r, want)
 		}
 	}
-	if got := published(t, c, "US_rep_v4.txt"); got != "" {
-		t.Errorf("US_rep has %q, want no network", got)
+	for _, name := range []string{"US_rep", "KP_rep", "A1_US", "A2_DE", "A1"} { // a list that is not there would leave MaxMind's in use
+		if got := published(t, c, name+"_v4.txt"); got != "" {
+			t.Errorf("%s has %q, want no network", name, got)
+		}
 	}
 	if got := published(t, c, ".geoip_locale"); got != "ipinfo\n" {
 		t.Errorf("the generation says it was made from %q", got)

@@ -103,6 +103,7 @@ final class CountryDataNoticeTest extends TestCase
 		$this->assertCount(1, $fewer, 'the data is current, and the notice of both aliases gives way');
 		$this->assertStringContainsString('pfB_Europe_v4', $fewer[0]);
 		$this->assertStringNotContainsString('pfB_Registered_v6', $fewer[0]);
+		$this->assertSame($notices, $this->noticesAfter($both), 'the second alias is empty again, and named again');
 		$this->assertSame([], $this->noticesAfter(['failures' => []]));
 	}
 

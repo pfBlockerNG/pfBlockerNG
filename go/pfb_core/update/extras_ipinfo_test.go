@@ -209,7 +209,9 @@ func TestAnAliasThatIPinfoLeavesEmptyIsNamed(t *testing.T) {
 // Scenario: GIVEN dMax, which blocks a whole /24 by its country, and lists built with MaxMind's data
 // WHEN IPinfo's takes its place, and places the /24 elsewhere THEN the lists are built again with it, though no feed changed.
 func TestReputationIsBuiltAgainForAnotherProvider(t *testing.T) {
-	fx := conversionBox(t)
+	fx := newLoopFixture(t) // no list of a country, which would have the sets built again anyway
+	fx.settings["extras"] = map[string]any{"maxmindAccount": "1", "maxmindKey": "key", "maxmindLocale": "en"}
+	extrasAnswer(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.221.1\n93.184.221.2\n93.184.221.3\n")
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block",
 		"countryWhitelist": []any{map[string]any{"code": "US"}}}

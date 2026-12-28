@@ -748,16 +748,15 @@ func (u *updater) ipStage() error {
 // emptiedByIPinfo names the sets of ids, whose country lists have no network, while IPinfo makes them: it knows no represented country, no
 // proxy and no satellite provider, so what selects those alone blocks nothing (issue #291).
 func (u *updater) emptiedByIPinfo(ids []string) {
-	const work = "country-sets"
-	u.did(work)
-	if madeOf(u.ccDir()) != geoip.IPinfo {
-		return
+	const why = "is empty: the data of IPinfo has no network for the countries it selects"
+	var empty []Failure
+	if madeOf(u.ccDir()) == geoip.IPinfo {
+		for _, id := range ids {
+			u.sinks.Line(true, "\n[ %s ] "+why+"\n", setGroup(id))
+			empty = append(empty, Failure{Resource: id, Stage: "parse", Code: "country_set_empty", Group: setGroup(id), Message: "the set " + why})
+		}
 	}
-	for _, id := range ids {
-		u.sinks.Line(true, "\n[ %s ] is empty: the data of IPinfo has no network for the countries it selects\n", setGroup(id))
-		u.did(work, Failure{Resource: id, Stage: "parse", Code: "country_set_empty", Group: setGroup(id),
-			Message: "the set is empty: the data of IPinfo has no network for the countries it selects"})
-	}
+	u.did("country-sets", empty...)
 }
 
 // publishIP is stages 13 to 16: the IP sets (recompute, suppression, the canonical sets and the Uber unions run inside

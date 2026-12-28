@@ -62,7 +62,7 @@ func TestGetUpdateFailuresListsOldCountryData(t *testing.T) {
 		"a check of 2024":            {access, nil, `{"schema":1,"items":{"extra:dcc":{"last_successful_check":1720000000}}}`, true, `1720000000,"reason":"http_status"`},
 		"scheduled work off":         {access, map[string]any{"scheduledWorkDisabled": true}, "", true, `1710000000,"reason":"updates_off"`},
 		"Scheduled Feed Updates off": {access, nil, "", false, `1710000000,"reason":"http_status"`},
-		"IPinfo, with a token":       {ipinfo("tok"), nil, "", true, `1710000000,"reason":"http_status"`},
+		"IPinfo, with a token":       {ipinfo("tok"), nil, "", true, `1710000000,"reason":""`}, // the open failure is MaxMind's
 		"IPinfo, without a token":    {ipinfo(""), nil, "", true, `1710000000,"reason":"token_missing"`},
 		"no MaxMind access":          {map[string]any{"maxmindAccount": "123456"}, nil, "", true, ""},
 		"pfBlockerNG is off":         {access, map[string]any{"packageDisabled": true}, "", true, ""},

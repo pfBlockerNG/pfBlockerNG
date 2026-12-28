@@ -57,6 +57,30 @@ func TestACountryIsTakenFromTheCountryData(t *testing.T) {
 	}
 }
 
+// Given a country and a Blacklist category with lists, when the file of each is there without content, then the country, for which IPinfo's data
+// has no network, has an empty list (issue #291), and the category keeps its last one.
+func TestAnEmptyFileEmptiesACountryAlone(t *testing.T) {
+	stage := testStage(t)
+	stage.CountryDir = t.TempDir()
+	stage.Fetcher.Policy.LocalDirs = []string{stage.CountryDir}
+	country := &feedset.List{Kind: "ipv4", Stem: "country-XX", Name: "XX", Origin: feedset.Country, Ref: "XX", State: "enabled", Format: "auto"}
+	category := &feedset.List{Kind: "dnsbl", Stem: "category-x", Name: "x", Origin: feedset.Category, Ref: "ut1/x", State: "enabled", Format: "auto",
+		Source: filepath.Join(stage.CountryDir, "UT1_x")}
+	for l, content := range map[*feedset.List]string{country: "198.51.100.7\n", category: "ads.example\n"} {
+		data := stage.data(l)
+		writeFile(t, data, content)
+		if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Changed {
+			t.Fatalf("the first run of %s = %+v", l.Stem, got)
+		}
+		before := parsedList(t, stage, l)
+		writeFile(t, data, "")
+		got := stage.Run(t.Context(), l, Job{Ask: Check})
+		if list := parsedList(t, stage, l); l == country && list != "" || l == category && list != before {
+			t.Errorf("%s with an empty file = %+v, the list %q", l.Stem, got, list)
+		}
+	}
+}
+
 // GIVEN a country whose data is gone WHEN a setting that its parse reads changed THEN its saved copy is parsed with it.
 func TestACountryWithoutDataFollowsTheSettings(t *testing.T) {
 	stage := testStage(t)

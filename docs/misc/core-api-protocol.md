@@ -1513,7 +1513,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 
 | `trigger` | Runs | Other parameters |
 |---|---|---|
-| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured MaxMind or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
+| `manual` | the feeds of `scope` (`ip`, `dnsbl` or `both`, default `both`), parsed again with `forceParse` (a boolean, default `false`) and downloaded again as `forceDownload` says (`none`, `scheduled`, `feeds` or `all`, default `none`); of the Extras, whatever the scope and unless `forceDownload` is `all`, only `extra:dcc` when configured country or TOP1M data is missing, and the archives of the selected Blacklist providers whose folder is missing or empty | `scope`, `forceParse`, `forceDownload` |
 | `apply` | the apply, with every Custom Source, the pending feeds, every feed whose list was never published (a group a save or an HA receive added) or whose saved download is gone, every feed that a changed setting makes another list of, parsed again from its saved download (issue #5909), and the countries, AS numbers and Blacklist categories whose data is new or that were never made of it; no Extras | none: `scope`, `forceParse` and `forceDownload` are refused |
 | `retry` | the pending feeds, those with [a missing download](#a-missing-download) and due Extras, the way a quarter-hour run plans them, even when nothing is due; while a change waits or an apply is owed, also what `apply` runs | none: `scope`, `forceParse` and `forceDownload` are refused |
 
@@ -1524,7 +1524,7 @@ What `forceDownload` downloads again, whether it is due or not and without askin
 | `none` | nothing |
 | `scheduled` | the enabled feeds of the scope, but for one that has its list and its saved download and whose group's `updateFrequency` is `Never` or whose `state` is `hold` |
 | `feeds` | every enabled feed of the scope, those included (issue #5857) |
-| `all` | what `feeds` does, and of the Extras what is set up and in use: with scope `ip` the MaxMind and ASN data, with `dnsbl` the TOP1M list and the archives of the selected Blacklist providers, with `both` all of them |
+| `all` | what `feeds` does, and of the Extras what is set up and in use: with scope `ip` the country and ASN data, with `dnsbl` the TOP1M list and the archives of the selected Blacklist providers, with `both` all of them |
 
 A feed whose body turns out unchanged is not parsed again without `forceParse`, but for one with a list script, one whose parse settings changed (below) and a typed Custom
 List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
@@ -1562,10 +1562,10 @@ A Custom Source has its domain names looked up again by each value but `none`. A
 they are made of data that Core has, and again when that changes.
 
 An Extra that `all` downloads and that fails keeps its data and is listed among the failures; nothing retries it before its next
-scheduled run, unless its MaxMind, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
+scheduled run, unless its country, TOP1M or Blacklist data is missing: any Update but an `apply` asks for that again. What
 succeeds counts as a check (`lastSuccessfulCheck`): the country download for `extra:dcc`, the archives for `extra:bl`, and each feed that
 `forceDownload` downloads, a Custom Source included when each of its domain names had an answer, but no country, AS number or Blacklist category. A
-scheduled run that is due stays due. An unchanged TOP1M list is not published again; MaxMind and ASN data is converted and a
+scheduled run that is due stays due. An unchanged TOP1M list is not published again; country and ASN data is converted and a
 Blacklist archive unpacked after each download, as after a scheduled one. While data of `extra:dcc` is missing, all its sources
 in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whether it changed.
 
@@ -2606,7 +2606,7 @@ The worker receives this request on stdin and reports progress and results as fo
   that line is dropped and the Update fails while earlier complete lines remain settleable. Any malformed complete line or more than
   1 MiB in all fails validation without a usable result. `retry-cap-reached` completes the item's reserved occurrence without a
   successful check: a feed past its retry cap (but a `geoip` feed), or without its credential set or its pre-script, a feed whose check found that it needs a download, which its
-  source then did not give in full, a due `extra:dcc` that succeeded without asking MaxMind, and a due `extra:bl` that succeeded without
+  source then did not give in full, a due `extra:dcc` that succeeded without asking the provider of the country data, and a due `extra:bl` that succeeded without
   the archive of a selected provider or its answer that it had not changed. `checked` names the items whose source the Update asked and got all of, or that had not changed, whatever its trigger: it sets the time of
   their last successful check and completes no occurrence, so one that is due stays due (issue #5886). The
   result file remains after the run and is replaced by the next admission.

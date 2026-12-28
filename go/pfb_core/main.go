@@ -200,6 +200,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -611,10 +612,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	zone := hostZone(*zoneinfo, logger.Printf)
 	countriesDir := ccDir
-	if countriesDir == "" && geoipDir != "" {
-		countriesDir = filepath.Join(geoipDir, "cc")
-	}
 	if geoipDir != "" {
+		countriesDir = cmp.Or(ccDir, filepath.Join(geoipDir, "cc"))
 		linkCountryDatabase(geoipDir, countriesDir, logger.Printf) // before anything looks a country up
 	}
 	store.UseData(entryData(countriesDir, asnTable, dbDir))

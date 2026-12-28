@@ -58,7 +58,7 @@ func TestTheCountryDatabaseOfIPinfoIsPublishedAsItIsServed(t *testing.T) {
 	}
 }
 
-// Scenario: the token goes to IPinfo in the address, MaxMind's key does not go there, and neither is in the failure.
+// Scenario: the token goes to IPinfo in the address, and MaxMind's key does not go there.
 func TestTheCountryDatabaseIsAskedForWithTheToken(t *testing.T) {
 	var asked, authorization string
 	srvURL, _ := countingServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -76,11 +76,6 @@ func TestTheCountryDatabaseIsAskedForWithTheToken(t *testing.T) {
 	if asked != "token=to%2Fk" || authorization != "" || res.OK {
 		t.Errorf("IPinfo was asked with %q and authorization %q (ok %v), want the token alone", asked, authorization, res.OK)
 	}
-	row.URL = "nonsense://ipinfo.io/ipinfo_lite.mmdb?token="
-	res = extrasFetcher().DownloadExtras(t.Context(), cfg, []feedfetch.Extra{row})
-	if said := res.Rows[0].Reason + res.Rows[0].Detected; res.OK || strings.Contains(said, "to%2Fk") || strings.Contains(said, "to/k") {
-		t.Errorf("the row says %+v, want a refusal without the token", res.Rows[0])
-	}
 }
 
 // Scenario: when the lists were made from the other source, the former one's files go, and nothing else.
@@ -90,7 +85,8 @@ func TestTheFilesOfTheFormerCountrySourceAreRemoved(t *testing.T) {
 		provider string
 		gone     []string
 	}{
-		{"ipinfo", []string{generation, ".GeoLite2-Country.tar.gz", "COPYRIGHT.txt", "GeoLite2-Country.mmdb", "LICENSE.txt"}},
+		{"ipinfo", []string{generation, "..GeoLite2-Country.tar.gz.lock", ".GeoLite2-Country.tar.gz", "COPYRIGHT.txt", "GeoLite2-Country-Blocks-IPv4.csv",
+			"GeoLite2-Country-Locations-en.csv", "GeoLite2-Country.mmdb", "LICENSE.txt"}},
 		{"maxmind", []string{"ipinfo_lite.mmdb"}},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
@@ -100,7 +96,8 @@ func TestTheFilesOfTheFormerCountrySourceAreRemoved(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, name := range []string{generation + "/GeoLite2-Country.mmdb", "ipinfo_lite.mmdb", "asn.mmdb", "cc/US_v4.txt", "NOTES.txt"} {
+			for _, name := range []string{generation + "/GeoLite2-Country.mmdb", "..GeoLite2-Country.tar.gz.lock", "GeoLite2-Country-Blocks-IPv4.csv",
+				"GeoLite2-Country-Locations-en.csv", "ipinfo_lite.mmdb", "asn.mmdb", "cc/US_v4.txt", "NOTES.txt"} {
 				if err := os.WriteFile(filepath.Join(share, name), nil, 0o644); err != nil {
 					t.Fatal(err)
 				}

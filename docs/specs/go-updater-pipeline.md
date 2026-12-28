@@ -486,7 +486,7 @@ country.*
 *Amendment 2026-12-28 (issue #291): the country data comes from MaxMind or from IPinfo Lite (`extras.countryProvider`), and one conversion makes
 the same files from either. IPinfo Lite is `ipinfo_lite.mmdb`, downloaded with the token of the ASN data. It splits a country's networks by AS,
 so the conversion joins neighboring networks of the same country. It gives the country an address is located in and no other: `XX_rep`, the proxies and the
-satellite providers stay in the catalog, with no network, and the country names are the English ones of `countries.json`. Each generation of
+satellite providers, also by country, stay in the catalog for every country, with no network, and the country names are the English ones of `countries.json`. Each generation of
 the country folder also holds the database it was made from, `.country.mmdb`, as a hard link. All of Core's country lookups read that file, so
 they change with the lists, in one step.*
 
@@ -767,7 +767,8 @@ local CSVs and only while they are there. A locale whose conversion failed waits
 manual Update downloads the new provider's database, which is missing, and converts it. Until that conversion succeeds the lists, the lookups
 and the files of the former provider stay. Then its files are removed, the sets, the feeds of countries and the lists of Reputation
 are built from the new lists, and a set of countries that is empty with IPinfo's data is an open failure (`country_set_empty`). Without
-access to the chosen provider nothing changes, and `country_data_old` says why once the data is a week old.*
+access to the chosen provider nothing is downloaded, and the lists stay, unless a database of that provider is there to convert. With IPinfo and no token
+`country_data_old` says so once the data is a week old. As before, there is no such failure with MaxMind and no account.*
 
 *Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,

@@ -21,8 +21,8 @@ import (
 // or IPinfo, as the settings choose (pfblockerng_apply.inc:3434-3439), TOP1M (pfb_top1m_refresh_needed()) and a Blacklist category never downloaded
 // (apply.inc:2466-2520: the Blacklist enabled, a category of the provider in use, its folder missing or empty; only
 // those providers are fetched). A manual Update can also ask for the data again (Redownload, issue #5906). Of a run for missing
-// data only what is a check is reported, as the scheduler did not capture its id: MaxMind downloads that all succeeded, of the country
-// data (#5863), and the archives of all selected Blacklist providers (#5886). The country conversion runs only when its source changed: after a
+// data only what is a check is reported, as the scheduler did not capture its id: a download of the country
+// data that succeeded (#5863), and the archives of all selected Blacklist providers (#5886). The country conversion runs only when its source changed: after a
 // new country download (the geoip.update
 // marker the download leaves), when the country folder lacks its data or when the provider or the MaxMind locale changed (localeChanged). It
 // is left out when there is neither access to the provider nor a database of it to convert. A database left unconverted (feedfetch.GeoIPUnconverted: a conversion
@@ -48,7 +48,7 @@ type Extras struct {
 	Convert                  func(context.Context) bool                // the country conversion: geoip.Conversion.Run
 	ASNTable                 func(ctx context.Context, db string) bool // makes the AS choices of a new ASN database: geoip.ASNTable.Run
 	// Redownload is the scope whose Extras a manual Update downloads again, whether they are due or not (a forced download of all
-	// data, issue #5906): MaxMind and ASN of the IP side, TOP1M and the Blacklist of the DNSBL side; "" none.
+	// data, issue #5906): the country and ASN data of the IP side, TOP1M and the Blacklist of the DNSBL side; "" none.
 	Redownload string
 	Log        io.Writer // the Extras log
 	Errors     io.Writer // a failure's lines; nil: Log
@@ -56,9 +56,9 @@ type Extras struct {
 
 // ExtrasOutcome is what stage 5 did.
 type ExtrasOutcome struct {
-	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose MaxMind downloads all succeeded, whatever else
+	// The outcomes, in run order. Succeeded: an extra:dcc, due or not, whose country download succeeded, whatever else
 	// failed, and an extra:bl, due or not, that downloaded the archives of all selected providers or was told that they had not changed. Unchecked: a due extra:dcc that succeeded
-	// without asking MaxMind, and a due extra:bl without a provider's archive (its feed names no file). Attempted: the other due ones, which failed or had nothing to run.
+	// without asking the provider of the country data, and a due extra:bl without a provider's archive (its feed names no file). Attempted: the other due ones, which failed or had nothing to run.
 	Succeeded, Unchecked, Attempted []string
 	// GeoIPChanged: the country conversion published new country lists (GeoSets.GeoIPChanged).
 	GeoIPChanged bool

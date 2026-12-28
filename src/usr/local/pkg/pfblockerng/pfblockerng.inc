@@ -18447,16 +18447,19 @@ function pfb_country_data_notice(callable $call): void {
 	pfb_notice_once($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', "{$pfb['outpostdir']}/country_data.notified");
 	pfb_notice_once($empty === [] ? '' : sprintf(gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IPinfo has no network for the countries they select: %s. '
 		. 'IPinfo does not know represented countries, proxies and satellite providers.'), implode(', ', $empty)),
-		'pfBlockerNG GeoIP aliases', '/pfblockerng/pfblockerng_category.php?type=geoip', "{$pfb['outpostdir']}/country_empty.notified");
+		'pfBlockerNG GeoIP aliases', '/pfblockerng/pfblockerng_category.php?type=geoip', "{$pfb['outpostdir']}/country_empty.notified", TRUE);
 }
 
 /**
  * Has the notice $id say $text, or closes it when $text is ''. The file $told holds each text told since the notice was last closed: none of
  * them is told again, whether or not it was dismissed, and the notice that stands stays. One that cannot be recorded (a full RAM disk) is
- * not filed, else each quarter hour would file it.
+ * not filed, else each quarter hour would file it. With $again only the last text is not told again: an earlier one that is true again is news.
  */
-function pfb_notice_once(string $text, string $id, string $url, string $told): void {
+function pfb_notice_once(string $text, string $id, string $url, string $told, bool $again = FALSE): void {
 	$texts = @file($told, FILE_IGNORE_NEW_LINES) ?: [];
+	if ($again) {
+		$texts = array_slice($texts, -1);
+	}
 	if ($text === '') {
 		if ($texts !== []) {
 			pfb_core_dns_notice('', $id);

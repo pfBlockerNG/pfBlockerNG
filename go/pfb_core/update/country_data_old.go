@@ -2,9 +2,9 @@ package update
 
 import (
 	"maps"
-	"strings"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
@@ -17,9 +17,10 @@ const countryDataAge = 7 * 24 * time.Hour
 // the daily check from asking it: "updates_off" (scheduled work is disabled), "token_missing", or "" for nothing. Country lists that no conversion makes are as old as the first one that failed; a failed
 // download is named before it.
 func CountryDataOld(open []Failure, checked int64, provider, stop string, now time.Time) (Failure, bool) {
+	download := "extra/geoip/" + feedfetch.ExtrasSettings{CountryProvider: provider}.CountryDownload() // not the former provider's
 	var params map[string]any
 	for _, f := range open {
-		if strings.HasPrefix(f.Resource, "extra/geoip/") {
+		if f.Resource == download || f.Resource == conversionWork {
 			if f.Resource == conversionWork {
 				checked = min(checked, f.Since)
 				if params != nil {

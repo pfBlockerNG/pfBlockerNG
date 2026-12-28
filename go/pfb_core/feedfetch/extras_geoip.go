@@ -36,26 +36,25 @@ func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target str
 // removeCountryCSVs removes the same data as CSV files, which earlier versions kept in the share: 4.0's files, and the generation of
 // Core's own archive with the links to it (issue #291).
 func removeCountryCSVs(share string) {
-	const archive = "GeoLite2-Country-CSV.zip"
+	removeArchive(share, "GeoLite2-Country-CSV.zip", countryCSV)
+}
+
+// removeArchive removes from the share what the download of archive leaves there, with its generations, and the members that member tells.
+func removeArchive(share, archive string, member func(name string) bool) {
+	hidden := "." + archive
+	files := []string{archive, archive + ".orig", archive + ".raw", hidden, hidden + ".entry", "." + hidden + ".lock"}
 	entries, _ := os.ReadDir(share)
 	for _, e := range entries {
-		name := e.Name()
-		switch name {
-		case "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv",
-			archive, archive + ".orig", archive + ".raw", "." + archive, "." + archive + ".entry", ".." + archive + ".lock":
+		if name := e.Name(); member(name) || slices.Contains(files, name) {
 			os.Remove(filepath.Join(share, name))
-			continue
-		}
-		if countryLocations(name) {
-			os.Remove(filepath.Join(share, name))
-		} else if isGeneration("."+archive, strings.TrimSuffix(name, ".link")) {
+		} else if isGeneration(hidden, strings.TrimSuffix(name, ".link")) {
 			os.RemoveAll(filepath.Join(share, name))
 		}
 	}
 }
 
-// countryLocations reports whether name is a Locations file of MaxMind's, one for each language ("en", "pt-BR").
-var countryLocations = regexp.MustCompile(`^GeoLite2-Country-Locations-[a-z]{2}(-[A-Z]{2})?\.csv$`).MatchString
+// countryCSV reports whether name is a CSV file of MaxMind's: the networks of a family, or the names in a language ("en", "pt-BR").
+var countryCSV = regexp.MustCompile(`^GeoLite2-Country-(Blocks-IPv[46]|Locations-[a-z]{2}(-[A-Z]{2})?)\.csv$`).MatchString
 
 // memberRefused is pfb_archive_unsafe_member() as a refusal: an archive that cannot be listed, or its first member name
 // that would leave the extraction folder; nil when every name is safe.
@@ -372,19 +371,10 @@ func maxMindMembers(dir string, err error) error {
 // RemoveFormerCountrySource removes the databases in the share that are not of the settings' provider: once the lists were made from that
 // one's, nothing reads the others (issue #291).
 func (s ExtrasSettings) RemoveFormerCountrySource(share string) {
-	if s.CountryDatabase() != "ipinfo_lite.mmdb" {
+	if !s.countryRow().ipinfo() {
 		os.Remove(filepath.Join(share, "ipinfo_lite.mmdb"))
 		return
 	}
-	const archive = ".GeoLite2-Country.tar.gz"
-	entries, _ := os.ReadDir(share)
-	for _, e := range entries {
-		switch name := e.Name(); {
-		case name == archive, slices.Contains(countryMembers, name):
-			os.Remove(filepath.Join(share, name))
-		case isGeneration(archive, strings.TrimSuffix(name, ".link")):
-			os.RemoveAll(filepath.Join(share, name))
-		}
-	}
+	removeArchive(share, "GeoLite2-Country.tar.gz", func(name string) bool { return slices.Contains(countryMembers, name) })
 	removeCountryCSVs(share)
 }

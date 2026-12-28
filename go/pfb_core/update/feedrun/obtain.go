@@ -176,11 +176,12 @@ func (r *run) localFile() *Result {
 	if r.list.Origin == feedset.Country {
 		missing = "country_not_in_data"
 	}
-	if !regularExists(path) {
+	data, _ := regularFile(path)
+	if data == nil {
 		return refuse("data", missing)
 	}
 	before, _ := regularFile(feedPath(r.files, ".orig"))
-	if info, err := regularFile(path); err == nil && info != nil && info.Size() == 0 && r.list.Origin == feedset.Country {
+	if data.Size() == 0 && r.list.Origin == feedset.Country {
 		// the data has no network for it, as IPinfo's for a represented country (issue #291): an empty list, not the last one
 		if r.exact = true; replaceFile(r.files.Dir, feedPath(r.files, ".orig"), "") != nil {
 			return refuse("data", "run_folder_failed")

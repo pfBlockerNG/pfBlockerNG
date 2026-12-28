@@ -74,8 +74,10 @@ type knownCountry struct {
 	iso, name, continent string
 }
 
-// stem is the country's continent file.
-func (k knownCountry) stem() string { return strings.ReplaceAll(k.continent, " ", "_") }
+// entry is the country's entry of the continent files.
+func (k knownCountry) entry() *country {
+	return &country{id: k.id, name: k.name, iso: []string{k.iso, k.iso + "_rep"}, continent: k.continent, continentEn: strings.ReplaceAll(k.continent, " ", "_")}
+}
 
 // topSpammers is the fixed Top Spammers group, in its order.
 var topSpammers = []string{"CN", "RU", "JP", "UA", "GB", "DE", "BR", "FR", "IN", "TR",
@@ -170,7 +172,7 @@ func (cs countries) place(code string) *located {
 		return &located{}
 	}
 	k := known[i]
-	cs[uint64(k.id)] = &country{id: k.id, continent: k.continent, name: k.name, iso: []string{k.iso}, continentEn: k.stem()}
+	cs[uint64(k.id)] = k.entry()
 	return &located{gid: uint64(k.id), iso: k.iso, names: []string{k.iso}}
 }
 
@@ -304,6 +306,10 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 	seen := map[uintptr]*located{} // networks share records: each is decoded once
 	byCode := map[string]*located{}
 	open := joiner{}
+	add := func(list string, network netip.Prefix) { write(lists, list, network) }
+	if lite {
+		add = func(list string, network netip.Prefix) { open.add(lists, list, network) }
+	}
 	n := 0
 	for res := range reader.Networks() {
 		if n++; n%4096 == 0 && ctx.Err() != nil {
@@ -349,18 +355,10 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 			}
 			l.networks++
 			for _, name := range l.names {
-				if lite {
-					open.add(lists, name+"_v4", network)
-				} else {
-					write(lists, name+"_v4", network)
-				}
+				add(name+"_v4", network)
 			}
 		} else if l.iso != "" {
-			if lite {
-				open.add(lists, l.iso+"_v6", network)
-			} else {
-				write(lists, l.iso+"_v6", network)
-			}
+			add(l.iso+"_v6", network)
 		}
 	}
 	for name, networks := range open {
@@ -446,9 +444,12 @@ func (c Conversion) build(ctx context.Context) (stage, bool) {
 	for _, k := range known {
 		isoList.WriteString(k.iso + " [ " + k.name + " ]," + k.iso + "_rep [ " + k.name + " ],")
 		if cs[uint64(k.id)] == nil {
-			cs[uint64(k.id)] = &country{id: k.id, name: k.name, iso: []string{k.iso, k.iso + "_rep"}, continent: k.continent,
-				continentEn: k.stem()}
+			cs[uint64(k.id)] = k.entry()
 			addProxies(k.iso + "_rep")
+		}
+		if c.Locale == IPinfo { // it tells none of these: they are empty, so that a feed of one does not keep the networks of MaxMind's
+			lists[k.iso+"_rep_v4"] = nil
+			addProxies(k.iso)
 		}
 	}
 	isoList.WriteString("Africa [Continent],Antarctica [Continent],Asia [Continent],Europe [Continent],North_America [Continent],Oceania [Continent]")

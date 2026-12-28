@@ -295,10 +295,7 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	}
 	if x.Kind == "geoip" && x.ipinfo() {
 		os.WriteFile(filepath.Join(x.Dir, GeoIPUnconverted), nil, 0o644) // as mergeIntoDir leaves it
-		if os.Rename(raw, target) != nil {
-			return publishRefused
-		}
-		return accepted
+		return f.publishGeoIP(ctx, mime, raw, x.Dir, target)
 	}
 	if x.Kind == "geoip" {
 		r := f.publishGeoIP(ctx, mime, raw, x.Dir, target)

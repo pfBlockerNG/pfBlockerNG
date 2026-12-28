@@ -40,6 +40,8 @@ func TestCountryDataOld(t *testing.T) {
 		{"IPinfo, its token refused", "ipinfo", []Failure{lite}, checked, checked + 7*day, "", checked, map[string]any{"reason": "http_status", "status": 401.0, "provider": "ipinfo"}},
 		{"IPinfo without a token", "ipinfo", nil, checked, checked + 7*day, "token_missing", checked, map[string]any{"reason": "token_missing", "provider": "ipinfo"}},
 		{"IPinfo, no reason known", "ipinfo", nil, checked, checked + 7*day, "", checked, map[string]any{"provider": "ipinfo"}},
+		{"IPinfo, and what MaxMind refused before", "ipinfo", []Failure{refused}, checked, checked + 7*day, "", checked, map[string]any{"provider": "ipinfo"}},
+		{"MaxMind, and what IPinfo refused before", "", []Failure{lite}, checked, checked + 7*day, "", checked, nil},
 		{"no country data yet", "", []Failure{refused}, 0, checked, "", 0, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

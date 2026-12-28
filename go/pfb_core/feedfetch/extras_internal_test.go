@@ -274,15 +274,17 @@ func TestRedactHidesALongerSecretWhole(t *testing.T) {
 	}
 }
 
-// The ipinfo token Core puts in an asn row's URL is hidden there whatever its length: the URL a failure names is the
+// The ipinfo token Core puts in the URL of an asn row and of a country row is hidden there whatever its length: the URL a failure names is the
 // row's own, the token [redacted] (#5492).
-func TestRedactNamesAnASNRowsURLWithoutItsToken(t *testing.T) {
-	const asn = "https://ipinfo.io/data/free/asn.mmdb?token="
-	for token, sent := range map[string]string{"ab1": "ab1", "a b+1": "a%20b%2B1", "LongToken1234": "LongToken1234"} {
-		in := `Get "` + asn + sent + `": dial tcp: refused`
-		got := ExtrasConfig{ASNToken: token}.redact(in, Extra{Kind: "asn", URL: asn})
-		if want := `Get "` + asn + `[redacted]": dial tcp: refused`; got != want {
-			t.Errorf("token %q: redact(%q) = %q, want %q", token, in, got, want)
+func TestRedactNamesARowsURLOfIPinfoWithoutItsToken(t *testing.T) {
+	country := ExtrasSettings{CountryProvider: "ipinfo"}.countryRow()
+	for _, row := range []Extra{{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token="}, country} {
+		for token, sent := range map[string]string{"ab1": "ab1", "a b+1": "a%20b%2B1", "LongToken1234": "LongToken1234"} {
+			in := `Get "` + row.URL + sent + `": dial tcp: refused`
+			got := ExtrasConfig{ASNToken: token}.redact(in, row)
+			if want := `Get "` + row.URL + `[redacted]": dial tcp: refused`; got != want {
+				t.Errorf("%s, token %q: redact(%q) = %q, want %q", row.Kind, token, in, got, want)
+			}
 		}
 	}
 }
