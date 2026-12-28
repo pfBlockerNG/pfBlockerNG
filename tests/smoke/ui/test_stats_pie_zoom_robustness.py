@@ -286,6 +286,36 @@ def test_stats_pie_zoom_opens_once_is_named_and_leaves_nothing_behind(
         assert after == before, f"{view}: the dialog left {sorted(set(after) - set(before))} behind"
 
 
+@pytest.mark.ui_browser
+@pytest.mark.parametrize(("view", "log", "preference", "short", "long"), VIEWS)
+def test_stats_pie_zoom_opens_again_after_a_close_during_opening(
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    view: str,
+    log: str,
+    preference: str,
+    short: str,
+    long: str,
+) -> None:
+    """Closing the dialog while it is still opening leaves a later open able to show one dialog."""
+    page = browser_page
+    stamp, _ = _vm_stamps(smoke_vm)
+    with _stats_log(smoke_vm, log, preference, _seed(view, stamp)):
+        page.set_viewport_size({"width": SIZES[0][0], "height": SIZES[0][1]})
+        _open(page, webui, view, "&range=max")
+        _show_pie(page, short)
+        button = _zoom_button(page, short)
+        button.click()
+        page.locator(".pfb-pie-zoom-dialog .close").click()
+        _expect()(page.locator(".modal")).to_have_count(0)
+        button.click()
+        dialog = page.locator(".modal.in")
+        _expect()(dialog).to_have_count(1)
+        _expect()(page.locator(".modal")).to_have_count(1)
+        _close(page, dialog)
+
+
 def _refresh_running(page: Page, view: str, short: str) -> list[str]:
     """An open dialog holds the refresh off, and closing it hands the refresh back."""
     page.evaluate(ARM, REFRESH)

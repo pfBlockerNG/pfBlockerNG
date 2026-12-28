@@ -33,6 +33,7 @@
 	let generation = 0;
 	let timeline = null;
 	let observer = null;
+	let zoomOpen = false;
 
 	function fluidPie(id) {
 		const svg = document.getElementById(id).querySelector('svg');
@@ -139,7 +140,11 @@
 	}
 
 	function zoomPie(data, button) {
-		if (document.querySelector('.pfb-pie-zoom-dialog')) { return; }
+		// #6256: a second click can run inside window.stop(), before the dialog is in the page.
+		// This is set before that and cleared only after the dialog is removed, so a later click,
+		// including one from the focus that follows a close during opening, can open it again.
+		if (zoomOpen || document.querySelector('.pfb-pie-zoom-dialog')) { return; }
+		zoomOpen = true;
 		const title = button.getAttribute('aria-label');
 		const modal = $('<div class="modal fade" tabindex="-1" role="dialog"><div class="modal-dialog modal-lg pfb-pie-zoom-dialog" role="document"><div class="modal-content">'
 			+ '<div class="modal-header"><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>'
@@ -162,6 +167,7 @@
 			if (zoomed) { zoomed.destroy(); }
 			if (refresh) { refreshParent.appendChild(refresh); }
 			modal.remove();
+			zoomOpen = false;
 			button.focus();
 		});
 		$('body').append(modal);
