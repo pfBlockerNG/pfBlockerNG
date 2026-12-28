@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -99,8 +100,13 @@ final class AlertsActionIconOperandsTest extends TestCase
 
 	private static function renderDnsblRow(string $domain): string
 	{
+		return self::render(self::dnsblRow($domain));
+	}
+
+	private static function render(array $row): string
+	{
 		ob_start();
-		convert_dnsbl_log('Reports', self::dnsblRow($domain));
+		convert_dnsbl_log('Reports', $row);
 		return (string) ob_get_clean();
 	}
 
@@ -129,6 +135,54 @@ final class AlertsActionIconOperandsTest extends TestCase
 
 		$GLOBALS['dnsbl_unlock'] = [self::NAME => 'python'];
 		$this->assertSame([[self::NAME, 'python']], self::iconOperands(self::renderDnsblRow(self::NAME), 'DNSBL_REULCK'));
+	}
+
+	/**
+	 * The rows whose block is on another name than the one the client asked for: a wildcard's, and those of CNAME Validation.
+	 *
+	 * @return array<string, array{0: string, 1: string}> mode => [mode, evaluated domain]
+	 */
+	public static function rowsBlockedByAnotherName(): array
+	{
+		return [
+			'wildcard'                      => ['TLD', 'shop.example'],
+			'CNAME target listed itself'    => ['DNSBL_CNAME', 'tracker.example'],
+			'CNAME target below a wildcard' => ['TLD_CNAME', 'tracker.example'],
+		];
+	}
+
+	/**
+	 * Issue #6271: Unlock, Lock, Relock and its end act on the name the client asked for, and show the state of that name.
+	 * The other icons of the row keep their names.
+	 */
+	#[DataProvider('rowsBlockedByAnotherName')]
+	public function testLockIconsActOnTheNameTheClientAskedFor(string $mode, string $evaluated): void
+	{
+		$asked = 'ads.shop.example';
+		$row = [2 => $asked, 5 => $mode, 7 => $evaluated] + self::dnsblRow($asked);
+		$locked = self::render($row);
+		$this->assertSame([[$asked, $mode]], self::iconOperands($locked, 'DNSBL_ULCK'), $locked);
+		$this->assertStringContainsString("title=\"Unlock Domain: [ {$asked}] from DNSBL?", $locked);
+		$this->assertSame($evaluated, self::iconOperands($locked, 'DNSBLWT')[0][1], 'the "+" keeps its domain');
+		$this->assertStringContainsString("pfblockerng_threats.php?domain={$evaluated}\"", $locked, 'the threat lookup keeps its domain');
+
+		$GLOBALS['dnsbl_unlock'] = [$evaluated => ['type' => $mode, 'expires' => time() + 600]];
+		$html = self::render($row);
+		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_ULCK'), 'an unlock of another name is not this name\'s');
+
+		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600]];
+		$html = self::render($row);
+		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_LCK'), $html);
+		$this->assertSame([], self::iconOperands($html, 'DNSBL_ULCK'), $html);
+
+		$GLOBALS['clists']['dnsblwhitelist']['data'] = [$asked => "{$asked}\r\n"];
+		$GLOBALS['dnsbl_unlock'] = [];
+		$html = self::render($row);
+		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_RELCK'), $html);
+
+		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600, 'lock' => TRUE]];
+		$html = self::render($row);
+		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_REULCK'), $html);
 	}
 
 	public function testPercentInANameSurvivesTheRoundTrip(): void

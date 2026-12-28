@@ -129,7 +129,7 @@ func asks(t *testing.T, f *Frontend, client, name string, qtype uint16) string {
 
 // aliases are the names that upstream answers with a CNAME; every other one has the address real, or real6.
 var aliases = map[string]string{"shop.example": "tracker.example", "news.example": "tracker.example", "python_control.example": "tracker.example",
-	"chain.example": "first.example", "first.example": "second.example"}
+	"chain.example": "first.example", "first.example": "second.example", "banner.example": "cdn.wild.example", "photo.example": "cdn.wild.example"}
 
 const real, real6 = "203.0.113.9", "2001:db8::9"
 
@@ -600,6 +600,57 @@ func TestTemporaryUnlocksAndLocksReachThePolicies(t *testing.T) {
 	check("unlocked and locked", map[string]string{"games.example": real, "search.example": safe, "ads.example": "block"})
 	f.SetUnlocks(nil)
 	check("after", before)
+}
+
+// Issue #6271: the Alerts page unlocks and relocks the name that the client asked for. That lifts, or puts back, its block also where a
+// wildcard above the name or a CNAME target is what is listed, of Baseline and of a policy, and changes no other name.
+func TestAnUnlockOrALockOfTheNameAskedIsForThatNameAlone(t *testing.T) {
+	b := baseline("tracker.example", "||wild.example^")
+	b.dns["cnameValidation"] = true
+	b.with(kid, layer("p.kid", nil, func(l *Layer) {
+		l.DNS["cnameValidation"] = true
+		l.Deny = []string{"tracker.example", ".wild.example"}
+	}))
+	listed := map[string]string{"ads.wild.example": real, "x.wild.example": real, "sub.ads.wild.example": real, "tracker.example": real,
+		"shop.example": "tracker.example " + real, "news.example": "tracker.example " + real,
+		"banner.example": "cdn.wild.example " + real, "photo.example": "cdn.wild.example " + real}
+	// every name is blocked, or resolves where blocked is ""; changed is the one that does the opposite
+	check := func(f *Frontend, when, client, blocked, changed string) {
+		t.Helper()
+		for name, resolved := range listed {
+			want := blocked
+			switch {
+			case name == changed && blocked == "":
+				want = "block"
+			case name == changed || blocked == "":
+				want = resolved
+			}
+			if got := asks(t, f, client, name, RR_TYPE_A); got != want {
+				t.Errorf("%s: %s asks %s: %s, want %s", when, client, name, got, want)
+			}
+		}
+	}
+	f := b.open(t)
+	asked := []string{"ads.wild.example", "shop.example", "banner.example"}
+	for client, blocked := range map[string]string{other: "block", kid: "nxdomain"} {
+		check(f, "before", client, blocked, "")
+		for _, name := range asked {
+			f.SetUnlocks([]dnsbl.Unlock{{Domain: name}})
+			check(f, "unlocked "+name, client, blocked, name)
+		}
+		f.SetUnlocks(nil)
+		check(f, "locked again", client, blocked, "")
+	}
+
+	b = baseline("tracker.example", "||wild.example^")
+	b.dns["cnameValidation"] = true
+	b.set.Whitelist = []string{".wild.example", "tracker.example"}
+	f = b.open(t)
+	check(f, "whitelisted", other, "", "")
+	for _, name := range asked[1:] {
+		f.SetUnlocks([]dnsbl.Unlock{{Domain: name, Lock: true}})
+		check(f, "relocked "+name, other, "", name)
+	}
 }
 
 // DNSBL Control's disable stops the blocks of every layer, and nothing else of them.

@@ -3,6 +3,8 @@
 * Tier B (``ui_e2e``): a whitelist or unlock POST whose domain starts with ``.`` (a wildcard, which can be a bare
   public suffix) or ``-`` is refused, and the DNSBL Whitelist and Core's temporary unlocks stay as they were. The
   operand gate itself is pinned hermetically by ``tests/php/AlertsPostDomainOperandTest.php``.
+* Tier B (``ui_e2e``): the padlock of a row that a wildcard or a CNAME target blocked acts on the name the client asked
+  for (issue #6271).
 * Tier A (``ui_render``): a logged name holding ``|`` renders its action icon ids with the name percent-encoded as one
   field (``%7C``), so the page script reads it back whole.
 * Tier B (``ui_browser``): in a real browser, the padlock of that row posts the whole name, and the whitelist dialog of
@@ -15,6 +17,7 @@ The render and browser tests seed one ``dnsbl.log`` row and truncate the log bac
 from __future__ import annotations
 
 import base64
+import re
 import subprocess
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs
@@ -22,9 +25,10 @@ from urllib.parse import parse_qs
 import pytest
 
 from .. import helpers
+from ..conftest import STUB_DNS_A
 from .conftest import mask_page_identity
 from .render_oracle import PhpErrorLogGuard, evaluate_render
-from .test_alerts import _post_action
+from .test_alerts import _post_action, _unlocked_panel_html
 from .webui import looks_like_login_page, row_containing
 
 if TYPE_CHECKING:
@@ -33,6 +37,7 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import Page
 
+    from ..conftest import _StubDnsServer
     from .webui import WebUI
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
@@ -118,6 +123,75 @@ def test_unlock_post_refuses_a_leading_dot_or_hyphen(webui: WebUI, smoke_vm: hel
         unlocks = helpers.dnsbl_unlocks(vm)
         assert unlocks.get(domain) == "DNSBL", f"the control unlock of {domain!r} did not reach Core: {unlocks!r}"
     finally:
+        helpers.reset(vm)
+
+
+def _padlock(webui: WebUI, name: str, feed: str) -> tuple[str, ...]:
+    """The padlock of the log rows of ``name`` as (action, domain, type); () while no row of it is shown.
+
+    Every such row must show the same one. ``feed`` tells a log row from the row of the Unlocked panel.
+    """
+    page = webui.get(ALERTS_PAGE)
+    assert not looks_like_login_page(page.text), "alerts GET returned the login form (session lost)"
+    rows = [row for row in page.text.split("<tr") if name in row and feed in row]
+    icons: list[list[tuple[str, ...]]] = [re.findall(r'id="(DNSBL_\w+)\|([^"|]*)\|([^"|]*)"', row) for row in rows]
+    assert all(len(i) == 1 and i == icons[0] for i in icons), f"the rows of {name} do not show one padlock: {icons!r}"
+    return icons[0][0] if icons else ()
+
+
+@pytest.mark.ui_e2e
+def test_padlock_unlocks_the_name_asked_that_another_name_blocks(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
+) -> None:
+    """Scenario: Unlock on the rows of a wildcard block and of CNAME Validation (issue #6271).
+
+    Given a feed that blocks a domain with its subdomains, and a client that asked for a subdomain and an alias of one,
+    When  the padlock of each row is posted as the page offers it,
+    Then  the name asked resolves, its row offers Lock, another subdomain stays blocked, and Lock blocks the name again.
+    An unlock of the wildcard's own domain, as the page made before, is in the Unlocked panel and can be ended there.
+    """
+    vm = smoke_vm
+    zone = helpers.unique_domain("uiopzone")
+    alias = helpers.unique_domain("uiopalias")
+    asked, other, feed = f"ads.{zone}", f"other.{zone}", "uioppadlockfeed"
+    stub_dns.register_cname(alias, f"cdn.{zone}")
+    feed_path = helpers.write_local_feed(vm, "ui_operand_zone.txt", helpers.abp_feed(f"||{zone}^"))
+    spec = helpers.DnsblCase(aliasname="uiopzone", feed_url=feed_path, header=feed, cname_validation=True)
+
+    helpers.set_dnsbl_enabled(vm, True)
+    helpers.inject(vm, spec)
+    helpers.use_system_dns_upstream(vm)
+    helpers.reload(vm, "update")
+    try:
+        helpers.set_dnsbl_unlocks(vm, {zone: "TLD"})
+        panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
+        assert f'id="DNSBL_LCK|{zone}|TLD"' in panel, f"the panel does not offer to end the unlock of {zone}: {panel!r}"
+        _post_action(webui, {"dnsbl_remove": "lock", "domain": zone, "dnsbl_type": "TLD"})
+        assert helpers.dnsbl_unlocks(vm) == {}, "the unlock of the wildcard's domain was not ended"
+
+        for name in (asked, alias):
+            blocked = helpers.dns_probe(vm, name, "A")
+            assert helpers.is_null_ip(blocked), f"{name} expected a null block before the unlock, got {blocked}"
+        helpers.wait_until(
+            lambda: all(_padlock(webui, name, feed) for name in (asked, alias)), timeout=30.0, what="both rows"
+        )
+        for name, block_type in ((asked, "TLD"), (alias, "TLD_CNAME")):
+            icon, domain, dnsbl_type = _padlock(webui, name, feed)
+            assert (icon, dnsbl_type) == ("DNSBL_ULCK", block_type), f"the padlock of {name}: {icon} {dnsbl_type}"
+
+            _post_action(webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": dnsbl_type})
+            assert helpers.dnsbl_unlocks(vm) == {name: block_type}, "Core must hold the unlock of the name asked alone"
+            helpers.dns_probe_until(vm, name, lambda answer: helpers.resolves_to(answer, STUB_DNS_A))
+            still = helpers.dns_probe(vm, other, "A")
+            assert helpers.is_null_ip(still), f"the unlock of {name} reached {other}: {still}"
+            assert _padlock(webui, name, feed) == ("DNSBL_LCK", name, block_type)
+
+            _post_action(webui, {"dnsbl_remove": "lock", "domain": name, "dnsbl_type": block_type})
+            assert helpers.dnsbl_unlocks(vm) == {}, f"Lock did not end the unlock of {name}"
+            helpers.dns_probe_until(vm, name, helpers.is_null_ip)
+            assert _padlock(webui, name, feed) == ("DNSBL_ULCK", name, block_type)
+    finally:
+        stub_dns.clear_cname()
         helpers.reset(vm)
 
 
