@@ -22732,6 +22732,10 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 		pfb_unbound_py_gc($converged);
 	} else {
 		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
+		// With only the Resolver off nothing reads the earlier lists, and an Update may archive all that is there.
+		if ($mode === '' && !is_process_running('unbound') && !pfb_dns_proxy_hosts_module()) {
+			pfb_unbound_py_gc(TRUE);
+		}
 	}
 
 	return FALSE;

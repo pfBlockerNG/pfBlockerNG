@@ -2383,6 +2383,77 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertUnboundStartsWithTheModule();
 	}
 
+	/** Each Update with other lists makes a new folder for them. With the Resolver off nothing reads the earlier ones: they go before the archive is written. */
+	public function testChangingListsLeaveOneFolderAndOneInTheArchive(): void
+	{
+		$this->arrangeRunningModule();
+		$this->switchResolverOff();
+		config_set_path('system/use_mfs_tmpvar', '');
+		config_set_path('system/earlyshellcmd', ['/usr/bin/true']);
+		$archive = "{$this->dir}/archive.tar";
+		$GLOBALS['pfb']['dnsblarchive'] = $archive;
+		// The real save, with the archive in the sandbox
+		$package = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.sh';
+		$script = str_replace('dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"', "dnsblarchive=\"{$archive}\"", (string) file_get_contents($package), $replaced);
+		$this->assertSame(1, $replaced);
+		file_put_contents("{$this->dir}/save.sh", $script);
+		file_put_contents($GLOBALS['pfb']['script'], str_replace(["[ \"\$2\" != save ] || exit 0\n", $package], ['', "{$this->dir}/save.sh"],
+			(string) file_get_contents($GLOBALS['pfb']['script'])));
+
+		$seen = [];
+		foreach (['one', 'two', 'three'] as $name) {
+			config_set_path('installedpackages/pfblockerngdnsbl/config/0/custom', base64_encode("{$name}.example\n"));
+			unlink("{$GLOBALS['pfb']['dnsdir']}/T1_custom.txt");	// as a Save of the group does
+			$this->nextPass();
+
+			$paths = pfb_unbound_py_manifest_raw_paths($GLOBALS['pfb']['unbound_py_sources']);
+			$this->assertCount(1, $paths);
+			$this->assertStringContainsString("{$name}.example", (string) file_get_contents($paths[0]), 'the lists of this Update');
+			$folder = dirname($paths[0]);
+			$this->assertNotContains($folder, $seen, 'a new folder');
+			$seen[] = $folder;
+			$this->assertSame([realpath($folder)], array_map('realpath', glob("{$this->dir}/pfb_py_raw*", GLOB_ONLYDIR)), "after {$name}");
+			exec('bsdtar -tPf ' . escapeshellarg("{$archive}.zst"), $names, $status);
+			$this->assertSame(0, $status);
+			preg_match_all('~/pfb_py_raw\.[0-9a-f]{32}(?=/)~', implode("\n", $names), $found);
+			$this->assertSame(['/' . basename($folder)], array_values(array_unique($found[0])), "in the archive after {$name}");
+			$names = [];
+		}
+	}
+
+	/** Something may still read the earlier lists while Unbound runs, or while pfB-DNS hosts the module: nothing is removed. */
+	#[DataProvider('readerRows')]
+	public function testEarlierListsStayWhileSomethingMayReadThem(bool $unbound): void
+	{
+		$this->arrangeRunningModule();
+		$old = "{$this->dir}/pfb_py_raw." . str_repeat('a', 32);
+		mkdir($old);
+		$this->switchResolverOff();
+		pfb_global();
+		if ($unbound) {
+			$GLOBALS['pfb_test_process_running']['unbound'] = self::resolverProcess(TRUE);	// started again by something else
+		} else {
+			$saved = ['active_interface' => ['present' => FALSE, 'value' => NULL], 'enablessl' => ['present' => FALSE, 'value' => NULL],
+				'custom_options' => ['present' => FALSE, 'value' => NULL]];
+			PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode($saved)));
+			$this->assertTrue(pfb_dns_proxy_hosts_module(), 'before: pfB-DNS hosts the module');
+		}
+
+		pfb_reload_unbound('');
+		$this->assertDirectoryExists($old);
+
+		$GLOBALS['pfb_test_process_running']['unbound'] = FALSE;
+		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
+		pfb_reload_unbound('');
+		$this->assertDirectoryDoesNotExist($old, 'with no reader it goes');
+	}
+
+	/** @return array<string,array{bool}> */
+	public static function readerRows(): array
+	{
+		return ['Unbound still runs' => [TRUE], 'pfB-DNS hosts the module' => [FALSE]];
+	}
+
 	/** With /var on a RAM disk, lists built while the Resolver is off are archived too: a reboot does not bring older ones back. */
 	public function testListsBuiltWithTheResolverOffAreArchivedForTheRamDisk(): void
 	{
