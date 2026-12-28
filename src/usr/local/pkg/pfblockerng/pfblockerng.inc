@@ -21332,7 +21332,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 
 	$current = pfb_sync_stored_sections();
 	try {
-		$incoming         = pfb_sync_incoming_now($new_sections['installedpackages'], $current);
+		$incoming         = pfb_sync_incoming_now($new_sections['installedpackages'], $current, whole: TRUE);
 		[$adopted, $ids] = pfb_sync_feeds_adopt($incoming, $current);
 		$merged           = pfb_sync_policy_merge($incoming, $adopted, $ignored);
 	} catch (\InvalidArgumentException $e) {
@@ -21460,6 +21460,9 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	try {
 		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS), 'pfblockerngdnsblsettings']);
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
+		if (!isset($new_sections['installedpackages']['pfblockerngipsettings'])) {	// the scope 'lists'
+			$new_sections['installedpackages'] = pfb_sync_exempt_local($new_sections['installedpackages'], $stored);
+		}
 	} catch (\InvalidArgumentException $e) {
 		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);
 		return [];

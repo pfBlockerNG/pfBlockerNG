@@ -286,6 +286,93 @@ final class SyncSharedFeedsTest extends TestCase
 		$this->assertContains(pfb_sync_receive_state_read($this->dir)['last']['outcome'], ['changed', 'refused', 'unchanged']);
 	}
 
+	// --- the scope "Lists and global settings only": groups arrive, and no IP settings ---
+
+	private const LISTS = ['installedpackages/pfblockerngsync/config/0/varsynconchanges' => 'auto'];
+
+	private static function typed(string $id, string $name, string $text): array
+	{
+		return ['id' => $id, 'name' => $name, 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Weekly'];
+	}
+
+	/** @return array<string, array<string, string>> by group with its action, each feed with its text or address */
+	private static function groupsOfV4(): array
+	{
+		$feeds = array_column(config_get_path('installedpackages/pfblockerngfeedsv4/config', []), NULL, 'id');
+		self::assertCount(count($feeds), array_unique(array_column($feeds, 'name')), 'each name once');
+		$out = [];
+		foreach (config_get_path('installedpackages/pfblockernggroupsv4/config', []) as $group) {
+			$out["{$group['aliasname']} {$group['action']}"] = array_merge(...array_map(static fn(array $i): array => [$feeds[$i['feed']]['name']
+				=> isset($feeds[$i['feed']]['text']) ? base64_decode($feeds[$i['feed']]['text']) : $feeds[$i['feed']]['url']], $group['item']));
+		}
+		return $out;
+	}
+
+	/** @return array<string, array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>, 2: list<array<string, mixed>>, 3: list<array<string, mixed>>, 4: array<string, array<string, string>>}> what this node has, what the sender has, and the groups after it */
+	public static function localExempt(): array
+	{
+		$exempt = static fn(string $name, string $id): array => ['action' => 'Exempt'] + self::group($name, [self::ref($id)]);
+		$list = 'User_IPv4_Whitelist';
+		$here = [[self::typed(self::A, $list, 'here')], [$exempt($list, self::A)]];
+		$deny = self::group('D', [self::ref(self::C)]);
+		$c = self::feed(self::C, 'C');
+		$d = ['D Deny_Both' => ['C' => 'https://C.example/']];
+		return [
+			'the sender has none'                     => [...$here, [$c], [$deny], $d + ["{$list} Exempt" => [$list => 'here']]],
+			'the sender has its own'                  => [...$here, [$c, self::typed(self::B, $list, 'there')], [$exempt($list, self::B), $deny], $d + ["{$list} Exempt" => [$list => 'here']]],
+			'the sender alone has one'                => [[], [], [$c, self::typed(self::B, $list, 'there')], [$exempt($list, self::B), $deny], $d],
+			'both have it by one ID'                  => [...$here, [$c, self::typed(self::A, $list, 'there')], [$exempt($list, self::A), $deny], $d + ["{$list} Exempt" => [$list => 'here']]],
+			'a Deny group of the sender uses it too'  => [...$here, [self::typed(self::A, $list, 'there')], [$exempt($list, self::A), self::group('D', [self::ref(self::A)])],
+				['D Deny_Both' => [$list => 'there'], "{$list} Exempt" => ["{$list}_2" => 'here']]],
+			'one of that name, with another ID'       => [...$here, [self::typed(self::B, $list, 'there')], [self::group('D', [self::ref(self::B)])],
+				['D Deny_Both' => [$list => 'there'], "{$list} Exempt" => ["{$list}_2" => 'here']]],
+			'the same text by another ID'             => [...$here, [self::typed(self::B, $list, 'here')], [self::group('D', [self::ref(self::B)])],
+				['D Deny_Both' => [$list => 'here'], "{$list} Exempt" => [$list => 'here']]],
+			'a download that a Deny group uses too'   => [[$c], [$exempt('E', self::C)], [$c], [$deny], $d + ['E Exempt' => ['C' => 'https://C.example/']]],
+			'a download that the sender does not have' => [[self::feed(self::A, 'Mine')], [$exempt('E', self::A)], [$c], [$deny], $d + ['E Exempt' => ['Mine' => 'https://Mine.example/']]],
+			'a group of that name'                    => [[self::typed(self::A, $list, 'here')], [$exempt('D', self::A)], [$c], [$deny], $d + ['D_2 Exempt' => [$list => 'here']]],
+		];
+	}
+
+	/** Suppression lists were IP settings, which this scope leaves alone: so is an Exempt group, whatever the sender has. Sent again, nothing changes. */
+	#[DataProvider('localExempt')]
+	public function testExemptGroupsStayLocalInTheScopeOfTheLists(array $feeds, array $groups, array $sent_feeds, array $sent_groups, array $after): void
+	{
+		$node = ['installedpackages' => self::v4($feeds, $groups)];
+		$GLOBALS['config'] = $node;
+		$this->receive(self::v4($sent_feeds, $sent_groups), self::LISTS);
+		$this->assertEquals($after, self::groupsOfV4());
+		$stored = $GLOBALS['config'];
+		$this->receive(self::v4($sent_feeds, $sent_groups), self::LISTS);
+		$this->assertSame($stored, $GLOBALS['config'], 'sent again');
+		$this->assertSame([], pfb_core_shared_feeds_faults(array_map(array_values(...), array_intersect_key(pfb_core_shared_feeds('feeds/ipv4', static fn(): array => []), ['feeds' => 0, 'groups' => 0])),
+			'feeds/ipv4', static fn(): array => []), 'Core takes it');
+
+		$GLOBALS['config'] = $node;
+		$this->receive(self::v4($sent_feeds, $sent_groups) + ['pfblockerngipsettings' => ['config' => [['suppression' => 'on']]]], self::LISTS);
+		$this->assertCount(count($sent_groups), config_get_path('installedpackages/pfblockernggroupsv4/config'), 'the scope with the IP settings takes the groups of the sender');
+	}
+
+	/** Sections with nothing in them leave this node's as they are, as before. */
+	public function testAnEmptySectionOfTheListsChangesNothing(): void
+	{
+		$GLOBALS['config'] = ['installedpackages' => self::v4([self::typed(self::A, 'E', 'here'), self::feed(self::C, 'C')],
+			[['action' => 'Exempt'] + self::group('E', [self::ref(self::A)]), self::group('D', [self::ref(self::C)])])];
+		$stored = $GLOBALS['config'];
+		$this->receive(['pfblockerngfeedsv4' => '', 'pfblockernggroupsv4' => ''], self::LISTS);
+		$this->assertSame($stored, $GLOBALS['config']);
+	}
+
+	/** A sender whose groups have rows, and has no word for Exempt. */
+	public function testExemptGroupsStayWithTheListsOfAnEarlierVersion(): void
+	{
+		$GLOBALS['config'] = ['installedpackages' => self::v4([self::typed(self::A, 'User_IPv4_Whitelist', 'here')],
+			[['action' => 'Exempt'] + self::group('User_IPv4_Whitelist', [self::ref(self::A)])])];
+		$this->receive(self::former(), self::LISTS);
+		$this->assertSame(['here'], array_values(self::groupsOfV4()['User_IPv4_Whitelist Exempt'] ?? []));
+		$this->assertCount(2, self::groupsOfV4());
+	}
+
 	/** A node of an earlier version, or a restored backup, has the former word stored. */
 	public function testTheStoredScopeIsTheWordOfToday(): void
 	{

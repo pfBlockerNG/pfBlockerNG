@@ -1093,8 +1093,7 @@ function pfb_exempt_add(string $gtype, string $option, string $line): string {
 	if ($option !== '' && $option !== PFB_EXEMPT_NAMES[$gtype] . ':+') {
 		return '';
 	}
-	$made = pfb_exempt_convert([PFB_EXEMPT_FORMER_KEYS[$gtype] => base64_encode($line)], $gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0),
-		pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);
+	$made = pfb_exempt_made($line, TRUE, $gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $made['feeds']);
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', $made['groups']);
 	return $made['name'];

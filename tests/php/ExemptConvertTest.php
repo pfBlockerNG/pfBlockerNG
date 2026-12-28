@@ -147,13 +147,42 @@ final class ExemptConvertTest extends TestCase
 		$this->assertSame([$feeds, $groups], [array_slice(config_get_path(self::FEEDS['ipv4']), 0, count($feeds)), array_slice(config_get_path(self::GROUPS['ipv4']), 0, 1)]);
 	}
 
-	/** What did nothing in the list exempts nothing in the source, and no name is looked up. */
-	public function testALineThatDidNothingBecomesAComment(): void
+	/**
+	 * A line is on in the source when Suppression used it, and a comment when it did not.
+	 *
+	 * @return array<string, array{0: string, 1: string, 2: string}> the IP version, the line, the line of the source
+	 */
+	public static function lines(): array
 	{
-		config_set_path(self::IP, self::ip("192.0.2.1/32\nsite.example\n2001:db8::1/128 # v6"));
+		return [
+			'a network'                      => ['ipv4', '192.0.2.0/24', '192.0.2.0/24'],
+			'the shortest prefix'            => ['ipv4', '10.0.0.0/8', '10.0.0.0/8'],
+			'a comment behind it'            => ['ipv4', "192.0.2.1/32\t# x", "192.0.2.1/32\t# x"],
+			'capitals'                       => ['ipv6', '2001:DB8::/32', '2001:DB8::/32'],
+			'a byte order mark'              => ['ipv4', "\u{FEFF}192.0.2.1/32", '192.0.2.1/32'],
+			'a zero-width space'             => ['ipv4', "192.0.2.1\u{200B}/32", '192.0.2.1/32'],
+			'a no-break space at the end'    => ['ipv4', "192.0.2.1/32\u{A0}", '192.0.2.1/32'],
+			'a name'                         => ['ipv4', 'site.example', '# site.example'],
+			'the other IP version'           => ['ipv4', '2001:db8::1/128 # v6', '# 2001:db8::1/128 # v6'],
+			'a zero before the length'       => ['ipv4', '10.0.0.0/08', '# 10.0.0.0/08'],
+			'a zero before an IPv6 length'   => ['ipv6', '2001:db8::/032', '# 2001:db8::/032'],
+			'an address'                     => ['ipv4', '192.0.2.1', '# 192.0.2.1'],
+			'an IPv6 address'                => ['ipv6', '2001:db8::1 # x', '# 2001:db8::1 # x'],
+			'a range'                        => ['ipv4', '192.0.2.1-192.0.2.9', '# 192.0.2.1-192.0.2.9'],
+			'an IPv6 range'                  => ['ipv6', '2001:db8::1-2001:db8::9', '# 2001:db8::1-2001:db8::9'],
+			'a network that is too wide'     => ['ipv4', '10.0.0.0/7', '# 10.0.0.0/7'],
+			'an IPv6 network that is too wide' => ['ipv6', '2001:db8::/31', '# 2001:db8::/31'],
+		];
+	}
+
+	#[DataProvider('lines')]
+	public function testOnlyALineThatSuppressionUsedStaysOn(string $gtype, string $line, string $converted): void
+	{
+		config_set_path(self::IP, $gtype === 'ipv4' ? self::ip("# first\r\n{$line}\r\n") : self::ip('', "# first\r\n{$line}\r\n"));
 		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertSame("192.0.2.1/32\n# site.example\n# 2001:db8::1/128 # v6", self::exempt()[self::NAMES['ipv4']][1]);
-		$this->assertStringContainsString('comments: ' . self::NAMES['ipv4'], implode("\n", array_column($GLOBALS['pfb_test_file_notices'], 'notice')));
+		$this->assertSame("# first\n{$converted}", rtrim(self::exempt($gtype)[self::NAMES[$gtype]][1]));
+		$told = str_contains(implode("\n", array_column($GLOBALS['pfb_test_file_notices'], 'notice')), 'comments: ' . self::NAMES[$gtype]);
+		$this->assertSame(str_starts_with($converted, '#'), $told, 'the user is told of a new comment');
 	}
 
 	private static function former(string $name = 'G'): array
@@ -245,5 +274,40 @@ final class ExemptConvertTest extends TestCase
 		$this->receive($sections + ['pfblockerngipsettings' => ['config' => [self::ip()]]], $gate);
 		$this->assertSame([$name => [$name, str_replace("\r", '', self::V4), 'Enabled']], self::exempt());
 		$this->assertSame($id, array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[$name]);
+	}
+
+	/** @return array<string, array{0: mixed}> */
+	public static function emptySections(): array
+	{
+		return ['text' => [''], 'text for the list' => [['config' => '']], 'an empty array' => [[]]];
+	}
+
+	/** Over the wire, a section without anything in it can be text. */
+	#[DataProvider('emptySections')]
+	public function testAnEmptySectionOfAnEarlierSenderIsNoGroups(mixed $section): void
+	{
+		$name = self::NAMES['ipv4'];
+		foreach ([self::POLICY_NOW, self::LEGACY] as $gate) {
+			$GLOBALS['config'] = [];
+			config_set_path(self::FEEDS['ipv4'], [self::typed('Mine')]);
+			config_set_path(self::GROUPS['ipv4'], [self::group('G', 'Deny_Both')]);
+			$this->receive(['pfblockerngfeedsv4' => $section, 'pfblockernggroupsv4' => $section, 'pfblockerngipsettings' => ['config' => [self::ip()]]], $gate);
+			$this->assertSame([$name], array_keys(self::exempt()));
+			$this->assertSame([$name], array_column(config_get_path(self::GROUPS['ipv4']), 'aliasname'));
+		}
+	}
+
+	/** A policy without groups says that the sender has none; a legacy sync without the sections says nothing of them. */
+	#[TestWith([self::POLICY_NOW, [self::NAMES['ipv4']]])]
+	#[TestWith([self::LEGACY, ['G', self::NAMES['ipv4']]])]
+	public function testTheGroupsThatTheSenderDeletedGoWithAPolicyOnly(array $gate, array $names): void
+	{
+		$ip = ['pfblockerngipsettings' => ['config' => [self::ip()]]];
+		$this->receive(['pfblockerngfeedsv4' => ['config' => [self::typed('Mine')]], 'pfblockernggroupsv4' => ['config' => [self::group('G', 'Deny_Both')]]] + $ip, $gate);
+		$id = array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[self::NAMES['ipv4']];
+
+		$this->receive($ip, $gate);
+		$this->assertSame($names, array_column(config_get_path(self::GROUPS['ipv4']), 'aliasname'));
+		$this->assertSame($id, array_column(config_get_path(self::FEEDS['ipv4']), 'id', 'name')[self::NAMES['ipv4']], 'the source keeps its ID');
 	}
 }

@@ -859,3 +859,15 @@ sync removes them from the receiver's rows, which go back to their own source an
   (`config/<N>/item/<M>`), under the rule of issue #5136: a script that pfBlockerNG ships is policy and fills an empty selection only.
   An entry keeps its scripts by what it refers to, wherever the sender has it now. `pfb_sync_local_paths()` lists the two under `script`.
 - `catalog_source` and `catalog_script` of the 2026-12-25 amendment (#5692) no longer exist. `catalog_feed` is policy.
+
+## Amendment 2026-12-28 — Exempt groups in place of the Suppression lists (#6162)
+
+- **An older sender.** Its Suppression lists arrive in the IP settings, and the receiver converts each to an Exempt group and its Custom
+  Source, which keeps its ID. In *Policy and lists*, a type of group that the payload does not have is one that the sender does not have,
+  so only the converted group is left of it. In *All settings (legacy)*, it joins the receiver's own groups.
+- **Lists and global settings only (legacy)** never carried the Suppression lists, as they were IP settings. So the receiver keeps its own
+  Exempt groups with their sources and leaves out those of the sender, whatever the sender's version (`pfb_sync_exempt_local()`). A
+  source that another group of the sender uses too stays one source while both nodes have the same text or address in it. Otherwise the
+  receiver's becomes a source of its own, with a number behind its name.
+- That holds for the pfSense HA sync only. The XMLRPC replication targets use `merge_installedpackages_section`, which replaces each
+  section and calls no hook, so there the receiver gets the sender's Exempt groups and loses its own.
