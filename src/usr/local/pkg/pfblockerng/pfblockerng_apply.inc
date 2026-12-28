@@ -6639,6 +6639,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					file_notice('pfBlockerNG Rules', localize_text('Removed firewall rules that are no longer made by any group: %s',
 					    implode(', ', array_unique(array_column($pfb_leftover, 'descr')))), 'pfBlockerNG', '/firewall_rules.php', 2);
 				}
+			} elseif (!$pfb['autorules'] && $pfb['enable'] !== PfbToggle::On) {
+				// issue #6260: nothing is placed, so the rules that stay keep their order.
+				$new_rules = array_values(array_diff_key($rules, array_filter($rules, $pfb_rule_own)));
 			}
 
 			// Copied-object detector: only the pfB-owned rules, before the write decision below.
