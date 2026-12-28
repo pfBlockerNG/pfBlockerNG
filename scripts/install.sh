@@ -824,8 +824,8 @@ pfb_channel_install() {
         #     RUN_DEPENDS to this repo too (issue #3484); our priority picks the build, step 10 proves it.
         _order="$(_pkg version -t "${OFFERED}" "${_canon_ver}" 2>/dev/null || true)"
         if [ "${_order}" = "<" ]; then
-            _fam_offered="$(printf '%s' "${OFFERED}" | cut -d. -f1,2)"
-            _fam_installed="$(printf '%s' "${_canon_ver}" | cut -d. -f1,2)"
+            _fam_offered="$(printf '%s' "${OFFERED%_*}" | cut -d. -f1,2)"
+            _fam_installed="$(printf '%s' "${_canon_ver%_*}" | cut -d. -f1,2)"
             if [ "${_fam_offered}" != "${_fam_installed}" ]; then
                 {
                     printf 'install.sh: WARNING — moving back from %s to %s crosses release families:\n' "${_canon_ver}" "${OFFERED}"

@@ -1061,6 +1061,19 @@ def test_same_family_backward_move_prints_no_warning() -> None:
         assert _mutating_lines(log) == [f"install -y -f {_CANONICAL}-3.4.0"]
 
 
+def test_backward_move_to_an_older_revision_of_a_nightly_prints_no_warning() -> None:
+    """A Nightly version is ``<date and time>.<commit>``: its family is all of it, without the port revision."""
+    with tempfile.TemporaryDirectory() as root:
+        _seed_installed(root, _CANONICAL, "20261227150000.0fe0602_3", "pfblockerng-edge")
+
+        proc = _run_install(root, "stable", catalog=("20261227150000.0fe0602_1",))
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "WARNING" not in proc.stderr, proc.stderr
+        log = _pkg_log(root).read_text()
+        assert _mutating_lines(log) == [f"install -y -f {_CANONICAL}-20261227150000.0fe0602_1"]
+
+
 # --------------------------------------------------------------------------- #
 # 9. Idempotency — a second run on converged state mutates nothing
 # --------------------------------------------------------------------------- #

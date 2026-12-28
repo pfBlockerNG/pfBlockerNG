@@ -1,5 +1,5 @@
 """ADR-12 + #690/#697 — a pfSense pkg lifecycle op fires the update hooks with the
-right context, AND the hook's own output is what the GUI Package Manager shows.
+right context, and the hook's own output reaches the user.
 
 Two gaps neither ``test_smoke_hooks`` (normal cron/force update passes) nor
 ``test_pkg_op_teardown`` (the #697 teardown DECISION, asserted via the pkg-delete
@@ -9,10 +9,11 @@ process's own captured stdout/stderr) cover:
   ``pkg install -f`` — does the install-side resync inside THAT wrapper still fire the
   update hooks with ``PFB_POST_INSTALL=1``?
 * ``pfSense-upgrade`` runs ``pkg-static <op> 2>/dev/null | tee -a <log>`` (drops stderr,
-  tees only stdout to the log file the GUI page displays as ``<LOGBASE>.txt``). A hook
-  mirrors its output to stdout during a pkg lifecycle callback (#690), but nothing before
-  this file proves that output actually SURVIVES the drop+tee and lands in the file the
-  GUI would render.
+  tees only stdout to the log file the GUI page displays as ``<LOGBASE>.txt``). An uninstall's
+  hook mirrors its output to stdout (#690), but nothing before this file proves that output
+  actually SURVIVES the drop+tee and lands in the file the GUI would render. A reinstall's
+  hooks run in the Update it starts, which ``pkg`` does not wait for (#3977): theirs is in
+  Core's log.
 
 Both tests also assert (issue #988) that a hook's stdout during a lifecycle callback lands
 in the PERSISTED ``pfblockerng.log``, not only the GUI's live stream: Core's (``h.CORE_MAIN_LOG``) for the update hooks
@@ -29,6 +30,8 @@ DESELECTED from the default ``python -m pytest``; runs only via::
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 
@@ -114,25 +117,31 @@ def _gui_log_tail(vm: SmokeVM, logpath: str, *, chars: int = 3000) -> str:
     return r.stdout[-chars:]
 
 
-@pytest.mark.timeout(900)  # install + terminal reinstall + GUI reinstall; budget ~15 min
-def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) -> None:
-    """An ADR-12 update hook fires with ``PFB_POST_INSTALL=1`` on a reinstall, both via
-    the bare pkg CLI AND the GUI "Update now" path, and its stdout reaches the GUI log.
+def _settled_update(vm: SmokeVM) -> dict[str, Any] | None:
+    """Core's last Update once none runs: the ``before`` of the Update the next package operation starts."""
+    h.wait_until(lambda: not h.core_update_view(vm)["running"], timeout=300.0, interval=1.0)
+    last: dict[str, Any] | None = h.core_update_view(vm)["update"]
+    return last
 
-    Scenario: a forced reinstall's install-side resync fires the update hooks, and the
-      GUI wrapper does not swallow a hook's own output.
+
+@pytest.mark.timeout(900)  # install + terminal reinstall + GUI reinstall; budget ~15 min
+def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) -> None:
+    """An ADR-12 update hook fires with ``PFB_POST_INSTALL=1`` on a reinstall, both via
+    the bare pkg CLI AND the GUI "Update now" path, and its stdout reaches Core's main log.
+
+    Scenario: a forced reinstall's install-side resync starts one Update in Core, which fires
+      the update hooks. ``pkg`` does not wait for that Update (issue #3977), so the hooks'
+      output is in Core's log and not in pkg's.
       Background: our NONE-signed file:// repo above the Netgate repo (repo_vm).
 
     Given pfBlockerNG installed from our repo with a pre+post visibility hook configured,
     When ``pkg install -f -y <name>`` reinstalls it (the terminal op ``pkg_op_teardown``
       calls "reinstall"),
-    Then both hooks fire with ``PFB_POST_INSTALL=1`` and their stdout marker lines appear
-      in the captured terminal output.
+    Then both hooks fire with ``PFB_POST_INSTALL=1`` in the Update it starts, and their
+      stdout marker lines appear in Core's main log.
     When the SAME reinstall runs via the GUI's own wrapper, ``pfSense-upgrade -y -l
       <log> -i <name> -f`` (what "Update now" shells out to),
-    Then both hooks fire again with ``PFB_POST_INSTALL=1``, AND their stdout marker lines
-      appear in ``<log>.txt`` — proving a hook's output survives pfSense-upgrade's
-      stderr-drop + tee and is exactly what the GUI page would render.
+    Then both hooks fire again the same way.
     """
     vm = repo_vm
     pfsense_prio = repo_priority(vm, NETGATE_REPO_NAME)
@@ -162,8 +171,11 @@ def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) ->
         # ---- WHEN (terminal): pkg install -f -y <name> (op 'reinstall') ----------- #
         log_pre_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line)
         log_post_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line)
+        update_before = _settled_update(vm)
         proc = vm.ssh("env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-f", "-y", PKG_NAME, timeout=600)
         combined = proc.stdout + proc.stderr
+        assert proc.returncode == 0, f"terminal `pkg install -f` exited {proc.returncode}:\n{combined[-3000:]}"
+        h.await_core_update_end(vm, before=update_before)
 
         pre_env = h.read_hook_env(vm, pre_marker)
         post_env = h.read_hook_env(vm, post_marker)
@@ -177,16 +189,7 @@ def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) ->
         assert post_env.get("PFB_POST_INSTALL") == "1", f"post PFB_POST_INSTALL wrong on reinstall: {post_env}"
         assert pre_env.get("PFB_WHEN") == "pre", f"pre PFB_WHEN wrong: {pre_env}"
         assert post_env.get("PFB_WHEN") == "post", f"post PFB_WHEN wrong: {post_env}"
-        assert pre_line in combined, (
-            f"terminal `pkg install -f` output is missing the pre hook's stdout marker "
-            f"{pre_line!r}:\n{combined[-3000:]}"
-        )
-        assert post_line in combined, (
-            f"terminal `pkg install -f` output is missing the post hook's stdout marker "
-            f"{post_line!r}:\n{combined[-3000:]}"
-        )
-        # issue #988: the lifecycle branch's hook stdout must also reach the PERSISTED
-        # pfblockerng.log, not only the pkg Software page's live stream.
+        # issue #988: the lifecycle branch's hook stdout must reach the PERSISTED pfblockerng.log.
         assert h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line) > log_pre_before, (
             f"pre hook stdout marker {pre_line!r} did not reach the persisted {h.CORE_MAIN_LOG} "
             f"after the terminal pkg install"
@@ -203,6 +206,7 @@ def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) ->
 
         log_pre_before_gui = h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line)
         log_post_before_gui = h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line)
+        update_before = _settled_update(vm)
         gui_proc = vm.ssh(PFSENSE_UPGRADE, "-y", "-l", GUI_LOG_REINSTALL, "-i", PKG_NAME, "-f", timeout=600)
         gui_log = _gui_log_tail(vm, GUI_LOG_REINSTALL)
         assert gui_proc.returncode == 0, (
@@ -210,6 +214,7 @@ def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) ->
             f"(rc={gui_proc.returncode}):\nstdout:\n{gui_proc.stdout[-2000:]}\n"
             f"stderr:\n{gui_proc.stderr[-2000:]}\nGUI log:\n{gui_log}"
         )
+        h.await_core_update_end(vm, before=update_before)
 
         pre_env2 = h.read_hook_env(vm, pre_marker)
         post_env2 = h.read_hook_env(vm, post_marker)
@@ -223,15 +228,6 @@ def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) ->
             f"post PFB_POST_INSTALL wrong on GUI reinstall: {post_env2}\n{diag}"
         )
 
-        assert pre_line in gui_log, (
-            f"the pre hook's stdout marker {pre_line!r} is MISSING from the GUI log "
-            f"({GUI_LOG_REINSTALL}) — pfSense-upgrade tees pkg-static's stdout there and "
-            f"drops stderr, so a hook whose output does not reach stdout is invisible to the "
-            f"GUI:\n{gui_log}"
-        )
-        assert post_line in gui_log, (
-            f"the post hook's stdout marker {post_line!r} is MISSING from the GUI log ({GUI_LOG_REINSTALL}):\n{gui_log}"
-        )
         # issue #988: same persist call fires on the GUI-driven reinstall (same lifecycle
         # branch, same call site as the terminal `pkg install -f` above).
         assert h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line) > log_pre_before_gui, (

@@ -1881,16 +1881,13 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     combined = proc.stdout + proc.stderr
     assert "Missing dependency" not in combined, f"variant catalog: RUN_DEPENDS did not resolve:\n{combined}"
 
-    # THEN: dep list carries the php + Python flavor THIS leg's matrix row declares.
+    # THEN: dep list carries the php flavor THIS leg's matrix row declares, and no Python (issue #4322).
     deps_out = pkg_query_deps(repo_vm)
     assert own.php in deps_out, (
         f"{own.php} dep not satisfied after {own.abi} variant install; pkg query '%dn %dv' output:\n{deps_out}"
     )
-    # The python<XY> variant-guard dep (issue #4307: the port has no py<XY>-* run-dep left).
-    python_dep = "python" + own.py.removeprefix("py")
-    assert python_dep in deps_out, (
-        f"matrix Python dep {python_dep} not in deps after variant install; pkg query '%dn %dv' output:\n{deps_out}"
-    )
+    python_deps = [dep for dep in deps_out.splitlines() if dep.startswith("py")]
+    assert not python_deps, f"the package runs no Python, yet depends on {python_deps}"
     origin = pkg_repo_origin(repo_vm)
     assert origin == OURS_REPO_NAME, f"variant install: came from {origin!r}, expected {OURS_REPO_NAME!r}"
     version = pkg_installed_version(repo_vm)
