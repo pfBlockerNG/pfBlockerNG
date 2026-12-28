@@ -303,7 +303,18 @@ def test_abp_inject_snippet_emits_custom_list() -> None:
     snippet = h._dnsbl_inject_snippet(spec)
     # CRLF-joined, the shape pfb_text_area_decode splits on, and encoded: PHP gets no raw line end.
     encoded = base64.b64encode(b"evil.example.com\r\nads.example.net").decode()
-    assert f"$list['custom'] = '{encoded}';" in snippet
+    assert f"'custom' => '{encoded}'" in snippet
+
+
+def test_inject_snippet_selects_the_pre_script() -> None:
+    """pre_script -> the feed row's Pre-process Script, which Core runs over the download."""
+    spec = h.DnsblCase(
+        aliasname="smokepre",
+        feed_url="/var/db/pfblockerng/smokepre.txt",
+        header="smokepre",
+        pre_script="dnsbl_pre_pfB_Bambenek.star",
+    )
+    assert "'script_pre' => 'dnsbl_pre_pfB_Bambenek.star'" in h._dnsbl_inject_snippet(spec)
 
 
 # --------------------------------------------------------------------------- #

@@ -3229,11 +3229,15 @@ def inject_ip_lists(vm: SmokeVM, specs: list[IpCase], *, timeout: float = 90.0) 
 
 
 def _dnsbl_list_php(spec: DnsblCase, row_action: str = "Deny") -> str:
-    """One DNSBL list-group as a PHP literal for use in :func:`inject_dnsbl_lists`.
+    """One DNSBL list-group as a PHP literal, for :func:`inject` and :func:`inject_dnsbl_lists`.
 
-    Mirrors ``_dnsbl_inject_snippet`` at the single-list level: builds the group's
-    ``$list`` array (aliasname / action='unbound' / cron / order / logging / custom /
+    Builds the group's array (aliasname / action='unbound' / cron / order / logging / custom /
     row) and returns it as a PHP expression suitable for embedding in an array literal.
+
+    The action MUST be 'unbound': any other one yields no folder for the list, so the feed
+    silently writes nowhere and the blocklist is empty. Each row is downloaded and read on its
+    own, so an ABP body per row yields one ABP feed per row. ``logging`` belongs to the group,
+    not to a row. A non-empty ``custom`` makes pfBlockerNG generate the '{aliasname}_custom' row.
 
     ``row_action`` sets the per-primary-row ``action`` key (``'Deny'`` or ``'Permit'``).
     The default ``'Deny'`` is byte-identical to the absent-key behaviour (Phase 4 reads
@@ -3425,28 +3429,6 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
     if spec.tld_enabled:
         # "TLD Function" (CFG_DNSBL_SETTINGS/tld_wildcard).
         settings["tld_wildcard"] = "on"
-    # The primary feed row + any ABP extra rows, all in ONE DNSBL list group. Each
-    # row is downloaded and its lines captured per-line independently, so an ABP
-    # body per row yields one ABP feed per row whose rules the Python build merges.
-    rows = [{"header": spec.header, "url": spec.feed_url, "state": "Enabled", "format": "auto"}]
-    rows += [{"header": hdr, "url": url, "state": "Enabled", "format": "auto"} for (hdr, url) in spec.extra_rows]
-    rows_php = "array(" + ", ".join(_php_kv_array(r) for r in rows) + ")"
-    listcfg = {
-        "aliasname": spec.aliasname,
-        # A DNSBL group's action MUST be 'unbound' — that's the only value
-        # pfb_determine_list_detail maps to the DNSBL folder (dnsdir/dnsorigdir).
-        # "Enabled" passes the != 'Disabled' gate but yields an empty $pfbarr, so
-        # the feed silently writes nowhere -> 0 domains (empty blocklist).
-        "action": "unbound",
-        "cron": "EveryDay",
-        "order": "primary",
-    }
-    # The DNSBL Group Custom_List: a base64 'custom' field (CRLF-joined domains, the
-    # exact shape pfb_text_area_decode expects, inc:1120). A non-empty 'custom'
-    # makes pfBlockerNG auto-generate the sovereign '{aliasname}_custom' row.
-    custom_line = ""
-    if spec.custom_domains:
-        custom_line = f"$list['custom'] = {_php_str(_b64_textarea(spec.custom_domains))};\n"
     ip_iface_line = _dnsbl_ip_iface_php(spec.dnsbl_ip_action)
     return (
         # pfBlockerNG must be globally enabled for the DNSBL (and DNSBL-IP)
@@ -3456,14 +3438,7 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
         f"config_set_path({_php_str(CFG_GLOBAL)}, $g);\n"
         f"{ip_iface_line}"
         f"{_dnsbl_settings_replace_php(settings)}"
-        f"$list = {_php_kv_array(listcfg)};\n"
-        f"$list['row'] = {rows_php};\n"
-        # 'logging' is a per-LIST field — pfBlockerNG reads $list['logging']
-        # (inc: 'if ($list[\\'logging\\'] == \\'disabled\\')'), NOT a per-row value.
-        # 'disabled' -> logging_type 2 -> null 0.0.0.0; else -> VIP.
-        f"$list['logging'] = {_php_str(_dnsbl_list_logging(spec.mode))};\n"
-        f"{custom_line}"
-        f"{replace_groups_php({CFG_DNSBL_LISTS: 'array($list)'})}"
+        f"{replace_groups_php({CFG_DNSBL_LISTS: f'array({_dnsbl_list_php(spec)})'})}"
         "write_config('pfBlockerNG smoke: DNSBL case');\n"
         "echo 'OK';"
     )
