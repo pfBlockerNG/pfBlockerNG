@@ -4188,12 +4188,13 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 	return $done ? pfb_core_error_code(json_decode($error, TRUE)) ?? 'malformed' : 'unreachable';
 }
 
-/** The source of the country data in use and the "Last-…" line of its version file, which Core writes (issue #4453: read through Core); no line when Core has none. */
+/** The source and the "Last-…" line of the country database read last, from the version file Core writes (issue #4453: read through Core), or the chosen source alone when Core has none. */
 function pfb_maxmind_version(): string {
 	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
 	$data = is_string($data) ? $data : '';
-	return (str_starts_with($data, 'IPinfo') ? 'IPinfo: ' : 'MaxMind: ') . (preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '');
+	$ipinfo = $data === '' ? ($GLOBALS['pfb']['geoip_provider'] ?? '') === 'ipinfo' : str_starts_with($data, 'IPinfo');
+	return ($ipinfo ? 'IPinfo: ' : 'MaxMind: ') . (preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '');
 }
 
 /** The first ASN table lines holding $term, ignoring case (issue #4453: searched by Core), or none when Core does not answer. */

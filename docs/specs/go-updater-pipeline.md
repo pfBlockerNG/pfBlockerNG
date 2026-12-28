@@ -773,7 +773,7 @@ access to the chosen provider nothing is downloaded, and the lists stay, unless 
 *Amendment 2026-12-28 (issue #291): the IP page chooses the provider (`ip/geoip_provider`). Before a change it shows how many entries the
 firewall's tables hold and names the selections that IPinfo has no network for. A save that changes the provider without
 the credentials of the new one, or leaves IPinfo without its token, is stored, and says that the lists are not updated until they are entered.
-The widget names the provider that the lists in use came from. An upgrade renders the GeoIP pages from the last apply's catalog with or without
+The widget names the provider of the database read last. An upgrade renders the GeoIP pages from the last apply's catalog with or without
 credentials.*
 
 *Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
