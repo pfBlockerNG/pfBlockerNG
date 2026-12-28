@@ -268,8 +268,9 @@ func TestProductionDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	if srv.cfg.killAfter != defaultKillAfter || srv.cfg.readyTimeout != defaultReadyTimeout {
-		t.Errorf("start() ran with killAfter=%s readyTimeout=%s, want %s and %s", srv.cfg.killAfter, srv.cfg.readyTimeout, defaultKillAfter, defaultReadyTimeout)
+	if srv.cfg.killAfter != defaultKillAfter || srv.cfg.readyTimeout != defaultReadyTimeout || srv.cfg.restartTimeout != defaultRestartTimeout {
+		t.Errorf("start() ran with killAfter=%s readyTimeout=%s restartTimeout=%s, want %s, %s and %s",
+			srv.cfg.killAfter, srv.cfg.readyTimeout, srv.cfg.restartTimeout, defaultKillAfter, defaultReadyTimeout, defaultRestartTimeout)
 	}
 }
 

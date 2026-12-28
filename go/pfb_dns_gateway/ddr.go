@@ -59,7 +59,7 @@ func newDDR(target string, certs *certStore, dot, doh, doq []netip.AddrPort) (*d
 }
 
 // setDoH443 replaces the addresses DDR advertises DoH on without a port, and returns the set it replaced. Its writers are
-// start() and the control socket's one goroutine, so the replaced set is the one the caller's change is measured against.
+// start() and the control socket, one change at a time, so the replaced set is the one the caller's change is measured against.
 func (d *ddr) setDoH443(set map[netip.Addr]struct{}) map[netip.Addr]struct{} {
 	if set == nil {
 		set = map[netip.Addr]struct{}{}
@@ -124,8 +124,7 @@ func ddrBound(in []netip.AddrPort) []netip.AddrPort {
 }
 
 // change makes designation follow a listener that was added or removed live; udp+tcp is not designated. A nil d (no --ddr)
-// has nothing to follow. The writer is the control socket's one goroutine (the listenerSet's contract), so a plain Store
-// cannot lose an update.
+// has nothing to follow. Changes run one at a time, in accept order, so a plain Store cannot lose an update.
 func (d *ddr) change(add bool, kind string, ap netip.AddrPort) {
 	if d == nil {
 		return

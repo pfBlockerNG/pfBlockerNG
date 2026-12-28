@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -42,6 +43,7 @@ const (
 	ctlMaxTable        = 64 << 10   // the address table: one line of `dns-name-answer LOCAL=ADDR[,ADDR]` is about 100 bytes
 	ctlRightsRoom      = 8          // descriptors one read takes: an add carries 2
 	defaultCtlDeadline = 5 * time.Second
+	ctlMaxConns        = 8 // a restart keeps one; a connection past this is closed unread
 )
 
 // ctlUID is the only user whose pushes are taken. A test that runs the gateway as the user running the tests sets it.
@@ -60,6 +62,21 @@ type ctlServer struct {
 	names      *nameAnswers                        // what the address table verb replaces; start() sets it. nil: the gateway started without --dns-name
 	ddr        *ddr                                // whose 443 set the verb replaces; start() sets it. nil: the gateway started without --ddr
 	interfaces *atomic.Pointer[map[netip.Addr]string]
+	turnMu     sync.Mutex
+	turnCond   *sync.Cond
+	turn       uint64 // the ticket whose request may change a listener, the certificate or the address table
+	nextTurn   uint64
+	flightMu   sync.Mutex
+	flight     *ctlFlight // the restart already running, shared by a later restart request
+	noteWait   func()     // a test: this request is waiting for an earlier one
+	noteJoin   func()     // a test: this restart joined the one already running
+	verb       func()     // a test: a request that does not restart the decider holds its turn
+}
+
+// ctlFlight is one decider restart. A later request waits on done and returns the same error.
+type ctlFlight struct {
+	done chan struct{}
+	err  error
 }
 
 // bindCtl makes path's directory private to the user running the gateway (root), replaces what an earlier gateway left at
@@ -86,7 +103,9 @@ func bindCtl(path string, certs *certStore, logf func(format string, args ...any
 		_ = ln.Close()
 		return nil, fmt.Errorf("cannot make the control socket private: %w", reason(err))
 	}
-	return &ctlServer{ln: ln, path: path, certs: certs, logf: logf, peerUID: peerUID, deadline: defaultCtlDeadline}, nil
+	c := &ctlServer{ln: ln, path: path, certs: certs, logf: logf, peerUID: peerUID, deadline: defaultCtlDeadline}
+	c.turnCond = sync.NewCond(&c.turnMu)
+	return c, nil
 }
 
 // privateDir creates dir 0700 or checks the one that is there: a real directory of the user running the gateway, closed to
@@ -113,13 +132,17 @@ func privateDir(dir string) error {
 	return nil
 }
 
-// serve takes pushes until stop(). One connection at a time: each is bounded by the deadline, and only root is let in.
+// serve takes pushes until stop(). A restart does not hold the socket: requests that do not need the decider are
+// answered while it runs. At most ctlMaxConns connections are in handle; one more is closed unread.
 func (c *ctlServer) serve(g *gateway) {
 	c.interfaces = &g.listenerInterfaces
 	g.closeOnStop(func() { _ = c.ln.Close() })
+	slots := make(chan struct{}, ctlMaxConns)
+	var handlers sync.WaitGroup
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
+		defer handlers.Wait()
 		for {
 			conn, err := c.ln.AcceptUnix()
 			if err != nil {
@@ -130,15 +153,104 @@ func (c *ctlServer) serve(g *gateway) {
 				g.pause()
 				continue
 			}
-			c.handle(conn)
+			select {
+			case slots <- struct{}{}:
+			default:
+				_ = conn.Close()
+				continue
+			}
+			ticket := c.takeTicket()
+			handlers.Add(1)
+			go func() {
+				defer handlers.Done()
+				defer func() { <-slots }()
+				c.handle(conn, ticket)
+			}()
 		}
 	}()
 }
 
-func (c *ctlServer) handle(conn *net.UnixConn) {
+// takeTicket is the connection's place in the order the socket accepted it.
+func (c *ctlServer) takeTicket() uint64 {
+	c.turnMu.Lock()
+	ticket := c.nextTurn
+	c.nextTurn++
+	c.turnMu.Unlock()
+	return ticket
+}
+
+// acquireTurn waits until ticket is the one that may run. The wait does not hold turnMu across noteWait.
+func (c *ctlServer) acquireTurn(ticket uint64) {
+	c.turnMu.Lock()
+	notified := false
+	for c.turn != ticket {
+		if !notified && c.noteWait != nil {
+			notified = true
+			fn := c.noteWait
+			c.turnMu.Unlock()
+			fn()
+			c.turnMu.Lock()
+			continue
+		}
+		c.turnCond.Wait()
+	}
+	c.turnMu.Unlock()
+}
+
+// releaseTurn lets the next accepted request run. A second release of the same ticket does nothing.
+func (c *ctlServer) releaseTurn(ticket uint64) {
+	c.turnMu.Lock()
+	if c.turn == ticket {
+		c.turn++
+		c.turnCond.Broadcast()
+	}
+	c.turnMu.Unlock()
+}
+
+// oneRestart runs the decider restart, or waits for the one a request already started and returns its error.
+func (c *ctlServer) oneRestart() error {
+	c.flightMu.Lock()
+	if c.flight != nil {
+		f := c.flight
+		c.flightMu.Unlock()
+		if c.noteJoin != nil {
+			c.noteJoin()
+		}
+		<-f.done
+		return f.err
+	}
+	f := &ctlFlight{done: make(chan struct{})}
+	c.flight = f
+	c.flightMu.Unlock()
+	go func() {
+		err := c.restart()
+		c.flightMu.Lock()
+		f.err = err
+		if c.flight == f {
+			c.flight = nil
+		}
+		c.flightMu.Unlock()
+		close(f.done)
+	}()
+	<-f.done
+	return f.err
+}
+
+func (c *ctlServer) handle(conn *net.UnixConn, ticket uint64) {
 	defer conn.Close()
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		c.releaseTurn(ticket)
+	}
+	defer release()
 	_ = conn.SetReadDeadline(time.Now().Add(c.deadline))
+	// The credential is read before the turn, so a full set of connections is visible while one of them holds the turn.
 	uid, err := c.peerUID(conn)
+	c.acquireTurn(ticket)
 	if err != nil || uid != ctlUID {
 		if c.refusing.CompareAndSwap(false, true) {
 			if err != nil {
@@ -162,14 +274,20 @@ func (c *ctlServer) handle(conn *net.UnixConn) {
 		return
 	}
 	n := binary.BigEndian.Uint32(head[:])
-	switch n {
-	case ctlRestart:
-		if err := c.restart(); err != nil {
+	if n == ctlRestart {
+		// The restart can take a minute. The turn is given up first, so a list or a certificate is not stuck behind it.
+		release()
+		if err := c.oneRestart(); err != nil {
 			reply("error: " + err.Error())
 			return
 		}
 		reply("ok")
 		return
+	}
+	if c.verb != nil {
+		c.verb()
+	}
+	switch n {
 	case ctlAdd, ctlRemove:
 		reply(c.listeners.change(n == ctlAdd, in))
 		return
