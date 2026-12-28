@@ -326,17 +326,27 @@ const optECS = 8
 // withoutECS is wire without its EDNS Client Subnet option: the cache key does not hold it, and a forwarded query does not
 // tell a public resolver the client's subnet.
 func withoutECS(wire []byte) []byte {
-	var m dnsmessage.Message
-	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 || m.Unpack(wire) != nil {
+	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 {
 		return wire
 	}
-	for _, rr := range m.Additionals {
-		opt, ok := rr.Body.(*dnsmessage.OPTResource)
-		if !ok || !slices.ContainsFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optECS }) {
+	q, err := dnswire.Parse(wire) // as refuse() reads it: dnsmessage takes no name with a dot inside a label
+	if err != nil {
+		return wire
+	}
+	for i, rr := range q.Additional {
+		var kept []byte
+		for data := rr.Rdata; len(data) >= 4; {
+			n := min(4+int(binary.BigEndian.Uint16(data[2:])), len(data))
+			if binary.BigEndian.Uint16(data) != optECS {
+				kept = append(kept, data[:n]...)
+			}
+			data = data[n:]
+		}
+		if len(kept) == len(rr.Rdata) {
 			continue
 		}
-		opt.Options = slices.DeleteFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optECS })
-		if out, err := m.Pack(); err == nil {
+		q.Additional[i].Rdata = kept
+		if out, err := dnswire.Encode(q); err == nil {
 			return out
 		}
 	}
