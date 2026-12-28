@@ -44,7 +44,7 @@
 #
 # Tip: run with `shellspec tests/shell/generate_hook_spec.sh` from the repo root.
 
-HOOK="${PFB_ROOT}/src/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
+HOOK_SRC="${PFB_ROOT}/src/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -64,12 +64,11 @@ EOF
 }
 
 # Stand up a stubbed box in dir $1: product_label=$2, version=$3, machine=$4 (default amd64).
-# Exports every PFB_* override the hook reads — ALL FIVE conf paths, because an
+# Exports every PFB_* path that install.sh hands to the hook — ALL FIVE conf paths, because an
 # override the spec omits falls back to its /usr/local/etc/pkg/repos/ default and
 # the hook would then regenerate the REAL box's conf mid-suite. A logging `pkg`
-# stub is placed on PATH so a BARE `pkg` invocation is caught — the hook has no
-# PFB_PKG_BIN-style override to intercept separately, and calls it under no
-# mechanism at all (issue #1806) — pure regression guard. Conf files are NOT
+# stub is placed on PATH so a BARE `pkg` invocation is caught (issue #1806) — pure
+# regression guard. Conf files are NOT
 # created here — each example stages the conf(s) it wants the hook to (not)
 # regenerate.
 _make_box() {
@@ -90,20 +89,24 @@ _make_box() {
     # Staged like every other on-box path: an unstaged run would write the HOST's
     # real fingerprint store (issue #2675).
     PFB_FINGERPRINT_DIR="${_mb_dir}/fingerprints/pfblockerng"
-    # What `uname -p` answers on the box: each catalogue is per architecture (#4322).
-    PFB_MACHINE="${4:-amd64}"
+    # The hook, with a uname(1) that answers what it does on the box: each catalogue is per architecture (#4322).
+    printf '#!/bin/sh\necho %s\n' "${4:-amd64}" > "${_mb_dir}/uname"
+    chmod +x "${_mb_dir}/uname"
+    HOOK="${_mb_dir}/hook/pfblockerng_repo_generate.sh"
+    mkdir -p "${_mb_dir}/hook"
+    pfb_script_with "${HOOK_SRC}" "${HOOK}" '/usr/bin/uname' "${_mb_dir}/uname"
     # The hook's restore copy (#4586), staged for the same reason.
     PFB_RESTORE_HOOK="${_mb_dir}/pfblockerng_repo_restore.sh"
     PATH="${_mb_dir}/bin:${PATH}"
     export PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
            PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-           PFB_MACHINE PFB_RESTORE_HOOK PKG_STUB_LOG PATH
+           PFB_RESTORE_HOOK PKG_STUB_LOG PATH
 }
 
 _unset_box() {
     unset PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
           PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-          PFB_MACHINE PFB_RESTORE_HOOK PKG_STUB_LOG
+          PFB_RESTORE_HOOK PKG_STUB_LOG
 }
 
 # How many conf files the box currently carries — the single-subscription oracle.

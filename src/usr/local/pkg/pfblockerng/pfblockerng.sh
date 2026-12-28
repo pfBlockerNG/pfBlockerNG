@@ -71,6 +71,8 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	pathtimeout=/usr/bin/timeout
 	pathtar=/usr/bin/tar
 	pathphp=/usr/local/bin/php
+	pfbmount=/sbin/mount
+	pfbumount=/sbin/umount
 	# issue #2016: the nested re-entry target and its budget (seconds). pfb_reentry()
 	# floors an empty/non-numeric/zero value to its own default, so a degraded value can
 	# never restore an unbounded wait.
@@ -90,6 +92,14 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# archive above -- different lifecycle (DNSBL changes, not IP-rule changes).
 	dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"
 	errorlog=/var/log/pfblockerng/error.log
+	# The folder of the Resolver, the folder of the package, and root, who owns what the script trusts
+	pfbchroot=/var/unbound
+	pfbpkgdir=/usr/local/pkg/pfblockerng
+	pfbowner=0
+	# The database folder (pfbcoretree: as the archive names it), and the driver's own folder
+	pfbpkgdb=/var/db/pfblockerng
+	pfbcoretree=/var/db/pfblockerng/
+	pfboutpostdir=/var/db/pfb_outpost
 
 	# ADR-06: domainmaster / dnsbl_tld_remove / dnsbl_python_{data,zone,count} removed
 	# along with dnsbl_scrub + domaintldpy (the dropped build-time DNSBL passes).
@@ -160,8 +170,8 @@ aliastables() {
 		# With pfB-DNS off no other boot command takes Unbound's folder over
 		dnsbl_cache stage
 		# issue #4450: an archive an older package wrote holds the due ledger in 4.0's database folder, root's now with Core's
-		# subfolder in it; root writes no member under either (overridable for tests)
-		pfb_archive_extract "${aliasarchive}" --exclude "${pfbcoretree:-/var/db/pfblockerng/}*"
+		# subfolder in it; root writes no member under either
+		pfb_archive_extract "${aliasarchive}" --exclude "${pfbcoretree}*"
 	fi
 }
 
@@ -186,13 +196,6 @@ aliastables() {
 # the chroot goes in PFB_PY_RETIRED, so the next stage clears the copy an upgraded box still holds (the module and its
 # mount hook only once unbound.conf stops naming the module).
 dnsbl_cache() {
-	# Overridable for unit tests; default to the live locations.
-	pfbchroot="${pfbchroot:-/var/unbound}"
-	pfbpkgdir="${pfbpkgdir:-/usr/local/pkg/pfblockerng}"
-	dnsblarchive="${dnsblarchive:-/usr/local/etc/pfb_dnsbl_cache.tar}"
-	pfbmount="${pfbmount:-/sbin/mount}"
-	pfbumount="${pfbumount:-/sbin/umount}"
-
 	# Files an older package staged into the chroot that nothing reads any more (#3791): the module, its mount hook
 	# (pfb_unbound_include.inc, #3795), its code fingerprint (pfb_py_module.applied, which the pfb_py_* archive glob
 	# would restore on every RAM-disk reboot), and the regex rules and launcher that only the module used from there
@@ -370,11 +373,6 @@ dnsbl_cache() {
 # Only a regular file or a real folder of $pfbowner (root) goes; rm -rf removes a link inside a folder as a link. A link is
 # never followed, nor is the database folder or core/ when one is a link, and core/ is never entered.
 pkgdb_retire() {
-	# Overridable for unit tests; default to the live locations.
-	pfbpkgdb="${pfbpkgdb:-/var/db/pfblockerng}"
-	pfboutpostdir="${pfboutpostdir:-/var/db/pfb_outpost}"
-	pfbowner="${pfbowner:-0}"
-
 	PFB_PKGDB_RETIRED='ALL_4.txt ALL_6.txt top-1m.csv.zip.raw geoip.txt DNSBLIP_v4.txt.fp DNSBLIP_v6.txt.fp
 		pfbdnsblsuppression.txt pfbsuppression.txt pfbsuppression_v6.txt ip_lists.xxhash128
 		asn_cache.sqlite asn_cache.sqlite-wal asn_cache.sqlite-shm asn_cache.sqlite.invalid

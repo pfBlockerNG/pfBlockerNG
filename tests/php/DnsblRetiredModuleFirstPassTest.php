@@ -84,7 +84,8 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 		file_put_contents("{$this->dir}/pfblockerng.sh", "#!/bin/sh\nPFB_SOURCED=1\n. " . escapeshellarg($source) . "\n"
 			. 'pfbchroot=' . escapeshellarg($this->chroot) . "\n"
 			. 'pfbpkgdir=' . escapeshellarg("{$this->dir}/pkg") . "\n"
-			. 'pfbdb=' . escapeshellarg("{$this->dir}/db") . "\n"
+			. 'dnsblarchive=' . escapeshellarg("{$this->dir}/cache.tar") . "\n"
+			. "pfbmount=/sbin/mount pfbumount=/sbin/umount pfbowner=0\n"
 			. 'dnsbl_cache "$2"' . "\n");
 		chmod("{$this->dir}/pfblockerng.sh", 0755);
 	}

@@ -25,6 +25,23 @@ git_fixture() {
 
 export PFB_ROOT PFB_PKGDIR PFB_FIXTURES
 
+# Write a copy of the script $1 to $2 with other fixed paths: each further pair of arguments is a text of the script and its
+# replacement. A script that is started takes no path from its environment, so a test that starts one gives it a folder this way.
+pfb_script_with() {
+	_sw_from="$1"
+	_sw_to="$2"
+	shift 2
+	cp "${_sw_from}" "${_sw_to}" || return 1
+	while [ "$#" -gt 1 ]; do
+		grep -qF -e "$1" "${_sw_to}" || { echo "pfb_script_with: ${_sw_from} has no '$1'" >&2; return 1; }
+		_sw_text="$(printf '%s' "$1" | sed 's/[][\.*^$|]/\\&/g')"
+		_sw_new="$(printf '%s' "$2" | sed 's/[\&|]/\\&/g')"
+		sed "s|${_sw_text}|${_sw_new}|g" "${_sw_to}" > "${_sw_to}.new" && cat "${_sw_to}.new" > "${_sw_to}" && rm -f "${_sw_to}.new" || return 1
+		shift 2
+	done
+	chmod +x "${_sw_to}"
+}
+
 # Source pfblockerng.sh as a library: PFB_SOURCED=1 makes it define its functions
 # and return before running any top-level init or the argument dispatch.
 pfb_source() {
@@ -32,6 +49,9 @@ pfb_source() {
 	PFB_SOURCED=1
 	# shellcheck disable=SC1091
 	. "${PFB_PKGDIR}/pfblockerng.sh"
+	# What the script sets when it is started, for its functions. A spec sets its own folders, and its own user where it matters.
+	# shellcheck disable=SC2034
+	pathtar=/usr/bin/tar pfbmount=/sbin/mount pfbumount=/sbin/umount pfbowner=0
 }
 
 # Hermetic `wt` in $1/wt for specs that exercise work-branch.sh's worktree cut. The
