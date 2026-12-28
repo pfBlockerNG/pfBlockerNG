@@ -233,7 +233,7 @@ AGG
   # Issue #4932: the value is dropped whole.
   It 'drops a v4 value that holds a line break or another control character, whole'
     printf '%s' '{"prefixes":[{"ip_prefix":"junk\n198.51.100.0/24\nmore","region":"af-south-1"},{"ip_prefix":"198.51.101.0/24\n","region":"af-south-1"},{"ip_prefix":"198.51.102.0/24\u0000","region":"af-south-1"},{"ip_prefix":"203.0.113.0/24\r\n203.0.114.0/24","region":"af-south-1"},{"ip_prefix":"10.0.0.0/24","region":"af-south-1"}],"ipv6_prefixes":[]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v4
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v4
     The status should be success
     The output should include "dropped 4"
     The contents of file "${awswork}" should equal "10.0.0.0/24"
@@ -241,7 +241,7 @@ AGG
 
   It 'drops a v6 value that holds a line break, whole'
     printf '%s' '{"prefixes":[],"ipv6_prefixes":[{"ipv6_prefix":"2001:db8:1::/48\n2001:db8:2::/48","region":"af-south-1"},{"ipv6_prefix":"2001:db8:3::/48","region":"af-south-1"}]}' > "${awswork}"
-    When run sh "${PFB_PKGDIR}/list_scripts/ip_pre_AWS_AF.sh" "${awswork}" _v6
+    When run sh "${aws_dir}/ip_pre_AWS_AF.sh" "${awswork}" _v6
     The status should be success
     The output should include "dropped 1"
     The contents of file "${awswork}" should equal "2001:db8:3::/48"
