@@ -295,7 +295,7 @@ block lists, and make no rule and no alias.
       have no IPv6 deny hits yet — an unused address proves nothing
 
 The **+** icon on Reports adds the address to `User_IPv4_Whitelist` or
-`User_IPv6_Whitelist`.
+`User_IPv6_Whitelist`, or to the Custom Source that you select when several fit.
 
 ### CIDR Limit
 

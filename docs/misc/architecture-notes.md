@@ -2929,11 +2929,11 @@ exempt set is an empty list. A malformed member or hole is dropped (`BadMembers`
 parity corpus in `go/pfb_core/ipset/testdata/` pins the results. PHP keeps `pfb_cidr_subtract_v6()` for the Alerts live
 punch (below).
 
-**Consumer inheritance.** Every downstream reader — pf tables (via the ADR-40 mirror/reload
+**Consumer inheritance.** Every reader of the block lists — pf tables (via the ADR-40 mirror/reload
 model), ADR-11 aggregate aliases, HAProxy `.lst` (ADR-12), the Alerts/Reports "is this IP blocked"
-view, the widget, and killstates — reads the member files that the Exempt groups opened, so the content-level
-fix reaches all of them with zero consumer-side changes. Killstates spares
-what the Exempt groups hold (`pfb_exempt_ips()`, both families), also the downloaded lists of such a group.
+view — reads the member files that the Exempt groups opened, so the content-level fix reaches all of them with
+zero consumer-side changes. Two read the groups themselves: Kill States spares what they hold (`pfb_exempt_ips()`, both
+families), also their downloaded lists, and the widget counts the entries of their Custom Sources.
 
 **Exempt and Permit entries of Alerts are settings (issue #4706, #4770; owner, 2026-12-17).** The
 Alerts "+" (`addexempt`), the Permit add (`ip_white`) and their removals (`delete_ip`,
@@ -2978,7 +2978,7 @@ domain name, which the row does not tell; the trash-can stays.
 
 **Tests.** Off-appliance: Core's ipset corpus (the `suppress` rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
-the sizes that an Exempt group takes in `go/pfb_core/check_settings_codes_test.go` (v4 `/8`–`/32`, v6 `/32`–`/128`),
+the sizes that an Exempt group takes in `go/pfb_core/settings/issue6162_exempt_test.go` (v4 `/8`–`/32`, v6 `/32`–`/128`),
 `tests/php/ExemptConvertTest.php`, `tests/php/IpCoveringEntryTest.php`,
 `tests/php/LivePunchPlanTest.php`, `tests/php/LiveTableSnapshotTest.php`,
 `tests/php/AlertsLivePunchApplyTest.php`, `tests/php/LivePunchRunTest.php`. Live-VM (ADR-04, dispatch-only):

@@ -2277,7 +2277,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. "IP:&emsp;[ {$h_entry} ]\n"
 			. "IP Aliasname:&emsp;[ {$h_type} ]\n\n"
 			. "Whitelisting Options:\n\n"
-			. "1) Exempt the IP: no block list has it any more.\n"
+			. "1) Exempt the IP. The next Update takes the IP out of the block lists.\n"
 			. "2) Whitelist the IP to an existing 'Permit' Alias.\n\n"
 			. "Click 'OK' to continue";
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $id_ops . $permit_option
@@ -3133,8 +3133,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$eval_ip = $eval_new;
 	}
 
-	// The list that holds the IP is a Custom Source: no Unlock covers its entries, and an Exempt group only those that a domain name
-	// resolved to, which the row does not tell (issues #4718 and #5516).
+	// The list that holds the IP is a Custom Source: no Unlock covers its entries, and an Exempt group covers them only when the
+	// source has a domain name, which the row does not tell (issues #4718 and #5516).
 	// Core says it of a /24 of Reputation, which can be in that list while the row names another feed (issue #5134).
 	$custom_list = $attribution['custom'] ?? in_array(!empty($feed_new) ? $feed_new : $fields[15], pfb_custom_source_lists("ipv{$vtype}"), TRUE);
 

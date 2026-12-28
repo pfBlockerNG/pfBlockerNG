@@ -183,8 +183,8 @@ of every class folder's lists (`ip_lists.xxhash128`) is written: the pipeline's 
 *Amendment 2026-12-28 (issue #6162): the two suppression lists are groups with the action `Exempt` now. An Exempt group takes any
 source: its lists are downloaded and parsed in stage 12 like those of another group, but it has no set, no firewall rule and no part in
 de-duplication or Reputation. Stage 14 takes its networks out of the Deny lists that Suppression opened, whatever the filter for private and
-reserved addresses (`ingest.reservedFilter`) is. An address, network or range that the user typed in a Custom Source is read from the settings, so
-that it counts in an Update of scope `dnsbl` too, which parses no IP list. What a domain name in it resolves to, and every other list, is read
+reserved addresses (`ingest.reservedFilter`) is. An address, network or range that the user typed in a Custom Source without a script is read from the
+settings, so that it counts in an Update of scope `dnsbl` too, which parses no IP list. What a domain name in it resolves to, and every other list, is read
 as it was parsed last.*
 
 *Amendment 2026-11-28 (issue #3977): the rc script passes `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log`,

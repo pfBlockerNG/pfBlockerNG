@@ -1060,7 +1060,7 @@ def test_delete_ip_v4_removes_the_broader_entry_for_the_next_update(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """entry_delete=delete_ip removes a BROADER (/28) v4 entry; the next Update restores the block.
+    """entry_delete=delete_ip removes a BROADER (/28) v4 entry and leaves the table to the next Update.
 
     Before #422 the handler only understood an exact '/32' or a containing '/24'
     customlist key -- a manually-added /28 (or any other mask) made the lookup
@@ -3010,6 +3010,9 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
         assert f"IPLCK|{host}|{table}" in panel, f"Unlocked panel missing Re-Lock for {host}: {panel!r}"
         assert f"PFBIPSUP|add|{host}|{table}" in panel, (
             f"issue #1526: Unlocked panel missing Exempt plus for {host}: {panel!r}"
+        )
+        assert "The next Update takes the IP out of the block lists." in panel, (
+            "the panel does not say what Exempt does"
         )
         assert f"DNSBL_LCK|{domain}|{dnsbl_type}" in panel, f"Unlocked panel missing Re-Lock for {domain}: {panel!r}"
         assert f"DNSBLWT|add|{domain}|{dnsbl_type}" in panel, (
