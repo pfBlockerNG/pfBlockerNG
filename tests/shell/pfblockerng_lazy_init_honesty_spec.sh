@@ -2,7 +2,7 @@
 # issue #3167 review pins: keep source-shape checks non-vacuous and ordered.
 
 init_block() {
-	sed -n '/^if \[ -z "\${PFB_SOURCED:-}" \]; then/,/^fi$/p' "${PFB_PKGDIR}/pfblockerng.sh"
+	sed -n '/^if \[ -z "${PFB_SOURCED:-}" \] || \[/,/^fi$/p' "${PFB_PKGDIR}/pfblockerng.sh"
 }
 
 star_arm() {
