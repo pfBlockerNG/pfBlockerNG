@@ -14002,13 +14002,15 @@ function pfb_unbound_dnsbl($mode) {
 					}
 				}
 				else {
-					// Only remove python module if the script is ours ('pfb_unbound' or the upstream observer)
-					if (strpos($line, 'module-config: "python') !== FALSE &&
+					// Only remove python module if the script is ours ('pfb_unbound' or the upstream observer). Not always the
+					// first one in the list: pfSense's Python Module Order (issue #6272).
+					$without = preg_replace('/(module-config: "[^"]*?)\bpython\b ?/', '$1', $line);
+					if ($without !== $line &&
 					    (in_array("python-script: pfb_unbound.py\n", $conf) ||
 					    in_array('python-script: ' . PFB_DNS_PROXY_OBSERVER . ".py\n", $conf))) {
 						$u_update = TRUE;
 						$u_msg .= "  Removed Unbound python module\n";
-						$conf[$key] = str_replace('module-config: "python ', 'module-config: "', $line);
+						$conf[$key] = $without;
 					}
 				}
 			}
