@@ -66,17 +66,22 @@ final class DnsblInstallWebServerTest extends TestCase
 	}
 
 	/**
-	 * @param array{enable?:bool,dnsbl?:bool,unbound?:bool,demand?:bool,http?:bool,https?:bool} $o
+	 * @param array{enable?:bool,dnsbl?:bool,unbound?:bool,demand?:bool,http?:bool,https?:bool,vip4?:bool} $o
 	 */
 	private function arrange(array $o): void
 	{
-		$o += ['enable' => TRUE, 'dnsbl' => TRUE, 'unbound' => TRUE, 'demand' => TRUE, 'http' => TRUE, 'https' => TRUE];
+		$o += ['enable' => TRUE, 'dnsbl' => TRUE, 'unbound' => TRUE, 'demand' => TRUE, 'http' => TRUE, 'https' => TRUE, 'vip4' => TRUE];
 		$this->seedDnsblNatWriter($this->dir, [], $o['demand']);
 		file_put_contents($GLOBALS['pfb']['dnsbl_cert'], 'STALE');
 		config_set_path(self::GENERAL . '/enable_cb', $o['enable'] ? 'on' : '');
 		config_set_path(self::DNSBL . '/pfb_dnsport', $o['http'] ? '8081' : '');
 		config_set_path(self::DNSBL . '/pfb_dnsport_ssl', $o['https'] ? '8443' : '');
 		PfbConfig::write('dnsbl/pfb_dnsbl', $o['dnsbl'] ? 'on' : '');
+		if (!$o['vip4']) {	// automatic VIPs, and none made yet
+			PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+			config_set_path(self::DNSBL . '/pfb_dnsvip4', '');
+			config_set_path('virtualip/vip', []);
+		}
 		if ($o['unbound']) {
 			$GLOBALS['config']['unbound'] = ['enable' => ''];
 		}
@@ -126,6 +131,7 @@ final class DnsblInstallWebServerTest extends TestCase
 			'no block answers with the VIP' => [['demand' => FALSE]],
 			'HTTP port empty' => [['http' => FALSE]],
 			'HTTPS port empty' => [['https' => FALSE]],
+			'no IPv4 VIP' => [['vip4' => FALSE]],
 		];
 	}
 

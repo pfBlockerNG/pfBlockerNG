@@ -48,9 +48,16 @@ final class DnsblVipNoneSentinelTest extends TestCase
 		$this->assertSame(pfb_validate_vips('opt-double', '_vip_test_4', ''), pfb_validate_vips('opt-double', '_vip_test_4', 'none'));
 	}
 
-	public function testIpv4NoneWithAValidIpv6VipValidates(): void
+	/** The block page, its NAT and its rules need the IPv4 VIP: an IPv6 VIP alone is refused, and says so (issue #4334). */
+	public function testAnIpv6VipWithoutAnIpv4VipIsRefused(): void
 	{
-		$this->assertSame([TRUE, null], pfb_validate_vips('opt-double', 'none', '_vip_test_6'));
+		foreach (['none', '', NULL] as $vip4) {
+			$this->assertSame(
+				[FALSE, 'an IPv4 VIP is required, an IPv6 VIP alone cannot serve the block page'],
+				pfb_validate_vips('opt-double', $vip4, '_vip_test_6')
+			);
+		}
+		$this->assertSame([TRUE, null], pfb_validate_vips('opt-double', '_vip_test_4', '_vip_test_6'), 'both together are fine');
 	}
 
 	public function testNoneForBothFamiliesIsNoVipConfigured(): void
