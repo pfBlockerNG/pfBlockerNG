@@ -70,6 +70,7 @@ $pconfig['suppression_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');
 $pconfig['enable_log']		= PfbConfig::read('ip/enable_log');
 $pconfig['enable_rdns']		= PfbConfig::read('ip/enable_rdns');
 $pconfig['ip_placeholder']	= PfbConfig::read('ip/ip_placeholder');
+$pconfig['geoip_provider']	= PfbConfig::read('ip/geoip_provider');
 $pconfig['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');
 $pconfig['asn_reporting']	= PfbConfig::read('ip/asn_reporting');
 // issue #2922: asn_token is masked/write-only; never load the stored token into the form.
@@ -103,6 +104,8 @@ $options_asn_reporting 		= [	'disabled'	=> pfb_text('common.disabled'),
 					'12hour'	=> pfb_text('ip.asn_reporting.12hour'),
 					'4hour'		=> pfb_text('ip.asn_reporting.4hour'),
 					'1hour'		=> pfb_text('ip.asn_reporting.1hour') ];
+
+$options_geoip_provider		= [	'maxmind' => pfb_text('ip.geoip_provider.maxmind'), 'ipinfo' => pfb_text('ip.geoip_provider.ipinfo') ];
 
 $options_maxmind_locale		= [	'en' => pfb_text('ip.maxmind_locale.en'), 'fr' => pfb_text('ip.maxmind_locale.fr'),
 					'pt-BR' => pfb_text('ip.maxmind_locale.pt-BR'), 'de' => pfb_text('ip.maxmind_locale.de'),
@@ -164,6 +167,7 @@ if ($_POST) {
 
 		// Validate Select field options
 		$select_options = array(	'asn_reporting'		=> 'disabled',
+						'geoip_provider'	=> 'maxmind',
 						'maxmind_locale'	=> 'en',
 						'inbound_deny_action'	=> 'block',
 						'outbound_deny_action'	=> 'reject',
@@ -255,8 +259,12 @@ if ($_POST) {
 		// and converts them again on the next scheduled or manual Update when the configured one differs (an apply runs no Extras).
 		if (in_array($_POST['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es')) &&
 		    in_array($pconfig['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es'))) {
-			if ($pconfig['maxmind_locale'] != $_POST['maxmind_locale'] && !$input_errors) {
-				$savemsg = pfb_text('ip.maxmind_locale.changed');
+			if (!$input_errors) {
+				// issue #291: a change of the source of the country data waits for the same Update. A blank credential keeps the stored one.
+				$savemsg = pfb_country_saved_message($pconfig['geoip_provider'], $_POST['geoip_provider'], $pconfig['maxmind_locale'], $_POST['maxmind_locale'],
+					$_POST['geoip_provider'] === 'ipinfo'
+						? $pfb_asn_token_post !== '' || !empty($pfb['asn_token'])
+						: ($pfb_maxmind_key_post !== '' || $pfb['maxmind_key'] !== '') && $_POST['maxmind_account'] !== '');
 			}
 		}
 		else {
@@ -277,6 +285,7 @@ if ($_POST) {
 			$pfb['iconfig']['enable_log']		= pfb_filter($_POST['enable_log'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['enable_rdns']		= pfb_filter($_POST['enable_rdns'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['ip_placeholder']	= $_POST['ip_placeholder']					?: '127.1.7.7';
+			$pfb['iconfig']['geoip_provider']	= $_POST['geoip_provider'];
 			$pfb['iconfig']['maxmind_locale']	= $_POST['maxmind_locale']					?: 'en';
 			$pfb['iconfig']['maxmind_account']	= pfb_filter($_POST['maxmind_account'], PFB_FILTER_WORD, 'ip')	?: '';
 			// issue #924: blank keeps the existing stored key -- only overwrite on a non-empty
@@ -605,14 +614,24 @@ $section->addInput(new Form_Input(
   ->setAttribute('autocomplete', 'off');
 
 $form->add($section);
-$section = new Form_Section(pfb_text('ip.section.maxmind'));
+$section = new Form_Section(pfb_text('ip.section.geoip'));
 
 $section->addInput(new Form_StaticText(
 	pfb_text('ip.attribution.label'),
 	'<small>'
-	. pfb_text_html('ip.attribution.maxmind', [], ['link' => '<a target="_blank" rel="noopener noreferrer" href="https://www.maxmind.com">MaxMind Inc.</a>']) . '<br />'
+	. pfb_country_credit() . '<br />'
 	. pfb_text_html('ip.attribution.schedule') . '</small>'
 ));
+
+$section->addInput(new Form_Select(
+	'geoip_provider',
+	pfb_text('ip.geoip_provider.label'),
+	$pconfig['geoip_provider'],
+	$options_geoip_provider
+))->setHelp($default($options_geoip_provider['maxmind'])
+	. pfb_text_html('ip.geoip_provider.help')
+	. pfb_country_provider_help())
+  ->setAttribute('style', 'width: auto');
 
 $maxmind_register = pfb_text_html('ip.maxmind.register', [], ['link' => $external_link('https://www.maxmind.com/en/geolite2/signup', pfb_text('common.register_link'))]);
 $section->addInput(new Form_Input(

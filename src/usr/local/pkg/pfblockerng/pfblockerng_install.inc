@@ -95,8 +95,9 @@ if (pfb_geoip_refresh_navigation()) {
 	update_status(" failed.");
 }
 
-if (empty($pfb['maxmind_key'])) {
-	update_status("\nMaxMind GeoIP databases are not pre-installed during installation.\nTo utilize the MaxMind GeoIP functionalities, you will be required to register for a free MaxMind user account and access key. Review the IP tab: MaxMind Settings for more details.\n\n");
+$geoip_credential = $pfb['geoip_provider'] === 'ipinfo' ? $pfb['asn_token'] : $pfb['maxmind_key'];
+if (empty($geoip_credential)) {
+	update_status("\nGeoIP databases are not pre-installed during installation.\nTo use GeoIP, register for a free account of MaxMind or IPinfo, and enter its credentials in the IP tab: GeoIP configuration has more details.\n\n");
 }
 else {
 	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
@@ -109,7 +110,7 @@ else {
 }
 
 // Create Reputation tab
-if (!file_exists('/usr/local/www/pfblockerng/pfblockerng_reputation.php') || empty($pfb['maxmind_key'])) {
+if (!file_exists('/usr/local/www/pfblockerng/pfblockerng_reputation.php') || empty($geoip_credential)) {
 	update_status("\nRebuild Reputation tab...");
 	if (pfb_build_reputation_tab()) {
 		update_status(" done.");

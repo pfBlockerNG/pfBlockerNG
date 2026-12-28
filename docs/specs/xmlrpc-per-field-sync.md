@@ -458,7 +458,7 @@ node's own classification.
    reload started; the reload is detached, so the record does not claim it finished), or failed with its reason (a failed apply keeps the pending
    marker). Once an apply has completed, received policy that cannot take effect locally is
    listed. Examples are DNSBL forced off by VIP validation (`pfblockerng.inc:3563-3585`), the
-   existing MaxMind and ASN missing-credential notices (`pfb_maxmind_credential_notice()`,
+   existing country data and ASN missing-credential notices (`pfb_country_credential_notice()`,
    `pfblockerng_apply.inc:3797-3803`), a missing TOP1M token while `top1m_enable` is on and the
    selected provider requires one (`pfb_top1m_auth_headers()`; TOP1M has no notice today), and a
    feed row whose header collides with a package-reserved name, which the apply skips with its

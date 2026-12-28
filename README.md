@@ -29,7 +29,7 @@ sync on top.
 - **IP blocking** — IPv4/IPv6 feeds become firewall rules (Deny / Permit /
   Match, inbound/outbound), with dedup, CIDR aggregation, and suppression of
   your own networks.
-- **GeoIP** — block or permit by continent or country (MaxMind GeoLite2).
+- **GeoIP** — block or permit by continent or country (MaxMind GeoLite2 or IPinfo Lite).
 - **DNSBL** — domain blocklists enforced in front of the Unbound resolver;
   Null (`0.0.0.0` / `::`), NXDOMAIN or NODATA responses, SafeSearch enforcement, and per-name reports.
 - **Adblock Plus / EasyList feeds** — full ABP syntax: allow (`@@`) exceptions,
@@ -348,4 +348,4 @@ Licensed under the **Apache License, Version 2.0**.
 
 - Created by: [BBcan177](https://github.com/BBcan177).
 - Copyright © 2015–2026 Rubicon Communications, LLC (Netgate) and contributors.
-- GeoIP data by MaxMind Inc. (GeoLite2).
+- GeoIP data by MaxMind Inc. (GeoLite2) or IPinfo (IPinfo Lite).

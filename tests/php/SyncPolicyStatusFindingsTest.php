@@ -49,6 +49,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$GLOBALS['pfb']['enable']         = PfbToggle::On;
 		$GLOBALS['pfb']['dnsbl_top1m']    = PfbToggle::Off;
 		$GLOBALS['pfb']['dnsbl_top1m_type'] = PfbTop1mSource::Tranco;
+		$GLOBALS['pfb']['geoip_provider'] = 'maxmind';
 		$GLOBALS['pfb']['maxmind_key']    = '';
 		$GLOBALS['pfb']['maxmind_account'] = '';
 		$GLOBALS['pfb']['asn_token']      = '';
@@ -119,6 +120,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'maxmind key'    => [['maxmind_missing' => ['license key']], ['MaxMind: license key missing']],
 			'maxmind acct'   => [['maxmind_missing' => ['account ID']], ['MaxMind: account ID missing']],
 			'asn'            => [['asn_token_missing' => TRUE], ['ASN: IPinfo token missing']],
+			'geoip token'    => [['geoip_token_missing' => TRUE], ['GeoIP: IPinfo token missing']],
 			'top1m'          => [['top1m_token_missing' => TRUE], ['TOP1M: provider token missing']],
 			'reserved'       => [['reserved_headers' => ['pfB_Top (pfblockerngfeedsv4)']], ['Header skipped as reserved: pfB_Top (pfblockerngfeedsv4)']],
 			'blacklist'      => [['blacklist_missing' => ['regprov']], ['Blacklist regprov: username or password missing']],
@@ -261,6 +263,23 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 
 		$GLOBALS['pfb']['asn_token'] = 't';
 		$this->assertFalse($this->gather()['asn_token_missing']);
+	}
+
+	/** Issue #291: with IPinfo a country needs its token, and nothing of MaxMind. */
+	public function testACountryNeedsTheTokenWithIPinfo(): void
+	{
+		$GLOBALS['pfb']['geoip_provider'] = 'ipinfo';
+		$this->assertFalse($this->gather()['geoip_token_missing'], 'no country in use');
+
+		$this->groupWith(self::COUNTRY);
+		$this->assertSame([[], TRUE, FALSE], [$this->gather()['maxmind_missing'], $this->gather()['geoip_token_missing'], $this->gather()['asn_token_missing']]);
+
+		$GLOBALS['pfb']['asn_token'] = 't';
+		$this->assertFalse($this->gather()['geoip_token_missing']);
+
+		$GLOBALS['pfb']['geoip_provider'] = 'maxmind';
+		$GLOBALS['pfb']['asn_token'] = '';
+		$this->assertFalse($this->gather()['geoip_token_missing'], 'MaxMind needs no token');
 	}
 
 	public function testDisabledCountriesAndDisabledPfblockerRaiseNothing(): void

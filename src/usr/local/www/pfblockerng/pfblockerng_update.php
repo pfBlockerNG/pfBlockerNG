@@ -280,7 +280,7 @@ $group->setHelp('What to download again. Default: <strong>None</strong>.'
 	. 'or when its <strong>Update Frequency</strong> is <strong>Never</strong>.</dd>'
 	. '<dt>All feeds</dt><dd>Every enabled feed, those set to <strong>Hold</strong> or <strong>Never</strong> included. The settings do not change.</dd>'
 	. '<dt>All downloadable data</dt><dd>All feeds, and what is set up and in use of the following:'
-	. '<ul><li>MaxMind and ASN, with <strong>Run Scope</strong> set to <strong>IP</strong> or <strong>Both</strong></li>'
+	. '<ul><li>GeoIP and ASN, with <strong>Run Scope</strong> set to <strong>IP</strong> or <strong>Both</strong></li>'
 	. '<li>TOP1M and DNSBL Category, with <strong>DNSBL</strong> or <strong>Both</strong></li></ul>'
 	. 'Data that is missing is downloaded whatever the <strong>Run Scope</strong>. MaxMind limits the downloads of an account per day, and each run counts.</dd>'
 	. '</dl><p>A download that fails keeps the data it would replace. Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again '
@@ -341,7 +341,7 @@ $section->addInput(new Form_StaticText(
 	pfb_schedule_entry_html($pfb_schedule['error'], $pfb_schedule['feeds'], $pfb_schedule['unreachable'])
 ));
 $section->addInput(new Form_StaticText(
-	'Extras (MaxMind, ASN, TOP1M)',
+	'Extras (GeoIP, ASN, TOP1M)',
 	pfb_schedule_entry_html($pfb_schedule['error'], $pfb_schedule['dcc'], $pfb_schedule['unreachable'])
 ));
 $section->addInput(new Form_StaticText(

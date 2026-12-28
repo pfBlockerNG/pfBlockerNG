@@ -5,8 +5,8 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * GeoIP pages point at IP-tab MaxMind credentials without requiring a live key
- * to be cleared. Missing-key callouts stay gated on pfb_maxmind_credential_notice().
+ * GeoIP pages point at the IP tab's credentials without requiring a live key
+ * to be cleared. Missing-key callouts stay gated on pfb_country_credential_notice().
  */
 final class GeoipCredentialNoticeUiTest extends TestCase
 {
@@ -40,22 +40,22 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 	public function testGeoipSummaryAlwaysPointsAtIpTabCredentials(): void
 	{
 		$source = self::category();
-		$geoipCallout = strpos($source, "if (\$gtype == 'geoip') {\n\tprint_callout('GeoIP database GeoLite2");
+		$geoipCallout = strpos($source, "if (\$gtype == 'geoip') {\n\tprint_callout(pfb_country_credit()");
 		$this->assertNotFalse($geoipCallout, 'GeoIP attribution callout missing');
 		$callout = substr($source, $geoipCallout, 1800);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $callout);
-		$this->assertStringContainsString('MaxMind GeoIP configuration', $callout);
-		$this->assertStringContainsString('MaxMind Account ID and License Key', $callout);
+		$this->assertStringContainsString('source of the country data and its credentials', $callout);
+		$this->assertStringContainsString('(GeoIP configuration)', $callout);
 	}
 
 	public function testGeoipSummaryMissingKeyCalloutLinksToIpTab(): void
 	{
 		$source = self::category();
 		$this->assertStringContainsString(
-			'pfb_maxmind_credential_notice($pfb[\'maxmind_key\'], $pfb[\'maxmind_account\'])',
+			'pfb_country_credential_notice()',
 			$source
 		);
-		$notice = strpos($source, '$mmsg = pfb_maxmind_credential_notice');
+		$notice = strpos($source, '$mmsg = pfb_country_credential_notice');
 		$callout = strpos($source, "print_callout('<br /><p><strong>' . \$mmsg");
 		if ($callout === FALSE) {
 			$callout = strpos($source, "print_callout('<p><strong>' . \$mmsg");
@@ -72,14 +72,14 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 	{
 		$source = self::geoipInc();
 		$this->assertStringContainsString(
-			'pfb_maxmind_credential_notice($pfb[\'maxmind_key\'], $pfb[\'maxmind_account\'])',
+			'pfb_country_credential_notice()',
 			$source
 		);
-		$notes = strpos($source, 'GeoIP data by MaxMind Inc.');
+		$notes = strpos($source, "'NOTES:',\n\tpfb_country_credit()");
 		$this->assertNotFalse($notes);
 		$notesWindow = substr($source, $notes, 900);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $notesWindow);
-		$this->assertStringContainsString('MaxMind GeoIP configuration', $notesWindow);
+		$this->assertStringContainsString('(GeoIP configuration)', $notesWindow);
 
 		$callout = strpos($source, 'print_callout(', $notes);
 		$this->assertNotFalse($callout, 'continent missing-key print_callout missing');

@@ -49,7 +49,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 			eval(
 				'function pfb_ip_oracle_select_whitelist(array $post, array $options_suppression_cidr, array $options_suppression_cidr_v6): array {'
 				. ' $_POST = $post;'
-				. " \$options_asn_reporting = ['disabled' => 'x']; \$options_maxmind_locale = ['en' => 'x'];"
+				. " \$options_asn_reporting = ['disabled' => 'x']; \$options_maxmind_locale = ['en' => 'x']; \$options_geoip_provider = ['maxmind' => 'x'];"
 				. " \$options_inbound_deny_action = ['block' => 'x']; \$options_outbound_deny_action = ['reject' => 'x'];"
 				. " \$options_pass_order = ['order_0' => 'x']; \$options_autorule_suffix = ['autorule' => 'x'];"
 				. $m[1]
@@ -57,7 +57,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 			);
 		}
 		return pfb_ip_oracle_select_whitelist(
-			$post + ['asn_reporting' => 'disabled', 'maxmind_locale' => 'en', 'inbound_deny_action' => 'block',
+			$post + ['asn_reporting' => 'disabled', 'geoip_provider' => 'maxmind', 'maxmind_locale' => 'en', 'inbound_deny_action' => 'block',
 				'outbound_deny_action' => 'reject', 'pass_order' => 'order_0', 'autorule_suffix' => 'autorule',
 				'suppression_cidr' => 'Disabled', 'suppression_cidr_v6' => 'Disabled'],
 			self::declaredOptions('suppression_cidr'),
@@ -81,7 +81,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 			);
 		}
 		return pfb_ip_oracle_save_region($post + [
-			'ip_placeholder' => '127.1.7.7', 'maxmind_locale' => 'en', 'maxmind_account' => '', 'asn_reporting' => 'disabled',
+			'ip_placeholder' => '127.1.7.7', 'geoip_provider' => 'maxmind', 'maxmind_locale' => 'en', 'maxmind_account' => '', 'asn_reporting' => 'disabled',
 			'inbound_interface' => ['wan'], 'inbound_deny_action' => 'block', 'outbound_interface' => ['lan'],
 			'outbound_deny_action' => 'reject', 'pass_order' => 'order_0', 'autorule_suffix' => 'autorule',
 			'v4suppression' => '', 'v6suppression' => '',

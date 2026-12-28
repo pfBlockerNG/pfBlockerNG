@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * IP tab round-one layout: checkbox IP Configuration,
- * Interface second, ASN and MaxMind above IPv4 Suppression, Advanced Settings collapsed,
+ * Interface second, ASN and GeoIP above IPv4 Suppression, Advanced Settings collapsed,
  * and delta-batch hidden in Replace mode.
  */
 final class IpTabLayoutUiTest extends TestCase
@@ -28,7 +28,7 @@ final class IpTabLayoutUiTest extends TestCase
 			'ip.section.general',
 			'ip.section.rules',
 			'ip.section.asn',
-			'ip.section.maxmind',
+			'ip.section.geoip',
 			'ip.suppression_list.ipv4.label',
 			'ip.suppression_list.ipv6.label',
 			'ip.section.advanced',
@@ -43,7 +43,7 @@ final class IpTabLayoutUiTest extends TestCase
 				'ip.section.general',
 				'ip.section.rules',
 				'ip.section.asn',
-				'ip.section.maxmind',
+				'ip.section.geoip',
 				'ip.suppression_list.ipv4.label',
 				'ip.suppression_list.ipv6.label',
 				'ip.section.advanced',

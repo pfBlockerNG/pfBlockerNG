@@ -770,6 +770,10 @@ are built from the new lists, and a set of countries that is empty with IPinfo's
 access to the chosen provider nothing is downloaded, and the lists stay, unless a database of that provider is there to convert. With IPinfo and no token
 `country_data_old` says so once the data is a week old. As before, there is no such failure with MaxMind and no account.*
 
+*Amendment 2026-12-28 (issue #291): the IP page chooses the provider (`ip/geoip_provider`). Before a change it shows how many entries the
+firewall's tables hold and names the selections that IPinfo has no network for. A save that leaves the chosen provider without its
+credentials is stored, and says that the lists are not updated until they are entered.*
+
 *Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,
 Keep Settings, the metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a

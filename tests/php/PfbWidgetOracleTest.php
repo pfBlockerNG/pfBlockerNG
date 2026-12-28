@@ -432,18 +432,20 @@ final class PfbWidgetOracleTest extends TestCase
 	// (c) pfBlockerNG_get_failed().
 	// -----------------------------------------------------------------------
 
-	public function testGetFailedEmptyLedgerShowsMaxmindFallback(): void
+	public function testGetFailedEmptyLedgerShowsTheCountryDatabaseVersion(): void
 	{
 		$pfb = $this->basePfb();
 		$pfb['maxfails'] = 3;
-		$GLOBALS['pfb'] = $pfb;
+		foreach (['maxmind' => 'MaxMind:', 'ipinfo' => 'IPinfo:'] as $provider => $label) {	// issue #291: the chosen source of the country data
+			$GLOBALS['pfb'] = ['geoip_provider' => $provider] + $pfb;
 
-		ob_start();
-		pfBlockerNG_get_failed();
-		$html = ob_get_clean();
+			ob_start();
+			pfBlockerNG_get_failed();
+			$html = ob_get_clean();
 
-		$this->assertStringContainsString('MaxMind:', $html, 'an empty ledger must fall back to the MaxMind version line');
-		$this->assertStringNotContainsString('<ol', $html, 'an empty ledger must not render the issues list');
+			$this->assertStringContainsString($label, $html, "an empty ledger must fall back to {$provider}'s version line");
+			$this->assertStringNotContainsString('<ol', $html, 'an empty ledger must not render the issues list');
+		}
 	}
 
 	public function testGetFailedRecognizedAliasBuildsDeepLink(): void

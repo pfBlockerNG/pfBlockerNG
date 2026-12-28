@@ -452,15 +452,14 @@ if (isset($savemsg)) {
 			// issue #1497: read at 565, reachable only when $gtype == 'geoip' (same
 			// guard as below) -- but that guard is far enough away, across a table
 			// render loop, that PHPStan can't correlate the two.
-			$maxmind_verify = FALSE;
-			// Maxmind credential verification
+			$country_verify = FALSE;
 			if ($gtype == 'geoip') {
-				$maxmind_verify = TRUE;
-				$mmsg = pfb_maxmind_credential_notice($pfb['maxmind_key'], $pfb['maxmind_account']);
+				$country_verify = TRUE;
+				$mmsg = pfb_country_credential_notice();
 				if ($mmsg !== '') {
-					$maxmind_verify = FALSE;
+					$country_verify = FALSE;
 					print_callout('<p><strong>' . $mmsg . '</strong><br />'
-						. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab &mdash; MaxMind GeoIP configuration</a></p>', 'warning', '');
+						. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab &mdash; GeoIP configuration</a></p>', 'warning', '');
 				}
 			}
 		?>
@@ -606,7 +605,7 @@ if (isset($savemsg)) {
 							<i class="fa-regular fa-square-check" style="cursor: default" title="DNSBL Primary Group order defined"></i>
 							<?php endif; ?>
 
-					<?php elseif ($maxmind_verify && file_exists("/usr/local/www/pfblockerng/pfblockerng_{$row['filename']}.php")): ?>
+					<?php elseif ($country_verify && file_exists("/usr/local/www/pfblockerng/pfblockerng_{$row['filename']}.php")): ?>
 						<a href="/pfblockerng/pfblockerng_<?=$row['filename'];?>.php">
 							<i class="fa-solid fa-pencil" alt="edit"></i>
 						</a>
@@ -645,12 +644,11 @@ if (isset($savemsg)) {
 
 <?php
 if ($gtype == 'geoip') {
-	print_callout('GeoIP database GeoLite2 distributed under the Creative Commons Attribution-ShareAlike 4.0 International License by:
-			<a target="_blank" rel="noopener noreferrer" href="https://www.maxmind.com">MaxMind Inc.</a>
+	print_callout(pfb_country_credit() . '
 			<p>The GeoIP database is checked daily at <strong>Default Schedule</strong> on <strong>General</strong>.
-			MaxMind Account ID and License Key are configured on the
+			The source of the country data and its credentials are configured on the
 			<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a>
-			(MaxMind GeoIP configuration).</p>
+			(GeoIP configuration).</p>
 			<p><strong>Note:</strong> pfSense blocks unsolicited inbound WAN traffic by default, so GeoIP rules on WAN help only when WAN ports are open.
 			Do not block every country. Permit the countries you need, and also filter outbound LAN traffic, not only open WAN ports.</p>
 			<p>A country can also be an entry of a group on <strong>IPv4</strong> or <strong>IPv6</strong>.</p>

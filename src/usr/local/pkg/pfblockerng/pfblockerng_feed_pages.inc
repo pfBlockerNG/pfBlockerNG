@@ -566,7 +566,7 @@ function pfb_group_entries(array $rows, string $gtype, array $items, array $feed
 				}
 				$item["script_{$when}"] = $script;
 			}
-			$notice = $on && $kind === 'country' ? pfb_maxmind_credential_notice((string) ($pfb['maxmind_key'] ?? ''), (string) ($pfb['maxmind_account'] ?? '')) : '';
+			$notice = $on && $kind === 'country' ? pfb_country_credential_notice() : '';
 			if ($notice !== '') {
 				$errors[] = $notice;
 			}

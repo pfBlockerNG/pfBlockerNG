@@ -29,7 +29,7 @@ final class IpPageLocaleSaveOnlyTest extends TestCase
 	/** The save's own apply Update runs no Extras stage: the next scheduled or manual Update converts the lists. */
 	public function testALocaleChangeSaysTheNextScheduledOrManualUpdateConvertsTheLists(): void
 	{
-		$this->assertStringContainsString("\$savemsg = pfb_text('ip.maxmind_locale.changed');", self::$source);
+		$this->assertStringContainsString('$savemsg = pfb_country_saved_message(', self::$source);	// CountryProviderPageTest has when it says what
 		$this->assertSame('The next scheduled or manual Update converts the MaxMind GeoIP lists to the new language locale.', pfb_text('ip.maxmind_locale.changed'));
 	}
 

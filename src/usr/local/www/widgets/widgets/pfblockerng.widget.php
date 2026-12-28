@@ -408,9 +408,9 @@ function pfBlockerNG_get_failed() {
 		$response .= "</small>
 				</ol>";
 	} else {
-		// Print MaxMind version when failed downloads is null
+		// Print the version of the country database when failed downloads is null
 		$maxver = htmlspecialchars(pfb_maxmind_version());
-		$response .= "&emsp;<small>MaxMind: {$maxver}</small>";
+		$response .= "&emsp;<small>" . ($pfb['geoip_provider'] === 'ipinfo' ? 'IPinfo' : 'MaxMind') . ": {$maxver}</small>";
 	}
 	print ($response);
 }

@@ -458,8 +458,8 @@ $section->addInput(new Form_StaticText(
 
 $section->addInput(new Form_StaticText(
 	'NOTES:',
-	'GeoIP data by MaxMind Inc. - GeoLite2<br />'
-	. 'MaxMind credentials are configured on the <a href="/pfblockerng/pfblockerng_ip.php">IP tab</a> (MaxMind GeoIP configuration).<br />'
+	pfb_country_credit() . '<br />'
+	. 'The source of the country data and its credentials are configured on the <a href="/pfblockerng/pfblockerng_ip.php">IP tab</a> (GeoIP configuration).<br />'
 	. 'Guidelines: '
 	. pfb_geoip_doc_link()
 
@@ -478,11 +478,10 @@ $section->addInput(new Form_StaticText(
 	. 'Use <code>Ctrl+click</code> to select or clear countries.'
 ));
 
-// Maxmind credential verification
-$mmsg = pfb_maxmind_credential_notice($pfb['maxmind_key'], $pfb['maxmind_account']);
+$mmsg = pfb_country_credential_notice();
 if ($mmsg !== '') {
 	print_callout('<p><strong>' . $mmsg . '</strong><br />'
-		. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab &mdash; MaxMind GeoIP configuration</a></p>', 'danger', '');
+		. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab &mdash; GeoIP configuration</a></p>', 'danger', '');
 }
 
 $group = new Form_Group('');
@@ -1043,7 +1042,7 @@ $section->addInput(new Form_StaticText(
 	. ' alone and ccwhite <strong>Match</strong>, a feed\'s ranges of the excluded countries. One file per feed, named by its <strong>Name</strong>:'
 	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Name&gt;_v4.txt</code></li>'
 	. '</ul>'
-	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database. '
+	. '<p><strong>Note:</strong> Country Code options require a source of country data on <strong>IP</strong>, with its credentials, and its downloaded database. '
 	. 'An Update without the database makes no whole range for dMax, nor for Max while countries are excluded. '
 	. 'A feed that did not change keeps the ranges Max made earlier.</p>'
 	. '</div>'

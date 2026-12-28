@@ -248,7 +248,7 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "category_geoip",
         "/pfblockerng/pfblockerng_category.php?type=geoip",
-        ("Summary", "MaxMind Account ID and License Key"),
+        ("Summary", "source of the country data and its credentials"),
     ),
     # category_edit.php, the group editor (issue #6119): each type, and a group filled in for an address of Alerts
     Page(
@@ -1367,7 +1367,7 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
     entry = r"Last: <strong>(?:[\d-]+ [\d:]{8}|—)</strong>&emsp;Next: <strong>[\d-]+ [\d:]{8}</strong>"
     rows = {
         "Feed groups": ("Not scheduled",),
-        "Extras (MaxMind, ASN, TOP1M)": ("Not scheduled",),
+        "Extras (GeoIP, ASN, TOP1M)": ("Not scheduled",),
         "DNSBL Category": ("Not scheduled", "Disabled", "None selected"),
     }
     for label, words in rows.items():
