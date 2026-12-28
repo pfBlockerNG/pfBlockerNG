@@ -916,6 +916,8 @@ feeds included, and are downloaded, looked up and parsed as those of any other g
   the state `exempt`.
 - **Size.** A network counts when its prefix length is 8 to 32 (IPv4) or 32 to 128 (IPv6). An Update skips any other. A save refuses one that is
   typed (`typed_exempt_size`): in a text that the change brings, and in one that an Exempt group newly names. No CIDR limit applies.
+- **When it counts.** The addresses, networks and ranges typed in a Custom Source count as the settings have them, in an Update of any scope, unless
+  the source has a script. Every other list, and what a domain name resolves to, counts as an Update parsed it last.
 - `reservedFilter` of [`ingest`](#projection-ingest) switches nothing of this. While it is on, a downloaded list of an Exempt group loses its private and
   reserved addresses, as every downloaded list does.
 - An Outpost that derives `listClass` answers `none` for the group.

@@ -136,9 +136,9 @@ The order is today's order (Appendix A), so the parity corpus compares stage by 
 10. **Publish `dnsbl/*`** when the data or its policy changed.
 11. **GeoIP sets**: continent sets from the converted country lists.
 12. **IP stage**, IPv4 then IPv6, groups in config order, the DNSBLIP group where today's loop adds it (`apply.inc:4022`):
-    per feed the steps of stage 8, then per-feed dedup, aggregation and reputation, and the pre-suppression snapshot.
+    per feed the steps of stage 8, then per-feed dedup, aggregation and reputation, and the snapshot before stage 14.
 13. **Cross-feed recompute** in member order, then `pmax` (`apply.inc:4603-4675`).
-14. **Suppression** after the recompute (`apply.inc:4812-4849`), then the canonical set per logical set and family.
+14. **The Exempt groups** (Suppression until issue #6162, see the amendment below) after the recompute (`apply.inc:4812-4849`), then the canonical set per logical set and family.
 15. **Uber aggregates**.
 16. **Publish `ip-set/*`, `ip-aggregate/*`, `geo-catalog`** (§7).
 17. **Feed outcomes** go to the durable result as each feed finishes (kept from #4002), not at the end.
@@ -173,12 +173,19 @@ loop's folders, so a real Update still runs the `--update-cmd` program alone (`p
 *Amendment 2026-12-11 (issue #4564, owner): a `dnsbl` Update also publishes and applies DNSBLIP's sets
 (`ip-set/DNSBLIP/ipv4` and `ipv6`), and only those, from the lists its DNSBL build just wrote. It parses no IP feed,
 builds no continent set and puts no row of theirs in DNSBLIP's. DNSBLIP's lists go through a pipeline of their own: with a
-deny action suppressed, but deduplicated against no IP group's or continent's list, since none of their sets is applied with
+deny action opened by the Exempt groups, but deduplicated against no IP group's or continent's list, since none of their sets is applied with
 them; the next Update of scope `ip` or `both` deduplicates them again when deduplication is on. No IP group's coverage rests
 on DNSBLIP's set: it comes last wherever feeds compete for an address, pMax's /24 included, and the first `ip` or `both`
 Update after an upgrade recomputes a saved state that gave DNSBLIP such a /24. A `dnsbl` Update builds no `ip-aggregate` set,
 so one keeps the DNSBLIP rows it held until the next `ip` or `both` Update. Besides DNSBLIP's sets and lists, only the digest
 of every class folder's lists (`ip_lists.xxhash128`) is written: the pipeline's state is not saved.*
+
+*Amendment 2026-12-28 (issue #6162): the two suppression lists are groups with the action `Exempt` now. An Exempt group takes any
+source: its lists are downloaded and parsed in stage 12 like those of another group, but it has no set, no firewall rule and no part in
+de-duplication or Reputation. Stage 14 takes its networks out of the Deny lists that Suppression opened, whatever the filter for private and
+reserved addresses (`ingest.reservedFilter`) is. An address, network or range that the user typed in a Custom Source is read from the settings, so
+that it counts in an Update of scope `dnsbl` too, which parses no IP list. What a domain name in it resolves to, and every other list, is read
+as it was parsed last.*
 
 *Amendment 2026-11-28 (issue #3977): the rc script passes `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log`,
 so a real Update is the loop, which runs `--update-cmd` once as the Outpost apply. Core refuses `--update-cmd` without
@@ -432,7 +439,7 @@ through the Settings backend's adapter, each with a parity fixture frozen agains
 | Input | Today's reader | Projection |
 |---|---|---|
 | Dedup, aggregation, reputation switches and limits, ET IQRisk categories, country white and black lists | `apply.inc:1522-1575` | `policy/ip` |
-| IPv4 and IPv6 suppression lists (text in the IP section, not a firewall alias) | `pfb.inc:15274-15295` | `policy/ip` |
+| Exempt addresses: until issue #6162 the IPv4 and IPv6 suppression lists (text in the IP section, not a firewall alias) | `pfb.inc:15274-15295` | the groups with the action `Exempt` in `feeds/ipv4` and `feeds/ipv6` |
 | Effective list class per group (Advanced invert forces Native and bypasses dedup) | `apply.inc:1756,1839,4205` | a field on `feeds/*` groups |
 | Continent groups: action, selected countries per family | `apply.inc:3793-3822` | `feeds/geoip` |
 | MaxMind account and key, IPinfo and IP2Location tokens, sources of the country and the ASN data, TOP1M provider and token, locale | `www.php:565,582-595` | `extras` (secrets write-only) |
@@ -937,7 +944,7 @@ with the PHP sequencing.
 | Tracker IDs, rule suffix, interfaces | `apply.inc:1608-1726` | Outpost apply |
 | Removed-list cleanup | `apply.inc:1728-2085` | Core Updater |
 | Disabled with Keep off: clear contents | `apply.inc:2087-2096`; `pfb.inc:28740` | Core Updater for its data; Outpost apply for pfSense objects |
-| Suppression files | `apply.inc:2099-2104`; `pfb.inc:15274-15295` | Core Updater |
+| Suppression files (since issue #6162, the lists of the Exempt groups) | `apply.inc:2099-2104`; `pfb.inc:15274-15295` | Core Updater |
 | Load DNSBL statistics | `apply.inc:2200`; `pfb.inc:391` | Outpost apply |
 | Manifest-missing check | `apply.inc:2226` | Gone |
 | SafeSearch table | `apply.inc:2238` | Core Updater |
@@ -961,7 +968,7 @@ with the PHP sequencing.
 | IP per feed: floors, scripts, reuse, ET, download, whois, custom, normalize, pre-script, parse, post-script, empty check | `apply.inc:4112-4485` (ET `4250-4274`, download `4280`, whois `4342`, normalize `4390`, pre `4406`, parse `4425`, post `4448-4462`) | Core Updater |
 | Per-feed dedup, aggregation, reputation, snapshot | `apply.inc:4510-4534` | Core Updater |
 | Cross-feed recompute, `pmax` | `apply.inc:4603-4675` | Core Updater |
-| Suppression per alias | `apply.inc:4812-4849`; `extra.inc:7750` | Core Updater |
+| Suppression per alias (since issue #6162, the Exempt groups) | `apply.inc:4812-4849`; `extra.inc:7750` | Core Updater |
 | Canonical set, compare with mirror and kernel, write mirror | `apply.inc:4868-4905`; `pfb.inc:14880,14904` | Core Updater builds the set; Outpost apply patches the mirror (§8.3) |
 | Kill tables of removed aliases | `apply.inc:4753` | Outpost apply |
 | Rule templates per alias | `apply.inc:4929`; `pfb.inc:25373` | Outpost apply |

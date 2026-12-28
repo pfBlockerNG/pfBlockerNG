@@ -2905,7 +2905,8 @@ structurally cannot reach (a real `pfctl` failure, a real Unbound restart, a rea
 
 A group with the action **Exempt** takes its addresses out of the deny lists. Until issue #6162, the two Suppression lists of the IP
 page did this; `pfb_exempt_convert()` makes a Custom Source and an Exempt group of each, at an upgrade, for a restored backup and for a
-sync from an older node. What is left of Suppression is the switch **Private and Reserved Address Filter** and the **CIDR Limit**. The
+sync from an older node. A line stays on only if Suppression used it: a network with a prefix length in its range. Which Exempt groups a
+sync brings is in [the sync specification](../specs/xmlrpc-per-field-sync.md). What is left of Suppression is the switch **Private and Reserved Address Filter** and the **CIDR Limit**. The
 groups do not depend on that switch. Core's side is in [Exempt groups](core-api-protocol.md#exempt-groups).
 
 The addresses leave by genuine CIDR set subtraction, in both families. An Exempt group is **content-level** (it edits the deny member
@@ -2965,7 +2966,7 @@ coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #
 **Alerts Exempt icons (issues #422, #6162).** "+" adds to the Custom Source `User_IPv4_Whitelist` or `User_IPv6_Whitelist`, which it
 makes with its group when it is missing, and asks which source when several fit (`pfb_exempt_lists()`). The trash-can (`delete_ip`)
 matches the covering entry prefix-aware via `pfb_ip_covering_entry()`
-(`pfblockerng_extra.inc` — longest prefix wins; also drives the exempt-row icon detection) and
+(`pfblockerng_extra.inc` — longest prefix wins, a range counts as the smallest network that has it; also drives the exempt-row icon detection) and
 removes exactly that entry (either family, any mask) from every Exempt Custom Source that has it; the next Update
 rebuilds the canonical set, which blocks that coverage again unless another stored entry still exempts it. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
