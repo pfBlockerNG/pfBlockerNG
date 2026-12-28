@@ -166,10 +166,11 @@ func sourceRegexEntries(rows []string) []userRegexEntry {
 	for i, row := range rows {
 		_, lines[i], _ = strings.Cut(row, " ")
 		// A description without a letter or digit that a name can have makes no name: the number does.
-		if pattern, description := regexrules.SplitRegexLine(lines[i]); description != nil && !strings.ContainsFunc(*description, func(r rune) bool {
-			return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
-		}) {
-			lines[i] = pattern
+		if pattern, description := regexrules.SplitRegexLine(lines[i]); description != nil {
+			label, _ := regexrules.SplitRegexLine(*description)
+			if !strings.ContainsFunc(label, func(r rune) bool { return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' }) {
+				lines[i] = pattern
+			}
 		}
 	}
 	return loadUserRegexEntries(strings.Join(lines, "\n"))

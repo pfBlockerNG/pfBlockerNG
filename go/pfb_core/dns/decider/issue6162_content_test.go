@@ -115,7 +115,7 @@ func TestASourceRanksAsTheUsersOwn(t *testing.T) {
 // THEN the group's own Logging answers, and the rows name the group, and the source with the description of the pattern, or its number when it has none that a name can be made of.
 func TestASourceOfRegularExpressionsBlocks(t *testing.T) {
 	b := baseline("@@||ads2.example^", "ads1.example", "||ads1.example^")
-	b.set.Feeds = append(b.set.Feeds, contentOf("regex", "", "3", `000001 ^zz\.`, `000002 ^ads[0-9]+\. # Ad servers`, `000003 ^ads2\.`, `000004 track\.example$`, `000005 ^tuiles\. # 広告`))
+	b.set.Feeds = append(b.set.Feeds, contentOf("regex", "", "3", `000001 ^zz\.`, `000002 ^ads[0-9]+\. # Ad servers`, `000003 ^ads2\.`, `000004 track\.example$`, `000005 ^tuiles\. # 広告 # ads`))
 	f := b.open(t)
 	for name, want := range map[string]string{"ads1.example": "nxdomain", "ads2.example": "nxdomain", "x.track.example": "nxdomain", "tuiles.example": "nxdomain", "example": real, "000001.example": real} {
 		if got := asks(t, f, other, name, RR_TYPE_A); got != want {
