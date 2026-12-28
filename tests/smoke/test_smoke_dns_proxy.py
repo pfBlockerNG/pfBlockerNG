@@ -8,7 +8,8 @@ on the gateway answers DNSBL decisions itself (from the module's lists and ini i
 other query to Unbound on loopback 5353 with a PROXYv2 header; with DNSBL off it boots no module and every query is
 forwarded. Core hosts the gateway (#4303): Core's rc script starts it; Unbound runs no pfBlockerNG python. This module
 sets the real config keys, runs the real apply (``pfb_trigger scope=dnsbl``) and watches the box and a LAN client VM,
-with no hand-made process and no hand-edited ``unbound.conf``.
+with no hand-made process and no hand-edited ``unbound.conf``, but for the line one case plants there for an Update to
+remove.
 
 Module setup, put back in ``finally``::
 
@@ -2490,9 +2491,11 @@ def test_an_update_that_changes_only_unbound_conf_restarts_unbound(rig: Rig, pro
     vm, line = rig.vm, "# include: /var/unbound/pfb_dnsbl.*conf"
     _wait_proxy_serves(rig)
     _sh(vm, f"echo '{line}' >> {h.UNBOUND_CONF}")
+    assert line in h.read_log_file(vm, h.UNBOUND_CONF), "before: the line is not in unbound.conf"
     before = h.unbound_pid(vm)
     h.apply_update(vm)
-    assert line not in h.read_log_file(vm, h.UNBOUND_CONF), "before: the Update did not change unbound.conf"
+    conf = h.read_log_file(vm, h.UNBOUND_CONF)
+    assert conf and line not in conf, f"the Update did not take the line out of unbound.conf:\n{conf}"
     h.wait_unbound_ready(vm)
     assert h.unbound_pid(vm) != before, "Unbound still runs from the unbound.conf the Update replaced"
     _wait_proxy_serves(rig)

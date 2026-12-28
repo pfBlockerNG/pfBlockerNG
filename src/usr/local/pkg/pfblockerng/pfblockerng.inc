@@ -13875,6 +13875,7 @@ function pfb_own_file(string $path): bool {
 function pfb_unbound_conf_publish(string $dir): bool {
 	if (!pfb_own_file("{$dir}/pfb/unbound.tmp")) {
 		@unlink("{$dir}/pfb/unbound.tmp");
+		@unlink("{$dir}/pfb/unbound.bk");	// issue #6235: an interrupted pass's, which a failed start of this one must not put back
 		return TRUE;
 	}
 	if (!pfb_stage_publish("{$dir}/pfb/unbound.bk", static fn (string $staged): int => @copy("{$dir}/unbound.conf", $staged) ? 0 : 1)
@@ -13892,8 +13893,6 @@ function pfb_unbound_dnsbl($mode) {
 	pfb_global();
 	// issue #4201: this pass decides the patch afresh; one an earlier pass left before its rename is not published by this one
 	unlink_if_exists("{$pfb['dnsbldir']}/pfb/unbound.tmp");
-	// issue #6235: nor is the conf an interrupted pass kept put back when this one's start fails
-	unlink_if_exists("{$pfb['dnsbldir']}/pfb/unbound.bk");
 
 	// Reload config.xml to get any recent changes
 	config_read_file(FALSE, TRUE);

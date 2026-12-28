@@ -295,17 +295,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'the rename after the pass must find no stale patch');
 	}
 
-	/** Issue #6235: the backup an interrupted Update left is not this pass's: a failed start would put it over the current conf. */
-	public function testAnUnboundBkAnEarlierPassLeftIsDroppedByAPassThatPatchesNothing(): void
-	{
-		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
-		file_put_contents("{$this->tmp}/pfb/unbound.bk", self::CONF_WITH_MODULE);
-
-		$this->assertFalse(pfb_unbound_dnsbl('enabled'), 'this pass has nothing to patch');
-
-		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk");
-	}
-
 	/** Issue #4201: the patch goes live with the conf it replaces kept whole as unbound.bk, a file of its own, for the rollback. */
 	public function testUnboundConfPublishKeepsTheReplacedConfAsAWholeBackup(): void
 	{
@@ -329,6 +318,18 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
 		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
 		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk");
+	}
+
+	/** Issue #6235: the backup an interrupted Update left is not this pass's: a failed start would put it over the current conf. */
+	public function testUnboundConfPublishWithoutAPatchDropsTheBackupOfAnEarlierPass(): void
+	{
+		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
+		file_put_contents("{$this->tmp}/pfb/unbound.bk", self::CONF_WITH_MODULE);
+
+		$this->assertTrue(pfb_unbound_conf_publish($this->tmp));
+
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk");
+		$this->assertSame(self::CONF_WITHOUT_MODULE, file_get_contents("{$this->tmp}/unbound.conf"));
 	}
 
 	/** An unbound.tmp that is not root's own file was put there by Unbound's user: root starts Unbound from no such conf. */
@@ -384,7 +385,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 		$this->assertSame(self::CONF_WITH_MODULE, file_get_contents("{$this->tmp}/unbound.conf"), 'the patch is not published without its backup');
 		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.bk", 'a failed start would roll an earlier pass\'s backup over a conf this pass left alone');
-		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'a patch left staged reads as a config change to restart for');
+		$this->assertFileDoesNotExist("{$this->tmp}/pfb/unbound.tmp", 'the next pass builds the patch again');
 	}
 
 	/**
