@@ -238,7 +238,8 @@ final class IpUrlPrefixTest extends TestCase
 			'after a blank'        => ['http://name.example/list 8.0.0.0-200.0.0.0', NULL],
 			'two ranges before a URL' => ['8.0.0.0-200.0.0.0,9.0.0.0-9.0.0.1,http://name.example/list', NULL],
 			'after a blank, beside another range' => ['http://name.example/list 8.0.0.0-200.0.0.0,9.0.0.0-9.0.0.1', NULL],
-			'end before the start' => ['http://name.example/list,200.0.0.0-8.0.0.0', NULL],
+			'end before the start' => ['http://name.example/list,200.0.0.0-8.0.0.0', ['200.0.0.0']],
+			'behind a name of its own' => ['c2,http://name.example/?a=1,x:8.0.0.0-200.0.0.0', ['8.0.0.0']],
 		];
 	}
 

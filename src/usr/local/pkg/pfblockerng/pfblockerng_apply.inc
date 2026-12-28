@@ -908,21 +908,6 @@ function pfb_ip_range_in_url(string $row, int $start, int $length, array $pair, 
 	return TRUE;
 }
 
-// How many addresses an IPv4 range holds, or NULL when the end comes before the start (issue #6258).
-function pfb_ipv4_range_count(string $start, string $end): ?int {
-	$first = ip2long($start);
-	$last  = ip2long($end);
-	if ($first === FALSE || $last === FALSE) {
-		return NULL;
-	}
-	$first = (int) sprintf('%u', $first);
-	$last  = (int) sprintf('%u', $last);
-	if ($last < $first) {
-		return NULL;
-	}
-	return $last - $first + 1;
-}
-
 // TRUE when this range stands only in the part of a URL column that follows the URL (issue #6258).
 // A failed search says it does, so a wide range there is not loaded whole.
 function pfb_ip_range_only_in_url_tail(string $row, array $pair, array $config): bool {
@@ -940,6 +925,15 @@ function pfb_ip_range_only_in_url_tail(string $row, array $pair, array $config):
 		}
 	}
 	return TRUE;
+}
+
+// The networks of an IPv4 range. One of more than 2^24 addresses that stands only right after a URL is its first address
+// (issue #6258). As in ip_range_to_subnet_array(), the end may come before the start.
+function pfb_ip_range_networks(string $row, array $pair, array $config): array {
+	if (abs((int) ip2long($pair[1]) - (int) ip2long($pair[0])) >= (1 << 24) && pfb_ip_range_only_in_url_tail($row, $pair, $config)) {
+		return [$pair[0]];
+	}
+	return ip_range_to_subnet_array($pair[0], $pair[1]);
 }
 
 /**
@@ -1147,7 +1141,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['line'] = $line;
 					return $result;
 				}
-				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
+				$a_cidr = pfb_ip_range_networks($result['line'], $matches, $config);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
 						$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
@@ -1226,13 +1220,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$raw_line  = preg_replace($config['range'], ' ', $raw_line);
 		}
 		if (!empty($pfb_range)) {
-			$pfb_count = pfb_ipv4_range_count($pfb_range[0], $pfb_range[1]);
-			// issue #6258: more than 2^24 addresses right after a URL loads as the first address.
-			if ($pfb_count !== NULL && $pfb_count > (1 << 24) && pfb_ip_range_only_in_url_tail($result['line'], $pfb_range, $config)) {
-				$a_cidr = [$pfb_range[0]];
-			} else {
-				$a_cidr = ip_range_to_subnet_array($pfb_range[0], $pfb_range[1]);
-			}
+			$a_cidr = pfb_ip_range_networks($result['line'], $pfb_range, $config);
 			if (!empty($a_cidr)) {
 				foreach ($a_cidr as $cidr) {
 					$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
