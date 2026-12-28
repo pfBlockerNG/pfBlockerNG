@@ -20,9 +20,10 @@ import (
 // ExtrasSettings is what the verbs read of Core's settings: the extras projection, policy/dnsbl's TOP1M switch and
 // schedule's Blacklist providers. The secrets are held in memory only.
 type ExtrasSettings struct {
+	CountryProvider            string // where the country data comes from: "ipinfo", or MaxMind for any other
 	MaxMindAccount, MaxMindKey string
-	ASNToken                   string
-	Top1M                      bool // policy/dnsbl top1m
+	ASNToken                   string // IPinfo's, for the country data too
+	Top1M                      bool   // policy/dnsbl top1m
 	Top1MProvider, Top1MToken  string
 	Providers                  []BlacklistProvider // schedule's categoryProviders, in their order
 	BlacklistEnabled           bool                // schedule's categoryUpdates: blacklist_enable set and not Disable
@@ -32,6 +33,28 @@ type ExtrasSettings struct {
 type BlacklistProvider struct {
 	ID, Title, Feed, Username, Password string
 	Selected                            bool
+}
+
+// CountryDatabase is the name in the share of the country database that the provider in the settings serves.
+func (s ExtrasSettings) CountryDatabase() string { return s.countryRow().File }
+
+// CountryDownload is the name of its download.
+func (s ExtrasSettings) CountryDownload() string { return s.countryRow().Download }
+
+// CountryAccess tells that the settings have what that provider asks for.
+func (s ExtrasSettings) CountryAccess() bool {
+	if s.countryRow().ipinfo() {
+		return s.ASNToken != ""
+	}
+	return s.MaxMindAccount != "" && s.MaxMindKey != ""
+}
+
+func (s ExtrasSettings) countryRow() Extra {
+	if s.CountryProvider == "ipinfo" {
+		return Extra{Kind: "geoip", URL: "https://ipinfo.io/data/ipinfo_lite.mmdb?token=", Download: "ipinfo_lite.mmdb", File: "ipinfo_lite.mmdb"}
+	}
+	return Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
+		Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}
 }
 
 // ExtrasVerb is one run of a verb.
@@ -96,23 +119,23 @@ func (v ExtrasVerb) config() ExtrasConfig {
 // nothing or a provider is skipped.
 func (v ExtrasVerb) plan(log func(string)) []Extra {
 	s := v.Settings
+	country := s.countryRow()
+	country.Dir = v.GeoIPShare
 	table := []Extra{
-		{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
-			Dir: v.GeoIPShare, Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"},
+		country,
 		{Kind: "top1m", URL: top1mProviderOf(s.Top1MProvider).url, Dir: v.DBDir, Download: "top-1m.csv.zip",
 			File: "top-1m.csv", Provider: s.Top1MProvider},
 		{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: v.GeoIPShare, Download: "asn.mmdb",
 			File: "asn.mmdb"},
 	}
-	maxmind := s.MaxMindAccount != "" && s.MaxMindKey != ""
 	var keep []bool
 	switch v.Name {
 	case "dc":
 		return table[:1]
 	case "dcc":
-		keep = []bool{maxmind, s.Top1M, s.ASNToken != ""}
+		keep = []bool{s.CountryAccess(), s.Top1M, s.ASNToken != ""}
 	case "bu":
-		if !maxmind {
+		if !s.CountryAccess() {
 			log("\nTerminating MaxMind download due to invalid Account or Key")
 			return nil
 		}

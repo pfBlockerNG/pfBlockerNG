@@ -368,3 +368,23 @@ func maxMindMembers(dir string, err error) error {
 	}
 	return nil
 }
+
+// RemoveFormerCountrySource removes the databases in the share that are not of the settings' provider: once the lists were made from that
+// one's, nothing reads the others (issue #291).
+func (s ExtrasSettings) RemoveFormerCountrySource(share string) {
+	if s.CountryDatabase() != "ipinfo_lite.mmdb" {
+		os.Remove(filepath.Join(share, "ipinfo_lite.mmdb"))
+		return
+	}
+	const archive = ".GeoLite2-Country.tar.gz"
+	entries, _ := os.ReadDir(share)
+	for _, e := range entries {
+		switch name := e.Name(); {
+		case name == archive, slices.Contains(countryMembers, name):
+			os.Remove(filepath.Join(share, name))
+		case isGeneration(archive, strings.TrimSuffix(name, ".link")):
+			os.RemoveAll(filepath.Join(share, name))
+		}
+	}
+	removeCountryCSVs(share)
+}

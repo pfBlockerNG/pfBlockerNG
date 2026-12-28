@@ -20,7 +20,7 @@ import (
 // to the parity corpus in tests/extras/fixtures/parity. A failed or refused Extra keeps what it published before. The
 // asn, blacklist, geoip and top1m types are translated; any other kind is refused before it is fetched.
 
-// GeoIPUnconverted is the marker, beside MaxMind's country database, of one that the country lists were not made from: a download leaves it
+// GeoIPUnconverted is the marker, beside the country database, of one that the country lists were not made from: a download leaves it
 // just before it publishes, an Update whose conversion fails leaves it too, and one whose conversion succeeds removes it (issue #5899).
 // In the database's folder it is lost only with it, also when Core's database folder is on a RAM disk.
 const GeoIPUnconverted = ".geoip.unconverted"
@@ -31,7 +31,7 @@ const extrasTimeout = 600 * time.Second
 // Extra is one row of the Extras table (pfblockerng.php:166-256).
 type Extra struct {
 	Kind     string // asn, blacklist, geoip or top1m
-	URL      string // an asn URL ends in "token=": the token is appended, encoded
+	URL      string // one of IPinfo's ends in "token=": the token is appended, encoded
 	Dir      string // the folder: the GeoIP share or the database folder
 	Download string // the download's file name in Dir (file_dwn)
 	File     string // the published file's name in Dir
@@ -74,7 +74,7 @@ type ExtrasRow struct {
 type ExtrasResult struct {
 	OK           bool
 	Rows         []ExtrasRow // one per Extra, in order
-	MaxMindError bool        // a geoip row failed: it blocks the country conversion
+	MaxMindError bool        // a geoip row failed, of whatever provider: it blocks the country conversion
 	Top1MChanged bool        // dcc downloaded a changed TOP1M list: the DNSBL update is due
 	// Top1MLedger is what the TOP1M download ledger entry (dnsbl/top1m/download) is to become: nil leaves it, "" closes it,
 	// and any other text opens it with that message.
@@ -104,10 +104,9 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 			}
 			res.Report += "\t" + x.Name + " ... " + outcome + "\n"
 		default:
-			switch x.Kind {
-			case "asn":
+			if x.ipinfo() {
 				req.URL += rawURLEncode(cfg.ASNToken)
-			case "geoip":
+			} else if x.Kind == "geoip" {
 				req.Username, req.Password = cfg.MaxMindAccount, cfg.MaxMindKey
 			}
 			r = f.extra(ctx, cfg, x, req)
@@ -129,6 +128,9 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 	return res
 }
 
+// ipinfo tells a row of IPinfo's, which serves a database as it is and takes the token in the address.
+func (x Extra) ipinfo() bool { return strings.HasSuffix(x.URL, "token=") }
+
 // refused is a refusal at stage, as pfb_validate_log() records one ("stage=<stage> reason=<reason> detected=<detected>").
 func refused(stage, reason, detected string) Result {
 	return Result{Reason: reason, Stage: stage, Detected: detected}
@@ -139,10 +141,10 @@ var accepted = Result{OK: true}
 
 // redact is what a refused row may carry: every secret of the run and row, raw, as it travels in a URL or in the Basic
 // authorization it makes, gone, the longest form first. A secret under six bytes stays as plain text, where it would
-// collide with reason text too often; its Basic authorization, eight bytes or more, still goes, and in the URL of an asn
+// collide with reason text too often; its Basic authorization, eight bytes or more, still goes, and in the URL of an IPinfo
 // row the token goes whatever its length. A URL shows as the row has it: a key typed into it is no known secret (#5492).
 func (cfg ExtrasConfig) redact(s string, x Extra) string {
-	if x.Kind == "asn" && cfg.ASNToken != "" {
+	if x.ipinfo() && cfg.ASNToken != "" {
 		s = strings.ReplaceAll(s, x.URL+rawURLEncode(cfg.ASNToken), x.URL+"[redacted]")
 	}
 	forms := slices.Concat(output.SecretForms(cfg.MaxMindAccount, cfg.MaxMindKey), output.SecretForms("", cfg.ASNToken),
@@ -269,10 +271,10 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	if !ok {
 		return refused("mime", "mime_not_allowed", detected)
 	}
-	// A type the row cannot publish is refused before the update marker: any archive but a tar.gz or a tar from MaxMind, and any at all on an
-	// asn row, as IPinfo serves the database itself.
+	// A type the row cannot publish is refused before the update marker: any archive but a tar.gz or a tar from MaxMind, and any at all from
+	// IPinfo, which serves the database itself.
 	archive := mime == mimeGzip || mime == mimeTar
-	if mime == mimeBzip2 || mime == mimeZip || archive && x.Kind == "asn" {
+	if mime == mimeBzip2 || mime == mimeZip || archive && x.ipinfo() {
 		return refused("extract", "archive_not_publishable", mime)
 	}
 	// A row takes a MaxMind DB and nothing else: a text page is not one (owner, #4058).
@@ -290,6 +292,13 @@ func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 		if structural(ctx, mime, raw, io.Discard) != nil {
 			return refused("structural", "probe_failed", mime+" "+filepath.Base(raw))
 		}
+	}
+	if x.Kind == "geoip" && x.ipinfo() {
+		os.WriteFile(filepath.Join(x.Dir, GeoIPUnconverted), nil, 0o644) // as mergeIntoDir leaves it
+		if os.Rename(raw, target) != nil {
+			return publishRefused
+		}
+		return accepted
 	}
 	if x.Kind == "geoip" {
 		r := f.publishGeoIP(ctx, mime, raw, x.Dir, target)

@@ -16,6 +16,8 @@ import (
 var (
 	verbGeoIP = Extra{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 		Dir: "/share", Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"}
+	verbLite = Extra{Kind: "geoip", URL: "https://ipinfo.io/data/ipinfo_lite.mmdb?token=", Dir: "/share", Download: "ipinfo_lite.mmdb",
+		File: "ipinfo_lite.mmdb"}
 	verbTop1M = Extra{Kind: "top1m", URL: "https://tranco-list.eu/top-1m.csv.zip", Dir: "/db", Download: "top-1m.csv.zip",
 		File: "top-1m.csv", Provider: "tranco"}
 	verbASN = Extra{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: "/share", Download: "asn.mmdb", File: "asn.mmdb"}
@@ -60,6 +62,11 @@ func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 			want: []Extra{verbGeoIP, verbASN}},
 		{name: "dcc without an IPinfo token", verb: "dcc", edit: func(s *ExtrasSettings) { s.ASNToken = "" },
 			want: []Extra{verbGeoIP, verbTop1M}},
+		// issue #291: the country data comes from the source in the settings alone, IPinfo with the token of the ASN data.
+		{name: "dcc with IPinfo's countries", verb: "dcc", edit: func(s *ExtrasSettings) { s.CountryProvider = "ipinfo" },
+			want: []Extra{verbLite, verbTop1M, verbASN}},
+		{name: "dcc with IPinfo's countries, without a token", verb: "dcc", edit: func(s *ExtrasSettings) { s.CountryProvider, s.ASNToken = "ipinfo", "" },
+			want: []Extra{verbTop1M}},
 		// dc (:365-368, :371-373): the MaxMind row only, kept without a key.
 		{name: "dc", verb: "dc", want: []Extra{verbGeoIP}},
 		{name: "dc without a MaxMind key", verb: "dc", edit: func(s *ExtrasSettings) { s.MaxMindKey = "" },
