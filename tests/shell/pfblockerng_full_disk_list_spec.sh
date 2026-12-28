@@ -5,8 +5,10 @@
 # A limit on the size of a file stands in for the full disk: a write past it fails in the same way, for every command.
 
 _full_disk() {
-	# 8 blocks of 512 bytes; without the trap the signal would end the writer instead of failing its write.
-	( trap '' XFSZ; ulimit -f 8; "$@" )
+	# 4096 bytes. A block of the limit is 512 bytes in dash and 1024 in bash: what a write takes under a limit of 1 tells.
+	# Without the trap the signal would end the writer instead of failing its write.
+	_fd_block="$(trap '' XFSZ; ulimit -f 1; head -c 4096 /dev/zero 2>/dev/null > "${work}/block"; wc -c < "${work}/block")"
+	( trap '' XFSZ; ulimit -f "$((4096 / _fd_block))"; "$@" )
 }
 
 # $1 rows 10.x.y.0/24
@@ -40,6 +42,15 @@ Describe 'a list the full disk cannot hold (issue #6025)'
 	After 'cleanup'
 
 	same_list() { cmp "${work}/before" "${list}" && [ ! -e "${list}.tmp" ]; }
+
+	It 'has room for 4096 bytes on the full disk, whatever the shell'
+		fill() { head -c 8192 /dev/zero > "${work}/fill"; }
+		filled() { [ "$(wc -c < "${work}/fill")" -eq 4096 ]; }
+
+		When call silently _full_disk fill
+		The status should be failure
+		Assert filled
+	End
 
 	It 'counts a command that ends without a status as not written'
 		When call silently pfb_write_whole "${work}/out" exit
