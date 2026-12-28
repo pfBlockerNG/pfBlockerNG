@@ -907,8 +907,8 @@ An IP group with the action `Exempt` (issue #6162) takes addresses out of the bl
 feeds included, and are downloaded, looked up and parsed as those of any other group.
 
 - **What it opens.** Every set of the class `deny` that Core builds from the IP groups and from DNSBLIP loses the networks of all Exempt groups of its family.
-  The sets of `feeds/geoip`, the addresses typed in a Custom Source that denies, and the classes `permit`, `match` and `native` keep theirs. A Custom Source
-  of domain names has no typed address, so it is opened. The connections of an exempt address are not ended by
+  The sets of `feeds/geoip`, the addresses typed in a Custom Source without domain names, and the classes `permit`, `match` and `native` keep theirs. A
+  Custom Source with any domain name counts as looked up as a whole, so it also loses the exempt addresses that are typed beside the names. The connections of an exempt address are not ended by
   [`killStates`](#projection-policyip) either.
 - **What Core publishes.** Nothing: an Exempt group has no `ip-set/<group>/<family>` resource, no list in a class folder and no part in an aggregate, so
   the Outpost gets no firewall set for it and must make no alias and no rule. The group is in the settings that Core returns, and its feeds are in
