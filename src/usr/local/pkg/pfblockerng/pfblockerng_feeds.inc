@@ -753,7 +753,7 @@ function pfb_feeds_convert(array $sections, array $pairs = []): ?array {
 		[$changed[$feeds], $changed[$groups]] = [$made['feeds'], $made['groups']];
 		$changed[PFB_SECTIONS['ip']] = array_replace($changed[PFB_SECTIONS['ip']] ?? $ip, [$key => '']);
 		$ids[$gtype][] = [$made['name'], $made['id']];
-		$notes['exempt'][] = $made['name'];
+		$notes['exempt'][] = $made['name'] . (pfb_cfg_toggle_read($ip['suppression'] ?? 'on') === PfbToggle::On ? '' : ' (off)');
 		if ($made['commented']) {
 			$notes['commented'][] = $made['name'];
 		}
@@ -1328,7 +1328,7 @@ function pfb_feeds_convert_stored(): bool {
 		if ($section === NULL) {
 			config_del_path(dirname($path));
 		} else {
-			config_set_path($path, $section);
+			PfbConfig::writeSectionRawSystem($path, $section);
 		}
 	}
 	$clients = pfb_policy_clients_with_categories(pfb_core_table_text('dnsbl/pfb_client_policies'), $converted['policies']);
@@ -1466,7 +1466,7 @@ function pfb_sync_incoming_exempt(array $incoming, array $current, bool $whole):
 /**
  * $incoming, groups without the IP settings (the scope 'lists'), with this node's $current Exempt groups in place of the sender's: their
  * addresses were Suppression lists, which are IP settings (issue #6162). A source here is one of the sender's only when nothing that decides
- * its content differs; otherwise it stays a source of its own. A type of which the sender has no groups stays as it is here.
+ * its content or its download differs; otherwise it stays a source of its own. A type of which the sender has no groups stays as it is here.
  */
 function pfb_sync_exempt_local(array $incoming, array $current): array {
 	foreach (array_keys(PFB_EXEMPT_NAMES) as $gtype) {
@@ -1479,6 +1479,7 @@ function pfb_sync_exempt_local(array $incoming, array $current): array {
 		$used = static fn(array $groups): array => array_column(array_merge([], ...array_filter(array_column($groups, 'item'), 'is_array')), 'feed', 'feed');
 		$sent = pfb_sync_rows($incoming, $in);
 		$own = array_filter(pfb_sync_rows($current, $in), $exempt);
+		$mine = $used($own);
 		if ($own === [] && array_filter($sent, $exempt) === []) {
 			continue;
 		}
@@ -1488,10 +1489,10 @@ function pfb_sync_exempt_local(array $incoming, array $current): array {
 		$feeds = array_values(array_filter(pfb_sync_rows($incoming, $section), static fn(array $f): bool => !isset($gone[$f['id'] ?? ''])));
 		$catalog = pfb_catalog_feeds($gtype);
 		$content = static fn(array $f): array => !isset($f['text']) && isset($catalog[$f['id']]) ? [$f['id']]
-			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', ['text', 'url', 'format', 'state', ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
+			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', ['text', 'url', 'format', 'state', 'srcint', ...PFB_FEED_SCHEDULE_CELLS, ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
 		$theirs = array_map($content, array_column(array_filter($feeds, static fn(array $f): bool => isset($f['id'], $f['name'])), NULL, 'id'));
 		$now = [];	// the ID of each source here => the one that it has from now on
-		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($used($own)[$f['id'] ?? ''])) as $feed) {
+		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($mine[$f['id'] ?? ''])) as $feed) {
 			$id = array_search($content($feed), $theirs, TRUE);
 			if ($id === FALSE) {
 				$id = in_array($feed['id'], array_column($feeds, 'id'), TRUE) ? pfb_feed_id_new() : $feed['id'];

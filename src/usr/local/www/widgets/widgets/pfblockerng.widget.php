@@ -734,7 +734,7 @@ function pfBlockerNG_get_header($mode='') {
 			foreach ($line as $data => $value) {
 
 				if ($data == 'Exempt' || $data == 'Whitelist') {
-					$d_link = $data == 'Exempt' ? 'category.php?type=ipv4' : 'dnsbl.php#' . pfb_widget_anchor_layout_render('dnsbl')['whitelist'];
+					$d_link = $data == 'Exempt' ? 'category.php?type=ipv4' : 'dnsbl.php#' . pfb_dnsbl_anchor_layout_render()['whitelist'];
 					print("{$tab5}<td {$tdl} title=\"{$titles[$key][$data]}\"><i class=\"{$faicon[$key][$col]}\"></i>&nbsp;&nbsp;"
 						. "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/pfblockerng_{$d_link}\" title=\"Link to {$data}\">"
 						. "<small><span class=\"pfb_{$data}\">{$value}</span></small></a></td>\n");

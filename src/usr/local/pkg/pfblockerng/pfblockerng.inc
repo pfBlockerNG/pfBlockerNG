@@ -3080,8 +3080,8 @@ function pfb_credit_link(string $url, string $text): string {
 }
 
 /**
- * The country selections in use that a source beside MaxMind has no network for, by alias: their data has no represented country (XX_rep),
- * no proxy (A1) and no satellite provider (A2), and so no Proxy_and_Satellite, and that of IP2Location no Kosovo (XK).
+ * The country selections in use that a source beside MaxMind has no network for, by alias, or by group for an Exempt one: their data has no
+ * represented country (XX_rep), no proxy (A1) and no satellite provider (A2), and so no Proxy_and_Satellite, and that of IP2Location no Kosovo (XK).
  *
  * @return array<string, list<string>>
  */
@@ -3096,7 +3096,7 @@ function pfb_country_empty_selections(): array {
 	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $family) {
 		foreach (pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses')['groups'] as $group) {
 			if ($group['action'] !== 'Disabled') {
-				$codes["pfB_{$group['name']}{$family}"] ??= array_column(array_filter($group['entries'],	// Core takes a continent before a group of its name
+				$codes[($group['action'] === 'Exempt' ? '' : 'pfB_') . "{$group['name']}{$family}"] ??= array_column(array_filter($group['entries'],	// Core takes a continent before a group of its name
 					static fn(array $entry): bool => $entry['kind'] === 'country' && $entry['enabled']), 'ref');
 			}
 		}
@@ -21462,6 +21462,9 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
 		if (!isset($new_sections['installedpackages']['pfblockerngipsettings'])) {	// the scope 'lists'
 			$new_sections['installedpackages'] = pfb_sync_exempt_local($new_sections['installedpackages'], $stored);
+		} elseif (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
+			// the installer reads the alias of 2.x where this key is absent, as it is on a peer that never had it
+			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += array_intersect_key(PfbConfig::readSection(PFB_SECTIONS['ip']), ['v4suppression' => TRUE]);
 		}
 	} catch (\InvalidArgumentException $e) {
 		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);

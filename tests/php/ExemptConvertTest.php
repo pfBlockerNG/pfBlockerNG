@@ -39,7 +39,7 @@ final class ExemptConvertTest extends TestCase
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['pfb']['outpostdir'] = $GLOBALS['pfb']['dbdir'] = $this->dir;
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = $GLOBALS['pfb_test_file_notices'] = [];
 		pfb_sync_receive_changed(FALSE);
 	}
 
@@ -388,5 +388,35 @@ final class ExemptConvertTest extends TestCase
 			array_map(static fn(string $text): string => rtrim(base64_decode($text)), array_column(config_get_path(self::FEEDS['ipv4']), 'text', 'name')));
 		$groups[0]['item'][0]['state'] = 'Enabled';
 		$this->assertSame($groups, config_get_path(self::GROUPS['ipv4']), 'only its own entry follows the switch of the sender');
+	}
+
+	/** Two open Alerts pages offer to make the user's own list: the second one adds to what the first one made. */
+	public function testAStaleChoiceToMakeTheListKeepsItsEntries(): void
+	{
+		$name = self::NAMES['ipv4'];
+		config_set_path(self::GROUPS['ipv4'], [self::group($name, 'Deny_Both')]);
+		$this->assertSame("{$name}_2", pfb_exempt_add('ipv4', "Exempt_{$name}:+", '192.0.2.1'));
+		$this->assertSame("{$name}_2", pfb_exempt_add('ipv4', "Exempt_{$name}:+", '192.0.2.2'));
+		$this->assertSame("192.0.2.1\n192.0.2.2", trim(self::exempt()["{$name}_2"][1]));
+	}
+
+	#[TestWith(['on', ': NAME.'])]
+	#[TestWith(['', ': NAME (off).'])]
+	public function testTheNoticeSaysThatAListIsOff(string $suppression, string $names): void
+	{
+		config_set_path(self::IP, self::ip(self::V4, '', ['suppression' => $suppression]));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$notices = array_column($GLOBALS['pfb_test_file_notices'], 'notice');
+		$this->assertStringEndsWith(str_replace('NAME', self::NAMES['ipv4'], $names), $notices[0]);
+	}
+
+	/** The installer reads the alias of 2.x, which nothing deletes, where the former key is absent: a peer that never had the key leaves it here. */
+	#[TestWith([self::LEGACY])]
+	#[TestWith([self::POLICY_NOW])]
+	public function testTheEmptyFormerKeyOutlivesASyncWithoutIt(array $gate): void
+	{
+		config_set_path(self::IP, self::ip('', '', ['suppression' => '']));
+		$this->receive(['pfblockerngipsettings' => ['config' => [['suppression' => 'on']]]], $gate);
+		$this->assertSame(['on', ''], [config_get_path(self::IP . '/suppression'), config_get_path(self::IP . '/v4suppression')]);
 	}
 }

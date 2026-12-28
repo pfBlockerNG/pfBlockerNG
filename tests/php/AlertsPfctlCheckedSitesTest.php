@@ -536,7 +536,7 @@ SH
 			$name = PFB_EXEMPT_NAMES[$gtype];
 			self::exemptGroups($gtype, ['Office' => []]);
 
-			$this->assertStringContainsString("added to the Exempt Custom Source [ {$name} ]", $this->exempt($ip, '', 'Bob')['savemsg']);
+			$this->assertStringContainsString("added to the Exempt Custom Source [ {$name} ], for every group that uses it.", $this->exempt($ip, '', 'Bob')['savemsg']);
 			$this->assertSame([$name => "{$ip} # Bob\r\n"], array_map(static fn(string $t): string => rtrim($t) . "\r\n", self::storedTexts($gtype)));
 			$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[1];
 			$this->assertSame([$name, 'Exempt', 'Enabled'], [$group['aliasname'], $group['action'], $group['item'][0]['state']]);

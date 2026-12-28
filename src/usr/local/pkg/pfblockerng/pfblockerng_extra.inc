@@ -809,11 +809,6 @@ function pfb_log_anchor_layout_render(): array
 	return pfb_page_anchor_layout('log');
 }
 
-function pfb_widget_anchor_layout_render(string $page): array
-{
-	return pfb_page_anchor_layout($page);
-}
-
 /** Read a PfbToggle from a raw stored value. */
 function pfb_cfg_toggle_read(mixed $stored): PfbToggle
 {
@@ -9446,7 +9441,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				return $result;
 			}
 			pfb_alerts_setting_saved($call);
-			$result['savemsg'] = "The IP [ {$ip} ] has been added to the Exempt Custom Source [ {$added} ]." . PFB_ALERTS_NEXT_UPDATE;
+			$result['savemsg'] = "The IP [ {$ip} ] has been added to the Exempt Custom Source [ {$added} ], for every group that uses it." . PFB_ALERTS_NEXT_UPDATE;
 		}
 		// issue #2670: the entry replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);

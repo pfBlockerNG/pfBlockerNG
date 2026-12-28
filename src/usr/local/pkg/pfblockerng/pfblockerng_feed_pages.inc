@@ -1086,11 +1086,15 @@ function pfb_exempt_lists(string $gtype): array {
  */
 function pfb_exempt_add(string $gtype, string $option, string $line): string {
 	$lists = pfb_exempt_lists($gtype);
+	$new = 'Exempt_' . PFB_EXEMPT_NAMES[$gtype];
+	if ($option === "{$new}:+" && !isset($lists[$new])) {	// from a page that was open before the list was made
+		$option = '';
+	}
 	[$list, $source] = $option === '' ? [$lists['default'], ''] : pfb_custom_source_posted($option);
 	if (isset($lists[$list]['group'])) {
 		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line);
 	}
-	if ($option !== '' && $option !== 'Exempt_' . PFB_EXEMPT_NAMES[$gtype] . ':+') {
+	if ($option !== '') {
 		return '';
 	}
 	$made = pfb_exempt_made($line, TRUE, $gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);
