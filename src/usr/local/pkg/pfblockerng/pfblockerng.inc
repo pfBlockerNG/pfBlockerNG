@@ -22956,7 +22956,6 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 
 	$proxy_saved = FALSE;
-	$proxy_running = FALSE;
 	$proxy_restarts = FALSE;
 	if ($mode == 'enabled') {
 		$proxy_running = pfb_dns_proxy_running();
@@ -23039,10 +23038,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	// and a proxy that is not, unless it is still starting (issue #4671), rolls the activation back (the Resolver, the module and Unbound as before). The
 	// reload that rollback runs computes its own $proxy_restarts: the restore consumed the snapshot before that reload.
 	// Under a package operation a running proxy keeps serving and the restart is deferred to the next update (issue #3566); a dead one is started.
-	// A Resolver left running was not stopped (#6311). A proxy already answering stays up with it.
-	// One that is not running is still started, or port 53 has no answer.
-	$resolver_left_running = empty($final['start_completed']) && is_process_running('unbound');
-	if ($mode == 'enabled' && $proxy_saved && !($resolver_left_running && $proxy_running)) {
+	if ($mode == 'enabled' && $proxy_saved) {
 		if ($proxy_restarts) {
 			pfb_logger("\nRestarting the DNS proxy", 1);
 			if (pfb_dns_proxy_restart()) {
