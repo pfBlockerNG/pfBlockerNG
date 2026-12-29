@@ -1,6 +1,7 @@
 package forward
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -45,9 +46,16 @@ func TestAReplyIsCachedNoLongerThanAnyOfItsRecords(t *testing.T) {
 				asked int32
 			}{{0, 1}, {c.keeps - time.Second, 1}, {2 * time.Second, 2}} {
 				clock.advance(step.wait)
-				ask(t, r, query(t, "example.", dnsmessage.TypeMX, true, false))
+				m := ask(t, r, query(t, "example.", dnsmessage.TypeMX, true, false))
 				if n := up.asked.Load(); int32(n) != step.asked {
 					t.Fatalf("after another %v the server was asked %d times, want %d", step.wait, n, step.asked)
+				}
+				if step.wait == c.keeps-time.Second {
+					for _, rr := range slices.Concat(m.Answers, m.Authorities, m.Additionals) {
+						if rr.Header.Type != dnsmessage.TypeOPT && rr.Header.TTL != 1 {
+							t.Errorf("a second before the end, a %v record has TTL %d, want 1", rr.Header.Type, rr.Header.TTL)
+						}
+					}
 				}
 			}
 		})

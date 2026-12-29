@@ -86,8 +86,8 @@ func (c *cache) get(key cacheKey, query []byte) []byte {
 const maxCached = 4096
 
 // put stores reply under key when it may be cached: NOERROR with answers for the least TTL of all its records, NXDOMAIN
-// and NODATA also no longer than the SOA's MINIMUM (RFC 2308), never SERVFAIL, REFUSED, a truncated reply, one without that SOA
-// or one over maxCached bytes.
+// and NODATA also no longer than the SOA's MINIMUM (RFC 2308), never SERVFAIL, REFUSED, a truncated reply, one without the question
+// or that SOA, or one over maxCached bytes.
 func (c *cache) put(key cacheKey, reply []byte) {
 	if c.traced || len(reply) > maxCached {
 		return
@@ -117,7 +117,7 @@ func (c *cache) stats() CacheStats {
 func cacheTTL(reply []byte) (time.Duration, bool) {
 	var p dnsmessage.Parser
 	h, err := p.Start(reply)
-	if err != nil || h.Truncated || (h.RCode != dnsmessage.RCodeSuccess && h.RCode != dnsmessage.RCodeNameError) {
+	if err != nil || questionEnd(reply) == 0 || h.Truncated || (h.RCode != dnsmessage.RCodeSuccess && h.RCode != dnsmessage.RCodeNameError) {
 		return 0, false
 	}
 	if err := p.SkipAllQuestions(); err != nil {
@@ -147,7 +147,7 @@ func cacheTTL(reply []byte) (time.Duration, bool) {
 		if err != nil {
 			return 0, false
 		}
-		return time.Duration(min(least, rh.TTL, soa.MinTTL)) * time.Second, true
+		return time.Duration(min(least, soa.MinTTL)) * time.Second, true
 	}
 }
 
