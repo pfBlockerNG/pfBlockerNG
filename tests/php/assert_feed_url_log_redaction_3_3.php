@@ -6,8 +6,8 @@ declare(strict_types=1);
  * No log line may hold the parts of a feed URL that can carry a credential (#4216): abuse.ch
  * puts the Auth-Key in the URL path, others use the query or 'user:pass@'.
  *
- * The shipped functions run here with doubles for the pfSense helpers. curl is replaced, so the
- * three attempts of pfb_download() fail at once and without a network.
+ * The shipped functions run here with doubles for the pfSense helpers. curl, rsync and the read of
+ * a feed on the firewall itself are replaced, so each fails at once and without a network.
  */
 
 $root = dirname(__DIR__, 2);
@@ -62,6 +62,24 @@ function test_curl_error($ch): string
 function test_sleep(int $seconds): void
 {
 }
+$command = '';
+function test_exec(string $cmd): string
+{
+	global $command;
+	$command = $cmd;
+	return 'failed';
+}
+function test_file_get_contents(string $url): bool
+{
+	global $read_error;
+	$read_error = "file_get_contents({$url}): Failed to open stream: Connection refused";	// as PHP 8.3 words it
+	return FALSE;
+}
+function test_error_get_last(): array
+{
+	global $read_error;
+	return ['message' => $read_error];
+}
 
 /* The source of the named function, or '' when the file does not have it. */
 function function_source(string $source, string $name): string
@@ -71,11 +89,11 @@ function function_source(string $source, string $name): string
 
 preg_match_all("/^define\('PFB_FILTER_.*$/m", $inc, $defines);
 $code = implode("\n", $defines[0]);
-foreach (['pfb_redact_url_path', 'pfb_redact_url', 'pfb_filter', 'pfb_download', 'pfb_download_failure'] as $name) {
+foreach (['pfb_redact_url_path', 'pfb_redact_url', 'pfb_validate_domain_labels', 'pfb_filter', 'pfb_download', 'pfb_download_failure'] as $name) {
 	$code .= "\n" . function_source($inc, $name);
 }
 $code .= "\n" . function_source($php, 'pfb_update_check');
-eval(preg_replace('/\b(curl_exec|curl_errno|curl_error|sleep)\(/', 'test_$1(', $code));
+eval(preg_replace('/\b(curl_exec|curl_errno|curl_error|sleep|exec|file_get_contents|error_get_last)\(/', 'test_$1(', $code));
 
 /* 1. What is kept of a URL. */
 if (function_exists('pfb_redact_url')) {
@@ -89,6 +107,9 @@ if (function_exists('pfb_redact_url')) {
 		'https://user:12345/K3Y@feed.example/list.txt'  => "https://{$e}",
 		'https://user:K3Y/x@feed.example/list.txt'      => "https://{$e}",
 		'user:K3Y@feed.example::module/K3Y/list.txt'    => "feed.example::module/{$e}/list.txt",
+		'user:p@K3Y@feed.example::module/K3Y/list.txt'  => "feed.example::module/{$e}/list.txt",
+		'feed.example/K3Y/list.txt?token=K3Y'           => "feed.example/{$e}/list.txt?[redacted]",
+		'https://feed.example:99999/K3Y/list.txt'       => "https://{$e}",
 		'/var/db/pfblockerng/list.txt'                  => "/{$e}/list.txt",
 		''                                              => '',
 	] as $url => $want) {
@@ -120,25 +141,47 @@ $lines = [
 		pfb_filter('/exports/K3Y/hostfile.txt', PFB_FILTER_URL)],
 	'a failed download' => ['Invalid URL. Terminating Download!', 'unresolved.example', fn() =>
 		pfb_download_failure('Alias', 'ThreatFox', $folder, "https://unresolved.example{$path}", '', '')],
+	'a tab in a URL' => ['Control characters found', 'feed.example', fn() =>
+		pfb_filter("https://feed.example{$path}\t", PFB_FILTER_URL)],
+	'a tab in an rsync source' => ['Control characters found', 'feed.example', fn() =>
+		pfb_filter("user:K3Y@feed.example::module/list.txt\t", PFB_FILTER_URL)],
+	'a feed on the firewall that fails' => ['Connection refused', '127.0.0.1', fn() =>
+		pfb_download('https://127.0.0.1/hostfile.txt?token=K3Y', "{$folder}/feed", FALSE, 'Local', '', 2)],
+	'a URL as a WHOIS source' => ['Failed validation', 'feed.example', fn() =>
+		pfb_download_failure('Alias', 'ThreatFox', $folder, "https://feed.example{$path}", 'whois', '')],
+	'a URL as an ASN source' => ['Invalid ASN. Terminating Download!', 'feed.example', fn() =>
+		pfb_download_failure('Alias', 'ThreatFox', $folder, "https://feed.example{$path}", 'asn', '')],
+	'the update check, WHOIS' => ['Invalid WHOIS. Terminating Download!', 'feed.example', fn() =>
+		pfb_update_check('ThreatFox', "https://feed.example{$path}", '', '', FALSE, 'whois', '')],
+	'the update check, GeoIP' => ['Invalid GEOIP. Terminating Download!', 'feed.example', fn() =>
+		pfb_update_check('ThreatFox', "https://feed.example{$path}", '', '', FALSE, 'geoip', '')],
 	'the update check' => ['Invalid URL. Terminating Download!', 'unresolved.example', fn() =>
 		pfb_update_check('ThreatFox', "https://unresolved.example{$path}", '', '', FALSE, '', '')],
 ];
 foreach ($lines as $label => [$text, $host, $run]) {
 	$logged = '';
 	$run();
-	check(str_contains($logged, $text) && str_contains($logged, $host), "{$label}: the line is logged and names {$host}");
+	$named = array_filter(explode("\n", $logged), fn($line) => str_contains($line, $text) && str_contains($line, $host));
+	check($named !== [], "{$label}: the line is logged and names {$host}");
 	check(!str_contains($logged, 'K3Y'), "{$label}: the secret is not logged");
 }
+/* 3. Cron appends rsync's error text, which names the path, to the log: it is kept only for a URL that hides nothing. */
+foreach (['feed.example::module/K3Y/list.txt' => TRUE, 'feed.example::module/list.txt' => FALSE] as $url => $hidden) {
+	pfb_download($url, "{$folder}/feed", FALSE, 'Rsync', 'rsync', 2);
+	check(str_contains($command, $url) && str_contains($command, '2>/dev/null') === $hidden,
+		"rsync's error text for '{$url}' is " . ($hidden ? 'dropped' : 'kept'));
+}
+
 array_map('unlink', glob("{$folder}/*") ?: []);
 rmdir($folder);
 
-/* 3. The lines above are all of them: none of the rest logs a URL as it is. */
-preg_match_all(
-	'/^.*(?:pfb_logger\(|\$log\s*=).*(?:\{\$(?:list_url|list_download|row\[\'url\'\])\}|Invalid URL.*htmlspecialchars\(\$input\)).*$/m',
-	$inc . $php,
-	$raw
+/* 4. No other log line holds one of the variables of a feed URL outside pfb_redact_url(). */
+preg_match_all('/^.*(?:pfb_logger\(|\$log\s*=).*$/m', $inc . $php, $log_lines);
+$raw = preg_grep(
+	'/\$(?:list_url|list_download)\b|\$row\[\'url\'\]|\$error\[\'message\'\]|Invalid URL.*\$input/',
+	preg_replace('/pfb_redact_url\(\$\w+(?:\[\'url\'\])?\)/', '', $log_lines[0])
 );
-check($raw[0] === [], 'no log line holds a feed URL as it is' . implode("\n  ", ['', ...array_map('trim', $raw[0])]));
+check($raw === [], 'no log line names a feed URL variable as it is' . implode("\n  ", ['', ...array_map('trim', $raw)]));
 
 if ($failures > 0) {
 	echo "{$failures} FAILURE(S)\n";
