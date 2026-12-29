@@ -4454,13 +4454,15 @@ def get_details_reply(
                                 if pfb["mod_ipaddress"]:
                                     r_addr = convert_ipv6(x)
                                     text_first = False
-                                    try:
-                                        r_addr = ipaddress.ip_address(r_addr).compressed
-                                    except Exception as ex:
-                                        sys.stderr.write(
-                                            "[pfBlockerNG]: Failed to compress IPv6: {}, {}".format(r_addr, ex)
-                                        )
-                                        pass
+                                    # A short record is already Unknown (#5075). Compressing it is not a parse error.
+                                    if r_addr != "Unknown":
+                                        try:
+                                            r_addr = ipaddress.ip_address(r_addr).compressed
+                                        except Exception as ex:
+                                            sys.stderr.write(
+                                                "[pfBlockerNG]: Failed to compress IPv6: {}, {}".format(r_addr, ex)
+                                            )
+                                            pass
                                     r_parts = [r_addr]
                                 break
                             elif e.type_str in ("DNSKEY", "DS"):
