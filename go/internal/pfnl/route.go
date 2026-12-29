@@ -23,14 +23,15 @@ func DialRoutes() (*Conn, error) {
 // before FreeBSD's 84bb3648d215 (April 2026) picks one next hop itself and names no other; no pfSense that this branch supports has one.
 func (c *Conn) Route(a netip.Addr) (dst netip.Prefix, hops []Hop, err error) {
 	const getRoute, newRoute = 26, 24
-	header := make([]byte, 12) // rtmsg: the family, the length of the prefix, and what a question leaves out
-	header[0], header[1] = inet, uint8(a.BitLen())
+	const rtmsgLen, family, prefixLen = 12, 0, 1 // rtmsg and its first two bytes; a question leaves the others out
+	header := make([]byte, rtmsgLen)
+	header[family], header[prefixLen] = inet, uint8(a.BitLen())
 	if a.Is6() {
-		header[0] = inet6
+		header[family] = inet6
 	}
 	h, answer, err := c.exchange(getRoute, newRoute, header, attr(rtaDst, a.AsSlice()))
 	if err == nil {
-		dst, hops, err = decodeRoute(int(h[1]), answer)
+		dst, hops, err = decodeRoute(int(h[prefixLen]), answer)
 	}
 	if err != nil {
 		return dst, nil, fmt.Errorf("the route to %v: %w", a, err)
@@ -50,24 +51,25 @@ func decodeRoute(bits int, a attrs) (dst netip.Prefix, hops []Hop, err error) {
 	if members == nil || err != nil {
 		return dst, []Hop{route}, err
 	}
-	for { // rtnexthop: its length, flags, weight and interface, then attributes
-		if len(members) < 8 {
+	const nextHopHeader, nextHopIface = 8, 4 // rtnexthop: its length, flags, weight and interface, then attributes
+	for {
+		if len(members) < nextHopHeader {
 			return dst, nil, errShort
 		}
 		n := int(le.Uint16(members))
-		if n < 8 || n > len(members) {
+		if n < nextHopHeader || n > len(members) {
 			return dst, nil, errShort
 		}
-		member, err := parse(members[8:n])
+		member, err := parse(members[nextHopHeader:n])
 		if err != nil {
 			return dst, nil, err
 		}
-		hop, err := decodeHop(le.Uint32(members[4:]), member, route.Flags)
+		hop, err := decodeHop(le.Uint32(members[nextHopIface:]), member, route.Flags)
 		if err != nil {
 			return dst, nil, err
 		}
 		hops = append(hops, hop)
-		if members = members[min((n+3)&^3, len(members)):]; len(members) == 0 {
+		if members = members[min(align(n), len(members)):]; len(members) == 0 {
 			return dst, hops, nil
 		}
 	}

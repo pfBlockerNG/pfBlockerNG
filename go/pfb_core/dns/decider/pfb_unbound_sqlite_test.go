@@ -408,9 +408,9 @@ func TestSqliteConnectLogsPragmaFailureAndStillInitialises(t *testing.T) {
 	r.m.dbClose(dbResolver)
 	r.log.Reset()
 	drainPyError()
-	previous := dbPragmas
-	dbPragmas = []string{previous[0], "PRAGMA busy_timeout=NOT A NUMBER ;; bad", previous[2]}
-	t.Cleanup(func() { dbPragmas = previous })
+	previous := dbPragmaBusyTimeout
+	dbPragmaBusyTimeout = "PRAGMA busy_timeout=NOT A NUMBER ;; bad"
+	t.Cleanup(func() { dbPragmaBusyTimeout = previous })
 	if !r.m.dbValidate(dbResolver) {
 		t.Fatal("a PRAGMA failure stopped the connect: the connection still works on SQLite defaults")
 	}
@@ -1047,9 +1047,9 @@ func TestSqliteConnectHasPythonsBusyTimeoutWhetherOrNotThePragmasRun(t *testing.
 	}
 	c.close()
 
-	previous := dbPragmas
-	dbPragmas = []string{"PRAGMA journal_mode=NOT A MODE ;; bad", previous[1], previous[2]}
-	t.Cleanup(func() { dbPragmas = previous })
+	previous := dbPragmaJournalMode
+	dbPragmaJournalMode = "PRAGMA journal_mode=NOT A MODE ;; bad"
+	t.Cleanup(func() { dbPragmaJournalMode = previous })
 	c, err = r.m.dbConnect(dbResolver)
 	if err != nil {
 		t.Fatal(err)

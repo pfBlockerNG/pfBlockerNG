@@ -17,7 +17,7 @@ func TestATranslationTagsThePacket(t *testing.T) {
 	to := []pfnl.Target{{Addr: net("192.168.1.10/32")}} // to 127.0.0.1 it is a proxy's, of unknown effect
 	l := &Loaded{Rules: map[uint8][]pfnl.Rule{
 		pfnl.RDR: {{Nr: 0, Action: pfnl.RDR, Family: inet, Proto: tcp, Tag: "PFREFLECT",
-			Dst: pfnl.Endpoint{Addr: net("203.0.113.1/32"), PortOp: 2, Ports: [2]uint16{443}}, RDR: pfnl.Pool{Targets: to, Ports: [2]uint16{19000}}}},
+			Dst: pfnl.Endpoint{Addr: net("203.0.113.1/32"), PortOp: 2, Ports: pfnl.PortPair{First: 443}}, RDR: pfnl.Pool{Targets: to, Ports: pfnl.PortPair{First: 19000}}}},
 		pfnl.Filter: {{Nr: 0, Action: drop, Dir: in}, {Nr: 1, Action: pass, Dir: in, Tagged: "PFREFLECT"}},
 	}}
 	rs := Convert(l)
@@ -77,7 +77,7 @@ func TestMoreThatTheModelCannotSay(t *testing.T) {
 		// the firewall answers the SYN itself (pf_synproxy)
 		"synproxy": {pfnl.Filter, pfnl.Rule{Action: pass, Dir: in, Proto: tcp, TCPFlags: 2, TCPFlagOf: 18, State: 3}, "synproxy"},
 		"a nat port range from 0": {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet,
-			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("203.0.113.5/32")}}, Ports: [2]uint16{0, 2000}}}, "port"},
+			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("203.0.113.5/32")}}, Ports: pfnl.PortPair{First: 0, Last: 2000}}}, "port"},
 	} {
 		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.rule}}})
 		var got []fwsim.Rule

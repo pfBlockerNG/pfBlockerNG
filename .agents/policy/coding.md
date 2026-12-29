@@ -23,6 +23,21 @@ nul_bytes false-positives`). **Compression sheds redundancy, never essential inf
 
 Storage adapter rule (behaviour-preserving upgrades, grandfather seeds, canonical current storage, `PfbStoredEnum` mechanics) + per-field inventory: [`docs/misc/config-gateway.md`](../../docs/misc/config-gateway.md).
 
+## Named constants in Go — no magic numbers, no lookup by position (owner, 2026-12-29)
+
+Test: does the line make sense without reading another part of the code? If not, name the value, however rarely it is used:
+
+- **Value of a fixed set** (mode, state, kind, code): named constant, in a named type unless the value is a plain number of an
+  outside format. Reuse the existing one (`firewall.Block`). Same text in two different sets = two constants.
+- **Number with a meaning** (limit, size, time, field number, flag): named constant, after the official name where one exists.
+- **Never look a value up by its position in a list** (`dbPragmas[0]`), nor by a name for that position in a list of our own. Use a constant or
+  variable per value, a struct, or a map keyed by the constant. A list of constants only serves to go through them or check membership.
+- A name, not a comment repeated at each use.
+
+Matters most where contributors add entries. No name needed: value used once where it is defined, `0`/`1` as start, end or step,
+JSON field names, command arguments, messages, regular expressions, positions a format defines (`os.Args`, regexp groups; but do name byte
+offsets of a binary format).
+
 ## Normalize once — bind derived values, never re-derive
 
 Derive normalized form of value **once**, bind to variable, evaluate every subsequent condition and use against that binding — never re-run same pure operation (`strip`/`trim`, `lower`/`strtolower`, `split`/`explode`, decode, `basename`, …) on same input across successive expressions, never compute value only to throw away and recompute later in same scope. Canonical smell (Python):

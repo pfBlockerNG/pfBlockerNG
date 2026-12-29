@@ -13,17 +13,27 @@ type field struct {
 	value []byte
 }
 
+const (
+	alignment  = 4      // a message and an attribute start at a multiple of it
+	attrHeader = 4      // the length and the number of an attribute
+	attrIDAt   = 2      // where the number is in it
+	attrIDMask = 0x3fff // the number without its two flag bits
+)
+
+// align is a length up to the start of what follows.
+func align(n int) int { return (n + alignment - 1) &^ (alignment - 1) }
+
 func parse(b []byte) (out attrs, err error) {
 	for len(b) > 0 {
-		if len(b) < 4 {
+		if len(b) < attrHeader {
 			return nil, errShort
 		}
 		n := int(le.Uint16(b))
-		if n < 4 || n > len(b) {
+		if n < attrHeader || n > len(b) {
 			return nil, errShort
 		}
-		out = append(out, field{le.Uint16(b[2:]) & 0x3fff, b[4:n]}) // without the two flag bits
-		b = b[min((n+3)&^3, len(b)):]
+		out = append(out, field{le.Uint16(b[attrIDAt:]) & attrIDMask, b[attrHeader:n]})
+		b = b[min(align(n), len(b)):]
 	}
 	return out, nil
 }
@@ -67,10 +77,10 @@ func (a attrs) ip(id uint16, family uint8) (netip.Addr, bool) {
 }
 
 func attr(id uint16, value []byte) []byte {
-	b := le.AppendUint16(nil, uint16(4+len(value)))
+	b := le.AppendUint16(nil, uint16(attrHeader+len(value)))
 	b = le.AppendUint16(b, id)
 	b = append(b, value...)
-	return append(b, make([]byte, -len(b)&3)...)
+	return append(b, make([]byte, align(len(b))-len(b))...)
 }
 
 func nest(id uint16, inner ...[]byte) []byte { return attr(id, bytes.Join(inner, nil)) }

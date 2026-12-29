@@ -108,7 +108,8 @@ var le = binary.LittleEndian // every platform of pfSense
 
 // ask sends a question of generic netlink and returns the attributes of the answer.
 func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
-	_, a, err := c.exchange(family, family, []byte{cmd, 1, 0, 0}, body...)
+	const version = 1
+	_, a, err := c.exchange(family, family, []byte{cmd, version, 0, 0}, body...)
 	return a, err
 }
 
@@ -117,6 +118,7 @@ func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
 func (c *Conn) exchange(ask, reply uint16, header []byte, body ...[]byte) ([]byte, attrs, error) {
 	const request, ack = 1, 4
 	const kindError, kindDone = 2, 3
+	const headerLen, kindAt, seqAt = 16, 4, 8 // of every message: its length, kind, flags, number and port
 	c.seq++
 	msg := make([]byte, 4, 64) // its length, below
 	msg = le.AppendUint16(msg, ask)
@@ -146,16 +148,16 @@ func (c *Conn) exchange(ask, reply uint16, header []byte, body ...[]byte) ([]byt
 			return nil, nil, errors.New("the kernel closed the socket")
 		}
 		for len(b) > 0 {
-			if len(b) < 16 {
+			if len(b) < headerLen {
 				return nil, nil, errShort
 			}
-			n := uint64(le.Uint32(b))
-			if n < 16 || n > uint64(len(b)) {
+			n := int(le.Uint32(b))
+			if n < headerLen || n > len(b) {
 				return nil, nil, errShort
 			}
-			kind, body := le.Uint16(b[4:]), b[16:n]
-			mine := le.Uint32(b[8:]) == c.seq
-			b = b[min((n+3)&^3, uint64(len(b))):]
+			kind, body := le.Uint16(b[kindAt:]), b[headerLen:n]
+			mine := le.Uint32(b[seqAt:]) == c.seq
+			b = b[min(align(n), len(b)):]
 			switch {
 			case !mine: // of a question given up before
 			case kind == kindError:

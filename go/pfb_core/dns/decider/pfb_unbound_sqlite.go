@@ -40,9 +40,10 @@ var (
 	dbMaxBatch = 2000
 	// dbRetrySleep is _db_run's pause between attempts.
 	dbRetrySleep = time.Sleep
-	// dbPragmas are the connection settings: WAL (read back, and warned about when it did not hold), a 100 s busy timeout
-	// and NORMAL synchronous.
-	dbPragmas = []string{"PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=100000", "PRAGMA synchronous=NORMAL"}
+	// The connection settings. The journal mode is read back, and warned about when it did not hold.
+	dbPragmaJournalMode = "PRAGMA journal_mode=WAL"
+	dbPragmaBusyTimeout = "PRAGMA busy_timeout=100000" // 100 s
+	dbPragmaSynchronous = "PRAGMA synchronous=NORMAL"
 	// dbBuiltinOwners is _DNSBL_BUILTIN_OWNERS: the synthetic groups every dnsbl database owns an epoch for.
 	dbBuiltinOwners = []any{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD", "DNSBL_Policy"}
 )
@@ -109,10 +110,10 @@ func (m *pfbUnbound) dbConnect(db int) (*dbConn, error) {
 	// the connection still works, so the connect does not fail, but the fallback must be visible in the log.
 	if err := func() error {
 		var mode string
-		if err := con.QueryRowContext(ctx, dbPragmas[0]).Scan(&mode); err != nil {
+		if err := con.QueryRowContext(ctx, dbPragmaJournalMode).Scan(&mode); err != nil {
 			return err
 		}
-		for _, pragma := range dbPragmas[1:] {
+		for _, pragma := range []string{dbPragmaBusyTimeout, dbPragmaSynchronous} {
 			if _, err := con.ExecContext(ctx, pragma); err != nil {
 				return err
 			}

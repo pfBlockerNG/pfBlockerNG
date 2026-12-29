@@ -149,11 +149,11 @@ func TestRulesAreReadWithTheirTargets(t *testing.T) {
 		Nr: 7, Tracker: 1770001234, Labels: []string{"descr=one", "two"}, Action: 8, Dir: 1, Quick: true, Flags: 1,
 		Iface: "igb0", IfaceNot: true, ReceivedOn: "wan", ReceivedOnNot: true, Family: 2, Proto: 6,
 		Src:      Endpoint{Addr: Addr{Addr: addr16("192.0.2.0"), Mask: addr16("255.255.255.0")}, Not: true},
-		Dst:      Endpoint{Addr: Addr{Type: 3, Name: "pfB_Block_v4"}, PortOp: 9, Ports: [2]uint16{443, 512}},
+		Dst:      Endpoint{Addr: Addr{Type: 3, Name: "pfB_Block_v4"}, PortOp: 9, Ports: PortPair{First: 443, Last: 512}},
 		ICMPType: 9, ICMPCode: 4, Tag: "mark", Tagged: "seen", TaggedNot: true, TCPFlags: 2, TCPFlagOf: 18,
 		NatPass: true, RouteKind: 2, State: 2, AnchorCall: "userrules",
-		NAT:   Pool{Ports: [2]uint16{1024, 65535}, MapE: true},
-		RDR:   Pool{Ports: [2]uint16{8000, 8010}, Opts: 0x24, Targets: []Target{{Addr: host("10.0.0.1"), Family: 2}, {Addr: host("10.0.0.2"), Family: 2}}},
+		NAT:   Pool{Ports: PortPair{First: 1024, Last: 65535}, MapE: true},
+		RDR:   Pool{Ports: PortPair{First: 8000, Last: 8010}, Opts: 0x24, Targets: []Target{{Addr: host("10.0.0.1"), Family: 2}, {Addr: host("10.0.0.2"), Family: 2}}},
 		Route: Pool{Targets: []Target{{Addr: host("198.51.100.1"), Iface: "igb1", Family: 2}}},
 	}, {Nr: 8, Action: 9}}
 	if rs.Anchor != "some/anchor" || rs.Kind != RDR || !reflect.DeepEqual(rs.Rules, want) {

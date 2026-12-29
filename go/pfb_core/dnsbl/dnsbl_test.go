@@ -364,6 +364,8 @@ func TestPublishRefusesAPSLTextWithoutItsMarkers(t *testing.T) {
 	for name, text := range map[string]string{
 		"no markers":       "com\nnet\n",
 		"one missing":      strings.Replace(psl, "// ===END PRIVATE DOMAINS===\n", "", 1),
+		"no first marker":  strings.Replace(psl, "// ===BEGIN ICANN DOMAINS===\n", "", 1),
+		"last one twice":   psl + "// ===END PRIVATE DOMAINS===\n",
 		"one twice":        psl + "// ===BEGIN ICANN DOMAINS===\n",
 		"out of order":     "// ===BEGIN PRIVATE DOMAINS===\nx\n// ===END PRIVATE DOMAINS===\n// ===BEGIN ICANN DOMAINS===\ny\n// ===END ICANN DOMAINS===\n",
 		"invalid UTF-8":    psl + "\xff\n",

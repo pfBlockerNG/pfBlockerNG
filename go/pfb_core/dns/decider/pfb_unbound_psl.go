@@ -20,6 +20,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // pslIdna stands in for the idna codec: UTS #46 non-transitional mapping and validation with the bidi rule (what
@@ -51,11 +52,7 @@ type pslResolution struct {
 }
 
 const (
-	PSL_ICANN_BEGIN   = "// ===BEGIN ICANN DOMAINS==="
-	PSL_ICANN_END     = "// ===END ICANN DOMAINS==="
-	PSL_PRIVATE_BEGIN = "// ===BEGIN PRIVATE DOMAINS==="
-	PSL_PRIVATE_END   = "// ===END PRIVATE DOMAINS==="
-	PSL_LABEL_CHARS   = "abcdefghijklmnopqrstuvwxyz0123456789-"
+	PSL_LABEL_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-"
 )
 
 // index is the (ICANN-only, ICANN+PRIVATE) membership sets, built on first use and kept on the rules. Racing
@@ -215,8 +212,8 @@ func pslSection(lines []string) (exact, wildcard, exception []string, err error)
 // parsePslRules parses the self-describing PSL authority, retaining source order.
 func parsePslRules(text string) (pslRules, error) {
 	lines := pslSplitlines(text)
-	var positions []int
-	for _, marker := range []string{PSL_ICANN_BEGIN, PSL_ICANN_END, PSL_PRIVATE_BEGIN, PSL_PRIVATE_END} {
+	at := map[string]int{} // the line of each marker
+	for _, marker := range []string{dnsbl.PSLICANNBegin, dnsbl.PSLICANNEnd, dnsbl.PSLPrivateBegin, dnsbl.PSLPrivateEnd} {
 		var found []int
 		for index, line := range lines {
 			if pyStrip(line) == marker {
@@ -226,9 +223,9 @@ func parsePslRules(text string) (pslRules, error) {
 		if len(found) != 1 {
 			return pslRules{}, &valueError{"PSL authority markers missing or duplicated"}
 		}
-		positions = append(positions, found[0])
+		at[marker] = found[0]
 	}
-	begin, end, privateBegin, privateEnd := positions[0], positions[1], positions[2], positions[3]
+	begin, end, privateBegin, privateEnd := at[dnsbl.PSLICANNBegin], at[dnsbl.PSLICANNEnd], at[dnsbl.PSLPrivateBegin], at[dnsbl.PSLPrivateEnd]
 	if !(begin < end && end < privateBegin && privateBegin < privateEnd) {
 		return pslRules{}, &valueError{"PSL authority markers out of order"}
 	}
