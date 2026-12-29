@@ -2322,9 +2322,8 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. "Whitelisting Options:\n\n"
 			. "1) Wildcard whitelist [ .{$h_entry} ]\n"
 			. "2) Whitelist only [ {$h_entry} ]\n";
-		$tld_field = (strpos($type, 'TLD') !== FALSE) ? '|TLD' : '';
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-			. $id_ops . $tld_field . '" title="' . $supp_txt . '"></i>';
+			. $id_ops . '" title="' . $supp_txt . '"></i>';
 	}
 
 	return array('alert' => $alert, 'unlock' => $unlock, 'supp' => $supp);
@@ -2407,7 +2406,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$isUpstream = ($fields[5] === 'Upstream_Block');
 
 	// Determine event parameters
-	list ( $isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain, $wt_line ) = dnsbl_log_details($fields);
+	list ( $isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain ) = dnsbl_log_details($fields);
 
 	// Determine Whitelist type
 	list ( $supp_dom, $ex_dom, $isWhitelist_found ) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain);
@@ -2572,13 +2571,16 @@ function convert_dnsbl_log($mode, $fields) {
 		$unlock_type = $fields[5];
 	}
 
-	$h_qdomain	= pfb_hsc($qdomain);
-	$id_ops		= pfb_alerts_id_token($qdomain) . '|' . pfb_alerts_id_token($unlock_type);
+	// issue #6271: the name the client asked for, not the evaluated one: an unlock reaches no name below it but its www.
+	$asked		= strtolower($fields[2]);	// the log has the client's spelling, unlocks are in lower case
+	$h_asked	= pfb_hsc($asked);
+	$id_ops		= pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($unlock_type);
 
-	if (!isset($dnsbl_unlock[$qdomain])) {
+	$allowed	= $isWhitelist_found ? "\n\nNote:&emsp;The DNSBL Whitelist allows the following Domain:\n\n" : '';
+
+	if (!isset($dnsbl_unlock[$asked])) {
 		if ($isWhitelist_found) {
-			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-				. "Whitelisted:&emsp;[ {$h_qdomain} ]\n\n"
+			$s_txt = "{$allowed}Domain:&emsp;[ {$h_asked} ]\n\n"
 				. "This Domain can be temporarily Relocked into DNSBL\n"
 				. "for the Unlock duration by selecting the Unlock Icon!";
 
@@ -2588,12 +2590,11 @@ function convert_dnsbl_log($mode, $fields) {
 		else {
 			$unlock_dom = '<i class="fa-solid fa-lock text-danger" id="DNSBL_ULCK|'
 					. $id_ops
-					. '" title="Unlock Domain: [ ' . $h_qdomain . '] from DNSBL?' . $tnote . '" ></i>';
+					. '" title="Unlock Domain: [ ' . $h_asked . '] from DNSBL?' . $tnote . '" ></i>';
 		}
 	} else {
-		if ($isWhitelist_found || isset($dnsbl_unlock[$qdomain]['lock'])) {	// a policy's row has the lock alone
-			$s_txt = ($isWhitelist_found ? "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n" : "Domain:&emsp;[ {$h_qdomain} ]\n\n")
+		if (isset($dnsbl_unlock[$asked]['lock'])) {
+			$s_txt = "{$allowed}Domain:&emsp;[ {$h_asked} ]\n\n"
 				. "End its temporary lock by selecting the Lock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'
@@ -2602,7 +2603,7 @@ function convert_dnsbl_log($mode, $fields) {
 		else {
 			$unlock_dom = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|'
 				. $id_ops . '" title="Re-Lock Domain: ['
-				. $h_qdomain . ' ] back into DNSBL?' . $tnote . '" ></i>';
+				. $h_asked . ' ] back into DNSBL?' . $tnote . '" ></i>';
 		}
 	}
 

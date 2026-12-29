@@ -386,21 +386,18 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		);
 	}
 
-	public function testUnlockedTldPanelRowAddsTldExclusionIdField(): void
+	/**
+	 * Issue #6271: the entry is the name the client asked for, and an exclusion of a name below the listed domain does nothing.
+	 * So the "+" of every type offers both whitelist entries, never the TLD Exclusion that a further id field asks for.
+	 */
+	public function testUnlockedPanelRowOfAWildcardBlockOffersBothWhitelistEntries(): void
 	{
-		$domain = 'blocked.tld-unlock.example';
-		$html = implode('', pfb_alerts_unlocked_entry_actions(
-			'dnsbl',
-			$domain,
-			'DNSBL_TLD',
-			$GLOBALS['clists']
-		));
-
-		$this->assertStringContainsString(
-			'DNSBLWT|add|' . $domain . '|DNSBL_TLD|TLD',
-			$html,
-			"TLD unlock type must emit the 5th id field so JS offers TLD Exclusion, got:\n{$html}"
-		);
+		$domain = 'ads.shop.example';
+		foreach (['TLD', 'TLD_CNAME', 'DNSBL_TLD'] as $type) {
+			$html = implode('', pfb_alerts_unlocked_entry_actions('dnsbl', $domain, $type, $GLOBALS['clists']));
+			$this->assertStringContainsString("DNSBLWT|add|{$domain}|{$type}\"", $html);
+			$this->assertStringContainsString("1) Wildcard whitelist [ .{$domain} ]\n2) Whitelist only [ {$domain} ]", $html);
+		}
 	}
 
 	/**
