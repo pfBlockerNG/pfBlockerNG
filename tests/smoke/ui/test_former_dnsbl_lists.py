@@ -58,7 +58,8 @@ def test_the_former_lists_are_shown_as_custom_sources(
 
         _open(page, webui, "/pfblockerng/pfblockerng_category.php?type=dnsbl")
         for name in lists:
-            expect(page.locator("table tbody tr", has_text=name).first).to_be_visible(timeout=JS_TIMEOUT_MS)
+            # The page shortens a long name after 15 characters.
+            expect(page.locator("table tbody tr", has_text=name[:15]).first).to_be_visible(timeout=JS_TIMEOUT_MS)
         _shot(page, screenshot_dir, "former_lists_groups")
 
         groups = page.locator("table tbody tr", has_text="User_")

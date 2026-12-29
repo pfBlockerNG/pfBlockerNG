@@ -213,7 +213,7 @@ def test_the_plus_asks_which_custom_source_gets_the_domain(
         with page.expect_navigation(timeout=JS_TIMEOUT_MS * 6):
             buttons.filter(has_text="No").click()
 
-        assert _source_entries(vm, "dnsbl", "Uiallow_typed") == {"kept.example", domain, f"www.{domain}"}
+        assert _source_entries(vm, "dnsbl", "Uiallow_typed") == {"kept.example", domain, domain.removeprefix("www.")}
         assert helpers.whitelist_lines(vm) == ["mine.example"], "the user's own list must not change"
         mask_page_identity(page)
         page.screenshot(path=str(screenshot_dir / "alerts_domain_whitelisted.png"), full_page=True)
