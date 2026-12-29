@@ -25686,10 +25686,9 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '', str
 	$allowlisted_fit = '';
 	$unlisted_local  = '';
 	$pinned_fit      = '';
-	$interface       = is_string($srcint) ? $srcint : '';
 	// Look the interface up once. An empty interface keeps today's first-address pin.
-	$have_v4         = $interface !== '' && pfb_interface_address($interface, 'IPv4') !== '';
-	$have_v6         = $interface !== '' && pfb_interface_address($interface, 'IPv6') !== '';
+	$have_v4         = $srcint !== '' && pfb_interface_address($srcint, 'IPv4') !== '';
+	$have_v6         = $srcint !== '' && pfb_interface_address($srcint, 'IPv6') !== '';
 
 	// Local-network refusal waits until every address is seen, so one allowlisted address can pin.
 	foreach ($candidates as $candidate) {
@@ -25699,7 +25698,7 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '', str
 			$reason = pfb_feed_refused_reason($candidate);
 			return FALSE;
 		}
-		$fits = $interface !== '' && (is_ipaddrv6($candidate) ? $have_v6 : $have_v4);
+		$fits = $srcint !== '' && (is_ipaddrv6($candidate) ? $have_v6 : $have_v4);
 		if ($allowlisted) {
 			if ($allowlisted_pin === '') {
 				$allowlisted_pin = $candidate;
