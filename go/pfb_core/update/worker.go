@@ -397,7 +397,7 @@ func (a *Admission) Close() error {
 }
 
 // Admit takes the lifetime lock for an Update or a Hold, or says why it cannot: ErrRunning while an Update runs, ErrRecoveryRequired
-// while a finished one is being recorded. It waits for any other holder, which is brief (briefHold).
+// while a finished one is being recorded. It waits for any other holder, up to briefHold, and then returns ErrRunning.
 func (c *Command) Admit(logPath string) (*Admission, error) {
 	if c.Loop != nil {
 		if err := c.Loop.validate(); err != nil {

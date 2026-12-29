@@ -367,7 +367,7 @@ func (s *Scheduler) released() {
 }
 
 // Recover reconciles one retained worker completion outside the scheduler mutex. Recoveries take turns: one that overlaps
-// another would find the receipt's lifetime lock held and report it still waiting to be recorded.
+// another would find the receipt's lifetime lock held, and after a second report it still waiting to be recorded.
 func (s *Scheduler) Recover() error {
 	defer s.released()
 	return s.recoverReceipt()

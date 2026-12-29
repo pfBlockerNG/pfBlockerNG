@@ -106,11 +106,29 @@ func TestARecoveryWaitsForABriefHolderOfTheLock(t *testing.T) {
 	}
 }
 
+// issue #4395: before the first Update there is no receipt. A poll in the moment a recovery holds the lock is answered that no Update
+// ran, once the lock is free, and does not fail: the Update page would stop polling.
+func TestAViewBeforeTheFirstUpdateWaitsForABriefHolderOfTheLock(t *testing.T) {
+	setBriefHold(t, time.Minute)
+	logPath, held := leaveReceipt(t, "none")
+	g := New(logPath, nil, nil)
+	g.Admit = (&Command{Path: "/bin/true"}).Admit
+	t.Cleanup(g.Stop)
+	var view View
+	err := afterItWaits(t, held, "(*Gate).View", func() (err error) { view, err = g.View(0, 0); return err })
+	if err != nil || view.Running || view.Update != nil {
+		t.Errorf("View once the brief holder is gone = %+v, %v; want no Update and no error", view, err)
+	}
+}
+
 // issue #4395: a holder that stays is reported as an Update that runs, unless a result does wait to be recorded.
 func TestAnAdmissionNamesWhyTheLockStaysHeld(t *testing.T) {
-	setBriefHold(t, 0)
 	for receipt, want := range map[string]error{"recorded": ErrRunning, "none": ErrRunning, "unrecorded": ErrRecoveryRequired} {
 		t.Run(receipt, func(t *testing.T) {
+			setBriefHold(t, 0)
+			if receipt == "unrecorded" {
+				setBriefHold(t, time.Hour) // this answer never waits: the recovery may need a lock that the caller holds
+			}
 			logPath, _ := leaveReceipt(t, receipt)
 			if a, err := (&Command{Path: "/bin/true"}).Admit(logPath); !errors.Is(err, want) {
 				a.Close()

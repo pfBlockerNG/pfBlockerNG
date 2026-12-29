@@ -15,12 +15,17 @@ func TestAQuarterHourLogsAResultItCannotRecord(t *testing.T) {
 			f.s.cfg.Off = func() (bool, bool) { return off, false }
 			f.s.cfg.LogPath = filepath.Join(t.TempDir(), "update.log")
 			writeReceipt(t, f.s.cfg.LogPath, "no receipt")
+			released := 0
+			f.s.cfg.Released = func() { released++ }
 			err := f.s.Tick()
 			if err == nil {
 				t.Fatal("Tick with a receipt that cannot be read = nil, want its error")
 			}
 			if got := strings.Count(f.logText(), "the Update result was not recorded: "+err.Error()); got != 1 {
 				t.Errorf("the log says %d times that the result was not recorded, want once: %q", got, f.logText())
+			}
+			if released != 1 {
+				t.Errorf("Released ran %d times, want once", released)
 			}
 		})
 	}
