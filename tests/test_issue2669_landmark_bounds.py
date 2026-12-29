@@ -30,7 +30,7 @@ REAL_DOCUMENTS = [
     pytest.param(".agents/policy/landing.md", "## Merge step", "## Post-merge", id="markdown-policy"),
     pytest.param(
         "src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php",
-        "// The check (pfb-core --check-regex, #4322) always runs when it can",
+        "// Validate customlists",
         "// Validate Adv. firewall rule 'Protocol' setting",
         id="php-source",
     ),
