@@ -23180,6 +23180,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 			$pfb['dnsbl_python_unmount'] = FALSE;
 			pfb_logger("\nDNSBL is not switched off yet. The DNS Resolver " . (is_process_running('unbound')
 			    ? 'is not restarted and still blocks with DNSBL' : 'keeps its earlier configuration'), 2);
+			pfb_mark_pending_changes();	// unbound.conf still names the script: DNSBL stays loaded, the next Update tries again
 		}
 		if (!$conf_kept || !is_process_running('unbound')) {
 			pfb_reload_unbound('disabled', $pfbpython);

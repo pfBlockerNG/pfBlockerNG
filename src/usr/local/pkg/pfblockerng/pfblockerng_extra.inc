@@ -4662,11 +4662,14 @@ function pfb_ip_group_name_becomes_reserved(mixed $name): bool
  * own type is selected and holds its addresses. While no such aggregate is selected, they are in use nowhere.
  *
  * @param array<string,mixed> $list  The stored group.
+ * @param string|null $reason        Why, when the caller keeps the last notice: reserved, aggregate, or type.
  */
-function pfb_ip_group_left_out(array $list): bool
+function pfb_ip_group_left_out(array $list, ?string &$reason = NULL): bool
 {
+	$reason = '';
 	$name = is_string($list['aliasname'] ?? NULL) ? $list['aliasname'] : '';
 	if (pfb_ip_group_name_becomes_reserved($name)) {
+		$reason = 'reserved';
 		return TRUE;
 	}
 	$types = implode('|', PFB_AGGREGATE_TYPES);
@@ -4681,9 +4684,14 @@ function pfb_ip_group_left_out(array $list): bool
 	// Invert changes where the addresses are, not the rule.
 	if (in_array($named[1], $selected, TRUE) && !str_starts_with($action, 'Alias_') &&
 	    ($named[1] !== $own_type || $named[1] !== $type_of($action))) {
+		$reason = 'aggregate';
 		return TRUE;
 	}
-	return !in_array($own_type, $selected, TRUE);
+	if (!in_array($own_type, $selected, TRUE)) {
+		$reason = 'type';
+		return TRUE;
+	}
+	return FALSE;
 }
 
 /**

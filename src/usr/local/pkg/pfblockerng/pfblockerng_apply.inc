@@ -2399,6 +2399,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		$pfb_invalid = FALSE;
 		$pfb_reserved_skips = array();	// issue #1270: headers skipped as reserved (batched into one notice below)
 		$pfb_left_out_groups = array();	// issue #4602: IP groups left out for their name (the same)
+		$pfb_left_out_seen = array();	// #6313: the same groups and reasons file one notice
 		foreach ($list_types as $ltype => $vtype) {
 			$lists = array();
 			$dnsblip_lists_key = NULL;	// issue #1270: exempts the package's OWN synthesized DNSBLIP row below
@@ -2440,9 +2441,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			if (!empty($lists)) {
 				foreach ($lists as $key => $list) {
 
-					if ($ltype != 'pfblockerngdnsbl' && pfb_ip_group_left_out($list)) {
+					$pfb_left_out_reason = '';
+					if ($ltype != 'pfblockerngdnsbl' && pfb_ip_group_left_out($list, $pfb_left_out_reason)) {
 						if ($list['action'] != 'Disabled') {
-							$pfb_left_out_groups[] = preg_replace('/[^\w .-]/', '?', $list['aliasname']) . " ({$ltype})";
+							$pfb_left_out_shown = preg_replace('/[^\w .-]/', '?', $list['aliasname']) . " ({$ltype})";
+							$pfb_left_out_groups[] = $pfb_left_out_shown;
+							$pfb_left_out_seen[] = $pfb_left_out_shown . "\t" . $pfb_left_out_reason;
 						}
 						continue;
 					}
@@ -2531,10 +2535,26 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			file_notice('pfBlockerNG Header', $pfb_reserved_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category_edit.php', 2);
 		}
 
+		// The same groups and reasons file one notice (#6313), the way the system proxy
+		// notice is filed only while it is not already standing. The record is under dbdir: a dismissed
+		// notice stays dismissed, and a RAM disk drops it on reboot so the next Update files it again.
+		sort($pfb_left_out_seen, SORT_STRING);
+		$pfb_left_out_now = implode("\n", $pfb_left_out_seen);
+		$pfb_left_out_record = "{$pfb['dbdir']}/ip_group_left_out";
+		$pfb_left_out_was = is_file($pfb_left_out_record) ? (string) file_get_contents($pfb_left_out_record) : NULL;
 		if (!empty($pfb_left_out_groups)) {
 			$pfb_left_out_msg = 'pfBlockerNG: IP group(s) left out, the name is reserved by pfBlockerNG: ' . implode(', ', $pfb_left_out_groups) . '. Rename them to use them.';
 			pfb_logger("\n\nURGENT:\n    {$pfb_left_out_msg}\n", 1);
-			file_notice('pfBlockerNG IP Group', $pfb_left_out_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
+			if ($pfb_left_out_now !== $pfb_left_out_was) {
+				file_notice('pfBlockerNG IP Group', $pfb_left_out_msg, 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=ipv4', 2);
+			}
+		}
+		if ($pfb_left_out_now === '') {
+			if (is_file($pfb_left_out_record)) {
+				@unlink($pfb_left_out_record);
+			}
+		} else {
+			@file_put_contents($pfb_left_out_record, $pfb_left_out_now);
 		}
 
 		// If 'TLD' enabled and TLD Blacklists are defined, add to enabled DNSBL lists
