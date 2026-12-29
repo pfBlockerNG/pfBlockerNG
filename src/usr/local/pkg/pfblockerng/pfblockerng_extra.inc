@@ -662,23 +662,20 @@ function pfb_js_asset(string $src, string $path, string $attributes = ''): strin
  */
 function pfb_category_script_help(string $listPrefix): array
 {
-	$languages = static fn(string $stage, string $starlark, string $other): string => '<ul>'
-		. "<li><strong>Starlark</strong> (<code>.star</code>): its <code>transform(text, family)</code> {$starlark}.</li>"
-		. "<li><strong>Shell</strong> (<code>.sh</code>) and <strong>Python</strong> (<code>.py</code>), deprecated: the script {$other}.</li>"
-		. '</ul>'
-		. "Its name starts with <code>ip_{$stage}_</code> for IP lists and with <code>dnsbl_{$stage}_</code> for DNSBL groups.";
+	$stage = static fn(string $title, string $help, string $starlark, string $other, string $name): string => "<dt>{$title}</dt>
+		<dd>{$help}<ul><li>{$starlark}</li><li>{$other}</li></ul>{$name}</dd>";
 
 	return [
-		'guide' => '<dt>Pre-process Script:</dt>
-		<dd>Script that changes the downloaded feed before it is parsed. Default: none. It gets the feed as UTF-8 text without control characters or trailing spaces.'
-			. $languages('pre', 'returns the lines to keep', 'changes the file it is given') . '</dd>
-	<dt>Post-process Script:</dt>
-		<dd>Script that runs after the feed is parsed, for example to report on it. Default: none. It cannot add or remove entries: it gets a copy of the downloaded feed, which is discarded afterwards.'
-			. $languages('post', 'gets the text of that copy and returns its rows', 'runs on that copy') . '</dd>
-	<dt>Scripts:</dt>
-		<dd>Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too.</dd>',
-		'warning' => $listPrefix === 'dnsbl' ? '<p><span class="text-danger"><strong>Warning:</strong></span> A pre-process script must not remove lines with IP addresses or Adblock rules: '
-			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>' : '',
+		'guide' => $stage(pfb_text_html('feed.script.pre.title'), pfb_text_html('feed.script.pre.help'),
+			pfb_text_html('feed.script.pre.help.starlark'),
+			pfb_text_html('feed.script.pre.help.other'), pfb_text_html('feed.script.pre.help.name'))
+			. $stage(pfb_text_html('feed.script.post.title'), pfb_text_html('feed.script.post.help'),
+			pfb_text_html('feed.script.post.help.starlark'),
+			pfb_text_html('feed.script.post.help.other'), pfb_text_html('feed.script.post.help.name'))
+			. '<dt>' . pfb_text_html('feed.script.scripts.title') . '</dt>
+		<dd>' . pfb_text_html('feed.script.scripts.help') . '</dd>',
+		'warning' => $listPrefix === 'dnsbl' ? '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> '
+			. pfb_text_html('feed.script.pre.warning') . '</p>' : '',
 	];
 }
 
@@ -832,7 +829,7 @@ function pfb_cfg_feeds_catalog_updates(mixed $stored): string
 /** @return array<string, string> the values of gen/pfb_feeds_catalog_updates, with their names */
 function pfb_feeds_catalog_update_options(): array
 {
-	return ['notify' => gettext('Notify'), 'auto' => gettext('Automatic'), 'off' => gettext('Off')];
+	return ['notify' => pfb_text('feeds.catalog.updates.notify'), 'auto' => pfb_text('feeds.catalog.updates.auto'), 'off' => pfb_text('common.off')];
 }
 
 /** pfB-DNS's System transport (issue #4410): one of the five options; anything else 'normal'. */

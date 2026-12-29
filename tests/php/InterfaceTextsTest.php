@@ -17,6 +17,8 @@ final class InterfaceTextsTest extends TestCase
 {
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
+	/** The pages whose texts are all in en.json (#2767). */
+	private const CONVERTED = ['blacklist', 'diagnostics', 'feed_edit', 'feeds', 'ip'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -104,6 +106,18 @@ final class InterfaceTextsTest extends TestCase
 		$used = array_unique(array_column(self::calls(), 'key'));
 		sort($used, SORT_STRING);
 		$this->assertSame($used, array_keys(self::english()));
+	}
+
+	/** A converted page has no text in PHP: only the menu name Firewall, which pfSense translates, and no button text of its own. */
+	public function testAConvertedPageHasNoTextInPhp(): void
+	{
+		$found = [];
+		foreach (self::CONVERTED as $page) {
+			$source = (string) file_get_contents(self::SRC . "/usr/local/www/pfblockerng/pfblockerng_{$page}.php");
+			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*/', $source, $matches);
+			$found = [...$found, ...array_map(static fn(string $text): string => "{$page}: {$text}", $matches[0])];
+		}
+		$this->assertSame([], $found);
 	}
 
 	public function testACallGivesEveryValueItsTextTakes(): void

@@ -580,24 +580,24 @@ function pfb_feed_credential_cells(array $row): array {
 function pfb_feed_credential_errors(array $row): array {
 	$set = $row['credential'];
 	if (preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $set) !== 1) {
-		return [gettext('The credential set is not valid.')];
+		return [pfb_text('feed.credentials.error.set')];
 	}
 	$auth = $row['auth'] ?? '';
 	if (!in_array($auth, ['', 'none', 'basic', 'bearer'], TRUE)) {
-		return [gettext('The authentication is not valid.')];
+		return [pfb_text('feed.credentials.error.auth')];
 	}
 	if ($auth === 'basic' && $row['basic_user'] . $row['basic_password'] === '') {
-		return [gettext('Basic auth needs the name of the field that holds the user, the password, or both.')];
+		return [pfb_text('feed.credentials.error.basic')];
 	}
 	if ($auth === 'bearer' && preg_match('/^[A-Za-z0-9_]+$/D', $row['bearer']) !== 1) {
-		return [gettext('Bearer token needs the name of the field that holds the token, not the token itself.')];
+		return [pfb_text('feed.credentials.error.bearer')];
 	}
 	$headers = pfb_feed_headers_parse($row['headers']);
 	if ($headers === NULL) {
-		return [gettext('Headers must be written as Name: value, separated by a bar with a space on each side: Name: value | Other: value.')];
+		return [pfb_text('feed.credentials.error.headers')];
 	}
 	if (preg_match(PFB_CREDENTIALS_TEXT, $row['headers']) !== 1) {
-		return [gettext('Headers must be printable ASCII characters.')];
+		return [pfb_text('feed.credentials.error.headers_characters')];
 	}
 	$format = strtolower($row['format']);
 	[$url, $credentials] = pfb_core_feed_url_read($row['url'], $format);
@@ -605,27 +605,27 @@ function pfb_feed_credential_errors(array $row): array {
 	$fault = pfb_core_feed_credential_fault(['format' => $format, 'url' => $url, 'credentials' => $credentials, 'credential' => $set,
 		'basicUser' => $basic[0], 'basicPassword' => $basic[1], 'headers' => $headers]);
 	if ($fault !== NULL) {
-		return ["Credentials: {$fault}."];
+		return [pfb_text('feed.credentials.error.refused', ['reason' => $fault])];
 	}
 	if ($set === '' || $row['state'] === 'Disabled') {
 		return [];
 	}
 	$values = pfb_credential_sets()[$set] ?? NULL;
 	if ($values === NULL) {
-		return [sprintf(gettext('The credential set %s does not exist on this firewall. Add it under Feeds > Credentials, or disable this feed.'), $set)];
+		return [pfb_text('feed.credentials.error.missing', ['name' => $set])];
 	}
 	preg_match_all('/\{([A-Za-z0-9_]+)\}/', implode("\n", [$url, ...array_column($headers, 'value')]), $m);
 	$used = array_unique(array_filter([...$m[1], ...$basic], static fn(string $v): bool => $v !== ''));
 	$unknown = array_filter($used, static fn(string $f): bool => !isset($values[$f]));
 	if ($unknown !== []) {
-		return [sprintf(gettext('The credential set %1$s has no field %2$s.'), $set, implode(', ', $unknown))];
+		return [pfb_text('feed.credentials.error.no_field', ['name' => $set, 'fields' => implode(', ', $unknown)])];
 	}
 	$missing = array_filter($used, static fn(string $f): bool => $values[$f] === '');
 	if ($missing !== []) {
-		return [sprintf(gettext('The credential set %1$s has no value for %2$s. Fill it in under Feeds > Credentials, or disable this feed.'), $set, implode(', ', $missing))];
+		return [pfb_text('feed.credentials.error.no_value', ['name' => $set, 'fields' => implode(', ', $missing)])];
 	}
 	if (str_contains($values[$basic[0]] ?? '', ':')) {
-		return [sprintf(gettext('The value of %1$s in the credential set %2$s holds a colon, which a Basic user name cannot.'), $basic[0], $set)];
+		return [pfb_text('feed.credentials.error.colon', ['field' => $basic[0], 'name' => $set])];
 	}
 	return [];
 }
