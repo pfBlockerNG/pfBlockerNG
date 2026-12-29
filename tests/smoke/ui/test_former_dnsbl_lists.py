@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from ..conftest import STUB_DNS_A
 from .test_browser_lint import JS_TIMEOUT_MS, _open, _shot
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
@@ -23,13 +24,18 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import Page
 
+    from ..conftest import _StubDnsServer
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_browser
 
 
 def test_the_former_lists_are_shown_as_custom_sources(
-    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    stub_dns: _StubDnsServer,
+    screenshot_dir: Path,
 ) -> None:
     vm, page = smoke_vm, browser_page
     allowed, listed = helpers.unique_domain("uiformerok"), helpers.unique_domain("uiformer")
@@ -73,9 +79,13 @@ def test_the_former_lists_are_shown_as_custom_sources(
             expect(page.locator(".cm-content")).to_contain_text(lines[0], timeout=JS_TIMEOUT_MS)
             _shot(page, screenshot_dir, f"former_lists_{content}")
 
+        helpers.use_system_dns_upstream(vm)
         helpers.reload(vm, "updatednsbl")
         answers = {n: helpers.dns_probe(vm, n, "A") for n in (listed, f"{label}.co.uk", f"{label}.lan", allowed)}
         blocked = [n for n, answer in answers.items() if helpers.is_null_ip(answer)]
         assert blocked == [listed, f"{label}.co.uk", f"{label}.lan"], answers
+        assert helpers.resolves_to(answers[allowed], STUB_DNS_A), answers
+        assert stub_dns.received(allowed), "the allowed name did not reach the upstream"
+        assert not [n for n in blocked if stub_dns.received(n)], "a blocked name reached the upstream"
     finally:
         helpers.reset(vm)

@@ -55,8 +55,9 @@ per-line decision, not a feed-level one.) At load, a feed or user regex rule is 
 case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
 the name (a rule's cost still grows with its compiled size, and an unanchored rule costs more than one
 behind `^`; the per-match timer below logs a slow one), and it refuses what it does not support (lookarounds,
-backreferences, atomic groups, conditionals, repeats over 1000). The Custom Source page checks a source of
-regular expressions the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
+backreferences, atomic groups, conditionals, repeats over 1000). A save of a Custom Source of
+regular expressions is checked the same way by Core's `ValidateSettings`, which skips the patterns that the source already had;
+`pfb-core --check-regex` is the live check of its editor. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
 backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (a Custom Source of regular expressions included) writes at most 20 per-rule
 refusal lines plus one summary line. User regex (Custom Sources of regular expressions, and the `/re/` and `@@/re/` rows of those of
@@ -186,7 +187,8 @@ hostname re-enters the plain path as a bare host; a mask that becomes `||host^` 
 ABP row. IP extraction runs on Adblock rule lines only. The plain path had been cutting Adblock
 path rules (EasyPrivacy's `.imgur.com/lumbar.gif`) down to a block of the whole domain.
 Core's DNSBL feed stage classifies the feed before it parses it (issue #4273), and the parse mode and the PSL's ICANN
-TLD set are part of the stage's parse settings, so a change to either reparses a reused feed.
+TLD set are part of the stage's parse settings, so a change to either reparses a reused feed. A Custom Source keeps a hostname under any TLD but a
+number (`feedparse.AnyTLD`), such as `device.lan`, as its save does (issue #6162).
 
 **Amended by issue #4284 (ported to devel by #4287): zone entries can leave out their apex.** The
 capture guard (feedparse's `isABPRuleLine()` and the decider's `dnsblIsAbpRuleLine()`) also takes AdGuard's subdomain-only mask `.host^` (optionally `$options`), in
@@ -220,8 +222,8 @@ subdomains. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, a
 name alone (`pslListed`), while a TLD that it lacks (`.lan`) is blocked whole. As Permit it covers all below it. Without the dot, a line used as Permit is that name and its `www.` name, and one
 used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom Source used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom Source alone
 (`subtreeLine`), and drops it for a downloaded feed. A Custom Source of regular expressions or TLDs (issue #6162, `content` of its manifest row) skips the parser: its patterns
-block or allow at the ranks of the user, in the order of their lines and before the `/re/` rows of other Custom Sources, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name,
-and the log can then name TLD Allow or IDN Blocking where a Custom Source of TLDs blocks as well; with
+block or allow at the ranks of the user, in the order of their lines and before the `/re/` rows of other Custom Sources, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name.
+A Custom Source on Deny outranks TLD Allow and IDN Blocking there, so the log names it where they block as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
 source, a Custom Source's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom Source
 entry, the rule that wins also gives the logging and blocking mode. The TOP1M list of a Group Policy is
