@@ -8937,6 +8937,39 @@ function pfb_text_area_encode(string $raw): string {
 }
 
 
+// #5040: a regex row that holds a NUL is refused before it is compiled, so the row never blocked.
+// Drop it on read and log that once. Leave every other byte as it was stored.
+function pfb_regex_list_drop_nul_rows(string $text): string {
+	if (!str_contains($text, "\0")) {
+		return $text;
+	}
+
+	$parts = preg_split('/(\r\n|\n|\r)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+	if ($parts === FALSE) {
+		return $text;
+	}
+
+	$kept = '';
+	$dropped = 0;
+	$last = count($parts) - 1;
+	for ($i = 0; $i <= $last; $i += 2) {
+		$line = $parts[$i];
+		$nl = ($i + 1 <= $last) ? $parts[$i + 1] : '';
+		if (str_contains($line, "\0")) {
+			$dropped++;
+			continue;
+		}
+		$kept .= $line . $nl;
+	}
+	if ($dropped > 0) {
+		$noun = ($dropped === 1) ? 'row' : 'rows';
+		pfb_logger("\n DNSBL Regex List: dropped {$dropped} stored {$noun} holding a NUL", 1);
+	}
+
+	return $kept;
+}
+
+
 // Resolve a stored 'log_max_<type>' config value to the truncation limit pfb_log_mgmt() should
 // apply. UI stores literal 'nolimit' for "No Limit"; PFB_FILTER_NUM accepts digits only, so
 // filtering the raw value directly silently collapses 'nolimit' to the numeric default and the
@@ -20177,7 +20210,14 @@ EOF;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On && isset($pfb['dnsbl_regex_list']) && !empty($pfb['dnsbl_regex_list'])) {
 		// A line break in any other text would add ini lines.
 		if (pfb_regex_list_valid($pfb['dnsbl_regex_list'])) {
-			$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
+			// #5040: a row holding a NUL never compiles. Keep the stored blob when none do.
+			$regex_text = pfb_b64_text($pfb['dnsbl_regex_list']);
+			$regex_kept = pfb_regex_list_drop_nul_rows($regex_text);
+			if ($regex_kept === $regex_text) {
+				$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
+			} elseif ($regex_kept !== '') {
+				$pfb_py_conf .= 'regex_list = ' . base64_encode($regex_kept) . "\n";
+			}
 		} else {
 			pfb_logger("\n Regex List: skipped, the stored value is not one line of base64", 2);
 		}

@@ -4488,6 +4488,17 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 	if ($text === '') {
 		return;
 	}
+	// #5040: drop a row holding a NUL before the probe. It never compiled, and the probe may leave it in place.
+	$cleaned = pfb_regex_list_drop_nul_rows($text);
+	$dropped_nul = $cleaned !== $text;
+	$text = $cleaned;
+	if ($text === '') {
+		if ($dropped_nul) {
+			$write('dnsbl/pfb_regex_list', base64_encode($text));
+			$flush('[pfBlockerNG] removed Regex List rows holding a NUL');
+		}
+		return;
+	}
 
 	$blocked = [];
 	foreach (pfb_lint_parse_regex_errors($probe($text, $regex_cap)) as $diag) {
@@ -4497,6 +4508,10 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 		$blocked[$diag['line']] = $diag['message'];
 	}
 	if ($blocked === []) {
+		if ($dropped_nul) {
+			$write('dnsbl/pfb_regex_list', base64_encode($text));
+			$flush('[pfBlockerNG] removed Regex List rows holding a NUL');
+		}
 		return;
 	}
 
