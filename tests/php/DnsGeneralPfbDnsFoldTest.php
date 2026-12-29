@@ -237,7 +237,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	{
 		$page = self::page();
 
-		$this->assertHas("\$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));", $page, 'the page is DNS > General');
+		$this->assertHas("\$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_text('tab.general'));", $page, 'the page is DNS > General');
 		$this->assertSame(1, preg_match(
 			'/pfb_print_pending_changes_box\(\);\s*foreach \(pfb_dns_proxy_ddr_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\1, \'warning\', FALSE\);\s*\}'
 			. '\s*foreach \(pfb_dns_listen_foreign_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\2, \'warning\', FALSE\);\s*\}\s*\$form = new Form\(\'Save DNS settings\'\);/',
@@ -612,25 +612,6 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	// -----------------------------------------------------------------------
 	// V2: no pfB-DNS subtab; the old URL only where it must stay
 	// -----------------------------------------------------------------------
-
-	private const PFB_DNS_TAB_ROW = "/\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('pfB-DNS'\\)/";
-
-	public function testNoPageOfTheWebGuiPrintsAPfbDnsSubtabRow(): void
-	{
-		$this->assertSame(1, preg_match(self::PFB_DNS_TAB_ROW, "\$tab_array[]\t= array(gettext('pfB-DNS'),\tFALSE,\t'/pfblockerng/pfblockerng_dns.php');"), 'the check sees a tab row as the pages used to print it');
-		$this->assertSame(0, preg_match(self::PFB_DNS_TAB_ROW, "new Form_Checkbox('pfb_dns', gettext('pfB-DNS'), 'Enable', TRUE, 'on')"), 'and not the enable checkbox\'s label');
-
-		$offenders = [];
-		$root = (string) realpath(self::SRC);
-		$files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$root}/usr/local/www", FilesystemIterator::SKIP_DOTS));
-		foreach ($files as $file) {
-			if ($file->isFile() && $file->getExtension() === 'php' && preg_match(self::PFB_DNS_TAB_ROW, (string) file_get_contents($file->getPathname())) === 1) {
-				$offenders[] = substr($file->getPathname(), strlen($root) + 1);
-			}
-		}
-		sort($offenders);
-		$this->assertSame([], $offenders, 'pages that still print a pfB-DNS subtab row');
-	}
 
 	public function testOnlyThePrivilegeTheGeoipNavigationMigrationAndTheStubStillNameTheOldPageUrl(): void
 	{

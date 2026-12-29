@@ -34,6 +34,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -465,6 +466,29 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
     assert result.ok, f"render oracle failed for {page.name} ({path}): {result.detail}"
 
 
+_ENGLISH_TEXTS: dict[str, str] = json.loads(
+    (Path(__file__).parents[3] / "src/usr/local/pkg/pfblockerng/i18n/en.json").read_text(encoding="utf-8")
+)
+_TEXT_KEY = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, _ENGLISH_TEXTS)) + r")(?![\w.]*\w)")
+_TEXT_PLACEHOLDER = re.compile(
+    "|".join(sorted({p for t in _ENGLISH_TEXTS.values() for p in re.findall(r"\{\w+\}", t)}))
+)
+
+
+@pytest.mark.parametrize("page", PAGE_TABLE, ids=lambda p: p.name)
+def test_page_shows_no_text_key_or_placeholder(page: Page, webui: WebUI) -> None:
+    """A page finds its texts in the installed i18n/en.json and shows no key, placeholder or markup (#2767)."""
+    path = page.path.format(domain=helpers.unique_domain()) if "{domain}" in page.path else page.path
+    resp = webui.get(path)
+    assert resp.status_code == 200, f"GET {path} -> HTTP {resp.status_code} (expected 200)"
+    body = re.sub(r"<(script|style)\b.*?</\1>", "", resp.text, flags=re.S)
+    leaks = _TEXT_KEY.findall(body) + _TEXT_PLACEHOLDER.findall(body)
+    assert not leaks, f"{path} shows text keys or placeholders: {leaks}"
+    # a text escaped twice, a link escaped as a value, and emphasis in a plain text
+    wrong = re.findall(r"&amp;(?:#039|lt|gt|quot);|&lt;a href|\*\*[^\s*][^*<>]*\*\*", body)
+    assert not wrong, f"{path} shows markup as text: {wrong}"
+
+
 # issue #1217: pfBlockerNG-OWNED external new-tab links that must render with the
 # reverse-tabnabbing rel. Scoped to specific pfBlockerNG hrefs on purpose -- the
 # pfSense framework chrome (head.inc menu/footer, on every page) carries its own
@@ -721,18 +745,6 @@ def test_aggregation_help_states_what_is_merged(webui: WebUI) -> None:
         "Adjacent and overlapping networks are merged, whether <strong>CIDR Aggregation</strong> is on or off.",
     ):
         assert text in resp.text, f"{_IP_PAGE}: expected the help to hold {text!r}, actual: it does not"
-
-
-def test_ip_page_shows_no_text_key_or_placeholder(webui: WebUI) -> None:
-    """The IP page finds its texts in the installed i18n/en.json and shows no key, placeholder or markup (#2767)."""
-    resp = webui.get(_IP_PAGE)
-    assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
-    assert "Save IP settings" in resp.text, "the Save button has no text"
-    leaks = re.findall(r"\b(?:ip|common)\.[a-z][a-z0-9_.-]+|\{(?:value|link|file|entry|field)\}", resp.text)
-    assert not leaks, f"the IP page shows text keys or placeholders: {leaks}"
-    # a text escaped twice, a link escaped as a value, and emphasis in a plain text; `/**` starts a comment of a script
-    wrong = re.findall(r"&amp;(?:#039|lt|gt|quot);|&lt;a href|(?<!/)\*\*(?!/)", resp.text)
-    assert not wrong, f"the IP page shows markup as text: {wrong}"
 
 
 def test_ip_page_has_the_filter_and_its_limits(webui: WebUI) -> None:

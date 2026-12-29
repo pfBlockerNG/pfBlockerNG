@@ -362,35 +362,14 @@ final class PfbDnsPageWiringTest extends TestCase
 		}
 	}
 
-	public function testEveryDnsSubtabRowStartsWithGeneralAndKeepsAllExistingTabs(): void
+	/** The generated pages; PageTabsTest has the rows of the others. */
+	public function testEveryGeneratedDnsTopTabOpensGeneral(): void
 	{
-		foreach (['dns_general' => 'General', 'dns_status' => 'Status', 'dnsbl' => 'DNSBL',
-			'category' => 'DNSBL Groups', 'category_edit' => 'DNSBL Groups',
-			'blacklist' => 'DNSBL Category', 'safesearch' => 'DNSBL SafeSearch'] as $suffix => $selected) {
-			$path = dirname(__DIR__, 2) . "/src/usr/local/www/pfblockerng/pfblockerng_{$suffix}.php";
-			$this->assertFileExists($path);
-			$page = (string) file_get_contents($path);
-			$this->assertSame(1, preg_match('/(\$tab_array\[\][^\n]*gettext\(\'General\'\)[^\n]*dns_general\.php[^\n]*\n)(.*?display_top_tabs)/s', $page, $row), $suffix);
-			preg_match_all('/array\(gettext\(\'([^\']+)\'\),\s*([^,]+),\s*\'([^\']+)\'\)/', $row[0], $tabs, PREG_SET_ORDER);
-			$this->assertSame(['General', 'Status', 'DNSBL', 'DNSBL Groups', 'DNSBL Category', 'DNSBL SafeSearch', 'User Groups', 'Group Policies'],	// Status: issue #4410
-				array_column($tabs, 1), "{$suffix}: the row has no pfB-DNS entry");
-			foreach ($tabs as $tab) {
-				$this->assertSame($tab[1] === $selected, $tab[2] !== 'FALSE', "{$suffix}: {$tab[1]} selected");
-			}
-		}
-	}
-
-	public function testEveryPackageDnsTopTabOpensGeneral(): void
-	{
-		$root = dirname(__DIR__, 2) . '/src/usr/local/';
-		$paths = glob($root . 'www/pfblockerng/*.php');
-		$paths[] = $root . 'pkg/pfblockerng/pfblockerng_geoip.inc';
-		foreach ($paths as $path) {
-			foreach (explode("\n", (string) file_get_contents($path)) as $line) {
-				if (str_contains($line, "array(gettext('DNS'),")) {
-					$this->assertStringContainsString('/pfblockerng/pfblockerng_dns_general.php', $line, basename($path));
-				}
-			}
+		$templates = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc');
+		preg_match_all("/^\\\$tab_array\[\].*array\(gettext\('DNS'\),.*$/m", $templates, $rows);
+		$this->assertCount(2, $rows[0]);
+		foreach ($rows[0] as $row) {
+			$this->assertStringContainsString('/pfblockerng/pfblockerng_dns_general.php', $row);
 		}
 	}
 

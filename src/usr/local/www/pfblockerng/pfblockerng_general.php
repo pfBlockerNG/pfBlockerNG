@@ -314,7 +314,7 @@ if ($_POST) {
 	}
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG');
 $pglinks = array('', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -338,22 +338,7 @@ if ($pfb_wizard && pfb_wizard_allowed()) {
 	exit;
 }
 else {
-	// Define default Alerts Tab href link (Top row)
-	$get_req = pfb_alerts_default_page();
-
-	$tab_array	= array();
-	$tab_array[]	= array(gettext('General'),	TRUE,	'/pfblockerng/pfblockerng_general.php');
-	$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-	$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-	$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
-	$tab_array[]	= array(gettext('Reports'),	FALSE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-	$tab_array[]	= array(gettext('Feeds'),	FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-	$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-	$tab_array[]	= array(gettext('Diagnostics'),	FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-	$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-	pfb_software_add_tab($tab_array);
-	pfb_wizard_add_tab($tab_array);
-	display_top_tabs($tab_array, TRUE);
+	pfb_display_top_tabs('general', TRUE);
 	pfb_print_pending_changes_box();
 }
 

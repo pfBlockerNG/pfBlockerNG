@@ -81,7 +81,7 @@ if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded])) {
 $provider = static fn(string $id): string => htmlspecialchars($catalog[$id]['label']) . (isset($catalog[$id]['register'])
 	? ' <a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($catalog[$id]['register']) . '">' . gettext('Register') . '</a>' : '');
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Feeds'), gettext('Credentials'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_text('tab.credentials'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $editing ? PFB_CREDENTIALS_PAGE : '@self');
 if ($editing) {
 	$pgtitle[] = gettext('Edit');

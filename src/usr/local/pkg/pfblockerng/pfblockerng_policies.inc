@@ -670,31 +670,10 @@ function pfb_policy_missing(array $policy, array $clients, array $aliases, array
 	return $missing;
 }
 
-/** The tab rows of DNS > User Groups and DNS > Group Policies. */
+/** The tab rows of DNS > User Groups and DNS > Group Policies, with $active (`user_groups` or `policies`) selected. */
 function pfb_policy_display_tabs(string $active): void {
-	$tab_array	= array();
-	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-	$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-	$tab_array[]	= array(gettext('DNS'),		TRUE,	'/pfblockerng/pfblockerng_dns_general.php');
-	$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
-	$tab_array[]	= array(gettext('Reports'),	FALSE,	'/pfblockerng/pfblockerng_alerts.php' . pfb_alerts_default_page());
-	$tab_array[]	= array(gettext('Feeds'),	FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-	$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-	$tab_array[]	= array(gettext('Diagnostics'),	FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-	$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-	pfb_software_add_tab($tab_array);
-	display_top_tabs($tab_array, TRUE);
-
-	$tab_array	= array();
-	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-	$tab_array[]	= array(gettext('Status'),	FALSE,	'/pfblockerng/pfblockerng_dns_status.php');
-	$tab_array[]	= array(gettext('DNSBL'),	FALSE,	'/pfblockerng/pfblockerng_dnsbl.php');
-	$tab_array[]	= array(gettext('DNSBL Groups'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=dnsbl');
-	$tab_array[]	= array(gettext('DNSBL Category'),	FALSE,	'/pfblockerng/pfblockerng_blacklist.php');
-	$tab_array[]	= array(gettext('DNSBL SafeSearch'),	FALSE,	'/pfblockerng/pfblockerng_safesearch.php');
-	$tab_array[]	= array(gettext('User Groups'),	$active === 'groups',	PFB_USER_GROUPS_PAGE);
-	$tab_array[]	= array(gettext('Group Policies'),	$active === 'policies',	PFB_GROUP_POLICIES_PAGE);
-	display_top_tabs($tab_array, TRUE);
+	pfb_display_top_tabs('dns');
+	pfb_display_dns_tabs($active);
 	pfb_print_pending_changes_box();
 }
 

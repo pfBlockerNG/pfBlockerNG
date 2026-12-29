@@ -3256,7 +3256,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 }
 
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Alerts'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', gettext('Alerts'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -3324,9 +3324,6 @@ $pfb_unified_tint = $pfb_webgui_dark ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.05
 
 
 <?php
-// Define default Alerts Tab href link (Top row)
-$get_req = pfb_alerts_default_page();
-
 if (isset($savemsg)) {
 	print_info_box($savemsg);
 }
@@ -3341,18 +3338,7 @@ if ($log_error !== NULL) {
 }
 
 
-$tab_array   = array();
-$tab_array[] = array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-$tab_array[] = array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-$tab_array[] = array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[] = array(gettext('Update'),		FALSE,	'/pfblockerng/pfblockerng_update.php');
-$tab_array[] = array(gettext('Reports'),	TRUE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[] = array(gettext('Feeds'),		FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-$tab_array[] = array(gettext('Logs'),		FALSE,	'/pfblockerng/pfblockerng_log.php');
-$tab_array[] = array(gettext('Diagnostics'),		FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[] = array(gettext('Sync'),		FALSE,	'/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array);
-display_top_tabs($tab_array, TRUE);
+pfb_display_top_tabs('reports');
 
 $tab_array   = array();
 $tab_array[] = array(gettext('Unified'),		$active['unified'],	'/pfblockerng/pfblockerng_alerts.php?view=unified');

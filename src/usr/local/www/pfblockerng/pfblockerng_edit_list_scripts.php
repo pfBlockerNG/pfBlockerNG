@@ -55,7 +55,7 @@ $pfb_els_groups = pfb_list_script_groups();
 $pfb_els_shipped = pfb_list_script_shipped($pfb_els_state['sel_script'], $pfb_els_state['scripts']);	// issue #6132: open to read only
 $pfb_els_lang = pfb_hook_editor_lang_for($pfb_els_state['sel_script'], $pfb_els_state['new_lang']);
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Update'), gettext('Edit List Scripts'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.update'), pfb_text('tab.edit_list_scripts'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_update.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -66,20 +66,7 @@ if ($pfb_els_state['errors']) {
 if ($pfb_els_state['notice'] !== NULL) {
 	print_info_box($pfb_els_state['notice'], 'success');
 }
-$get_req = pfb_alerts_default_page();
-
-$tab_array	= array();
-$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[]	= array(gettext('Update'),	TRUE,	'/pfblockerng/pfblockerng_update.php');
-$tab_array[]	= array(gettext('Reports'),	FALSE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[]	= array(gettext('Feeds'),	FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-$tab_array[]	= array(gettext('Diagnostics'),	FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array);
-display_top_tabs($tab_array, TRUE);
+pfb_display_top_tabs('update');
 $tab_array_sub = pfb_edit_hooks_tabs('lists');
 display_top_tabs($tab_array_sub, TRUE);
 pfb_print_pending_changes_box();

@@ -65,7 +65,7 @@ if (empty($host) && empty($domain) && empty($port)) {
 	exit;
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Alerts'), gettext("Threat {$title} Lookup"));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', gettext('Alerts'), gettext("Threat {$title} Lookup"));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php', '@self');
 ?>
 

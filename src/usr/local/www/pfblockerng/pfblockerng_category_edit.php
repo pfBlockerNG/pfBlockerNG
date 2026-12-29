@@ -77,7 +77,7 @@ if (!isset($choices['action'][$pconfig['action']])) {
 }
 
 $type = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL')[$gtype];
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), $gtype === 'dnsbl' ? gettext('DNS') : gettext('IP'), $gtype === 'dnsbl' ? gettext('DNSBL Groups') : $type);
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : $type);
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', $gtype === 'dnsbl' ? '/pfblockerng/pfblockerng_dns_general.php' : '/pfblockerng/pfblockerng_ip.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -86,42 +86,13 @@ if ($input_errors) {
 	print_input_errors($input_errors);
 }
 
-// Define default Alerts Tab href link (Top row)
-$get_req = pfb_alerts_default_page();
-
-$tab_array	= array();
-$tab_array[]	= array(gettext('General'),	FALSE,			'/pfblockerng/pfblockerng_general.php');
-$tab_array[]	= array(gettext('IP'),		$gtype !== 'dnsbl',		'/pfblockerng/pfblockerng_ip.php');
-$tab_array[]	= array(gettext('DNS'),	$gtype === 'dnsbl',	'/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[]	= array(gettext('Update'),	FALSE,			'/pfblockerng/pfblockerng_update.php');
-$tab_array[]	= array(gettext('Reports'),	FALSE,			"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[]	= array(gettext('Feeds'),	FALSE,			'/pfblockerng/pfblockerng_feeds.php');
-$tab_array[]	= array(gettext('Logs'),	FALSE,			'/pfblockerng/pfblockerng_log.php');
-$tab_array[]	= array(gettext('Diagnostics'),	FALSE,			'/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[]	= array(gettext('Sync'),	FALSE,			'/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array);
-display_top_tabs($tab_array, TRUE);
-
-$tab_array 	= array();
-if ($gtype !== 'dnsbl') {
-	$tab_array[]	= array(gettext('General'),	FALSE,			'/pfblockerng/pfblockerng_ip.php');
-	$tab_array[]	= array(gettext('IPv4'),	$gtype === 'ipv4',	'/pfblockerng/pfblockerng_category.php?type=ipv4');
-	$tab_array[]	= array(gettext('IPv6'),	$gtype === 'ipv6',	'/pfblockerng/pfblockerng_category.php?type=ipv6');
-	$tab_array[]	= array(gettext('GeoIP'),	FALSE,			'/pfblockerng/pfblockerng_category.php?type=geoip');
-	$tab_array[]	= array(gettext('Reputation'),	FALSE,			'/pfblockerng/pfblockerng_reputation.php');
-	$tab_array[]	= array(gettext('CrowdSec'),	FALSE,			'/pfblockerng/pfblockerng_crowdsec.php');
+if ($gtype === 'dnsbl') {
+	pfb_display_top_tabs('dns');
+	pfb_display_dns_tabs('groups');
+} else {
+	pfb_display_top_tabs('ip');
+	pfb_display_ip_tabs($gtype);
 }
-else {
-	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-	$tab_array[]	= array(gettext('Status'),	FALSE,	'/pfblockerng/pfblockerng_dns_status.php');
-	$tab_array[]	= array(gettext('DNSBL'),	FALSE,	'/pfblockerng/pfblockerng_dnsbl.php');
-	$tab_array[]	= array(gettext('DNSBL Groups'),	$gtype === 'dnsbl',	'/pfblockerng/pfblockerng_category.php?type=dnsbl');
-	$tab_array[]	= array(gettext('DNSBL Category'),	FALSE,			'/pfblockerng/pfblockerng_blacklist.php');
-	$tab_array[]	= array(gettext('DNSBL SafeSearch'),	FALSE,			'/pfblockerng/pfblockerng_safesearch.php');
-	$tab_array[]	= array(gettext('User Groups'),	FALSE,	'/pfblockerng/pfblockerng_user_groups.php');
-	$tab_array[]	= array(gettext('Group Policies'),	FALSE,	'/pfblockerng/pfblockerng_group_policies.php');
-}
-display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
 if (isset($_GET['saved'])) {
