@@ -219,9 +219,6 @@ $editor = pfb_editor_enabled();
 <script type="text/javascript">
 //<![CDATA[
 events.push(function() {
-	<?=!$typed ? '' : ($gtype === 'dnsbl' && $shown['contentkind'] === 'regex'
-		? pfb_editor_mount_regex($editor, PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On) : pfb_editor_mount_lists(['text'], $editor))?>
-
 	function syncSchedule() {
 		const own = $('#schedule_override').is(':checked');
 		const cron = $('#cron').val();
@@ -232,11 +229,17 @@ events.push(function() {
 	$('#schedule_override, #cron').on('change', syncSchedule);
 	syncSchedule();
 
-	// the help of the content that is chosen
+	// the help and the editor of the content that is chosen
 	function syncContent() {
 		$('[data-content]').each(function() {
 			$(this).toggle($(this).data('content') === $('#contentkind').val());
 		});
+		$('#text').prev('.cm-editor').remove();
+		if ($('#contentkind').val() === 'regex') {
+			<?=pfb_editor_mount_regex($editor, PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On)?>
+		} else {
+			<?=pfb_editor_mount_lists(['text'], $editor)?>
+		}
 	}
 	$('#contentkind').on('change', syncContent);
 	syncContent();

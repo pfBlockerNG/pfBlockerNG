@@ -1168,17 +1168,17 @@ final class FeedPagesTest extends TestCase
 		return (string) preg_replace('/\s+/', ' ', $page->body->textContent);
 	}
 
-	/** The editor checks a Custom Source of regular expressions while the user types, with the length limit that is stored. */
-	#[TestWith(['regex', 'on', TRUE, "cap: '1'"])]
-	#[TestWith(['regex', '', TRUE, "cap: '0'"])]
-	#[TestWith(['domains', 'on', FALSE, 'mountLists('])]
-	public function testOnlyRegularExpressionsHaveTheLiveCheck(string $content, string $cap, bool $checked, string $mount): void
+	/** The live check of regular expressions has the length limit that is stored: the page can switch to them, whatever it was opened with. */
+	#[TestWith(['regex', 'on', "cap: '1'"])]
+	#[TestWith(['domains', 'on', "cap: '1'"])]
+	#[TestWith(['regex', '', "cap: '0'"])]
+	public function testTheLiveCheckHasTheStoredLimit(string $content, string $cap, string $limit): void
 	{
 		PfbConfig::writeSystem('dnsbl/pfb_regex_cap', $cap);
 		$id = pfb_feed_save(self::post(['new' => 'typed', 'text' => 'ads', 'contentkind' => $content]), 'dnsbl')['id'];
 		$page = self::page('feed_edit', ['type' => 'dnsbl', 'id' => $id])->saveHtml();
-		$this->assertSame($checked, str_contains($page, 'pfblockerng_lint.php'));
-		$this->assertStringContainsString($mount, $page);
+		$this->assertStringContainsString($limit, $page);
+		$this->assertStringContainsString('mountLists(', $page);
 	}
 
 	/** Every page over feeds and groups whose texts hold markup: it shows them as they are, and as nothing else. */

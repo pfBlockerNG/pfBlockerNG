@@ -33,8 +33,7 @@ real ``.py`` hook just to prove the SAME code path again buys nothing this tier 
 The Python lint branch itself (``pfb_lint_py_diagnostics()``/``pfb_lint_parse_py_stderr()``)
 is covered by the endpoint's PHPUnit tests.
 
-Never mutates persisted config: the one save, which has the Custom Source page render the
-regex editor, is refused for its missing name (``_regex_editor``), and typing into a CM
+Never mutates persisted config: nothing is saved, and typing into a CM
 editor only updates its own in-memory doc (+ the hidden mirror textarea's ``.value``, per
 ``cm-regex.js``/``cm-hooks.js``'s ``updateListener``).
 
@@ -151,15 +150,10 @@ def _lint_markers(content: Locator) -> Locator:
 def _regex_editor(page: Page, webui: WebUI) -> Locator:
     """Open the CM editor of a new Custom Source of regular expressions, normalized to a known-EMPTY doc.
 
-    The page mounts the regex editor for the type it is rendered with, so the type is chosen and the form saved
-    without a name: the page refuses that, stores nothing and shows the form again with the type.
+    The editor follows the content that is selected (issue #6162), so nothing is saved.
     """
     _open(page, webui, SOURCE_PAGE)
     page.select_option("#contentkind", "regex")
-    page.click("#save")
-    wait_for_document_ready(page)
-    expect(page.locator(".input-errors")).to_be_visible(timeout=JS_TIMEOUT_MS)
-    expect(page.locator("#contentkind")).to_have_value("regex", timeout=JS_TIMEOUT_MS)
 
     content = page.locator(".cm-content")
     expect(content).to_be_visible(timeout=JS_TIMEOUT_MS)
@@ -221,6 +215,22 @@ def test_regex_editor_offline_bracket_lint_marks_instantly(
     _clear_and_type(content, "")
     expect(markers).to_have_count(0, timeout=LINT_TIMEOUT_MS)
     _shot(page, screenshot_dir, "lint_regex_offline_after_cleared")
+
+
+def test_the_check_follows_the_content_that_is_selected(browser_page: Page, webui: WebUI) -> None:
+    """Only regular expressions are checked, and the text stays when the content changes (issue #6162)."""
+    page = browser_page
+    content = _regex_editor(page, webui)
+    _clear_and_type(content, "ads(")
+    expect(_lint_markers(content)).to_have_count(1, timeout=LINT_TIMEOUT_MS)
+
+    page.select_option("#contentkind", "domains")
+    expect(page.locator(".cm-editor")).to_have_count(1)
+    expect(content).to_have_text("ads(")
+    expect(page.locator(".cm-gutter-lint")).to_have_count(0)
+
+    page.select_option("#contentkind", "regex")
+    expect(_lint_markers(content)).to_have_count(1, timeout=LINT_TIMEOUT_MS)
 
 
 def test_regex_editor_offline_lint_accepts_quantifier_before_flag_letter(
