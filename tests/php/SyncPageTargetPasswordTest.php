@@ -126,14 +126,16 @@ final class SyncPageTargetPasswordTest extends TestCase
 		return $html;
 	}
 
-	/** @return array<string, string> the value of each input, and of the chosen option of each select */
+	/** @return array<string, string> what the browser posts for this page: the value of each input, but of a checkbox only when ticked, and of the chosen option of each select */
 	private static function fields(string $html): array
 	{
 		$dom = new DOMDocument();
 		@$dom->loadHTML('<?xml encoding="UTF-8">' . $html);
 		$fields = [];
 		foreach ($dom->getElementsByTagName('input') as $input) {
-			$fields[$input->getAttribute('name')] = $input->getAttribute('value');
+			if ($input->getAttribute('type') !== 'checkbox' || $input->hasAttribute('checked')) {
+				$fields[$input->getAttribute('name')] = $input->getAttribute('value');
+			}
 		}
 		foreach ($dom->getElementsByTagName('option') as $option) {
 			if ($option->hasAttribute('selected')) {
@@ -179,6 +181,7 @@ final class SyncPageTargetPasswordTest extends TestCase
 			'the first target deleted'         => [[['varsyncstoredrow' => '1'] + self::BLANK_B], ['secret-b']],
 			'a new password for one target'    => [[['varsyncpassword' => 'n3w&"\'<p>'] + self::A, self::BLANK_B], ['n3w&"\'<p>', 'secret-b']],
 			'a new password outside ASCII'     => [[['varsyncpassword' => "\u{43F}\u{430}\u{440}-\u{5BC6}-\u{1F511}"] + self::A], ["\u{43F}\u{430}\u{440}-\u{5BC6}-\u{1F511}"]],
+			'a new password with a space or a letter that HTML has a name for' => [[['varsyncpassword' => "t\u{A0}y\u{2003}p\u{E9}d\u{20AC}"] + self::A], ["t\u{A0}y\u{2003}p\u{E9}d\u{20AC}"]],
 			'nothing but spaces typed'         => [[['varsyncpassword' => " \u{A0}\t"] + self::A], ['secret-a']],
 			'another protocol'                 => [[['varsyncprotocol' => 'http'] + self::BLANK_A], ['']],
 			'another host'                     => [[['varsyncipaddress' => 'elsewhere.example'] + self::BLANK_A], ['']],
@@ -190,8 +193,9 @@ final class SyncPageTargetPasswordTest extends TestCase
 			'a target listed twice'            => [[self::BLANK_A, self::BLANK_A], ['secret-a', 'secret-new'], [self::A, $again]],
 			'the first of the two deleted'     => [[['varsyncstoredrow' => '1'] + self::BLANK_A], ['secret-new'], [self::A, $again]],
 			'the second of the two deleted, the first has no password' => [[['varsyncstoredrow' => '0'] + self::BLANK_A], [''], [self::BLANK_A, $again]],
-			// What an older version stored is kept: only a password typed now is checked.
+			// What an older version stored is kept, without the spaces and invisible characters around it: only a password typed now is refused.
 			'an old password with a character inside that is refused now' => [[self::BLANK_A], ["se\u{200B}cr\u{E9}t"], [['varsyncpassword' => "se\u{200B}cr\u{E9}t"] + self::A]],
+			'an old password with spaces and an invisible character around it' => [[self::BLANK_A], ['secret-a'], [['varsyncpassword' => " secret-a\u{200B}\u{A0}"] + self::A]],
 		];
 	}
 
@@ -242,11 +246,6 @@ final class SyncPageTargetPasswordTest extends TestCase
 			'a control character'    => ["typed\x01word"],
 			'an invisible character' => ["typed\u{200D}word"],
 			'not UTF-8'              => ["typed\xffword"],
-			// pfSense 2.8 writes these as &nbsp;, &emsp;, &eacute; and &euro;, and then cannot read config.xml.
-			'a no-break space'       => ["typed\u{A0}word"],
-			'an em space'            => ["typed\u{2003}word"],
-			'an accented letter'     => ["typedw\u{E9}rd"],
-			'a euro sign'            => ["typedword\u{20AC}"],
 		];
 	}
 
@@ -255,20 +254,20 @@ final class SyncPageTargetPasswordTest extends TestCase
 	{
 		$html = $this->page(self::form([self::BLANK_A, ['varsyncpassword' => $typed] + self::B]));
 
-		$this->assertSame(['Target #2: the password contains a character that cannot be stored, such as a tab, a no-break space or an accented letter.'], self::errors($html));
+		$this->assertSame(['Target #2: the password contains a character that cannot be stored, such as a tab.'], self::errors($html));
 		$this->assertStringNotContainsString('typed', $html, 'the page does not hold the refused password');
 		$this->assertStringNotContainsString('secret-', $html);
 	}
 
 	/**
 	 * Given  two stored targets
-	 * When   a save changes the mode, the timeout, the scope and a password, and the other target has an invalid user name
+	 * When   a save changes the mode, the timeout, the scope and a password, and the other target is unticked and has an invalid user name
 	 * Then   the form comes back as it was posted, without a password, and says for which target to type one again; with that done, all of it is stored
 	 */
 	public function testARefusedSaveShowsWhatWasPostedAndAsksForTheTypedPasswordAgain(): void
 	{
 		$post = ['varsynconchanges' => 'auto', 'varsynctimeout' => '300', 'syncscope' => 'all']
-			+ self::form([['varsyncusername' => 'sync er'] + self::BLANK_A, ['varsyncpassword' => 'typed-b', 'varsyncport' => '8081'] + self::B]);
+			+ self::form([['varsyncusername' => 'sync er'] + array_diff_key(self::BLANK_A, ['varsyncdestinenable' => '']), ['varsyncpassword' => 'typed-b', 'varsyncport' => '8081'] + self::B]);
 
 		$html = $this->page($post);
 
@@ -282,7 +281,29 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$rows = $this->save(['save' => 'Save', 'varsyncusername-0' => 'syncer', 'varsyncpassword-1' => 'typed-b'] + $fields);
 
 		$this->assertSame(['secret-a', 'typed-b'], array_column($rows, 'varsyncpassword'));
+		$this->assertSame(['', 'on'], array_column($rows, 'varsyncdestinenable'));
 		$this->assertSame(['auto', '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
+	}
+
+	/**
+	 * Given  a stored target
+	 * When   a save in the automatic mode, where a blank host is accepted, has an invalid host for it, and the page that comes back is saved as it is
+	 * Then   both saves are refused, the host is shown as it was typed, and the stored host and password stay
+	 */
+	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(): void
+	{
+		$typed = 'peer a"&<b>';
+
+		$html = $this->page(['varsynconchanges' => 'auto'] + self::form([['varsyncipaddress' => $typed] + self::BLANK_A]));
+
+		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
+		$this->assertSame($typed, self::fields($html)['varsyncipaddress-0']);
+		$this->assertStringNotContainsString('<b>', $html, 'the host is escaped');
+
+		$again = $this->page(['save' => 'Save'] + self::fields($html));
+
+		$this->assertSame(['The Target IP Address is invalid.'], self::errors($again));
+		$this->assertSame($typed, self::fields($again)['varsyncipaddress-0']);
 	}
 
 	/** After Delete the rows of the form have other numbers than the stored ones, and a refused save must not forget which row was which. */
