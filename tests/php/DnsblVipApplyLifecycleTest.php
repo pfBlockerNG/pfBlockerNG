@@ -2135,6 +2135,27 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertSame($starts, $this->resolverStarts());
 	}
 
+	/** Issue #6312: a conf that cannot be saved leaves the change pending. */
+	#[DataProvider('refusedConfRows')]
+	public function testSwitchingDnsblOffWhenItsConfCannotBeSavedStaysPending(string $where): void
+	{
+		$this->arrangeSwitchedOff(TRUE);
+		$this->refuseTheConf($where);
+
+		$this->runPass();
+
+		$this->assertTrue(pfb_pending_changes(), 'DNSBL is still loaded, so the change is not applied');
+		$this->assertSame(self::RESOLVER_CONF, (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertStringContainsString('still blocks with DNSBL', (string) file_get_contents($GLOBALS['pfb']['errlog']));
+
+		rmdir_recursive("{$this->dir}/resolver");
+		@unlink("{$this->dir}/resolver");
+		$this->runPass();
+
+		$this->assertFalse(pfb_pending_changes(), 'the Update that saved the conf applied the change');
+		$this->assertStringNotContainsString('python', (string) file_get_contents("{$this->dir}/unbound.conf"));
+	}
+
 	// ------------------------------------------------------------------------------------------
 	// A block answers with the VIP, and there is no IPv4 VIP
 	// ------------------------------------------------------------------------------------------

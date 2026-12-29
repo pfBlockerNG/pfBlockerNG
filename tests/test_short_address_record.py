@@ -62,6 +62,36 @@ def test_a_whole_address_is_still_logged(rows: list[str]) -> None:
     assert [fields[8] for fields in csv.reader(rows)] == ["192.0.2.1", "2001:db8::1"]
 
 
+def test_a_short_aaaa_record_logged_as_unknown_writes_no_compress_error(
+    rows: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #5075: a short AAAA record is already Unknown. Compressing that word is not a parse error."""
+    qstate = _resolved("AAAA", bytes(15))
+    assert pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None) is True
+    assert qstate.ext_state == {0: MODULE_FINISHED}
+    assert [fields[8] for fields in csv.reader(rows)] == ["Unknown"]
+    assert "Failed to compress IPv6" not in capsys.readouterr().err
+
+
+def test_a_whole_aaaa_record_is_compressed_without_an_error(
+    rows: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pfb_unbound.operate(0, MODULE_EVENT_MODDONE, _resolved("AAAA", bytes([0x20, 1, 0xD, 0xB8, *bytes(11), 1])), None)
+    assert [fields[8] for fields in csv.reader(rows)] == ["2001:db8::1"]
+    assert "Failed to compress IPv6" not in capsys.readouterr().err
+
+
+def test_an_aaaa_value_that_is_not_an_address_still_writes_the_compress_error(
+    rows: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #5075: a value that is not an address, and is not already Unknown, is still reported."""
+    monkeypatch.setattr(pfb_unbound, "convert_ipv6", lambda _record: "not-an-address")
+    qstate = _resolved("AAAA", bytes(16))
+    assert pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None) is True
+    assert [fields[8] for fields in csv.reader(rows)] == ["not-an-address"]
+    assert "Failed to compress IPv6: not-an-address" in capsys.readouterr().err
+
+
 def test_a_reply_that_cannot_be_logged_does_not_fail_the_query(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
