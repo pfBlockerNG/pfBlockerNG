@@ -80,9 +80,9 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 	$state = pfb_edit_hooks_default_state();
 	if (!$post) {
 		if (isset($get['saved'])) {
-			$state['notice'] = pfb_text('hooks.edit.saved');
+			$state['notice'] = pfb_text_html('hooks.edit.saved');
 		} elseif (!empty($get['deleted'])) {
-			$state['notice'] = pfb_text('hooks.edit.deleted');
+			$state['notice'] = pfb_text_html('hooks.edit.deleted');
 		}
 	}
 

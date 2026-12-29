@@ -101,7 +101,7 @@ foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 			. ($pfb_els_row_shipped ? ' <small class="text-muted">' . pfb_text_html('hooks.lists.shipped') . '</small>' : '') . '</td>'
 			. '<td>' . htmlspecialchars($pfb_els_lang_label) . '</td>'
 			. '<td><a href="' . htmlspecialchars($pfb_els_href) . '" title="'
-			. ($pfb_els_row_shipped ? pfb_text_html('hooks.lists.view.title') : pfb_text_html('hooks.edit.load.title')) . '">'
+			. ($pfb_els_row_shipped ? pfb_text_html('hooks.lists.view.title') : pfb_text_html('hooks.editor.load')) . '">'
 			. '<i class="fa-solid ' . ($pfb_els_row_shipped ? 'fa-eye" alt="view' : 'fa-pencil" alt="edit') . '"></i></a>'
 			. ($pfb_els_row_shipped ? '' : '&emsp;<button type="button" class="btn btn-link btn-xs no-confirm" title="' . pfb_text_html('hooks.lists.delete.title') . '"'
 			. ' aria-label="' . pfb_text_html('hooks.lists.delete.title') . '"'
@@ -109,7 +109,7 @@ foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button>') . '</td></tr>';
 	}
 	if ($pfb_els_rows === '') {
-		$pfb_els_rows = '<tr><td colspan="3"><em>' . pfb_text_html('hooks.edit.none') . '</em></td></tr>';
+		$pfb_els_rows = '<tr><td colspan="3"><em>' . pfb_text_html('hooks.editor.none') . '</em></td></tr>';
 	}
 	$section->addInput(new Form_StaticText($pfb_els_group_label,
 		'<table class="table table-striped table-hover table-condensed" data-pfb-list-script-table="' . $pfb_els_group . '">'
@@ -129,26 +129,26 @@ $section->addInput(new Form_StaticText(
 ));
 $group = new Form_Group(pfb_text('hooks.lists.new'));
 $group->add(new Form_Select('pfb_els_new_group', NULL,
-	$pfb_els_state['new_group'] ?: ($pfb_els_state['sel_group'] ?: 'ip_pre'), $pfb_els_groups))->setHelp(pfb_text('hooks.lists.group.label'))->setWidth(2);
+	$pfb_els_state['new_group'] ?: ($pfb_els_state['sel_group'] ?: 'ip_pre'), $pfb_els_groups))->setHelp(pfb_text_html('hooks.lists.group.label'))->setWidth(2);
 // RAW values throughout: the Form_* classes escape at render
 $group->add(new Form_Input('pfb_els_new_core', NULL, 'text', $pfb_els_state['new_core'], array('placeholder' => 'name_core')))
-	->setHelp(pfb_text('hooks.edit.name'))->setWidth(4);
+	->setHelp(pfb_text_html('hooks.editor.name'))->setWidth(4);
 $group->add(new Form_Select('pfb_els_new_lang', NULL, $pfb_els_state['new_lang'], pfb_edit_hooks_languages()))
-	->setHelp(pfb_text('hooks.language.label'))->setWidth(2);
+	->setHelp(pfb_text_html('hooks.language.label'))->setWidth(2);
 $section->add($group);
-$pfb_els_btn = new Form_Button('pfb_els_create', pfb_text('hooks.edit.create.button'), NULL, 'fa-solid fa-plus');
+$pfb_els_btn = new Form_Button('pfb_els_create', pfb_text('hooks.editor.create'), NULL, 'fa-solid fa-plus');
 $pfb_els_btn->removeClass('btn-primary')->addClass('btn-success btn-xs');
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(NULL, $pfb_els_btn));
 $section->add($group);
 $form->add($section);
 
-$section = new Form_Section(pfb_text('hooks.edit.section.editor'));
+$section = new Form_Section(pfb_text('hooks.editor.section'));
 $pfb_els_group_label = $pfb_els_groups[$pfb_els_state['sel_group']] ?? '';
-$section->addInput(new Form_StaticText($pfb_els_shipped ? pfb_text('hooks.lists.viewing.label') : pfb_text('hooks.edit.editing.label'), ($pfb_els_state['sel_script'] !== '')
+$section->addInput(new Form_StaticText($pfb_els_shipped ? pfb_text('hooks.lists.viewing.label') : pfb_text('hooks.editor.editing.label'), ($pfb_els_state['sel_script'] !== '')
 	? ($pfb_els_shipped ? pfb_text_html('hooks.lists.viewing', array('script' => $pfb_els_state['sel_script'], 'group' => $pfb_els_group_label))
-		: pfb_text_html('hooks.edit.editing', array('script' => $pfb_els_state['sel_script'], 'group' => $pfb_els_group_label)))
-	: pfb_text_html('hooks.edit.editing.none')));
+		: pfb_text_html('hooks.editor.editing', array('script' => $pfb_els_state['sel_script'], 'group' => $pfb_els_group_label)))
+	: pfb_text_html('hooks.editor.editing.none')));
 $form->addGlobal(new Form_Input('pfb_els_cur_group', 'pfb_els_cur_group', 'hidden', $pfb_els_state['sel_group']));
 $form->addGlobal(new Form_Input('pfb_els_cur_script', 'pfb_els_cur_script', 'hidden', $pfb_els_state['sel_script']));
 $pfb_els_textarea = new Form_Textarea('pfb_els_content', NULL, $pfb_els_state['content']);

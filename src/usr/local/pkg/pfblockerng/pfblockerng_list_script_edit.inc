@@ -139,9 +139,9 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 	$state['scripts'] = $scripts;
 	if (!$post) {
 		if (isset($get['saved'])) {
-			$state['notice'] = pfb_text('hooks.lists.saved');
+			$state['notice'] = pfb_text_html('hooks.lists.saved');
 		} elseif (!empty($get['deleted'])) {
-			$state['notice'] = pfb_text('hooks.lists.deleted');
+			$state['notice'] = pfb_text_html('hooks.lists.deleted');
 		}
 		if (isset($get['group'], $get['script'])) {
 			$group = (string) $get['group'];

@@ -280,6 +280,14 @@ final class LintDiagnosticsTest extends TestCase
 		);
 	}
 
+	public function testPyDiagnosticsNamesTheExitOfASilentChecker(): void
+	{
+		$this->assertSame(
+			[['line' => 1, 'message' => 'python syntax checker exited 2 with no diagnostic', 'severity' => 'warning']],
+			pfb_lint_py_diagnostics("x = 1\n", $this->fixture('exit 0'), $this->drainingFixture('exit 2'))
+		);
+	}
+
 	public function testPyDiagnosticsSilentZeroExitIsEmpty(): void
 	{
 		$timeoutFixture = $this->drainingFixture('exit 0');

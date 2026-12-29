@@ -194,7 +194,7 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 			. '<td>' . htmlspecialchars($pfb_eh_lang_label) . '</td>'
 			. '<td>' . htmlspecialchars($pfb_eh_mtime_label) . '</td>'
 			. '<td>'
-			. '<a href="' . htmlspecialchars($pfb_eh_href) . '" title="' . pfb_text_html('hooks.edit.load.title') . '">'
+			. '<a href="' . htmlspecialchars($pfb_eh_href) . '" title="' . pfb_text_html('hooks.editor.load') . '">'
 			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>'
 			. '&emsp;'
 			. '<button type="button" class="btn btn-link btn-xs no-confirm"'
@@ -204,7 +204,7 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 			. '</td></tr>';
 	}
 	if ($pfb_eh_rows === '') {
-		$pfb_eh_rows = '<tr><td colspan="4"><em>' . pfb_text_html('hooks.edit.none') . '</em></td></tr>';
+		$pfb_eh_rows = '<tr><td colspan="4"><em>' . pfb_text_html('hooks.editor.none') . '</em></td></tr>';
 	}
 
 	$pfb_eh_table = '<table class="table table-striped table-hover table-condensed"'
@@ -243,7 +243,7 @@ $group->add(new Form_Select(
 	NULL,
 	$pfb_eh_new_when_val,
 	$pfb_eh_when_labels
-))->setHelp(pfb_text('hooks.when.label'))->setWidth(2);
+))->setHelp(pfb_text_html('hooks.when.label'))->setWidth(2);
 $group->add(new Form_Input(
 	'pfb_eh_new_core',
 	NULL,
@@ -253,13 +253,13 @@ $group->add(new Form_Input(
 	// level would double-escape it.
 	pfb_edit_hooks_form_value($pfb_eh_new_core_val),
 	array('placeholder' => 'name_core')
-))->setHelp(pfb_text('hooks.edit.name'))->setWidth(4);
+))->setHelp(pfb_text_html('hooks.editor.name'))->setWidth(4);
 $group->add(new Form_Select(
 	'pfb_eh_new_lang',
 	NULL,
 	$pfb_eh_new_lang_val,
 	pfb_edit_hooks_languages()
-))->setHelp(pfb_text('hooks.language.label'))->setWidth(2);
+))->setHelp(pfb_text_html('hooks.language.label'))->setWidth(2);
 $section->add($group);
 
 // Named pfb_eh_create directly: a clicked
@@ -268,7 +268,7 @@ $section->add($group);
 // click-handler JS is needed to make this submit as the create action.
 $pfb_eh_create_btn = new Form_Button(
 	pfb_edit_hooks_submit_field('create'),
-	pfb_text('hooks.edit.create.button'),
+	pfb_text('hooks.editor.create'),
 	NULL,
 	'fa-solid fa-plus'
 );
@@ -285,12 +285,12 @@ $form->add($section);
 // the stable seam that slice targets. The 'When'/'Script' hidden fields identify which
 // on-disk file Save writes to; they are ALWAYS re-validated server-side
 // (pfb_hook_script_valid()) regardless of what a crafted POST claims.
-$section = new Form_Section(pfb_text('hooks.edit.section.editor'));
+$section = new Form_Section(pfb_text('hooks.editor.section'));
 $pfb_eh_loaded_label = ($pfb_eh_sel_script !== '')
-	? pfb_text_html('hooks.edit.editing', array('script' => $pfb_eh_sel_script,
+	? pfb_text_html('hooks.editor.editing', array('script' => $pfb_eh_sel_script,
 		'group' => $pfb_eh_when_labels[$pfb_eh_sel_when] ?? $pfb_eh_sel_when))
-	: pfb_text_html('hooks.edit.editing.none');
-$section->addInput(new Form_StaticText(pfb_text('hooks.edit.editing.label'), $pfb_eh_loaded_label));
+	: pfb_text_html('hooks.editor.editing.none');
+$section->addInput(new Form_StaticText(pfb_text('hooks.editor.editing.label'), $pfb_eh_loaded_label));
 
 // RAW values: Form_Element/Form_Input already HTML-escape every attribute at
 // render -- escaping them again at the

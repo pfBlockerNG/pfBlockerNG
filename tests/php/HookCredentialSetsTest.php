@@ -59,12 +59,12 @@ final class HookCredentialSetsTest extends TestCase
 						$this->width = $width; return $this; }
 					public function __call(string $name, array $args): static { return $this; } }
 				class Form_Checkbox extends Form_Input {} class Form_Select extends Form_Input {} class Form_Button extends Form_Input {}
-				class Form_Group { public array $inputs = []; public function addClass(string $class): void {}
+				class Form_Group { public array $inputs = []; public function __construct(public string $title) {} public function addClass(string $class): void {}
 					public function add(Form_Input $input): Form_Input { return $this->inputs[] = $input; } }
 				function pfb_name_select(): Form_Select { return new Form_Select; }
 				function row(bool $pfb_show_credentials): array { $r_id = $rowcounter = $numrows = 0; $row = []; $options_when = [];
 					$options_script = ["pre" => [], "post" => []]; $pfb_credential_options = ["telegram" => "telegram"];' . $region
-				. ' return array_column($group->inputs, "width"); }');
+				. ' return [$group->title, array_column($group->inputs, "width")]; }');
 		}
 	}
 
@@ -140,7 +140,8 @@ final class HookCredentialSetsTest extends TestCase
 	public function testAHookRowLeavesItsDeleteButtonAColumn(): void
 	{
 		foreach (['no credential set' => [FALSE, 6], 'credential sets' => [TRUE, 7]] as $case => [$shown, $count]) {
-			$widths = \PfbHookRowForm\row($shown);
+			[$title, $widths] = \PfbHookRowForm\row($shown);
+			$this->assertSame('Hook #1', $title);
 			$this->assertCount($count, $widths, $case);
 			$unset = count(array_keys($widths, NULL, TRUE));
 			$this->assertSame(1, $unset, "{$case}: the Delete button alone takes what is left");

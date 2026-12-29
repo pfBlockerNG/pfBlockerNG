@@ -232,7 +232,7 @@ $section->addInput(new Form_StaticText(
 		'def hook(ctx):',
 		'    telegram = ctx["secrets"]["telegram"]',
 		'    http.post("https://api.telegram.org/bot" + telegram["token"] + "/sendMessage",',
-		'              json.encode({"chat_id": telegram["chat"], "text": ' . json_encode(pfb_text('hooks.source.message'), JSON_UNESCAPED_UNICODE) . '}),',
+		'              json.encode({"chat_id": telegram["chat"], "text": ' . json_encode(pfb_text('hooks.source.message'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . '}),',
 		'              headers = {"Content-Type": "application/json"})',
 	])) . '</pre>'
 	. '<p>' . pfb_text_html('hooks.source.secret') . '</p>'
@@ -325,7 +325,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		isset($row['enabled']) && pfb_cfg_toggle_read($row['enabled']) === PfbToggle::On,
 		'on'
-	))->setHelp(($numrows == $rowcounter) ? pfb_text('common.enabled') : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('common.enabled') : NULL)
 	  ->setWidth(1);
 
 	$group->add(new Form_Select(
@@ -333,7 +333,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		($row['when'] ?? 'post'),
 		$options_when
-	))->setHelp(($numrows == $rowcounter) ? pfb_text('hooks.when.label') : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.when.label') : NULL)
 	  ->setAttribute('size', 1)
 	  ->setAttribute('style', 'width: auto')
 	  ->setWidth(1);
@@ -347,7 +347,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		($row['script'] ?? ''),
 		$options_script[$row_when]
-	))->setHelp(($numrows == $rowcounter) ? pfb_text('hooks.script.label') : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.script.label') : NULL)
 	  ->setWidth($pfb_show_credentials ? 2 : 4);	// pfSense throws when no column of its 10 is left for the Delete button
 
 	if ($pfb_show_credentials) {
@@ -358,7 +358,7 @@ foreach ($rowdata as $r_id => $row) {
 			pfb_hook_credential_sets($row['credential_sets'] ?? NULL),
 			$pfb_credential_options
 		);
-		$credentials->setHelp(($numrows == $rowcounter) ? pfb_text('hooks.credentials.label') : NULL)
+		$credentials->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.credentials.label') : NULL)
 		  ->setAttribute('aria-label', pfb_text('hooks.credentials.label'))
 		  ->setAttribute('size', 2)
 		  ->setWidth(2);
@@ -374,7 +374,7 @@ foreach ($rowdata as $r_id => $row) {
 		'number',
 		$row['timeout'] ?? '',
 		[ 'min' => 1, 'placeholder' => '60' ]
-	))->setHelp(($numrows == $rowcounter) ? pfb_text('hooks.timeout.label') : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.timeout.label') : NULL)
 	  ->setWidth(1);
 
 	$group->add(new Form_Input(
@@ -383,7 +383,7 @@ foreach ($rowdata as $r_id => $row) {
 		'text',
 		$row['description'] ?? '',
 		[ 'placeholder' => pfb_text('hooks.description.placeholder') ]
-	))->setHelp(($numrows == $rowcounter) ? pfb_text('hooks.description.label') : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.description.label') : NULL)
 	  ->setWidth(2);
 
 	$group->add(new Form_Button(

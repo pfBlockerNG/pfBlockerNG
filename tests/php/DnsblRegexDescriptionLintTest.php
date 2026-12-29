@@ -53,7 +53,7 @@ final class DnsblRegexDescriptionLintTest extends TestCase
 		$this->assertCount(1, $warnings, 'expected exactly one advisory warning, got: ' . var_export($diagnostics, TRUE));
 		$this->assertSame('warning', $warnings[0]['severity']);
 		$this->assertSame(1, $warnings[0]['line'], 'the warning must carry the source line it belongs to');
-		$this->assertMatchesRegularExpression('/15/', $warnings[0]['message'], 'the message must name the limit');
+		$this->assertSame('description is 32 characters; keep it to 15 or fewer — the Alerts tab shows it', $warnings[0]['message']);
 	}
 
 	public function testAnOverLongDescriptionStillSaves(): void

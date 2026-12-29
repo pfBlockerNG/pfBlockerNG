@@ -4985,10 +4985,10 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL) {
-		return ['The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.'];
+		return [pfb_text('lint.regex.no_core')];
 	}
 	if ($timeout_bin === '' || !is_executable($timeout_bin)) {
-		return ['The regular expressions could not be checked: the timeout program is missing.'];
+		return [pfb_text('lint.regex.no_timeout')];
 	}
 	$command = [$timeout_bin, '-s', 'TERM', '-k', '1', '5', $binary, '--check-regex'];
 	if ($regex_cap) {
@@ -4999,7 +4999,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	$run = pfb_lint_probe_run($command, $contents);
 	if ($run['failure'] !== '') {
-		return ["The regular expressions could not be checked: {$run['failure']}"];
+		return [pfb_text('lint.regex.failed', ['reason' => $run['failure']])];
 	}
 	$exit_code = $run['exit'];
 	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $run['stderr'])), static fn(string $line): bool => $line !== ''));
@@ -5007,8 +5007,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 		return $lines;
 	}
 	if ($exit_code !== 0) {
-		$detail = $lines[0] ?? 'no diagnostic';
-		return ["The regular expressions could not be checked (exit {$exit_code}): {$detail}"];
+		return [pfb_text('lint.regex.exited', ['status' => (string) $exit_code, 'reason' => $lines[0] ?? pfb_text('lint.regex.no_diagnostic')])];
 	}
 	return [];
 }
@@ -9813,7 +9812,7 @@ function pfb_lint_parse_regex_errors(array $errors): array {
 function pfb_lint_probe_run(array $command, string $content): array {
 	$stderr = tmpfile();
 	if ($stderr === FALSE) {
-		return ['exit' => -1, 'stderr' => '', 'failure' => 'unable to create diagnostics file'];
+		return ['exit' => -1, 'stderr' => '', 'failure' => pfb_text('lint.reason.file')];
 	}
 	$stderr_path = stream_get_meta_data($stderr)['uri'];
 	$descriptors = array(
@@ -9825,12 +9824,12 @@ function pfb_lint_probe_run(array $command, string $content): array {
 	$process = @proc_open($command, $descriptors, $pipes);
 	if (!is_resource($process)) {
 		fclose($stderr);
-		return ['exit' => -1, 'stderr' => '', 'failure' => 'launcher failed'];
+		return ['exit' => -1, 'stderr' => '', 'failure' => pfb_text('lint.reason.launcher')];
 	}
 	if (!isset($pipes[0]) || !is_resource($pipes[0])) {
 		proc_close($process);
 		fclose($stderr);
-		return ['exit' => -1, 'stderr' => '', 'failure' => 'stdin unavailable'];
+		return ['exit' => -1, 'stderr' => '', 'failure' => pfb_text('lint.reason.stdin')];
 	}
 	$write_ok = TRUE;
 	$offset = 0;
@@ -9853,7 +9852,7 @@ function pfb_lint_probe_run(array $command, string $content): array {
 	fclose($stderr);
 	$stderr_contents = str_replace("\0", '\\0', $stderr_contents);
 	if (!$write_ok) {
-		return ['exit' => $exit_code, 'stderr' => $stderr_contents, 'failure' => 'stdin write failed'];
+		return ['exit' => $exit_code, 'stderr' => $stderr_contents, 'failure' => pfb_text('lint.reason.write')];
 	}
 	return ['exit' => $exit_code, 'stderr' => $stderr_contents, 'failure' => ''];
 }
