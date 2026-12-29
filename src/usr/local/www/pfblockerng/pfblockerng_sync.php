@@ -81,7 +81,7 @@ if ($_POST) {
 			// Parse 'rowhelper' fields and save new values
 			if (strpos($key, '-') !== FALSE) {
 				$k_field = explode('-', $key);
-				if (in_array($k_field[0], array('varsyncipaddress', 'varsyncusername', 'varsyncpassword'), TRUE)) {
+				if (in_array($k_field[0], array('varsyncipaddress', 'varsyncusername'), TRUE)) {
 					$value = pfb_sanitize_text((string) $value);
 				}
 
@@ -99,12 +99,10 @@ if ($_POST) {
 						}
 						break;
 					case 'varsyncpassword':
-						// Store verbatim: the password is a secret credential used for
-						// XMLRPC authentication, not rendered as raw HTML. HTML-escaping
-						// it here corrupted any password containing & " ' < > (the
-						// escaped form was sent to the peer, breaking auth). Form_Input
-						// escapes it for safe display on re-render.
-						$value = pfb_sync_filter_password($value);
+						$value = pfb_sync_filter_password((string) $value);
+						if (preg_match('/^\P{C}*$/Du', $value) !== 1) {
+							$input_errors[] = gettext('The password contains a control character, such as a tab, or another character that cannot be shown.');
+						}
 						break;
 					case 'varsyncipaddress':
 						// Validate IP Address/Hostname

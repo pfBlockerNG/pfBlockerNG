@@ -1667,18 +1667,11 @@ function pfb_collect_autorule_suffix(array $rules): array {
 	return ['found' => $found, 'suffix' => $suffix];
 }
 
-// Normalise a password (an XMLRPC sync target's, a blocklist provider's, a credential set's value) for storage. The sync password is a secret
-// credential sent to the replication peer for authentication; it is never
-// rendered as raw HTML (the Sync form's Form_Input escapes the value attribute
-// for display via Form_Element). It is therefore stored VERBATIM — HTML-encoding
-// it on save corrupted any password containing & " ' < > (the escaped form was
-// sent to the peer, so authentication failed and repeated attempts tripped
-// sshguard). Storage is frozen as the literal secret; escaping is an output concern.
-// Only whitespace, control and invisible characters at the two ends are stripped: no password
-// begins or ends with one (issue #6298). The caller refuses one inside the password. A value
-// that is not valid UTF-8 is returned unchanged, so the caller's UTF-8 check refuses it.
+// A password (a Sync target's, a blocklist provider's or a credential set's) as it is stored: without the whitespace, control and invisible characters
+// around it (issue #6298), and not HTML-escaped, which would break the login (issue #339). The caller refuses one inside it, and bytes
+// that are not UTF-8, which are returned as they are.
 function pfb_sync_filter_password(string $value): string {
-	return preg_replace('/^[\s\p{Z}\p{Cc}\p{Cf}]+|[\s\p{Z}\p{Cc}\p{Cf}]+$/Du', '', $value) ?? $value;
+	return preg_replace('/^[\p{Z}\p{Cc}\p{Cf}]+|[\p{Z}\p{Cc}\p{Cf}]+$/Du', '', $value) ?? $value;
 }
 
 // Pure allow-list membership test for a MIME-type string. Encapsulates the
