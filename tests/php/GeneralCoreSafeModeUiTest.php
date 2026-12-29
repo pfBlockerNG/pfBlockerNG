@@ -35,6 +35,7 @@ final class GeneralCoreSafeModeUiTest extends TestCase
 		$box = strpos($source, "print_info_box(pfb_text_html('general.safe_mode', array('since' => date('Y-m-d H:i:s', \$pfb_safe_mode['since']), 'reason' => \$pfb_safe_mode['last'])),\n\t\t"
 			. "'danger', 'core_safe_mode_reset', pfb_text_html('general.safe_mode.reset'), 'fa-solid fa-rotate', 'warning');");
 
+		$this->assertStringContainsString('Updates, hooks, CrowdSec and HAProxy checks do not run until you reset safe mode.', pfb_text('general.safe_mode'));
 		$this->assertNotFalse($read, 'the page must read safe mode from pfb_core_safe_mode()');
 		$this->assertNotFalse($box, 'the page must show safe mode with its last exit (escaped) and a reset button');
 		$this->assertLessThan($box, $read);

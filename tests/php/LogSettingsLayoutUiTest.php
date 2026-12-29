@@ -116,6 +116,7 @@ final class LogSettingsLayoutUiTest extends TestCase
 		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.days')", $intro);
 		$this->assertStringNotContainsString('general.trim_margin.', $intro);
 		$this->assertStringContainsString("\$trim->setHelp(pfb_text_html('general.trim_margin.help'))", $source);
+		$this->assertStringContainsString('less flash/SSD wear', pfb_text('general.trim_margin.help'));
 		$this->assertStringContainsString("'pfb_log_trim_margin_pct'", $source);
 	}
 

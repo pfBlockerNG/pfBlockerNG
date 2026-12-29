@@ -1574,14 +1574,14 @@ function pfb_general_schedule_validate(array $post): array
 {
 	$errors = [];
 	$values = [];
-	$scalar_set = static function (string $key, array $allowed, string $label) use (&$errors, &$values, $post): void {
+	$scalar_set = static function (string $key, array $allowed, string $required, string $invalid) use (&$errors, &$values, $post): void {
 		$value = $post[$key] ?? NULL;
 		if ($value === NULL) {
-			$errors[] = pfb_text('general.schedule.error.required', ['field' => $label]);
+			$errors[] = $required;
 			return;
 		}
 		if (!is_string($value) || !in_array($value, $allowed, TRUE)) {
-			$errors[] = pfb_text('general.schedule.error.invalid', ['field' => $label]);
+			$errors[] = $invalid;
 			return;
 		}
 		$values[$key] = $value;
@@ -1589,13 +1589,13 @@ function pfb_general_schedule_validate(array $post): array
 
 	$scheduled = $post['pfb_scheduled_feed_updates'] ?? '';
 	if (is_array($scheduled) || !in_array($scheduled, ['', 'on'], TRUE)) {
-		$errors[] = pfb_text('general.schedule.error.invalid', ['field' => pfb_text('general.schedule.label')]);
+		$errors[] = pfb_text('general.schedule.error.updates');
 	} else {
 		$values['pfb_scheduled_feed_updates'] = $scheduled;
 	}
-	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], pfb_text('general.schedule.weekday'));
-	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), pfb_text('general.schedule.hour'));
-	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], pfb_text('general.schedule.minute'));
+	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], pfb_text('general.schedule.error.weekday_required'), pfb_text('feed.schedule.error.weekday'));
+	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), pfb_text('general.schedule.error.hour_required'), pfb_text('feed.schedule.error.hour'));
+	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], pfb_text('general.schedule.error.minute_required'), pfb_text('feed.schedule.error.minute'));
 
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
