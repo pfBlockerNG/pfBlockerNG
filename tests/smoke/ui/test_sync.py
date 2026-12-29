@@ -480,8 +480,8 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
 
     The hostname and username arrive with Unicode boundary whitespace that their
     validators reject unless ingestion sanitization runs first. The password
-    carries a Unicode format control plus HTML-special characters: only the
-    control is removed, while the credential's remaining bytes persist verbatim.
+    ends with a Unicode format control and a tab and holds HTML-special characters:
+    only its end is stripped, while the credential's remaining bytes persist verbatim.
     """
     vm = smoke_vm
     _seed_sync(vm)
@@ -498,13 +498,31 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
                 "varsyncipaddress-0": " example.com ",
                 "varsyncport-0": "443",
                 "varsyncusername-0": "\u3000syncuser\u00a0",
-                "varsyncpassword-0": "P@ss&\u200dword<>'",
+                "varsyncpassword-0": "P@ss&word<>'\u200d\t",
                 "varsyncdestinenable-0": "on",
             },
         )
 
         assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == "example.com"
         assert helpers.config_get(vm, _row_path(0, "varsyncusername")) == "syncuser"
+        assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == "P@ss&word<>'"
+
+        # Issue #6298: a tab inside a password is refused, and the stored one stays.
+        body = _post_sync(
+            webui,
+            {
+                "varsynconchanges": "manual",
+                "varsynctimeout": "150",
+                "syncscope": SYNC_POLICY,
+                "varsyncprotocol-0": "https",
+                "varsyncipaddress-0": "example.com",
+                "varsyncport-0": "443",
+                "varsyncusername-0": "syncuser",
+                "varsyncpassword-0": "P@ss\tword",
+                "varsyncdestinenable-0": "on",
+            },
+        )
+        assert "The password contains a control character" in body, "the refused save did not report an input error"
         assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == "P@ss&word<>'"
     finally:
         _seed_sync(vm)

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -291,5 +292,30 @@ final class SyncPageSaveGateTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a refused Save must not write config.xml');
 		$this->assertSame($before, config_get_path(self::SECTION), 'the target row must keep the administrator\'s host');
 		$this->assertSame('peer-digest', pfb_sync_receive_state_read($this->dbdir)['accepted_digest']);
+	}
+
+	/** @return array<string, array{string, ?string}> the typed password, the stored one or NULL when it is refused */
+	public static function typedPasswords(): array
+	{
+		return [
+			'as typed'                   => ['p@ss &<w"o\'rd', 'p@ss &<w"o\'rd'],
+			'a tab at the end'           => ["p@ss\t", 'p@ss'],
+			'a NUL and a space in front' => ["\0 p@ss", 'p@ss'],
+			'a tab inside'               => ["p@\tss", NULL],
+			'an invisible character inside' => ["p@\u{200D}ss", NULL],
+			'not UTF-8'                  => ["p@\xffss", NULL],
+		];
+	}
+
+	/** Issue #6298: what surrounds a password is stripped; a character inside is refused, as without it the peer's login would fail. */
+	#[DataProvider('typedPasswords')]
+	public function testAPasswordIsTrimmedOrRefusedButNeverAlteredInside(string $typed, ?string $stored): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+
+		$scope = $this->runSaveRegion(['varsyncpassword-0' => $typed] + self::REPOINT_POST);
+
+		$this->assertSame($stored === NULL ? ['The password contains a control character, such as a tab, or another character that cannot be shown.'] : [], $scope['input_errors']);
+		$this->assertSame($stored ?? 'stored-secret', config_get_path(self::SECTION . '/row/0/varsyncpassword'));
 	}
 }

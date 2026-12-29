@@ -1175,6 +1175,8 @@ define('PFB_FILTER_FILE_MIME_COMPRESSED', 18);
 define('PFB_FILTER_HEX_COLOR', 20);
 define('PFB_FILTER_ON_OFF', 21);
 define('PFB_FILTER_TOKEN', 22);
+// The pfb_filter() references of keys and tokens: a refused value of these is never logged (ADR-59, #924, #2922, #291, #6298)
+const PFB_FILTER_CREDENTIALS = ['top1m_token', 'maxmind_key', 'asn_token', 'ip2location_token'];
 
 
 // issue #3975: where a file:// feed may sit (directly in one of these) and the rsync a rsync feed is transferred with: pfb_filter() and
@@ -1665,15 +1667,11 @@ function pfb_collect_autorule_suffix(array $rules): array {
 	return ['found' => $found, 'suffix' => $suffix];
 }
 
-// Normalise an XMLRPC sync password for storage. The password is a secret
-// credential sent to the replication peer for authentication; it is never
-// rendered as raw HTML (the Sync form's Form_Input escapes the value attribute
-// for display via Form_Element). It is therefore stored VERBATIM — HTML-encoding
-// it on save corrupted any password containing & " ' < > (the escaped form was
-// sent to the peer, so authentication failed and repeated attempts tripped
-// sshguard). Storage is frozen as the literal secret; escaping is an output concern.
+// A password (a Sync target's, a blocklist provider's or a credential set's) to store: without the whitespace, control and invisible characters
+// around it (issue #6298). It is not HTML-escaped here: that broke the Sync login (issue #339). The caller refuses one inside it, and bytes
+// that are not UTF-8, which are returned as they are.
 function pfb_sync_filter_password(string $value): string {
-	return $value;
+	return preg_replace('/^[\p{Z}\p{Cc}\p{Cf}]+|[\p{Z}\p{Cc}\p{Cf}]+$/Du', '', $value) ?? $value;
 }
 
 // Pure allow-list membership test for a MIME-type string. Encapsulates the
@@ -1958,7 +1956,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			$input = trim($input, " \t\n\r\x0B\f\x1C..\x1F");
 		}
 		if (preg_match("/[\p{Cc}\x{FEFF}]+/u", $input) !== 0) {
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($input) . " ]", 6);
+			$shown = in_array($reference, PFB_FILTER_CREDENTIALS, TRUE) ? '[redacted]' : htmlspecialchars($input);
+			pfb_logger("{$header} Control characters found [ {$shown} ]", 6);
 			if (is_array($reject_detail)) {
 				$reject_detail = array('mime_raw' => 'control-characters', 'mime' => '', 'retval' => -1);
 			}
@@ -2235,10 +2234,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	if (!empty($input) && empty($result) &&
 	    !in_array($type, array(PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
 
-		// Exceptions: parsed feed-line volume, plus write-only credentials whose rejected
-		// values must never be logged: top1m_token (ADR-59), maxmind_key (#924),
-		// asn_token (#2922) and ip2location_token (#291).
-		if (in_array($reference, array('DNSBL_Download', 'top1m_token', 'maxmind_key', 'asn_token', 'ip2location_token'))) {
+		// Exceptions: parsed feed-line volume, plus credentials
+		if (in_array($reference, array('DNSBL_Download', ...PFB_FILTER_CREDENTIALS))) {
 			//
 		} else {
 			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($input) . " ]", 6);

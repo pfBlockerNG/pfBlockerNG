@@ -959,6 +959,24 @@ final class FeedPagesTest extends TestCase
 				$this->assertSame([], pfb_category_settings_save($post($password)));
 				$this->assertSame('a&amp;b&lt;c', array_column(self::categories()['item'], 'password', 'xml')['login']);
 			}
+			// Issue #6298: what surrounds a password is stripped, and one with a control character inside is refused and not logged.
+			foreach (["n3w\t", "\u{A0}n3w \r\n", "\0n3w\x7F\u{200B}"] as $password) {
+				$this->assertSame([], pfb_category_settings_save($post('old')));
+				$this->assertSame([], pfb_category_settings_save($post($password)));
+				$this->assertSame('n3w', array_column(self::categories()['item'], 'password', 'xml')['login']);
+			}
+			foreach (['0', ' 0 '] as $password) {	// falsy, but a password
+				$this->assertSame([], pfb_category_settings_save($post($password)));
+				$this->assertSame('0', array_column(self::categories()['item'], 'password', 'xml')['login']);
+			}
+			$this->assertSame([], pfb_category_settings_save($post('n3w')));
+			$GLOBALS['pfb']['errlog'] = "{$this->dir}/refused.log";
+			foreach (["SEC\tRET", "SEC\u{200B}RET", "SEC\xffRET"] as $password) {
+				$this->assertSame(['The password for Login contains a control character, such as a tab, or another character that cannot be shown.'], pfb_category_settings_save($post($password)));
+				$this->assertSame('n3w', array_column(self::categories()['item'], 'password', 'xml')['login']);
+			}
+			$this->assertFileDoesNotExist("{$this->dir}/refused.log");
+			$this->assertSame(['The two passwords for Login are not the same.'], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
 		} finally {
 			unlink($file);
 		}
