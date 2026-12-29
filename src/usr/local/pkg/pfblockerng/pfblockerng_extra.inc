@@ -6101,7 +6101,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
 	pfb_list_scripts_import($core_call);
 	pfb_feeds_catalog_notice($core_call);
-	pfb_country_data_notice($core_call);
+	pfb_text_english(static fn() => pfb_country_data_notice($core_call));	// its text goes to the log too, and is told again when it changes
 
 	$dbdir = $pfb['outpostdir'];
 	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).

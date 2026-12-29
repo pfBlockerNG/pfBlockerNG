@@ -130,6 +130,7 @@ final class InterfaceTextsTest extends TestCase
 		$found = [];
 		foreach (self::CONVERTED as $page) {
 			$source = (string) file_get_contents(self::SRC . "/usr/local/www/pfblockerng/pfblockerng_{$page}.php");
+			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*[A-Z][a-z]+.*/', $source, $matches);
 			foreach (token_get_all($source) as $token) {
 				if (is_array($token) && in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], TRUE)
