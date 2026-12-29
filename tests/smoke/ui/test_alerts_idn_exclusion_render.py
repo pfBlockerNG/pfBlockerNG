@@ -8,15 +8,15 @@ DNSBL page since PR #1781/#1731) keyed the map by its Unicode label -- while
 the ``dnsbl.log`` evaluated-domain field it is compared against always carries
 the punycode wire form. The row never matched: instead of the
 ``delete_exclusion`` control (the "this block is YOUR exclusion" affordance),
-the page offered the duplicate-creating ``add`` control.
+the page offered to add the exclusion a second time.
 
 Scenario (self-encapsulated: config node + log both restored in teardown):
   Given a Unicode domain seeded raw in the ``tld_wildcard_exclusion`` config node
-  And   a dnsbl.log row TLD-blocking its punycode form (``DNSBL_TLD`` mode)
+  And   a dnsbl.log row TLD-blocking its punycode form (``TLD`` mode, Wildcard Blocking)
   When  GET the Alerts page
   Then  the Tier-A render oracle passes
   And   the row renders the ``delete_exclusion|<punycode>`` control
-  And   never the duplicate-add ``DNSBLWT|add|<punycode>`` control.
+  And   the "+" never offers the TLD Exclusion List again: its id does not end in the blocking mode.
 
 The domain is a fixed inert literal (log-content rendering only -- no DNS
 resolution ever happens, same carve-out ``test_alerts_stat_render.py`` uses);
@@ -55,7 +55,7 @@ FIXED_TS = "2030-01-15 09:00:05"
 
 # dnsbl.log CSV shape (see test_alerts_render_verify._dnsbl_line):
 # l_type,ts,domain,src_ip,agent,block_mode,group,final_domain,feed,dup,qtype
-_LOG_LINE = f"DNSBL-python,{FIXED_TS},sub.{PUNY_DOM},127.0.0.1,Python,DNSBL_TLD,RV1782Group,{PUNY_DOM},RV1782Feed,+,A\n"
+_LOG_LINE = f"DNSBL-python,{FIXED_TS},sub.{PUNY_DOM},127.0.0.1,Python,TLD,RV1782Group,{PUNY_DOM},RV1782Feed,+,A\n"
 
 
 @pytest.fixture
@@ -147,15 +147,15 @@ def test_idn_tld_exclusion_row_renders_delete_not_duplicate_add(
 
     body = resp.text
     assert f"sub.{PUNY_DOM}" in body, (
-        f"the seeded DNSBL_TLD log row (sub.{PUNY_DOM}) did not render at all -- fixture broken, not a #1782 signal"
+        f"the seeded log row (sub.{PUNY_DOM}) did not render at all -- fixture broken, not a #1782 signal"
     )
     assert f"delete_exclusion|{PUNY_DOM}" in body, (
         "the IDN TLD-exclusion row was NOT recognised for its punycode evaluated domain "
         "(no delete_exclusion control) -- the Alerts customlist decode is missing $idn=TRUE (issue #1782)"
     )
-    assert f"DNSBLWT|add|{PUNY_DOM}" not in body, (
-        "the Alerts page offered the duplicate-creating add-exclusion control for a domain "
-        "that already HAS an exclusion row (issue #1782)"
+    assert f"DNSBLWT|add|{PUNY_DOM}|RV1782Feed" in body, "the row has no '+' for the whitelist"
+    assert f"DNSBLWT|add|{PUNY_DOM}|RV1782Feed|TLD" not in body, (
+        "the Alerts page offered the TLD Exclusion List for a domain that already HAS an exclusion row (issue #1782)"
     )
 
     guard.assert_no_growth()
