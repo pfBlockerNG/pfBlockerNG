@@ -18,7 +18,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'feed_edit', 'feeds', 'ip'];
+	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'hooks', 'ip'];
 
 	private mixed $priorConfig;
 	private string $dir;

@@ -4960,11 +4960,7 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
 		}
 		$warnings[] = [
 			'line' => $offset + 1,
-			'message' => sprintf(
-				'description is %d characters; keep it to %d or fewer — the Alerts tab shows it',
-				strlen($description),
-				PFB_REGEX_DESCRIPTION_MAX
-			),
+			'message' => pfb_text('lint.description', ['length' => (string) strlen($description), 'max' => (string) PFB_REGEX_DESCRIPTION_MAX]),
 			'severity' => 'warning',
 		];
 	}
@@ -9695,8 +9691,8 @@ function pfb_edit_hooks_warning(): array
 {
 	return [
 		'style' => 'danger',
-		'title' => gettext('Advanced Users Only'),
-		'message' => gettext('The capabilities offered here can be dangerous. No support is available. Of the scripts selected and enabled on <strong>Hooks</strong>, shell and Python scripts run <strong>as root</strong> during updates, and Starlark ones as the <code>_pfblockerng</code> account. Saving a script here does not enable it. Edit only scripts you trust.'),
+		'title' => pfb_text_html('hooks.warning.title'),
+		'message' => pfb_text_html('hooks.edit.warning'),
 	];
 }
 
@@ -9875,7 +9871,7 @@ function pfb_lint_sh_diagnostics(string $content, string $sh = '/bin/sh', string
 		return [];
 	}
 	if ($sh === '' || !is_executable($sh) || $timeout_bin === '' || !is_executable($timeout_bin)) {
-		return [['line' => 1, 'message' => 'sh syntax checker unavailable', 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.unavailable', ['program' => 'sh']), 'severity' => 'warning']];
 	}
 	$command = array($timeout_bin, '-s', 'TERM', '-k', '1', '5', $sh, '-n', '/dev/stdin');
 	$result = pfb_lint_probe_run($command, $content);
@@ -9886,13 +9882,13 @@ function pfb_lint_sh_diagnostics(string $content, string $sh = '/bin/sh', string
 		if (!pfb_is_blank($result['stderr'])) {
 			return pfb_lint_parse_sh_stderr($result['stderr']);
 		}
-		return [['line' => 1, 'message' => 'sh syntax checker launch failed: ' . $result['failure'], 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.failed', ['program' => 'sh', 'reason' => $result['failure']]), 'severity' => 'warning']];
 	}
 	if ($result['exit'] === 0) {
 		return [];
 	}
 	if (pfb_is_blank($result['stderr'])) {
-		return [['line' => 1, 'message' => "sh syntax checker exited {$result['exit']} with no diagnostic", 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.exited', ['program' => 'sh', 'status' => (string) $result['exit']]), 'severity' => 'warning']];
 	}
 	return pfb_lint_parse_sh_stderr($result['stderr']);
 }
@@ -9908,7 +9904,7 @@ function pfb_lint_py_diagnostics(string $content, string $python, string $timeou
 		return [];
 	}
 	if ($python === '' || !is_executable($python) || $timeout_bin === '' || !is_executable($timeout_bin)) {
-		return [['line' => 1, 'message' => 'python syntax checker unavailable', 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.unavailable', ['program' => 'python']), 'severity' => 'warning']];
 	}
 	$probe = <<<'PYTHON'
 import sys
@@ -9928,7 +9924,7 @@ PYTHON;
 		if (!pfb_is_blank($result['stderr'])) {
 			return pfb_lint_parse_py_stderr($result['stderr']);
 		}
-		return [['line' => 1, 'message' => 'python syntax checker launch failed: ' . $result['failure'], 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.failed', ['program' => 'python', 'reason' => $result['failure']]), 'severity' => 'warning']];
 	}
 	if ($result['exit'] === 0) {
 		return [];
@@ -9936,7 +9932,7 @@ PYTHON;
 	if ($result['exit'] === 1 && !pfb_is_blank($result['stderr'])) {
 		return pfb_lint_parse_py_stderr($result['stderr']);
 	}
-	return [['line' => 1, 'message' => "python syntax checker exited {$result['exit']} with no diagnostic", 'severity' => 'warning']];
+	return [['line' => 1, 'message' => pfb_text('lint.exited', ['program' => 'python', 'status' => (string) $result['exit']]), 'severity' => 'warning']];
 }
 
 /*

@@ -50,7 +50,7 @@ final class HookCredentialSetsTest extends TestCase
 			eval('function pfb_hook_credentials_persist_region(array $rowhelper_exist): array { $hooks = array();' . $m[1] . ' return $hooks; }');
 		}
 		if (!function_exists('PfbHookRowForm\\row')) {
-			$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_hooks.php', "\t\$group = new Form_Group('Hook #", "\t\$rowcounter++;");
+			$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_hooks.php', "\t\$group = new Form_Group(pfb_text('hooks.entry'", "\t\$rowcounter++;");
 			// The row's form classes, in a namespace of their own: an input keeps its width, refuses one that pfSense's would, and takes every other setter.
 			eval('namespace PfbHookRowForm; use PfbToggle;
 				class Form_Input { public ?int $width = NULL;

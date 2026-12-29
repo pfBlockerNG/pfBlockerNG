@@ -156,11 +156,10 @@ print_callout(
 $form = new Form(FALSE);
 
 // --- Picker: existing hook scripts, grouped by Pre/Post -------------------------
-$section = new Form_Section('Load an Existing Hook Script');
+$section = new Form_Section(pfb_text('hooks.edit.section.load'));
 $section->addInput(new Form_StaticText(
-	'About',
-	'<small>' . gettext('Use the pencil to load a script into the editor, or the trash can to delete it. ' .
-		'Only files already in the hook-script folder are listed, as on <strong>Hooks</strong>.') . '</small>'
+	pfb_text('hooks.about.label'),
+	'<small>' . pfb_text_html('hooks.edit.load') . '</small>'
 ));
 
 // issue #1871: one table per Pre/Post instead of a run of inline links, matching the
@@ -168,7 +167,7 @@ $section->addInput(new Form_StaticText(
 // The name is a plain cell and the actions are explicit buttons, so "load" is no longer
 // hidden behind clicking the name -- and there is somewhere for delete to live, which the
 // page previously had no way to offer at all.
-$pfb_eh_when_labels = array('pre' => gettext('Pre'), 'post' => gettext('Post'));
+$pfb_eh_when_labels = array('pre' => pfb_text('hooks.when.pre'), 'post' => pfb_text('hooks.when.post'));
 foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 	// pfb_hook_scripts() is the SAME allow-list function the Hooks tab picker, the
 	// delete handler and the runner use -- basenames only, never a path.
@@ -180,7 +179,7 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 			http_build_query(array('when' => $pfb_eh_when_key, 'script' => $pfb_eh_script_name));
 		$pfb_eh_is_active = ($pfb_eh_sel_when === $pfb_eh_when_key && $pfb_eh_sel_script === $pfb_eh_script_name);
 		$pfb_eh_lang_label = match (pfb_hook_editor_lang_for($pfb_eh_script_name, 'sh')) {
-			'star' => gettext('Starlark'), 'py' => gettext('Python'), default => gettext('Shell'),
+			'star' => pfb_text('hooks.language.star'), 'py' => 'Python', default => pfb_text('hooks.language.shell'),
 		};
 
 		// filemtime() is read through the allow-list-resolved path, never a composed
@@ -195,26 +194,26 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 			. '<td>' . htmlspecialchars($pfb_eh_lang_label) . '</td>'
 			. '<td>' . htmlspecialchars($pfb_eh_mtime_label) . '</td>'
 			. '<td>'
-			. '<a href="' . htmlspecialchars($pfb_eh_href) . '" title="' . gettext('Load this script into the editor') . '">'
+			. '<a href="' . htmlspecialchars($pfb_eh_href) . '" title="' . pfb_text_html('hooks.edit.load.title') . '">'
 			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>'
 			. '&emsp;'
 			. '<button type="button" class="btn btn-link btn-xs no-confirm"'
-			. ' title="' . gettext('Delete this hook script') . '" aria-label="' . gettext('Delete this hook script') . '"'
+			. ' title="' . pfb_text_html('hooks.edit.delete.title') . '" aria-label="' . pfb_text_html('hooks.edit.delete.title') . '"'
 			. ' onclick="pfb_eh_delete_hook(\'' . htmlspecialchars($pfb_eh_when_key, ENT_QUOTES) . '\', \''
 			. htmlspecialchars(addslashes($pfb_eh_script_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button>'
 			. '</td></tr>';
 	}
 	if ($pfb_eh_rows === '') {
-		$pfb_eh_rows = '<tr><td colspan="4"><em>' . gettext('(none yet)') . '</em></td></tr>';
+		$pfb_eh_rows = '<tr><td colspan="4"><em>' . pfb_text_html('hooks.edit.none') . '</em></td></tr>';
 	}
 
 	$pfb_eh_table = '<table class="table table-striped table-hover table-condensed"'
 		. ' data-pfb-hook-table="' . htmlspecialchars($pfb_eh_when_key, ENT_QUOTES) . '">'
 		. '<thead><tr>'
-		. '<th>' . gettext('Script') . '</th>'
-		. '<th>' . gettext('Language') . '</th>'
-		. '<th>' . gettext('Modified') . '</th>'
-		. '<th>' . gettext('Actions') . '</th>'
+		. '<th>' . pfb_text_html('hooks.script.label') . '</th>'
+		. '<th>' . pfb_text_html('hooks.language.label') . '</th>'
+		. '<th>' . pfb_text_html('hooks.edit.modified') . '</th>'
+		. '<th>' . pfb_text_html('common.actions') . '</th>'
 		. '</tr></thead><tbody>' . $pfb_eh_rows . '</tbody></table>';
 
 	$section->addInput(new Form_StaticText($pfb_eh_when_label, $pfb_eh_table));
@@ -228,24 +227,23 @@ $form->addGlobal(new Form_Input('pfb_eh_del_script', 'pfb_eh_del_script', 'hidde
 $form->addGlobal(new Form_Input('pfb_eh_delete', 'pfb_eh_delete', 'hidden', ''));
 
 // --- Create a new hook script ----------------------------------------------------
-$section = new Form_Section('Create a New Hook Script');
+$section = new Form_Section(pfb_text('hooks.edit.section.create'));
 $section->addInput(new Form_StaticText(
-	'About',
-	'<small>' . gettext('The server composes the filename as <code>hook_&lt;when&gt;_&lt;name&gt;.&lt;ext&gt;</code> ' .
-		'-- you never type a path or a full filename. Creation is rejected if that exact file already exists.') . '</small>'
+	pfb_text('hooks.about.label'),
+	'<small>' . pfb_text_html('hooks.edit.create') . '</small>'
 ));
 
 // The typed create-When echo (failed create) wins over the loaded script's own
 // when; a fresh render follows the loaded script, defaulting to 'post'.
 $pfb_eh_new_when_val = ($pfb_eh_new_when_echo === 'pre' || $pfb_eh_new_when_echo === 'post') ? $pfb_eh_new_when_echo
 	: (($pfb_eh_sel_when === 'pre' || $pfb_eh_sel_when === 'post') ? $pfb_eh_sel_when : 'post');
-$group = new Form_Group('New Hook');
+$group = new Form_Group(pfb_text('hooks.edit.new'));
 $group->add(new Form_Select(
 	'pfb_eh_new_when',
 	NULL,
 	$pfb_eh_new_when_val,
 	$pfb_eh_when_labels
-))->setHelp('When')->setWidth(2);
+))->setHelp(pfb_text('hooks.when.label'))->setWidth(2);
 $group->add(new Form_Input(
 	'pfb_eh_new_core',
 	NULL,
@@ -255,13 +253,13 @@ $group->add(new Form_Input(
 	// level would double-escape it.
 	pfb_edit_hooks_form_value($pfb_eh_new_core_val),
 	array('placeholder' => 'name_core')
-))->setHelp('Name (letters, digits, underscore only)')->setWidth(4);
+))->setHelp(pfb_text('hooks.edit.name'))->setWidth(4);
 $group->add(new Form_Select(
 	'pfb_eh_new_lang',
 	NULL,
 	$pfb_eh_new_lang_val,
 	pfb_edit_hooks_languages()
-))->setHelp('Language')->setWidth(2);
+))->setHelp(pfb_text('hooks.language.label'))->setWidth(2);
 $section->add($group);
 
 // Named pfb_eh_create directly: a clicked
@@ -270,7 +268,7 @@ $section->add($group);
 // click-handler JS is needed to make this submit as the create action.
 $pfb_eh_create_btn = new Form_Button(
 	pfb_edit_hooks_submit_field('create'),
-	gettext('Create'),
+	pfb_text('hooks.edit.create.button'),
 	NULL,
 	'fa-solid fa-plus'
 );
@@ -287,12 +285,12 @@ $form->add($section);
 // the stable seam that slice targets. The 'When'/'Script' hidden fields identify which
 // on-disk file Save writes to; they are ALWAYS re-validated server-side
 // (pfb_hook_script_valid()) regardless of what a crafted POST claims.
-$section = new Form_Section('Editor');
+$section = new Form_Section(pfb_text('hooks.edit.section.editor'));
 $pfb_eh_loaded_label = ($pfb_eh_sel_script !== '')
-	? sprintf(gettext('Editing <code>%1$s</code> (<strong>%2$s</strong>)'), htmlspecialchars($pfb_eh_sel_script),
-		htmlspecialchars($pfb_eh_when_labels[$pfb_eh_sel_when] ?? $pfb_eh_sel_when))
-	: gettext('Load an existing script above, or create a new one, to start editing.');
-$section->addInput(new Form_StaticText('Now editing', $pfb_eh_loaded_label));
+	? pfb_text_html('hooks.edit.editing', array('script' => $pfb_eh_sel_script,
+		'group' => $pfb_eh_when_labels[$pfb_eh_sel_when] ?? $pfb_eh_sel_when))
+	: pfb_text_html('hooks.edit.editing.none');
+$section->addInput(new Form_StaticText(pfb_text('hooks.edit.editing.label'), $pfb_eh_loaded_label));
 
 // RAW values: Form_Element/Form_Input already HTML-escape every attribute at
 // render -- escaping them again at the
@@ -321,16 +319,14 @@ $pfb_eh_textarea->removeClass('form-control')
 	->setAttribute('wrap', 'off')
 	->setAttribute('spellcheck', 'false')
 	->setAttribute('style', 'width: 100%; font-family: monospace;')
-	->setHelp(gettext('Saved as typed, except line endings are normalized to LF, trailing whitespace is ' .
-		'stripped from each line, and control characters other than tab are removed -- write a literal ' .
-		'control byte as an escape (e.g. <code>\\033</code>) instead.'));
+	->setHelp(pfb_text_html('hooks.edit.content.help'));
 $section->addInput($pfb_eh_textarea);
 
 // Named pfb_eh_save directly -- same native-submit reasoning as the Create button
 // above.
 $pfb_eh_save_btn = new Form_Button(
 	pfb_edit_hooks_submit_field('save'),
-	gettext('Save'),
+	pfb_text('common.save'),
 	NULL,
 	'fa-solid fa-floppy-disk'
 );
@@ -352,7 +348,7 @@ print($form);
 // submit below, and the server re-validates the name against the shared allow-list
 // regardless of what these fields carry.
 function pfb_eh_delete_hook(when, script) {
-	if (!confirm('Delete hook script "' + script + '"? This cannot be undone.')) {
+	if (!confirm(<?=json_encode(pfb_text('hooks.edit.delete.confirm', array('script' => '{script}')), JSON_HEX_TAG | JSON_HEX_AMP)?>.replaceAll('{script}', () => script))) {
 		return;
 	}
 	$('#pfb_eh_del_when').val(when);
