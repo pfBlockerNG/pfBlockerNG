@@ -971,6 +971,7 @@ final class FeedPagesTest extends TestCase
 				$this->assertSame('n3w', array_column(self::categories()['item'], 'password', 'xml')['login']);
 			}
 			$this->assertFileDoesNotExist("{$this->dir}/refused.log");
+			$this->assertSame(['The two passwords for Login are not the same.'], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
 		} finally {
 			unlink($file);
 		}
