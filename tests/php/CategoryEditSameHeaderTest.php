@@ -100,6 +100,17 @@ final class CategoryEditSameHeaderTest extends TestCase
 		$this->assertStringContainsString("group '{$other}'", $errors[0]);
 	}
 
+	/** @param list<string> $errors */
+	private function assertOneGroup(array $errors, string $header, string $name): void
+	{
+		$this->assertCount(1, $errors, implode(' | ', $errors));
+		$this->assertStringContainsString("Header '{$header}'", $errors[0]);
+		$this->assertStringContainsString("group '{$name}'", $errors[0]);
+		$this->assertStringContainsString('same files', $errors[0]);
+		$this->assertStringContainsString('more than one source', $errors[0]);
+		$this->assertStringContainsString('same URL and Format', $errors[0]);
+	}
+
 	public function testDnsblRefusesTheSameHeaderWithADifferentUrl(): void
 	{
 		$stored = [self::group('Ads', 'unbound', [self::source('Trackers', 'https://a.example/list')])];
@@ -233,5 +244,121 @@ final class CategoryEditSameHeaderTest extends TestCase
 		unset($row['format']);
 		$this->assertSame([], $this->saveErrors([self::group('Ads', 'unbound', [$row])], 1, 'Other', 'unbound',
 			[self::source('Trackers', $url)]), 'no format is auto');
+	}
+
+	/**
+	 * Issue #6283: two enabled rows of one group, same Header, different URLs.
+	 */
+	public function testDnsblRefusesTheSameHeaderOnTwoRows(): void
+	{
+		$rows = [self::source('Trackers', 'https://a.example/list'), self::source('Trackers', 'https://b.example/list')];
+		$this->assertSame([], $this->saveErrors([], 0, 'Ads', 'unbound', [
+			self::source('Trackers', 'https://a.example/list'),
+			self::source('Otherlist', 'https://b.example/list'),
+		]), 'before: two rows with different Headers are saved');
+
+		$this->assertOneGroup($this->saveErrors([], 0, 'Ads', 'unbound', $rows), 'Trackers', 'Ads');
+	}
+
+	/** Issue #6283: one message for a Header, however many rows have it, and one for each Header. */
+	public function testEachSharedHeaderOfAGroupIsNamedOnce(): void
+	{
+		$three = [self::source('Trackers', 'https://a.example/1'), self::source('Trackers', 'https://a.example/2'), self::source('Trackers', 'https://a.example/3')];
+		$this->assertOneGroup($this->saveErrors([], 0, 'Ads', 'unbound', $three), 'Trackers', 'Ads');
+
+		$two  = [self::source('Banners', 'https://a.example/4'), self::source('Banners', 'https://a.example/5')];
+		$both = $this->saveErrors([], 0, 'Ads', 'unbound', [...$three, ...$two]);
+		$this->assertCount(2, $both, implode(' | ', $both));
+
+		$stored = [self::group('Ads', 'unbound', $three)];
+		$this->assertOneGroup($this->saveErrors($stored, 0, 'Ads', 'unbound', [...$three, ...$two]), 'Banners', 'Ads');
+	}
+
+	/** Issue #6283: an IPv4 group is refused the same way. */
+	public function testIpRefusesTheSameHeaderOnTwoRows(): void
+	{
+		$errors = $this->saveErrors([], 0, 'Block', 'Deny_Both', [
+			self::source('BadNets', 'https://a.example/v4'),
+			self::source('BadNets', 'https://b.example/v4'),
+		], 'ipv4');
+
+		$this->assertOneGroup($errors, 'BadNets', 'Block');
+	}
+
+	/** Issue #6283: an IPv6 group is refused the same way. */
+	public function testIpv6RefusesTheSameHeaderOnTwoRows(): void
+	{
+		$errors = $this->saveErrors([], 0, 'Block', 'Deny_Both', [
+			self::source('BadNets', 'https://a.example/v6'),
+			self::source('BadNets', 'https://b.example/v6'),
+		], 'ipv6');
+
+		$this->assertOneGroup($errors, 'BadNets', 'Block');
+	}
+
+	/** Issue #6283: the same URL and Format on two rows is one source. */
+	public function testTwoRowsWithTheSameSourceAreSaved(): void
+	{
+		$this->assertSame([], $this->saveErrors([], 0, 'Ads', 'unbound', [
+			self::source('Trackers', 'https://a.example/list', 'auto'),
+			self::source('Trackers', 'https://a.example/list', 'auto'),
+		]));
+	}
+
+	/** Issue #6283: the same URL with a different Format is not one source. */
+	public function testTwoRowsWithADifferentFormatAreRefused(): void
+	{
+		$errors = $this->saveErrors([], 0, 'Ads', 'unbound', [
+			self::source('Trackers', 'https://a.example/list', 'auto'),
+			self::source('Trackers', 'https://a.example/list', 'rsync'),
+		]);
+
+		$this->assertOneGroup($errors, 'Trackers', 'Ads');
+	}
+
+	/** Issue #6283: a disabled row writes no file, same as a row in another group. */
+	public function testADisabledRowInTheSameGroupDoesNotShareTheFile(): void
+	{
+		$off = ['state' => 'Disabled'] + self::source('Trackers', 'https://b.example/list');
+
+		$this->assertSame([], $this->saveErrors([], 0, 'Ads', 'unbound', [
+			self::source('Trackers', 'https://a.example/list'),
+			$off,
+		]));
+	}
+
+	/** Issue #6283: a disabled group writes no file. */
+	public function testADisabledGroupDoesNotRefuseTwoRows(): void
+	{
+		$this->assertSame([], $this->saveErrors([], 0, 'Ads', 'Disabled', [
+			self::source('Trackers', 'https://a.example/list'),
+			self::source('Trackers', 'https://b.example/list'),
+		]));
+	}
+
+	/** Issue #6283: punctuation is stripped, so the two Headers are one file name. */
+	public function testAPunctuatedHeaderOnTwoRowsIsOneFile(): void
+	{
+		$errors = $this->saveErrors([], 0, 'Ads', 'unbound', [
+			self::source('Ad s', 'https://a.example/list'),
+			self::source('Ads', 'https://b.example/list'),
+		]);
+
+		$this->assertOneGroup($errors, 'Ads', 'Ads');
+	}
+
+	/**
+	 * Issue #6283: a configuration that already has the pair still saves,
+	 * and so does a group that has no part in it.
+	 */
+	public function testAStoredPairInOneGroupDoesNotStopASave(): void
+	{
+		$rows = [self::source('Trackers', 'https://a.example/list'), self::source('Trackers', 'https://b.example/list')];
+		$stored = [self::group('Ads', 'unbound', $rows)];
+
+		$this->assertSame([], $this->saveErrors($stored, 0, 'Ads', 'unbound', $rows), 'saving the group that already has the pair');
+		$this->assertSame([], $this->saveErrors($stored, 1, 'Other', 'unbound', [
+			self::source('Otherlist', 'https://c.example/list'),
+		]), 'a group that has no part in it');
 	}
 }

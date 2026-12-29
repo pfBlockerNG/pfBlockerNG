@@ -42,6 +42,34 @@ final class FeedRedirectTargetTest extends TestCase
 		$this->clearLocalNetworks();
 	}
 
+	/** Issue #5324: a hop is pinned to an address of a family that the cURL Interface has. */
+	public function testARedirectIsPinnedToAFamilyOfTheInterface(): void
+	{
+		$saved = [$GLOBALS['pfb_test_find_interface_ip'] ?? NULL, $GLOBALS['pfb_test_find_interface_ipv6'] ?? NULL];
+		$GLOBALS['pfb_test_resolve_map']['next.example.'] = [
+			['type' => 'A', 'data' => '203.0.113.5'],
+			['type' => 'AAAA', 'data' => '2001:db8:1::5'],
+		];
+		$GLOBALS['pfb_test_find_interface_ip']   = ['ovpnc1' => ''];
+		$GLOBALS['pfb_test_find_interface_ipv6'] = ['ovpnc1' => '2001:db8:8::2'];
+		try {
+			foreach (['' => '203.0.113.5', 'ovpnc1' => '2001:db8:1::5'] as $interface => $expected) {
+				$reason = $pinned = '';
+				$next = pfb_feed_redirect_target('https://next.example/list', 'https://feeds.example.com/list', $reason, $pinned, $interface);
+				$this->assertIsArray($next, $reason);
+				$this->assertSame($expected, $pinned, "interface '{$interface}'");
+			}
+		} finally {
+			foreach (['pfb_test_find_interface_ip', 'pfb_test_find_interface_ipv6'] as $i => $name) {
+				if ($saved[$i] === NULL) {
+					unset($GLOBALS[$name]);
+				} else {
+					$GLOBALS[$name] = $saved[$i];
+				}
+			}
+		}
+	}
+
 	/** Drive the helper, returning [result, reason, pinned]. */
 	private function redirect(string $location, string $current): array
 	{

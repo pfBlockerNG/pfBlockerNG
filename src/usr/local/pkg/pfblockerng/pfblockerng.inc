@@ -23448,6 +23448,7 @@ function pfb_cidr_public_part(string $addr, int $bits): ?array {
 			'0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.2.0/24',
 			'192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
 			'::/128', '::1/128', '::ffff:0:0/96', '64:ff9b::/96', '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+			'100::/64', 'fec0::/10', '3fff::/20', '5f00::/16', '::/96', '2001:2::/48', '2001:10::/28',
 		] as $block) {
 			[$block_ip, $len] = explode('/', $block);
 			$block_addr = inet_pton($block_ip);
@@ -23471,6 +23472,13 @@ function pfb_cidr_public_part(string $addr, int $bits): ?array {
 			}
 			if (str_starts_with($block, $piece)) {
 				array_push($todo, "{$piece}1", "{$piece}0");
+				continue 2;
+			}
+		}
+		// A piece inside a reserved block is not public. A block wider than this
+		// row is not among the narrower blocks split above (issue #5343).
+		foreach ($blocks[$size] as $block) {
+			if (str_starts_with($piece, $block)) {
 				continue 2;
 			}
 		}
@@ -23614,7 +23622,10 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
  * (RFC 3849), multicast, and the NAT64 prefix (RFC 6052), which PHP's filter
  * flags leave routable (issue #760) — explicit prefix checks so behaviour is
  * independent of PHP's patch level (RFC 6890 moved 2001:db8::/32 between
- * filter sets in 8.3.16/8.4.3). $pfbcidr: per-category Advanced "Suppression
+ * filter sets in 8.3.16/8.4.3). Also drops discard-only (100::/64), deprecated
+ * site-local (fec0::/10), documentation (3fff::/20), SRv6 (5f00::/16),
+ * IPv4-compatible (::/96), benchmarking (2001:2::/48) and deprecated ORCHID
+ * (2001:10::/28) (issue #5343). $pfbcidr: per-category Advanced "Suppression
  * CIDR Limit" floor (issue #760 §3). The returned address is the canonical
  * inet_ntop() form (issue #1084): textual variants of one address (case,
  * zero-run, leading zeros) collapse to one string, and an unparseable address
@@ -23690,17 +23701,23 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 		// 2600:1f18:1::10.20.30.40 was dropped while its hex spelling was kept,
 		// and inet_ntop() itself writes ::102:304 as ::1.2.3.4 (#5334).
 		$s_groups = implode(':', str_split(bin2hex($bin), 4));
-		if (!filter_var($s_groups, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ||
-		    !filter_var($s_groups, FILTER_CALLBACK, array('options' => 'FILTER_FLAG_NO_LOOPBACK_RANGE'))) {
+		if (!filter_var($s_groups, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
 			return ['address' => NULL, 'messages' => $messages];
 		}
 
-		// The filter flags above keep documentation (2001:db8::/32), multicast
-		// (ff00::/8) and the NAT64 well-known prefix (64:ff9b::/96) routable;
-		// explicit prefix checks close that gap (issue #760).
+		// The filter flags above keep these prefixes routable. Suppression drops
+		// each one: it is not a peer on the internet (issues #760, #5343).
+		// 6to4, Teredo and the other globally reachable assignments are not here.
 		if (substr($bin, 0, 4) === "\x20\x01\x0d\xb8" ||					// 2001:db8::/32 documentation
 			substr($bin, 0, 1) === "\xff" ||								// ff00::/8 multicast
-			substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\x00", 8)	// 64:ff9b::/96 NAT64
+			substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\x00", 8) ||	// 64:ff9b::/96 NAT64
+			substr($bin, 0, 8) === "\x01\x00\x00\x00\x00\x00\x00\x00" ||			// 100::/64 discard-only
+			(ord($bin[0]) === 0xfe && (ord($bin[1]) & 0xc0) === 0xc0) ||			// fec0::/10 site-local
+			(substr($bin, 0, 2) === "\x3f\xff" && (ord($bin[2]) & 0xf0) === 0) ||	// 3fff::/20 documentation
+			substr($bin, 0, 2) === "\x5f\x00" ||						// 5f00::/16 SRv6 SIDs
+			substr($bin, 0, 12) === str_repeat("\x00", 12) ||				// ::/96 IPv4-compatible
+			substr($bin, 0, 6) === "\x20\x01\x00\x02\x00\x00" ||				// 2001:2::/48 benchmarking
+			(substr($bin, 0, 3) === "\x20\x01\x00" && (ord($bin[3]) & 0xf0) === 0x10)	// 2001:10::/28 ORCHID
 		) {
 			return ['address' => NULL, 'messages' => $messages];
 		}
@@ -23747,13 +23764,6 @@ function pfb_ip_exact_entry_pattern($entry): ?string {
 	}
 
 	return '^' . str_replace('.', '\.', $entry) . '$';
-}
-
-
-// Function to check for loopback addresses (IPv4 range: 127.0.0.0/8, excluding IPv6)
-function FILTER_FLAG_NO_LOOPBACK_RANGE($value) {
-	// http://www.php.net/manual/en/filter.filters.flags.php
-	return filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? $value : (((ip2long($value) & 0xff000000) == 0x7f000000) ? FALSE : $value);
 }
 
 
@@ -25537,7 +25547,9 @@ function pfb_feed_self_pin(string $host): string {
 // rejected. An unlisted address on a network behind this firewall is rejected the same way;
 // an IPv4-mapped IPv6 spelling is judged as its IPv4 address. That refusal is waived when
 // another address of the name is allowlisted: $pinned is then the first allowlisted address.
-// Otherwise, on success, $pinned is the first address (the fetch cannot rebind to another).
+// Otherwise, on success, $pinned is the first address, or when $srcint is a cURL Interface the
+// first whose family that interface has (issue #5324). A waived local address pins an allowlisted
+// address the same way. The fetch cannot rebind to another.
 // $reason carries a neutral skip reason on rejection. Allowlist coverage is an exact IP or
 // CIDR (General settings 'internal-address exemptions'). An address checked here comes from
 // DNS or a redirect. A self-hosted URL the operator wrote is admitted earlier, by PFB_FILTER_URL.
@@ -25647,7 +25659,7 @@ function pfb_feed_refused_reason(string $address): string {
 }
 
 
-function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
+function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '', string $srcint = '') {
 
 	$reason = '';
 	$pinned = '';
@@ -25676,7 +25688,12 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 
 	$allowlist       = pfb_feed_internal_allowlist();
 	$allowlisted_pin = '';
+	$allowlisted_fit = '';
 	$unlisted_local  = '';
+	$pinned_fit      = '';
+	// Look the interface up once. An empty interface keeps today's first-address pin.
+	$have_v4         = $srcint !== '' && pfb_interface_address($srcint, 'IPv4') !== '';
+	$have_v6         = $srcint !== '' && pfb_interface_address($srcint, 'IPv6') !== '';
 
 	// Local-network refusal waits until every address is seen, so one allowlisted address can pin.
 	foreach ($candidates as $candidate) {
@@ -25686,15 +25703,22 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 			$reason = pfb_feed_refused_reason($candidate);
 			return FALSE;
 		}
+		$fits = $srcint !== '' && (is_ipaddrv6($candidate) ? $have_v6 : $have_v4);
 		if ($allowlisted) {
 			if ($allowlisted_pin === '') {
 				$allowlisted_pin = $candidate;
+			}
+			if ($allowlisted_fit === '' && $fits) {
+				$allowlisted_fit = $candidate;
 			}
 		} elseif ($unlisted_local === '' && pfb_ip_in_allowlist($unwrapped, pfb_feed_local_networks())) {
 			$unlisted_local = $candidate;
 		}
 		if ($pinned === '') {
 			$pinned = $candidate;
+		}
+		if ($pinned_fit === '' && $fits) {
+			$pinned_fit = $candidate;
 		}
 	}
 
@@ -25704,7 +25728,10 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 			$pinned = '';
 			return FALSE;
 		}
-		$pinned = $allowlisted_pin;
+		// The waiver still pins an allowlisted address, the first the interface can use.
+		$pinned = $allowlisted_fit !== '' ? $allowlisted_fit : $allowlisted_pin;
+	} elseif ($pinned_fit !== '') {
+		$pinned = $pinned_fit;
 	}
 
 	return TRUE;
@@ -25755,7 +25782,7 @@ function pfb_log_feed_host_reject($list_url, $header, $logtype) {
 // <scheme>, 'port' => <int port>) and $pinned receives the vetted IP the caller
 // re-pins the connection to. The curl mechanics stay in pfb_download(); this
 // holds only the per-hop decision so it is unit-testable off-appliance.
-function pfb_feed_redirect_target($location, $current_url, &$reason, &$pinned) {
+function pfb_feed_redirect_target($location, $current_url, &$reason, &$pinned, string $srcint = '') {
 
 	$reason = '';
 	$pinned = '';
@@ -25781,7 +25808,7 @@ function pfb_feed_redirect_target($location, $current_url, &$reason, &$pinned) {
 		return FALSE;
 	}
 
-	if (!pfb_feed_host_allowed($host, $reason, $pinned, $ascii_host)) {
+	if (!pfb_feed_host_allowed($host, $reason, $pinned, $ascii_host, $srcint)) {
 		// $reason already carries the neutral guard reason.
 		return FALSE;
 	}
@@ -25942,21 +25969,48 @@ function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budg
 }
 
 
-// Issue #5304: the address an rsync feed connects from when its group has a cURL Interface ($srcint, a
-// real interface): the interface's primary address of the feed host's family. An address literal (the
-// pinned one when the feed-host guard is on) fixes the family; a host name takes the family of its first
-// address, as the guard pins, else IPv4. rsync skips the host's addresses of the other family. $family
-// receives 'IPv4' or 'IPv6'. Returns '' when the interface has no usable address of that family.
-function pfb_rsync_source_address(string $srcint, string $host, string &$family = ''): string {
-	$first  = is_ipaddr($host) ? $host : (string) (pfb_feed_host_addresses($host, $host)[0] ?? '');
-	$family = is_ipaddrv6($first) ? 'IPv6' : 'IPv4';
-
+// A usable address of one family on a real interface, or ''. 0.0.0.0 and :: would bind
+// the wildcard and leave by the default route (issue #5304).
+function pfb_interface_address(string $srcint, string $family): string {
 	$address = (string) ($family === 'IPv4' ? find_interface_ip($srcint) : find_interface_ipv6($srcint));
-	// The unspecified address would bind the wildcard and leave by the default route.
 	if (!is_ipaddr($address) || in_array($address, ['0.0.0.0', '::'], TRUE)) {
 		return '';
 	}
 	return $address;
+}
+
+
+// Issue #5304 / #5324: rsync's source address on the group's cURL Interface. A literal fixes the family.
+// A host name uses the first address whose family the interface has; with none, $family is the first
+// address's family (else IPv4) and the result is ''. $family receives 'IPv4' or 'IPv6'.
+function pfb_rsync_source_address(string $srcint, string $host, string &$family = ''): string {
+	if (is_ipaddr($host)) {
+		$family = is_ipaddrv6($host) ? 'IPv6' : 'IPv4';
+		return pfb_interface_address($srcint, $family);
+	}
+
+	$candidates = pfb_feed_host_addresses($host, $host) ?? [];
+	$have_v4    = pfb_interface_address($srcint, 'IPv4');
+	$have_v6    = pfb_interface_address($srcint, 'IPv6');
+	$first      = '';
+	foreach ($candidates as $candidate) {
+		if (!is_string($candidate) || !is_ipaddr($candidate)) {
+			continue;
+		}
+		if ($first === '') {
+			$first = $candidate;
+		}
+		if (is_ipaddrv6($candidate) && $have_v6 !== '') {
+			$family = 'IPv6';
+			return $have_v6;
+		}
+		if (!is_ipaddrv6($candidate) && $have_v4 !== '') {
+			$family = 'IPv4';
+			return $have_v4;
+		}
+	}
+	$family = is_ipaddrv6($first) ? 'IPv6' : 'IPv4';
+	return '';
 }
 
 
@@ -26389,7 +26443,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			$rsync_pinned	= '';
 			// An rsync daemon on the firewall itself is an internal source like any other: the
 			// operator allowlists its address to use it.
-			if (!pfb_feed_host_allowed($rsync_host, $rsync_reason, $rsync_pinned)) {
+			$rsync_ascii = '';
+			$rsync_iface = is_string($srcint) ? $srcint : '';
+			if (!pfb_feed_host_allowed($rsync_host, $rsync_reason, $rsync_pinned, $rsync_ascii, $rsync_iface)) {
 				$log = "\n[ {$header} ] {$rsync_reason} \xe2\x80\x94 skipped\n";
 				pfb_logger("{$log}", "{$logtype}");
 				return PfbDownloadResult::failure();
@@ -26651,8 +26707,10 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			// catches a host whose resolution changed since -- statically unreachable
 			// otherwise, since a host still resolving the same way was already rejected
 			// at entry and never gets here.
+			$feed_ascii = '';
+			$feed_iface = is_string($srcint) ? $srcint : '';
 			if ($feed_filter &&
-			    !pfb_feed_host_allowed($feed_host, $feed_reason, $feed_pinned)) {
+			    !pfb_feed_host_allowed($feed_host, $feed_reason, $feed_pinned, $feed_ascii, $feed_iface)) {
 				$log = "\n[ {$header} ] {$feed_reason} \xe2\x80\x94 skipped\n";
 				pfb_logger("{$log}", "{$logtype}");
 				return PfbDownloadResult::failure();
@@ -26914,7 +26972,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 
 					$rdr_reason	= '';
 					$rdr_pinned	= '';
-					$next = pfb_feed_redirect_target($redirect_location, $current_url, $rdr_reason, $rdr_pinned);
+					$next = pfb_feed_redirect_target($redirect_location, $current_url, $rdr_reason, $rdr_pinned,
+						is_string($srcint) ? $srcint : '');
 					if ($next === FALSE) {
 						$log = "\n[ {$header} ] {$rdr_reason} \xe2\x80\x94 skipped\n";
 						pfb_logger("{$log}", "{$logtype}");
