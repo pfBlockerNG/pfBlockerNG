@@ -28,6 +28,7 @@ func (m ParseMode) Valid() bool { return m == ParseStrict || m == ParsePorts || 
 // ICANNTLDs is pfb_psl_icann_tlds(): the last label of every rule in the ICANN section of the shipped dnsbl_psl, lower-case
 // ASCII. An Adblock feed keeps a hostname only under one of them.
 type ICANNTLDs struct {
+	any bool // AnyTLD
 	set map[string]bool
 	sum string
 }
@@ -71,6 +72,9 @@ func LoadICANNTLDs(path string) (*ICANNTLDs, error) {
 	t.sum = strconv.Itoa(len(keys)) + " ICANN TLDs " + hex.EncodeToString(h[:8])
 	return t, nil
 }
+
+// AnyTLD takes every top-level domain but a number, which only an address ends in: for a reader that has no suffix list.
+var AnyTLD = &ICANNTLDs{any: true}
 
 // Len is the number of TLDs: 0 when the PSL has none, so that an Adblock feed keeps no hostname.
 func (t *ICANNTLDs) Len() int {
@@ -157,7 +161,7 @@ func (t *ICANNTLDs) host(token string) (string, bool) {
 		return "", false
 	}
 	m := abpFeedHostRE.FindStringSubmatch(host)
-	if m == nil || t == nil || !t.set[m[1]] {
+	if m == nil || t == nil || !t.set[m[1]] && (!t.any || strings.Trim(m[1], "0123456789") == "") {
 		return "", false
 	}
 	return host, true

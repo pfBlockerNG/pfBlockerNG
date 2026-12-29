@@ -60,9 +60,11 @@ func TestReadDNSBL(t *testing.T) {
 	}
 }
 
-// Under an Adblock header, "+" of the Alerts page writes a name with its subdomains as host^, which the parser takes.
+// Under an Adblock header, a hostname counts as the parser takes it there, but for its top-level domain, which only a run knows.
 func TestReadTakesAHostRuleUnderAnAdblockHeader(t *testing.T) {
 	for line, want := range map[string]Kind{"shop.example.com^": Rule, "shop.example.com^ # Bob": Rule, "bücher.example.com^": Rule,
+		"shop.example.com^\t# Bob": Rule, "nas.lan^": Rule, "||my_host.example.com^": Rule, "my_host.example.com^": Invalid, "_dmarc.example.com^": Invalid,
+		"_dmarc.example.com": Invalid, "a-.example.com^": Invalid,
 		"192.0.2.1^": Invalid, "a shop.example.com^": Invalid, "com^": Invalid, "shop.example.com^$third-party": Invalid} {
 		if got := Read("[Adblock Plus 2.0]\n"+line, "dnsbl"); len(got) != 2 || got[1].Kind != want {
 			t.Errorf("Read of %q under an Adblock header = %v, want kind %d", line, got, want)

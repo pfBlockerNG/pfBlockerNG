@@ -271,7 +271,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 func ownPermits(feeds, all []dnsbl.Feed) (names []string) {
 	body := map[string][]string{}
 	for _, f := range all {
-		body[f.Name] = append(body[f.Name], f.Rows...)
+		if f.Provenance == "user" {
+			body[f.Name] = append(body[f.Name], f.Rows...)
+		}
 	}
 	for _, f := range feeds {
 		if f.Provenance != "user" || f.Mode != "permit" {

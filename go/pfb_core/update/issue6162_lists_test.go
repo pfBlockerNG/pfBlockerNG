@@ -80,11 +80,19 @@ func TestABuildEndsAnUnlockThatASharedSourceCovers(t *testing.T) {
 	}
 }
 
-// GIVEN a Custom Source of TLDs that permits WHEN an Update runs THEN the unlock of a name below one of them ends.
+// GIVEN a Custom Source of TLDs that permits, which another group may use to deny first, WHEN an Update runs THEN the unlock of a name below one of
+// them ends.
 func TestABuildEndsAnUnlockBelowATLDThatTheUserPermits(t *testing.T) {
 	t.Parallel()
+	for name, first := range map[string][]any{"alone": nil, "a deny first": {uses("Stop", "unbound", "", entryOf("feed", "allow", "deny"))}} {
+		t.Run(name, func(t *testing.T) { endsAnUnlockBelowATLD(t, first) })
+	}
+}
+
+func endsAnUnlockBelowATLD(t *testing.T, first []any) {
 	s := dnsblTree(t)
 	settings := permitting(t, s, dnsblSettings([]any{}, dnsblPolicy(nil)), "xyz")
+	settings["feeds/dnsbl"]["groups"] = slices.Concat(first, settings["feeds/dnsbl"]["groups"].([]any))
 	touch(t, filepath.Join(s.FeedDir, "allow.parsed.ndjson"), `["tlds","xyz"]`)
 	buildDNSBL(t, s, DNSBLInput{Settings: settings})
 	kept := dnsbl.Unlock{Domain: "shop.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix()}

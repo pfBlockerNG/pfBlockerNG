@@ -37,13 +37,10 @@ var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
-	// Under an Adblock header the parser takes a hostname by the public suffix list, which a run has: such a line is known by the row that the
-	// plain rules give, and an address or a leading dot, which the parser takes none of there, is refused.
-	// shortcut: a name under an unknown top-level domain is not told, load the suffix list here if users miss it
-	plain := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
-	adblock := plain
+	// shortcut: under an Adblock header, a name with an unknown top-level domain is not told, load the suffix list here if users miss it
+	cfg := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD}
 	if kind == "dnsbl" {
-		adblock.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
+		cfg.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
 	}
 	for raw := range strings.SplitSeq(text, "\n") {
 		number++
@@ -66,7 +63,7 @@ func Read(text, kind string) []Line {
 		case "tlds":
 			l.Kind, l.Value = tldLine(value)
 		case "dnsbl":
-			if adblock.ABPFeed && hostRule(value) || !(adblock.ABPFeed && value[0] == '.') && len(feedparse.NewDNSBLParser(plain).Line(value+"\n").Rows) > 0 || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
+			if !feedparse.NewDNSBLParser(cfg).Line(value + "\n").Unread {
 				l.Kind = Rule
 			}
 		default:
@@ -75,14 +72,6 @@ func Read(text, kind string) []Line {
 		out = append(out, l)
 	}
 	return out
-}
-
-// hostRule reports whether value is `<host>^`, maybe with a comment: the name with its subdomains in a list of Adblock rules.
-func hostRule(value string) bool {
-	rule, _, _ := strings.Cut(value, " #")
-	host, ok := strings.CutSuffix(strings.TrimSpace(rule), "^")
-	kind, _ := ipLine(host, false)
-	return ok && kind == Name
 }
 
 // HasNames reports whether the text of a source of the type kind has a domain name to look up.
