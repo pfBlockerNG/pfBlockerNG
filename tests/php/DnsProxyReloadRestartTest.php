@@ -441,4 +441,160 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertStringContainsString('Unbound not fully live with pfb_unbound.py', $open[0]['message']);
 		$this->assertStringNotContainsString('DNS proxy', $open[0]['message']);
 	}
+
+	/**
+	 * Issue #6311: pfB-DNS is already on, the Resolver restart is refused, and the proxy keeps answering.
+	 * The start files cannot be made, so the running Resolver is left alone.
+	 */
+	public function testARefusedResolverRestartLeavesARunningProxyAlone(): void
+	{
+		$run = $this->reloadWhenTheStartFileCannotBeMade(TRUE, TRUE);
+
+		$this->assertRefusedStart($run);
+		$this->assertSame([], $run['payload']['calls'], 'a proxy that is already answering is left as it is');
+		$this->assertFalse($run['payload']['pending'], 'no later restart of that proxy is filed');
+	}
+
+	/** Issue #6311: switching pfB-DNS on, the proxy is not up yet, so a refused Resolver restart still starts it. */
+	public function testARefusedResolverRestartStillStartsAProxyThatIsDown(): void
+	{
+		$run = $this->reloadWhenTheStartFileCannotBeMade(FALSE, TRUE);
+
+		$this->assertRefusedStart($run);
+		$this->assertSame([['restart_service', 'pfb_dns_proxy']], $run['payload']['calls']);
+		$this->assertFalse($run['payload']['pending']);
+	}
+
+	/** Issue #6311: pfB-DNS was switched off, so this reload has no proxy to start. */
+	public function testARefusedResolverRestartAfterPfDnsIsOffStartsNothing(): void
+	{
+		$run = $this->reloadWhenTheStartFileCannotBeMade(FALSE, FALSE);
+
+		$this->assertRefusedStart($run);
+		$this->assertSame([], $run['payload']['calls']);
+		$this->assertFalse($run['payload']['pending']);
+	}
+
+	/** @param array{status: int, output: list<string>, payload: array<string, mixed>|null, probe: string} $run */
+	private function assertRefusedStart(array $run): void
+	{
+		$this->assertSame(0, $run['status'], implode("\n", $run['output']));
+		$this->assertIsArray($run['payload'], implode("\n", $run['output']));
+		$this->assertStringContainsString('could not stage output', $run['payload']['log']);
+		$this->assertTrue($run['payload']['running'], 'the Resolver is still running');
+		$this->assertFileDoesNotExist($run['probe']);
+	}
+
+	/**
+	 * The Resolver is running and its start files cannot be made. A fresh process, because open_basedir
+	 * cannot be widened again and this suite stays in one process.
+	 *
+	 * @return array{status: int, output: list<string>, payload: array<string, mixed>|null, probe: string}
+	 */
+	private function reloadWhenTheStartFileCannotBeMade(bool $proxyRunning, bool $snapshot): array
+	{
+		$id = bin2hex(random_bytes(4));
+		$probe = "{$this->dir}/start_{$id}";
+		$runner = "{$this->dir}/runner_{$id}.php";
+		$script = str_replace(
+			['__START__', '__BOOTSTRAP__', '__PHP__', '__ROOT__', '__SNAPSHOT__', '__PROXY__'],
+			[
+				var_export('/usr/bin/touch ' . escapeshellarg($probe), TRUE),
+				var_export(__DIR__ . '/bootstrap.php', TRUE),
+				var_export(PHP_BINARY, TRUE),
+				var_export(dirname(__DIR__, 2), TRUE),
+				$snapshot ? 'TRUE' : 'FALSE',
+				$proxyRunning ? 'TRUE' : 'FALSE',
+			],
+			<<<'PHP'
+<?php
+define('PFB_UNBOUND_START_CMD', __START__);
+define('PFB_UNBOUND_STOP_WAIT', 1);
+define('PFB_UNBOUND_START_WAIT', 2);
+define('PFB_HOOK_KILL_GRACE', 1);
+require __BOOTSTRAP__;
+$dir = $pfb_test_tmp;
+$GLOBALS['pfb'] = array_replace($GLOBALS['pfb'], [
+	'dnsbldir' => $dir,
+	'dbdir' => $dir,
+	'dnsbl_file' => "{$dir}/pfb_dnsbl",
+	'dnsdir' => "{$dir}/dnsdir",
+	'dnsbl_cache' => "{$dir}/cache.sqlite",
+	'unbound_py_count' => "{$dir}/count",
+	'unbound_py_sources' => "{$dir}/sources.json",
+	'unbound_py_rawdir' => "{$dir}/raw",
+	'unbound_py_reject_stats' => "{$dir}/reject.json",
+	'chroot_cmd' => '/bin/echo',
+	'dnsbl_python_unmount' => FALSE,
+	'enable' => PfbToggle::On,
+	'dnsbl' => PfbToggle::On,
+	'log' => "{$dir}/pfblockerng.log",
+	'errlog' => "{$dir}/error.log",
+	'php' => __PHP__,
+	'dns_proxy_ctl' => "{$dir}/ctl.sock",
+]);
+$GLOBALS['g']['varrun_path'] = $dir;
+file_put_contents("{$dir}/unbound.conf", "server:\n");
+$GLOBALS['config'] = ['unbound' => ['enable' => TRUE]];
+$GLOBALS['pfb_test_process_running'] = ['unbound' => TRUE];
+$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
+$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+$GLOBALS['pfb_test_interfaces'] = ['lan' => ''];
+if (__SNAPSHOT__) {
+	$keys = [];
+	foreach (PFB_DNS_PROXY_RESOLVER_KEYS as $key) {
+		$keys[$key] = ['present' => $key === 'active_interface', 'value' => $key === 'active_interface' ? 'lan' : NULL];
+	}
+	config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
+}
+if (__PROXY__) {
+	$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+}
+$GLOBALS['pfb_test_service_hook'] = static function (string $fn, string $service): void {
+	if ($fn !== 'restart_service' || $service !== 'pfb_dns_proxy') {
+		return;
+	}
+	$child = "4242\n";
+	file_put_contents($GLOBALS['pfb']['dns_proxy_pidfile'], $child);
+	file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], $child);
+	$GLOBALS['pfb_test_valid_pids'][$GLOBALS['pfb']['dns_proxy_pidfile']] = TRUE;
+	$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+	$pid = $GLOBALS['g']['varrun_path'] . '/unbound.pid';
+	file_put_contents($pid, "5151\n");
+	$GLOBALS['pfb_test_valid_pids'][$pid] = TRUE;
+	file_put_contents($GLOBALS['pfb_test_sockstat_output'],
+		"USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n"
+		. "unbound unbound 5151 3 tcp4 127.0.0.1:5353 *:*\n"
+		. "unbound unbound 5151 4 udp4 127.0.0.1:5353 *:*\n");
+	file_put_contents($GLOBALS['pfb_test_sockstat_status'], "0\n");
+	file_put_contents($GLOBALS['pfb_test_ps_output'], '4242 ' . PFB_DNS_PROXY_DIR
+		. "/bin/freebsd-amd64/pfb-dns --listen 127.0.0.1 --port 53 --ready-file /var/unbound/pfb_dns_ready --upstream 127.0.0.1:5353\n");
+};
+ini_set('open_basedir', implode(PATH_SEPARATOR, [__ROOT__, $dir, '/usr', '/bin', '/etc', '/dev', '/proc', '/lib', '/lib64']));
+pfb_reload_unbound('enabled', TRUE);
+echo json_encode([
+	'calls' => $GLOBALS['pfb_test_service_calls'] ?? [],
+	'running' => (bool) ($GLOBALS['pfb_test_process_running']['unbound'] ?? FALSE),
+	'pending' => is_file($GLOBALS['pfb']['dns_proxy_restart_pending']),
+	'log' => (string) @file_get_contents($GLOBALS['pfb']['log']),
+]), "\n";
+PHP
+		);
+		file_put_contents($runner, $script);
+
+		$output = [];
+		$status = 0;
+		$timeout = (string) $GLOBALS['pfb']['timeout'];
+		$cmd = 'TMPDIR=' . escapeshellarg($this->dir) . ' ' . escapeshellarg($timeout)
+			. ' -s TERM -k 2 20 ' . escapeshellarg(PHP_BINARY)
+			. ' -d ' . escapeshellarg('sys_temp_dir=/tmp') . ' ' . escapeshellarg($runner) . ' 2>&1';
+		exec($cmd, $output, $status);
+		$payload = NULL;
+		if ($status === 0 && $output !== []) {
+			$decoded = json_decode((string) end($output), TRUE);
+			$payload = is_array($decoded) ? $decoded : NULL;
+		}
+
+		return ['status' => $status, 'output' => $output, 'payload' => $payload, 'probe' => $probe];
+	}
 }
