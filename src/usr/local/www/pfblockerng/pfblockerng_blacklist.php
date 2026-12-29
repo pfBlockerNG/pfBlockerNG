@@ -268,8 +268,10 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			}
 
 			if (isset($_POST['blacklist_' . $type . '_password'])) {
-				$password = pfb_sync_filter_password((string) $_POST['blacklist_' . $type . '_password']);
-				if ($password === pfb_sync_filter_password((string) $_POST['blacklist_' . $type . '_password_confirm'])) {
+				$password = $_POST['blacklist_' . $type . '_password'];
+				$confirm = $_POST['blacklist_' . $type . '_password_confirm'] ?? '';
+				if (is_string($password) && is_string($confirm) && pfb_sync_filter_password($password) === pfb_sync_filter_password($confirm)) {
+					$password = pfb_sync_filter_password($password);
 					if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
 						$input_errors[] = "[ {$setting['TITLE']} ] The password contains a control character, such as a tab, or another character that cannot be shown.";
 					} elseif ($password !== DMYPWD) {
