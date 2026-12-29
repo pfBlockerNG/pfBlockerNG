@@ -129,7 +129,7 @@ def _parsed_password(vm: helpers.SmokeVM) -> str:
 def test_sync_password_survives_a_config_xml_parse_or_is_refused(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Given a target stored with a password,
     When a Save types a password with a no-break space inside it, and then one outside ASCII that
-      config.xml can hold, with HTML-special characters and a leading space and trailing no-break space,
+      config.xml can hold, with HTML-special characters and spaces, a tab and an invisible character around it,
     Then the first is refused and config.xml keeps the stored password, and the second is stored with
       its ends stripped and reads back byte-identical when pfSense parses config.xml from disk.
     """
@@ -137,7 +137,8 @@ def test_sync_password_survives_a_config_xml_parse_or_is_refused(webui: WebUI, s
     secret = f"pfbsmoke-{uuid.uuid4().hex[:12]}"
     # The page strips the end whitespace that pfSense's parser would drop (a leading space before
     # a non-ASCII character) or reject (a no-break space on CE 2.8).
-    typed = " пароль-\U0001f511&<>'\u00a0"
+    # A tab and an invisible character at the ends are no part of a password either (issue #6298).
+    typed = " \tпароль-\U0001f511&<>'\u00a0\u200d"
     storable = "пароль-\U0001f511&<>'"
     _seed_sync(vm)
     try:
