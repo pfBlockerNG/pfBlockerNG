@@ -139,6 +139,7 @@ type Gate struct {
 	prepublication bool       // this process admitted a worker whose initial status is not published yet
 	holding        bool       // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
 	heldAt         time.Time  // when that Hold began
+	waiting        int        // the Starts that wait for that Hold: the next Hold comes after them
 	unheld         *sync.Cond // on mu: a Hold ended or got as old as holdWait, or the gate stopped
 }
 
@@ -152,7 +153,7 @@ func New(logPath string, run RunFunc, done func(Request, Result, error)) *Gate {
 }
 
 // Hold runs fn under the admission an Update takes (issue #4264): what fn writes, the resource store an Update writes too,
-// has one writer at a time. While an Update runs it returns ErrRunning at once, after Stop ErrStopped, and when the lease
+// has one writer at a time. While an Update runs, or waits for the Hold before this one, it returns ErrRunning at once, after Stop ErrStopped, and when the lease
 // cannot be taken that error, without running fn; otherwise it returns fn's error, and an Update may start once it returns.
 // A finished Update that awaits recovery does not stop it: recovery writes no resource.
 func (g *Gate) Hold(fn func() error) error {
@@ -161,7 +162,7 @@ func (g *Gate) Hold(fn func() error) error {
 		g.mu.Unlock()
 		return ErrStopped
 	}
-	if !g.admit.TryLock() {
+	if g.waiting > 0 || !g.admit.TryLock() {
 		g.mu.Unlock()
 		return ErrRunning
 	}
@@ -203,7 +204,9 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 			return heldError{}
 		}
 		wake := time.AfterFunc(left, func() { g.mu.Lock(); g.unheld.Broadcast(); g.mu.Unlock() }) // under mu: Start waits by then
+		g.waiting++
 		g.unheld.Wait()
+		g.waiting--
 		wake.Stop()
 	}
 	if g.stopped {

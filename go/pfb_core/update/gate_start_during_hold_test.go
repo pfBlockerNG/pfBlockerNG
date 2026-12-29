@@ -127,3 +127,49 @@ func TestAnUpdateWokenWhileAHoldRunsGoesOnWaiting(t *testing.T) {
 		h.finish(t, nil)
 	})
 }
+
+// Several unlocks can end together: their Holds queue on the ledger's lock, so the next one asks for the gate as the one before gives it back.
+//
+// GIVEN an Update that waits for the first of several Holds that follow each other
+// WHEN that Hold ends
+// THEN the Update is next, and the Hold that asks meanwhile is refused as while an Update runs.
+func TestAnUpdateThatWaitsComesBeforeTheNextHold(t *testing.T) {
+	for range 50 {
+		synctest.Test(t, func(t *testing.T) {
+			h := newHold()
+			g := newGate(t, h.run, nil)
+			turn := make(chan struct{}, 1) // as the ledger's lock
+			first := make(chan struct{})
+			hold := func(began chan struct{}) error {
+				turn <- struct{}{}
+				defer func() { <-turn }()
+				return g.Hold(func() error {
+					if began != nil {
+						close(began)
+					}
+					time.Sleep(time.Second)
+					return nil
+				})
+			}
+			go func() { _ = hold(first) }()
+			<-first
+			next := make(chan error, 3)
+			for range cap(next) {
+				go func() { next <- hold(nil) }()
+			}
+			began := time.Now()
+			if err := g.Start(Request{Trigger: "manual"}, nil); err != nil || time.Since(began) != time.Second {
+				t.Errorf("Start = %v after %v, want the Update to start as the first Hold ends", err, time.Since(began))
+			}
+			for range cap(next) {
+				if err := <-next; !errors.Is(err, ErrRunning) {
+					t.Errorf("a Hold that followed = %v, want ErrRunning", err)
+				}
+			}
+			h.finish(t, nil)
+		})
+		if t.Failed() {
+			return
+		}
+	}
+}

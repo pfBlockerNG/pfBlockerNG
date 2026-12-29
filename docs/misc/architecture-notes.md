@@ -2605,7 +2605,7 @@ alone, or stores a setting for the next Update:
 
 - A General save that changes the master enable, and a DNS > General save that changes the pfB-DNS switch, call
   `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it, the change stays pending and the page
-  says why; a `conflict` says an Update is running and that a later one applies the change (issue #6100).
+  says why; while an Update runs, it says so and that a later one applies the change (issue #6100).
 - A General save that changes another setting the apply reads (Keep Settings, the metrics export) or, while the apply sends them
   to the HA peers (manual mode, scope `policy` or `all`), a policy-synced one marks the change pending
   (`pfb_general_apply_settings()`, issue #4800).

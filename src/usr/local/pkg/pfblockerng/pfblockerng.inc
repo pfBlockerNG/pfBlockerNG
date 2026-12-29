@@ -299,10 +299,13 @@ enum PfbForceDownload: string
 	}
 }
 
+// Core's refusal of an Update while another runs. It also refuses one (`conflict`) while it finishes work of its own, and says so (issue #6328).
+const PFB_UPDATE_RUNNING = 'conflict: an Update is running';
+
 /**
  * Run Now and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope, with a forced parse and a forced download
  * (issue #5906), and say what came of
- * it. An Update already running is Core's `conflict`; the page then views the one that runs. $scope and $download are allow-listed
+ * it. An Update already running is PFB_UPDATE_RUNNING; the page then views the one that runs. $scope and $download are allow-listed
  * here, before the call: an unknown value falls back to `both` / `none`, so what the page was sent never reaches Core. The call is
  * bounded by PFB_CORE_PAGE_TIMEOUT.
  *
@@ -317,7 +320,7 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 	if ($failure === NULL) {
 		return sprintf(gettext('Running: scope=%s parse=%s download=%s'), $scope, $parse ? 'yes' : 'no', $download);
 	}
-	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
+	if ($failure === PFB_UPDATE_RUNNING) {
 		return gettext('An Update is running.');
 	}
 	return gettext('The Update was not started: ') . $failure;
@@ -339,7 +342,7 @@ function pfb_apply_update_start(callable $call): ?string {
 	if ($failure === NULL) {
 		return NULL;
 	}
-	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
+	if ($failure === PFB_UPDATE_RUNNING) {
 		return gettext('The change is saved. An Update is already running; the next one applies the change.');
 	}
 	return gettext('The change is saved, but the Update that applies it did not start: ') . $failure .

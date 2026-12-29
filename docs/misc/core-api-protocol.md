@@ -1290,7 +1290,7 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
 - **One Update at a time.** Every trigger goes through one gate: the scheduler's own `scheduled`, and `manual`, `apply` and
   `retry` from `StartUpdate`. The gate is a nonblocking lock held for the whole run: a second Update is refused, never
   queued (only a refused `apply` is asked for again, see below). Core takes the gate for short work of its own too, such as the end of a
-  temporary unlock or the log trim: an Update asked for meanwhile starts when that ends. Once that work has lasted 3 seconds the Update is
+  temporary unlock or the log trim: an Update asked for meanwhile starts when that ends, before any other such work. Once that work has lasted 3 seconds the Update is
   refused (`conflict`, "Core is still finishing a change of its own") instead, so that the caller gets an answer in time (issue #6328). A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
   plans them again); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
   `GetUpdate`.
@@ -1593,7 +1593,7 @@ in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whe
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing
-starts. `conflict` means an Update is running. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
+starts. `conflict` means an Update is running, or that Core is still finishing work of its own (issue #6328): the message says which. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
 a quarter-hour run, so one whose model cannot be built from the settings (not initialized, or a value the schedule refuses)
 starts nothing and is `unavailable` too, with the reason, as `GetSchedule` is; a `scheduled` one is logged and skipped. An
 `apply` plans nothing and needs no model.
@@ -3493,7 +3493,7 @@ Update asked for is unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
 `StartUpdate` of `manual` with the page's scope and forced parts (allow-listed before the call), and an Update that already runs is
-`conflict`, reported as "An Update is running." The live view polls `?ajax=update[&after=<cursor>]` once a second:
+`conflict`, reported as "An Update is running."; another `conflict` is reported with Core's message. The live view polls `?ajax=update[&after=<cursor>]` once a second:
 `pfb_update_view_response()` relays `GetUpdate` as `{running, done, log, next, update}` (`after` only as the string of decimal digits
 it is; anything else is dropped), and the poller stops when `done` and the log is drained. A changed `update.startedAt` clears
 the viewed log and drops the cursor; a Core that restarted answers `update` null, which leaves what is shown as it is. The status
