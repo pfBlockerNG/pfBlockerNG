@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -66,6 +67,23 @@ func TestAFailingNotifierKeepsCoreRunningAndIsToldAgain(t *testing.T) {
 	}
 	if len(n.calls) != 2 {
 		t.Errorf("a failed notification was not made again by the next load: %d calls", len(n.calls))
+	}
+}
+
+// The quarter hour tells an owed notice also while scheduled work is switched off, which keeps it from taking settings in (#6327).
+func TestTheQuarterHourTellsAnOwedNoticeWhileScheduledWorkIsOff(t *testing.T) {
+	var reply map[string]any
+	if err := json.Unmarshal([]byte(skipReply(t)), &reply); err != nil {
+		t.Fatal(err)
+	}
+	reply["settings"].(map[string]any)["ingest"] = map[string]any{"scheduledWorkDisabled": true}
+	n := &fakeNotifier{err: errors.New("down")}
+	st := loadOnFake(t, newFakeAdapter(t, jsonOf(t, reply)), n)
+	if err := st.ReloadScheduled(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.calls) != 2 {
+		t.Errorf("a failed notification was not made again by the quarter hour: %d calls", len(n.calls))
 	}
 }
 

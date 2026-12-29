@@ -15,7 +15,8 @@ import (
 type offBackend struct {
 	mu           sync.Mutex
 	off, pending bool
-	scheduledOff bool // ingest.scheduledWorkDisabled
+	scheduledOff bool // scheduledWorkDisabled, of ingest and of maintenance
+	missed       bool // maintenance read the switch before it was set
 	reads        int
 }
 
@@ -25,8 +26,10 @@ func (b *offBackend) Read(context.Context) (settings.Stored, error) {
 	b.reads++
 	raw, _ := json.Marshal(b.off)
 	sched, _ := json.Marshal(b.scheduledOff)
+	maintenance, _ := json.Marshal(b.scheduledOff && !b.missed)
 	return settings.Stored{Initialized: true, Revision: uint64(b.reads), PendingApply: b.pending,
-		Projections: map[string]map[string]json.RawMessage{"ingest": {"packageDisabled": raw, "scheduledWorkDisabled": sched}}}, nil
+		Projections: map[string]map[string]json.RawMessage{"ingest": {"packageDisabled": raw, "scheduledWorkDisabled": sched},
+			"maintenance": {"scheduledWorkDisabled": maintenance}}}, nil
 }
 
 func (b *offBackend) Write(context.Context, uint64, map[string]map[string]any, settings.Renamed) (uint64, error) {

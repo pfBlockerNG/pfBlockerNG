@@ -137,15 +137,17 @@ func Open(dir string, schema Schema) (*Store, error) { return Load(NewFileBacken
 // fetch replaces the state with what the backend holds now; on any error the state is as it was. A value the load sanitised
 // (Field.Sanitize) is written back once, and the state is what the backend then holds; a write-back the backend refuses
 // leaves the sanitised values at the stored revision, and the next load writes them again. The notifier is told what it left out.
-func (s *Store) fetch(ctx context.Context) error {
-	if err := s.load(ctx, true); err != nil {
+// With quarterHour it can take in less: see load.
+func (s *Store) fetch(ctx context.Context, quarterHour bool) error {
+	if err := s.load(ctx, true, quarterHour); err != nil {
 		return err
 	}
 	s.Notify(ctx)
 	return nil
 }
 
-func (s *Store) load(ctx context.Context, writeBack bool) error {
+// load is fetch without its notice. With quarterHour (ReloadScheduled) it takes in only the off switch while that is on.
+func (s *Store) load(ctx context.Context, writeBack, quarterHour bool) error {
 	stored, err := s.backend.Read(ctx)
 	if err != nil {
 		return err
@@ -159,9 +161,21 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", r.unknown[0])
 		}
 	}
+	if quarterHour && s.initialized && r.values["ingest"]["scheduledWorkDisabled"] == true { // the caller holds wmu
+		held := maps.Clone(s.values)
+		for _, id := range []string{"ingest", "maintenance"} {
+			held[id] = cloneValues(held[id])
+			held[id]["scheduledWorkDisabled"] = r.values[id]["scheduledWorkDisabled"]
+		}
+		// Not set, which tells the watchers: one that reads the configuration itself would take in the rest of the change.
+		s.mu.Lock()
+		s.values = held
+		s.mu.Unlock()
+		return nil
+	}
 	if writeBack && renamesAny(r.renamed) {
 		if _, err := s.backend.Write(ctx, stored.Revision, r.values, r.renamed); err == nil {
-			return s.load(ctx, false)
+			return s.load(ctx, false, quarterHour)
 		}
 	}
 	s.set(stored.Initialized, stored.Revision, r.values)
@@ -539,7 +553,7 @@ func (s *Store) set(initialized bool, revision uint64, values map[string]map[str
 // Watch has fn called each time the settings Core holds change (revision or values), whatever changed them: a save, its read
 // back of what the backend normalized, or a read that finds the configuration changed behind Core's back (issue #4623). fn
 // is told beside the ones set before (issue #4454). Each runs on the caller's goroutine with wmu held (mu is not), so it must
-// not block nor call Initialize, Save or Reload; Get and GetClear are safe.
+// not block nor call Initialize, Save, Reload or ReloadScheduled; Get and GetClear are safe.
 func (s *Store) Watch(fn func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -732,7 +746,7 @@ func (s *Store) write(ctx context.Context, values map[string]map[string]any) (ui
 	}
 	var conflict *ConflictError
 	if errors.As(err, &conflict) {
-		_ = s.fetch(ctx)
+		_ = s.fetch(ctx, false)
 	}
 	return revision, err
 }
@@ -807,7 +821,7 @@ func (s *Store) readToWrite(ctx context.Context) error {
 	if err := s.refuseWrite(); err != nil {
 		return err
 	}
-	return readError(s.load(ctx, false))
+	return readError(s.load(ctx, false, false))
 }
 
 // save is Save after readToWrite. The caller holds wmu.
@@ -838,7 +852,7 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 	if _, err := s.write(ctx, values); err != nil {
 		return Result{}, err
 	}
-	_ = s.fetch(ctx)
+	_ = s.fetch(ctx, false)
 	res := Result{Revision: s.revision, Projections: []ProjectionValue{}}
 	for _, p := range s.schema.Projections {
 		if !reflect.DeepEqual(s.values[p.ID], before[p.ID]) {
@@ -848,13 +862,21 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 	return res, nil
 }
 
+// ReloadScheduled is Reload for the quarter hour's checks: while the platform's scheduled-work off switch is on, the store takes that
+// in and nothing else, and tells no watcher, so that the quarter hour changes nothing (issue #6327). A notice still owed is told.
+func (s *Store) ReloadScheduled(ctx context.Context) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return readError(s.fetch(ctx, true))
+}
+
 // Reload reads the backend again, as when the configuration was changed behind Core's back, and answers what Get(nil)
 // would. A backend that fails, or a configuration that does not validate, is a *BackendError and the last values stay,
 // except that a call ctx ended keeps the error that says so.
 func (s *Store) Reload(ctx context.Context) (Snapshot, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if err := readError(s.fetch(ctx)); err != nil {
+	if err := readError(s.fetch(ctx, false)); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(nil)

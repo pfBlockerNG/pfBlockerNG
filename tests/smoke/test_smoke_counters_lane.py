@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shlex
 import time
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -27,10 +28,7 @@ _OLD = "2000-01-01 00:00:00"
 _CORE_LOG = "/var/log/pfblockerng/core.log"
 _DAY_CHANGE = "the day changed:"
 _CAP = 180.0  # hung-run cap for one minute boundary plus Core's run; never an expected wait
-_SQLITE = (
-    "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_resolver.sqlite'); $db->enableExceptions(TRUE);"
-    "$db->exec('CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT )');"
-)
+_SQLITE = "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_resolver.sqlite'); $db->enableExceptions(TRUE);"
 
 
 @pytest.fixture(scope="module")
@@ -59,10 +57,14 @@ def _stamps(vm: SmokeVM) -> tuple[str, str]:
 
 
 def _seed_stamps(vm: SmokeVM) -> None:
+    # Core makes the database and its row: a file that this root shell made first would be closed to Core's own user.
+    # The IP clear does that and leaves the DNS statistics alone.
+    made = h.core_call(vm, "ClearDNSCounters", {"requestId": uuid.uuid4().hex, "ip": True})
+    assert made["status"] == 200, f"Core did not make the clear stamps: {made}"
     result = h.php_eval(
         vm,
-        _SQLITE + "$db->exec(\"INSERT INTO lastclear (row, lastipclear, lastdnsblclear) SELECT 0, '', '' "
-        'WHERE NOT EXISTS (SELECT 1 FROM lastclear WHERE row = 0)");'
+        _SQLITE
+        + "$db->busyTimeout(30000);"  # Core or the decider can hold the write lock
         + f"$db->exec(\"UPDATE lastclear SET lastipclear = '{_OLD}', lastdnsblclear = '{_OLD}' WHERE row = 0\");"
         "echo 'OK';",
     )
@@ -137,6 +139,7 @@ def test_core_clears_the_counters_at_a_day_change(
     h.assert_no_pfb_cron_entry(vm, "counters lane")
     h.config_set(vm, _IP_CFG, ip_cadence)
     h.config_set(vm, _DNSBL_CFG, dnsbl_cadence)
+    h.tell_core_the_settings_changed(vm)
     _seed_stamps(vm)
 
     verbs = " ".join(v for v, on in (("clearip", ip_cleared), ("cleardnsbl", dnsbl_cleared)) if on)

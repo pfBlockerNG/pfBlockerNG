@@ -542,7 +542,8 @@ next Update. Any other parameter is `invalid_argument`.
 
 A failed notice never blocks or undoes the Outpost's change: it is reported. The next maintenance run sends
 `SettingsChanged`, without `pendingApply`, only when the revisions differ; a change that waits for an apply is found by
-Core's next quarter hour, which reads the pending marker again.
+Core's next quarter hour, which reads the pending marker again. While `scheduledWorkDisabled` is true, neither happens
+(issue #6327).
 
 When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303), the pfB-DNS reconfigure generation this notice started,
 and `dnsInstance` (#4459), the Core instance it belongs to ([GetDNSStatus](#getdnsstatus)'s `instance`). Core answers before
@@ -2644,14 +2645,14 @@ The worker receives this request on stdin and reports progress and results as fo
   recovered as failed from its complete result lines, never relaunched.
 
 - **Scheduled maintenance.** With `--maintenance-cmd PATH`, each quarter-hour boundary admits a separate maintenance worker; a busy lane skips rather than queues.
-  Core reads [`maintenance`](#projection-maintenance) again before each decision and runs the worker only while `enabled` is true and `scheduledWorkDisabled` is false;
+  Core reads [`maintenance`](#projection-maintenance) again before each decision and runs the worker only while `enabled` is true and `scheduledWorkDisabled` is false (while it is true, that read takes in nothing else: a change waits for the next full read, such as that of `SettingsChanged` or of an Update that was asked for, issue #6327);
   it logs one line when the lane flips between running and skipping, and a failed read keeps the values read last (logged once per outage). The program is run with no arguments.
   It uses `maintenance.log` and its own `maintenance.log.lock`, `.request`, `.result` and `.status` receipts, never the Update lease or `Scheduler.Done`.
   Core shutdown ends observation but the worker keeps its lock and can finish; a restarted Core cannot start a duplicate. Update and maintenance use different locks and can overlap.
   Exit status 75 and `ErrRunning` are benign skips of a program that defers itself; other failures are logged. Maintenance has no whole-program timeout; bounds belong to the invoked operations.
 - **Timed lanes.** Core, not the Outpost, decides when each program is due, from `maintenance` in memory or, at a day change, read again.
   With `--metrics-cmd PATH`, Core starts PATH with no arguments at every Unix minute boundary while `enabled` and `metricsExport` are true; `scheduledWorkDisabled` does not stop it, and a minute boundary never reads the backend.
-  With `--counters-cmd PATH`, at each boundary that falls on a later local date (in the `--zoneinfo` zone) than the previous boundary, Core reads `maintenance` again and starts PATH with the verbs due as arguments, `clearip` when `clearIpCounters` is `daily` (or `weekly` on a Sunday), then `cleardnsbl` likewise; none due starts nothing. It ignores `enabled` and `scheduledWorkDisabled`.
+  With `--counters-cmd PATH`, at each boundary that falls on a later local date (in the `--zoneinfo` zone) than the previous boundary, Core reads `maintenance` again and starts PATH with the verbs due as arguments, `clearip` when `clearIpCounters` is `daily` (or `weekly` on a Sunday), then `cleardnsbl` likewise; none due starts nothing. It ignores `enabled` and `scheduledWorkDisabled`, but while the latter is true a day change, like a quarter hour, takes in no other change of the settings (issue #6327).
   Without `--counters-cmd`, a Core with `--db-dir` and without `--dns-only` makes the same decision and clears its own DNSBL statistics when `cleardnsbl` is due. When `clearip` is due it logs that no program clears the IP counters, and leaves the time of the last IP clear as it was (issue #5091).
   A day-change read that fails keeps the values read last (logged once per outage), and a Core stopped during it starts nothing after it.
   Core logs one line when the metrics lane flips between starting and skipping its runs, and at each day change the counter verbs it starts, or that none is due: one line, or two when, without `--counters-cmd`, both are due.

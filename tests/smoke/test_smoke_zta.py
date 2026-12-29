@@ -294,7 +294,7 @@ def net(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Net]:
         finally:
             for server in servers:
                 server.shutdown()
-            h.release_pfb_dns(smoke_vm)  # while pfBlockerNG is still on: off, no Update gives port 53 back
+            h.release_pfb_dns(smoke_vm)
             done = h.php_eval(smoke_vm, RESTORE % values)
             h.tell_core_the_settings_changed(smoke_vm)
             h.apply_filter_sync(smoke_vm)
