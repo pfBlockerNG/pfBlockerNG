@@ -428,4 +428,113 @@ SH;
 			'the rsync source must be the exceptions-list address'
 		);
 	}
+
+	/** A then AAAA, so a pick of the last address is not the first the interface can use. */
+	private function useDualStack(): void
+	{
+		$GLOBALS['pfb_test_resolve_map']['dual.feeds.example.'] = [
+			['type' => 'A', 'data' => self::FEED_V4],
+			['type' => 'AAAA', 'data' => self::FEED_V6],
+		];
+	}
+
+	/**
+	 * Issue #5324. The name's first address is IPv4. The interface has both families,
+	 * so the feed still uses that first address, not the later AAAA.
+	 */
+	public function test_a_dual_stack_name_on_an_interface_with_both_families_uses_the_first_address(): void
+	{
+		$this->useDualStack();
+
+		$result = $this->fetch('rsync://dual.feeds.example/feeds/list.txt', self::IFACE);
+
+		$this->assertTrue($result->success, 'log: ' . $this->logText());
+		$this->assertSame(
+			['--timeout=5', '--address=' . self::IFACE_V4, 'rsync://' . self::FEED_V4 . '/feeds/list.txt'],
+			$this->rsyncArgs(),
+			'the first address whose family the interface has is the IPv4 one'
+		);
+	}
+
+	/**
+	 * Issue #5324. A then AAAA, and the interface has only IPv6. The feed is pinned to
+	 * the AAAA and rsync leaves from the interface's IPv6 address.
+	 */
+	public function test_a_dual_stack_name_on_an_ipv6_only_interface_is_pinned_to_ipv6(): void
+	{
+		$this->useDualStack();
+		$GLOBALS['pfb_test_find_interface_ip'] = [];
+
+		$result = $this->fetch('rsync://dual.feeds.example/feeds/list.txt', self::IFACE);
+
+		$this->assertTrue($result->success, 'log: ' . $this->logText());
+		$this->assertSame(
+			['--timeout=5', '--address=' . self::IFACE_V6, 'rsync://[' . self::FEED_V6 . ']/feeds/list.txt'],
+			$this->rsyncArgs(),
+			'the AAAA is the first address the IPv6-only interface can use'
+		);
+	}
+
+	/**
+	 * Issue #5324. With Block Private-Address off the host name is not replaced. The
+	 * interface has only IPv6, so rsync still leaves from that address.
+	 */
+	public function test_with_the_guard_off_a_dual_stack_name_on_an_ipv6_only_interface_uses_ipv6(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_filter', 'off');
+		$this->useDualStack();
+		$GLOBALS['pfb_test_find_interface_ip'] = [];
+		$url = 'rsync://dual.feeds.example/feeds/list.txt';
+
+		$result = $this->fetch($url, self::IFACE);
+
+		$this->assertTrue($result->success, 'log: ' . $this->logText());
+		$this->assertSame(['--timeout=5', '--address=' . self::IFACE_V6, $url], $this->rsyncArgs(),
+			'the host name stays, and rsync leaves from the interface IPv6 address');
+	}
+
+	/**
+	 * Issue #5324. One refused address refuses the host. A later AAAA on an IPv6-only
+	 * interface does not get the connection.
+	 */
+	public function test_a_refused_address_still_refuses_a_dual_stack_host_on_an_ipv6_only_interface(): void
+	{
+		$GLOBALS['pfb_test_find_interface_ip'] = [];
+		$GLOBALS['pfb_test_resolve_map']['dual.feeds.example.'] = [
+			['type' => 'A', 'data' => '10.1.2.3'],
+			['type' => 'AAAA', 'data' => self::FEED_V6],
+		];
+
+		$result = $this->fetch('rsync://dual.feeds.example/feeds/list.txt', self::IFACE);
+
+		$this->assertFalse($result->success, 'log: ' . $this->logText());
+		$this->assertFileDoesNotExist("{$this->workdir}/double.args", 'rsync must not run for a refused address');
+		$this->assertStringContainsString('feed host resolves to a non-permitted address', $this->logText());
+	}
+
+	/**
+	 * Issue #5324. A local address is waived only by an allowlisted one. Of those, the
+	 * pin is the first whose family the IPv6-only interface has.
+	 */
+	public function test_a_waived_local_address_pins_the_allowlisted_address_the_interface_can_use(): void
+	{
+		$this->seedLan();
+		$GLOBALS['pfb_test_find_interface_ip'] = [];
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist',
+			base64_encode("10.4.5.6\n" . self::FEED_V6));
+		$GLOBALS['pfb_test_resolve_map']['dual.feeds.example.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+			['type' => 'A', 'data' => '10.4.5.6'],
+			['type' => 'AAAA', 'data' => self::FEED_V6],
+		];
+
+		$result = $this->fetch('rsync://dual.feeds.example/feeds/list.txt', self::IFACE);
+
+		$this->assertTrue($result->success, 'log: ' . $this->logText());
+		$this->assertSame(
+			['--timeout=5', '--address=' . self::IFACE_V6, 'rsync://[' . self::FEED_V6 . ']/feeds/list.txt'],
+			$this->rsyncArgs(),
+			'the pin stays on the exceptions list, and it is the address the interface can use'
+		);
+	}
 }
