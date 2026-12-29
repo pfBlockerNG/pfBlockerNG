@@ -19323,7 +19323,8 @@ if (isset($argv[1]) && $argv[1] == 'core_maintenance') {
 // issue #6180: started by pfb_config_revert_check()
 if (isset($argv[1]) && $argv[1] == 'config_revert') {
 	pfb_global();
-	exit(pfb_config_revert_upgrade() ? 0 : 1);
+	pfb_config_revert_upgrade();
+	exit(0);
 }
 // Core's counter lane at a local day change: argv is the counters due, `clearip` and/or `cleardnsbl`.
 if (isset($argv[1]) && $argv[1] == 'core_counters') {
@@ -19390,33 +19391,25 @@ function pfb_install_step_due(): ?array {
 
 /**
  * issue #6180: a revert in Config History can bring back the settings of an earlier version, and pfSense runs no install step for it. Start
- * that step in the background, since it restarts Core, whose read of the settings this is. Not while pkg runs or the box boots: a package
- * or pfSense upgrade makes the same difference, and the install step follows by itself.
+ * that step in the background: it restarts Core, whose read of the settings this is. daemon(8) starts no second one while the pidfile is held.
  */
 function pfb_config_revert_check(): void {
-	if (pfb_install_step_due() === NULL || pfb_resync_at_boot()) {
-		return;
-	}
-	exec("/bin/pgrep -x 'pkg(-static)?' 2>/dev/null", $pids, $status);
-	if ($status !== 0) {
-		// daemon(8) starts no second one while the pidfile is held
+	if (pfb_install_step_due() !== NULL) {
 		mwexec('/usr/sbin/daemon -f -p /var/run/pfb_config_revert.pid /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc config_revert', TRUE);
 	}
 }
 
-/** issue #6180: migrate the settings a revert brought back, as an upgrade does. FALSE when there is nothing to migrate or the install step failed. */
+/**
+ * issue #6180: migrate the settings a revert brought back, as an upgrade does. FALSE leaves it to Core's next read of the settings. A package
+ * or pfSense upgrade makes the same difference, and its own install step follows: so not while pkg runs or the box boots.
+ */
 function pfb_config_revert_upgrade(): bool {
-	$due = pfb_install_step_due();
-	if ($due === NULL) {
+	if (!pfb_install_feed_pass_hold()) {
 		return FALSE;
 	}
-	// The install step puts back the settings this box last had in the installed version's family when the marker names another one: that
-	// would undo the revert.
-	$family = pfb_settings_family_from_version($due[1]);
-	if ($family !== NULL && !pfb_settings_family_record($family)) {
-		return FALSE;
-	}
-	return pfb_install_step_rerun();
+	config_read_file(FALSE, TRUE);	// the wait for the lock can be long, and the install step writes the whole configuration
+	exec("/bin/pgrep -x 'pkg(-static)?' 2>/dev/null", $pids, $status);
+	return $status !== 0 && !pfb_resync_at_boot() && pfb_install_step_rerun();
 }
 
 /**
@@ -19435,14 +19428,20 @@ function pfb_install_step_rerun(): bool {
 	}
 	pfb_logger("\nThe pfBlockerNG settings are of version " . ($packages[$id]['version'] ?? '') . ": running the install step of {$installed} now.\n", 1);
 	try {
+		// After a revert (issue #6180) the install step would put back the settings this box last had in the installed version's family,
+		// and so undo the revert, unless the marker names that family. At boot the difference comes from a pfSense upgrade.
+		$family = pfb_settings_family_from_version($installed);
+		if ($family !== NULL && $family !== pfb_settings_family_current() && !pfb_resync_at_boot() && !pfb_settings_family_record($family)) {
+			throw new RuntimeException('unable to record settings family');
+		}
 		install_package_xml($packages[$id]['name']);
 		return TRUE;
 	} catch (Throwable $e) {
 		// Nothing in pfSense's boot-time package start catches this: the packages after this one would not start. The old entry
-		// goes back whole (pfSense has replaced it with info.xml's fields), so that the next resync tries again.
+		// goes back whole (pfSense has replaced it with info.xml's fields), so that the next resync, or Core's next read of the settings, tries again.
 		unset($g['pfblockerng_install'], $pfb['hook_lifecycle']);
 		config_set_path("installedpackages/package/{$id}", $packages[$id]);
-		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync", FALSE, TRUE);
+		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again", FALSE, TRUE);
 		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
 		return FALSE;
 	}

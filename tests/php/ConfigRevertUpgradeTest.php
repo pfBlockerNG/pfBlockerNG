@@ -36,9 +36,11 @@ final class ConfigRevertUpgradeTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		pfb_feed_pass_release();
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_mwexec'], $GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_package_info']);
+		unset($GLOBALS['pfb_test_mwexec'], $GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_package_info'],
+			$GLOBALS['pfb_test_config_read_hook']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -81,27 +83,34 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$this->assertSame([], $this->started());
 	}
 
-	/** Mid-upgrade, the files are of the new version and the configuration is of the old one: pkg runs the install step itself. */
-	public function testAReadStartsNothingWhilePkgRuns(): void
+	/** @return array<string, array{string}> */
+	public static function pkgNames(): array
 	{
-		$this->assertCount(1, $this->started(), 'before-state: no pkg runs');
-		$this->assertTrue(copy('/bin/sleep', "{$this->dir}/pkg-static") && chmod("{$this->dir}/pkg-static", 0700));
-		$pkg = proc_open(["{$this->dir}/pkg-static", '30'], [], $pipes);
+		return ['pkg' => ['pkg'], 'pkg-static' => ['pkg-static']];
+	}
+
+	/** Mid-upgrade, the files are of the new version and the configuration is of the old one: pkg runs the install step itself. */
+	#[DataProvider('pkgNames')]
+	public function testTheUpgradeWaitsForTheNextReadWhilePkgRuns(string $name): void
+	{
+		$this->assertTrue(copy('/bin/sleep', "{$this->dir}/{$name}") && chmod("{$this->dir}/{$name}", 0700));
+		$pkg = proc_open(["{$this->dir}/{$name}", '30'], [], $pipes);
 		$this->assertIsResource($pkg);
 		try {
-			for ($i = 0; $i < 100 && trim((string) @file_get_contents('/proc/' . proc_get_status($pkg)['pid'] . '/comm')) !== 'pkg-static'; $i++) {
+			for ($i = 0; $i < 100 && trim((string) @file_get_contents('/proc/' . proc_get_status($pkg)['pid'] . '/comm')) !== $name; $i++) {
 				usleep(10000);
 			}
-			$this->assertSame([], $this->started());
+			$this->assertFalse(pfb_config_revert_upgrade());
+			$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
 		} finally {
 			proc_terminate($pkg, SIGKILL);
 			proc_close($pkg);
 		}
-		$this->assertCount(1, $this->started(), 'the next read after pkg ended starts it');
+		$this->assertTrue(pfb_config_revert_upgrade(), 'the one that a read after the end of pkg starts');
 	}
 
 	/** A pfSense upgrade can leave the same difference (issue #4064): the package resync of that boot runs the install step. */
-	public function testAReadStartsNothingWhileTheBoxBoots(): void
+	public function testTheUpgradeWaitsForTheNextReadWhileTheBoxBoots(): void
 	{
 		$script = $GLOBALS['pfb']['boot_script'] = "{$this->dir}/rc";
 		file_put_contents($script, "sleep 30 & wait\n");
@@ -112,32 +121,69 @@ final class ConfigRevertUpgradeTest extends TestCase
 				usleep(10000);
 			}
 			$this->assertTrue(pfb_resync_at_boot(), 'before-state: the box boots');
-			$this->assertSame([], $this->started());
+			$this->assertFalse(pfb_config_revert_upgrade());
+			$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
 		} finally {
 			exec('/usr/bin/pkill -KILL -P ' . proc_get_status($boot)['pid']);
 			proc_terminate($boot, SIGKILL);
 			proc_close($boot);
 		}
+		$this->assertTrue(pfb_config_revert_upgrade(), 'the one that a read after the boot starts');
+	}
+
+	/** The upgrade waits for a running feed pass, and the admin can save settings in the meantime: it takes them from config.xml after the wait. */
+	public function testTheUpgradeKeepsWhatWasSavedWhileItWaited(): void
+	{
+		$GLOBALS['pfb_test_config_read_hook'] = function (): void {
+			$other = fopen("{$this->dir}/pfb_feed_pass.lock", 'c');
+			$this->assertFalse(flock($other, LOCK_EX | LOCK_NB), 'the settings are read once no feed pass can start');
+			config_set_path('filter/rule/0/descr', 'saved meanwhile');
+		};
+		$this->assertTrue(pfb_config_revert_upgrade());
+		$this->assertSame('saved meanwhile', config_get_path('filter/rule/0/descr'));
+	}
+
+	/** @return array<string, array{callable(): bool}> */
+	public static function upgrades(): array
+	{
+		return ["started by Core's read" => [pfb_config_revert_upgrade(...)], 'by a package resync before that read' => [pfb_install_step_rerun(...)]];
 	}
 
 	/**
 	 * An upgrade from another settings family puts back the settings that the box last had in the new family. After a revert that would undo
 	 * the revert.
 	 */
-	public function testTheUpgradeKeepsTheSettingsThatTheRevertBroughtBack(): void
+	#[DataProvider('upgrades')]
+	public function testTheUpgradeKeepsTheSettingsThatTheRevertBroughtBack(callable $upgrade): void
 	{
 		$gen = 'installedpackages/pfblockerng/config/0';
 		config_set_path($gen, ['enable_cb' => 'on', 'settings_family' => '4.1', 'skipfeed' => '7']);
 		$this->assertTrue(pfb_settings_family_save('4.1'));
 		config_set_path($gen, ['enable_cb' => 'on', 'settings_family' => '4.0', 'skipfeed' => '3']);
 
-		$this->assertTrue(pfb_config_revert_upgrade());
+		$this->assertTrue($upgrade());
 		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
 		$this->assertSame('4.1.0', config_get_path('installedpackages/package/0/version'));
 
 		pfb_install_settings_family_capture_restore();	// the install step's own, which the stand-in for pfSense's function does not run
 		$this->assertSame('3', config_get_path("{$gen}/skipfeed"));
 		$this->assertSame([], $this->started(), 'the next read has nothing left to start');
+	}
+
+	/** Core's next read tries again, each quarter hour: that must not push the admin's revisions out of Config History. */
+	public function testAFailingUpgradeAddsNoRevisionWhenItIsTriedAgain(): void
+	{
+		$GLOBALS['pfb_test_install_package_xml_throws'] = new RuntimeException('unable to save source settings family');
+		config_set_path('installedpackages/pfblockerng/config/0', ['enable_cb' => 'on', 'settings_family' => '4.0']);
+		try {
+			$this->assertFalse(pfb_config_revert_upgrade());
+			$GLOBALS['pfb_test_write_config_args'] = [];
+			$this->assertFalse(pfb_config_revert_upgrade());
+			$this->assertCount(2, $GLOBALS['pfb_test_install_package_xml_calls'], 'it is tried again');
+			$this->assertSame([], array_filter($GLOBALS['pfb_test_write_config_args'], static fn(array $args): bool => $args[1]));
+		} finally {
+			unset($GLOBALS['pfb_test_install_package_xml_throws']);
+		}
 	}
 
 	public function testTheUpgradeDoesNothingWithoutADifference(): void

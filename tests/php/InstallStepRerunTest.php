@@ -100,6 +100,32 @@ final class InstallStepRerunTest extends TestCase
 		$this->assertSame(['pfBlockerNG', 'pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
 	}
 
+	/** At boot the difference comes from a pfSense upgrade: the install step then restores the settings of its family, as in any upgrade. */
+	public function testTheStepOfABootLeavesTheSettingsFamilyAlone(): void
+	{
+		$script = sys_get_temp_dir() . '/pfb_rerun_rc_' . bin2hex(random_bytes(8));
+		file_put_contents($script, "sleep 30 & wait\n");
+		$GLOBALS['pfb']['boot_script'] = $script;
+		$this->box('4.0.0', '4.1.0');
+		config_set_path('installedpackages/pfblockerng/config/0/settings_family', '4.0');
+		$boot = proc_open(['/bin/sh', $script], [], $pipes);
+		$this->assertIsResource($boot);
+		try {
+			for ($i = 0; $i < 100 && !pfb_resync_at_boot(); $i++) {
+				usleep(10000);
+			}
+			$this->assertTrue(pfb_resync_at_boot(), 'before-state: the box boots');
+			$this->assertTrue(pfb_install_step_rerun());
+			$this->assertSame('4.0', config_get_path('installedpackages/pfblockerng/config/0/settings_family'));
+		} finally {
+			exec('/usr/bin/pkill -KILL -P ' . proc_get_status($boot)['pid']);
+			proc_terminate($boot, SIGKILL);
+			proc_close($boot);
+			unlink($script);
+			unset($GLOBALS['pfb']['boot_script']);
+		}
+	}
+
 	/** pfSense's sync_package() evals this command; the install step has run it already, so nothing after the check may run. */
 	public function testTheResyncCommandRunsTheSkippedStepAndStops(): void
 	{

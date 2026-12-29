@@ -2635,10 +2635,11 @@ alone, or stores a setting for the next Update:
   GeoIP and Custom Sources still block its address (issue #5811).
 - A revert in Config History can bring back the settings of an earlier version, and pfSense runs no install step for it. The
   configuration also has the package version that wrote it: Core's next read of the settings (at an Update, or within a quarter
-  hour) finds that it is not the installed one and starts the install step in the background, which migrates the settings as an
-  upgrade does, restarts Core (an Update that made the read ends there) and starts an Update of its own
-  (`pfb_config_revert_check()`, issue #6180). It does not while `pkg` runs or
-  the box boots, as an upgrade makes the same difference.
+  hour) finds that it is not the installed one and starts the install step in the background (`pfb_config_revert_check()`,
+  issue #6180). It waits for a running feed pass and reads the settings again, then migrates them as an upgrade does, restarts
+  Core (an Update that made the read ends there) and starts an Update of its own (`pfb_config_revert_upgrade()`). While `pkg`
+  runs or the box boots it leaves that to a later read, as an upgrade makes the same difference. A step that failed is tried
+  again at the next read.
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none. pfSense clears
   `platform_booting()` before its package start, so the resync takes the boot branch while `/etc/rc`, which waits for that start,
