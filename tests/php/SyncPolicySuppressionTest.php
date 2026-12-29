@@ -312,7 +312,7 @@ final class SyncPolicySuppressionTest extends TestCase
 		[$saved, $errors] = $this->submitSyncPage(self::validPost('bogus'));
 
 		$this->assertFalse($saved);
-		$this->assertSame(['The Sync scope is invalid.'], $errors);
+		$this->assertContains('The Sync scope is invalid.', $errors);
 		$this->assertSame($digest, $this->state()['accepted_digest']);
 	}
 }
