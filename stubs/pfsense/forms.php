@@ -106,6 +106,9 @@ class Form_Group extends Form_Element
 
 class Form_Input extends Form_Element
 {
+    /** The <div> around the field. Upstream: `public $column;`, a Form_Element since the constructor. */
+    public Form_Element $column;
+
     public function setHelp(mixed ...$args): static
     {
         return $this;
