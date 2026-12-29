@@ -8,7 +8,13 @@ case "$1" in
 *) exec "$@" ;;
 esac
 in_private_net() { exec unshare --user --map-current-user --keep-caps --net sh -c 'ip link set lo up && exec "$@"' sh "$@"; }
-if (in_private_net true) 2>/dev/null; then
-	in_private_net setpriv --inh-caps=-all --ambient-caps=-all -- "$@"
-fi
-exec "$@"
+(in_private_net true) 2>/dev/null || exec "$@"
+case "$1" in
+*/pfb_core.test)
+	# These give a socket to another group of the user's, and the namespace knows the main one only. They open no port.
+	groups='^(TestSocketGroupLetsItsMembersReachTheSocket|TestTheSPOASocketsGroupReachesItAndNotTheAPI)$'
+	"$@" -test.run "$groups" || exit
+	set -- "$@" -test.skip "$groups"
+	;;
+esac
+in_private_net setpriv --inh-caps=-all --ambient-caps=-all -- "$@"
