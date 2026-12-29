@@ -109,7 +109,7 @@ if ($typed) {
 		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
 		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
 		'dnsbl' => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', array(),
-			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a>'))
+			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>'))
 			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
 	};
 	$section->addInput(new Form_Textarea('text', pfb_text('feed.text.label'), $input_errors ? $shown['text'] : (string) base64_decode($shown['text'])))

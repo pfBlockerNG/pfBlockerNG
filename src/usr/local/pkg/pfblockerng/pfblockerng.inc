@@ -1594,27 +1594,27 @@ function pfb_general_schedule_validate(array $post): array
 /** Validate and canonicalize a feed's own schedule before config save: what is not posted, or not used, keeps its stored value or the General one. */
 function pfb_category_schedule_validate(array $post, array $stored, array $general, string $cadence): array {
 	$tokens = [
-		'schedule_weekday' => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 1, 7), '7'],
-		'schedule_hour'    => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 0, 23), '0'],
-		'schedule_minute'  => ['pfb_schedule_minute_token', '0'],
+		'schedule_weekday' => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 1, 7), '7', pfb_text('feed.schedule.error.weekday')],
+		'schedule_hour'    => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 0, 23), '0', pfb_text('feed.schedule.error.hour')],
+		'schedule_minute'  => ['pfb_schedule_minute_token', '0', pfb_text('feed.schedule.error.minute')],
 	];
 	$override = $post['schedule_override'] ?? '';
-	$errors = in_array($override, ['', 'on'], TRUE) ? [] : ['Override Default Schedule is invalid.'];
+	$errors = in_array($override, ['', 'on'], TRUE) ? [] : [pfb_text('feed.schedule.error.override')];
 	$strict = ($post['schedule_override'] ?? NULL) !== '';
 	$kept = $posted = [];
-	foreach ($tokens as $key => [$token, $default]) {
+	foreach ($tokens as $key => [$token, $default, $invalid]) {
 		$kept[$key] = $token($stored[$key] ?? NULL) ?? $token($general["pfb_{$key}"] ?? NULL) ?? $default;
 		$posted[$key] = $token($post[$key] ?? NULL);
 		if (array_key_exists($key, $post) && (is_array($post[$key]) || $strict && $posted[$key] === NULL)) {
-			$errors[] = ucfirst(str_replace('_', ' ', $key)) . ' is invalid.';
+			$errors[] = $invalid;
 		}
 	}
 	if ($override === 'on') {
 		[$required, $error] = match ($cadence) {
-			'Weekly' => [array_keys($tokens), 'Weekly schedule requires a valid weekday, hour, and minute.'],
-			'01hour' => [['schedule_minute'], 'Hourly schedule requires a valid minute.'],
+			'Weekly' => [array_keys($tokens), pfb_text('feed.schedule.error.weekly')],
+			'01hour' => [['schedule_minute'], pfb_text('feed.schedule.error.hourly')],
 			'Never'  => [[], ''],
-			default  => [['schedule_hour', 'schedule_minute'], 'Schedule requires a valid hour and minute.'],
+			default  => [['schedule_hour', 'schedule_minute'], pfb_text('feed.schedule.error.daily')],
 		};
 		$given = array_filter($posted, 'is_string');
 		if (array_diff($required, array_keys($given)) !== []) {
@@ -6589,9 +6589,9 @@ function pfb_feed_url_core_refusal(string $source, string $format): ?string {
 	    NULL, PFB_CORE_PAGE_TIMEOUT);
 	$allowed = $reply['status'] === 200 ? $reply['body']['allowed'] ?? NULL : NULL;
 	if (!is_bool($allowed)) {
-		return 'the source could not be checked because the pfBlockerNG service did not answer; save again to retry';
+		return pfb_text('feed.error.address.unchecked');
 	}
-	return $allowed ? NULL : 'the source is not allowed: ' . (string) ($reply['body']['reason'] ?? '');
+	return $allowed ? NULL : pfb_text('feed.error.address.not_allowed', ['reason' => (string) ($reply['body']['reason'] ?? '')]);
 }
 
 /** Core's url and credentials as the Groups editor stores the source: what pfb_core_feed_url_read() reads back (issue #3937). */

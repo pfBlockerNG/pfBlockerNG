@@ -36,8 +36,8 @@ if (isset($_POST['export'])) {
 		header('Cache-Control: private, no-store');
 		print($pfb_export);
 		exit;
-	} catch (RuntimeException $e) {
-		$input_errors[] = pfb_text('diagnostics.export.error', ['reason' => $e->getMessage()]);
+	} catch (RuntimeException) {
+		$input_errors[] = pfb_text('diagnostics.export.error');
 	}
 }
 
