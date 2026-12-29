@@ -2,6 +2,7 @@
 
 A list over Firewall Maximum Table Entries: see test_ip_list_over_the_table_limit_keeps_the_last_good_list.
 Rules that pf does not load: see test_addresses_stay_blocked_while_pf_does_not_load_the_new_rules.
+A shared address moving between Deny lists: see test_a_shared_address_stays_blocked_until_the_new_deny_list_loads.
 
 Scenario, a feed that fails past the Download Failure Threshold:
   Given an IPv4 Deny feed published by a full pass, a Download Failure Threshold of 1,
@@ -265,3 +266,65 @@ def test_addresses_stay_blocked_while_pf_does_not_load_the_new_rules(deployed_vm
         h.reload(vm, "update")
         h.apply_filter_sync(vm)
         vm.ssh("rm -f " + " ".join(f"{h.PFB_DBDIR}/smk{name}.txt" for name in ("old", "new", "extra", "allowed")))
+
+
+def test_a_shared_address_stays_blocked_until_the_new_deny_list_loads(deployed_vm: SmokeVM) -> None:
+    """issue #6280: a shared address stays in the older Deny table until pf has loaded the new list.
+
+    Given De-Duplication is on and one Deny list holds an address,
+    When a second Deny list with that address is placed before it, and a rule makes pf refuse every load,
+    Then the address is in a table a loaded block rule names.
+    And once loads work again, two Updates later the address is only in the new list's table.
+    """
+    vm = deployed_vm
+    address = "198.51.100.31"
+
+    def case(name: str, body: str) -> h.IpCase:
+        feed = h.write_local_feed(vm, f"smk{name}.txt", f"{body}\n")
+        return h.IpCase(aliasname=f"smk{name}", header=f"smk{name}", feed_url=feed, action="Deny_Both")
+
+    old, new = case("older", address), case("newer", address)
+
+    def holding() -> list[str]:
+        """Tables of loaded rules that hold the address."""
+        h.apply_filter_sync(vm)
+        tables = h.pfctl_tables(vm)
+        loaded = [c.alias for c in (old, new) if c.alias in tables and h.pfctl_rule_has_alias(vm, c.alias)]
+        return [name for name in loaded if h.member_present(h.pfctl_table_members(vm, name), address)]
+
+    def unreadable_rule(add: bool) -> None:
+        rule = (
+            "array('type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet', 'descr' => 'smk unreadable dup', "
+            "'max' => 'abc', 'tracker' => '1700006280', 'source' => array('any' => ''), "
+            "'destination' => array('address' => '198.51.100.250'))"
+        )
+        body = "$rules = array_values(array_filter(config_get_path('filter/rule', []), "
+        body += "fn($r) => ($r['descr'] ?? '') !== 'smk unreadable dup')); " + (f"$rules[] = {rule}; " if add else "")
+        done = h.php_eval(vm, f"{body} config_set_path('filter/rule', $rules); write_config('smoke'); echo 'OK';")
+        assert done.returncode == 0 and "OK" in done.stdout, done.stderr
+
+    try:
+        h.set_ip_dedup(vm, True)
+        h.inject_ip_lists(vm, [old])
+        h.reload(vm, "update")
+        assert holding() == [old.alias], "precondition: the older list is loaded"
+
+        unreadable_rule(add=True)
+        h.inject_ip_lists(vm, [new, old])
+        h.reload(vm, "update")
+        assert not h.pfctl_rule_has_alias(vm, new.alias), "pf did not load the new list"
+        assert holding() == [old.alias], "the address stays in the table the loaded rule names"
+
+        unreadable_rule(add=False)
+        h.inject_ip_lists(vm, [new, old])
+        h.reload(vm, "update")
+        h.apply_filter_sync(vm)
+        h.reload(vm, "update")
+        assert holding() == [new.alias], "two Updates after loads work, the address is only in the new list"
+    finally:
+        unreadable_rule(add=False)
+        h.set_ip_dedup(vm, False)
+        h.inject_ip_lists(vm, [])
+        h.reload(vm, "update")
+        h.apply_filter_sync(vm)
+        vm.ssh("rm -f " + " ".join(f"{h.PFB_DBDIR}/smk{name}.txt" for name in ("older", "newer")))

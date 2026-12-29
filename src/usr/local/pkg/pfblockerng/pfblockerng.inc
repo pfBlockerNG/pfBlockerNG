@@ -15885,6 +15885,237 @@ function pfb_ip_set_minus(array $set, array $held): array {
 	return $out;
 }
 
+/**
+ * Whether two Deny aliases share a De-Duplication scope.
+ *
+ * Empty scopes share. Otherwise one scope has to stand in for the other (the same scope, or both for in or out).
+ *
+ * @param array<string, string> $scopes
+ */
+function pfb_ip_dedup_scopes_share(array $scopes, string $alias, string $other): bool {
+	$one = (string) ($scopes[$alias] ?? '');
+	$two = (string) ($scopes[$other] ?? '');
+	if ($one === '' || $two === '') {
+		return TRUE;
+	}
+	return pfb_ip_dedup_scope_covers($one, $two) || pfb_ip_dedup_scope_covers($two, $one);
+}
+
+/**
+ * The table-entries hard limit pf reports (`pfctl -s memory`), or NULL when that line has no number.
+ *
+ * $failed is TRUE when pfctl itself fails. A limit that is not a number is not a failure: the caller uses its own.
+ */
+function pfb_pf_memory_table_limit(string $pfctl_bin, bool &$failed): ?int {
+	$failed = FALSE;
+	$out    = array();
+	$rc     = 0;
+	exec(escapeshellarg($pfctl_bin) . ' -s memory 2>/dev/null', $out, $rc);
+	if ($rc !== 0) {
+		$failed = TRUE;
+		return NULL;
+	}
+	foreach ($out as $line) {
+		if (str_contains($line, 'table-entries') && preg_match('/(\d+)\s*$/', $line, $match) === 1) {
+			return (int) $match[1];
+		}
+	}
+	return NULL;
+}
+
+/** The Addresses of every pf table, or NULL when `pfctl -vvsTables` fails. */
+function pfb_pf_table_entries_total(string $pfctl_bin): ?int {
+	$rc    = 0;
+	$lines = pfb_pfctl_tables_raw($pfctl_bin, $rc);
+	if ($rc !== 0) {
+		return NULL;
+	}
+	$total = 0;
+	foreach (pfb_pfctl_tables_parse($lines) as $table) {
+		$total += (int) ($table['addresses'] ?? 0);
+	}
+	return $total;
+}
+
+/** Lines in every alias file, or NULL when the folder or any file cannot be read. An empty file is zero. */
+function pfb_aliasdir_entry_count(string $aliasdir): ?int {
+	if ($aliasdir === '' || !is_dir($aliasdir)) {
+		return NULL;
+	}
+	$files = glob($aliasdir . '/*.txt');
+	if ($files === FALSE) {
+		return NULL;
+	}
+	$total = 0;
+	foreach ($files as $file) {
+		$n = pfb_count_lines($file);
+		if ($n === NULL) {
+			return NULL;
+		}
+		$total += $n;
+	}
+	return $total;
+}
+
+/**
+ * Add $entries to a sorted alias file, one line at a time. TRUE when the file already held them, or the whole set was published.
+ *
+ * A missing file is written as the entries alone. An empty $entries does not rewrite the file.
+ *
+ * @param list<string> $entries
+ */
+function pfb_alias_file_add_entries(string $path, array $entries): bool {
+	$add = array();
+	foreach ($entries as $entry) {
+		$entry = trim((string) $entry);
+		if ($entry !== '') {
+			$add[$entry] = TRUE;
+		}
+	}
+	if ($add === array()) {
+		return TRUE;
+	}
+	$adds = array_keys($add);
+	usort($adds, 'strcmp');
+	if (!is_file($path)) {
+		return pfb_write_canonical_alias($path, $adds);
+	}
+	// issue #6280: the file stays sorted, so the kept lines merge in one pass. The whole list is not copied.
+	return pfb_stage_publish($path, static function (string $staged) use ($path, $adds): int {
+		$in  = @fopen($path, 'rb');
+		$out = @fopen($staged, 'wb');
+		if ($in === FALSE || $out === FALSE) {
+			if (is_resource($in)) {
+				fclose($in);
+			}
+			if (is_resource($out)) {
+				fclose($out);
+			}
+			return 1;
+		}
+		$i  = 0;
+		$n  = count($adds);
+		$ok = TRUE;
+		while (($line = fgets($in)) !== FALSE) {
+			$row = rtrim($line, "\r\n");
+			if ($row === '') {
+				continue;
+			}
+			while ($i < $n && strcmp($adds[$i], $row) < 0) {
+				if (fwrite($out, $adds[$i] . "\n") !== strlen($adds[$i]) + 1) {
+					$ok = FALSE;
+					break 2;
+				}
+				$i++;
+			}
+			if ($i < $n && $adds[$i] === $row) {
+				$i++;
+			}
+			if (fwrite($out, $row . "\n") !== strlen($row) + 1) {
+				$ok = FALSE;
+				break;
+			}
+		}
+		while ($ok && $i < $n) {
+			if (fwrite($out, $adds[$i] . "\n") !== strlen($adds[$i]) + 1) {
+				$ok = FALSE;
+				break;
+			}
+			$i++;
+		}
+		$read = feof($in);
+		fclose($in);
+		fclose($out);
+		return ($ok && $read) ? 0 : 1;
+	});
+}
+
+/**
+ * issue #6280: put entries that moved to another Deny list back into a table a loaded block rule still names.
+ *
+ * The deny files stay de-duplicated. Only that alias file gains the extra lines, and only while no loaded block rule
+ * names the list that now holds them. When pf cannot be read, or the extra lines would not fit, the entries move at once.
+ * Only the files of lists without a loaded rule are read: normally every list has one, and nothing is read.
+ * $ignore (the empty-feed placeholder) is not an address that moved.
+ *
+ * @param array<string, string>                     $families alias => '_v4' or '_v6', in configuration order
+ * @param array<string, list<string>>               $removed  alias => entries that left its alias file this pass
+ * @param array<string, string>                     $scopes
+ * @param list<string>                              $ignore
+ * @return list<string> aliases whose file gained the extra lines
+ */
+function pfb_ip_dedup_hold_publish(array $families, array $removed, array $scopes, string $aliasdir, string $pfctl_bin, string $limit_fallback, array $ignore = array()): array {
+	$pending = array();
+	foreach ($removed as $alias => $entries) {
+		$left = array_values(array_diff(array_filter(array_map('trim', $entries), static fn (string $entry): bool => $entry !== ''), $ignore));
+		if ($left !== array()) {
+			$pending[(string) $alias] = $left;
+		}
+	}
+	$blocking = $pending === array() ? NULL : pfb_loaded_block_tables($pfctl_bin);
+	if ($blocking === NULL) {
+		return array();
+	}
+
+	$pending = array_intersect_key($pending, $blocking);
+	$plan    = array();
+	$owners  = array();
+	$n       = 0;
+	foreach (array_diff_key($families, $blocking) as $owner => $family) {
+		$need = array_filter($pending, static fn (array $left, string $alias): bool => $left !== array() && ($families[$alias] ?? '') === $family
+		    && pfb_ip_dedup_scopes_share($scopes, $alias, (string) $owner), ARRAY_FILTER_USE_BOTH);
+		$cover_path = "{$aliasdir}/{$owner}.txt";
+		if ($need === array() || !is_file($cover_path)) {
+			continue;
+		}
+		// One other list at a time: its set is dropped before the next list is read.
+		$cover = pfb_canonical_alias_set((string) @file_get_contents($cover_path));
+		foreach ($need as $alias => $left) {
+			$owned = pfb_ip_cidr_covered_by($left, $cover);
+			if ($owned !== array()) {
+				$plan[$alias]            = array_merge($plan[$alias] ?? array(), $owned);
+				$owners[$alias][]        = (string) $owner;
+				$pending[$alias]         = pfb_ip_set_minus($left, $owned);
+				$n                      += count($owned);
+			}
+		}
+		unset($cover);
+	}
+	if ($plan === array()) {
+		return array();
+	}
+
+	$failed = FALSE;
+	$limit  = pfb_pf_memory_table_limit($pfctl_bin, $failed);
+	if ($limit === NULL && !$failed && ctype_digit($limit_fallback)) {
+		$limit = (int) $limit_fallback;
+	}
+	$used  = $limit === NULL ? NULL : pfb_pf_table_entries_total($pfctl_bin);
+	$files = $used === NULL ? NULL : pfb_aliasdir_entry_count($aliasdir);
+	if ($files === NULL) {
+		pfb_logger(" De-Duplication: the table-entry count could not be read, so {$n} entries move\n", 1);
+		return array();
+	}
+	// The kept lines are not in the files yet. pf holds its tables and the new files together while it loads.
+	if ($used + $files + $n > $limit) {
+		pfb_logger(" De-Duplication: no room for {$n} entries in a table a loaded block rule still names, so they move\n", 1);
+		return array();
+	}
+
+	$held = array();
+	foreach ($plan as $alias => $entries) {
+		$file = "{$aliasdir}/{$alias}.txt";
+		if (!pfb_alias_file_add_entries($file, $entries)) {
+			pfb_logger(" De-Duplication [ {$families[$alias]} ]: could not write {$file}; " . count($entries) . " entries move\n", 1);
+			continue;
+		}
+		pfb_logger(" De-Duplication [ {$families[$alias]} ]: {$alias} keeps " . count($entries)
+			. ' entries until a loaded block rule names ' . implode(', ', $owners[$alias]) . "\n", 1);
+		$held[] = (string) $alias;
+	}
+	return $held;
+}
+
 /** The entries of pf table $table, or NULL when it cannot be read (it does not exist, or pfctl fails). */
 function pfb_ip_table_entries(string $pfctl_bin, string $table): ?array {
 	$out = array();

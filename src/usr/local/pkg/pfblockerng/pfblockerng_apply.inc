@@ -2194,6 +2194,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
 	$pfb_geoip_alias_lists	= array();		// GeoIP aliases of the "Changes found" branch, loaded this pass (issue #5211).
 	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
+	$pfb_dedup_removed	= array();		// Alias => entries that left its alias file this pass (issue #6280).
+	$pfb_dedup_holding	= array();		// Aliases whose file still lists those entries for a loaded block rule.
 	$pfb_geoip_origs	= array();		// Non-inverted Deny continent => its saved Continent data (issue #5211, #5680).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
@@ -6373,10 +6375,18 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// A file that already holds the set is not rewritten (a save pass may have written it). A missing
 								// file "holds" an empty set too, so it is written.
 								if ((!$pfb_set_changed && is_readable($alias_mirror)) || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
-									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
+									$prev_set = pfb_canonical_alias_set($prev_raw ?: '');
+									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : $prev_set;
 									// Only a De-Duplication family table needs the alias file it held while empty.
 									if (empty($pfctlck) && isset($pfb_dedup_families[$alias])) {
-										$pfb_alias_last_sets[$alias] = pfb_canonical_alias_set($prev_raw ?: '');
+										$pfb_alias_last_sets[$alias] = $prev_set;
+									}
+									// issue #6280: only the entries that left. The other list's file is read later, one list at a time.
+									if ($pfb_set_changed && isset($pfb_dedup_families[$alias])) {
+										$pfb_gone = pfb_ip_set_minus($prev_set, $canonical_set);
+										if ($pfb_gone !== array()) {
+											$pfb_dedup_removed[$alias] = $pfb_gone;
+										}
 									}
 									$pfb_alias_lists[] = "{$alias}";
 								} else {
@@ -6432,6 +6442,17 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb_alias_lists[] = "{$alias}";
 		}
 	}
+
+	// issue #6280: an address that moved to a list no loaded block rule names stays in the table that rule still uses.
+	$pfb_dedup_ignore = array();
+	$pfb_ph = (string) ($pfb['ip_ph'] ?? '');
+	if ($pfb_ph !== '') {
+		$pfb_dedup_ignore[] = $pfb_ph;
+		$pfb_dedup_ignore[] = '::' . $pfb_ph;
+	}
+	$pfb_dedup_holding = pfb_ip_dedup_hold_publish($pfb_dedup_families, $pfb_dedup_removed,
+		$pfb['alias_scope'] ?? array(), $pfb['aliasdir'], $pfb['pfctl'],
+		isset($pfb['table_limit']) ? (string) $pfb['table_limit'] : '', $pfb_dedup_ignore);
 
 	// Define DNSBL VIP Ports alias (issue #3539: only while the VIP is served)
 	if ($pfb['dnsbl_rule'] != 'Disabled' && $pfb_dnsbl_vip_served && !empty($pfb['dnsbl_port']) && !empty($pfb['dnsbl_port_ssl'])
@@ -7021,6 +7042,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 		} elseif (!empty($pfb_ip_unwritten)) {
 			pfb_unapplied_write('pfb_ip_unapplied', implode("\n", array_unique($pfb_ip_unwritten)) . "\n");
+		}
+		// issue #6280: the next Update applies these tables again, even when no feed and no rule changed.
+		if ($pfb_dedup_holding !== array()) {
+			pfb_unapplied_write('pfb_ip_unapplied', implode("\n", array_unique(array_merge(pfb_ip_unapplied(), $pfb_dedup_holding))) . "\n");
 		}
 	}
 	pfb_alias_members_archive_changed($pfb_alias_members_before);
