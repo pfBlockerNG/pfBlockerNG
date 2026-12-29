@@ -85,9 +85,9 @@ func (c *cache) get(key cacheKey, query []byte) []byte {
 // maxCached is the largest reply cached: the cache size counts replies, so this bounds its memory (10000 replies, about 40 MiB).
 const maxCached = 4096
 
-// put stores reply under key when it may be cached: NOERROR with answers for the least TTL of all its records, NXDOMAIN
-// and NODATA also no longer than the SOA's MINIMUM (RFC 2308), never SERVFAIL, REFUSED, a truncated reply, one without the question
-// or that SOA, or one over maxCached bytes.
+// put stores reply under key when it may be cached, for the least TTL of all its records and no longer than the MINIMUM of an SOA in
+// its authority section, whatever its answer: NODATA may come with an alias (RFC 2308 2.2). NXDOMAIN and a reply with no answer need
+// that SOA. SERVFAIL, REFUSED, a truncated reply, one without the question and one over maxCached bytes are never cached.
 func (c *cache) put(key cacheKey, reply []byte) {
 	if c.traced || len(reply) > maxCached {
 		return
@@ -129,23 +129,21 @@ func cacheTTL(reply []byte) (time.Duration, bool) {
 	}
 	least := ^uint32(0)
 	eachTTL(reply, func(ttl []byte) { least = min(least, binary.BigEndian.Uint32(ttl)) })
-	if h.RCode == dnsmessage.RCodeSuccess && len(answers) > 0 {
-		return time.Duration(least) * time.Second, true
-	}
+	kept, answered := time.Duration(least)*time.Second, h.RCode == dnsmessage.RCodeSuccess && len(answers) > 0
 	for {
 		rh, err := p.AuthorityHeader()
 		if err != nil {
-			return 0, false // no SOA: not cached
+			return kept, answered // no SOA: a negative reply is not cached
 		}
 		if rh.Type != dnsmessage.TypeSOA {
 			if err := p.SkipAuthority(); err != nil {
-				return 0, false
+				return kept, answered
 			}
 			continue
 		}
 		soa, err := p.SOAResource()
 		if err != nil {
-			return 0, false
+			return kept, answered
 		}
 		return time.Duration(min(least, soa.MinTTL)) * time.Second, true
 	}
