@@ -248,7 +248,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
 | `SimulateFirewall` | a `fwsim.Packet` | a `fwsim.Result`: what pf would do with a new connection ([SimulateFirewall](#simulatefirewall)); the pfSense Outpost's own, read-only |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
-| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
+| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs, or while Core is still finishing work of its own |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the feeds and the Extras were last checked or run and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download, and country data that is old ([GetUpdateFailures](#getupdatefailures)) |
@@ -3305,7 +3305,7 @@ validated.
 | `unauthenticated` | 401 | The caller is not the admitted local process (see [Local authentication](#local-authentication)) |
 | `not_found` | 404 | No such method, or no such API version; a `GetResourceBody` part the store does not hold |
 | `method_not_allowed` | 405 | Not `POST` |
-| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); `ClearFeedData` while an Update holds the admission; a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
+| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs or Core is still finishing work of its own ([Update and schedule](#update-and-schedule)); `ClearFeedData` while an Update holds the admission; a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
 | `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves without the DNSBL module; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
@@ -3528,7 +3528,7 @@ the package resync sends one `manual`
 install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again for about 5 s, otherwise
 it asks once, issue #5051; at a boot it sends none, unless it runs for an install or moved a list to its `.star` script, issue #5060). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
-does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
+does not start it, the reason is shown or logged. A resync that ends
 without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file
 renamed over it). The adapter's read reports it as `platform.lifecycle` (`{lifecycle, pkgOp}`) with `pendingApply` true, so
 Core's scheduler starts an `apply` Update even with nothing else pending, and an `apply` Update that carries no lifecycle of its

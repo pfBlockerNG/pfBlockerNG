@@ -93,6 +93,9 @@ func TestAnUpdateDoesNotWaitLongerThanItsClientForAHold(t *testing.T) {
 		}
 		close(end)
 		synctest.Wait()
+		if err := g.Hold(func() error { return nil }); err != nil {
+			t.Errorf("a Hold after the refused Updates = %v, want it to run: they no longer wait", err)
+		}
 		if err := g.Start(Request{Trigger: "manual"}, nil); err != nil {
 			t.Errorf("Start after the Hold = %v", err)
 		}
@@ -167,6 +170,10 @@ func TestAnUpdateThatWaitsComesBeforeTheNextHold(t *testing.T) {
 				}
 			}
 			h.finish(t, nil)
+			synctest.Wait()
+			if err := g.Hold(func() error { return nil }); err != nil {
+				t.Errorf("a Hold after that Update = %v, want it to run: no Update waits any more", err)
+			}
 		})
 		if t.Failed() {
 			return
