@@ -714,7 +714,7 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setAttribute('aria-label', pfb_text('dns.vip_only.label'))
   ->setHelp(pfb_text_html('dns.vip_only.help')
-		. '<p>' . '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('dns.vip_only.help.warning') . '</p>'
+		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('dns.vip_only.help.warning') . '</p>'
 		. '<div class="infoblock"><ul>'
 		. '<li>' . pfb_text_html('dns.vip_only.help.requires') . '</li>'
 		. '<li>' . pfb_text_html('dns.vip_only.help.removes') . '</li>'
@@ -896,9 +896,9 @@ events.push(function() {
 		$('.repeatable').each(function(i) {
 			const n = i + 1;
 			['transport', 'host', 'address', 'descr'].forEach(function(name) {
-				field(this, name).attr('aria-label', texts.aria[name].replace('{n}', n));
+				field(this, name).attr('aria-label', texts.aria[name].replaceAll('{n}', n));
 			}, this);
-			$(this).find('[id^="deleterow"]').attr('aria-label', texts.delete.replace('{n}', n));
+			$(this).find('[id^="deleterow"]').attr('aria-label', texts.delete.replaceAll('{n}', n));
 		});
 	}
 

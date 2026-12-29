@@ -445,11 +445,14 @@ function pfb_text_find(string $dir, string $key): ?string
 /** What $say returns, its texts in English whatever the language of the UI: for a log line or a notice that shares them with a page. */
 function pfb_text_english(callable $say): mixed
 {
+	$outer = isset($GLOBALS['pfb_text_english']);
 	$GLOBALS['pfb_text_english'] = TRUE;
 	try {
 		return $say();
 	} finally {
-		unset($GLOBALS['pfb_text_english']);
+		if (!$outer) {
+			unset($GLOBALS['pfb_text_english']);
+		}
 	}
 }
 

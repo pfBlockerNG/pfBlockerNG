@@ -286,7 +286,7 @@ events.push(function() {
 			} else {
 				result.html(reply.html);
 				error.empty();
-				$('#pfb-dns-servercheck-at').text(reply.checkedAt ? texts.checkedAt.replace('{time}', reply.checkedAt) : '');
+				$('#pfb-dns-servercheck-at').text(reply.checkedAt ? texts.checkedAt.replaceAll('{time}', reply.checkedAt) : '');
 			}
 		}).fail(failed).always(function() {
 			request = null;

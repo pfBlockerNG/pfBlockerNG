@@ -7493,7 +7493,7 @@ function pfb_dns_proxy_listen(?array &$skipped = NULL): array {
 function pfb_dns_proxy_address_interfaces(): array {
 	$labels = [];
 	foreach (PFB_DNS_PROXY_LOOPBACK as $address) {
-		$labels[$address] = 'Localhost';
+		$labels[$address] = pfb_text('common.localhost');
 	}
 	$interfaces = (array) get_configured_interface_with_descr();
 	foreach ($interfaces as $interface => $description) {
@@ -7508,7 +7508,7 @@ function pfb_dns_proxy_address_interfaces(): array {
 	}
 	foreach (config_get_path('virtualip/vip', []) as $vip) {
 		$interface = pfb_vip_interface($vip);
-		$description = $interface === 'lo0' ? 'Localhost' : ($interfaces[$interface] ?? NULL);
+		$description = $interface === 'lo0' ? pfb_text('common.localhost') : ($interfaces[$interface] ?? NULL);
 		if (pfb_dns_listener_label_valid($description) && ($canonical = pfb_dns_canonical_ip($vip['subnet'] ?? '')) !== NULL) {
 			$labels[pfb_ipv4_from_mapped($canonical) ?? $canonical] ??= $description;
 		}
@@ -14618,7 +14618,7 @@ function pfb_dns_ddr_status_panel(array $status): string {
 	}
 	if ($rows !== '') {
 		$body .= '<div class="table-responsive"><table class="table table-striped table-hover table-condensed">'
-		    . '<thead><tr><th>' . pfb_text_html('dns.status.interface') . '</th><th>' . pfb_text_html('dns.status.address') . '</th><th>'
+		    . '<thead><tr><th>' . pfb_text_html('dns.status.interface') . '</th><th>' . pfb_text_html('dns.column.address') . '</th><th>'
 		    . pfb_text_html('dns.status.state') . '</th></tr></thead><tbody>'
 		    . $rows . '</tbody></table></div>';
 	}
@@ -14692,7 +14692,7 @@ function pfb_dns_status_panel(array $status, string $cache_action = ''): string 
 		}
 		// No <tbody> without a row: pfSenseHelpers.js fills every empty one with a blank row
 		$html .= $section("pfb-dns-status-{$key}", $title, '<div class="table-responsive"><table class="table table-striped table-hover table-condensed">'
-		    . '<thead><tr><th>' . pfb_text_html('dns.status.interface') . '</th><th>' . pfb_text_html('dns.status.address') . '</th><th>'
+		    . '<thead><tr><th>' . pfb_text_html('dns.status.interface') . '</th><th>' . pfb_text_html('dns.column.address') . '</th><th>'
 		    . pfb_text_html('dns.status.state') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>');
 	}
 	if (isset($status['ddr'])) {
@@ -14759,7 +14759,7 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 		}
 		$body .= '<h3>' . $h($title) . '</h3><div class="table-responsive pfb-dns-upstreams-table"><table class="table table-striped table-hover table-condensed">'
 		    . '<thead><tr><th scope="col">'
-		    . pfb_text_html('dns.check.column.server') . '</th><th scope="col">' . pfb_text_html('dns.server.transport') . '</th><th scope="col">' . pfb_text_html('dns.upstreams.health') . '</th><th scope="col">'
+		    . pfb_text_html('dns.column.server') . '</th><th scope="col">' . pfb_text_html('dns.server.transport') . '</th><th scope="col">' . pfb_text_html('dns.upstreams.health') . '</th><th scope="col">'
 		    . pfb_text_html('dns.upstreams.last_error') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
 	}
 	return '<div class="panel panel-default" id="pfb-dns-upstreams"><div class="panel-heading"><h2 class="panel-title">' . pfb_text_html('dns.upstreams.title')
@@ -14794,7 +14794,7 @@ function pfb_dns_server_check_table(array $servers): string {
 		}
 	}
 	return '<div class="table-responsive pfb-dns-check"><table class="table table-striped table-hover table-condensed"><caption class="sr-only">'
-	    . pfb_text_html('dns.check.caption') . '</caption><thead><tr><th scope="col">' . pfb_text_html('dns.check.column.server') . '</th><th scope="col">' . pfb_text_html('dns.status.address')
+	    . pfb_text_html('dns.check.caption') . '</caption><thead><tr><th scope="col">' . pfb_text_html('dns.column.server') . '</th><th scope="col">' . pfb_text_html('dns.column.address')
 	    . '</th><th scope="col">' . pfb_text_html('dns.server.transport') . '</th><th scope="col" class="text-center">' . pfb_text_html('dns.check.works') . '</th><th scope="col">'
 	    . pfb_text_html('dns.check.reason') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
 }
