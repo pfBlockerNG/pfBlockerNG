@@ -113,11 +113,14 @@ func TestASetCarryingAnUnlockThatHasJustExpiredIsCarriedOut(t *testing.T) {
 	useWallClock(t, now)
 	store := holeStore(t)
 	tables := &fakeTables{}
-	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	h, l := newHoles(t, store, nil, tables, t.TempDir())
 	set := ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call
 	exp, past := strconv.FormatInt(now.Add(time.Hour).Unix(), 10), strconv.FormatInt(now.Unix(), 10)
 	// as the page sees it a moment later: its Get gave the unlock back, and it has expired since, its undo not run yet
-	if err := update.SetIPHoles(store, []update.IPHole{{Address: "192.0.2.1", Table: "pfB_Abuse_v4", Expires: now.Unix()}}); err != nil {
+	// under the hold: Core's worker, which runs already, may write the store too
+	if err := l.hold(func() error {
+		return update.SetIPHoles(store, []update.IPHole{{Address: "192.0.2.1", Table: "pfB_Abuse_v4", Expires: now.Unix()}})
+	}); err != nil {
 		t.Fatal(err)
 	}
 
