@@ -32,7 +32,7 @@ final class InstallStepRerunTest extends TestCase
 		pfb_feed_pass_release();
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb']['log'] = $this->priorLog;
-		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_throws'],
+		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_throws'], $GLOBALS['pfb_test_install_package_xml_hook'],
 			$GLOBALS['pfb_test_package_info'], $GLOBALS['g']['pfblockerng_install'], $GLOBALS['pfb']['hook_lifecycle']);
 	}
 
@@ -99,6 +99,35 @@ final class InstallStepRerunTest extends TestCase
 		unset($GLOBALS['pfb_test_install_package_xml_throws']);
 		$this->assertTrue(pfb_install_step_rerun());
 		$this->assertSame(['pfBlockerNG', 'pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	/** pfSense runs the resync at the end of the install step too. Should the mark not be stored, that resync must not start the step again, without an end. */
+	public function testTheResyncOfARunningStepStartsNoOtherWhenTheMarkIsMissing(): void
+	{
+		$nested = [];
+		$GLOBALS['pfb_test_install_package_xml_hook'] = static function () use (&$nested): void {
+			if (count($nested) < 3) { // what bounds the test, and nothing on a box
+				$nested[] = NULL;
+				$nested[array_key_last($nested)] = pfb_install_step_rerun();
+			}
+		};
+		$this->assertTrue(pfb_install_step_rerun());
+		$this->assertSame([FALSE], $nested);
+		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	/** The step reads config.xml again, so the package list can have changed when it fails: the entry of another package is never overwritten. */
+	public function testAFailedStepPutsTheOldEntryWhereThePackageIsNow(): void
+	{
+		$old = config_get_path('installedpackages/package/1');
+		$other = ['name' => 'Backup', 'version' => '1', 'configurationfile' => 'backup.xml'];
+		config_set_path('installedpackages/package/2', $other);
+		$GLOBALS['pfb_test_install_package_xml_hook'] = static function (): never {
+			config_set_path('installedpackages/package', array_slice(config_get_path('installedpackages/package'), 1)); // Cron is removed meanwhile
+			throw new RuntimeException('disk full');
+		};
+		$this->assertFalse(pfb_install_step_rerun());
+		$this->assertSame([$old, $other], config_get_path('installedpackages/package'));
 	}
 
 	/**

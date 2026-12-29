@@ -19443,8 +19443,9 @@ function pfb_config_revert_upgrade(float $wait = PFB_INSTALL_FEED_PASS_WAIT): bo
  */
 function pfb_install_step_rerun(): bool {
 	global $g, $pfb;
+	static $running = FALSE;	// the step's own resync, which goes on also when the mark could not be stored
 
-	if (pfb_install_step_due() === NULL) {
+	if ($running || pfb_install_step_due() === NULL) {
 		return FALSE;
 	}
 	if (!pfb_resync_at_boot()) {
@@ -19468,17 +19469,23 @@ function pfb_install_step_rerun(): bool {
 		if ($family !== NULL && $family !== pfb_settings_family_current() && !pfb_resync_at_boot() && !pfb_settings_family_record($family)) {
 			throw new RuntimeException('unable to record settings family');
 		}
+		$running = TRUE;
 		install_package_xml($packages[$id]['name']);
 		return TRUE;
 	} catch (Throwable $e) {
 		// Nothing in pfSense's boot-time package start catches this: the packages after this one would not start. The old entry
 		// goes back whole (pfSense has replaced it with info.xml's fields), so that the next resync, or Core's next read of the settings, tries again.
 		unset($g['pfblockerng_install'], $pfb['hook_lifecycle']);
-		config_set_path("installedpackages/package/{$id}", $packages[$id]);
-		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again", FALSE, TRUE);
+		$now = pfb_package_entry_id();	// the step reads config.xml again, and another package can have been removed
+		if ($now !== NULL) {
+			config_set_path("installedpackages/package/{$now}", $packages[$id]);
+			write_config("pfBlockerNG: the install step of {$installed} failed and is tried again", FALSE, TRUE);
+		}
 		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
 		pfb_feed_pass_release();
 		return FALSE;
+	} finally {
+		$running = FALSE;
 	}
 }
 
