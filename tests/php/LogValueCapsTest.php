@@ -113,6 +113,25 @@ final class LogValueCapsTest extends TestCase
 		$this->assertStringNotContainsString('SECRET', $log);
 	}
 
+	/** @return array<string, array{string}> */
+	public static function credentialReferences(): array
+	{
+		return ['maxmind_key' => ['maxmind_key'], 'asn_token' => ['asn_token'], 'top1m_token' => ['top1m_token']];
+	}
+
+	/** A stored key, from an imported configuration, is refused for a control character without being logged (#6298). */
+	#[DataProvider('credentialReferences')]
+	public function testARefusedCredentialWithAControlCharacterIsNotLogged(string $reference): void
+	{
+		$log = $this->errLogAfter(static function () use ($reference): void {
+			pfb_filter("SEC\tRET", PFB_FILTER_TOKEN, $reference);
+		});
+
+		$this->assertStringContainsString("{$reference} Control characters found [ [redacted] ]", $log);
+		$this->assertStringNotContainsString('SEC', $log);
+		$this->assertStringNotContainsString('RET', $log);
+	}
+
 	public function testExcerptHelperEscapesControlsAndKeepsMultibyteWhole(): void
 	{
 		$this->assertSame('a\x09b\x0Ac\x1B', pfb_log_value("a\tb\nc\x1B"));
