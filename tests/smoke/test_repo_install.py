@@ -116,6 +116,22 @@ UPGRADE_REPO_DIR = f"{GUEST_SPIKE_DIR}/upgrade"
 OURS_REPO_NAME = "pfblockerng"  # the %R origin a from-our-repo install reports (shared release repo)
 DECOY_REPO_NAME = "netgate-decoy"  # a controlled file:// stand-in for a competing repo
 NETGATE_REPO_NAME = "pfSense"  # the real base-system Netgate repo (left enabled; loses on priority)
+
+
+def base_repo_candidates(pkg_vv: str) -> list[str]:
+    """Repositories ``pkg rquery -r`` may ask for a dependency the project catalogue does not ship.
+
+    #6285: a configured repository named pfSense is the only
+    candidate, so a dependency offered only by pfSense-core still does not qualify.
+    When that name is absent, every other configured repository is a candidate
+    except a project repository and the test decoy.
+    """
+    names = re.findall(r"(?m)^\s*([A-Za-z0-9_.-]+):\s*\{", pkg_vv)
+    if NETGATE_REPO_NAME in names:
+        return [NETGATE_REPO_NAME]
+    return [name for name in names if name != DECOY_REPO_NAME and not name.startswith("pfblockerng")]
+
+
 GUEST_FILE_LIST = f"{GUEST_SPIKE_DIR}/installed_files.txt"
 
 # Phase-2 (ADR-17) catalog generator under test. ``build-repo.sh`` is the real,
@@ -3357,7 +3373,8 @@ def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path) -> str:
         project repo itself, which would prove nothing about a second repository),
       * installed on the box (the image bakes the deps),
       * a leaf — nothing installed requires it, so deleting it removes it alone, and
-      * offered by the real ``pfSense`` repo (``pkg rquery -r pfSense``).
+      * offered by the box's base repository (``pkg rquery -r``). When a repository
+        named pfSense is configured, that is the only one asked.
 
     The first qualifying name in sorted order wins. None qualifying fails loudly with the
     reason each declared dep was rejected.
@@ -3365,6 +3382,9 @@ def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path) -> str:
     declared = read_compact_manifest(branch_pkg).get("deps")
     assert isinstance(declared, dict) and declared, f"{branch_pkg.name}: +COMPACT_MANIFEST declares no deps"
     shipped_by_project = {read_compact_manifest(dep).get("name") for dep in _smoke_dep_pkg_paths()}
+    repos = base_repo_candidates(_ssh_check(vm, "pkg", "-vv").stdout)
+    if not repos:
+        pytest.fail(f"no base repository is configured in pkg -vv for a leaf dependency of {branch_pkg.name}")
     rejected: dict[str, str] = {}
     for dep in sorted(set(declared) - shipped_by_project):
         if pkg_installed_version_of(vm, dep) is None:
@@ -3374,13 +3394,22 @@ def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path) -> str:
         if dependents.returncode != 0 or dependents.stdout.strip():
             rejected[dep] = f"not a leaf (rc={dependents.returncode}, dependents: {dependents.stdout.split()})"
             continue
-        offered = vm.ssh("pkg", "rquery", "-r", NETGATE_REPO_NAME, "%n", dep)
-        if offered.returncode != 0 or offered.stdout.strip() != dep:
-            rejected[dep] = f"not offered by {NETGATE_REPO_NAME} (rc={offered.returncode}, got {offered.stdout!r})"
+        offered_by = ""
+        last_rc = "n/a"
+        last_out = ""
+        for repo in repos:
+            offered = vm.ssh("pkg", "rquery", "-r", repo, "%n", dep)
+            last_rc = str(offered.returncode)
+            last_out = offered.stdout
+            if offered.returncode == 0 and last_out.strip() == dep:
+                offered_by = repo
+                break
+        if not offered_by:
+            rejected[dep] = f"not offered by {repos!r} (rc={last_rc}, got {last_out!r})"
             continue
         return dep
     pytest.fail(
-        f"no declared dep of {branch_pkg.name} is an installed leaf offered by {NETGATE_REPO_NAME} "
+        f"no declared dep of {branch_pkg.name} is an installed leaf offered by a base repository {repos!r} "
         f"and not shipped via SMOKE_DEP_PKGS; rejected: {rejected}"
     )
 
@@ -3395,8 +3424,8 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
 ) -> None:
     """FRESH BOX, MISSING DEPENDENCY (issue #3484): the published ``install.sh --channel
     <channel>`` installs the package on a box that lacks one of its RUN_DEPENDS, taking that
-    dependency from ANOTHER repository (the real Netgate ``pfSense`` repo) — the project
-    catalogue carries only the package itself.
+    dependency from ANOTHER repository (the box's base repository; on CE that is ``pfSense``) —
+    the project catalogue carries only the package itself.
 
     A pristine firewall is exactly this box: the runtime dependencies are not installed, the
     project repo does not serve them, and the install must still converge. The fresh-box case
@@ -3406,7 +3435,7 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
     Scenario: a fresh box missing a dependency subscribes and installs via the one-file installer.
 
     Given nothing pfBlockerNG-shaped is installed, no project conf exists, and one RUN_DEPENDS
-      of the package — a leaf the real ``pfSense`` repo offers and the project catalogue does
+      of the package — a leaf the box's base repository offers and the project catalogue does
       NOT — has been deleted (BEFORE asserted: package, conf and dependency all absent, and
       the delete removed nothing else),
     When  ``env PFB_BASE_URL=<file://catalogue> /bin/sh -c
@@ -3466,7 +3495,7 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
         assert dependency_repo is not None, f"AFTER: dependency {dependency} was not installed"
         assert not dependency_repo.startswith("pfblockerng"), (
             f"AFTER: dependency {dependency} came from the project repo {dependency_repo!r}; "
-            f"this case needs a dependency only another repository ({NETGATE_REPO_NAME}) supplies"
+            "this case needs a dependency another repository supplies"
         )
     finally:
         if dependency is not None:
