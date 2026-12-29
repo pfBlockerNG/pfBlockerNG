@@ -1669,7 +1669,7 @@ function pfb_collect_autorule_suffix(array $rules): array {
 	return ['found' => $found, 'suffix' => $suffix];
 }
 
-// A password (a Sync target's, a blocklist provider's or a credential set's) to store: without the whitespace, control and invisible characters
+// A password (a Sync target's, a blocklist provider's or a credential set's) or a blocklist provider's user name to store: without the whitespace, control and invisible characters
 // around it (issue #6298). It is not HTML-escaped here: that broke the Sync login (issue #339). The caller refuses one inside it, and bytes
 // that are not UTF-8, which are returned as they are.
 function pfb_sync_filter_password(string $value): string {

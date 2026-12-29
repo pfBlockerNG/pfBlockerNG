@@ -947,17 +947,21 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
 	}
 
-	/** A password that the user leaves as it is stays as it is stored, special characters too. */
-	public function testAnUnchangedPasswordOfAProviderStays(): void
+	/** A login is stored as it was typed, special characters too (issue #6302), and a password that the user leaves as it is stays. */
+	public function testTheLoginOfAProviderIsStoredAsTypedAndAnUnchangedPasswordStays(): void
 	{
 		defined('DMYPWD') || define('DMYPWD', '********');	// guiconfig.inc's
 		$file = 'src/usr/local/pkg/pfblockerng/test_login_global_usage';
 		file_put_contents($file, "XML: login\nTITLE: Login\nDESCR: d\nFEED: https://login.example/\nSIZE: 1\nWEBSITE: w\nLICENSE: l\nREG: r\nNAME: a\nNAME EN: A\n");
 		try {
-			$post = static fn(string $password): array => self::categoryPost(['blacklist_login_username' => 'u', 'blacklist_login_password' => $password, 'blacklist_login_password_confirm' => $password]);
+			$post = static fn(string $password, string $username = 'u'): array => self::categoryPost(['blacklist_login_username' => $username, 'blacklist_login_password' => $password, 'blacklist_login_password_confirm' => $password]);
 			foreach (['a&b<c', DMYPWD, DMYPWD] as $password) {
 				$this->assertSame([], pfb_category_settings_save($post($password)));
-				$this->assertSame('a&amp;b&lt;c', array_column(self::categories()['item'], 'password', 'xml')['login']);
+				$this->assertSame('a&b<c', array_column(self::categories()['item'], 'password', 'xml')['login']);
+			}
+			foreach (['a&b<c' => 'a&b<c', 'a&amp;b' => 'a&amp;b', "x y\t" => 'x y', ' 0' => '0', '' => ''] as $username => $stored) {
+				$this->assertSame([], pfb_category_settings_save($post('n3w', (string) $username)));
+				$this->assertSame($stored, array_column(self::categories()['item'], 'username', 'xml')['login']);
 			}
 			// Issue #6298: what surrounds a password is stripped, and one with a control character inside is refused and not logged.
 			foreach (["n3w\t", "\u{A0}n3w \r\n", "\0n3w\x7F\u{200B}"] as $password) {
@@ -971,12 +975,22 @@ final class FeedPagesTest extends TestCase
 			}
 			$this->assertSame([], pfb_category_settings_save($post('n3w')));
 			$GLOBALS['pfb']['errlog'] = "{$this->dir}/refused.log";
+			$again = 'A password change is not kept on this page: enter it again before you save.';
 			foreach (["SEC\tRET", "SEC\u{200B}RET", "SEC\xffRET"] as $password) {
-				$this->assertSame(['The password for Login contains a control character, such as a tab, or another character that cannot be shown.'], pfb_category_settings_save($post($password)));
+				$this->assertSame(['The password for Login contains a control character, such as a tab, or another character that cannot be shown.', $again], pfb_category_settings_save($post($password)));
 				$this->assertSame('n3w', array_column(self::categories()['item'], 'password', 'xml')['login']);
 			}
+			foreach (["us\ter", "us\u{200B}er", "us\xffer"] as $username) {
+				$says = 'The user name for Login contains a control character, such as a tab, or another character that cannot be shown.';
+				foreach ([DMYPWD => [$says], 'n3w' => [$says, $again], 'other' => [$says, $again]] as $password => $errors) {	// the answer does not tell that n3w is the stored one
+					$this->assertSame($errors, pfb_category_settings_save($post($password, $username)));
+				}
+				$this->assertSame(['u', 'n3w'], array_map(static fn(string $field): string => array_column(self::categories()['item'], $field, 'xml')['login'], ['username', 'password']));
+			}
 			$this->assertFileDoesNotExist("{$this->dir}/refused.log");
-			$this->assertSame(['The two passwords for Login are not the same.'], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
+			$this->assertSame(['The two passwords for Login are not the same.', $again], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
+			$GLOBALS['pfb_test_write_config_result'] = -1;
+			$this->assertSame($again, pfb_category_settings_save($post('other'))[1] ?? NULL);
 		} finally {
 			unlink($file);
 		}

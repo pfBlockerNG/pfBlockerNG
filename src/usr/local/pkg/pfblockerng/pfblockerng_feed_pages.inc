@@ -1336,10 +1336,11 @@ function pfb_category_settings_save(array $post): array {
 		$new[$key] = isset($choices[$text($key)]) ? $text($key) : (string) array_key_first($choices);
 	}
 	$new['blacklist_selected'] = implode(',', array_intersect(array_keys($providers), array_filter((array) ($post['blacklist_selected'] ?? []), 'is_string')));
-	$errors = [];
+	$errors = $again = [];
 	$stored = array_column(array_filter(is_array($old['item'] ?? NULL) ? $old['item'] : [], 'is_array'), NULL, 'xml');
 	foreach ($providers as $id => $provider) {
-		$item = ['title' => $provider['title'], 'xml' => $id, 'feed' => $provider['feed'], 'size' => $provider['size']];
+		$item = array_map(static fn(string $v): string => (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'),
+			['title' => $provider['title'], 'xml' => $id, 'feed' => $provider['feed'], 'size' => $provider['size']]);
 		if ($provider['login']) {
 			$password = pfb_sync_filter_password($text("blacklist_{$id}_password"));
 			if ($password !== pfb_sync_filter_password($text("blacklist_{$id}_password_confirm"))) {
@@ -1347,13 +1348,16 @@ function pfb_category_settings_save(array $post): array {
 			}
 			if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
 				$errors[] = pfb_text('category.error.password_characters', ['provider' => $provider['title']]);
-				$password = '';	// pfb_filter() would log it
 			}
-			$item += ['username' => $text("blacklist_{$id}_username"), 'password' => $password === DMYPWD ? '' : $password];
-		}
-		$item = array_map(static fn(string $v): string => in_array($v, ['', '0'], TRUE) ? $v : (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'), $item);	// pfb_filter() returns '' for '0'
-		if ($provider['login'] && $password === DMYPWD) {
-			$item['password'] = (string) ($stored[$id]['password'] ?? '');	// filtered when it was stored
+			$username = pfb_sync_filter_password($text("blacklist_{$id}_username"));
+			if (preg_match('/^\P{C}*$/Du', $username) !== 1) {
+				$errors[] = pfb_text('category.error.username_characters', ['provider' => $provider['title']]);
+			}
+			$kept = (string) ($stored[$id]['password'] ?? '');
+			if ($password !== ($kept === '' ? '' : DMYPWD)) {	// not compared with the stored one: the answer would tell
+				$again = [pfb_text('category.error.password_again')];	// a refused save shows the stored password
+			}
+			$item += ['username' => $username, 'password' => $password === DMYPWD ? $kept : $password];
 		}
 		$new['item'][] = $item;
 	}
@@ -1367,11 +1371,11 @@ function pfb_category_settings_save(array $post): array {
 		}
 	}
 	if ($errors !== []) {
-		return $errors;
+		return [...$errors, ...$again];
 	}
 	config_set_path($path, $new + $old);
 	if (pfb_dns_config_write_failed(write_config('[ pfBlockerNG ] save DNSBL Category settings'))) {
-		return [pfb_text('common.error.not_written')];
+		return [pfb_text('common.error.not_written'), ...$again];
 	}
 	pfb_core_settings_changed(NULL, TRUE);
 	pfb_mark_pending_changes();	// applies on the next Update, not on save
