@@ -21,22 +21,21 @@ pytestmark = pytest.mark.ui_render
 _DNSBL = "/pfblockerng/pfblockerng_dnsbl.php"
 _GROUP = "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&act=addgroup"
 _LEVELS = (
-    "Your allows: DNSBL Whitelist, a temporary unlock on the Alerts tab, and a Custom Source: its domains where it is "
+    "Your allows: a temporary unlock on the Alerts tab, and a Custom Source: its domains where it is "
     "set to Permit, its @@ lines where it is set to Deny.",
-    "Your blocks: Custom Source set to Deny, and Regex List.",
-    "Blocks from your settings: TLD Blacklist, Allow Only Selected Domain Suffixes and IDN Blocking.",
+    "Your blocks: Custom Source set to Deny.",
+    "Blocks from your settings: Allow Only Selected Domain Suffixes and IDN Blocking.",
     "Allows of a feed: @@ lines, and the domains of a feed set to Permit.",
     "Blocks of a feed.",
 )
 _FIELDS = (
-    "An allow of a feed does not open a name blocked here; the DNSBL Whitelist does.",
-    "An allow of a feed does not open them; the DNSBL Whitelist does.",
-    "An allow of a feed does not open such a name; the DNSBL Whitelist does.",
+    "An allow of a feed does not open a name blocked here; a Custom Source set to Permit does.",
+    "An allow of a feed does not open them; a Custom Source set to Permit does.",
 )
 _PERMIT = (
-    "A Custom Source on Permit opens every block, as the DNSBL Whitelist does: example.com allows that name and "
+    "A Custom Source on Permit opens every block: example.com allows that name and "
     "www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: "
-    "those of Custom Sources, the Regex List, your settings and rules marked $important stay."
+    "those of Custom Sources, your settings and rules marked $important stay."
 )
 
 

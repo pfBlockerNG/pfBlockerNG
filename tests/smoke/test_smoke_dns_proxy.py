@@ -151,7 +151,6 @@ CFG_DNSBL = f"{h.CFG_DNSBL_SETTINGS}/pfb_dnsbl"
 CFG_GROUP_POLICY = f"{h.CFG_DNSBL_SETTINGS}/pfb_gp"
 CFG_GROUP_POLICY_LIST = f"{h.CFG_DNSBL_SETTINGS}/pfb_gp_bypass_list"
 CFG_CLIENT_POLICIES = f"{h.CFG_DNSBL_SETTINGS}/pfb_client_policies"
-CFG_WHITELIST = f"{h.CFG_DNSBL_SETTINGS}/whitelist"
 CFG_FORWARDING = "unbound/forwarding"  # present ('') while the Resolver forwards to the System DNS server
 OBSERVER_SCRIPT = "pfb_upstream_observer.py"  # an older version's Unbound python-script (#4303 removed it)
 
@@ -200,7 +199,6 @@ SNAPSHOT_PATHS = (
     CFG_GROUP_POLICY,
     CFG_GROUP_POLICY_LIST,
     CFG_CLIENT_POLICIES,
-    CFG_WHITELIST,
     f"{h.CFG_DNSBL_SETTINGS}/pfb_py_reply",
     *(h.dns_config_path(key) for key in LISTENER_KEYS),
 )
@@ -267,7 +265,7 @@ class Names:
     group_policy: tuple[str, ...]  # listed; one per Group Policy round
     permitted: str  # listed; the Group Policy of 192.168.1.13 permits it
     denied: str  # not listed; the same policy denies it
-    opened: str  # listed, also for the policy; the DNSBL Whitelist has it
+    opened: str  # listed, also for the policy; the user's Custom Source on Permit has it
     policy_listed: str  # listed; only the client of the policy asks for it
     firewall: str  # listed; only the firewall's own lookups ask for it
     dnsbl_off_client: str  # listed; only the DNSBL-off test asks for it, from the client
@@ -1073,7 +1071,7 @@ def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: 
 
     Given a Group Policy for 192.168.1.13 that permits the listed name and denies the other,
     Then that client gets the upstream's address for the first and a block for the second, the other the reverse;
-      And both get the address of a name that a feed group of the policy lists and the DNSBL Whitelist permits;
+      And both get the address of a name that a feed group of the policy lists and the user's Custom Source permits;
       And dnsbl.log names the policy in its client's row and in no other.
     """
     names = rig.names
@@ -1140,7 +1138,7 @@ def test_alerts_whitelist_apply_swaps_the_data_without_restarting_anything(rig: 
     """Whitelisting a listed name the way the Alerts page does is a data swap: nothing restarts.
 
     Given a listed name the client gets the VIP for, and the proxy and Unbound pids,
-    When the whitelist is saved and an apply Update runs, as pfblockerng_alerts.php starts one,
+    When it is added to the user's Custom Source on Permit and an apply Update runs,
     Then pfB-DNS reports the new generation, the proxy, its supervisor and Unbound keep their pids, and the client now
       gets the upstream's answer for the name.
     """
@@ -1149,9 +1147,8 @@ def test_alerts_whitelist_apply_swaps_the_data_without_restarting_anything(rig: 
     assert h.is_null_ip(answer), f"{name}: expected the VIP before the whitelist, got {answer}\n{raw}"
     pids = (proxy_on.proxy_pid, proxy_on.daemon_pid, h.unbound_pid(vm))
     applied = h.pfb_dns_applied(vm)
-    original = h.config_get_state(vm, CFG_WHITELIST)
     try:
-        h.config_set(vm, CFG_WHITELIST, h._b64_textarea([name]))
+        h.set_source_text(vm, "dnsbl", "User_DNSBL_Whitelist", [rig.names.opened, name])
         h.apply_update(vm)
         h.wait_pfb_dns_swap(vm, since=applied)
         after = (_pid_file(vm, PROXY_PID_FILE), _pid_file(vm, DAEMON_PID_FILE), h.unbound_pid(vm))
@@ -1159,7 +1156,7 @@ def test_alerts_whitelist_apply_swaps_the_data_without_restarting_anything(rig: 
         allowed, raw = _query(rig.client, name)
         assert h.resolves_to(allowed, STUB_DNS_A), f"{name} after the whitelist: {allowed}\n{raw}"
     finally:
-        h.config_restore_state(vm, CFG_WHITELIST, original)
+        h.set_source_text(vm, "dnsbl", "User_DNSBL_Whitelist", [rig.names.opened])
 
 
 # --------------------------------------------------------------------------- #

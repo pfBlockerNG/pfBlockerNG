@@ -28,6 +28,7 @@ import os
 import re
 import secrets
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs
 
@@ -524,11 +525,11 @@ def _blocks(families: dict[str, Metric], group: str) -> dict[tuple[str, str], fl
     return counts
 
 
-def _origin_blocks(families: dict[str, Metric], origin: str) -> float:
+def _custom_blocks(families: dict[str, Metric], group: str) -> float:
     return sum(
         value
         for labels, value in _samples(families, _BLOCKED)
-        if labels.get("group") == "DNSBL_Regex" and labels.get("origin") == origin
+        if labels.get("group") == group and labels.get("origin") == "custom"
     )
 
 
@@ -842,18 +843,20 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         assert reply.rcode == "NOERROR", f"native TXT query: {reply.raw}"
         assert stub_dns.received(native), f"pfB-DNS off: the listed {native} must reach the upstream: {reply.raw}"
 
-        # One collision phase: feed regex and global regex share the display group, never ownership.
+        # One collision phase: the regexes of a feed (shown as DNSBL_Regex) and of a Custom Source count apart.
         collision_alias = f"smmetric{token}regex"
         collision_owner = f"DNSBL_{collision_alias}"
         suffix = h.unique_domain("metric-regex")
         custom_name = f"feed1.{suffix}"
-        builtin_name = f"builtin1.{suffix}"
+        source_name = f"source1.{suffix}"
+        source_owner = "DNSBL_User_Regex_Blacklist"
         collision = h.DnsblCase(
             aliasname=collision_alias,
             header=collision_alias,
             feed_url=h.write_local_feed(vm, f"{collision_alias}.txt", rf"/^feed[0-9]+\.{re.escape(suffix)}$/" + "\n"),
-            user_regex=[rf"^builtin[0-9]+\.{re.escape(suffix)}$"],
+            user_regex=[rf"^source[0-9]+\.{re.escape(suffix)}$"],
         )
+        kept = [replace(specs[0], user_regex=collision.user_regex), *specs[1:]]  # the first case brings the source
         h.inject_dnsbl_lists(vm, [(spec, "Deny") for spec in [collision, *specs]])
         _php_ok(
             vm,
@@ -865,42 +868,36 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         _apply(vm)
         collision_epochs = _epochs(vm)
         original_custom = collision_epochs[collision_owner, "custom"]
-        original_builtin = collision_epochs["DNSBL_Regex", "builtin"]
+        original_source = collision_epochs[source_owner, "custom"]
         baseline = _export(vm)
-        custom_before = _origin_blocks(baseline, "custom")
-        builtin_before = _origin_blocks(baseline, "builtin")
-        for name in (custom_name, builtin_name):
+        custom_before = _custom_blocks(baseline, "DNSBL_Regex")
+        source_before = _custom_blocks(baseline, source_owner)
+        for name in (custom_name, source_name):
             answer, raw = _ask(gw.client, "udp", name)
             assert h.is_null_ip(answer), f"collision regex did not block {name}: {answer}\n{raw}"
             assert not stub_dns.received(name), f"collision block reached upstream: {name}"
 
         def collision_committed() -> bool:
             current = _export(vm)
-            return (_origin_blocks(current, "custom"), _origin_blocks(current, "builtin")) == (
+            return (_custom_blocks(current, "DNSBL_Regex"), _custom_blocks(current, source_owner)) == (
                 custom_before + 1,
-                builtin_before + 1,
+                source_before + 1,
             )
 
         assert h.wait_until(collision_committed, timeout=60.0, interval=0.5)
-        h.inject_dnsbl_lists(vm, [(spec, "Deny") for spec in specs])
-        _php_ok(
-            vm,
-            f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS + '/pfb_regex')}, '');"
-            "write_config('pfBlockerNG smoke: disable builtin regex after custom deletion');",
-            "disable builtin regex",
-        )
+        h.inject_dnsbl_lists(vm, [(spec, "Deny") for spec in kept])
         _apply(vm)
         removed = _export(vm)
-        _show_dns_prom(vm, "custom-regex-deleted-builtin-retained")
-        assert _origin_blocks(removed, "custom") == custom_before, removed
-        assert _origin_blocks(removed, "builtin") == builtin_before + 1, removed
+        _show_dns_prom(vm, "feed-regex-deleted-source-retained")
+        assert _custom_blocks(removed, "DNSBL_Regex") == custom_before, removed
+        assert _custom_blocks(removed, source_owner) == source_before + 1, removed
         assert (collision_owner, "custom") not in _epochs(vm)
-        assert _epochs(vm)["DNSBL_Regex", "builtin"] == original_builtin
+        assert _epochs(vm)[source_owner, "custom"] == original_source
         h.inject_dnsbl_lists(vm, [(spec, "Deny") for spec in [collision, *specs]])
         _apply(vm)
         assert _epochs(vm)[collision_owner, "custom"] != original_custom
-        assert _epochs(vm)["DNSBL_Regex", "builtin"] == original_builtin
-        assert _origin_blocks(_export(vm), "custom") == custom_before
+        assert _epochs(vm)[source_owner, "custom"] == original_source
+        assert _custom_blocks(_export(vm), "DNSBL_Regex") == custom_before
         fresh_name = f"feed2.{suffix}"
         answer, raw = _ask(gw.client, "udp", fresh_name)
         assert h.is_null_ip(answer), f"fresh custom regex did not block: {answer}\n{raw}"

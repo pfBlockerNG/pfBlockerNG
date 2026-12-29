@@ -1,5 +1,5 @@
 """Tier-B browser tests (issue #1875 step 3): the CM6 plain-list editor shell actually
-MOUNTS on the 9 fields the #1875 rollout wired ("pfblockerng: mount the shared list
+MOUNTS on the fields the #1875 rollout wired ("pfblockerng: mount the shared list
 editor on every plaintext list field"), and follows the textarea's
 disabled state. This is client-side-only progressive enhancement (``pfbCM.mountLists``
 replacing a ``Form_Textarea`` with a CodeMirror 6 view) -- a source-level grep can pin the
@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .test_browser_line_numbers import _line_numbers
-from .test_browser_lint import DNSBL_PAGE, JS_TIMEOUT_MS, _clear_and_type, _open, _shot
+from .test_browser_lint import JS_TIMEOUT_MS, SOURCE_PAGE, _clear_and_type, _open, _shot
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_browser
 
+DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 
 # RFC 5737 TEST-NET-1 -- inert, never routed; plain "one per line" content, no regex/lint
@@ -106,26 +107,16 @@ def _prep_noaaaa(page: Page) -> None:
     _expand(page, "Python_noaaaa_list")
 
 
-def _prep_whitelist(page: Page) -> None:
-    _expand(page, "DNSBL_Whitelist_customlist")
-
-
 def _prep_tld_exclusion(page: Page) -> None:
     _gate(page, "tld_wildcard")
     _expand(page, "TLD_Exclusion")
 
 
-def _prep_tld_blacklist(page: Page) -> None:
-    _gate(page, "tld_wildcard")
-    _expand(page, "TLD_BW_list")
-
-
 # (page label, path, field id, prep callback) -- the fields wired by #1875 step 2b.
 FIELDS: list[tuple[str, str, str, "Callable[[Page], None]"]] = [
     ("dnsbl", DNSBL_PAGE, "pfb_noaaaa_list", _prep_noaaaa),
-    ("dnsbl", DNSBL_PAGE, "whitelist", _prep_whitelist),
     ("dnsbl", DNSBL_PAGE, "tld_wildcard_exclusion", _prep_tld_exclusion),
-    ("dnsbl", DNSBL_PAGE, "tld_wildcard_blacklist", _prep_tld_blacklist),
+    ("dnsbl_source", SOURCE_PAGE, "text", _prep_noop),
     ("general", GENERAL_PAGE, "pfb_feed_internal_allowlist", _prep_noop),
     ("custom_source", "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed", "text", _prep_noop),
 ]
@@ -146,39 +137,38 @@ def test_editor_mounts_on_every_wired_field(
     _open(page, webui, path)
     prep(page)
     _assert_mounted(page, f"{page_label} ({path})", field_id)
-    if field_id in ("whitelist", "text"):
+    if field_id == "text":
         _shot(page, screenshot_dir, f"list_editor_mount_{page_label}_{field_id}")
 
 
-def test_whitelist_editor_types_and_syncs_hidden_textarea(
+def test_custom_source_editor_types_and_syncs_hidden_textarea(
     browser_page: Page,
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """Interactive spot-check on one representative plain-list field (DNSBL whitelist):
+    """Interactive spot-check on one representative plain-list field (a Custom Source):
     typing 3 lines numbers the gutter 1-3 AND syncs the hidden textarea's value -- the
     data-loss contract a plain-list mount must honour (a mount that replaced the textarea
     but never wired ``updateListener`` would pass the mount-presence test above and still
     silently drop every edit on save).
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    _expand(page, "DNSBL_Whitelist_customlist")
+    _open(page, webui, SOURCE_PAGE)
 
-    textarea = page.locator("#whitelist")
-    content = _editor_for(page, "whitelist").locator(".cm-content")
+    textarea = page.locator("#text")
+    content = _editor_for(page, "text").locator(".cm-content")
     expect(content).to_be_visible(timeout=JS_TIMEOUT_MS)
 
     _clear_and_type(content, THREE_IPS)
 
     numbers = _line_numbers(content)
-    assert numbers == ["1", "2", "3"], f"whitelist editor gutter: expected ['1', '2', '3'], got {numbers!r}"
+    assert numbers == ["1", "2", "3"], f"Custom Source editor gutter: expected ['1', '2', '3'], got {numbers!r}"
 
     synced = textarea.input_value()
     assert synced == THREE_IPS, (
-        f"whitelist editor: hidden textarea did not sync typed content -- expected {THREE_IPS!r}, got {synced!r}"
+        f"Custom Source editor: hidden textarea did not sync typed content -- expected {THREE_IPS!r}, got {synced!r}"
     )
-    _shot(page, screenshot_dir, "whitelist_editor_typed_and_synced")
+    _shot(page, screenshot_dir, "custom_source_editor_typed_and_synced")
 
 
 def test_general_allowlist_editor_follows_disabled_state(

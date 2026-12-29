@@ -14,20 +14,17 @@ reference (no ``src/`` change); the exact selectors/behaviours are taken from th
 page's inline script — referenced symbolically (handler / checkbox / section id)
 so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
 
-* ``enable_python_regex()`` (bound to ``#pfb_regex`` click and run once on
-  load): when ``#pfb_regex`` is CHECKED it ``.show()``s the
-  ``Python_regex_list`` section, UNCHECKED it ``.hide()``s it.
-* ``enable_python_noaaaa()``: ``#pfb_noaaaa`` gates the ``Python_noaaaa_list``
-  section.
-* ``enable_tld()``: ``#tld_wildcard`` gates BOTH the ``TLD_Exclusion`` and
-  ``TLD_BW_list`` sections at once.
+* ``enable_python_noaaaa()`` (bound to ``#pfb_noaaaa`` click and run once on
+  load): when ``#pfb_noaaaa`` is CHECKED it ``.show()``s the
+  ``Python_noaaaa_list`` section, UNCHECKED it ``.hide()``s it.
+* ``enable_tld()``: ``#tld_wildcard`` gates the ``TLD_Exclusion`` section.
 * ``enable_tld_allow()``: ``#tld_allow`` ``.show()``/``.hide()``s the
   ``tld_allow_pickers`` section and ``disableInput()``s ``pfb_psl_allow_private``.
 * ``enable_dnsblip()`` (bound to ``#action`` click): the ``#action`` List-Action
   select being non-``Disabled`` ``.show()``s BOTH the ``advinboundsettings`` and
   ``advoutboundsettings`` sections; ``Disabled`` ``.hide()``s them.
 
-All five gating controls default OFF on a fresh box (``pfb_regex``/``pfb_noaaaa``/
+All four gating controls default OFF on a fresh box (``pfb_noaaaa``/
 ``tld_wildcard``/``tld_allow`` default ``''`` -> unchecked; ``action`` defaults
 ``Disabled``), so the on-load handler pass leaves every dependent section HIDDEN
 -- the BEFORE state each test asserts before flipping the control, then asserts
@@ -42,7 +39,7 @@ Per-state full-page screenshots are written to ``screenshot_dir`` for human
 review (ADR §2 "Screenshots (A1)" -- artifacts, NOT asserted pixel baselines).
 
 ``enable_tld_allow()`` gates the ``tld_allow_pickers`` section (same
-``.show()``/``.hide()`` pattern as Regex / no-AAAA / Group Policy) plus the
+``.show()``/``.hide()`` pattern as no-AAAA / Group Policy) plus the
 ``pfb_psl_allow_private`` row via ``disableInput()`` (stays visible, greys out,
 still POSTs). The two PSL *feed-policy* selects live in ``dnsbl_suffix`` and
 must stay visible regardless of ``#tld_allow`` / ``#tld_wildcard`` (issue #2371).
@@ -168,22 +165,6 @@ def _assert_checkbox_gates_section(
     expect(section).to_be_hidden(timeout=JS_TIMEOUT_MS)
 
 
-def test_regex_checkbox_toggles_regex_list_section(
-    browser_page: Page,
-    webui: WebUI,
-    screenshot_dir: Path,
-) -> None:
-    """`#pfb_regex` gates the `Python_regex_list` section's visibility.
-
-    ``enable_python_regex()`` (pfblockerng_dnsbl.php:3099-3105): CHECKED ->
-    ``.show()`` the section, UNCHECKED -> ``.hide()`` it. Before->after with both
-    directions exercised.
-    """
-    page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    _assert_checkbox_gates_section(page, "pfb_regex", "Python_regex_list", screenshot_dir, "dnsbl_regex")
-
-
 def test_noaaaa_checkbox_toggles_noaaaa_list_section(
     browser_page: Page,
     webui: WebUI,
@@ -199,31 +180,28 @@ def test_noaaaa_checkbox_toggles_noaaaa_list_section(
     _assert_checkbox_gates_section(page, "pfb_noaaaa", "Python_noaaaa_list", screenshot_dir, "dnsbl_noaaaa")
 
 
-def test_tld_checkbox_toggles_both_tld_sections(
+def test_tld_checkbox_toggles_the_tld_exclusion(
     browser_page: Page,
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """`#tld_wildcard` gates BOTH the `TLD_Exclusion` and `TLD_BW_list` sections.
+    """`#tld_wildcard` gates the `TLD_Exclusion` section.
 
-    ``enable_tld()`` (pfblockerng_dnsbl.php:3067-3075) ``.show()``/``.hide()``s
-    the two collapsible TLD sections together off the one checkbox. Branch
-    coverage with the before-state asserted (CLAUDE.md): start unchecked -> BOTH
-    sections hidden, check -> BOTH shown, uncheck -> BOTH hidden again.
+    ``enable_tld()`` ``.show()``/``.hide()``s
+    that collapsible section: start unchecked -> hidden, check -> shown,
+    uncheck -> hidden again.
     """
     page = browser_page
     _open(page, webui, DNSBL_PAGE)
 
     box = page.locator("#tld_wildcard")
     excl = page.locator("#TLD_Exclusion")
-    bwl = page.locator("#TLD_BW_list")
     # issue #1541: the PSL PRIVATE recognition row rides the same gate via
     # disableInput() (visible, greys out, still POSTs). The row lives in
     # collapsed AdBlock suffix handling, so expand that panel first.
     psl_row = page.locator("#pfb_psl_include_private")
     expect(box).to_be_attached(timeout=JS_TIMEOUT_MS)
     expect(excl).to_be_attached(timeout=JS_TIMEOUT_MS)
-    expect(bwl).to_be_attached(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_attached(timeout=JS_TIMEOUT_MS)
     _expand_section(page, "dnsbl_suffix")
 
@@ -232,28 +210,25 @@ def test_tld_checkbox_toggles_both_tld_sections(
         box.evaluate("el => el.click()")
         expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
 
-    # BEFORE: checkbox off -> the on-load handler pass left both sections hidden.
+    # BEFORE: checkbox off -> the on-load handler pass left the section hidden.
     expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
     expect(excl).to_be_hidden(timeout=JS_TIMEOUT_MS)
-    expect(bwl).to_be_hidden(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_disabled(timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "dnsbl_tld_before_hidden")
 
-    # CHECK -> the handler .show()s both sections; PSL row enables.
+    # CHECK -> the handler .show()s the section; PSL row enables.
     box.evaluate("el => el.click()")
     expect(box).to_be_checked(timeout=JS_TIMEOUT_MS)
     expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
-    expect(bwl).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_enabled(timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "dnsbl_tld_after_shown")
 
-    # UNCHECK -> both re-hidden; PSL row disables (still visible).
+    # UNCHECK -> re-hidden; PSL row disables (still visible).
     box.evaluate("el => el.click()")
     expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
     expect(excl).to_be_hidden(timeout=JS_TIMEOUT_MS)
-    expect(bwl).to_be_hidden(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_disabled(timeout=JS_TIMEOUT_MS)
 

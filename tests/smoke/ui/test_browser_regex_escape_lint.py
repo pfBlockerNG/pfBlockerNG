@@ -15,12 +15,12 @@ Three things are asserted here, each end-to-end through the live webConfigurator
   (end of pattern)", so a correctly written pattern was flagged in the gutter.
 * **#1868** -- a description longer than 15 characters now draws a marker, on
   the line that carries it. Nothing appeared before.
-* **#1866** -- the rendered help text states the real split rule and documents
-  the escape, and no longer claims a space is required before the ``#``.
+* **#1866** -- the rendered help text states that ``#`` starts the name of a pattern and documents
+  the escape, and does not claim a space is required before the ``#``.
 
-Never saves: typing into a CM editor only updates its own in-memory doc and the
-hidden mirror textarea, and no Save is clicked -- same no-POST discipline as
-``test_browser_lint.py``, whose editor and marker helpers this file reuses.
+Never stores anything: typing into a CM editor only updates its own in-memory doc and the
+hidden mirror textarea -- same discipline as ``test_browser_lint.py``, whose editor and
+marker helpers this file reuses.
 """
 
 from __future__ import annotations
@@ -30,11 +30,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .test_browser_lint import (
-    DNSBL_PAGE,
+    JS_TIMEOUT_MS,
     LINT_TIMEOUT_MS,
     _clear_and_type,
     _lint_markers,
-    _open,
     _regex_editor,
 )
 
@@ -68,8 +67,7 @@ def test_an_escaped_hash_pattern_draws_no_lint_marker(
     pattern cannot be an editor that simply stopped linting.
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
 
     # Vacuity guard: the lint IS live in this editor right now.
     _clear_and_type(content, "^ads\\")
@@ -85,8 +83,7 @@ def test_an_over_long_description_draws_a_lint_marker(
 ) -> None:
     """#1868 end-to-end: the advisory description-length note reaches the gutter."""
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
 
     # Before: the same pattern with a SHORT description is unmarked, so the marker
     # below is caused by the description length and nothing else on the line.
@@ -103,13 +100,14 @@ def test_the_help_text_documents_the_escape_and_drops_the_space_claim(
 ) -> None:
     """#1866 as rendered: what the admin actually reads under the field."""
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    _regex_editor(page)
+    _regex_editor(page, webui)
 
-    help_text = " ".join((page.locator("#Python_regex_list_panel-body .help-block").first.text_content() or "").split())
+    shown = page.locator('[data-content="regex"]')
+    expect(shown).to_be_visible(timeout=JS_TIMEOUT_MS)
+    help_text = " ".join((shown.text_content() or "").split())
 
     assert "space is entered before" not in help_text, (
         f"the help text still claims a space is required before '#': {help_text!r}"
     )
-    assert "unescaped" in help_text, f"the help text must state the first UNESCAPED '#' splits the line: {help_text!r}"
+    assert "text after #" in help_text, f"the help text must state that '#' ends the expression: {help_text!r}"
     assert "\\#" in help_text, f"the help text must show the \\# escape: {help_text!r}"

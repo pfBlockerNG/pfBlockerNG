@@ -1,8 +1,8 @@
 """Reports > Alerts: the whitelist and Lock/Unlock actions act only on the one domain the row names.
 
 * Tier B (``ui_e2e``): a whitelist or unlock POST whose domain starts with ``.`` (a wildcard, which can be a bare
-  public suffix) or ``-`` is refused, and the DNSBL Whitelist and Core's temporary unlocks stay as they were. The
-  operand gate itself is pinned hermetically by ``tests/php/AlertsPostDomainOperandTest.php``.
+  public suffix) or ``-`` is refused, and ``User_DNSBL_Whitelist`` and Core's temporary unlocks stay as they were.
+  The operand gate itself is pinned hermetically by ``tests/php/AlertsPostDomainOperandTest.php``.
 * Tier B (``ui_e2e``): the padlock of a row that a wildcard or a CNAME target blocked acts on the name the client asked
   for (issue #6271).
 * Tier A (``ui_render``): a logged name holding ``|`` renders its action icon ids with the name percent-encoded as one
@@ -16,7 +16,6 @@ The render and browser tests seed one ``dnsbl.log`` row and truncate the log bac
 
 from __future__ import annotations
 
-import base64
 import re
 import subprocess
 from typing import TYPE_CHECKING
@@ -41,7 +40,6 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
-CFG_WHITELIST = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
 CFG_DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
 DNSBL_LOG = helpers.pfb_log_path("dnsbl.log")  # Core's log: the Alerts page reads it through Core
 
@@ -53,31 +51,22 @@ JS_TIMEOUT_MS = 10_000
 _ROW = "DNSBL-python,{ts},{domain},127.0.0.1,Python,DNSBL,OperandGroup,{domain},OperandFeed,+,A\n"
 
 
-def _whitelist_entries(vm: helpers.SmokeVM) -> set[str]:
-    """The first token of every DNSBL Whitelist line (the handler's own key)."""
-    raw = helpers.config_get(vm, CFG_WHITELIST)
-    if not raw:
-        return set()
-    text = base64.b64decode(raw).decode("utf-8", "replace")
-    return {line.split()[0] for line in text.splitlines() if line.strip()}
-
-
 @pytest.mark.ui_e2e
 @pytest.mark.parametrize("prefix", [".", "-"])
 def test_whitelist_post_refuses_a_leading_dot_or_hyphen(webui: WebUI, smoke_vm: helpers.SmokeVM, prefix: str) -> None:
-    """Given a posted whitelist domain that starts with ``.`` or ``-``, the DNSBL Whitelist is left unchanged."""
+    """Given a posted whitelist domain that starts with ``.`` or ``-``, ``User_DNSBL_Whitelist`` stays as it is."""
     vm = smoke_vm
     domain = f"{prefix}{helpers.unique_domain('uiop')}"
-    original = helpers.config_get(vm, CFG_WHITELIST)
-    before = _whitelist_entries(vm)
+    original = helpers.whitelist_lines(vm)
+    before = helpers.whitelist_entries(vm)
     try:
         post = {"addwhitelistdom": "Add", "domain": domain, "table": "DNSBL", "dnsbl_wildcard": "false"}
         resp = _post_action(webui, {**post, "dnsbl_exclude": "false"})
         assert not looks_like_login_page(resp.text), "whitelist POST returned the login form (session lost)"
-        added = sorted(_whitelist_entries(vm) - before)
-        assert added == [], f"refused domain {domain!r} changed the DNSBL Whitelist: added {added!r}"
+        added = sorted(helpers.whitelist_entries(vm) - before)
+        assert added == [], f"refused domain {domain!r} changed User_DNSBL_Whitelist: added {added!r}"
     finally:
-        helpers.config_set(vm, CFG_WHITELIST, original)
+        helpers.set_whitelist(vm, original)
 
 
 @pytest.mark.ui_e2e
@@ -85,14 +74,14 @@ def test_whitelist_post_takes_a_row_of_a_regex_custom_source(webui: WebUI, smoke
     """Given a row whose feed is a Custom Source and its pattern (``Mine#ads``), its whitelist action adds the name."""
     vm = smoke_vm
     domain = helpers.unique_domain("uiop-regex")
-    original = helpers.config_get(vm, CFG_WHITELIST)
+    original = helpers.whitelist_lines(vm)
     try:
         post = {"addwhitelistdom": "Add", "domain": domain, "table": "Mine#ads", "dnsbl_wildcard": "false"}
         resp = _post_action(webui, {**post, "dnsbl_exclude": "false"})
         assert not looks_like_login_page(resp.text), "whitelist POST returned the login form (session lost)"
-        assert domain in _whitelist_entries(vm), f"{domain!r} was not added to the DNSBL Whitelist"
+        assert domain in helpers.whitelist_entries(vm), f"{domain!r} was not added to User_DNSBL_Whitelist"
     finally:
-        helpers.config_set(vm, CFG_WHITELIST, original)
+        helpers.set_whitelist(vm, original)
 
 
 @pytest.mark.ui_e2e

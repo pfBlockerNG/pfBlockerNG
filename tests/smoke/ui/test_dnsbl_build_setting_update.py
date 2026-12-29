@@ -1,7 +1,7 @@
 """Tier-A ``ui_render`` coverage for issue #4706 (owner, 2026-12-17): a DNS > DNSBL save starts no Update.
 
 The save stores the settings, marks them pending and tells Core; the next Update applies them, as on 3.3 and 4.0. That
-holds for a setting the DNSBL snapshot is built with (Regex List, the PSL policies, TLD Wildcard, TLD Allow, the regex
+holds for a setting the DNSBL snapshot is built with (the PSL policies, TLD Wildcard, TLD Allow, the regex
 cap), for which issue #4303 had the page start an apply Update, and for any other setting.
 
 The oracles are Core's own record of its Updates (``GetUpdate``) and the pending-changes marker, read on the box,

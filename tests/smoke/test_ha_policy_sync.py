@@ -220,13 +220,13 @@ def assert_b_keeps_its_own_values(pair: HaPair) -> None:
 def test_policy_change_reaches_b_and_b_keeps_its_local_values(
     ha_pair: HaPair, baseline: Baseline, transport: Transport
 ) -> None:
-    """A policy edit on A (an IP deny group and a DNSBL whitelist) makes B's stored policy A's; B's own values stay."""
+    """A policy edit on A (an IP deny group, a TLD Exclusion List) makes B's stored policy A's; B's own values stay."""
     a, b = ha_pair.primary, ha_pair.secondary
     alias = f"pfbha_r1{token()}"
-    whitelist = b64(f"{alias}-white.com\n")
+    excluded = b64(f"{alias}-excluded.com\n")
     configure_sender(ha_pair, transport)
     add_deny_group(ha_pair, baseline, alias, "198.51.100.31")
-    set_leaves(a, {f"{DNSBL}/whitelist": whitelist}, "pfBlockerNG smoke: HA whitelist")
+    set_leaves(a, {f"{DNSBL}/tld_wildcard_exclusion": excluded}, "pfBlockerNG smoke: HA TLD Exclusion List")
 
     run = sync_policy(ha_pair, transport)
 
@@ -234,10 +234,12 @@ def test_policy_change_reaches_b_and_b_keeps_its_local_values(
     row = row_prefix(b, V4, alias)
     assert_local_kept(run.b_before, run.b_after, new_rows=[row, row_prefix(b, FEEDS_V4, alias)])
     assert_b_keeps_its_own_values(ha_pair)
-    got = read_leaves(b, [f"{DNSBL}/whitelist", f"{row}/aliasname", f"{row}/action"])
-    assert got == {f"{DNSBL}/whitelist": whitelist, f"{row}/aliasname": alias, f"{row}/action": "Deny_Inbound"}, (
-        f"B's copy of the edited policy leaves: got {got!r}"
-    )
+    got = read_leaves(b, [f"{DNSBL}/tld_wildcard_exclusion", f"{row}/aliasname", f"{row}/action"])
+    assert got == {
+        f"{DNSBL}/tld_wildcard_exclusion": excluded,
+        f"{row}/aliasname": alias,
+        f"{row}/action": "Deny_Inbound",
+    }, f"B's copy of the edited policy leaves: got {got!r}"
     stored = read_sections(b, [V4, FEEDS_V4])
     for name, defaults in ((V4, NEW_GROUP_DEFAULTS), (FEEDS_V4, NEW_FEED_DEFAULTS)):
         own = local_by_identity(stored[name])[alias]
@@ -318,11 +320,11 @@ def test_deletes_empties_renames_and_reorders_mirror_on_b(
     )
     scalars: dict[str, Any] = {
         f"{DNSBL}/top1m_inclusion": None,
-        f"{DNSBL}/pfb_regex_list": "",
-        f"{DNSBL}/whitelist": [],
+        f"{DNSBL}/pfb_noaaaa_list": "",
+        f"{DNSBL}/tld_wildcard_exclusion": [],
     }
     set_leaves(a, scalars, "pfBlockerNG smoke: HA scalars deleted and emptied")
-    expected = {f"{DNSBL}/top1m_inclusion": None, f"{DNSBL}/pfb_regex_list": "", f"{DNSBL}/whitelist": ""}
+    expected = {f"{DNSBL}/top1m_inclusion": None, f"{DNSBL}/pfb_noaaaa_list": "", f"{DNSBL}/tld_wildcard_exclusion": ""}
     assert read_leaves(a, expected) == expected, (
         f"A's own persisted shape: expected {expected!r}, got {read_leaves(a, expected)!r}"
     )

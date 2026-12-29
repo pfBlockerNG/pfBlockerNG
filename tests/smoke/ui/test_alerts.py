@@ -54,7 +54,6 @@ pytestmark = pytest.mark.ui_e2e
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 
 # config.xml nodes the alerts handlers write (all base64 textarea fields).
-CFG_WHITELIST = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
 CFG_TLD_WILDCARD_EXCLUSION = "installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard_exclusion"
 
 # The dynamic per-row IPv4 alias list the alerts `$clists['ipwhitelist4']`
@@ -344,11 +343,11 @@ def test_dnsbl_remove_rejects_missing_type(
 
 
 # --------------------------------------------------------------------------- #
-# addwhitelistdom (alerts.php:947): adds a domain to the DNSBL Whitelist
-# (``suppression`` node) when ``dnsbl_exclude != 'true'``, OR to the TLD Exclusion
+# addwhitelistdom: adds a domain to the Custom Source User_DNSBL_Whitelist when
+# ``dnsbl_exclude != 'true'``, OR to the TLD Exclusion
 # list (``tld_wildcard_exclusion`` node) when ``dnsbl_exclude == 'true'`` -- two distinct
 # config branches off the SAME action. The reverse is the ``entry_delete`` handler
-# (alerts.php:1178): ``delete_domain`` removes from ``suppression``,
+# (alerts.php:1178): ``delete_domain`` removes from the Custom Sources on Permit,
 # ``delete_exclusion`` removes from ``tld_wildcard_exclusion`` -- so the restore exercises
 # that handler too. Oracle = the base64-decoded config node membership.
 # --------------------------------------------------------------------------- #
@@ -358,14 +357,14 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """addwhitelistdom (no exclude) writes the DNSBL Whitelist; entry_delete removes it.
+    """addwhitelistdom (no exclude) makes User_DNSBL_Whitelist with the entry; entry_delete removes it.
 
-    True transition with the ``suppression`` config node as oracle:
+    True transition with that Custom Source as oracle:
 
-    * BEFORE: ``domain`` is absent from the decoded ``suppression`` node.
+    * BEFORE: there is no such Custom Source.
     * ADD via the form (``addwhitelistdom`` + ``dnsbl_exclude`` not 'true'): the
-      handler appends ``domain`` and ``www.domain`` and writes the base64 node.
-    * AFTER: ``domain`` and ``www.domain`` are present in the decoded node.
+      handler appends ``domain`` and ``www.domain``.
+    * AFTER: ``domain`` and ``www.domain`` are its entries.
     * WILDCARD while exact is still listed (issue #3198): ``.domain`` is appended
       and the exact line survives. Do not ``delete_domainwildcard`` here — that
       path also unsets the exact apex (unchanged ``entry_delete``).
@@ -378,12 +377,12 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiwl")
-    original = helpers.config_get(vm, CFG_WHITELIST)
+    original = helpers.whitelist_lines(vm)
     try:
         # BEFORE: the unique domain is not in the whitelist.
-        assert domain not in _list_entries(vm, CFG_WHITELIST), f"{domain} already in the DNSBL Whitelist before the add"
+        assert domain not in helpers.whitelist_entries(vm), f"{domain} already in User_DNSBL_Whitelist before the add"
 
-        # ADD: addwhitelistdom into the DNSBL Whitelist (dnsbl_exclude false). 'table'
+        # ADD: addwhitelistdom (dnsbl_exclude false). 'table'
         # is PFB_FILTER_WORD and only checked non-empty for this branch.
         resp = _post_action(
             webui,
@@ -397,10 +396,8 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
         )
         assert not looks_like_login_page(resp.text), "addwhitelistdom POST returned the login form (session lost)"
         assert "Alert Settings" in resp.text, "addwhitelistdom redirect did not render the Alerts page"
-        entries_after_add = _list_entries(vm, CFG_WHITELIST)
-        assert domain in entries_after_add, (
-            f"{domain} not written to the DNSBL whitelist config node after addwhitelistdom"
-        )
+        entries_after_add = helpers.whitelist_entries(vm)
+        assert domain in entries_after_add, f"{domain} not written to User_DNSBL_Whitelist after addwhitelistdom"
         assert f"www.{domain}" in entries_after_add, (
             f"www.{domain} not written with the exact apex after addwhitelistdom"
         )
@@ -417,7 +414,7 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
             },
         )
         assert not looks_like_login_page(resp.text), "wildcard-after-exact POST returned the login form"
-        entries_after_wildcard = _list_entries(vm, CFG_WHITELIST)
+        entries_after_wildcard = helpers.whitelist_entries(vm)
         assert f".{domain}" in entries_after_wildcard, (
             f".{domain} not written when exact apex was already listed (issue #3198)"
         )
@@ -426,12 +423,12 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
         # RESTORE via entry_delete=delete_domain (reverse transition + entry_delete coverage).
         resp = _post_action(webui, {"entry_delete": "delete_domain", "domain": domain, "table": "DNSBL"})
         assert not looks_like_login_page(resp.text), "entry_delete POST returned the login form (session lost)"
-        entries_after_delete = _list_entries(vm, CFG_WHITELIST)
+        entries_after_delete = helpers.whitelist_entries(vm)
         assert domain not in entries_after_delete, (
-            f"{domain} still in the DNSBL Whitelist after entry_delete=delete_domain"
+            f"{domain} still in User_DNSBL_Whitelist after entry_delete=delete_domain"
         )
         assert f"www.{domain}" not in entries_after_delete, (
-            f"www.{domain} still in the DNSBL Whitelist after entry_delete=delete_domain"
+            f"www.{domain} still in User_DNSBL_Whitelist after entry_delete=delete_domain"
         )
 
         # Repeat through the wildcard branch. Removing this entry can re-block any
@@ -447,18 +444,18 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
             },
         )
         assert not looks_like_login_page(resp.text), "wildcard whitelist POST returned the login form"
-        assert f".{domain}" in _list_entries(vm, CFG_WHITELIST), (
-            f".{domain} not written to the DNSBL Whitelist after wildcard add"
+        assert f".{domain}" in helpers.whitelist_entries(vm), (
+            f".{domain} not written to User_DNSBL_Whitelist after wildcard add"
         )
 
         resp = _post_action(webui, {"entry_delete": "delete_domainwildcard", "domain": domain, "table": "DNSBL"})
         assert not looks_like_login_page(resp.text), "wildcard whitelist delete returned the login form"
-        assert f".{domain}" not in _list_entries(vm, CFG_WHITELIST), (
-            f".{domain} still in the DNSBL Whitelist after entry_delete=delete_domainwildcard"
+        assert f".{domain}" not in helpers.whitelist_entries(vm), (
+            f".{domain} still in User_DNSBL_Whitelist after entry_delete=delete_domainwildcard"
         )
     finally:
         try:
-            helpers.config_set(vm, CFG_WHITELIST, original)
+            helpers.set_whitelist(vm, original)
             helpers.apply_update(vm)
         except Exception:
             helpers.restore_pfb_config_baseline(vm, snapshot_path=UI_CONFIG_SNAPSHOT)
@@ -3079,19 +3076,19 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
 
     Given: Core holds a temporary unlock of a unique domain (Unlocked-panel state).
     When: addwhitelistdom POSTs that same domain (the panel plus click), and the next Update runs.
-    Then: the domain is in the DNSBL whitelist, and that Update publishes it and ends the
+    Then: the domain is in User_DNSBL_Whitelist, and that Update publishes it and ends the
         temporary unlock the whitelist now covers (#1508), so the domain leaves Core's
         unlocks and the Unlocked panel on the next GET.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("ui2670")
     dnsbl_type = "python"
-    original = helpers.config_get(vm, CFG_WHITELIST)
+    original = helpers.whitelist_lines(vm)
     _build_a_dnsbl_manifest(vm, "ui2670")
     dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
-        assert domain not in _list_entries(vm, CFG_WHITELIST), (
-            f"Precondition failed: {domain} already in the DNSBL whitelist"
+        assert domain not in helpers.whitelist_entries(vm), (
+            f"Precondition failed: {domain} already in User_DNSBL_Whitelist"
         )
         helpers.set_dnsbl_unlocks(vm, {**dnsbl_before, domain: dnsbl_type})
 
@@ -3112,8 +3109,8 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             },
         )
         assert not looks_like_login_page(resp.text), "addwhitelistdom POST returned the login form (session lost)"
-        assert domain in _list_entries(vm, CFG_WHITELIST), (
-            f"{domain} not written to the DNSBL whitelist after addwhitelistdom"
+        assert domain in helpers.whitelist_entries(vm), (
+            f"{domain} not written to User_DNSBL_Whitelist after addwhitelistdom"
         )
 
         helpers.apply_update(vm)  # issue #4706: the add waits for the next Update, as a whitelist save does
@@ -3126,6 +3123,6 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             f"issue #2670: Unlocked panel still shows {domain} after whitelist"
         )
     finally:
-        helpers.config_set(vm, CFG_WHITELIST, original if original is not None else "")
+        helpers.set_whitelist(vm, original)
         helpers.set_dnsbl_unlocks(vm, dnsbl_before)
         helpers.reset(vm)

@@ -1,7 +1,8 @@
 """Live proof: built-in DNSBL blocks inherit the global response mechanism.
 
 Issues #3291 / #3332: TLD Allow, All-IDN, Confusable-IDN, and user-regex blocks
-(plus TLD Blacklist, a separate build-time site) used to hardcode
+(plus TLD Blacklist, a separate build-time site; both lists are Custom Sources
+since issue #6162) used to hardcode
 ``log_type = "1"`` (VIP+log) in ``pfb_unbound.py``, ignoring the operator's
 configured DNSBL Logging/Blocking mechanism (``dnsbl/global_log``). They now
 read ``cfg["builtin_log_flag"]`` — the SAME flag that Core
@@ -146,7 +147,8 @@ def _write_builtin_config(
     timeout: float = 90.0,
 ) -> None:
     """One-shot write: the inert group, EVERY built-in this module exercises
-    (user regex, All-IDN, TLD Blacklist), and the shared policy fields.
+    (All-IDN, and the user's patterns and TLDs, which ``replace_groups_php`` has the
+    package convert to Custom Sources on Default Logging), and the shared policy fields.
 
     Mirrors ``test_smoke_dnsbl_policy_default_override._write_policy_config``'s
     shape (a raw ``config_set_path`` write — ``inject()`` derives ``global_log``
@@ -355,7 +357,8 @@ def test_dnsbl_builtin_mechanism_regex_idn_tld_blacklist(deployed_vm: SmokeVM, c
         )
         # Verify the key semantics this module relies on before trusting the DNS
         # shape below to attribute a failure correctly.
-        assert h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/pfb_regex") == "on"
+        for name in ("User_Regex_Blacklist", "User_TLD_Blacklist"):
+            assert h.stored_feed(deployed_vm, "dnsbl", name)["state"] == "Enabled"
         assert h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/pfb_idn") == "on"
         assert h.config_get(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard") == "on"
         h.reload(deployed_vm, "updatednsbl")

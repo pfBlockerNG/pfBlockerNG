@@ -98,7 +98,7 @@ function loadPage() {
 	};
 }
 
-test('TLD dialog on a fresh page is labelled and whitelists into the DNSBL Whitelist', () => {
+test('TLD dialog on a fresh page is labelled and whitelists the domain', () => {
 	const page = loadPage();
 
 	const opened = page.click(TLD_ICON);
@@ -120,7 +120,7 @@ test('TLD dialog on a fresh page is labelled and whitelists into the DNSBL White
 	assert.equal(page.submits[0]['#ip_white'], undefined);
 });
 
-test('TLD wildcard button whitelists the wildcard into the DNSBL Whitelist', () => {
+test('TLD wildcard button whitelists the wildcard', () => {
 	const page = loadPage();
 	page.click(TLD_ICON);
 	page.press('1. Wildcard Whitelist');

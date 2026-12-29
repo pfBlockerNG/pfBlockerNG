@@ -93,6 +93,7 @@ these prerequisites, each case skips cleanly.
 
 from __future__ import annotations
 
+import base64
 import os
 from pathlib import Path
 
@@ -628,9 +629,14 @@ _RENAME_ROWS: tuple[tuple[str, str, str], ...] = (
     ("pfb_pytld", "tld_allow", "on"),
     ("pfb_pytlds_gtld", "tld_allow_gtld", "arpa,com,net"),
     ("pfb_tld", "tld_wildcard", "on"),
-    ("tldblacklist", "tld_wildcard_blacklist", "emlwCm1vdgo="),  # base64 "zip\nmov\n"
-    ("suppression", "whitelist", "ZXhhbXBsZS5jb20K"),  # base64 "example.com\n" (issue #1921)
+    ("tldexclusion", "tld_wildcard_exclusion", "ZXhhbXBsZS5vcmcK"),  # base64 "example.org\n"
 )
+# The renamed lists that the same install makes Custom Sources of (issue #6162): keys, value, source, entries.
+_RENAMED_LISTS: tuple[tuple[str, str, str, str, list[str]], ...] = (
+    ("tldblacklist", "tld_wildcard_blacklist", "emlwCm1vdgo=", "User_TLD_Blacklist", ["zip", "mov"]),
+    ("suppression", "whitelist", "ZXhhbXBsZS5jb20K", "User_DNSBL_Whitelist", ["example.com"]),  # issue #1921
+)
+_SEEDED_ROWS = _RENAME_ROWS + tuple(row[:3] for row in _RENAMED_LISTS)
 
 
 def _seed_retired_key_config(vm: SmokeVM) -> None:
@@ -639,8 +645,8 @@ def _seed_retired_key_config(vm: SmokeVM) -> None:
     Deliberately raw ``config_set_path``: the point is to reproduce what a genuine
     pre-rename installation holds, which no current code path can produce any more.
     """
-    assignments = "".join(f"$d[{h._php_str(old)}] = {h._php_str(value)};\n" for old, _new, value in _RENAME_ROWS)
-    removals = ", ".join(f"$d[{h._php_str(new)}]" for _old, new, _value in _RENAME_ROWS)
+    assignments = "".join(f"$d[{h._php_str(old)}] = {h._php_str(value)};\n" for old, _new, value in _SEEDED_ROWS)
+    removals = ", ".join(f"$d[{h._php_str(new)}]" for _old, new, _value in _SEEDED_ROWS)
     snippet = (
         f"$d = config_get_path({h._php_str(_CFG_DNSBL)}, array());\n"
         f"{assignments}"
@@ -658,11 +664,13 @@ def _seed_retired_key_config(vm: SmokeVM) -> None:
 
 def _cleanup_retired_key_config(vm: SmokeVM) -> None:
     """Strip both spellings so a sibling test never inherits this test's state."""
-    keys = ", ".join(f"$d[{h._php_str(old)}], $d[{h._php_str(new)}]" for old, new, _value in _RENAME_ROWS)
+    keys = ", ".join(f"$d[{h._php_str(old)}], $d[{h._php_str(new)}]" for old, new, _value in _SEEDED_ROWS)
     snippet = (
         f"$d = config_get_path({h._php_str(_CFG_DNSBL)}, array());\n"
         f"unset({keys});\n"
         f"config_set_path({h._php_str(_CFG_DNSBL)}, $d);\n"
+        f"config_del_path({h._php_str(h.CFG_DNSBL_GROUPS)});\n"
+        f"config_del_path({h._php_str(h.CFG_DNSBL_FEEDS)});\n"
         "write_config('pfBlockerNG issue-1898 smoke: cleanup retired config keys');\n"
         "echo 'OK';"
     )
@@ -695,8 +703,9 @@ def test_pkg_install_retires_legacy_config_key_names(repo_vm: SmokeVM) -> None:
       ``rc.packages`` POST-INSTALL -> ``custom_php_install_command`` ->
       ``pfblockerng_install.inc`` top to bottom),
 
-    Then every value has moved to its current key name byte-identically, and no retired
-      key name survives in config.xml.
+    Then every value has moved to its current key name byte-identically, the two lists
+      that are no settings any more are Custom Sources with the same entries, and no
+      retired key name survives in config.xml.
     """
     pkg = os.environ.get("SMOKE_PKG")
     assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file — repo_vm already gated this"
@@ -712,7 +721,7 @@ def test_pkg_install_retires_legacy_config_key_names(repo_vm: SmokeVM) -> None:
         _seed_retired_key_config(repo_vm)
 
         # BEFORE: the retired spelling is what is stored, and the current one is absent.
-        for old, new, value in _RENAME_ROWS:
+        for old, new, value in _SEEDED_ROWS:
             before_old = h.config_get(repo_vm, f"{_CFG_DNSBL}/{old}")
             assert before_old == value, f"BEFORE: {old} = {before_old!r}, expected {value!r} (seed did not take)"
             before_new = h.config_get(repo_vm, f"{_CFG_DNSBL}/{new}")
@@ -744,6 +753,12 @@ def test_pkg_install_retires_legacy_config_key_names(repo_vm: SmokeVM) -> None:
                 f"AFTER: {old} = {after_old!r}, expected '' (removed) — the rename migration "
                 "left the retired key behind, so a later run would see a duplicate pair"
             )
+        for old, new, _value, source, entries in _RENAMED_LISTS:
+            feed = h.stored_feed(repo_vm, "dnsbl", source)
+            got = base64.b64decode(feed["text"]).decode().split()
+            assert (got, feed["state"]) == (entries, "Enabled"), f"AFTER: {source}: expected {entries}, got {feed!r}"
+            for key in (old, new):
+                assert not h.config_get_state(repo_vm, f"{_CFG_DNSBL}/{key}")[0], f"AFTER: {key} is still stored"
 
     finally:
         pkg_delete(repo_vm)

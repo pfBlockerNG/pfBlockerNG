@@ -201,12 +201,6 @@ FLOWS: tuple[ToggleFlow, ...] = (
         config_path="installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard",
     ),
     ToggleFlow(
-        name="dnsbl_regex",
-        page="/pfblockerng/pfblockerng_dnsbl.php",
-        field="pfb_regex",
-        config_path="installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex",
-    ),
-    ToggleFlow(
         name="dnsbl_noaaaa",
         page="/pfblockerng/pfblockerng_dnsbl.php",
         field="pfb_noaaaa",
@@ -1925,102 +1919,6 @@ def test_pfb_dns_name_is_saved_without_its_trailing_dot_and_ddr_needs_one(
         assert stored() == ("FW.Example.LAN", "on"), (
             f"expected ('FW.Example.LAN', 'on'), got {stored()}; "
             f"the page's input errors: {_input_errors_text(saved.text)}"
-        )
-
-
-def test_dnsbl_regex_list_ascii_base64_and_reject_unchanged(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """``pfb_regex_list`` accepts ASCII (stored base64); a non-ASCII value aborts the save.
-
-    Non-ASCII guard: ``!mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)``
-    -> input_error -> the WHOLE save aborts -> node UNCHANGED. STORED AS BASE64
-    (``base64_encode`` on save, ``base64_decode`` on render), so the oracle compares
-    config_get against base64 of the posted text. A valid ASCII '^ads\\.' stores
-    base64('^ads\\.'); a 'café' (non-ASCII byte) is rejected -> config unchanged.
-    NO egress.
-    """
-    import base64
-
-    vm = smoke_vm
-    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex_list"
-    valid_text = "^ads\\."
-    valid_b64 = base64.b64encode(valid_text.encode()).decode()
-    original = helpers.config_get(vm, cfg)
-    try:
-        assert original != valid_b64, f"pfb_regex_list already holds {valid_text!r} (base64) before the valid POST"
-        # VALID ASCII regex -> base64 of the text is stored.
-        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_regex_list": valid_text}, cfg) == valid_b64
-        # Restore/clear to '' (empty textarea -> base64('') -> '').
-        got_clear = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_regex_list": ""}, cfg)
-        assert got_clear == "", f"clearing pfb_regex_list should store '', got {got_clear!r}"
-        # REJECT: a non-ASCII value aborts the whole save -> config UNCHANGED (stays '').
-        got = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_regex_list": "café"}, cfg)
-        assert got == "", f"non-ASCII pfb_regex_list must leave config unchanged at '', got {got!r}"
-    finally:
-        restore = ""
-        if original:
-            try:
-                restore = base64.b64decode(original).decode()
-            except Exception:
-                restore = ""
-        webui.post(DNSBL_PAGE, {"pfb_regex_list": restore}, timeout=SAVE_TIMEOUT)
-
-
-@pytest.mark.parametrize(
-    ("bad", "why"),
-    [
-        ("(?=x)y", "unsupported by RE2 (lookahead)"),
-        ("(unclosed", "malformed (unbalanced group)"),
-    ],
-    ids=["re2-unsupported", "malformed"],
-)
-def test_dnsbl_regex_list_runtime_dropped_entry_rejected_on_save(
-    bad: str,
-    why: str,
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """A regex entry the resolver would DROP at load is REJECTED at save (issue #1656).
-
-    The decider silently drops a user regex RE2 does not compile (#4322). The save
-    handler runs the same check (``pfb-core --check-regex``):
-    such an entry -> ``$input_errors`` -> the WHOLE save aborts -> the
-    ``pfb_regex_list`` node is UNCHANGED (the same hard-abort contract the sibling
-    custom-list formats already have), so the user gets feedback instead of an
-    entry that vanishes at reload.
-
-    BEFORE-state: a benign regex saves (proves the field itself accepts regex
-    entries, so the reject leg fails only because of the validation). STORED
-    AS BASE64 (same oracle as the non-ASCII test above). NO egress.
-    """
-    import base64
-
-    vm = smoke_vm
-    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex_list"
-    benign = "^ads\\."
-    benign_b64 = base64.b64encode(benign.encode()).decode()
-    original = helpers.config_get(vm, cfg)
-    # Decode the restore text BEFORE mutating anything: an undecodable nonempty
-    # original fails the test up front instead of silently leaking a mutated
-    # pfb_regex_list into later tests via a swallowed cleanup error.
-    restore_text = base64.b64decode(original).decode() if original else ""
-    try:
-        # BEFORE: the benign save below is a real transition.
-        assert original != benign_b64, f"pfb_regex_list already holds {benign!r} (base64) before the valid POST"
-        # BASELINE: a benign regex is ACCEPTED -> base64 of the text is stored.
-        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_regex_list": benign}, cfg) == benign_b64
-        # REJECT: a runtime-dropped pattern aborts the whole save -> config UNCHANGED.
-        got = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_regex_list": bad}, cfg)
-        assert got == benign_b64, (
-            f"{bad!r} ({why}) is dropped by the resolver at load, so the save must reject it "
-            f"(config unchanged at base64({benign!r})), got {got!r}"
-        )
-    finally:
-        got_restored = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_regex_list": restore_text}, cfg)
-        assert got_restored == original, (
-            f"cleanup must restore pfb_regex_list to its original value {original!r}, got {got_restored!r}"
         )
 
 

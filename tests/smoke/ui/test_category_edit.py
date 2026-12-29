@@ -369,6 +369,7 @@ def test_an_address_that_core_refuses_is_not_saved(webui: WebUI, smoke_vm: helpe
     ("content", "bad", "reason", "good"),
     [
         ("regex", "^ads[0-9]+\\.\n(ads", "line 2 is not a regular expression", "^ads[0-9]+\\. # Ad servers"),
+        ("regex", "(?=x)y", "line 1 is not a regular expression", "^ads\\."),  # a lookahead, which RE2 has not
         ("tlds", "xyz\n||lan^", "line 2: ||lan^ is no top-level domain", "xyz # spam"),
     ],
 )

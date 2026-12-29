@@ -40,8 +40,8 @@ pytestmark = pytest.mark.smoke
 # The Sync page's checkbox as the previous build stores it, and what an upgrade makes of it.
 LEGACY_TOGGLE = {"checked": "on", "unchecked": ""}
 SCOPE_AFTER_UPGRADE = {"checked": "lists", "unchecked": "all"}
-WHITELIST = f"{hp.DNSBL}/whitelist"
-WHITELIST_A = "cGZiaGEtdmVyc2lvbnMtd2hpdGUuY29tCg=="  # base64 "pfbha-versions-white.com\n"
+EXCLUDED = f"{hp.DNSBL}/tld_wildcard_exclusion"
+EXCLUDED_A = "cGZiaGEtdmVyc2lvbnMtZXhjbHVkZWQuY29tCg=="  # base64 "pfbha-versions-excluded.com\n"
 TARGET = f"{SECONDARY_SYNC_IP}:443"
 
 
@@ -227,11 +227,11 @@ def test_new_policy_sender_leaves_previous_receiver_untouched(
     hv.install_build(b, prev_pkg, "previous", node="B", phase="receiver on the previous build")
     hv.announce(a, "A", "sender on the branch build")
     hp.configure_sender(ha_pair, transport, scope=hp.SYNC_POLICY)
-    hp.set_leaves(a, {WHITELIST: WHITELIST_A}, "pfBlockerNG smoke: policy edit on A")
+    hp.set_leaves(a, {EXCLUDED: EXCLUDED_A}, "pfBlockerNG smoke: policy edit on A")
     a_state = hp.node_state(a)
     b_policy = hp.read_leaves(b, list(a_state.projection))
-    assert WHITELIST in a_state.projection and b_policy[WHITELIST] != a_state.projection[WHITELIST], (
-        f"non-vacuity: A's whitelist must be in its projection and differ from B's: {b_policy.get(WHITELIST)!r}"
+    assert EXCLUDED in a_state.projection and b_policy[EXCLUDED] != a_state.projection[EXCLUDED], (
+        f"non-vacuity: A's TLD Exclusion List must be in its projection and differ from B's: {b_policy.get(EXCLUDED)!r}"
     )
     b_hashes, b_trees = hv.pfb_hashes(b), hv.pfb_sections(b)
     if transport == "automatic":

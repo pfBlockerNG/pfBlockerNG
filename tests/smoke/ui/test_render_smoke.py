@@ -129,7 +129,7 @@ PAGE_TABLE: tuple[Page, ...] = (
             "no-AAAA",
             "pfB_DNSBLIP_v4",  # DNSBL IPs help text names the real alias (was stale 'pfB_DNSBL_IP')
             # issue #1669 slice C: the vendored CodeMirror 6 bundle include -- proves the
-            # pfb_regex_list live-highlighting asset is wired on the page. Present because
+            # editor of the plain lists is wired on the page. Present because
             # the gating pfb_syntax_highlight toggle defaults on for a fresh box.
             "vendor/codemirror/cm-regex.min.js",
             # issue #1541: the renamed PSL-era controls and both PRIVATE-policy
