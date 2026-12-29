@@ -48,13 +48,14 @@ multi-select and re-check whatever category boxes the form currently renders):
 
 from __future__ import annotations
 
+import base64
 from typing import TYPE_CHECKING
 
 import pytest
 
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, input_errors_block
-from .webui import extract_csrf_token, looks_like_login_page
+from .webui import extract_csrf_token, looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     import requests
@@ -445,6 +446,71 @@ def test_blacklist_password_is_trimmed_or_refused(webui: WebUI, smoke_vm: helper
     finally:
         # A Save without a password removes it.
         _direct_post(webui, _save_payload(**({f"blacklist_{PROVIDER_XML}[]": selection} if selection else {})))
+
+
+def test_blacklist_login_survives_an_ordinary_save(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given a provider with a login, a user name and a password with ``&`` are stored as typed (issue #6302).
+
+    A Save of the form as it then shows keeps both. A user name with a tab inside is an input error that
+    leaves them, and the form keeps the typed frequency.
+    """
+    vm = smoke_vm
+    usage = "/usr/local/pkg/pfblockerng/smokelogin_global_usage"
+    original = helpers._php_read_scalar(
+        vm, "", f"base64_encode(serialize(config_get_path({helpers._php_str(CFG_ROOT)})))"
+    )
+
+    def stored() -> str:
+        pre = (
+            f"$rows = array_column(config_get_path({helpers._php_str(CFG_ROOT + '/item')}, array()), NULL, 'xml');\n"
+            "$row = $rows['smokelogin'] ?? array();"
+        )
+        return helpers._php_read_scalar(vm, pre, "($row['username'] ?? '') . '|' . ($row['password'] ?? '')")
+
+    provider = (
+        "XML: smokelogin\nTITLE: Smoke\nDESCR: Smoke\nFEED: https://192.0.2.1/x.tgz\nSIZE: 1\nWEBSITE: https://192.0.2.1/\n"
+        "LICENSE: https://192.0.2.1/\nREG: yes\nNAME:\tcars\n"
+    )
+    encoded = base64.b64encode(provider.encode()).decode()
+    try:
+        written = helpers._php_read_scalar(
+            vm, "", f"file_put_contents({helpers._php_str(usage)}, base64_decode('{encoded}'))"
+        )
+        assert written == str(len(provider)), f"the provider file was not written: {written!r}"
+        page = webui.get(BLACKLIST_PAGE).text
+        assert "blacklist_smokelogin_password" in page, "the page does not show the provider's login"
+        login = {
+            "blacklist_smokelogin_username": "a&b",
+            "blacklist_smokelogin_password": "c&d",
+            "blacklist_smokelogin_password_confirm": "c&d",
+        }
+        _direct_post(webui, _save_payload(**login))
+        assert stored() == "a&b|c&d"
+        shown = scrape_form_fields(webui.get(BLACKLIST_PAGE).text)
+        login = {field: shown[field] for field in login}
+        assert "c&d" not in login.values(), "the page shows the stored password"
+        _direct_post(webui, _save_payload(blacklist_freq="Weekly", **login))
+        assert stored() == "a&b|c&d", "a save of another setting changed the login"
+        resp = _direct_post(
+            webui, _save_payload(blacklist_freq="EveryDay", **{**login, "blacklist_smokelogin_username": "a\tb"})
+        )
+        assert "The user name contains a control character" in (input_errors_block(resp.text) or "")
+        assert scrape_form_fields(resp.text).get("blacklist_freq") == "EveryDay", (
+            "the refused save dropped the typed frequency"
+        )
+        assert stored() == "a&b|c&d", "a refused save changed the login"
+    finally:
+        vm.ssh(f"/bin/rm -f {usage}")
+        result = helpers.php_eval(
+            vm,
+            f"$old = unserialize(base64_decode({helpers._php_str(original)}));\n"
+            f"$path = {helpers._php_str(CFG_ROOT)};\n"
+            "$old === NULL ? config_del_path($path) : config_set_path($path, $old);\n"
+            "write_config('pfBlockerNG smoke: restore DNSBL Category');\necho 'OK';",
+        )
+        assert result.returncode == 0 and "OK" in result.stdout, (
+            f"failed to restore: {result.stdout!r} {result.stderr!r}"
+        )
 
 
 # --------------------------------------------------------------------------- #

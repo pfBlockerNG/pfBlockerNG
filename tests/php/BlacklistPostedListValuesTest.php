@@ -134,14 +134,6 @@ final class BlacklistPostedListValuesTest extends TestCase
 		}
 	}
 
-	public function testThePlaceholderOfAnUnchangedPasswordIsNotStoredAsThePassword(): void
-	{
-		$result = self::save(['blacklist_ut1_password' => DMYPWD, 'blacklist_ut1_password_confirm' => DMYPWD]);
-
-		$this->assertSame([], $result['errors']);
-		$this->assertNotSame(DMYPWD, self::stored('item/0/password'));
-	}
-
 	/** @return array<string, array{mixed, mixed}> the password, its confirmation */
 	public static function passwordsThatDoNotMatch(): array
 	{
@@ -187,6 +179,7 @@ final class BlacklistPostedListValuesTest extends TestCase
 		yield 'providers: a provider, then a list'    => ['blacklist_selected', ['ut1', ['ut1']]];
 		yield 'categories: a list inside the list'    => ['blacklist_ut1', [['cars']]];
 		yield 'categories: a category, then a list'   => ['blacklist_ut1', ['cars', ['porn']]];
+		yield 'user name: a list'                     => ['blacklist_ut1_username', ['x']];
 	}
 
 	#[DataProvider('malformedPosts')]

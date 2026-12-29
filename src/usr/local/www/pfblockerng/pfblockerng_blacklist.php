@@ -122,14 +122,17 @@ if (isset($blacklist_types)) {
 	foreach ($blacklist_types as $type => $setting) {
 
 		$pconfig['blacklist_' . $type] = array();
+		if (isset($setting['REG'])) {
+			$pconfig['blacklist_' . $type . '_username'] = $pconfig['blacklist_' . $type . '_password'] = '';
+		}
 		if (isset($pfb['bconfig']['item'])) {
 			foreach ($pfb['bconfig']['item'] as $item) {
 
 				if ($item['xml'] == $type) {
 					$pconfig['blacklist_' . $type] = explode(',', $item['selected']) ?: array();
 					if (isset($setting['REG'])) {
-						$pconfig['blacklist_' . $type . '_username'] = $item['username'] ?: '';
-						$pconfig['blacklist_' . $type . '_password'] = $item['password'] ?: '';
+						$pconfig['blacklist_' . $type . '_username'] = $item['username'] ?? '';
+						$pconfig['blacklist_' . $type . '_password'] = $item['password'] ?? '';
 					}
 					continue;
 				}
@@ -158,7 +161,8 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 
 	// issue #4000: a list where one value is read, or a list inside a list, is refused (the typed calls below throw on it)
 	$pfb_list_fields = array_fill_keys(preg_filter('/^/', 'blacklist_', array_keys($blacklist_types ?: [])), TRUE) + ['blacklist_selected' => TRUE];
-	foreach ($pfb_list_fields + ['blacklist_enable' => FALSE, 'blacklist_lang' => FALSE] as $pfb_field => $pfb_is_list) {
+	$pfb_text_fields = array_fill_keys(preg_filter('/^.*$/D', 'blacklist_$0_username', array_keys($blacklist_types ?: [])), FALSE) + ['blacklist_enable' => FALSE, 'blacklist_lang' => FALSE];
+	foreach ($pfb_list_fields + $pfb_text_fields as $pfb_field => $pfb_is_list) {
 		$pfb_value = $_POST[$pfb_field] ?? '';
 		if (!is_string($pfb_value) && !($pfb_is_list && is_array($pfb_value) && !array_filter($pfb_value, 'is_array'))) {
 			$input_errors[] = "DNSBL Category: the {$pfb_field} selection is invalid!";
@@ -264,7 +268,10 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			$list['selected'] = implode(',', (array)$_POST['blacklist_' . $type]) ?: '';
 
 			if (isset($_POST['blacklist_' . $type . '_username'])) {
-				$list['username'] = pfb_filter($_POST['blacklist_' . $type . '_username'], PFB_FILTER_HTML, 'Blacklist category');
+				$list['username'] = pfb_sync_filter_password($_POST['blacklist_' . $type . '_username']);
+				if (preg_match('/^\P{C}*$/Du', $list['username']) !== 1) {
+					$input_errors[] = "[ {$setting['TITLE']} ] The user name contains a control character, such as a tab, or another character that cannot be shown.";
+				}
 			}
 
 			if (isset($_POST['blacklist_' . $type . '_password'])) {
@@ -274,8 +281,8 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 					$password = pfb_sync_filter_password($password);
 					if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
 						$input_errors[] = "[ {$setting['TITLE']} ] The password contains a control character, such as a tab, or another character that cannot be shown.";
-					} elseif ($password !== DMYPWD) {
-						$list['password'] = $password === '0' ? '0' : pfb_filter($password, PFB_FILTER_HTML, 'Blacklist category');	// pfb_filter() returns '' for '0'
+					} else {	// the form posts DMYPWD for a password that was not changed
+						$list['password'] = $password === DMYPWD ? $pconfig['blacklist_' . $type . '_password'] ?? '' : $password;
 					}
 				} else {
 					$input_errors[] = "[ {$setting['TITLE']} ] The password does not match the confirm password!";
@@ -310,17 +317,25 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 
 		if (pfb_dns_config_write_failed(write_config('[ pfBlockerNG ] save DNSBL Category settings'))) {
 			$input_errors[] = gettext('DNSBL Category: the configuration could not be written, so these settings were not saved. Save again in a moment.');
-			foreach ($pconfig as $pfb_field => $pfb_stored_value) {	// show what was typed, except a password
-				if (isset($_POST[$pfb_field]) && !str_ends_with($pfb_field, '_password')) {
-					$pconfig[$pfb_field] = is_array($pfb_stored_value) ? (array) $_POST[$pfb_field] : $_POST[$pfb_field];
-				} elseif (is_array($pfb_stored_value) && isset($_POST['save'])) {
-					$pconfig[$pfb_field] = array();
-				}
-			}
 		}
 	}
 
-	if ($config_mod && empty($input_errors)) {
+	if ($input_errors) {
+		$pfb_password_changed = FALSE;
+		foreach ($pconfig as $pfb_field => $pfb_stored_value) {	// show what was typed, except a password
+			if (str_ends_with($pfb_field, '_password')) {
+				$pfb_shown = $pfb_stored_value === '' ? '' : DMYPWD;	// a typed password is not compared with the stored one: the answer would tell
+				$pfb_password_changed = $pfb_password_changed || ($_POST[$pfb_field] ?? $pfb_shown) !== $pfb_shown;
+			} elseif (isset($_POST[$pfb_field])) {
+				$pconfig[$pfb_field] = is_array($pfb_stored_value) ? (array) $_POST[$pfb_field] : $_POST[$pfb_field];
+			} elseif (is_array($pfb_stored_value) && isset($_POST['save'])) {
+				$pconfig[$pfb_field] = array();
+			}
+		}
+		if ($pfb_password_changed) {
+			$input_errors[] = gettext('A password change is not kept on this page: enter it again before you save.');
+		}
+	} elseif ($config_mod) {
 
 		pfb_mark_pending_changes();	// applies on the next Update, not on save
 		if ($savemsg) {
