@@ -64,25 +64,34 @@ func TestAPortThatIsFreeForUDPButHeldForTCPIsNotThePortTheOracleGets(t *testing.
 }
 
 // An Unbound that finds its port held exits with "Address already in use", and the oracle says the port was taken rather
-// than failing the test. The port is held here for UDP and TCP, as another process would hold it.
+// than failing the test. The port is held for one protocol, which is enough, and only one is sure: a number that is free
+// for UDP may be in use for TCP, and the reverse (issue #6341).
 func TestTheOracleUnboundReportsAPortThatIsHeldAsTaken(t *testing.T) {
 	if _, err := runDocker(t, "", time.Minute, "image", "inspect", oracleImage); err != nil {
 		if out, err := runDocker(t, oracleDockerfile, oracleBuildTimeout, "build", "-t", oracleImage, "-"); err != nil {
 			t.Fatalf("cannot build the Unbound test image: %v\n%s", err, out)
 		}
 	}
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer udp.Close()
-	port := udp.LocalAddr().(*net.UDPAddr).Port
-	tcp, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-	if err != nil {
-		t.Skipf("the TCP side of %d is held by someone else: %v", port, err)
-	}
-	defer tcp.Close()
+	t.Run("udp", func(t *testing.T) {
+		held, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Close()
+		oracleReportsTaken(t, held.LocalAddr().(*net.UDPAddr).Port)
+	})
+	t.Run("tcp", func(t *testing.T) {
+		held, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer held.Close()
+		oracleReportsTaken(t, held.Addr().(*net.TCPAddr).Port)
+	})
+}
 
+func oracleReportsTaken(t *testing.T, port int) {
+	t.Helper()
 	o, taken := tryOracleUnbound(t, oracleTree{}, port)
 	if !taken || o != nil {
 		t.Fatalf("Unbound on the held port %d: taken=%v unbound=%v, want taken and none", port, taken, o)
