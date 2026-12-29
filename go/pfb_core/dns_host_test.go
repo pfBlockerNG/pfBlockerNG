@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -181,38 +182,6 @@ func dnsPaths(t *testing.T, dir string) []string {
 	return []string{"--dns-host", "--db-dir", filepath.Join(dir, "db"), "--log-dir", filepath.Join(dir, "log")}
 }
 
-// dnsPorts counts the ports freeDNSPort tried.
-var dnsPorts atomic.Int32
-
-// freeDNSPort is a loopback port free for UDP and TCP, and no other test's until t ends (#4408): it is below the ports Linux
-// gives out by default (from 32768), so that no other socket gets it before the test binds it, and an abstract Unix socket keeps the other
-// test processes off it.
-func freeDNSPort(t *testing.T) int {
-	t.Helper()
-	const first, ports = 20000, 10000
-	for range ports {
-		port := first + int(dnsPorts.Add(1))%ports
-		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-		held, err := net.Listen("unix", "@pfb-core-test-port-"+strconv.Itoa(port))
-		if err != nil {
-			continue
-		}
-		u, err := net.ListenPacket("udp4", address)
-		if err == nil {
-			_ = u.Close()
-			var l net.Listener
-			if l, err = net.Listen("tcp4", address); err == nil {
-				_ = l.Close()
-				t.Cleanup(func() { _ = held.Close() })
-				return port
-			}
-		}
-		_ = held.Close()
-	}
-	t.Fatal("no free port")
-	return 0
-}
-
 // startDNSCore starts Core in dir with pfB-DNS's files, its settings (dns over the defaults) and platform data from a fake adapter
 // (plain DNS on a free loopback port that a fake Outpost binds, forwarding to a fake Unbound), the snapshot written beforehand by the caller, and waits
 // until the gateway serves.
@@ -234,7 +203,7 @@ func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra
 func startDNSCoreOn(t *testing.T, dir string, paths []string, dns, pfbdns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
-	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
+	writeFacts(t, h.adapter, freeport.Get(t), fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
 	h.outpost = o
 	args := append(paths, append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)

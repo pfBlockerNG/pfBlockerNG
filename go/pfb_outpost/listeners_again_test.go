@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -31,7 +32,7 @@ func TestTheOutpostLogsAFailedSPOAListenerOnceWhileCoreAsksAgain(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer other.Close()
-			p := &fakePlatform{mode: "unbound", port: freePort(t)}
+			p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
 			logged := 0
 			l.logf = func(format string, a ...any) {
@@ -67,8 +68,8 @@ func TestTheOutpostLogsAFailedSPOAListenerOnceWhileCoreAsksAgain(t *testing.T) {
 // GIVEN an Outpost that holds the SPOA socket and cannot copy it for the answer, being short of descriptors WHEN Core asks for its listener
 // THEN the address is refused with the reason: without it Core would take SPOA for turned off and stop its listener (#4391).
 func TestTheOutpostRefusesASPOASocketItCannotHandOver(t *testing.T) {
-	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
-	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t), spoa: addr})
+	addr := fmt.Sprintf("127.0.0.1:%d", freeport.Get(t))
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t), spoa: addr})
 	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + addr}) {
 		t.Fatalf("the Outpost hands over %v, want the SPOA socket", got)
 	}

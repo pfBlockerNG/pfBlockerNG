@@ -145,9 +145,10 @@ gates_for() {
 	# gate_command() resolves the toolchain.
 	# shortcut: deleting the whole module fails the `cd`; upgrade when a diff may do that.
 	# gofmt's own status is tested (a missing gofmt prints nothing); -race needs cgo and a C compiler.
+	# private-net.sh keeps other programs off the loopback ports that the tests pick (#4779).
 	# govulncheck-scan.sh scans both FreeBSD builds and exits 3 on a vulnerability either reaches.
 	if printf '%s\n' "$suite_files" | LC_ALL=C grep -q '^go/'; then
-		out="${out}cd go && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh${nl}"
+		out="${out}cd go && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -exec \"\$PWD/../scripts/agent/private-net.sh\" -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh${nl}"
 	fi
 	# issue #3425: ShellSpec's repository-wide guards scan more than *.sh (truncate_survival:
 	# every file under src/ scripts/ tests/; parity_guard: workflow YAML; agent_config_parity:

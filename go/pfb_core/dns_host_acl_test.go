@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // writeACLs has the fake Outpost send section as the document's acls section (#4448): the rows the Outpost walks from the
@@ -91,7 +93,7 @@ func TestPfbDNSServesNothingUntilThePlatformCanGiveTheACL(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, nil, nil)), dir: dir}
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
 	writeACLs(t, h.adapter, `{"state":"failed","reason":"the Resolver's access control cannot be read"}`)
 	o := &fakeOutpost{t: t, adapter: h.adapter}
@@ -124,7 +126,7 @@ func TestCoreHostsPfbDNSOnTheNeutralHostingFlag(t *testing.T) {
 		}
 	}
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, nil, nil)), dir: dir}
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter}
 	h.runningCore = startCore(t, dir, "--dns-host", "--db-dir", filepath.Join(dir, "db"), "--log-dir", filepath.Join(dir, "log"),

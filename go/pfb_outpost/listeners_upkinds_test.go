@@ -5,13 +5,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // An Up whose settings give pfB-DNS no plan (it was switched off, or a restore put the Resolver back, after Core asked) binds no
 // DNS socket and leaves Unbound alone.
 func TestAnUpWithNoPlanBindsNoDNSSocket(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), back: true}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), back: true}
 	l := newTestListeners(t, p)
 	if got := askHeld(t, l, link.ListenersUp); len(got) != 0 {
 		t.Errorf("sockets %v with no plan, want none", got)
@@ -24,7 +25,7 @@ func TestAnUpWithNoPlanBindsNoDNSSocket(t *testing.T) {
 // Scenario (#4303): Core's gateway serves and asks again (its rebound check after a settings or interface notice), then gives
 // up waiting. That Up is not undone: the gateway keeps serving on its sockets, so the Outpost keeps them and Unbound stays stopped.
 func TestAnUpCoreGaveUpOnWhileItServesIsNotUndone(t *testing.T) {
-	p := &fakePlatform{mode: "standalone", port: freePort(t)}
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	askHeld(t, l, link.ListenersUp)
 	ctrl, core, err := link.Pair()

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
@@ -378,7 +379,7 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 	r.settled()
 	schedules := loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-24:00"}}})
 	listeners.lost.Store(true)
-	storeOwnPlatform(t, r.state, freeDNSPort(t), "127.0.0.1:53") // another port: pfB-DNS starts again, and cannot
+	storeOwnPlatform(t, r.state, freeport.Get(t), "127.0.0.1:53") // another port: pfB-DNS starts again, and cannot
 	r.document(loadedAliases(consoles), schedules)
 	r.h.platformChanged()
 	waitFor(t, r.h.gateway.Failed)
@@ -446,7 +447,7 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 			state := filepath.Join(dir, "state")
 			writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
 			storeOwnSettings(t, state, 1, map[string]any{"ztaMode": mode, "ztaInterfaces": "lan"})
-			storeOwnPlatform(t, state, freeDNSPort(t), fakeResolver(t))
+			storeOwnPlatform(t, state, freeport.Get(t), fakeResolver(t))
 			doc := filepath.Join(state, "dns_platform.json")
 			b, err := os.ReadFile(doc)
 			if err != nil {

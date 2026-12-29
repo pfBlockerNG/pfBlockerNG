@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
@@ -207,7 +208,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 // bound.
 func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAndFreesThePort(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
-	cfg.port = freePort(t)
+	cfg.port = freeport.Get(t)
 	cfg.open = func(o decider.Options) (frontend, error) {
 		if o.NoModule {
 			return nil, errors.New("the boot with no module refused")
@@ -248,7 +249,7 @@ func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
 func TestAnUnusableCertificateFileIsReportedUntilAUsableOneIsHanded(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "absent.pem")
 	srv, _ := startHealthy(t, echoOpen, func(c *config) {
-		c.dotListen, c.dotPort, c.binder = []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: absent}
+		c.dotListen, c.dotPort, c.binder = []string{"127.0.0.1"}, freeport.Get(t), cfgBinder{pem: absent}
 	})
 	requireLost(t, srv, "no certificate loaded", map[string]string{"tls_certificate": absent}, "tls_certificate")
 	listed := false
@@ -273,7 +274,7 @@ func TestAnUnusableCertificateFileIsReportedUntilAUsableOneIsHanded(t *testing.T
 func TestAHealthyStartReportsAnEmptyDegradedList(t *testing.T) {
 	path, _ := goodPEM(t)
 	srv, _ := startHealthy(t, echoOpen, func(c *config) {
-		c.dnsName, c.ddr, c.dotListen, c.dotPort, c.binder = "fw.example.lan", true, []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: path}
+		c.dnsName, c.ddr, c.dotListen, c.dotPort, c.binder = "fw.example.lan", true, []string{"127.0.0.1"}, freeport.Get(t), cfgBinder{pem: path}
 	})
 	if rows, raw := statusLost(t, srv); raw != "[]" || len(rows) != 0 {
 		t.Fatalf("degraded %q (%+v), want []", raw, rows)

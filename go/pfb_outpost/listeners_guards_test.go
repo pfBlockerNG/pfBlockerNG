@@ -6,13 +6,14 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // The SPOA engine has no authentication: the Outpost binds it on loopback only, and refuses any other address.
 func TestTheSPOAListenerIsRefusedOffLoopback(t *testing.T) {
-	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t)})
-	spec := fmt.Sprintf("0.0.0.0:%d", freePort(t))
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t)})
+	spec := fmt.Sprintf("0.0.0.0:%d", freeport.Get(t))
 	f, err := l.bindSPOA(spec)
 	if err == nil {
 		_ = f.Close()
@@ -25,7 +26,7 @@ func TestTheSPOAListenerIsRefusedOffLoopback(t *testing.T) {
 
 // The Outpost starts programs while it hands sockets over: each copy it hands over is close-on-exec, so no program inherits it.
 func TestTheSocketsHandedOverAreCloseOnExec(t *testing.T) {
-	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t)})
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t)})
 	b, files, _ := l.ask(link.ListenersUp)
 	if len(files) == 0 {
 		t.Fatalf("the Outpost handed over nothing: %+v", b)

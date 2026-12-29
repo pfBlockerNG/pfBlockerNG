@@ -6,12 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // Scenario: given DoT on and a certificate file that cannot be read, when Core asks again and again (each reconcile), then the
 // Outpost's log says why once, and again only when the reason changes: Core keeps the certificate it serves and says nothing.
 func TestAnUnusableCertificateFileIsLoggedOncePerReason(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), dot: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), dot: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	var mu sync.Mutex
 	var lines []string

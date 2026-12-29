@@ -2,6 +2,8 @@ package dns
 
 import (
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // upstreamStatusObject starts the gateway with upstream as Config.Unbound gives it and returns its status.
@@ -9,7 +11,7 @@ func upstreamStatusObject(t *testing.T, upstream string) map[string]any {
 	t.Helper()
 	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
-	cfg.upstream, cfg.dotListen, cfg.dotPort, cfg.binder = upstream, []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: path}
+	cfg.upstream, cfg.dotListen, cfg.dotPort, cfg.binder = upstream, []string{"127.0.0.1"}, freeport.Get(t), cfgBinder{pem: path}
 	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)

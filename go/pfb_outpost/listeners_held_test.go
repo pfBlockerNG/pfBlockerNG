@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -13,7 +14,7 @@ import (
 func TestAnUnboundTheSettingsJobKeepsIsAskedForUntilItIsGivenBack(t *testing.T) {
 	for mode, took := range map[string]string{"unbound": "move:bound", "standalone": "stop:bound"} {
 		t.Run(mode, func(t *testing.T) {
-			p := &fakePlatform{mode: mode, port: freePort(t), keep: true}
+			p := &fakePlatform{mode: mode, port: freeport.Get(t), keep: true}
 			l := newTestListeners(t, p)
 			askHeld(t, l, link.ListenersUp)
 			askHeld(t, l, link.ListenersDown)

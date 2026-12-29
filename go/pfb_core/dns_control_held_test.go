@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // controlOn is the dns settings with DNSBL Control on, and over on top.
@@ -37,7 +39,7 @@ func (h *dnsHost) commands(live string, commands []controlCommand) {
 func (h *dnsHost) moved() {
 	h.t.Helper()
 	before := h.addr
-	writeFacts(h.t, h.adapter, freeDNSPort(h.t), fakeResolver(h.t), nil)
+	writeFacts(h.t, h.adapter, freeport.Get(h.t), fakeResolver(h.t), nil)
 	h.reconfigure()
 	if h.addr = lastListener(h.t, h.runningCore); h.addr == before {
 		h.t.Fatalf("STUCK/ENVIRONMENT: pfB-DNS still serves on %s: it did not restart", before)

@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -10,7 +11,7 @@ import (
 // pfB-DNS turned off, after Core asked). The Outpost drops its DNS listeners, so it asks for Unbound's return as
 // well: with pfB-DNS off, port 53 is never left without a listener.
 func TestAnUpWithNoPlanGivesBackTheUnboundTheOutpostMoved(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	askHeld(t, l, link.ListenersUp)
 

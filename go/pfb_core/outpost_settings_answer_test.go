@@ -5,12 +5,14 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // Scenario (#4303): SettingsChanged answers at once (the owner's decision); the SPOA listener follows the settings after the
 // answer. An Outpost slow to answer its listener requests (it stops or starts Unbound in Standalone) never holds the answer back.
 func TestSettingsChangedAnswersAtOnceWhileTheOutpostIsSlowAndTheSPOAListenerFollowsAfter(t *testing.T) {
-	first, second := "127.0.0.1:"+strconv.Itoa(freeDNSPort(t)), "127.0.0.1:"+strconv.Itoa(freeDNSPort(t))
+	first, second := "127.0.0.1:"+strconv.Itoa(freeport.Get(t)), "127.0.0.1:"+strconv.Itoa(freeport.Get(t))
 	o := &fakeOutpost{t: t, spoa: first}
 	c := startCore(t, scratchDir(t), "--jobs-fd", o.jobs())
 	waitFor(t, func() bool { return spoaListen(t, c) == first })
@@ -38,7 +40,7 @@ func TestSettingsChangedAnswersAtOnceWhileTheOutpostIsSlowAndTheSPOAListenerFoll
 // way than SettingsChanged (here a save; on the appliance also the maintenance lane's read or the one before an Update, after a
 // SettingsChanged that failed) has Core ask the Outpost for the listener again: the next notice finds equal revisions and skips it.
 func TestTheSPOAListenerFollowsASettingsChangeNoSettingsChangedBrought(t *testing.T) {
-	first, second := "127.0.0.1:"+strconv.Itoa(freeDNSPort(t)), "127.0.0.1:"+strconv.Itoa(freeDNSPort(t))
+	first, second := "127.0.0.1:"+strconv.Itoa(freeport.Get(t)), "127.0.0.1:"+strconv.Itoa(freeport.Get(t))
 	o := &fakeOutpost{t: t, spoa: first}
 	c := startCore(t, scratchDir(t), "--jobs-fd", o.jobs())
 	waitFor(t, func() bool { return spoaListen(t, c) == first })

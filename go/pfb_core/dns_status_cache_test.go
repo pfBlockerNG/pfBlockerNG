@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 func TestGetDNSStatusReportsReplyCacheOccupancyAndConfiguredCapacity(t *testing.T) {
@@ -18,7 +20,7 @@ func TestGetDNSStatusReportsReplyCacheOccupancyAndConfiguredCapacity(t *testing.
 	h := startDNSCoreOff(t, dir, nil, map[string]any{
 		"mode": "standalone", "cacheSize": 50, "cacheMaxTime": 3600,
 	})
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system": map[string]any{"hostname": "fw", "domain": "home.arpa", "servers": []any{map[string]any{"address": upHost + ":" + upPort}}},
 	})

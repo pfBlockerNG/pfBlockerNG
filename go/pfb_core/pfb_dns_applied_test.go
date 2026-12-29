@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 )
 
@@ -201,7 +202,7 @@ func TestAFirstStartOnASettingsFileServesWithoutAnUpdate(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	storeOwnPlatform(t, filepath.Join(dir, "state"), freeDNSPort(t), fakeResolver(t))
+	storeOwnPlatform(t, filepath.Join(dir, "state"), freeport.Get(t), fakeResolver(t))
 	file := filepath.Join(scratchDir(t), "pfblockerng.json")
 	replaceFile(t, file, settingsDocument(t, 1, map[string]any{"dns": map[string]any{"pfbDnsEnabled": true}, "maintenance": map[string]any{"enabled": true},
 		"pfbdns": map[string]any{"interfaces": "lo0"}}), 0o600)

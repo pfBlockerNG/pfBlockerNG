@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -14,7 +15,7 @@ import (
 // socket as Core polls it: its deadlines still hold. A descriptor put in blocking mode would keep Core's Accept in the kernel, past
 // every deadline and every Close, so pfB-DNS could never stop.
 func TestAnotherAnswerLeavesTheSocketsCoreServesPollable(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	b, files, _ := l.ask(link.ListenersUp)
 	var ln net.Listener

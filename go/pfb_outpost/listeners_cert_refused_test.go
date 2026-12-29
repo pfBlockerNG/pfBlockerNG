@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -23,7 +24,7 @@ func TestARefusedTLSSocketStillGetsTheCertificate(t *testing.T) {
 	if taken6, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)); err == nil { // with no IPv6 the Outpost's bind is refused anyway
 		defer taken6.Close()
 	}
-	p := &fakePlatform{mode: "unbound", port: freePort(t), dot: port}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), dot: port}
 	l := newTestListeners(t, p)
 	l.pem = filepath.Join(t.TempDir(), "tls.pem")
 	content := []byte("chain and key\n")

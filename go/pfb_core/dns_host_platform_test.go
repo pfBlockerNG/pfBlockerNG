@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // Scenario (#4448): the platform's PlatformChanged has Core read the platform document again: a new Listen Port is served.
@@ -19,7 +21,7 @@ func TestPlatformChangedServesTheNewPlatformData(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	h := startDNSCore(t, dir, nil)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
 
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
@@ -98,7 +100,7 @@ func TestAFailedKeaFamilyKeepsItsLastLeasesWhileTheOtherUpdates(t *testing.T) {
 	v4, v6 := &fakeKea{}, &fakeKea{}
 	v4.set(`[`+keaLease("192.168.1.50", "laptop", time.Hour)+`]`, false)
 	v6.set(`[`+keaLease("fd00::50", "phone", time.Hour)+`]`, false)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system": map[string]any{"hostname": "fw", "domain": "home.arpa"},
 		"kea": map[string]any{"socket4": keaSocket(t, filepath.Join(dir, "kea4.sock"), v4),
@@ -137,7 +139,7 @@ func keptLeaseHost(t *testing.T, short time.Duration) (*dnsHost, time.Time) {
 	v4.set(`[`+keaLeaseAt("192.168.1.50", "laptop", now, time.Hour)+`]`, false)
 	v6.set(`[`+keaLeaseAt("fd00::50", "phone", now, time.Hour)+`,`+keaLeaseAt("fd00::7", "tv", now, short)+`]`, false)
 	tvExpires := time.Unix(now.Unix(), 0).Add(short)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system": map[string]any{"hostname": "fw", "domain": "home.arpa"},
 		"kea": map[string]any{"socket4": keaSocket(t, filepath.Join(dir, "kea4.sock"), v4),

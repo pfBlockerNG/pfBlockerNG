@@ -5,13 +5,14 @@ import (
 	"net"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // An answer is Core's once it is made, and may still be on its way while the next request runs: a Down that drops the DNS
 // refusals leaves the refusals of the answer before it as they were.
 func TestAnAnswerKeepsItsRefusalsWhenALaterDownDropsThem(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	taken, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: p.port})
 	if err != nil {
 		t.Fatal(err)

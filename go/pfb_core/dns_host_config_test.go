@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
@@ -179,7 +180,7 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	up, asked := plainUpstream(t)
 	upHost, upPort, _ := net.SplitHostPort(up)
 	h := startDNSCoreOff(t, dir, nil, map[string]any{"mode": "standalone"})
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system":        map[string]any{"hostname": "fw", "domain": "home.arpa", "servers": []any{map[string]any{"address": upHost + ":" + upPort}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}}})
@@ -220,7 +221,7 @@ func TestARestartedGatewayAnswersTheLocalRecordsWhileKeasLeasesAreRead(t *testin
 	h := startDNSCore(t, dir, nil) // serving in Unbound mode, so the reconfigure to Standalone below restarts the gateway
 
 	h.adapter.reply(dnsReadReply(t, 2, nil, map[string]any{"mode": "standalone"}))
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system":        map[string]any{"domain": "home.arpa", "servers": []any{map[string]any{"address": up}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}},
@@ -281,7 +282,7 @@ func TestUnboundModeFallsBackToTheSystemServersAndNotifies(t *testing.T) {
 	deadAddr := dead.LocalAddr().String()
 	_ = dead.Close()
 	h := startDNSCoreOff(t, dir, nil, nil)
-	writeFacts(t, h.adapter, freeDNSPort(t), deadAddr, map[string]any{"system": map[string]any{"servers": []any{map[string]any{"address": up}}}})
+	writeFacts(t, h.adapter, freeport.Get(t), deadAddr, map[string]any{"system": map[string]any{"servers": []any{map[string]any{"address": up}}}})
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	waitFor(t, func() bool {
 		return strings.Contains(h.stderr.String(), "ready upstream 127.0.0.1:"+strings.Split(deadAddr, ":")[1])

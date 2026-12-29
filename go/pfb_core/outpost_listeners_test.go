@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
@@ -46,7 +47,7 @@ func spoaListen(t *testing.T, c *runningCore) string {
 // Scenario (#4303): Core serves SPOA on the socket the Outpost binds and hands over, and a new SPOA address is served once the
 // settings changed, without a restart: the old address no longer answers.
 func TestCoreServesSPOAOnTheOutpostsSocketAndFollowsANewAddressWithoutARestart(t *testing.T) {
-	first, second := "127.0.0.1:"+strconv.Itoa(freeDNSPort(t)), "127.0.0.1:"+strconv.Itoa(freeDNSPort(t))
+	first, second := "127.0.0.1:"+strconv.Itoa(freeport.Get(t)), "127.0.0.1:"+strconv.Itoa(freeport.Get(t))
 	o := &fakeOutpost{t: t, spoa: first}
 	c := startCore(t, scratchDir(t), "--jobs-fd", o.jobs())
 	waitFor(t, func() bool { return spoaListen(t, c) == first })
