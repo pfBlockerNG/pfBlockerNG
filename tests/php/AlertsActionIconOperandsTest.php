@@ -233,7 +233,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$clists['dnsblwhitelist']['data'] = ['.' . self::NAME => '.' . self::NAME . "\r\n"];
 		$wildcard = [2 => 'www.' . self::NAME, 5 => 'DNSBL', 6 => 'GroupA', 7 => 'www.' . self::NAME, 8 => 'FeedA'];
 		[$icon] = dnsbl_whitelist_type($wildcard, $clists, FALSE, FALSE);
-		$this->assertSame([['delete_domainwildcard', self::NAME]], self::iconOperands($icon, 'DNSBLWT'), $icon);
+		$this->assertSame([['delete_domainwildcard', '.' . self::NAME]], self::iconOperands($icon, 'DNSBLWT'), $icon);
 
 		$clists = $GLOBALS['clists'];
 		$clists['tld_wildcard_exclusion']['data'] = [self::NAME => self::NAME . "\r\n"];

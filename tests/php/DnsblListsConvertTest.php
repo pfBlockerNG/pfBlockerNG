@@ -239,6 +239,8 @@ final class DnsblListsConvertTest extends TestCase
 			'a comment without a blank before it'   => [self::WHITE, 'cdn.example#x # y', 'cdn.example #x # y'],
 			'a no-break space before a comment'     => [self::WHITE, "cdn.example\u{A0}# x", 'cdn.example # x'],
 			'other blanks around a domain'          => [self::WHITE, "\u{2003}cdn.example\u{3000}\u{A0}#x", ' cdn.example  #x'],
+			'a no-break space only before a domain' => [self::WHITE, "\u{A0}cdn.example#x", 'cdn.example #x'],
+			'a space only before a domain'          => [self::WHITE, ' cdn.example#x', 'cdn.example #x'],
 			'capitals'                              => $same(self::WHITE, 'WWW.CDN.Example'),
 			'a public suffix with its subdomains'   => $same(self::WHITE, '.co.uk'),
 			'a whole TLD'                           => $same(self::WHITE, '.lan'),
@@ -397,6 +399,7 @@ final class DnsblListsConvertTest extends TestCase
 		$this->receive($empty, self::LEGACY);
 		$this->assertSame($before, self::stored(), 'the other group stays');
 		$this->assertSame(['Mine'], array_column(config_get_path(self::FEEDS), 'name'));
+		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), array_flip(['whitelist', 'tld_wildcard_blacklist', 'pfb_regex', 'pfb_regex_list'])), 'their settings');
 		$stored = $GLOBALS['config'];
 		$this->receive($empty, self::LEGACY);
 		$this->assertSame($stored, $GLOBALS['config'], 'sent again');

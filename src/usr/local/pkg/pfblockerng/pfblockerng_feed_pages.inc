@@ -1125,10 +1125,10 @@ function pfb_whitelist_groups(): array {
 	return array_diff(array_map(static fn(array $g): string => $g['aliasname'] ?? '', $groups), array_column(pfb_core_policy_clients_settings()['policyOnlyGroups'], 'group'));
 }
 
-/** The entry of a line of a Custom Source of domains, in lower case and as punycode: `<domain>^` of a list of Adblock rules as `.<domain>`, and one behind an address without that. */
+/** The entry of a line of a Custom Source of domains, in lower case and as punycode: `<domain>^` of a list of Adblock rules as `.<domain>`, and the first behind an address without that. */
 function pfb_custom_source_domain(string $line): string {
 	$entry = strtolower(trim(pfb_text_area_decode(base64_encode($line), TRUE, TRUE, TRUE)[0][0] ?? ''));
-	return preg_replace(['/^[\da-f.:]*[.:][\da-f.:]*\s+/', '/\.$/D', '/^(?:\|\|)?([^|^\/]+)\^$/D'], ['', '', '.$1'], $entry);
+	return preg_replace(['/^[\da-f.:]*[.:][\da-f.:]*\s+(\S+).*$/', '/\.$/D', '/^(?:\|\|)?([^|^\/]+)\^$/D'], ['$1', '', '.$1'], $entry);
 }
 
 /** @return array<string, string> what the user's Custom Sources on Permit allow in Baseline: each line by its entry, pfb_custom_source_domain() */
@@ -1164,13 +1164,13 @@ function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): s
 }
 
 /**
- * Take $domain with its `www.`, and with $below `.<domain>` too, out of every Custom Source that allows it, and the CNAME targets that "+" added for it.
+ * Take $domain, which can be the entry `.<domain>`, with its `www.`, and with $below `.<domain>` too, out of every Custom Source that allows it, and the CNAME targets that "+" added for it.
  * The caller writes the configuration.
  *
  * @return list<string> the sources that had one, as pfb_custom_source_remove() has them
  */
 function pfb_whitelist_remove(string $domain, bool $below): array {
-	$name = pfb_alerts_whitelist_name(strtolower($domain));
+	$name = str_starts_with($domain, '.') ? strtolower(substr($domain, 1)) : pfb_alerts_whitelist_name(strtolower($domain));
 	$changed = [];
 	foreach (array_keys(pfb_whitelist_groups()) as $row) {
 		$changed = [...$changed, ...pfb_custom_source_remove('dnsbl', $row, [$name, "www.{$name}", ...($below ? [".{$name}"] : [])], 'Permit')];
@@ -1211,7 +1211,7 @@ function pfb_custom_source_posted(mixed $option): array {
 
 /**
  * Add $line to the Custom Source $source of the group at $row, which needs no name when it is the only one. `+`, or a group without one, makes a new one.
- * `.<domain>`, with its subdomains, goes into a list of Adblock rules as `<domain>^`: that has no leading dot.
+ * `.<domain>`, with its subdomains, goes into a list of Adblock rules as `||<domain>^`: that has no leading dot, and Core takes `<domain>^` only for some names.
  * The caller writes the configuration.
  *
  * @return string the source's name, or '' when the group has several and $source names none of them
@@ -1236,7 +1236,7 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
 	}
 	$text = rtrim((string) base64_decode(config_get_path("{$feeds}/{$at}/text", '')), "\r\n");
 	if ($gtype === 'dnsbl' && pfb_custom_text_is_adblock($text)) {
-		$line = preg_replace('/^\.(\S+)/', '$1^', $line);
+		$line = preg_replace('/^\.(\S+)/', '||$1^', $line);
 	}
 	config_set_path("{$feeds}/{$at}/text", base64_encode(($text === '' ? '' : "{$text}\r\n") . "{$line}\r\n"));
 	return $sources[$at];

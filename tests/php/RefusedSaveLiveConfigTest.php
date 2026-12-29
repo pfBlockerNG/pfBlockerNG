@@ -290,7 +290,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 			'it is there'                           => ['new.example # why', 'new.example', FALSE, NULL],
 			'its subdomains are there, and so is it' => ['.new.example', 'new.example', FALSE, NULL],
 			'its subdomains are there'              => ['.new.example', 'new.example', TRUE, NULL],
-			'an Adblock list'                       => ["[Adblock Plus]\r\na.example", 'new.example', TRUE, 'new.example^'],
+			'an Adblock list'                       => ["[Adblock Plus]\r\na.example", 'new.example', TRUE, '||new.example^'],
 			'a public suffix, which has no subdomains' => ['a.example', 'co.uk', TRUE, 'co.uk'],
 			'a public suffix in an Adblock list'    => ["[Adblock Plus]\r\na.example", 'co.uk', TRUE, 'co.uk'],
 			'an Adblock list has them'              => ["[Adblock Plus]\r\nnew.example^", 'new.example', TRUE, NULL],

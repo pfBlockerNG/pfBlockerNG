@@ -246,14 +246,14 @@ final class AlertsDomainListsTest extends TestCase
 	/** The trash takes the entry that allows the name out of every source, with its `www.` and the CNAME targets that came with it. */
 	public function testTheTrashTakesTheEntryOutOfEverySource(): void
 	{
-		$groups = ['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "# mine\r\nshop.example.com # Bob\r\nwww.shop.example.com\r\nt.example.net # CNAME for (shop.example.com)\r\n.wide.example.com\r\n.a.wide.example.com", '']],
+		$groups = ['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "# mine\r\nshop.example.com # Bob\r\nwww.shop.example.com\r\nt.example.net # CNAME for (shop.example.com)\r\n.wide.example.com\r\nu.example.net # CNAME for (wide.example.com)\r\n.a.wide.example.com", '']],
 			'Office' => ['Allow' => ['Permit', "SHOP.example.com\r\nother.example", ''], 'Stop' => ['Deny', 'shop.example.com', '']]];
 		self::store($groups);
 		$says = $this->trash('shop.example.com', 'delete_domain');
 		$this->assertStringContainsString('User_DNSBL_Whitelist, Allow', $says);
-		$this->assertSame(['User_DNSBL_Whitelist' => ['# mine', '.wide.example.com', '.a.wide.example.com'], 'Allow' => ['other.example'], 'Stop' => ['shop.example.com']], self::texts());
+		$this->assertSame(['User_DNSBL_Whitelist' => ['# mine', '.wide.example.com', 'u.example.net # CNAME for (wide.example.com)', '.a.wide.example.com'], 'Allow' => ['other.example'], 'Stop' => ['shop.example.com']], self::texts());
 
-		$this->trash('wide.example.com', 'delete_domainwildcard');
+		$this->trash('.wide.example.com', 'delete_domainwildcard');
 		$this->assertSame(['# mine', '.a.wide.example.com'], self::texts()['User_DNSBL_Whitelist']);
 		$this->assertCount(2, $GLOBALS['pfb_test_write_config_calls'], 'one write for each');
 
@@ -274,11 +274,22 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertStringContainsString('missing or invalid', $this->trash('lan', $action), 'a single label is still refused');
 	}
 
+	/** An entry of a `www.` with its subdomains is taken out as it is, and not looked for without that. */
+	public function testTheTrashTakesAWildcardOfAWwwOut(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "keep.example\r\n.www.shop.example\r\nshop.example.net", '']]]);
+		[$ids] = self::icons([2 => 'a.www.shop.example', 5 => 'DNSBL', 7 => 'a.www.shop.example']);
+		[$action, $name] = explode('|', $ids[0]);
+		$this->assertStringContainsString('Removed [ .www.shop.example ]', $this->trash($name, $action));
+		$this->assertSame(['keep.example', 'shop.example.net'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
 	/** Core reads a name with a dot behind it, and one behind the address of a line of a hosts file: such an entry counts, and the trash takes it out. */
 	#[TestWith(['shop.example.com. # Bob'])]
 	#[TestWith(['0.0.0.0 shop.example.com'])]
 	#[TestWith(["127.0.0.1\tShop.example.com. # Bob"])]
 	#[TestWith(['::1 shop.example.com'])]
+	#[TestWith(['0.0.0.0 shop.example.com b.example # Bob'])]
 	public function testAnEntryInAnotherFormThatCoreReadsCounts(string $line): void
 	{
 		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "{$line}\r\nkeep.example", '']]]);
@@ -287,14 +298,17 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['keep.example'], self::texts()['User_DNSBL_Whitelist']);
 	}
 
-	/** `name^`, which "+" writes to a list of Adblock rules, is the name with its subdomains. */
-	public function testAListOfAdblockRulesIsReadAsItsFormatHasIt(): void
+	/** `||name^`, which "+" writes to a list of Adblock rules, is the name with its subdomains, as `name^` is: that, Core takes no underscore in. */
+	#[TestWith(['shop.example.com'])]
+	#[TestWith(['my_shop.example.com'])]
+	public function testAListOfAdblockRulesIsReadAsItsFormatHasIt(string $name): void
 	{
 		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "[Adblock Plus]\r\nz.example^", '']]]);
-		$this->allow('shop.example.com', ['dnsbl_wildcard' => 'true']);
-		$this->assertSame(['[Adblock Plus]', 'z.example^', 'shop.example.com^'], self::texts()['User_DNSBL_Whitelist']);
-		$this->assertSame('.shop.example.com', pfb_whitelist_entry('a.shop.example.com', pfb_whitelisted()));
-		$this->trash('shop.example.com', 'delete_domainwildcard');
+		$this->allow($name, ['dnsbl_wildcard' => 'true']);
+		$this->assertSame(['[Adblock Plus]', 'z.example^', "||{$name}^"], self::texts()['User_DNSBL_Whitelist']);
+		$this->assertSame(".{$name}", pfb_whitelist_entry("a.{$name}", pfb_whitelisted()));
+		$this->trash(".{$name}", 'delete_domainwildcard');
+		$this->assertSame('.z.example', pfb_whitelist_entry('a.z.example', pfb_whitelisted()));
 		$this->assertSame(['[Adblock Plus]', 'z.example^'], self::texts()['User_DNSBL_Whitelist']);
 	}
 
@@ -354,8 +368,8 @@ final class AlertsDomainListsTest extends TestCase
 	#[TestWith(['Ads.Shop.Example', 'TLD', 'shop.example', "ads.shop.example", 'delete_domain|ads.shop.example'])]
 	#[TestWith(['www.ads.shop.example', 'TLD', 'shop.example', 'ads.shop.example', 'delete_domain|ads.shop.example'])]
 	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'WWW.Ads.shop.example', 'delete_domain|ads.shop.example'])]
-	#[TestWith(['X.Ads.Shop.Example', 'TLD', 'shop.example', '.ads.shop.example', 'delete_domainwildcard|ads.shop.example'])]
-	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'tracker.example', '.shop.example', 'delete_domainwildcard|shop.example'])]
+	#[TestWith(['X.Ads.Shop.Example', 'TLD', 'shop.example', '.ads.shop.example', 'delete_domainwildcard|.ads.shop.example'])]
+	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'tracker.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'x.tracker.example', '.tracker.example', ''])]
 	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'shop.example', ''])]
 	public function testARowIsWhitelistedByTheNameThatWasAskedFor(string $asked, string $mode, string $evaluated, string $entry, string $trash): void

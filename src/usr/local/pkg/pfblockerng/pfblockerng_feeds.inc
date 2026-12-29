@@ -722,7 +722,7 @@ function pfb_user_list_text(string $stored, string $name): array {
 	$off = array_filter($lines, static fn(string $line): bool => !$used($line));
 	$lines = array_replace($lines, array_map(static fn(string $line): string => "# {$line}", $off));
 	if ($name === 'User_DNSBL_Whitelist') {	// a source of domains takes a # for a comment only behind a blank, and only a space or a tab is one
-		$lines = preg_replace(['/\p{Zs}/u', '/^([^\s#]+)#/'], [' ', '$1 #'], $lines);
+		$lines = preg_replace(['/\p{Zs}/u', '/^\s*([^\s#]+)#/'], [' ', '$1 #'], $lines);
 	}
 	return [pfb_sanitize_text_area(implode("\n", $lines)), $off !== []];
 }

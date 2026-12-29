@@ -2040,7 +2040,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 			. "Whitelisted:&emsp;[ {$h_line} ]\n\n"
 			. "To remove this entry from every such Custom Source, press 'OK'";
 		$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
-			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token(strrpos($entry, '.') === 0 ? $entry : pfb_alerts_whitelist_name(ltrim($entry, '.')))
+			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token($entry[0] === '.' ? $entry : pfb_alerts_whitelist_name($entry))
 			. '" title="' . $s_txt . '"></i>';
 	}
 	elseif ($isTLD && pfb_row_blocked_below($fields)) {

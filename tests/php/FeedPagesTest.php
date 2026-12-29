@@ -1054,7 +1054,7 @@ final class FeedPagesTest extends TestCase
 	}
 
 	/** A list that starts with an Adblock header has no leading dot: `name^` is there the domain with its subdomains, and may have a note. */
-	#[TestWith(["[Adblock Plus]\r\n||ads.example^", 'bad.example^ # Mine'])]
+	#[TestWith(["[Adblock Plus]\r\n||ads.example^", '||bad.example^ # Mine'])]
 	#[TestWith(["ads.example\r\n[Adblock Plus]", '.bad.example # Mine'])]
 	public function testADomainWithItsSubdomainsJoinsAListAsItsFormatHasIt(string $text, string $line): void
 	{
