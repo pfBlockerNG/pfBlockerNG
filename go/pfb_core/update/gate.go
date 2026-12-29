@@ -19,6 +19,18 @@ const (
 	genMask    = 1<<(63-offsetBits) - 1
 )
 
+// holdWait is how old a Hold gets before Start refuses instead of waiting for it: well within the page's own wait for Core
+// (PFB_CORE_PAGE_TIMEOUT, 5 s), so the page never reports a failure for an Update Core then starts.
+const holdWait = 3 * time.Second
+
+// heldError refuses an Update during a Hold older than holdWait. Callers handle it as ErrRunning; only the reason differs.
+type heldError struct{}
+
+func (heldError) Error() string {
+	return "Core is still finishing a change of its own, such as the end of a temporary unlock"
+}
+func (heldError) Unwrap() error { return ErrRunning }
+
 var (
 	ErrRunning = errors.New("an Update is running")
 	ErrStopped = errors.New("Core is stopping")
@@ -124,19 +136,24 @@ type Gate struct {
 	gen            int64      // bumped by every Start but the first: a cursor from an earlier Update reads from the start
 	cancel         context.CancelFunc
 	stopped        bool
-	prepublication bool // this process admitted a worker whose initial status is not published yet
-	holding        bool // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
+	prepublication bool       // this process admitted a worker whose initial status is not published yet
+	holding        bool       // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
+	heldAt         time.Time  // when that Hold began
+	waiting        int        // the Starts that wait for that Hold: the next Hold comes after them
+	unheld         *sync.Cond // on mu: a Hold ended or got as old as holdWait, or the gate stopped
 }
 
 // New returns a Gate with no local admission. A worker-backed Gate observes any retained worker from its durable receipt. Start
 // creates logPath (0600) if missing; run executes a local Update; done (may be nil) is called after run returns and BEFORE the
 // gate is released, so a scheduler can record outcomes before the next Start. Calling Stop from done deadlocks.
 func New(logPath string, run RunFunc, done func(Request, Result, error)) *Gate {
-	return &Gate{logPath: logPath, run: run, done: done}
+	g := &Gate{logPath: logPath, run: run, done: done}
+	g.unheld = sync.NewCond(&g.mu)
+	return g
 }
 
 // Hold runs fn under the admission an Update takes (issue #4264): what fn writes, the resource store an Update writes too,
-// has one writer at a time. While an Update runs it returns ErrRunning at once, after Stop ErrStopped, and when the lease
+// has one writer at a time. While an Update runs, or waits for the Hold before this one, it returns ErrRunning at once, after Stop ErrStopped, and when the lease
 // cannot be taken that error, without running fn; otherwise it returns fn's error, and an Update may start once it returns.
 // A finished Update that awaits recovery does not stop it: recovery writes no resource.
 func (g *Gate) Hold(fn func() error) error {
@@ -145,7 +162,7 @@ func (g *Gate) Hold(fn func() error) error {
 		g.mu.Unlock()
 		return ErrStopped
 	}
-	if !g.admit.TryLock() {
+	if g.waiting > 0 || !g.admit.TryLock() {
 		g.mu.Unlock()
 		return ErrRunning
 	}
@@ -158,14 +175,15 @@ func (g *Gate) Hold(fn func() error) error {
 			g.mu.Unlock()
 			return err
 		}
-		g.holding = true
 	}
+	g.holding, g.heldAt = true, time.Now()
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
 		lease.Close()
 		g.holding = false
 		g.admit.Unlock()
+		g.unheld.Broadcast()
 		g.mu.Unlock()
 		if g.Released != nil {
 			g.Released()
@@ -174,11 +192,23 @@ func (g *Gate) Hold(fn func() error) error {
 	return fn()
 }
 
-// Start admits req (TryLock) or returns ErrRunning at once. commit, when set, runs once after the
+// Start admits req, or returns ErrRunning at once while an Update runs. It waits for a Hold, which is no Update (issue #6328), until that is
+// holdWait old: then it returns an error that is ErrRunning too. commit, when set, runs once after the
 // admission lease is held and before the worker is released. It also refuses after Stop with ErrStopped.
 func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for g.holding && !g.stopped {
+		left := holdWait - time.Since(g.heldAt)
+		if left <= 0 {
+			return heldError{}
+		}
+		wake := time.AfterFunc(left, func() { g.mu.Lock(); g.unheld.Broadcast(); g.mu.Unlock() }) // under mu: Start waits by then
+		g.waiting++
+		g.unheld.Wait()
+		g.waiting--
+		wake.Stop()
+	}
 	if g.stopped {
 		return ErrStopped
 	}
@@ -409,6 +439,7 @@ func partialRune(b []byte) int {
 func (g *Gate) Stop() {
 	g.mu.Lock()
 	g.stopped = true
+	g.unheld.Broadcast()
 	cancel := g.cancel
 	g.mu.Unlock()
 	if cancel != nil {

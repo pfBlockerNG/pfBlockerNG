@@ -2609,7 +2609,7 @@ alone, or stores a setting for the next Update:
 
 - A General save that changes the master enable, and a DNS > General save that changes the pfB-DNS switch, call
   `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it, the change stays pending and the page
-  says why; a `conflict` says an Update is running and that a later one applies the change (issue #6100).
+  says why; while an Update runs, it says so and that a later one applies the change (issue #6100).
 - A General save that changes another setting the apply reads (Keep Settings, the metrics export) or, while the apply sends them
   to the HA peers (manual mode, scope `policy` or `all`), a policy-synced one marks the change pending
   (`pfb_general_apply_settings()`, issue #4800).
@@ -2715,7 +2715,7 @@ flock (`pfb_feed_pass.lock` under `$pfb['dbdir']`; helpers `pfb_feed_pass_*` in 
 (`pfb_feed_pass_begin()`) and defer when another holder has it: the v2 apply exits 75, which Core retries for a
 `scheduled` or `retry` Update. The Alerts page's live IP unlock and lock take it non-blocking too. The CLI verbs
 (issue #4260) run no apply: they exit `PFB_EXIT_LOCKED` (75) when Core reports their Update skipped or refuses it with
-`conflict` (one runs), 0 for success and 1 otherwise. The lock is kernel-released on process death, so a crashed holder
+`conflict` (one runs, or Core is still finishing work of its own), 0 for success and 1 otherwise. The lock is kernel-released on process death, so a crashed holder
 never wedges anything.
 
 **The package install holds it too (issue #3062).** `pfblockerng_install.inc` restages the

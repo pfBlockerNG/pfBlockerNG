@@ -240,7 +240,7 @@ func runUpdates(ctx context.Context, sched *scheduler.Scheduler, gate *update.Ga
 	loop, endLoop := context.WithCancel(ctx)
 	ended := make(chan struct{})
 	go func() { sched.Run(loop, quarterTimer); close(ended) }()
-	return func() { endLoop(); <-ended; gate.Stop() }
+	return func() { endLoop(); gate.Stop(); <-ended } // the gate first: a quarter hour that waits for a Hold then starts nothing
 }
 
 // scheduleModel is the schedule model over the settings as they are now: SettingsChanged and saves refresh the store the

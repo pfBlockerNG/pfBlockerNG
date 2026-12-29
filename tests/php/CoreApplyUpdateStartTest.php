@@ -81,6 +81,14 @@ final class CoreApplyUpdateStartTest extends TestCase
 		$this->assertFileExists($this->marker);
 	}
 
+	/** Issue #6328: Core also refuses an Update while it finishes long work of its own: no Update runs, so no page may say so. */
+	public function testARefusalForCoresOwnWorkIsNotReportedAsARunningUpdate(): void
+	{
+		[$call] = self::core(['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'Core is still finishing a change of its own']], 'error' => NULL]);
+		$this->assertSame('The change is saved, but the Update that applies it did not start: conflict: Core is still finishing a change of its own. The next Update applies it.',
+			pfb_apply_update_start($call));
+	}
+
 	public function testACoreThatDoesNotAnswerMarksTheChangePendingAndSaysWhy(): void
 	{
 		[$call] = self::core(['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']);

@@ -248,7 +248,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
 | `SimulateFirewall` | a `fwsim.Packet` | a `fwsim.Result`: what pf would do with a new connection ([SimulateFirewall](#simulatefirewall)); the pfSense Outpost's own, read-only |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
-| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
+| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs, or while Core is still finishing work of its own |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the feeds and the Extras were last checked or run and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download, and country data that is old ([GetUpdateFailures](#getupdatefailures)) |
@@ -1290,8 +1290,10 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
 
 - **One Update at a time.** Every trigger goes through one gate: the scheduler's own `scheduled`, and `manual`, `apply` and
   `retry` from `StartUpdate`. The gate is a nonblocking lock held for the whole run: a second Update is refused, never
-  queued (only a refused `apply` is asked for again, see below). A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
-  plans them again); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
+  queued (only a refused `apply` is asked for again, see below). Core takes the gate for short work of its own too, such as the end of a
+  temporary unlock or the log trim: an Update asked for meanwhile starts when that ends, before any other such work. Once that work has lasted 3 seconds the Update is
+  refused (`conflict`, "Core is still finishing a change of its own") instead, so that the caller gets an answer in time (issue #6328). While an Update runs, a `scheduled` trigger is skipped (its occurrences stay unreserved, so the next quarter hour
+  plans them again; one refused for Core's own work is skipped too); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
   [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
@@ -1358,8 +1360,8 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 (`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`), `IpParseErr` (`ip_parse_err`,
 `ip_parsed_error.log`), `IpBlocklog` (`ip_blocklog`, `ip_block.log`), `IpPermitlog` (`ip_permitlog`, `ip_permit.log`), `IpMatchlog`
 (`ip_matchlog`, `ip_match.log`) and `Unilog` (`unilog`, `unified.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
-admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked to start meanwhile is
-refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
+admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked for meanwhile
+[starts after it](#update-and-schedule). Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
 so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
 either is rewritten can be lost, as with the driver's trim before. The event log (issue #4724) appends nothing to its four logs while
 they are rewritten, and loses no row. Core does not trim the files that [a journal](#the-journal) replaced, and without `--log-dir` it trims none.
@@ -1592,7 +1594,7 @@ in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whe
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing
-starts. `conflict` means an Update is running. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
+starts. `conflict` means an Update is running, or that Core is still finishing work of its own (issue #6328): the message says which. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
 a quarter-hour run, so one whose model cannot be built from the settings (not initialized, or a value the schedule refuses)
 starts nothing and is `unavailable` too, with the reason, as `GetSchedule` is; a `scheduled` one is logged and skipped. An
 `apply` plans nothing and needs no model.
@@ -3305,7 +3307,7 @@ validated.
 | `unauthenticated` | 401 | The caller is not the admitted local process (see [Local authentication](#local-authentication)) |
 | `not_found` | 404 | No such method, or no such API version; a `GetResourceBody` part the store does not hold |
 | `method_not_allowed` | 405 | Not `POST` |
-| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); `ClearFeedData` while an Update holds the admission; a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
+| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs or Core is still finishing work of its own ([Update and schedule](#update-and-schedule)); `ClearFeedData` while an Update holds the admission; a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
 | `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves without the DNSBL module; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
@@ -3493,7 +3495,7 @@ Update asked for is unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
 `StartUpdate` of `manual` with the page's scope and forced parts (allow-listed before the call), and an Update that already runs is
-`conflict`, reported as "An Update is running." The live view polls `?ajax=update[&after=<cursor>]` once a second:
+`conflict`, reported as "An Update is running."; another `conflict` is reported with Core's message. The live view polls `?ajax=update[&after=<cursor>]` once a second:
 `pfb_update_view_response()` relays `GetUpdate` as `{running, done, log, next, update}` (`after` only as the string of decimal digits
 it is; anything else is dropped), and the poller stops when `done` and the log is drained. A changed `update.startedAt` clears
 the viewed log and drops the cursor; a Core that restarted answers `update` null, which leaves what is shown as it is. The status
@@ -3525,10 +3527,10 @@ the DNSBL page's save and the Alerts page's
 settings edits send `SettingsChanged` alone, after marking the change pending, and the next Update applies it (issue #4706);
 the package resync sends one `manual`
 `StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`; after an
-install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again for about 5 s, otherwise
+install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again, 50 times at most and 0.1 s apart, otherwise
 it asks once, issue #5051; at a boot it sends none, unless it runs for an install or moved a list to its `.star` script, issue #5060). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
-does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
+does not start it, the reason is shown or logged. A resync that ends
 without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file
 renamed over it). The adapter's read reports it as `platform.lifecycle` (`{lifecycle, pkgOp}`) with `pendingApply` true, so
 Core's scheduler starts an `apply` Update even with nothing else pending, and an `apply` Update that carries no lifecycle of its
