@@ -1019,13 +1019,14 @@ final class PfbSimulatorTest extends TestCase
 		}
 	}
 
-	/** Without a client the page says whose answer it is. */
-	public function testWithoutAClientItIsBaselinesAnswer(): void
+	/** Without a client the page says that no Group Policy applies. */
+	public function testWithoutAClientNoGroupPolicyApplies(): void
 	{
-		$core = self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]);
+		$core = self::answer([['id' => 'clients', 'status' => 'pass', 'code' => 'no_client'], self::lists(['198.51.100.7' => ['pass', 'no_match']])]);
 		unset($core['input']['client']);
 		$sim = $this->simulate($core, [], ['sim_client' => '']);
-		$this->assertStringContainsString('Baseline alone', pfb_simulator_report($sim));
+		$this->assertStringContainsString("Client: none\n", pfb_simulator_report($sim));
+		$this->assertStringContainsString('No client given, so no Group Policy applies.', pfb_simulator_report($sim));
 	}
 
 	/** Issue #6300: without Group Policies there are no layers, so no text names Baseline. */
@@ -1042,13 +1043,6 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertStringNotContainsStringIgnoringCase('baseline', $report);
 		$this->assertStringContainsString('DNSBL blocks the domain: ads.example', $report);
 		$this->assertStringContainsString('on Permit, in a DNSBL group. Applies on the next Update.', $report);
-
-		unset($core['input']['client']);
-		$core['segments'][0] = ['id' => 'clients', 'status' => 'pass', 'code' => 'no_client'];
-		$report = pfb_simulator_report($this->simulate($core, [], ['sim_client' => '']));
-		$this->assertStringNotContainsStringIgnoringCase('baseline', $report);
-		$this->assertStringContainsString('Client: none', $report);
-		$this->assertStringContainsString('No client given.', $report);
 	}
 
 	/** Blocked, alert, error, and unknown steps auto-open Details; pass and skipped steps stay collapsed. */

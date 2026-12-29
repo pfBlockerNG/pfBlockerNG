@@ -199,7 +199,7 @@ $section->addInput(new Form_Input('sim_target', pfb_text('diagnostics.simulator.
 $section->addInput(new Form_Input('sim_client', pfb_text('diagnostics.simulator.field.client'), 'text', $pfb_sim_value('client'), [
 	'aria-label' => pfb_text('diagnostics.simulator.field.client'),
 	'placeholder' => pfb_text('diagnostics.simulator.field.client.placeholder'),
-]))->setHelp(pfb_policy_layers() ? pfb_text_html('diagnostics.simulator.field.client.help') : pfb_text_html('diagnostics.simulator.field.client.help.no_layers'));
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.client.help'));
 $section->addInput(new Form_Select('sim_direction', pfb_text('diagnostics.simulator.field.direction'), $pfb_sim_value('direction', 'out'), pfb_simulator_directions()))
 	->setAttribute('aria-label', pfb_text('diagnostics.simulator.field.direction'))
 	->setHelp(pfb_text_html('diagnostics.simulator.field.direction.help'));

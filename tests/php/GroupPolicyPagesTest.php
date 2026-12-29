@@ -363,6 +363,18 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame(['Ads'], pfb_policy_unused_dnsbl_groups());
 	}
 
+	/** Issue #6300: Baseline has no page without layers, and the list says why: there is no policy, or the stored ones cannot be read. */
+	public function testBaselineHasNoPageWithoutLayers(): void
+	{
+		$opened = static fn(): array => array_intersect_key(pfb_test_page_eval(pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_group_policies.php',
+			"if (\$act === 'baseline' && !pfb_policy_layers()) {", "if (\$_POST && isset(\$_POST['save'])"), ['act' => 'baseline', 'input_errors' => []]), ['act' => 0, 'input_errors' => 0]);
+		$this->assertSame(['act' => '', 'input_errors' => ['There is no Group Policy, so every enabled DNSBL group applies to all clients.']], $opened());
+		$this->leftOut(['Ads']);
+		$this->assertSame(['act' => 'baseline', 'input_errors' => []], $opened());
+		config_set_path(self::KEY, 'bm90IGpzb24=');
+		$this->assertSame(['act' => '', 'input_errors' => [pfb_policy_clients_fault()]], $opened());
+	}
+
 	/** Issue #6300: a list without policies has no layers, so it does not name Baseline. */
 	public function testTheListNamesBaselineOnlyWithLayers(): void
 	{

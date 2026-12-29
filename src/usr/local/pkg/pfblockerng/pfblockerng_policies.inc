@@ -505,8 +505,7 @@ function pfb_policy_baseline_groups(array $clients): array {
 function pfb_policy_unused_dnsbl_groups(): array {
 	$clients = pfb_core_policy_clients_settings();
 	$policies = array_filter($clients['policies'], static fn(array $p): bool => $p['enabled']);
-	return array_values(array_diff(pfb_policy_baseline_groups($clients)['unused'],
-		...array_map(static fn(array $p): array => array_column($p['dnsblGroups'], 'group'), array_values($policies))));
+	return array_values(array_diff(pfb_policy_baseline_groups($clients)['unused'], array_column(array_merge(...array_column($policies, 'dnsblGroups')), 'group')));
 }
 
 /**
@@ -531,7 +530,7 @@ function pfb_policy_baseline_save(array $post, string $coreDir = PFB_CORE_DIR): 
 		if (array_diff($selected, $on) !== []) {
 			return gettext('Invalid value submitted.');
 		}
-		return ['policyOnlyGroups' => array_map(static fn(string $g): array => ['group' => $g], [...array_values(array_diff($on, $selected)), ...$groups['off']])] + $clients;
+		return ['policyOnlyGroups' => array_map(static fn(string $g): array => ['group' => $g], [...array_diff($on, $selected), ...$groups['off']])] + $clients;
 	}, 'saved the DNSBL groups of Baseline', $coreDir);
 }
 

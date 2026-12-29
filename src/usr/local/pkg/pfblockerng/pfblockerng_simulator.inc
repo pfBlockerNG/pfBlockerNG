@@ -293,7 +293,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 
 	$items = [
 		['label' => pfb_text('diagnostics.simulator.field.target'), 'value' => (string) $input['target']],
-		['label' => pfb_text('diagnostics.simulator.field.client'), 'value' => $input['client'] ?? (pfb_policy_layers() ? pfb_text('diagnostics.simulator.input.no_client') : pfb_text('diagnostics.simulator.input.no_client.no_layers'))],
+		['label' => pfb_text('diagnostics.simulator.field.client'), 'value' => $input['client'] ?? pfb_text('diagnostics.simulator.input.no_client')],
 	];
 	if ($incoming) {
 		$items[] = ['label' => pfb_text('diagnostics.simulator.field.direction'), 'value' => $directions['in']];
@@ -401,7 +401,7 @@ function pfb_simulator_step(array $segment): array {
 				: pfb_text('diagnostics.simulator.step.clients.policies'),
 			'bypassed'     => pfb_text('diagnostics.simulator.step.layers.bypassed'),
 			'blocking_off' => pfb_text('diagnostics.simulator.step.layers.blocking_off'),
-			'no_client'    => pfb_policy_layers() ? pfb_text('diagnostics.simulator.step.clients.no_client') : pfb_text('diagnostics.simulator.step.clients.no_client.no_layers'),
+			'no_client'    => pfb_text('diagnostics.simulator.step.clients.no_client'),
 			'dnsbl_off'    => pfb_text('diagnostics.simulator.step.layers.dnsbl_off'),
 			'mac_unknown'  => pfb_text('diagnostics.simulator.step.clients.mac_unknown'),
 			'no_snapshot'  => pfb_text('diagnostics.simulator.step.layers.no_snapshot'),

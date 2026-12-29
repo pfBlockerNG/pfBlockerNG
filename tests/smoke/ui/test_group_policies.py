@@ -11,7 +11,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * The values of an entry that another save removed are stored as a new one by the next save.
 * A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
-* Baseline stores the DNSBL groups that only Group Policies use.
+* Baseline selects DNSBL groups as a policy does, and exists only with Group Policies.
 * A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > DNSBL names its mode.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
@@ -378,13 +378,13 @@ def test_baseline_chooses_its_dnsbl_groups_and_exists_only_with_policies(
     assert "Not in use" in row_containing(webui.get(groups).text, 'value="Smoke1621"')
 
     page = _post(webui, edit, {"dnsblGroups[]": ["Smoke1621"]})
-    assert stored(vm)["policyOnlyGroups"] == [] and "Baseline</strong>" not in page
+    assert stored(vm)["policyOnlyGroups"] == [] and "Baseline" not in page
     assert "Not in use" not in webui.get(groups).text
 
 
 def test_the_pages_say_that_the_stored_policies_cannot_be_read(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     _php(policies_vm, f"config_set_path('{KEY}', 'bm90IGpzb24=');")
-    for page in (GROUPS, POLICIES):
+    for page in (GROUPS, POLICIES, f"{POLICIES}?act=baseline"):
         assert "cannot be read" in (input_errors_block(webui.get(page).text) or ""), page
 
 

@@ -78,6 +78,17 @@ final class PolicyPickersTest extends TestCase
 		$this->assertPicker('dnsblGroups[]', array_values(array_diff(self::NAMES, $stored)), $html);
 	}
 
+	/** Issue #6300: a group that is off is no choice, so the page names those that Baseline would not use. */
+	public function testBaselineNamesTheDisabledGroupsItLeavesOut(): void
+	{
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'bob', 'action' => 'unbound'], ['aliasname' => 'Later', 'action' => 'Disabled']]);
+		$page = fn(array $left): string => $this->html($this->helpers()
+			. pfb_test_page_region(self::POLICIES, "\$section->addInput(pfb_name_select('dnsblGroups', PFB_POLICY_LABELS", '$form->add($section);'),
+			['posted' => NULL, 'selected' => [], 'baseline' => pfb_policy_baseline_groups(['policyOnlyGroups' => self::rows('group', $left)]), 'dnsbl_groups' => pfb_policy_dnsbl_groups()]);
+		$this->assertStringContainsString('Disabled, and not selected when you enable them: <strong>Later</strong>.', $page(['Later', 'bob']));
+		$this->assertStringNotContainsString('Later', $page(['bob']));
+	}
+
 	/** @return list<array<string, string>> */
 	private static function rows(string $key, array $names): array
 	{
@@ -105,15 +116,16 @@ final class PolicyPickersTest extends TestCase
 	private function html(string $code, array $vars): string
 	{
 		$section = new class {
-			public string $html = '';
+			/** @var list<Form_Input> */
+			public array $inputs = [];
 			public function addInput(Form_Input $input): Form_Input
 			{
-				$this->html .= $input;
+				$this->inputs[] = $input;
 				return $input;
 			}
 		};
 		pfb_test_page_eval($code, $vars + ['section' => $section]);
-		return $section->html;
+		return implode(array_map(static fn(Form_Input $i): string => "{$i}{$i->help}", $section->inputs));
 	}
 
 	/** The picker $name of $html offers every name as it is, and selects $want alone. */

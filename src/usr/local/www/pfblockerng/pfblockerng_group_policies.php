@@ -35,7 +35,7 @@ $loaded = is_string($_REQUEST['id'] ?? NULL) ? $_REQUEST['id'] : '';
 $posted = NULL;
 $done = NULL;
 if ($act === 'baseline' && !pfb_policy_layers()) {
-	$input_errors[] = gettext('There is no Group Policy, so every enabled DNSBL group applies to all clients.');
+	$input_errors[] = pfb_policy_clients_fault() ?? gettext('There is no Group Policy, so every enabled DNSBL group applies to all clients.');
 	$act = '';
 }
 
@@ -43,7 +43,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 	$posted = array_diff_key($_POST, array('__csrf_magic' => '', 'save' => '', 'act' => ''));
 	$input_errors = $act === 'policy' ? pfb_policy_save($posted) : pfb_policy_baseline_save($posted);
 	if (!$input_errors) {
-		$done = $act === 'policy' ? sprintf(gettext('The Group Policy "%s" was saved.'), pfb_sanitize_text($posted['name'])) : gettext('Baseline was saved.');
+		$done = $act === 'policy' ? sprintf(gettext('The Group Policy "%s" was saved.'), pfb_sanitize_text($posted['name'])) : gettext('The choice of DNSBL groups was saved.');
 	}
 	$loaded = pfb_policy_form_loaded('policies', $posted, $input_errors);
 } elseif ($_POST && (isset($_POST['delete']) || isset($_POST['move']))) {
@@ -234,7 +234,8 @@ $lines = static function (string $field) use ($posted, $stored, $value, $label):
 $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
 
 $section = new Form_Section('Group Policy');
-$section->addInput($check('enabled', gettext('Enable this Group Policy')));
+$section->addInput($check('enabled', gettext('Enable this Group Policy')))
+	->setHelp('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.');
 $section->addInput(new Form_Input('name', '*' . $label('name'), 'text', $value('name'), array('maxlength' => '128')));
 $section->addInput(new Form_Input('description', gettext('Description'), 'text', $value('description')));
 $selected = $picked('userGroups', $stored['userGroups'] ?? array());
@@ -262,7 +263,7 @@ $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
 	->setHelp('The policy decides by these groups. A group must be enabled to be added.'
 		. '<div class="infoblock">To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.'
-		. ' Baseline uses a new group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, save this policy, then clear the group in ' . (pfb_policy_layers() ? '<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline">Baseline</a>' : '<strong>Baseline</strong>') . ' before the next Update.</div>');
+		. ' Baseline uses a new group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, save this policy, then clear the group in <strong>Baseline</strong> before the next Update.</div>');
 $form->add($section);
 
 $section = new Form_Section('Features');
