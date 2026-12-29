@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #6162 -- the IPv4 and IPv6 Suppression lists of an earlier version as Custom Sources, each in a group of its own with the action
  * Exempt: at an upgrade, after a restored backup and in a sync from such a version.
  */
-#[CoversFunction('pfb_exempt_convert')]
+#[CoversFunction('pfb_user_list_convert')]
 #[CoversFunction('pfb_feeds_convert')]
 #[CoversFunction('pfb_feeds_convert_stored')]
 #[CoversFunction('pfb_sync_incoming_now')]

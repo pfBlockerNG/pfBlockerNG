@@ -21472,9 +21472,8 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	try {
 		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS), 'pfblockerngdnsblsettings']);
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
-		if (!isset($new_sections['installedpackages']['pfblockerngipsettings'])) {	// the scope 'lists'
-			$new_sections['installedpackages'] = pfb_sync_exempt_local($new_sections['installedpackages'], $stored);
-		} elseif (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
+		$new_sections['installedpackages'] = pfb_sync_lists_local($new_sections['installedpackages'], $stored);
+		if (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
 			// the installer reads the alias of 2.x where this key is absent, as it is on a peer that never had it
 			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += isset(PfbConfig::readSection(PFB_SECTIONS['ip'])['v4suppression']) ? ['v4suppression' => ''] : [];
 		}
