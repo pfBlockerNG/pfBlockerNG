@@ -1221,8 +1221,8 @@ function pfb_filter_whitelist_atype(string $raw): string {
 	return "Whitelist|{$ip}|{$descr}";
 }
 
-// A password (a Sync target's or a blocklist provider's) as it is stored: without the whitespace, control and invisible characters
-// around it (issue #6298), and not HTML-escaped, which would break the login (issue #339). The caller refuses one inside it, and bytes
+// A password (a Sync target's or a blocklist provider's) to store: without the whitespace, control and invisible characters
+// around it (issue #6298). It is not HTML-escaped here: that broke the Sync login (issue #339). The caller refuses one inside it, and bytes
 // that are not UTF-8, which are returned as they are.
 function pfb_sync_filter_password(string $value): string {
 	return preg_replace('/^[\p{Z}\p{Cc}\p{Cf}]+|[\p{Z}\p{Cc}\p{Cf}]+$/Du', '', $value) ?? $value;

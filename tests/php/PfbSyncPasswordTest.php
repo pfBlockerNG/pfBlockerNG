@@ -7,8 +7,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_sync_filter_password() — normalises an XMLRPC sync password for storage: whitespace of any kind at its two
- * ends is stripped (pfSense's config.xml parser drops or rejects it there), and everything else is kept verbatim.
+ * pfb_sync_filter_password() — normalises a password for storage: whitespace, control and invisible characters at its two
+ * ends are stripped, and everything else is kept verbatim.
  *
  * Bug pinned (issue #339): pfblockerng_sync.php ran varsyncpassword through
  * htmlspecialchars() on save, so a password containing & " ' < > was stored

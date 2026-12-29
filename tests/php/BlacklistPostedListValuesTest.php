@@ -124,10 +124,35 @@ final class BlacklistPostedListValuesTest extends TestCase
 	#[DataProvider('passwords')]
 	public function testAPasswordIsStoredWithoutWhatSurroundsIt(string $typed, string $stored): void
 	{
-		$result = self::save(['blacklist_ut1_password' => $typed, 'blacklist_ut1_password_confirm' => $stored]);
+		foreach ([$typed, $stored] as $confirm) {
+			$GLOBALS['config'] = [];
+			$result = self::save(['blacklist_ut1_password' => $typed, 'blacklist_ut1_password_confirm' => $confirm]);
+
+			$this->assertSame([], $result['errors']);
+			$this->assertSame($stored, self::stored('item/0/password'));
+		}
+	}
+
+	public function testThePlaceholderOfAnUnchangedPasswordIsNotStoredAsThePassword(): void
+	{
+		$result = self::save(['blacklist_ut1_password' => DMYPWD, 'blacklist_ut1_password_confirm' => DMYPWD]);
 
 		$this->assertSame([], $result['errors']);
-		$this->assertSame($stored, self::stored('item/0/password'));
+		$this->assertNotSame(DMYPWD, self::stored('item/0/password'));
+	}
+
+	/** @return array<string, array{mixed, mixed}> the password, its confirmation */
+	public static function passwordsThatDoNotMatch(): array
+	{
+		return ['another password' => ['p@ss', 'p@st'], 'equal as numbers only' => ['1e3', '1000'], 'lists' => [['x'], ['x']]];
+	}
+
+	#[DataProvider('passwordsThatDoNotMatch')]
+	public function testPasswordsThatDoNotMatchAreAnInputError(mixed $password, mixed $confirm): void
+	{
+		$result = self::save(['blacklist_ut1_password' => $password, 'blacklist_ut1_password_confirm' => $confirm]);
+
+		$this->assertSame(['[ UT1 ] The password does not match the confirm password!'], $result['errors']);
 	}
 
 	/** @return array<string, array{string}> */
