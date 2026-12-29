@@ -95,6 +95,16 @@ final class StoredListNulRowTest extends TestCase
 		$this->assertSame(0, substr_count($this->errorLogText(), 'holding a NUL'));
 	}
 
+	/** Unbound loads a row whose NUL is only in its description, so that row still blocks. */
+	public function testARowWithANulInItsDescriptionStaysWithoutTheNul(): void
+	{
+		$ini = $this->emitIni('on', base64_encode("^ads\\.example$ # my\0note\n#\0 a comment\n^x\\#\0y$ # escaped\n"));
+		$this->assertSame(1, preg_match('/^regex_list = (\S+)/m', $ini, $match), 'the resolver list is written');
+
+		$this->assertSame("^ads\\.example$ # mynote\n# a comment\n", pfb_b64_text($match[1]));
+		$this->assertStringContainsString('dropped 1 stored row holding a NUL', $this->logText());
+	}
+
 	public function testARegexListWithoutANulIsTheSameBlobInTheResolverList(): void
 	{
 		$stored = base64_encode("^keep\\.example\\.com$\n");

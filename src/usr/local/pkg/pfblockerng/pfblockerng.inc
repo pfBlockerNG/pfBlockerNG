@@ -8937,8 +8937,8 @@ function pfb_text_area_encode(string $raw): string {
 }
 
 
-// #5040: a regex row that holds a NUL is refused before it is compiled, so the row never blocked.
-// Drop it on read and log that once. Leave every other byte as it was stored.
+// #5040: Unbound refuses a regex row with a NUL in its pattern, so the row never blocked: drop it on read and log that once.
+// A NUL in a description or a comment does not stop a row from blocking: only the NUL goes.
 function pfb_regex_list_drop_nul_rows(string $text): string {
 	if (!str_contains($text, "\0")) {
 		return $text;
@@ -8955,11 +8955,11 @@ function pfb_regex_list_drop_nul_rows(string $text): string {
 	for ($i = 0; $i <= $last; $i += 2) {
 		$line = $parts[$i];
 		$nl = ($i + 1 <= $last) ? $parts[$i + 1] : '';
-		if (str_contains($line, "\0")) {
+		if (str_contains(pfb_split_regex_line($line)[0], "\0")) {
 			$dropped++;
 			continue;
 		}
-		$kept .= $line . $nl;
+		$kept .= str_replace("\0", '', $line) . $nl;
 	}
 	if ($dropped > 0) {
 		$noun = ($dropped === 1) ? 'row' : 'rows';
