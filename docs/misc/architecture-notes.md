@@ -907,7 +907,7 @@ the Resolver as config.xml has it. The hook runs once per PHP process (`require_
 or not, and has one without the clause taken aside again, by a regeneration in a process of its own (`listeners.recheck`); with no
 Outpost running that second regeneration stands until the next one. An Update that has to restart Unbound while its `unbound.conf`
 is not moved, as the one after an upgrade from a version whose module Unbound ran, moves it at once (`pfb_core_unbound('move')` in
-`pfb_reload_unbound()`, #6326): started from that file, Unbound would answer on port 53 with nothing blocked. Pinned by `DnsResolverTakeoverTest`,
+`pfb_reload_unbound()`, #6326): started from that file, Unbound would answer on port 53 with nothing blocked. Pinned by `DnsResolverTakeoverTest`, `DnsProxyReloadRestartTest`,
 `PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
 `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
 `/etc/rc.custom_boot_early`) through the package stage.
