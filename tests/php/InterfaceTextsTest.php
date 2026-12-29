@@ -190,6 +190,7 @@ final class InterfaceTextsTest extends TestCase
 	#[TestWith(['{"help": "L&#039;adresse"}', ['help: HTML']])]
 	#[TestWith(['{"help": "Um **nome"}', ['help: markup that does not end']])]
 	#[TestWith(['{"help": "Um `nome"}', ['help: markup that does not end']])]
+	#[TestWith(['{"label": "Nome | rótulo"}', ['label: a pipe']])]
 	#[TestWith(['{"label": "**Nome**"}', ['label: markup in plain text']])]
 	#[TestWith(['{"label": "`Nome`"}', ['label: markup in plain text']])]
 	public function testABadLanguageFileIsRefused(string $json, array $faults, string $name = 'pt.json'): void
@@ -232,6 +233,10 @@ final class InterfaceTextsTest extends TestCase
 			// `<port>` and the like are text, which the code escapes
 			if (preg_match('~</|/>|<(?:a|b|br|code|div|em|i|li|ol|p|small|span|strong|ul)\b|&(?:#\d+|[a-z]+);|[\r\n\t]~i', $text) === 1) {
 				$faults[] = "{$key}: HTML";
+			}
+			// answers to a page's script separate their fields with it
+			if (str_contains($text, '|') && !str_contains($english[$key], '|')) {
+				$faults[] = "{$key}: a pipe";
 			}
 			if (preg_match('/\*\*|`/', (string) preg_replace(['/`[^`]+`/', '/\*\*.+?\*\*/'], '', $text)) === 1) {
 				$faults[] = "{$key}: markup that does not end";

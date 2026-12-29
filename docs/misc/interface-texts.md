@@ -64,5 +64,5 @@ an unsorted `en.json`, and in any language file a key that stands twice, the usu
 7. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
    **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
 8. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
-   `en.json` does not have or that stands twice, other placeholders, the usual HTML tags and entities, and markup that does not end or
-   stands in a label. The file needs no other test.
+   `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
+   entities, and markup that does not end or stands in a label. The file needs no other test.
