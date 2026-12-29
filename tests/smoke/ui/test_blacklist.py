@@ -425,6 +425,7 @@ def test_blacklist_password_is_trimmed_or_refused(webui: WebUI, smoke_vm: helper
     """
     vm = smoke_vm
     field = f"blacklist_{PROVIDER_XML}_password"
+    selection = _provider_selected(vm)
 
     def stored() -> str:
         pre = (
@@ -442,7 +443,8 @@ def test_blacklist_password_is_trimmed_or_refused(webui: WebUI, smoke_vm: helper
         assert "The password contains a control character" in (input_errors_block(resp.text) or "")
         assert stored() == "sm0ke pass", "a refused password changed config.xml"
     finally:
-        _direct_post(webui, _save_payload())  # a Save without a password removes it
+        # A Save without a password removes it.
+        _direct_post(webui, _save_payload(**({f"blacklist_{PROVIDER_XML}[]": selection} if selection else {})))
 
 
 # --------------------------------------------------------------------------- #
