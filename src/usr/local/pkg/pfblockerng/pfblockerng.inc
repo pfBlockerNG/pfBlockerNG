@@ -1674,6 +1674,20 @@ function pfb_sync_filter_password(string $value): string {
 	return preg_replace('/^[\p{Z}\p{Cc}\p{Cf}]+|[\p{Z}\p{Cc}\p{Cf}]+$/Du', '', $value) ?? $value;
 }
 
+// The password to keep for the Sync target $row, whose own was left blank: the stored one of the same protocol, host, port and user name,
+// else none (issue #5258). $origin, the stored row that the form showed there, goes first: two rows can name one target.
+function pfb_sync_kept_password(array $row, array $stored, string $origin): string {
+	$login = static fn($target): array => array_map(static fn(string $field): string => (string) ($target[$field] ?? ''),
+		array('varsyncprotocol', 'varsyncipaddress', 'varsyncport', 'varsyncusername'));
+
+	foreach (array($origin, ...array_keys($stored)) as $idx) {
+		if (isset($stored[$idx]) && $login($stored[$idx]) === $login($row)) {
+			return (string) ($stored[$idx]['varsyncpassword'] ?? '');
+		}
+	}
+	return '';
+}
+
 // Pure allow-list membership test for a MIME-type string. Encapsulates the
 // isset($pfb['mime_types'][...]) lookup used by the PFB_FILTER_FILE_MIME (17) and
 // PFB_FILTER_FILE_MIME_COMPRESSED (18) branches as a single insertion point.
