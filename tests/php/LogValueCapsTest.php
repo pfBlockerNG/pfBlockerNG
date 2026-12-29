@@ -94,6 +94,7 @@ final class LogValueCapsTest extends TestCase
 		return [
 			'a feed URL with a tab' => ["https://feed.example/x/SECRET/hostfile.txt?token=SECRET\t", PFB_FILTER_URL, 'Control characters found'],
 			'a feed URL with the format Whois' => ['https://feed.example/x/SECRET/hostfile.txt?token=SECRET', PFB_FILTER_DOMAIN, 'Failed validation'],
+			'a feed URL with the format GeoIP' => ['https://feed.example/x/SECRET/hostfile.txt?token=SECRET', PFB_FILTER_WORD, 'Failed validation'],
 			'the same without a scheme' => ['feed.example?token=SECRET', PFB_FILTER_DOMAIN, 'Failed validation'],
 			'an rsync login with the format ASN' => ['user:SECRET@feed.example::module', PFB_FILTER_ALNUM, 'Failed validation'],
 		];

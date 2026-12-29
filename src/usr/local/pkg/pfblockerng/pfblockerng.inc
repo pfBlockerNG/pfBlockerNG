@@ -3182,7 +3182,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		if (in_array($reference, array('DNSBL_Download', 'top1m_token', 'maxmind_key', 'asn_token'))) {
 			//
 		} else {
-			// A feed URL gets here when its format is set to WHOIS or ASN
+			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
 			pfb_logger("{$header} Failed validation [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 		}
 	}
