@@ -172,7 +172,7 @@ func (m *pfbUnbound) swap(o *overlay, carry bool) bool {
 // loadBase reads o.path into o.base. A file that does not load leaves o.base as it is, and the log and the status ledger say
 // why.
 func (m *pfbUnbound) loadBase(o *overlay) error {
-	s, err := loadSnapshot(o.path)
+	s, err := loadCounted(o.path)
 	if err != nil {
 		m.pfbPyStatusOpen("dnsbl", o.path, "parse", err.Error())
 		o.logf("DNSBL snapshot not loaded, keeping the generation served: %v", err)

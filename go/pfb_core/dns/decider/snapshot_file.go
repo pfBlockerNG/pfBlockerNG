@@ -395,8 +395,8 @@ func chunks[T any](s []T) iter.Seq[[]T] {
 	}
 }
 
-// writeSnapshotFile writes s to path through path.tmp, synced and renamed over path: a failure or a panic leaves path as it
-// was and removes path.tmp. A leftover path.tmp is truncated. The name is fixed: only one Update worker runs at a time, under
+// writeSnapshotFile writes s to path through path.tmp, synced and renamed over path, whose file stays as the previous one (keepPrevious):
+// a failure or a panic leaves path as it was and removes path.tmp. A leftover path.tmp is truncated. The name is fixed: only one Update worker runs at a time, under
 // the Update lock.
 func writeSnapshotFile(path string, s *snapshot) (err error) {
 	tmp := path + ".tmp"
@@ -418,6 +418,9 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 		return err
 	}
 	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := keepPrevious(path); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
