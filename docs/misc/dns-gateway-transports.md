@@ -353,9 +353,9 @@ carried to the decider. Neither a proxy header nor HTTP Host can supply the rece
 The length of an encrypted message can tell which name it is about, so DNS messages are padded with the EDNS Padding option
 (issue #6303), to the sizes of RFC 8467:
 
-- A reply over DoT, DoH or DoQ is padded to a multiple of 468 bytes when the client's query has an OPT record, whether or not the client
-  padded it: RFC 9250 5.4 asks for it on DoQ, and RFC 7830 section 4 allows it on the others. (Unbound's `pad-responses` pads only for a
-  query with the Padding option.) A client without EDNS gets the reply as it is, and so does any client when a record follows the
+- A reply over DoT, DoH or DoQ is padded to a multiple of 468 bytes, or to 65535 bytes, the largest message, when that is less. This
+  happens when the client's query has an OPT record, whether or not the client padded it: RFC 9250 5.4 asks for it on DoQ,
+  and RFC 7830 section 4 allows it on the others. (Unbound's `pad-responses` pads only for a query with the Padding option.) A client without EDNS gets the reply as it is, and so does any client when a record follows the
   reply's OPT record; Unbound and pfB-DNS put it last.
 - A query that pfB-DNS sends itself (Standalone, a domain override, the fallback) to a DoT, DoH or DoQ server is always padded, to a
   multiple of 128 bytes. A query without an OPT record gets one for it. The padding of the server's reply is taken out before the reply is
@@ -369,7 +369,8 @@ The same messages get the same result on every listener (`hostile_transports_tes
 gateway itself judges only a runt (under 12 bytes) and a message that is already a response: neither is answered or sent to
 Unbound (DoH: 400, and a denied client's is aborted, the deny judged first; DoQ: the stream is reset with `DOQ_PROTOCOL_ERROR`). Everything else goes through the decider. It answers a
 query it cannot read (QDCOUNT 0 or 2, cut short) with FORMERR; one it can read but does not decide (another opcode, TC set, a bad OPT)
-goes to Unbound as the client sent it, and Unbound owns the answer; the client gets it back unchanged. On a route that is not Unbound (Standalone, a domain override, the
+goes to Unbound as the client sent it, and Unbound owns the answer; the client gets it back unchanged,
+except for the padding on DoT, DoH and DoQ. On a route that is not Unbound (Standalone, a domain override, the
 fallback), pfB-DNS refuses what the decider did not decide. A DoQ message differs only in the Message ID the gateway picks (RFC 9250
 4.2.1). The parsers of what comes from outside have fuzz targets with a committed seed corpus (`testdata/fuzz/`): Unbound
 config rows (`FuzzACLRow`) and the DoH GET parameter and POST body
