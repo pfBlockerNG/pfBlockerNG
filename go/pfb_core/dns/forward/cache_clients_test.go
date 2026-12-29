@@ -102,7 +102,7 @@ func TestAReplyOnItsWayAtClearCacheIsNotServedAfterIt(t *testing.T) {
 	}
 	tr := r.Tracer()
 	defer tr.Close()
-	if _, hop := tr.Exchange(t.Context(), wire, nil); !hop.Cached {
-		t.Errorf("a trace after Clear cache went to %+v, want the cached reply", hop)
+	if reply, hop := tr.Exchange(t.Context(), wire, nil); !hop.Cached || !bytes.HasSuffix(reply, []byte{192, 0, 2, 8}) {
+		t.Errorf("a trace after Clear cache got %x from %+v, want the cached reply with 192.0.2.8", reply, hop)
 	}
 }

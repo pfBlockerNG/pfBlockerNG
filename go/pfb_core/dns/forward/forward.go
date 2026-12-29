@@ -327,21 +327,11 @@ func optionsWhole(q *dnswire.Message) bool {
 // withoutOptions is wire without its EDNS options: they are between the client and pfB-DNS (RFC 6891 6.1.1). A server would learn the
 // client's subnet (RFC 7871) from them, and send its cookie (RFC 7873) back in a reply that the cache gives to every client.
 func withoutOptions(wire []byte) []byte {
-	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 {
+	if binary.BigEndian.Uint16(wire[10:12]) == 0 {
 		return wire
 	}
-	q, err := dnswire.Parse(wire) // as refuse() reads it: dnsmessage takes no name with a dot inside a label
-	if err != nil {
-		return wire
-	}
-	for i := range q.Additional {
-		q.Additional[i].Rdata = nil // refuse() lets no record but the OPT through
-	}
-	out, err := dnswire.Encode(q)
-	if err != nil {
-		return wire
-	}
-	return out
+	opt := skipName(wire, questionEnd(wire))
+	return append(wire[:opt+8:opt+8], 0, 0) // refuse() lets no record but the OPT through
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
