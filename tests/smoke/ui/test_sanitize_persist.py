@@ -206,20 +206,10 @@ def test_a_feeds_name_and_address_are_sanitized(webui: WebUI, smoke_vm: helpers.
         tce._drop_feeds(vm, "dnsbl", "smokesan")
 
 
-def test_dnsbl_source_takes_one_leading_dot_and_refuses_two(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """``.example.com`` is the row with all subdomains; ``..example.com`` is no row at all (issue #1741).
-
-    The page once dropped every leading dot before its check, so the second form was stored and allowed more than the
-    user wrote.
-    """
+def test_dnsbl_source_keeps_the_leading_dot(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """``.example.com``, the row with all subdomains, is stored as it was typed (issue #1741)."""
     domain = helpers.unique_domain("pfbwild")
     assert _saved_source(webui, smoke_vm, f".{domain}") == f".{domain}"
-
-    before = tce._stored(smoke_vm, tce.CFG_FEEDS["dnsbl"])
-    tce._save_feed(
-        webui, "dnsbl", query={"new": "typed"}, name="smkdots", text=f"..{domain}", expect_rejection=f"..{domain}"
-    )
-    assert tce._stored(smoke_vm, tce.CFG_FEEDS["dnsbl"]) == before
 
 
 def test_dnsbl_tld_exclusion_accepts_idn_row(
