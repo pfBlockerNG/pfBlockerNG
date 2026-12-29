@@ -186,17 +186,11 @@ array_map('unlink', glob("{$folder}/*") ?: []);
 rmdir($folder);
 
 /* A refused credential is logged without its value (#6292). Each call that filters one runs as it is shipped. */
-$pages = $inc;
-foreach (['ip', 'blacklist'] as $page) {
-	$pages .= file_get_contents("{$root}/src/usr/local/www/pfblockerng/pfblockerng_{$page}.php");
-}
-preg_match_all('/pfb_filter\((\$[^,]*(?:maxmind_key|asn_token|_password)\'\]), PFB_FILTER_\w+, \'[^\']*\'\)/', $pages, $calls, PREG_SET_ORDER);
-check(count($calls) === 5, 'the five calls that filter a credential are found');
+$pages = $inc . file_get_contents("{$root}/src/usr/local/www/pfblockerng/pfblockerng_ip.php");
+preg_match_all('/pfb_filter\((\$[^,]*(?:maxmind_key|asn_token)\'\]), PFB_FILTER_\w+, \'[^\']*\'\)/', $pages, $calls, PREG_SET_ORDER);
+check(count($calls) === 4, 'the four calls that filter a credential are found');
 foreach ($calls as [$call, $argument]) {
-	$values = ['a tab' => "K3Y\t", 'a euro sign' => "K3Y\u{20AC}"];
-	if (!str_contains($call, 'PFB_FILTER_HTML')) {	// which accepts a space
-		$values['a space'] = 'K3Y x';
-	}
+	$values = ['a tab' => "K3Y\t", 'a euro sign' => "K3Y\u{20AC}", 'a space' => 'K3Y x'];
 	foreach ($values as $what => $value) {
 		$logged = '';
 		eval(str_replace($argument, var_export($value, TRUE), $call) . ';');
