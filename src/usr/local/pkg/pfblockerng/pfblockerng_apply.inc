@@ -6197,8 +6197,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 
 				// Skip any Alias that are 'enabled' but Lists/customlists are not defined.
+				// issue #5082: record the empty member list, unless the table stays (a loaded block rule, or pf could not be read).
 				if (empty($list['row'][0]['url']) && empty($list['custom'])) {
-					pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']));
+					if (pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']))) {
+						$pfb_alias_members_now[$alias] = '';
+						$pfb_alias_member_files_now[$alias] = [];
+					} else {
+						$pfb_alias_members_held[] = $alias;
+					}
 					continue;
 				}
 				if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $list)) {
@@ -6265,10 +6271,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									|| in_array($alias, $final_alias_old)
 									|| empty($pfctlck) || $pfb_alias_file_absent
 									|| $pfb_supp_add;
-								if (file_exists("{$pfbfolder}/{$header}.txt") && $member_eligible) {
+								$pfb_member_file = "{$pfbfolder}/{$header}.txt";
+								if (pfb_alias_member_file_readable($pfb_member_file) && $member_eligible) {
 									pfb_ip_suppress_member($header, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
 
-									$alias_ips .= file_get_contents("{$pfbfolder}/{$header}.txt");
+									$alias_ips .= file_get_contents($pfb_member_file);
 									$pfbupdate = TRUE;
 								}
 							}
@@ -6283,7 +6290,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					if (!empty($list['custom'])) {
 						$urlvalue .= "{$aliasname},";
 						// ADR-40: same scope logic for custom lists.
-						$custom_eligible = file_exists("{$pfbfolder}/{$aliasname}.txt")
+						$pfb_custom_file = "{$pfbfolder}/{$aliasname}.txt";
+						$custom_eligible = pfb_alias_member_file_readable($pfb_custom_file)
 							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck) || $pfb_alias_file_absent || $pfb_supp_add);
 						if ($custom_eligible) {
 							// A Custom List that Enable Domain/AS resolved is suppressed like a feed (issue #5431). A typed
@@ -6292,7 +6300,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							if ($vtype == '_v4' || !$pfb_custom_typed) {
 								pfb_ip_suppress_member($aliasname, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce, $pfb_custom_typed);
 							}
-							$alias_ips .= file_get_contents("{$pfbfolder}/{$aliasname}.txt");
+							$alias_ips .= file_get_contents($pfb_custom_file);
 							$pfbupdate = TRUE;
 						}
 					}
@@ -6310,10 +6318,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// that read member files above (cross-list scope, a feed change, an empty table, a missing alias file). With
 					// no alias file there is nothing to keep, so the members that are present are published, and a rule that names
 					// the alias stays in the ruleset (issue #5460).
-					// Only a member that had a member file in the last applied pass can be missing.
+					// A member file that is there but cannot be read is missing even when no earlier pass recorded it (issue #5083).
+					// A member whose file is gone is missing only when that pass recorded the file.
 					$pfb_members_had = pfb_alias_member_files_recorded([$alias])[$alias] ?? [];
 					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, $pfb_members_had);
 					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
+					$pfb_kept_load = FALSE;
 					// Only an alias kept as it is keeps its recorded entry; one published from the members present (no
 					// alias file to keep) drops it, so the next pass compares its alias file with the member files.
 					if (!$pfb_members_missing) {
@@ -6322,10 +6332,32 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					} elseif ($pfb_members_keep) {
 						$pfb_alias_members_held[] = $alias;
 						// The other members' updates wait for the missing file: say so on every pass that keeps the alias.
-						$pfb_members_gone = array_diff(array_intersect(pfb_alias_members_split($urlvalue), $pfb_members_had),
-						    pfb_alias_members_with_files($pfbfolder, $urlvalue));
-						pfb_logger("\n [ {$alias} ] Kept as it is: no member file for " . implode(', ', $pfb_members_gone)
-						    . "; the alias file and its table stay as last applied until that file is back.\n", 2);
+						$pfb_members_split = pfb_alias_members_split($urlvalue);
+						$pfb_members_unread = [];
+						foreach ($pfb_members_split as $pfb_member_name) {
+							$pfb_member_path = "{$pfbfolder}/{$pfb_member_name}.txt";
+							if (file_exists($pfb_member_path) && !pfb_alias_member_file_readable($pfb_member_path)) {
+								$pfb_members_unread[] = $pfb_member_name;
+							}
+						}
+						$pfb_members_absent = array_values(array_diff(array_intersect($pfb_members_split, $pfb_members_had),
+						    pfb_alias_members_with_files($pfbfolder, $urlvalue), $pfb_members_unread));
+						$pfb_kept_why = [];
+						if ($pfb_members_absent !== []) {
+							$pfb_kept_why[] = 'no member file for ' . implode(', ', $pfb_members_absent);
+						}
+						if ($pfb_members_unread !== []) {
+							$pfb_kept_why[] = (count($pfb_members_unread) === 1 ? 'member file for ' : 'member files for ')
+							    . implode(', ', $pfb_members_unread) . ' cannot be read';
+						}
+						$pfb_kept_alias = "{$pfb['aliasdir']}/{$alias}.txt";
+						// issue #5086: a 0-byte kept file has nothing to load, so it is not replaced into the table again.
+						$pfb_kept_load = empty($pfctlck) && is_file($pfb_kept_alias) && @filesize($pfb_kept_alias) > 0;
+						$pfb_kept_files = (count($pfb_members_absent) + count($pfb_members_unread)) === 1 ? 'that file is' : 'those files are';
+						$pfb_kept_rest = !$pfb_kept_load ? 'the alias file and its table stay as last applied'
+						    : (empty($pfb['save']) ? 'the empty table is loaded from the alias file' : 'the next Update loads the empty table from the alias file');
+						pfb_logger("\n [ {$alias} ] Kept as it is: " . implode(', ', $pfb_kept_why)
+						    . "; {$pfb_kept_rest} until {$pfb_kept_files} back.\n", 2);
 					}
 					$pfb_members_changed = $pfb_members_missing ? FALSE : pfb_alias_members_changed($alias, $urlvalue);
 					$pfb_save_unrecorded = $pfb_members_changed === NULL && !empty($pfb['save']);
@@ -6372,7 +6404,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// its retry would replace the table from the old file and close it.
 								// A file that already holds the set is not rewritten (a save pass may have written it). A missing
 								// file "holds" an empty set too, so it is written.
-								if ((!$pfb_set_changed && is_readable($alias_mirror)) || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
+								$pfb_rewrite = $pfb_set_changed || !is_readable($alias_mirror);
+								if (!$pfb_rewrite || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
+									// issue #5086: a save that does not load tables reports only these files.
+									if ($pfb_rewrite) {
+										$pfb_alias_files_written ??= [];
+										$pfb_alias_files_written[] = "{$alias}";
+									}
 									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
 									// Only a De-Duplication family table needs the alias file it held while empty.
 									if (empty($pfctlck) && isset($pfb_dedup_families[$alias])) {
@@ -6387,9 +6425,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								}
 							}
 							// When set is unchanged: aliasdir file is already correct; no reload needed.
-						} elseif ($pfb_members_keep && empty($pfctlck)) {
-							// A kept alias whose table is empty (flushed or killed outside a pass): load the table from
-							// the kept alias file, the last applied set, by a full replace.
+						} elseif ($pfb_kept_load) {
+							// A kept alias whose table is empty and whose alias file holds addresses: load that file
+							// by a full replace. A 0-byte file is not loaded again.
 							$pfb_alias_prev_sets[$alias] = array();
 							$pfb_alias_lists[] = "{$alias}";
 						}
@@ -7160,7 +7198,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// for it -- do not branch a recipe on its value). No enabled 'post' hook =>
 	// pfb_run_hooks() returns immediately (byte-identical pass).
 	if (!empty($pfb_alias_lists) && is_array($pfb_alias_lists)) {
-		$pfb['changed_ip_aliases'] = array_merge($pfb['changed_ip_aliases'], $pfb_alias_lists);
+		// issue #5086: a save that did not load a table reports only the alias files it wrote.
+		$pfb_changed_ip = $pfb_alias_lists;
+		if (!empty($pfb['save']) && empty($pfb['filter_configure'])) {
+			$pfb_changed_ip = array_values(array_intersect($pfb_alias_lists, $pfb_alias_files_written ?? []));
+		}
+		$pfb['changed_ip_aliases'] = array_merge($pfb['changed_ip_aliases'], $pfb_changed_ip);
 	}
 	pfb_run_hooks('post', array(
 		'TRIGGER'		=> $pfb_hook_val,
