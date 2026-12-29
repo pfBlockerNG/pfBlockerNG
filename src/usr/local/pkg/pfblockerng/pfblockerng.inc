@@ -15865,7 +15865,15 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 		pfb_logger($log, 1);
 	}
 
-	$final = pfb_stop_start_unbound();
+	// issue #6326: Unbound started from an unbound.conf that is not moved yet, as an earlier version leaves it, would answer on port 53 with
+	// nothing blocked until pfB-DNS moves it: pfSense regenerates it moved instead. A move that is refused leaves the restart below.
+	if ($mode == 'enabled' && empty($pfb['dnsbl_python_unmount']) && pfb_dns_proxy_unbound_serves() &&
+	    !str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), "\n# takeover {") && pfb_core_unbound('move') === NULL) {
+		pfb_logger("\nMoved the Unbound Resolver behind pfB-DNS", 1);
+		$final = array('start_completed' => TRUE, 'retval' => 0, 'result' => array());
+	} else {
+		$final = pfb_stop_start_unbound();
+	}
 	pfb_logger('.', 1);
 
 	// issue #3094: a refused stop is not a config fault -- the quarantine/rollback/retry

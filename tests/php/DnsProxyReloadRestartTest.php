@@ -35,6 +35,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 		'pfb_test_file_notices',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces',
+		'pfb_test_unbound_configure_calls', 'pfb_test_unbound_configure_resolver', 'pfb_test_unbound_configure_hook',
 	];
 
 	private string $dir;
@@ -79,6 +80,8 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$GLOBALS['pfb_test_service_calls'] = [];
 		unset($GLOBALS['pfb_test_rcfile_writes'], $GLOBALS['pfb_test_rcfiles'], $GLOBALS['pfb_test_service_hook']);
 		$GLOBALS['pfb_test_file_notices'] = [];
+		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
+		unset($GLOBALS['pfb_test_unbound_configure_hook']);
 		// The Resolver the proxy took over listened on lan: configured, up and addressed, so a healthy start has no warning to report
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
@@ -103,12 +106,13 @@ final class DnsProxyReloadRestartTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** pfB-DNS serving in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on, the Resolver on lan. */
+	/** pfB-DNS serving in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on, the Resolver on lan and moved off port 53. */
 	private function setProxyMode(): void
 	{
 		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
 		config_set_path('unbound/enable', '');
 		config_set_path('unbound/active_interface', 'lan');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\n" . PFB_DNS_PROXY_MARKER . "\n# takeover {}\n");
 	}
 
 	private function startAttempts(): int
@@ -176,6 +180,61 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame(['restart', 'pfb_core'], $seen[0]['call']);
 		$this->assertGreaterThan($before, $seen[0]['starts'], 'the proxy is restarted after Unbound was started');
 		$this->assertSame(1, $seen[0]['rcfile'], 'the rc script was regenerated before the restart');
+	}
+
+	/** @return array<string,array{bool,bool}> pfSense's regeneration runs the Resolver hook, and whether the pass starts Unbound itself */
+	public static function regenerations(): array
+	{
+		return [
+			'the hook moves the Resolver: the pass never starts it on port 53' => [TRUE, FALSE],
+			'the hook did not run: the pass restarts the Resolver as it is' => [FALSE, TRUE],
+		];
+	}
+
+	/**
+	 * Issue #6326: the Update after an upgrade takes the package's module out of Unbound, whose unbound.conf still has it on port 53.
+	 * Started from that file, Unbound answers there with nothing blocked until pfB-DNS moves it.
+	 */
+	#[DataProvider('regenerations')]
+	public function testAResolverThatIsNotMovedYetIsMovedInsteadOfStartedOnPort53(bool $hookRuns, bool $starts): void
+	{
+		// Given pfB-DNS in Unbound mode, its hook named, and an unbound.conf that has Unbound on port 53
+		$this->setProxyMode();
+		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
+		config_set_path('unbound/python_script', 'pfb_core');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\nport: 53\n");
+		$GLOBALS['pfb_test_unbound_configure_hook'] = function () use ($hookRuns): void {
+			if ($hookRuns) {
+				file_put_contents("{$this->dir}/unbound.conf", "server:\n" . PFB_DNS_PROXY_MARKER . "\n# takeover " . json_encode(pfb_dns_resolver_takeover()) . "\nport: 5354\n");
+			}
+		};
+		$seen = [];
+		$this->observeServiceCalls($seen);
+		$before = $this->startAttempts();
+
+		// When the pass reloads the Resolver
+		pfb_reload_unbound('enabled', TRUE);
+
+		// Then pfSense regenerated it once, and pfB-DNS starts after it
+		$this->assertSame([FALSE], $GLOBALS['pfb_test_unbound_configure_calls'], 'one regeneration, without the DHCP server');
+		$this->assertSame($starts, $this->startAttempts() > $before);
+		$this->assertSame([['restart', 'pfb_core']], array_column($seen, 'call'));
+	}
+
+	public function testAResolverThatRunsMovedIsRestartedAsBefore(): void
+	{
+		// Given pfB-DNS in Unbound mode with Unbound moved already
+		$this->setProxyMode();
+		config_set_path('unbound/python_script', 'pfb_core');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\n" . PFB_DNS_PROXY_MARKER . "\n# takeover {}\nport: 5354\n");
+		$before = $this->startAttempts();
+
+		pfb_reload_unbound('enabled', TRUE);
+
+		// Then
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls']);
+		$this->assertGreaterThan($before, $this->startAttempts());
 	}
 
 	public function testARestartedProxyThatServesIsLoggedAsReadyAndNothingIsRestored(): void

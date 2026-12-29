@@ -352,6 +352,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	{
 		$this->setProxyMode(TRUE);
 		$this->seedSwapFixture();
+		file_put_contents("{$this->dir}/unbound.conf", PFB_DNS_PROXY_MARKER . "\n# takeover {}\n", FILE_APPEND); // moved already (#6326)
 		$this->setUnboundUpExceptDuringRestart();
 		$this->setProxyUp(FALSE);
 		$this->proxyComesUpReadyWhenStarted();

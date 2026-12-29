@@ -905,7 +905,9 @@ the Resolver as config.xml has it. The hook runs once per PHP process (`require_
 (`rc.linkup`, an interface apply, pfB-DNS's VIP apply) is generated as config.xml has it, and its Unbound binds the wildcard `:53` and
 `:853`, so it gives unfiltered answers (probed on CE 2.8.1). The Outpost looks at `unbound.conf` each second while it has Unbound, serving
 or not, and has one without the clause taken aside again, by a regeneration in a process of its own (`listeners.recheck`); with no
-Outpost running that second regeneration stands until the next one. Pinned by `DnsResolverTakeoverTest`,
+Outpost running that second regeneration stands until the next one. An Update that has to restart Unbound while its `unbound.conf`
+is not moved, as the one after an upgrade from a version whose module Unbound ran, moves it at once (`pfb_core_unbound('move')` in
+`pfb_reload_unbound()`, #6326): started from that file, Unbound would answer on port 53 with nothing blocked. Pinned by `DnsResolverTakeoverTest`,
 `PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
 `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
 `/etc/rc.custom_boot_early`) through the package stage.
