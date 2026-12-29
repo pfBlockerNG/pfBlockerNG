@@ -326,7 +326,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{C}]+/", $input)) {
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($input) . " ]", 6);
+			$log_input = ($type == PFB_FILTER_URL || str_contains($input, '://')) ? pfb_redact_url($input) : $input;
+			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($log_input) . " ]", 6);
 			return $return_type;
 		}
 	}
@@ -660,7 +661,9 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		if (in_array($reference, array(	'DNSBL_Download'))) {
 			//
 		} else {
-			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($input) . " ]", 6);
+			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
+			$log_input = str_contains($input, '://') ? pfb_redact_url($input) : $input;
+			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($log_input) . " ]", 6);
 		}
 	}
 
@@ -4347,7 +4350,9 @@ function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $log
 
 	// Download RSYNC format
 	if ($format == 'rsync') {
-		$result	= exec("/usr/local/bin/rsync --timeout=5 {$list_url_esc} {$file_dwn_esc}");
+		// Cron appends rsync's error text, which names the module and path, to the log: keep it only for a URL that hides nothing
+		$no_stderr = (pfb_redact_url($list_url) === $list_url) ? '' : ' 2>/dev/null';
+		$result	= exec("/usr/local/bin/rsync --timeout=5 {$list_url_esc} {$file_dwn_esc}{$no_stderr}");
 		if ($result == 0) {
 			$http_status = '200';
 		} else {
@@ -4372,8 +4377,10 @@ function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $log
 		if ($localfile) {
 			$file_data = @file_get_contents("{$list_download}");
 			if ($file_data === FALSE) {
+				// PHP's message can name the whole URL: log only its reason, beside the redacted URL
 				$error = error_get_last();
-				$log = "\n[ {$header} ] {$error['message']}\n";
+				$reason = preg_match('/failed to open stream: (.*)/is', $error['message'] ?? '', $m) ? $m[1] : 'Failed to open stream';
+				$log = "\n[ {$header} ] " . pfb_redact_url($list_download) . ": {$reason}\n";
 				pfb_logger("{$log}", "{$logtype}");
 				return FALSE;
 			} else {
