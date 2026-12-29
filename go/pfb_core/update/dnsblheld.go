@@ -26,7 +26,7 @@ type waitingFeed struct {
 }
 
 // fitRAM has set hold what fits in the RAM of the box (issue #6032). When the new lists do not fit, the feed that grew the most since the last
-// publication waits, then the next, until the rest fits: it keeps its last list, or is left out when it has none. A Custom Source waits for
+// publication waits, then the next, until the rest fits: it keeps its last list, or is published empty when it has none. A Custom Source waits for
 // nothing. When the last lists do not fit either, set still gets them, so that the store never takes a list too large as the last one, and
 // refused is why the snapshot cannot be built. dropped gets, by resource, the rows it took out of set as the store cannot hold them.
 func (s DNSBLSet) fitRAM(settings map[string]map[string]any, set *dnsbl.Set, dropped map[string]int) (waiting []waitingFeed, refused error) {
@@ -89,15 +89,13 @@ func (s DNSBLSet) fitRAM(settings map[string]map[string]any, set *dnsbl.Set, dro
 		return cmp.Or(cmp.Compare(b.grown, a.grown), strings.Compare(a.name, b.name))
 	})
 	n := sort.Search(len(grown), func(n int) bool { return check(grown[:n]) == nil })
-	waiting = grown[:n]
+	waiting = slices.Clone(grown[:n]) // frees the last lists of the others
 	if n == len(grown) {
 		refused = check(grown)
 	}
-	leftOut := map[string]bool{}
 	for _, w := range waiting {
-		lists[w.name], leftOut[w.name] = w.last, len(w.last) == 0
+		lists[w.name] = w.last
 	}
-	set.Feeds = slices.DeleteFunc(set.Feeds, func(f dnsbl.Feed) bool { return leftOut[f.Name] })
 	for i, f := range set.Feeds {
 		set.Feeds[i].Rows = lists[f.Name]
 		delete(lists, f.Name) // one body: the first use gives its rows

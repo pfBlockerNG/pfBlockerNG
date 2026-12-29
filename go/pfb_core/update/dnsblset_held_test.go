@@ -196,10 +196,10 @@ func TestTheFeedsThatGrewTheMostWait(t *testing.T) {
 	}
 }
 
-// A feed that was never published has no last list: it is left out. A Custom Source never waits.
+// A feed that was never published has no last list: it is left out, and its group stays in use, with no entry. A Custom Source never waits.
 func TestANewFeedThatDoesNotFitIsLeftOutAndACustomSourceNeverWaits(t *testing.T) {
-	group := dnsblGroup("G", "unbound", "", on("Other"), on("New"))
-	b := newRAMBox(t, 100, group)
+	group := dnsblGroup("G", "unbound", "", on("Other"))
+	b := newRAMBox(t, 100, group, dnsblGroup("Fresh", "unbound", "", on("New")))
 	staged(t, b.DNSBLSet, "Other", names("other", 10)...)
 	b.build()
 
@@ -210,7 +210,10 @@ func TestANewFeedThatDoesNotFitIsLeftOutAndACustomSourceNeverWaits(t *testing.T)
 	if got := waiting(out); !slices.Equal(got, []string{"New"}) || snapshotFailed(out) {
 		t.Fatalf("waiting = %v, issues %+v; want New alone", got, out.Issues)
 	}
-	b.wantOut(map[string]int{"Other": 10, "G_custom": 80})
+	b.wantOut(map[string]int{"Other": 10, "G_custom": 80, "New": 0})
+	if !slices.ContainsFunc(out.DNSBL.Groups, func(g apply.Group) bool { return g.Name == "Fresh" && g.Entries == 0 }) {
+		t.Errorf("groups = %+v, want Fresh among them: it would show as disabled", out.DNSBL.Groups)
+	}
 	if i := slices.IndexFunc(out.Issues, func(i apply.Issue) bool { return i.Code == "feed_waits_for_ram" }); !strings.Contains(out.Issues[i].Message, "left out") {
 		t.Errorf("message = %q, want it to say that the feed is left out", out.Issues[i].Message)
 	}
@@ -283,8 +286,9 @@ func TestFeedsOfOneNameWaitTogether(t *testing.T) {
 		t.Fatalf("room for all: waiting %v, refused %v, %d feeds", waiting, refused, len(set.Feeds))
 	}
 	b.room = 69
-	if waiting, refused := b.fitRAM(settings, &set, map[string]int{}); len(waiting) != 1 || waiting[0].name != "Ads" || refused != nil || len(set.Feeds) != 1 {
-		t.Errorf("room for one less: waiting %v, refused %v, %d feeds; want Ads left out of both groups", waiting, refused, len(set.Feeds))
+	if waiting, refused := b.fitRAM(settings, &set, map[string]int{}); len(waiting) != 1 || waiting[0].name != "Ads" || refused != nil ||
+		len(set.Feeds[0].Rows) != 0 || len(set.Feeds[1].Rows) != 10 || len(set.Feeds[2].Rows) != 0 {
+		t.Errorf("room for one less: waiting %v, refused %v, feeds %v; want Ads left out of both groups", waiting, refused, set.Feeds)
 	}
 }
 
