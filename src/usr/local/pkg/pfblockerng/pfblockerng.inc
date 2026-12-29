@@ -19391,7 +19391,7 @@ function pfb_install_step_due(): ?array {
 
 /**
  * issue #6180: a revert in Config History can bring back the settings of an earlier version, and pfSense runs no install step for it. Start
- * that step in the background: it restarts Core, whose read of the settings this is. daemon(8) starts no second one while the pidfile is held.
+ * that step in the background, as it restarts Core, whose read of the settings this is. daemon(8) starts no second one while the pidfile is held.
  */
 function pfb_config_revert_check(): void {
 	if (pfb_install_step_due() !== NULL) {
@@ -19403,8 +19403,8 @@ function pfb_config_revert_check(): void {
  * issue #6180: migrate the settings a revert brought back, as an upgrade does. FALSE leaves it to Core's next read of the settings. A package
  * or pfSense upgrade makes the same difference, and its own install step follows: so not while pkg runs or the box boots.
  */
-function pfb_config_revert_upgrade(): bool {
-	if (!pfb_install_feed_pass_hold()) {
+function pfb_config_revert_upgrade(float $wait = PFB_INSTALL_FEED_PASS_WAIT): bool {
+	if (!pfb_feed_pass_acquire($contended, $wait)) {
 		return FALSE;
 	}
 	config_read_file(FALSE, TRUE);	// the wait for the lock can be long, and the install step writes the whole configuration

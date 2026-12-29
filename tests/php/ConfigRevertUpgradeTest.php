@@ -143,6 +143,19 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$this->assertSame('saved meanwhile', config_get_path('filter/rule/0/descr'));
 	}
 
+	/** A feed pass can outlast the wait: the step does not run beside it, and the log does not say that it does. */
+	public function testTheUpgradeWaitsForTheNextReadWhenAFeedPassOutlastsTheWait(): void
+	{
+		$pass = fopen("{$this->dir}/pfb_feed_pass.lock", 'c');
+		$this->assertTrue(flock($pass, LOCK_EX));
+		$this->assertFalse(pfb_config_revert_upgrade(0.1));
+		$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
+		$this->assertStringNotContainsString('WITHOUT', @file_get_contents($GLOBALS['pfb']['log']) . @file_get_contents($GLOBALS['pfb']['errlog']));
+
+		fclose($pass);
+		$this->assertTrue(pfb_config_revert_upgrade(0.1));
+	}
+
 	/** @return array<string, array{callable(): bool}> */
 	public static function upgrades(): array
 	{
