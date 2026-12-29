@@ -76,17 +76,15 @@ def test_a_port_that_is_free_for_tcp_but_held_for_udp_is_not_the_port_unbound_ge
 
 
 @pytest.mark.usefixtures("unbound")  # which builds the image
-def test_unbound_that_exits_on_a_port_held_by_someone_else_is_reported_as_taken(tmp_path: Path) -> None:
-    """Held for UDP and TCP, as another process would hold it, the port makes Unbound exit: "address already in use"."""
+@pytest.mark.parametrize("protocol", [socket.SOCK_DGRAM, socket.SOCK_STREAM], ids=["udp", "tcp"])
+def test_unbound_that_exits_on_a_port_held_by_someone_else_is_reported_as_taken(tmp_path: Path, protocol: int) -> None:
+    """Held for one protocol, as another process would hold it, the port makes Unbound exit: "address already in use".
+    One is enough, and only one is sure: a port that is free for UDP may be in use for TCP, and the reverse (#6341)."""
     authoritative = FakeAuthoritative(FakeUnbound(AUTHORITATIVE))
     try:
-        with (
-            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
-            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp,
-        ):
-            udp.bind(("127.0.0.1", 0))
-            tcp.bind(("127.0.0.1", udp.getsockname()[1]))
-            assert _start_unbound(udp.getsockname()[1], authoritative, tmp_path) is None
+        with socket.socket(socket.AF_INET, protocol) as held:
+            held.bind(("127.0.0.1", 0))
+            assert _start_unbound(held.getsockname()[1], authoritative, tmp_path) is None
     finally:
         authoritative.close()
 
