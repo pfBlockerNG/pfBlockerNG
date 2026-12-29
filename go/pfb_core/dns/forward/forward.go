@@ -549,7 +549,8 @@ func (u *upstream) close() {
 	u.clients = map[endpointKey]client{}
 }
 
-// addresses is the server's address, or its host's addresses from the bootstrap (kept for their TTL, between a minute and an hour).
+// addresses is the server's address, or its host's addresses from the bootstrap (kept for their TTL, between a minute and an hour, and a
+// minute more each time that the bootstrap fails).
 func (u *upstream) addresses(ctx context.Context) []netip.Addr {
 	if u.s.Addr.Addr().IsValid() {
 		return []netip.Addr{u.s.Addr.Addr()}
@@ -567,6 +568,8 @@ func (u *upstream) addresses(ctx context.Context) []netip.Addr {
 		u.addrs, u.addrsUntil = addrs, u.r.now().Add(min(max(ttl, bootstrapMin), bootstrapMax))
 	} else if u.addrs == nil {
 		u.r.logf("pfB-DNS: %s could not be resolved through the bootstrap servers", u.s.Host)
+	} else {
+		u.addrsUntil = u.r.now().Add(bootstrapMin) // the old addresses may still work, and silent bootstrap servers cost a query its time
 	}
 	return u.addrs
 }
