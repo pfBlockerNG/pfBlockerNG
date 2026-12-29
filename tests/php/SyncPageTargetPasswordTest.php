@@ -81,6 +81,22 @@ final class SyncPageTargetPasswordTest extends TestCase
 	}
 
 	/**
+	 * The page's save handler alone, with the redirect of an accepted save in place of its exit.
+	 *
+	 * @param array<string, string> $post
+	 * @return array{list<string>, bool} the input errors, and whether the save was accepted
+	 */
+	private function handle(array $post): array
+	{
+		$_POST = $post;
+		$region = pfb_test_page_region(self::PAGE, '$pconfig = array();', '$pgtitle = array(');
+		$region = preg_replace("~header\\('Location: [^']+'\\);\\s*exit;~", '$redirected = TRUE;', $region, -1, $count);
+		$this->assertSame(1, $count, 'an accepted save ends with one redirect and exit');
+		$scope = pfb_test_page_eval($region, ['pfb' => ['sconfig' => PfbConfig::readSection(self::SECTION)] + $GLOBALS['pfb'], 'redirected' => FALSE]);
+		return [$scope['input_errors'], $scope['redirected']];
+	}
+
+	/**
 	 * A save that must be accepted.
 	 *
 	 * @param array<string, string> $post
@@ -88,24 +104,21 @@ final class SyncPageTargetPasswordTest extends TestCase
 	 */
 	private function save(array $post): array
 	{
-		$_POST = $post;
-		$region = pfb_test_page_region(self::PAGE, '$pconfig = array();', '$pgtitle = array(');
-		$region = preg_replace("~header\\('Location: [^']+'\\);\\s*exit;~", '$redirected = TRUE;', $region, -1, $count);
-		$this->assertSame(1, $count, 'an accepted save ends with one redirect and exit');
-		$scope = pfb_test_page_eval($region, ['pfb' => ['sconfig' => PfbConfig::readSection(self::SECTION)] + $GLOBALS['pfb'], 'redirected' => FALSE]);
-		$this->assertSame([], $scope['input_errors']);
-		$this->assertTrue($scope['redirected']);
+		$this->assertSame([[], TRUE], $this->handle($post));
 		return config_get_path(self::SECTION . '/row', []);
 	}
 
 	/**
-	 * The page as the browser gets it: for a view, or for a save that is refused.
+	 * The page as the browser gets it: for a view, or for a save that must be refused.
 	 *
 	 * @param array<string, string> $post
 	 */
 	private function page(array $post = []): string
 	{
 		$before = $GLOBALS['config'];
+		if ($post !== []) {
+			$this->assertFalse($this->handle($post)[1], 'the save is refused');	// an accepted one would end the test run in the page's exit
+		}
 		$_POST = $post;
 		$html = pfb_test_page_render(self::PAGE);
 		$this->assertSame($before, $GLOBALS['config'], 'nothing is stored');
