@@ -6198,7 +6198,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 				// Skip any Alias that are 'enabled' but Lists/customlists are not defined.
 				if (empty($list['row'][0]['url']) && empty($list['custom'])) {
-					pfb_pfctl_table_op($alias, 'kill');
+					pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']));
 					continue;
 				}
 				if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $list)) {
@@ -6778,18 +6778,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$pfb_presync[] = $pfb_table;
 				}
 			}
-			// issue #5727: a filter reload that pf refused leaves its earlier rules loaded. A table they still block with stays,
-			// and none is removed when pf cannot be read. Pass and match tables let less through without their entries.
+			// Remove inactive pfB aliastables that no loaded rule blocks with (issue #5727)
 			$pfb_inactive = array_diff($pfb_tables, $pfb_active_aliases, $pfb_presync);
 			$pfb_blocking = $pfb_inactive === array() ? array() : pfb_loaded_block_tables($pfb['pfctl']);
-			foreach ($pfb_blocking === NULL ? array() : $pfb_inactive as $pfb_table) {
-				if (isset($pfb_blocking[$pfb_table])) {
+			foreach ($pfb_inactive as $pfb_table) {
+				if (!pfb_ip_table_remove($pfb_table, $pfb_blocking) && $pfb_blocking !== NULL) {
 					pfb_logger(localize_text('%s stays: the loaded firewall rules still block with it, as the last Filter Reload did not load. '
 						. 'If pf had no memory for the tables, raise Firewall Maximum Table Entries.', $pfb_table) . "\n", 1);
-					continue;
 				}
-				// Remove inactive pfB aliastables
-				pfb_pfctl_table_op($pfb_table, 'kill');
 			}
 			// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not pf's table order.
 			foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $pfb_presync, $pfb_dedup_families,

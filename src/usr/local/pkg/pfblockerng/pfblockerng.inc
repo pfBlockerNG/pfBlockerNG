@@ -14567,6 +14567,18 @@ function pfb_loaded_block_tables(string $pfctl_bin): ?array {
 }
 
 
+// issue #5727: remove a pfB table, unless the rules pf has loaded still block with it: a filter reload that pf refused leaves
+// its earlier rules in use. $blocking is pfb_loaded_block_tables(); no table goes while pf cannot be read (NULL). Pass and
+// match tables let less through without their entries. TRUE when the table was removed.
+function pfb_ip_table_remove(string $table, ?array $blocking): bool {
+	if ($blocking !== NULL && !isset($blocking[$table])) {
+		pfb_pfctl_table_op($table, 'kill');
+		return TRUE;
+	}
+	return FALSE;
+}
+
+
 // ADR-61: tick-driven reconciliation for one stuck (ip,$item,apply) ledger entry --
 // re-apply against the aliasdir mirror already persisted by the last normal pass
 // (no re-download/parse/dedup). Mirrors pfb_apply_alias_delta()'s force_replace
@@ -14579,12 +14591,7 @@ function pfb_ip_apply_retry(string $item): void {
 	if (is_file($mirror)) {
 		pfb_pfctl_table_op($item, 'replace', '-f ' . escapeshellarg($mirror));
 	} else {
-		// issue #5727: a loaded block rule still names it, so this entry waits until those rules are gone.
-		$blocking = pfb_loaded_block_tables($pfb['pfctl']);
-		if ($blocking === NULL || isset($blocking[$item])) {
-			return;
-		}
-		pfb_pfctl_table_op($item, 'kill');
+		pfb_ip_table_remove($item, pfb_loaded_block_tables($pfb['pfctl']));	// a table that stays keeps this entry open
 	}
 }
 
@@ -15066,7 +15073,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 					unlink_if_exists("{$aggout}.tmp");
 					unlink_if_exists("{$consumer}.tmp");
 					// Kill the pf table only when we had built this aggregate before.
-					pfb_pfctl_table_op($aliasname, 'kill');
+					pfb_ip_table_remove($aliasname, pfb_loaded_block_tables($pfb['pfctl']));
 				}
 				continue;
 			}

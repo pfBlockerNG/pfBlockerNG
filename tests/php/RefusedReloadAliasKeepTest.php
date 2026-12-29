@@ -155,7 +155,7 @@ final class RefusedReloadAliasKeepTest extends TestCase
 			    *) exit 0 ;;
 			esac
 			if [ "$op" = delete ]; then
-			    if [ -f "$T/$table" ]; then grep -vxF -f "$file" "$T/$table" > "$T/.new" || :; else : > "$T/.new"; fi
+			    if [ -f "$T/$table" ]; then grep -vxF -f "$file" "$T/$table" > "$T/.new" || :; else true > "$T/.new"; fi
 			else
 			    if [ "$op" = add ]; then
 			        if [ -f "$T/$table" ]; then sort -u "$T/$table" "$file" > "$T/.new"; else sort -u "$file" > "$T/.new"; fi
@@ -224,7 +224,7 @@ final class RefusedReloadAliasKeepTest extends TestCase
 			    [ -f "$f" ] || continue
 			    cp "$f" "$T/$(basename "$f")"
 			done
-			: > "$D/ruled"
+			true > "$D/ruled"
 			for f in "$D/reload-new"/*; do
 			    [ -f "$f" ] || continue
 			    basename "$f" >> "$D/ruled"
@@ -249,13 +249,13 @@ final class RefusedReloadAliasKeepTest extends TestCase
 			if [ "$1" = recompute ]; then
 			    list=$3
 			    seen=$D/dedup.seen
-			    : > "$seen"
+			    true > "$seen"
 			    while read -r path scope; do
 			        [ -n "$path" ] || continue
 			        base=$(basename "$path")
 			        header=${base%%.*}
 			        tmp=$DENY/$header.txt.new
-			        : > "$tmp"
+			        true > "$tmp"
 			        if [ -f "$path" ]; then
 			            while IFS= read -r row; do
 			                [ -n "$row" ] || continue
@@ -878,6 +878,69 @@ final class RefusedReloadAliasKeepTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/kernel/pfB_Old_v4");
 		$this->assertStringContainsString('-t pfB_Old_v4 -T kill', $this->pfctlLog());
 		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'ip'));
+	}
+
+	/** A list that the user empties: Later still lists its shared addresses, and takes them over with the reload. */
+	public function testTheTableOfAnEmptiedListStaysUntilTheReloadLoads(): void
+	{
+		$this->setLimit(1000);
+		$rows = $this->rows('v4', FALSE);
+		$this->update($rows);
+		$this->assertAddressBlocked('198.51.100.1', 'pfB_Owner_v4');
+
+		$this->setLimit(5);
+		$this->watch(['198.51.100.1', '198.51.100.2']);
+		$this->begin('emptied');
+		$this->update(['Owner' => ''] + $rows);
+		$this->assertCovered();
+		$this->assertNotKilled('pfB_Owner_v4');
+		$this->assertAddressBlocked('198.51.100.1', 'pfB_Owner_v4');
+
+		$this->setLimit(1000);
+		$this->begin('emptied-room');
+		$this->update(['Owner' => '', 'Extra' => "192.0.2.77\n"] + $rows);
+		$this->assertCovered();
+		$this->assertAddressBlocked('198.51.100.1', 'pfB_Later_v4');
+		$this->assertFileDoesNotExist("{$this->dir}/kernel/pfB_Owner_v4", 'its own address is not blocked any more');
+	}
+
+	public function testTheAliasOfAnEmptiedListGoesWithTheReload(): void
+	{
+		$this->setLimit(1000);
+		$rows = ['Mine' => "198.51.100.40\n", 'Watch' => "198.51.100.41\n"];
+		$this->update($rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->assertFileExists("{$this->dir}/kernel/pfB_Mine_v4");
+		$this->rules("block drop in quick on vtnet0 inet from <pfB_Mine_v4:1> to any label \"USER_RULE: mine\"\n");
+
+		$this->begin('alias-emptied');
+		$this->update(['Mine' => ''] + $rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->assertStringContainsString('reload-commit', $this->steps(), 'the change reaches pf at once');
+		$this->assertFileDoesNotExist("{$this->dir}/kernel/pfB_Mine_v4");
+	}
+
+	public function testTheTableOfAnAggregateThatIsSwitchedOffStaysWhileALoadedRuleBlocksWithIt(): void
+	{
+		$name = 'pfB_Deny_Aggregated_v4';
+		$pfb  = &$GLOBALS['pfb'];
+		$pfb['agg_types'] = [];
+		$touch = function () use ($name, $pfb): void {
+			file_put_contents("{$pfb['aliasdir']}/{$name}.txt", "198.51.100.10\n");
+			$this->plant($name, "198.51.100.10\n");
+		};
+		$build = static function (): void {
+			$a = $b = $c = $d = [];
+			pfb_build_aggregate_aliases($a, $b, $c, $d);
+		};
+
+		$touch();
+		$this->rules("block drop in quick on vtnet0 inet from <{$name}:1> to any label \"USER_RULE: mine\"\n");
+		$build();
+		$this->assertFileExists("{$this->dir}/kernel/{$name}");
+
+		$touch();
+		$this->rules("pass in quick on em1 inet from any to any\n");
+		$build();
+		$this->assertFileDoesNotExist("{$this->dir}/kernel/{$name}");
 	}
 
 	public function testSwitchingThePackageOffKeepsTablesUntilTheReloadRemovesTheRules(): void
