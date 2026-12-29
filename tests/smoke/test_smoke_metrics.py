@@ -877,14 +877,22 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             assert h.is_null_ip(answer), f"collision regex did not block {name}: {answer}\n{raw}"
             assert not stub_dns.received(name), f"collision block reached upstream: {name}"
 
-        def collision_committed() -> bool:
-            current = _export(vm)
-            return (_custom_blocks(current, "DNSBL_Regex"), _custom_blocks(current, source_owner)) == (
-                custom_before + 1,
-                source_before + 1,
-            )
+        def wait_collision() -> None:
+            expected, counted = (custom_before + 1, source_before + 1), (0.0, 0.0)
 
-        assert h.wait_until(collision_committed, timeout=60.0, interval=0.5)
+            def committed() -> bool:
+                nonlocal counted
+                current = _export(vm)
+                counted = _custom_blocks(current, "DNSBL_Regex"), _custom_blocks(current, source_owner)
+                return counted == expected
+
+            try:
+                h.wait_until(committed, timeout=60.0, interval=0.5)
+            except RuntimeError as exc:
+                log = vm.ssh("/usr/bin/grep", "-F", suffix, "/var/log/pfblockerng/dnsbl.log").stdout
+                raise AssertionError(f"regex blocks (feed, source): expected {expected}, got {counted}\n{log}") from exc
+
+        wait_collision()
         h.inject_dnsbl_lists(vm, [(spec, "Deny") for spec in kept])
         _apply(vm)
         removed = _export(vm)
@@ -902,7 +910,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         answer, raw = _ask(gw.client, "udp", fresh_name)
         assert h.is_null_ip(answer), f"fresh custom regex did not block: {answer}\n{raw}"
         assert not stub_dns.received(fresh_name)
-        assert h.wait_until(collision_committed, timeout=60.0, interval=0.5)
+        wait_collision()
     finally:
         try:
             try:
