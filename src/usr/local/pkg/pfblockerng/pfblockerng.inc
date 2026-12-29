@@ -2641,7 +2641,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{Cc}\x{FEFF}]+/u", $input) !== 0) {
-			pfb_logger("{$header} Control characters found [ " . pfb_filter_log_value($input) . " ]", 6);
+			pfb_logger("{$header} Control characters found [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 			if (is_array($reject_detail)) {
 				$reject_detail = array('mime_raw' => 'control-characters', 'mime' => '', 'retval' => -1);
 			}
@@ -3182,7 +3182,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		if (in_array($reference, array('DNSBL_Download', 'top1m_token', 'maxmind_key', 'asn_token'))) {
 			//
 		} else {
-			pfb_logger("{$header} Failed validation [ " . pfb_filter_log_value($input) . " ]", 6);
+			// A feed URL gets here when its format is set to WHOIS or ASN
+			pfb_logger("{$header} Failed validation [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 		}
 	}
 
