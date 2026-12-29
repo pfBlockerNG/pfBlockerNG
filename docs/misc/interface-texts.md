@@ -1,12 +1,14 @@
 # Interface texts and translations
 
 The texts of pfBlockerNG's pages move into one JSON file per language (issue #2767), so that other interfaces and translators can use
-them. The IP page (`pfblockerng_ip.php`) is the first page; the other pages still hold their texts in PHP.
+them. The pages are converted one after the other: a page that still calls `gettext()` for its texts is not converted yet.
 
 - `src/usr/local/pkg/pfblockerng/i18n/<locale>.json` maps each key to its text. `en.json` is the English that every other language falls
   back to.
 - The texts of the feeds catalog are separate: [feeds-catalog.md](feeds-catalog.md).
-- The names of the tabs, and texts that a function shared with other pages writes, are still in PHP.
+- The names of the tabs start with `tab.`. The page titles use them too. `pfb_display_top_tabs()`, `pfb_display_ip_tabs()` and
+  `pfb_display_dns_tabs()` print the rows that several pages show, so a tab is added in one place.
+- **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
 

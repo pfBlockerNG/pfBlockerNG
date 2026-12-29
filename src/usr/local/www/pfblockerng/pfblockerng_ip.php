@@ -323,7 +323,7 @@ if ($_POST) {
 	}
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('General'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.ip'), pfb_text('tab.general'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -332,30 +332,9 @@ if ($input_errors) {
 	print_input_errors($input_errors);
 }
 
-// Define default Alerts Tab href link (Top row)
-$get_req = pfb_alerts_default_page();
+pfb_display_top_tabs('ip');
 
-$tab_array	= array();
-$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-$tab_array[]	= array(gettext('IP'),		TRUE,	'/pfblockerng/pfblockerng_ip.php');
-$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
-$tab_array[]	= array(gettext('Reports'),	FALSE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[]	= array(gettext('Feeds'),	FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-$tab_array[]	= array(gettext('Diagnostics'),	FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array);
-display_top_tabs($tab_array, TRUE);
-
-$tab_array	= array();
-$tab_array[]	= array(gettext('General'),	TRUE,	'/pfblockerng/pfblockerng_ip.php');
-$tab_array[]	= array(gettext('IPv4'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv4');
-$tab_array[]	= array(gettext('IPv6'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv6');
-$tab_array[]	= array(gettext('GeoIP'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=geoip');
-$tab_array[]	= array(gettext('Reputation'),	FALSE,	'/pfblockerng/pfblockerng_reputation.php');
-$tab_array[]	= array(gettext('CrowdSec'),	FALSE,	'/pfblockerng/pfblockerng_crowdsec.php');
-display_top_tabs($tab_array, TRUE);
+pfb_display_ip_tabs('general');
 pfb_print_pending_changes_box();
 
 if (!$input_errors && isset($_REQUEST['savemsg'])) {

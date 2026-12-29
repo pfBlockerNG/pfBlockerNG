@@ -111,9 +111,9 @@ final class WizardTabGateTest extends TestCase
 		$general = php_strip_whitespace(self::WWW . '/pfblockerng_general.php');
 		$this->assertSame(1, preg_match('~if \(\$pfb_wizard && pfb_wizard_allowed\(\)\) \{ header\(\'Location: \' \. PFB_WIZARD_URL\);~', $general),
 			'General redirects to the wizard only when pfb_wizard_allowed()');
-		foreach (['pfblockerng_general.php', 'pfblockerng_dns_general.php'] as $page) {
+		foreach (['pfblockerng_general.php' => 'general', 'pfblockerng_dns_general.php' => 'dns'] as $page => $tab) {
 			$code = php_strip_whitespace(self::WWW . "/{$page}");
-			$this->assertSame(1, substr_count($code, 'pfb_wizard_add_tab($tab_array);'), "{$page} adds its Wizard tab through the gate");
+			$this->assertSame(1, substr_count($code, "pfb_display_top_tabs('{$tab}', TRUE);"), "{$page} adds its Wizard tab through the gate");
 		}
 	}
 }

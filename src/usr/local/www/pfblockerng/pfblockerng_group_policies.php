@@ -66,7 +66,7 @@ if ($act === 'policy' && $posted === NULL && $loaded !== '' && $entry === NULL) 
 	$act = '';
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('Group Policies'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_text('tab.group_policies'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', $act !== '' ? PFB_GROUP_POLICIES_PAGE : '@self');
 if ($act !== '') {
 	$pgtitle[] = $act === 'policy' ? gettext('Edit') : gettext('Baseline');
