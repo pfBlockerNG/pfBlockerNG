@@ -220,9 +220,9 @@ def test_dnsbl_tld_exclusion_accepts_idn_row(
 
     TLD Exclusion (``tld_wildcard_exclusion``, PFB_FILTER_HOSTNAME) used to reject
     any non-ASCII row outright -- bare ``is_hostname()``, no IDN branch -- while
-    the former TLD Blacklist (PFB_FILTER_TLD, issue #1723) already accepted a punycode-convertible Unicode row.
+    PFB_FILTER_DOMAIN (issue #1723) already accepted a punycode-convertible Unicode row.
     pfb_filter()'s PFB_FILTER_HOSTNAME case now converts a non-ASCII input to its punycode
-    candidate before ``is_hostname()`` runs, matching PFB_FILTER_TLD.
+    candidate before ``is_hostname()`` runs, matching PFB_FILTER_DOMAIN.
     """
     vm = smoke_vm
     idn_row = "bü" + helpers.unique_domain("pfbtldxidn")

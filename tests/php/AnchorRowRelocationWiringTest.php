@@ -14,10 +14,4 @@ final class AnchorRowRelocationWiringTest extends TestCase
 		$this->assertSame('<div id="endofpage"></div>', $layout['endofpage']);
 		$this->assertTrue($layout['outside_form']);
 	}
-
-	public function testUnknownPageCannotSilentlyProduceAnAnchor(): void
-	{
-		$this->expectException(InvalidArgumentException::class);
-		pfb_page_anchor_layout('unknown');
-	}
 }

@@ -1125,10 +1125,10 @@ function pfb_whitelist_groups(): array {
 	return array_diff(array_map(static fn(array $g): string => $g['aliasname'] ?? '', $groups), array_column(pfb_core_policy_clients_settings()['policyOnlyGroups'], 'group'));
 }
 
-/** The entry of a line of a Custom Source of domains, in lower case and as punycode: `<domain>^` of a list of Adblock rules as `.<domain>`. */
+/** The entry of a line of a Custom Source of domains, in lower case and as punycode: `<domain>^` of a list of Adblock rules as `.<domain>`, and one behind an address without that. */
 function pfb_custom_source_domain(string $line): string {
 	$entry = strtolower(trim(pfb_text_area_decode(base64_encode($line), TRUE, TRUE, TRUE)[0][0] ?? ''));
-	return preg_replace('/^(?:\|\|)?([^|^\/]+)\^$/D', '.$1', $entry);
+	return preg_replace(['/^[\da-f.:]*[.:][\da-f.:]*\s+/', '/\.$/D', '/^(?:\|\|)?([^|^\/]+)\^$/D'], ['', '', '.$1'], $entry);
 }
 
 /** @return array<string, string> what the user's Custom Sources on Permit allow in Baseline: each line by its entry, pfb_custom_source_domain() */
@@ -1178,11 +1178,11 @@ function pfb_whitelist_remove(string $domain, bool $below): array {
 	return array_values(array_unique($changed));
 }
 
-/** Whether the DNSBL feed $name blocks what is below a domain by itself, whatever Wildcard Blocking says: a Custom Source, or a list of TLDs. */
+/** Whether the DNSBL feed $name blocks what is below a domain by itself, whatever Wildcard Blocking says: a Custom Source. */
 function pfb_feed_blocks_below(string $name): bool {
 	foreach (pfb_shared_feeds_stored('feeds/dnsbl', 0) as $feed) {
 		if (is_array($feed) && ($feed['name'] ?? '') === $name) {
-			return isset($feed['text']) || ($feed['content'] ?? '') === 'tlds';
+			return isset($feed['text']);
 		}
 	}
 	return FALSE;
@@ -1236,7 +1236,7 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
 	}
 	$text = rtrim((string) base64_decode(config_get_path("{$feeds}/{$at}/text", '')), "\r\n");
 	if ($gtype === 'dnsbl' && pfb_custom_text_is_adblock($text)) {
-		$line = preg_replace('/^\.(\S+)/m', '$1^', $line);
+		$line = preg_replace('/^\.(\S+)/', '$1^', $line);
 	}
 	config_set_path("{$feeds}/{$at}/text", base64_encode(($text === '' ? '' : "{$text}\r\n") . "{$line}\r\n"));
 	return $sources[$at];

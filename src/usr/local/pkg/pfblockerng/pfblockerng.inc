@@ -1162,7 +1162,6 @@ $pfb['mime_types'] = array_flip(array(	'inode/x-empty',
 define('PFB_FILTER_HTML', 1);
 define('PFB_FILTER_WORD', 3);
 define('PFB_FILTER_WORD_DOT', 4);
-define('PFB_FILTER_TLD', 5);
 define('PFB_FILTER_DOMAIN', 6);
 define('PFB_FILTER_HOSTNAME', 7);
 define('PFB_FILTER_IPV4', 8);
@@ -1868,7 +1867,7 @@ function pfb_feed_local_dirs(): array {
  */
 function pfb_is_hostname(string $input): bool {
 	// Validate hostname. issue #1731: same punycode-candidate approach as
-	// PFB_FILTER_TLD -- a non-ASCII (IDN) hostname converts to its
+	// PFB_FILTER_DOMAIN -- a non-ASCII (IDN) hostname converts to its
 	// punycode candidate before is_hostname(); on success the ORIGINAL
 	// input is returned (the read path IDN-converts separately).
 	// issue #1807: run nontransitional UTS46 with CONTEXTJ checks so a
@@ -1982,20 +1981,6 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		case PFB_FILTER_WORD_DOT:
 			// Validate for '(letter, number, underscore, dash) dot (letter, number, underscore, dash)'
 			if (preg_match("/^[a-zA-Z0-9_\-]+\.{1}[a-zA-Z0-9_\-]+$/", $input)) {
-				$result = htmlspecialchars($input);
-			}
-			break;
-		case PFB_FILTER_TLD:
-			// Validate TLD. issue #1723: a non-ASCII (IDN) TLD is converted to its
-			// punycode candidate before the charset check; on success the ORIGINAL
-			// input is returned (the read path IDN-converts separately). issue #1812:
-			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
-			$candidate = $input;
-			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
-				$candidate = empty($candidate) ? FALSE : $candidate;
-			}
-			if (($candidate !== FALSE) && preg_match("/^[a-zA-Z0-9_\.\-]+$/", $candidate)) {
 				$result = htmlspecialchars($input);
 			}
 			break;
@@ -5297,7 +5282,7 @@ function pfb_core_table_read(array $fields, ?callable $interfaces = NULL): array
 		$tokens = match ($kind) {
 			'csv'   => preg_match('/^[a-zA-Z0-9,_-]+$/D', $text) === 1 ? explode(',', $text) : [],
 			'list'  => $arg[2] ? array_map('trim', explode(',', $text)) : explode(',', $text),
-			'text'  => array_filter(array_map($arg[2] ?? 'pfb_core_table_line_entry', ($arg[3] ?? 'pfb_core_table_text_lines')($text)), 'is_string'),
+			'text'  => array_filter(array_map($arg[2] ?? 'pfb_core_table_line_entry', pfb_core_table_text_lines($text)), 'is_string'),
 			default => [],
 		};
 		$values[$name] = match ($kind) {
@@ -5366,17 +5351,15 @@ function pfb_core_table_faults(mixed $value, array $fields, string $id): array {
 /**
  * The text area $stored64 (base64) with its entries changed to $wanted: every line whose entry stays is kept as it is, a line that holds
  * no entry (blank, comment, no valid one) is kept, a line whose entry went is dropped, and each new entry is appended as its own line.
- * $entryOf and $linesOf are the field's own reading of a line and of a text (the defaults are pfb_core_table_line_entry() and
- * pfb_core_table_text_lines()): a kept line is one the read gives an entry that stays.
+ * $entryOf is the field's own reading of a line (the default is pfb_core_table_line_entry()): a kept line is one the read gives an entry that stays.
  *
  * @param list<string> $wanted
  * @param callable(string): bool $valid
  * @param ?callable(string): ?string $entryOf
- * @param ?callable(string): list<string> $linesOf
  */
-function pfb_core_table_text_rewrite(string $stored64, array $wanted, callable $valid, ?callable $entryOf = NULL, ?callable $linesOf = NULL): string {
+function pfb_core_table_text_rewrite(string $stored64, array $wanted, callable $valid, ?callable $entryOf = NULL): string {
 	$kept = $present = [];
-	foreach (($linesOf ?? 'pfb_core_table_text_lines')($stored64) as $line) {
+	foreach (pfb_core_table_text_lines($stored64) as $line) {
 		$entry = ($entryOf ?? 'pfb_core_table_line_entry')($line);
 		if ($entry === NULL || !$valid($entry) || in_array($entry, $wanted, TRUE)) {
 			$kept[] = $line;
@@ -5431,7 +5414,7 @@ function pfb_core_table_merge(array $wanted, array $current, array $fields, arra
 			'enum', 'adapted' => $arg[$value],
 			'value'       => $value,
 			'csv', 'list' => implode(',', array_column($value, $arg[0])),
-			'text'        => pfb_core_table_text_rewrite(pfb_core_table_text($key), array_column($value, $arg[0]), $arg[1], $arg[2] ?? NULL, $arg[3] ?? NULL),
+			'text'        => pfb_core_table_text_rewrite(pfb_core_table_text($key), array_column($value, $arg[0]), $arg[1], $arg[2] ?? NULL),
 		};
 		[$alias, $bare] = explode('/', $key, 2);
 		if (isset($registry[$key])) {

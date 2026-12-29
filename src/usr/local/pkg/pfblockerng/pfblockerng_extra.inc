@@ -682,19 +682,6 @@ function pfb_category_script_help(string $listPrefix): array
 	];
 }
 
-/** Render the stable anchor/section layout of the log page. */
-function pfb_page_anchor_layout(string $page): array
-{
-	return match ($page) {
-		'log' => [
-			'legacy_rows' => [],
-			'endofpage' => '<div id="endofpage"></div>',
-			'outside_form' => TRUE,
-		],
-		default => throw new InvalidArgumentException("unknown anchor layout: {$page}"),
-	};
-}
-
 // Page-specific render seams.  Pages keep their request handling and markup here,
 // while these small callables let the same shipped wiring be exercised without loading
 // a full pfSense request off-appliance.
@@ -759,7 +746,7 @@ function pfb_geoip_js_asset_render(string $path = '/usr/local/www/pfblockerng/pf
 
 function pfb_log_anchor_layout_render(): array
 {
-	return pfb_page_anchor_layout('log');
+	return ['legacy_rows' => [], 'endofpage' => '<div id="endofpage"></div>', 'outside_form' => TRUE];
 }
 
 /** Read a PfbToggle from a raw stored value. */

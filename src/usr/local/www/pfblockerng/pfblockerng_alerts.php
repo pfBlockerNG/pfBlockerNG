@@ -232,41 +232,23 @@ if (!$alert_summary) {
 		}
 	}
 
-	$clists['dnsbl'] = pfb_own_lists('dnsbl', 'Deny');
-	foreach (array(4 => 'ipv4', 6 => 'ipv6', 'Permit' => 'dnsbl', 'Deny' => 'dnsbl') as $type => $gtype) {
-		$lists = $type === 'Deny' ? $clists['dnsbl'] : pfb_own_lists($gtype, $type === 'Permit' ? 'Permit' : 'Exempt');
-		if ($gtype !== 'dnsbl') {
-			$clists['ipexempt' . $type] = $lists;
-		}
-		$pfb_source_choices[$type] = array_replace(array_fill_keys($lists['options'], ''), pfb_custom_source_notes($gtype, $lists));
+	foreach (array(array('ipexempt4', 'ipv4', 'Exempt', '4'), array('ipexempt6', 'ipv6', 'Exempt', '6'), array('dnsblpermit', 'dnsbl', 'Permit', 'Permit'), array('dnsbl', 'dnsbl', 'Deny', 'Deny')) as [$type, $gtype, $use, $choice]) {
+		$clists[$type] = pfb_own_lists($gtype, $use);
+		$pfb_source_choices[$choice] = array_replace(array_fill_keys($clists[$type]['options'], ''), pfb_custom_source_notes($gtype, $clists[$type]));
 	}
 	$clists['dnsblwhitelist'] = array('data' => pfb_whitelisted());
 
-	foreach (array('tld_wildcard_exclusion' => 'dnsbl/tld_wildcard_exclusion') as $type => $field) {
+	$clists['tld_wildcard_exclusion'] = array('data' => array());
+	// issue #1782: $idn=TRUE, as its runtime consumer (pfblockerng.inc) decodes it: a Unicode key
+	// here would never match a $domain derived from a punycode log field.
+	foreach (pfb_text_area_decode(PfbConfig::read('dnsbl/tld_wildcard_exclusion'), TRUE, TRUE, TRUE) as $line) {
 
-		if (!isset($clists[$type]) || !is_array($clists[$type])) {
-			$clists[$type] = array();
-		}
-
-		$clists[$type]['base64']	= PfbConfig::read($field);
-		$clists[$type]['data']		= array();
-		if (isset($clists[$type]['base64']) && !empty($clists[$type]['base64'])) {
-			// issue #1782: $idn=TRUE -- 'tld_wildcard_exclusion' is decoded with
-			// $idn=TRUE by its runtime consumer (pfblockerng.inc); a Unicode key
-			// here would never match a $domain derived from a punycode log field.
-			$decoded = pfb_text_area_decode($clists[$type]['base64'], TRUE, TRUE, TRUE);
-			if (!empty($decoded)) {
-				foreach ($decoded as $line) {
-
-					// Create string (Domain and Comment if found)
-					if (isset($line[1])) {
-						$clists[$type]['data'][$line[0]] = "{$line[0]} {$line[1]}\r\n";
-					} else {
-						$line[0] = trim($line[0]);
-						$clists[$type]['data'][$line[0]] = "{$line[0]}\r\n";
-					}
-				}
-			}
+		// Create string (Domain and Comment if found)
+		if (isset($line[1])) {
+			$clists['tld_wildcard_exclusion']['data'][$line[0]] = "{$line[0]} {$line[1]}\r\n";
+		} else {
+			$line[0] = trim($line[0]);
+			$clists['tld_wildcard_exclusion']['data'][$line[0]] = "{$line[0]}\r\n";
 		}
 	}
 }
@@ -2058,7 +2040,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 			. "Whitelisted:&emsp;[ {$h_line} ]\n\n"
 			. "To remove this entry from every such Custom Source, press 'OK'";
 		$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
-			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token(pfb_alerts_whitelist_name(ltrim($entry, '.')))
+			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token(strrpos($entry, '.') === 0 ? $entry : pfb_alerts_whitelist_name(ltrim($entry, '.')))
 			. '" title="' . $s_txt . '"></i>';
 	}
 	elseif ($isTLD && pfb_row_blocked_below($fields)) {
@@ -5033,14 +5015,13 @@ events.push(function() {
 				return;
 			}
 			var blocktype = '';		// Types (DNSBL/TLD/DNSBL TLD)
-			var button_text = '', descr_type = '';	// Local: never inherit the previous dialog's values
+			var button_text = '';	// Local: never inherit the previous dialog's value
 
 			switch (DNSBLWT_Type) {
 				case 'add':
 					$('#table').val(arr[3]);	// Feed Name
 					var blocktype = arr[4];
 					button_text = 'Whitelist';
-					descr_type = 'dnsbl';
 					break;
 				case 'delete_domain':
 				case 'delete_domainwildcard':
@@ -5056,7 +5037,6 @@ events.push(function() {
 				case 'dnsbl_add':
 					button_text = 'Block';
 					blocktype = 'dnsbl';
-					descr_type = 'dns_reply';
 					break;
 				default:
 					return;
@@ -5092,7 +5072,7 @@ events.push(function() {
 				buttons['2. Exclude'] = function() {
 							$('#dnsbl_exclude').val('true');
 							$(this).dialog('close');
-							add_description(descr_type);
+							add_description('dnsbl');
 						};
 			}
 			buttons['Cancel'] = function() { $(this).dialog('close'); };
@@ -5122,37 +5102,32 @@ events.push(function() {
 			$('#table').val(arr[3]);
 
 			var permit_list = arr.splice(4);
-			if (permit_list) {
 
-				$('<div></Div>').appendTo('body')
-				.html('<div><h6>Do you want to Exempt the IP or Add it to a Permit Whitelist Alias?</h6></div>')
-				.dialog({
-					modal: true,
-					autoOpen: true,
-					resizable: false,
-					closeOnEscape: true,
-					width: 'auto',
-					title: 'Whitelist Description:',
-					position: { my: 'top', at: 'top' },
-					buttons: {
-						'1) Exempt': function () {
-								$(this).dialog('close');
-								select_source('exempt', '#exempt_list', source_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4]);
-						},
-						'2) Whitelist': function () {
-								$(this).dialog('close');
-								select_whitelist('ip', permit_list);
-						},
-						'Cancel': function (event, ui) {
+			$('<div></Div>').appendTo('body')
+			.html('<div><h6>Do you want to Exempt the IP or Add it to a Permit Whitelist Alias?</h6></div>')
+			.dialog({
+				modal: true,
+				autoOpen: true,
+				resizable: false,
+				closeOnEscape: true,
+				width: 'auto',
+				title: 'Whitelist Description:',
+				position: { my: 'top', at: 'top' },
+				buttons: {
+					'1) Exempt': function () {
 							$(this).dialog('close');
-						}
+							select_source('exempt', '#exempt_list', source_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4]);
+					},
+					'2) Whitelist': function () {
+							$(this).dialog('close');
+							select_whitelist('ip', permit_list);
+					},
+					'Cancel': function (event, ui) {
+						$(this).dialog('close');
 					}
-				}).css({'background-color': '#ffd700', 'color': '#000000'});
-				$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
-			}
-			else {
-				ip_exempt_list();
-			}
+				}
+			}).css({'background-color': '#ffd700', 'color': '#000000'});
+			$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 		}
 	});
 

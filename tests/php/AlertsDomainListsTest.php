@@ -261,6 +261,32 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertCount(2, $GLOBALS['pfb_test_write_config_calls'], 'nothing to store');
 	}
 
+	/** The trash of a row below a whole TLD that is allowed names it in a form that the page takes, which a single label is not. */
+	public function testTheTrashTakesAWholeTldOut(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "keep.example\r\n.lan # home", '']]]);
+		[$ids, $listed] = self::icons([2 => 'nas.lan', 5 => 'DNSBL', 7 => 'nas.lan']);
+		$this->assertTrue($listed);
+		$this->assertCount(1, $ids);
+		[$action, $name] = explode('|', $ids[0]);
+		$this->assertStringContainsString('User_DNSBL_Whitelist', $this->trash($name, $action));
+		$this->assertSame(['keep.example'], self::texts()['User_DNSBL_Whitelist']);
+		$this->assertStringContainsString('missing or invalid', $this->trash('lan', $action), 'a single label is still refused');
+	}
+
+	/** Core reads a name with a dot behind it, and one behind the address of a line of a hosts file: such an entry counts, and the trash takes it out. */
+	#[TestWith(['shop.example.com. # Bob'])]
+	#[TestWith(['0.0.0.0 shop.example.com'])]
+	#[TestWith(["127.0.0.1\tShop.example.com. # Bob"])]
+	#[TestWith(['::1 shop.example.com'])]
+	public function testAnEntryInAnotherFormThatCoreReadsCounts(string $line): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "{$line}\r\nkeep.example", '']]]);
+		$this->assertSame('shop.example.com', pfb_whitelist_entry('shop.example.com', pfb_whitelisted()));
+		$this->trash('shop.example.com', 'delete_domain');
+		$this->assertSame(['keep.example'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
 	/** `name^`, which "+" writes to a list of Adblock rules, is the name with its subdomains. */
 	public function testAListOfAdblockRulesIsReadAsItsFormatHasIt(): void
 	{
@@ -299,7 +325,6 @@ final class AlertsDomainListsTest extends TestCase
 	public static function ownBlocks(): array
 	{
 		return ['a list of TLDs that is typed' => [['Mine' => ['Mine' => ['Deny', 'co.uk', 'tlds']]], 'Mine', 'DNSBL_Mine'],
-			'a list of TLDs that is downloaded' => [['Mine' => ['Mine' => ['Deny', NULL, 'tlds']]], 'Mine', 'DNSBL_Mine'],
 			'domains with a dot before them' => [['Mine' => ['Mine' => ['Deny', '.shop.example', '']]], 'Mine', 'DNSBL_Mine'],
 			'a row of the former TLD Blacklist' => [[], 'DNSBL_TLD', 'DNSBL_TLD']];
 	}

@@ -12,23 +12,16 @@ declare(strict_types=1);
  * function). No production file is modified to make it testable.
  */
 
-/**
- * The 'tld_wildcard_exclusion' loop's
- * decode block (pfblockerng_alerts.php, inside the `foreach (array(...) as $key
- * => $type)` loop). Pre-seeds $clists[$type]['base64'] and evals the assignment +
- * if-block verbatim; $type/$clists never leak (function-local `eval()` scope).
- */
-function pfb_test_alerts_decode_suppression_list(string $type, string $base64): array
+/** What the page makes of the stored TLD Exclusion list $base64: its statements, evaluated verbatim. */
+function pfb_test_alerts_decode_exclusion_list(string $base64): array
 {
-	static $snippet = null;
-	if ($snippet === null) {
-		$snippet = pfb_test_alerts_extract_block(
-			"\t\t\$clists[\$type]['data']\t\t= array();\n\t\tif (isset(\$clists[\$type]['base64'])"
-		);
-	}
-	$clists = [$type => ['base64' => $base64]];
-	eval($snippet);
-	return $clists[$type]['data'] ?? [];
+	$prior = $GLOBALS['config'] ?? [];
+	$GLOBALS['config'] = [];
+	config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard_exclusion', $base64);
+	$clists = [];
+	eval(pfb_test_alerts_extract_block("\t\$clists['tld_wildcard_exclusion'] = array('data' => array());"));
+	$GLOBALS['config'] = $prior;
+	return $clists['tld_wildcard_exclusion']['data'];
 }
 
 /** Depth-match the enclosing brace block starting at $marker's position (same technique as RegexIniTransportTest::functionBody()). */
