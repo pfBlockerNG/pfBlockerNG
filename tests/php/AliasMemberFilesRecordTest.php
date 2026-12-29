@@ -6,13 +6,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A member counts as missing only when it had a member file in the last applied pass.
+ * A member whose file is gone counts as missing only when it had a member file in the last applied pass.
  *
  * The record of the last applied pass lists, beside each alias's member list, the members that had a member file. A
  * member that had one and has none now (a RAM-disk boot, a list not staged again) is missing, and the alias is kept as
  * it is. A member that had none (a Custom List that yields no addresses, a feed row whose download holds no addresses,
  * a member just added) is not missing: the alias is built from the files that exist, as before. With no record at all
- * (the first pass) no member is missing.
+ * (the first pass) a member whose file is absent is not missing. A file that is there but cannot be read is missing.
  */
 final class AliasMemberFilesRecordTest extends TestCase
 {
