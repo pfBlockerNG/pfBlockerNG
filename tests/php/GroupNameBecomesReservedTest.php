@@ -53,7 +53,7 @@ final class GroupNameBecomesReservedTest extends TestCase
 		config_set_path('installedpackages/pfblockerng/config/0/pfb_agg_types', 'Deny');
 		$groups = [self::group($stored, 'Deny_Outbound'), self::group('Watch', 'Deny_Outbound', '198.51.100.7')];
 
-		foreach (['the first Update', 'the next one'] as $pass) {
+		foreach (['the first Update' => 1, 'the next one' => 0] as $pass => $notices) {
 			$GLOBALS['pfb_test_file_notices'] = [];
 			$reloads = $this->updatePass(TRUE, ...$groups);
 
@@ -61,8 +61,10 @@ final class GroupNameBecomesReservedTest extends TestCase
 			$rules = array_column(config_get_path('filter/rule', []), 'descr');
 			$this->assertSame(['pfB_Watch_v4 auto rule'], $rules, "{$pass}: only the other group has a rule");
 			$this->assertFileDoesNotExist("{$GLOBALS['pfb']['denydir']}/{$becomes}_custom_v4.txt", $pass);
-			$this->assertCount(1, self::notices(), $pass);
-			$this->assertStringContainsString("{$shown} (pfblockernglistsv4)", self::notices()[0], $pass);
+			$this->assertCount($notices, self::notices(), $pass);
+			if ($notices === 1) {
+				$this->assertStringContainsString("{$shown} (pfblockernglistsv4)", self::notices()[0], $pass);
+			}
 			$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), $shown), "{$pass}: one line in the log");
 		}
 		$this->assertSame(0, $reloads, 'the next Update does not reload the filter');

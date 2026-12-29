@@ -81,7 +81,8 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 
 		$GLOBALS['pfb_test_file_notices'] = $GLOBALS['pfb_test_write_config_calls'] = [];
 		$this->assertSame(0, $this->updatePass(TRUE, ...$groups), 'the next Update does not reload the filter');
-		$this->assertCount(1, self::notices(), 'and reports it again');
+		$this->assertCount(0, self::notices(), 'and does not report it again');
+		$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), $name), 'and still logs it');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'and does not write the configuration');
 	}
 
@@ -104,6 +105,77 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Disabled'));
 
 		$this->assertSame([], self::notices());
+	}
+
+	/** Issue #6313: one notice, and again only when the reported set is gone or changed. */
+	public function testALeftOutGroupIsReportedOnceUntilSomethingChanges(): void
+	{
+		self::selected('');
+		$groups = [self::group('Deny_Aggregated', 'Deny_Both'), self::group('Watch', 'Deny_Outbound', '198.51.100.7')];
+		$record = "{$this->dir}/ip_group_left_out";
+
+		$this->updatePass(TRUE, ...$groups);
+		$this->assertCount(1, self::notices());
+		$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), 'Deny_Aggregated'), 'one line in the log');
+
+		// Dismissed, and nothing else changed: a reboot that keeps /var does not file it again. The log line does.
+		close_notice('pfBlockerNG IP Group');
+		$this->updatePass(TRUE, ...$groups);
+		$this->assertSame([], self::notices());
+		$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), 'Deny_Aggregated'), 'the log line stays');
+
+		// The record is gone, as it is when /var is a RAM disk: the next Update files it again.
+		$this->assertFileExists($record);
+		$this->assertTrue(unlink($record));
+		$this->updatePass(TRUE, ...$groups);
+		$this->assertCount(1, self::notices());
+	}
+
+	public function testTheNoticeReturnsWhenAnotherGroupIsLeftOut(): void
+	{
+		self::selected('');
+		$watch = self::group('Watch', 'Deny_Outbound', '198.51.100.7');
+		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Deny_Both'), $watch);
+		close_notice('pfBlockerNG IP Group');
+
+		$this->updatePass(TRUE, self::group('Deny_Aggregated', 'Deny_Both'), self::group('Permit_Aggregated', 'Permit_Outbound'), $watch);
+
+		$this->assertCount(1, self::notices());
+		$this->assertStringContainsString('Deny_Aggregated (pfblockernglistsv4)', self::notices()[0]);
+		$this->assertStringContainsString('Permit_Aggregated (pfblockernglistsv4)', self::notices()[0]);
+	}
+
+	public function testTheNoticeReturnsWhenTheReasonChanges(): void
+	{
+		$group = self::group('Deny_Aggregated', 'Permit_Outbound');
+		$watch = self::group('Watch', 'Deny_Outbound', '198.51.100.7');
+		self::selected('Deny');
+		$this->updatePass(TRUE, $group, $watch);
+		$this->assertCount(1, self::notices(), 'left out while the named aggregate is selected');
+		close_notice('pfBlockerNG IP Group');
+
+		self::selected('');
+		$this->updatePass(TRUE, $group, $watch);
+		$this->assertCount(1, self::notices(), 'the same group is left out for another reason');
+		$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), 'Deny_Aggregated'));
+	}
+
+	public function testTheNoticeReturnsAfterTheGroupWasInUse(): void
+	{
+		$group = self::group('Deny_Aggregated', 'Deny_Both');
+		$watch = self::group('Watch', 'Deny_Outbound', '198.51.100.7');
+		self::selected('');
+		$this->updatePass(TRUE, $group, $watch);
+		$this->assertCount(1, self::notices());
+		close_notice('pfBlockerNG IP Group');
+
+		self::selected('Deny');
+		$this->updatePass(TRUE, $group, $watch);
+		$this->assertSame([], self::notices(), 'it is in use, so nothing is reported');
+
+		self::selected('');
+		$this->updatePass(TRUE, $group, $watch);
+		$this->assertCount(1, self::notices(), 'left out again after it was in use');
 	}
 
 	/** @return array<string, array{string, string, string, string}> name, List Action, selected aggregates, folder of its list */
@@ -158,7 +230,8 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 
 		$GLOBALS['pfb_test_file_notices'] = $GLOBALS['pfb_test_write_config_calls'] = [];
 		$this->assertSame(0, $this->updatePass(TRUE, ...$groups));
-		$this->assertCount(1, self::notices());
+		$this->assertCount(0, self::notices());
+		$this->assertSame(1, substr_count((string) file_get_contents($GLOBALS['pfb']['log']), 'Permit_Aggregated'), 'the log line stays');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
