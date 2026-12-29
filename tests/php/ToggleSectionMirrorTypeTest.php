@@ -23,7 +23,6 @@ final class ToggleSectionMirrorTypeTest extends TestCase
 	/** Runtime mirror => registered DNSBL key. */
 	private const SECTION_MIRRORS = [
 		'dnsbl_top1m'     => 'top1m_enable',
-		'dnsbl_regex'     => 'pfb_regex',
 		'dnsbl_regex_cap' => 'pfb_regex_cap',
 		'dnsbl_cname'     => 'pfb_cname',
 		'dnsbl_tld_allow' => 'tld_allow',

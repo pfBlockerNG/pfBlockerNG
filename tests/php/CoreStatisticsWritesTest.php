@@ -48,7 +48,6 @@ final class CoreStatisticsWritesTest extends TestCase
 			'dnsbl' => PfbToggle::On,
 			'dnsbl_idn' => PfbIdnMode::Off,
 			'dnsbl_tld_allow' => PfbToggle::Off,
-			'dnsbl_regex' => PfbToggle::Off,
 		]);
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			unset($params['requestId']);
