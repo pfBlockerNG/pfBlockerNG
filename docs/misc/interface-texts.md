@@ -40,6 +40,8 @@ text is shown itself.
    lists and line breaks.
 4. Use the key as a string literal in the call, so that the test finds it.
 5. Leave in PHP what is no wording but a value, such as the suffix `auto rule` that pfBlockerNG puts on its rules.
+6. When a page has all its texts in `en.json`, add it to `CONVERTED` in `tests/php/InterfaceTextsTest.php`. The test then refuses the usual
+   texts written in that page. It does not see the functions the page calls.
 
 `tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
 an unsorted `en.json`, and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.

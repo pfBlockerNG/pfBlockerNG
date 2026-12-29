@@ -191,7 +191,7 @@ final class PfbDiagExport
 			(string) @file_get_contents($file));
 		$config = new DOMDocument();
 		if ($text === '' || !@$config->loadXML($text, LIBXML_NONET | LIBXML_PARSEHUGE)) {
-			throw new RuntimeException(pfb_text('diagnostics.export.error.unreadable'));
+			throw new RuntimeException('config.xml cannot be read');
 		}
 		$xpath = new DOMXPath($config);
 		$this->domain = strtolower(trim((string) $xpath->evaluate('string(/*/system/domain)')));

@@ -1308,8 +1308,8 @@ function pfb_custom_source_remove(string $gtype, int $row, array $entries, strin
 /** The choices of the DNSBL Category page. @return array<string, array<string, string>> */
 function pfb_category_choices(): array {
 	return ['blacklist_enable' => ['Disable' => pfb_text('common.disable'), 'Enable' => pfb_text('common.enable')],
-		'blacklist_lang' => ['EN' => pfb_text('category.language.english'), 'DE' => pfb_text('category.language.german'), 'FR' => pfb_text('category.language.french'), 'IT' => pfb_text('category.language.italian'),
-			'NL' => pfb_text('category.language.dutch'), 'PT' => pfb_text('category.language.portuguese'), 'ES' => pfb_text('category.language.spanish'), 'RU' => pfb_text('category.language.russian')],
+		'blacklist_lang' => ['EN' => pfb_text('common.language.english'), 'DE' => pfb_text('common.language.german'), 'FR' => pfb_text('common.language.french'), 'IT' => pfb_text('common.language.italian'),
+			'NL' => pfb_text('common.language.dutch'), 'PT' => pfb_text('common.language.portuguese'), 'ES' => pfb_text('common.language.spanish'), 'RU' => pfb_text('common.language.russian')],
 		'blacklist_freq' => pfb_feed_frequencies(FALSE)];
 }
 
