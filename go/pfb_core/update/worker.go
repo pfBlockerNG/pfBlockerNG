@@ -59,8 +59,21 @@ func init() {
 	}
 }
 
-// operationFile refuses symlinks, devices, FIFOs and shared/foreign files before any IO.
-func operationFile(path string, flags int) (*os.File, error) {
+// errReplaced is a file that lost its name while it was opened: another took its place.
+var errReplaced = errors.New("the file was replaced while it was opened")
+
+// operationFile refuses symlinks, devices, FIFOs and shared/foreign files before any IO. A file replaced meanwhile, as
+// a worker does with its status, is opened again.
+func operationFile(path string, flags int) (f *os.File, err error) {
+	for range 100 { // rather than without end
+		if f, err = openOperationFile(path, flags); !errors.Is(err, errReplaced) {
+			break
+		}
+	}
+	return f, err
+}
+
+func openOperationFile(path string, flags int) (*os.File, error) {
 	fd, err := syscall.Open(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
 		return nil, err
@@ -69,8 +82,10 @@ func operationFile(path string, flags int) (*os.File, error) {
 	info, err := f.Stat()
 	if err == nil {
 		st, ok := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 {
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || st.Uid != uint32(os.Geteuid()) || st.Nlink > 1 {
 			err = fmt.Errorf("%s is not a private owned regular file", path)
+		} else if st.Nlink == 0 {
+			err = fmt.Errorf("%s: %w", path, errReplaced)
 		}
 	}
 	if err != nil {
