@@ -6198,9 +6198,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 				// Skip any Alias that are 'enabled' but Lists/customlists are not defined.
 				if (empty($list['row'][0]['url']) && empty($list['custom'])) {
-					if (!pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']))) {
-						$pfb['filter_configure'] = TRUE;	// it goes with the rule, and nothing else may ask for the reload
-					}
+					pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']));
 					continue;
 				}
 				if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $list)) {
@@ -6516,6 +6514,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// issue #5413: pfSense leaves a rule out of the loaded ruleset while the alias it names is missing, and a user's
 		// rule over an alias that is back is no pfB rule change.
 		if (array_diff(array_column($pfb_aliases_expected, 'name'), array_column($pfb_aliases_current, 'name')) !== []) {
+			$pfb['filter_configure'] = TRUE;
+		}
+		// issue #5727: a table that stayed because a loaded rule blocks with it goes with that rule, once its alias is gone.
+		$pfb_aliases_gone = array_diff(array_column($pfb_aliases_current, 'name'), array_column($pfb_aliases_expected, 'name'));
+		if ($pfb_aliases_gone !== [] && array_intersect($pfb_aliases_gone, array_keys(pfb_loaded_block_tables($pfb['pfctl']) ?? [])) !== []) {
 			$pfb['filter_configure'] = TRUE;
 		}
 	}

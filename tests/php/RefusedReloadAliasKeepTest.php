@@ -935,6 +935,41 @@ final class RefusedReloadAliasKeepTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/kernel/pfB_Mine_v4");
 	}
 
+	/** The group stays configured without a source. Only the Update that drops its alias asks for a reload. */
+	public function testAnEmptiedListAsksForAReloadOnceWhilePfRefuses(): void
+	{
+		$this->setLimit(1000);
+		$rows = ['Mine' => "198.51.100.40\n", 'Watch' => "198.51.100.41\n"];
+		$this->update($rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->rules("block drop in quick on vtnet0 inet from <pfB_Mine_v4:1> to any label \"USER_RULE: mine\"\n");
+		foreach (glob("{$this->dir}/deny/Mine*") ?: [] as $file) {
+			unlink($file);
+		}
+		$this->refuseReload();
+
+		$this->begin('alias-emptied');
+		$this->update(['Mine' => ''] + $rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->assertStringContainsString('reload-REFUSED', $this->steps());
+		$this->assertFileExists("{$this->dir}/kernel/pfB_Mine_v4");
+
+		$this->begin('next');
+		$this->update(['Mine' => ''] + $rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->assertStringNotContainsString('reload-begin', $this->steps());
+		$this->assertFileExists("{$this->dir}/kernel/pfB_Mine_v4", 'the loaded rule still blocks with it');
+	}
+
+	public function testAnEmptyGroupAsksForNoReloadWhilePfCannotBeRead(): void
+	{
+		$this->setLimit(1000);
+		$rows = ['Mine' => '', 'Watch' => "198.51.100.41\n"];
+		$this->update($rows);
+		file_put_contents("{$this->dir}/pf-unreadable", "1\n");
+
+		$this->begin('unreadable');
+		$this->update($rows);
+		$this->assertStringNotContainsString('reload-begin', $this->steps());
+	}
+
 	public function testAnAggregateThatIsSwitchedOffIsReloadedAway(): void
 	{
 		$name = 'pfB_Deny_Aggregated_v4';
@@ -943,6 +978,10 @@ final class RefusedReloadAliasKeepTest extends TestCase
 		$this->update($rows);
 		file_put_contents("{$GLOBALS['pfb']['aliasdir']}/{$name}.txt", "198.51.100.10\n");
 		$this->plant($name, "198.51.100.10\n");
+		$aliases   = config_get_path('aliases/alias', []);
+		$aliases[] = ['name' => $name, 'type' => 'urltable', 'url' => "https://127.0.0.1/pfblockerng/pfblockerng.php?pfb={$name}",
+			'updatefreq' => '32', 'address' => '', 'descr' => 'pfBlockerNG Deny Aggregated Alias [ v4 ]', 'detail' => 'DO NOT EDIT THIS ALIAS'];
+		config_set_path('aliases/alias', $aliases);
 		$this->rules("block drop in quick on vtnet0 inet from <{$name}:1> to any label \"USER_RULE: mine\"\n");
 
 		$this->begin('aggregate-off');
