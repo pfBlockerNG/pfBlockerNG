@@ -9,9 +9,11 @@ A filter reload and a reboot load the table from its alias file; an Update build
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 
 import pytest
+import requests
 
 from .. import helpers
 from .test_alerts import _post_action
@@ -57,6 +59,20 @@ def ip_group(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.IpCase]:
         assert result.returncode == 0 and "OK" in result.stdout, result.stderr or result.stdout
 
 
+def _log_in_again(webui: WebUI) -> None:
+    """pfSense Plus drops the web session at a reboot, and the tests after this one share it."""
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            if looks_like_login_page(webui.get("/index.php").text):
+                webui.login()
+            return
+        except requests.RequestException:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(3)
+
+
 def _assert_table(vm: helpers.SmokeVM, alias: str, after: str) -> None:
     matched, raw = helpers.pfctl_table_test_raw(vm, alias, SUPP_IP)
     assert not matched, f"after {after}, the table blocks the suppressed host again: {raw}"
@@ -83,4 +99,5 @@ def test_a_suppressed_host_stays_out_through_filter_reloads_an_update_and_a_rebo
     _assert_table(vm, ip_group.alias, "a filter reload after that Update")
 
     helpers.reboot_vm(vm)
+    _log_in_again(webui)
     _assert_table(vm, ip_group.alias, "a reboot")
