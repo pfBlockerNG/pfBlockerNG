@@ -135,6 +135,8 @@ $got = save([], ['blacklist_login_username' => 'new', 'blacklist_login_password'
 same([[MISMATCH, AGAIN], 'new', ''], [$got['errors'], $got['shown']['blacklist_login_username'] ?? NULL, $got['shown']['blacklist_login_password'] ?? NULL], 'a refused first login shows the typed user name');
 $got = save(['user', 'old'], ['blacklist_login' => NULL, 'blacklist_login_username' => "SEC\tRET"]);
 same([], $got['shown']['blacklist_login'], 'a refused save shows that every category was cleared');
+$got = save(['user', ''], ['blacklist_login_username' => "SEC\tRET"] + both(''));
+same(1, count($got['errors']), 'an empty password that stays empty needs no reminder');
 
 if ($failures > 0) {
 	echo "{$failures} FAILURE(S)\n";
