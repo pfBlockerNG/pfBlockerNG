@@ -80,7 +80,7 @@ func holeStore(t *testing.T) *resources.Store {
 func newHoles(t *testing.T, store *resources.Store, gate *update.Gate, tables *fakeTables, dir string) (*ipHoles, *ledger) {
 	t.Helper()
 	h := newIPHoles(store, filepath.Join(dir, "ip-unlocks.pending"), t.Logf)
-	h.job = tables.job
+	h.job, h.answerWait = tables.job, watchdog // a Set is answered once its round ends, however slow the runner
 	l := newLedger(store, gate, map[string]func(tempAction) error{ipUnlockKind: h.undo}, t.Logf)
 	h.temp = l
 	ctx, cancel := context.WithCancel(context.Background())
