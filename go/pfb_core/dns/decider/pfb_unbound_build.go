@@ -279,7 +279,7 @@ type buildConfig struct {
 	pslFeedPrivatePolicy string
 	pslFeedIcannPolicy   string
 	tldWildcardExclusion []string
-	userUnlock           []string
+	userUnlock           []string // only tests fill it
 	regexCap             bool
 	builtinLogFlag       string
 }

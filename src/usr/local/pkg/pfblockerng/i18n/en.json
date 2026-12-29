@@ -275,7 +275,7 @@
 	"diagnostics.simulator.set.unknown": "unknown, because {reason}",
 	"diagnostics.simulator.set.unlocked": "temporarily unlocked until {until}",
 	"diagnostics.simulator.solution.allow_client": "Allow {client} in the Resolver's access lists.",
-	"diagnostics.simulator.solution.allow_domain": "Add {domain} to a Custom Source on Permit in a DNSBL group that {policy} uses. Applies on the next Update.",
+	"diagnostics.simulator.solution.allow_domain": "Add {domain} to a Custom Source on Permit in a DNSBL group that {policy} uses. If Baseline uses the group too, this permits the domain for other clients too. Applies on the next Update.",
 	"diagnostics.simulator.solution.allow_domain.baseline": "Add {domain} to a Custom Source on Permit in a DNSBL group. Applies on the next Update.",
 	"diagnostics.simulator.solution.end_crowdsec_decision": "Delete CrowdSec's decision for {entry}.",
 	"diagnostics.simulator.solution.end_lock": "End the temporary lock of {domain}.",

@@ -284,6 +284,12 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 	return errs
 }
 
+// regexPattern is a regular expression without its description, which follows a #.
+func regexPattern(line string) string {
+	pattern, _ := regexrules.SplitRegexLine(line)
+	return strings.TrimSpace(pattern)
+}
+
 // typedRegexRefusal is why the decider does not serve a line of a text, with or without the 200-character limit, or nil.
 func typedRegexRefusal(l customsource.Line, capped bool) *reason.Reason {
 	pattern := regexPattern(l.Value)

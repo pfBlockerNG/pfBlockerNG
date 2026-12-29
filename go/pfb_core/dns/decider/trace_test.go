@@ -126,6 +126,17 @@ func TestATraceSaysWhatEachLayerDecidesAndEndsInTheClientsAnswer(t *testing.T) {
 	}
 }
 
+// Scenario (#6162): a policy turns TOP1M off beside another feature; the trace of Baseline names both, and the policy that did it.
+func TestATraceNamesTOP1MAmongTheFeaturesThatAreOff(t *testing.T) {
+	b := baseline("popular.example")
+	b.set.Feeds[0].Top1m, b.set.Top1mEnabled, b.set.Top1m, b.set.SafeSearch = true, true, []string{"popular.example"}, search
+	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.Off = FeatureTop1m | FeatureSafeSearch }))
+	got := said(tracesIn(t, b.open(t), kid, "popular.example", RR_TYPE_A, upstream(t), func(_ []byte, a netip.Addr) []string { return b.of[a.String()] }))
+	if want := "[safeSearch off by p.kid][top1m off by p.kid]"; !strings.Contains(got, want) {
+		t.Errorf("the trace says %s, want it to hold %s", got, want)
+	}
+}
+
 // Scenario (#4299): traces leave no row, counter, verdict, slow-regex warning or IDN alert behind, where queries leave each of them; and
 // a verdict that is in the decision cache is not taken for the trace's.
 func TestTracesLeaveNothingBehind(t *testing.T) {

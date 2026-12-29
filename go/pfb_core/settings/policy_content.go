@@ -3,9 +3,7 @@ package settings
 import (
 	"fmt"
 	"slices"
-	"strings"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
@@ -94,12 +92,6 @@ func checkPoliciesDecide(before, after map[string]map[string]any) []FieldError {
 		}
 	}
 	return errs
-}
-
-// regexPattern is a regular expression without its description, which follows a #.
-func regexPattern(line string) string {
-	pattern, _ := regexrules.SplitRegexLine(line)
-	return strings.TrimSpace(pattern)
 }
 
 // DNSBLGroups are the DNSBL groups that are on, as a Group Policy names them.

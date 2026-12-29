@@ -755,7 +755,7 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 	}
 }
 
-// The statistics count a block under the group's owner and origin: a policy's own Deny, of a name alone or of a whole domain, has those of its Custom Source's.
+// A Deny of a policy, of a name alone or of a whole domain, is counted under the group of its Custom Source.
 func TestADenyOfAPolicyIsCountedUnderItsGroup(t *testing.T) {
 	b := baseline().with(kid, layer("p.kid", nil, func(l *Layer) { l.denies("bad.example", ".worse.example") }))
 	m := b.open(t).module

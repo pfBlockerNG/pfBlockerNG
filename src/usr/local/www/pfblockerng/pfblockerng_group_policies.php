@@ -245,7 +245,8 @@ $section = new Form_Section('DNSBL Groups');
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
-	->setHelp('The policy decides by these groups. A group must be enabled to be added. To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.');
+	->setHelp('The policy decides by these groups. A group must be enabled to be added. To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.'
+		. ' Baseline uses every enabled group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, select it under <strong>' . PFB_POLICY_LABELS['policyOnlyGroups'] . '</strong> in <a href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline">Baseline</a>.');
 $form->add($section);
 
 $section = new Form_Section('Features');

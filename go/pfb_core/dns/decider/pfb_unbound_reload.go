@@ -147,10 +147,7 @@ func composeSnapshot(build *buildResult) *snapshot {
 	next.dataDB, next.zoneDB, next.feedGroupIndexDB, next.whiteDB = build.dataDB, build.zoneDB, build.feedGroupIndexDB, build.whiteDB
 	next.pslRules, next.builtinLogFlag, next.rejects = build.pslRules, build.builtinLogFlag, build.rejects
 	next.top1m, next.top1mSpared = build.top1m, build.top1mSpared
-	regexDBUpdate(next.regexDB, build.regexDB)
-	regexDBUpdate(next.allowRegexDB, build.allowRegexDB)
-	regexDBUpdate(next.userRegexDB, build.userRegexDB)
-	regexDBUpdate(next.userAllowRegexDB, build.userAllowRegexDB)
+	next.regexDB, next.allowRegexDB, next.userRegexDB, next.userAllowRegexDB = build.regexDB, build.allowRegexDB, build.userRegexDB, build.userAllowRegexDB
 	next.importantRules = build.importantRules || next.userRegexDB.len() > 0
 	return next
 }

@@ -301,9 +301,13 @@ function pfb_policy_list_parse(string $list, string $text): array {
 	[$key, [$key => [, , $valid]]] = pfb_core_policy_content_fields()[$list][2];
 	$values = $errors = [];
 	foreach (pfb_policy_lines($text) as $n => $line) {
-		$value = strtolower($list === 'noAaaaList' ? (str_contains($line, '#') ? '' : pfb_core_noaaaa_entry($line) ?? '')
-			: pfb_idn_to_ascii_wildcard(trim($line, '.')));
-		$name = $list === 'noAaaaList' || preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
+		if ($list === 'noAaaaList') {
+			$value = str_contains($line, '#') ? '' : strtolower(pfb_core_noaaaa_entry($line) ?? '');
+			$name = TRUE;
+		} else {
+			$value = strtolower(pfb_idn_to_ascii_wildcard(trim($line, '.')));
+			$name = preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
+		}
 		if (!$name || !$valid($value)) {
 			$errors[] = sprintf(gettext('%1$s, line %2$d, "%3$s": not a valid entry. Enter one per line, without comments.'), PFB_POLICY_LABELS[$list], $n, $line);
 		} else {

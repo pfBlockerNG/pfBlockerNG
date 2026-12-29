@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -80,5 +81,19 @@ func TestADNSBLGroupForPoliciesOnlyIsThere(t *testing.T) {
 	stores(t, st, st.values)
 	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"replyLogging": false}}`)); err != nil {
 		t.Errorf("a save beside a name that was gone already = %v", err)
+	}
+}
+
+// Scenario (#6162): an alias that Zero Trust never denies is enough for a policy to decide something.
+func TestAPolicyWithOnlyAZeroTrustExemptionIsAccepted(t *testing.T) {
+	st, _ := initialized(t)
+	const policy = `{"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}],
+		"policies": [{"id": "p", "name": "Kids", "userGroups": [{"group": "g"}], "ztaExempt": "%s"}]}}`
+	_, err := st.Save(t.Context(), changes(t, fmt.Sprintf(policy, "")))
+	if errs := validationErr(t, "Save", err); len(errs) != 1 || errs[0].Code != "policy_decides_nothing" {
+		t.Errorf("a policy with nothing answers %v, want policy_decides_nothing", errs)
+	}
+	if _, err := st.Save(t.Context(), changes(t, fmt.Sprintf(policy, "Printers"))); err != nil {
+		t.Errorf("a policy with only ztaExempt: %v", err)
 	}
 }

@@ -910,7 +910,7 @@ final class PfbSimulatorTest extends TestCase
 	public function testAllowingADomainSaysWhere(): void
 	{
 		$text = static fn(string $policy): array => pfb_simulator_solution(['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => $policy, 'domain' => 'ads.example'], 'guardrails' => []]);
-		$this->assertSame('Add ads.example to a Custom Source on Permit in a DNSBL group that p.kids uses. Applies on the next Update.', $text('p.kids')['text']);
+		$this->assertSame('Add ads.example to a Custom Source on Permit in a DNSBL group that p.kids uses. If Baseline uses the group too, this permits the domain for other clients too. Applies on the next Update.', $text('p.kids')['text']);
 		$this->assertSame('DNSBL Groups', $text('p.kids')['page']);
 		$this->assertSame('Add ads.example to a Custom Source on Permit in a DNSBL group. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
 	}
