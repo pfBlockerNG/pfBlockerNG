@@ -14533,6 +14533,52 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 }
 
 
+// issue #5727: pfB tables a loaded block rule names, from one `pfctl -sr`. NULL when pfctl fails.
+// `<pfB_X_v4:12>` counts. A table behind `!`, or only past ` label "` (pfb_filterrules() cuts there), does not.
+// Pass and match rules do not. A table a block rule and a pass rule both name does.
+function pfb_loaded_block_tables(string $pfctl_bin): ?array {
+	$out = [];
+	$rc  = 0;
+	exec(escapeshellarg($pfctl_bin) . ' -sr 2>/dev/null', $out, $rc);
+	if ($rc !== 0) {
+		return NULL;
+	}
+	$tables = [];
+	foreach ($out as $line) {
+		$line = preg_replace('/^@\d+\([^)]*\)\s+/', '', $line);
+		if (!is_string($line) || preg_match('/^block(?:\s|$)/', $line) !== 1) {
+			continue;
+		}
+		$cut = strstr($line, ' label "', TRUE);
+		if ($cut !== FALSE) {
+			$line = $cut;
+		}
+		if (preg_match_all('/(!\s*)?<(pfB_[A-Za-z0-9_]+)(?::[0-9]+)?>/', $line, $found, PREG_SET_ORDER) < 1) {
+			continue;
+		}
+		foreach ($found as $one) {
+			if (($one[1] ?? '') !== '') {
+				continue;
+			}
+			$tables[$one[2]] = TRUE;
+		}
+	}
+	return $tables;
+}
+
+
+// issue #5727: remove a pfB table, unless the rules pf has loaded still block with it: a filter reload that pf refused leaves
+// its earlier rules in use. $blocking is pfb_loaded_block_tables(); no table goes while pf cannot be read (NULL). Pass and
+// match tables let less through without their entries. TRUE when the table was removed.
+function pfb_ip_table_remove(string $table, ?array $blocking): bool {
+	if ($blocking !== NULL && !isset($blocking[$table])) {
+		pfb_pfctl_table_op($table, 'kill');
+		return TRUE;
+	}
+	return FALSE;
+}
+
+
 // ADR-61: tick-driven reconciliation for one stuck (ip,$item,apply) ledger entry --
 // re-apply against the aliasdir mirror already persisted by the last normal pass
 // (no re-download/parse/dedup). Mirrors pfb_apply_alias_delta()'s force_replace
@@ -14545,7 +14591,7 @@ function pfb_ip_apply_retry(string $item): void {
 	if (is_file($mirror)) {
 		pfb_pfctl_table_op($item, 'replace', '-f ' . escapeshellarg($mirror));
 	} else {
-		pfb_pfctl_table_op($item, 'kill');
+		pfb_ip_table_remove($item, pfb_loaded_block_tables($pfb['pfctl']));	// a table that stays keeps this entry open
 	}
 }
 
@@ -15027,7 +15073,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 					unlink_if_exists("{$aggout}.tmp");
 					unlink_if_exists("{$consumer}.tmp");
 					// Kill the pf table only when we had built this aggregate before.
-					pfb_pfctl_table_op($aliasname, 'kill');
+					pfb_ip_table_remove($aliasname, pfb_loaded_block_tables($pfb['pfctl']));
 				}
 				continue;
 			}
