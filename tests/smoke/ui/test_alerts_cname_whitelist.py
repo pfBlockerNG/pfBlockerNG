@@ -180,7 +180,7 @@ def test_alerts_whitelist_adds_a_new_cname_target_of_a_whitelisted_domain(
         assert [line for line in lines if line] == [*stored, f"{target} # CNAME for ({domain})"], (
             f"an entry already listed was written again; whitelist has {lines!r}"
         )
-        assert f"Added to the DNSBL Whitelist: [ {target} ]" in page, "the page does not name the added target"
+        assert f"Whitelisted: [ {target} ]" in page, "the page does not name the added target"
         assert f"Already whitelisted: [ {domain} ]" in page, "the page does not say the domain was already listed"
     finally:
         try:
@@ -258,7 +258,7 @@ def test_alerts_whitelist_adds_a_non_ascii_cname_target_in_punycode(
         lines = _whitelist_lines(vm)
         assert f"{punycode} # CNAME for ({domain})" in lines, f"the target is not stored in punycode: {lines!r}"
         assert not [line for line in lines if "\\" in line], f"escaped text reached the whitelist: {lines!r}"
-        assert f"Added to the DNSBL Whitelist: [ {domain} | {punycode} ]" in page, "the page does not name the target"
+        assert f"Whitelisted: [ {domain} | {punycode} ]" in page, "the page does not name the target"
     finally:
         try:
             helpers.config_set(vm, CFG_WHITELIST, whitelist_before)

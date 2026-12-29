@@ -650,9 +650,12 @@ const PFB_USER_LISTS = [
 	'User_Regex_Blacklist'   => ['gtype' => 'dnsbl', 'section' => 'dnsbl', 'keys' => ['pfb_regex_list'], 'switch' => ['pfb_regex'], 'absent' => '', 'use' => 'Deny', 'content' => 'regex'],
 ];
 
-/** The place among the entries of $group of the Custom Source that is the list $name of PFB_USER_LISTS there, each maybe with a number behind its name; NULL when the group is not that of the list. */
+/** The domains that the user blocks from the Alerts page: no list of an earlier version, so nothing converts it. */
+const PFB_USER_BLOCKS = ['User_DNSBL_Blacklist' => ['gtype' => 'dnsbl', 'use' => 'Deny']];
+
+/** The place among the entries of $group of the Custom Source that is the list $name of PFB_USER_LISTS or PFB_USER_BLOCKS there, each maybe with a number behind its name; NULL when the group is not that of the list. */
 function pfb_user_list_entry(mixed $group, array $feeds, string $name): ?int {
-	$list = PFB_USER_LISTS[$name];
+	$list = (PFB_USER_LISTS + PFB_USER_BLOCKS)[$name];
 	$named = static fn(mixed $of): bool => is_string($of) && preg_match("/^{$name}(_\d+)?$/D", $of) === 1;
 	if (!is_array($group) || !$named($group['aliasname'] ?? NULL) || !is_array($group['item'] ?? NULL) || $list['use'] === 'Exempt' && ($group['action'] ?? NULL) !== 'Exempt') {
 		return NULL;
@@ -761,7 +764,7 @@ function pfb_tld_former_line(string $line): bool {
  * @return array{feeds: list<mixed>, groups: list<mixed>, name: string, id: string}
  */
 function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, array $groups, array $pairs): array {
-	$list = PFB_USER_LISTS[$name];
+	$list = (PFB_USER_LISTS + PFB_USER_BLOCKS)[$name];
 	$free = $name;
 	for ($n = 2; !in_array(TRUE, $own = array_map(static fn(mixed $g): bool => pfb_user_list_entry($g, $feeds, $name) !== NULL && $g['aliasname'] === $free, $groups), TRUE)
 		&& in_array($free, [...array_column($feeds, 'name'), ...array_column($groups, 'aliasname')], TRUE); $n++) {

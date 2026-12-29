@@ -493,7 +493,7 @@ SH
 	/** @return array<string, mixed> what the page collects of the Exempt groups */
 	private static function exemptLists(): array
 	{
-		return ['ipexempt4' => pfb_exempt_lists('ipv4'), 'ipexempt6' => pfb_exempt_lists('ipv6')];
+		return ['ipexempt4' => pfb_own_lists('ipv4', 'Exempt'), 'ipexempt6' => pfb_own_lists('ipv6', 'Exempt')];
 	}
 
 	/** @return array<string, string> the stored text of each Custom Source of $gtype */
@@ -559,7 +559,7 @@ SH
 	/** The page asks only when several Exempt Custom Sources fit, the one that is missing included. */
 	public function testThePageAsksWhichSourceWhenSeveralFit(): void
 	{
-		$options = static fn(): array => pfb_exempt_lists('ipv4')['options'];
+		$options = static fn(): array => pfb_own_lists('ipv4', 'Exempt')['options'];
 		$this->assertSame([], $options(), 'none yet: the missing list');
 		self::exemptGroups('ipv4', ['Office' => []]);
 		$this->assertSame([], $options(), 'a group without a Custom Source does not compete');
@@ -580,7 +580,7 @@ SH
 		self::exemptGroups('ipv4', [$name => ['Typed' => '192.0.2.1']]);
 		$this->assertStringContainsString('is exempt already', $this->exempt('192.0.2.1')['savemsg']);
 		$this->assertSame(1, pfb_exempt_count());
-		$options = pfb_exempt_lists('ipv4')['options'];
+		$options = pfb_own_lists('ipv4', 'Exempt')['options'];
 		$this->assertCount(3, $options);
 		$this->assertStringContainsString('[ Typed ]', $this->exempt('192.0.2.7', $options[1])['savemsg']);
 		$this->assertStringContainsString('[ User_IPv4_Whitelist ]', $this->exempt('192.0.2.8')['savemsg']);

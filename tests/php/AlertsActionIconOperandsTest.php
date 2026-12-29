@@ -185,16 +185,15 @@ final class AlertsActionIconOperandsTest extends TestCase
 
 		$GLOBALS['clists']['dnsblwhitelist']['data'] = [$asked => "{$asked}\r\n"];
 		$GLOBALS['dnsbl_unlock'] = [];
-		$row[2] = $asked; // the row's whitelist check compares the spelling
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_RELCK'), $html);
-		$this->assertStringContainsString("The DNSBL Whitelist allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]", $html);
+		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]", $html);
 
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600, 'lock' => TRUE]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_REULCK'), $html);
 		$ends = "Domain:&emsp;[ {$asked} ]\n\nEnd its temporary lock";
-		$this->assertStringContainsString("The DNSBL Whitelist allows the following Domain:\n\n{$ends}", $html);
+		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\n{$ends}", $html);
 
 		// a Group Policy's row: no whitelist of Baseline is told, the lock alone is
 		$html = self::render($row + [11 => 'UDP', 12 => '192.0.2.53', 13 => 'LAN', 14 => 'p.kid']);
@@ -223,22 +222,22 @@ final class AlertsActionIconOperandsTest extends TestCase
 	public function testWhitelistIconVariantsCarryTheWholeName(): void
 	{
 		$tld_add = [2 => 'www.' . self::NAME, 5 => 'TLD', 6 => 'GroupA', 7 => self::NAME, 8 => 'FeedA'];
-		[$icon] = dnsbl_whitelist_type($tld_add, $GLOBALS['clists'], FALSE, TRUE, self::NAME);
+		[$icon] = dnsbl_whitelist_type($tld_add, $GLOBALS['clists'], FALSE, TRUE);
 		$this->assertSame([['add', self::NAME, 'FeedA', 'TLD']], self::iconOperands($icon, 'DNSBLWT'), $icon);
 
-		$whole_tld = [2 => self::NAME, 5 => 'DNSBL_TLD', 6 => 'TLD', 7 => 'b|c.example', 8 => 'TLD'];
-		[$icon] = dnsbl_whitelist_type($whole_tld, $GLOBALS['clists'], FALSE, FALSE, self::NAME);
-		$this->assertSame([['tld', self::NAME, 'b|c.example']], self::iconOperands($icon, 'DNSBLWT'), $icon);
+		$own_tld = [2 => self::NAME, 5 => 'TLD', 6 => 'DNSBL_TLD', 7 => 'b|c.example', 8 => 'F|1'];
+		[$icon] = dnsbl_whitelist_type($own_tld, $GLOBALS['clists'], FALSE, TRUE);
+		$this->assertSame([['add', self::NAME, 'F|1']], self::iconOperands($icon, 'DNSBLWT'), $icon);
 
 		$clists = $GLOBALS['clists'];
 		$clists['dnsblwhitelist']['data'] = ['.' . self::NAME => '.' . self::NAME . "\r\n"];
 		$wildcard = [2 => 'www.' . self::NAME, 5 => 'DNSBL', 6 => 'GroupA', 7 => 'www.' . self::NAME, 8 => 'FeedA'];
-		[$icon] = dnsbl_whitelist_type($wildcard, $clists, FALSE, FALSE, 'www.' . self::NAME);
+		[$icon] = dnsbl_whitelist_type($wildcard, $clists, FALSE, FALSE);
 		$this->assertSame([['delete_domainwildcard', self::NAME]], self::iconOperands($icon, 'DNSBLWT'), $icon);
 
 		$clists = $GLOBALS['clists'];
 		$clists['tld_wildcard_exclusion']['data'] = [self::NAME => self::NAME . "\r\n"];
-		[, $exclusion] = dnsbl_whitelist_type($tld_add, $clists, TRUE, TRUE, self::NAME);
+		[, $exclusion] = dnsbl_whitelist_type($tld_add, $clists, TRUE, TRUE);
 		$this->assertSame([['delete_exclusion', self::NAME]], self::iconOperands($exclusion, 'DNSBLWT'), $exclusion);
 	}
 
@@ -252,7 +251,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		convert_dns_reply_log('Reports', $fields);
 		$html = (string) ob_get_clean();
 
-		$this->assertSame([['dnsbl_add', self::NAME, 'GroupA']], self::iconOperands($html, 'DNSBLWT'), $html);
+		$this->assertSame([['dnsbl_add', self::NAME]], self::iconOperands($html, 'DNSBLWT'), $html);
 	}
 
 	public function testUnlockedPanelIconsCarryTheWholeStoredValues(): void

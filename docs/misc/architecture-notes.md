@@ -2968,7 +2968,7 @@ in `tests/smoke/test_smoke_suppression.py` and is a genuinely different code pat
 coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #1505.
 
 **Alerts Exempt icons (issues #422, #6162).** "+" adds to the Custom Source `User_IPv4_Whitelist` or `User_IPv6_Whitelist`, which it
-makes with its group when it is missing, and asks which source when several fit (`pfb_exempt_lists()`). The trash-can (`delete_ip`)
+makes with its group when it is missing, and asks which source when several fit (`pfb_own_lists()`). The trash-can (`delete_ip`)
 matches the covering entry prefix-aware via `pfb_ip_covering_entry()`
 (`pfblockerng_extra.inc` — longest prefix wins, a range counts as the smallest network that has it; also drives the exempt-row icon detection) and
 removes exactly that entry (either family, any mask) from every Exempt Custom Source that has it; the next Update

@@ -34,11 +34,11 @@ function topLevelFunction(name) {
 
 const HANDLER = between("\t$('[id^=DNSBLWT]').click(", "\t$('[id^=PFBIPSUP]').click(");
 const HELPERS = topLevelFunction('add_description') + topLevelFunction('dnsbl_whitelist')
-	+ topLevelFunction('pfb_alerts_id_operands');
+	+ topLevelFunction('select_source') + topLevelFunction('pfb_alerts_id_operands');
 
-const TLD_ICON = 'DNSBLWT|tld|bad.example|www.bad.example';
+const TLD_ICON = 'DNSBLWT|add|bad.example|FeedB';
 const ADD_ICON = 'DNSBLWT|add|bad.example|FeedA|DNSBL';
-const DNSBL_ADD_ICON = 'DNSBLWT|dnsbl_add|bad.example|ListA|ListB';
+const DNSBL_ADD_ICON = 'DNSBLWT|dnsbl_add|bad.example';
 const WHITELIST_BUTTONS = ['1. Wildcard Whitelist', '2. Whitelist', 'Cancel'];
 const BLOCK_BUTTONS = ['1. Wildcard Block', '2. Block', 'Cancel'];
 
@@ -73,6 +73,7 @@ function loadPage() {
 		$, domain: {}, table: {},
 		confirm: () => true,
 		prompt: () => '',
+		source_choices: { Permit: [], Deny: { ListA: '', ListB: '' } },
 		select_whitelist: (mode, list) => selectWhitelist.push({ mode, list: Array.from(list) }),
 	});
 	vm.runInContext(HELPERS, context);
@@ -112,7 +113,7 @@ test('TLD dialog on a fresh page is labelled and whitelists into the DNSBL White
 	assert.equal(page.submits.length, 1);
 	assert.equal(page.submits[0]['#addwhitelistdom'], 'true');
 	assert.equal(page.submits[0]['#domain'], 'bad.example');
-	assert.equal(page.submits[0]['#table'], 'www.bad.example');
+	assert.equal(page.submits[0]['#table'], 'FeedB');
 	assert.ok(['', 'false'].includes(page.submits[0]['#dnsbl_exclude'] || ''), 'the whitelist choice must not request the TLD exclusion');
 	assert.ok(['', 'false'].includes(page.submits[0]['#dnsbl_wildcard'] || ''), 'exact choice must not request the wildcard');
 	assert.equal(page.submits[0]['#dnsbl_add'], undefined);
@@ -128,7 +129,7 @@ test('TLD wildcard button whitelists the wildcard into the DNSBL Whitelist', () 
 	assert.equal(page.submits[0]['#dnsbl_wildcard'], 'true');
 	assert.equal(page.submits[0]['#addwhitelistdom'], 'true');
 	assert.equal(page.submits[0]['#domain'], 'bad.example');
-	assert.equal(page.submits[0]['#table'], 'www.bad.example');
+	assert.equal(page.submits[0]['#table'], 'FeedB');
 	assert.ok(['', 'false'].includes(page.submits[0]['#dnsbl_exclude'] || ''), 'the whitelist choice must not request the TLD exclusion');
 });
 

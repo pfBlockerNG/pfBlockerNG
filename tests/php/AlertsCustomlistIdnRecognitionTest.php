@@ -50,7 +50,7 @@ final class AlertsCustomlistIdnRecognitionTest extends TestCase
 	}
 
 	// -------------------------------------------------------------------
-	// alerts.php's 'dnsblwhitelist'/'tld_wildcard_exclusion'
+	// alerts.php's 'tld_wildcard_exclusion'
 	// decode loop must key its map by punycode, matching every runtime decoder.
 	// -------------------------------------------------------------------
 
@@ -79,30 +79,30 @@ final class AlertsCustomlistIdnRecognitionTest extends TestCase
 
 			$fields = [
 				2 => 'sub.xn--bcher-kva.de',	// Blocked Domain (full queried name, punycode wire form)
-				5 => 'DNSBL_TLD',		// Mode: TLD wildcard block
+				5 => 'TLD',			// Mode: TLD wildcard block
+				6 => 'SomeGroup',
+				8 => 'SomeFeed',
 				7 => 'xn--bcher-kva.de',	// Evaluated Domain -- the excluded TLD root, punycode
 			];
 
 			[$isTLD, , , $isExclusion, , , $wt_line] = dnsbl_log_details($fields);
 
-			$this->assertTrue($isTLD, 'sanity: DNSBL_TLD mode field must set isTLD');
+			$this->assertTrue($isTLD, 'sanity: the TLD mode field must set isTLD');
 			$this->assertTrue($isExclusion, 'the IDN TLD-exclusion row must be recognised for its punycode-evaluated domain, not treated as absent');
 			$this->assertStringContainsString('xn--bcher-kva.de', $wt_line);
 		});
 	}
 
 	/**
-	 * Same asymmetry class for 'suppression' (the DNSBL Whitelist customlist,
-	 * PfbConfig field 'suppression'/type 'dnsblwhitelist'): Core's whitelist read
-	 * already decodes it with $idn=TRUE (pfb_core_policy_dnsbl_fields()), so the Alerts page's
-	 * render-time "already whitelisted" icon must key it the same way.
+	 * Same asymmetry class for the Custom Source on Permit that is the user's whitelist: the Alerts page's
+	 * render-time "already whitelisted" icon must key it as the log has the name.
 	 */
 	public function testIdnDnsblWhitelistRowRecognisedByRenderTimeCheck(): void
 	{
 		self::underCLocale(function (): void {
-			$clists = [
-				'dnsblwhitelist' => ['data' => pfb_test_alerts_decode_suppression_list('dnsblwhitelist', self::enc('bücher.de'))],
-			];
+			$GLOBALS['config'] = [];
+			pfb_own_list_add('dnsbl', 'Permit', '', 'bücher.de');
+			$clists = ['dnsblwhitelist' => ['data' => pfb_whitelisted()]];
 
 			$fields = [
 				2 => 'xn--bcher-kva.de',	// Blocked Domain, punycode wire form
@@ -112,7 +112,7 @@ final class AlertsCustomlistIdnRecognitionTest extends TestCase
 				8 => 'SomeFeed',
 			];
 
-			[, , $isWhitelistFound] = dnsbl_whitelist_type($fields, $clists, false, false, $fields[2]);
+			[, , $isWhitelistFound] = dnsbl_whitelist_type($fields, $clists, false, false);
 
 			$this->assertTrue($isWhitelistFound, 'the IDN DNSBL Whitelist row must be recognised for its punycode blocked-domain field');
 		});

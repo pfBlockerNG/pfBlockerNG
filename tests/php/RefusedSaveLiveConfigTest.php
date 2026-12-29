@@ -336,15 +336,17 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame(trim(PFB_ALERTS_NOT_SAVED), trim($message));
 	}
 
-	/** @return array<string, mixed> the configuration, stored: a whitelist, an exclusion list and two DNSBL groups with a Custom Source each */
+	/** @return array<string, mixed> the configuration, stored: a Custom Source on Permit, an exclusion list and two DNSBL groups with a Custom Source each */
 	private function alertsConfig(mixed $answer): array
 	{
 		$GLOBALS['config'] = ['installedpackages' => [
-			'pfblockerngdnsblsettings' => ['config' => [['whitelist' => base64_encode("white.example.com\r\nboth.example.com\r\n"), 'tld_wildcard_exclusion' => base64_encode("excluded.example\r\n")]]],
+			'pfblockerngdnsblsettings' => ['config' => [['tld_wildcard_exclusion' => base64_encode("excluded.example\r\n")]]],
 			'pfblockerngfeedsdnsbl' => ['config' => [['id' => 'a', 'name' => 'A', 'text' => base64_encode("both.example.com\r\nblocked.example.com\r\n")],
-				['id' => 'b', 'name' => 'B', 'text' => base64_encode("blocked.example.com\r\n")]]],
+				['id' => 'b', 'name' => 'B', 'text' => base64_encode("blocked.example.com\r\n")],
+				['id' => 'w', 'name' => 'User_DNSBL_Whitelist', 'text' => base64_encode("white.example.com\r\nboth.example.com\r\n")]]],
 			'pfblockernggroupsdnsbl' => ['config' => [['aliasname' => 'Mine', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'a']]],
-				['aliasname' => 'Other', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'b']]]]],
+				['aliasname' => 'Other', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'b']]],
+				['aliasname' => 'User_DNSBL_Whitelist', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'state' => 'Enabled', 'feed' => 'w', 'action' => 'Permit']]]]],
 			'pfblockerngglobal' => ['pfbpageload' => 'default'],
 		]];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
@@ -359,9 +361,9 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$list = static fn (string ...$names): array => array_combine($names, array_map(static fn (string $name): string => "{$name}\r\n", $names));
 		$this->pfbMarkers();
 		$scope = $this->pageCode(pfb_test_page_block_from(self::WWW . '/pfblockerng_alerts.php', $start), $vars + ['clists' => [
-			'dnsblwhitelist' => ['data' => $list('white.example.com', 'both.example.com')],
+			'dnsblwhitelist' => ['data' => pfb_whitelisted()],
 			'tld_wildcard_exclusion' => ['data' => $list('excluded.example')],
-			'dnsbl' => pfb_custom_sources('dnsbl'),
+			'dnsbl' => pfb_own_lists('dnsbl', 'Deny'),
 		], 'pfb' => $GLOBALS['pfb']]);
 		parse_str((string) parse_url($scope['redirect'], PHP_URL_QUERY), $query);
 		return (string) ($query['savemsg'] ?? '');

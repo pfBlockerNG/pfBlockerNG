@@ -378,7 +378,7 @@ final class ExemptConvertTest extends TestCase
 		$name = self::NAMES['ipv4'];
 		$sent = ['pfblockerngipsettings' => ['config' => [self::ip('192.0.2.1/32', '', ['suppression' => ''])]]];
 		$this->receive($sent, self::LEGACY);
-		$this->assertSame("{$name}_custom", pfb_exempt_add('ipv4', '', '192.0.2.99'));
+		$this->assertSame("{$name}_custom", pfb_own_list_add('ipv4', 'Exempt', '', '192.0.2.99'));
 		$groups = config_get_path(self::GROUPS['ipv4']);
 
 		$this->receive($sent, self::LEGACY);
@@ -395,8 +395,8 @@ final class ExemptConvertTest extends TestCase
 	{
 		$name = self::NAMES['ipv4'];
 		config_set_path(self::GROUPS['ipv4'], [self::group($name, 'Deny_Both')]);
-		$this->assertSame("{$name}_2", pfb_exempt_add('ipv4', "Exempt_{$name}:+", '192.0.2.1'));
-		$this->assertSame("{$name}_2", pfb_exempt_add('ipv4', "Exempt_{$name}:+", '192.0.2.2'));
+		$this->assertSame("{$name}_2", pfb_own_list_add('ipv4', 'Exempt', "Exempt_{$name}:+", '192.0.2.1'));
+		$this->assertSame("{$name}_2", pfb_own_list_add('ipv4', 'Exempt', "Exempt_{$name}:+", '192.0.2.2'));
 		$this->assertSame("192.0.2.1\n192.0.2.2", trim(self::exempt()["{$name}_2"][1]));
 	}
 

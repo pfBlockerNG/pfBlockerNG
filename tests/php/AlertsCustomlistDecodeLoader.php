@@ -13,7 +13,7 @@ declare(strict_types=1);
  */
 
 /**
- * The 'dnsblwhitelist'/'tld_wildcard_exclusion' loop's
+ * The 'tld_wildcard_exclusion' loop's
  * decode block (pfblockerng_alerts.php, inside the `foreach (array(...) as $key
  * => $type)` loop). Pre-seeds $clists[$type]['base64'] and evals the assignment +
  * if-block verbatim; $type/$clists never leak (function-local `eval()` scope).

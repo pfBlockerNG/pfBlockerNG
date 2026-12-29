@@ -9415,7 +9415,7 @@ const PFB_ALERTS_CONFIG_READONLY = "Your account has 'Deny Config Write', so it 
  * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
  * Outpost punch or restore the live table and its alias file. An Exempt and a Whitelist store their entry for the next
  * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt. A Whitelist goes to the
- * Custom Source $source of the group, and an Exempt to the one that the option $source names (pfb_exempt_add()).
+ * Custom Source $source of the group, and an Exempt to the one that the option $source names (pfb_own_list_add()).
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @return array{redirect: bool, savemsg: string}
@@ -9430,7 +9430,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		if ($entry !== NULL) {
 			$result['savemsg'] = "The IP [ {$ip} ] is exempt already: [ {$entry[1]} ].";
 		} else {
-			$added = pfb_exempt_add("ipv{$vtype}", $source, empty($descr) ? $ip : "{$ip} # {$descr}");
+			$added = pfb_own_list_add("ipv{$vtype}", 'Exempt', $source, empty($descr) ? $ip : "{$ip} # {$descr}");
 			if ($added === '') {
 				$result['savemsg'] = "The IP [ {$ip} ] was not added: select one of the Exempt Custom Sources.";
 				return $result;

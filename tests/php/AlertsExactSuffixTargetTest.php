@@ -168,8 +168,8 @@ final class AlertsExactSuffixTargetTest extends TestCase
 
 		$clists = ['dnsblwhitelist' => ['data' => []], 'tld_wildcard_exclusion' => ['data' => []]];
 		$message = $function($domain, $wildcard, $exclude, $clists);
-		$path = $exclude ? 'dnsbl/tld_wildcard_exclusion' : 'dnsbl/whitelist';
-		$raw = $GLOBALS['pfb_test_write_config_calls'] === [] ? '' : base64_decode((string) PfbConfig::read($path));
+		$text = $exclude ? (string) PfbConfig::read('dnsbl/tld_wildcard_exclusion') : (array_column(pfb_shared_feeds_stored('feeds/dnsbl', 0), 'text', 'name')['User_DNSBL_Whitelist'] ?? '');
+		$raw = $GLOBALS['pfb_test_write_config_calls'] === [] ? '' : base64_decode($text);
 		$log = is_file("{$this->tmp}/pfblockerng.log") ? (string) file_get_contents("{$this->tmp}/pfblockerng.log") : '';
 		return [
 			'message' => (string) $message,

@@ -191,7 +191,7 @@ final class AlertsWildcardSuffixAncestorTest extends TestCase
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 
 		$message = $function($domain, ['dnsblwhitelist' => ['data' => []]]);
-		$raw = $GLOBALS['pfb_test_write_config_calls'] === [] ? '' : base64_decode((string) PfbConfig::read('dnsbl/whitelist'));
+		$raw = $GLOBALS['pfb_test_write_config_calls'] === [] ? '' : base64_decode(array_column(pfb_shared_feeds_stored('feeds/dnsbl', 0), 'text', 'name')['User_DNSBL_Whitelist'] ?? '');
 		return [
 			'message' => (string) $message,
 			'stored'  => array_values(array_filter(preg_split('/\r?\n/', $raw), static fn (string $line): bool => $line !== '')),
