@@ -268,9 +268,12 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			}
 
 			if (isset($_POST['blacklist_' . $type . '_password'])) {
-				if ($_POST['blacklist_' . $type . '_password'] == $_POST['blacklist_' . $type . '_password_confirm']) {
-					if ($_POST['blacklist_' . $type . '_password'] != DMYPWD) {
-						$list['password'] = pfb_filter($_POST['blacklist_' . $type . '_password'], PFB_FILTER_HTML, 'Blacklist category');
+				$password = pfb_sync_filter_password((string) $_POST['blacklist_' . $type . '_password']);
+				if ($password === pfb_sync_filter_password((string) $_POST['blacklist_' . $type . '_password_confirm'])) {
+					if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
+						$input_errors[] = "[ {$setting['TITLE']} ] The password contains a control character, such as a tab, or another character that cannot be shown.";
+					} elseif ($password !== DMYPWD) {
+						$list['password'] = pfb_filter($password, PFB_FILTER_HTML, 'Blacklist category');
 					}
 				} else {
 					$input_errors[] = "[ {$setting['TITLE']} ] The password does not match the confirm password!";

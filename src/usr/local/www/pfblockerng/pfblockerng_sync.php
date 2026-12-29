@@ -149,7 +149,7 @@ if ($_POST) {
 						break;
 					case 'varsyncpassword':
 						// The login of another firewall: stored as typed (an escaped & fails its login), except
-						// that whitespace at either end is stripped first. Then refused, not altered: \p{C} or
+						// that whitespace and control characters at either end are stripped first. Then refused, not altered: \p{C} or
 						// non-UTF-8, and what pfSense 2.8's htmlentities() writer turns into an entity its
 						// parser rejects (&nbsp;). A password stripped to nothing counts as blank.
 						$value = pfb_sync_filter_password((string) $value);
