@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -124,5 +125,55 @@ func TestWorkerPublishesActualResultBeforeReleasingOwnershipAfterObserverLeaves(
 	}
 	if state.ExitCode == nil || *state.ExitCode != 0 || state.Signal != 0 || *state.FinishedAt < state.StartedAt {
 		t.Fatalf("actual terminal status = %+v, want exit0 and ordered timestamps", state)
+	}
+}
+
+// issue #6330: a status file that the worker replaces while it is opened is read: the open file still holds all of it.
+func TestAStateReplacedWhileItIsOpenedIsRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update.log.status")
+	replace := func() {
+		f, err := replaceRegular(path)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		f.Close()
+	}
+	replace()
+	stop := make(chan struct{})
+	var writer sync.WaitGroup
+	writer.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				replace()
+			}
+		}
+	})
+	defer writer.Wait()
+	defer close(stop)
+	for range 50000 {
+		f, err := operationFile(path, syscall.O_RDONLY)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+}
+
+// A file with a second name is still refused.
+func TestOperationFileRefusesAFileWithASecondName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "update.log.status")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, path+".other"); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := operationFile(path, syscall.O_RDONLY); err == nil {
+		f.Close()
+		t.Fatal("a file with two names was opened")
 	}
 }

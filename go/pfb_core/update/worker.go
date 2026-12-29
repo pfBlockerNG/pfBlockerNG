@@ -59,7 +59,9 @@ func init() {
 	}
 }
 
-// operationFile refuses symlinks, devices, FIFOs and shared/foreign files before any IO.
+// operationFile refuses symlinks, devices, FIFOs and shared/foreign files before any IO. A file opened only to be read may
+// have no name left: a worker replaces its status by a rename, which can come between the open and the check. The open
+// file still holds the complete old status. A lock file without a name is refused: another process would lock the new one.
 func operationFile(path string, flags int) (*os.File, error) {
 	fd, err := syscall.Open(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
@@ -69,7 +71,8 @@ func operationFile(path string, flags int) (*os.File, error) {
 	info, err := f.Stat()
 	if err == nil {
 		st, ok := info.Sys().(*syscall.Stat_t)
-		if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 {
+		replaced := ok && st.Nlink == 0 && flags == syscall.O_RDONLY
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !ok || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 && !replaced {
 			err = fmt.Errorf("%s is not a private owned regular file", path)
 		}
 	}
