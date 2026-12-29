@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f98657ebd`  dnsbl (4.0): load DNSBL beside an admin's own Resolver script (#6275)  (#6282) — not requested (owner); Leveret triaged, Codex clean on d393397c8
 - `b3bc7c7a3`  dnsbl (4.0): take our python out of unbound.conf (#6272)  (#6279) — not requested (owner); Leveret triaged, Codex clean on bf6de134c
 - `f73f29507`  core, www: exempt addresses with IP groups in place of the Suppression lists  (#6277) — 173 files, over its limit of 100
 - `43addb03f`  dnsbl (4.0): restart Unbound for a new unbound.conf (#6236, #6235)  (#6270) — not requested (owner); Leveret triaged, Codex clean on dcee1f618
