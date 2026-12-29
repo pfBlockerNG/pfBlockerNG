@@ -373,17 +373,15 @@ if ($gtype == 'dnsbl') {
 	$pg_url = '/pfblockerng/pfblockerng_dns_general.php';
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : $type);
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : pfb_list_type_name($gtype));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', "{$pg_url}", '@self');
 $shortcut_section = 'pfblockerng';
 
 include_once('head.inc');
 
 if ($gtype === 'dnsbl') {
-	pfb_display_top_tabs('dns');
 	pfb_display_dns_tabs('groups');
 } else {
-	pfb_display_top_tabs('ip');
 	pfb_display_ip_tabs($gtype);
 }
 pfb_print_pending_changes_box();

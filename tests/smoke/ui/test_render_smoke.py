@@ -105,6 +105,7 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Private and Reserved Address Filter",
             # issue #3413: the global CIDR Limit (IPv4 and IPv6 selects) beside the toggle.
             "CIDR Limit",
+            "Save IP settings",
         ),
     ),
     # "DNS Redirect" is the ADR-36 section title added to this page (Phase 3).
@@ -449,6 +450,25 @@ def php_error_log_guard(smoke_vm: SmokeVM, webui: WebUI) -> Iterator[PhpErrorLog
     guard.assert_no_growth()
 
 
+_ENGLISH_TEXTS: dict[str, str] = json.loads(
+    (Path(__file__).parents[3] / "src/usr/local/pkg/pfblockerng/i18n/en.json").read_text(encoding="utf-8")
+)
+_TEXT_KEY = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, _ENGLISH_TEXTS)) + r")(?![\w.]*\w)")
+_TEXT_PLACEHOLDER = re.compile(
+    "|".join(sorted({p for t in _ENGLISH_TEXTS.values() for p in re.findall(r"\{\w+\}", t)}))
+)
+
+
+def _assert_texts_are_shown(path: str, html: str) -> None:
+    """The page found its texts in the installed i18n/en.json: it shows no key, placeholder or markup (#2767)."""
+    body = re.sub(r"<(script|style)\b.*?</\1>", "", html, flags=re.S)
+    leaks = _TEXT_KEY.findall(body) + _TEXT_PLACEHOLDER.findall(body)
+    assert not leaks, f"{path} shows text keys or placeholders: {leaks}"
+    # a text escaped twice, a link escaped as a value, and emphasis in a plain text
+    wrong = re.findall(r"&amp;(?:#039|lt|gt|quot);|&lt;a href|\*\*[^\s*][^*<>]*\*\*", body)
+    assert not wrong, f"{path} shows markup as text: {wrong}"
+
+
 @pytest.mark.parametrize("page", PAGE_TABLE, ids=lambda p: p.name)
 def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """Each pfBlockerNG page passes the per-page oracle (a)-(c).
@@ -464,29 +484,7 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, page.markers)
     assert result.ok, f"render oracle failed for {page.name} ({path}): {result.detail}"
-
-
-_ENGLISH_TEXTS: dict[str, str] = json.loads(
-    (Path(__file__).parents[3] / "src/usr/local/pkg/pfblockerng/i18n/en.json").read_text(encoding="utf-8")
-)
-_TEXT_KEY = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, _ENGLISH_TEXTS)) + r")(?![\w.]*\w)")
-_TEXT_PLACEHOLDER = re.compile(
-    "|".join(sorted({p for t in _ENGLISH_TEXTS.values() for p in re.findall(r"\{\w+\}", t)}))
-)
-
-
-@pytest.mark.parametrize("page", PAGE_TABLE, ids=lambda p: p.name)
-def test_page_shows_no_text_key_or_placeholder(page: Page, webui: WebUI) -> None:
-    """A page finds its texts in the installed i18n/en.json and shows no key, placeholder or markup (#2767)."""
-    path = page.path.format(domain=helpers.unique_domain()) if "{domain}" in page.path else page.path
-    resp = webui.get(path)
-    assert resp.status_code == 200, f"GET {path} -> HTTP {resp.status_code} (expected 200)"
-    body = re.sub(r"<(script|style)\b.*?</\1>", "", resp.text, flags=re.S)
-    leaks = _TEXT_KEY.findall(body) + _TEXT_PLACEHOLDER.findall(body)
-    assert not leaks, f"{path} shows text keys or placeholders: {leaks}"
-    # a text escaped twice, a link escaped as a value, and emphasis in a plain text
-    wrong = re.findall(r"&amp;(?:#039|lt|gt|quot);|&lt;a href|\*\*[^\s*][^*<>]*\*\*", body)
-    assert not wrong, f"{path} shows markup as text: {wrong}"
+    _assert_texts_are_shown(path, resp.text)
 
 
 # issue #1217: pfBlockerNG-OWNED external new-tab links that must render with the

@@ -324,7 +324,6 @@ function pfb_crowdsec_resync(bool $rulesChanged = FALSE, bool $tellCore = TRUE):
  * $page (PFB_CROWDSEC_PAGE or PFB_CROWDSEC_STATUS_PAGE) selected, and the pending-changes box.
  */
 function pfb_crowdsec_display_tabs(string $page): void {
-	pfb_display_top_tabs('ip');
 	pfb_display_ip_tabs('crowdsec');
 
 	$tab_array = array(

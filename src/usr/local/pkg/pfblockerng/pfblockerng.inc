@@ -11163,6 +11163,15 @@ function pfb_pending_page_name(string $script, string $type): string {
 		'safesearch' => 'DNSBL SafeSearch', 'user_groups' => 'User Groups', 'group_policies' => 'Group Policies', 'feeds' => 'Feeds',
 		'credentials' => 'Credentials', 'hooks' => 'Hooks', 'alerts' => 'Reports', 'xmlrpc' => 'XMLRPC Sync'][$page] ?? '';
 }
+/** A name of pfb_pending_page_name(), which is stored in English, as the banner shows it. */
+function pfb_pending_page_text(string $name): string {
+	return ['General' => pfb_text('tab.general'), 'IP' => pfb_text('tab.ip'), 'IPv4' => pfb_text('tab.ipv4'), 'IPv6' => pfb_text('tab.ipv6'),
+		'GeoIP' => pfb_text('tab.geoip'), 'Reputation' => pfb_text('tab.reputation'), 'DNS General' => pfb_text('pending.page.dns_general'),
+		'DNSBL' => pfb_text('tab.dnsbl'), 'DNSBL Groups' => pfb_text('tab.dnsbl_groups'), 'DNSBL Category' => pfb_text('tab.dnsbl_category'),
+		'DNSBL SafeSearch' => pfb_text('tab.dnsbl_safesearch'), 'User Groups' => pfb_text('tab.user_groups'), 'Group Policies' => pfb_text('tab.group_policies'),
+		'Feeds' => pfb_text('tab.feeds'), 'Credentials' => pfb_text('tab.credentials'), 'Hooks' => pfb_text('tab.hooks'), 'Reports' => pfb_text('tab.reports'),
+		'XMLRPC Sync' => pfb_text('pending.page.xmlrpc')][$name] ?? $name;
+}
 /** The pages with a change that no Update applied yet, in the order they were first saved. @return list<string> */
 function pfb_pending_changes_pages(): array {
 	if (!pfb_pending_changes()) {
@@ -11232,14 +11241,7 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 		return;
 	}
 	$msg = pfb_text_html('pending.applied');
-	// The names pfb_pending_changes_page() stores, as they are shown
-	$names = ['General' => pfb_text('tab.general'), 'IP' => pfb_text('tab.ip'), 'IPv4' => pfb_text('tab.ipv4'), 'IPv6' => pfb_text('tab.ipv6'),
-		'GeoIP' => pfb_text('tab.geoip'), 'Reputation' => pfb_text('tab.reputation'), 'DNS General' => pfb_text('pending.page.dns_general'),
-		'DNSBL' => pfb_text('tab.dnsbl'), 'DNSBL Groups' => pfb_text('tab.dnsbl_groups'), 'DNSBL Category' => pfb_text('tab.dnsbl_category'),
-		'DNSBL SafeSearch' => pfb_text('tab.dnsbl_safesearch'), 'User Groups' => pfb_text('tab.user_groups'), 'Group Policies' => pfb_text('tab.group_policies'),
-		'Feeds' => pfb_text('tab.feeds'), 'Credentials' => pfb_text('tab.credentials'), 'Hooks' => pfb_text('tab.hooks'), 'Reports' => pfb_text('tab.reports'),
-		'XMLRPC Sync' => pfb_text('pending.page.xmlrpc')];
-	$pages = array_map(static fn (string $page): string => '<strong>' . htmlspecialchars($names[$page] ?? $page) . '</strong>', pfb_pending_changes_pages());
+	$pages = array_map(static fn (string $page): string => '<strong>' . htmlspecialchars(pfb_pending_page_text($page)) . '</strong>', pfb_pending_changes_pages());
 	if ($pages) {
 		$msg .= ' ' . pfb_text_html('pending.pages', [], ['pages' => implode(', ', $pages)]);
 	}
@@ -11249,8 +11251,8 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 }
 
 /**
- * Print the top row of tabs, the same on every page, with the tab $active selected: its key below, or `software`. $wizard adds the
- * Wizard tab for a user who may open it.
+ * Print the top row of tabs, with the tab $active selected: its key below, or `software`. $wizard adds the Wizard tab for a user who may
+ * open it. The generated GeoIP and Reputation pages have rows of their own (pfblockerng_geoip.inc).
  */
 function pfb_display_top_tabs(string $active, bool $wizard = FALSE): void {
 	$tab_array = [
@@ -11271,8 +11273,14 @@ function pfb_display_top_tabs(string $active, bool $wizard = FALSE): void {
 	display_top_tabs($tab_array, TRUE);
 }
 
-/** Print the second row of the IP pages, with the tab $active selected: `general`, `ipv4`, `ipv6`, `geoip`, `reputation` or `crowdsec`. */
+/** The name of a list type (`ipv4`, `ipv6`, `geoip` or `dnsbl`), as in its tab. */
+function pfb_list_type_name(string $gtype): string {
+	return ['ipv4' => pfb_text('tab.ipv4'), 'ipv6' => pfb_text('tab.ipv6'), 'geoip' => pfb_text('tab.geoip'), 'dnsbl' => pfb_text('tab.dnsbl')][$gtype] ?? $gtype;
+}
+
+/** Print the two rows of the IP pages, with the tab $active selected: `general`, `ipv4`, `ipv6`, `geoip`, `reputation` or `crowdsec`. */
 function pfb_display_ip_tabs(string $active): void {
+	pfb_display_top_tabs('ip');
 	$tab_array = [
 		[pfb_text('tab.general'), $active === 'general', '/pfblockerng/pfblockerng_ip.php'],
 		[pfb_text('tab.ipv4'), $active === 'ipv4', '/pfblockerng/pfblockerng_category.php?type=ipv4'],
@@ -11285,10 +11293,11 @@ function pfb_display_ip_tabs(string $active): void {
 }
 
 /**
- * Print the second row of the DNS pages, with the tab $active selected: `general`, `status`, `dnsbl`, `groups` (DNSBL Groups), `category`,
+ * Print the two rows of the DNS pages, with the tab $active selected: `general`, `status`, `dnsbl`, `groups` (DNSBL Groups), `category`,
  * `safesearch`, `user_groups` or `policies`.
  */
 function pfb_display_dns_tabs(string $active): void {
+	pfb_display_top_tabs('dns', $active === 'general');
 	$tab_array = [
 		[pfb_text('tab.general'), $active === 'general', '/pfblockerng/pfblockerng_dns_general.php'],
 		[pfb_text('tab.status'), $active === 'status', '/pfblockerng/pfblockerng_dns_status.php'],

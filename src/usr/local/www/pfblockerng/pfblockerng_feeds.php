@@ -77,10 +77,7 @@ if ($_POST) {
 	}
 }
 
-// Display labels for the feed types.
-$type_label = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL');
-
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), $type_label[$gtype]);
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_list_type_name($gtype));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', "/pfblockerng/pfblockerng_feeds.php?type={$gtype}", '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');

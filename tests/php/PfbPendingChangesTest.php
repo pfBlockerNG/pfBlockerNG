@@ -149,6 +149,20 @@ final class PfbPendingChangesTest extends TestCase
 		$this->assertStringContainsString('These changes are from: <strong>IP</strong>, <strong>DNSBL Groups</strong>.', $GLOBALS['pfb_test_info_boxes'][0][0]);
 	}
 
+	/** Every name a page can be stored under is shown as the English word it is stored as (#6353). */
+	public function testTheBannerShowsEveryPageUnderItsName(): void
+	{
+		$names = ['General', 'IP', 'IPv4', 'IPv6', 'GeoIP', 'Reputation', 'DNS General', 'DNSBL', 'DNSBL Groups', 'DNSBL Category', 'DNSBL SafeSearch',
+			'User Groups', 'Group Policies', 'Feeds', 'Credentials', 'Hooks', 'Reports', 'XMLRPC Sync'];
+		foreach ([['general'], ['ip'], ['category', 'ipv4'], ['category', 'ipv6'], ['category', 'geoip'], ['reputation'], ['dns_general'], ['dnsbl'],
+			['category', 'dnsbl'], ['blacklist'], ['safesearch'], ['user_groups'], ['group_policies'], ['feeds'], ['credentials'], ['hooks'], ['alerts'], ['xmlrpc']] as $page) {
+			self::saveOn("pfblockerng_{$page[0]}.php", isset($page[1]) ? ['type' => $page[1]] : []);
+		}
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		pfb_print_pending_changes_box();
+		$this->assertStringContainsString('These changes are from: <strong>' . implode('</strong>, <strong>', $names) . '</strong>.', $GLOBALS['pfb_test_info_boxes'][0][0]);
+	}
+
 	/** GIVEN a change saved while an Update runs WHEN that Update settles what it saw THEN only the page of the later change is named. */
 	public function testAnUpdateLeavesOnlyThePagesSavedAfterItsStart(): void
 	{
