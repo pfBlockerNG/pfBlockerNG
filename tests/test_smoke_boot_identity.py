@@ -495,5 +495,7 @@ def test_the_system_log_gets_a_size_no_run_reaches(monkeypatch: pytest.MonkeyPat
     # The setting in config.xml outlives a reboot; pfSense writes newsyslog's file from it.
     assert "config_set_path('syslog/system_settings/logfilesize', '104857600')" in snippet
     assert snippet.index("write_config(") < snippet.index("system_log_rotation_setup()")
+    # A refused save leaves the size in memory only, and the next reboot would bring the old one back.
+    assert "$saved !== FALSE && $saved !== -1 && preg_match(" in snippet
     # The answer comes from newsyslog's own file, not from the setting.
     assert "/var/etc/newsyslog.conf.d/pfSense.conf" in snippet

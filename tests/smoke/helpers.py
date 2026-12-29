@@ -488,11 +488,13 @@ def _keep_system_log_whole(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     kept = php_eval(
         vm,
         "config_set_path('syslog/system_settings/logfilesize', '104857600');"  # bytes; newsyslog's file has KB
-        "write_config('pfBlockerNG smoke: keep system.log whole');"
+        "$saved = write_config('pfBlockerNG smoke: keep system.log whole');"
         "require_once('syslog.inc');"
         "system_log_rotation_setup();"
         "$conf = (string) file_get_contents('/var/etc/newsyslog.conf.d/pfSense.conf');"
-        "echo preg_match('#^/var/log/system[.]log[[:space:]].*[[:space:]]102400[[:space:]]#m', $conf) ? 'OK' : $conf;",
+        "echo $saved !== FALSE && $saved !== -1 && preg_match("
+        "'#^/var/log/system[.]log[[:space:]].*[[:space:]]102400[[:space:]]#m', $conf)"
+        " ? 'OK' : 'saved: ' . var_export($saved, TRUE) . PHP_EOL . $conf;",
         timeout=timeout,
     )
     if kept.returncode != 0 or "OK" not in kept.stdout:

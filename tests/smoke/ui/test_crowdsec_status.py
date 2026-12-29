@@ -307,18 +307,20 @@ def test_the_status_sections_show_cores_status_and_never_the_key(webui: WebUI, s
     def between(field: str) -> bool:
         return before[field] <= int(_text(_by_id(page, f"cs-{field.replace('lapi_', '')}"))) <= after[field]
 
+    def timed_between(field: str, shown: str) -> bool:
+        times = re.findall(r'datetime="([^"]*)"', shown)
+        return len(times) == 1 and _iso(before[field]) <= times[0] <= _iso(after[field])
+
     assert KEY not in page, "the bouncer key was rendered into the page"
     assert _text(_by_id(page, "cs-service")) == "Running"
     assert _text(_by_id(page, "cs-lapi-url")) == f"http://127.0.0.1:{STUB_PORT}"
     last_pull = _by_id(page, "cs-last-pull")
-    assert any(f'datetime="{_iso(s["last_pull"])}"' in last_pull for s in (before, after)), (
+    assert timed_between("last_pull", last_pull), (
         f"the last successful pull, with its time: {last_pull!r}; Core answered {before['last_pull']}, "
         f"{after['last_pull']}"
     )
     last_error = _by_id(page, "cs-last-error")
-    assert any(f'datetime="{_iso(s["last_error_time"])}"' in last_error for s in (before, after)), (
-        f"the last error's time: {last_error!r}"
-    )
+    assert timed_between("last_error_time", last_error), f"the last error's time: {last_error!r}"
     assert after["last_error"] in _text(last_error), f"the last error's text: {after['last_error']!r} in {last_error!r}"
     assert "<refused>" in after["last_error"], f"vacuity guard: the error repeats the markup: {after['last_error']!r}"
     assert "<refused>" not in last_error, "the error text is HTML-escaped"
