@@ -4235,14 +4235,15 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 // Issue #890: redact the query string and userinfo ('user:pass@') from a feed/download URL
 // before it is written to any log — either can carry a credential, and log files ship inside
 // pfSense support bundles. A key can also sit in a path segment (PhishTank, ETPRO), so only the
-// last path segment is kept and the segments before it become one '…'. A well-formed
+// last path segment is kept and the segments before it become one '...'. A well-formed
 // http(s)/ftp/rsync:// URL is rebuilt from parse_url() (userinfo dropped, query replaced with
-// '[redacted]'). A URL whose userinfo cannot be bounded keeps only its scheme and '…'. Input
+// '[redacted]'). A URL whose userinfo cannot be bounded keeps only its scheme and '...'. Input
 // parse_url() finds no host in (the '[user@]host::module' rsync shorthand, other text) falls
-// back to a regex strip.
+// back to a regex strip. The marker is ASCII, as the Update page's log view cuts the log at any
+// byte, and a cut UTF-8 character would blank it.
 function pfb_redact_url_path(string $path): string {
 	$last = strrpos($path, '/');
-	return ($last === FALSE || $last === 0 || $last === strpos($path, '/')) ? $path : "/\u{2026}" . substr($path, $last);
+	return ($last === FALSE || $last === 0 || $last === strpos($path, '/')) ? $path : '/...' . substr($path, $last);
 }
 
 function pfb_redact_url($url) {
@@ -4256,7 +4257,7 @@ function pfb_redact_url($url) {
 	$after_scheme	= substr($url, strlen($scheme_prefix));
 	$parts		= parse_url($url);
 	if ($parts === FALSE || str_contains(substr($after_scheme, strcspn($after_scheme, '/?#')), '@')) {
-		return $scheme_prefix . "\u{2026}";
+		return $scheme_prefix . '...';
 	}
 	if (!empty($parts['host'])) {
 		$scheme		= $parts['scheme'] ?? '';
