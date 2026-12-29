@@ -5248,52 +5248,11 @@ function pfb_core_dnsbl_groups(callable $interfaces): array {
 	return $groups;
 }
 
-/**
- * The lines of a Regex list as pfB-DNS reads them (loadUserRegexEntries in the decider's pfb_unbound_build.go): the stored
- * text is strictly valid base64 (pfb_core_strict_base64()) of valid UTF-8, else the list has no line; lines end at a CR or an LF.
- *
- * @return list<string>
- */
-function pfb_core_regex_lines(string $stored64): array {
-	$text = pfb_core_strict_base64(trim($stored64));
-	if ($text === NULL || $text === '' || !mb_check_encoding($text, 'UTF-8')) {
-		return [];
-	}
-	return preg_split('/\r\n?|\n/', rtrim($text, "\r\n"));
-}
-
 /** The entry of a Regex list line as pfB-DNS takes it: the line trimmed of Python's white space, NULL when that is empty or starts a comment. */
 function pfb_core_regex_entry(string $line): ?string {
 	$space = '[\t-\r \x1c-\x1f\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]+';	// Python's str.strip() set: PCRE's \s also takes U+180E
 	$entry = (string) preg_replace("/^{$space}|{$space}\$/Du", '', $line);
 	return $entry === '' || $entry[0] === '#' ? NULL : $entry;
-}
-
-/**
- * base64.b64decode(validate=True) as Python 3.11 runs it (binascii.a2b_base64, strict mode), which pfB-DNS mirrors: only the base64
- * alphabet, padding only after a quad's second character and never followed by data, a missing padding is an error. NULL when it fails.
- */
-function pfb_core_strict_base64(string $text): ?string {
-	if (str_starts_with($text, '=')) {
-		return NULL;
-	}
-	$data = '';
-	$quad = $pads = 0;
-	$padding = FALSE;
-	for ($i = 0, $n = strlen($text); $i < $n; $i++) {
-		if ($text[$i] === '=') {
-			$padding = TRUE;
-			if ($quad >= 2 && $quad + ++$pads >= 4) {
-				return $i + 1 < $n ? NULL : (string) base64_decode($data);
-			}
-		} elseif ($padding || !preg_match('/^[A-Za-z0-9+\/]$/D', $text[$i])) {
-			return NULL;
-		} else {
-			$data .= $text[$i];
-			$quad = ($quad + 1) % 4;
-		}
-	}
-	return $quad === 0 ? (string) base64_decode($data) : NULL;
 }
 
 /** The text stored at the path-form $key: '' for an absent or non-scalar value (an array where a scalar belongs). */

@@ -124,12 +124,42 @@ final class DnsblListsConvertTest extends TestCase
 
 	#[TestWith([''])]
 	#[TestWith(["\r\n \r\n"])]
-	public function testEmptyListsMakeNothing(string $text): void
+	public function testOfAnEmptyListOnlyTheSettingsGo(string $text): void
 	{
 		config_set_path(self::DNSBL, self::dnsbl(array_fill_keys(array_keys(self::TEXTS), $text)));
-		$stored = $GLOBALS['config'];
+		foreach (['first', 'second'] as $run) {
+			$this->assertTrue(pfb_feeds_convert_stored());
+			$this->assertSame(['pfblockerngdnsblsettings' => ['config' => [['pfb_dnsbl' => 'on', 'tld_wildcard' => 'on', 'pfb_regex_cap' => 'on']]]], $GLOBALS['config']['installedpackages'], $run);
+			$this->assertSame([1, []], [count($GLOBALS['pfb_test_write_config_calls']), $GLOBALS['pfb_test_file_notices']], $run);
+		}
+	}
+
+	/** Of a list under its old and its new name, the new one is converted, and the old one goes. */
+	public function testTheNewerKeyOfAListIsConverted(): void
+	{
+		$old = self::of32();
+		$now = self::dnsbl([self::WHITE => 'new.example', self::TLDS => 'new']);
+		config_set_path(self::DNSBL, array_diff_key($old, ['pfb_tld' => 0]) + $now);
 		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertSame([$stored, []], [$GLOBALS['config'], $GLOBALS['pfb_test_write_config_calls']]);
+		$this->assertSame(['new.example', 'new'], [self::stored()[self::WHITE][1], self::stored()[self::TLDS][1]]);
+		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), array_flip(['suppression', 'whitelist', 'tldblacklist', 'tld_wildcard_blacklist', 'pfb_regex_list', 'pfb_regex'])));
+	}
+
+	/** A list that is made again goes to the group of the one before, and works there: the state of its entry is all that its switch decides. */
+	#[TestWith(['on', 'Enabled'])]
+	#[TestWith(['', 'Disabled'])]
+	public function testAGroupThatIsOffIsOnAgainWithTheListThatReplacesIts(string $switch, string $state): void
+	{
+		config_set_path(self::DNSBL, self::dnsbl());
+		$this->assertTrue(pfb_feeds_convert_stored());
+		foreach ([0, 1, 2] as $n) {
+			config_set_path(self::GROUPS . "/{$n}/action", 'Disabled');
+		}
+		$texts = [self::WHITE => 'new.example', self::TLDS => 'top', self::REGEX => '^new'];
+		config_set_path(self::DNSBL, self::dnsbl($texts, ['pfb_regex' => $switch]));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame(self::converted($texts, [self::REGEX => $state]), self::stored());
+		$this->assertSame(['unbound'], array_values(array_unique(array_column(config_get_path(self::GROUPS), 'action'))));
 	}
 
 	/** Neither switch was on without its key. */
@@ -207,6 +237,8 @@ final class DnsblListsConvertTest extends TestCase
 			'a domain with its subdomains'          => $same(self::WHITE, '.cdn.example'),
 			'a comment behind it'                   => $same(self::WHITE, "cdn.example\t# x"),
 			'a comment without a blank before it'   => [self::WHITE, 'cdn.example#x # y', 'cdn.example #x # y'],
+			'a no-break space before a comment'     => [self::WHITE, "cdn.example\u{A0}# x", 'cdn.example # x'],
+			'other blanks around a domain'          => [self::WHITE, "\u{2003}cdn.example\u{3000}\u{A0}#x", ' cdn.example  #x'],
 			'capitals'                              => $same(self::WHITE, 'WWW.CDN.Example'),
 			'a public suffix with its subdomains'   => $same(self::WHITE, '.co.uk'),
 			'a whole TLD'                           => $same(self::WHITE, '.lan'),
@@ -225,6 +257,10 @@ final class DnsblListsConvertTest extends TestCase
 			'two domains'                           => $off(self::WHITE, 'a.example b.example'),
 			'a hosts line'                          => $off(self::WHITE, '0.0.0.0 cdn.example'),
 			'an address of a page'                  => $off(self::WHITE, 'http://cdn.example/'),
+			'a dot'                                 => $off(self::WHITE, '.'),
+			'two dots'                              => $off(self::WHITE, '..'),
+			'two dots before a domain'              => $off(self::WHITE, '..cdn.example'),
+			'two dots behind a domain'              => $off(self::WHITE, 'cdn.example..'),
 			'a TLD of the TLD Blacklist'            => $same(self::TLDS, 'xyz'),
 			'a TLD with a dot and a comment'        => $same(self::TLDS, '.xyz#x'),
 			'a TLD that is on no list'              => $same(self::TLDS, 'lan'),
@@ -232,6 +268,10 @@ final class DnsblListsConvertTest extends TestCase
 			'a TLD in capitals'                     => $same(self::TLDS, 'XYZ'),
 			'a TLD that is not ASCII'               => $same(self::TLDS, 'рф'),
 			'an underscore'                         => $same(self::TLDS, 'my_lan'),
+			'a TLD with a no-break space behind it' => $same(self::TLDS, "xyz\u{A0}# x"),
+			'two dots before a TLD'                 => $same(self::TLDS, '..xyz'),
+			'a dot for a TLD'                       => $off(self::TLDS, '.'),
+			'two dots for a TLD'                    => $off(self::TLDS, '..'),
 			'a number'                              => $off(self::TLDS, '123'),
 			'an asterisk'                           => $off(self::TLDS, '*.xyz'),
 			'two TLDs'                              => $off(self::TLDS, 'xyz top'),
@@ -259,16 +299,6 @@ final class DnsblListsConvertTest extends TestCase
 		config_set_path(self::DNSBL, self::dnsbl([self::REGEX => "^a\\.\n^b\\. # b\n  ^a\\.\n^b\\.\n"]));
 		$this->assertTrue(pfb_feeds_convert_stored());
 		$this->assertSame("^a\\.\n^b\\. # b\n#   ^a\\.\n^b\\.\n", self::stored()[self::REGEX][1]);
-	}
-
-	/** Core loaded no pattern of a list that is damaged. */
-	#[TestWith(['XmFkcw'])]
-	#[TestWith(['Xi+EYWRz'])]
-	public function testADamagedRegexListStaysOff(string $stored): void
-	{
-		config_set_path(self::DNSBL, ['pfb_regex' => 'on', 'pfb_regex_list' => $stored]);
-		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertStringStartsWith('# ^', self::stored()[self::REGEX][1]);
 	}
 
 	/** A backup of before the upgrade, restored: the same names and the same IDs. */
@@ -372,6 +402,20 @@ final class DnsblListsConvertTest extends TestCase
 		$this->assertSame($stored, $GLOBALS['config'], 'sent again');
 	}
 
+	/** A sender that was upgraded has no list to empty, also when a former one was empty there: the group here stays. */
+	public function testAnEmptyFormerListOfASenderThatWasUpgradedTakesNothingAway(): void
+	{
+		config_set_path(self::DNSBL, self::dnsbl([]));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$sent = self::settings(config_get_path(self::DNSBL)) + ['pfblockerngfeedsdnsbl' => '', 'pfblockernggroupsdnsbl' => ''];
+
+		$GLOBALS['config'] = [];
+		config_set_path(self::DNSBL, self::dnsbl());
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->receive($sent, self::LEGACY);
+		$this->assertSame(self::converted(), self::stored());
+	}
+
 	/** A policy without groups says that the sender has none. */
 	public function testTheGroupsThatTheSenderDeletedGoWithAPolicy(): void
 	{
@@ -428,6 +472,39 @@ final class DnsblListsConvertTest extends TestCase
 			$this->receive($sent, self::LEGACY);
 			$this->assertSame([self::WHITE => ['Mine', 'mine.example', '', 'Deny', 'Enabled'], self::WHITE . '_2' => [self::WHITE, 'cdn.example', '', 'Permit', 'Enabled']], self::stored(), $time);
 		}
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: string}> a source of the sender with the text of the list here, and the name of the group that it is in */
+	public static function twins(): array
+	{
+		return ['another name' => [self::typed('Mine', self::ID, 'xyz', ['content' => 'tlds']), 'G'], 'another content' => [self::typed(self::TLDS, self::ID, 'xyz'), 'G']];
+	}
+
+	/** A source of the sender is that of the list here only when its name and its content are the same too, or the next sync would not know the list. */
+	#[DataProvider('twins')]
+	public function testAListKeepsItsSourceBesideOneOfTheSenderWithItsText(array $feed, string $group): void
+	{
+		config_set_path(self::DNSBL, self::dnsbl([self::TLDS => 'xyz']));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$sent = ['pfblockerngfeedsdnsbl' => ['config' => [$feed]], 'pfblockernggroupsdnsbl' => ['config' => [self::group($group)]]];
+		foreach (['first', 'again'] as $time) {
+			$this->receive($sent, self::LEGACY);
+			$this->assertSame([$group, self::TLDS], array_keys(self::stored()), $time);
+			[$name, $text, $content] = self::stored()[self::TLDS];
+			$this->assertSame(['xyz', 'tlds'], [$text, $content], $time);
+			$this->assertStringStartsWith(self::TLDS, $name, $time);
+		}
+	}
+
+	/** The name of a DNSBL group can be longer than that of an IP group: it is not cut to make it free. */
+	public function testALongNameOfAListIsNotCut(): void
+	{
+		$name = self::WHITE . '_10';
+		config_set_path(self::FEEDS, [self::typed($name)]);
+		config_set_path(self::GROUPS, [self::group($name, self::ID, 'Permit')]);
+		$b = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+		$this->receive(['pfblockerngfeedsdnsbl' => ['config' => [self::typed('Mine', $b)]], 'pfblockernggroupsdnsbl' => ['config' => [self::group($name, $b)]]], self::LEGACY);
+		$this->assertSame([$name, "{$name}_2"], array_keys(self::stored()));
 	}
 
 	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> the source and the group here */

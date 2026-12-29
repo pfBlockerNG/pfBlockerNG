@@ -702,15 +702,14 @@ function pfb_user_list_taken(array $settings, array $list): array {
 /** @return array{0: string, 1: bool} the text of the Custom Source $name for the stored list $stored, and whether a line became a comment */
 function pfb_user_list_text(string $stored, string $name): array {
 	$text = (string) base64_decode($stored);
-	if ($name === 'User_Regex_Blacklist') {	// Core read none of a text that is damaged, and a pattern only once
-		$read = array_flip(pfb_core_regex_lines($stored));
-		$lines = preg_split('/\r\n?|\n/', mb_scrub($text, 'UTF-8'));
+	if ($name === 'User_Regex_Blacklist') {	// Core read a pattern only once
+		$lines = preg_split('/\r\n?|\n/', $text);
 		$seen = [];
-		$used = static function (string $line) use ($read, &$seen): bool {
+		$used = static function (string $line) use (&$seen): bool {
 			$entry = pfb_core_regex_entry($line);
 			$first = $entry === NULL || !isset($seen[$entry]);
 			$seen += $entry === NULL ? [] : [$entry => TRUE];
-			return $entry === NULL || $first && isset($read[$line]) && preg_match('/\p{C}/u', $entry) === 0;
+			return $first && ($entry === NULL || preg_match('/\p{C}/u', $entry) === 0);
 		};
 	} else {
 		$lines = explode("\n", pfb_sanitize_text_area($text));
@@ -722,8 +721,8 @@ function pfb_user_list_text(string $stored, string $name): array {
 	}
 	$off = array_filter($lines, static fn(string $line): bool => !$used($line));
 	$lines = array_replace($lines, array_map(static fn(string $line): string => "# {$line}", $off));
-	if ($name === 'User_DNSBL_Whitelist') {	// a source of domains takes a # for a comment only behind a blank
-		$lines = preg_replace('/^([^\s#]+)#/', '$1 #', $lines);
+	if ($name === 'User_DNSBL_Whitelist') {	// a source of domains takes a # for a comment only behind a blank, and only a space or a tab is one
+		$lines = preg_replace(['/\p{Zs}/u', '/^([^\s#]+)#/'], [' ', '$1 #'], $lines);
 	}
 	return [pfb_sanitize_text_area(implode("\n", $lines)), $off !== []];
 }
@@ -742,14 +741,14 @@ function pfb_domain_former_entry(string $line): string {
 
 /** Whether $name, without a dot at an end, is one that a query can have: a last label that is a number is that of an address. */
 function pfb_domain_former_name(string $name): bool {
-	return !empty(pfb_filter("x.{$name}", PFB_FILTER_DOMAIN, 'pfb_domain_former_name')) && preg_match('/(^|\.)(\d+|0x[0-9a-f]*)$/D', $name) === 0;
+	return $name !== '' && !empty(pfb_filter("x.{$name}", PFB_FILTER_DOMAIN, 'pfb_domain_former_name')) && preg_match('/(^|\.)(\d+|0x[0-9a-f]*)$/D', $name) === 0;
 }
 
 /** Whether the DNSBL Whitelist used $line, a domain or, with a dot before it, also a TLD, or says nothing. */
 function pfb_whitelist_former_line(string $line): bool {
 	$entry = pfb_domain_former_entry($line);
 	$name = trim($entry, '.');
-	return $entry === '' || pfb_domain_former_name($name) && (str_contains($name, '.') || $entry[0] === '.');
+	return $entry === '' || !str_contains($entry, '..') && pfb_domain_former_name($name) && (str_contains($name, '.') || $entry[0] === '.');
 }
 
 /** Whether the TLD Blacklist used $line, one label or more, or says nothing. */
@@ -778,6 +777,9 @@ function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, 
 		$id = pfb_entry_ref($item);
 		$item = $entry + $item;
 		unset($item);
+		if ($list['gtype'] === 'dnsbl') {
+			$groups[$at]['action'] = 'unbound';	// it can be off, which the list never was
+		}
 		$feed = array_search($id, array_map(static fn(mixed $f): mixed => is_array($f) ? $f['id'] ?? NULL : NULL, $feeds), TRUE);
 		$feeds[$feed]['text'] = base64_encode($text);
 		$free = $feeds[$feed]['name'];
@@ -843,6 +845,10 @@ function pfb_feeds_convert(array $sections, array $pairs = [], bool $lists = TRU
 		$settings = $changed[$at] ?? $sections[$at] ?? NULL;
 		$made = is_array($settings) ? pfb_user_list_convert($settings, $name, $changed[$feeds] ?? $list(PFB_FEEDS_SECTIONS[$gtype]), $changed[$groups] ?? $list(PFB_GROUPS_SECTIONS[$gtype]), $pairs[$gtype] ?? []) : NULL;
 		if ($made === NULL) {
+			$left = is_array($settings) && $gtype === 'dnsbl' ? pfb_user_list_taken($settings, PFB_USER_LISTS[$name]) : $settings;
+			if ($left !== $settings) {
+				$changed[$at] = $left;
+			}
 			continue;
 		}
 		[$changed[$feeds], $changed[$groups], $changed[$at]] = [$made['feeds'], $made['groups'], $made['settings']];
@@ -1547,7 +1553,12 @@ function pfb_sync_incoming_lists(array $incoming, array $current, bool $whole): 
 		$made = pfb_user_list_convert($incoming[$section]['config'][0], $name, pfb_sync_rows($from, $feeds), pfb_sync_rows($from, $groups), array_map(static fn(array $f): array => [$f['name'], $f['id']], $typed));
 		if ($made !== NULL) {
 			[$incoming[$feeds], $incoming[$groups], $incoming[$section]['config'][0]] = [['config' => $made['feeds']], ['config' => $made['groups']], $made['settings']];
-		} elseif (!$whole && pfb_user_list_cell($cells($list), $list['keys'], NULL) !== NULL && in_array($sent[$feeds] ?? '', ['', []], TRUE) && in_array($sent[$groups] ?? '', ['', []], TRUE)) {
+			continue;
+		}
+		if ($list['gtype'] === 'dnsbl') {
+			$incoming[$section]['config'][0] = pfb_user_list_taken($incoming[$section]['config'][0], $list);
+		}
+		if (!$whole && pfb_user_list_cell($cells($list), $list['keys'], NULL) !== NULL && in_array($sent[$feeds] ?? '', ['', []], TRUE) && in_array($sent[$groups] ?? '', ['', []], TRUE)) {
 			$emptied[$name] = [$feeds, $groups];
 		}
 	}
@@ -1569,7 +1580,7 @@ function pfb_sync_incoming_lists(array $incoming, array $current, bool $whole): 
 /**
  * $incoming, for a type of which it has groups without the settings (the scope 'lists'), with this node's $current Exempt groups and groups of PFB_USER_LISTS in
  * place of the sender's: those lists were settings (issue #6162). A source here is one of the sender's when it is the same feed of the
- * catalog, or when nothing that decides its content differs but the schedule; otherwise it stays a source of its own. A type of which the sender has no groups stays as it is here.
+ * catalog, or when nothing that decides its content differs but the schedule, and a Custom Source also has the same name, by which its list is known; otherwise it stays a source of its own. A type of which the sender has no groups stays as it is here.
  */
 function pfb_sync_lists_local(array $incoming, array $current): array {
 	foreach (PFB_FEEDS_SECTIONS as $gtype => $section) {
@@ -1598,7 +1609,7 @@ function pfb_sync_lists_local(array $incoming, array $current): array {
 		$feeds = array_values(array_filter(pfb_sync_rows($incoming, $section), static fn(array $f): bool => !isset($gone[$f['id'] ?? ''])));
 		$catalog = pfb_catalog_feeds($gtype);
 		$content = static fn(array $f): array => !isset($f['text']) && isset($catalog[$f['id']]) ? [$f['id']]
-			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', ['text', 'content', 'url', 'format', 'state', 'srcint', ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
+			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', [...(isset($f['text']) ? ['name'] : []), 'text', 'content', 'url', 'format', 'state', 'srcint', ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
 		$known = array_map($content, array_column(array_filter($feeds, static fn(array $f): bool => isset($f['id'], $f['name'])), NULL, 'id'));
 		$now = [];	// the ID of each source here => the one that it has from now on
 		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($mine[$f['id'] ?? ''])) as $feed) {
