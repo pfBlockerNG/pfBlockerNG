@@ -231,12 +231,16 @@ def _restore_that_leaves(
             return _FakeResult(returncode=75, stderr="<why it failed>")
         return _FakeResult(returncode=0, stdout=in_snapshot if remote[0] == "cat" else "<what the guest says>")
 
+    def pfctl_tables(_vm: object, **_kw: object) -> list[str]:
+        ran.append("tables read")
+        return tables
+
     vm = _FakeVM(result=_FakeResult(returncode=0))
     vm.ssh = ssh  # type: ignore[method-assign]
     monkeypatch.setattr(helpers, "php_eval", lambda *_a, **_kw: _FakeResult(returncode=0, stdout="OK"))
     monkeypatch.setattr(helpers, "pkg_installed", lambda *_a, **_kw: False)
     monkeypatch.setattr(helpers, "apply_filter_sync", lambda *_a, **_kw: ran.append("filter reload"))
-    monkeypatch.setattr(helpers, "pfctl_tables", lambda *_a, **_kw: ran.append("tables read") or tables)
+    monkeypatch.setattr(helpers, "pfctl_tables", pfctl_tables)
     helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
     return ran
 
