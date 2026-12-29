@@ -26,6 +26,10 @@ const (
 const workerVersion = 1
 const maxWorkerState = 4 << 20 // request plus bounded result and private disposition
 
+// briefHold bounds the wait for a holder of the lifetime lock that is no running Update: a View or a recovery that reads the
+// receipt, a worker about to exit, a child that Core forked and that has not started its program yet.
+var briefHold = time.Second // a variable for the tests
+
 // workerState is private to this binary; the nonce pairs admission and completion, never a PID.
 type workerState struct {
 	Version     int              `json:"version"`
@@ -297,21 +301,23 @@ func salvageUnfinished(logPath string) error {
 	return writeWorkerState(logPath+".status", state)
 }
 
-// Recover records one finished receipt. apply runs while the lifetime lock is held; a write error leaves the receipt unsettled.
+// Recover records one finished receipt, once a brief holder of the lifetime lock is gone (briefHold). apply runs while the lock is
+// held; a write error leaves the receipt unsettled.
 func Recover(logPath string, apply func(int64, map[string]int64, Result, error) error) error {
 	lock, err := operationLock(logPath)
-	if errors.Is(err, ErrRunning) {
+	for end := time.Now().Add(briefHold); errors.Is(err, ErrRunning); lock, err = operationLock(logPath) {
 		state, readErr := readWorkerState(logPath + ".status")
 		switch {
 		case errors.Is(readErr, os.ErrNotExist):
 			return nil
 		case readErr != nil:
 			return readErr
-		case state.FinishedAt != nil && !state.Settled: // a settled one is the previous Update, before the next publishes its own
-			return ErrRecoveryRequired
-		default:
+		case state.FinishedAt == nil || state.Settled: // a settled one is the previous Update, before the next publishes its own
 			return nil
+		case time.Now().After(end):
+			return ErrRecoveryRequired
 		}
+		time.Sleep(time.Millisecond)
 	}
 	if err != nil {
 		return err
@@ -390,6 +396,8 @@ func (a *Admission) Close() error {
 	return a.lock.Close()
 }
 
+// Admit takes the lifetime lock for an Update or a Hold, or says why it cannot: ErrRunning while an Update runs, ErrRecoveryRequired
+// while a finished one is being recorded. It waits for any other holder, up to briefHold, and then returns ErrRunning.
 func (c *Command) Admit(logPath string) (*Admission, error) {
 	if c.Loop != nil {
 		if err := c.Loop.validate(); err != nil {
@@ -397,16 +405,18 @@ func (c *Command) Admit(logPath string) (*Admission, error) {
 		}
 	}
 	lock, err := operationLock(logPath)
-	if errors.Is(err, ErrRunning) {
+	for end := time.Now().Add(briefHold); errors.Is(err, ErrRunning); lock, err = operationLock(logPath) {
 		state, readErr := readWorkerState(logPath + ".status")
+		none := errors.Is(readErr, os.ErrNotExist)
 		switch {
-		case errors.Is(readErr, os.ErrNotExist), readErr == nil && state.FinishedAt != nil:
-			return nil, ErrRecoveryRequired
-		case readErr != nil:
+		case readErr != nil && !none:
 			return nil, fmt.Errorf("cannot observe running worker state: %w", readErr)
-		default:
+		case state.FinishedAt != nil && !state.Settled: // no wait: its recovery may need a lock that the caller holds
+			return nil, ErrRecoveryRequired
+		case !none && state.FinishedAt == nil, time.Now().After(end):
 			return nil, ErrRunning
 		}
+		time.Sleep(time.Millisecond) // no Update runs, or one was just admitted and publishes its receipt next
 	}
 	if err != nil {
 		return nil, err

@@ -201,6 +201,7 @@ func TestRecoverWhileTheNextUpdateIsAdmittedLeavesTheRecordedReceipt(t *testing.
 
 // A finished receipt not yet recorded under a held lock is a worker still exiting: Recover leaves it and reports it waiting.
 func TestRecoverWhileAFinishedWorkerHoldsTheLockReportsItWaiting(t *testing.T) {
+	setBriefHold(t, 0)
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{

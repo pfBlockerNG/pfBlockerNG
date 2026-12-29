@@ -337,6 +337,10 @@ func (g *Gate) View(after int64, max int) (View, error) {
 		observe = observeReceipt
 	}
 	observed, err := observe(g.logPath)
+	// before the first Update a held lock leaves nothing to read: a brief holder (briefHold) is waited for, this Gate's own Update is not
+	for end := time.Now().Add(briefHold); errors.Is(err, os.ErrNotExist) && !g.prepublication && time.Now().Before(end); observed, err = observe(g.logPath) {
+		time.Sleep(time.Millisecond)
+	}
 	if err != nil {
 		if g.prepublication && g.status != nil && g.status.FinishedAt == nil &&
 			errors.Is(err, os.ErrNotExist) {
