@@ -1399,6 +1399,16 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
             f"  $stmt->bindValue(':c', {counter}, SQLITE3_INTEGER);"
             "  $stmt->execute();"
             "  echo 'PFB_SAVED[' . base64_encode($enc) . ']';"
+            # #6286: a non-empty root-owned stats file is set aside when
+            # unbound exists. This seed runs as root, so that user must own the file
+            # before the widget reads it. With no unbound user the page keeps the file.
+            "  $pw = function_exists('posix_getpwnam') ? posix_getpwnam('unbound') : FALSE;"
+            "  if ($pw !== FALSE) {"
+            f"    if (!chown({_DNSBL_STAT_DB!r}, (int) $pw['uid'])"
+            f" || !chgrp({_DNSBL_STAT_DB!r}, (int) $pw['gid'])) {{"
+            "      echo 'PFB_CHOWN_FAIL';"
+            "    }"
+            "  }"
             "}"
             "$db->close();"
         )
@@ -1406,6 +1416,9 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
         # php_eval runs through pfSsh.php, whose banner precedes the snippet's own output.
         found = re.search(r"PFB_SAVED\[([A-Za-z0-9+/=]+)\]", seed.stdout)
         assert found, f"failed to seed the dnsbl stat row: rc={seed.returncode} {seed.stderr!r} {seed.stdout!r}"
+        assert "PFB_CHOWN_FAIL" not in seed.stdout, (
+            f"failed to give the dnsbl stat database to unbound: rc={seed.returncode} {seed.stderr!r} {seed.stdout!r}"
+        )
         saved = found.group(1)
 
         try:
