@@ -145,7 +145,7 @@ func (s *Store) fetch(ctx context.Context) error {
 	return nil
 }
 
-// load is fetch without its notice. With quarterHour (ReloadScheduled) it takes nothing in while scheduled work stays switched off.
+// load is fetch without its notice. With quarterHour (ReloadScheduled) it takes in only the off switch while that is on.
 func (s *Store) load(ctx context.Context, writeBack, quarterHour bool) error {
 	stored, err := s.backend.Read(ctx)
 	if err != nil {
@@ -160,7 +160,15 @@ func (s *Store) load(ctx context.Context, writeBack, quarterHour bool) error {
 			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", r.unknown[0])
 		}
 	}
-	if quarterHour && scheduledWorkOff(s.values) && scheduledWorkOff(r.values) { // s.values: the caller holds wmu
+	if quarterHour && s.initialized && scheduledWorkOff(r.values) { // the caller holds wmu
+		if !scheduledWorkOff(s.values) {
+			held := maps.Clone(s.values)
+			for _, id := range []string{"ingest", "maintenance"} {
+				held[id] = cloneValues(held[id])
+				held[id]["scheduledWorkDisabled"] = true
+			}
+			s.set(s.initialized, s.revision, held)
+		}
 		return nil
 	}
 	if writeBack && renamesAny(r.renamed) {
@@ -852,8 +860,8 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 	return res, nil
 }
 
-// ReloadScheduled is Reload for the quarter hour's checks: while the platform's scheduled-work off switch was on at the last read and
-// still is, the store keeps what it holds and tells no one, so that the quarter hour changes nothing (issue #6327).
+// ReloadScheduled is Reload for the quarter hour's checks: while the platform's scheduled-work off switch is on, the store takes that
+// in and nothing else, so that the quarter hour changes nothing (issue #6327).
 func (s *Store) ReloadScheduled(ctx context.Context) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()

@@ -74,3 +74,32 @@ func TestTheQuarterHourSeesTheOffSwitchRemoved(t *testing.T) {
 		t.Errorf("packageOff = off=%t pending=%t after the switch was removed, want the package off with its apply pending", off, pending)
 	}
 }
+
+// GIVEN Core holds scheduled work switched on
+// WHEN the switch is set, the configuration is changed too, and nothing tells Core
+// THEN the next quarter hour sees the switch and nothing else, for each of its readers.
+func TestTheQuarterHourTakesInOnlyTheOffSwitchThatWasSet(t *testing.T) {
+	b := &offBackend{}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.scheduledOff = true
+	b.mu.Unlock()
+	b.set(true, true)
+	if off, pending := packageOff(t.TempDir(), st)(); !off || pending {
+		t.Errorf("packageOff = off=%t pending=%t, want off=true pending=false", off, pending)
+	}
+	snap, err := st.Get([]string{"ingest", "maintenance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest, maintenance := snap.Projections[0].Value, snap.Projections[1].Value
+	if ingest["scheduledWorkDisabled"] != true || maintenance["scheduledWorkDisabled"] != true {
+		t.Errorf("scheduledWorkDisabled: ingest %v, maintenance %v; want both true", ingest["scheduledWorkDisabled"], maintenance["scheduledWorkDisabled"])
+	}
+	if ingest["packageDisabled"] != false {
+		t.Errorf("packageDisabled = %v: the quarter hour took more in than the switch", ingest["packageDisabled"])
+	}
+}
