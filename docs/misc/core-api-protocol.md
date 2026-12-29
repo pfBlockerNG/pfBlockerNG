@@ -1935,7 +1935,7 @@ address that two devices hold, on two networks, has no MAC address.
 ### ClearDNSCache
 
 Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
-DNS > General sends it. `cleared` is `false` when pfB-DNS serves nothing, so there is no cache to empty.
+DNS > Status sends it. `cleared` is `false` when pfB-DNS serves nothing, so there is no cache to empty.
 
 ### GetDNSStatus
 
