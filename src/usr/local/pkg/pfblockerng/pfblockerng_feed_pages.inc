@@ -1339,7 +1339,8 @@ function pfb_category_settings_save(array $post): array {
 	$errors = [];
 	$stored = array_column(array_filter(is_array($old['item'] ?? NULL) ? $old['item'] : [], 'is_array'), NULL, 'xml');
 	foreach ($providers as $id => $provider) {
-		$item = ['title' => $provider['title'], 'xml' => $id, 'feed' => $provider['feed'], 'size' => $provider['size']];
+		$item = array_map(static fn(string $v): string => (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'),
+			['title' => $provider['title'], 'xml' => $id, 'feed' => $provider['feed'], 'size' => $provider['size']]);
 		if ($provider['login']) {
 			$password = pfb_sync_filter_password($text("blacklist_{$id}_password"));
 			if ($password !== pfb_sync_filter_password($text("blacklist_{$id}_password_confirm"))) {
@@ -1347,13 +1348,12 @@ function pfb_category_settings_save(array $post): array {
 			}
 			if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
 				$errors[] = pfb_text('category.error.password_characters', ['provider' => $provider['title']]);
-				$password = '';	// pfb_filter() would log it
 			}
-			$item += ['username' => $text("blacklist_{$id}_username"), 'password' => $password === DMYPWD ? '' : $password];
-		}
-		$item = array_map(static fn(string $v): string => in_array($v, ['', '0'], TRUE) ? $v : (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'), $item);	// pfb_filter() returns '' for '0'
-		if ($provider['login'] && $password === DMYPWD) {
-			$item['password'] = (string) ($stored[$id]['password'] ?? '');	// filtered when it was stored
+			$username = pfb_sync_filter_password($text("blacklist_{$id}_username"));
+			if (preg_match('/^\P{C}*$/Du', $username) !== 1) {
+				$errors[] = pfb_text('category.error.username_characters', ['provider' => $provider['title']]);
+			}
+			$item += ['username' => $username, 'password' => $password === DMYPWD ? (string) ($stored[$id]['password'] ?? '') : $password];
 		}
 		$new['item'][] = $item;
 	}

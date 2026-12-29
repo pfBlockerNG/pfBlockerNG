@@ -4,6 +4,7 @@
 	"category.error.in_policy": "{provider} cannot be turned off: the DNSBL group {group} has its categories, and these Group Policies use that group: {policies}.",
 	"category.error.password": "The two passwords for {provider} are not the same.",
 	"category.error.password_characters": "The password for {provider} contains a control character, such as a tab, or another character that cannot be shown.",
+	"category.error.username_characters": "The user name for {provider} contains a control character, such as a tab, or another character that cannot be shown.",
 	"category.groups.none": "No DNSBL group that is on has a category of this provider. Add one in the editor of a group.",
 	"category.language.help": "The language of the categories' names and descriptions. Not all are translated. Default: **English**.",
 	"category.link.licence": "Licence",
