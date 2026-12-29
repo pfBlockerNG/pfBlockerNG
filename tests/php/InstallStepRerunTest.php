@@ -101,7 +101,10 @@ final class InstallStepRerunTest extends TestCase
 		$this->assertSame(['pfBlockerNG', 'pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
 	}
 
-	/** At boot the difference comes from a pfSense upgrade: the install step then restores the settings of its family, as in any upgrade. */
+	/**
+	 * At boot the difference comes from a pfSense upgrade: the install step then restores the settings of its family, as in any upgrade. It runs
+	 * though another process holds the feed-pass lock: it waits for that itself.
+	 */
 	public function testTheStepOfABootLeavesTheSettingsFamilyAlone(): void
 	{
 		$script = sys_get_temp_dir() . '/pfb_rerun_rc_' . bin2hex(random_bytes(8));
@@ -116,6 +119,8 @@ final class InstallStepRerunTest extends TestCase
 				usleep(10000);
 			}
 			$this->assertTrue(pfb_resync_at_boot(), 'before-state: the box boots');
+			$pass = fopen("{$GLOBALS['pfb']['outpostdir']}/pfb_feed_pass.lock", 'c');
+			$this->assertTrue(flock($pass, LOCK_EX | LOCK_NB));
 			$this->assertTrue(pfb_install_step_rerun());
 			$this->assertSame('4.0', config_get_path('installedpackages/pfblockerng/config/0/settings_family'));
 		} finally {

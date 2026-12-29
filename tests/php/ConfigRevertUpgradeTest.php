@@ -188,6 +188,16 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$this->assertTrue(flock($after, LOCK_EX | LOCK_NB), 'the resync goes on after a failed step: its Update needs the lock');
 	}
 
+	/** The resync read config.xml before the running install step marked the settings there: it must not write that copy back. */
+	public function testAPackageResyncStartsNoSecondInstallStepAfterOneThatHasJustEnded(): void
+	{
+		$GLOBALS['pfb_test_config_read_hook'] = static fn() => config_set_path('installedpackages/package/0/pfb_settings_version', '4.1.0');
+		$this->assertFalse(pfb_install_step_rerun());
+		$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
+		$after = fopen("{$this->dir}/pfb_feed_pass.lock", 'c');
+		$this->assertTrue(flock($after, LOCK_EX | LOCK_NB), 'the resync goes on: its Update needs the lock');
+	}
+
 	/** @return array<string, array{callable(): bool}> */
 	public static function upgrades(): array
 	{

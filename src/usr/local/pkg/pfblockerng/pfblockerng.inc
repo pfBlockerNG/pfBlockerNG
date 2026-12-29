@@ -19432,7 +19432,6 @@ function pfb_config_revert_upgrade(float $wait = PFB_INSTALL_FEED_PASS_WAIT): bo
 	if (!pfb_feed_pass_acquire($contended, $wait)) {
 		return FALSE;
 	}
-	config_read_file(FALSE, TRUE);	// the wait for the lock can be long, and the install step writes the whole configuration
 	return !pfb_install_step_expected() && pfb_install_step_rerun();
 }
 
@@ -19445,10 +19444,20 @@ function pfb_config_revert_upgrade(float $wait = PFB_INSTALL_FEED_PASS_WAIT): bo
 function pfb_install_step_rerun(): bool {
 	global $g, $pfb;
 
+	if (pfb_install_step_due() === NULL) {
+		return FALSE;
+	}
+	if (!pfb_resync_at_boot()) {
+		// a running install step holds the lock; Core's next read of the settings starts what a feed pass kept from running
+		if (!pfb_feed_pass_acquire()) {
+			return FALSE;
+		}
+		config_read_file(FALSE, TRUE);	// the install step writes the whole configuration, and this process can have read it long ago
+	}
 	$packages = config_get_path('installedpackages/package', []);
 	[$id, $installed] = pfb_install_step_due() ?? [NULL, NULL];
-	// a running install step holds the lock; Core's next read of the settings starts what a feed pass kept from running
-	if ($id === NULL || (!pfb_resync_at_boot() && !pfb_feed_pass_acquire())) {
+	if ($id === NULL) {
+		pfb_feed_pass_release();
 		return FALSE;
 	}
 	pfb_logger("\nThe install step of pfBlockerNG {$installed} did not run on these settings; running it now.\n", 1);
