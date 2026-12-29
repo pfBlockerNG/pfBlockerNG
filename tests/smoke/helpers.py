@@ -4029,7 +4029,7 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
        guard and rationale as :func:`reset_pfb_baseline`: an uninstall test already
        dropped the derived state, and ``PFB_CLI`` no longer exists to shell out to).
     4. A blocking :func:`apply_filter_sync` so the pf ruleset matches the restored
-       config.
+       config, and a check that it does (:func:`_assert_no_table_outlived`).
 
     :func:`release_pfb_dns` runs before step 1: restoring a pre-move ``config.xml`` under a running pfB-DNS proxy
     would leave Unbound colliding with it on :53.
@@ -4059,6 +4059,42 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
                     f"{vm.ssh('tail -n 15 /var/log/pfblockerng/pfblockerng.log').stdout}"
                 )
     apply_filter_sync(vm)
+    _assert_no_table_outlived(vm, snapshot_path)
+
+
+def _assert_no_table_outlived(vm: SmokeVM, snapshot_path: str) -> None:
+    """Raise when a group's firewall table is left that the restored snapshot does not name (issue #6337).
+
+    pfSense reports a ruleset that it could not load as a notice only, and then loads the previous one: the filter
+    reload succeeds with the old rules. The evidence tells the causes apart: a configuration that another process
+    wrote back (its history), rules that did not load (the notices, and the hashes of the loaded and the written
+    rules), or a reload that began before the restore and ended after it (the processes, the files' times).
+    """
+    tables = [table for table in pfctl_tables(vm) if table.startswith("pfB_")]
+    if not tables:
+        return
+    snapshot = vm.ssh("cat", snapshot_path)
+    if snapshot.returncode != 0:
+        raise RuntimeError(f"cannot read {snapshot_path}: rc={snapshot.returncode} {snapshot.stderr!r}")
+    left = [table for table in tables if f"<name>{table}</name>" not in snapshot.stdout]
+    if not left:
+        return
+    evidence = vm.ssh(
+        "date; "
+        f"echo '--- in config.xml now:'; grep -c '<name>{left[0]}</name>' /conf/config.xml; "
+        "echo '--- its last writes:'; grep -A4 -m1 '<revision>' /conf/config.xml; ls -lT /conf/backup | tail -n 8; "
+        "tail -c 1500 /conf/backup/backup.cache; echo; "
+        "echo '--- rules loaded:'; /sbin/pfctl -sr | grep -o 'ruleset:[0-9a-f]*' | sort -u; "
+        "echo '--- rules written:'; grep -o 'ruleset:[0-9a-f]*' /tmp/rules.debug | sort -u; "
+        "ls -lT /tmp/rules.debug /conf/rules.debug.old /conf/config.xml /tmp/filter.lock; "
+        "echo '--- notices:'; tail -c 2000 /tmp/notices; echo; "
+        "echo '--- processes:'; ps -axwwo pid,ppid,lstart,command | grep -E '[p]hp|[r]c[.]|[p]fctl'; "
+        "echo '--- system log:'; tail -n 60 /var/log/system.log"
+    )
+    raise RuntimeError(
+        f"restore_pfb_config_baseline: {', '.join(left)} still loaded after the filter reload\n"
+        f"{evidence.stdout}\n{evidence.stderr}"
+    )
 
 
 # --------------------------------------------------------------------------- #

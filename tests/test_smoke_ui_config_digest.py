@@ -213,6 +213,42 @@ def _no_pfb_dns_release(monkeypatch: pytest.MonkeyPatch) -> None:
     """These pins cover the restore's own sequence; the Resolver release it starts with is pinned in
     ``test_issue3774_smoke_pfb_dns.py``."""
     monkeypatch.setattr(helpers, "release_pfb_dns", lambda _vm, **_kw: None)
+    monkeypatch.setattr(helpers, "pfctl_tables", lambda _vm, **_kw: ["bogons"])
+
+
+def _restore_that_leaves(monkeypatch: pytest.MonkeyPatch, tables: list[str], in_snapshot: str) -> list[str]:
+    """Restore while ``tables`` stay loaded and the snapshot names ``in_snapshot``; the commands it ran."""
+    ran: list[str] = []
+
+    def ssh(*remote: str, timeout: float = 60.0) -> _FakeResult:
+        ran.append(" ".join(remote))
+        return _FakeResult(returncode=0, stdout=in_snapshot if remote[0] == "cat" else "<what the guest says>")
+
+    vm = _FakeVM(result=_FakeResult(returncode=0))
+    vm.ssh = ssh  # type: ignore[method-assign]
+    monkeypatch.setattr(helpers, "php_eval", lambda *_a, **_kw: _FakeResult(returncode=0, stdout="OK"))
+    monkeypatch.setattr(helpers, "pkg_installed", lambda *_a, **_kw: False)
+    monkeypatch.setattr(helpers, "apply_filter_sync", lambda *_a, **_kw: ran.append("filter reload"))
+    monkeypatch.setattr(helpers, "pfctl_tables", lambda *_a, **_kw: tables)
+    helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
+    return ran
+
+
+def test_a_restore_that_leaves_a_group_s_table_fails_and_says_what_the_guest_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #6337. Given the old rules are still loaded after the restore's filter reload, which reports no error
+    When the baseline is restored Then the restore fails itself, names the table and shows the guest's evidence, so
+    that the next test does not fail instead, without a cause."""
+    with pytest.raises(RuntimeError, match=r"(?s)pfB_old_v4.*<what the guest says>") as failure:
+        _restore_that_leaves(monkeypatch, ["bogons", "pfB_old_v4", "pfB_kept_v4"], "<name>pfB_kept_v4</name>")
+    assert "pfB_kept_v4" not in str(failure.value), "a table of the snapshot itself was reported"
+
+
+def test_a_restore_accepts_the_tables_that_its_snapshot_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #6337. Given a snapshot with a group of its own When it is restored Then that group's table is no fault."""
+    ran = _restore_that_leaves(monkeypatch, ["bogons", "pfB_kept_v4"], "<name>pfB_kept_v4</name>")
+    assert "filter reload" in ran
 
 
 def test_restore_cp_failure_raises_before_php_eval(monkeypatch: pytest.MonkeyPatch) -> None:
