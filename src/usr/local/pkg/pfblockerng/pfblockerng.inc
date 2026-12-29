@@ -316,7 +316,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 
 	// A refused value with one of these references is a credential: its log line does not show it
-	$credential = in_array($reference, array('maxmind_key', 'asn_token', 'blacklist_password'));
+	$credential = in_array($reference, array('maxmind_key', 'asn_token'));
 
 	// Check for control characters
 	if (is_array($input)) {

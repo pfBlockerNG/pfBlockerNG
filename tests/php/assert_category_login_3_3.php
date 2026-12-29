@@ -72,7 +72,10 @@ function save(array $login, array $changes): array
 {
 	global $config, $writes, $logged, $region;
 	$config = ['blacklist_enable' => 'Enable', 'blacklist_lang' => 'EN', 'blacklist_selected' => 'login', 'blacklist_freq' => 'Never', 'blacklist_logging' => 'enabled',
-		'item' => [['title' => 'Login', 'xml' => 'login', 'feed' => 'https://192.0.2.1/', 'size' => '1', 'selected' => 'cars', 'username' => $login[0], 'password' => $login[1]]]];
+		'item' => [['title' => 'Login', 'xml' => 'login', 'feed' => 'https://192.0.2.1/', 'size' => '1', 'selected' => 'cars', 'username' => $login[0] ?? '', 'password' => $login[1] ?? '']]];
+	if ($login === []) {	// the provider has no row yet
+		$config = [];
+	}
 	$writes = 0;
 	$logged = '';
 	$_POST = array_filter($changes + ['enableall' => '', 'disableall' => '', 'save' => 'Save', 'blacklist_enable' => 'Enable', 'blacklist_lang' => 'EN', 'blacklist_selected' => ['login'],
@@ -128,6 +131,8 @@ foreach (['another password' => ['x', 'y'], 'equal as numbers only' => ['1e3', '
 $got = save(['user', 'old'], ['blacklist_freq' => 'Weekly', 'blacklist_login' => ['cars', 'games'], 'blacklist_login_username' => 'new', 'blacklist_login_password' => 'x']);
 same(['Weekly', ['cars', 'games'], 'new', 'old'], array_map(static fn(string $field): mixed => $got['shown'][$field], ['blacklist_freq', 'blacklist_login', 'blacklist_login_username', 'blacklist_login_password']),
 	'a refused save shows what was typed');
+$got = save([], ['blacklist_login_username' => 'new', 'blacklist_login_password' => 'x', 'blacklist_login_password_confirm' => 'y']);
+same([[MISMATCH, AGAIN], 'new', ''], [$got['errors'], $got['shown']['blacklist_login_username'] ?? NULL, $got['shown']['blacklist_login_password'] ?? NULL], 'a refused first login shows the typed user name');
 $got = save(['user', 'old'], ['blacklist_login' => NULL, 'blacklist_login_username' => "SEC\tRET"]);
 same([], $got['shown']['blacklist_login'], 'a refused save shows that every category was cleared');
 
