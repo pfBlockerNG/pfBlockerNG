@@ -6,6 +6,7 @@ require_once __DIR__ . '/DnsProxyCertificateFixtures.php';
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -809,6 +810,19 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 		// Then the VIP line stays: only the module decision follows the snapshot.
 		$this->assertStringContainsString('interface: 10.10.10.1', $this->patchedConf());
+	}
+
+	/** Issue #6272: with Python Module Order at Post Validator, python is not the first module. Unbound does not start with a python that has no script. */
+	#[TestWith(['pfb_unbound'])]
+	#[TestWith(['pfb_upstream_observer'])]
+	public function testOurScriptTakesItsPythonAlongWhereverItIsInTheList(string $script): void
+	{
+		$plain = "server:\nmodule-config: \"respip validator iterator\"\n";
+		$this->writeUnboundConf(str_replace('validator ', 'validator python ', $plain) . "python:\npython-script: {$script}.py\n");
+
+		$this->assertTrue(pfb_unbound_dnsbl('disabled'));
+
+		$this->assertSame($plain, $this->patchedConf());
 	}
 
 	public function testModuleFilesAreStagedWhileTheModuleOrAnyPythonScriptIsInUnbound(): void
