@@ -662,7 +662,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			//
 		} else {
 			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
-			$log_input = str_contains($input, '://') ? pfb_redact_url($input) : $input;
+			$log_input = strpbrk($input, '/@') !== FALSE ? pfb_redact_url($input) : $input;
 			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($log_input) . " ]", 6);
 		}
 	}
