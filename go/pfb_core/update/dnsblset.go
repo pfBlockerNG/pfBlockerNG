@@ -197,6 +197,11 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		// a Group Policy may deny what Baseline's whitelist allows
 		policies := slices.ContainsFunc(rows(in.Settings["policy/clients"]["policies"]), func(p map[string]any) bool { return settingBool(p, "enabled") })
 		set.Unlock = slices.DeleteFunc(live, func(u dnsbl.Unlock) bool { return !u.Lock && !policies && covered(u.Domain) && !locked(u.Domain) })
+		var waiting []waitingFeed
+		var tooLarge error
+		if s.Snapshot != "" {
+			waiting, tooLarge = s.fitRAM(in.Settings, &set)
+		}
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err
@@ -217,8 +222,13 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			base, policies, issues := s.policyLayers(in.Settings, res.Set)
 			out.Issues = append(out.Issues, issues...)
-			if regexes, err := decider.WriteSnapshot(s.Snapshot, base, in.Settings["dns"], policy, policies); err == nil {
+			regexes, err := 0, tooLarge
+			if err == nil {
+				regexes, err = decider.WriteSnapshot(s.Snapshot, base, in.Settings["dns"], policy, policies)
+			}
+			if err == nil {
 				out.DNSBL.Regexes = &regexes
+				out.Issues = append(out.Issues, s.waitingIssues(waiting)...)
 			} else {
 				out.Issues = append(out.Issues, apply.Issue{Resource: "dnsbl/snapshot", Stage: "apply", Code: "dnsbl_snapshot_failed",
 					Message: "the DNSBL snapshot is not written, the previous one stays: " + oneLine(err)})

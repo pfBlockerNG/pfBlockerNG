@@ -44,7 +44,7 @@ var failureCodes = []string{
 	"feed_directory_invalid", "feed_directory_missing", "feed_directory_unavailable",
 	"feed_fetch_failed", "feed_folder_unrecoverable", "feed_force_prepare_failed", "feed_host_refused",
 	"feed_host_unresolved", "feed_kind_invalid", "feed_lists_not_kept", "feed_name_invalid", "feed_name_refused",
-	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "fetcher_missing",
+	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "feed_waits_for_ram", "fetcher_missing",
 	"foreign_member", "html_error_page", "http_status", "inner_mime_not_allowed",
 	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_script_refused", "local_feed_failed",
 	"local_too_large", "member_refused", "mime_not_allowed", "names_unanswered", "no_database", "no_usable_entry", "normalized_feed_unavailable", "not_a_maxmind_db",

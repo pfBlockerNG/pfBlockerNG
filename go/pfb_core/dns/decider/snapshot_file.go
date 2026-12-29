@@ -26,6 +26,7 @@ import (
 	"io"
 	"iter"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -144,26 +145,83 @@ type fileSafeSearch struct{ Host, A, AAAA, List string }
 // cannot hold the build, a failure or a panic is an error, and path keeps the file it had. regexes is what GetDNSStatus counts once the file is
 // served.
 func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, policies ...Policies) (regexes int, err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
+	defer caught(&err)
+	builds, clients, layers, err := gatedBuilds(set, dns, policy, policies)
+	if err != nil {
+		return 0, err
+	}
+	var base *snapshot
+	for i, l := range builds {
+		set := l.Set
+		if i > 0 {
+			set.Whitelist = slices.DeleteFunc(slices.Clone(set.Whitelist), func(rule string) bool { return !strings.HasPrefix(rule, ".") }) // the rest: addRules
 		}
-	}()
+		s, err := cappedSnapshot(set, l.settings, l.tables.userRegexDB)
+		if err != nil {
+			return 0, l.fault(err)
+		}
+		if i == 0 {
+			base, s.top1m = s, nil // it permits only in a policy
+			continue
+		}
+		s.noAAAADB, s.policyID, s.off = l.tables.noAAAADB, l.ID, l.Off
+		l.addRules(s, l.settings.regexCap)
+		layers[l.ID] = s
+	}
+	base.clients, base.layers = clients, layers
+	if err := writeSnapshotFile(path, base); err != nil {
+		return 0, err
+	}
+	return base.regexes(), nil
+}
+
+// ErrRAM is the refusal of a build that the box's RAM cannot hold.
+var ErrRAM = errors.New("would not fit total RAM")
+
+// CheckRAM is the RAM gate of WriteSnapshot, with the same arguments: an ErrRAM when it would refuse the build, or what else is wrong. It
+// builds nothing.
+func CheckRAM(set dnsbl.Set, dns, policy map[string]any, policies ...Policies) (err error) {
+	defer caught(&err)
+	_, _, _, err = gatedBuilds(set, dns, policy, policies)
+	return err
+}
+
+// ChargedBytes is what the RAM gate charges for feeds alone.
+func ChargedBytes(feeds []dnsbl.Feed, regexCap bool) uint64 {
+	retained, _ := snapshotRetainedBytes(dnsbl.Set{Feeds: feeds}, nil, regexCap, math.MaxUint64)
+	return retained
+}
+
+// caught has a panic of a snapshot's build be its error.
+func caught(err *error) {
+	if v := recover(); v != nil {
+		*err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
+	}
+}
+
+// gatedBuild is a Layer that passed the RAM gate, its set capped, with its settings.
+type gatedBuild struct {
+	Layer
+	settings *pfbSettings
+	tables   *snapshot
+}
+
+// gatedBuilds are the builds of a snapshot, Baseline's first, once the RAM gate passes them all together; layers has a nil for each policy
+// that bypasses all.
+func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies) (builds []gatedBuild, clients []byte, layers map[string]*snapshot, err error) {
 	total, known := snapshotTotalRAM()
 	if !known {
-		return 0, errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
+		return nil, nil, nil, errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
 	}
 	fits := func(retained uint64) bool {
 		return reloadRAMGateBytesOK(retained, func() (uint64, bool) { return total, true })
 	}
-	builds := []Layer{{Set: set, DNS: dns, Policy: policy}}
-	var clients []byte
-	layers := map[string]*snapshot{} // nil for one that bypasses all
+	builds, layers = []gatedBuild{{Layer: Layer{Set: set, DNS: dns, Policy: policy}}}, map[string]*snapshot{}
 	for _, p := range policies {
 		clients = p.Clients
 		for _, l := range p.Layers {
 			if layers[l.ID] = nil; !l.Bypass {
-				builds = append(builds, l)
+				builds = append(builds, gatedBuild{Layer: l})
 			}
 		}
 	}
@@ -180,18 +238,16 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 		}
 	}
 	if rows := uint64(entries) * RELOAD_BYTES_PER_ENTRY; !fits(rows) {
-		return 0, fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
-			2*rows>>20)
+		return nil, nil, nil, fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) %w", entries, 2*rows>>20, ErrRAM)
 	}
 	var retained uint64
-	var base *snapshot
-	for i, l := range builds {
-		settings, tables, err := (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, "")
-		if err != nil {
-			return 0, l.fault(err)
+	for i := range builds {
+		l := &builds[i]
+		if l.settings, l.tables, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
+			return nil, nil, nil, l.fault(err)
 		}
 		var userRegex []string
-		for _, entry := range tables.userRegexDB.items() {
+		for _, entry := range l.tables.userRegexDB.items() {
 			userRegex = append(userRegex, strings.TrimPrefix(entry.re.String(), regexrules.REGEX_SERVED_FLAGS))
 		}
 		for _, line := range l.PermitRegex {
@@ -199,33 +255,14 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 			userRegex = append(userRegex, strings.TrimSpace(pattern))
 		}
 		// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
-		l.Set, _ = capRegexFeeds(l.Set, settings.regexCap)
-		more, entries := cappedRetainedBytes(l.Set, userRegex, settings.regexCap, reloadRAMBudget(total))
+		l.Set, _ = capRegexFeeds(l.Set, l.settings.regexCap)
+		more, entries := cappedRetainedBytes(l.Set, userRegex, l.settings.regexCap, reloadRAMBudget(total))
 		if retained += more + uint64(len(l.Deny))*RELOAD_BYTES_PER_ENTRY; !fits(retained) {
-			return 0, l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) would not fit total RAM",
-				entries, 2*retained>>20))
+			return nil, nil, nil, l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) %w",
+				entries, 2*retained>>20, ErrRAM))
 		}
-		set := l.Set
-		if i > 0 {
-			set.Whitelist = slices.DeleteFunc(slices.Clone(set.Whitelist), func(rule string) bool { return !strings.HasPrefix(rule, ".") }) // the rest: addRules
-		}
-		s, err := cappedSnapshot(set, settings, tables.userRegexDB)
-		if err != nil {
-			return 0, l.fault(err)
-		}
-		if i == 0 {
-			base, s.top1m = s, nil // it permits only in a policy
-			continue
-		}
-		s.noAAAADB, s.policyID, s.off = tables.noAAAADB, l.ID, l.Off
-		l.addRules(s, settings.regexCap)
-		layers[l.ID] = s
 	}
-	base.clients, base.layers = clients, layers
-	if err := writeSnapshotFile(path, base); err != nil {
-		return 0, err
-	}
-	return base.regexes(), nil
+	return builds, clients, layers, nil
 }
 
 // snapshotRetainedBytes is what set's rows and the user regex retain once built, as the RAM gate charges them, and the

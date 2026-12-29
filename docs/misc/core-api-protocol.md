@@ -1750,6 +1750,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `feed_probe_failed` | download | the check for a new version failed for a reason without a code of its own |
 | `feed_redirect_refused` | download | the server redirects to a place Core does not follow, or too many times |
 | `feed_source_invalid` | download | the URL, domain or AS number of the feed is not valid |
+| `feed_waits_for_ram` | apply | the new list of the DNSBL feed does not fit in the RAM of the box with the others: its last list stays, or the feed is left out when it has none, until an Update finds the room |
 | `fetcher_missing` | download | an internal error: the feed has nothing to download with |
 | `foreign_member` | download | the GeoIP archive holds a file MaxMind does not ship |
 | `html_error_page` | download | the server answered with a web page, not a list |
