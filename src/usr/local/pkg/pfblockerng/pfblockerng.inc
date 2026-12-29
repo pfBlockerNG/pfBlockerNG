@@ -10140,16 +10140,26 @@ function pfb_log_mgmt() {
 			'ip_parse_err', 'dnslog', 'dnsbl_parse_err', 'dnsreplylog', 'unilog', 'debuglog',
 			'pyerrlog', 'dns_proxy_log') as $logtype) {
 
-		// py_error.log and the gateway log have no Log Settings row (#5064): the default
-		// line cap, and no age cap. A stored log_max_* or nolimit does not apply to them.
-		$caps = in_array($logtype, array('pyerrlog', 'dns_proxy_log'), TRUE) ? array() : $pfb['config'];
+		// #5064: py_error.log and the gateway log have no row, so a stored cap does not apply.
+		// #5076: a registered cap is read from the store. debuglog has no row, so a
+		// hand-edited log_max_debuglog on the section copy still applies.
+		if (in_array($logtype, array('pyerrlog', 'dns_proxy_log'), TRUE)) {
+			$raw_lines = '';
+			$raw_days = '';
+		} elseif ($logtype === 'debuglog') {
+			$raw_lines = $pfb['config']['log_max_debuglog'] ?? '';
+			$raw_days = $pfb['config']['log_max_days_debuglog'] ?? '';
+		} else {
+			$raw_lines = PfbConfig::read('gen/log_max_' . $logtype);
+			$raw_days = PfbConfig::read('gen/log_max_days_' . $logtype);
+		}
 
 		// Max lines in Log file
-		$logmax = pfb_log_max_lines($caps['log_max_' . $logtype] ?? '');
+		$logmax = pfb_log_max_lines($raw_lines);
 
 		// ADR-60 S2.2/S2.3 item 3: age cap is independent of $logmax/'nolimit' --
 		// 'nolimit' only opts this type out of the LINE-COUNT step below.
-		$agedays = pfb_log_max_days($caps['log_max_days_' . $logtype] ?? '');
+		$agedays = pfb_log_max_days($raw_days);
 
 		// Neither cap active for this type: nothing to do (byte-identical to
 		// pre-ADR-60 behaviour for every operator who has not opted in).
