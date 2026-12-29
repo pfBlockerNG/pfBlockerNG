@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `3d5ac234f`  core: start an Update asked for during Core's own short work  (#6333) — quota refused twice; Leveret and Codex triaged
+- `6cbd393cf`  dnsbl: never start Unbound unfiltered in the Update after an upgrade  (#6331) — quota refused twice; Leveret and Codex triaged
 - `1a272b1cd`  dnsbl: hold back only the feeds that do not fit in RAM  (#6335) — not requested (owner); Leveret triaged, Codex clean on 6c65fbab2
 - `44222e628`  core: name fixed values in Go instead of numbers and positions, part 1  (#6324) — out of free reviews twice; Leveret triaged, Codex clean on 3caa0bff3
 - `de5e12ed9`  tests: keep other sockets off the loopback ports that Go tests pick  (#6322) — not requested (owner); Leveret triaged, Codex clean on 882cc41cb
