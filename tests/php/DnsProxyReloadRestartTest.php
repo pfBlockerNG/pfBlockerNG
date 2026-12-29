@@ -36,6 +36,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		'pfb_test_file_notices',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces',
 		'pfb_test_unbound_configure_calls', 'pfb_test_unbound_configure_resolver', 'pfb_test_unbound_configure_hook',
+		'pfb_test_config_read_hook',
 	];
 
 	private string $dir;
@@ -161,7 +162,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	private function seedSwapFixture(): void
 	{
-		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
+		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n", FILE_APPEND);	// a moved one stays moved
 	}
 
 	public function testProxyModeRestartPathRestartsTheProxyAfterUnboundAndAfterRegeneratingItsScript(): void
@@ -227,6 +228,29 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame($runs, str_contains($log, 'Moved the Unbound Resolver'), 'a move is logged only once Unbound runs');
 	}
 
+	public function testTheResolverIsMovedWithTheSettingsStoredByThen(): void
+	{
+		// Given an unmoved Resolver, and a host override that an admin applied after the pass had read config.xml
+		$this->setProxyMode();
+		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
+		config_set_path('unbound/python_script', 'pfb_core');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\nport: 53\n");
+		$GLOBALS['pfb_test_config_read_hook'] = static function (): void {
+			config_set_path('unbound/hosts', [['host' => 'nas', 'domain' => 'example.com', 'ip' => '192.0.2.10']]);
+		};
+		$hosts = NULL;
+		$GLOBALS['pfb_test_unbound_configure_hook'] = static function () use (&$hosts): void {
+			$hosts = config_get_path('unbound/hosts');
+		};
+
+		// When the pass moves the Resolver
+		pfb_reload_unbound('enabled', TRUE);
+
+		// Then pfSense generates it with the override
+		$this->assertSame('nas', $hosts[0]['host'] ?? NULL);
+	}
+
 	public function testStandaloneModeLeavesAnUnmovedResolverWhereItIs(): void
 	{
 		// Given pfB-DNS that serves without Unbound, and an unbound.conf that has Unbound on port 53
@@ -249,8 +273,6 @@ final class DnsProxyReloadRestartTest extends TestCase
 	{
 		// Given pfB-DNS in Unbound mode with Unbound moved already
 		$this->setProxyMode();
-		config_set_path('unbound/python_script', 'pfb_core');
-		file_put_contents("{$this->dir}/unbound.conf", "server:\n" . PFB_DNS_PROXY_MARKER . "\n# takeover {}\nport: 5354\n");
 		$before = $this->startAttempts();
 
 		pfb_reload_unbound('enabled', TRUE);

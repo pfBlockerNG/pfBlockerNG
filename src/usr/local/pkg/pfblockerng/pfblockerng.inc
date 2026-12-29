@@ -6215,7 +6215,7 @@ function pfb_core_kea_paths(): array {
 }
 
 /**
- * Unbound while pfB-DNS is on (issues #4298, #4303, #4672), which the Outpost runs through the adapter. `stop` stops it (Standalone).
+ * Unbound while pfB-DNS is on (issues #4298, #4303, #4672), which the Outpost runs through the adapter and an Update (`move`, #6326) itself. `stop` stops it (Standalone).
  * `move` has it run on loopback: regenerated, when it does not already run so for this takeover, so that the Resolver hook
  * (pfb_core_include.inc) moves the Resolver, as it does at pfSense's own regenerations; config.xml is never written. A Resolver that
  * cannot be moved (pfb_dns_resolver_takeover()) is not regenerated, and a regeneration the hook did not move is refused. `start` asks
@@ -15833,7 +15833,8 @@ function pfb_dnsbl_manifest_failure_notice(): bool {
 
 // Reload Resolver. $datapath signals a pure DNSBL-DATA update (feed/cron or a #51 custom-list edit). When the DNS proxy hosts the
 // module (pfB-DNS) and runs and no config change is pending, pfB-DNS takes the data from Core itself (#3977) and this returns TRUE
-// without a restart. Any other case restarts; FALSE = the restart failed (resolver broken).
+// without a restart. Any other case restarts Unbound, or has pfSense regenerate it when it is not moved behind pfB-DNS yet (#6326);
+// FALSE = the restart failed (resolver broken).
 function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable $apply_ledger = NULL) {
 	global $g, $pfb;
 	$apply_ledger ??= static function (): bool {
@@ -15866,9 +15867,11 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 
 	// issue #6326: Unbound started from an unbound.conf that is not moved yet, as an earlier version leaves it, would answer on port 53 with
-	// nothing blocked until pfB-DNS moves it: pfSense regenerates it moved instead. A move that is refused leaves the restart below.
+	// nothing blocked until pfB-DNS moves it: pfSense regenerates it moved instead, from the settings stored by now, as an admin may have
+	// applied a change to the Resolver since this pass read them. A move that is refused leaves the restart below.
 	if ($mode == 'enabled' && pfb_dns_proxy_unbound_serves() &&
-	    !str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), "\n# takeover {") && pfb_core_unbound('move') === NULL) {
+	    !str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), "\n# takeover {") &&
+	    config_read_file(FALSE, TRUE) && pfb_core_unbound('move') === NULL) {
 		pfb_logger(is_process_running('unbound') ? "\nMoved the Unbound Resolver behind pfB-DNS"
 		    : "\nUnbound did not start after pfSense moved it behind pfB-DNS. See the Resolver log.", 1);
 		$final = array('start_completed' => TRUE, 'retval' => 0, 'result' => array());
