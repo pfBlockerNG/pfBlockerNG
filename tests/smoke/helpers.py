@@ -1440,7 +1440,7 @@ def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0, retry_ski
     skipped one, as :func:`reload`'s ``retry_deferred`` does: for a caller that can meet a process outside Core
     that holds the apply's lock.
     """
-    deadline = time.monotonic() + retry_skipped
+    started, skipped = time.monotonic(), 0
     while True:
         before = core_update_view(vm)["update"]
         reply = core_call(vm, "StartUpdate", {"trigger": trigger})
@@ -1448,10 +1448,14 @@ def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0, retry_ski
             raise RuntimeError(f"core_update({trigger}): StartUpdate did not answer 200: {reply}")
         view = await_core_update_end(vm, before=before, watchdog=watchdog)
         result = (view["update"] or {}).get("result")
+        waited = time.monotonic() - started
+        if skipped and result != "skipped":
+            print(f"core_update({trigger}): skipped {skipped} time(s) in {waited:.0f}s, then {result}", flush=True)
         if result == "success":
             return
-        if result != "skipped" or time.monotonic() >= deadline:
+        if result != "skipped" or waited >= retry_skipped:
             raise RuntimeError(f"core_update({trigger}): the Update did not succeed: {view['update']}")
+        skipped += 1
         time.sleep(RELOAD_RETRY_INTERVAL)
 
 
@@ -3839,12 +3843,14 @@ def release_pfb_dns(vm: SmokeVM) -> None:
     settled_core_update(vm)  # Core refuses an Update while one runs
     # skipped while core's own package restart holds the lock: ha_policy's CORE_RESTART_TIMEOUT for the same deferral
     apply_update(vm, retry_skipped=300.0)
-    wait_unbound_ready(vm)
-    if _pfb_dns_moved(vm):
+    try:  # Core gives Unbound back in a process of its own, which can end after the apply
+        wait_until(lambda: not _pfb_dns_moved(vm), timeout=60.0, interval=1.0, what="the Resolver released")
+    except RuntimeError as exc:
         raise RuntimeError(
             "release_pfb_dns: expected the Resolver released after the apply, but pfB-DNS still holds it: "
             f"{_pfb_dns_hold_report(vm)}"
-        )
+        ) from exc
+    wait_unbound_ready(vm)
 
 
 def _pfb_dns_hold_report(vm: SmokeVM) -> str:

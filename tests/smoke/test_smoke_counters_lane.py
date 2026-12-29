@@ -137,6 +137,7 @@ def test_core_clears_the_counters_at_a_day_change(
     h.assert_no_pfb_cron_entry(vm, "counters lane")
     h.config_set(vm, _IP_CFG, ip_cadence)
     h.config_set(vm, _DNSBL_CFG, dnsbl_cadence)
+    h.tell_core_the_settings_changed(vm)
     _seed_stamps(vm)
 
     verbs = " ".join(v for v, on in (("clearip", ip_cleared), ("cleardnsbl", dnsbl_cleared)) if on)

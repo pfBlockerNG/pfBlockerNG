@@ -137,8 +137,8 @@ func Open(dir string, schema Schema) (*Store, error) { return Load(NewFileBacken
 // fetch replaces the state with what the backend holds now; on any error the state is as it was. A value the load sanitised
 // (Field.Sanitize) is written back once, and the state is what the backend then holds; a write-back the backend refuses
 // leaves the sanitised values at the stored revision, and the next load writes them again. The notifier is told what it left out.
-func (s *Store) fetch(ctx context.Context) error {
-	if err := s.load(ctx, true, false); err != nil {
+func (s *Store) fetch(ctx context.Context, quarterHour bool) error {
+	if err := s.load(ctx, true, quarterHour); err != nil {
 		return err
 	}
 	s.Notify(ctx)
@@ -744,7 +744,7 @@ func (s *Store) write(ctx context.Context, values map[string]map[string]any) (ui
 	}
 	var conflict *ConflictError
 	if errors.As(err, &conflict) {
-		_ = s.fetch(ctx)
+		_ = s.fetch(ctx, false)
 	}
 	return revision, err
 }
@@ -850,7 +850,7 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 	if _, err := s.write(ctx, values); err != nil {
 		return Result{}, err
 	}
-	_ = s.fetch(ctx)
+	_ = s.fetch(ctx, false)
 	res := Result{Revision: s.revision, Projections: []ProjectionValue{}}
 	for _, p := range s.schema.Projections {
 		if !reflect.DeepEqual(s.values[p.ID], before[p.ID]) {
@@ -861,15 +861,11 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 }
 
 // ReloadScheduled is Reload for the quarter hour's checks: while the platform's scheduled-work off switch is on, the store takes that
-// in and nothing else, so that the quarter hour changes nothing (issue #6327).
+// in and nothing else, so that the quarter hour changes nothing (issue #6327). A notice still owed is told.
 func (s *Store) ReloadScheduled(ctx context.Context) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if err := s.load(ctx, true, true); err != nil {
-		return readError(err)
-	}
-	s.Notify(ctx)
-	return nil
+	return readError(s.fetch(ctx, true))
 }
 
 // scheduledWorkOff is ingest.scheduledWorkDisabled, the platform's off switch, in values.
@@ -883,7 +879,7 @@ func scheduledWorkOff(values map[string]map[string]any) bool {
 func (s *Store) Reload(ctx context.Context) (Snapshot, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if err := readError(s.fetch(ctx)); err != nil {
+	if err := readError(s.fetch(ctx, false)); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(nil)

@@ -221,10 +221,11 @@ def test_apply_update_starts_a_skipped_update_again_only_within_a_budget(
     kwargs: dict[str, float],
     starts: int,
     failure: str | None,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Given an apply that Core records skipped, since a process outside Core holds the apply's lock
     When a caller asks for a budget Then the apply is started anew until it ran, and what it ended in counts;
-    without one the skip raises."""
+    without one the skip raises. A retry that happened is printed."""
     ends = iter(results)
     asked: list[object] = []
 
@@ -244,6 +245,18 @@ def test_apply_update_starts_a_skipped_update_again_only_within_a_budget(
             helpers.apply_update(_Vm([]), **kwargs)  # type: ignore[arg-type]
 
     assert asked == [("StartUpdate", {"trigger": "apply"})] * starts
+    assert ("skipped 1 time" in capsys.readouterr().out) == (starts > 1)
+
+
+def test_release_pfb_dns_waits_until_core_has_given_the_resolver_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given Core gives Unbound back in a process of its own, which can end after the apply When pfB-DNS is released
+    Then it returns once nothing holds the Resolver, and only then waits for Unbound to answer."""
+    events = _arrange_release(monkeypatch, moved=(True, True, True, False))
+    monkeypatch.setattr(helpers.time, "sleep", lambda _s: events.append("held"))
+
+    helpers.release_pfb_dns(_Vm([]))  # type: ignore[arg-type]
+
+    assert events == [*RELEASED[:-1], "held", "held", RELEASED[-1]]
 
 
 def test_release_pfb_dns_fails_loudly_when_the_apply_leaves_the_resolver_moved(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,10 +264,16 @@ def test_release_pfb_dns_fails_loudly_when_the_apply_leaves_the_resolver_moved(m
     Then the harness raises with expected vs actual instead of wiping config under a running proxy."""
     events = _arrange_release(monkeypatch, moved=(True, True))
 
+    def expires(predicate: Callable[[], bool], **_kw: object) -> None:
+        assert not predicate()
+        raise RuntimeError("stuck/environment")
+
+    monkeypatch.setattr(helpers, "wait_until", expires)
+
     with pytest.raises(RuntimeError, match=r"expected.*released.*still"):
         helpers.release_pfb_dns(_Vm([]))  # type: ignore[arg-type]
 
-    assert events == RELEASED, f"the failure came before the apply ran: {events}"
+    assert events == RELEASED[:-1], f"the failure came before the apply ran: {events}"
 
 
 def test_release_pfb_dns_does_nothing_when_the_package_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:

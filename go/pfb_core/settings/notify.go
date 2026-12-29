@@ -28,7 +28,7 @@ func LoadOn(p Platform, schema Schema) (*Store, error) {
 	// shortcut: a start assumes nothing stands, so it costs no notification; a notice filed before a restart whose fault went
 	// meanwhile stands until the faults next change. Notify at start too if that ever matters.
 	s := &Store{backend: p.Settings, schema: schema, notifier: p.Notifier, notified: &[]string{}}
-	if err := s.fetch(context.Background()); err != nil { // startup has no method deadline
+	if err := s.fetch(context.Background(), false); err != nil { // startup has no method deadline
 		return nil, err
 	}
 	return s, nil
