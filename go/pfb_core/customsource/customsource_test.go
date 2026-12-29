@@ -1,6 +1,8 @@
 package customsource
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -111,5 +113,37 @@ func TestReadRegularExpressions(t *testing.T) {
 	want := []Line{{2, Rule, `^ads[0-9]+\. # Ad servers`}, {4, Rule, `a\#b`}, {5, Rule, "a("}, {6, Rule, "^a # one two"}, {7, Invalid, "a\u200bb"}}
 	if got := Read("# why\r\n  ^ads[0-9]+\\. # Ad servers \r\n\na\\#b\na(\n^a\t# one\ttwo\na\u200bb", "regex"); !reflect.DeepEqual(got, want) {
 		t.Errorf("have %v\nwant %v", got, want)
+	}
+}
+
+// Read takes each line that the Alerts page reads or writes: AlertsDomainListsTest.php runs the same fixture.
+func TestReadTakesTheLinesOfTheAlertsPage(t *testing.T) {
+	data, err := os.ReadFile("../../../tests/fixtures/custom_source_domain_lines.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources map[string]struct {
+		Header  string
+		Stored  [][3]string
+		Written []string
+	}
+	if err := json.Unmarshal(data, &sources); err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("%d types of a source, want 2", len(sources))
+	}
+	for name, source := range sources {
+		lines := source.Written
+		for _, stored := range source.Stored {
+			lines = append(lines, stored[2])
+		}
+		for _, line := range lines {
+			for _, l := range Read(source.Header+"\n"+line, "dnsbl") {
+				if l.Kind != Rule {
+					t.Errorf("%s: Read of %q = kind %d, want it taken", name, line, l.Kind)
+				}
+			}
+		}
 	}
 }

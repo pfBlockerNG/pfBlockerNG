@@ -312,6 +312,126 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['[Adblock Plus]', 'z.example^'], self::texts()['User_DNSBL_Whitelist']);
 	}
 
+	/** @return iterable<string, array{string, string, string, string, list<string>}> each line of the fixture, which Core's reader takes too */
+	public static function lines(): iterable
+	{
+		foreach (json_decode((string) file_get_contents(__DIR__ . '/../fixtures/custom_source_domain_lines.json'), TRUE, 8, JSON_THROW_ON_ERROR) as $type => $of) {
+			foreach ($of['stored'] as [$kind, $name, $line]) {
+				yield "{$type}: {$line}" => [$of['header'], $kind, $name, $line, $of['written']];
+			}
+		}
+	}
+
+	/**
+	 * What each action does to a source that has $line, an entry of the $kind: `add` its own entry, or find that it `has` one; `out` when $line leaves.
+	 * A note or a comment with the name in it stays, and a target that came with the name leaves with it.
+	 */
+	#[DataProvider('lines')]
+	public function testThePageSaysAndStoresTheSameForEachForm(string $header, string $kind, string $name, string $line, array $written): void
+	{
+		$wants = [	// the source that has $line, the action, its posted name, and its outcome by $kind
+			['Allow', 'allow', '', ['exact' => 'has', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'allow below', '', ['exact' => 'add', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'block', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'block below', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'block below', 'www.', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add out', 'tld' => 'add']],
+			['Stop', 'block', '', ['exact' => 'has', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'block below', '', ['exact' => 'add', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'allow', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'allow below', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'allow below', 'www.', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add out', 'tld' => 'add']],
+		];
+		$base = $kind === 'tld' ? 'lan' : $name;
+		$target = "t.example.net # CNAME for ({$base})";
+		$others = ["printer.example # printer ({$base})", "# devices ({$base})", $target];
+		$adblock = $header[0] === '[';
+		$want = $got = [];
+		foreach ($wants as [$holder, $action, $www, $outcomes]) {
+			self::store(['Office' => ['Allow' => ['Permit', $header . ($holder === 'Allow' ? "\r\n{$line}" : '') . "\r\n" . implode("\r\n", $others), ''],
+				'Stop' => ['Deny', $header . ($holder === 'Stop' ? "\r\n{$line}" : '') . "\r\nkeep.example", '']]]);
+			[$verb, $below] = [strtok($action, ' '), str_contains($action, 'below')];
+			$do = fn(string $domain): string => $this->{$verb}($domain, ['dnsbl_wildcard' => $below ? 'true' : 'false', 'dnsbl_permitlist' => 'DNSBL_Office:Allow', 'dnsbl_customlist' => 'DNSBL_Office:Stop']);
+			$outcome = $outcomes[$kind];
+			if ($adblock && !$below && str_contains($name, '_') && $outcome !== 'has') {
+				$outcome = 'refused';
+			}
+			$case = "{$action} {$www}{$name}, held by {$holder}";
+			$out = str_contains($outcome, 'out');
+			$new = $verb === 'allow' ? $name : "{$www}{$name}";
+			$added = !str_contains($outcome, 'add') ? [] : ($below ? [$adblock ? "||{$new}^" : ".{$new}"] : ($verb === 'allow' ? [$new, "www.{$new}"] : [$new]));
+			$text = static fn(string $source, array $rest): array => [$header, ...($holder === $source && !$out ? [$line] : []), ...$rest, ...(($source === 'Allow') === ($verb === 'allow') ? $added : [])];
+			$want[$case] = [$outcome, ['Allow' => $text('Allow', $out && $holder === 'Allow' ? array_diff($others, [$target]) : $others), 'Stop' => $text('Stop', ['keep.example'])]];
+			$got[$case] = [self::outcome($do("{$www}{$name}")), self::texts()];
+			$want["{$case}, again"] = [$outcome === 'refused' ? 'refused' : 'has', $got[$case][1]];
+			$got["{$case}, again"] = [self::outcome($do(strtoupper("{$www}{$name}"))), self::texts()];
+			$this->assertSame([], array_diff($added, $written), 'Core is asked about each line that is written');
+		}
+		self::store(['Office' => ['Allow' => ['Permit', "{$header}\r\n{$line}\r\n" . implode("\r\n", $others), '']]]);
+		$asked = ['exact' => $name, 'www' => "www.{$name}", 'below' => "a.{$name}", 'below www' => "a.www.{$name}", 'tld' => $name][$kind];
+		[$ids, $listed] = self::icons([2 => $asked, 5 => 'DNSBL', 7 => $asked]);
+		$this->assertTrue($listed, 'the row has the trash');
+		[$action, $entry] = explode('|', $ids[0]);
+		$want['trash'] = ['out', ['Allow' => [$header, ...($kind === 'below www' ? $others : array_diff($others, [$target]))]]];
+		$got['trash'] = [self::outcome($this->trash($entry, $action)), self::texts()];
+		$this->assertSame(self::plain($want), self::plain($got));
+	}
+
+	/** What the page says, in the words of the table. */
+	private static function outcome(string $says): string
+	{
+		$words = ['refused' => 'was not added', 'has' => 'lready (whitelisted|exists)', 'add' => '(Added domain|Whitelisted:) \[', 'out' => '(^| )Removed \[|Also removed from'];
+		return implode(' ', array_keys(array_filter($words, static fn(string $word): bool => preg_match("/{$word}/", $says) === 1)));
+	}
+
+	/** Lists without the gaps that array_diff() leaves. */
+	private static function plain(array $cases): array
+	{
+		return array_map(static fn(array $case): array => [$case[0], array_map(array_values(...), $case[1])], $cases);
+	}
+
+	/** Every form of the note that a "+" has written: the former page also stored the list in lower case, with two blanks. */
+	#[TestWith(['cdn.example.net # CNAME for (shop.example)', FALSE])]
+	#[TestWith(['cdn.example.net  # cname for (shop.example)', FALSE])]
+	#[TestWith(['cdn.example.net # CNAME for (www.shop.example)', TRUE])]
+	#[TestWith(['cdn.example.net # see CNAME for (shop.example)', TRUE])]
+	#[TestWith(['# CNAME for (shop.example)', TRUE])]
+	#[TestWith(['cdn.example.net # CNAME for (shopxexample)', TRUE])]
+	public function testOnlyTheNoteOfAPlusTakesATargetOut(string $line, bool $stays): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "shop.example\r\n{$line}\r\nkeep.example", '']]]);
+		$this->trash('shop.example', 'delete_domain');
+		$this->assertSame([...($stays ? [$line] : []), 'keep.example'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
+	/** Core refuses the next save of a list of Adblock rules with such a line, so the page names the list and the way out, for the user's own list too. */
+	#[TestWith(['User_DNSBL_Whitelist', 'Permit', ''])]
+	#[TestWith(['Office', 'Permit', 'DNSBL_Office:Mine'])]
+	#[TestWith(['User_DNSBL_Blacklist', 'Deny', ''])]
+	#[TestWith(['Office', 'Deny', 'DNSBL_Office:Mine'])]
+	public function testAnExactNameThatAListOfAdblockRulesDoesNotTakeIsRefused(string $group, string $use, string $option): void
+	{
+		$other = $use === 'Permit' ? 'Deny' : 'Permit';
+		self::store([$group => ['Mine' => [$use, "[Adblock Plus]\r\n||z.example^", '']], 'Rest' => ['Other' => [$other, 'my_shop.example', '']]]);
+		$before = self::texts();
+		$says = $use === 'Permit' ? $this->allow('my_shop.example', ['dnsbl_permitlist' => $option]) : $this->block('my_shop.example', ['dnsbl_customlist' => $option]);
+		foreach (['[ my_shop.example ] was not added', '[ Mine ]', 'Wildcard', 'another Custom Source'] as $part) {
+			$this->assertStringContainsString($part, $says);
+		}
+		$this->assertSame($before, self::texts());
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** Wildcard does not change a CNAME target, so it is no way out for one. */
+	public function testATargetThatAListOfAdblockRulesDoesNotTakeIsRefused(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', '[Adblock Plus]', '']]]);
+		$refusal = '';
+		$this->assertSame('', pfb_own_list_add('dnsbl', 'Permit', '', ".shop.example\r\nmy_cdn.example.net # CNAME for (shop.example)", $refusal));
+		$this->assertStringContainsString('[ my_cdn.example.net ]', $refusal);
+		$this->assertStringNotContainsString('Wildcard', $refusal);
+		$this->assertSame(['[Adblock Plus]'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
 	/** Baseline does not use a group for policies only, one that is off, or an entry that is. */
 	public function testOnlyWhatBaselineAllowsIsWhitelisted(): void
 	{

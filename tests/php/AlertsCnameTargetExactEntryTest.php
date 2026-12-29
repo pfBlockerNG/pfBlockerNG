@@ -83,7 +83,7 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 		$clists = ['dnsblwhitelist' => ['data' => []], 'dnsbl' => pfb_custom_sources('dnsbl')];
 
 		$whitelist = $function($domain, $wildcard, $clists);
-		return ['whitelist' => $whitelist, 'custom' => array_keys(pfb_custom_sources('dnsbl')['DNSBL_Mine']['data'])];
+		return ['whitelist' => $whitelist, 'custom' => array_values(array_filter(preg_split('/\R/', (string) base64_decode(config_get_path('installedpackages/pfblockerngfeedsdnsbl/config/0/text')))))];
 	}
 
 	private function cut(string $source, string $from, string $to): string

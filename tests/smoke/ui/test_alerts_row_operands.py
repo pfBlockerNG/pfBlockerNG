@@ -85,6 +85,27 @@ def test_whitelist_post_takes_a_row_of_a_regex_custom_source(webui: WebUI, smoke
 
 
 @pytest.mark.ui_e2e
+def test_whitelist_post_writes_only_what_a_list_of_adblock_rules_takes(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given ``User_DNSBL_Whitelist`` with an Adblock header, "+" adds a rule once, and no name Core refuses."""
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiop-rule")
+    original = helpers.whitelist_lines(vm)
+    post = {"addwhitelistdom": "Add", "table": "DNSBL", "dnsbl_exclude": "false"}
+    want = ["[Adblock Plus]", f"||{domain}^"]
+    try:
+        helpers.set_whitelist(vm, want[:1])
+        for says in ("Whitelisted: [", "Already whitelisted: ["):
+            resp = _post_action(webui, {**post, "domain": domain, "dnsbl_wildcard": "true"})
+            assert f"{says} .{domain} ]" in resp.text
+            assert helpers.whitelist_lines(vm) == want
+        resp = _post_action(webui, {**post, "domain": f"my_{domain}", "dnsbl_wildcard": "false"})
+        assert f"Domain [ my_{domain} ] was not added: the Custom Source [ {helpers.WHITELIST_NAME} ]" in resp.text
+        assert helpers.whitelist_lines(vm) == want
+    finally:
+        helpers.set_whitelist(vm, original)
+
+
+@pytest.mark.ui_e2e
 def test_unlock_post_refuses_a_leading_dot_or_hyphen(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Given posted unlock domains that start with ``.`` or ``-``, Core's temporary unlocks are left unchanged.
 

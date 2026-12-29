@@ -1011,7 +1011,7 @@ final class FeedPagesTest extends TestCase
 		self::store([self::typed('bücher.example'), self::typed('allowed.example', $second), ['id' => self::DOMAINS] + self::own()],
 			['D' => [self::use(self::TYPED, ['action' => 'Deny']), self::use(self::OWN, ['action' => 'Permit']), self::use(self::DOMAINS, ['action' => 'Deny'])], 'Off' => []], 'dnsbl');
 		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/1/action', 'Disabled');
-		$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['xn--bcher-kva.example' => "xn--bcher-kva.example\r\n"]],
+		$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['xn--bcher-kva.example' => "bücher.example\r\n"]],
 			'options' => ['DNSBL_D:Typed', 'DNSBL_D:+']], pfb_custom_sources('dnsbl'), 'as the logs have a name');
 		$this->assertSame(['options' => []], pfb_custom_sources('ipv6'));
 

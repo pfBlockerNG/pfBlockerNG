@@ -776,19 +776,20 @@ if (isset($_POST) && !empty($_POST)) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts dnsbl_add');
 		}
 		// Save changes
-		// Issue #6119: '.<domain>', '<domain>^' in a list of Adblock rules, is the domain with all its subdomains. A public suffix is blocked alone.
+		// Issue #6119: '.<domain>', '||<domain>^' in a list of Adblock rules, is the domain with all its subdomains. A public suffix is blocked alone.
 		$suffix = $_POST['dnsbl_wildcard'] == 'true' && pfb_psl_is_public_suffix($domain) === TRUE;
 		$subtree = $_POST['dnsbl_wildcard'] == 'true' && !$suffix;
 		$entry = $subtree ? ".{$domain}" : $domain;
 		$list = $option === '' ? $clists['dnsbl']['default'] : pfb_custom_source_posted($option)[0];
 		$history = array();	// what this changes: one write below stores it all, or nothing
-		if (array_intersect_key($clists['dnsbl'][$list]['data'] ?? array(), array_flip(array($entry, ".{$domain}", "{$domain}^")))) {
+		$refusal = '';
+		if (array_intersect_key($clists['dnsbl'][$list]['data'] ?? array(), array_flip(array_map('pfb_custom_source_domain', array($entry, ".{$domain}"))))) {
 			$added = $list;
 			$savemsg = "Domain [ {$entry} ] already exists in DNSBL Group [ {$list} ]";
 		} else {
-			$added = pfb_own_list_add('dnsbl', 'Deny', $option, empty($descr) ? $entry : "{$entry} # {$descr}");
+			$added = pfb_own_list_add('dnsbl', 'Deny', $option, empty($descr) ? $entry : "{$entry} # {$descr}", $refusal);
 			if ($added === '') {
-				$savemsg = "Domain [ {$entry} ] was not added: select one of the Custom Sources of the DNSBL Groups.";
+				$savemsg = $refusal ?: "Domain [ {$entry} ] was not added: select one of the Custom Sources of the DNSBL Groups.";
 			} else {
 				$savemsg = "Added domain [ {$entry} ] to the DNSBL Custom Source [ {$added} ]. You may need to flush your OS/Browser DNS Cache!";
 				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
@@ -1004,9 +1005,10 @@ if (isset($_POST) && !empty($_POST)) {
 			// leading-dot wildcard write — TLD/zone children stay blocked
 			// until ".{$domain}" exists.
 			if ($whitelist !== '') {
-				$allowed = pfb_own_list_add('dnsbl', 'Permit', is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '', $whitelist);
+				$refusal = '';
+				$allowed = pfb_own_list_add('dnsbl', 'Permit', is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '', $whitelist, $refusal);
 				if ($allowed === '') {
-					$savemsg = "Domain [ {$domain} ] was not added: select one of the Custom Sources that allow domains.";
+					$savemsg = $refusal ?: "Domain [ {$domain} ] was not added: select one of the Custom Sources that allow domains.";
 					header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 					exit;
 				}
@@ -1016,10 +1018,10 @@ if (isset($_POST) && !empty($_POST)) {
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
 			// user's "stop blocking this" intent, so also strip it (its www. and, when
-			// wildcarded, the forms with all subdomains) from every Custom Source that a DNSBL group
+			// wildcarded, the entries with all subdomains) from every Custom Source that a DNSBL group
 			// blocks with -- the stores then agree at rest, not merely via query-time band
 			// precedence (what the user allows outranks a block).
-			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", "{$domain}^") : array($domain, "www.{$domain}");
+			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", '.' . strtolower($posted_domain)) : array($domain, "www.{$domain}");
 			$cl_changed = array();
 			foreach (pfb_shared_feeds_stored('feeds/dnsbl', 1) as $row => $group) {
 				if (($group['action'] ?? '') === 'unbound') {
