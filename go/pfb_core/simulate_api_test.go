@@ -227,19 +227,19 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 	r := newSimulatorRig(t)
 	const base = clientpolicy.Baseline
 	plain := func(target string) string { return fmt.Sprintf(`{"target": %q}`, target) }
-	suppress := "ip suppress_address address=192.0.2.9"
+	exempt := "ip exempt_address address=192.0.2.9"
 	for _, c := range []struct{ params, want string }{
 		{plain("free.example"), "none > "},
 		{plain("203.0.113.200"), "none > "},
 		{plain("blocked.example"), "dns blocked policy=" + base + " rule=blocked.example > dns allow_domain domain=blocked.example policy=" + base},
-		{plain("listed.example"), "ip blocked > " + suppress},
-		{plain("192.0.2.9"), "ip blocked > " + suppress},
-		{plain("partly.example"), "ip some_blocked > " + suppress},
+		{plain("listed.example"), "ip blocked > " + exempt},
+		{plain("192.0.2.9"), "ip blocked > " + exempt},
+		{plain("partly.example"), "ip some_blocked > " + exempt},
 		{plain("both.example"), "dns blocked policy=" + base + " rule=both.example; ip blocked > dns allow_domain domain=both.example policy=" + base +
-			" !ip_block_stays; " + suppress + " !dns_block_stays"},
+			" !ip_block_stays; " + exempt + " !dns_block_stays"},
 		{plain("alias.example"), "dns cname_blocked name=tracker.example policy=" + base + " rule=tracker.example; ip blocked > dns allow_domain domain=alias.example policy=" + base +
-			" !ip_block_stays; " + suppress + " !dns_block_stays"},
-		{plain("two.example"), "ip some_blocked; ip firewall_decides > " + suppress},
+			" !ip_block_stays; " + exempt + " !dns_block_stays"},
+		{plain("two.example"), "ip some_blocked; ip firewall_decides > " + exempt},
 		{plain("land.example"), "ip blocked > ip permit_address address=198.51.100.77 !rule_order"},
 		{plain("gone.example"), "dns no_record rcode=NXDOMAIN > "},
 		{`{"target": "free.example", "qtype": "AAAA"}`, "dns no_record rcode=NOERROR > "},
@@ -257,7 +257,7 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 		{fmt.Sprintf(`{"target": "kids.example", "client": %q, "time": %d}`, otherAddr, evening.Unix()), "dns blocked policy=" + base + " rule=kids.example > dns allow_domain domain=kids.example policy=" + base +
 			" !other_policies_no_effect:p.kids,p.lan"}, // the Schedule of p.kids is over
 		{plain("typed.example"), "none > "},
-		{`{"target": "mapped.example", "qtype": "AAAA"}`, "ip blocked > " + suppress}, // reached over IPv4
+		{`{"target": "mapped.example", "qtype": "AAAA"}`, "ip blocked > " + exempt}, // reached over IPv4
 		{`{"target": "duck.example", "qtype": "AAAA"}`, "dns safesearch policy=" + base + " rule=duck.example > dns turn_off feature=safeSearch policy=" + base},
 	} {
 		if got := r.simulate(c.params).short(); got != c.want {
@@ -510,7 +510,7 @@ func TestSimulateTrafficsSegments(t *testing.T) {
 
 	// Of two addresses one is blocked and one is not known: both are said.
 	r.lists.crowdSec.flushed = false
-	if got := r.simulate(`{"target": "partly.example"}`).short(); got != "ip some_blocked; ip unknown > ip suppress_address address=192.0.2.9" {
+	if got := r.simulate(`{"target": "partly.example"}`).short(); got != "ip some_blocked; ip unknown > ip exempt_address address=192.0.2.9" {
 		t.Errorf("one blocked, one not known: %s", got)
 	}
 	r.lists.crowdSec.flushed = true
@@ -621,28 +621,19 @@ func TestSimulateTrafficJudgesTheSetsOfAnAddress(t *testing.T) {
 	if err := update.SetIPHoles(r.store, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip suppress_address address=203.0.113.60" {
+	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip exempt_address address=203.0.113.60" {
 		t.Errorf("a Custom Source of a domain: %s", got)
 	}
 	if got := r.lookup(`{"addresses": ["203.0.113.60"]}`).Addresses[0].Sets[0].Feeds[0].Kind; got != "resolved" {
 		t.Errorf("the kind of a Custom Source of a domain is %s, want resolved", got)
 	}
 	gone()
-	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip suppress_address address=203.0.113.60" {
+	if got := at("203.0.113.60"); got != "blocked blocked: ip blocked > ip exempt_address address=203.0.113.60" {
 		t.Errorf("a Custom Source of a domain, removed since the last Update: %s", got)
 	}
 	abuse("typed")
 	if got, want := at("203.0.113.60"), "blocked blocked: ip blocked > ip remove_custom_entry address=203.0.113.60"; !strings.HasPrefix(got, want) {
 		t.Errorf("a Custom Source removed since the last Update: %s, want %s still", got, want)
-	}
-	r.backend.mu.Lock()
-	r.backend.values["ingest"]["suppression"] = false
-	r.backend.mu.Unlock()
-	if _, err := r.settings.Reload(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := at("192.0.2.9"); got != "blocked blocked: ip blocked > ip permit_address address=192.0.2.9 !rule_order" {
-		t.Errorf("with Suppression off: %s", got)
 	}
 	r.store = nil
 	if got := at("203.0.113.200"); got != "unknown unknown: ip unknown > " {
@@ -676,7 +667,7 @@ func TestSimulateTrafficJudgesAConnectionThatComesInByItsSource(t *testing.T) {
 	}
 	for client, want := range map[string]string{
 		"203.0.113.200": "pass no_match: none > ", // the target's own list is for what goes out to it
-		"203.0.113.50":  "blocked blocked: ip blocked > ip suppress_address address=203.0.113.50",
+		"203.0.113.50":  "blocked blocked: ip blocked > ip exempt_address address=203.0.113.50",
 		"203.0.113.55":  "unknown firewall_decides: ip firewall_decides > ",
 		"203.0.113.60":  "pass listed: none > ",
 		"198.51.100.9":  "blocked blocked: ip blocked > ip end_crowdsec_decision address=198.51.100.9 entry=198.51.100.0/24 table=crowdsec_v4",
@@ -733,8 +724,8 @@ func TestSimulateTrafficWeighsASetThatIsNotLoaded(t *testing.T) {
 	}
 }
 
-// Scenario (#4300): what opens an address depends on why its set holds it, and is named once for all the sets and only for what is blocked: Suppression
-// for the /24 that Reputation blocks as a whole, a Permit where the set is no list that Suppression opens.
+// Scenario (#4300): what opens an address depends on why its set holds it, and is named once for all the sets and only for what is blocked: an Exempt group
+// for the /24 that Reputation blocks as a whole, a Permit where the set is no list that an Exempt group opens.
 func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 	r := newListedRig(t)
 	short := func(addr string) string { return simulate(r.lister, t, `{"target": "`+addr+`"}`).short() }
@@ -747,8 +738,8 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 		"native/Own.N1_v4": "203.0.113.80"},
 		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4"],"pfB_Twice_v4":["deny/Spam.S1_v4"],"pfB_Inverted_v4":["native/Own.N1_v4"]}`)
 	for addr, want := range map[string]string{
-		"192.0.2.9":    "ip blocked > ip suppress_address address=192.0.2.9", // two Deny sets, and a Permit for what comes in
-		"198.51.100.8": "ip blocked > ip suppress_address address=198.51.100.8",
+		"192.0.2.9":    "ip blocked > ip exempt_address address=192.0.2.9", // two Deny sets, and a Permit for what comes in
+		"198.51.100.8": "ip blocked > ip exempt_address address=198.51.100.8",
 		"203.0.113.70": "ip blocked > ", // in no list that is published now: an Update dropped it, and is not applied yet
 		"203.0.113.80": "ip blocked > ip permit_address address=203.0.113.80 !rule_order",
 		"203.0.113.90": "none > ",
@@ -761,8 +752,8 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 	r.lists(map[string]string{"deny/Abuse.A1_v4": "", "deny/Abuse.Abuse_custom_v4": "198.51.100.0/24"},
 		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	for addr, want := range map[string]string{ // the administrator typed 198.51.100.7, and Reputation made it the /24
-		"198.51.100.8": "ip blocked > ip suppress_address address=198.51.100.8",
-		"198.51.100.7": "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
+		"198.51.100.8": "ip blocked > ip exempt_address address=198.51.100.8",
+		"198.51.100.7": "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip exempt_address address=198.51.100.7",
 	} {
 		if got := short(addr); got != want {
 			t.Errorf("%s, of a Custom Source with Reputation:\n got %s\nwant %s", addr, got, want)
@@ -770,9 +761,9 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 	}
 	r.lists(map[string]string{"deny/Abuse.Abuse_custom_v4": "198.51.100.0/29 198.51.100.9 198.51.100.10/31 198.51.100.12/30 " +
 		"198.51.100.16/28 198.51.100.32/27 198.51.100.64/26 198.51.100.128/25"}, `{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
-	for addr, want := range map[string]string{ // once Suppression opened 198.51.100.8, the /24 is in pieces that nobody typed either
-		"198.51.100.200": "ip blocked > ip suppress_address address=198.51.100.200",
-		"198.51.100.7":   "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7",
+	for addr, want := range map[string]string{ // once an Exempt group opened 198.51.100.8, the /24 is in pieces that nobody typed either
+		"198.51.100.200": "ip blocked > ip exempt_address address=198.51.100.200",
+		"198.51.100.7":   "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.7 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip exempt_address address=198.51.100.7",
 	} {
 		if got := short(addr); got != want {
 			t.Errorf("%s, of a /24 in pieces:\n got %s\nwant %s", addr, got, want)
@@ -782,14 +773,14 @@ func TestSimulateTrafficNamesEachIPChangeOnce(t *testing.T) {
 	r.lists(map[string]string{"deny/Abuse.A1_v4": "198.51.100.0/24", "deny/Abuse.Abuse_custom_v4": "198.51.100.0/26 198.51.100.65"},
 		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
 	for addr, entry := range map[string]string{"198.51.100.7": "198.51.100.0/26", "198.51.100.65": "198.51.100.65"} { // both typed, beside the /24 of another list
-		want := "ip blocked > ip remove_custom_entry address=" + addr + " entry=" + entry + " feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=" + addr
+		want := "ip blocked > ip remove_custom_entry address=" + addr + " entry=" + entry + " feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip exempt_address address=" + addr
 		if got := short(addr); got != want {
 			t.Errorf("%s, typed beside a /24 of Reputation:\n got %s\nwant %s", addr, got, want)
 		}
 	}
 	r.lists(map[string]string{"deny/Abuse.Abuse_custom_v4": "198.51.100.0/25"},
 		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Abuse_custom_v4 typed"]}`)
-	want := "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.0/26 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip suppress_address address=198.51.100.7"
+	want := "ip blocked > ip remove_custom_entry address=198.51.100.7 entry=198.51.100.0/26 feed=Abuse_custom_v4 table=pfB_Abuse_v4; ip exempt_address address=198.51.100.7"
 	if got := short("198.51.100.7"); got != want { // Aggregation made the /25 of what was typed
 		t.Errorf("a typed network that was aggregated:\n got %s\nwant %s", got, want)
 	}
@@ -815,7 +806,7 @@ func TestSimulateTrafficDiagnosesTheResolverACL(t *testing.T) {
 		{ends(dns.Segment{Status: dns.Blocked, Code: "refused"}, dns.Answer{Rcode: "REFUSED"}), "dns refused; ip not_resolved > dns allow_client client=192.0.2.1"},
 		{ends(dns.Segment{Status: dns.Blocked, Code: "no_reply"}, dns.Answer{}), "dns no_reply; ip not_resolved > dns allow_client client=192.0.2.1"},
 	} {
-		found, solutions := diagnose(&c.trace, false, in, dns.Segment{ID: segmentIPLists, Status: dns.Unknown, Code: "not_resolved"}, nil, true)
+		found, solutions := diagnose(&c.trace, false, in, dns.Segment{ID: segmentIPLists, Status: dns.Unknown, Code: "not_resolved"}, nil)
 		var reply simulatedReply
 		asJSON(t, map[string]any{"diagnosis": found, "solutions": solutions}, &reply)
 		if got := reply.short(); got != c.want {

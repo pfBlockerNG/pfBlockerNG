@@ -120,7 +120,8 @@ final class CountryProviderPageTest extends TestCase
 			['kind' => 'country', 'code' => 'Proxy_and_Satellite', 'name' => 'Proxies', 'state' => 'Enabled'],
 			['kind' => 'asn', 'asn' => 'AS64500', 'name' => 'x_rep', 'state' => 'Enabled'],
 		]], ['aliasname' => 'Europe', 'action' => 'Deny_Both', 'item' => [['kind' => 'country', 'code' => 'AD', 'name' => 'AD', 'state' => 'Enabled']]],
-			['aliasname' => 'Mixed', 'action' => 'Deny_Both', 'item' => [['kind' => 'country', 'code' => 'IT_rep', 'name' => 'IT_rep', 'state' => 'Enabled']]]);
+			['aliasname' => 'Mixed', 'action' => 'Deny_Both', 'item' => [['kind' => 'country', 'code' => 'IT_rep', 'name' => 'IT_rep', 'state' => 'Enabled']]],
+			['aliasname' => 'Spared', 'action' => 'Exempt', 'item' => [['kind' => 'country', 'code' => 'ES_rep', 'name' => 'ES_rep', 'state' => 'Enabled']]]);
 		$entry = [['kind' => 'country', 'code' => 'IT_rep', 'name' => 'IT_rep', 'state' => 'Enabled']];
 		self::storeGroups('v6', ['aliasname' => 'Off', 'action' => 'Disabled', 'item' => $entry], ['aliasname' => 'Odd', 'action' => 'Deny_Nothing', 'item' => $entry],
 			['action' => 'Deny_Both', 'item' => $entry]);
@@ -129,6 +130,7 @@ final class CountryProviderPageTest extends TestCase
 			'pfB_Europe_v4' => ['NL_rep', 'DE_rep', 'XK'],
 			'pfB_PS_v6'     => ['A1_US', 'A2_GB_rep'],
 			'pfB_Mixed_v4'  => ['FR_rep', 'Proxy_and_Satellite'],
+			'Spared_v4'     => ['ES_rep'],	// an Exempt group makes no alias
 		], pfb_country_empty_selections(), 'a group that Core does not use is not named: off, without a valid action or name, the second of a name, or one with the name of a continent in use');
 	}
 

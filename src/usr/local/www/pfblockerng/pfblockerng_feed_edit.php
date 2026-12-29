@@ -114,7 +114,7 @@ if ($typed) {
 			. '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
 	};
 	$section->addInput(new Form_Textarea('text', pfb_text('feed.text.label'), $input_errors ? $shown['text'] : (string) base64_decode($shown['text'])))
-		->setHelp($help . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn') . '<br />' . pfb_text_html('feed.text.help.suppression')))
+		->setHelp($help . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn') . '<br />' . pfb_text_html('feed.text.help.reserved')))
 		->setAttribute('rows', '20')->setAttribute('wrap', 'off')->setAttribute('spellcheck', 'false');
 } else {
 	$url_input = new Form_Input('url', '*' . pfb_text('feed.address.label'), 'text', $shown['url']);

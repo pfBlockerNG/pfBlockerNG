@@ -33,7 +33,6 @@ func TestAReputationNetworkOfACustomListIsOpenedWhereNothingWasTyped(t *testing.
 		name     string
 		lists    map[string]string // by group
 		resolved bool
-		off      bool // Suppression
 		entry    string
 		together bool // no list is over the limit alone, so Max makes no /24
 		want     map[string]want
@@ -55,7 +54,7 @@ func TestAReputationNetworkOfACustomListIsOpenedWhereNothingWasTyped(t *testing.
 			want: map[string]want{"A": {[]string{"192.0.2.0", "192.0.2.255"}, []string{"192.0.2.100"}}, "B": {[]string{"192.0.2.100"}, []string{"192.0.2.0"}}}},
 		{name: "a resolved list has no typed address", lists: map[string]string{"A": hosts + "192.0.2.100\n"}, resolved: true, entry: "192.0.2.100/32",
 			want: map[string]want{"A": {[]string{"192.0.2.0", "192.0.2.10", "192.0.2.255"}, []string{"192.0.2.100"}}}},
-		{name: "Suppression off", lists: map[string]string{"A": hosts}, off: true, entry: "192.0.2.100/32",
+		{name: "no Exempt group", lists: map[string]string{"A": hosts},
 			want: map[string]want{"A": {[]string{"192.0.2.0", "192.0.2.100", "192.0.2.255"}, nil}}},
 	} {
 		modes := reputationModes(2)
@@ -74,9 +73,11 @@ func TestAReputationNetworkOfACustomListIsOpenedWhereNothingWasTyped(t *testing.
 						parsed(t, s, name+"_custom_v4", tc.lists[name])
 					}
 					settings := ipSettings(groups, nil)
-					settings["ingest"]["suppression"] = !tc.off
 					settings["policy/ip"] = maps.Clone(policy)
-					settings["policy/ip"]["dedup"], settings["policy/ip"]["suppressionV4"] = dedup, []any{map[string]any{"cidr": tc.entry}}
+					settings["policy/ip"]["dedup"] = dedup
+					if tc.entry != "" {
+						exempt(t, s, settings, tc.entry)
+					}
 					wantBodies(t, s, IPInput{Settings: settings}, nil)
 					for name, w := range tc.want {
 						rows := body(t, s.Store, "ip-set/"+name+"/ipv4")
@@ -103,8 +104,8 @@ func TestATypedListWithoutAReputationNetworkKeepsItsRows(t *testing.T) {
 	s := ipTree(t)
 	parsed(t, s, "A_custom_v4", "192.0.2.0/28\n192.0.2.4\n198.51.100.0/24\n")
 	settings := ipSettings([]any{customOf("A", "Deny_Both", false)}, nil)
-	settings["policy/ip"] = map[string]any{"pMax": true, "pMaxLimit": int64(50),
-		"suppressionV4": []any{map[string]any{"cidr": "192.0.2.4/32"}, map[string]any{"cidr": "198.51.100.7/32"}}}
+	settings["policy/ip"] = map[string]any{"pMax": true, "pMaxLimit": int64(50)}
+	exempt(t, s, settings, "192.0.2.4/32", "198.51.100.7/32")
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.0/28", "192.0.2.4", "198.51.100.0/24"}})
 }
 
@@ -124,7 +125,8 @@ func TestAFullNetworkOfATypedListIsOpenedWhereNothingWasTyped(t *testing.T) {
 			s := ipTree(t)
 			parsed(t, s, "A_custom_v4", hosts.String())
 			settings := ipSettings([]any{customOf("A", "Deny_Both", false)}, nil)
-			settings["policy/ip"] = map[string]any{stage: true, "suppressionV4": []any{map[string]any{"cidr": "192.0.2.255/32"}, map[string]any{"cidr": "192.0.2.7/32"}}}
+			settings["policy/ip"] = map[string]any{stage: true}
+			exempt(t, s, settings, "192.0.2.255/32", "192.0.2.7/32")
 			wantBodies(t, s, IPInput{Settings: settings}, nil)
 			rows := body(t, s.Store, "ip-set/A/ipv4")
 			if rowsHold(t, rows, "192.0.2.255") || !rowsHold(t, rows, "192.0.2.254") || !rowsHold(t, rows, "192.0.2.7") {

@@ -168,7 +168,7 @@ func (fx *loopFixture) command() *Command {
 // The stage boundaries of spec section 3 from the snapshot on, in order (stage 17, the outcomes, is written as each feed
 // finishes and has no boundary of its own), then the end of the loop.
 var wantBoundaries = []string{"snapshot", "work-list", "extras", "change-detection", "pre-hook", "dnsbl",
-	"dnsblip", "publish-dnsbl", "geoip-sets", "ip", "recompute", "suppression", "uber", "publish-ip", "apply", "post-hook",
+	"dnsblip", "publish-dnsbl", "geoip-sets", "ip", "recompute", "exempt", "uber", "publish-ip", "apply", "post-hook",
 	"settle", "kill-states", "end"}
 
 // WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for an Update of both

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Scenario: the IP tab's global IPv4 Suppression CIDR Limit clamps a range a DNSBL feed adds to DNSBLIP (issue #3413).
+// Scenario: the IP tab's global IPv4 CIDR Limit clamps a range a DNSBL feed adds to DNSBLIP (issue #3413).
 // Today's pass parses DNSBLIP_v4.txt as an IP feed, so the limit holds for DNSBLIP as for any feed, and an IP Update
 // applies a changed limit to it.
 //
@@ -23,13 +23,13 @@ func TestTheSuppressionCIDRLimitClampsAWideDNSBLIPRange(t *testing.T) {
 			Changed: changed}}
 	}
 	settings := ipSettings(nil, nil)
-	settings["ingest"]["suppressionCidrV4"] = int64(0)
+	settings["ingest"]["cidrLimitV4"] = int64(0)
 	build(t, s, IPInput{Settings: settings, DNSBLIP: dnsblip(true)})
 	if got := body(t, s.Store, "ip-set/DNSBLIP/ipv4"); !slices.Equal(got, []string{"83.246.0.0/16"}) {
 		t.Fatalf("limit Disabled: DNSBLIP = %q, want [83.246.0.0/16]", got)
 	}
 
-	settings["ingest"]["suppressionCidrV4"] = int64(17)
+	settings["ingest"]["cidrLimitV4"] = int64(17)
 	build(t, s, IPInput{Settings: settings, DNSBLIP: dnsblip(false)})
 	if got := body(t, s.Store, "ip-set/DNSBLIP/ipv4"); !slices.Equal(got, []string{"83.246.7.0"}) {
 		t.Errorf("limit 17: DNSBLIP = %q, want the /16 clamped to [83.246.7.0]", got)

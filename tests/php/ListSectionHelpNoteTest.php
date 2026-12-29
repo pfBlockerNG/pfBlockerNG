@@ -11,26 +11,17 @@ final class ListSectionHelpNoteTest extends TestCase
 {
 	public function testHiddenUntilEnabledUsesAppearsWhenEnabled(): void
 	{
-		$note = pfb_list_section_help_note(['Regex List'], TRUE);
+		$note = pfb_list_section_help_note(['Regex List']);
 		$this->assertStringContainsString('<strong>Regex List</strong> section below', $note);
 		$this->assertStringContainsString('appears when this is enabled', $note);
 	}
 
 	public function testTwoSectionsUseAppearAndAnd(): void
 	{
-		$note = pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'], TRUE);
+		$note = pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist']);
 		$this->assertStringContainsString('<strong>TLD Exclusion List</strong>', $note);
 		$this->assertStringContainsString('and <strong>TLD Blacklist</strong> sections below', $note);
 		$this->assertStringContainsString('appear when this is enabled', $note);
-	}
-
-	public function testAlwaysVisibleIpNoteHasNoAppearsClause(): void
-	{
-		$note = pfb_list_section_help_note(['IPv4 Suppression', 'IPv6 Suppression'], FALSE);
-		$this->assertStringContainsString('<strong>IPv4 Suppression</strong>', $note);
-		$this->assertStringContainsString('<strong>IPv6 Suppression</strong>', $note);
-		$this->assertStringNotContainsString('appears when this is enabled', $note);
-		$this->assertStringNotContainsString('appear when this is enabled', $note);
 	}
 
 	public function testDnsblTogglesNameTheSectionsTheJsShows(): void
@@ -38,31 +29,20 @@ final class ListSectionHelpNoteTest extends TestCase
 		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
 		$this->assertNotFalse($source);
 		$pairs = [
-			'pfb_regex' => "pfb_list_section_help_note(['Regex List'], TRUE)",
-			'pfb_noaaaa' => "pfb_list_section_help_note(['no-AAAA List'], TRUE)",
-			'tld_allow' => "pfb_list_section_help_note(['TLD Allow list'], TRUE)",
-			'tld_wildcard' => "pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'], TRUE)",
+			'pfb_regex' => "pfb_list_section_help_note(['Regex List'])",
+			'pfb_noaaaa' => "pfb_list_section_help_note(['no-AAAA List'])",
+			'tld_allow' => "pfb_list_section_help_note(['TLD Allow list'])",
+			'tld_wildcard' => "pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'])",
 		];
 		foreach ($pairs as $id => $call) {
 			$this->assertStringContainsString($call, $source, "{$id} must point at its list section(s)");
 		}
 	}
 
-	public function testIpSuppressionPointsAtBothListsWithoutAHideClause(): void
-	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_ip.php');
-		$this->assertNotFalse($source);
-		$this->assertStringContainsString(
-			"pfb_list_section_help_note([pfb_text('ip.suppression_list.ipv4.label'), pfb_text('ip.suppression_list.ipv6.label')], FALSE)",
-			$source
-		);
-	}
-
 	public function testEveryNotedTitleIsAFormSectionOnTheSamePage(): void
 	{
 		$pages = [
 			dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php',
-			dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_ip.php',
 		];
 		$titles = [];
 		foreach ($pages as $path) {
@@ -71,7 +51,7 @@ final class ListSectionHelpNoteTest extends TestCase
 			$this->assertGreaterThan(
 				0,
 				preg_match_all(
-					"/pfb_list_section_help_note\(\[(.*?)\],\s*(?:TRUE|FALSE)\)/s",
+					"/pfb_list_section_help_note\(\[(.*?)\]\)/s",
 					$source,
 					$calls
 				),
@@ -91,6 +71,6 @@ final class ListSectionHelpNoteTest extends TestCase
 			}
 		}
 		$flat = array_merge(...array_values($titles));
-		$this->assertCount(7, $flat, 'five toggles name seven sections');
+		$this->assertCount(5, $flat, 'four toggles name five sections');
 	}
 }

@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3413 -- the IP tab's global Suppression CIDR Limit: IPv4 Disabled or 1-17, IPv6 Disabled or 1-64.
+ * Issue #3413 -- the IP tab's global CIDR Limit: IPv4 Disabled or 1-17, IPv6 Disabled or 1-64.
  *
  * pfblockerng_ip.php is a top-level, session-gated script that cannot be require()d off-appliance (#993),
  * so this class eval-extracts the page's OWN executable regions and runs them as pure functions of their
@@ -69,7 +69,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 	private static function savedSection(array $post): array
 	{
 		if (!function_exists('pfb_ip_oracle_save_region')) {
-			if (!preg_match('/(\$pfb\[\'iconfig\'\]\[\'enable_dup\'\].*?\$pfb\[\'iconfig\'\]\[\'v6suppression\'\][^;]*;)/s', self::source(), $m)) {
+			if (!preg_match('/(\$pfb\[\'iconfig\'\]\[\'enable_dup\'\].*?\$pfb\[\'iconfig\'\]\[\'killstates\'\][^;]*;)/s', self::source(), $m)) {
 				throw new RuntimeException('test bootstrap: ip.php save region not found');
 			}
 			eval(
@@ -84,7 +84,6 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 			'ip_placeholder' => '127.1.7.7', 'geoip_provider' => 'maxmind', 'asn_provider' => 'ipinfo', 'maxmind_locale' => 'en', 'maxmind_account' => '', 'asn_reporting' => 'disabled',
 			'inbound_interface' => ['wan'], 'inbound_deny_action' => 'block', 'outbound_interface' => ['lan'],
 			'outbound_deny_action' => 'reject', 'pass_order' => 'order_0', 'autorule_suffix' => 'autorule',
-			'v4suppression' => '', 'v6suppression' => '',
 		]);
 	}
 

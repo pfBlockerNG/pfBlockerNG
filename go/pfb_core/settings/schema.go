@@ -46,6 +46,9 @@ type Field struct {
 	// Legacy maps a stored token the schema no longer takes to its current value, as PfbConfig's read adapters absorb
 	// legacy tokens: a load reads it so, the next save stores the current value, and the API refuses the token.
 	Legacy map[string]string `json:"-"`
+	// Was is the name that the field of a list item had before: a load reads a stored item's value of that name, and the next save stores
+	// it under Name.
+	Was string `json:"-"`
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
 	// alias name in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`

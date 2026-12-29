@@ -46,12 +46,12 @@ func TestOnlyIngestMaintenanceAndHooksArePublishedReadOnly(t *testing.T) {
 // values, none, null or a field the projection does not have.
 func TestAChangeSetThatNamesAReadOnlyProjectionIsRefusedWholeBySaveValidateAndInitialize(t *testing.T) {
 	bodies := map[string]string{
-		"a valid value":        `{"dns": {"control": true}, "ingest": {"suppression": false}}`,
+		"a valid value":        `{"dns": {"control": true}, "ingest": {"reservedFilter": false}}`,
 		"an empty object":      `{"ingest": {}}`,
 		"null":                 `{"ingest": null}`,
 		"a field it lacks":     `{"ingest": {"nosuchfield": 1}}`,
 		"the secret":           `{"ingest": {"proxyPassword": "x"}}`,
-		"an invalid value too": `{"ingest": {"suppressionCidrV4": 99}}`,
+		"an invalid value too": `{"ingest": {"cidrLimitV4": 99}}`,
 	}
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
@@ -185,7 +185,7 @@ func TestGetClearHandsOutACopyAndRefusesWhatGetCannotAnswer(t *testing.T) {
 	}
 	want := jsonOf(t, first)
 	first["selfAddresses"].([]any)[0].(map[string]any)["address"] = "198.51.100.9"
-	first["suppression"] = !first["suppression"].(bool)
+	first["reservedFilter"] = !first["reservedFilter"].(bool)
 	if again, _ := st.GetClear("ingest"); jsonOf(t, again) != want {
 		t.Errorf("GetClear after its caller changed a result = %s, want the store's own %s", jsonOf(t, again), want)
 	}

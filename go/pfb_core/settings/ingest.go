@@ -13,9 +13,10 @@ import (
 // tests/core/fixtures/settings_ingest_parity.json is the parity fixture.
 func ingestProjection() Projection {
 	return Projection{ID: "ingest", ReadOnly: true, Fields: []Field{
-		{Name: "suppression", Type: TypeBool, Default: true},
-		{Name: "suppressionCidrV4", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(17))}, // 0: Disabled
-		{Name: "suppressionCidrV6", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(64))}, // 0: Disabled
+		// The filter for private and reserved addresses; off, the CIDR limits count for nothing either.
+		{Name: "reservedFilter", Type: TypeBool, Default: true},
+		{Name: "cidrLimitV4", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(17))}, // 0: Disabled
+		{Name: "cidrLimitV6", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(64))}, // 0: Disabled
 		{Name: "dnsblIp", Type: TypeBool, Default: false},
 		{Name: "dnsblParseMode", Type: TypeEnum, Default: "ports", Enum: []string{"strict", "ports", "lenient"}}, // issue #4272
 		{Name: "feedHostFilter", Type: TypeBool, Default: true},
@@ -37,7 +38,7 @@ func ingestProjection() Projection {
 		{Name: "feedSanity", Type: TypeBool, Default: false},
 		// gen/pfb_require_converter_scripts: a feed that is no plain text needs a pre-script (issue #5136).
 		{Name: "requireConverterScripts", Type: TypeBool, Default: true},
-	}, Retired: []string{"sinkholeV4", "sinkholeV6", "dnsblLenient", "applyWindow"}} // #4054; dnsblLenient: #4273; applyWindow: #5991
+	}, Retired: []string{"sinkholeV4", "sinkholeV6", "dnsblLenient", "applyWindow", "suppression", "suppressionCidrV4", "suppressionCidrV6"}} // #4054; dnsblLenient: #4273; applyWindow: #5991; suppression*: #6162
 }
 
 // checkAllowEntry holds an allowlist entry to an IP address or a CIDR: the forms the feed policy parses, with no zone.

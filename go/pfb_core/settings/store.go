@@ -441,6 +441,12 @@ func upgradedValue(f Field, path string, raw, stored json.RawMessage, z *sanitiz
 				continue
 			}
 			for _, sub := range f.Items {
+				if v, ok := item[sub.Was]; ok && sub.Was != "" {
+					delete(item, sub.Was)
+					if _, ok := item[sub.Name]; !ok {
+						item[sub.Name] = v
+					}
+				}
 				if v, ok := item[sub.Name]; ok {
 					if u := upgradedValue(sub, fmt.Sprintf("%s[%d].%s", path, i, sub.Name), v, was[sub.Name], z); !bytes.Equal(u, v) {
 						item[sub.Name] = u

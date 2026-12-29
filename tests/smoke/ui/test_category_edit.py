@@ -260,6 +260,27 @@ def test_a_group_keeps_all_that_is_set_on_its_form(webui: WebUI, smoke_vm: helpe
         _rm_alias(vm, "smkadvnet")
 
 
+@pytest.mark.parametrize(
+    ("gtype", "wide", "entry"), [("ipv4", "10.0.0.0/7", "10.0.0.0/8"), ("ipv6", "2001:db8::/31", "2001:db8::/32")]
+)
+def test_an_exempt_group_takes_entries_of_its_sizes(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, gtype: str, wide: str, entry: str
+) -> None:
+    """An Exempt group refuses a typed network that is too wide, and takes one that fits (issue #6162)."""
+    root = helpers.CFG_IP_V6_GROUPS if gtype == "ipv6" else CFG_IPV4
+    rowid = _free_rowid(smoke_vm, root)
+    payload = _ip_payload(gtype, rowid, "smkexempt", action="Exempt")
+    try:
+        _post_form(webui, payload | new_source(wide, "smkexempt_typed"), expect_rejection="outside the size")
+        assert _stored(smoke_vm, f"{root}/{rowid}") is None
+        _post_form(webui, payload | new_source(entry, "smkexempt_typed"))
+        assert _stored(smoke_vm, f"{root}/{rowid}")["action"] == "Exempt"
+        assert _form(webui, CATEGORY_PAGE, {"type": gtype, "rowid": str(rowid)})["action"] == "Exempt"
+    finally:
+        _del_rowid(smoke_vm, root, rowid)
+        _drop_feeds(smoke_vm, gtype, "smkexempt_typed")
+
+
 def test_a_dnsbl_group_blocks_by_its_source_and_a_category(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """A DNSBL group stores its entries with their own Deny or Permit, and Core reads the same group."""
     vm = smoke_vm

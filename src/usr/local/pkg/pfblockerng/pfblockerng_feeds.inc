@@ -25,6 +25,8 @@
 const PFB_FEEDS_SECTIONS = ['ipv4' => 'pfblockerngfeedsv4', 'ipv6' => 'pfblockerngfeedsv6', 'dnsbl' => 'pfblockerngfeedsdnsbl'];
 /** The sections of earlier versions, whose groups have their feeds as rows. Only pfb_feeds_convert() reads them. */
 const PFB_FEEDS_FORMER_SECTIONS = ['ipv4' => 'pfblockernglistsv4', 'ipv6' => 'pfblockernglistsv6', 'dnsbl' => 'pfblockerngdnsbl'];
+/** The keys of the IP settings that held the Suppression lists. An empty one stays, as the installer imports the alias of 2.x where it is absent. */
+const PFB_EXEMPT_FORMER_KEYS = ['ipv4' => 'v4suppression', 'ipv6' => 'v6suppression'];
 /** The cells of a feed that say when it is downloaded, which a group had. */
 const PFB_FEED_SCHEDULE_CELLS = ['cron', 'schedule_override', 'schedule_weekday', 'schedule_hour', 'schedule_minute'];
 /** The cells that a group had and a stored group of today has not. */
@@ -630,14 +632,80 @@ function pfb_categories_convert(array $blacklist, array $groups): array {
 	return [pfb_groups_with_categories($groups, $new), $blacklist, $policies];
 }
 
+/** The Custom Source of the addresses that the user exempts, and the Exempt group that has it (issue #6162). */
+const PFB_EXEMPT_NAMES = ['ipv4' => 'User_IPv4_Whitelist', 'ipv6' => 'User_IPv6_Whitelist'];
+
+/** The shortest and the longest prefix length of a network that an Exempt group takes: Core's ExemptBits() in go/pfb_core/settings. */
+const PFB_EXEMPT_BITS = ['ipv4' => [8, 32], 'ipv6' => [32, 128]];
+
+/** The place among the entries of $group of the Custom Source that pfb_exempt_convert() made with it, one of its own name; NULL when it made no such group. */
+function pfb_exempt_group_own(mixed $group, array $feeds): ?int {
+	$items = is_array($group) && ($group['action'] ?? NULL) === 'Exempt' && is_array($group['item'] ?? NULL) ? $group['item'] : [];
+	$ids = array_column(array_filter($feeds, static fn(mixed $f): bool => is_array($f) && isset($f['text']) && ($f['name'] ?? NULL) === $group['aliasname']), 'id');
+	return array_key_first(array_filter($items, static fn(mixed $item): bool => in_array(pfb_entry_ref($item), $ids, TRUE)));
+}
+
+/**
+ * The Suppression list of $gtype that the IP settings $ip of an earlier version hold, as a Custom Source in an Exempt group of its own
+ * (issue #6162). A line that did nothing there becomes a comment. A name that is taken stays with its owner, and this one gets the first
+ * number that is free. One that this made before is replaced. With Suppression off, its entry is off.
+ *
+ * @param list<mixed> $feeds the feeds of the type
+ * @param list<mixed> $groups its groups
+ * @param list<array{0: string, 1: string}> $pairs names, each with the ID that a new source of that name gets
+ * @return ?array{feeds: list<mixed>, groups: list<mixed>, name: string, id: string, commented: bool} NULL for an empty list
+ */
+function pfb_exempt_convert(array $ip, string $gtype, array $feeds, array $groups, array $pairs): ?array {
+	$stored = $ip[PFB_EXEMPT_FORMER_KEYS[$gtype]] ?? NULL;
+	$lines = explode("\n", pfb_sanitize_text_area((string) base64_decode(is_string($stored) ? $stored : '')));
+	$off = array_filter($lines, static fn(string $line): bool => !pfb_exempt_former_line($line, $gtype));
+	$text = implode("\n", array_replace($lines, array_map(static fn(string $line): string => "# {$line}", $off)));
+	return trim($text) === '' ? NULL : pfb_exempt_made($text, pfb_cfg_toggle_read($ip['suppression'] ?? 'on') === PfbToggle::On, $gtype, $feeds, $groups, $pairs) + ['commented' => $off !== []];
+}
+
+/** Whether $line is one that a Suppression list used, a network with a prefix length that it took, or says nothing: a blank or a comment. */
+function pfb_exempt_former_line(string $line, string $gtype): bool {
+	$entry = pfb_core_table_line_entry($line);
+	return $entry === NULL || preg_match('/^[^\/%]+\/([1-9]\d{0,2})$/D', $entry, $m) === 1 && (int) $m[1] >= PFB_EXEMPT_BITS[$gtype][0]
+		&& ($gtype === 'ipv4' ? is_subnetv4($entry) : is_subnetv6($entry));
+}
+
+/**
+ * $feeds and $groups with the Custom Source of $text in the Exempt group of the user's own list: see pfb_exempt_convert().
+ *
+ * @return array{feeds: list<mixed>, groups: list<mixed>, name: string, id: string}
+ */
+function pfb_exempt_made(string $text, bool $on, string $gtype, array $feeds, array $groups, array $pairs): array {
+	$name = PFB_EXEMPT_NAMES[$gtype];
+	for ($n = 2; !in_array(TRUE, $own = array_map(static fn(mixed $g): bool => pfb_exempt_group_own($g, $feeds) !== NULL && $g['aliasname'] === $name, $groups), TRUE)
+		&& in_array($name, [...array_column($feeds, 'name'), ...array_column($groups, 'aliasname')], TRUE); $n++) {
+		$name = PFB_EXEMPT_NAMES[$gtype] . "_{$n}";
+	}
+	$entry = ['kind' => 'feed', 'state' => $on ? 'Enabled' : 'Disabled'];
+	$at = array_search(TRUE, $own, TRUE);
+	if ($at !== FALSE) {
+		$item = &$groups[$at]['item'][pfb_exempt_group_own($groups[$at], $feeds)];
+		$id = pfb_entry_ref($item);
+		$item = $entry + $item;
+		unset($item);
+		$feeds[array_search($id, array_map(static fn(mixed $f): mixed => is_array($f) ? $f['id'] ?? NULL : NULL, $feeds), TRUE)]['text'] = base64_encode($text);
+	} else {
+		$id = array_diff(array_column($pairs, 1, 0), array_column($feeds, 'id'))[$name] ?? pfb_feed_id_new();
+		$feeds[] = ['id' => $id, 'name' => $name, 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Weekly'];
+		$groups[] = ['aliasname' => $name, 'description' => '', 'action' => 'Exempt', 'sort' => 'sort', 'item' => [$entry + ['feed' => $id]]];
+	}
+	return ['feeds' => $feeds, 'groups' => $groups, 'name' => $name, 'id' => $id];
+}
+
 /**
  * The groups of an earlier version, whose rows are their feeds, as feeds that exist once and groups that refer to them (issue #6119). It
  * runs whenever a section of an earlier version is there: at the upgrade, after a restored backup and after a sync from such a version. The
- * groups of that type are then replaced. A feed that is there already keeps its ID, by its name or else by its source.
+ * groups of that type are then replaced. A feed that is there already keeps its ID, by its name or else by its source. A stored Suppression
+ * list becomes an Exempt group (pfb_exempt_convert()).
  *
  * @param array<string, mixed> $sections config paths with what is stored there: the sections of PFB_FEEDS_FORMER_SECTIONS, PFB_FEEDS_SECTIONS
- *   and PFB_GROUPS_SECTIONS, each `installedpackages/<section>/config`, `installedpackages/pfblockerngblacklist`, and the DNSBL settings,
- *   PFB_SECTIONS['dnsbl'], which are only read
+ *   and PFB_GROUPS_SECTIONS, each `installedpackages/<section>/config`, `installedpackages/pfblockerngblacklist`, the IP settings,
+ *   PFB_SECTIONS['ip'], and the DNSBL settings, PFB_SECTIONS['dnsbl'], which are only read
  * @param array<string, list<array{0: string, 1: string}>> $pairs pfb_feed_ids(): what was converted before, as a restored backup was, keeps its ID
  * @return ?array{sections: array<string, mixed>, ids: array<string, list<array{0: string, 1: string}>>, policies: array<string, string>, notes: array<string, list<string>>}
  *   NULL without such a section; else the sections that change, NULL for one to remove; by type, each name with the ID that has its files
@@ -675,6 +743,21 @@ function pfb_feeds_convert(array $sections, array $pairs = []): ?array {
 		$groups = $path(PFB_GROUPS_SECTIONS['dnsbl']);
 		[$changed[$groups], $changed['installedpackages/pfblockerngblacklist'], $policies] = pfb_categories_convert($blacklist, $changed[$groups] ?? $list(PFB_GROUPS_SECTIONS['dnsbl']));
 	}
+	$ip = $sections[PFB_SECTIONS['ip']] ?? NULL;
+	foreach (is_array($ip) ? PFB_EXEMPT_FORMER_KEYS : [] as $gtype => $key) {
+		[$feeds, $groups] = [$path(PFB_FEEDS_SECTIONS[$gtype]), $path(PFB_GROUPS_SECTIONS[$gtype])];
+		$made = pfb_exempt_convert($ip, $gtype, $changed[$feeds] ?? $list(PFB_FEEDS_SECTIONS[$gtype]), $changed[$groups] ?? $list(PFB_GROUPS_SECTIONS[$gtype]), $pairs[$gtype] ?? []);
+		if ($made === NULL) {
+			continue;
+		}
+		[$changed[$feeds], $changed[$groups]] = [$made['feeds'], $made['groups']];
+		$changed[PFB_SECTIONS['ip']] = array_replace($changed[PFB_SECTIONS['ip']] ?? $ip, [$key => '']);
+		$ids[$gtype][] = [$made['name'], $made['id']];
+		$notes['exempt'][] = $made['name'] . (pfb_cfg_toggle_read($ip['suppression'] ?? 'on') === PfbToggle::On ? '' : ' (off)');
+		if ($made['commented']) {
+			$notes['commented'][] = $made['name'];
+		}
+	}
 	return $changed === [] ? NULL : ['sections' => $changed, 'ids' => $ids, 'policies' => $policies, 'notes' => $notes];
 }
 
@@ -689,6 +772,7 @@ function pfb_feeds_convert_notices(array $notes): array {
 			'groups'    => pfb_text('feeds.convert.groups', ['names' => $list]),
 			'weekly'    => pfb_text('feeds.convert.weekly', ['names' => $list]),
 			'followed'  => pfb_text('feeds.convert.followed', ['names' => $list]),
+			'exempt'    => pfb_text('feeds.convert.exempt', ['names' => $list]),
 			'commented' => pfb_text('feeds.convert.commented', ['names' => $list]),
 		};
 	}, array_keys($notes), $notes));
@@ -900,7 +984,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 		$taken[$name] = TRUE;
 		$group = ['name' => $name, 'action' => pfb_group_action_valid($stored['action'] ?? NULL, $gtype) ? $stored['action'] : 'Disabled'];
 		if ($gtype === 'ipv4') {
-			$group['suppressionCidr'] = pfb_core_schedule_token($stored['suppression_cidr'] ?? NULL, 0, 32, 0);
+			$group['cidrLimit'] = pfb_core_schedule_token($stored['suppression_cidr'] ?? NULL, 0, 32, 0);
 		}
 		if ($gtype !== 'dnsbl') {
 			$group['listClass'] = pfb_core_list_class($group['action'], $stored);
@@ -920,7 +1004,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 }
 
 /**
- * The stored groups of $gtype (`ipv4` or `ipv6`) that have an alias, as Core makes a set of them: on, with an entry that is on. Each by its
+ * The stored groups of $gtype (`ipv4` or `ipv6`) that have an alias, as Core makes a set of them: on, with an entry that is on, and not Exempt. Each by its
  * place, without its description and its entries, with `lists`, the names of the lists that it uses. The groups of an Update's start
  * (pfb_update_settings_with()) are these already.
  *
@@ -937,13 +1021,71 @@ function pfb_ip_alias_groups(string $gtype, ?callable $interfaces = NULL): array
 	$names = array_column($feeds, 'name', 'id');
 	$found = [];
 	foreach ($groups as $n => $group) {
-		$on = $group['action'] === 'Disabled' ? [] : array_filter($group['entries'], static fn(array $entry): bool => $entry['enabled']);
+		$on = in_array($group['action'], ['Disabled', 'Exempt'], TRUE) ? [] : array_filter($group['entries'], static fn(array $entry): bool => $entry['enabled']);
 		if ($on !== []) {
 			$found[$n] = array_diff_key($stored[$n], ['description' => 0, 'item' => 0])
 				+ ['lists' => array_values(array_map(static fn(array $entry): string => $names[$entry['ref']] ?? $entry['name'], $on))];
 		}
 	}
 	return $found;
+}
+
+/** @return list<string> the addresses and networks typed in $text, a range as its networks, as Core's typedNetworks() has them */
+function pfb_exempt_typed(string $text, string $gtype): array {
+	$valid = $gtype === 'ipv4' ? 'validate_ipv4' : 'validate_ipv6';
+	$rows = [];
+	foreach (explode("\n", $text) as $line) {
+		$entry = pfb_strip(explode('#', $line, 2)[0]);
+		$ends = explode('-', $entry);
+		if (count($ends) === 2 && strpbrk($entry, '/%') === FALSE && $valid($ends[0]) && $valid($ends[1])) {
+			array_push($rows, ...(strcmp(inet_pton($ends[0]), inet_pton($ends[1])) <= 0 ? ip_range_to_subnet_array($ends[0], $ends[1]) : []));
+		} elseif ($valid($entry) && !preg_match('#/0\d|%#', $entry)) {	// Core takes no prefix length with a zero before it, and no zone
+			$rows[] = $entry;
+		}
+	}
+	return $rows;
+}
+
+/**
+ * Of the addresses $ips, those that an Exempt group of $gtype holds: Core's exemptions() in go/pfb_core/update. What the user typed counts as
+ * the settings have it, everything else by the lists that the last Update parsed, whose files have the stems of Core's feedset package.
+ *
+ * @param list<string> $ips
+ * @return array<string, true>
+ */
+function pfb_exempt_ips(string $gtype, array $ips): array {
+	global $pfb;
+	$ips = array_combine($ips, array_map('inet_pton', $ips));
+	$held = $masked = [];
+	$shared = $ips === [] ? ['feeds' => [], 'groups' => []] : pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses');
+	$typed = array_column(array_filter($shared['feeds'], static fn(array $f): bool => $f['typed'] && "{$f['preScript']}{$f['postScript']}" === ''), 'text', 'id');
+	foreach ($shared['groups'] as $group) {
+		foreach ($group['action'] === 'Exempt' ? $group['entries'] : [] as $entry) {
+			if (!$entry['enabled']) {
+				continue;
+			}
+			$scripts = "{$entry['preScript']}\0{$entry['postScript']}";
+			$stem = $entry['kind'] === 'feed' ? $entry['ref'] : "{$entry['kind']}-{$entry['ref']}" . ($scripts === "\0" ? '' : '-' . substr(hash('sha256', $scripts), 0, 8));
+			$file = "{$pfb['origdir']}/{$stem}" . ($gtype === 'ipv6' ? '-v6' : '') . '.parsed.ip';
+			$text = $entry['kind'] === 'feed' ? $typed[$entry['ref']] ?? NULL : NULL;
+			$rows = $text === NULL ? [] : pfb_exempt_typed($text, $gtype);
+			$list = ($text === NULL || preg_match(PFB_TYPED_NAME, $text) === 1) && is_file($file) ? @fopen($file, 'r') : FALSE;
+			while (($row = array_pop($rows) ?? ($list === FALSE ? FALSE : fgets($list))) !== FALSE) {
+				[$address, $bits] = explode('/', trim($row), 2) + [1 => (string) PFB_EXEMPT_BITS[$gtype][1]];
+				$network = @inet_pton($address);
+				if ($network === FALSE || !ctype_digit($bits) || (int) $bits < PFB_EXEMPT_BITS[$gtype][0] || (int) $bits > PFB_EXEMPT_BITS[$gtype][1]) {
+					continue;
+				}
+				$mask = str_pad(str_repeat("\xff", intdiv((int) $bits, 8)) . chr(0xff00 >> (int) $bits % 8 & 0xff), strlen($network) + 1, "\0");
+				$masked[$bits] ??= array_map(static fn(string $ip): string => $ip & $mask, $ips);
+				$held += array_fill_keys(array_keys($masked[$bits], $network & $mask, TRUE), TRUE);
+			}
+			if ($list !== FALSE) {
+				fclose($list);
+			}
+		}
+	}
+	return $held;
 }
 
 /**
@@ -982,7 +1124,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
 		'action'  => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'entries' => $list,
-	] + ($gtype === 'ipv4' ? ['suppressionCidr' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
+	] + ($gtype === 'ipv4' ? ['cidrLimit' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
 		// Derived from the stored keys that the Outpost owns (pfb_core_list_class()): checked and never stored
 		+ ($gtype === 'dnsbl' ? [] : ['listClass' => static fn(mixed $v): ?string => in_array($v, PFB_CORE_LIST_CLASSES, TRUE) ? NULL : 'not a valid value']);
 	foreach ($value['groups'] as $i => $group) {
@@ -1055,7 +1197,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 	$merged_groups = pfb_core_merge_keyed($groups, $now['groups'], $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now): array {
 		$was = $n === NULL ? ['entries' => []] : $now['groups'][$n];
 		$stored = pfb_shared_cells_patch($n === NULL ? [] : $groups[$n], $was, $group, ['name' => ['aliasname', $group['name']], 'action' => ['action', $group['action']],
-			'suppressionCidr' => ['suppression_cidr', ($group['suppressionCidr'] ?? 0) === 0 ? 'Disabled' : (string) $group['suppressionCidr']]]);
+			'cidrLimit' => ['suppression_cidr', ($group['cidrLimit'] ?? 0) === 0 ? 'Disabled' : (string) $group['cidrLimit']]]);
 		$items = is_array($stored['item'] ?? NULL) ? $stored['item'] : [];
 		$keyed = array_map(static fn(mixed $item): mixed => is_array($item) ? ['ref' => pfb_entry_ref($item)] + $item : $item, $items);
 		$merged = pfb_core_merge_keyed($keyed, $was['entries'], $group['entries'], 'ref', 'ref', static function (?int $i, array $entry) use ($items, $was): array {
@@ -1169,7 +1311,7 @@ function pfb_feeds_convert_stored(): bool {
 			pfb_logger("{$said}\n", 1);
 		}
 	}
-	$paths = [...$former, ...array_map($path, [...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS)]), 'installedpackages/pfblockerngblacklist', PFB_SECTIONS['dnsbl']];
+	$paths = [...$former, ...array_map($path, [...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS)]), 'installedpackages/pfblockerngblacklist', PFB_SECTIONS['dnsbl'], PFB_SECTIONS['ip']];
 	$converted = pfb_feeds_convert(array_filter(array_combine($paths, array_map(static fn(string $p): mixed => config_get_path($p), $paths)), static fn(mixed $v): bool => $v !== NULL),
 		pfb_feed_ids());
 	$scope = PFB_SECTIONS['sync'] . '/syncscope';
@@ -1186,14 +1328,14 @@ function pfb_feeds_convert_stored(): bool {
 		if ($section === NULL) {
 			config_del_path(dirname($path));
 		} else {
-			config_set_path($path, $section);
+			PfbConfig::writeSectionRawSystem($path, $section);
 		}
 	}
 	$clients = pfb_policy_clients_with_categories(pfb_core_table_text('dnsbl/pfb_client_policies'), $converted['policies']);
 	if ($clients !== NULL) {
 		PfbConfig::writeSystem('dnsbl/pfb_client_policies', $clients);
 	}
-	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups to feeds that exist once (issue #6119)'))) {
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups and lists of an earlier version (issues #6119, #6162)'))) {
 		pfb_logger("\nThe stored groups are of an earlier version, and could not be converted: config.xml could not be written\n", 2);
 		return FALSE;
 	}
@@ -1236,10 +1378,11 @@ function pfb_sync_former_checked(string $section, mixed $value): array {
  * from the sender, and is left out.
  *
  * @param array<string, mixed> $current this node's sections of feeds, and its DNSBL settings for a payload without the sender's
+ * @param bool $whole whether a section that is not there is one that the sender does not have, as in a policy
  * @return array<string, mixed>
  * @throws \InvalidArgumentException
  */
-function pfb_sync_incoming_now(array $incoming, array $current): array {
+function pfb_sync_incoming_now(array $incoming, array $current, bool $whole = FALSE): array {
 	$former = array_intersect_key($incoming, array_flip(PFB_FEEDS_FORMER_SECTIONS));
 	$path = static fn(string $section): string => "installedpackages/{$section}" . ($section === 'pfblockerngblacklist' ? '' : '/config');
 	$sections = [];
@@ -1257,7 +1400,7 @@ function pfb_sync_incoming_now(array $incoming, array $current): array {
 		$sections[$path('pfblockerngblacklist')] = $blacklist;
 	}
 	if ($sections === []) {
-		return $incoming;
+		return pfb_sync_incoming_exempt($incoming, $current, $whole);
 	}
 	foreach (PFB_FEEDS_SECTIONS as $section) {
 		$sections[$path($section)] = is_array($current[$section]['config'] ?? NULL) ? $current[$section]['config'] : [];
@@ -1282,7 +1425,94 @@ function pfb_sync_incoming_now(array $incoming, array $current): array {
 			$now[$section]['config'] = array_values(array_filter($now[$section]['config'], static fn(array $feed): bool => isset($used[$feed['id']])));
 		}
 	}
-	return $now;
+	return pfb_sync_incoming_exempt($now, $current, $whole);
+}
+
+/** @return list<array<string, mixed>> the feeds or groups in $section, none when it is not there or is text */
+function pfb_sync_rows(array $sections, string $section): array {
+	return is_array($sections[$section]['config'] ?? NULL) ? array_values(array_filter($sections[$section]['config'], 'is_array')) : [];
+}
+
+/**
+ * $incoming with each Suppression list of an earlier version as an Exempt group (issue #6162): beside the sender's groups, or beside
+ * this node's $current ones when the sender sends none of that type and that does not say that it has none ($whole). There, a list that the
+ * sender emptied takes the group away that it was here, unless the user gave that another entry.
+ */
+function pfb_sync_incoming_exempt(array $incoming, array $current, bool $whole): array {
+	$ip = $incoming['pfblockerngipsettings']['config'][0] ?? NULL;
+	foreach (is_array($ip) ? PFB_EXEMPT_FORMER_KEYS : [] as $gtype => $key) {
+		[$feeds, $groups] = [PFB_FEEDS_SECTIONS[$gtype], PFB_GROUPS_SECTIONS[$gtype]];
+		$from = $whole || isset($incoming[$feeds]) || isset($incoming[$groups]) ? $incoming : $current;
+		$typed = array_filter(pfb_sync_rows($current, $feeds), static fn(array $f): bool => isset($f['text'], $f['name'], $f['id']));
+		$made = pfb_exempt_convert($ip, $gtype, pfb_sync_rows($from, $feeds), pfb_sync_rows($from, $groups), array_map(static fn(array $f): array => [$f['name'], $f['id']], $typed));
+		if ($made !== NULL) {
+			[$incoming[$feeds], $incoming[$groups], $incoming['pfblockerngipsettings']['config'][0][$key]] = [['config' => $made['feeds']], ['config' => $made['groups']], ''];
+		} elseif (!$whole && isset($ip[$key]) && in_array($incoming[$feeds] ?? '', ['', []], TRUE) && in_array($incoming[$groups] ?? '', ['', []], TRUE)) {
+			[$here, $left] = [pfb_sync_rows($current, $feeds), pfb_sync_rows($current, $groups)];
+			$at = array_key_first(array_filter($left, static fn(array $g): bool => count(is_array($g['item'] ?? NULL) ? $g['item'] : []) === 1 && pfb_exempt_group_own($g, $here) !== NULL
+				&& preg_match('/^' . PFB_EXEMPT_NAMES[$gtype] . '(_\d+)?$/D', $g['aliasname']) === 1));
+			if ($at !== NULL) {
+				$id = pfb_entry_ref(reset($left[$at]['item']));
+				unset($left[$at]);
+				$used = array_map('pfb_entry_ref', array_merge([], ...array_filter(array_column($left, 'item'), 'is_array')));
+				$incoming[$groups] = ['config' => array_values($left)];
+				$incoming[$feeds] = ['config' => array_values(array_filter($here, static fn(array $f): bool => ($f['id'] ?? NULL) !== $id || in_array($id, $used, TRUE)))];
+			}
+		}
+	}
+	return $incoming;
+}
+
+/**
+ * $incoming, groups without the IP settings (the scope 'lists'), with this node's $current Exempt groups in place of the sender's: their
+ * addresses were Suppression lists, which are IP settings (issue #6162). A source here is one of the sender's when it is the same feed of the
+ * catalog, or when nothing that decides its content differs but the schedule; otherwise it stays a source of its own. A type of which the sender has no groups stays as it is here.
+ */
+function pfb_sync_exempt_local(array $incoming, array $current): array {
+	foreach (array_keys(PFB_EXEMPT_NAMES) as $gtype) {
+		[$section, $in] = [PFB_FEEDS_SECTIONS[$gtype], PFB_GROUPS_SECTIONS[$gtype]];
+		if (in_array($incoming[$in] ?? '', ['', []], TRUE)) {
+			unset($incoming[$section], $incoming[$in]);
+			continue;
+		}
+		$exempt = static fn(array $g): bool => ($g['action'] ?? NULL) === 'Exempt';
+		$used = static fn(array $groups): array => array_column(array_merge([], ...array_filter(array_column($groups, 'item'), 'is_array')), 'feed', 'feed');
+		$sent = pfb_sync_rows($incoming, $in);
+		$own = array_filter(pfb_sync_rows($current, $in), $exempt);
+		$mine = $used($own);
+		if ($own === [] && array_filter($sent, $exempt) === []) {
+			continue;
+		}
+		$free = static fn(string $name, array $taken, int $max): string => in_array($name, $taken, TRUE) ? pfb_feed_free_name(substr($name, 0, $max - 3), $taken) : $name;
+		$groups = array_values(array_filter($sent, static fn(array $g): bool => !$exempt($g)));
+		$gone = array_diff_key($used(array_filter($sent, $exempt)), $used($groups));
+		$feeds = array_values(array_filter(pfb_sync_rows($incoming, $section), static fn(array $f): bool => !isset($gone[$f['id'] ?? ''])));
+		$catalog = pfb_catalog_feeds($gtype);
+		$content = static fn(array $f): array => !isset($f['text']) && isset($catalog[$f['id']]) ? [$f['id']]
+			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', ['text', 'url', 'format', 'state', 'srcint', ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
+		$theirs = array_map($content, array_column(array_filter($feeds, static fn(array $f): bool => isset($f['id'], $f['name'])), NULL, 'id'));
+		$now = [];	// the ID of each source here => the one that it has from now on
+		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($mine[$f['id'] ?? ''])) as $feed) {
+			$id = array_search($content($feed), $theirs, TRUE);
+			if ($id === FALSE) {
+				$id = in_array($feed['id'], array_column($feeds, 'id'), TRUE) ? pfb_feed_id_new() : $feed['id'];
+				$feeds[] = ['id' => $id, 'name' => $free($feed['name'], array_column($feeds, 'name'), PFB_FEED_NAME_MAX)] + $feed;
+			}
+			unset($theirs[$id]);	// two sources here never become one: one of them can be off
+			$now[$feed['id']] = $id;
+		}
+		foreach ($own as $group) {
+			$group['aliasname'] = $free($group['aliasname'], array_column($groups, 'aliasname'), 24);
+			foreach (is_array($group['item'] ?? NULL) ? $group['item'] : [] as $n => $item) {
+				if (isset($item['feed'], $now[$item['feed']])) {
+					$group['item'][$n]['feed'] = $now[$item['feed']];
+				}
+			}
+			$groups[] = $group;
+		}
+		[$incoming[$section], $incoming[$in]] = [['config' => $feeds], ['config' => $groups]];
+	}
+	return $incoming;
 }
 
 /**

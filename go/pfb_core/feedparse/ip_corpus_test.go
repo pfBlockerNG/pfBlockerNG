@@ -184,7 +184,7 @@ func parseIPCase(raw json.RawMessage) (*ipCase, error) {
 		FloorV4     *string `json:"cidr_floor_v4"`
 		FloorV6     *string `json:"cidr_floor_v6"`
 		Suppression *bool   `json:"suppression"`
-	}{&c.Config.VType, &c.Config.PFType, &c.Config.Custom, &c.Config.FloorV4, &c.Config.FloorV6, &c.Config.Suppression}); err != nil {
+	}{&c.Config.VType, &c.Config.PFType, &c.Config.Custom, &c.Config.FloorV4, &c.Config.FloorV6, &c.Config.ReservedFilter}); err != nil {
 		return nil, fmt.Errorf("%s config: %v", c.ID, err)
 	}
 	if (c.Config.VType != "_v4" && c.Config.VType != "_v6") || (c.Config.PFType != "auto" && c.Config.PFType != "regex") {

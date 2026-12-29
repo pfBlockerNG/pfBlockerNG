@@ -133,7 +133,7 @@ function pfb_install_psl_feed_policy_seed(
 }
 
 /**
- * issue #3413: seed the fresh-install global Suppression CIDR Limit (IPv4 8, IPv6 32) after the registry pass, the
+ * issue #3413: seed the fresh-install global CIDR Limit (IPv4 8, IPv6 32) after the registry pass, the
  * way pfb_install_psl_feed_policy_seed() seeds its PSL policy. $modes is the installer's pre-migration section modes
  * (already corrected to OLDCFG for a General-tab upgrade): only a NEWCFG IP section is fresh, and any other install
  * keeps both keys at the registry default Disabled, so an upgrade changes no alias.
@@ -152,7 +152,7 @@ function pfb_install_suppression_cidr_seed(
 	$flush ??= 'write_config';
 	$write('ip/suppression_cidr', '8');
 	$write('ip/suppression_cidr_v6', '32');
-	$flush('pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)');
+	$flush('pfBlockerNG: seeded the global CIDR Limit defaults for fresh install (issue #3413)');
 }
 
 /**
@@ -1622,10 +1622,10 @@ function pfb_category_schedule_validate(array $post, array $stored, array $gener
 	return ['errors' => $errors, 'values' => $errors === [] ? ['schedule_override' => $override] + $kept : []];
 }
 
-// DNSBL-IP is an IP group even though its setting lives on the DNSBL page.
+// DNSBL-IP takes the actions of a continent: those of an IP group without Exempt.
 // Invalid persisted/HA values fail closed before any autorule, path, or alias use.
 function pfb_dnsblip_action_value(mixed $action): string {
-	return pfb_group_action_valid($action, 'ipv4') ? (string) $action : 'Disabled';
+	return pfb_group_action_valid($action, 'geoip') ? (string) $action : 'Disabled';
 }
 
 // Reformat a stored timestamp string to ISO 8601 'YYYY-MM-DD HH:MM:SS' for display.
@@ -3080,8 +3080,8 @@ function pfb_credit_link(string $url, string $text): string {
 }
 
 /**
- * The country selections in use that a source beside MaxMind has no network for, by alias: their data has no represented country (XX_rep),
- * no proxy (A1) and no satellite provider (A2), and so no Proxy_and_Satellite, and that of IP2Location no Kosovo (XK).
+ * The country selections in use that a source beside MaxMind has no network for, by alias, or by group for an Exempt one: their data has no
+ * represented country (XX_rep), no proxy (A1) and no satellite provider (A2), and so no Proxy_and_Satellite, and that of IP2Location no Kosovo (XK).
  *
  * @return array<string, list<string>>
  */
@@ -3096,7 +3096,7 @@ function pfb_country_empty_selections(): array {
 	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $family) {
 		foreach (pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses')['groups'] as $group) {
 			if ($group['action'] !== 'Disabled') {
-				$codes["pfB_{$group['name']}{$family}"] ??= array_column(array_filter($group['entries'],	// Core takes a continent before a group of its name
+				$codes[($group['action'] === 'Exempt' ? '' : 'pfB_') . "{$group['name']}{$family}"] ??= array_column(array_filter($group['entries'],	// Core takes a continent before a group of its name
 					static fn(array $entry): bool => $entry['kind'] === 'country' && $entry['enabled']), 'ref');
 			}
 		}
@@ -3397,9 +3397,9 @@ function pfb_global() {
 	// CSV (a single string, like blacklist_selected) so it round-trips with no '<0>' list XML.
 	$pfb['agg_types']	= pfb_agg_types(PfbConfig::read('gen/pfb_agg_types'));
 
-	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Enable Suppression (default on, issue #1907)
-	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global Suppression CIDR Limit, IPv4 (issue #3413)
-	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global Suppression CIDR Limit, IPv6
+	$pfb['supp']		= PfbConfig::read('ip/suppression');					// Private and Reserved Address Filter (default on, issue #1907)
+	$pfb['supp_cidr']	= PfbConfig::read('ip/suppression_cidr');				// Global CIDR Limit, IPv4 (issue #3413)
+	$pfb['supp_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');				// Global CIDR Limit, IPv6
 	$pfb['geoip_provider']	= PfbConfig::read('ip/geoip_provider');	// Source of the country data: maxmind, ipinfo or ip2location
 	$pfb['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');	// MaxMind Localized Language setting
 	$pfb['asn_reporting']	= PfbConfig::read('ip/asn_reporting');	// ASN Reporting
@@ -5007,8 +5007,8 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
 
 /**
  * Core's read-only `ingest` (issue #3975, docs/misc/core-api-protocol.md): the package settings and the platform facts its feed phase reads,
- * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `suppressionCidrV4` and `V6` are the IP page's global limits
- * (0: Disabled), a value the page never offers reading as 0 as a group's own `suppressionCidr` does. The allowlist is what
+ * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `cidrLimitV4` and `V6` are the IP page's global limits
+ * (0: Disabled), a value the page never offers reading as 0 as a group's own `cidrLimit` does. The allowlist is what
  * pfb_feed_internal_allowlist() returns less what Core's list cannot hold (a zone, a prefix length with a leading zero), each once. `selfAddresses`
  * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
@@ -5029,9 +5029,9 @@ function pfb_core_ingest_settings(): array {
 	$listed = static fn(array $values, callable $valid): array => array_values(array_unique(array_filter(array_map('strval', $values), $valid)));
 	$self = $listed(array_merge(array_values(get_configured_ip_addresses()), array_values(get_configured_ipv6_addresses())), 'pfb_core_ingest_self_valid');
 	return [
-		'suppression'       => $on('ip/suppression'),
-		'suppressionCidrV4' => $limit('ip/suppression_cidr', 17),
-		'suppressionCidrV6' => $limit('ip/suppression_cidr_v6', 64),
+		'reservedFilter'    => $on('ip/suppression'),
+		'cidrLimitV4'       => $limit('ip/suppression_cidr', 17),
+		'cidrLimitV6'       => $limit('ip/suppression_cidr_v6', 64),
 		'dnsblIp'           => pfb_dnsblip_action_value(pfb_core_table_text('dnsbl/action')) !== 'Disabled',	// an array stored there is no action, and no warning
 		'dnsblParseMode'    => PfbConfig::read('dnsbl/pfb_dnsbl_parse_mode')->value,
 		'feedHostFilter'    => pfb_feed_filter_enabled(),
@@ -5172,26 +5172,11 @@ function pfb_core_policy_ip_fields(): array {
 		'countryWhitelist'       => ['rep/ccexclude', 'csv', $token('code', '/^[A-Z][A-Z0-9]$/D')],
 		'etBlock'                => ['rep/etblock', 'csv', $token('category', '/^ET_[A-Za-z0-9_]+$/D')],
 		'etMatch'                => ['rep/etmatch', 'csv', $token('category', '/^ET_[A-Za-z0-9_]+$/D')],
-		'suppressionV4'          => ['ip/v4suppression', 'text', ['cidr', static fn(string $entry): bool => pfb_core_policy_cidr_valid($entry, 'ipv4')]],
-		'suppressionV6'          => ['ip/v6suppression', 'text', ['cidr', static fn(string $entry): bool => pfb_core_policy_cidr_valid($entry, 'ipv6')]],
 		// the Uber aggregate selection, read as pfb_global() reads it; an array stored there selects nothing, without a warning
 		'aggregates'             => ['', 'derived', ['list', ['class', static fn(string $v): bool => in_array($v, ['deny', 'permit', 'match', 'native'], TRUE)],
 			static fn(callable $interfaces): array => array_map(static fn(string $type): array => ['class' => strtolower($type)],
 				pfb_agg_types(pfb_core_table_text('gen/pfb_agg_types')))]],
 	];
-}
-
-/**
- * Whether $entry is a suppression entry Core's list can hold: one the IP page accepts (pfb_validate_suppression_line()) that is also a
- * CIDR of its family as netip.ParsePrefix reads it (an address, then / and a prefix length of plain digits within the page's range), lower-case, no zone.
- */
-function pfb_core_policy_cidr_valid(string $entry, string $family): bool {
-	$v6 = $family === 'ipv6';
-	[$min, $max] = $v6 ? [32, 128] : [8, 32];
-	return preg_match('/^([^\/%]+)\/(0|[1-9][0-9]{0,2})$/D', $entry, $parts) === 1 && $entry === strtolower($entry)
-		&& (int) $parts[2] >= $min && (int) $parts[2] <= $max
-		&& filter_var($parts[1], FILTER_VALIDATE_IP, $v6 ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4) !== FALSE
-		&& pfb_validate_suppression_line($entry, $family) === NULL;
 }
 
 /**
@@ -6744,19 +6729,19 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 	};
 }
 
-/** The list classes Core reads of an IP group or a GeoIP continent (issue #4031): where the apply pass keeps the list, `none` for a Disabled group. */
+/** The list classes Core reads of an IP group or a GeoIP continent (issue #4031): where the apply pass keeps the list, `none` for a Disabled or an Exempt group. */
 const PFB_CORE_LIST_CLASSES = ['none', 'deny', 'permit', 'match', 'native'];
 
 /**
  * The list class of a group or continent whose valid action is $action, from its stored keys (issue #4031): the folder pfb_determine_list_detail()
- * builds its list in. A Disabled one has none, an Advanced Inbound/Outbound inversion (stored on, any case) forces native, else the action
+ * builds its list in. A Disabled one has none, an Exempt one neither, an Advanced Inbound/Outbound inversion (stored on, any case) forces native, else the action
  * says: Match, Permit, Deny, or Alias_Native.
  *
  * @param array<mixed> $stored
  */
 function pfb_core_list_class(string $action, array $stored): string {
 	return match (TRUE) {
-		$action === 'Disabled'                                                                                                         => 'none',
+		$action === 'Disabled' || $action === 'Exempt'                                                                                 => 'none',
 		pfb_dnsbl_toggle_enabled($stored['autoaddrnot_in'] ?? '') || pfb_dnsbl_toggle_enabled($stored['autoaddrnot_out'] ?? '') => 'native',
 		str_contains($action, 'Match')                                                                                                 => 'match',
 		str_contains($action, 'Permit')                                                                                                => 'permit',
@@ -17507,20 +17492,7 @@ function pfb_remove_states() {
 	}
 	$pfb_tables = array_unique($pfb_tables);
 
-	// List of IPs to suppress
 	$pfb_local = $pfb_localsub = array();
-
-	// Collect v4/v6 Suppression list entries (ADR-53): checked prefix-aware via
-	// pfb_ip_suppressed() below, replacing the old exact-IP hashmap + subnetv4_expand()
-	// '/24' materialisation -- which could only express a bare host or an exact '/24';
-	// any other containing mask (v4 '/8'-'/23', any v6 mask) silently stayed
-	// unsuppressed (ADR-53 §1.2/§2.2 -- a correctness strengthening).
-	// ADR-53 review finding B: '?? ""' -- both keys are absent from config.xml
-	// until their first save on an upgraded or fresh install.
-	// The lists count only while Suppression is on: while it is off, the tables hold their addresses too.
-	$suppress = $pfb['supp'] === PfbToggle::On;
-	$v4suppression = $suppress ? pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', TRUE, FALSE) : [];
-	$v6suppression = $suppress ? pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE) : [];
 
 	// Collect Interface list that have pfB Rules assigned
 	$pfb_int = array_flip(pfb_rule_interfaces());
@@ -17558,7 +17530,7 @@ function pfb_remove_states() {
 	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
 	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
 
-	// Collect DNS servers to suppress
+	// Collect the DNS servers, whose states stay
 	$pfb_dnsservers = get_dns_servers();
 	if (!empty($pfb_dnsservers)) {
 		$pfb_local = array_merge($pfb_local, array_fill_keys($pfb_dnsservers, 0));
@@ -17572,7 +17544,7 @@ function pfb_remove_states() {
 		}
 	}
 
-	// Suppress the IPs of the Custom Sources that a 'Permit' group uses
+	// The addresses of the Custom Sources that a 'Permit' group uses: their states stay
 	$custom_supp = array();
 	foreach (array('feeds/ipv4', 'feeds/ipv6') as $projection) {
 		$typed = array_column(array_filter(pfb_shared_feeds_stored($projection, 0), 'is_array'), 'text', 'id');
@@ -17652,7 +17624,6 @@ function pfb_remove_states() {
 					if ($ip_version == 4) {
 						if (isset($pfb_local[$s_ip]) ||
 						    pfb_local_ip($s_ip, $pfb_localsub) ||
-						    pfb_ip_suppressed($s_ip, $v4suppression) ||
 						    is_private_ip($s_ip) ||
 						    substr($s_ip, 0, 2) == '0.' ||
 						    substr($s_ip, 0, 4) == '127.' ||
@@ -17664,7 +17635,6 @@ function pfb_remove_states() {
 					else {
 						if (isset($pfb_local[$s_ip]) ||
 						    pfb_local_ip($s_ip, $pfb_localsub) ||
-						    pfb_ip_suppressed($s_ip, $v6suppression) ||
 						    ip_in_subnet($s_ip, 'ff00::/8') ||
 						    !filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
 							$excluded[$s_ip] = TRUE;
@@ -17740,6 +17710,10 @@ function pfb_remove_states() {
 				}
 			}
 		}
+	}
+
+	foreach ($matched as $ip_version => $ips) {
+		$matched[$ip_version] = array_diff_key($ips, pfb_exempt_ips("ipv{$ip_version}", array_map('strval', array_keys($ips))));
 	}
 
 	$pfbfound = FALSE;
@@ -18846,7 +18820,7 @@ function pfb_ip_unlock_tables(array $unlocks, array $deny): array {
 /**
  * The Alerts page's change of Core's temporary IP unlocks (SetTemporaryIPUnlocks, issue #1508): an Unlock ('unlock') of $ip from
  * the alert's $table until $expires (Unix seconds), also when it is unlocked already; the end of its unlock by a Lock ('lock'), which
- * has Core put the address back; or its end because a suppression or a permit now covers it ('exempt'), which leaves it out. An unlock
+ * has Core put the address back; or its end because an Exempt group or a permit now covers it ('exempt'), which leaves it out. An unlock
  * covers the feeds of every Deny table and of its own (issue #4716): an Unlock from a table none of $ip's rows covers (a second Native one) adds a row,
  * any Unlock moves the end of all its rows, and a Lock from any covered table ends them all. Core's
  * set is read, changed and sent back whole; Core, not the page, has the Outpost change the table. 'error' is why Core does not
@@ -21358,7 +21332,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 
 	$current = pfb_sync_stored_sections();
 	try {
-		$incoming         = pfb_sync_incoming_now($new_sections['installedpackages'], $current);
+		$incoming         = pfb_sync_incoming_now($new_sections['installedpackages'], $current, whole: TRUE);
 		[$adopted, $ids] = pfb_sync_feeds_adopt($incoming, $current);
 		$merged           = pfb_sync_policy_merge($incoming, $adopted, $ignored);
 	} catch (\InvalidArgumentException $e) {
@@ -21484,8 +21458,14 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	}
 
 	try {
-		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), 'pfblockerngdnsblsettings']);
+		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS), 'pfblockerngdnsblsettings']);
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
+		if (!isset($new_sections['installedpackages']['pfblockerngipsettings'])) {	// the scope 'lists'
+			$new_sections['installedpackages'] = pfb_sync_exempt_local($new_sections['installedpackages'], $stored);
+		} elseif (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
+			// the installer reads the alias of 2.x where this key is absent, as it is on a peer that never had it
+			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += isset(PfbConfig::readSection(PFB_SECTIONS['ip'])['v4suppression']) ? ['v4suppression' => ''] : [];
+		}
 	} catch (\InvalidArgumentException $e) {
 		pfb_logger("\npfBlockerNG Sync: the received sections were refused: {$e->getMessage()}\n", 2);
 		return [];

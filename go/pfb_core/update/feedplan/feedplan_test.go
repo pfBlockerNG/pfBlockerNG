@@ -288,7 +288,7 @@ func TestAChangedSettingIsFollowedFromTheSavedCopy(t *testing.T) {
 	made, held := w.feed("made"), w.feed("held")
 	held.State = "hold"
 	w.made(made, held)
-	w.Suppression = true
+	w.ReservedFilter = true
 	for _, trigger := range []string{"apply", "manual"} {
 		in := input(w, trigger, made, held)
 		in.Scope, in.Force = "both", "none"

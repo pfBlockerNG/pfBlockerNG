@@ -39,7 +39,7 @@ type waitingCore struct {
 // save starts it.
 func newWaitingCore(t *testing.T, answered bool, before func(w *waitingCore)) *waitingCore {
 	t.Helper()
-	w := &waitingCore{t: t, gone: !answered, ingest: map[string]any{"feedHostFilter": false, "suppression": true}}
+	w := &waitingCore{t: t, gone: !answered, ingest: map[string]any{"feedHostFilter": false, "reservedFilter": true}}
 	w.source = map[string]string{"/good": "93.184.216.0/22\n", "/new": "93.184.230.1\n", "/due": "93.184.248.0/22\n"}
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
@@ -209,12 +209,12 @@ func TestTheUpdateOfADueFeedAppliesAWaitingChange(t *testing.T) {
 		{name: "a Custom Source", change: func(w *waitingCore) { w.add(typed()) }, abuse: good + " 93.184.240.1", other: due},
 		{name: "a new feed", change: func(w *waitingCore) { w.add(w.feed("New", "/new")) },
 			abuse: good + " 93.184.230.1", other: due, asked: []string{"/new"}},
-		{name: "a CIDR limit", change: func(w *waitingCore) { w.abuse["suppressionCidr"] = 24 }, abuse: "93.184.216.0", other: due},
-		{name: "Suppression", before: func(w *waitingCore) { w.ingest["suppression"], w.abuse["suppressionCidr"] = false, 24 },
-			change: func(w *waitingCore) { w.ingest["suppression"] = true }, abuse: "93.184.216.0", other: due, parsed: true},
+		{name: "a CIDR limit", change: func(w *waitingCore) { w.abuse["cidrLimit"] = 24 }, abuse: "93.184.216.0", other: due},
+		{name: "Suppression", before: func(w *waitingCore) { w.ingest["reservedFilter"], w.abuse["cidrLimit"] = false, 24 },
+			change: func(w *waitingCore) { w.ingest["reservedFilter"] = true }, abuse: "93.184.216.0", other: due, parsed: true},
 		{name: "a feed switched off in its group", change: func(w *waitingCore) { w.abuse["entries"].([]any)[0].(map[string]any)["enabled"] = false },
 			other: due},
-		{name: "the CIDR limit of Due itself", change: func(w *waitingCore) { w.other["suppressionCidr"] = 24 }, abuse: good, other: "93.184.248.0"},
+		{name: "the CIDR limit of Due itself", change: func(w *waitingCore) { w.other["cidrLimit"] = 24 }, abuse: good, other: "93.184.248.0"},
 	} {
 		for what, answered := range map[string]bool{"Due has a list": true, "Due never had one": false} {
 			t.Run(tc.name+", "+what, func(t *testing.T) {
@@ -253,7 +253,7 @@ func TestTheUpdateOfADueFeedAppliesAWaitingChange(t *testing.T) {
 //	When a quarter hour comes after that THEN Due is asked again, and nothing waits.
 func TestAChangeWhoseApplyFailedIsTriedAtTheNextQuarterHour(t *testing.T) {
 	w := newWaitingCore(t, false, nil)
-	w.save(func(w *waitingCore) { w.abuse["suppressionCidr"] = 24 })
+	w.save(func(w *waitingCore) { w.abuse["cidrLimit"] = 24 })
 	for _, step := range []struct {
 		status int
 		waits  bool

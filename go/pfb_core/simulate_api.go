@@ -164,9 +164,7 @@ func (l *lister) simulator() method {
 		}
 		ip, judged := ipSegment(listed, known, p.Direction)
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
-		ingest, _ := l.settings.GetClear("ingest") // nil, and so off, before there are settings
-		suppression, _ := ingest["suppression"].(bool)
-		out.Diagnosis, out.Solutions = diagnose(trace, lockBlocks, out.Input, ip, judged, suppression)
+		out.Diagnosis, out.Solutions = diagnose(trace, lockBlocks, out.Input, ip, judged)
 		return out, nil
 	}}
 }
@@ -323,7 +321,7 @@ func judge(a listedAddress, direction string) (dns.StepStatus, string) {
 		case s.State == update.SetUnknown:
 			unknown = unknown || blocks(s, direction) || permits || s.Action == "alias_only" || s.Action == ""
 			permitted = permitted || permits // it may be
-		case s.State != update.SetHeld: // an unlock or Suppression keeps it out
+		case s.State != update.SetHeld: // an unlock or an Exempt group keeps it out
 		case blocks(s, direction):
 			blocked = true
 		case permits:
@@ -348,7 +346,7 @@ func judge(a listedAddress, direction string) (dns.StepStatus, string) {
 }
 
 // diagnose is why the target is not reached, by layer, and what to change. trace is nil for a target that is an address.
-func diagnose(trace *dns.Trace, lockBlocks bool, in simulatedInput, ip dns.Segment, judged []simulatedAddress, suppression bool) (found []finding, solutions []solution) {
+func diagnose(trace *dns.Trace, lockBlocks bool, in simulatedInput, ip dns.Segment, judged []simulatedAddress) (found []finding, solutions []solution) {
 	solutions = []solution{}
 	ipBlocks := ip.Status == dns.Blocked || ip.Status == dns.Alert
 	dnsBlocks := false
@@ -371,7 +369,7 @@ func diagnose(trace *dns.Trace, lockBlocks bool, in simulatedInput, ip dns.Segme
 	switch {
 	case ipBlocks:
 		found = append(found, finding{Layer: "ip", Code: ip.Code})
-		for _, s := range ipSolutions(judged, suppression, in.Direction) {
+		for _, s := range ipSolutions(judged, in.Direction) {
 			if dnsBlocks {
 				s.Guardrails = append(s.Guardrails, guardrail{Code: "dns_block_stays"})
 			}
@@ -489,7 +487,7 @@ func policyGuardrails(t dns.Trace, policy string, final bool) (out []guardrail) 
 }
 
 // ipSolutions is what to change for each blocked address, once each.
-func ipSolutions(judged []simulatedAddress, suppression bool, direction string) (out []solution) {
+func ipSolutions(judged []simulatedAddress, direction string) (out []solution) {
 	add := func(code string, params map[string]string, rails ...guardrail) {
 		s := solution{finding{"ip", code, params}, append([]guardrail{}, rails...)}
 		if !slices.ContainsFunc(out, func(o solution) bool { return o.Code == code && maps.Equal(o.Params, params) }) {
@@ -511,28 +509,28 @@ func ipSolutions(judged []simulatedAddress, suppression bool, direction string) 
 			if len(s.Feeds) == 0 || slices.Contains(a.Unknown, "feeds") {
 				continue // the change depends on the lists. In none: they are newer than the set, and dropped it
 			}
-			permit, suppress := false, false
+			permit, exempt := false, false
 			for _, f := range s.Feeds {
 				switch f.Kind {
 				case update.KindCustom:
-					if f.made { // nobody typed the /24, or what Suppression left of it, and it opens those
-						if suppress = true; f.own == "" {
+					if f.made { // nobody typed the /24, or what an Exempt group left of it, and one opens those
+						if exempt = true; f.own == "" {
 							continue
 						}
 						f.Entry = f.own
 					}
 					add("remove_custom_entry", map[string]string{"address": a.Address, "table": s.Table, "feed": f.Feed, "entry": f.Entry})
-				case update.KindGeoIP: // a country's networks: Suppression opens those of a group's own row, and none of a continent's set
+				case update.KindGeoIP: // a country's networks: an Exempt group opens those of a group's own row, and none of a continent's set
 					permit = true
 				default:
-					suppress = true
+					exempt = true
 				}
 			}
 			switch {
-			case permit || suppress && !(suppression && s.Class == "deny"): // an inverted Deny rule has a native set, which is not suppressed
+			case permit || exempt && s.Class != "deny": // an inverted Deny rule has a native set, which no Exempt group opens
 				add("permit_address", map[string]string{"address": a.Address}, guardrail{Code: "rule_order"})
-			case suppress:
-				add("suppress_address", map[string]string{"address": a.Address})
+			case exempt:
+				add("exempt_address", map[string]string{"address": a.Address})
 			}
 		}
 	}

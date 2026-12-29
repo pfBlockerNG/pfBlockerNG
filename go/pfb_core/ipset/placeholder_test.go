@@ -120,13 +120,13 @@ func TestCoreRunsTheCorpusWithoutAPlaceholderAsTheDepartureFixtureSays(t *testin
 			checkDir(c, "deny", c.Expect.dir("deny"), folder(PMax(feeds(in.deny), rowsOf(in.master), in.max, "", false).Lists, ".txt"), false)
 		case "pipeline":
 			in := c.In.(pipeIn)
-			cfg := PipelineConfig{Settings: Settings{Dup: in.dup, Agg: in.agg, Rep: in.rep, DRep: in.drep, PRep: in.prep, Supp: in.supp,
+			cfg := PipelineConfig{Settings: Settings{Dup: in.dup, Agg: in.agg, Rep: in.rep, DRep: in.drep, PRep: in.prep,
 				Max: in.dmax, DMax: in.dmax, PMax: in.pmax, CC: in.cc, CCWhite: in.ccwhite, CCBlack: in.ccblack, Geo: in.geo.lookup()}, Union: in.union}
-			if in.suppV4 != nil {
+			if in.supp && in.suppV4 != nil {
 				s := in.suppV4.String()
 				cfg.SuppV4 = &s
 			}
-			if in.suppV6 != nil {
+			if in.supp && in.suppV6 != nil {
 				s := in.suppV6.String()
 				cfg.SuppV6 = &s
 			}

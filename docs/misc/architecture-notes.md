@@ -1185,7 +1185,7 @@ General-page `pfb_agg_types` render is covered by the ADR-14 Tier-A gate (next s
 ### ADR-40 — content-addressed alias-table reload gating + forward-delta apply
 
 **Reload gate (ADR-40 Phase 3).** Alias tables are reloaded iff their **final membership set**
-changed — not iff a member feed was re-fetched. Core computes each group's canonical set (post-suppression,
+changed — not iff a member feed was re-fetched. Core computes each group's canonical set (without the exempt addresses,
 post-dedup) and publishes it as `ip-set/<group>/<family>` (`go/pfb_core/update/ipsets.go`); the Outpost's v2 apply
 (`pfb_outpost_apply()`) compares it with the last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt` and pushes
 only the tables whose set changed. `PFB_CHANGED_IP_ALIASES` is the apply result's `changedAliases` — signal-only, no forced `filter_configure()` (same precedent
@@ -1308,19 +1308,19 @@ domain names, what those resolve to. `ipset.Kind` tells the two from each other 
 | --- | --- | --- | --- |
 | De-Duplication takes a row that an earlier list covers | yes | no | no |
 | Keeps its rows instead of getting the /24 of dMax or pMax | no | when a feed that gets it covers its directions | when a feed or a resolved list that gets it does |
-| Suppression takes the addresses of the Suppression list | yes | yes | only those not typed, from a /24 that Core made |
-| Suppression leaves out private and reserved addresses | yes | yes | no |
-| The Suppression CIDR Limit applies | yes, but for a GeoIP row (issue #5861) | no | no |
+| The Exempt groups take their addresses out | yes | yes | only those not typed, from a /24 that Core made |
+| The filter leaves out private and reserved addresses | yes | yes | no |
+| The CIDR Limit applies | yes, but for a GeoIP row (issue #5861) | no | no |
 
 The rows of a Custom Source still count for the lists after it: a feed gives up a row that an earlier Custom Source covers. A row that a
 Custom Source keeps although an earlier list covers it does not count towards the limit of dMax or pMax (`RecomputeOut.Covered`), and
 the closing check does not report it as repeated. Otherwise the /24 goes by the rules under Directions (`share24`): beside a feed that
 blocks only outbound, the typed list of a Deny Inbound group gets the /24 too.
 
-Suppression opens a typed list only where Core added to it (`suppressTyped`): the /24 of Max, dMax or pMax, or of a full /24, stays
-blocked without the addresses of the Suppression list, except those that the list itself holds, as an address or in a network. When
-the /24 of one typed list took a row of another one, a suppressed address of that row goes back to the list it was typed in. A typed
-list that this does not change keeps its rows as they are. The /24 counts towards the limits before Suppression.
+An Exempt group opens a typed list only where Core added to it (`suppressTyped`): the /24 of Max, dMax or pMax, or of a full /24, stays
+blocked without the addresses of the Exempt groups, except those that the list itself holds, as an address or in a network. When
+the /24 of one typed list took a row of another one, an exempt address of that row goes back to the list it was typed in. A typed
+list that this does not change keeps its rows as they are. The /24 counts towards the limits before the Exempt groups open it.
 
 An unlock opens neither kind of Custom Source. One of domain names left without an address is published empty, but a domain that
 resolves to `0.0.0.0` alone leaves the last IPv4 list in place. Permit, Match and Native lists, and an inverted Deny group, whose
@@ -1361,7 +1361,7 @@ the other lists again.
   the next Update de-duplicates none of their groups against another one. A dnsbl Update asks for DNSBLIP's sets alone.
 - **Reputation** counts as with any lists of several scopes (above): a host in one list and a network that holds it in
   another are two rows. A /24 can therefore reach the limit just while a table fails, which changes the lists that hold
-  its rows, the failed one too. With a suppressed address in that /24, the failed set can grow by it.
+  its rows, the failed one too. With an exempt address in that /24, the failed set can grow by it.
 
 **Networks wider than a /24 (issue #5128).** A pass that replaces the rows of a /24 by one `x.y.z.0/24` row (the full /24 of a
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
@@ -1371,13 +1371,13 @@ that starts there stays in its list. It still counts as one row towards the limi
 lists as the Update read them (`ipset.ReputationIn`). Every other step only takes addresses away, and a feed's full /24 is applied
 to the read side first, so a /24 of the lists that holds an address no feed of the table had was put there by the feed's
 Reputation, dMax or pMax. The result goes to `ip_lists.reputation` for the event log, with the feeds' own entries inside those
-/24s. Suppression writes a list as the fewest networks, so a /24 of Reputation can be a part of a wider one; the comparison is by
+/24s. An Exempt group's cut writes a list as the fewest networks, so a /24 of Reputation can be a part of a wider one; the comparison is by
 address and finds it there. Nothing of it is in the pipeline's state. The file has a key for each alias, a digest of the alias's lists as
 read and as published: an Update compares only the aliases whose key is another one, or that the file does not have, as after an
 upgrade. An Update of scope `dnsbl` replaces DNSBLIP's entry alone. The file is for the logs: when it cannot be
 written, it is removed and reported (`reputation_not_recorded`), and the lists are published all the same.
 One case gets no marker: a /24 of which
-Suppression left nothing but single addresses, besides what the feeds list.
+the Exempt groups left nothing but single addresses, besides what the feeds list.
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
@@ -1411,7 +1411,7 @@ group's parse skips the `!` rows: its set holds the whole /24. An Update removes
 of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
 
 **CIDR Aggregation (issue #5132).** `IPSets.Build` merges each table, across its feeds, into the fewest networks that hold the same
-addresses (`ipset.Merge`), as the last step before the publication: after the recompute, the suppression and the unlocks, and
+addresses (`ipset.Merge`), as the last step before the publication: after the recompute, the Exempt groups and the unlocks, and
 after the address guard, so that no network is lost with a refused one it would merge with. The feeds' lists keep the provider's own
 entries, which the logs, Alerts and Reports name, so an entry of a list may be no row of its table. IPv4 Deny lists are the
 exception: each feed and DNSBLIP (`_agg` in `ipset.Preprocess`) and a continent (`IPSets.groups`) are still merged before the recompute, because
@@ -1422,9 +1422,9 @@ copies does not help, as De-Duplication has removed other rows by then.
 
 **Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
 list before the recompute (`withoutRefused`; a continent's file, which the GeoIP stage owns, keeps it), and the group's table and the aggregated alias each report it with a `member_refused`
-issue. A DNSBLIP row is held to the Suppression CIDR Limit before that, so there a network wider than the limit is the one address
+issue. A DNSBLIP row is held to the CIDR Limit before that, so there a network wider than the limit is the one address
 it is written with. In the list a refused row would take the rows it holds out of later lists and merge with its neighbors, and
-they would be left out with it, or Suppression would cut it into networks that are published.
+they would be left out with it, or an Exempt group would cut it into networks that are published.
 
 **Aggregated aliases (issue #5130).** The publication merges the union of a class's lists (`ipset.Union`) into the fewest networks that
 hold the same addresses, as it does a table, in both families, with CIDR Aggregation on or off.
@@ -2290,7 +2290,7 @@ addressless workbook (issue #2682).
 **The parse has a verdict of its own, whatever the flag says** (issue #5126): a feed with content lines of which none is
 an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is judged on what the feed's list script
 leaves, so a script may turn a web page into a list. Comments, blank lines and a script that returns nothing are no
-content, and an entry that Suppression or DNSBL IP leaves out still counts as read, as does an address of the other
+content, and an entry that the filter for private and reserved addresses or DNSBL IP leaves out still counts as read, as does an address of the other
 family where a line opens with it. Like any failed parse it publishes nothing of the run: the last list and download
 stay, so the next check of the source, or a forced download, takes a repaired list. A manual Update without force checks
 no source, and a Blacklist category waits for its provider's next archive. A header line that opens the feed, a line
@@ -2498,7 +2498,7 @@ setting that the apply reads belongs in the export. These follow config.xml as i
 - what takes effect without an Update: whether pfB-DNS runs, its Resolver addresses (the IPv6 target of the DNS redirect), the Resolver
   integration and the SPOA switch. The DNS redirect and DoT/DoQ rules need the pfBlockerNG, pfB-DNS and DNSBL switches on at the
   start and now, so an Update that writes them (any scope but `ip`) leaves none for a switch turned off meanwhile;
-- the addresses Kill States spares (Suppression and the Permit groups' custom lists: the export holds no list text), the
+- the addresses Kill States spares (the Exempt groups and the Permit groups' Custom Sources: the export holds no list text), the
   placeholder address of an empty table, the names of the DNSBL statistics rows, and the XMLRPC sync.
 
 This replaces decision 2 of #4037.
@@ -2614,7 +2614,7 @@ alone, or stores a setting for the next Update:
   Resolver addresses switch, the IPv6 VIP and VIP-only mode) or one the apply sends to the HA peers: in manual
   mode, the Resolver VIP settings (`PFB_DNS_POLICY_FIELDS`) with scope `policy` or `all`, and the shared DoT, DoH, DoQ and DDR
   settings (`PFB_DNS_SHARED_FIELDS`) with scope `all`.
-- The DNSBL page's save and the Alerts page's settings edits (suppressions, Permit entries, DNSBL Whitelist, TLD Exclusion
+- The DNSBL page's save and the Alerts page's settings edits (Exempt entries, Permit entries, DNSBL Whitelist, TLD Exclusion
   and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
   the IP and DNSBL builds read (issue #4706, owner 2026-12-17). Settings the snapshot file leaves to Core's settings take
   effect when Core is told (see "Core hosts pfB-DNS").
@@ -2901,10 +2901,15 @@ cases). Per CLAUDE.md "ADR acceptance", ADR-61 moves to Accepted on the green CE
 fan-out of those cases, plus the manual smoke checklist below for the scenarios PHPUnit/pytest
 structurally cannot reach (a real `pfctl` failure, a real Unbound restart, a real reboot).
 
-## IP suppression set-subtraction (ADR-53)
+## IP Exempt groups: set subtraction (ADR-53, issue #6162)
 
-Replaces the IP-side **Suppression** feature's host-explosion mechanism with genuine CIDR set
-subtraction, in both families. Suppression stays **content-level** (it edits the deny member
+A group with the action **Exempt** takes its addresses out of the deny lists. Until issue #6162, the two Suppression lists of the IP
+page did this; `pfb_exempt_convert()` makes a Custom Source and an Exempt group of each, at an upgrade, for a restored backup and for a
+sync from an older node. A line stays on only if Suppression used it: a network with a prefix length in its range. Which Exempt groups a
+sync brings is in [the sync specification](../specs/xmlrpc-per-field-sync.md). What is left of Suppression is the switch **Private and Reserved Address Filter** and the **CIDR Limit**. The
+groups do not depend on that switch. Core's side is in [Exempt groups](core-api-protocol.md#exempt-groups).
+
+The addresses leave by genuine CIDR set subtraction, in both families. An Exempt group is **content-level** (it edits the deny member
 files feeding every consumer — pf tables, ADR-11 aggregates, HAProxy `.lst`, killstates, the
 Alerts/Reports view) rather than a pf rule/table-negation trick (rejected: it would bypass the
 user's own block rules and still kill the exempted host's states — see ADR-53 §1.4).
@@ -2920,20 +2925,19 @@ minimal remainder was always a few dozen lines.
 **The engine is Core's** (`ipset.Suppress`, `go/pfb_core/ipset/suppress.go`, run by `ipset.Pipeline` in each Update;
 issue #3977 retired the `pfblockerng.sh suppress` verb and `pfb_suppress_file_v6()`). v4 is exact CIDR subtraction that
 emits the minimal covering CIDRs of the remainder; v6 rewrites every kept row as a CIDR (a bare host as `/128`). A fully
-suppressed set is an empty list. A malformed member or hole is dropped (`BadMembers`, `BadHoles`), never resolved as a hostname. The
+exempt set is an empty list. A malformed member or hole is dropped (`BadMembers`, `BadHoles`), never resolved as a hostname. The
 parity corpus in `go/pfb_core/ipset/testdata/` pins the results. PHP keeps `pfb_cidr_subtract_v6()` for the Alerts live
 punch (below).
 
-**Consumer inheritance.** Every downstream reader — pf tables (via the ADR-40 mirror/reload
+**Consumer inheritance.** Every reader of the block lists — pf tables (via the ADR-40 mirror/reload
 model), ADR-11 aggregate aliases, HAProxy `.lst` (ADR-12), the Alerts/Reports "is this IP blocked"
-view, the widget, and killstates — reads the post-suppression member files, so the content-level
-fix reaches all of them with zero consumer-side changes. Killstates' suppression exclusion is
-prefix-aware via `pfb_ip_suppressed()` (both families), replacing the old exact-IP hashmap +
-`subnetv4_expand` host-materialisation.
+view — reads the member files that the Exempt groups opened, so the content-level fix reaches all of them with
+zero consumer-side changes. Two read the groups themselves: Kill States spares what they hold (`pfb_exempt_ips()`, both
+families), also their downloaded lists, and the widget counts the entries of their Custom Sources.
 
-**Alerts suppressions and Permit entries are settings (issue #4706, #4770; owner, 2026-12-17).** The
-Alerts "+" (`addsuppress`), the Permit add (`ip_white`) and their removals (`delete_ip`,
-`delete_ipwhitelist`) store the customlist, mark the change pending and tell Core
+**Exempt and Permit entries of Alerts are settings (issue #4706, #4770; owner, 2026-12-17).** The
+Alerts "+" (`addexempt`), the Permit add (`ip_white`) and their removals (`delete_ip`,
+`delete_ipwhitelist`) store the Custom Source, mark the change pending and tell Core
 (`pfb_alerts_setting_saved()`), as a settings page does; the next Update applies them through the
 update-time engines above. The page changes no pf table for them and takes no feed-pass lock. Only the
 temporary IP Unlock and Lock act live, below.
@@ -2959,22 +2963,23 @@ some tables only, Core keeps until its undo; one sent while an Update runs is qu
 in `tests/smoke/test_smoke_suppression.py` and is a genuinely different code path, not duplicate
 coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #1505.
 
-**Alerts un-suppress + row icons (issue #422 follow-up).** The trash-can revert (`delete_ip`)
-matches the covering suppression entry prefix-aware via `pfb_ip_suppressed_match()`
-(`pfblockerng_extra.inc` — longest prefix wins; also drives the suppressed-row icon detection),
-removes exactly that entry (either family, any mask) from the stored customlist; the next Update
-rebuilds the canonical set, which blocks that coverage again unless another stored entry still suppresses it. The legacy 255-sibling-host revert loop is gone
+**Alerts Exempt icons (issues #422, #6162).** "+" adds to the Custom Source `User_IPv4_Whitelist` or `User_IPv6_Whitelist`, which it
+makes with its group when it is missing, and asks which source when several fit (`pfb_exempt_lists()`). The trash-can (`delete_ip`)
+matches the covering entry prefix-aware via `pfb_ip_covering_entry()`
+(`pfblockerng_extra.inc` — longest prefix wins, a range counts as the smallest network that has it; also drives the exempt-row icon detection) and
+removes exactly that entry (either family, any mask) from every Exempt Custom Source that has it; the next Update
+rebuilds the canonical set, which blocks that coverage again unless another stored entry still exempts it. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
-The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
+The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts Exempt
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
 unlock-icon eligibility is deliberately unchanged. A row that names a Custom Source offers neither "+" nor
-Unlock/Re-Lock (issue #4718): no unlock covers its entries, and a suppression covers only those that its domain names
-resolved to, which the row does not tell; the trash-can stays.
+Unlock/Re-Lock (issue #4718): no unlock covers its entries, and an Exempt group covers them only when the source has a
+domain name, which the row does not tell; the trash-can stays.
 
-**Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
+**Tests.** Off-appliance: Core's ipset corpus (the `suppress` rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
-`tests/php/SuppressionValidatorTest.php` (mask floors: v4 `/8`–`/32`, v6 `/32`–`/128`),
-`tests/php/KillstatesSuppressionTest.php`,
+the sizes that an Exempt group takes in `go/pfb_core/settings/issue6162_exempt_test.go` (v4 `/8`–`/32`, v6 `/32`–`/128`),
+`tests/php/ExemptConvertTest.php`, `tests/php/IpCoveringEntryTest.php`,
 `tests/php/LivePunchPlanTest.php`, `tests/php/LiveTableSnapshotTest.php`,
 `tests/php/AlertsLivePunchApplyTest.php`, `tests/php/LivePunchRunTest.php`. Live-VM (ADR-04, dispatch-only):
 `tests/smoke/test_smoke_suppression.py` (this section's headline acceptance proof — both families,

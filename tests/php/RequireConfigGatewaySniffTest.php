@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  *   VIOLATING (gateway_violation.php): raw config_*_path calls each targeting
  *   a REGISTERED installedpackages/pfblockerng* key — the sniff MUST flag
  *   every one (one config_get_path, one config_set_path, one config_del_path,
- *   one comment-evasion attempt, and the ADR-53 v4suppression key).  Every
+ *   one comment-evasion attempt, and the killstates key).  Every
  *   branch of the gated-function set is exercised.
  *
  *   COMPLIANT (gateway_compliant.php): foreign/unregistered keys, dynamic
@@ -29,9 +29,9 @@ use PHPUnit\Framework\TestCase;
  *   - registered gen-section key flagged (config_get_path)
  *   - registered DNSBL-settings key flagged (config_set_path)
  *   - registered SafeSearch key flagged (config_del_path)
- *   - registered v4suppression key flagged (ADR-53, config_get_path)
+ *   - registered killstates key flagged (ADR-53, config_get_path)
  *   - foreign section (pfblockerngipsettings/enable_dup) — silent
- *   - v4suppression accessed via PfbConfig (not raw config_*_path) — silent
+ *   - killstates accessed via PfbConfig (not raw config_*_path) — silent
  *   - dynamic per-row path ($row interpolation) — silent
  *   - pfSense-core section (aliases/alias) — silent
  *   - section-level read (path ends at /config/0, no key) — silent
@@ -176,7 +176,7 @@ final class RequireConfigGatewaySniffTest extends TestCase
 	 * Violating fixture: five raw config_*_path calls on registered keys MUST
 	 * each be flagged — one per gated function (get / set / del), one where
 	 * an inline comment appears between '(' and the key (comment-evasion guard),
-	 * and one on the ADR-53 v4suppression key (proving the sniff picks up a
+	 * and one on the killstates key (proving the sniff picks up a
 	 * newly-registered key with no other change).
 	 *
 	 * Before/after proof: the exact same call patterns appear in the compliant
@@ -190,7 +190,7 @@ final class RequireConfigGatewaySniffTest extends TestCase
 		$this->assertCount(
 			5,
 			$findings,
-			'exactly five raw registered-key calls must be flagged (get / set / del / comment-evasion / v4suppression)'
+			'exactly five raw registered-key calls must be flagged (get / set / del / comment-evasion / killstates)'
 		);
 
 		$lines = array_column($findings, 'line');
@@ -200,7 +200,7 @@ final class RequireConfigGatewaySniffTest extends TestCase
 		// Line 24: config_set_path on pfb_dnsbl (DNSBL settings section)
 		// Line 27: config_del_path on safesearch_enable (SafeSearch section)
 		// Line 30: config_get_path with inline comment before the key (comment-evasion)
-		// Line 38: config_get_path on v4suppression (ADR-53 -- IP settings section)
+		// Line 38: config_get_path on killstates (IP settings section)
 		$this->assertSame(
 			[21, 24, 27, 30, 38],
 			$lines,

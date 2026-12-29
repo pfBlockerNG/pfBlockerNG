@@ -38,6 +38,7 @@ final class GroupActionValidTest extends TestCase
 		yield 'numeric string' => ['0'];
 		yield 'integer' => [0];
 		yield 'null' => [NULL];
+		yield 'Exempt, of the IP groups alone' => ['Exempt'];
 		yield 'false' => [FALSE];
 		yield 'true' => [TRUE];
 		yield 'array' => [['Deny_Both']];
@@ -50,6 +51,10 @@ final class GroupActionValidTest extends TestCase
 		yield 'IPv6 alias' => ['Alias_Native', 'ipv6', TRUE];
 		yield 'GeoIP permit' => ['Permit_Inbound', 'geoip', TRUE];
 		yield 'DNSBL unbound' => ['unbound', 'dnsbl', TRUE];
+		yield 'IPv4 exempt' => ['Exempt', 'ipv4', TRUE];
+		yield 'IPv6 exempt' => ['Exempt', 'ipv6', TRUE];
+		yield 'GeoIP exempt' => ['Exempt', 'geoip', FALSE];
+		yield 'DNSBL exempt' => ['Exempt', 'dnsbl', FALSE];
 		yield 'disabled IP' => ['Disabled', 'ipv4', TRUE];
 		yield 'disabled DNSBL' => ['Disabled', 'dnsbl', TRUE];
 		yield 'DNSBL action on IP' => ['unbound', 'ipv4', FALSE];
@@ -70,14 +75,13 @@ final class GroupActionValidTest extends TestCase
 	#[DataProvider('ipActionProvider')]
 	public function testDnsblIpAcceptsAndPreservesEveryIpAction(string $action): void
 	{
-		$this->assertTrue(pfb_group_action_valid($action, 'ipv4'));
+		$this->assertTrue(pfb_group_action_valid($action, 'geoip'));
 		$this->assertSame($action, pfb_dnsblip_action_value($action));
 	}
 
 	#[DataProvider('hostileIpActionProvider')]
 	public function testDnsblIpHostileActionFailsClosedToDisabled($action): void
 	{
-		$this->assertFalse(pfb_group_action_valid($action, 'ipv4'));
 		$this->assertSame('Disabled', pfb_dnsblip_action_value($action));
 	}
 }

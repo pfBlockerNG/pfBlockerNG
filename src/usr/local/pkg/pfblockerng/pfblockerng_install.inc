@@ -384,12 +384,12 @@ if ($pfb_rdns_seed !== null) {
 	update_status(" no changes required ... done.\n");
 }
 
-// Upgrade pfBlockerNGSuppress alias to IPv4 Suppression custom list
-update_status(" pfBlockerNGSuppress Alias -> IPv4 Suppression Customlist...");
+// Read the pfBlockerNGSuppress alias of 2.x as the former Suppression list, which the feeds conversion turns into an Exempt group
+update_status(" pfBlockerNGSuppress Alias -> Custom Source for an Exempt group...");
 $ufound = FALSE;
 
 $pfb_ip_cfg = PfbConfig::readSection('installedpackages/pfblockerngipsettings/config/0');
-// ADR-53: v4suppression IS registered, but this needs the raw "key literally
+// ADR-53: this needs the raw "key literally
 // absent from config.xml" check (never-migrated) vs "present but empty" --
 // a distinction PfbConfig::read()'s absent-default can't express -- so the
 // section-level read/write stays correct here (allowed per PfbConfig rules).
@@ -613,7 +613,7 @@ foreach (PFB_SECTIONS as $pfb_registry_section) {
 	$pfb_registry_sections[$pfb_registry_section] = PfbConfig::readSection($pfb_registry_section);
 }
 pfb_install_registry_writeback($pfb_registry_sections, $pfb_registry_modes);
-// issue #3413: the fresh-install global Suppression CIDR Limit, from the same pre-migration modes the pass used.
+// issue #3413: the fresh-install global CIDR Limit, from the same pre-migration modes the pass used.
 pfb_install_suppression_cidr_seed($pfb_registry_modes);
 pfb_install_converter_scripts_seed($pfb_registry_modes);
 unset($pfb_registry_sections, $pfb_registry_section, $pfb_registry_modes);

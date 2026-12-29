@@ -39,7 +39,7 @@ func TestTheRowsOfASourceOfAnotherContent(t *testing.T) {
 	} {
 		c.rows = strings.ReplaceAll(c.rows, `\|`, "|")
 		s := testStage(t)
-		s.DNSBLIP, s.Suppression = true, true
+		s.DNSBLIP, s.ReservedFilter = true, true
 		if got := runs(s, contentFeed(c.content, c.text), "none"); got.Outcome != Changed {
 			t.Fatalf("%s: %+v, want changed", c.content, got)
 		}

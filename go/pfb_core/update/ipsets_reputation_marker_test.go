@@ -129,8 +129,9 @@ func TestASlash24OfAnotherOriginHasNoMarker(t *testing.T) {
 				s.Geo = func(string) string { return "US" }
 				parsed(t, s, "A1_v4", c.first)
 				parsed(t, s, "A2_v4", c.second)
-				policy := with(reputation, map[string]any{"aggregate": true, "suppressionV4": []any{map[string]any{"cidr": "203.0.113.7/32"}}})
-				build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1", "A2"))})
+				settings := policySettings(with(reputation, map[string]any{"aggregate": true}), group("A", "Deny_Both", "deny", "A1", "A2"))
+				exempt(t, s, settings, "203.0.113.7/32")
+				build(t, s, IPInput{Settings: settings})
 				if c.entry != "" {
 					wantNow(t, s, "pfB_A_v4", "192.0.2.50", c.feed, c.entry, "pfB_A_v4", "")
 				}
@@ -172,8 +173,9 @@ func TestASuppressedSlash24OfReputationKeepsItsMarker(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A1_v4", "192.0.2.9\n192.0.2.20\n192.0.2.40\n")
-	policy := with(reputations["pMax"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.20/32"}}})
-	build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1"))})
+	settings := policySettings(reputations["pMax"], group("A", "Deny_Both", "deny", "A1"))
+	exempt(t, s, settings, "192.0.2.20/32")
+	build(t, s, IPInput{Settings: settings})
 	wantNow(t, s, "pfB_A_v4", "192.0.2.9", "A1_v4", "192.0.2.9", "pfB_A_v4", repNet)
 	wantNow(t, s, "pfB_A_v4", "192.0.2.77", repOnly, repNet, "pfB_A_v4", repNet)
 }
@@ -184,8 +186,9 @@ func TestAWideNetworkThatSuppressionOpenedHasNoMarker(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A1_v4", "198.18.0.0/15\n192.0.2.9\n192.0.2.20\n192.0.2.40\n")
-	policy := with(reputations["pMax"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "198.18.0.0/24"}}})
-	build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1"))})
+	settings := policySettings(reputations["pMax"], group("A", "Deny_Both", "deny", "A1"))
+	exempt(t, s, settings, "198.18.0.0/24")
+	build(t, s, IPInput{Settings: settings})
 	if got := markedOf(t, s)["pfB_A_v4"].Networks; !slices.Equal(got, []string{repNet}) {
 		t.Errorf("expected %s alone, actual %d networks: %.200q", repNet, len(got), got)
 	}
@@ -202,8 +205,9 @@ func TestSlash24sOfReputationThatSuppressionMergedKeepTheirMarkers(t *testing.T)
 			s := ipTree(t)
 			s.Geo = func(string) string { return "US" }
 			parsed(t, s, "A1_v4", "192.0.2.9\n192.0.2.20\n192.0.2.40\n192.0.3.9\n192.0.3.20\n192.0.3.40\n198.51.100.9\n198.51.100.20\n198.51.100.40\n198.51.101.0/24\n")
-			policy := with(reputation, map[string]any{"suppressionV4": []any{map[string]any{"cidr": "203.0.113.7/32"}}})
-			build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1"))})
+			settings := policySettings(reputation, group("A", "Deny_Both", "deny", "A1"))
+			exempt(t, s, settings, "203.0.113.7/32")
+			build(t, s, IPInput{Settings: settings})
 			if b, err := os.ReadFile(filepath.Join(s.Folders["deny"], "A.A1_v4.txt")); err != nil || !strings.Contains(string(b), "192.0.2.0/23\n") {
 				t.Fatalf("expected Suppression to merge the /24s, actual %s (%v)", b, err)
 			}
@@ -270,9 +274,10 @@ func TestASuppressedAddressOfACustomListIsNotBlockedByReputation(t *testing.T) {
 			g := group("A", "Deny_Both", "deny", "A1")
 			g["customList"] = own
 			// not pMax, which would put the /24 in the Custom Source too
-			policy := with(reputations["for each feed"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.76/30"}}})
 			s.Geo = func(string) string { return "US" }
-			build(t, s, IPInput{Settings: policySettings(policy, g)})
+			settings := policySettings(reputations["for each feed"], g)
+			exempt(t, s, settings, "192.0.2.76/30")
+			build(t, s, IPInput{Settings: settings})
 			wantNow(t, s, "pfB_A_v4", "192.0.2.77", "A_custom_v4", own, "pfB_A_v4", "")
 			wantNow(t, s, "pfB_A_v4", "192.0.2.80", repOnly, repNet, "pfB_A_v4", repNet)
 		})
@@ -483,8 +488,8 @@ func TestTheListsAreComparedAgainOnlyAfterAChange(t *testing.T) {
 			in.Settings = policySettings(reputations["pMax"], group("A", "Deny_Both", "deny", "A1"), group("P", "Permit_Both", "permit", "P1"))
 		}, false},
 		"feed's entries": {func(t *testing.T, s IPSets, _ *IPInput) { parsed(t, s, "A1_v4", "192.0.2.9\n192.0.2.20\n192.0.2.50\n") }, true},
-		"published list": {func(_ *testing.T, _ IPSets, in *IPInput) {
-			in.Settings["policy/ip"] = with(reputations["pMax"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.77/32"}}})
+		"published list": {func(t *testing.T, s IPSets, in *IPInput) {
+			exempt(t, s, in.Settings, "192.0.2.77/32")
 		}, true},
 		"full /24": {func(_ *testing.T, _ IPSets, in *IPInput) {
 			in.Settings["policy/ip"] = with(reputations["pMax"], map[string]any{"dedup": true})

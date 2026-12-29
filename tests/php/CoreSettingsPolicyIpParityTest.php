@@ -12,10 +12,10 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #4031: freezes today's PHP behaviour for Core's `policy/ip` projection (the IP page's deduplication and aggregation, the
- * Reputation page's limits and country/ET actions, the two suppression lists) as the parity fixture
+ * Reputation page's limits and country/ET actions) as the parity fixture
  * tests/core/fixtures/settings_policy_ip_parity.json; go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: `php` is what today's readers make of it (the statements and the Reputation block of
- *     sync_package_pfblockerng() in pfblockerng_apply.inc, run as shipped; the suppression files until #4450 removed them), `policyIp` (over the
+ *     sync_package_pfblockerng() in pfblockerng_apply.inc, run as shipped), `policyIp` (over the
  *     fixture's defaults) is what the settings adapter's read answers. Where Core and today's PHP differ (a value no page offers) the
  *     case says why.
  *   - A refused row is a value Core refuses to read; the adapter's write refuses it too, naming the field.
@@ -31,9 +31,6 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_policy_ip_parity.json';
 	private const APPLY = 'src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
 	private const REPUTATION_FROM = "\t// Reputation config variables";
-	private const UNOBSERVED = ['suppression-v4-array', 'suppression-v6-array'];
-	/** Observations of PHP code issue #4450 removed (the suppression files nothing read); the fixture keeps what they showed. */
-	private const RETIRED = ['suppression' => TRUE, 'suppressionValid' => TRUE];
 	private const REPUTATION_TO = "\n\t// Starting variable to skip Reputation functions";
 
 	private array $priorConfig;
@@ -94,16 +91,13 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 		return $rows;
 	}
 
-	/** config.xml as the case holds it; suppression text is stored base64 as the IP page stores it. @param array<string, mixed> $case */
+	/** config.xml as the case holds it. @param array<string, mixed> $case */
 	private function arrange(array $case): void
 	{
 		foreach ($case['config'] as $section => $keys) {
 			foreach ($keys as $key => $value) {
 				config_set_path(PFB_SECTIONS[$section] . "/{$key}", $value);
 			}
-		}
-		foreach ($case['suppressionText'] ?? [] as $family => $text) {
-			config_set_path(PFB_SECTIONS['ip'] . "/{$family}suppression", base64_encode($text));
 		}
 	}
 
@@ -164,24 +158,18 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 		array_push($expected, 'ccwhite-ignore', 'ccwhite-match', 'ccwhite-match-capitalized', 'ccwhite-empty', 'ccblack-block', 'ccblack-match', 'ccblack-empty',
 			'countryWhitelist-one', 'countryWhitelist-several', 'countryWhitelist-page-form', 'countryWhitelist-three-letter', 'countryWhitelist-lower-case',
 			'countryWhitelist-repeated', 'countryWhitelist-unsafe-csv', 'countryWhitelist-rep-suffix', 'countryWhitelist-array',
-			'etBlock-one', 'etBlock-page-form', 'etBlock-repeated', 'etBlock-no-prefix', 'etBlock-unsafe-csv', 'etMatch-one', 'etMatch-page-form', 'etMatch-array',
-			'suppression-v4-one', 'suppression-v4-several', 'suppression-v4-comments-blank-crlf', 'suppression-v4-mask-lowest', 'suppression-v4-mask-highest',
-			'suppression-v4-not-an-address', 'suppression-v4-no-mask', 'suppression-v4-leading-zero-prefix', 'suppression-v4-zero-prefix', 'suppression-v4-mask-too-low',
-			'suppression-v4-mask-too-high', 'suppression-v4-ipv6-entry', 'suppression-v4-invalid-utf8', 'suppression-v4-nul-inside-line', 'suppression-v4-base64-garbage',
-			'suppression-v4-array', 'suppression-v6-one', 'suppression-v6-several', 'suppression-v6-comments-blank-crlf', 'suppression-v6-upper-case-hex',
-			'suppression-v6-mask-lowest', 'suppression-v6-mask-highest', 'suppression-v6-zone', 'suppression-v6-mask-31', 'suppression-v6-ipv4-entry', 'suppression-v6-array');
+			'etBlock-one', 'etBlock-page-form', 'etBlock-repeated', 'etBlock-no-prefix', 'etBlock-unsafe-csv', 'etMatch-one', 'etMatch-page-form', 'etMatch-array');
 		foreach ($expected as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
 		foreach (['max-limit-negative', 'p-max-limit-51', 'max-limit-string', 'country-three-letters', 'country-lower-case', 'country-repeated', 'et-block-no-prefix',
-			'suppression-v4-not-an-address', 'suppression-v4-leading-zero-prefix', 'suppression-v4-zero-prefix', 'suppression-v6-zone', 'suppression-v6-upper-case',
-			'suppression-v4-ipv6-entry', 'white-action-capitalized', 'black-action-capitalized'] as $id) {
+			'white-action-capitalized', 'black-action-capitalized'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 		$this->assertSame(['dedup', 'aggregate', 'max', 'maxLimit', 'pMax', 'pMaxLimit', 'dMax', 'dMaxLimit', 'countryWhitelistAction', 'countryBlacklistAction',
-			'countryWhitelist', 'etBlock', 'etMatch', 'suppressionV4', 'suppressionV6', 'aggregates'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
+			'countryWhitelist', 'etBlock', 'etMatch', 'aggregates'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 
 	public function testTheSyncBlockStillReadsTheReputationKeysWithTheFallbackAndTheCsvFilter(): void
@@ -216,8 +204,8 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 			'etblock'     => static fn(): string => $pfb['etblock'],
 			'etmatch'     => static fn(): string => $pfb['etmatch'],
 		];
-		$this->assertSame(in_array($case['id'], self::UNOBSERVED, TRUE), $case['php'] === [], "{$case['id']}: the case observes today's PHP, or says why it cannot");
-		foreach (array_diff_key($case['php'], self::RETIRED) as $key => $expected) {
+		$this->assertNotSame([], $case['php'], "{$case['id']}: the case observes today's PHP");
+		foreach ($case['php'] as $key => $expected) {
 			$this->assertSame($expected, $seen[$key](), "{$case['id']}: today's PHP reading of {$key}");
 		}
 	}

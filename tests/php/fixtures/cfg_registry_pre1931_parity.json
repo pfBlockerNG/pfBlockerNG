@@ -564,18 +564,6 @@
         "read_adapter": null,
         "write_adapter": null
     },
-    "v4suppression": {
-        "section": "installedpackages/pfblockerngipsettings/config/0",
-        "default": "",
-        "read_adapter": null,
-        "write_adapter": null
-    },
-    "v6suppression": {
-        "section": "installedpackages/pfblockerngipsettings/config/0",
-        "default": "",
-        "read_adapter": null,
-        "write_adapter": null
-    },
     "enable_rep": {
         "section": "installedpackages/pfblockerngreputation/config/0",
         "default": "",

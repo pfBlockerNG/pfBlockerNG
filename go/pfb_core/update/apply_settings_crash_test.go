@@ -27,7 +27,7 @@ func TestAKilledApplyOfAChangedSettingIsFollowedByTheNext(t *testing.T) {
 		Request: Request{Trigger: "apply"}}}
 	snapshot := func(limit string) e2eExpect {
 		raw := string(c.Expect[first].Snapshot)
-		for old, now := range map[string]string{`"suppression": false`: `"suppression": true`, `"suppressionCidr": 0`: `"suppressionCidr": ` + limit} {
+		for old, now := range map[string]string{`"reservedFilter": false`: `"reservedFilter": true`, `"cidrLimit": 0`: `"cidrLimit": ` + limit} {
 			if n := strings.Count(raw, old); n != 1 {
 				t.Fatalf("the corpus case holds %s %d times, want once", old, n)
 			}

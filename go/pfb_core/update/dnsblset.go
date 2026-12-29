@@ -478,7 +478,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsblSource, sets []GeoSet) ([]dnsblipLis
 // withoutUnspecified is an IPv6 list without its unspecified '::' rows (issue #4469): the parse collects none now, but a
 // list written before that may still hold one, and the IP sets would raise member_refused for it. dnsblipLists applies it
 // to each feed's side list an unchanged download reuses; the IP sets (ipsets.go, groups) apply it to DNSBLIP_v6.txt
-// before the Suppression CIDR Limit, for a list a DNSBL build wrote before the fix and an ip Update reads unchanged.
+// before the CIDR limit, for a list a DNSBL build wrote before the fix and an ip Update reads unchanged.
 func withoutUnspecified(text string) string {
 	var b strings.Builder
 	for line := range strings.Lines(text) {

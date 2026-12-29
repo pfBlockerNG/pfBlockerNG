@@ -261,12 +261,12 @@ func TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
 		name, doc string
 		want      []string
 	}{
-		{"none left out", groups(good, `{"name":"b","suppressionCidr":33}`), []string{"groups[1].suppressionCidr"}},
-		{"one before", groups(gone, good, `{"name":"b","suppressionCidr":33}`), []string{"groups[2].suppressionCidr"}},
-		{"one after", groups(`{"name":"b","suppressionCidr":33}`, gone), []string{"groups[0].suppressionCidr"}},
-		{"several, around several", groups(gone, `{"name":"b","suppressionCidr":33}`, `{"name":"???"}`, `{"name":"-"}`, good,
-			`{"name":"c","suppressionCidr":33}`),
-			[]string{"groups[1].suppressionCidr", "groups[5].suppressionCidr"}},
+		{"none left out", groups(good, `{"name":"b","cidrLimit":33}`), []string{"groups[1].cidrLimit"}},
+		{"one before", groups(gone, good, `{"name":"b","cidrLimit":33}`), []string{"groups[2].cidrLimit"}},
+		{"one after", groups(`{"name":"b","cidrLimit":33}`, gone), []string{"groups[0].cidrLimit"}},
+		{"several, around several", groups(gone, `{"name":"b","cidrLimit":33}`, `{"name":"???"}`, `{"name":"-"}`, good,
+			`{"name":"c","cidrLimit":33}`),
+			[]string{"groups[1].cidrLimit", "groups[5].cidrLimit"}},
 		{"in a list of a row after one", groups(gone, entries(country("NL", "NL")+`,`+country("../DE", "DE"))), []string{"groups[1].entries[1].ref"}},
 		{"a rule across the lists", groups(good, gone, entries(country("NL", "NL")+`,`+entryJSON("nowhere"))), []string{"groups[2].entries[1].ref"}},
 		{"in the list beside it", `{"feeds/ipv4":{"feeds":[` + feedJSON("i") + `,` + feedJSON("j") + `,` +

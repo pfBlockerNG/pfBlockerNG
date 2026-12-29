@@ -13,7 +13,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
-// Scenario: the IP sets drop the unspecified address only from DNSBLIP's own IPv6 list, before the Suppression CIDR Limit
+// Scenario: the IP sets drop the unspecified address only from DNSBLIP's own IPv6 list, before the CIDR Limit
 // clamps it (issue #4469)
 // GIVEN an IPv6 feed V whose list holds '::' beside 2001:db8::1, and a standing DNSBLIP_v6 list holding ::/8 and '::1'
 // WHEN Suppression is on with an IPv6 limit of 48, so DNSBLIP's ::/8 is clamped to its bare host '::'
@@ -25,7 +25,7 @@ func TestTheUnspecifiedFilterLeavesOtherFeedsAndClampedRangesRefused(t *testing.
 	list := filepath.Join(filepath.Dir(s.StateDir), "DNSBLIP_v6.txt")
 	touch(t, list, "::/8\n::1\n")
 	settings := ipSettings(nil, []any{group("V", "Deny_Both", "deny", "V")})
-	settings["ingest"]["suppressionCidrV6"] = int64(48)
+	settings["ingest"]["cidrLimitV6"] = int64(48)
 	out := build(t, s, IPInput{Settings: settings, DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v6", Group: "DNSBLIP", Family: "ipv6",
 		Action: "Deny_Both", ListClass: "deny", Path: list}}})
 

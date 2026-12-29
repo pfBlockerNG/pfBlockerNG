@@ -205,17 +205,17 @@ func TestAKeptCustomListRowCountsOnce(t *testing.T) {
 // Scenario Outline: the Suppression list and a Custom Source (issue #5516)
 // GIVEN a suppressed address that a Deny group's feed and its Custom Source both hold
 // WHEN the sets are built, De-Duplication on or off
-// THEN a typed Custom Source keeps it, and a resolved one loses it as the feed does, but not with Suppression off or a Permit action.
+// THEN a typed Custom Source keeps it, and a resolved one loses it as the feed does, whatever the filter for reserved addresses is; but not with a Permit action.
 func TestTheSuppressionListOpensAResolvedCustomListOnly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, action, class string
-		resolved, supp      bool
+		resolved, filter    bool
 		v4, v6              []string
 	}{
 		{"typed", "Deny_Both", "deny", false, true, []string{"192.0.2.1"}, []string{"2001:db8::1"}},
 		{"resolved", "Deny_Both", "deny", true, true, []string{}, []string{}},
-		{"resolved, Suppression off", "Deny_Both", "deny", true, false, []string{"192.0.2.1"}, []string{"2001:db8::1"}},
+		{"resolved, the filter for reserved addresses off", "Deny_Both", "deny", true, false, []string{}, []string{}},
 		{"resolved, Permit", "Permit_Both", "permit", true, true, []string{"192.0.2.1"}, []string{"2001:db8::1"}},
 		{"resolved, inverted Deny", "Deny_Both", "native", true, true, []string{"192.0.2.1"}, []string{"2001:db8::1"}},
 	} {
@@ -230,9 +230,10 @@ func TestTheSuppressionListOpensAResolvedCustomListOnly(t *testing.T) {
 				g := group("G", tc.action, tc.class, "F")
 				g["customList"], g["whoisConvert"] = "a list", tc.resolved
 				settings := ipSettings([]any{g}, []any{g})
-				settings["ingest"]["suppression"] = tc.supp
-				settings["policy/ip"] = map[string]any{"dedup": dedup, "suppressionV4": []any{map[string]any{"cidr": "192.0.2.1/32"}},
-					"suppressionV6": []any{map[string]any{"cidr": "2001:db8::1/128"}}}
+				settings["ingest"]["reservedFilter"] = tc.filter
+				settings["policy/ip"] = map[string]any{"dedup": dedup}
+				exempt(t, s, settings, "192.0.2.1/32")
+				exempt(t, s, settings, "2001:db8::1/128")
 				wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/G/ipv4": tc.v4, "ip-set/G/ipv6": tc.v6})
 			})
 		}
@@ -261,8 +262,8 @@ func TestATypedAddressIsBlockedThoughItIsSuppressedElsewhere(t *testing.T) {
 			parsed(t, s, tc.list, tc.rows)
 			parsed(t, s, "B_custom_v4", "192.0.2.9\n")
 			settings := ipSettings([]any{tc.earlier, customOf("B", "Deny_Both", false)}, nil)
-			settings["policy/ip"] = map[string]any{"dedup": true, "pMax": true, "pMaxLimit": int64(2),
-				"suppressionV4": []any{map[string]any{"cidr": "192.0.2.9/32"}}}
+			settings["policy/ip"] = map[string]any{"dedup": true, "pMax": true, "pMaxLimit": int64(2)}
+			exempt(t, s, settings, "192.0.2.9/32")
 			wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/B/ipv4": {"192.0.2.9"}})
 			if got := body(t, s.Store, "ip-set/A/ipv4"); rowsHold(t, got, "192.0.2.9") || !rowsHold(t, got, "192.0.2.8") {
 				t.Errorf("the earlier list: expected it opened at 192.0.2.9 alone, actual %q", got)
@@ -312,6 +313,7 @@ func TestACustomListWithAggregationKeepsItsRows(t *testing.T) {
 	b := group("B", "Deny_Both", "deny", "B")
 	b["customList"] = "a list"
 	settings := ipSettings([]any{denyOf("A", "Deny_Both"), b}, nil)
-	settings["policy/ip"] = map[string]any{"dedup": true, "aggregate": true, "suppressionV4": []any{map[string]any{"cidr": "192.0.2.9/32"}}}
+	settings["policy/ip"] = map[string]any{"dedup": true, "aggregate": true}
+	exempt(t, s, settings, "192.0.2.9/32")
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.8"}, "ip-set/B/ipv4": {"192.0.2.10/31", "192.0.2.9"}})
 }

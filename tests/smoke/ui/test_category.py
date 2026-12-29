@@ -269,6 +269,9 @@ def test_category_update_row_action_changes_config(
         # VALID: a different whitelisted action is written through.
         _update_action(webui, 0, "Deny_Outbound", alias)
         assert helpers.config_get(vm, cfg) == "Deny_Outbound", "valid act=update did not change the row action"
+        # An IP group can be Exempt (issue #6162).
+        _update_action(webui, 0, "Exempt", alias)
+        assert helpers.config_get(vm, cfg) == "Exempt", "act=update did not store the action Exempt"
         # Restore the row to its original valid action (reverse transition).
         _update_action(webui, 0, "Deny_Inbound", alias)
         assert helpers.config_get(vm, cfg) == "Deny_Inbound", "restore act=update did not revert the row action"

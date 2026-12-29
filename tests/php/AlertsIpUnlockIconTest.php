@@ -337,13 +337,12 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$this->assertStringContainsString('PFBIPSUP|add|192.0.2.11', $html);
 	}
 
-	/** Issue #4718: an IP a Suppression list already holds can still be taken off it from a Custom List row. */
-	public function testACustomListRowStillOffersToRemoveItsSuppression(): void
+	/** Issue #4718: an IP an Exempt group already holds can still be taken off it from a Custom List row. */
+	public function testACustomListRowStillOffersToRemoveItsExemptEntry(): void
 	{
 		file_put_contents("{$this->denydir}/Mine_custom_v4.txt", "192.0.2.11\n");
 		file_put_contents("{$this->aliasdir}/pfB_Mine_v4.txt", "192.0.2.11\n");
-		$GLOBALS['pfb']['supp'] = 'on';
-		$GLOBALS['clists']['ipsuppression'] = ['data' => ['192.0.2.11' => "192.0.2.11\r\n"]];
+		$GLOBALS['clists']['ipexempt4'] = ['Mine' => ['group' => 0, 'data' => ['192.0.2.11' => "192.0.2.11\r\n"]]];
 		$html = $this->render($this->rawFields([14 => 'pfB_Mine_v4', 16 => 'Mine_custom_v4']), 'Block');
 		$this->assertStringContainsString('delete_ip|192.0.2.11', $html);
 		$this->assertStringNotContainsString('IPULCK|', $html);

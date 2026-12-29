@@ -95,7 +95,7 @@ func TestACountryWithoutDataFollowsTheSettings(t *testing.T) {
 	if err := os.Remove(data); err != nil {
 		t.Fatal(err)
 	}
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	got := stage.Run(t.Context(), l, Job{Ask: Check})
 	if list := parsedList(t, stage, l); !got.Followed || got.Reason != "country_not_in_data" || list != "93.184.216.1\n" {
 		t.Errorf("the run = %+v, the list %q; want the list without the private address, and the missing data named", got, list)
@@ -274,7 +274,7 @@ func TestAPutBackListStaysUntilItsNamesAnswer(t *testing.T) {
 func TestANameThatDNSBLBlocksKeepsItsLastAddresses(t *testing.T) {
 	hosts := map[string][]string{"bad.example": {"93.184.216.1"}}
 	stage, _ := names(t, hosts)
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	l := namesFeed("bad.example\n")
 	if got := stage.Run(t.Context(), l, Job{Ask: Check}); got.Outcome != Changed {
 		t.Fatalf("the run = %+v, want changed", got)
@@ -290,7 +290,7 @@ func TestANameThatDNSBLBlocksKeepsItsLastAddresses(t *testing.T) {
 // WHEN a Custom Source has one that the user typed and a name that resolves to another THEN the typed one stays and the other goes.
 func TestSuppressionTakesThePrivateAddressesOfANameOnly(t *testing.T) {
 	stage, _ := names(t, map[string][]string{"nas.example": {"10.0.0.9", "93.184.216.1"}})
-	stage.Suppression = true
+	stage.ReservedFilter = true
 	l := namesFeed("10.0.0.5\nnas.example\n")
 	if got := stage.Run(t.Context(), l, Job{}); got.Outcome != Changed {
 		t.Fatalf("the run = %+v, want changed", got)

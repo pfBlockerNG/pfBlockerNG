@@ -142,7 +142,7 @@ func (c ipFeedCaseJSON) load() (ipFeedCase, error) {
 	}
 	for _, floor := range []string{*k.FloorV4, *k.FloorV6} {
 		if floor == "" || (floor != "Disabled" && strings.Trim(floor, "0123456789") != "") {
-			return ipFeedCase{}, errors.New("a Suppression CIDR Limit is Disabled or a decimal string")
+			return ipFeedCase{}, errors.New("a CIDR Limit is Disabled or a decimal string")
 		}
 	}
 	if *e.Placeholder != "" && *e.Placeholder != PlaceholderEmpty && *e.Placeholder != PlaceholderSuppressed {
@@ -154,7 +154,7 @@ func (c ipFeedCaseJSON) load() (ipFeedCase, error) {
 	want := ipFeedCase{
 		id:          *c.ID,
 		normalize:   c.Normalize != nil,
-		cfg:         IPConfig{VType: *k.VType, PFType: *k.PFType, Custom: *k.Custom, FloorV4: *k.FloorV4, FloorV6: *k.FloorV6, Suppression: *k.Suppression},
+		cfg:         IPConfig{VType: *k.VType, PFType: *k.PFType, Custom: *k.Custom, FloorV4: *k.FloorV4, FloorV6: *k.FloorV6, ReservedFilter: *k.Suppression},
 		ph:          *k.Placeholder,
 		parseFail:   *e.ParseFail,
 		suppressed:  *e.Suppressed,
@@ -197,7 +197,7 @@ func (c dnsblCaseJSON) load() (dnsblFeedCase, error) {
 	}
 	want := dnsblFeedCase{
 		id: *c.ID,
-		cfg: DNSBLConfig{DNSBLIP: *k.DNSBLIP, ParseMode: *k.ParseMode, ABPFeed: *k.ABPFeed, Custom: *k.Custom, Suppression: *k.Suppression,
+		cfg: DNSBLConfig{DNSBLIP: *k.DNSBLIP, ParseMode: *k.ParseMode, ABPFeed: *k.ABPFeed, Custom: *k.Custom, ReservedFilter: *k.Suppression,
 			ICANN: corpusICANN()},
 		ip4:           *e.IP4,
 		ip6:           *e.IP6,

@@ -45,7 +45,7 @@ func TestAPolicyChangeAloneRebuildsTheDenySets(t *testing.T) {
 	if got := body(t, s.Store, "ip-set/A/ipv4"); !slices.Equal(got, []string{"192.0.2.1", "198.51.100.1"}) {
 		t.Fatalf("before: A = %q", got)
 	}
-	in.Settings["policy/ip"] = map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
+	exempt(t, s, in.Settings, "192.0.2.0/24")
 	build(t, s, in)
 	if got := body(t, s.Store, "ip-set/A/ipv4"); !slices.Equal(got, []string{"198.51.100.1"}) {
 		t.Errorf("after the suppression entry: A = %q, want 192.0.2.1 suppressed", got)

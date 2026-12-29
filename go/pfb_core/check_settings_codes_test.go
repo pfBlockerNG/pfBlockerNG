@@ -39,7 +39,7 @@ func ipv4Feed(members string) string {
 // #5120: a platform that shows its own texts looks each refusal up by its code and fills in the params, so each check has one
 // code, what varies in its sentence is a param, and the English message stays as it was.
 func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
-	const feed, suppression = "feeds/ipv4.feeds[0].", "must be a lower-case "
+	const feed = "feeds/ipv4.feeds[0]."
 	for _, tc := range []struct{ current, doc, field, code, params, message string }{
 		{"", `{"nosuch":{}}`, "nosuch", "unknown_projection", "", "no such projection"},
 		{"", `{"dns":{"nosuch":1}}`, "dns.nosuch", "unknown_field", "", "no such field"},
@@ -73,10 +73,10 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 			"must be an address of the box: not unspecified, link-local or IPv4-mapped"},
 		{"", `{"ingest":{"proxyUrl":"ftp://x"}}`, "ingest.proxyUrl", "invalid_proxy_url", "",
 			"must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query"},
-		{"", `{"policy/ip":{"suppressionV4":[{"cidr":"10.0.0.0/7"}]}}`, "policy/ip.suppressionV4[0].cidr", "invalid_suppression_cidr",
-			`{"family":"IPv4","min":8,"max":32}`, suppression + "IPv4 CIDR with a prefix length from 8 to 32"},
-		{"", `{"policy/ip":{"suppressionV6":[{"cidr":"x"}]}}`, "policy/ip.suppressionV6[0].cidr", "invalid_suppression_cidr",
-			`{"family":"IPv6","min":32,"max":128}`, suppression + "IPv6 CIDR with a prefix length from 32 to 128"},
+		{"{}", `{"feeds/ipv6":{"feeds":[{"id":"11111111-1111-4111-8111-111111111111","name":"a","typed":true,"text":"2a00::/31"}],` +
+			`"groups":[{"name":"g","action":"Exempt","entries":[{"ref":"11111111-1111-4111-8111-111111111111"}]}]}}`,
+			"feeds/ipv6.feeds[0].text", "typed_exempt_size", `{"line":1,"max":128,"min":32,"value":"2a00::/31"}`,
+			`line 1 is outside the size that an Exempt group takes, a prefix length from 32 to 128: "2a00::/31"`},
 		{"", `{"policy/dnsbl":{"whitelist":[{"domain":"a..b"}]}}`, "policy/dnsbl.whitelist[0].domain", "invalid_domain", "",
 			"must be a domain: labels of at most 63 characters joined by dots, none empty"},
 		{"", `{"hooks":{"rows":[{"id":"0","when":"pre","script":"hook_post_a.sh"}]}}`, "hooks.rows[0].script", "hook_script_name", "",

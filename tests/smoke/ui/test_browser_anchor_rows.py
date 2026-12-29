@@ -6,8 +6,9 @@ Three page anchors were each their own empty ``Form_StaticText`` row -- ``#White
 a horizontal rule with nothing above it. The issue's original "all three are dead, delete
 them" premise was falsified on the issue thread: the dashboard widget links
 ``#Suppression``/``#Whitelist`` dynamically, and ``#endofpage`` is the Logs page's own
-auto-scroll target. The fix relocates instead of deleting: the widget now links the target
-sections' own ids, and ``#endofpage`` renders outside the form.
+auto-scroll target. The fix relocates instead of deleting: the widget now links the DNSBL
+Whitelist section's own id (its other link goes to the IPv4 groups, issue #6162), and
+``#endofpage`` renders outside the form.
 
 This is rendered-geometry behaviour (testing.md mandate 4): a source pin proves the rows'
 markup is gone, but only a browser proves no empty bordered row actually renders and the
@@ -127,8 +128,8 @@ def test_log_status_row_has_visible_initial_content(
 
 @pytest.mark.parametrize(
     ("path", "section_id"),
-    [(DNSBL_PAGE, "DNSBL_Whitelist_customlist"), (IP_PAGE, "IPv4_Suppression_customlist")],
-    ids=["dnsbl-whitelist", "ip-v4suppression"],
+    [(DNSBL_PAGE, "DNSBL_Whitelist_customlist")],
+    ids=["dnsbl-whitelist"],
 )
 def test_widget_link_target_section_id_exists(
     browser_page: Page,

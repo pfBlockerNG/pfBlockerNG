@@ -21,7 +21,7 @@ type Logged struct {
 // Reputation is the /24 that Reputation blocks and that holds the address, also when Listed: Feed is then the one that lists the address
 // itself, or reputationFeed; of a Listed one Feed, Entry and Alias are "". It is "" when there is none. Custom, only
 // beside a /24, is whether the Custom Source of the group holds the address too, as it is published: no unlock opens
-// that one, and Suppression only what nobody typed.
+// that one, and an Exempt group only what nobody typed.
 type Current struct {
 	Listed     bool   `json:"listed"`
 	Feed       string `json:"feed"`

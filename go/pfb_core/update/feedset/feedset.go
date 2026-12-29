@@ -80,7 +80,7 @@ func (l *List) ID() string { return l.Kind + ":" + strings.TrimSuffix(l.Stem, "-
 type Group struct {
 	Kind, Name, Action, ListClass string
 	KeepsStates                   bool // States Removal is off
-	SuppressionCIDR               int  // the CIDR limit of an IPv4 group; 0 is none
+	CIDRLimit                     int  // the CIDR limit of an IPv4 group; 0 is none
 	Uses                          []Use
 }
 
@@ -117,7 +117,7 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 		}
 		for _, g := range list(values, "groups") {
 			group := Group{Kind: kind, Name: text(g, "name"), Action: text(g, "action"), ListClass: text(g, "listClass"),
-				KeepsStates: g["statesRemoval"] == false, SuppressionCIDR: number(g, "suppressionCidr")}
+				KeepsStates: g["statesRemoval"] == false, CIDRLimit: number(g, "cidrLimit")}
 			if group.Action == "" || group.Action == "Disabled" {
 				continue
 			}

@@ -91,7 +91,7 @@ func TestAShippedPreScriptIsNoSettingOfTheParse(t *testing.T) {
 			t.Errorf("%q instead of %q: expected no change", scripts[1], scripts[0])
 		}
 	}
-	if stage.Suppression = !stage.Suppression; !stage.SettingsChanged(&feed) {
-		t.Error("Suppression: expected a change")
+	if stage.ReservedFilter = !stage.ReservedFilter; !stage.SettingsChanged(&feed) {
+		t.Error("ReservedFilter: expected a change")
 	}
 }

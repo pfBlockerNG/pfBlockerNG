@@ -275,6 +275,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 			'typed_regex'        => pfb_text('feed.error.regex', ['line' => $param('line'), 'reason' => $param('detail')]),
 			'typed_regex_too_long' => pfb_text('feed.error.regex_length', ['line' => $param('line'), 'count' => $param('max')]),
 			'typed_other_family' => pfb_text('feed.error.line_family', ['line' => $param('line'), 'value' => $param('value')]),
+			'typed_exempt_size'  => pfb_text('feed.error.line_exempt_size', ['line' => $param('line'), 'value' => $param('value'), 'min' => $param('min'), 'max' => $param('max')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_country_data'    => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
 			'unknown_country'    => pfb_text('group.error.country', ['country' => $param('country')]),
@@ -820,7 +821,7 @@ function pfb_group_choices(string $gtype, array $group): array {
 			'order' => ['default' => gettext('Default'), 'primary' => gettext('Primary')], 'logging' => ['default' => gettext('Default')] + pfb_dnsbl_mechanism_labels()];
 	}
 	$actions = ['Disabled', 'Deny_Inbound', 'Deny_Outbound', 'Deny_Both', 'Permit_Inbound', 'Permit_Outbound', 'Permit_Both', 'Match_Inbound', 'Match_Outbound', 'Match_Both',
-		'Alias_Deny', 'Alias_Permit', 'Alias_Match', 'Alias_Native'];
+		'Alias_Deny', 'Alias_Permit', 'Alias_Match', 'Alias_Native', 'Exempt'];
 	$gateways = pfb_get_gateways(...array_filter([$group['agateway_in'] ?? '', $group['agateway_out'] ?? ''], 'is_string'));
 	return ['action' => array_combine($actions, array_map(static fn(string $a): string => gettext(str_replace('_', ' ', $a)), $actions)), 'sort' => $sort, 'aliaslog' => $on, 'stateremoval' => $on,
 		'autoproto_in' => ['any' => gettext('Any')] + get_ipprotocols(), 'autoproto_out' => ['any' => gettext('Any')] + get_ipprotocols(), 'agateway_in' => $gateways, 'agateway_out' => $gateways]
@@ -863,7 +864,7 @@ function pfb_group_rule_errors(array $new): array {
 		if (($new["autoports_{$dir}"] !== '' || $new["autoaddr_{$dir}"] !== '') && $new["autoproto_{$dir}"] === 'any') {
 			$errors[] = pfb_text('group.error.protocol', ['rules' => $rules]);
 		}
-		if ($action !== 'Disabled' && $action !== 'Alias_Native' && $new["autoaddrnot_{$dir}"] === 'on') {	// deduplication and reputation would change what the inverted list means
+		if (!in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) && $new["autoaddrnot_{$dir}"] === 'on') {	// deduplication and reputation would change what the inverted list means
 			$errors[] = pfb_text('group.error.invert', ['side' => $side, 'rules' => $rules]);
 		}
 	}
@@ -1008,19 +1009,19 @@ function pfb_custom_source_lists(string $gtype): array {
 }
 
 /**
- * What the Alerts page can add an entry to: each Permit group of an IP $gtype, or each DNSBL group that is on. `options` has
+ * What the Alerts page can add an entry to: each group of an IP $gtype with an action of the kind $use, or each DNSBL group that is on. `options` has
  * `<list>:<source>` for each source of a group and `<list>:+` for a new one, `data` each line of the group's sources by the entry as the logs have it.
  *
  * @return array<string, array<mixed>> array{group: int, sources: array<string, string>, data: array<string, string>} by the list's name, and options
  */
-function pfb_custom_sources(string $gtype): array {
+function pfb_custom_sources(string $gtype, string $use = 'Permit'): array {
 	$lists = $options = [];
 	foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $row => $group) {
 		$action = is_array($group) ? $group['action'] ?? NULL : NULL;
-		if (!pfb_group_action_valid($action, $gtype) || $action !== 'unbound' && !str_contains($action, 'Permit')) {
+		if (!pfb_group_action_valid($action, $gtype) || $action !== 'unbound' && !str_contains($action, $use)) {
 			continue;
 		}
-		$list = $gtype === 'dnsbl' ? "DNSBL_{$group['aliasname']}" : "pfB_{$group['aliasname']}_" . substr($gtype, 2);
+		$list = $use === 'Exempt' ? "Exempt_{$group['aliasname']}" : ($gtype === 'dnsbl' ? "DNSBL_{$group['aliasname']}" : "pfB_{$group['aliasname']}_" . substr($gtype, 2));
 		$sources = pfb_custom_sources_of($gtype, $row);
 		$data = [];
 		foreach ($sources as $source) {
@@ -1057,6 +1058,65 @@ function pfb_custom_source_notes(string $gtype, array $lists): array {
 		}
 	}
 	return $notes;
+}
+
+/**
+ * The Exempt groups of $gtype, as pfb_custom_sources() has them (issue #6162). `options` is what the page asks about: nothing when one Custom
+ * Source fits, which is then the user's own list, PFB_EXEMPT_NAMES. One that is missing is an option too. `default` is the group of that list.
+ */
+function pfb_exempt_lists(string $gtype): array {
+	$lists = pfb_custom_sources($gtype, 'Exempt');
+	$name = 'Exempt_' . PFB_EXEMPT_NAMES[$gtype];
+	$default = array_values(preg_grep("/^{$name}(_\d+)?$/D", array_keys($lists)))[0] ?? '';
+	$sources = count(array_merge(...array_values(array_column($lists, 'sources'))));
+	if ($default === '') {
+		array_unshift($lists['options'], "{$name}:+");
+	}
+	if ($sources + (int) (($lists[$default]['sources'] ?? []) === []) < 2) {
+		$lists['options'] = [];
+	}
+	return $lists + ['default' => $default];
+}
+
+/**
+ * Add $line to the Custom Source that $option names, an option of pfb_exempt_lists(), or '' for the user's own list, which is made when it is
+ * missing. The caller writes the configuration.
+ *
+ * @return string the source's name, or '' when there is no such source, or several without an option
+ */
+function pfb_exempt_add(string $gtype, string $option, string $line): string {
+	$lists = pfb_exempt_lists($gtype);
+	$new = 'Exempt_' . PFB_EXEMPT_NAMES[$gtype];
+	if ($option === "{$new}:+" && !isset($lists[$new])) {	// from a page that was open before the list was made
+		$option = '';
+	}
+	[$list, $source] = $option === '' ? [$lists['default'], ''] : pfb_custom_source_posted($option);
+	if (isset($lists[$list]['group'])) {
+		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line);
+	}
+	if ($option !== '') {
+		return '';
+	}
+	$made = pfb_exempt_made($line, TRUE, $gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);
+	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $made['feeds']);
+	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', $made['groups']);
+	return $made['name'];
+}
+
+/** The number of entries in the Custom Sources of the Exempt groups that are on, for the widget. */
+function pfb_exempt_count(): int {
+	$count = 0;
+	foreach (array_keys(PFB_EXEMPT_NAMES) as $gtype) {
+		$count += array_sum(array_map(count(...), array_column(pfb_custom_sources($gtype, 'Exempt'), 'data')));
+	}
+	return $count;
+}
+
+/** The most specific entry of $lists (pfb_exempt_lists()) that has $ip. @return ?array{string, string} the entry and its line, or NULL */
+function pfb_exempt_entry(string $ip, array $lists): ?array {
+	$lines = array_map(rtrim(...), array_merge(...array_values(array_map(static fn(array $data): array => array_values($data), array_column($lists, 'data')))));
+	$line = pfb_ip_covering_entry($ip, $lines);
+	return $line === NULL ? NULL : [strtok($line, ' '), $line];
 }
 
 /** One posted option of pfb_custom_sources(). @return array{0: string, 1: string} the list and the source, `+` for a new one, each '' for none */

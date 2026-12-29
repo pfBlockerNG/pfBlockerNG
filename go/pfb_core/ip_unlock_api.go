@@ -44,7 +44,7 @@ var (
 	// errIPNotBlocked refuses an Unlock of an address the table's set does not hold (#1470): there is nothing to unlock.
 	errIPNotBlocked = errors.New("nothing to unlock")
 	// errIPKept refuses an Unlock from a table that lists the address through GeoIP or a Custom Source (#4716): it would go on
-	// blocking it, as it does a suppressed address.
+	// blocking it, as it does an exempt address.
 	errIPKept = errors.New("an Unlock covers the entries of feeds only")
 )
 
@@ -83,7 +83,7 @@ func ipHoleLater(err error) bool {
 }
 
 // ipUnlockRequest is a Set: the whole set of unlocks the page wants, and the addresses whose unlock ends because a durable
-// exemption (a suppression or a permit) now covers them, so their end puts nothing back. Punch, Core's own, are the unlocks a
+// exemption (an Exempt group or a permit) now covers them, so their end puts nothing back. Punch, Core's own, are the unlocks a
 // try found Core not holding, kept before they are stored: each is punched, again on each try, since a punch done once is done.
 type ipUnlockRequest struct {
 	Unlocks []update.IPHole `json:"unlocks"`
@@ -619,9 +619,9 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 // ipUnlockMethods are SetTemporaryIPUnlocks and GetTemporaryIPUnlocks (issue #1508, owner 2026-12-14): Core holds the Alerts
-// page's temporary IP unlocks, each a time-limited suppression of one address in the feeds of the Deny tables and of the
+// page's temporary IP unlocks, each a time-limited exemption of one address in the feeds of the Deny tables and of the
 // alert's own (issue #4716), and is their only writer (ipHoles). Get also names the Deny tables, which every unlock covers.
-// Each Unlock, Lock, Suppress and Whitelist sends the whole set. The answer says when the Set is queued behind a running
+// Each Unlock, Lock, Exempt and Whitelist sends the whole set. The answer says when the Set is queued behind a running
 // Update. Root only: the page runs as root, and an unlock lifts a block.
 func ipUnlockMethods(h *ipHoles) map[string]method {
 	unavailable := newError(codeUnavailable, "Core holds no temporary IP unlocks without its resource store (start it with --resource-dir)")

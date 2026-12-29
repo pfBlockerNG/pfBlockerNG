@@ -67,7 +67,7 @@ final class SyncPolicyMergeTest extends TestCase
 				'head' => ['log_syslog'], 'tail' => ['zz_unknown'], 'fixed' => [],
 			],
 			'pfblockerngipsettings' => [
-				'keys' => ['v4suppression', 'v6suppression', 'suppression', 'enable_dup', 'enable_agg', 'enable_log',
+				'keys' => ['autorule_suffix', 'pass_order', 'suppression', 'enable_dup', 'enable_agg', 'enable_log',
 					'enable_float'],
 				'head' => ['maxmind_key'], 'tail' => ['zz_unknown'], 'fixed' => [],
 			],

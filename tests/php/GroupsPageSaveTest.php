@@ -403,13 +403,30 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertTrue($result['returned']);
 	}
 
+	/** Issue #6162: an Exempt group takes no typed network that is too wide, so Core judges the switch to it; another action asks nothing. */
+	public function testTheSwitchToExemptIsCheckedByCore(): void
+	{
+		$fault = ['field' => 'changes.feeds/ipv4.feeds[0].text', 'message' => 'm', 'code' => 'typed_exempt_size', 'params' => ['line' => 1, 'min' => 8, 'max' => 32, 'value' => '0.0.0.0/1']];
+		$case = ['type' => 'ipv4', 'core' => ['socket' => $this->core(['ValidateSettings' => [400, ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [$fault]]]]])],
+			'config' => ['installedpackages/pfblockerngfeedsv4/config' => [['id' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'name' => 'Typed', 'text' => base64_encode('0.0.0.0/1'), 'state' => 'Enabled']]]];
+		$post = static fn(string $action): array => ['post' => ['act' => 'update', 'type' => 'ipv4', 'postdata' => "aliasname-1=Bravo&action-1={$action}"]];
+
+		$result = $this->worker('plain', $case + $post('Exempt'));
+		$this->assertSame(['Typed: line 1: 0.0.0.0/1 is outside the size that a group with the action Exempt takes: /8 to /32.'], json_decode($result['output'], TRUE));
+		$this->assertSame($result['before'], $result['disk']);
+
+		$result = $this->worker('plain', $case + $post('Alias_Native'));
+		$this->assertSame('', $result['output']);
+		$this->assertSame('Alias_Native', self::group($result['disk'], 'Bravo', 'pfblockernggroupsv4')['action']);
+	}
+
 	// ----- Core's notice -----
 
-	/** Start a Core stand-in on a socket that records into the timeline file; returns the socket. */
-	private function core(): string
+	/** Start a Core stand-in on a socket that records into the timeline file, with $more answers; returns the socket. */
+	private function core(array $more = []): string
 	{
 		$socket = "{$this->dir}/api.sock";
-		$script = ['SettingsChanged' => [200, ['initialized' => TRUE, 'revision' => 4, 'projections' => []]]];
+		$script = ['SettingsChanged' => [200, ['initialized' => TRUE, 'revision' => 4, 'projections' => []]]] + $more;
 		$this->standIn = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreSettingsStandIn.php', $socket, "{$this->dir}/timeline", json_encode($script, JSON_THROW_ON_ERROR)]);
 		$deadline = hrtime(TRUE) + 10_000_000_000;
 		for ($out = ''; !str_contains($out, 'ready'); usleep(1000)) {

@@ -6,13 +6,13 @@ import (
 )
 
 // DNSBLConfig is what the DNSBL feed parse depends on besides the feed: whether IPs in a domain feed are collected
-// (dnsbl_ip), the Feed Line Parsing mode, a user list, the global Suppression setting, whether the feed is an Adblock feed
+// (dnsbl_ip), the Feed Line Parsing mode, a user list, the filter for private and reserved addresses, whether the feed is an Adblock feed
 // (DNSBLFeedIsABP(), issue #4272) and the ICANN TLDs an Adblock feed's hostnames need.
 type DNSBLConfig struct {
-	DNSBLIP, Custom, Suppression bool
-	ParseMode                    ParseMode
-	ABPFeed                      bool
-	ICANN                        *ICANNTLDs
+	DNSBLIP, Custom, ReservedFilter bool
+	ParseMode                       ParseMode
+	ABPFeed                         bool
+	ICANN                           *ICANNTLDs
 }
 
 // DNSBLRow is a row of the staged feed: a domain, or an ABP rule for the decider, verbatim but for a Unicode host.
@@ -32,7 +32,7 @@ type DNSBLLine struct {
 	SchemeSkipped int
 	Stop          bool
 	Unread        bool // the line gave no entry and is none of the parser's own forms, such as a comment
-	Address       bool // the line is an IP address, which a setting or Suppression may leave out
+	Address       bool // the line is an IP address, which a setting may leave out
 }
 
 // DNSBLParser parses one DNSBL feed line by line; it carries the per-feed state (reverse format).
@@ -75,7 +75,7 @@ func (p *DNSBLParser) collectFeedIP(guard, candidate string, out *DNSBLLine) boo
 		}
 	}
 	if isIPAddrV4(guard) {
-		parsed, ok, messages := sanitizeIPv4(candidate, p.cfg.Custom, "Disabled", p.cfg.Suppression)
+		parsed, ok, messages := sanitizeIPv4(candidate, p.cfg.Custom, "Disabled", p.cfg.ReservedFilter)
 		out.Messages = append(out.Messages, messages...)
 		if ok && validateIPv4(parsed) {
 			out.IP4 = append(out.IP4, parsed)
@@ -88,7 +88,7 @@ func (p *DNSBLParser) collectFeedIP(guard, candidate string, out *DNSBLLine) boo
 			return false
 		}
 		if isCIDR { // a bare v6 stays raw; a CIDR goes through the sanitizer
-			parsed, ok, messages := sanitizeIPv6(candidate, p.cfg.Custom, "Disabled", p.cfg.Suppression)
+			parsed, ok, messages := sanitizeIPv6(candidate, p.cfg.Custom, "Disabled", p.cfg.ReservedFilter)
 			out.Messages = append(out.Messages, messages...)
 			if !ok {
 				return false

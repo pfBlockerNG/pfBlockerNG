@@ -291,7 +291,7 @@
           ],
           "listClass": "deny",
           "name": "E2EOneDeny",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -353,9 +353,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -409,9 +409,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -645,7 +643,7 @@
           ],
           "listClass": "deny",
           "name": "E2EOneDeny",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -707,9 +705,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -763,9 +761,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -1001,7 +997,7 @@
           ],
           "listClass": "deny",
           "name": "E2EOneDeny",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -1063,9 +1059,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -1119,9 +1115,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -1353,7 +1347,7 @@
           ],
           "listClass": "deny",
           "name": "E2EFail",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -1396,9 +1390,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -1445,9 +1439,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -1716,7 +1708,7 @@
           ],
           "listClass": "deny",
           "name": "E2EScope",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -1759,9 +1751,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -1815,9 +1807,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -2027,7 +2017,7 @@
           ],
           "listClass": "deny",
           "name": "E2EScope",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -2070,9 +2060,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -2126,9 +2116,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -2404,7 +2392,7 @@
           ],
           "listClass": "deny",
           "name": "E2EParse",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -2447,9 +2435,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -2503,9 +2491,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -2716,7 +2702,7 @@
           ],
           "listClass": "deny",
           "name": "E2EParse",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -2759,9 +2745,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -2815,9 +2801,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -3034,7 +3018,7 @@
           ],
           "listClass": "deny",
           "name": "E2EApply",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -3077,9 +3061,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -3126,9 +3110,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -3293,7 +3275,7 @@
           ],
           "listClass": "deny",
           "name": "E2EApply",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -3336,9 +3318,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -3385,9 +3367,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -3651,9 +3631,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -3707,9 +3687,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",
@@ -3927,7 +3905,7 @@
           ],
           "listClass": "permit",
           "name": "E2EPermit",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          },
@@ -3946,7 +3924,7 @@
           ],
           "listClass": "deny",
           "name": "E2EEmpty",
-          "suppressionCidr": 0,
+          "cidrLimit": 0,
           "updateFrequency": "EveryDay",
           "whoisConvert": false
          }
@@ -3989,9 +3967,9 @@
           "address": "fd00::1"
          }
         ],
-        "suppression": false,
-        "suppressionCidrV4": 0,
-        "suppressionCidrV6": 0
+        "reservedFilter": false,
+        "cidrLimitV4": 0,
+        "cidrLimitV6": 0
        },
        "maintenance": {
         "clearDnsblCounters": "never",
@@ -4038,9 +4016,7 @@
         "max": false,
         "maxLimit": 0,
         "pMax": false,
-        "pMaxLimit": 0,
-        "suppressionV4": [],
-        "suppressionV6": []
+        "pMaxLimit": 0
        },
        "schedule": {
         "categoryFrequency": "Never",

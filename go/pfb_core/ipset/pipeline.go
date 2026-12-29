@@ -44,15 +44,15 @@ func ClosingPass(dupOn, ranV4 bool) (invoke, dedup bool) {
 	return ranV4, false
 }
 
-// Settings are the switches of one update run. Dup, Agg, Rep, DRep, PRep and Supp are the toggles of the same names, Max the
+// Settings are the switches of one update run. Dup, Agg, Rep, DRep and PRep are the toggles of the same names, Max the
 // per-feed reputation's threshold ($pfb['max']), DMax and PMax the recompute's (each of the three unset below 1), CC, CCWhite, CCBlack and Geo the dMax country
 // setting, Placeholder the v4 spelling.
 type Settings struct {
-	Dup, Agg, Rep, DRep, PRep, Supp bool
-	Max, DMax, PMax                 int
-	CC, CCWhite, CCBlack            string
-	Geo                             GeoLookup
-	Placeholder                     string
+	Dup, Agg, Rep, DRep, PRep bool
+	Max, DMax, PMax           int
+	CC, CCWhite, CCBlack      string
+	Geo                       GeoLookup
+	Placeholder               string
 }
 
 // NeedsCountry is whether a Reputation step has to know the country of a /24: dMax, and Max while countries are excluded.
@@ -63,8 +63,8 @@ func (s Settings) NeedsCountry() bool {
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
 // what it blocks. Country is Feed's.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
-// as it is. NoSuppress: the list is never suppressed (a continent: today's alias loop reads it beside the
-// suppression pass). In a typed Custom Source, Suppression opens only what a stage added (suppressTyped).
+// as it is. NoSuppress: no Exempt group opens the list (a continent: today's alias loop reads it beside the
+// suppression pass). In a typed Custom Source, one opens only what a stage added (suppressTyped).
 type PipelineFeed struct {
 	Name, Alias, Text    string
 	Prepared, NoSuppress bool
@@ -73,8 +73,8 @@ type PipelineFeed struct {
 	Country              bool
 }
 
-// PipelineConfig is a run: Feeds in config order (the priority order), the suppression lists of both families (nil for no
-// list), and whether the Uber union of the deny class is built.
+// PipelineConfig is a run: Feeds in config order (the priority order), what the Exempt groups of both families hold (nil for
+// nothing), and whether the Uber union of the deny class is built.
 type PipelineConfig struct {
 	Settings
 	Feeds          []PipelineFeed
@@ -278,7 +278,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		p.master = pm.Master
 	}
 
-	// Suppression comes after the recompute, which rewrote every feed of the family from its pre-suppression snapshot.
+	// The exempt addresses go after the recompute, which rewrote every feed of the family from its snapshot.
 	suppressed := map[string][]string{} // by list name
 	for _, family := range []Family{V4, V6} {
 		holes, ran := cfg.SuppV4, out.RanV4
@@ -301,7 +301,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			if !ok {
 				continue
 			}
-			if cfg.Supp && trigger && !f.NoSuppress && (touched[f.Alias] || ran) && holes != nil && *holes != "" {
+			if trigger && !f.NoSuppress && (touched[f.Alias] || ran) && holes != nil && *holes != "" {
 				var rows []string
 				applied := false
 				if f.Kind != TypedCustom {

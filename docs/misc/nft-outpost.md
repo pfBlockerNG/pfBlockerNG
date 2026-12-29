@@ -235,8 +235,8 @@ Any other line refuses the whole request before the kernel is asked anything.
 - **Which addresses count as listed:** those in the sets' files, so what was loaded last, without the addresses a temporary unlock took out. The
   direction of the list's rule does not matter.
 - **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself, and what Core names: the unspecified, private,
-  shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression lists while Suppression is on (while it is off, the
-  sets hold their addresses too), and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country
+  shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, what the [Exempt groups](core-api-protocol.md#exempt-groups)
+  hold, and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country
   also lists the LAN's public IPv6 addresses, whose connections to unlisted addresses therefore go on.
 - **A WAN's network is not exempt**, only the host's own addresses in it: a listed neighbour there loses its connections. An interface is a WAN of
   IPv4 or IPv6 when a default route of that family, in any routing table, leaves through it, unless it is a bridge: a bridge puts hosts behind the
@@ -258,12 +258,12 @@ How it differs from pfSense's Kill States (`pfb_remove_states()`):
 - It tests the connections of every interface. pfSense tests the states made on the interfaces that have pfBlockerNG rules; a floating state counts for
   the interface it was made on.
 - It follows a list's action, not the firewall's rules: an alias that an administrator's own rule blocks is not tested.
-- The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use on a suppression list.
+- The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use in an Exempt group.
 - A WAN is an interface with a default route that is no bridge. On pfSense it is an interface with a gateway, but for an OpenVPN server's
   and one that is a bridge or a member of one.
 - Aliases, the targets and external addresses of port forwards, the addresses of outbound and 1:1 NAT, the external prefixes of NPt
   and networks behind another router of the LAN are not exempt beyond the ranges above: a listed public address in one of them ends its connections.
-  Such networks belong on a suppression list.
+  Such networks belong in an Exempt group.
 
 ## The apply job
 

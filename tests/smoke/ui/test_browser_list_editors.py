@@ -45,7 +45,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_browser
 
-IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 
 # RFC 5737 TEST-NET-1 -- inert, never routed; plain "one per line" content, no regex/lint
@@ -121,22 +120,12 @@ def _prep_tld_blacklist(page: Page) -> None:
     _expand(page, "TLD_BW_list")
 
 
-def _prep_v4_suppression(page: Page) -> None:
-    _expand(page, "IPv4_Suppression_customlist")
-
-
-def _prep_v6_suppression(page: Page) -> None:
-    _expand(page, "IPv6_Suppression_customlist")
-
-
 # (page label, path, field id, prep callback) -- the fields wired by #1875 step 2b.
 FIELDS: list[tuple[str, str, str, "Callable[[Page], None]"]] = [
     ("dnsbl", DNSBL_PAGE, "pfb_noaaaa_list", _prep_noaaaa),
     ("dnsbl", DNSBL_PAGE, "whitelist", _prep_whitelist),
     ("dnsbl", DNSBL_PAGE, "tld_wildcard_exclusion", _prep_tld_exclusion),
     ("dnsbl", DNSBL_PAGE, "tld_wildcard_blacklist", _prep_tld_blacklist),
-    ("ip", IP_PAGE, "v4suppression", _prep_v4_suppression),
-    ("ip", IP_PAGE, "v6suppression", _prep_v6_suppression),
     ("general", GENERAL_PAGE, "pfb_feed_internal_allowlist", _prep_noop),
     ("custom_source", "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed", "text", _prep_noop),
 ]

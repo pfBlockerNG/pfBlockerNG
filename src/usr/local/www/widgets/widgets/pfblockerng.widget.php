@@ -528,14 +528,10 @@ function pfBlockerNG_get_header($mode='') {
 
 	// Collect folder/file counts
 	$stats = array();
-	// ADR-53 review finding B: '?? ""' -- absent from config.xml until the
-	// IP-settings page's first post-upgrade save. Precomputed (complex '{$...}'
-	// string interpolation does not support the '??' operator).
-	$v4supp_val  = $pfb['ipconfig']['v4suppression'] ?? '';
 	$widget_head = 	array ( array (	'Deny'		=> '',
 					'Pass'		=> '',
 					'Match'		=> '',
-					'Suppression'	=> "{$v4supp_val}"),
+					'Exempt'	=> ''),
 
 				array (	'DNSBL'		=> '',
 					'Queries'	=> '',
@@ -560,26 +556,16 @@ function pfBlockerNG_get_header($mode='') {
 				}
 			}
 
-			elseif ($type == 'Suppression' || $type == 'Whitelist') {
+			elseif ($type == 'Exempt') {
+				$stats[$key][$type] = number_format(pfb_exempt_count());
+			}
+
+			elseif ($type == 'Whitelist') {
 
 				$gcount = 0;
 				foreach (pfb_text_area_decode($config_path, TRUE, FALSE, TRUE) as $cline) {
 					if (!str_starts_with(trim($cline), '#') && !empty($cline)) {
 						$gcount++;
-					}
-				}
-
-				// ADR-53: the Suppression count was v4-only ($config_path above
-				// is v4suppression) -- fold in v6suppression too, now that the
-				// Alerts "+" writes v6 entries as well, so the widget stat reflects
-				// the TOTAL suppressed-host count across both families.
-				if ($type == 'Suppression') {
-					// ADR-53 review finding B: '?? ""' -- same absent-key guard
-					// as the v4 read above.
-					foreach (pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE, TRUE) as $cline) {
-						if (!str_starts_with(trim($cline), '#') && !empty($cline)) {
-							$gcount++;
-						}
 					}
 				}
 
@@ -661,7 +647,7 @@ function pfBlockerNG_get_header($mode='') {
 		foreach ($stats as $key => $group) {
 			foreach ($group as $type => $value) {
 
-				if ($type == 'Suppression') {
+				if ($type == 'Exempt') {
 					print("DNSBLSTATUS||{$dnsbl_status}||{$dnsbl_msg}\n");
 					print("{$type}||{$value}||-\n");
 				} elseif ($type == 'Whitelist') {
@@ -714,7 +700,7 @@ function pfBlockerNG_get_header($mode='') {
 						'Match'		=> "Number of MATCH packet(s) matched: {$stats[0]['Match']}"
 									. "\nTotal Count: {$counts['Match']}"
 									. "\nLast clear: {$ip_last_clear}",
-						'Suppression'	=> 'Number of IP entries in the Suppression List'),
+						'Exempt'	=> 'Number of entries in the Custom Sources of the Exempt groups'),
 
 				 array (	'DNSBL'		=> "DNSBL blocks: {$stats[1]['DNSBL']}"
 									. "\nTotal Count: {$counts['DNSBL']}"
@@ -747,11 +733,10 @@ function pfBlockerNG_get_header($mode='') {
 			// Print widget data
 			foreach ($line as $data => $value) {
 
-				if ($data == 'Suppression' || $data == 'Whitelist') {
-					$d_type = ($data == 'Suppression') ? 'ip' : 'dnsbl';
-					$d_anchor = pfb_widget_anchor_layout_render($d_type)[$data === 'Suppression' ? 'suppression' : 'whitelist'];
+				if ($data == 'Exempt' || $data == 'Whitelist') {
+					$d_link = $data == 'Exempt' ? 'category.php?type=ipv4' : 'dnsbl.php#' . pfb_dnsbl_anchor_layout_render()['whitelist'];
 					print("{$tab5}<td {$tdl} title=\"{$titles[$key][$data]}\"><i class=\"{$faicon[$key][$col]}\"></i>&nbsp;&nbsp;"
-						. "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/pfblockerng_{$d_type}.php#{$d_anchor}\" title=\"Link to {$data}\">"
+						. "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/pfblockerng_{$d_link}\" title=\"Link to {$data}\">"
 						. "<small><span class=\"pfb_{$data}\">{$value}</span></small></a></td>\n");
 				}
 				else {

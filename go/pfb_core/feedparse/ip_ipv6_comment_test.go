@@ -9,7 +9,7 @@ import (
 // TestParseIPLineIPv6CommentIsNoPartOfTheAddress pins issue #5178: an IPv6 address, network or range gives the same entries with
 // a comment behind it as without one, whatever the blanks between them.
 func TestParseIPLineIPv6CommentIsNoPartOfTheAddress(t *testing.T) {
-	cfg := IPConfig{VType: "_v6", PFType: "auto", FloorV4: "Disabled", FloorV6: "Disabled", Suppression: true}
+	cfg := IPConfig{VType: "_v6", PFType: "auto", FloorV4: "Disabled", FloorV6: "Disabled", ReservedFilter: true}
 	for _, tc := range []struct {
 		text    string
 		entries []string
@@ -82,7 +82,7 @@ func TestParseIPLineIPv6Hyphen(t *testing.T) {
 		{"2606:4700::1-2606:4700::3\x00", []string{"2606:4700::1", "2606:4700::3"}, []string{"2606:4700::1", "2606:4700::3"}},
 	} {
 		for pftype, want := range map[string][]string{"auto": tc.auto, "regex": tc.regx} {
-			got := ParseIPLine(tc.line+"\n", IPConfig{VType: "_v6", PFType: pftype, FloorV4: "Disabled", FloorV6: "Disabled", Suppression: true})
+			got := ParseIPLine(tc.line+"\n", IPConfig{VType: "_v6", PFType: pftype, FloorV4: "Disabled", FloorV6: "Disabled", ReservedFilter: true})
 			if !reflect.DeepEqual(got.Entries, want) {
 				t.Errorf("%s %q: got entries %q, want %q", pftype, tc.line, got.Entries, want)
 			}

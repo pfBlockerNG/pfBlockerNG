@@ -107,7 +107,7 @@ func converted(t *testing.T, conf map[string]map[string]any) map[string]map[stri
 				entries = append(entries, map[string]any{"ref": feedID(kind, name)})
 			}
 			group := map[string]any{"entries": entries}
-			move(g, group, "name", "action", "listClass", "statesRemoval", "suppressionCidr")
+			move(g, group, "name", "action", "listClass", "statesRemoval", "cidrLimit")
 			groups = append(groups, group)
 		}
 		out["feeds/"+kind] = map[string]any{"feeds": feeds, "groups": groups}
@@ -207,7 +207,7 @@ func TestSharedFeedsGiveTheListsOfEarlierSettings(t *testing.T) {
 	}
 	local := func(name string) string { return "file://" + filepath.Join(fx.src, name+".txt") }
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any),
-		map[string]any{"name": "Wide", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "suppressionCidr": 12, "customList": "22.0.0.0/8\n93.184.216.1",
+		map[string]any{"name": "Wide", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "cidrLimit": 12, "customList": "22.0.0.0/8\n93.184.216.1",
 			"feeds": []any{row("W", "auto", local("W")), row("NL", "geoip", "NL"), row("Example", "asn", "AS64500 Example"), row("Who", "whois", "www.example.com"), row("Lost", "auto", local("Lost"))}},
 		map[string]any{"name": "Leaves", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "customList": "23.1.1.1"})
 	permit := row("P", "auto", local("P"))
@@ -216,9 +216,9 @@ func TestSharedFeedsGiveTheListsOfEarlierSettings(t *testing.T) {
 		map[string]any{"name": "Pass", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{permit}, "customList": "typed.example\n||abp.example^"})
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryFrequency": "Weekly", "categoryProviders": []any{
 		map[string]any{"id": "ut1", "title": "UT1", "selected": true, "categories": "games,mixed-adult", "feed": "https://example.org/ut1"}}}
-	fx.settings["ingest"]["suppression"] = true
-	fx.settings["ingest"]["suppressionCidrV4"] = 16
-	fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "21.1.1.0/24"}}
+	fx.settings["ingest"]["reservedFilter"] = true
+	fx.settings["ingest"]["cidrLimitV4"] = 16
+	fx.exempt("feeds/ipv4", "21.1.1.0/24")
 	today := fx.settings
 	set := func() {
 		fx.settings = converted(t, today)

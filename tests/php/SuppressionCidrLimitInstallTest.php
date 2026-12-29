@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3413 -- the global Suppression CIDR Limit defaults.
+ * Issue #3413 -- the global CIDR Limit defaults.
  *
  * A fresh install seeds IPv4 8 and IPv6 32; an existing install leaves the keys unseeded, so they read
  * Disabled and the upgrade changes no alias. The seed follows issue #2371's PSL policy fields: a seam
@@ -137,7 +137,7 @@ final class SuppressionCidrLimitInstallTest extends TestCase
 		$this->assertSame([
 			'write:ip/suppression_cidr=8',
 			'write:ip/suppression_cidr_v6=32',
-			'flush:pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)',
+			'flush:pfBlockerNG: seeded the global CIDR Limit defaults for fresh install (issue #3413)',
 		], $order);
 	}
 

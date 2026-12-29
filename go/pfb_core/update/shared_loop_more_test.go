@@ -200,7 +200,7 @@ func TestADueCustomSourceFollowsItsDomainNames(t *testing.T) {
 	answers["two.example"] = "93.184.220.3"
 	due("it answers again", 0)
 	wantOpen(t, fx, "it answers again")
-	fx.settings["ingest"]["suppression"] = false // on by default
+	fx.settings["ingest"]["reservedFilter"] = false // on by default
 	fx.reply(t)
 	due("a changed setting", 1)
 }
@@ -713,7 +713,7 @@ func TestAFollowedFeedClosesTheFailureOfItsParse(t *testing.T) {
 	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
 	feed := rows(fx.settings["feeds/ipv4"]["feeds"])[0]
 	feed["preScript"] = "ip_pre_x.sh"
-	fx.settings["ingest"]["suppression"] = false // on by default
+	fx.settings["ingest"]["reservedFilter"] = false // on by default
 	fx.reply(t)
 	fx.mustRun(t, Request{Trigger: "apply"})
 	if got := openCodes(t, fx); !slices.Contains(got, "script_failed") {

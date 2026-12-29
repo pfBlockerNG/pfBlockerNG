@@ -202,7 +202,7 @@ def test_registry_parse_finds_every_alias_and_registered_key() -> None:
     assert ("global", "alertrefresh") in keys
     assert ("sync", "syncscope") in keys
     assert ("dnsbl", "autoaddrnot_in") in keys
-    assert ("ip", "v4suppression") in keys
+    assert ("ip", "autorule_suffix") in keys
 
 
 def test_every_exempt_row_still_names_a_live_site(monkeypatch: pytest.MonkeyPatch) -> None:

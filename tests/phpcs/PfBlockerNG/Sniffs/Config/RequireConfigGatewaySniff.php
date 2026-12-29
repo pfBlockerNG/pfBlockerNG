@@ -232,8 +232,6 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngsafesearch/safesearch_doh',
 		'installedpackages/pfblockerngsafesearch/safesearch_doh_list',
 		// ADR-53: installedpackages/pfblockerngipsettings/config/0 (IPv4/IPv6 suppression)
-		'installedpackages/pfblockerngipsettings/config/0/v4suppression',
-		'installedpackages/pfblockerngipsettings/config/0/v6suppression',
 		// issue #1931: IP page "Enable Suppression" toggle
 		'installedpackages/pfblockerngipsettings/config/0/suppression',
 		// issue #1896: installedpackages/pfblockerngreputation/config/0 (Reputation toggles)
@@ -355,7 +353,7 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngipsettings/config/0/outbound_deny_action',
 		'installedpackages/pfblockerngipsettings/config/0/pass_order',
 		'installedpackages/pfblockerngipsettings/config/0/autorule_suffix',
-		// issue #3413: global Suppression CIDR Limit
+		// issue #3413: global CIDR Limit
 		'installedpackages/pfblockerngipsettings/config/0/suppression_cidr',
 		'installedpackages/pfblockerngipsettings/config/0/suppression_cidr_v6',
 		// issue #3450: DNSBL Advanced In/Outbound rule scalars registered as plain strings

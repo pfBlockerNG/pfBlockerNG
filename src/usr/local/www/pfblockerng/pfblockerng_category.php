@@ -348,6 +348,11 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 					}
 				}
 
+				// issue #6162: an Exempt group takes no typed network that is too wide
+				if (!$input_errors && in_array('Exempt', $post_data ?? [], TRUE)) {
+					$input_errors = array_map(htmlspecialchars(...), pfb_feeds_faults($gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), $rowdata));
+				}
+
 				// Save postdata and Table re-ordering
 				if (!$input_errors) {
 					$pfb_written = write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE);
@@ -529,6 +534,9 @@ if (isset($savemsg)) {
 										'Alias_Match' => 'Alias Match', 'Alias_Native' => 'Alias Native' );
 						} else {
 							$list_array = array(	'Disabled' => 'Disabled', 'unbound' => 'Enable' );
+						}
+						if ($gtype == 'ipv4' || $gtype == 'ipv6') {
+							$list_array['Exempt'] = 'Exempt';
 						}
 						if (!pfb_group_action_valid($rowdata[$r_id]['action'] ?? NULL, $gtype)) {
 							$rowdata[$r_id]['action'] = 'Disabled';

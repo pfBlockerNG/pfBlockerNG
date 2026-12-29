@@ -210,13 +210,13 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 	}
 	kind := update.ListKind(conf)
 	var sets map[netip.Addr][]update.SetEntry
-	var suppressed map[netip.Addr][]update.SuppressedList
+	var exempt map[netip.Addr][]update.ExemptList
 	if !setsUnknown {
 		off, _ := conf["ingest"]["packageDisabled"].(bool)
 		var tables map[string]bool
 		var err error
 		if sets, tables, err = update.SetsHolding(ctx, l.store, l.stateDir, off, addrs, l.now()); err == nil && l.dbDir != "" {
-			suppressed, err = update.SuppressedLists(ctx, conf, filepath.Join(l.dbDir, "original"), tables, addrs)
+			exempt, err = update.ExemptLists(ctx, conf, filepath.Join(l.dbDir, "original"), tables, addrs)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -242,7 +242,7 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 		if !feeds {
 			r.Unknown = append(r.Unknown, "feeds")
 		}
-		r.Sets = append(r.Sets, suppressedSets(sets[a], suppressed[a], kind)...)
+		r.Sets = append(r.Sets, exemptSets(sets[a], exempt[a], kind)...)
 		if s, ok := l.crowdSecSet(a); ok {
 			r.Sets = append(r.Sets, s)
 		}
@@ -289,8 +289,8 @@ func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) st
 	return set, whole
 }
 
-// suppressedSets are the sets of lists, but for those that said says something of already.
-func suppressedSets(said []update.SetEntry, lists []update.SuppressedList, kind func(string) string) (sets []listedSet) {
+// exemptSets are the sets of lists, but for those that said says something of already.
+func exemptSets(said []update.SetEntry, lists []update.ExemptList, kind func(string) string) (sets []listedSet) {
 	known := map[string]bool{}
 	for _, s := range said {
 		known[s.Table] = true
@@ -305,7 +305,7 @@ func suppressedSets(said []update.SetEntry, lists []update.SuppressedList, kind 
 			continue
 		}
 		sets = append(sets, listedSet{SetEntry: update.SetEntry{Table: s.Table, Class: s.Class, Action: s.Action, Direction: s.Direction,
-			State: update.SetSuppressed, Entry: s.Entry}, Feeds: []listedFeed{feed}})
+			State: update.SetExempt, Entry: s.Entry}, Feeds: []listedFeed{feed}})
 	}
 	return sets
 }

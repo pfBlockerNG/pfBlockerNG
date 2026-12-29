@@ -65,16 +65,6 @@ func groupsOf(feeds []struct{ Name, Alias, Text string }, family string) []any {
 	return groups
 }
 
-func cidrs(text string) []any {
-	var out []any
-	for _, l := range strings.Split(strings.TrimSpace(text), "\n") {
-		if l != "" {
-			out = append(out, map[string]any{"cidr": l})
-		}
-	}
-	return out
-}
-
 // body is the published body of id, its members in order.
 func body(t *testing.T, s *resources.Store, id string) []string {
 	t.Helper()
@@ -163,13 +153,16 @@ func TestTheIPSetsPublishTheMirrorTodaysPassWrites(t *testing.T) {
 		sw := c.Input.Switches
 		policy := map[string]any{"dedup": sw.Dup, "aggregate": sw.Agg, "max": sw.Rep, "dMax": sw.DRep, "pMax": sw.PRep,
 			"maxLimit": sw.DMax, "dMaxLimit": sw.DMax, "pMaxLimit": sw.PMax, "countryWhitelistAction": sw.CCWhite, "countryBlacklistAction": sw.CCBlack,
-			"countryWhitelist": []any{map[string]any{"code": sw.CC}}, "suppressionV4": cidrs(c.Input.Suppression["v4"].Text),
-			"suppressionV6": cidrs(c.Input.Suppression["v6"].Text)}
-		settings := map[string]map[string]any{"policy/ip": policy, "ingest": {"suppression": sw.Supp},
+			"countryWhitelist": []any{map[string]any{"code": sw.CC}}}
+		settings := map[string]map[string]any{"policy/ip": policy, "ingest": {"reservedFilter": sw.Supp},
 			"feeds/ipv4": ownFeeds("ipv4", groupsOf(c.Input.Feeds, "ipv4")), "feeds/ipv6": ownFeeds("ipv6", groupsOf(c.Input.Feeds, "ipv6"))}
 		s := ipTree(t)
 		if sw.Geo != nil {
 			s.Geo = func(octets string) string { return sw.Geo[octets] }
+		}
+		if sw.Supp { // the lists of today's pass count only while its switch is on
+			exempt(t, s, settings, strings.Fields(c.Input.Suppression["v4"].Text)...)
+			exempt(t, s, settings, strings.Fields(c.Input.Suppression["v6"].Text)...)
 		}
 		var aggregates []any
 		for _, a := range c.Input.AggTypes {

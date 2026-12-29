@@ -91,8 +91,6 @@ PAGE_TABLE: tuple[Page, ...] = (
     ),
     # "Aggregated Aliases" is the ADR-11 pfb_agg_types multi-select label (rendered
     # verbatim) — a third marker so the gate also proves that field renders on the IP page.
-    # "IPv6 Suppression" is the ADR-53 Phase 6 section title (the v6 sibling of the
-    # pre-existing "IPv4 Suppression" section) — proves the new section renders.
     Page(
         "ip",
         "/pfblockerng/pfblockerng_ip.php",
@@ -103,9 +101,9 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Advanced Settings",
             "Aggregated Aliases",
             "Alias Table Apply Mode",
-            "IPv6 Suppression",
-            # issue #3413: the global Suppression CIDR Limit (IPv4 and IPv6 selects) beside the toggle.
-            "Suppression CIDR Limit",
+            "Private and Reserved Address Filter",
+            # issue #3413: the global CIDR Limit (IPv4 and IPv6 selects) beside the toggle.
+            "CIDR Limit",
         ),
     ),
     # "DNS Redirect" is the ADR-36 section title added to this page (Phase 3).
@@ -254,7 +252,10 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "category_edit_ip",
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
-        ("Suppression CIDR Limit",),  # issue #3413: the per-group IPv4 override of the IP tab's global limit
+        (
+            "CIDR Limit",
+            "Takes the addresses of this group out of the block lists",
+        ),  # issue #3413: the per-group IPv4 override of the IP tab's global limit
     ),
     Page("category_edit_dnsbl", "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", ("Add an Entry",)),
     Page("category_edit_ipv6", "/pfblockerng/pfblockerng_category_edit.php?type=ipv6", ("Add an Entry",)),
@@ -734,23 +735,12 @@ def test_ip_page_shows_no_text_key_or_placeholder(webui: WebUI) -> None:
     assert not wrong, f"the IP page shows markup as text: {wrong}"
 
 
-def test_ip_page_renders_v6_suppression_section(webui: WebUI) -> None:
-    """The IP page renders the new IPv6 Suppression section (ADR-53 Phase 6).
-
-    Hermetic (no network — the IP page renders from local config alone). GET the
-    page and assert: (1) the 'IPv6 Suppression' Form_Section title renders; (2) the
-    v6suppression textarea field is present. Pairs with the pre-existing 'IPv4
-    Suppression' section (also asserted here, unchanged by this phase) — proving the
-    v6 sibling section renders ALONGSIDE it, not instead of it.
-
-    Help wording is not pinned here.
-    """
+def test_ip_page_has_the_filter_and_its_limits(webui: WebUI) -> None:
+    """The IP page has the switch of its address filter, and the CIDR Limits (issue #6162)."""
     resp = webui.get(_IP_PAGE)
     assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
-    body = resp.text
-    assert "IPv6 Suppression" in body, "IPv6 Suppression section title not rendered on the IP page"
-    assert 'name="v6suppression"' in body, "v6suppression textarea not rendered on the IP page"
-    assert "IPv4 Suppression" in body, "IPv4 Suppression section title (existing sibling) missing"
+    for name in ("suppression", "suppression_cidr", "suppression_cidr_v6"):
+        assert f'name="{name}"' in resp.text, f"{_IP_PAGE} has no control {name!r}"
 
 
 _IP_WRITE_ONLY_CREDENTIALS = (

@@ -468,8 +468,8 @@ function pfb_text_html(string $key, array $values = [], array $html = []): strin
 	return pfb_text_fill($text, array_map('htmlspecialchars', $values) + $html);
 }
 
-/** Pointer from a toggle to the list section(s) it owns. $hiddenUntilEnabled is for DNSBL JS show/hide. */
-function pfb_list_section_help_note(array $sectionTitles, bool $hiddenUntilEnabled): string
+/** Pointer from a toggle to the list section(s) it owns, which the page's script shows with the toggle on. */
+function pfb_list_section_help_note(array $sectionTitles): string
 {
 	$names = [];
 	foreach ($sectionTitles as $title) {
@@ -490,11 +490,7 @@ function pfb_list_section_help_note(array $sectionTitles, bool $hiddenUntilEnabl
 		$list = implode(', ', $names) . ' and ' . $last . ' sections';
 		$verb = 'appear';
 	}
-	$note = 'Entries are managed in the ' . $list . ' below';
-	if ($hiddenUntilEnabled) {
-		$note .= ', which ' . $verb . ' when this is enabled';
-	}
-	return $note . '.';
+	return "Entries are managed in the {$list} below, which {$verb} when this is enabled.";
 }
 
 /**
@@ -713,17 +709,13 @@ function pfb_category_script_help(string $listPrefix): array
 	];
 }
 
-/** Render the stable anchor/section layout shared by DNSBL, IP, widget, and log pages. */
+/** Render the stable anchor/section layout shared by DNSBL, widget, and log pages. */
 function pfb_page_anchor_layout(string $page): array
 {
 	return match ($page) {
 		'dnsbl' => [
 			'legacy_rows' => [],
 			'whitelist' => 'DNSBL_Whitelist_customlist',
-		],
-		'ip' => [
-			'legacy_rows' => [],
-			'suppression' => 'IPv4_Suppression_customlist',
 		],
 		'log' => [
 			'legacy_rows' => [],
@@ -764,19 +756,6 @@ function pfb_dnsbl_anchor_layout_render(): array
 function pfb_dnsbl_js_asset_render(string $path = '/usr/local/www/pfblockerng/pfBlockerNG.js'): string
 {
 	return pfb_js_asset('pfBlockerNG.js', $path, ' type="text/javascript"');
-}
-
-function pfb_ip_editor_render(bool $enabled): array
-{
-	return [
-		'asset' => pfb_editor_asset('cm-regex.min.js', $enabled),
-		'lists' => pfb_editor_mount_lists(['v4suppression', 'v6suppression'], $enabled),
-	];
-}
-
-function pfb_ip_anchor_layout_render(): array
-{
-	return pfb_page_anchor_layout('ip');
 }
 
 function pfb_ip_js_asset_render(string $path = '/usr/local/www/pfblockerng/pfBlockerNG.js'): string
@@ -828,11 +807,6 @@ function pfb_geoip_js_asset_render(string $path = '/usr/local/www/pfblockerng/pf
 function pfb_log_anchor_layout_render(): array
 {
 	return pfb_page_anchor_layout('log');
-}
-
-function pfb_widget_anchor_layout_render(string $page): array
-{
-	return pfb_page_anchor_layout($page);
 }
 
 /** Read a PfbToggle from a raw stored value. */
@@ -2106,31 +2080,7 @@ function pfb_cfg_registry(): array
 		// IP settings section (pfblockerngipsettings/config/0)
 		// -------------------------------------------------------------------
 
-		// ADR-53: IPv4 suppression customlist -- CIDR/host carve-outs from the
-		// Deny alias set, stored as a base64-encoded newline-separated list
-		// (same shape as the DNSBL 'suppression' blob above). Registered so
-		// every call site routes through the gateway; this is a legacy key
-		// from the original addon (mirrors the '1.0.0' vintage of the sibling
-		// DNSBL blob fields). Default ''.
-		'ip/v4suppression' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'no_grandfather' => 'v3.2.16 textarea decode, absent = empty; ADR-53 conversion keys on literal absence and stays ordered before the registry pass',
-		],
-
-		// ADR-53: IPv6 suppression customlist -- the v4 blob's v6 sibling
-		// (same base64/newline-separated shape). Default ''.
-		'ip/v6suppression' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'no_grandfather' => '#760 new 4.0 v6 leg; \'\' = empty list, no pre-4.0 v6 suppression existed',
-		],
-
-		// issue #1931: IP page "Enable Suppression" toggle -- path-addressed, no longer
+		// issue #1931: IP page "Private and Reserved Address Filter" toggle (issue #6162) -- path-addressed, no longer
 		// collides with dnsbl/whitelist. Default on (the de-facto page default since
 		// 3.2 -- #1907 owner decision). A present '' remains an explicit uncheck;
 		// no grandfather arm is needed.
@@ -2142,8 +2092,8 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'v3.2 deliberate empty checkbox state is preserved by the owner-ruled storage contract',
 		],
 
-		// issue #3413: global Suppression CIDR Limit -- IPv4 Disabled or 1-17, IPv6 Disabled or 1-64 -- for the DNSBLIP
-		// alias and every IP list without its own IPv4 value, applied only while Suppression is on. Absent reads Disabled
+		// issue #3413: global CIDR Limit -- IPv4 Disabled or 1-17, IPv6 Disabled or 1-64 -- for the DNSBLIP
+		// alias and every IP list without its own IPv4 value, applied only while that filter is on. Absent reads Disabled
 		// (an upgrade's behaviour); a fresh install is seeded 8 / 32 by pfb_install_suppression_cidr_seed().
 		'ip/suppression_cidr' => [
 			'default'       => 'Disabled',
@@ -3829,6 +3779,9 @@ function pfb_group_action_valid(mixed $action, string $gtype): bool {
 	}
 	if (!in_array($gtype, array('ipv4', 'ipv6', 'geoip'), TRUE)) {
 		return FALSE;
+	}
+	if ($action === 'Exempt') {
+		return $gtype !== 'geoip';
 	}
 	return in_array($action, array(
 		'Disabled',
@@ -7427,7 +7380,7 @@ function pfb_outpost_expected_aliases(): array
 	foreach (['ipv4' => '_v4', 'ipv6' => '_v6'] as $gtype => $vtype) {
 		$groups = array_map(static fn(array $group, int $n): array => $group + ['section' => PFB_GROUPS_SECTIONS[$gtype], 'key' => $n],
 			$found = pfb_ip_alias_groups($gtype), array_keys($found));
-		if (pfb_dnsbl_active() && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
+		if (pfb_dnsbl_active() && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'geoip') && $pfb['dnsbl_ip'] != 'Disabled') {
 			$groups[] = ['aliasname' => 'DNSBLIP', 'action' => $pfb['dnsbl_ip'], 'aliaslog' => $pfb['dnsblconfig']['aliaslog'] ?? NULL, 'lists' => ['DNSBLIP'],
 				'section' => 'pfblockerngdnsblsettings', 'key' => 0];
 		}
@@ -8076,76 +8029,6 @@ function pfb_py_sync_status_list_open(mixed $ledger): array
 }
 
 // ---------------------------------------------------------------------------
-// ADR-53 — pure suppression-line validator (v4 mask lift /8-/32)
-// ---------------------------------------------------------------------------
-
-/**
- * pfb_validate_suppression_line — validate one line of a v4/v6 suppression textarea.
- *
- * Mirrors the tolerant textarea shape the page already accepts: a line starting
- * with '#', or blank, is a no-op (skip, no error); an inline comment introduced
- * by '#' (e.g. "10.0.0.1/32 # example.com") is stripped before validating the
- * address/mask. IPv4 accepts masks /8-/32, IPv6 accepts masks /32-/128 (ADR-53 §2.3
- * fork 1 — pure fail-open-typo guards; both carve engines are themselves mask-agnostic).
- *
- * Judges with the pfSense is_subnetv4()/is_subnetv6() predicates alone; only the
- * message of a refused line reads the config (its language) and a file (pfb_text()).
- *
- * @param  string $line   One raw textarea line (as split on "\n" post-ingestion-sanitize, issue #1723), untrimmed.
- * @param  string $family 'ipv4' or 'ipv6'.
- * @return string|null    NULL when the line is valid (or a comment/blank no-op);
- *                         otherwise the input_errors message for this line.
- */
-function pfb_validate_suppression_line(string $line, string $family): ?string
-{
-	// Blank/comment no-op: judge by the first NONBLANK character, so an
-	// indented '#' (ASCII or Unicode whitespace) is still a comment.
-	$stripped = pfb_strip($line);
-	if (pfb_is_empty($stripped) || str_starts_with($stripped, '#')) {
-		return NULL;
-	}
-
-	$host  = array_map('trim', preg_split('/(?=#)/', $line));
-	$entry = $host[0];
-
-	if ($family === 'ipv6') {
-		// Mask-range check runs BEFORE the general subnet-shape check so an
-		// out-of-range-but-otherwise-well-formed mask (/31, /129) gets the message
-		// naming the accepted range, rather than the generic malformed-input one.
-		$mask = strstr($entry, '/', FALSE);
-		if ($mask !== FALSE && ctype_digit(substr($mask, 1))) {
-			$mask_num = (int) substr($mask, 1);
-			if ($mask_num < 32 || $mask_num > 128) {
-				return pfb_text('ip.suppression_list.ipv6.error.mask', ['entry' => $entry]);
-			}
-		}
-
-		if (!is_subnetv6($entry)) {
-			return pfb_text('ip.suppression_list.ipv6.error.subnet', ['entry' => $entry]);
-		}
-
-		return NULL;
-	}
-
-	// Mask-range check runs BEFORE the general subnet-shape check so an
-	// out-of-range-but-otherwise-well-formed mask (/7, /33) gets the message
-	// naming the accepted range, rather than the generic malformed-input one.
-	$mask = strstr($entry, '/', FALSE);
-	if ($mask !== FALSE && ctype_digit(substr($mask, 1))) {
-		$mask_num = (int) substr($mask, 1);
-		if ($mask_num < 8 || $mask_num > 32) {
-			return pfb_text('ip.suppression_list.ipv4.error.mask', ['entry' => $entry]);
-		}
-	}
-
-	if (!is_subnetv4($entry)) {
-		return pfb_text('ip.suppression_list.ipv4.error.subnet', ['entry' => $entry]);
-	}
-
-	return NULL;
-}
-
-// ---------------------------------------------------------------------------
 // ADR-53 — pure IPv6 CIDR set-subtraction engine. IPv6 suppression can't carve by host
 // enumeration (a /64 minus a /128 hole is 2^64 hosts -- ADR-53 §1.2) and `iprange` mangles v6
 // input outright (parses a v6 literal as a hostname); unlike the v4 engine's `iprange --except`,
@@ -8161,8 +8044,7 @@ function pfb_validate_suppression_line(string $line, string $family): ?string
  * [start, end] 128-bit binary-string range (fixed-width '0'/'1' strings,
  * lexically ordered exactly like the address's numeric value).
  *
- * A blank line or a '#'-led comment (the same tolerance
- * pfb_validate_suppression_line() applies to the persisted suppression file)
+ * A blank line or a '#'-led comment
  * parses to NULL with $is_blank = TRUE -- a silent no-op, never an error. Any
  * other syntactically invalid token (no '/', out-of-range mask, unparseable
  * address) also returns NULL, but with $is_blank = FALSE so the caller
@@ -8391,73 +8273,16 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
 }
 
 // ---------------------------------------------------------------------------
-// ADR-53 — prefix-aware killstates suppression exclusion
+// ADR-53 — which line of a list has an address
 // ---------------------------------------------------------------------------
 
 /**
- * pfb_ip_suppressed — TRUE iff $ip falls inside any suppression CIDR in
- * $entries (ADR-53 §2.2 killstates contract).
+ * The most specific line of $entries that has $ip (issue #422), or NULL. The first of equals wins. A line may end in a comment; one without a
+ * mask is one address; a range counts as the smallest network that has it; any other line is skipped.
  *
- * Replaces the old exact-IP hashmap + subnetv4_expand() '/24' materialisation
- * in pfb_remove_states(), which could only express a bare host or an exact
- * '/24' entry -- any other containing mask (e.g. a v4 '/16', or any v6 mask)
- * silently stayed unsuppressed (ADR-53 §1.2). Uses the same ip_in_subnet()
- * loop shape pfb_local_ip() already applies to local subnets, so any mask is
- * honoured natively -- no materialisation, no per-family branching needed
- * here (ip_in_subnet() itself returns FALSE on a family mismatch).
- *
- * $entries are raw suppression-textarea lines (untrimmed; may carry a
- * trailing '#' comment or be entirely blank/comment) -- the same tolerance
- * pfb_validate_suppression_line() applies. A malformed entry (no '/', bad
- * address) is silently skipped, never fatal.
- *
- * PURE -- no config reads; the caller passes the already-decoded suppression
- * list(s).
- *
- * Cost: a linear scan of $entries per call. Suppression lists are small and
- * user-authored, so this is fine at this scale.
- * ponytail: an interval tree would be overkill here — revisit only if a
- * suppression list ever grows into the thousands of entries.
- *
- * @param  string   $ip      The firewall-state IP to test (v4 or v6).
- * @param  string[] $entries Decoded suppression lines (one family or mixed).
- * @return bool TRUE when $ip is covered by any entry.
+ * @param string[] $entries
  */
-function pfb_ip_suppressed(string $ip, array $entries): bool
-{
-	return pfb_ip_suppressed_match($ip, $entries) !== NULL;
-}
-
-/**
- * pfb_ip_suppressed_match — same coverage test as pfb_ip_suppressed(), but
- * returns the MOST SPECIFIC (longest-prefix) covering entry instead of a
- * bool (issue #422, follow-up to ADR-53). Feeds two Alerts surfaces
- * that need to act on the actual customlist line, not just a yes/no: the
- * un-suppress ('delete_ip') handler (which entry to remove) and the
- * suppressed-row icon detection in the Alerts render loop.
- *
- * Skip/strip rules are identical to the pre-#422 pfb_ip_suppressed() (that
- * function is now a one-line wrapper around this one). One deliberate
- * tolerance on top: a bare host (no '/') is normalised to /32 (v4) or /128
- * (v6) before the ip_in_subnet() containment test -- ip_in_subnet() itself
- * requires a mask (a bare token never matches anything), while BOTH carve
- * engines treat a bare suppression hole as a single host (iprange for v4;
- * pfb_v6_cidr_to_range() for v6), so without the normalisation a hand-edited
- * bare entry would suppress at update time yet read as "not suppressed"
- * here (killstates would keep cutting the host's states; the Alerts
- * un-suppress could never resolve it). When both a host-exact and a broader
- * containing CIDR cover $ip, the host-specific entry wins (mirrors the old
- * /32-before-/24 precedence); a tie in prefix length keeps the first-seen
- * entry.
- *
- * PURE -- no config access, no I/O.
- *
- * @param  string   $ip      The IP to test (v4 or v6).
- * @param  string[] $entries Decoded suppression lines (one family or mixed).
- * @return string|null The RAW entry (as passed in $entries, comment intact)
- *                      with the longest prefix, or NULL when none covers $ip.
- */
-function pfb_ip_suppressed_match(string $ip, array $entries): ?string
+function pfb_ip_covering_entry(string $ip, array $entries): ?string
 {
 	$best      = NULL;
 	$best_bits = -1;
@@ -8470,9 +8295,17 @@ function pfb_ip_suppressed_match(string $ip, array $entries): ?string
 		// Strip a trailing inline '#' comment, same as pfb_text_area_decode().
 		$stripped = trim(strstr($entry, '#', TRUE) ?: $entry);
 
-		// Bare host -> exact single-host CIDR BEFORE the containment test:
-		// ip_in_subnet() requires a mask, but the carve engines suppress a
-		// bare hole as a single host -- the predicate must agree with them.
+		$ends = array_map(static fn(string $end): string => (string) @inet_pton($end), explode('-', $stripped));
+		if (count($ends) === 2) {
+			$at = (string) @inet_pton($ip);
+			if (strlen($ends[0]) !== strlen($at) || strlen($ends[1]) !== strlen($at) || strcmp($at, $ends[0]) < 0 || strcmp($at, $ends[1]) > 0) {
+				continue;
+			}
+			$differ = ltrim(implode(array_map(static fn(string $byte): string => sprintf('%08b', ord($byte)), str_split($ends[0] ^ $ends[1]))), '0');
+			$stripped = "{$ip}/" . (8 * strlen($at) - strlen($differ));
+		}
+
+		// ip_in_subnet() needs a mask
 		if (!str_contains($stripped, '/')) {
 			$stripped .= str_contains($stripped, ':') ? '/128' : '/32';
 		}
@@ -8508,7 +8341,7 @@ function pfb_ip_suppressed_match(string $ip, array $entries): ?string
  * never read here -- a live punch never rewrites the mirror, so a second
  * punch inside the same containing entry would read a stale set and
  * silently revert the first punch). Extracted from the Alerts "+"
- * (addsuppress) handler (issue #1412) so the temporary Unlock icon's live
+ * handler (issue #1412) so the temporary Unlock icon's live
  * punch shares the exact same read instead of re-deriving it.
  *
  * Issue #1471: streamed as a \Generator (yielded line-by-line via fgets),
@@ -8649,7 +8482,7 @@ function pfb_v4_carve_single(string $cidr, string $host_ip): array
 
 /**
  * pfb_live_punch_plan -- compute the live pf-table punch for the Alerts "+"
- * / widget suppression action (ADR-53 §2.1 fork 3): which existing table
+ * / widget action (ADR-53 §2.1 fork 3): which existing table
  * entries contain $ip (to `pfctl -T delete`) and which covering CIDRs
  * replace them (to `pfctl -T add`) -- a genuine set-subtraction, replacing
  * the retired /24-only 254-host re-add loop.
@@ -9525,7 +9358,7 @@ function pfb_alerts_cname_chain(array $records, string $qname): array
 }
 
 /**
- * The end of $ip's temporary unlock because a suppression or a permit now covers it (issue #2670, #1508): '' once Core ended it
+ * The end of $ip's temporary unlock because an Exempt or a Permit entry now covers it (issue #2670, #1508): '' once Core ended it
  * (or held none), otherwise a sentence to add to the page's message.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -9540,14 +9373,14 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: it could not be ended now ({$end['error']}).";
 }
 
-/** What the Alerts page says after storing a settings change: a suppression, a Permit entry or a DNSBL entry (issue #4706, #4770). */
+/** What the Alerts page says after storing a settings change: an Exempt entry, a Permit entry or a DNSBL entry (issue #4706, #4770). */
 const PFB_ALERTS_NEXT_UPDATE = ' It takes effect at the next Update.';
 
 /** What the Alerts page says when config.xml did not take a change (a "Deny Config Write" user, or a failed write): none of it is kept. */
 const PFB_ALERTS_NOT_SAVED = ' The configuration could not be written, so nothing was saved.';
 
 /**
- * The end of an Alerts change to a setting (issue #4706, #4770): a suppression, a Permit entry, or a DNSBL Whitelist, TLD Exclusion
+ * The end of an Alerts change to a setting (issue #4706, #4770): an Exempt entry, a Permit entry, or a DNSBL Whitelist, TLD Exclusion
  * or Custom_List entry. Once config.xml holds it, it is marked pending and Core told, as the field's own page does on save, and the
  * next Update applies it. No pf table and no DNSBL data changes before.
  *
@@ -9580,8 +9413,9 @@ const PFB_ALERTS_CONFIG_READONLY = "Your account has 'Deny Config Write', so it 
 /**
  * Apply an Alerts IP mutation after the page has filtered its inputs. Issue #1508: Core holds the temporary IP unlocks and is
  * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
- * Outpost punch or restore the live table and its alias file. A Suppress and a Whitelist store their customlist entry for the next
- * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt. A Whitelist goes to the Custom Source $source of the group.
+ * Outpost punch or restore the live table and its alias file. An Exempt and a Whitelist store their entry for the next
+ * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt. A Whitelist goes to the
+ * Custom Source $source of the group, and an Exempt to the one that the option $source names (pfb_exempt_add()).
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @return array{redirect: bool, savemsg: string}
@@ -9590,40 +9424,26 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 {
 	$result = ['redirect' => TRUE, 'savemsg' => ''];
 
-	if ($action === 'addsuppress') {
-		$is_v6  = strpos($ip, ':') !== FALSE;
-		$family = $is_v6 ? 6 : 4;
-
-		$supp_key       = $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
-		$cfg_key_path   = $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
-		$host_line      = $is_v6 ? "{$ip}/128" : "{$ip}/32";
-		$supp_data      = isset($clists[$supp_key]['data']) && is_array($clists[$supp_key]['data'])
-			? $clists[$supp_key]['data'] : [];
-		if (isset($supp_data[$host_line])) {
-			$result['savemsg'] = gettext("Host IP address {$ip} already exists in the IPv{$family} Suppression customlist.");
-		} elseif (pfb_ip_suppressed($ip, array_keys($supp_data))) {
-			$result['savemsg'] = gettext("Host IP address {$ip} is already covered by an existing IPv{$family} Suppression entry.");
+	if ($action === 'addexempt') {
+		$vtype = strpos($ip, ':') !== FALSE ? '6' : '4';
+		$entry = pfb_exempt_entry($ip, $clists['ipexempt' . $vtype] ?? []);
+		if ($entry !== NULL) {
+			$result['savemsg'] = "The IP [ {$ip} ] is exempt already: [ {$entry[1]} ].";
 		} else {
-			$supp_dat = $host_line;
-			if (!empty($descr)) {
-				$supp_dat .= " # {$descr}";
+			$added = pfb_exempt_add("ipv{$vtype}", $source, empty($descr) ? $ip : "{$ip} # {$descr}");
+			if ($added === '') {
+				$result['savemsg'] = "The IP [ {$ip} ] was not added: select one of the Exempt Custom Sources.";
+				return $result;
 			}
-			$result['savemsg'] = gettext("Host IP address {$ip} was added to the IPv{$family} Suppression customlist.") . PFB_ALERTS_NEXT_UPDATE;
-			$data = '';
-			foreach ($supp_data as $line) {
-				$data .= "{$line}";
-			}
-			$data .= "{$supp_dat}\r\n";
-			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE))) {
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to the Exempt Custom Source [ {$added} ]", FALSE))) {
 				// not stored: nothing is pending and the address's temporary unlock stays
-				$result['savemsg'] = gettext("Host IP address {$ip} was not added to the IPv{$family} Suppression customlist.") . PFB_ALERTS_NOT_SAVED;
+				$result['savemsg'] = "The IP [ {$ip} ] was not added to the Exempt Custom Source [ {$added} ]." . PFB_ALERTS_NOT_SAVED;
 				return $result;
 			}
 			pfb_alerts_setting_saved($call);
+			$result['savemsg'] = "The IP [ {$ip} ] has been added to the Exempt Custom Source [ {$added} ], for every group that uses it." . PFB_ALERTS_NEXT_UPDATE;
 		}
-		// issue #2670: durable suppress replaces the temporary unlock
+		// issue #2670: the entry replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
 		return $result;
 	}

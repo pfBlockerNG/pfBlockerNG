@@ -10,7 +10,7 @@
  *   c) Section-level read (path is a section, not a registered scalar key) —
  *      sniff stays silent.
  *   d) pfSense-core section access (aliases/*, system/*, unbound/*) — silent.
- *   e) ADR-53: the registered v4suppression key accessed via PfbConfig (not a
+ *   e) the registered killstates key accessed via PfbConfig (not a
  *      raw config_*_path call at all) — sniff stays silent.
  *
  * Pinned by RequireConfigGatewaySniffTest::testCompliantCasesAreClean.
@@ -20,10 +20,6 @@ function pfb_gateway_compliant_foreign_key()
 {
 	// Foreign key — pfblockerngdnsblsettings/dnsbl_webpage is NOT in the registry (ADR-29
 	// §2.5: written directly by pfblockerng_dnsbl.php, read via pfb_dnsbl_webpage()).
-	// (v4suppression, the ADR-53 sibling in the IP section, IS registered — see
-	// pfb_gateway_compliant_v4suppression_via_gateway() below — and issues #2123 and #3450
-	// registered every other IP-page scalar, so this example uses a key that is still
-	// genuinely foreign.)
 	$dup = config_get_path('installedpackages/pfblockerngdnsblsettings/config/0/dnsbl_webpage');
 
 	// Foreign dynamic per-row key — not in the registered path set.
@@ -42,15 +38,15 @@ function pfb_gateway_compliant_foreign_key()
 	return [$dup, $custom, $aliases, $section, $dnsbl];
 }
 
-function pfb_gateway_compliant_v4suppression_via_gateway()
+function pfb_gateway_compliant_killstates_via_gateway()
 {
-	// ADR-53: v4suppression is registered — access via PfbConfig::read/write, never
+	// ip/killstates is registered — access via PfbConfig::read/write, never
 	// raw config_get_path/config_set_path. Neither call here is one of the sniff's
 	// gated function names, so this stays silent regardless of the key.
-	$v4 = PfbConfig::read('ip/v4suppression');
-	PfbConfig::write('ip/v4suppression', $v4);
+	$kill = PfbConfig::read('ip/killstates');
+	PfbConfig::write('ip/killstates', $kill);
 
-	return $v4;
+	return $kill;
 }
 
 function pfb_gateway_compliant_dynamic_path($key)

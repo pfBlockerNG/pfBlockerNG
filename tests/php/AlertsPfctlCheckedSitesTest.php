@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 
 /**
- * The Alerts page's IP actions run no pfctl. A suppression or a Permit entry
- * is a setting (issue #4706, #4770): adding or removing one stores the
- * customlist for the next Update. An Unlock or a Lock asks Core (issue
+ * The Alerts page's IP actions run no pfctl. An Exempt entry or a Permit entry
+ * is a setting (issue #4706, #4770): adding or removing one stores its
+ * Custom Source for the next Update. An Unlock or a Lock asks Core (issue
  * #1508), which has the Outpost change the table.
  *
  * delete_ip/delete_ipwhitelist remain top-level page code and keep their
@@ -125,7 +126,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		$pfb['dnsbl_unlock'] = "{$this->tmp}/dnsbl_unlock.txt";
 		$pfb['supptxt']    = "{$this->tmp}/pfbsuppression.txt";
 		$pfb['supptxt_v6'] = "{$this->tmp}/pfbsuppression_v6.txt";
-		$pfb['ipconfig']   = ['v4suppression' => '', 'v6suppression' => ''];
+		$pfb['ipconfig']   = [];
 		$pfb['pending_marker']       = "{$this->tmp}/pending";
 		$pfb['core_settings_failed'] = "{$this->tmp}/core_settings_failed";
 
@@ -472,99 +473,188 @@ SH
 		$this->assertSame('', (string) @file_get_contents($this->logPath));
 	}
 
-	public function testAddSuppressExactDuplicateSkipsConfigRefresh(): void
+	/** Exempt groups of $gtype: `[<group> => [<Custom Source> => <text>]]`. */
+	private static function exemptGroups(string $gtype, array $groups): void
 	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.41/32' => "198.51.100.41/32\r\n"], 'base64' => base64_encode("198.51.100.41/32\r\n")]];
-
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, $this->core());
-
-		$this->assertStringContainsString('already exists', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertSame('', (string) @file_get_contents($GLOBALS['pfb']['supptxt']));
+		$feeds = $stored = [];
+		foreach ($groups as $name => $sources) {
+			$items = [];
+			foreach ($sources as $source => $text) {
+				$id = sprintf('bbbbbbbb-bbbb-4bbb-8bbb-%012d', count($feeds));
+				$feeds[] = ['id' => $id, 'name' => $source, 'text' => base64_encode($text), 'state' => 'Enabled', 'cron' => 'Weekly'];
+				$items[] = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $id];
+			}
+			$stored[] = ['aliasname' => $name, 'action' => 'Exempt', 'item' => $items];
+		}
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $feeds);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', $stored);
 	}
 
-	public function testAddSuppressV6ExactDuplicateSkipsConfigRefresh(): void
+	/** @return array<string, mixed> what the page collects of the Exempt groups */
+	private static function exemptLists(): array
 	{
-		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::41/128' => "2001:db8::41/128\r\n"], 'base64' => base64_encode("2001:db8::41/128\r\n")]];
-
-		$result = pfb_alerts_ip_action('addsuppress', '2001:db8::41', 'pfB_Deny_v6', '', $clists, $this->core());
-
-		$this->assertSame('Host IP address 2001:db8::41 already exists in the IPv6 Suppression customlist.', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['supptxt_v6']);
+		return ['ipexempt4' => pfb_exempt_lists('ipv4'), 'ipexempt6' => pfb_exempt_lists('ipv6')];
 	}
 
-	public function testAddSuppressBroaderEntryWritesNothing(): void
+	/** @return array<string, string> the stored text of each Custom Source of $gtype */
+	private static function storedTexts(string $gtype): array
 	{
-		$line = "198.51.100.0/24\r\n";
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/24' => $line], 'base64' => base64_encode($line)]];
+		return array_map(base64_decode(...), array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'text', 'name'));
+	}
 
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, $this->core());
+	private function exempt(string $ip, string $option = '', string $descr = '', array $held = [], ?array $set = NULL): array
+	{
+		return pfb_alerts_ip_action('addexempt', $ip, str_contains($ip, ':') ? 'pfB_Deny_v6' : 'pfB_Deny_v4', $descr, self::exemptLists(), $this->core($held, $set), 0, $option);
+	}
 
-		$this->assertStringContainsString('already covered', $result['savemsg']);
+	/** @return array<string, array{string, string, string}> address, the entry that has it, as its line is */
+	public static function exemptedProvider(): array
+	{
+		return ['the address itself' => ['198.51.100.41', '198.51.100.41 # Bob'], 'as a network of one' => ['198.51.100.41', '198.51.100.41/32'],
+			'a network around it' => ['198.51.100.41', '198.51.100.0/24'], 'IPv6' => ['2001:db8::41', '2001:db8::/64'], 'a range' => ['198.51.100.41', '198.51.100.40-198.51.100.49 # Bob']];
+	}
+
+	#[DataProvider('exemptedProvider')]
+	public function testAnAddressThatIsExemptAlreadyIsNotAddedAgain(string $ip, string $line): void
+	{
+		$gtype = str_contains($ip, ':') ? 'ipv6' : 'ipv4';
+		self::exemptGroups($gtype, ['Mine' => ['Typed' => $line]]);
+		$stored = config_get_path('installedpackages');
+
+		$result = $this->exempt($ip);
+
+		$this->assertSame("The IP [ {$ip} ] is exempt already: [ {$line} ].", $result['savemsg']);
+		$this->assertTrue($result['redirect']);
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertSame([], glob("{$this->tmp}/pfbsuppression*.txt"), 'no suppression file is written (issue #4450)');
+		$this->assertSame($stored, config_get_path('installedpackages'));
+	}
+
+	/** Issue #6162: "+" makes the user's own list when it is missing, whatever other Exempt groups there are. */
+	public function testExemptMakesTheUsersListWhenItIsMissing(): void
+	{
+		foreach (['ipv4' => '192.0.2.7', 'ipv6' => '2001:db8::7'] as $gtype => $ip) {
+			$name = PFB_EXEMPT_NAMES[$gtype];
+			self::exemptGroups($gtype, ['Office' => []]);
+
+			$this->assertStringContainsString("added to the Exempt Custom Source [ {$name} ], for every group that uses it.", $this->exempt($ip, '', 'Bob')['savemsg']);
+			$this->assertSame([$name => "{$ip} # Bob\r\n"], array_map(static fn(string $t): string => rtrim($t) . "\r\n", self::storedTexts($gtype)));
+			$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[1];
+			$this->assertSame([$name, 'Exempt', 'Enabled'], [$group['aliasname'], $group['action'], $group['item'][0]['state']]);
+		}
+	}
+
+	/** A list that a user has by that name stays theirs: the new one gets a number, and "+" uses that one from then on. */
+	public function testExemptLeavesATakenNameAlone(): void
+	{
+		self::exemptGroups('ipv4', ['User_IPv4_Whitelist' => ['Theirs' => '192.0.2.1']]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config/0/action', 'Deny_Both');
+
+		$this->exempt('192.0.2.7');
+		$this->exempt('192.0.2.8');
+
+		$this->assertSame(['Theirs' => ['192.0.2.1'], 'User_IPv4_Whitelist_2' => ['192.0.2.7', '192.0.2.8']],
+			array_map(static fn(string $t): array => preg_split('/\R/', rtrim($t)), self::storedTexts('ipv4')));
+	}
+
+	/** The page asks only when several Exempt Custom Sources fit, the one that is missing included. */
+	public function testThePageAsksWhichSourceWhenSeveralFit(): void
+	{
+		$options = static fn(): array => pfb_exempt_lists('ipv4')['options'];
+		$this->assertSame([], $options(), 'none yet: the missing list');
+		self::exemptGroups('ipv4', ['Office' => []]);
+		$this->assertSame([], $options(), 'a group without a Custom Source does not compete');
+		self::exemptGroups('ipv4', ['User_IPv4_Whitelist' => ['User_IPv4_Whitelist' => '192.0.2.1']]);
+		$this->assertSame([], $options(), 'one');
+		self::exemptGroups('ipv4', ['Office' => ['Typed' => '192.0.2.1']]);
+		$this->assertSame(['Exempt_User_IPv4_Whitelist:+', 'Exempt_Office:Typed', 'Exempt_Office:+'], $options(), 'one of another group, and the missing list');
+		self::exemptGroups('ipv4', ['Office' => ['Typed' => '192.0.2.1'], 'User_IPv4_Whitelist' => ['User_IPv4_Whitelist' => '192.0.2.2']]);
+		$this->assertSame(['Exempt_Office:Typed', 'Exempt_Office:+', 'Exempt_User_IPv4_Whitelist:User_IPv4_Whitelist', 'Exempt_User_IPv4_Whitelist:+'], $options());
+	}
+
+	/** What the page keeps beside the groups does not take the name of one. */
+	#[TestWith(['default'])]
+	#[TestWith(['options'])]
+	#[TestWith(['7'])]
+	public function testAnyNameOfAnExemptGroupWorks(string $name): void
+	{
+		self::exemptGroups('ipv4', [$name => ['Typed' => '192.0.2.1']]);
+		$this->assertStringContainsString('is exempt already', $this->exempt('192.0.2.1')['savemsg']);
+		$this->assertSame(1, pfb_exempt_count());
+		$options = pfb_exempt_lists('ipv4')['options'];
+		$this->assertCount(3, $options);
+		$this->assertStringContainsString('[ Typed ]', $this->exempt('192.0.2.7', $options[1])['savemsg']);
+		$this->assertStringContainsString('[ User_IPv4_Whitelist ]', $this->exempt('192.0.2.8')['savemsg']);
+		$this->assertStringContainsString('192.0.2.7', self::storedTexts('ipv4')['Typed']);
+	}
+
+	/** @return array<string, array{string, array<string, string>}> the option, and the source that then has the address */
+	public static function exemptOptions(): array
+	{
+		return ['a source of another group' => ['Exempt_Office:Typed', 'Typed'], 'a new source' => ['Exempt_Office:+', 'Office_custom'], 'the missing list' => ['Exempt_User_IPv4_Whitelist:+', 'User_IPv4_Whitelist']];
+	}
+
+	#[DataProvider('exemptOptions')]
+	public function testExemptAddsToTheSourceThatWasSelected(string $option, string $source): void
+	{
+		self::exemptGroups('ipv4', ['Office' => ['Typed' => '192.0.2.1']]);
+
+		$this->assertStringContainsString("[ {$source} ]", $this->exempt('192.0.2.7', $option)['savemsg']);
+		$this->assertStringContainsString('192.0.2.7', self::storedTexts('ipv4')[$source] ?? '');
+	}
+
+	/** A posted source that is not there, as from an old page, or none of several: nothing is guessed. */
+	public function testExemptToASourceThatIsNotThereSavesNothing(): void
+	{
+		self::exemptGroups('ipv4', ['User_IPv4_Whitelist' => ['One' => '192.0.2.1', 'Two' => '192.0.2.2']]);
+		foreach (['', 'Exempt_Gone:Typed', 'Exempt_User_IPv4_Whitelist:Gone', '../etc'] as $option) {
+			$this->assertStringContainsString('was not added', $this->exempt('192.0.2.7', $option)['savemsg'], $option);
+			$this->assertSame(['One' => '192.0.2.1', 'Two' => '192.0.2.2'], self::storedTexts('ipv4'), $option);
+		}
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
 	}
 
 	// =====================================================================
-	// issue #2670, #1508: a suppress or a permit whitelist ends Core's
+	// issue #2670, #1508: an Exempt entry or a permit whitelist ends Core's
 	// temporary unlock of the address as exempt: its end puts nothing back
 	// =====================================================================
 
-	public function testAddSuppressEndsCoresUnlockAsExemptAndKeepsOthers(): void
+	public function testExemptEndsCoresUnlockAndKeepsOthers(): void
 	{
 		$ip = '198.51.100.40';
 		$held = [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000],
 			['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]];
 
-		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', 'note', ['ipsuppression' => ['data' => []]], $this->core($held));
+		$this->exempt($ip, '', 'note', $held);
 
-		$this->assertStringContainsString('was added to the IPv4 Suppression customlist', $result['savemsg']);
 		$this->assertSame([$held[1]], $this->sets()[0]['unlocks'] ?? NULL);
 		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testAddSuppressAlreadyExistsStillEndsCoresUnlock(): void
+	public function testExemptOfAnAddressThatIsExemptAlreadyStillEndsCoresUnlock(): void
 	{
 		$ip = '198.51.100.41';
-		$host_line = "{$ip}/32";
-		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '',
-			['ipsuppression' => ['data' => [$host_line => "{$host_line}\r\n"], 'base64' => base64_encode("{$host_line}\r\n")]],
-			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+		self::exemptGroups('ipv4', ['Mine' => ['Typed' => '198.51.100.0/24']]);
 
-		$this->assertStringContainsString('already exists', $result['savemsg']);
+		$result = $this->exempt($ip, '', '', [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]);
+
+		$this->assertStringContainsString('is exempt already', $result['savemsg']);
 		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testAddSuppressAlreadyCoveredStillEndsCoresUnlock(): void
-	{
-		$ip = '198.51.100.41';
-		$line = "198.51.100.0/24\r\n";
-		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '',
-			['ipsuppression' => ['data' => ['198.51.100.0/24' => $line], 'base64' => base64_encode($line)]],
-			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
-
-		$this->assertStringContainsString('already covered', $result['savemsg']);
-		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
-	}
-
-	public function testAddSuppressWhoseUnlockCoreDoesNotEndSaysSo(): void
+	public function testExemptWhoseUnlockCoreDoesNotEndSaysSo(): void
 	{
 		$ip = '198.51.100.40';
-		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '', ['ipsuppression' => ['data' => []]],
-			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]],
-				['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']));
+		$result = $this->exempt($ip, '', '', [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]],
+			['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']);
 
 		$this->assertStringContainsString('the Core API is not running', $result['savemsg']);
 		$this->assertStringContainsString('stays listed until it ends', $result['savemsg']);
 	}
 
-	public function testAddSuppressWhenCoreCannotGiveItsUnlocksClaimsNoUnlock(): void
+	public function testExemptWhenCoreCannotGiveItsUnlocksClaimsNoUnlock(): void
 	{
 		// review of #4702: Core could not say whether the address is unlocked, so the page claims no unlock of it
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.40', 'pfB_Deny_v4', '', ['ipsuppression' => ['data' => []]],
+		$result = pfb_alerts_ip_action('addexempt', '198.51.100.40', 'pfB_Deny_v4', '', self::exemptLists(),
 			fn (string $method): array => ['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']);
 
 		$this->assertStringNotContainsString('temporary unlock', $result['savemsg']);
@@ -617,8 +707,8 @@ SH
 		$src = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_alerts.php');
 		$this->assertNotSame('', $src, 'comment-free Alerts source must be readable');
 
-		$this->assertStringContainsString("pfb_filter(\$_POST['ip'], PFB_FILTER_IP, 'alerts addsuppress')", $src);
-		$this->assertStringContainsString("pfb_filter(\$_POST['table'], PFB_FILTER_WORD, 'alerts addsuppress')", $src);
+		$this->assertStringContainsString("pfb_filter(\$_POST['ip'], PFB_FILTER_IP, 'alerts addexempt')", $src);
+		$this->assertStringContainsString("pfb_filter(\$_POST['table'], PFB_FILTER_WORD, 'alerts addexempt')", $src);
 		$this->assertStringContainsString("pfb_filter(\$_POST['descr'], PFB_FILTER_HTML, 'alerts ip_white')", $src);
 		$this->assertStringContainsString("str_starts_with(\$table, 'NEW_')", $src);
 		$this->assertStringContainsString("pfb_alerts_ip_action('ip_white'", $src);
@@ -643,9 +733,9 @@ SH
 	}
 
 	// =====================================================================
-	// issue #4706, #4770 (owner, 2026-12-17): a suppression and a Permit entry
+	// issue #4706, #4770 (owner, 2026-12-17): an Exempt entry and a Permit entry
 	// are settings. Adding or removing one from the Alerts page stores the
-	// customlist, marks the change pending and tells Core, as every settings
+	// Custom Source, marks the change pending and tells Core, as every settings
 	// page does; the next Update applies it. The page changes no pf table and
 	// takes no feed-pass lock, so another pass holding it changes nothing.
 	// =====================================================================
@@ -672,26 +762,39 @@ SH
 		$this->assertStringContainsString('the next Update', $savemsg, 'the message must say when the change takes effect');
 	}
 
+	/** Issues #4706, #4092: only the entry that covers the address goes, and no table gets anything back before the next Update. */
 	#[DataProvider('settingsChangeProvider')]
-	public function testRemovingASuppressionStoresTheChangeForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
+	public function testRemovingAnExemptEntryStoresTheChangeForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
 	{
-		$v6 = str_contains($ip, ':');
-		$key = $v6 ? 'ipsuppression_v6' : 'ipsuppression';
-		$covering = $v6 ? '2001:db8::/64' : '198.51.100.0/28';
-		$other = $v6 ? '2001:db8:1::1/128' : '192.0.2.1/32';
-		$clists = [$key => ['data' => [$covering => "{$covering}\r\n", $other => "{$other}\r\n"]]];
+		[$gtype, $covering, $wider, $other] = str_contains($ip, ':') ? ['ipv6', '2001:db8::/64 # Lab', '2001:db8::/48', '2001:db8:1::1']
+			: ['ipv4', '198.51.100.0/28 # Lab', '198.51.100.0/24', '192.0.2.1'];
+		self::exemptGroups($gtype, ['Mine' => ['Typed' => "# Note\r\n{$wider}\r\n{$covering}\r\n"], 'User' => ['Second' => "{$covering}\r\n{$other}\r\n"]]);
+		$clists = self::exemptLists();
 		$GLOBALS['pfb_test_core_call'] = $this->core();
 		$this->assertFalse(pfb_pending_changes(), 'test setup: nothing pending before the removal');
 
-		$result = $this->maybeBusy($busy, function () use ($ip, $v6, &$clists): array {
-			return pfb_alerts_oracle_delete_ip("'{$ip}'", $v6 ? "'pfB_Deny_v6'" : "'pfB_Deny_v4'", $clists);
+		$result = $this->maybeBusy($busy, function () use ($ip, &$clists): array {
+			return pfb_alerts_oracle_delete_ip("'{$ip}'", str_contains($ip, ':') ? "'pfB_Deny_v6'" : "'pfB_Deny_v4'", $clists);
 		});
 
 		$this->assertTrue($result['pfb_found'], $result['savemsg']);
-		$this->assertSame("{$other}\n", base64_decode(PfbConfig::read($v6 ? 'ip/v6suppression' : 'ip/v4suppression')),
-			'the covering entry must leave the stored customlist, and the other entry stay');
-		$this->assertStringContainsString($covering, $result['savemsg']);
+		$this->assertSame(['Typed' => "# Note\r\n{$wider}\r\n", 'Second' => "{$other}\r\n"], self::storedTexts($gtype),
+			'the covering entry must leave each Custom Source, and the other entries stay');
+		$this->assertStringContainsString("[ {$covering} ]", $result['savemsg']);
+		$this->assertStringContainsString('Typed, Second', $result['savemsg']);
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
+	}
+
+	public function testRemovingAnAddressThatNoExemptEntryHasSaysSo(): void
+	{
+		self::exemptGroups('ipv4', ['Mine' => ['Typed' => '198.51.100.0/28']]);
+		$clists = self::exemptLists();
+
+		$result = pfb_alerts_oracle_delete_ip("'198.51.100.99'", "'pfB_Deny_v4'", $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString('was not found', $result['savemsg']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
 	}
 
 	#[DataProvider('settingsChangeProvider')]
@@ -717,16 +820,16 @@ SH
 	}
 
 	#[DataProvider('settingsChangeProvider')]
-	public function testSuppressingAnAddressStoresTheEntryForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
+	public function testExemptingAnAddressStoresTheEntryForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
 	{
-		$v6 = str_contains($ip, ':');
+		$gtype = str_contains($ip, ':') ? 'ipv6' : 'ipv4';
 		putenv("PFB_TEST_SHOW_ENTRY={$ip}");	// the live table blocks it: only the next Update may carve it out
-		$clists = [$v6 ? 'ipsuppression_v6' : 'ipsuppression' => ['data' => []]];
+		self::exemptGroups($gtype, [PFB_EXEMPT_NAMES[$gtype] => [PFB_EXEMPT_NAMES[$gtype] => "# My Notes\r\n"]]);
 
-		$result = $this->maybeBusy($busy, fn (): array => pfb_alerts_ip_action('addsuppress', $ip, $v6 ? 'pfB_Deny_v6' : 'pfB_Deny_v4', 'note', $clists, $this->core()));
+		$result = $this->maybeBusy($busy, fn (): array => $this->exempt($ip, '', 'note'));
 
 		$this->assertTrue($result['redirect']);
-		$this->assertSame($ip . ($v6 ? '/128' : '/32') . " # note\n", base64_decode(PfbConfig::read($v6 ? 'ip/v6suppression' : 'ip/v4suppression')));
+		$this->assertSame([PFB_EXEMPT_NAMES[$gtype] => "# My Notes\r\n{$ip} # note\r\n"], self::storedTexts($gtype));
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
 	}
 
@@ -775,14 +878,13 @@ SH
 	}
 
 	#[DataProvider('refusedWrites')]
-	public function testSuppressingAnAddressWhoseWriteIsRefusedSavesNothing(mixed $refused): void
+	public function testExemptingAnAddressWhoseWriteIsRefusedSavesNothing(mixed $refused): void
 	{
 		$ip = '198.51.100.46';
 		$GLOBALS['pfb_test_write_config_result'] = $refused;
 		$GLOBALS['pfb_test_config_read_calls'] = [];
 
-		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '', ['ipsuppression' => ['data' => []]],
-			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+		$result = $this->exempt($ip, '', '', [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]);
 
 		$this->assertTrue($result['redirect']);
 		$this->assertNothingSaved($result['savemsg']);
@@ -804,9 +906,10 @@ SH
 	}
 
 	#[DataProvider('refusedWrites')]
-	public function testRemovingASuppressionWhoseWriteIsRefusedSavesNothing(mixed $refused): void
+	public function testRemovingAnExemptEntryWhoseWriteIsRefusedSavesNothing(mixed $refused): void
 	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/28' => "198.51.100.0/28\r\n"]]];
+		self::exemptGroups('ipv4', ['Mine' => ['Typed' => '198.51.100.0/28']]);
+		$clists = self::exemptLists();
 		$GLOBALS['pfb_test_core_call'] = $this->core();
 		$GLOBALS['pfb_test_write_config_result'] = $refused;
 		$GLOBALS['pfb_test_config_read_calls'] = [];
@@ -896,14 +999,13 @@ SH
 	{
 		$ip = '198.51.100.75';
 		return [
-			'Suppress, entry exists'       => ['addsuppress', $ip, ['ipsuppression' => ['data' => ["{$ip}/32" => "{$ip}/32\r\n"]]]],
-			'Suppress, a range covers it'  => ['addsuppress', $ip, ['ipsuppression' => ['data' => ['198.51.100.0/24' => "198.51.100.0/24\r\n"]]]],
+			'Exempt, a range covers it'    => ['addexempt', $ip, ['ipexempt4' => ['Mine' => ['group' => 0, 'data' => ['198.51.100.0/24' => "198.51.100.0/24\r\n"]]]]],
 			'Whitelist, entry exists'      => ['ip_white', $ip, ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['group' => 0, 'data' => [$ip => "{$ip}\r\n"]]]]],
 		];
 	}
 
 	/**
-	 * Suppress or Whitelist of an address the list already holds writes nothing, so write_config() cannot refuse it: a
+	 * Exempt or Whitelist of an address the list already holds writes nothing, so write_config() cannot refuse it: a
 	 * Deny Config Write user still has Core end no temporary unlock of it.
 	 */
 	#[DataProvider('alreadyStoredActions')]

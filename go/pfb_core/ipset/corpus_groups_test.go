@@ -856,15 +856,15 @@ var passKeys = []string{"matrix", "ran", "canonical", "aggregate", "closing", "d
 func runPipeline(t *testing.T, c *corpusCase) {
 	in := c.In.(pipeIn)
 	cfg := PipelineConfig{
-		Settings: Settings{Dup: in.dup, Agg: in.agg, Rep: in.rep, DRep: in.drep, PRep: in.prep, Supp: in.supp, Max: in.dmax, DMax: in.dmax, PMax: in.pmax,
+		Settings: Settings{Dup: in.dup, Agg: in.agg, Rep: in.rep, DRep: in.drep, PRep: in.prep, Max: in.dmax, DMax: in.dmax, PMax: in.pmax,
 			CC: in.cc, CCWhite: in.ccwhite, CCBlack: in.ccblack, Geo: in.geo.lookup(), Placeholder: defaultPH},
 		Union: in.union,
 	}
-	if in.suppV4 != nil {
+	if in.supp && in.suppV4 != nil {
 		s := in.suppV4.String()
 		cfg.SuppV4 = &s
 	}
-	if in.suppV6 != nil {
+	if in.supp && in.suppV6 != nil {
 		s := in.suppV6.String()
 		cfg.SuppV6 = &s
 	}

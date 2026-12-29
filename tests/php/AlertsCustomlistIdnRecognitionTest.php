@@ -50,7 +50,7 @@ final class AlertsCustomlistIdnRecognitionTest extends TestCase
 	}
 
 	// -------------------------------------------------------------------
-	// alerts.php's 'ipsuppression'/'ipsuppression_v6'/'dnsblwhitelist'/'tld_wildcard_exclusion'
+	// alerts.php's 'dnsblwhitelist'/'tld_wildcard_exclusion'
 	// decode loop must key its map by punycode, matching every runtime decoder.
 	// -------------------------------------------------------------------
 

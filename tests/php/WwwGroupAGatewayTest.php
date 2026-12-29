@@ -280,7 +280,6 @@ final class WwwGroupAGatewayTest extends TestCase
 			'pass_order'           => 'order_0',
 			'autorule_suffix'      => 'autorule',
 			'killstates'           => '',
-			'v4suppression'        => base64_encode('192.168.1.1/32'),
 		];
 
 		// Before: section absent.

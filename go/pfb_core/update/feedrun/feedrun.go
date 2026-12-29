@@ -31,11 +31,11 @@ type Stage struct {
 	CountryDir string            // the country lists; it and the folders of the category providers are in Fetcher.Policy.LocalDirs
 	Fetcher    *feedfetch.Fetcher
 
-	Suppression bool
-	DNSBLIP     bool
-	ParseMode   feedparse.ParseMode  // the Feed Line Parsing mode (issue #4272)
-	ICANN       *feedparse.ICANNTLDs // the TLDs an Adblock feed's hostnames need; nil keeps none
-	RegexCap    bool                 // dns.regexCap: the decider serves no regex rule over 200 characters
+	ReservedFilter bool // the filter for private and reserved addresses
+	DNSBLIP        bool
+	ParseMode      feedparse.ParseMode  // the Feed Line Parsing mode (issue #4272)
+	ICANN          *feedparse.ICANNTLDs // the TLDs an Adblock feed's hostnames need; nil keeps none
+	RegexCap       bool                 // dns.regexCap: the decider serves no regex rule over 200 characters
 	// ConverterScripts: a download that is no plain text fails before its parse unless a pre-script runs (issue #5136).
 	ConverterScripts bool
 

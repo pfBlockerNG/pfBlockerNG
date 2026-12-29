@@ -161,18 +161,18 @@ func (r *run) sink() feedparse.Sink {
 }
 
 // ipConfig is how the parser reads l. The CIDR limit is a step of each group after it. A typed list keeps what the user typed, also the
-// private and reserved addresses that Suppression takes from any other.
+// private and reserved addresses that the filter takes from any other.
 func (s *Stage) ipConfig(l *feedset.List) feedparse.IPConfig {
 	read := feedparse.IPParseType(l.Format, l.Source)
 	if l.Origin != feedset.Download {
 		read = "auto"
 	}
 	return feedparse.IPConfig{VType: familySuffix(l.Kind), PFType: read, Custom: l.Origin == feedset.Typed, FloorV4: "Disabled", FloorV6: "Disabled",
-		Suppression: s.Suppression}
+		ReservedFilter: s.ReservedFilter}
 }
 
 func (s *Stage) dnsblConfig(l *feedset.List) feedparse.DNSBLConfig {
-	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, Suppression: s.Suppression, ICANN: s.ICANN}
+	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, ReservedFilter: s.ReservedFilter, ICANN: s.ICANN}
 }
 
 func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feedparse.PostScript) Result {
@@ -180,7 +180,7 @@ func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feed
 	out := &lazyFile{path: feedPath(r.files, ".parsed.ip")}
 	var parsed feedparse.IPFeed
 	var err error
-	if l.Names && cfg.Suppression {
+	if l.Names && cfg.ReservedFilter {
 		parsed, err = r.parseNames(content, cfg, out)
 	} else {
 		// The empty check reads the file after the post-script, so the parse counts no content here.
@@ -235,7 +235,7 @@ func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feed
 	return result
 }
 
-// parseNames parses a typed list that has domain names while Suppression is on: it takes the private and reserved addresses that a name
+// parseNames parses a typed list that has domain names while the filter for private and reserved addresses is on: it takes the private and reserved addresses that a name
 // resolved to, and keeps those that the user typed.
 func (r *run) parseNames(content io.Reader, cfg feedparse.IPConfig, out io.Writer) (feedparse.IPFeed, error) {
 	text, err := io.ReadAll(content)

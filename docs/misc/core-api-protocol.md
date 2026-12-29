@@ -268,7 +268,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
-| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134); for the rule of a GeoIP continent, on which Reputation never acts, it is `""` (issue #6049). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom Source, as published, holds the address: no unlock opens that list, and Suppression only its addresses that nobody typed. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
+| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134); for the rule of a GeoIP continent, on which Reputation never acts, it is `""` (issue #6049). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom Source, as published, holds the address: no unlock opens that list, and an Exempt group only one with a domain name ([Exempt groups](#exempt-groups)). It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `LookupListed` | `addresses`, `domains` (at least one, at most 1024 together); `client`, `time` (optional, for the domains) | `{"addresses": [{"address", "sets", "country", "asn", "unknown"}], "domains": [{"domain", "result", "generation"}], "client"}`: every set that holds each address, with its feeds, and what the DNSBL and the client's policies say of each domain ([LookupListed](#lookuplisted)). Nothing is resolved. Read-only (issue #4300) |
 | `SimulateTraffic` | `target`; `client`, `direction`, `time`, `qtype`, `transport`, `listener`, `resolveUpstream` (optional) | `{"input", "segments", "diagnosis", "solutions"}`: why a client does not reach a URL, a domain or an address, as far as Core decides it, and what to change ([SimulateTraffic](#simulatetraffic)). Read-only (issue #4300) |
@@ -708,7 +708,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_no_aaaa_domain` | | `must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
 | `invalid_regex` | `detail` (string) | `is refused: {detail}` |
-| `invalid_suppression_cidr` | `family` (string), `min` (number), `max` (number) | `must be a lower-case {family} CIDR with a prefix length from {min} to {max}` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_path` | | `a local file is a file:// url` |
@@ -748,6 +747,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
 | `typed_as_number` | `line` (number), `value` (string) | `line {line} is an AS number, which is an entry of its own in a group: "{value}"` |
+| `typed_exempt_size` | `line` (number), `min` (number), `max` (number), `value` (string) | `line {line} is outside the size that an Exempt group takes, a prefix length from {min} to {max}: "{value}"` |
 | `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
 | `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
 | `typed_regex` | `line` (number), `detail` (string) | `line {line} is no regular expression that DNSBL can use: {detail}` |
@@ -867,8 +867,8 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | Field | Type, default |
 |---|---|
 | `name` (key) | string `[A-Za-z0-9_]+`, IP at most 24 characters; an IP group a write adds may not be `DNSBLIP` or a GeoIP continent (`Top` `Africa` `Antarctica` `Asia` `Europe` `NAmerica` `Oceania` `SAmerica` `PS`), whose aliases pfBlockerNG builds itself (#4593); one stored under such a name still loads and saves |
-| `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`; DNSBL `Disabled` `unbound`; `Disabled` |
-| `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0`; the group's own Suppression CIDR Limit, over `suppressionCidrV4`, for its downloaded feeds. Countries, AS numbers and Custom Sources are not cut (issue #5861). Another group of the same feed has its own limit |
+| `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`, and in `feeds/ipv4` and `feeds/ipv6` alone `Exempt` ([below](#exempt-groups)); DNSBL `Disabled` `unbound`; `Disabled` |
+| `cidrLimit` (IPv4) | int 0 to 32 (0: off), `0`; the group's own CIDR limit, over `cidrLimitV4` of [`ingest`](#projection-ingest), for its downloaded feeds. Countries, AS numbers and Custom Sources are not cut (issue #5861). Another group of the same feed has its own limit |
 | `listClass` (IP, derived) | enum `none` `deny` `permit` `match` `native`, `none` |
 | `statesRemoval` (IP) | bool, `true`: States Removal, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
 | `entries` | list keyed by `ref`, `[]`: what the group is made of |
@@ -896,10 +896,31 @@ A feed that moved to another ID keeps its files, times and failures (`platform.f
 later as often as `updateFrequency` says; a name without an answer keeps the addresses it had.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
-`Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
+`Disabled` and an `Exempt` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
 (any case; `yes`, `1`, `on` with a leading space and an array are not on); else `match`, `permit` or `deny` by the action's family, and `native` for
 `Alias_Native`. A write validates the token and ignores it: no key is stored for it, and the next read derives it again from
 the stored action and inversions, so a write that changes `action` leaves the inversions alone.
+
+#### Exempt groups
+
+An IP group with the action `Exempt` (issue #6162) takes addresses out of the block lists and does nothing else. Its entries are of any kind, downloaded
+feeds included, and are downloaded, looked up and parsed as those of any other group.
+
+- **What it opens.** Every set of the class `deny` that Core builds from the IP groups and from DNSBLIP loses the networks of all Exempt groups of its family.
+  The sets of `feeds/geoip`, the addresses typed in a Custom Source without domain names, and the classes `permit`, `match` and `native` keep theirs. A
+  Custom Source with any domain name counts as looked up as a whole, so it also loses the exempt addresses that are typed beside the names. The connections of an exempt address are not ended by
+  [`killStates`](#projection-policyip) either.
+- **What Core publishes.** Nothing: an Exempt group has no `ip-set/<group>/<family>` resource, no list in a class folder and no part in an aggregate, so
+  the Outpost gets no firewall set for it and must make no alias and no rule. The group is in the settings that Core returns, and its feeds are in
+  the schedule and in the feed failures like any other. `LookupListed` names no set of the group: it gives the Deny set of a group that would hold the
+  address, with the state `exempt`, and says nothing of DNSBLIP.
+- **Size.** A network counts when its prefix length is 8 to 32 (IPv4) or 32 to 128 (IPv6). An Update skips any other. A save refuses one that is
+  typed (`typed_exempt_size`): in a text that the change brings, and in one that an Exempt group newly names. No CIDR limit applies.
+- **When it counts.** The addresses, networks and ranges typed in a Custom Source count as the settings have them, in an Update of any scope, unless
+  the source has a script. Every other list, and what a domain name resolves to, counts as an Update parsed it last.
+- `reservedFilter` of [`ingest`](#projection-ingest) switches nothing of this. While it is on, a downloaded list of an Exempt group loses its private and
+  reserved addresses, as every downloaded list does.
+- An Outpost that derives `listClass` answers `none` for the group.
 
 A feed with a `credential` (issue #4983) takes its secrets from that set. Its `url` is a template: `{field}` after the host, or in
 a header's value, stands for the value of the set's field, percent-encoded in the URL. A read shows the `url` and the headers as they
@@ -991,9 +1012,9 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 
 | Field | Type, default | config.xml / platform (PHP reader) |
 |---|---|---|
-| `suppression` | bool, `true` | ip `suppression` is `on` (`$pfb['supp']`) |
-| `suppressionCidrV4` | int 0 to 17 (0: Disabled), `0` | ip `suppression_cidr`: plain digits 1 to 17, else 0 |
-| `suppressionCidrV6` | int 0 to 64 (0: Disabled), `0` | ip `suppression_cidr_v6`: plain digits 1 to 64, else 0 |
+| `reservedFilter` | bool, `true` | ip `suppression` is `on` (`$pfb['supp']`): downloaded lists lose their private and reserved addresses, and the CIDR limits apply |
+| `cidrLimitV4` | int 0 to 17 (0: Disabled), `0` | ip `suppression_cidr`: plain digits 1 to 17, else 0 |
+| `cidrLimitV6` | int 0 to 64 (0: Disabled), `0` | ip `suppression_cidr_v6`: plain digits 1 to 64, else 0 |
 | `dnsblIp` | bool, `false` | DNSBL `action` is valid and not `Disabled` (`pfb_dnsblip_action_value()`) |
 | `dnsblParseMode` | enum `strict`, `ports`, `lenient`; `ports` | DNSBL `pfb_dnsbl_parse_mode` through `PfbDnsblParseMode` (#4272): the retired checkbox token `on` reads `lenient`; `off`, `''` and an absent key read `ports` |
 | `feedHostFilter` | bool, `true` | `pfb_feed_filter_enabled()` |
@@ -1009,9 +1030,9 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
 | `requireConverterScripts` | bool, `true` | General `pfb_require_converter_scripts` is `on`: a feed whose download is a web page, or JSON or XML Core has no reader for, fails with `converter_script_needed` unless a pre-script runs (issue #5136); a CSV list that has a shipped script fails so whatever the setting is (issue #6138); one whose pre-script is missing fails with `script_failed` first |
 
-- **Suppression limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
-  0, as a group's own `suppressionCidr` reads a value out of its range; today's PHP applies such a number as typed. A limit
-  applies only while `suppression` is on.
+- **CIDR limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
+  0, as a group's own `cidrLimit` reads a value out of its range; today's PHP applies such a number as typed. A limit
+  applies only while `reservedFilter` is on.
 - **Allowlist.** Split on whitespace and commas, base64 as General stores it, an entry that is no address or subnet dropped,
   as PHP drops it. Core's list holds an address or a CIDR with no zone and no leading zero in the prefix length, each once, so
   an entry PHP keeps and Core's list cannot hold (`fe80::1%em0`, `10.0.0.0/08`) is not listed. The list is read whether the
@@ -1029,9 +1050,12 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 - *Amendment 2026-12-25 (issue #5991): the Automatic Apply Window is removed. `applyWindow` is a retired field: a stored one is
   dropped as the settings load. Version 2 apply requests no longer hold `pendingOutsideWindow`, and `updater.json` no longer
   records `applyHeld` (issue #5486): every Update that finds work builds and applies it.*
+- *Amendment 2026-12-28 (issue #6162): `reservedFilter`, `cidrLimitV4` and `cidrLimitV6` are the new names of `suppression`, `suppressionCidrV4` and
+  `suppressionCidrV6`, and the `cidrLimit` of an IPv4 group is that of its `suppressionCidr`. A stored `ingest` field with an old name is dropped as the settings
+  load, and a stored group keeps its limit. A platform must send the new names: Core refuses the old one of a group in a save.*
 - **Retry cap.** A value the General page and the wizard never write (hand-edited config.xml: 10, `03`, 2.5, negative, a
   leading or trailing space as in `" 3"` or `"3 "`, which PHP 8 compares as 3) reads
-  as 0, no limit, as a suppression limit out of its range does; today's PHP compares such a value as typed (`-1` stops every
+  as 0, no limit, as a CIDR limit out of its range does; today's PHP compares such a value as typed (`-1` stops every
   download of the feed). A non-numeric value or an array reads as 0, which is what today's comparison makes of it. Core counts a
   feed's failed downloads of the day (a transfer that failed, not one cancelled) in the Core Updater's own state
   (`updater.json`), not from the PHP error log, and starts again when the local date changes. The widget's Clear Failed
@@ -1064,8 +1088,6 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 | `countryBlacklistAction` | enum `none` `block` `match`, `none` | Reputation `ccblack`: `block` or `match` only when stored exactly so; `none` is stored as `""` |
 | `countryWhitelist` | list keyed by `code`, `[]`; item `{code: string [A-Z][A-Z0-9]}` | Reputation `ccexclude` (CSV) |
 | `etBlock`, `etMatch` | list keyed by `category`, `[]`; item `{category: string ET_[A-Za-z0-9_]+}` | Reputation `etblock`, `etmatch` (CSV) |
-| `suppressionV4` | list keyed by `cidr`, `[]`; item `{cidr: string}` | ip `v4suppression` (base64 text area) |
-| `suppressionV6` | list keyed by `cidr`, `[]`; item `{cidr: string}` | ip `v6suppression` (base64 text area) |
 | `aggregates` (derived) | list keyed by `class`, `[]`; item `{class: string}`, `deny` `permit` `match` `native` | General `pfb_agg_types` (CSV), the Uber aggregate selection (ADR-11) as `pfb_global()` reads it (`pfb_agg_types()`): each type once, in `PFB_AGGREGATE_TYPES` order, lower-cased |
 
 - **Kill States** (issue #4931). With `killStates` on, Core ends the open connections of listed addresses after each Update that loaded sets, but for
@@ -1079,29 +1101,22 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 - **CSV lists.** The whole stored CSV must pass `PFB_FILTER_CSV` (`[a-zA-Z0-9,_-]+`), as today's PHP requires, else the list is
   empty. The tokens that match the item pattern are listed, each once (the first): a token PHP would pass on as typed (`USA`,
   `us`, `DE_rep`, `Spam`) is dropped. A write stores the list as a CSV in the given order.
-- **Suppression lists.** The entries `pfb_text_area_decode()` yields (comments cut, lower-cased) that the IP page accepts
-  (`pfb_validate_suppression_line()`) and that are a CIDR as `netip.ParsePrefix` reads it: an address, `/`, a prefix length of
-  plain digits from 8 to 32 (IPv4) or 32 to 128 (IPv6), no zone. Each is listed once. An entry PHP writes to the suppression
-  file though the page would refuse it (no mask, `10.0.0.0/08`, `0.0.0.0/0`, a zone) is not listed. A write whose entry **set**
-  differs from the read's rewrites the text: every line whose entry stays is kept with its comment, a line that holds no entry
-  (blank, comment, invalid) is kept, a line whose entry went is dropped and each new entry is appended as a line; a reorder alone
-  writes nothing. Kept lines are written back as the text-area sanitizer leaves them (control characters stripped, line ends
-  normalized), as every page save stores them.
+- *Amendment 2026-12-28 (issue #6162): the Suppression lists `suppressionV4` and `suppressionV6` are removed. A stored one is dropped as the settings load. An
+  [Exempt group](#exempt-groups) does what they did, whatever `reservedFilter` is; an Outpost that stores such lists converts them to one itself, before
+  Core reads its settings.*
 - **Uber aggregates.** Core publishes each as the fewest networks that hold the addresses of its lists, with `aggregate` on or
   off (issue #5130). `aggregates` is the Outpost's answer: a write never stores it, and the next
   read answers config.xml again (issue #4038). A token today's reader ignores (lower case, unknown, padded with a space) selects nothing. Parity
   fixture: `tests/core/fixtures/settings_aggregate_types_parity.json`, frozen by `CoreSettingsAggregateTypesParityTest`;
   `go/pfb_core/settings/aggregate_types_parity_test.go` runs Core against it.
 - **Core refuses what it reads.** A limit outside 0 to 50, an action outside its tokens, a country code or ET category outside
-  its pattern, a repeated item, and a suppression entry that is no CIDR of its family within its range, has a zone or an
-  upper-case letter. The adapter's write validation names the same fields (`policy/ip.<field>[<i>].<item field>`).
+  its pattern, and a repeated item. The adapter's write validation names the same fields (`policy/ip.<field>[<i>].<item field>`).
 - **Write.** Only the keys of the fields whose value differs from what the read gives are written, with the other
   projections in the one `write_config()`; an unchanged write is a no-op. A value the read normalizes
   (a limit of `abc` reads 0) stays until Core changes that field. All values participate in the revision.
 
 Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSettingsPolicyIpParityTest` froze it against
-the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and the
-suppression files, removed by #4450) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
+the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
 
 ### Projection `feeds/geoip`
@@ -1535,7 +1550,7 @@ A feed whose body turns out unchanged is not parsed again without `forceParse`, 
 List. With it every feed of the scope is parsed again, whatever `forceDownload` is, one that `scheduled` leaves out from its saved
 download, without a request. Only a feed that `forceDownload` downloads while its credential set lacks a value is not run, unless its parse settings changed (below).
 
-An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: Suppression,
+An `apply` parses a feed or a Blacklist category again, without asking its source, when a setting that its parse reads is not the one its list was made with: `reservedFilter`,
 a CIDR limit, the format or another one, but not `requireConverterScripts`, the ET IQRisk categories or a list script. When an Update that comes to such
 a feed downloads it and that makes no new list, as the source does not answer or the download cannot be used, the saved download is parsed with the setting in its place; a download that failed
 is still reported, and so is a saved download that cannot be parsed when the new one has no entry. A download without any entry does not replace the saved one then; the next check asks for it again. A feed that was never downloaded is downloaded, but for one past the retry cap, whose source only a
@@ -2152,20 +2167,20 @@ be those of the newer one. Once an Update has applied that the package is off, t
 |---|---|
 | `class` | `deny`, `permit`, `match`, `native`, or `crowdsec` |
 | `action`, `direction` | what pfBlockerNG's own rules do with the set: `deny`, `permit` or `match`, for new connections that go out (`egress`) or come in (`ingress`). `alias_only`: it has no rule of pfBlockerNG's, and only the administrator's rules say what it does. CrowdSec's set has neither key |
-| `state` | `held`; `unlocked`: a temporary unlock keeps the address out of it until `expires` (Unix seconds); `suppressed`: a feed lists the address and Suppression keeps it out; `unknown`, with `reason` |
+| `state` | `held`; `unlocked`: a temporary unlock keeps the address out of it until `expires` (Unix seconds); `exempt`: a feed lists the address and an [Exempt group](#exempt-groups) keeps it out; `unknown`, with `reason` |
 | `reason` | `not_applied`: the firewall has not been given the set yet, or not since the package was turned on; `unreadable`; `not_loaded`: CrowdSec's bouncer has read no decisions since it started, could not write the table last, or does not run and has not emptied its tables, so the table keeps what it had |
-| `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of a `suppressed` one, the feed's; and the address itself where the set was built without it for an unlock |
+| `entry` | the set's own row that holds the address, which Aggregation can have made wider than the feed's; of an `exempt` one, the feed's; and the address itself where the set was built without it for an unlock |
 | `feeds` | the lists that the set was made from and that have the address, each with its `entry` as the last Update published it and its `kind`: `feed`, `geoip`, `custom` (a Custom Source), `resolved` (a Custom Source of domain names: the addresses that they have) or `dnsbl` (DNSBLIP). `feed` of a continent's set is the country's list that has the address, else the continent's. De-Duplication leaves an address in one list of several |
 | `reputation` | `{"network", "feed", "entry"}`, only for a /24 that Reputation blocks as a whole: the feed that lists the address itself, or the word `Reputation` and the /24 |
 | `origin`, `scenario` | of CrowdSec's decision |
 
-`suppressed` is judged by the settings and the feeds' parsed lists of now, for the Deny groups' own sets; DNSBLIP, GeoIP and the combined sets have no such row.
+`exempt` is judged by the settings and the feeds' parsed lists of now, for the Deny groups' own sets; DNSBLIP, GeoIP and the combined sets have no such row.
 
 **A record, not a reading.** Core answers from what it had the firewall load, and reads no table. So an answer can differ from the firewall:
 
 - while an Update applies its sets, until it ends;
 - while a temporary unlock is being carried out or taken back, or that fails: the unlock's own state counts, `unlocked` until `expires` and `held` after it;
-- when an unlock ended because the address was added to Suppression or a Permit list: the address stays out of the table, and the set is `held`, until the next Update is applied;
+- when an unlock ended because the address was added to an Exempt or a Permit group: the address stays out of the table, and the set is `held`, until the next Update is applied;
 - when an address was unlocked after a newer set without it was published: the older set that the firewall still has (`pending`) says `unlocked`, and keeps the address;
 - with the package off on nftables, where the Outpost leaves its sets loaded and none is named.
 
@@ -2209,7 +2224,7 @@ Input that is no traffic is `invalid_argument`, naming the field. An address ski
  "diagnosis": [{"layer": "dns", "code": "blocked", "params": {"policy": "p.kids", "rule": "both.example"}}, {"layer": "ip", "code": "blocked"}],
  "solutions": [{"layer": "dns", "code": "allow_domain", "params": {"policy": "p.kids", "domain": "both.example"},
     "guardrails": [{"code": "ip_block_stays"}]},
-   {"layer": "ip", "code": "suppress_address", "params": {"address": "192.0.2.9"}, "guardrails": [{"code": "dns_block_stays"}]}]}
+   {"layer": "ip", "code": "exempt_address", "params": {"address": "192.0.2.9"}, "guardrails": [{"code": "dns_block_stays"}]}]}
 ```
 
 **Segments.** Those of [the DNS trace](dns-trace.md) for a domain, then:
@@ -2225,7 +2240,7 @@ Input that is no traffic is `invalid_argument`, naming the field. An address ski
 | `blocked` | `blocked` | a set that pfBlockerNG's own rules block for connections that go out holds it, or CrowdSec's. Whether those rules are in place, such as an interface chosen for them, is for the firewall's step |
 | `firewall_decides` | `unknown` | such a set and a Permit set hold it, so the order of the rules decides; or no such set does, but one for the administrator's own rules (`alias_only`), a combined set that the administrator chose included |
 | `unknown` | `unknown` | Core cannot tell what a set holds that could block the address, permit it, or be used by the administrator's own rules, and no other blocks it. A set for connections that come in, or a Match set, does not count |
-| `listed` | `pass` | sets say something of it, and none blocks a connection that goes out: a set for connections that come in, a Permit or Match set, an unlock, Suppression |
+| `listed` | `pass` | sets say something of it, and none blocks a connection that goes out: a set for connections that come in, a Permit or Match set, an unlock, an Exempt group |
 | `no_match` | `pass` | no set says anything of it |
 
 Without an address the segment is `no_address` (`skipped`), or `not_resolved` (`unknown`) when Core does not know the addresses, also after a failed resolution.
@@ -2249,9 +2264,9 @@ after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AA
 | `dns` | `end_lock` (`domain`) | end the temporary lock of this domain, which can be one above the name, at once |
 | `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `noAaaa`, `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `noAaaa` and `safeSearchDoh` have a list too, which can leave the name out instead |
 | `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |
-| `ip` | `suppress_address` (`address`) | add it to Suppression |
-| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the Custom Source `feed`, which Suppression does not open. Where Aggregation merged what was typed, `entry` can be the wider network that covers it. For a Custom Source of domain names the change is `suppress_address` |
-| `ip` | `permit_address` (`address`) | add it to a Permit group, where Suppression does not help, or not for sure: a GeoIP list, a set that is not suppressed, or Suppression is off |
+| `ip` | `exempt_address` (`address`) | add it to an Exempt group |
+| `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the Custom Source `feed`, which no Exempt group opens. Where Aggregation merged what was typed, `entry` can be the wider network that covers it. For a Custom Source of domain names the change is `exempt_address` |
+| `ip` | `permit_address` (`address`) | add it to a Permit group, where an Exempt group does not help, or not for sure: a GeoIP list, or a set that is not of the class `deny` |
 | `ip` | `end_crowdsec_decision` (`table`, `entry`, `address`) | delete CrowdSec's decision |
 
 | Guardrail | Meaning |
@@ -2263,7 +2278,7 @@ after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AA
 | `lock_stays` | a temporary lock covers the domain too, and beats the Permit until it ends (`lock` in the details of the `layers` or `cname` step) |
 | `rule_order` | a Permit rule counts only when it comes before the Deny rules |
 
-`generation` in the `answer` step and in each set that an Update made names the lists that were used; each set counts its own, and CrowdSec's sets and what Suppression keeps out have none. At most four simulations ask pfB-DNS at once, and one at a time reads the sets, in turn with `LookupListed`: another waits.
+`generation` in the `answer` step and in each set that an Update made names the lists that were used; each set counts its own, and CrowdSec's sets and what an Exempt group keeps out have none. At most four simulations ask pfB-DNS at once, and one at a time reads the sets, in turn with `LookupListed`: another waits.
 A Core started with `--dns-only` answers too, with CrowdSec's set unknown and no solution for a set whose feeds are.
 
 ### FirewallEvents
@@ -2522,7 +2537,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply, and another unlock of the address that ends
   in the request puts the address back itself into those of the tables that it covers too. Which
   unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
-  one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
+  one is still putting the same address back still punches it. An address in `exempt` (an Exempt group or a permit now
   covers it) is dropped without being put back. A Core that stops runs no further job and keeps the request for its next
   start.
 - The reply waits at most 3 s for the jobs, well within the page's own wait; past that it is `{"queued": true}` and Core
@@ -2700,7 +2715,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   requested again until it changes. The request lists what the store holds, so such an Update applies what an earlier
   one published. A narrow scope runs none of the other side's stages but one: an `ip` Update builds and publishes nothing
   of DNSBL; a `dnsbl` Update parses no IP feed and builds no continent set, but publishes DNSBLIP's sets
-  (`ip-set/DNSBLIP/*`), and only those, built from the lists its DNSBL build wrote alone: with a deny action suppressed,
+  (`ip-set/DNSBLIP/*`), and only those, built from the lists its DNSBL build wrote alone: with a deny action opened for the Exempt groups,
   but deduplicated against no IP group's or continent's list, since none of their sets is applied with them, until the
   next Update of scope `ip` or `both`. Its request lists them alone (issue #4564).
   What its apply was requested to load is recorded beside what the other applies were. The `pre` hook fires
@@ -2993,7 +3008,7 @@ published as `/24`, as pfctl reads it). A row that is no address or prefix of th
 a zone) is left out with an issue, and so is one the address guard of #1922 refuses, judged on the masked network: an
 IPv4 network whose first octet is 0, the IPv6 network `::`, and so any prefix length of 0 (issue #4038, sub-slice 9b;
 `go/pfb_core/update/apply/member.go`). The body of an `ip-aggregate`, and that of an `ip-set` while `aggregate` of
-[`policy/ip`](#projection-policyip) is on, holds the fewest networks for its addresses, also those an unlock or a suppression
+[`policy/ip`](#projection-policyip) is on, holds the fewest networks for its addresses, also those an unlock or an Exempt group
 leaves (issues #5130, #5132): no two members overlap or are the halves of one network. With it off, members of an `ip-set` may
 overlap. A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
 Core Updater publishes with the body (for an IP set, its action and direction). A change of metadata alone is a new generation,

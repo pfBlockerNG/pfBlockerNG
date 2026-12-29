@@ -56,7 +56,7 @@ func TestNoSettingsMethodShowsTheProxyPasswordOnlyThatItIsSet(t *testing.T) {
 
 func TestTheSettingsMethodsRefuseAChangeToIngestAndAnInitializeThatNamesIt(t *testing.T) {
 	h := startSettings(t)
-	wantError(t, h.post("/v1/InitializeSettings", `{"requestId":"i0","settings":{"ingest":{"suppression":false}}}`),
+	wantError(t, h.post("/v1/InitializeSettings", `{"requestId":"i0","settings":{"ingest":{"reservedFilter":false}}}`),
 		http.StatusBadRequest, codeInvalidArgument, "settings.ingest")
 	if got := h.post("/v1/GetSettings", `{}`); !bytes.Contains(got.body, []byte(`"initialized":false`)) {
 		t.Fatalf("the refused Initialize initialized the settings: %s", got.body)
@@ -65,11 +65,11 @@ func TestTheSettingsMethodsRefuseAChangeToIngestAndAnInitializeThatNamesIt(t *te
 		t.Fatalf("InitializeSettings = %d %s", got.status, got.body)
 	}
 
-	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"ingest":{"suppression":false}}}`),
+	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"ingest":{"reservedFilter":false}}}`),
 		http.StatusBadRequest, codeInvalidArgument, "changes.ingest")
-	wantError(t, h.post("/v1/ValidateSettings", `{"changes":{"ingest":{"suppression":false}}}`),
+	wantError(t, h.post("/v1/ValidateSettings", `{"changes":{"ingest":{"reservedFilter":false}}}`),
 		http.StatusBadRequest, codeInvalidArgument, "changes.ingest")
-	if got := h.post("/v1/GetSettings", `{"projectionIds":["ingest"]}`); !bytes.Contains(got.body, []byte(`"suppression":true`)) || !bytes.Contains(got.body, []byte(`"revision":1`)) {
+	if got := h.post("/v1/GetSettings", `{"projectionIds":["ingest"]}`); !bytes.Contains(got.body, []byte(`"reservedFilter":true`)) || !bytes.Contains(got.body, []byte(`"revision":1`)) {
 		t.Errorf("GetSettings after the refused changes = %s, want ingest as it was at revision 1", got.body)
 	}
 }

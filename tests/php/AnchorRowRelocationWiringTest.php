@@ -14,14 +14,6 @@ final class AnchorRowRelocationWiringTest extends TestCase
 		$this->assertSame('DNSBL_Whitelist_customlist', $layout['whitelist']);
 	}
 
-	public function testIpLayoutUsesSuppressionSectionAndNoLegacyRows(): void
-	{
-		$layout = pfb_ip_anchor_layout_render();
-
-		$this->assertSame([], $layout['legacy_rows']);
-		$this->assertSame('IPv4_Suppression_customlist', $layout['suppression']);
-	}
-
 	public function testLogLayoutRendersEndAnchorOutsideTheForm(): void
 	{
 		$layout = pfb_log_anchor_layout_render();

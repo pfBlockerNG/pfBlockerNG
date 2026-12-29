@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * IP tab round-one layout: checkbox IP Configuration,
- * Interface second, ASN and GeoIP above IPv4 Suppression, Advanced Settings collapsed,
+ * Interface second, ASN and GeoIP, Advanced Settings collapsed,
  * and delta-batch hidden in Replace mode.
  */
 final class IpTabLayoutUiTest extends TestCase
@@ -20,7 +20,7 @@ final class IpTabLayoutUiTest extends TestCase
 		return $source;
 	}
 
-	public function testSectionOrderPutsInterfaceSecondAndSuppressionWithItsToggle(): void
+	public function testSectionOrderPutsInterfaceSecond(): void
 	{
 		$source = self::source();
 		$positions = [];
@@ -29,8 +29,6 @@ final class IpTabLayoutUiTest extends TestCase
 			'ip.section.rules',
 			'ip.section.asn',
 			'ip.section.geoip',
-			'ip.suppression_list.ipv4.label',
-			'ip.suppression_list.ipv6.label',
 			'ip.section.advanced',
 		] as $title) {
 			$pos = strpos($source, "new Form_Section(pfb_text('{$title}')");
@@ -44,8 +42,6 @@ final class IpTabLayoutUiTest extends TestCase
 				'ip.section.rules',
 				'ip.section.asn',
 				'ip.section.geoip',
-				'ip.suppression_list.ipv4.label',
-				'ip.suppression_list.ipv6.label',
 				'ip.section.advanced',
 			],
 			$order

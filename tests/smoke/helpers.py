@@ -2068,34 +2068,44 @@ def set_pfb_keep(vm: SmokeVM, keep: bool, *, timeout: float = 60.0) -> None:
         raise RuntimeError(f"set_pfb_keep({keep}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
-def set_ip_suppression(
-    vm: SmokeVM,
-    *,
-    enabled: bool = False,
-    v4: list[str] | None = None,
-    v6: list[str] | None = None,
-    timeout: float = 60.0,
-) -> None:
-    """Toggle the global "Enable Suppression" checkbox + set BOTH v4/v6 customlists at
-    ``CFG_IP_SETTINGS`` (``suppression``/``v4suppression``/``v6suppression``).
+# The Custom Source of the addresses that the user exempts, and the Exempt group that has it (issue #6162).
+EXEMPT_NAMES = {"v4": "User_IPv4_Whitelist", "v6": "User_IPv6_Whitelist"}
 
-    Every suppression line needs an explicit CIDR mask (a bare host is rejected) --
-    ``f"{ip}/32"``/``f"{ip}/128"``. Always writes all three keys (never a merge), so a
-    prior test's toggle/list can never leak into this one -- same shape as
-    ``test_smoke_suppression.py``'s own module-local ``_set_suppression``.
+
+def set_exempt(vm: SmokeVM, *, v4: list[str] | None = None, v6: list[str] | None = None, timeout: float = 60.0) -> None:
+    """Make the user's Exempt group of each IP family hold exactly these lines. One without lines is removed.
+
+    ``inject()`` and ``inject_ip_lists()`` replace all groups, so call this after them.
     """
-    snippet = (
-        f"$ip = config_get_path({_php_str(CFG_IP_SETTINGS)}, array());\n"
-        f"$ip['suppression'] = {_php_str('on' if enabled else '')};\n"
-        f"$ip['v4suppression'] = {_php_str(_b64_textarea(v4 or []))};\n"
-        f"$ip['v6suppression'] = {_php_str(_b64_textarea(v6 or []))};\n"
-        f"config_set_path({_php_str(CFG_IP_SETTINGS)}, $ip);\n"
-        "write_config('pfBlockerNG smoke: IP suppression');\n"
-        "echo 'OK';"
-    )
-    result = php_eval(vm, snippet, timeout=timeout)
+    snippet = "$without = fn($path, $key, $name) => array_values(array_filter(\n"
+    snippet += "  config_get_path($path, array()), fn($row) => ($row[$key] ?? '') !== $name));\n"
+    for family, lines in (("v4", v4), ("v6", v6)):
+        name = EXEMPT_NAMES[family]
+        feeds, groups = _FEEDS_OF[family], CFG_IP_V6_GROUPS if family == "v6" else CFG_IP_V4_GROUPS
+        source = {"id": str(uuid.uuid4()), "name": name, "text": _b64_textarea(lines or []), "state": "Enabled"}
+        entry = {"kind": "feed", "state": "Enabled", "feed": source["id"]}
+        snippet += (
+            f"$feeds = $without({_php_str(feeds)}, 'name', {_php_str(name)});\n"
+            f"$groups = $without({_php_str(groups)}, 'aliasname', {_php_str(name)});\n"
+        )
+        if lines:
+            snippet += (
+                f"$feeds[] = {_php_kv_array(source)};\n"
+                f"$groups[] = array('aliasname' => {_php_str(name)}, 'action' => 'Exempt', "
+                f"'item' => array({_php_kv_array(entry)}));\n"
+            )
+        snippet += f"config_set_path({_php_str(feeds)}, $feeds);\nconfig_set_path({_php_str(groups)}, $groups);\n"
+    result = php_eval(vm, snippet + "write_config('pfBlockerNG smoke: Exempt groups');\necho 'OK';", timeout=timeout)
     if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"set_ip_suppression failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+        raise RuntimeError(f"set_exempt failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+
+
+def exempt_entries(vm: SmokeVM, family: str) -> set[str]:
+    """The entries, without comments, of the user's Exempt Custom Source of ``family``; none when it does not exist."""
+    raw = _php_read_scalar(vm, "", f"json_encode(config_get_path({_php_str(_FEEDS_OF[family])}, array()))")
+    texts = [feed["text"] for feed in json.loads(raw) or [] if feed.get("name") == EXEMPT_NAMES[family]]
+    lines = base64.b64decode(texts[0]).decode("utf-8", "replace").splitlines() if texts else []
+    return {line.split()[0] for line in lines if line.strip()}
 
 
 def set_ip_continent(

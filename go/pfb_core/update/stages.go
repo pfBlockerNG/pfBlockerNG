@@ -760,7 +760,7 @@ func (u *updater) emptiedByProvider(ids []string) {
 	u.did("country-sets", empty...)
 }
 
-// publishIP is stages 13 to 16: the IP sets (recompute, suppression, the canonical sets and the Uber unions run inside
+// publishIP is stages 13 to 16: the IP sets (recompute, the Exempt groups, the canonical sets and the Uber unions run inside
 // IPSets.Build), the closing report, and the geo-catalog. A dnsbl Update builds and publishes DNSBLIP's sets alone, from
 // the lists its DNSBL build just wrote (issue #4564).
 func (u *updater) publishIP() error {

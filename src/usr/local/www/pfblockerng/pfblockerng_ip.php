@@ -29,12 +29,6 @@ pfb_global();
 
 $pfb['iconfig'] = PfbConfig::readSection('installedpackages/pfblockerngipsettings/config/0');
 
-// issue #1875 step 2b: gate the CM6 live-highlight overlay for v4suppression/v6suppression,
-// same $pfb_syntaxhl_on idiom pfblockerng_dnsbl.php establishes at its line 38.
-$pfb_syntaxhl_on = pfb_editor_enabled();
-
-$pfb_ip_editor = pfb_ip_editor_render($pfb_syntaxhl_on);
-
 $pconfig = array();
 // issue #2123: the seven checkbox defaults below are owned by the registry (ADR-29),
 // not restated here; PfbConfig::read() applies each one when the key is absent and
@@ -63,7 +57,7 @@ $pconfig['pfb_alias_delta_batch']	= pfb_alias_delta_batch_clamp((string) PfbConf
 // Default 'on' owned by the registry (ADR-29, issue #1907); PfbConfig::read applies it
 // when absent.
 $pconfig['suppression']		= PfbConfig::read('ip/suppression');
-// issue #3413: global Suppression CIDR Limit, absent -> Disabled by the registry default.
+// issue #3413: global CIDR Limit, absent -> Disabled by the registry default.
 $pconfig['suppression_cidr']	= PfbConfig::read('ip/suppression_cidr');
 $pconfig['suppression_cidr_v6']	= PfbConfig::read('ip/suppression_cidr_v6');
 
@@ -91,10 +85,6 @@ $pconfig['fw_self_outbound']	= PfbConfig::read('ip/fw_self_outbound');
 $pconfig['pass_order']		= PfbConfig::read('ip/pass_order');
 $pconfig['autorule_suffix']	= PfbConfig::read('ip/autorule_suffix');
 $pconfig['killstates']		= PfbConfig::read('ip/killstates');
-$pconfig['v4suppression']	= pfb_b64_text(PfbConfig::read('ip/v4suppression'));
-// v6suppression may remain absent until the first post-upgrade save; the registered
-// empty default reaches the same decoder fallback as the former guarded section read.
-$pconfig['v6suppression']	= pfb_b64_text(PfbConfig::read('ip/v6suppression'));
 $pconfig['spoa_enable']		= PfbConfig::read('ip/spoa_enable');
 $pconfig['spoa_listen']		= PfbConfig::read('ip/spoa_listen');
 $pconfig['spoa_aliases']	= PfbConfig::read('ip/spoa_aliases');
@@ -166,9 +156,6 @@ if ($_POST) {
 		foreach (array('ip_placeholder', 'asn_token', 'ip2location_token', 'autorule_suffix', 'maxmind_account', 'maxmind_key', 'spoa_listen', 'spoa_aliases') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
-		foreach (array('v4suppression', 'v6suppression') as $pfb_text_area_field) {
-			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
-		}
 
 		// Validate Select field options
 		$select_options = array(	'asn_reporting'		=> 'disabled',
@@ -234,30 +221,6 @@ if ($_POST) {
 			$input_errors[] = pfb_text('ip.spoa_aliases.error');
 		}
 
-		// issue #1723: the ingestion prologue already normalized CRLF/CR to LF, so
-		// per-line validation now splits on "\n" (the pre-#1723 "\r\n" split matched
-		// a browser's raw CRLF submission; that separator no longer survives ingestion).
-		$v4suppression = explode("\n", $_POST['v4suppression']);
-		if (!empty($v4suppression)) {
-			foreach ($v4suppression as $line) {
-				$suppression_error = pfb_validate_suppression_line($line, 'ipv4');
-				if ($suppression_error !== NULL) {
-					$input_errors[] = $suppression_error;
-				}
-			}
-		}
-
-		// ADR-53: v6 sibling of the v4 validation above. explode() always returns a
-		// non-empty array, so (unlike the v4 block above) this skips the vestigial
-		// !empty() wrapper -- avoids replicating the pre-existing PHPStan
-		// empty.variable finding baselined for v4suppression at the same call shape.
-		foreach (explode("\n", $_POST['v6suppression']) as $line) {
-			$suppression_error = pfb_validate_suppression_line($line, 'ipv6');
-			if ($suppression_error !== NULL) {
-				$input_errors[] = $suppression_error;
-			}
-		}
-
 		// issue #3382: the firewall-traffic rules are applied on the Inbound interfaces. Validated
 		// before the MaxMind block below, which starts a background conversion when no error is set.
 		$pfb_fw_self_post = pfb_filter($_POST['fw_self_outbound'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
@@ -312,10 +275,7 @@ if ($_POST) {
 			$pfb['iconfig']['pass_order']		= $_POST['pass_order']						?: 'order_0';
 			$pfb['iconfig']['autorule_suffix']	= $_POST['autorule_suffix']					?: 'autorule';
 			$pfb['iconfig']['killstates']		= pfb_filter($_POST['killstates'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
-			// issue #1723: already sanitized by the ingestion prologue -- plain encode.
 			// #4454: what SPOA answers from (the lists, their aliases) is Core's spoa settings; its address the Outpost binds on the notice
-			$pfb['iconfig']['v4suppression']	= base64_encode($_POST['v4suppression'] ?? '');
-			$pfb['iconfig']['v6suppression']	= base64_encode($_POST['v6suppression'] ?? '');
 			$pfb['iconfig']['spoa_enable']		= pfb_filter($_POST['spoa_enable'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['spoa_listen']		= $pfb_spoa_listen_post;
 			$pfb['iconfig']['spoa_aliases']		= $_POST['spoa_aliases'];
@@ -438,37 +398,35 @@ $section->addInput(new Form_Checkbox(
 
 $section->addInput(new Form_Checkbox(
 	'suppression',
-	pfb_text('ip.suppression.label'),
+	pfb_text('ip.reserved_filter.label'),
 	pfb_text('common.enable'),
 	pfb_ip_suppression_enabled($pconfig['suppression'] ?? NULL),
 	'on'
 ))->setHelp($default(pfb_text('common.enabled'))
-	. pfb_text_html('ip.suppression.help') . ' '
-	. pfb_list_section_help_note([pfb_text('ip.suppression_list.ipv4.label'), pfb_text('ip.suppression_list.ipv6.label')], FALSE)
+	. pfb_text_html('ip.reserved_filter.help')
 	. '<div class="infoblock">'
-	. '<p>' . pfb_text_html('ip.suppression.help.alerts') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression.help.geoip') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression.help.deny_only') . '</p>'
+	. '<p>' . pfb_text_html('ip.reserved_filter.help.ranges') . '</p>'
+	. '<p>' . pfb_text_html('ip.reserved_filter.help.exempt') . '</p>'
 	. '</div>'
 );
 
-$group = new Form_Group(pfb_text('ip.suppression_cidr.label'));
+$group = new Form_Group(pfb_text('ip.cidr_limit.label'));
 $group->add(new Form_Select(
 	'suppression_cidr',
-	pfb_text('ip.suppression_cidr.ipv4.label'),
+	pfb_text('ip.cidr_limit.ipv4.label'),
 	$pconfig['suppression_cidr'],
 	$options_suppression_cidr
-))->setHelp(pfb_text_html('ip.suppression_cidr.default', ['value' => 8]) . '<br />'
-	. pfb_text_html('ip.suppression_cidr.ipv4.help'))
+))->setHelp(pfb_text_html('ip.cidr_limit.default', ['value' => 8]) . '<br />'
+	. pfb_text_html('ip.cidr_limit.ipv4.help'))
   ->setAttribute('style', 'width: auto');
 
 $group->add(new Form_Select(
 	'suppression_cidr_v6',
-	pfb_text('ip.suppression_cidr.ipv6.label'),
+	pfb_text('ip.cidr_limit.ipv6.label'),
 	$pconfig['suppression_cidr_v6'],
 	$options_suppression_cidr_v6
-))->setHelp(pfb_text_html('ip.suppression_cidr.default', ['value' => 32]) . '<br />'
-	. pfb_text_html('ip.suppression_cidr.ipv6.help'))
+))->setHelp(pfb_text_html('ip.cidr_limit.default', ['value' => 32]) . '<br />'
+	. pfb_text_html('ip.cidr_limit.ipv6.help'))
   ->setAttribute('style', 'width: auto');
 $section->add($group);
 
@@ -691,49 +649,6 @@ $section->addInput(new Form_Select(
 
 $form->add($section);
 
-$pfb_ip_anchor_layout = pfb_ip_anchor_layout_render();
-$section = new Form_Section(pfb_text('ip.suppression_list.ipv4.label'), $pfb_ip_anchor_layout['suppression'], COLLAPSIBLE|SEC_CLOSED);
-$suppression_text = '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.range') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.reserved') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.format') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.alerts') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.help.apply') . '</p>';
-
-$section->addInput(new Form_Textarea(
-	'v4suppression',
-	'',
-	$pconfig['v4suppression']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp($suppression_text);
-
-$form->add($section);
-
-$section = new Form_Section(pfb_text('ip.suppression_list.ipv6.label'), 'IPv6_Suppression_customlist', COLLAPSIBLE|SEC_CLOSED);
-$suppression_text_v6 = '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.range') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.reserved') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.format') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.alerts') . '</p>'
-	. '<p>' . pfb_text_html('ip.suppression_list.help.apply') . '</p>';
-
-$section->addInput(new Form_Textarea(
-	'v6suppression',
-	'',
-	$pconfig['v6suppression']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp($suppression_text_v6);
-
-$form->add($section);
-
 $section = new Form_Section(pfb_text('ip.section.advanced'), 'ip_advanced', COLLAPSIBLE|SEC_CLOSED);
 
 $section->addInput(new Form_Select(
@@ -845,7 +760,6 @@ print_callout('<p>' . pfb_text_html('common.changes_applied') . '</p>');
 print ($form);
 
 ?>
-<?=$pfb_ip_editor['asset']?>
 <script type="text/javascript">
 //<![CDATA[
 
@@ -856,7 +770,6 @@ function enable_delta_batch() {
 }
 
 events.push(function(){
-<?=$pfb_ip_editor['lists']?>
 
 	$('#pfb_alias_delta_mode').change(function() {
 		enable_delta_batch();

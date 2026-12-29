@@ -2,10 +2,13 @@ package settings
 
 import (
 	"fmt"
+	"net/netip"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+
+	"go4.org/netipx"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -30,7 +33,7 @@ func sharedFeeds(kind string) Projection {
 	name, actions, formats, kinds := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed", "category"}
 	if ip {
 		name = `^[A-Za-z0-9_]{1,24}$` // pfB_<name>_v4 within PF's 31 characters
-		actions, formats, kinds = ipActions, []string{"auto", "regex", "rsync"}, []string{"feed", "country", "asn"}
+		actions, formats, kinds = append(slices.Clone(ipActions), "Exempt"), []string{"auto", "regex", "rsync"}, []string{"feed", "country", "asn"}
 	}
 	feed := []Field{
 		{Name: "id", Type: TypeString, Default: "", Pattern: `^` + uuid + `$`},               // the catalog's for a feed of the catalog, else a random one
@@ -70,7 +73,7 @@ func sharedFeeds(kind string) Projection {
 		entry = append(entry, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
 	}
 	if kind == "ipv4" {
-		group = append(group, Field{Name: "suppressionCidr", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(32))}) // 0: Disabled
+		group = append(group, Field{Name: "cidrLimit", Was: "suppressionCidr", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(32))}) // 0: Disabled
 	}
 	group = append(group, Field{Name: "entries", Type: TypeList, Default: []any{}, Key: "ref", Items: entry, Check: checkEntry})
 	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group}
@@ -191,19 +194,52 @@ func checkSharedFeeds(values map[string]any) []FieldError {
 // maxTypedErrors is how many lines of one text a save refuses by name: a pasted file of another kind has thousands.
 const maxTypedErrors = 20
 
-// checkTypedText refuses the lines that a typed feed cannot use, in a text that the change brings. A stored one is left alone, so that a
-// line of before keeps no other setting from being saved.
+// exemptFeeds are the ids of the feeds that an Exempt group of values names.
+func exemptFeeds(values map[string]any) map[any]bool {
+	ids := map[any]bool{}
+	for _, g := range items(values, "groups") {
+		for _, e := range items(g, "entries") {
+			if g["action"] == "Exempt" && e["kind"] == "feed" {
+				ids[e["ref"]] = true
+			}
+		}
+	}
+	return ids
+}
+
+// ExemptBits are the shortest and the longest prefix length that an Exempt group of the type kind takes.
+func ExemptBits(kind string) (lowest, highest int) {
+	if kind == "ipv6" {
+		return 32, 128
+	}
+	return 8, 32
+}
+
+// exemptSize is whether each network of the line value, an address, a network or a range, is within ExemptBits.
+func exemptSize(value, kind string) bool {
+	lowest, _ := ExemptBits(kind)
+	if r, err := netipx.ParseIPRange(value); err == nil {
+		return !slices.ContainsFunc(r.Prefixes(), func(p netip.Prefix) bool { return p.Bits() < lowest })
+	}
+	p, err := netip.ParsePrefix(value)
+	return err != nil || p.Bits() >= lowest // the rest is an address
+}
+
+// checkTypedText refuses the lines that a typed feed cannot use, in a text that the change brings, and those that an Exempt group cannot take,
+// also when the feed is new in one. A stored text is left alone, so that a line of before keeps no other setting from being saved.
 func checkTypedText(before, after map[string]map[string]any) []FieldError {
 	var errs []FieldError
 	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
-		stored := map[any]map[string]any{}
+		stored, wasExempt, exempt := map[any]map[string]any{}, exemptFeeds(before["feeds/"+kind]), exemptFeeds(after["feeds/"+kind])
+		lowest, highest := ExemptBits(kind)
 		for _, f := range items(before["feeds/"+kind], "feeds") {
 			stored[f["id"]] = f
 		}
 		for i, f := range items(after["feeds/"+kind], "feeds") {
 			was, content := stored[f["id"]], contentOf(kind, f)
 			same := contentOf(kind, was) == content
-			if f["text"] == "" || same && f["text"] == was["text"] {
+			unchanged := same && f["text"] == was["text"]
+			if f["text"] == "" || unchanged && (wasExempt[f["id"]] || !exempt[f["id"]]) {
 				continue
 			}
 			held := map[string]bool{} // the patterns of before, as those of the Regex List: refusedRegexes
@@ -226,9 +262,15 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 					if content == "regex" && !held[regexPattern(l.Value)] {
 						why = typedRegexRefusal(l, after["dns"]["regexCap"] == true)
 					}
-					if why == nil {
-						continue
-					}
+				}
+				if unchanged {
+					why = nil
+				}
+				if l.Kind == customsource.Address && exempt[f["id"]] && !exemptSize(l.Value, kind) {
+					why = typedExemptSize.With(l.Number, lowest, highest, l.Value)
+				}
+				if why == nil {
+					continue
 				}
 				if refused++; refused > maxTypedErrors {
 					break

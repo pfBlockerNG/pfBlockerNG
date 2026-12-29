@@ -943,7 +943,7 @@ $section->addInput(new Form_StaticText(
 	. 'Reputation can replace those addresses with a single <code>x.x.x.0/24</code> block.</p>'
 	. '<p><span class="text-danger"><strong>Warning:</strong></span> This blocks the entire range, including addresses not originally listed, and can cause false positives.</p>'
 	. '<p>Use a broad range of blocklists covering different types of malicious activity. '
-	. 'It\'s important to review false positives: add those IPs to <strong>IPv4 Suppression</strong>, or use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>.</p>'
+	. 'It\'s important to review false positives: add those IPs to a <strong>Custom Source</strong> in an IP group with the action <strong>Exempt</strong>, or use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>.</p>'
 	. '<p>Reputation does not count the networks of GeoIP feeds, and does not replace them with a <code>/24</code>.</p>'
 	. '<p>To exclude countries, use <strong>Country Code Settings (max/dMax)</strong>. '
 	. 'Enable <strong>De-Duplication</strong> on <strong>IP</strong> before using Reputation processing.</p>'

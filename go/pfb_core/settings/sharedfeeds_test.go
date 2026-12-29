@@ -50,7 +50,7 @@ const aURL = `, "url": "https://a.example/list"`
 func TestSharedFeedsSaveAndRead(t *testing.T) {
 	st := sharedStore(t)
 	ip := fmt.Sprintf(`{"feeds": [%s, %s], "groups": [
-		{"name": "One", "action": "Deny_Both", "suppressionCidr": 24, "entries": [
+		{"name": "One", "action": "Deny_Both", "cidrLimit": 24, "entries": [
 			{"kind": "feed", "ref": %q}, {"kind": "country", "ref": "NL", "name": "NL_v4"}, {"kind": "asn", "ref": "AS64500", "name": "Example"}]},
 		{"name": "Two", "action": "Permit_Inbound", "entries": [{"kind": "feed", "ref": %q, "enabled": false}, {"kind": "feed", "ref": %q}]}]}`,
 		feedJSON(feedA, "A", aURL+`, "updateFrequency": "EveryDay", "ownTime": true, "hour": 3, "minute": 15, "bindAddress": "192.0.2.1"`),

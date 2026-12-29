@@ -217,8 +217,9 @@ if (isset($_GET) && isset($_GET['view']) || isset($_REQUEST) && isset($_REQUEST[
 // defined even when the (!$alert_summary) collection block below is skipped (empty = no lists).
 $clists = array();
 $pfb_source_notes = array();
+$pfb_exempt_choices = array();	// by IP family, each Exempt Custom Source to ask about, with its note
 
-// Collect the Custom Sources of the Permit and DNSBL groups, and the Whitelist, Suppression and Exclusion lists
+// Collect the Custom Sources of the Permit, Exempt and DNSBL groups, and the Whitelist and Exclusion lists
 if (!$alert_summary) {
 
 	foreach (array('ipwhitelist4' => 'ipv4', 'ipwhitelist6' => 'ipv6', 'dnsbl' => 'dnsbl') as $type => $gtype) {
@@ -231,26 +232,18 @@ if (!$alert_summary) {
 		}
 	}
 
-	// ADR-53: 'ipsuppression_v6' is the new v6suppression sibling of
-	// 'ipsuppression' (v4) -- same collection shape, keyed separately so the
-	// addsuppress handler below can dedup/rewrite each family's customlist
-	// independently.
-	foreach (array('ipsuppression', 'ipsuppression_v6', 'dnsblwhitelist', 'tld_wildcard_exclusion') as $key => $type) {
+	foreach (array(4, 6) as $vtype) {
+		$clists['ipexempt' . $vtype] = pfb_exempt_lists("ipv{$vtype}");
+		$pfb_exempt_choices[$vtype] = array_replace(array_fill_keys($clists['ipexempt' . $vtype]['options'], ''), pfb_custom_source_notes("ipv{$vtype}", $clists['ipexempt' . $vtype]));
+	}
+
+	foreach (array('dnsblwhitelist' => 'dnsbl/whitelist', 'tld_wildcard_exclusion' => 'dnsbl/tld_wildcard_exclusion') as $type => $field) {
 
 		if (!isset($clists[$type]) || !is_array($clists[$type])) {
 			$clists[$type] = array();
 		}
 
-		if ($key == 0) {
-			$clists[$type]['base64'] = PfbConfig::read('ip/v4suppression');
-		} elseif ($key == 1) {
-			$clists[$type]['base64'] = PfbConfig::read('ip/v6suppression');
-		} elseif ($key == 2) {
-			$clists[$type]['base64'] = PfbConfig::read('dnsbl/whitelist');
-		} elseif ($key == 3) {
-			$clists[$type]['base64'] = PfbConfig::read('dnsbl/tld_wildcard_exclusion');
-		}
-
+		$clists[$type]['base64']	= PfbConfig::read($field);
 		$clists[$type]['data']		= array();
 		if (isset($clists[$type]['base64']) && !empty($clists[$type]['base64'])) {
 			// issue #1782: $idn=TRUE -- 'whitelist'/'tld_wildcard_exclusion' are decoded with
@@ -756,23 +749,24 @@ if (isset($_POST) && !empty($_POST)) {
 		$filterfieldsarray = array();
 	}
 
-	// Add a host to the suppression customlist.
-	elseif (isset($_POST['addsuppress']) && !empty($_POST['addsuppress'])) {
-		$ip	= pfb_filter($_POST['ip'], PFB_FILTER_IP, 'alerts addsuppress');
-		$table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts addsuppress');
+	// Add a host to an Exempt Custom Source.
+	elseif (isset($_POST['addexempt']) && !empty($_POST['addexempt'])) {
+		$ip	= pfb_filter($_POST['ip'], PFB_FILTER_IP, 'alerts addexempt');
+		$table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts addexempt');
 
 		// If IP is not valid or Table not valid, exit.
 		if (empty($ip) || empty($table)) {
-			$savemsg = gettext('Cannot Suppress: IP address not valid or Table not valid');
+			$savemsg = gettext('Cannot Exempt: IP address not valid or Table not valid');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
 
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
-			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addsuppress');
+			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addexempt');
 		}
-		$result = pfb_alerts_ip_action('addsuppress', $ip, $table, $descr, $clists, 'pfb_core_call');
+		$exempt_list = is_string($_POST['exempt_list'] ?? NULL) ? $_POST['exempt_list'] : '';
+		$result = pfb_alerts_ip_action('addexempt', $ip, $table, $descr, $clists, 'pfb_core_call', 0, $exempt_list);
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($result['savemsg']));
 		exit;
 	}
@@ -1182,7 +1176,7 @@ if (isset($_POST) && !empty($_POST)) {
 		exit;
 	}
 
-	// Delete entry from customlists (IP Suppression, DNSBL Whitelist, TLD Exclusion and IPv4/6 Permit Customlists)
+	// Delete entry from customlists (DNSBL Whitelist and TLD Exclusion) and Custom Sources (Exempt and Permit)
 	elseif (isset($_POST['entry_delete']) && !empty($_POST['entry_delete'])) {
 
 		$entry = '';
@@ -1290,44 +1284,29 @@ if (isset($_POST) && !empty($_POST)) {
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
 				break;
 			case 'delete_ip':
-				// Issue #4706: a suppression is a setting. Removing one stores the
-				// customlist, and the next Update puts the entry's coverage back into
-				// the table, but for what another stored entry still suppresses; the
-				// page changes no table itself.
-				$ip	= trim($entry, "'");
-				$is_v6	= strpos($ip, ':') !== FALSE;
-				$family	= $is_v6 ? 6 : 4;
-				$type	= "IPv{$family} Suppression";
-
-				$supp_key	= $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
-				$cfg_key_path	= $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
-
-				// Longest-prefix pick: when both a '/32' and a broader entry cover
-				// the host, remove the most specific one -- deterministic, mirrors
-				// the old /32-before-/24 precedence.
-				$match = pfb_ip_suppressed_match($ip, array_keys($clists[$supp_key]['data']));
-				if ($match !== NULL) {
-					unset($clists[$supp_key]['data'][$match]);
-
-					$data = '';
-					foreach ($clists[$supp_key]['data'] as $line) {
-						$data .= "{$line}";
-					}
-					$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-					PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+				// Issues #4706, #4092: the entry leaves its Custom Sources, and the next Update works out what is blocked
+				// again; the page changes no table itself.
+				$vtype	= strpos($entry, ':') !== FALSE ? 6 : 4;
+				$type	= "IPv{$vtype} Exempt groups";
+				$lists	= $clists['ipexempt' . $vtype];
+				$match	= pfb_exempt_entry(trim($entry, "'"), $lists);
+				$changed = array();
+				foreach ($match === NULL ? array() : array_column($lists, 'group') as $group) {
+					$changed = array_merge($changed, pfb_custom_source_remove("ipv{$vtype}", $group, array($match[0])));
+				}
+				if ($changed !== array()) {
+					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$match[0]} ] from the {$type}", FALSE))) {
 						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
-						$savemsg = "[ {$match} ] was not removed from the {$type} customlist." . PFB_ALERTS_NOT_SAVED;
+						$savemsg = "[ {$match[1]} ] was not removed from the {$type}." . PFB_ALERTS_NOT_SAVED;
 						break;
 					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
-
-					$savemsg = "Removed [ {$match} ] from {$type} customlist." . PFB_ALERTS_NEXT_UPDATE;
+					$savemsg = "Removed [ {$match[1]} ] from the {$type}, Custom Source(s): " . implode(', ', $changed) . '.' . PFB_ALERTS_NEXT_UPDATE;
 				}
 				else {
 					$pfb_found = FALSE;
-					$savemsg = "IP: [ {$entry} ] was not found in {$type} customlist!";
+					$savemsg = "IP: [ {$entry} ] was not found in the {$type}!";
 				}
 				break;
 			case 'delete_ipwhitelist':
@@ -1416,7 +1395,7 @@ if (isset($_POST) && !empty($_POST)) {
 	}
 
 	// Unlock/Lock IP events -- ADR-53 parity (#1412): the icon now posts the
-	// EXACT alerted host (never a feed CIDR), same shape the Suppression "+"
+	// EXACT alerted host (never a feed CIDR), same shape the Exempt "+"
 	// already posts, so a single PFB_FILTER_IP call replaces the old v4-only,
 	// /24-/32-only split-capture regex; any CIDR-shaped or otherwise invalid
 	// $_POST['ip'] (either family) is rejected by is_ipaddr() outright.
@@ -2257,7 +2236,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 
 /**
  * `|alias…` suffix for PFBIPSUP / PFBIPWHITE ids from one family's `$clists` entry.
- * Shared by the event-table suppression icon and the Unlocked panel.
+ * Shared by the event-table Exempt icon and the Unlocked panel.
  */
 function pfb_alerts_permit_option_suffix($family): string
 {
@@ -2270,7 +2249,7 @@ function pfb_alerts_permit_option_suffix($family): string
 
 /**
  * Action icons for one Unlocked IPs/Domains panel row (Alerts tab).
- * Temporary unlock and permanent whitelist/suppression stay independent (issue #1526).
+ * Temporary unlock and permanent whitelist/exemption stay independent (issue #1526).
  *
  * Confirm-dialog titles shadow the event-table copies in convert_ip_log()
  * `$supp_ip_txt` and dnsbl_whitelist_type() `$s_txt`, shortened for the panel
@@ -2298,7 +2277,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. "IP:&emsp;[ {$h_entry} ]\n"
 			. "IP Aliasname:&emsp;[ {$h_type} ]\n\n"
 			. "Whitelisting Options:\n\n"
-			. "1) Suppress the IP.\n"
+			. "1) Exempt the IP. The next Update takes the IP out of the block lists.\n"
 			. "2) Whitelist the IP to an existing 'Permit' Alias.\n\n"
 			. "Click 'OK' to continue";
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $id_ops . $permit_option
@@ -2626,7 +2605,7 @@ function convert_dnsbl_log($mode, $fields) {
 		$dup['DNSBL'] = 0;
 	}
 
-	// Upstream blocks have no local feed entry: suppress the lock/whitelist/exclusion
+	// Upstream blocks have no local feed entry: hide the lock/whitelist/exclusion
 	// action icons (they all target a local-feed domain; they are no-op or confusing
 	// for an upstream block). The threat-lookup $alert_dom icon is kept as-is.
 	if ($isUpstream) {
@@ -2956,7 +2935,7 @@ function pfb_dnsbl_feed_group_cell(string $prev_feed, string $cur_feed, string $
  * one of the given ipwhitelist alias lists, else return NULL.
  *
  * Shared by both Alerts icon call sites that need this lookup (issue #798):
- * the Suppression-icon gate's whitelist sub-path, and the standalone IP
+ * the Exempt-icon gate's whitelist sub-path, and the standalone IP
  * Whitelist Icon fallback. The NULL return also replaces the old $pfb_found
  * flag as the caller's "not found" signal -- $pfb_found was left undefined
  * (PHP 8 E_WARNING on read) whenever $wlists was empty.
@@ -3111,7 +3090,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	$alias_new = $attribution['alias_new'];
 	$pfb_matchtitle = $attribution['pfb_matchtitle'];
 	// A drop by the CrowdSec bouncer's rule (#4164): its decisions live on the CrowdSec engine and its rules come before every
-	// pfB rule, so pfBlockerNG's suppress, unlock and whitelist actions do not apply
+	// pfB rule, so pfBlockerNG's exempt, unlock and whitelist actions do not apply
 	$crowdsec = in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE);
 	// Nor to a connection that pfB-ZTA logged (issue #5744), which no list holds either
 	$of_a_list = pfb_ip_row_of_a_list($fields);
@@ -3137,12 +3116,12 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// v4-only, /32|/24 -- ADR-53 (issue #422) narrowed this to feed ONLY the
 	// legacy whitelist-fallback quirk gate below (issue #1412 moved the
 	// Unlock/Lock icon gate onto the family/mask-agnostic condition the
-	// Suppression icon already uses, so $mask_unlock -- its only other
+	// Exempt icon already uses, so $mask_unlock -- its only other
 	// reader -- is retired).
-	$mask_suppression = FALSE;
+	$mask_v4_host = FALSE;
 
 	if ($pfb_ipv4 && ($mask == '/32' || $mask == '/24')) {
-		$mask_suppression = TRUE;
+		$mask_v4_host = TRUE;
 	}
 
 	$table = $fields[13];
@@ -3155,8 +3134,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$eval_ip = $eval_new;
 	}
 
-	// The list that holds the IP is a Custom Source: no Unlock covers its entries, and a Suppression only those that a domain name
-	// resolved to, which the row does not tell (issues #4718 and #5516).
+	// The list that holds the IP is a Custom Source: no Unlock covers its entries, and an Exempt group covers them only when the
+	// source has a domain name, which the row does not tell (issues #4718 and #5516).
 	// Core says it of a /24 of Reputation, which can be in that list while the row names another feed (issue #5134).
 	$custom_list = $attribution['custom'] ?? in_array(!empty($feed_new) ? $feed_new : $fields[15], pfb_custom_source_lists("ipv{$vtype}"), TRUE);
 
@@ -3169,7 +3148,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	$alert_ip = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_threats.php?host=' .
 			$h_host . '" title="Click for Threat source IP Lookup for [ ' . $h_host . ' ]"></a>';
 
-	// Suppression Icon -- any family, any mask (ADR-53 follow-up, issue #422).
+	// Exempt Icon -- any family, any mask (ADR-53 follow-up, issue #422).
 	// GeoIP rows stay excluded (maintainer constraint). A Custom Source row offers
 	// only to remove the IP from a list that already holds it (issue #4718).
 	$supp_ip = $unlock_ip = '&nbsp;&nbsp;&nbsp;';
@@ -3179,17 +3158,10 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 	elseif ($of_a_list && $rtype == 'Block' && !$pfb_geoip) {
 
-		$supp_key = ($vtype == 6) ? 'ipsuppression_v6' : 'ipsuppression';
-		$supp_match = NULL;
-		if (pfb_cfg_toggle_read($pfb['supp']) === PfbToggle::On) {
-			$supp_match = pfb_ip_suppressed_match($host, array_keys($clists[$supp_key]['data']));
-			if ($supp_match !== NULL) {
-				$w_line = rtrim($clists[$supp_key]['data'][$supp_match], "\x00..\x1F");
-			}
-		}
+		$exempt_entry = pfb_exempt_entry($host, $clists['ipexempt' . $vtype] ?? array());
 
-		// Host is not covered by any Suppression entry
-		if ($supp_match === NULL) {
+		// Host is not in any Exempt group
+		if ($exempt_entry === NULL) {
 
 			// Check if host is in a Permit Whitelist Alias
 			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_eval_ip);
@@ -3199,7 +3171,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 				$supp_ip = $supp_ip_wl;
 			}
 
-			// Add Suppression/Whitelist Icon
+			// Add Exempt/Whitelist Icon
 			if ($supp_ip_wl === NULL && !$custom_list) {
 				$permit_option = pfb_alerts_permit_option_suffix($clists['ipwhitelist' . $vtype] ?? NULL);
 
@@ -3211,8 +3183,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 						. pfb_hsc(!empty($feed_new) ? $feed_new : $fields[15]) . " ]\n\n"
 
 						. "Whitelisting Options:\n\n"
-						. "1) Suppress the IP. The next Update removes the IP from the table\n"
-						. "&emsp;and keeps it suppressed until it's removed from the customlist\n\n"
+						. "1) Exempt the IP. The next Update takes the IP out of the block lists,\n"
+						. "&emsp;and it stays out until you remove it from its Custom Source\n\n"
 						. "2) Whitelist the IP to an existing 'Permit' Alias, which the next Update applies. Ensure that this\n"
 						. "&emsp;Permit Alias/Rule is above the Block/Reject rules (Rule Order option)\n\n"
 						. "&emsp;If no 'Whitelist' is found, a default 'Whitelist' will be created.\n"
@@ -3225,11 +3197,11 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			}
 		}
 		else {
-			$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} address is in a IP Suppression list:\n\n"
-					. "Suppressed IP:&emsp;[ " . pfb_hsc($w_line) . " ]\n"
+			$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} address is in an Exempt group:\n\n"
+					. "Exempt IP:&emsp;[ " . pfb_hsc($exempt_entry[1]) . " ]\n"
 					. "Evaluated IP:&emsp;[ {$h_eval_ip} ]\n\n"
 
-					. "To remove this IP from the Suppression list, press 'OK'";
+					. "To remove this entry from the Exempt groups, press 'OK'";
 
 			$supp_ip = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ip|' . pfb_alerts_id_token($host)
 					. '|' . pfb_alerts_id_token($table) . '" title="' . $supp_ip_txt . '"></i>&emsp;';
@@ -3237,9 +3209,9 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// Unlock/Lock Icon -- ADR-53 parity (#1412): same eligibility as the
-	// Suppression icon above (any family, any mask -- $mask_suppression /
+	// Exempt icon above (any family, any mask -- $mask_v4_host /
 	// the retired $mask_unlock were v4-only /24|/32 restrictions), and the
-	// SAME exact-host token the Suppression "+" posts ($host), never the
+	// SAME exact-host token the Exempt "+" posts ($host), never the
 	// possibly-CIDR $eval_ip a feed match can report; $ip_unlock is keyed by
 	// that same exact host (Core holds each unlock under the posted host,
 	// issue #1508). An unlock covers every Deny table and its own (issue
@@ -3261,11 +3233,11 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		}
 	}
 
-	// IP Whitelist Icon -- rows handled by the Suppression-icon gate above
+	// IP Whitelist Icon -- rows handled by the Exempt-icon gate above
 	// (Block, non-GeoIP) never reach this branch any more; the
-	// !$mask_suppression leg preserves today's behaviour unchanged for the
+	// !$mask_v4_host leg preserves today's behaviour unchanged for the
 	// rest (Match rows, GeoIP rows, Permit-alias rows).
-	if ($of_a_list && !($rtype == 'Block' && !$pfb_geoip) && !$mask_suppression) {
+	if ($of_a_list && !($rtype == 'Block' && !$pfb_geoip) && !$mask_v4_host) {
 		if ($clists['ipwhitelist' . $vtype]) {
 
 			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_eval_ip);
@@ -3297,7 +3269,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		}
 	}
 
-	// Remove Suppression Icon for 'Not Listed' events
+	// Remove Exempt Icon for 'Not Listed' events
 	if ($eval_new == 'Not listed!') {
 		$supp_ip = '';
 	}
@@ -4245,7 +4217,8 @@ if (!$alert_summary) {
 	$form->addGlobal(new Form_Input('table', 'table', 'hidden', ''));
 	$form->addGlobal(new Form_Input('descr', 'descr', 'hidden', ''));
 	$form->addGlobal(new Form_Input('ip', 'ip', 'hidden', ''));
-	$form->addGlobal(new Form_Input('addsuppress', 'addsuppress', 'hidden', ''));
+	$form->addGlobal(new Form_Input('addexempt', 'addexempt', 'hidden', ''));
+	$form->addGlobal(new Form_Input('exempt_list', 'exempt_list', 'hidden', ''));
 	$form->addGlobal(new Form_Input('addwhitelistdom', 'addwhitelistdom', 'hidden', ''));
 	$form->addGlobal(new Form_Input('entry_delete', 'entry_delete', 'hidden', ''));
 	$form->addGlobal(new Form_Input('dnsbl_wildcard', 'dnsbl_wildcard', 'hidden', ''));
@@ -5040,40 +5013,34 @@ function dnsbl_customlist() {
 	}
 }
 
-function ip_suppression() {
-
-	var description = prompt('Please enter Suppression description');
-	$('#descr').val(description);
+function ip_exempt() {
 
 	if (ip && table) {
-		$('#addsuppress').val('true');
+		$('#addexempt').val('true');
 		$('form').submit();
 	}
 }
 
-// ADR-53: the "+" stores the reported host, and the next Update carves it out
-// of WHICHEVER table entry contains it, at any mask (issue #4770) -- the
-// /32-vs-/24 mask-choice dialog this function used to show is no longer
-// meaningful, so it goes straight to ip_suppression() once suppression is
-// confirmed enabled.
-function ip_suppression_type() {
+// The Exempt Custom Sources to choose from, by IP family, each with its note: none when only one fits.
+var exempt_choices = <?=json_encode($pfb_exempt_choices, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
 
-	// Confirm if the Suppression option is enabled
-	// issue #1887: the mirror is a PfbToggle — render its token explicitly (echoing
-	// the enum raw is a page-killing fatal: not convertible to string).
-	var is_supp = "<?=($pfb['supp'] === PfbToggle::On ? 'on' : 'off')?>";
-	if (is_supp != 'on') {
-		alert('Enable "Suppression" on "IP" to suppress this IP.');
-		return;
+function ip_exempt_list() {
+
+	var choices = exempt_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4];
+	$('#exempt_list').val('');
+	if (Object.keys(choices).length) {
+		select_whitelist('exempt', Object.keys(choices), choices);
+	} else {
+		add_description('exempt');
 	}
-
-	ip_suppression();
 }
 
 function add_description(mode) {
 
 	if (mode == 'dnsbl') {
 		title_text = 'Whitelist';
+	} else if (mode == 'exempt') {
+		title_text = 'Exempt';
 	} else {
 		title_text = 'Block';
 	}
@@ -5097,6 +5064,8 @@ function add_description(mode) {
 					dnsbl_whitelist();
 				} else if (mode == 'ip') {
 					ip_whitelist();
+				} else if (mode == 'exempt') {
+					ip_exempt();
 				} else {
 					dnsbl_customlist();
 				}
@@ -5107,6 +5076,8 @@ function add_description(mode) {
 					dnsbl_whitelist();
 				} else if (mode == 'ip') {
 					ip_whitelist();
+				} else if (mode == 'exempt') {
+					ip_exempt();
 				} else {
 					dnsbl_customlist();
 				}
@@ -5120,9 +5091,9 @@ function add_description(mode) {
 }
 
 
-function select_whitelist(mode, permit_list) {
+function select_whitelist(mode, permit_list, notes) {
 
-	var notes = <?=json_encode((object) $pfb_source_notes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
+	notes = notes || <?=json_encode((object) $pfb_source_notes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
 	var buttons = {};
 	$.each(permit_list, function(index, val) {
 		buttons[index + ') ' + val.replace(/:\+$/, '') + (notes[val] ? ' ' + notes[val] : '')] = function() {
@@ -5132,6 +5103,8 @@ function select_whitelist(mode, permit_list) {
 								}
 								if (mode == 'ip') {
 									$('#table').val(val);
+								} else if (mode == 'exempt') {
+									$('#exempt_list').val(val);
 								} else {
 									$('#dnsbl_customlist').val(val);
 								}
@@ -5144,6 +5117,9 @@ function select_whitelist(mode, permit_list) {
 	if (mode == 'ip') {
 		s_title = 'Whitelist';
 		d_title = 'Select a Permit IP alias:';
+	} else if (mode == 'exempt') {
+		s_title = 'Exempt group';
+		d_title = 'Select the Exempt group whose Custom Source receives this IP:';
 	} else {
 		s_title = 'DNSBL group';
 		d_title = 'Select the DNSBL group whose Custom Source receives this domain:';
@@ -5328,7 +5304,7 @@ events.push(function() {
 			if (permit_list) {
 
 				$('<div></Div>').appendTo('body')
-				.html('<div><h6>Do you want to Suppress or Add to a Permit Whitelist Alias?</h6></div>')
+				.html('<div><h6>Do you want to Exempt the IP or Add it to a Permit Whitelist Alias?</h6></div>')
 				.dialog({
 					modal: true,
 					autoOpen: true,
@@ -5338,9 +5314,9 @@ events.push(function() {
 					title: 'Whitelist Description:',
 					position: { my: 'top', at: 'top' },
 					buttons: {
-						'1) Suppress': function () {
+						'1) Exempt': function () {
 								$(this).dialog('close');
-								ip_suppression_type();
+								ip_exempt_list();
 						},
 						'2) Whitelist': function () {
 								$(this).dialog('close');
@@ -5354,7 +5330,7 @@ events.push(function() {
 				$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 			}
 			else {
-				ip_suppression_type();
+				ip_exempt_list();
 			}
 		}
 	});

@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3413 -- one global Suppression CIDR Limit (IP tab) for every IP list and for DNSBLIP: pfb_global() publishes
+ * Issue #3413 -- one global CIDR Limit (IP tab) for every IP list and for DNSBLIP: pfb_global() publishes
  * the stored IPv4 and IPv6 limits, Disabled when absent.
  */
 #[CoversFunction('pfb_global')]

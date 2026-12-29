@@ -52,7 +52,7 @@ final class IpArrayFieldIngressGuardTest extends TestCase
 		)) {
 			throw new RuntimeException('test bootstrap: ip.php ingress guard + sanitize executable region not found');
 		}
-		if (strpos($m[1], 'pfb_sanitize_text_area') === FALSE) {
+		if (strpos($m[1], 'pfb_sanitize_text(') === FALSE) {
 			throw new RuntimeException('test bootstrap: IP sanitize executable region is incomplete');
 		}
 		eval(
