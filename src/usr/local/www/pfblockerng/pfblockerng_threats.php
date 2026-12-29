@@ -21,61 +21,64 @@
  */
 
 require('guiconfig.inc');
+require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 $shortcut_section = 'pfblockerng';
 include('head.inc');
 
-$title = $host = $domain = $port = '';
+$title = $heading = $host = $domain = $port = '';
 if (isset($_REQUEST)) {
 	if (isset($_REQUEST['host'])) {
 		if (!is_ipaddr($_REQUEST['host'])) {
-			print_info_box("Invalid IP Address, cannot proceed!");
+			print_info_box(pfb_text_html('threats.error.ip'));
 			exit;
 		}
-		$title	= 'Source IP';
+		$title	= pfb_text('threats.title.ip');
+		$heading = pfb_text_html('threats.heading.ip');
 		$host	= htmlspecialchars($_REQUEST['host']);
 	}
 	elseif (isset($_REQUEST['domain'])) {
 		if (!filter_var($_REQUEST['domain'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
-			print_info_box("Invalid Domain name, cannot proceed!");
+			print_info_box(pfb_text_html('threats.error.domain'));
 			exit;
 		}
-		$title	= 'Domain';
+		$title	= pfb_text('threats.title.domain');
+		$heading = pfb_text_html('threats.heading.domain');
 		$domain	= htmlspecialchars($_REQUEST['domain']);
 	}
 	elseif (isset($_REQUEST['port'])) {
 		if (!is_port($_REQUEST['port'])) {
-			print_info_box("Invalid Port cannot proceed!");
+			print_info_box(pfb_text_html('threats.error.port'));
 			exit;
 		}
-		$title	= 'Port';
+		$title	= pfb_text('threats.title.port');
+		$heading = pfb_text_html('threats.heading.port');
 		$port	= htmlspecialchars($_REQUEST['port']);
 	}
 	else {
-		print_info_box("No Requests found, cannot proceed!");
+		print_info_box(pfb_text_html('threats.error.none'));
 		exit;
 	}
 }
 else {
-	print_info_box("No Requests found, cannot proceed!");
+	print_info_box(pfb_text_html('threats.error.none'));
 	exit;
 }
 
 if (empty($host) && empty($domain) && empty($port)) {
-	print_info_box("No Requests found, cannot proceed!");
+	print_info_box(pfb_text_html('threats.error.none'));
 	exit;
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', gettext('Alerts'), gettext("Threat {$title} Lookup"));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('threats.title.alerts'), $title);
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php', '@self');
 ?>
 
 <div class="panel panel-default">
 	<div class="panel-heading">
-		<h4 class="panel-title"><?=gettext("Threat {$title}:&emsp;" . $host . $domain . $port); ?></h4>
+		<h4 class="panel-title"><?=$heading . "&emsp;{$host}{$domain}{$port}"?></h4>
 	</div>
 	<div>
-		<p class="text-center"><br /><strong>Note:</strong> These links open third-party lookup services, and most send the
-			selected IP, domain or port to that service.</p>
+		<p class="text-center"><br /><?=pfb_text_html('threats.note')?></p>
 	</div>
 	<div>
 		<table class="table table-striped table-hover table-compact">
@@ -89,367 +92,367 @@ $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblo
 				<?php if (isset($_REQUEST['host'])): ?>
 				<!-- IP threat source links -->
 				<tr>
-					<td><span style="color: blue;">Threat Lookups</span><i class="fa-solid fa-globe pull-right"></i></td>
+					<td><span style="color: blue;"><?=pfb_text_html('threats.group.ip')?></span><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://www.ipvoid.com/scan/<?=$host;?>/">
-						<?=gettext("IPVOID");?></a></td>
+						<?=pfb_text_html('threats.link.ipvoid')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://dnslytics.com/ip/<?=$host;?>/">
-						<?=gettext("DNSlytics");?></a></td>
+						<?=pfb_text_html('threats.link.dnslytics')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>	
 					<td><a target="_blank" rel="noopener noreferrer" href="http://www.ip-tracker.org/locator/ip-lookup.php?ip=<?=$host;?>">
-						<?=gettext("IP Tracker");?></a></td>
+						<?=pfb_text_html('threats.link.ip_tracker')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.fortiguard.com/webfilter?q=<?=$host;?>&version=8">
-						<?=gettext("FortiGuard");?></a></td>
+						<?=pfb_text_html('threats.link.fortiguard')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.projecthoneypot.org/ip_<?=$host;?>">
-						<?=gettext("Project HoneyPot");?></a></td>
+						<?=pfb_text_html('threats.link.project_honeypot')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.virustotal.com/en/ip-address/<?=$host;?>/information">
-						<?=gettext("VirusTotal Info");?></a></td>
+						<?=pfb_text_html('threats.link.virustotal_info')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.trustedsource.org/en/feedback/url">
-						<?=gettext("Trusted Score (McAfee)");?></a></td>
+						<?=pfb_text_html('threats.link.trusted_score_mcafee')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://opentip.kaspersky.com/<?=$host;?>/">
-						<?=gettext("Kaspersky Threat Intelligence");?></a></td>
+						<?=pfb_text_html('threats.link.kaspersky_threat_intelligence')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://sitecheck.sucuri.net/results/<?=$host;?>">
-						<?=gettext("Sucuri SiteCheck");?></a></td>
+						<?=pfb_text_html('threats.link.sucuri_sitecheck')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://isc.sans.edu/ipinfo.html?ip=<?=$host;?>">
-						<?=gettext("Internet Storm Center");?></a></td>
+						<?=pfb_text_html('threats.link.internet_storm_center')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://isc.sans.edu/api/ip/<?=$host;?>">
-						<?=gettext("Internet Storm Center API summary");?></a></td>
+						<?=pfb_text_html('threats.link.internet_storm_center_api_summary')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.mywot.com/en/scorecard/<?=$host;?>">
-						<?=gettext("Web of Trust (WOT) Scorecard");?></a></td>
+						<?=pfb_text_html('threats.link.web_of_trust_wot_scorecard')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://quttera.com/sitescan/<?=$host;?>">
-						<?=gettext("Quttera");?></a></td>
+						<?=pfb_text_html('threats.link.quttera')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.iblocklist.com/search.php?string=<?=$host;?>">
-						<?=gettext("I-Block List");?></a></td>
+						<?=pfb_text_html('threats.link.i_block_list')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.threatminer.org/host.php?q=<?=$host;?>">
-						<?=gettext("ThreatMiner");?></a></td>
+						<?=pfb_text_html('threats.link.threatminer')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.threatcrowd.org/ip.php?ip=<?=$host;?>">
-						<?=gettext("Threat Crowd");?></a></td>
+						<?=pfb_text_html('threats.link.threat_crowd')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.shodan.io/search?query=<?=$host;?>">
-						<?=gettext("Shodan");?></a></td>
+						<?=pfb_text_html('threats.link.shodan')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://viewdns.info/reverseip/?host=<?=$host;?>&t=1">
-						<?=gettext("ViewDNS.info Reverse IP Lookup");?></a></td>
+						<?=pfb_text_html('threats.link.viewdns_info_reverse_ip_lookup')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://support.proofpoint.com/rbl-lookup.cgi?ip=<?=$host;?>">
-						<?=gettext("Proofpoint Dynamic Reputation - IP Lookup");?></a></td>
+						<?=pfb_text_html('threats.link.proofpoint_dynamic_reputation_ip_lookup')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://www.reputationauthority.org/lookup.php?ip=<?=$host;?>">
-						<?=gettext("WatchGuard - Reputation Authority");?></a></td>
+						<?=pfb_text_html('threats.link.watchguard_reputation_authority')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.robtex.com/ip-lookup/<?=$host;?>">
-						<?=gettext("Robtex: IP Blacklists");?></a></td>
+						<?=pfb_text_html('threats.link.robtex_ip_blacklists')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.talosintelligence.com/reputation_center/lookup?search=<?=$host;?>">
-						<?=gettext("Talos Threat Intelligence");?></a></td>
+						<?=pfb_text_html('threats.link.talos_threat_intelligence')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://censys.io/ipv4/<?=$host;?>">
-						<?=gettext("Censys search engine");?></a></td>
+						<?=pfb_text_html('threats.link.censys_search_engine')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://securitytrails.com/list/ip/<?=$host;?>?page=1">
-						<?=gettext("SecurityTrails");?></a></td>
+						<?=pfb_text_html('threats.link.securitytrails')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://pulsedive.com/indicator/?ioc=<?=base64_encode($host);?>">
-						<?=gettext("PulseDive");?></a></td>
+						<?=pfb_text_html('threats.link.pulsedive')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.abuseipdb.com/check/<?=$host;?>">
-						<?=gettext("AbuseIPDB");?></a></td>
+						<?=pfb_text_html('threats.link.abuseipdb')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://bgp.he.net/ip/<?=$host;?>">
-						<?=gettext("Hurricane Electric BGP Toolkit");?></a></td>
+						<?=pfb_text_html('threats.link.hurricane_electric_bgp_toolkit')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://myip.ms/info/whois/<?=$host;?>">
-						<?=gettext("MYIP.MS");?></a></td>
+						<?=pfb_text_html('threats.link.myip_ms')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://viz.greynoise.io/query/?gnql=ip%3A<?=$host;?>">
-						<?=gettext("Grey Noise");?></a></td>
+						<?=pfb_text_html('threats.link.grey_noise')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://api.mnemonic.no/pdns/v3/<?=$host;?>">
-						<?=gettext("mnemonic passiveDNS API");?></a></td>
+						<?=pfb_text_html('threats.link.mnemonic_passivedns_api')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://api.stopforumspam.org/api?ip=<?=$host;?>">
-						<?=gettext("Stop Forum Spam");?></a></td>
+						<?=pfb_text_html('threats.link.stop_forum_spam')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://onyphe.io/search/?query=<?=$host;?>">
-						<?=gettext("ONYPHE");?></a></td>
+						<?=pfb_text_html('threats.link.onyphe')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://rbluri.interserver.net/ip.php?ip=<?=$host;?>">
-						<?=gettext("InterServer.net");?></a></td>
+						<?=pfb_text_html('threats.link.interserver_net')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://spyse.com/target/ip/<?=$host;?>">
-						<?=gettext("SpySe.com");?></a></td>
+						<?=pfb_text_html('threats.link.spyse_com')?></a></td>
 				</tr>
 
 				<br />
 
 				<!-- Mail Server threat source links -->
 				<tr>
-					<td><span style="color: blue;">Mail Server Lookups</span><i class="fa-solid fa-envelope pull-right"></i></td>
+					<td><span style="color: blue;"><?=pfb_text_html('threats.group.mail')?></span><i class="fa-solid fa-envelope pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://senderscore.org/lookup.php?lookup=<?=$host;?>&ipLookup=Go">
-						<?=gettext("SenderScore");?></a></td>
+						<?=pfb_text_html('threats.link.senderscore')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-envelope pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.spamhaus.org/query/bl?ip=<?=$host;?>">
-						<?=gettext("Spamhaus Blocklist");?></a></td>
+						<?=pfb_text_html('threats.link.spamhaus_blocklist')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-envelope pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.spamcop.net/w3m?action=checkblock&ip=<?=$host;?>">
-						<?=gettext("SPAMcop Blocklist");?></a></td>
+						<?=pfb_text_html('threats.link.spamcop_blocklist')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-envelope pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://multirbl.valli.org/lookup/<?=$host;?>.html">
-						<?=gettext("multirbl RBL Lookup");?></a></td>
+						<?=pfb_text_html('threats.link.multirbl_rbl_lookup')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-envelope pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://mxtoolbox.com/SuperTool.aspx?action=blacklist%3a<?=$host;?>&run=toolpage">
-						<?=gettext("MXToolbox");?></a></td>
+						<?=pfb_text_html('threats.link.mxtoolbox')?></a></td>
 				</tr>
 
 				<?php elseif ($_REQUEST['domain']): ?>
 
 				<!-- Domain threat source links -->
 				<tr>
-					<td>Domain Lookups<i class="fa-solid fa-globe pull-right"></i></td>
+					<td><?=pfb_text_html('threats.group.domain')?><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.talosintelligence.com/reputation_center/lookup?search=<?=$domain;?>">
-						<?=gettext("Talos Threat Intelligence");?></a></td>
+						<?=pfb_text_html('threats.link.talos_threat_intelligence')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://safeweb.norton.com/report/show?url=<?=$domain;?>">
-						<?=gettext("Norton Safe Web");?></a></td>
+						<?=pfb_text_html('threats.link.norton_safe_web')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://opentip.kaspersky.com/<?=$domain;?>/">
-						<?=gettext("Kaspersky Threat Intelligence");?></a></td>
+						<?=pfb_text_html('threats.link.kaspersky_threat_intelligence')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.herdprotect.com/domain-<?=$domain;?>.aspx">
-						<?=gettext("HerdProtect");?></a></td>
+						<?=pfb_text_html('threats.link.herdprotect')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://sitecheck.sucuri.net/results/<?=$domain;?>">
-						<?=gettext("Sucuri");?></a></td>
+						<?=pfb_text_html('threats.link.sucuri')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://dnslytics.com/domain/<?=$domain;?>">
-						<?=gettext("DNSlytics");?></a></td>
+						<?=pfb_text_html('threats.link.dnslytics')?></a></td>
 				</tr>
 				<tr>
                                         <td><i class="fa-solid fa-globe pull-right"></i></td>
                                         <td><a target="_blank" rel="noopener noreferrer" href="https://transparencyreport.google.com/safe-browsing/search?url=<?=$domain;?>">
-                                                <?=gettext("Google SafeBrowsing");?></a></td>
+                                                <?=pfb_text_html('threats.link.google_safebrowsing')?></a></td>
                                 </tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://yandex.com/safety/?url=<?=$domain;?>">
-						<?=gettext("Yandex Safe Browsing");?></a></td>
+						<?=pfb_text_html('threats.link.yandex_safe_browsing')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://toolbar.netcraft.com/site_report?url=<?=$domain;?>">
-						<?=gettext("Netcraft Site Report");?></a></td>
+						<?=pfb_text_html('threats.link.netcraft_site_report')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.threatminer.org/domain.php?q=<?=$domain;?>">
-						<?=gettext("ThreatMiner");?></a></td>
+						<?=pfb_text_html('threats.link.threatminer')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.trustedsource.org/en/feedback/url">
-						<?=gettext("Trusted Score (McAfee)");?></a></td>
+						<?=pfb_text_html('threats.link.trusted_score_mcafee')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.threatcrowd.org/domain.php?domain=<?=$domain;?>">
-						<?=gettext("Threat Crowd");?></a></td>
+						<?=pfb_text_html('threats.link.threat_crowd')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://api.mnemonic.no/pdns/v3/<?=$domain;?>">
-						<?=gettext("mnemonic passiveDNS API");?></a></td>
+						<?=pfb_text_html('threats.link.mnemonic_passivedns_api')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://urlscan.io/domain/<?=$domain;?>">
-						<?=gettext("URL Scan");?></a></td>
+						<?=pfb_text_html('threats.link.url_scan')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.virustotal.com/en/domain/<?=$domain;?>/information/">
-						<?=gettext("VirusTotal");?></a></td>
+						<?=pfb_text_html('threats.link.virustotal')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://otx.alienvault.com/browse/pulses/?q=<?=$domain;?>&sort=-modified">
-						<?=gettext("OTX Alienvault");?></a></td>
+						<?=pfb_text_html('threats.link.otx_alienvault')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://viewdns.info/reverseip/?host=<?=$domain;?>&t=1">
-						<?=gettext("ViewDNS.info Reverse Domain Lookup");?></a></td>
+						<?=pfb_text_html('threats.link.viewdns_info_reverse_domain_lookup')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://viewdns.info/iphistory/?domain=<?=$domain;?>">
-						<?=gettext("ViewDNS.info Domain IP History Lookup");?></a></td>
+						<?=pfb_text_html('threats.link.viewdns_info_domain_ip_history_lookup')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://www.reputationauthority.org/domain_lookup.php?ip=<?=$domain;?>">
-						<?=gettext("WatchGuard - Reputation Authority");?></a></td>
+						<?=pfb_text_html('threats.link.watchguard_reputation_authority')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.robtex.com/dns-lookup/<?=$domain;?>">
-						<?=gettext("Robtex: Summary");?></a></td>
+						<?=pfb_text_html('threats.link.robtex_summary')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://pgl.yoyo.org/adservers/details.php?hostname=<?=$domain;?>">
-						<?=gettext("Yoyo Domain Lookup");?></a></td>
+						<?=pfb_text_html('threats.link.yoyo_domain_lookup')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://censys.io/domain?q=<?=$domain;?>">
-						<?=gettext("Censys search engine");?></a></td>
+						<?=pfb_text_html('threats.link.censys_search_engine')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://securitytrails.com/domain/<?=$domain;?>/dns">
-						<?=gettext("SecurityTrails");?></a></td>
+						<?=pfb_text_html('threats.link.securitytrails')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.google.ca/search?q=site%3A<?=$domain;?>">
-						<?=gettext("Google Site: Search");?></a></td>
+						<?=pfb_text_html('threats.link.google_site_search')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://pulsedive.com/indicator/?ioc=<?=base64_encode($domain);?>">
-						<?=gettext("PulseDive");?></a></td>
+						<?=pfb_text_html('threats.link.pulsedive')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.abuseipdb.com/check/<?=$domain;?>">
-						<?=gettext("AbuseIPDB");?></a></td>
+						<?=pfb_text_html('threats.link.abuseipdb')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.fortiguard.com/webfilter?q=<?=$domain;?>&version=8">
-						<?=gettext("FortiGuard");?></a></td>
+						<?=pfb_text_html('threats.link.fortiguard')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.shodan.io/search?query=<?=$domain;?>">
-						<?=gettext("Shodan");?></a></td>
+						<?=pfb_text_html('threats.link.shodan')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://viz.greynoise.io/query/?gnql=<?=$domain;?>">
-						<?=gettext("Grey Noise");?></a></td>
+						<?=pfb_text_html('threats.link.grey_noise')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://onyphe.io/search/?query=<?=$domain;?>">
-						<?=gettext("ONYPHE");?></a></td>
+						<?=pfb_text_html('threats.link.onyphe')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="http://rbluri.interserver.net/domain.php?domain=<?=$domain;?>">
-						<?=gettext("InterServer.net");?></a></td>
+						<?=pfb_text_html('threats.link.interserver_net')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://spyse.com/target/domain/<?=$domain;?>">
-						<?=gettext("SpySe.com");?></a></td>
+						<?=pfb_text_html('threats.link.spyse_com')?></a></td>
 				</tr>
 
 			<?php else: ?>
@@ -458,17 +461,17 @@ $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblo
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://isc.sans.edu/port.html?port=<?=$port;?>">
-						<?=gettext("ISC - Internet Storm Center");?></a></td>
+						<?=pfb_text_html('threats.link.isc_internet_storm_center')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://www.speedguide.net/port.php?port=<?=$port;?>">
-						<?=gettext("Speed Guide - Port database");?></a></td>
+						<?=pfb_text_html('threats.link.speed_guide_port_database')?></a></td>
 				</tr>
 				<tr>
 					<td><i class="fa-solid fa-globe pull-right"></i></td>
 					<td><a target="_blank" rel="noopener noreferrer" href="https://en.wikipedia.org/wiki/List_of_TCP_and_UDP_port_numbers">
-						<?=gettext("Wikipedia List of TCP/UDP Ports");?></a></td>
+						<?=pfb_text_html('threats.link.wikipedia_list_of_tcp_udp_ports')?></a></td>
 				</tr>
 
 			<?php endif; ?>

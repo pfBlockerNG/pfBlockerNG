@@ -71,14 +71,14 @@ function getlogs($logdir, $log_extentions = array('log')) {
 		clear	=>	Add clear button (TRUE/FALSE)
 		download=>	Add download button (TRUE/FALSE)	*/
 
-$pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
+$pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> pfb_text('logs.type.package'),
 						'logdir'	=> "{$pfb['logdir']}/",
 						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'wizard.log'),
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
 			// issue #4450: the logs Core writes, in its own folder (its 'corelogs' type, go/pfb_core/logs_api.go), read through Core
-			'corelogs'	=> array('name'		=> 'Core Log Files',
+			'corelogs'	=> array('name'		=> pfb_text('logs.type.core'),
 						'core'		=> 'corelogs',
 						'logdir'	=> "{$pfb['corelogdir']}/",
 						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
@@ -87,14 +87,14 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
-			'masterfiles'	=> array('name'		=> 'Masterfiles',
+			'masterfiles'	=> array('name'		=> pfb_text('logs.type.masterfiles'),
 						'core'		=> 'masterfiles',
 						'logdir'	=> "{$pfb['dbdir']}/",
 						'logs'		=> array('masterfile', 'mastercat'),
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'originallogs'	=> array('name'		=> 'Original IP Files',
+			'originallogs'	=> array('name'		=> pfb_text('logs.type.original_ip'),
 						'core'		=> 'originallogs',
 						'ext'		=> array('orig', 'raw'),
 						'logdir'	=> "{$pfb['origdir']}/",
@@ -102,14 +102,14 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> TRUE
 						),
 			// #3977: the Core Updater keeps each DNSBL feed's download beside its build, in the DNSBL feed folder
-			'origdnslogs'	=> array('name'		=> 'Original DNSBL Files',
+			'origdnslogs'	=> array('name'		=> pfb_text('logs.type.original_dnsbl'),
 						'core'		=> 'origdnslogs',
 						'ext'		=> array('orig', 'raw'),
 						'logdir'	=> "{$pfb['dnsdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),	
-			'denylogs'	=> array('name'		=> 'Deny Files',
+			'denylogs'	=> array('name'		=> pfb_text('logs.type.deny'),
 						'core'		=> 'denylogs',
 						'ext'		=> 'txt',
 						'txt'		=> 'deny',
@@ -117,7 +117,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
-			'dnsbl'		=> array('name'		=> 'DNSBL Files',
+			'dnsbl'		=> array('name'		=> pfb_text('logs.type.dnsbl'),
 						'core'		=> 'dnsbl',
 						'ext'		=> array('txt', 'ip'),
 						'txt'		=> 'dnsbl',
@@ -125,7 +125,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
-			'permitlogs'	=> array('name'		=> 'Permit Files',
+			'permitlogs'	=> array('name'		=> pfb_text('logs.type.permit'),
 						'core'		=> 'permitlogs',
 						'ext'		=> 'txt',
 						'txt'		=> 'permit',
@@ -133,7 +133,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
-			'matchlogs'	=> array('name'		=> 'Match Files',
+			'matchlogs'	=> array('name'		=> pfb_text('logs.type.match'),
 						'core'		=> 'matchlogs',
 						'ext'		=> 'txt',
 						'txt'		=> 'match',
@@ -142,61 +142,61 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> TRUE
 						),
 			// issue #1250: machine-generated match artifacts, relocated off matchdir.
-			'matchgenlogs'	=> array('name'		=> 'Match Generated Files',
+			'matchgenlogs'	=> array('name'		=> pfb_text('logs.type.match_generated'),
 						'core'		=> 'matchgenlogs',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['matchgendir']}/",
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
-			'nativelogs'	=> array('name'		=> 'Native Files',
+			'nativelogs'	=> array('name'		=> pfb_text('logs.type.native'),
 						'core'		=> 'nativelogs',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['nativedir']}/",
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
-			'aliaslogs'	=> array('name'		=> 'Alias Files',
+			'aliaslogs'	=> array('name'		=> pfb_text('logs.type.alias'),
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['aliasdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'etiprep'	=> array('name'		=> 'Proofpoint/ET IPRep Files',
+			'etiprep'	=> array('name'		=> pfb_text('logs.type.et_iprep'),
 						'core'		=> 'etiprep',
 						'ext'		=> '*',
 						'logdir'	=> "{$pfb['etdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'GeoIP'		=> array('name'		=> 'GeoIP Files',
+			'GeoIP'		=> array('name'		=> pfb_text('logs.type.geoip'),
 						'core'		=> 'GeoIP',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['ccdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'python'	=> array('name'		=> 'DNSBL mode',
+			'python'	=> array('name'		=> pfb_text('logs.type.dnsbl_mode'),
 						'ext'		=> array('pfb_py*.txt'),
 						'logdir'	=> "{$pfb['dnsbldir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'dnsbl_psl'	=> array('name'		=> 'DNSBL Public Suffix List',
+			'dnsbl_psl'	=> array('name'		=> pfb_text('logs.type.psl'),
 						'core'		=> 'psl',
 						'ext'		=> array('dnsbl_psl'),
 						'logdir'	=> PFB_CORE_DIR . '/share/',	// issue #4454: Core's install holds the PSL and SafeSearch
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'dnsbl_safe'	=> array('name'		=> 'DNSBL SafeSearch',
+			'dnsbl_safe'	=> array('name'		=> pfb_text('logs.type.safesearch'),
 						'core'		=> 'safesearch',
 						'ext'		=> array('pfb_dnsbl*.conf'),
 						'logdir'	=> PFB_CORE_DIR . '/share/',
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
-			'top1m'		=> array('name'		=> 'TOP1M Whitelist',
+			'top1m'		=> array('name'		=> pfb_text('logs.type.top1m'),
 						'core'		=> 'top1m',
 						'ext'		=> array('pfbalexawhitelist.txt'),
 						'logdir'	=> "{$pfb['dbdir']}/",	
@@ -211,7 +211,7 @@ if ($pfb['blconfig'] &&
     isset($pfb['blconfig']['item'])) {
 	foreach ($pfb['blconfig']['item'] as $item) {
 		$bl_title = htmlspecialchars($item['title']);
-		$log = array( $bl_title . 'logs' => array(	'name'		=> 'Original ' . $bl_title . ' Files',
+		$log = array( $bl_title . 'logs' => array(	'name'		=> pfb_text('logs.type.category', array('title' => $bl_title)),
 								'ext'		=> '*',
 								'logdir'	=> "{$pfb['dbdir']}/" . strtolower($bl_title) . '/',
 								'core'		=> 'category',
@@ -296,22 +296,22 @@ function pfb_log_core_load($target) {
 	$lines = $reply['body']['lines'] ?? NULL;
 	if ($reply['status'] == 200 && is_int($lines)) {
 		if ($lines == 0) {
-			return "|0|File successfully loaded: Total Lines: 0|IA==|";
+			return '|0|' . pfb_text_html('logs.status.loaded', array('lines' => '0')) . '|IA==|';
 		}
 		// Core bounds a preview at 8 MiB too, so count what came back
 		$data = (string) ($reply['body']['data'] ?? '');
 		$text = (string) base64_decode($data);
 		$shown = substr_count($text, "\n") + ($text !== '' && substr($text, -1) !== "\n" ? 1 : 0);
-		$line_limit = $shown < $lines ? " [ Displaying last {$shown} lines only ]" : '';
-		return "|0|File successfully loaded: Total Lines: {$lines}{$line_limit}|{$data}|";
+		$line_limit = $shown < $lines ? ' ' . pfb_text_html('logs.status.limit', array('lines' => (string) $shown)) : '';
+		return '|0|' . pfb_text_html('logs.status.loaded', array('lines' => (string) $lines)) . "{$line_limit}|{$data}|";
 	}
 	switch (pfb_core_error_code($reply['body'])) {
 		case 'not_found':
-			return "|1|" . gettext('Log file does not exist') . "|IA==|";
+			return "|1|" . pfb_text_html('logs.error.missing') . "|IA==|";
 		case 'invalid_argument':
-			return "|3|" . gettext('Invalid filename/path') . "|IA==|";
+			return "|3|" . pfb_text_html('logs.error.path') . "|IA==|";
 	}
-	return "|2|" . gettext('Failed to read log file') . "|IA==|";
+	return "|2|" . pfb_text_html('logs.error.read') . "|IA==|";
 }
 
 function pfb_log_core_clear($target) {
@@ -362,7 +362,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 	clearstatcache();
 	$pfb_logfilename = htmlspecialchars($_REQUEST['file']);
 	if (!pfb_validate_filepath($pfb_logfilename, $pfb_logtypes, 'load')) {
-		print ("|3|" . gettext('Invalid filename/path') . "|IA==|");
+		print ("|3|" . pfb_text_html('logs.error.path') . "|IA==|");
 		exit;
 	}
 
@@ -372,7 +372,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 			print (pfb_log_core_load($pfb_core_target));
 		}
 		elseif (!file_exists($pfb_logfilename)) {
-			print ("|1|" . gettext('Log file does not exist') . "|IA==|");
+			print ("|1|" . pfb_text_html('logs.error.missing') . "|IA==|");
 		}
 		elseif (($fhandle = @fopen("{$pfb_logfilename}", 'r')) !== FALSE) {
 
@@ -382,7 +382,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 			// a TOCTOU race after the fopen() above); silently skipping the cap would
 			// stream the whole file unbounded, so answer with the handler's error convention.
 			if ($linecnt === NULL) {
-				print ("|2|" . gettext('Failed to determine log line count') . "|IA==|");
+				print ("|2|" . pfb_text_html('logs.error.count') . "|IA==|");
 				exit;
 			}
 			$maxcnt = 10000; // Max line limit
@@ -392,7 +392,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 			if ($linecnt > $maxcnt) {
 				$validate = TRUE;
 				$skipcnt = ($linecnt - $maxcnt);
-				$line_limit = " [ Displaying last {$maxcnt} lines only ]";
+				$line_limit = ' ' . pfb_text_html('logs.status.limit', array('lines' => (string) $maxcnt));
 			}
 
 			$data = '';
@@ -412,17 +412,17 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 
 			if ($linecnt > 0) {
 				$data = base64_encode($data);
-				print ("|0|File successfully loaded: Total Lines: {$linecnt}{$line_limit}|{$data}|");
+				print ('|0|' . pfb_text_html('logs.status.loaded', array('lines' => (string) $linecnt)) . "{$line_limit}|{$data}|");
 				if (isset($data)) {
 					unset($data);
 				}
 			}
 			else {
-				print ("|0|File successfully loaded: Total Lines: 0|IA==|");
+				print ('|0|' . pfb_text_html('logs.status.loaded', array('lines' => '0')) . '|IA==|');
 			}
 		}
 		else {
-			print ("|2|" . gettext('Failed to read log file') . "|IA==|");
+			print ("|2|" . pfb_text_html('logs.error.read') . "|IA==|");
 		}
 		exit;
 	}
@@ -436,7 +436,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	// mirroring the clear-then-download branch order below).
 	$pfb_log_action = !empty($pconfig['clear']) ? 'clear' : 'download';
 	if (!pfb_validate_filepath($s_logfile, $pfb_logtypes, $pfb_log_action)) {
-		print ("|3|" . gettext('Invalid filename/path') . "|IA==|");
+		print ("|3|" . pfb_text_html('logs.error.path') . "|IA==|");
 		exit;
 	}
 
@@ -446,7 +446,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	if ($pconfig['clear']) {
 		if ($pfb_core_target !== NULL) {
 			if (!pfb_log_core_clear($pfb_core_target)) {
-				$pfb_core_failed = sprintf(gettext('%s could not be cleared: the pfBlockerNG service did not confirm it.'), basename($s_logfile));
+				$pfb_core_failed = pfb_text_html('logs.error.clear', array(), array('file' => basename($s_logfile)));
 			}
 		} else {
 			unlink_if_exists($s_logfile);
@@ -459,7 +459,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 		if (pfb_log_core_download($pfb_core_target, $s_logfile)) {
 			exit;
 		}
-		$pfb_core_failed = sprintf(gettext('%s could not be downloaded: the pfBlockerNG service did not send it.'), basename($s_logfile));
+		$pfb_core_failed = pfb_text_html('logs.error.download', array(), array('file' => basename($s_logfile)));
 	}
 
 	// Download log
@@ -481,7 +481,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	$s_logfile = '';
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', gettext('Log Browser'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('logs.title'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -496,7 +496,7 @@ if (!empty($pfb_core_failed)) {
 $form = new Form(FALSE);
 
 // Build 'Shortcut Links' section
-$section = new Form_Section('Log/File Browser selections');
+$section = new Form_Section(pfb_text('logs.section.select'));
 
 // Collect main logtypes
 $options = array();
@@ -506,10 +506,10 @@ foreach ($pfb_logtypes as $type => $log_type) {
 
 $section->addInput(new Form_Select(
 	'logtype',
-	'Log/File type:',
+	pfb_text('logs.type.label'),
 	$pconfig['logtype'],
 	$options
-))->setHelp('Choose which type of log/file you want to view.');
+))->setHelp(pfb_text_html('logs.type.help'));
 
 // Collect selected logs
 $logs = array();
@@ -524,7 +524,7 @@ if (isset($pfb_sel['logs'])) {
 	$logs = pfb_log_core_list($pfb_sel);
 	if ($logs === NULL) {
 		$logs = array();
-		print_info_box(gettext('The files of this type could not be listed: the pfBlockerNG service did not answer.'), 'danger');
+		print_info_box(pfb_text_html('logs.error.list'), 'danger');
 	}
 } else {
 	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);
@@ -536,7 +536,7 @@ $downloadable	= $pfb_sel['download'] ?: FALSE;
 
 // Add filepath to selected logs
 $options = array();
-$options[''] = 'Select Log/File to load';
+$options[''] = pfb_text('logs.file.select');
 foreach ($logs as $id => $log) {
 	if ($id == 'logs' && is_array($log)) {
 		foreach ($log as $opt) {
@@ -549,26 +549,26 @@ foreach ($logs as $id => $log) {
 
 $section->addInput(new Form_Select(
 	'logFile',
-	'Log/File selection:',
+	pfb_text('logs.file.label'),
 	$pconfig['logFile'],
 	$options
-))->setHelp('Choose which log/file you want to view.');
+))->setHelp(pfb_text_html('logs.file.help'));
 $form->add($section);
 
 // Add appropriate buttons for logfile
-$logbtns = '&emsp;&nbsp;<i class="fa-solid fa-arrows-rotate icon-pointer" onclick="loadFile()" title="Refresh current logfile."></i>';
+$logbtns = '&emsp;&nbsp;<i class="fa-solid fa-arrows-rotate icon-pointer" onclick="loadFile()" title="' . pfb_text_html('logs.refresh') . '"></i>';
 if ($downloadable) {
-	$logbtns .= '&emsp;<i class="fa-solid fa-download icon-pointer" name="download[]" id="downloadicon" title="Download current logfile."></i>';
+	$logbtns .= '&emsp;<i class="fa-solid fa-download icon-pointer" name="download[]" id="downloadicon" title="' . pfb_text_html('logs.download') . '"></i>';
 }
 if ($clearable) {
-	$logbtns .= '&emsp;<i class="fa-solid fa-trash-can icon-pointer no-confirm" name="clear[]" id="clearicon" title="Clear selected logfile."></i>';
+	$logbtns .= '&emsp;<i class="fa-solid fa-trash-can icon-pointer no-confirm" name="clear[]" id="clearicon" title="' . pfb_text_html('logs.clear') . '"></i>';
 }
 
-$section = new Form_Section('Log/File Details');
+$section = new Form_Section(pfb_text('logs.section.details'));
 $section->addInput(new Form_StaticText(
 	NULL,
-	'<div id="fileStatusBox"><strong id="fileStatus">' . gettext('Select Log/File to load') . '</strong></div>'
-	. '<div style="display:none;" id="filePathBox"><strong>Log/File Path:&emsp;</strong>'
+	'<div id="fileStatusBox"><strong id="fileStatus">' . pfb_text_html('logs.file.select') . '</strong></div>'
+	. '<div style="display:none;" id="filePathBox"><strong>' . pfb_text_html('logs.path') . '&emsp;</strong>'
 	. '<div style="display:inline;" id="fbTarget"></div>'
 	. '<div style="display:inline; margin-right:10px;" class="pull-right" id="fileRefreshBtn">'
 	. $logbtns . '</div></div>'
@@ -576,7 +576,7 @@ $section->addInput(new Form_StaticText(
 $form->add($section);
 
 
-$section = new Form_Section('Log');
+$section = new Form_Section(pfb_text('logs.section.log'));
 $section->addInput(new Form_Textarea(
 	'fileContent',
 	NULL,
@@ -603,7 +603,7 @@ print($form);
 //<![CDATA[
 
 function loadFile() {
-	$("#fileStatus").html("<?=gettext("Loading file, please wait"); ?> ...");
+	$("#fileStatus").html(<?=pfb_js_string(pfb_text_html('logs.status.loading'))?>);
 	$("#fileStatusBox").show(250);
 	$("#filePathBox").show(250);
 	$("#fbTarget").html("");
