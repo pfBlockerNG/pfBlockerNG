@@ -1354,7 +1354,7 @@ function pfb_category_settings_save(array $post): array {
 				$errors[] = pfb_text('category.error.username_characters', ['provider' => $provider['title']]);
 			}
 			$kept = (string) ($stored[$id]['password'] ?? '');
-			if (!in_array($password, [DMYPWD, $kept], TRUE)) {
+			if ($password !== ($kept === '' ? '' : DMYPWD)) {	// not compared with the stored one: the answer would tell
 				$again = [pfb_text('category.error.password_again')];	// a refused save shows the stored password
 			}
 			$item += ['username' => $username, 'password' => $password === DMYPWD ? $kept : $password];

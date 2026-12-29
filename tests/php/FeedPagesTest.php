@@ -982,13 +982,13 @@ final class FeedPagesTest extends TestCase
 			}
 			foreach (["us\ter", "us\u{200B}er", "us\xffer"] as $username) {
 				$says = 'The user name for Login contains a control character, such as a tab, or another character that cannot be shown.';
-				foreach ([DMYPWD => [$says], 'n3w' => [$says], 'other' => [$says, $again]] as $password => $errors) {	// the form shows the stored password again
+				foreach ([DMYPWD => [$says], 'n3w' => [$says, $again], 'other' => [$says, $again]] as $password => $errors) {	// the answer does not tell that n3w is the stored one
 					$this->assertSame($errors, pfb_category_settings_save($post($password, $username)));
 				}
 				$this->assertSame(['u', 'n3w'], array_map(static fn(string $field): string => array_column(self::categories()['item'], $field, 'xml')['login'], ['username', 'password']));
 			}
 			$this->assertFileDoesNotExist("{$this->dir}/refused.log");
-			$this->assertSame(['The two passwords for Login are not the same.'], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
+			$this->assertSame(['The two passwords for Login are not the same.', $again], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
 			$GLOBALS['pfb_test_write_config_result'] = -1;
 			$this->assertSame($again, pfb_category_settings_save($post('other'))[1] ?? NULL);
 		} finally {
