@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
@@ -65,7 +66,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), DownloadMissing: downloadMissing(stateDir, loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
+		ManifestMissing: manifestMissing(stateDir, loop, st), DownloadMissing: downloadMissing(stateDir, loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
 		NoticeApply: applyDue(stateDir, st, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
@@ -104,8 +105,9 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 }
 
 // manifestMissing is the scheduler's test of issue #2607 for a loop with a resource store (nil otherwise): DNSBL and pfB-DNS are
-// on in the settings held now, and the store holds no dnsbl/manifest. A store that cannot be read is no missing manifest.
-func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
+// on in the settings held now, and the store holds no dnsbl/manifest, or pfB-DNS cannot load the snapshot built of it (issue #4986). A store
+// that cannot be read is no missing manifest.
+func manifestMissing(stateDir string, loop *update.Loop, st *settings.Store) func() bool {
 	if loop == nil || loop.ResourceDir == "" {
 		return nil
 	}
@@ -128,7 +130,7 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 			return false
 		}
 		_, err = store.Get(dnsbl.ManifestID, nil)
-		return errors.Is(err, resources.ErrNotFound)
+		return errors.Is(err, resources.ErrNotFound) || decider.CheckSnapshot(filepath.Join(stateDir, "dnsbl.snapshot")) != nil
 	}
 }
 

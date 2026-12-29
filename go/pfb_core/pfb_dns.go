@@ -288,7 +288,7 @@ func (h *pfbDNS) tellSnapshot() {
 		return
 	}
 	text := ""
-	if st.DNSBL != nil && st.DNSBL.Problem != "" {
+	if st.DNSBL != nil && st.DNSBL.Problem != "" && !h.gateway.Off() { // turned off, the old decider may still be there
 		text = "DNSBL: " + st.DNSBL.Problem + ". Run an Update to build the DNSBL again."
 	}
 	if h.told == nil || *h.told != text {

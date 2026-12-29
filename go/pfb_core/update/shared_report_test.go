@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -164,8 +165,8 @@ func TestADamagedSnapshotIsMadeAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	fx.mustRun(t, scheduled())
-	if again, _ := os.ReadFile(path); len(again) <= len(good)/2 {
-		t.Error("the damaged snapshot is still there")
+	if err := decider.CheckSnapshot(path); err != nil {
+		t.Errorf("the damaged snapshot is still there: %v", err)
 	}
 }
 

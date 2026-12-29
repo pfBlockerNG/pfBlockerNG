@@ -8764,10 +8764,8 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 				}
 			}
 			foreach ($applied['degraded'] ?? [] as $row) {
-				// issue #4798: a save that turns pfB-DNS on is checked before the Update it starts builds the snapshot, so a snapshot not
-				// built yet (Go's ENOENT text) is that Update's to report; one that exists and does not load is a problem now
-				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- DNSBL not loaded: ') ||
-				    !str_ends_with($row['reason'], ': no such file or directory')) {
+				// issue #4986: Core tells of the DNSBL itself (dnsbl_notice) until an Update built it; this check runs around a start only
+				if ($row['part'] !== 'dnsbl') {
 					$problems[] = pfb_dns_proxy_degraded_text($row);
 				}
 			}

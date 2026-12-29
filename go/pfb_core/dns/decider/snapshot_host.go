@@ -186,7 +186,8 @@ func (m *pfbUnbound) loadBase(o *overlay) error {
 
 // Reload loads the snapshot file again (Core calls it when an Update is done) and serves it with unlocks, the temporary
 // unlocks and locks Core holds now. A file that is missing, damaged or of another version keeps the base served, with unlocks
-// all the same (an ended lock does not outlive a failed load, issue #1508): the error says why. A decider without the module
+// all the same (an ended lock does not outlive a failed load, issue #1508): the error says why. With no base served yet it does what a start does
+// (openBase). A decider without the module
 // has nothing to load.
 func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	m := f.module
@@ -197,10 +198,14 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
-	err := m.loadBase(o)
+	load := m.loadBase
+	if o.base.dnsblUnbuilt != "" {
+		load = m.openBase // there is no base to keep (issue #4986)
+	}
+	err := load(o)
 	o.unlocks = unlocks
 	swapped := m.swap(o, true)
-	m.snapshotServed.Store(err == nil && swapped)
+	m.snapshotServed.Store(err == nil && swapped && o.base.stale == "")
 	if !swapped {
 		return errors.New("the decider is closing")
 	}

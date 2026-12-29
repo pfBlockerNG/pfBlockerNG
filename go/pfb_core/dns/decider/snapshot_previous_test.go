@@ -70,8 +70,8 @@ func TestADamagedSnapshotIsReplacedByThePreviousOne(t *testing.T) {
 	if !blockedBy(t, f, "first.example") || !forwards(t, f, "other.example") {
 		t.Fatalf("first.example blocked %t, other.example resolved %t; want the previous snapshot served", blockedBy(t, f, "first.example"), forwards(t, f, "other.example"))
 	}
-	if st := f.Degraded(); len(st) != 1 || st[0].Part != partDNSBL {
-		t.Errorf("Degraded = %+v, want the DNSBL named: the blocking is not of the last Update", st)
+	if st := f.Degraded(); len(st) != 1 || st[0].Part != partDNSBL || f.DNSBL().SnapshotServed {
+		t.Errorf("Degraded = %+v, the last Update's snapshot served %t; want the DNSBL named and false: the blocking is not of the last Update", st, f.DNSBL().SnapshotServed)
 	}
 	writeBlocking(t, path, "third.example")
 	if err := f.Reload(nil); err != nil || !blockedBy(t, f, "third.example") || len(f.Degraded()) != 0 {
@@ -120,27 +120,128 @@ func TestBeforeTheFirstSnapshotClientsAreAnswered(t *testing.T) {
 	}
 }
 
+// The first snapshot is loaded by a reload: one that does not load must not leave the clients of a box with DNSBL unfiltered.
+func TestAFirstSnapshotThatDoesNotLoadHasClientsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	f := openSnapshot(t, path)
+	writeBlocking(t, path, "first.example")
+	damage(t, path)
+	if err := f.Reload(nil); err == nil || f.DNSBL().Problem == "" {
+		t.Errorf("Reload = %v, problem %q; want both to name the damaged snapshot", err, f.DNSBL().Problem)
+	}
+	if rcode, asked := rcodeFor(t, f, "192.0.2.7", "other.example"); rcode != dnsmessage.RCodeServerFailure || asked {
+		t.Errorf("a client gets %v, upstream asked %t; want SERVFAIL and no upstream query", rcode, asked)
+	}
+}
+
+// A reload while clients are refused takes the previous snapshot, as a start does, and does not call it the last Update's.
+func TestAReloadWhileClientsAreRefusedTakesThePreviousSnapshot(t *testing.T) {
+	path := twoGenerations(t)
+	good, err := os.ReadFile(path + previousSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage(t, path)
+	damage(t, path+previousSuffix)
+	f := openSnapshot(t, path)
+	if err := os.WriteFile(path+previousSuffix, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Reload(nil); err != nil || !blockedBy(t, f, "first.example") || f.DNSBL().SnapshotServed {
+		t.Errorf("Reload = %v, first.example blocked %t, the last Update's snapshot served %t; want the previous one served", err, blockedBy(t, f, "first.example"), f.DNSBL().SnapshotServed)
+	}
+}
+
+// Without its settings the decider cannot know that DNSBL is off, so it answers no client unfiltered.
+func TestSettingsThatDoNotReadHaveClientsRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	writeBlocking(t, path, "first.example")
+	f := openOn(t, path, map[string]any{}, map[string]any{})
+	if rcode, asked := rcodeFor(t, f, "192.0.2.7", "first.example"); rcode != dnsmessage.RCodeServerFailure || asked {
+		t.Errorf("a client gets %v, upstream asked %t; want SERVFAIL and no upstream query", rcode, asked)
+	}
+}
+
+// endsCore has each load of path end Core, twice.
+func endsCore(t *testing.T, path string) {
+	t.Helper()
+	loadSnapshot = func(string) (*snapshot, error) { panic("Core ends here") }
+	defer func() { loadSnapshot = loadSnapshotFile }()
+	for range 2 {
+		func() {
+			defer func() { _ = recover() }()
+			_, _ = loadCounted(path)
+		}()
+	}
+}
+
 // A snapshot can verify and still end Core each time it loads, for lack of memory: after two loads of it that never ended, the
 // previous one is served.
 func TestASnapshotThatEndsCoreWhileItLoadsIsReplacedByThePreviousOne(t *testing.T) {
 	path := twoGenerations(t)
-	loadSnapshot = func(string) (*snapshot, error) { panic("Core ends here") }
-	t.Cleanup(func() { loadSnapshot = loadSnapshotFile })
-	for range 2 {
-		func() {
-			defer func() { _ = recover() }()
-			m := &pfbUnbound{}
-			m.overlay.path, m.overlay.logf = path, t.Logf
-			_ = m.loadBase(&m.overlay)
-		}()
-	}
-	loadSnapshot = loadSnapshotFile
+	endsCore(t, path)
 	if f := openSnapshot(t, path); !blockedBy(t, f, "first.example") || blockedBy(t, f, "second.example") {
 		t.Error("want the previous snapshot served")
 	}
 	writeBlocking(t, path, "third.example")
 	if f := openSnapshot(t, path); !blockedBy(t, f, "third.example") {
 		t.Error("the next Update's snapshot is not tried")
+	}
+	damage(t, path)
+	if f := openSnapshot(t, path); !blockedBy(t, f, "first.example") {
+		t.Error("first.example is not blocked: the snapshot that ended Core replaced the previous one")
+	}
+}
+
+// The previous snapshot can end Core as well: it is not tried without end either.
+func TestAPreviousSnapshotThatEndsCoreIsNotTriedForEver(t *testing.T) {
+	path := twoGenerations(t)
+	endsCore(t, path)
+	endsCore(t, path+previousSuffix)
+	f := openSnapshot(t, path)
+	if rcode, asked := rcodeFor(t, f, "192.0.2.7", "other.example"); rcode != dnsmessage.RCodeServerFailure || asked {
+		t.Errorf("a client gets %v, upstream asked %t; want SERVFAIL and no upstream query", rcode, asked)
+	}
+	if err := RemoveSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(path + "*"); len(left) != 0 {
+		t.Errorf("RemoveSnapshot left %q", left)
+	}
+}
+
+// A changed setting starts the decider again while the load of the one before still runs: that is no load that ended Core.
+func TestLoadsThatOverlapAreNotTakenForACrash(t *testing.T) {
+	path := twoGenerations(t)
+	entered, release := make(chan struct{}, 3), make(chan struct{})
+	loadSnapshot = func(p string) (*snapshot, error) {
+		entered <- struct{}{}
+		<-release
+		return loadSnapshotFile(p)
+	}
+	t.Cleanup(func() { loadSnapshot = loadSnapshotFile })
+	errs := make(chan error, 3)
+	started := 0
+	for range 3 {
+		go func() { _, err := loadCounted(path); errs <- err }()
+		select {
+		case <-entered:
+			started++
+		case err := <-errs:
+			t.Errorf("a load was refused: %v", err)
+		}
+	}
+	if _, err := os.Stat(path + loadingSuffix); err != nil {
+		t.Errorf("no mark while the loads run: %v", err)
+	}
+	close(release)
+	for range started {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := os.Stat(path + loadingSuffix); err == nil {
+		t.Error("the mark is still there after the loads ended")
 	}
 }
 

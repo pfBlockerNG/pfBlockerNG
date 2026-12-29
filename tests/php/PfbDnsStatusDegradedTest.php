@@ -332,9 +332,9 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->assertSame(self::MODE_WITH_DNSBL, pfb_dns_status()['mode']);
 
 		// When DNSBL is degraded, the mode says it does not block, and why, and that the proxy only forwards
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'the module did not boot in time']]);
+		$this->degrade([['part' => 'dnsbl', 'reason' => 'No DNSBL snapshot -- DNSBL not loaded: open /usr/local/etc/pfb_core/dnsbl.snapshot: no such file or directory']]);
 		$this->assertSame(
-			'On, with DNSBL: DNSBL is not blocking: the module did not boot in time; pfB-DNS forwards every query',
+			'On, with DNSBL: DNSBL is not blocking: No DNSBL snapshot -- DNSBL not loaded: open /usr/local/etc/pfb_core/dnsbl.snapshot: no such file or directory; pfB-DNS forwards every query',
 			pfb_dns_status()['mode']
 		);
 	}
