@@ -597,8 +597,6 @@ func (r *Router) bootstrap(ctx context.Context, host string) ([]netip.Addr, time
 					addrs = append(addrs, netip.AddrFrom4(b.A))
 				case *dnsmessage.AAAAResource:
 					addrs = append(addrs, netip.AddrFrom16(b.AAAA))
-				default:
-					continue
 				}
 				ttl = min(ttl, time.Duration(rr.Header.TTL)*time.Second)
 			}

@@ -8,7 +8,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// Scenario (#6316): a reply is cached no longer than its shortest-lived record, in whichever section that is. The OPT record's TTL field
+// Scenario (#6316, #6319): a reply is cached no longer than its shortest-lived record, in whichever section that is. The OPT record's TTL field
 // is not a TTL, and does not count.
 func TestAReplyIsCachedNoLongerThanAnyOfItsRecords(t *testing.T) {
 	name, mail := dnsmessage.MustNewName("example."), dnsmessage.MustNewName("mail.example.")
@@ -20,6 +20,8 @@ func TestAReplyIsCachedNoLongerThanAnyOfItsRecords(t *testing.T) {
 	addr := dnsmessage.Resource{Header: header(mail, 30), Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 8}}}
 	alias := dnsmessage.Resource{Header: header(name, 30), Body: &dnsmessage.CNAMEResource{CNAME: mail}}
 	soa := dnsmessage.Resource{Header: header(name, 600), Body: &dnsmessage.SOAResource{NS: mail, MBox: mail, MinTTL: 600}}
+	long := dnsmessage.Resource{Header: header(name, 600), Body: &dnsmessage.CNAMEResource{CNAME: mail}}
+	brief := dnsmessage.Resource{Header: header(name, 600), Body: &dnsmessage.SOAResource{NS: mail, MBox: mail, MinTTL: 30}}
 	opt := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: 1232}, Body: &dnsmessage.OPTResource{}}
 
 	for _, c := range []struct {
@@ -31,6 +33,9 @@ func TestAReplyIsCachedNoLongerThanAnyOfItsRecords(t *testing.T) {
 		{"an authority record", dnsmessage.Message{Answers: []dnsmessage.Resource{mx}, Authorities: []dnsmessage.Resource{ns}}, 30 * time.Second},
 		{"the alias of a name that does not exist", dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeNameError},
 			Answers: []dnsmessage.Resource{alias}, Authorities: []dnsmessage.Resource{soa}}, 30 * time.Second},
+		{"the MINIMUM of the SOA, for an alias of a name without the record asked for (RFC 2308 2.2)", dnsmessage.Message{
+			Answers: []dnsmessage.Resource{long}, Authorities: []dnsmessage.Resource{brief}}, 30 * time.Second},
+		{"an alias that the server does not follow", dnsmessage.Message{Answers: []dnsmessage.Resource{long}}, 600 * time.Second},
 		{"the answer, beside an OPT record", dnsmessage.Message{Answers: []dnsmessage.Resource{mx}, Additionals: []dnsmessage.Resource{opt}}, 600 * time.Second},
 	} {
 		t.Run(c.what, func(t *testing.T) {
