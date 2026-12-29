@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -85,6 +86,31 @@ final class LogValueCapsTest extends TestCase
 
 		$this->assertLessThan(1000, strlen($log));
 		$this->assertStringContainsString('Control characters found', $log);
+	}
+
+	/** @return array<string, array{string, int, string}> value, filter type, message */
+	public static function rejectedFeedUrls(): array
+	{
+		return [
+			'a feed URL with a tab' => ["https://feed.example/x/SECRET/hostfile.txt?token=SECRET\t", PFB_FILTER_URL, 'Control characters found'],
+			'a feed URL with the format Whois' => ['https://feed.example/x/SECRET/hostfile.txt?token=SECRET', PFB_FILTER_DOMAIN, 'Failed validation'],
+			'a feed URL with the format GeoIP' => ['https://feed.example/x/SECRET/hostfile.txt?token=SECRET', PFB_FILTER_WORD, 'Failed validation'],
+			'the same without a scheme' => ['feed.example?token=SECRET', PFB_FILTER_DOMAIN, 'Failed validation'],
+			'an rsync login with the format ASN' => ['user:SECRET@feed.example::module', PFB_FILTER_ALNUM, 'Failed validation'],
+		];
+	}
+
+	/** A feed URL can hold a key, and these two rejections come before or instead of the URL checks (#6288). */
+	#[DataProvider('rejectedFeedUrls')]
+	public function testARejectedFeedUrlIsLoggedWithoutItsSecrets(string $value, int $type, string $message): void
+	{
+		$log = $this->errLogAfter(function () use ($value, $type): void {
+			pfb_filter($value, $type, 'Category_edit');
+		});
+
+		$this->assertStringContainsString($message, $log);
+		$this->assertStringContainsString('feed.example', $log, 'the line still says which feed was rejected');
+		$this->assertStringNotContainsString('SECRET', $log);
 	}
 
 	public function testExcerptHelperEscapesControlsAndKeepsMultibyteWhole(): void
