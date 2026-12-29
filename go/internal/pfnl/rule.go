@@ -41,17 +41,20 @@ type Rule struct {
 	Others []uint16
 }
 
+// PortPair is the one or two ports that a rule or a pool names.
+type PortPair struct{ First, Last uint16 }
+
 // Endpoint is one side of a rule's condition.
 type Endpoint struct {
 	Addr   Addr
 	Not    bool
 	PortOp uint8
-	Ports  [2]uint16 // the first and the last
+	Ports  PortPair
 }
 
 // The types of an address, as pf numbers them (PF_ADDR_*).
 const (
-	AddrMask       = 0 // an address with a mask
+	AddrWithMask   = 0
 	AddrNoRoute    = 1
 	AddrIface      = 2
 	AddrTable      = 3
@@ -62,7 +65,7 @@ const (
 
 // Addr is an address as a rule names it.
 type Addr struct {
-	Type       uint8    // AddrMask and so on
+	Type       uint8    // AddrWithMask and so on
 	Addr, Mask [16]byte // IPv4 uses the first 4; for a range they are its ends
 	Name       string   // the interface or the table
 	IfaceFlags uint8    // which of the interface's addresses
@@ -71,7 +74,7 @@ type Addr struct {
 // Pool is what a translation or a route picks from.
 type Pool struct {
 	Targets []Target
-	Ports   [2]uint16 // the first and the last
+	Ports   PortPair
 	Opts    uint8
 	MapE    bool
 }
@@ -97,7 +100,7 @@ func (a Addr) Prefix(family uint8) (p netip.Prefix, ok bool) {
 		n += ones
 	}
 	ip, _ := netip.AddrFromSlice(addr)
-	return netip.PrefixFrom(ip, n), a.Type == AddrMask
+	return netip.PrefixFrom(ip, n), a.Type == AddrWithMask
 }
 
 // harmless is the fields that do not change whether a new connection passes, or where it goes: counters, logging, queues, timeouts, the
@@ -155,7 +158,7 @@ var shown = map[uint16]bool{
 	fieldTagged:        true,
 	fieldRDR:           true,
 	fieldNr:            true,
-	fieldFlags:         true,
+	fieldRuleFlags:     true,
 	fieldAction:        true,
 	fieldDir:           true,
 	fieldQuick:         true,
@@ -186,7 +189,7 @@ func decodeRule(a attrs) (r Rule, err error) {
 		Action:        uint8(a.num(fieldAction)),
 		Dir:           uint8(a.num(fieldDir)),
 		Quick:         a.num(fieldQuick) != 0,
-		Flags:         uint32(a.num(fieldFlags)),
+		Flags:         uint32(a.num(fieldRuleFlags)),
 		Iface:         a.text(fieldIface),
 		IfaceNot:      a.num(fieldIfaceNot) != 0,
 		ReceivedOn:    a.text(fieldReceivedOn),
@@ -263,11 +266,13 @@ func decodeEndpoint(b []byte) (e Endpoint, err error) {
 		return e, err
 	}
 	e.Not, e.PortOp = a.num(not) != 0, uint8(a.num(portOp))
-	for i, id := range []uint16{firstPort, lastPort} {
+	port := func(id uint16) uint16 {
 		if p := a.get(id); len(p) == 2 {
-			e.Ports[i] = binary.BigEndian.Uint16(p) // as in a packet, unlike all other numbers
+			return binary.BigEndian.Uint16(p) // as in a packet, unlike all other numbers
 		}
+		return 0
 	}
+	e.Ports = PortPair{First: port(firstPort), Last: port(lastPort)}
 	e.Addr, err = decodeAddr(a.get(addr))
 	return e, err
 }
@@ -297,7 +302,7 @@ func decodePool(b []byte) (p Pool, err error) {
 		return p, err
 	}
 	mapE, err := parse(a.get(mapEPorts))
-	p.Ports, p.Opts, p.MapE = [2]uint16{uint16(a.num(firstPort)), uint16(a.num(lastPort))}, uint8(a.num(opts)), mapE.num(mapEOffset) != 0
+	p.Ports, p.Opts, p.MapE = PortPair{First: uint16(a.num(firstPort)), Last: uint16(a.num(lastPort))}, uint8(a.num(opts)), mapE.num(mapEOffset) != 0
 	return p, err
 }
 

@@ -64,7 +64,7 @@ const (
 // How a rule compares a port with its one or two, as pf numbers it (PF_OP_*).
 const (
 	portAny            = 0
-	portInside         = 1 // between the two, without them
+	portStrictlyInside = 1 // without the two
 	portEqual          = 2
 	portNotEqual       = 3
 	portLess           = 4
@@ -72,7 +72,7 @@ const (
 	portGreater        = 6
 	portGreaterOrEqual = 7
 	portOutside        = 8
-	portRange          = 9 // between the two, with them
+	portRange          = 9 // with the two
 )
 
 // The sets that Convert names and Holds answers for, beside those of tables and interfaces.
@@ -397,7 +397,7 @@ func endpoint(e pfnl.Endpoint, family uint8) (addrs []fwsim.Addrs, p []fwsim.Por
 // address is what an address of a rule holds; any is for all addresses.
 func address(a pfnl.Addr, family uint8) (out []fwsim.Addr, any bool, ok bool) {
 	switch a.Type {
-	case pfnl.AddrMask:
+	case pfnl.AddrWithMask:
 		if a.Mask == ([16]byte{}) {
 			return nil, true, true
 		}
@@ -444,15 +444,15 @@ func addrOf(b [16]byte, family uint8) (netip.Addr, bool) {
 }
 
 // ports is the ports that pf_match_port takes for the operator. pf has no port 0 in a connection, so the ranges start at 1.
-func ports(op uint8, p [2]uint16) ([]fwsim.Ports, bool) {
+func ports(op uint8, p pfnl.PortPair) ([]fwsim.Ports, bool) {
 	const maxPort = math.MaxUint16
-	a, b := int(p[0]), int(p[1])
+	a, b := int(p.First), int(p.Last)
 	type span struct{ first, last int }
 	var spans []span
 	switch op {
 	case portAny:
 		return nil, true
-	case portInside:
+	case portStrictlyInside:
 		spans = []span{{a + 1, b - 1}}
 	case portEqual:
 		spans = []span{{a, a}}
@@ -490,7 +490,7 @@ func gateways(r *pfnl.Rule) (out []fwsim.Route, ok bool) {
 	}
 	for _, t := range targets {
 		p, isNet := t.Addr.Prefix(r.Family)
-		if t.Addr.Type != pfnl.AddrMask || !isNet || p.Bits() != p.Addr().BitLen() || r.Family != afInet && r.Family != afInet6 {
+		if t.Addr.Type != pfnl.AddrWithMask || !isNet || p.Bits() != p.Addr().BitLen() || r.Family != afInet && r.Family != afInet6 {
 			return nil, false
 		}
 		out = append(out, fwsim.Route{ID: p.Addr().String(), Kind: fwsim.RouteForward, Out: t.Iface, NextHop: p.Addr()})
@@ -577,7 +577,7 @@ func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rew
 	if !ok {
 		return nil, "pool"
 	}
-	lo, hi := pool.Ports[0], pool.Ports[1]
+	lo, hi := pool.Ports.First, pool.Ports.Last
 	// pfSense's proxies on the loopback open another connection: its reflection's, tagged PFREFLECT, and tftp-proxy.
 	if kind == pfnl.RDR && (r.Tag == "PFREFLECT" || lo == tftpProxyPort) &&
 		slices.ContainsFunc(to, func(n netip.Prefix) bool { return n.Addr().IsLoopback() }) {
@@ -593,10 +593,10 @@ func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rew
 		}
 		rw.Port = fwsim.Ports{First: min(lo, hi), Last: max(lo, hi)}
 	case kind == pfnl.RDR && hi != 0:
-		if r.Dst.Ports[0] == 0 {
+		if r.Dst.Ports.First == 0 {
 			return nil, "port"
 		}
-		rw.Port, rw.PortFrom = fwsim.Ports{First: lo, Last: hi}, r.Dst.Ports[0]
+		rw.Port, rw.PortFrom = fwsim.Ports{First: lo, Last: hi}, r.Dst.Ports.First
 	case kind == pfnl.RDR && lo != 0:
 		rw.Port = fwsim.Ports{First: lo, Last: lo}
 	}
@@ -644,7 +644,7 @@ func (c converter) target(t pfnl.Target, family uint8) ([]netip.Prefix, bool) {
 		return nil, false
 	}
 	switch t.Addr.Type {
-	case pfnl.AddrMask:
+	case pfnl.AddrWithMask:
 		p, ok := t.Addr.Prefix(family)
 		return []netip.Prefix{p}, ok
 	case pfnl.AddrIface:

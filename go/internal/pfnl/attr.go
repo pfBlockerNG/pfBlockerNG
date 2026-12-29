@@ -13,10 +13,14 @@ type field struct {
 	value []byte
 }
 
-// align is a length up to the start of what follows: netlink puts everything at a multiple of 4.
-func align(n int) int { return (n + 3) &^ 3 }
+const (
+	alignment  = 4      // everything in a message starts at a multiple of it
+	attrHeader = 4      // the length and the number of an attribute
+	attrIDMask = 0x3fff // the number without its two flag bits
+)
 
-const attrHeader = 4 // the length and the number of an attribute
+// align is a length up to the start of what follows.
+func align(n int) int { return (n + alignment - 1) &^ (alignment - 1) }
 
 func parse(b []byte) (out attrs, err error) {
 	for len(b) > 0 {
@@ -27,7 +31,7 @@ func parse(b []byte) (out attrs, err error) {
 		if n < attrHeader || n > len(b) {
 			return nil, errShort
 		}
-		out = append(out, field{le.Uint16(b[2:]) & 0x3fff, b[attrHeader:n]}) // without the two flag bits
+		out = append(out, field{le.Uint16(b[2:]) & attrIDMask, b[attrHeader:n]})
 		b = b[min(align(n), len(b)):]
 	}
 	return out, nil

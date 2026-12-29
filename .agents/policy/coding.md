@@ -25,17 +25,18 @@ Storage adapter rule (behaviour-preserving upgrades, grandfather seeds, canonica
 
 ## Named constants in Go — no magic numbers, no lookup by position (owner, 2026-12-29)
 
-Test: does the line make sense without reading another part of the code? If not, name the value:
+Test: does the line make sense without reading another part of the code? If not, name the value, however rarely it is used:
 
 - **Value of a fixed set** (mode, state, kind, code): named constant, in a named type unless the value is a plain number of an
   outside format. Reuse the existing one (`firewall.Block`). Same text in two different sets = two constants.
 - **Number with a meaning** (limit, size, time, field number, flag): named constant, after the official name where one exists.
-- **Never look a value up by its position in a list** (`dbPragmas[0]`), nor by a name for that position. Use a constant or
+- **Never look a value up by its position in a list** (`dbPragmas[0]`), nor by a name for that position in a list of our own. Use a constant or
   variable per value, a struct, or a map keyed by the constant. A list of constants only serves to go through them or check membership.
 - A name, not a comment repeated at each use.
 
 Matters most where contributors add entries. No name needed: value used once where it is defined, `0`/`1` as start, end or step,
-JSON field names, command arguments, messages, regular expressions, positions a format defines (`os.Args`, regexp groups).
+JSON field names, command arguments, messages, regular expressions, positions a format defines (`os.Args`, regexp groups; but do name byte
+offsets of a binary format).
 
 ## Normalize once — bind derived values, never re-derive
 

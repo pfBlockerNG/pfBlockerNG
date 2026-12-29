@@ -19,7 +19,7 @@ func anchored(anchor string, rules ...pfnl.Rule) *pfnl.Ruleset {
 }
 
 // port is the condition of a destination port.
-func port(p uint16) pfnl.Endpoint { return pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{p}} }
+func port(p uint16) pfnl.Endpoint { return pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: p}} }
 
 // pf runs the filter rules of an anchor where the rule that steps into it is: a quick one ends the evaluation, the others go on, and
 // so the last that matches decides, in the anchor or after it.

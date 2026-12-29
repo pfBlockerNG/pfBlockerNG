@@ -25,7 +25,7 @@ func packetTo(proto uint8, dst string, port uint16) fwsim.Packet {
 // Captive Portal's rdr asks for a tag that its ether rules set: the answer stops at that rule, unknown, where pf may redirect.
 func TestARuleThatAsksForATagNoRuleSetsStopsTheAnswer(t *testing.T) {
 	l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Nr: 0, Action: pfnl.RDR, Family: inet, Proto: tcp, Tagged: "cpzoneid_2_rdr",
-		Dst: pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{80}}, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("192.168.1.1/32")}}, Ports: [2]uint16{8002}}}}}}
+		Dst: pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: 80}}, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("192.168.1.1/32")}}, Ports: pfnl.PortPair{First: 8002}}}}}}
 	res, err := fwsim.Simulate(Convert(l), testEnv(), packetTo(tcp, "198.51.100.9", 80))
 	if err != nil || res.Verdict != fwsim.VerdictUnknown || len(res.Steps) == 0 || res.Steps[0].Rule != "rdr/0" || res.Steps[0].Why != "tag" {
 		t.Errorf("got %+v, %v, want unknown at rdr/0 for its tag", res, err)
@@ -44,7 +44,7 @@ func TestARuleOfAnUnknownTagAndAnICMPCodeSaysTheTag(t *testing.T) {
 // and hands the connection to a proxy.
 func TestAPortForwardToTheLoopbackIsTheFirewallsUnlessItReflects(t *testing.T) {
 	l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Action: pfnl.RDR, Family: inet, Proto: udp,
-		Dst: pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{53}}, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("127.0.0.1/32")}}, Ports: [2]uint16{53}}}}}}
+		Dst: pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: 53}}, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("127.0.0.1/32")}}, Ports: pfnl.PortPair{First: 53}}}}}}
 	got := Convert(l).Ingress[0].Rules
 	if len(got) != 1 || got[0].Unknown != "" || got[0].Translate == nil || !slices.Equal(got[0].Translate.To, pfx("127.0.0.1/32")) {
 		t.Errorf("got %+v, want a redirect to 127.0.0.1", got)

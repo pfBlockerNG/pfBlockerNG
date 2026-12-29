@@ -38,7 +38,7 @@ func TestAPortForwardToTheLoopbackIsAProxys(t *testing.T) {
 			family = inet6
 		}
 		l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Action: pfnl.RDR, Family: family, Proto: tcp, Tag: "PFREFLECT",
-			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net(to)}}, Ports: [2]uint16{19000}}}}}}
+			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net(to)}}, Ports: pfnl.PortPair{First: 19000}}}}}}
 		if got := Convert(l).Ingress[0].Rules; len(got) != 1 || got[0].Unknown != "proxy" {
 			t.Errorf("rdr to %s: %+v, want unknown proxy", to, got)
 		}

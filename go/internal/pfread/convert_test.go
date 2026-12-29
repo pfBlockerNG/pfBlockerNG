@@ -86,10 +86,10 @@ func TestFilterRulesAreListedWhereTheyApply(t *testing.T) {
 		Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {
 			{Nr: 0, Action: drop, Dir: in, Quick: true, Iface: "igb0", Family: inet, Src: pfnl.Endpoint{Addr: net("192.0.2.0/24")}},
 			{Nr: 1, Action: pass, Dir: out, Iface: "lans", Proto: tcp, TCPFlags: 2, TCPFlagOf: 18, State: 1,
-				Dst: pfnl.Endpoint{Addr: pfnl.Addr{Type: 3, Name: "pfB_Web"}, PortOp: 2, Ports: [2]uint16{443}}},
+				Dst: pfnl.Endpoint{Addr: pfnl.Addr{Type: 3, Name: "pfB_Web"}, PortOp: 2, Ports: pfnl.PortPair{First: 443}}},
 			{Nr: 2, Action: pass, Iface: "igb1", IfaceNot: true, Family: inet, Proto: udp,
 				Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb1", IfaceFlags: 1}},
-				Dst: pfnl.Endpoint{Addr: net("10.0.0.0/8"), Not: true, PortOp: 3, Ports: [2]uint16{53}}},
+				Dst: pfnl.Endpoint{Addr: net("10.0.0.0/8"), Not: true, PortOp: 3, Ports: pfnl.PortPair{First: 53}}},
 			{Nr: 3, Action: drop, Dir: in, Flags: 8, Proto: tcp},
 			{Nr: 4, Action: drop, Dir: in, Flags: 4, Family: inet6, Proto: 58, ICMPType: 129},
 			{Nr: 5, Action: match, Dir: in, Quick: true, Tagged: "seen", TaggedNot: true, Tag: "new", ReceivedOn: "lans"},
@@ -179,36 +179,36 @@ func TestRulesThatCannotBeToldAreUnknown(t *testing.T) {
 func TestPortOperators(t *testing.T) {
 	for _, c := range []struct {
 		op   uint8
-		p    [2]uint16
+		p    pfnl.PortPair
 		want []fwsim.Ports
 	}{
-		{0, [2]uint16{80}, nil},
-		{1, [2]uint16{1000, 2000}, []fwsim.Ports{pr(1001, 1999)}},
-		{1, [2]uint16{1000, 1001}, []fwsim.Ports{}},
-		{2, [2]uint16{80}, []fwsim.Ports{pr(80, 80)}},
-		{2, [2]uint16{0}, []fwsim.Ports{}},
-		{3, [2]uint16{80}, []fwsim.Ports{pr(1, 79), pr(81, 65535)}},
-		{3, [2]uint16{1}, []fwsim.Ports{pr(2, 65535)}},
-		{3, [2]uint16{65535}, []fwsim.Ports{pr(1, 65534)}},
-		{4, [2]uint16{1024}, []fwsim.Ports{pr(1, 1023)}},
-		{4, [2]uint16{1}, []fwsim.Ports{}},
-		{5, [2]uint16{1024}, []fwsim.Ports{pr(1, 1024)}},
-		{5, [2]uint16{0}, []fwsim.Ports{}},
-		{6, [2]uint16{1024}, []fwsim.Ports{pr(1025, 65535)}},
-		{6, [2]uint16{65535}, []fwsim.Ports{}},
-		{7, [2]uint16{1024}, []fwsim.Ports{pr(1024, 65535)}},
-		{8, [2]uint16{1000, 2000}, []fwsim.Ports{pr(1, 999), pr(2001, 65535)}},
-		{8, [2]uint16{1, 65535}, []fwsim.Ports{}},
-		{9, [2]uint16{1000, 2000}, []fwsim.Ports{pr(1000, 2000)}},
-		{9, [2]uint16{0, 0}, []fwsim.Ports{}},
-		{9, [2]uint16{2000, 1000}, []fwsim.Ports{}},
+		{0, pfnl.PortPair{First: 80}, nil},
+		{1, pfnl.PortPair{First: 1000, Last: 2000}, []fwsim.Ports{pr(1001, 1999)}},
+		{1, pfnl.PortPair{First: 1000, Last: 1001}, []fwsim.Ports{}},
+		{2, pfnl.PortPair{First: 80}, []fwsim.Ports{pr(80, 80)}},
+		{2, pfnl.PortPair{First: 0}, []fwsim.Ports{}},
+		{3, pfnl.PortPair{First: 80}, []fwsim.Ports{pr(1, 79), pr(81, 65535)}},
+		{3, pfnl.PortPair{First: 1}, []fwsim.Ports{pr(2, 65535)}},
+		{3, pfnl.PortPair{First: 65535}, []fwsim.Ports{pr(1, 65534)}},
+		{4, pfnl.PortPair{First: 1024}, []fwsim.Ports{pr(1, 1023)}},
+		{4, pfnl.PortPair{First: 1}, []fwsim.Ports{}},
+		{5, pfnl.PortPair{First: 1024}, []fwsim.Ports{pr(1, 1024)}},
+		{5, pfnl.PortPair{First: 0}, []fwsim.Ports{}},
+		{6, pfnl.PortPair{First: 1024}, []fwsim.Ports{pr(1025, 65535)}},
+		{6, pfnl.PortPair{First: 65535}, []fwsim.Ports{}},
+		{7, pfnl.PortPair{First: 1024}, []fwsim.Ports{pr(1024, 65535)}},
+		{8, pfnl.PortPair{First: 1000, Last: 2000}, []fwsim.Ports{pr(1, 999), pr(2001, 65535)}},
+		{8, pfnl.PortPair{First: 1, Last: 65535}, []fwsim.Ports{}},
+		{9, pfnl.PortPair{First: 1000, Last: 2000}, []fwsim.Ports{pr(1000, 2000)}},
+		{9, pfnl.PortPair{First: 0, Last: 0}, []fwsim.Ports{}},
+		{9, pfnl.PortPair{First: 2000, Last: 1000}, []fwsim.Ports{}},
 	} {
 		got, ok := ports(c.op, c.p)
 		if !ok || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("operator %d %v: %v, %v; want %v", c.op, c.p, got, ok, c.want)
 		}
 	}
-	if _, ok := ports(10, [2]uint16{}); ok {
+	if _, ok := ports(10, pfnl.PortPair{}); ok {
 		t.Error("an operator that pf does not have")
 	}
 }
@@ -267,31 +267,31 @@ func TestTranslations(t *testing.T) {
 				{Nr: 0, Action: 5, Proto: 112},
 				{Nr: 1, Action: pfnl.NAT, AnchorCall: "natrules/*"},
 				{Nr: 2, Action: pfnl.NAT, Iface: "igb0", Family: inet, Src: pfnl.Endpoint{Addr: net("192.168.1.0/24")},
-					Dst: pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{500}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host("203.0.113.5/32")}}},
+					Dst: pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: 500}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host("203.0.113.5/32")}}},
 				{Nr: 3, Action: pfnl.NAT, Iface: "igb0", Family: inet, Src: pfnl.Endpoint{Addr: net("192.168.1.0/24")},
-					RDR: pfnl.Pool{Ports: [2]uint16{1024, 65535}, Targets: []pfnl.Target{host("203.0.113.5/32")}}},
+					RDR: pfnl.Pool{Ports: pfnl.PortPair{First: 1024, Last: 65535}, Targets: []pfnl.Target{host("203.0.113.5/32")}}},
 				{Nr: 4, Action: pfnl.NAT, Iface: "igb0", Family: inet6, Proto: tcp, NatPass: true,
-					RDR: pfnl.Pool{Opts: 4, Ports: [2]uint16{2000, 0}, Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 2, Name: "igb0"}}}}},
+					RDR: pfnl.Pool{Opts: 4, Ports: pfnl.PortPair{First: 2000, Last: 0}, Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 2, Name: "igb0"}}}}},
 				{Nr: 5, Action: pfnl.NAT, Family: inet, Proto: udp,
-					RDR: pfnl.Pool{Opts: 1, Ports: [2]uint16{3000, 2000}, Targets: []pfnl.Target{host("203.0.113.0/29")}}},
+					RDR: pfnl.Pool{Opts: 1, Ports: pfnl.PortPair{First: 3000, Last: 2000}, Targets: []pfnl.Target{host("203.0.113.0/29")}}},
 				{Nr: 6, Action: pfnl.NAT, Family: inet,
 					RDR: pfnl.Pool{Opts: 4, Targets: []pfnl.Target{host("203.0.113.8/30"), host("203.0.113.20/32")}}},
 				{Nr: 7, Action: pfnl.NAT, Family: inet, Proto: 132,
-					RDR: pfnl.Pool{Opts: 2, Ports: [2]uint16{1024, 65535}, Targets: []pfnl.Target{host("203.0.113.0/29")}}},
+					RDR: pfnl.Pool{Opts: 2, Ports: pfnl.PortPair{First: 1024, Last: 65535}, Targets: []pfnl.Target{host("203.0.113.0/29")}}},
 				{Nr: 8, Action: pfnl.NAT, Family: inet,
 					RDR: pfnl.Pool{Targets: []pfnl.Target{host("203.0.113.0/29"), host("203.0.113.20/32")}}},
 			},
 			pfnl.RDR: {
 				{Nr: 0, Action: 9, Proto: 112},
-				{Nr: 1, Action: pfnl.RDR, Iface: "igb0", Family: inet, Proto: tcp, Dst: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb0"}, PortOp: 9, Ports: [2]uint16{8000, 8009}},
-					RDR: pfnl.Pool{Ports: [2]uint16{9000, 9004}, Targets: []pfnl.Target{host("10.0.0.5/32")}}},
-				{Nr: 2, Action: pfnl.RDR, Iface: "igb0", Family: inet, Dst: pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{443}},
-					RDR: pfnl.Pool{Ports: [2]uint16{8443, 0}, Targets: []pfnl.Target{host("10.0.0.6/32")}}},
+				{Nr: 1, Action: pfnl.RDR, Iface: "igb0", Family: inet, Proto: tcp, Dst: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb0"}, PortOp: 9, Ports: pfnl.PortPair{First: 8000, Last: 8009}},
+					RDR: pfnl.Pool{Ports: pfnl.PortPair{First: 9000, Last: 9004}, Targets: []pfnl.Target{host("10.0.0.5/32")}}},
+				{Nr: 2, Action: pfnl.RDR, Iface: "igb0", Family: inet, Dst: pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: 443}},
+					RDR: pfnl.Pool{Ports: pfnl.PortPair{First: 8443, Last: 0}, Targets: []pfnl.Target{host("10.0.0.6/32")}}},
 				{Nr: 3, Action: pfnl.RDR, Dir: out, Family: inet, Tag: "fwd", RDR: pfnl.Pool{Targets: []pfnl.Target{host("10.0.0.7/32")}}},
 				{Nr: 4, Action: pfnl.RDR, Family: inet6, RDR: pfnl.Pool{Opts: 1, Targets: []pfnl.Target{host("2001:db8:1::/48")}}},
 			},
 			pfnl.Binat: {
-				{Nr: 0, Action: pfnl.Binat, Iface: "igb0", Family: inet, Src: pfnl.Endpoint{Addr: net("10.0.1.0/24")}, Dst: pfnl.Endpoint{Addr: net("198.51.100.0/24"), PortOp: 2, Ports: [2]uint16{22}},
+				{Nr: 0, Action: pfnl.Binat, Iface: "igb0", Family: inet, Src: pfnl.Endpoint{Addr: net("10.0.1.0/24")}, Dst: pfnl.Endpoint{Addr: net("198.51.100.0/24"), PortOp: 2, Ports: pfnl.PortPair{First: 22}},
 					RDR: pfnl.Pool{Targets: []pfnl.Target{host("203.0.113.0/24")}}},
 				{Nr: 1, Action: 7, Iface: "igb1"},
 			},
@@ -359,7 +359,7 @@ func TestTranslationsThatCannotBeToldAreUnknown(t *testing.T) {
 		"a second pool":              {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, NAT: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
 		"a field":                    {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, Others: []uint16{13}}, "pf_field_13"},
 		"an anchor on one interface": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Iface: "igb0", AnchorCall: "tftp-proxy/*"}, "anchor"},
-		"a port range from no port":  {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Ports: [2]uint16{80, 90}, Targets: []pfnl.Target{host}}}, "port"},
+		"a port range from no port":  {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Ports: pfnl.PortPair{First: 80, Last: 90}, Targets: []pfnl.Target{host}}}, "port"},
 		"an interface for binat":     {pfnl.Binat, pfnl.Rule{Action: pfnl.Binat, Family: inet, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
 		"another action":             {pfnl.NAT, pfnl.Rule{Action: pass}, "action"},
 	} {
@@ -411,18 +411,18 @@ func TestAConnectionThroughTheStagingFirewall(t *testing.T) {
 				{Nr: 5, Action: pass, Dir: in, Quick: true, Iface: "vtnet1", Family: inet, Proto: tcp, TCPFlags: 2, TCPFlagOf: 18, State: 1,
 					Src: lan, Labels: []string{"USER_RULE: Default allow LAN to any rule"}, Tracker: 1770000001},
 				{Nr: 6, Action: pass, Dir: in, Quick: true, Iface: "vtnet0", Family: inet, Proto: tcp, TCPFlags: 2, TCPFlagOf: 18,
-					Dst: pfnl.Endpoint{Addr: net("192.168.1.20/32"), PortOp: 2, Ports: [2]uint16{22}}, Tracker: 1770000002},
+					Dst: pfnl.Endpoint{Addr: net("192.168.1.20/32"), PortOp: 2, Ports: pfnl.PortPair{First: 22}}, Tracker: 1770000002},
 			},
 			pfnl.NAT: {
 				{Nr: 0, Action: pfnl.NAT, AnchorCall: "natrules/*"},
-				{Nr: 1, Action: pfnl.NAT, Iface: "vtnet0", Family: inet, Src: lan, Dst: pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{500}},
+				{Nr: 1, Action: pfnl.NAT, Iface: "vtnet0", Family: inet, Src: lan, Dst: pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: 500}},
 					RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("10.10.0.10/32")}}}},
 				{Nr: 2, Action: pfnl.NAT, Iface: "vtnet0", Family: inet, Src: lan,
-					RDR: pfnl.Pool{Ports: [2]uint16{1024, 65535}, Targets: []pfnl.Target{{Addr: net("10.10.0.10/32")}}}},
+					RDR: pfnl.Pool{Ports: pfnl.PortPair{First: 1024, Last: 65535}, Targets: []pfnl.Target{{Addr: net("10.10.0.10/32")}}}},
 			},
 			pfnl.RDR: {
-				{Nr: 0, Action: pfnl.RDR, Iface: "vtnet0", Family: inet, Proto: tcp, Dst: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "vtnet0"}, PortOp: 2, Ports: [2]uint16{2222}},
-					RDR: pfnl.Pool{Ports: [2]uint16{22, 0}, Targets: []pfnl.Target{{Addr: net("192.168.1.20/32")}}}},
+				{Nr: 0, Action: pfnl.RDR, Iface: "vtnet0", Family: inet, Proto: tcp, Dst: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "vtnet0"}, PortOp: 2, Ports: pfnl.PortPair{First: 2222}},
+					RDR: pfnl.Pool{Ports: pfnl.PortPair{First: 22, Last: 0}, Targets: []pfnl.Target{{Addr: net("192.168.1.20/32")}}}},
 			},
 		},
 		Anchors: map[Anchor][]*pfnl.Ruleset{},

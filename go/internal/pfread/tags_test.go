@@ -41,7 +41,7 @@ func TestBlockReturnDropsICMPv6(t *testing.T) {
 // pfSense's TFTP helper redirects to tftp-proxy on 127.0.0.1:6969 without a tag (filter.inc), which opens another connection.
 func TestTheTFTPHelpersRedirectIsAProxys(t *testing.T) {
 	l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Action: pfnl.RDR, Family: inet, Proto: udp, NatPass: true,
-		Dst: pfnl.Endpoint{PortOp: 2, Ports: [2]uint16{69}}, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("127.0.0.1/32")}}, Ports: [2]uint16{6969}}}}}}
+		Dst: pfnl.Endpoint{PortOp: 2, Ports: pfnl.PortPair{First: 69}}, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("127.0.0.1/32")}}, Ports: pfnl.PortPair{First: 6969}}}}}}
 	if got := Convert(l).Ingress[0].Rules; len(got) != 1 || got[0].Unknown != "proxy" {
 		t.Errorf("got %+v, want unknown proxy", got)
 	}

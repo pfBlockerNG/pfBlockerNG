@@ -94,12 +94,12 @@ type Result struct {
 	Set Set
 }
 
-// The PSL authority's section markers, as the decider matches them (decider/pfb_unbound_psl.go).
+// The PSL authority's section markers.
 const (
-	pslICANNBegin   = "// ===BEGIN ICANN DOMAINS==="
-	pslICANNEnd     = "// ===END ICANN DOMAINS==="
-	pslPrivateBegin = "// ===BEGIN PRIVATE DOMAINS==="
-	pslPrivateEnd   = "// ===END PRIVATE DOMAINS==="
+	PSLICANNBegin   = "// ===BEGIN ICANN DOMAINS==="
+	PSLICANNEnd     = "// ===END ICANN DOMAINS==="
+	PSLPrivateBegin = "// ===BEGIN PRIVATE DOMAINS==="
+	PSLPrivateEnd   = "// ===END PRIVATE DOMAINS==="
 )
 
 // ReadStaged reads a feed's staged NDJSON rows and returns their texts, and the content of a Custom Source whose rows are no domains and rules
@@ -511,7 +511,7 @@ func pslRows(text []byte) ([]string, error) {
 	}
 	lines := pslLines(string(text))
 	const missing = -1
-	at := map[string]int{pslICANNBegin: missing, pslICANNEnd: missing, pslPrivateBegin: missing, pslPrivateEnd: missing}
+	at := map[string]int{PSLICANNBegin: missing, PSLICANNEnd: missing, PSLPrivateBegin: missing, PSLPrivateEnd: missing}
 	for i, line := range lines {
 		marker := strings.TrimFunc(line, pySpace)
 		before, ok := at[marker]
@@ -523,7 +523,7 @@ func pslRows(text []byte) ([]string, error) {
 		}
 		at[marker] = i
 	}
-	icannBegin, icannEnd, privateBegin, privateEnd := at[pslICANNBegin], at[pslICANNEnd], at[pslPrivateBegin], at[pslPrivateEnd]
+	icannBegin, icannEnd, privateBegin, privateEnd := at[PSLICANNBegin], at[PSLICANNEnd], at[PSLPrivateBegin], at[PSLPrivateEnd]
 	if !(icannBegin != missing && icannBegin < icannEnd && icannEnd < privateBegin && privateBegin < privateEnd) {
 		return nil, errors.New("PSL text lacks its section markers, or holds them out of order")
 	}
