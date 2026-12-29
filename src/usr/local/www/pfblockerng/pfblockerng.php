@@ -343,7 +343,7 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 		}
 
 		if (empty(pfb_filter($list_url, $pfb_filter_type, 'php'))) {
-                        pfb_logger("\n Invalid {$pfb_filter_text}. Terminating Download! [ {$list_url} ]\n", 1);
+                        pfb_logger("\n Invalid {$pfb_filter_text}. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 			return;
 		}
 
@@ -360,12 +360,12 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 		if (!empty(pfb_filter($list_url, PFB_FILTER_WORD, 'php'))) {
 			$list_url = "/usr/local/share/GeoIP/cc/{$list_url}{$vtype}.txt";
 		} else {
-			pfb_logger("\n Invalid GEOIP. Terminating Download! [ {$list_url} ]\n", 1);
+			pfb_logger("\n Invalid GEOIP. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 			return;
 		}
 	}
 	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'php')) {
-		pfb_logger("\n Invalid URL. Terminating Download! [ {$list_url} ]\n", 1);
+		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 		return;
 	}
 
