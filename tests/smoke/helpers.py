@@ -4029,7 +4029,7 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
        guard and rationale as :func:`reset_pfb_baseline`: an uninstall test already
        dropped the derived state, and ``PFB_CLI`` no longer exists to shell out to).
     4. A blocking :func:`apply_filter_sync` so the pf ruleset matches the restored
-       config, and a check that it does (:func:`_assert_no_table_outlived`).
+       config, and a check that no other group's table is left (:func:`_assert_no_table_outlived`).
 
     :func:`release_pfb_dns` runs before step 1: restoring a pre-move ``config.xml`` under a running pfB-DNS proxy
     would leave Unbound colliding with it on :53.
@@ -4085,22 +4085,27 @@ def _assert_no_table_outlived(vm: SmokeVM, snapshot_path: str) -> None:
     left = [table for table in tables if f"<name>{table}</name>" not in snapshot.stdout]
     if not left:
         return
-    evidence = vm.ssh(
-        "date; "
-        f"echo '--- in config.xml now:'; grep -c '<name>{left[0]}</name>' /conf/config.xml; "
-        "echo '--- its last writes:'; grep -A4 -m1 '<revision>' /conf/config.xml; ls -lT /conf/backup | tail -n 8; "
-        "head -c 1500 /conf/backup/backup.cache; echo; "
-        "echo '--- rules loaded:'; /sbin/pfctl -sr | grep -o 'ruleset:[0-9a-f]*' | sort -u; "
-        "echo '--- rules written:'; grep -o 'ruleset:[0-9a-f]*' /tmp/rules.debug | sort -u; "
-        "ls -lT /tmp/rules.debug /conf/rules.debug.old /conf/config.xml /tmp/filter.lock; "
-        "echo '--- notices:'; tail -c 2000 /tmp/notices; echo; "
-        "echo '--- processes:'; ps -axwwo pid,ppid,lstart,command | grep -E '[p]hp|[r]c[.]|[p]fctl' "
-        "| grep -vE 'minicron|dpinger'; "
-        "echo '--- system log:'; grep -v sshd /var/log/system.log | tail -n 60"
-    )
+    names = "|".join(left)
+    try:
+        ran = vm.ssh(
+            "date; "
+            f"echo '--- in config.xml now:'; grep -oE '<name>({names})</name>' /conf/config.xml; "
+            "echo '--- its last writes:'; grep -A4 -m1 '<revision>' /conf/config.xml; "
+            "ls -lT /conf/backup | tail -n 8; head -c 1500 /conf/backup/backup.cache; echo; "
+            "echo '--- rules loaded:'; /sbin/pfctl -sr | grep -o 'ruleset:[0-9a-f]*' | sort -u; "
+            "echo '--- rules written:'; grep -o 'ruleset:[0-9a-f]*' /tmp/rules.debug | sort -u; "
+            # -c: when it was put there, as the restore's copy keeps the time of the snapshot
+            "ls -lTc /tmp/rules.debug /conf/rules.debug.old /conf/config.xml /tmp/filter.lock; "
+            "echo '--- notices:'; tail -c 2000 /tmp/notices/notices.serial; echo; "
+            "echo '--- processes:'; ps -axwwo pid,ppid,lstart,command | grep -E '[p]hp|[r]c[.]|[p]fctl' "
+            "| grep -vE 'minicron|dpinger'; "
+            "echo '--- system log:'; grep -v sshd /var/log/system.log | tail -n 60"
+        )
+        evidence = f"{ran.stdout}\n{ran.stderr}"
+    except (subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+        evidence = f"no evidence: {exc}"
     raise RuntimeError(
-        f"restore_pfb_config_baseline: {', '.join(left)} still loaded after the filter reload\n"
-        f"{evidence.stdout}\n{evidence.stderr}"
+        f"restore_pfb_config_baseline: {', '.join(left)} still loaded after the filter reload\n{evidence}"
     )
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -217,17 +218,23 @@ def _no_pfb_dns_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _restore_that_leaves(
-    monkeypatch: pytest.MonkeyPatch, tables: list[str], in_snapshot: str, failing: str = ""
+    monkeypatch: pytest.MonkeyPatch,
+    tables: list[str],
+    in_snapshot: str,
+    failing: str = "",
+    error: Exception | None = None,
 ) -> list[str]:
     """Restore while ``tables`` stay loaded and the snapshot names ``in_snapshot``; the commands it ran.
 
-    The command that starts with ``failing`` fails.
+    The command that starts with ``failing`` fails, or raises ``error``.
     """
     ran: list[str] = []
 
     def ssh(*remote: str, timeout: float = 60.0) -> _FakeResult:
         ran.append(" ".join(remote))
         if failing and remote[0].startswith(failing):
+            if error:
+                raise error
             return _FakeResult(returncode=75, stderr="<why it failed>")
         return _FakeResult(returncode=0, stdout=in_snapshot if remote[0] == "cat" else "<what the guest says>")
 
@@ -254,6 +261,13 @@ def test_a_restore_that_leaves_a_group_s_table_fails_and_says_what_the_guest_hol
     with pytest.raises(RuntimeError, match=r"(?s)pfB_old_v4.*<what the guest says>") as failure:
         _restore_that_leaves(monkeypatch, ["bogons", "pfB_old_v4", "pfB_kept_v4"], "<name>pfB_kept_v4</name>")
     assert "pfB_kept_v4" not in str(failure.value), "a table of the snapshot itself was reported"
+
+
+def test_a_restore_names_the_table_when_its_evidence_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #6337. Given a table is left and the guest does not answer the evidence command in time When the baseline
+    is restored Then the restore still fails with the table's name, and says that the evidence is missing."""
+    with pytest.raises(RuntimeError, match=r"(?s)pfB_old_v4.*no evidence.*timed out"):
+        _restore_that_leaves(monkeypatch, ["pfB_old_v4"], "", "date", subprocess.TimeoutExpired("ssh", 60))
 
 
 def test_a_restore_accepts_the_tables_that_its_snapshot_names(monkeypatch: pytest.MonkeyPatch) -> None:
