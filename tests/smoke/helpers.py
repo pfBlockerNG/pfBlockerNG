@@ -1432,24 +1432,32 @@ def set_ip_unlocks(vm: SmokeVM, unlocks: dict[str, str], *, expires: int | None 
         raise RuntimeError(f"Core holds {held!r} after SetTemporaryIPUnlocks({unlocks!r})")
 
 
-def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0) -> None:
+def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0, retry_skipped: float = 0.0) -> None:
     """Start an Update of ``trigger`` (``apply`` or ``retry``) through Core and wait until it ended in success.
 
     ``apply`` is what a page save starts; ``retry`` plans what is due, as Core's quarter-hour Update does (the
-    harness keeps that one from running).
+    harness keeps that one from running). ``retry_skipped`` (seconds) starts a skipped Update again, and only a
+    skipped one, as :func:`reload`'s ``retry_deferred`` does: for a caller that can meet a process outside Core
+    that holds the apply's lock.
     """
-    before = core_update_view(vm)["update"]
-    reply = core_call(vm, "StartUpdate", {"trigger": trigger})
-    if reply["status"] != 200:
-        raise RuntimeError(f"core_update({trigger}): StartUpdate did not answer 200: {reply}")
-    view = await_core_update_end(vm, before=before, watchdog=watchdog)
-    if (view["update"] or {}).get("result") != "success":
-        raise RuntimeError(f"core_update({trigger}): the Update did not succeed: {view['update']}")
+    deadline = time.monotonic() + retry_skipped
+    while True:
+        before = core_update_view(vm)["update"]
+        reply = core_call(vm, "StartUpdate", {"trigger": trigger})
+        if reply["status"] != 200:
+            raise RuntimeError(f"core_update({trigger}): StartUpdate did not answer 200: {reply}")
+        view = await_core_update_end(vm, before=before, watchdog=watchdog)
+        result = (view["update"] or {}).get("result")
+        if result == "success":
+            return
+        if result != "skipped" or time.monotonic() >= deadline:
+            raise RuntimeError(f"core_update({trigger}): the Update did not succeed: {view['update']}")
+        time.sleep(RELOAD_RETRY_INTERVAL)
 
 
-def apply_update(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
+def apply_update(vm: SmokeVM, *, watchdog: float = 600.0, retry_skipped: float = 0.0) -> None:
     """Start an ``apply`` Update through Core, as a page save does, and wait until it ended in success."""
-    core_update(vm, "apply", watchdog=watchdog)
+    core_update(vm, "apply", watchdog=watchdog, retry_skipped=retry_skipped)
 
 
 def tell_core_the_settings_changed(vm: SmokeVM) -> tuple[int | None, str | None]:
@@ -3802,10 +3810,11 @@ def _pfb_dns_moved(vm: SmokeVM) -> bool:
 
 
 def release_pfb_dns(vm: SmokeVM) -> None:
-    """Give port 53 back: pfB-DNS off, plus the product's own DNSBL apply when pfB-DNS holds it.
+    """Give port 53 back: pfB-DNS off, plus the product's own apply when pfB-DNS holds it.
 
     Only an apply that sees pfB-DNS off stops the proxy and gives Unbound back as config.xml has it, so the toggle is
-    stored off and ``updatednsbl`` (the Settings page's apply) runs; pfB-DNS still holding it afterwards raises, because
+    stored off and an ``apply`` runs, as a page save starts: the one Update Core runs while pfBlockerNG is off, too
+    (issue #6327); pfB-DNS still holding it afterwards raises, because
     wiping or restoring config under a running proxy leaves Unbound colliding with it on :53. pfB-DNS on with nothing
     held needs only the store; off with nothing held, nothing. An uninstalled package is left alone: its uninstall gave
     Unbound back itself.
@@ -3827,8 +3836,10 @@ def release_pfb_dns(vm: SmokeVM) -> None:
         )
     if not moved:
         return
-    # rc=75 while core's own package restart holds the lock: ha_policy's CORE_RESTART_TIMEOUT for the same deferral.
-    reload(vm, "updatednsbl", retry_deferred=300.0)
+    settled_core_update(vm)  # Core refuses an Update while one runs
+    # skipped while core's own package restart holds the lock: ha_policy's CORE_RESTART_TIMEOUT for the same deferral
+    apply_update(vm, retry_skipped=300.0)
+    wait_unbound_ready(vm)
     if _pfb_dns_moved(vm):
         raise RuntimeError(
             "release_pfb_dns: expected the Resolver released after the apply, but pfB-DNS still holds it: "

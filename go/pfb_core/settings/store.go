@@ -138,14 +138,15 @@ func Open(dir string, schema Schema) (*Store, error) { return Load(NewFileBacken
 // (Field.Sanitize) is written back once, and the state is what the backend then holds; a write-back the backend refuses
 // leaves the sanitised values at the stored revision, and the next load writes them again. The notifier is told what it left out.
 func (s *Store) fetch(ctx context.Context) error {
-	if err := s.load(ctx, true); err != nil {
+	if err := s.load(ctx, true, false); err != nil {
 		return err
 	}
 	s.Notify(ctx)
 	return nil
 }
 
-func (s *Store) load(ctx context.Context, writeBack bool) error {
+// load is fetch without its notice. With quarterHour (ReloadScheduled) it takes nothing in while scheduled work stays switched off.
+func (s *Store) load(ctx context.Context, writeBack, quarterHour bool) error {
 	stored, err := s.backend.Read(ctx)
 	if err != nil {
 		return err
@@ -159,9 +160,12 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", r.unknown[0])
 		}
 	}
+	if quarterHour && scheduledWorkOff(s.values) && scheduledWorkOff(r.values) { // s.values: the caller holds wmu
+		return nil
+	}
 	if writeBack && renamesAny(r.renamed) {
 		if _, err := s.backend.Write(ctx, stored.Revision, r.values, r.renamed); err == nil {
-			return s.load(ctx, false)
+			return s.load(ctx, false, quarterHour)
 		}
 	}
 	s.set(stored.Initialized, stored.Revision, r.values)
@@ -807,7 +811,7 @@ func (s *Store) readToWrite(ctx context.Context) error {
 	if err := s.refuseWrite(); err != nil {
 		return err
 	}
-	return readError(s.load(ctx, false))
+	return readError(s.load(ctx, false, false))
 }
 
 // save is Save after readToWrite. The caller holds wmu.
@@ -846,6 +850,23 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 		}
 	}
 	return res, nil
+}
+
+// ReloadScheduled is Reload for the quarter hour's checks: while the platform's scheduled-work off switch was on at the last read and
+// still is, the store keeps what it holds and tells no one, so that the quarter hour changes nothing (issue #6327).
+func (s *Store) ReloadScheduled(ctx context.Context) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if err := s.load(ctx, true, true); err != nil {
+		return readError(err)
+	}
+	s.Notify(ctx)
+	return nil
+}
+
+// scheduledWorkOff is ingest.scheduledWorkDisabled, the platform's off switch, in values.
+func scheduledWorkOff(values map[string]map[string]any) bool {
+	return values["ingest"]["scheduledWorkDisabled"] == true
 }
 
 // Reload reads the backend again, as when the configuration was changed behind Core's back, and answers what Get(nil)

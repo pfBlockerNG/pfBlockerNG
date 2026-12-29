@@ -279,7 +279,7 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 // the package off marks its change pending after it told Core the settings changed (issue #4563).
 func packageOff(stateDir string, st *settings.Store) func() (off, pendingApply bool) {
 	return func() (bool, bool) {
-		_, _ = st.Reload(context.Background()) // a failed read keeps the values read last; the maintenance lane logs the outage
+		_ = st.ReloadScheduled(context.Background()) // a failed read keeps the values read last; the maintenance lane logs the outage
 		snap, err := st.Get([]string{"ingest"})
 		if err != nil || !snap.Initialized {
 			return false, false

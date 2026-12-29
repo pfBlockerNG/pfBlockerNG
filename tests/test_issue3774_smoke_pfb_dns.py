@@ -125,9 +125,9 @@ def _arrange_release(
     installed: bool = True,
     moved: tuple[bool, ...] = (False,),
     pfb_dns: str = "",
-    reload_kwargs: list[dict[str, object]] | None = None,
+    apply_kwargs: list[dict[str, object]] | None = None,
 ) -> list[str]:
-    """Stub release_pfb_dns's collaborators; the returned list holds only its writes and reloads, in order."""
+    """Stub release_pfb_dns's collaborators; the returned list holds only its writes and Updates, in order."""
     events: list[str] = []
     moved_reads = iter(moved)
 
@@ -136,17 +136,29 @@ def _arrange_release(
         events.append("store pfb_dns ''")
         return SimpleNamespace(returncode=0, stdout="OK", stderr="")
 
-    def reload(_vm: object, scope: str = "update", **kw: object) -> None:
+    def reload(_vm: object, scope: str = "update", **_kw: object) -> None:
         events.append(f"reload:{scope}")
-        if reload_kwargs is not None:
-            reload_kwargs.append(kw)
+
+    def settled(_vm: object) -> None:
+        events.append("no Update runs")
+
+    def apply_update(_vm: object, **kw: object) -> None:
+        events.append("apply")
+        if apply_kwargs is not None:
+            apply_kwargs.append(kw)
 
     monkeypatch.setattr(helpers, "pkg_installed", lambda _vm, **_kw: installed)
     monkeypatch.setattr(helpers, "_pfb_dns_state", lambda _vm: (pfb_dns, next(moved_reads)))
     monkeypatch.setattr(helpers, "_pfb_dns_moved", lambda _vm: next(moved_reads))
     monkeypatch.setattr(helpers, "php_eval", php_eval)
     monkeypatch.setattr(helpers, "reload", reload)
+    monkeypatch.setattr(helpers, "settled_core_update", settled)
+    monkeypatch.setattr(helpers, "apply_update", apply_update)
+    monkeypatch.setattr(helpers, "wait_unbound_ready", lambda _vm, **_kw: events.append("Unbound answers"))
     return events
+
+
+RELEASED = ["store pfb_dns ''", "no Update runs", "apply", "Unbound answers"]
 
 
 def test_release_pfb_dns_does_nothing_when_pfb_dns_is_off_and_the_resolver_is_not_moved(
@@ -171,26 +183,67 @@ def test_release_pfb_dns_only_stores_off_when_pfb_dns_is_on_but_the_resolver_was
 
 def test_release_pfb_dns_stores_off_and_applies_when_the_resolver_is_moved(monkeypatch: pytest.MonkeyPatch) -> None:
     """Given pfB-DNS holds port 53 (a running proxy, or Unbound running moved for it) When it is released
-    Then pfB-DNS is stored off and the product's own DNSBL apply runs, and it returns once nothing holds it."""
+    Then pfB-DNS is stored off and an apply runs, as a page save starts, once no Update runs, and it returns once
+    nothing holds it. Never another Update: while pfBlockerNG is off, Core skips all but an apply (issue #6327)."""
     events = _arrange_release(monkeypatch, moved=(True, False))
 
     helpers.release_pfb_dns(_Vm([]))  # type: ignore[arg-type]
 
-    assert events == ["store pfb_dns ''", "reload:updatednsbl"], f"wrong release sequence: {events}"
+    assert events == RELEASED, f"wrong release sequence: {events}"
 
 
 def test_release_pfb_dns_retries_an_apply_deferred_by_core_s_package_restart(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given the release's apply can land inside core's own package restart (rc=75, the lock is held)
+    """Given the release's apply can land inside core's own package restart (the lock is held: Core records it skipped)
     When pfB-DNS is released Then the apply is re-run for a budget, not failed on the first deferral, so the config
     copy that follows never runs under a proxy that still holds the Resolver."""
     kwargs: list[dict[str, object]] = []
-    _arrange_release(monkeypatch, moved=(True, False), reload_kwargs=kwargs)
+    _arrange_release(monkeypatch, moved=(True, False), apply_kwargs=kwargs)
 
     helpers.release_pfb_dns(_Vm([]))  # type: ignore[arg-type]
 
     assert len(kwargs) == 1, f"the apply ran {len(kwargs)} times: {kwargs}"
-    budget = kwargs[0].get("retry_deferred", 0.0)
+    budget = kwargs[0].get("retry_skipped", 0.0)
     assert isinstance(budget, float) and budget > 0, f"the release's apply does not retry a deferral: {kwargs}"
+
+
+@pytest.mark.parametrize(
+    ("results", "kwargs", "starts", "failure"),
+    [
+        (("skipped", "success"), {"retry_skipped": 60.0}, 2, None),
+        (("skipped", "failed"), {"retry_skipped": 60.0}, 2, "failed"),
+        (("skipped",), {}, 1, "skipped"),
+    ],
+    ids=["skipped-then-applied", "a-failure-is-not-retried", "no-budget"],
+)
+def test_apply_update_starts_a_skipped_update_again_only_within_a_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    results: tuple[str, ...],
+    kwargs: dict[str, float],
+    starts: int,
+    failure: str | None,
+) -> None:
+    """Given an apply that Core records skipped, since a process outside Core holds the apply's lock
+    When a caller asks for a budget Then the apply is started anew until it ran, and what it ended in counts;
+    without one the skip raises."""
+    ends = iter(results)
+    asked: list[object] = []
+
+    def core_call(_vm: object, method: str, params: dict[str, object]) -> dict[str, object]:
+        asked.append((method, params))
+        return {"status": 200}
+
+    monkeypatch.setattr(helpers, "core_update_view", lambda _vm: {"running": False, "update": None})
+    monkeypatch.setattr(helpers, "core_call", core_call)
+    monkeypatch.setattr(helpers, "await_core_update_end", lambda _vm, **_kw: {"update": {"result": next(ends)}})
+    monkeypatch.setattr(helpers.time, "sleep", lambda _s: None)
+
+    if failure is None:
+        helpers.apply_update(_Vm([]), **kwargs)  # type: ignore[arg-type]
+    else:
+        with pytest.raises(RuntimeError, match=f"did not succeed.*{failure}"):
+            helpers.apply_update(_Vm([]), **kwargs)  # type: ignore[arg-type]
+
+    assert asked == [("StartUpdate", {"trigger": "apply"})] * starts
 
 
 def test_release_pfb_dns_fails_loudly_when_the_apply_leaves_the_resolver_moved(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,7 +254,7 @@ def test_release_pfb_dns_fails_loudly_when_the_apply_leaves_the_resolver_moved(m
     with pytest.raises(RuntimeError, match=r"expected.*released.*still"):
         helpers.release_pfb_dns(_Vm([]))  # type: ignore[arg-type]
 
-    assert events == ["store pfb_dns ''", "reload:updatednsbl"], f"the failure came before the apply ran: {events}"
+    assert events == RELEASED, f"the failure came before the apply ran: {events}"
 
 
 def test_release_pfb_dns_does_nothing_when_the_package_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,12 +278,13 @@ def test_a_release_with_nothing_to_do_costs_one_php_read(monkeypatch: pytest.Mon
         fenced = f'{helpers._CFG_VAL_OPEN}["",false]{helpers._CFG_VAL_CLOSE}'
         return SimpleNamespace(returncode=0, stdout=fenced, stderr="")
 
-    def reload(*_a: object, **_kw: object) -> None:
-        raise AssertionError("a release with nothing held applied DNSBL")
+    def update(*_a: object, **_kw: object) -> None:
+        raise AssertionError("a release with nothing held started an Update")
 
     monkeypatch.setattr(helpers, "pkg_installed", lambda _vm, **_kw: True)
     monkeypatch.setattr(helpers, "php_eval", php_eval)
-    monkeypatch.setattr(helpers, "reload", reload)
+    monkeypatch.setattr(helpers, "reload", update)
+    monkeypatch.setattr(helpers, "apply_update", update)
 
     helpers.release_pfb_dns(_Vm([]))  # type: ignore[arg-type]
 

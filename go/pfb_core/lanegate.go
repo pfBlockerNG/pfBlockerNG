@@ -49,12 +49,12 @@ func (l *laneSettings) read() (maintenanceSettings, bool) {
 		FeedCatalogUpdates: text("feedCatalogUpdates")}, true
 }
 
-// reload reads the backend again, keeping the values read last when that fails (logged once per outage), then read.
+// reload reads the backend again (ReloadScheduled), keeping the values read last when that fails (logged once per outage), then read.
 func (l *laneSettings) reload(ctx context.Context) (maintenanceSettings, bool) {
 	if l == nil || l.st == nil {
 		return maintenanceSettings{}, false
 	}
-	switch _, err := l.st.Reload(ctx); {
+	switch err := l.st.ReloadScheduled(ctx); {
 	case err == nil:
 		l.stalled.Store(false)
 	case ctx.Err() == nil && l.stalled.CompareAndSwap(false, true):
