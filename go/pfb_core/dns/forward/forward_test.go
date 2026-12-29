@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"golang.org/x/net/dns/dnsmessage"
@@ -322,9 +323,7 @@ func TestAServerThatDoesNotAnswerFailsOverToTheNext(t *testing.T) {
 	clock := newClock()
 	up := newPlainServer(t, aRecord("192.0.2.9", 60))
 	// a port nothing listens on: refused at once
-	l, _ := net.ListenPacket("udp4", "127.0.0.1:0")
-	gone := netip.MustParseAddrPort(l.LocalAddr().String())
-	_ = l.Close()
+	gone := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(freeport.Get(t)))
 	r := newRouter(t, Config{Servers: []Server{{Transport: TCP, Addr: gone}, {Transport: UDP, Addr: up.addr}}}, clock, Seams{})
 	for range 3 {
 		m := ask(t, r, query(t, "f.example.", dnsmessage.TypeA, false, false))

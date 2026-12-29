@@ -1184,6 +1184,12 @@ Describe 'run-gates.sh Go gate selection'
     End
   End
 
+  It 'selects the Go gate for the script that starts its test binaries'
+    Data 'scripts/agent/private-net.sh'
+    When call gates_for
+    The output should include "$go_gate"
+  End
+
   It 'emits the Go gate exactly once for several go/ files'
     Data
       #|go/pfb_dns_gateway/acl.go

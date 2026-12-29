@@ -7,7 +7,7 @@ Describe 'scripts/agent/private-net.sh'
 
   # shellcheck disable=SC2016 # the stubs expand these
   setup() {
-    workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:?}/private-net.XXXXXX")
+    workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:?}/private-net.XXXXXX") || return
     mkdir "$workdir/bin"
     printf '#!/bin/sh\necho "${USER_ID:-1000}"\n' > "$workdir/bin/id"
     printf '#!/bin/sh\n[ -z "$NO_NAMESPACE" ] || exit 1\n[ "$1 $2 $3 $4" = "--user --map-current-user --keep-caps --net" ] || exit 9\nshift 4\nPRIVATE=yes exec "$@"\n' > "$workdir/bin/unshare"

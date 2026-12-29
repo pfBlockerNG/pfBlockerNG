@@ -278,14 +278,12 @@ func TestUnboundModeFallsBackToTheSystemServersAndNotifies(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	up, _ := plainUpstream(t)
-	dead, _ := net.ListenPacket("udp4", "127.0.0.1:0")
-	deadAddr := dead.LocalAddr().String()
-	_ = dead.Close()
+	dead := strconv.Itoa(freeport.Get(t))
 	h := startDNSCoreOff(t, dir, nil, nil)
-	writeFacts(t, h.adapter, freeport.Get(t), deadAddr, map[string]any{"system": map[string]any{"servers": []any{map[string]any{"address": up}}}})
+	writeFacts(t, h.adapter, freeport.Get(t), "127.0.0.1:"+dead, map[string]any{"system": map[string]any{"servers": []any{map[string]any{"address": up}}}})
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	waitFor(t, func() bool {
-		return strings.Contains(h.stderr.String(), "ready upstream 127.0.0.1:"+strings.Split(deadAddr, ":")[1])
+		return strings.Contains(h.stderr.String(), "ready upstream 127.0.0.1:"+dead)
 	})
 	h.addr = lastListener(t, h.runningCore)
 

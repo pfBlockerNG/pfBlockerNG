@@ -97,6 +97,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
@@ -331,13 +332,7 @@ func runScenario(t *testing.T, file string) {
 		t.Fatal(err)
 	}
 
-	ports := map[string]string{}
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ports["closed"] = strconv.Itoa(closed.Addr().(*net.TCPAddr).Port)
-	closed.Close()
+	ports := map[string]string{"closed": strconv.Itoa(freeport.Get(t))}
 
 	var mu sync.Mutex
 	reqLog := &requestLog{path: filepath.Join(tools, "requests.log")}
