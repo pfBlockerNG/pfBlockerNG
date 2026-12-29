@@ -33,8 +33,9 @@ func TestATraceNamesWhatDecidedATarget(t *testing.T) {
 			NameTrace{Blocked: true, Strength: StrengthFeed, StrengthName: "feed", Lock: "tracker.example"}},
 	} {
 		inBaseline := baseline(c.feed...)
-		inBaseline.dns["cnameValidation"], inBaseline.set.Whitelist = true, c.whitelist
-		inPolicy := baseline().with(kid, layer("p.kid", c.feed, func(l *Layer) { l.DNS["cnameValidation"], l.Set.Whitelist = true, c.whitelist }))
+		inBaseline.dns["cnameValidation"] = true
+		inBaseline.permits(c.whitelist...)
+		inPolicy := baseline().with(kid, layer("p.kid", c.feed, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits(c.whitelist...) }))
 		for where, b := range map[string]*layered{"Baseline": inBaseline, "a policy": inPolicy} {
 			f := b.open(t)
 			f.SetUnlocks(c.unlocks)

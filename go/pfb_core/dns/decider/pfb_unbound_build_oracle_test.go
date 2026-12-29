@@ -517,7 +517,16 @@ func bldResultDiff(got *buildResult, want *bldWant) string {
 		_ = json.Unmarshal(row[0], &feed)
 		_ = json.Unmarshal(row[1], &group)
 		_ = json.Unmarshal(row[2], &counts)
-		wantRejects[[2]string{feed, group}] = counts
+		if feed == "user-whitelist" { // Python's own list of allows, which the tests give build() as unlocks
+			feed = "user-unlock"
+		}
+		key := [2]string{feed, group}
+		if wantRejects[key] == nil {
+			wantRejects[key] = map[string]int{}
+		}
+		for bucket, n := range counts {
+			wantRejects[key][bucket] += n
+		}
 	}
 	if !reflect.DeepEqual(map[[2]string]map[string]int(got.rejects), wantRejects) && !(len(got.rejects) == 0 && len(wantRejects) == 0) {
 		add("rejects = %v, want %v", got.rejects, wantRejects)
@@ -641,7 +650,7 @@ func TestRegexCompilersMatchPython(t *testing.T) {
 				for i, pair := range row.Entries {
 					entries[i] = userRegexEntry{pair[0], pair[1]}
 				}
-				db = dnsblCompileUserRegex(entries, row.RegexCap)
+				db = pythonRegexList(entries, row.RegexCap)
 			}
 			if diff := bldRegexDiff("db", db, row.WantDB); diff != "" {
 				t.Error(diff)

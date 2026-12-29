@@ -1993,8 +1993,8 @@ function pfb_row_blocked_below(array $fields): bool {
 function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 	global $pfb;
 
-	// A Group Policy blocked it (issue #1617): TLD Exclusion here is Baseline's, which its block does not read, and the
-	// whitelist, Baseline's too, lifts only what a feed or a setting of the policy blocks (issue #6096)
+	// A Group Policy blocked it (issue #1617): TLD Exclusion here is Baseline's, which its block does not read, and a
+	// Custom Source on Permit, Baseline's too, lifts only what a feed or a setting of the policy blocks (issue #6096)
 	if (($fields[14] ?? '') !== '') {
 		return array('', '', FALSE);
 	}

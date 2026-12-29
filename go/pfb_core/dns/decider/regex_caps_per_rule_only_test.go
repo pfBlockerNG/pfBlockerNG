@@ -32,8 +32,8 @@ func TestAFeedServesEveryRuleWithinTheRuleCapsAtBuild(t *testing.T) {
 	}
 }
 
-// The Regex List is judged rule by rule too: 60 rules of 999 instructions are all served.
-func TestTheRegexListServesEveryRuleWithinTheRuleCaps(t *testing.T) {
+// The user's regular expressions are judged rule by rule too: 60 rules of 999 instructions are all served.
+func TestTheUsersRegularExpressionsServeEveryRuleWithinTheRuleCaps(t *testing.T) {
 	var entries []userRegexEntry
 	for i := range 60 {
 		entries = append(entries, userRegexEntry{name: fmt.Sprintf("r%d", i), pattern: wideRule})
@@ -64,7 +64,7 @@ func TestCoresLoadServesEveryRuleWithinTheRuleCaps(t *testing.T) {
 		t.Fatalf("loadSnapshotFile = %v", err)
 	}
 	for name, got := range map[string]int{"feed block": loaded.regexDB.len(), "feed allow": loaded.allowRegexDB.len(),
-		"user allow": loaded.userAllowRegexDB.len(), "Regex List": loaded.userRegexDB.len()} {
+		"user allow": loaded.userAllowRegexDB.len(), "user block": loaded.userRegexDB.len()} {
 		if got != 60 {
 			t.Errorf("loaded %d %s rules; want all 60", got, name)
 		}
@@ -72,17 +72,17 @@ func TestCoresLoadServesEveryRuleWithinTheRuleCaps(t *testing.T) {
 }
 
 // The RAM gate charges every rule the build serves its compiled program: a feed of 50 rules of 999 instructions (within
-// the feed's instruction ceiling) and a Regex List of 60 such rules cost 110 programs beside the rows.
+// the feed's instruction ceiling) and a Custom Source of 60 such rules cost 110 programs beside the rows.
 func TestTheRAMGateChargesEveryRuleTheBuildServes(t *testing.T) {
 	rows, userRegex := make([]string, 50), make([]string, 60)
 	for i := range rows {
 		rows[i] = fmt.Sprintf("/%s/", wideRule)
 	}
 	for i := range userRegex {
-		userRegex[i] = wideRule
+		userRegex[i] = fmt.Sprintf("%06d %s", i+1, wideRule)
 	}
-	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Wide", Group: "DNSBL_W", LogFlag: "1", Rows: rows}}}
-	retained, entries := snapshotRetainedBytes(set, userRegex, false, 1<<40)
+	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Wide", Group: "DNSBL_W", LogFlag: "1", Rows: rows}, contentOf("regex", "", "1", userRegex...)}}
+	retained, entries := snapshotRetainedBytes(set, false, 1<<40)
 	if want := uint64(entries)*RELOAD_BYTES_PER_ENTRY + 110*regexrules.RetainedBytes(wideRule, false); retained != want {
 		t.Errorf("snapshotRetainedBytes = %d; want %d: all 110 rules' programs and the rows", retained, want)
 	}

@@ -103,10 +103,10 @@ func Production() Schema {
 	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
 }
 
-// checkChange is the schema's check of a change: the typed text of Custom Sources, the regular expressions, and the Group Policies, against
+// checkChange is the schema's check of a change: the typed text of Custom Sources, and the Group Policies, against
 // the other projections too.
 func checkChange(before, after map[string]map[string]any) []FieldError {
-	return slices.Concat(checkTypedText(before, after), checkRegexes(before, after), checkPoliciesDecide(before, after), checkGroupReferences(before, after)) // in schema order
+	return slices.Concat(checkTypedText(before, after), checkPoliciesDecide(before, after), checkGroupReferences(before, after)) // in schema order
 }
 
 func dnsProjection() Projection {
@@ -164,10 +164,11 @@ func checkNoAaaaDomains(list []any) []FieldError {
 }
 
 // admitNoAaaaDomain holds a noAAAA entry a write adds to what the DNSBL page saves (pfb_filter's domain rule once its trailing dots
-// are off, as checkWhitelistDomain), so that a later page save does not refuse the stored line.
+// are off: a dot inside, no label empty or over 63 characters), so that a later page save does not refuse the stored line.
 func admitNoAaaaDomain(item map[string]any) []FieldError {
 	d := strings.TrimRight(item["domain"].(string), ".")
-	if !pattern(`^[a-z0-9_.-]{1,254}$`).MatchString(d) || checkWhitelistDomain(map[string]any{"domain": d}) != nil {
+	long := func(label string) bool { return len(label) > 63 }
+	if !pattern(`^[a-z0-9_.-]{1,254}$`).MatchString(d) || !strings.Contains(d, ".") || strings.Contains(d, "..") || slices.ContainsFunc(strings.Split(d, "."), long) {
 		return []FieldError{at("domain", invalidNoAaaaDomain.With())}
 	}
 	return nil

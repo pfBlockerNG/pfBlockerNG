@@ -389,9 +389,8 @@ func (m *pfbUnbound) dnsblConfigFromManifest(manifest map[string]any, _ string) 
 		pslFeedPrivatePolicy: privatePolicy,
 		pslFeedIcannPolicy:   icannPolicy,
 		tldWildcardExclusion: stringList(config["tld_wildcard_exclusion"]),
-		userWhitelist:        stringList(config["user_whitelist"]),
 		// ADR-06 (#51): the temporary per-alert unlock set -> user-band whiteDB allows.
-		userUnlock:     stringList(config["user_unlock"]),
+		userUnlock:     slices.Concat(stringList(config["user_whitelist"]), stringList(config["user_unlock"])),
 		regexCap:       regexCap,
 		builtinLogFlag: builtinLogFlag,
 	}, nil

@@ -78,7 +78,7 @@ type NameTrace struct {
 
 // Match is one entry of a DNSBL group.
 type Match struct {
-	Entry string `json:"entry"` // the domain listed, with a leading dot for a policy's Deny of a subtree, or the name that a pattern or a setting matched
+	Entry string `json:"entry"` // the domain listed, or the name that a pattern or a setting matched
 	Feed  string `json:"feed"`
 	Group string `json:"group"`
 }

@@ -61,7 +61,6 @@ func sampleSet() dnsbl.Set {
 	return dnsbl.Set{
 		BuiltinLogFlag: "1",
 		Top1mEnabled:   true,
-		Whitelist:      []string{".example.com", "a.example"},
 		Unlock:         []dnsbl.Unlock{{Domain: "u.example"}},
 		TLDWildcard:    true,
 		TLDExclusions:  []string{"ok.zip"},
@@ -169,9 +168,6 @@ func TestPublishingTheSameSetTwiceAdvancesNoGeneration(t *testing.T) {
 	for trial := range 40 {
 		var set dnsbl.Set
 		set.BuiltinLogFlag = fmt.Sprint(r.IntN(7))
-		for range r.IntN(4) {
-			set.Whitelist = append(set.Whitelist, word())
-		}
 		for f := range 1 + r.IntN(4) {
 			feed := dnsbl.Feed{Name: fmt.Sprint("F", f), Group: fmt.Sprint("G", r.IntN(2)), LogFlag: "1"}
 			for range r.IntN(20) {

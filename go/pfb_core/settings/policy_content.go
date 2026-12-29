@@ -4,19 +4,16 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 const (
-	lowerToken  = `^[^\p{C}\p{Z}A-Z#]+$` // the Outpost's text area cuts a line at #
-	listToken   = `^[^\p{C}\p{Z},]+$`
-	domainToken = `^[a-z0-9_.-]{1,254}$`
+	lowerToken = `^[^\p{C}\p{Z}A-Z#]+$` // the Outpost's text area cuts a line at #
+	listToken  = `^[^\p{C}\p{Z},]+$`
 	// FallThrough is a policy that says nothing of a feature.
 	FallThrough = "fallthrough"
-	regexLine   = `^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$`
 )
 
 // policyContentFields is what one Group Policy decides (issue #1621), named as Baseline's own settings in dns and policy/dnsbl where
@@ -105,32 +102,6 @@ func regexPattern(line string) string {
 	return strings.TrimSpace(pattern)
 }
 
-// addedRegex holds a pattern a change adds to what the decider serves. A line is its pattern: one whose description alone changed adds
-// none, and one without a pattern is the list's key rule's to refuse.
-func addedRegex(item map[string]any, current []any) []FieldError {
-	pattern := regexPattern(item["pattern"].(string))
-	if pattern == "" || slices.ContainsFunc(current, func(c any) bool { return regexPattern(c.(map[string]any)["pattern"].(string)) == pattern }) {
-		return nil
-	}
-	if why := regexRefusal(item["pattern"].(string), false); why != nil {
-		return []FieldError{at("pattern", why)}
-	}
-	return nil
-}
-
-// regexRefusal is why the decider does not serve a pattern, with or without the 200-character limit, or nil.
-func regexRefusal(line string, capped bool) *reason.Reason {
-	pattern := regexPattern(line)
-	_, err := regexrules.Compile(pattern, capped)
-	switch {
-	case err == nil:
-		return nil
-	case capped && utf8.RuneCountInString(pattern) > regexrules.REGEX_STATIC_LEN_CAP:
-		return regexTooLong.With(regexrules.REGEX_STATIC_LEN_CAP)
-	}
-	return invalidRegex.With(err.Error())
-}
-
 // DNSBLGroups are the DNSBL groups that are on, as a Group Policy names them.
 func DNSBLGroups(feeds map[string]any) map[string]bool {
 	on := map[string]bool{}
@@ -140,32 +111,6 @@ func DNSBLGroups(feeds map[string]any) map[string]bool {
 		}
 	}
 	return on
-}
-
-// checkRegexes refuses a pattern that Baseline's Regex List gains and that the 200-character limit of `dns` leaves out of the build.
-func checkRegexes(before, after map[string]map[string]any) []FieldError {
-	if after["dns"]["regexCap"] != true {
-		return nil
-	}
-	return refusedRegexes(before["policy/dnsbl"], after["policy/dnsbl"], "regexList", "policy/dnsbl.")
-}
-
-// refusedRegexes refuses each pattern of list that after has, before has not, and the length limit leaves out.
-func refusedRegexes(before, after map[string]any, list, prefix string) []FieldError {
-	held := map[string]bool{} // by pattern: a description is no part of it
-	for _, line := range texts(before, list, "pattern") {
-		held[regexPattern(line)] = true
-	}
-	var errs []FieldError
-	for i, line := range texts(after, list, "pattern") {
-		if held[regexPattern(line)] {
-			continue
-		}
-		if why := regexRefusal(line, true); why != nil {
-			errs = append(errs, at(fmt.Sprintf("%s%s[%d].pattern", prefix, list, i), why))
-		}
-	}
-	return errs
 }
 
 // checkGroupReferences refuses a change after which a Group Policy names a DNSBL group that is not on. A reference the configuration held

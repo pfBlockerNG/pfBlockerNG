@@ -102,6 +102,17 @@ func (l *Layer) own(name, content, mode string, rows ...string) {
 	l.Set.Feeds = append(l.Set.Feeds, f)
 }
 
+// permits has Baseline permit the names by a Custom Source, as Layer.permits has a policy.
+func (b *layered) permits(names ...string) {
+	b.set.Feeds = append(b.set.Feeds, permitsOf(names...))
+}
+
+func permitsOf(names ...string) dnsbl.Feed {
+	f := contentOf("", "permit", "1", names...)
+	f.Name = "Permits"
+	return f
+}
+
 func (l *Layer) permits(names ...string) { l.own("Permits", "", "permit", names...) }
 
 func (l *Layer) denies(names ...string) { l.own("Denies", "", "", names...) }
@@ -186,9 +197,8 @@ const (
 // GIVEN one layer that holds a rule of each kind for the same name, WHEN a client asks, THEN the highest one answers.
 func TestTheOrderWithinALayer(t *testing.T) {
 	edit := func(dns, policy map[string]any, set *dnsbl.Set) {
-		set.Whitelist = []string{"both.example", "search.example", "redirect.example", "v4.example", "doh.example"}
 		set.SafeSearch = search
-		set.Feeds = append(set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"mine.example", "both.example"}})
+		set.Feeds = append(set.Feeds, permitsOf("both.example", "search.example", "redirect.example", "v4.example", "doh.example"), dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"mine.example", "both.example"}})
 		dns["noAaaa"], dns["noAaaaList"] = true, listOf("domain", "v4.example", "v4ads.example")
 	}
 	rows := []string{"ads.example", "both.example", "video.example", "v4ads.example", "@@||fine.example^", "||fine.example^", "||must.example^$important", "@@||must.example^"}
@@ -234,7 +244,7 @@ func TestTheOrderWithinALayer(t *testing.T) {
 func TestTheFirstOfEqualRulesDecides(t *testing.T) {
 	b := baseline("ads.example", "games.example", "shared.example", "video.example")
 	b.set.SafeSearch = search
-	b.set.Whitelist = []string{"denied.example"}
+	b.permits("denied.example")
 	b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
 	b.with(kid, layer("p.first", []string{"shared.example"}, func(l *Layer) {
 		l.permits("games.example", "search.example", "redirect.example", "v4.example", ".sub.example")
@@ -652,7 +662,7 @@ func TestAnUnlockOrALockOfTheNameAskedReachesNoOther(t *testing.T) {
 
 	b = baseline("tracker.example", "||wild.example^")
 	b.dns["cnameValidation"] = true
-	b.set.Whitelist = []string{".wild.example", "tracker.example"}
+	b.permits(".wild.example", "tracker.example")
 	f = b.open(t)
 	check(f, "whitelisted", other, "")
 	for _, name := range asked {

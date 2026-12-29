@@ -63,7 +63,7 @@ func said(tr Trace) string {
 func everyMechanism() *layered {
 	b := baseline("ads.example", "spared.example", "tracker.example")
 	b.dns["noAaaa"], b.dns["noAaaaList"], b.dns["cnameValidation"] = true, listOf("domain", "v4.example"), true
-	b.set.Whitelist = []string{".spared.example"}
+	b.permits(".spared.example")
 	b.set.SafeSearch = search
 	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) {
 		l.Off = FeatureSafeSearch
@@ -187,7 +187,7 @@ func TestTracesLeaveNothingBehind(t *testing.T) {
 // verdict that changed, and of no other.
 func TestATraceNamesATemporaryUnlockOrLock(t *testing.T) {
 	b := baseline("ads.example", "spared.example", "listed.example")
-	b.set.Whitelist = []string{"spared.example"}
+	b.permits("spared.example")
 	b.with(kid, layer("p.kid", []string{"ads.example"}, func(l *Layer) { l.permits("listed.example") }))
 	f := b.open(t)
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "ads.example"}, {Domain: "spared.example", Lock: true}, {Domain: "listed.example", Lock: true}, {Domain: "free.example", Lock: true}})

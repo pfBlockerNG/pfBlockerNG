@@ -69,14 +69,15 @@ func TestTheRAMGateDeclinesTheBuildAndKeepsTheFile(t *testing.T) {
 // manySet is a set whose every table holds many keys, so that map order would show in the bytes.
 func manySet() dnsbl.Set {
 	set := smallSet()
-	set.Whitelist = nil
+	var allowed []string
 	for i := range 200 {
 		set.Feeds[0].Rows = append(set.Feeds[0].Rows, fmt.Sprintf("d%03d.example", i), fmt.Sprintf("||z%03d.example^", i),
 			fmt.Sprintf("@@||w%03d.example^", i), fmt.Sprintf("bad%03d", i))
-		set.Whitelist = append(set.Whitelist, fmt.Sprintf("allow%03d.example", i))
+		allowed = append(allowed, fmt.Sprintf("allow%03d.example", i))
 		set.SafeSearch = append(set.SafeSearch, dnsbl.SafeSearch{Host: fmt.Sprintf("s%03d.example", i), A: "192.0.2.1", AAAA: "::1"})
 		set.Top1m = append(set.Top1m, fmt.Sprintf("t%03d.example", i))
 	}
+	set.Feeds = append(set.Feeds, permitsOf(allowed...))
 	return set
 }
 
@@ -154,7 +155,7 @@ func TestAHostCaretZoneKeepsItsApexThroughTheFile(t *testing.T) {
 	set := smallSet()
 	set.Feeds = []dnsbl.Feed{{Name: "B", Group: "DNSBL_B", LogFlag: "2", Rows: []string{".host.example^"}},
 		{Name: "A", Group: "DNSBL_A", LogFlag: "1", Rows: []string{"||host.example^"}}}
-	built, err := snapshotFromSet(set, &settings, nil)
+	built, err := snapshotFromSet(set, &settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +183,7 @@ func TestASpacePaddedTop1mRowFiltersItsZone(t *testing.T) {
 	settings := newModuleSettings("")
 	set := smallSet()
 	set.Top1m = []string{"  top.example \t"}
-	s, err := snapshotFromSet(set, &settings, nil)
+	s, err := snapshotFromSet(set, &settings)
 	if err != nil {
 		t.Fatal(err)
 	}

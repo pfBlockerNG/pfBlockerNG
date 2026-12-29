@@ -203,12 +203,12 @@ func TestTheRAMGateChargesASourceOfRegularExpressions(t *testing.T) {
 	feed := contentOf("regex", "", "1", "000001 "+pattern+" # ads")
 	second := feed
 	second.Group = "DNSBL_Second"
-	retained, entries := snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, nil, false, 1<<40)
+	retained, entries := snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, false, 1<<40)
 	if want := RELOAD_BYTES_PER_ENTRY + regexrules.RetainedBytes(pattern, false); entries != 1 || retained != uint64(want) {
 		t.Errorf("%d bytes for %d entries, want %d for 1", retained, entries, want)
 	}
 	second.Mode = "permit"
-	retained, _ = snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, nil, false, 1<<40)
+	retained, _ = snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, false, 1<<40)
 	if want := RELOAD_BYTES_PER_ENTRY + 2*regexrules.RetainedBytes(pattern, false); retained != uint64(want) {
 		t.Errorf("Deny and Permit: %d bytes, want %d", retained, want)
 	}

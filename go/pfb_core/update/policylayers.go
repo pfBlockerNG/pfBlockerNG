@@ -87,7 +87,6 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			l.DNS["idnMode"] = "off"
 		}
 		l.DNS["tldWildcard"], l.DNS["cnameValidation"], l.DNS["noAaaa"], l.DNS["groupPolicy"] = l.Set.TLDWildcard, on("cnameValidation"), on("noAaaa"), false
-		l.Policy["regex"], l.Policy["regexList"] = false, []any{} // Baseline's own list
 		l.Policy["tldAllow"], l.Policy["tldAllowGtld"] = on("tldAllow"), p["tldAllowList"]
 		for _, bucket := range []string{"tldAllowCctld", "tldAllowItld", "tldAllowBgtld"} {
 			l.Policy[bucket] = []any{}

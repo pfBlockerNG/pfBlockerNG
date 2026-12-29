@@ -35,12 +35,12 @@ func TestTheBuildCapsMeetTheOptInLengthCap(t *testing.T) {
 		bldCaptureLog(t)
 		dns, policy := coretest.Settings()
 		dns["regexCap"] = capped
-		settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+		settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		set := capSet("deny", longRegexRows(t))
-		s, err := snapshotFromSet(set, settings, tables.userRegexDB)
+		s, err := snapshotFromSet(set, settings)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,14 +76,14 @@ func TestEveryPassOfTheFeedCapsMeasuresWithTheLengthCap(t *testing.T) {
 	if _, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err != nil {
 		t.Fatal(err)
 	}
-	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+	settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := snapshotFromSet(set, settings, tables.userRegexDB); err != nil {
+	if _, err := snapshotFromSet(set, settings); err != nil {
 		t.Fatal(err)
 	}
-	snapshotRetainedBytes(set, nil, settings.regexCap, 1<<62)
+	snapshotRetainedBytes(set, settings.regexCap, 1<<62)
 	RegexFeedReport(set, true)
 	HeavyRegexFeeds(set, true)
 	if uncapped != 0 {

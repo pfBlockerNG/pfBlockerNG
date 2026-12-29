@@ -165,7 +165,7 @@ func bldGoldenBuild(t *testing.T, top1mEnabled bool) *buildResult {
 	cfg := newBuildConfig()
 	cfg.pslRules = bldRules(t, bldAuthority(strings.Fields(tld)))
 	cfg.tldWildcardExclusion = config.TldWildcardExclusion
-	cfg.userWhitelist = config.UserWhitelist
+	cfg.userUnlock = config.UserWhitelist // allows alike
 	cfg.builtinLogFlag = "1"
 	var feeds []manifestFeed
 	for _, row := range manifest.Feeds {
@@ -287,7 +287,7 @@ func TestBuildIsReentrant(t *testing.T) {
 	manifest, config, tld := bldGoldenFixture(t)
 	cfg := newBuildConfig()
 	cfg.pslRules = bldRules(t, bldAuthority(strings.Fields(tld)))
-	cfg.userWhitelist = config.UserWhitelist
+	cfg.userUnlock = config.UserWhitelist // allows alike
 	var feeds []manifestFeed
 	for _, row := range manifest.Feeds {
 		feeds = append(feeds, manifestFeed{raw: row.Raw, feed: row.Feed, group: row.Group, logFlag: row.LogFlag, top1m: row.Top1m})
@@ -355,17 +355,15 @@ func TestBuildPlainFeedTalliesNormaliseReject(t *testing.T) {
 func TestBuildUserListRejectsAreTalliedPerListWithoutLogging(t *testing.T) {
 	out := bldCaptureLog(t)
 	cfg := newBuildConfig()
-	cfg.userWhitelist = []string{"bad domain!", "ok.com"}
 	cfg.userUnlock = []string{"---.com", "also-bad", "ok2.com"}
 	result := bldMustBuild(t, nil, cfg, bldReader())
 	want := rejectTally{
-		{"user-whitelist", "DNSBL"}: {"shape": 1, "wire_cap": 0},
-		{"user-unlock", "DNSBL"}:    {"shape": 2, "wire_cap": 0},
+		{"user-unlock", "DNSBL"}: {"shape": 2, "wire_cap": 0},
 	}
 	if !reflect.DeepEqual(result.rejects, want) {
 		t.Errorf("rejects = %v, want %v", result.rejects, want)
 	}
-	if got := slices.Sorted(maps.Keys(result.whiteDB)); !slices.Equal(got, []string{"ok.com", "ok2.com"}) {
+	if got := slices.Sorted(maps.Keys(result.whiteDB)); !slices.Equal(got, []string{"ok2.com"}) {
 		t.Errorf("whiteDB keys = %q", got)
 	}
 	if out.Len() != 0 {
@@ -376,12 +374,10 @@ func TestBuildUserListRejectsAreTalliedPerListWithoutLogging(t *testing.T) {
 func TestBuildOverLengthUserLinesTallyWireCapNotShape(t *testing.T) {
 	longLabel := strings.Repeat("a", 64) + ".com"
 	cfg := newBuildConfig()
-	cfg.userWhitelist = []string{longLabel, "." + strings.Repeat("a", 64)}
-	cfg.userUnlock = []string{longLabel}
+	cfg.userUnlock = []string{longLabel, "." + strings.Repeat("a", 64)}
 	result := bldMustBuild(t, nil, cfg, bldReader())
 	want := rejectTally{
-		{"user-whitelist", "DNSBL"}: {"shape": 0, "wire_cap": 2},
-		{"user-unlock", "DNSBL"}:    {"shape": 0, "wire_cap": 1},
+		{"user-unlock", "DNSBL"}: {"shape": 0, "wire_cap": 2},
 	}
 	if !reflect.DeepEqual(result.rejects, want) {
 		t.Errorf("rejects = %v, want %v", result.rejects, want)
@@ -391,13 +387,11 @@ func TestBuildOverLengthUserLinesTallyWireCapNotShape(t *testing.T) {
 func TestBuildRealFeedNamedLikeAUserListKeepsItsOwnRow(t *testing.T) {
 	// Feed names are [A-Za-z0-9_]+, so the user-list tally keys must not be a legal feed name.
 	cfg := newBuildConfig()
-	cfg.userWhitelist = []string{"bad domain!"}
 	cfg.userUnlock = []string{"also-bad"}
-	result := bldMustBuild(t, []manifestFeed{bldFeed("r", "user_whitelist", "DNSBL")}, cfg, bldReader("good.example.com", "no-dot-host"))
+	result := bldMustBuild(t, []manifestFeed{bldFeed("r", "user_unlock", "DNSBL")}, cfg, bldReader("good.example.com", "no-dot-host"))
 	for key, want := range map[[2]string]map[string]int{
-		{"user_whitelist", "DNSBL"}: {"shape": 1, "wire_cap": 0},
-		{"user-whitelist", "DNSBL"}: {"shape": 1, "wire_cap": 0},
-		{"user-unlock", "DNSBL"}:    {"shape": 1, "wire_cap": 0},
+		{"user_unlock", "DNSBL"}: {"shape": 1, "wire_cap": 0},
+		{"user-unlock", "DNSBL"}: {"shape": 1, "wire_cap": 0},
 	} {
 		if !reflect.DeepEqual(result.rejects[key], want) {
 			t.Errorf("rejects[%v] = %v, want %v", key, result.rejects[key], want)
@@ -427,7 +421,7 @@ func TestBuildSkipOnlyFeedTalliesNothing(t *testing.T) {
 func TestBuildUserWildcardNotOverwrittenByTop1m(t *testing.T) {
 	const apex = "collapex.com"
 	cfg := newBuildConfig()
-	cfg.userWhitelist = []string{"." + apex}
+	cfg.userUnlock = []string{"." + apex}
 	result, err := build(buildManifest{}, cfg, bldReader(), true, lineSeq([]string{apex}))
 	if err != nil {
 		t.Fatal(err)
@@ -498,7 +492,7 @@ func TestBuildSameBandExactAndWildcardAllowMergeWidens(t *testing.T) {
 func TestBuildPermitRowBesideAWhitelistEntryTurnsTheBandCheckOn(t *testing.T) {
 	for entry, want := range map[string]bool{"x.com": true, ".x.com": false} {
 		cfg := newBuildConfig()
-		cfg.userWhitelist = []string{entry}
+		cfg.userUnlock = []string{entry}
 		permit := bldFeed("r", "F", "G")
 		permit.mode = "permit"
 		result := bldMustBuild(t, []manifestFeed{permit}, cfg, bldReader("x.com"))
@@ -510,7 +504,7 @@ func TestBuildPermitRowBesideAWhitelistEntryTurnsTheBandCheckOn(t *testing.T) {
 
 func TestBuildFeedAllowDoesNotDowngradeUserWhitelist(t *testing.T) {
 	cfg := newBuildConfig()
-	cfg.userWhitelist = []string{"x.com"}
+	cfg.userUnlock = []string{"x.com"}
 	result := bldMustBuild(t, []manifestFeed{bldFeed("r", "F", "G")}, cfg, bldReader("@@||x.com^"))
 	if entry := result.whiteDB["x.com"]; entry.band != PRIO_USER_ALLOW {
 		t.Errorf("whiteDB[x.com] = %+v, want the user's band", entry)
@@ -925,14 +919,14 @@ func TestSuffixPolicyLeavesOtherAllowsAlone(t *testing.T) {
 	cfg := newBuildConfig()
 	cfg.pslRules = bldRules(t, bld2371PSL)
 	cfg.pslFeedPrivatePolicy, cfg.pslFeedIcannPolicy = "apex", "apex"
-	cfg.userWhitelist = []string{".github.io"}
+	cfg.userUnlock = []string{".github.io"}
 	if result := bldMustBuild(t, []manifestFeed{bldFeed("feed.raw", "FEED", "GRP")}, cfg, bldReader("@@||github.io^")); whitelistLookupBand("one.github.io", result.whiteDB) != PRIO_USER_ALLOW {
 		t.Errorf("the narrowed allow of a feed narrowed the DNSBL Whitelist: %v", result.whiteDB)
 	}
 	// an exact entry of the DNSBL Whitelist does not narrow a Custom Source on Permit, which covers the names below too
 	custom := bldFeed("feed.raw", "FEED", "GRP")
 	custom.mode, custom.provenance = "permit", "user"
-	cfg.userWhitelist = []string{"example.com"}
+	cfg.userUnlock = []string{"example.com"}
 	if result := bldMustBuild(t, []manifestFeed{custom}, cfg, bldReader(".example.com")); whitelistLookupBand("a.example.com", result.whiteDB) != PRIO_USER_ALLOW {
 		t.Errorf("a Custom Source on Permit beside the same exact Whitelist entry: %v", result.whiteDB)
 	}
@@ -1828,9 +1822,8 @@ func TestTheRegexListsRowsPreserveTheirNames(t *testing.T) {
 		[]string{"foo_desc", "foo_desc_2", "inline_description", "regex_4"},
 		[]string{"A%=:;\"\\D", "B%=:;\"\\D", "unnamed", "blank"})
 	for name, entry := range db.items() {
-		if !strings.HasPrefix(entry.re.String(), "(?is)") || entry.important || entry.band != PRIO_USER_BLOCK ||
-			entry.groupOwner != "DNSBL_Regex" || entry.groupOrigin != "builtin" {
-			t.Errorf("%s = %+v, want a case-insensitive, non-important user-block DNSBL_Regex builtin", name, entry)
+		if !strings.HasPrefix(entry.re.String(), "(?is)") || entry.important {
+			t.Errorf("%s = %+v, want a case-insensitive, non-important rule", name, entry)
 		}
 	}
 }
@@ -2152,12 +2145,6 @@ func TestUserRegexLoader(t *testing.T) {
 		}
 		if text := out.String(); !strings.Contains(text, regexrules.Excerpt(pattern)) || strings.Contains(text, "TAILMARKER") || !strings.Contains(text, "on line #1 (over the 200-character length cap") {
 			t.Errorf("log = %q", text)
-		}
-	})
-	t.Run("rows are user blocks, not important", func(t *testing.T) {
-		db := dnsblCompileUserRegex([]userRegexEntry{{"a", `^a\.example$`}}, false)
-		if entry, _ := db.get("a"); entry == nil || entry.band != PRIO_USER_BLOCK || entry.important {
-			t.Errorf("entry = %+v", entry)
 		}
 	})
 	t.Run("a repeated name keeps its first position and the last payload", func(t *testing.T) {

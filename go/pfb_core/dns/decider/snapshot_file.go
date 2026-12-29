@@ -151,7 +151,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 	}
 	var base *snapshot
 	for i, l := range builds {
-		s, err := cappedSnapshot(l.Set, l.settings, l.tables.userRegexDB)
+		s, err := cappedSnapshot(l.Set, l.settings)
 		if err != nil {
 			return 0, l.fault(err)
 		}
@@ -182,7 +182,7 @@ func CheckRAM(set dnsbl.Set, dns, policy map[string]any, policies ...Policies) (
 
 // ChargedBytes is what the RAM gate charges for feeds alone.
 func ChargedBytes(feeds []dnsbl.Feed, regexCap bool) uint64 {
-	retained, _ := snapshotRetainedBytes(dnsbl.Set{Feeds: feeds}, nil, regexCap, math.MaxUint64)
+	retained, _ := snapshotRetainedBytes(dnsbl.Set{Feeds: feeds}, regexCap, math.MaxUint64)
 	return retained
 }
 
@@ -219,7 +219,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 			}
 		}
 	}
-	// The rows alone are judged before the settings are read: a policy's own regular expressions are compiled only for a set whose rows fit.
+	// The rows alone are judged first: no pattern is measured for a set whose rows do not fit.
 	// shortcut: a group that several policies use is built, and so charged, once for each; share its tables if that stops fitting
 	entries := 0
 	for _, l := range builds {
@@ -240,13 +240,9 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 		if l.settings, l.tables, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
 			return nil, nil, nil, l.fault(err)
 		}
-		var userRegex []string
-		for _, entry := range l.tables.userRegexDB.items() {
-			userRegex = append(userRegex, strings.TrimPrefix(entry.re.String(), regexrules.REGEX_SERVED_FLAGS))
-		}
 		// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
 		l.Set, _ = capRegexFeeds(l.Set, l.settings.regexCap)
-		more, entries := cappedRetainedBytes(l.Set, userRegex, l.settings.regexCap, reloadRAMBudget(total))
+		more, entries := cappedRetainedBytes(l.Set, l.settings.regexCap, reloadRAMBudget(total))
 		if retained += more; !fits(retained) {
 			return nil, nil, nil, l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) %w",
 				entries, 2*retained>>20, ErrRAM))
@@ -255,19 +251,20 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 	return builds, clients, layers, nil
 }
 
-// snapshotRetainedBytes is what set's rows and the user regex retain once built, as the RAM gate charges them, and the
+// snapshotRetainedBytes is what set's rows retain once built, as the RAM gate charges them, and the
 // count of entries. build() reads one body per feed name (the last feed's rows) and keeps an entry per row of it once, and
-// compiles each feed regex rule it serves (feedRegexRules); a policy's own list compiles each pattern. Each served rule is charged
+// compiles each feed regex rule it serves (feedRegexRules), and each pattern of a Custom Source. Each served rule is charged
 // its compiled program. It stops adding once past budget.
-func snapshotRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
+func snapshotRetainedBytes(set dnsbl.Set, regexCap bool, budget uint64) (retained uint64, entries int) {
 	capped, _ := capRegexFeeds(set, regexCap)
-	return cappedRetainedBytes(capped, userRegex, regexCap, budget)
+	return cappedRetainedBytes(capped, regexCap, budget)
 }
 
 // cappedRetainedBytes is snapshotRetainedBytes of a set capRegexFeeds has capped.
-func cappedRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
+func cappedRetainedBytes(set dnsbl.Set, regexCap bool, budget uint64) (retained uint64, entries int) {
 	bodies := map[string][]string{}
-	patterns, charged := slices.Clone(userRegex), map[[2]string]bool{} // a source has its programs once to block and once to allow
+	var patterns []string
+	charged := map[[2]string]bool{} // a source has its programs once to block and once to allow
 	for _, f := range set.Feeds {
 		if use := [2]string{f.Name, f.Mode}; f.Content == "regex" && !charged[use] {
 			charged[use] = true
@@ -296,19 +293,19 @@ func cappedRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budge
 	return retained, entries
 }
 
-// snapshotFromSet is the snapshot of set, with settings and the settings' user regex: its tables and SafeSearch.
-func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (*snapshot, error) {
+// snapshotFromSet is the snapshot of set, with settings: its tables and SafeSearch.
+func snapshotFromSet(set dnsbl.Set, settings *pfbSettings) (*snapshot, error) {
 	capped, _ := capRegexFeeds(set, settings.regexCap) // a deny feed over a per-feed regex cap serves none of its regex rules
-	return cappedSnapshot(capped, settings, userRegex)
+	return cappedSnapshot(capped, settings)
 }
 
 // cappedSnapshot is snapshotFromSet of a set capRegexFeeds has capped.
-func cappedSnapshot(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (*snapshot, error) {
+func cappedSnapshot(set dnsbl.Set, settings *pfbSettings) (*snapshot, error) {
 	build, err := buildFromSet(set, settings)
 	if err != nil {
 		return nil, err
 	}
-	s := composeSnapshot(build, userRegex)
+	s := composeSnapshot(build)
 	s.recordSettings(settings)
 	s.safeSearchDB, s.freshSafeSearch = nil, true
 	if set.SafeSearch != nil {
@@ -343,7 +340,6 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 		pslIncludePrivate:    settings.pslIncludePrivate,
 		pslFeedPrivatePolicy: privatePolicy,
 		pslFeedIcannPolicy:   icannPolicy,
-		userWhitelist:        set.Whitelist,
 		regexCap:             settings.regexCap,
 		builtinLogFlag:       set.BuiltinLogFlag,
 	}

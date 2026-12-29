@@ -35,7 +35,7 @@ func withoutUnlocks(rows []string) []string {
 // republishing the manifest alone, without a whole Update.
 func TestSetUnlocksRepublishesTheManifestWithOnlyItsUnlockRowsChanged(t *testing.T) {
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: []dnsbl.Unlock{{Domain: "old.example"}}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{{Domain: "old.example"}}}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := store.Current(dnsbl.ManifestID)
@@ -157,7 +157,7 @@ func TestUnlocksReadsBackTheDomainsWithTheirTypes(t *testing.T) {
 	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
 		t.Fatalf("Unlocks with no manifest = %v, %v; want none", got, err)
 	}
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
 	}
 	set := []dnsbl.Unlock{{Domain: "b.example", Type: "Python"}, {Domain: "a.example", Type: "DNSBL"}}

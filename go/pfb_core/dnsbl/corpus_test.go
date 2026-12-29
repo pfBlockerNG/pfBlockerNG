@@ -221,7 +221,6 @@ func publishModule(t *testing.T, name string, m module) goldenScenario {
 	}
 	set := dnsbl.Set{
 		BuiltinLogFlag: "0",
-		Whitelist:      list("user_whitelist"),
 		Unlock:         unlocksOf(list("user_unlock")),
 		TLDWildcard:    true, // the manifest holds the lists today's writer let through
 		TLDExclusions:  list("tld_wildcard_exclusion"),

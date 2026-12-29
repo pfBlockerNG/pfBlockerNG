@@ -12,7 +12,7 @@ import (
 func TestATraceCanIgnoreWhatIsTemporary(t *testing.T) {
 	b := baseline("ads.example", "spared.example", "listed.example")
 	b.dns["control"], b.dns["groupPolicy"], b.dns["groupPolicyBypassList"] = true, true, listOf("cidr", parent)
-	b.set.Whitelist = []string{"spared.example"}
+	b.permits("spared.example")
 	b.with(kid, layer("p.kid", []string{"games.example"}, func(l *Layer) { l.permits("listed.example") }))
 	b.with("192.0.2.77", Layer{ID: "p.bypass", Bypass: true}) // a policy without a layer
 	f := b.open(t)

@@ -662,7 +662,7 @@ unknown, mistyped or missing one) is a client's mistake, not a setting's: its fi
   and its `message`. A `conflict` the adapter answers is the method's `conflict`, with the adapter's text as its message (one
   from Core when there is none). Any other error of the adapter makes the call fail with
   `unavailable`, without a field error.
-- The `detail` of `invalid_regex` is the English reason the decider does not serve the pattern, which may quote the pattern.
+- The `detail` of `typed_regex` is the English reason the decider does not serve the pattern, which may quote the pattern.
 - `invalid_no_aaaa_domain` is also the refusal of a name over 254 characters, its trailing dots not counted.
 
 In the text below, `{name}` is where `message` shows the param; a list reads `[a b]` there. Where the text has `"{name}"`, `message`
@@ -701,14 +701,12 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_address_or_cidr` | | `must be an IP address or a CIDR` |
 | `invalid_bind_address` | | `must be an IP address or empty` |
 | `invalid_bind_address_family` | | `must be an IPv6 address or empty` |
-| `invalid_domain` | | `must be a domain: labels of at most 63 characters joined by dots, none empty` |
 | `invalid_header_name` | | `a header's name is not valid` |
 | `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
 | `invalid_no_aaaa_domain` | | `must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
-| `invalid_regex` | `detail` (string) | `is refused: {detail}` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_path` | | `a local file is a file:// url` |
@@ -736,7 +734,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `platform_without_schedules` | | `this platform has no Schedules` |
 | `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass all` |
 | `read_only_projection` | | `is read-only: Core reads it from the platform and does not change it` |
-| `regex_too_long` | `max` (number) | `is refused: over the {max}-character length cap ("Limit regex length to {max} characters")` |
 | `repeated_header` | `header` (string) | `the header {header} is given twice` |
 | `required` | | `required` |
 | `reserved_alias` | | `must be an alias that pfBlockerNG does not make` |
@@ -1201,8 +1198,7 @@ the only projection of the IDN mode.
 
   *An empty list makes no source. The order of the lines and all comments stay; a leading dot in the whitelist stays and covers every name under the
   domain. A line that the list did not use becomes a comment, as a save would refuse it. Where a name is taken, the converted source or group gets a number
-  behind its name. `regexCap` of `dns` stays and holds for the patterns of a Custom Source. In a Group Policy, `regex` switches `denyRegex` alone: a policy
-  no longer turns off Baseline's former list. A log row names the group and the source (`DNSBL_User_TLD_Blacklist`, `DNSBL_User_Regex_Blacklist`) where it had `DNSBL_TLD` and `DNSBL_Regex`.*
+  behind its name. `regexCap` of `dns` stays and holds for the patterns of a Custom Source. No Group Policy turns these patterns off. A log row names the group and the source (`DNSBL_User_TLD_Blacklist`, `DNSBL_User_Regex_Blacklist`) where it had `DNSBL_TLD` and `DNSBL_Regex`.*
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.
 - **Derived fields.** `logging` and `groups` are answered by every read and validated for type, and a write
@@ -1443,7 +1439,7 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
   | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
-  | `logging` | how the policy's own rules and features answer and log, as in `policy/dnsbl`; a group keeps its own |
+  | `logging` | how the policy's features answer and log, as in `policy/dnsbl`; a group keeps its own |
   | `ztaMode` | enum `fallthrough`, `off`, `tag`, `monitor`, `enforce`; `fallthrough` (#5744): pfB-ZTA's mode for the client, by the first policy that does not fall through, else `ztaMode` of `pfbdns`. `bypassAll` is `off` at its place in the order. The interfaces are `ztaInterfaces` of `pfbdns` for all |
   | `ztaExempt` | string, `""` (#5744): the alias of destinations that are never denied to the client, beside `ztaExempt` of `pfbdns` and of its other policies. While it does not exist the policy exempts nothing, and applies |
 

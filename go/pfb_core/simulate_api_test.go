@@ -84,7 +84,8 @@ func (r *simulatorRig) build(base, kids []string, deny ...string) {
 	set.Feeds = append(set.Feeds, ownRules("permit", kids...), ownRules("", deny...))
 	r.layers = []decider.Layer{{ID: "p.kids", DNS: dnsValues, Policy: policy, Set: set}}
 	r.set = blockingSet("blocked.example", "both.example", "tracker.example", "kids.example", "vanished.example")
-	r.set.Whitelist, r.set.SafeSearch = base, []dnsbl.SafeSearch{{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}, {Host: "bing.example", A: "203.0.113.210", List: "safesearch"}, {Host: "duck.example", A: "cname", AAAA: "safe.duck.example", List: "safesearch"}}
+	r.set.Feeds = append(r.set.Feeds, ownRules("permit", base...))
+	r.set.SafeSearch = []dnsbl.SafeSearch{{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}, {Host: "bing.example", A: "203.0.113.210", List: "safesearch"}, {Host: "duck.example", A: "cname", AAAA: "safe.duck.example", List: "safesearch"}}
 }
 
 // publish is clientsRig's update with Baseline's set and CNAME Validation on.
@@ -301,7 +302,7 @@ func TestSimulateTrafficsDNSSolutionsWork(t *testing.T) {
 		}
 	}
 	r.build(nil, nil, ".zip", "tracker.example")
-	r.layers[0].Policy["regex"], r.layers[0].Policy["regexList"] = true, []any{map[string]any{"pattern": "^wpad$"}}
+	r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Patterns", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Content: "regex", Rows: []string{"000001 ^wpad$"}})
 	r.publish()
 	for params, want := range map[string]string{ // the settings take a single label with a leading dot alone
 		`{"target": "http://wpad/"}`: "dns allow_domain domain=.wpad policy=" + clientpolicy.Baseline,
@@ -319,7 +320,7 @@ func TestSimulateTrafficsDNSSolutionsWork(t *testing.T) {
 		t.Errorf("SafeSearch of p.kids: %s, want %s", got, want)
 	}
 	r.build([]string{".wpad"}, nil)
-	r.layers[0].Policy["regex"], r.layers[0].Policy["regexList"] = true, []any{map[string]any{"pattern": "^wpad$"}}
+	r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Patterns", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Content: "regex", Rows: []string{"000001 ^wpad$"}})
 	r.publish()
 	if dnsBlocks(`{"target": "http://wpad/"}`) {
 		t.Error("wpad is blocked still, though .wpad is permitted")
@@ -423,14 +424,15 @@ func TestSimulateTrafficNamesTheLockToEnd(t *testing.T) {
 	}{
 		{"p.kids permits, Baseline's feed lists", "end_lock domain=tracker.example", func() { r.layers[0].Set.Feeds = append(r.layers[0].Set.Feeds, ownRules("permit", "alias.example")) }},
 		{"Baseline permits, p.kids lists", "end_lock domain=tracker.example", func() {
-			r.set.Whitelist, r.layers[0].Set.Feeds[0].Rows = []string{"alias.example"}, []string{"tracker.example"}
+			r.set.Feeds = append(r.set.Feeds, ownRules("permit", "alias.example"))
+			r.layers[0].Set.Feeds[0].Rows = []string{"tracker.example"}
 		}},
 		{"p.kids permits, the user blocks in Baseline", "end_lock domain=tracker.example", func() {
 			r.layers[0].Set.Feeds = append(r.layers[0].Set.Feeds, ownRules("permit", "alias.example")) // it ends the layers for the name asked
 			r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"tracker.example"}})
 		}},
 		{"the user blocks in p.kids and permits in Baseline", "allow_domain domain=alias.example policy=p.kids", func() {
-			r.set.Whitelist = []string{"tracker.example"}
+			r.set.Feeds = append(r.set.Feeds, ownRules("permit", "tracker.example"))
 			r.layers[0].Set.Feeds = append(r.layers[0].Set.Feeds, ownRules("", "tracker.example"))
 		}},
 		{"TOP1M of p.kids has the name, its feed the target", "allow_domain domain=alias.example policy=p.kids", func() { // in its own layer TOP1M does not cover the target

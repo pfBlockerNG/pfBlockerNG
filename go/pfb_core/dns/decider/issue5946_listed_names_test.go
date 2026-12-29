@@ -61,7 +61,7 @@ func TestAListedNameWithAHyphenAtTheEdgeOfALabel(t *testing.T) {
 		{"plain rows", dnsbl.Set{Feeds: []dnsbl.Feed{rowsFeed("F", "", names...)}}, names},
 		{"AdBlock rows", dnsbl.Set{Feeds: []dnsbl.Feed{rowsFeed("F", "", abp...)}}, names},
 		{"a Permit feed", dnsbl.Set{Feeds: []dnsbl.Feed{parent, rowsFeed("P", "permit", names...)}}, other},
-		{"the whitelist", dnsbl.Set{Whitelist: names, Feeds: []dnsbl.Feed{parent}}, other},
+		{"a Custom Source on Permit", dnsbl.Set{Feeds: []dnsbl.Feed{parent, permitsOf(names...)}}, other},
 	} {
 		if got := blockedOf(t, c.set, all); !slices.Equal(got, c.want) {
 			t.Errorf("%s: blocked %q, want %q", c.what, got, c.want)

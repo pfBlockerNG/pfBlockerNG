@@ -29,7 +29,7 @@ func unlockAction(domain string, expires int64) tempAction {
 func unlockLedger(t *testing.T, gate *update.Gate, after func(time.Duration) <-chan time.Time, unlocks ...dnsbl.Unlock) (*ledger, *resources.Store) {
 	t.Helper()
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: unlocks}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: unlocks}); err != nil {
 		t.Fatal(err)
 	}
 	l := newLedger(store, gate, map[string]func(tempAction) error{dnsblUnlockKind: dnsblUnlockUndo(store, nil)}, t.Logf)
@@ -222,7 +222,7 @@ func TestALockEndsAnUnlockWhenTheLedgerCannotBeRead(t *testing.T) {
 	expires := clockNow().Add(time.Minute).Unix()
 	dir := t.TempDir()
 	store := resources.Open(dir)
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
 	}
 	l := newLedger(store, nil, nil, t.Logf)
@@ -262,7 +262,7 @@ func TestALockEndsAnUnlockWhenTheLedgerCannotBeRead(t *testing.T) {
 func TestSetTemporaryUnlocksChangesNothingWhenTheLedgerCannotBeWritten(t *testing.T) {
 	dir := t.TempDir()
 	store := resources.Open(dir)
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
 	}
 	// a folder where the ledger's first body goes: its write fails, while the manifest's still succeeds

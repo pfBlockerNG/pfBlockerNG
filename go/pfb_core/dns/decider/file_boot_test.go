@@ -37,7 +37,9 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 		if build == nil {
 			return set, tables, nil
 		}
-		s := composeSnapshot(build, tables.userRegexDB)
+		regexDBUpdate(tables.userRegexDB, build.userRegexDB) // the list's rules were read before the feeds'
+		build.userRegexDB = tables.userRegexDB
+		s := composeSnapshot(build)
 		s.safeSearchDB = map[string]safeSearchEntry{}
 		if !m.readSafesearch(s.safeSearchDB) {
 			s.safeSearchDB = nil
@@ -47,6 +49,15 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 		}
 		return set, tables, nil
 	})
+}
+
+// pythonRegexList is the Regex List that the Python module had, which the oracles and the fixtures hold: the user's blocks, reported as DNSBL_Regex.
+func pythonRegexList(entries []userRegexEntry, capped bool) *regexDB {
+	db := dnsblCompileUserRegex(entries, capped)
+	for _, entry := range db.items() {
+		entry.band, entry.groupOwner, entry.groupOrigin = PRIO_USER_BLOCK, "DNSBL_Regex", "builtin"
+	}
+	return db
 }
 
 // iniSwitches is the dns setting of each on/off option of a fixture's [MAIN] section.
@@ -64,7 +75,7 @@ func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snap
 	dns, policy := coretest.Settings()
 	dns["replyLogging"] = false
 	var noAAAA, bypass []any
-	enabled, section := false, ""
+	enabled, section, regexList := false, "", ""
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "[") {
@@ -118,7 +129,7 @@ func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snap
 			if err != nil {
 				return nil, nil, err
 			}
-			policy["regex"], policy["regexList"] = true, items("pattern", strings.Split(string(patterns), "\n")...)
+			regexList = string(patterns)
 		case option == "python_blocking", option == "dnsbl_ipv4", option == "dnsbl_ipv6": // options the Python module had: not settings of pfB-DNS
 		default:
 			return nil, nil, fmt.Errorf("the fixture's ini has an option %q", option)
@@ -127,6 +138,10 @@ func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snap
 	dns["noAaaa"], dns["noAaaaList"] = len(noAAAA) > 0, append([]any{}, noAAAA...)
 	dns["groupPolicy"], dns["groupPolicyBypassList"] = len(bypass) > 0, append([]any{}, bypass...)
 	set, tables, err := m.settingsFromProjections(dns, policy, statsDir)
+	if err == nil {
+		tables.userRegexDB = pythonRegexList(loadUserRegexEntries(regexList), set.regexCap)
+		set.pythonBlacklist = set.pythonBlacklist || tables.userRegexDB.len() > 0
+	}
 	if err == nil && !enabled {
 		set.pythonEnable, set.pythonBlacklist, set.noAAAADB, set.gpListDB = false, false, false, false
 		tables = newSnapshot()

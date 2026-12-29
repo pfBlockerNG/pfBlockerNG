@@ -141,16 +141,14 @@ func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 	})
 }
 
-// composeSnapshot is a new snapshot of build's tables, with the regular expressions that a Group Policy denies put
-// before the build's Custom_List rows.
-func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
+// composeSnapshot is a new snapshot of build's tables.
+func composeSnapshot(build *buildResult) *snapshot {
 	next := newSnapshot()
 	next.dataDB, next.zoneDB, next.feedGroupIndexDB, next.whiteDB = build.dataDB, build.zoneDB, build.feedGroupIndexDB, build.whiteDB
 	next.pslRules, next.builtinLogFlag, next.rejects = build.pslRules, build.builtinLogFlag, build.rejects
 	next.top1m, next.top1mSpared = build.top1m, build.top1mSpared
 	regexDBUpdate(next.regexDB, build.regexDB)
 	regexDBUpdate(next.allowRegexDB, build.allowRegexDB)
-	regexDBUpdate(next.userRegexDB, userRegex)
 	regexDBUpdate(next.userRegexDB, build.userRegexDB)
 	regexDBUpdate(next.userAllowRegexDB, build.userAllowRegexDB)
 	next.importantRules = build.importantRules || next.userRegexDB.len() > 0

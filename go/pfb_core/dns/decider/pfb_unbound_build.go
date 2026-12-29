@@ -237,7 +237,7 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	return db, admitted
 }
 
-// dnsblCompileUserRegex compiles the admin's typed regular expressions into user-block regex-DB entries. A row
+// dnsblCompileUserRegex compiles the admin's typed regular expressions; the caller says whose they are and how they rank. A row
 // regexrules.Compile refuses (with the opt-in length cap regexCap) is skipped and logged by excerpt with its 1-based row
 // number.
 func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
@@ -251,14 +251,7 @@ func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
 				entry.name, regexrules.Excerpt(entry.pattern), rowCount, err))
 			continue
 		}
-		// ADR-07: a USER regex is SOVEREIGN -- a user block, so it beats feed allows and remains user-owned.
-		db.set(entry.name, &regexEntry{
-			re:          compiled,
-			important:   false,
-			band:        PRIO_USER_BLOCK,
-			groupOwner:  "DNSBL_Regex",
-			groupOrigin: "builtin",
-		})
+		db.set(entry.name, &regexEntry{re: compiled})
 	}
 	log.summarize("user")
 	return db
@@ -286,7 +279,6 @@ type buildConfig struct {
 	pslFeedPrivatePolicy string
 	pslFeedIcannPolicy   string
 	tldWildcardExclusion []string
-	userWhitelist        []string
 	userUnlock           []string
 	regexCap             bool
 	builtinLogFlag       string
@@ -477,13 +469,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		zoneRanked[key] = slices.Concat(lower, []*blockEntry{entry}, ranked[at:])
 	}
 
-	// ADR-06 (#51): the temporary per-alert Unlock store loads into whiteDB exactly like the permanent user whitelist
-	// -- both are sovereign user allows. Merge it WITHOUT narrowing an existing permanent allow: widen on
-	// collision instead.
-	whiteDB := dnsblNormaliseWhitelist(config.userWhitelist, rejects, "user-whitelist")
-	for domain, unlockEntry := range dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock") {
-		whiteAdd(whiteDB, domain, unlockEntry)
-	}
+	// ADR-06 (#51): the temporary per-alert Unlock store loads into whiteDB as a sovereign user allow.
+	whiteDB := dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock")
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path.

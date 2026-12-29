@@ -12,20 +12,20 @@ import (
 // which block that outranked, on the first query and on a repeated one, for which the verdict of the name asked comes from the cache.
 func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 	plain := baseline("ads.example", "games.example", "tracker.example", "||wide.example^")
-	plain.set.Whitelist = []string{"ads.example", ".wide.example", "nothing.example", "tracker.example"}
+	plain.permits("ads.example", ".wide.example", "nothing.example", "tracker.example")
 	plain.dns["cnameValidation"] = true
 
 	tie := baseline("||chat.example^", "@@||chat.example^").with(kid, layer("p.kid", []string{"@@||chat.example^"}, nil))
 
 	covers := baseline("tracker.example")
-	covers.set.Whitelist = []string{"news.example"}
+	covers.permits("news.example")
 	covers.dns["cnameValidation"] = true
 
 	ranked := baseline("||fine.example^", "@@||fine.example^", "ads.example") // a feed's allow makes the verdict one of bands
-	ranked.set.Whitelist = []string{"ads.example"}
+	ranked.permits("ads.example")
 
 	policies := baseline("ads.example", "games.example", "tracker.example", "chat.example")
-	policies.set.Whitelist = []string{"games.example"}
+	policies.permits("games.example")
 	policies.dns["cnameValidation"] = true
 	policies.with(kid, layer("p.kid", []string{"toys.example", "puzzle.example", "||club.example^", "@@||club.example^", "@@||chat.example^"}, func(l *Layer) {
 		l.permits("toys.example", "ads.example")
@@ -144,7 +144,7 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 				}
 			}
 			if c.permit != "" {
-				c.b.set.Whitelist = []string{c.permit}
+				c.b.permits(c.permit)
 				f = c.b.open(t)
 			}
 			if c.unlock != "" {
@@ -203,7 +203,7 @@ func TestTheNamesOfAnOutrankedBlockAreWrittenAsInTheDNSBLLog(t *testing.T) {
 	}
 
 	odd := baseline(`/^a.*odd/`) // a pattern's entry is the name that the client asked for
-	odd.set.Whitelist = []string{".odd.example"}
+	odd.permits(".odd.example")
 	if rows := rowsOf(t, odd, odd.open(t), kid, "a<b.odd.example", RR_TYPE_A); len(rows) != 1 || !strings.HasSuffix(rows[0], `,,permit,.odd.example,Base#0,DNSBL_Regex,a\060b.odd.example`) {
 		t.Errorf("the reply's row of a pattern's match: %q", rows)
 	}
@@ -228,7 +228,7 @@ func TestALockOfACNAMETargetBeatsAPermitOfTheNameAsked(t *testing.T) {
 func TestTheReplyRowOfABlockedNameNamesNoOutrankedBlock(t *testing.T) {
 	const name = "python_control.example"
 	b := baseline(name, "tracker.example")
-	b.set.Whitelist = []string{name}
+	b.permits(name)
 	b.dns["cnameValidation"] = true
 	f := b.open(t)
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Lock: true}})

@@ -1,7 +1,5 @@
 package settings
 
-import "strings"
-
 // policyIPProjection is settings/policy/ip (issue #4031): the IP policy the Update loop applies after the feeds are downloaded, as the
 // Outpost reads it from its configuration: deduplication and aggregation, the three Reputation passes with their limits, and what
 // to do with the country lists. The Outpost lists each list entry once and only the ones below; Core
@@ -83,18 +81,4 @@ func top1mCount() Field {
 
 func safeSearchYoutube() Field {
 	return Field{Name: "safeSearchYoutube", Type: TypeEnum, Default: "Disable", Enum: []string{"Disable", "Moderate", "Strict"}}
-}
-
-// checkWhitelistDomain holds a domain that a policy permits, or of No AAAA, to the shape the Outpost's domain filter accepts: a dot
-// inside, no label empty or over 63 characters.
-func checkWhitelistDomain(item map[string]any) []FieldError {
-	d := item["domain"].(string)
-	fault := !strings.Contains(d, ".") || strings.Contains(d, "..")
-	for label := range strings.SplitSeq(d, ".") {
-		fault = fault || len(label) > 63
-	}
-	if fault {
-		return []FieldError{at("domain", invalidDomain.With())}
-	}
-	return nil
 }

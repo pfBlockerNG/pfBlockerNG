@@ -74,7 +74,7 @@ final class PfbDiagExport
 			preScript catalogFeed content updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaExempt ztaInterfaces ztaMode cnameValidation
-			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
+			dnsblGroups.group policyOnlyGroups.group noAaaa safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
 			countryWhitelistAction etBlock.category etMatch.category categoryFrequency spoa.aliases',

@@ -1,22 +1,20 @@
-// The snapshot write refuses a set whose rows alone do not fit the box before it reads the settings: the Regex List is
-// compiled only for a set that passes that count, and the gate that charges the compiled programs follows it.
+// The snapshot write refuses a set whose rows alone do not fit the box before it reads the settings; the gate that
+// charges the compiled programs follows it.
 package decider
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// A set of five rows (one TOP1M name, then each feed's rows once per name) on a box that holds four is refused for RAM, with
-// no settings at all: the settings are not read, so no Regex List is compiled. On a box that holds the five, the write goes
-// on to the settings, and their absence is the error.
+// A set whose rows (the TOP1M names, then each feed's rows once per name) are one byte more than the box holds is refused for RAM,
+// with no settings at all: they are not read. On a box that holds the rows, the write goes on to the settings, and their absence
+// is the error.
 func TestTheRowCountIsJudgedBeforeTheSettingsAreRead(t *testing.T) {
 	set := smallSet()
-	rows := uint64(len(set.Top1m) + len(set.Feeds[0].Rows) + len(set.Feeds[1].Rows))
-	if rows != 5 {
-		t.Fatalf("smallSet holds %d rows, want 5", rows)
-	}
+	rows := uint64(smallSetRows)
 	fits := 2*rows*RELOAD_BYTES_PER_ENTRY + RELOAD_RAM_HEADROOM_BYTES
 	saved := snapshotTotalRAM
 	t.Cleanup(func() { snapshotTotalRAM = saved })
@@ -39,8 +37,8 @@ func TestTheRowCountIsJudgedBeforeTheSettingsAreRead(t *testing.T) {
 			if ram != c.ramFail {
 				t.Errorf("WriteSnapshot on %d bytes = %v; RAM refusal %v, want %v", c.total, err, ram, c.ramFail)
 			}
-			if c.ramFail && !strings.Contains(err.Error(), "5 entries") {
-				t.Errorf("WriteSnapshot = %v, want the refusal to count the 5 rows", err)
+			if c.ramFail && !strings.Contains(err.Error(), fmt.Sprint(rows, " entries")) {
+				t.Errorf("WriteSnapshot = %v, want the refusal to count the %d rows", err, rows)
 			}
 		})
 	}

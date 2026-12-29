@@ -22,12 +22,12 @@ func gateAndBuildCharges(t *testing.T, set dnsbl.Set) (gate, build uint64) {
 	t.Helper()
 	bldCaptureLog(t)
 	dns, policy := coretest.Settings()
-	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+	settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	retained, entries := snapshotRetainedBytes(set, nil, settings.regexCap, 1<<62)
-	s, err := snapshotFromSet(set, settings, tables.userRegexDB)
+	retained, entries := snapshotRetainedBytes(set, settings.regexCap, 1<<62)
+	s, err := snapshotFromSet(set, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

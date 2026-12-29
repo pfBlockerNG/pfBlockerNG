@@ -113,7 +113,6 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 		got, want any
 	}{
 		{"TOP1M", l.Set.Top1m, []string{"first.com", "second.com"}}, {"TOP1M on", l.Set.Top1mEnabled, true},
-		{"whitelist", len(l.Set.Whitelist), 0},
 		{"logging", l.Set.BuiltinLogFlag, mechanismFlag("nxdomain_log")}, {"exclusions, as Baseline's", l.Set.TLDExclusions, []string{"base.example"}}, {"Wildcard Blocking, as Baseline's", l.Set.TLDWildcard, true}, {"off", l.Off, decider.Features(0)},
 		{"the PSL", string(l.Set.PSL), testPSL},
 		{"TLD Allow", l.Policy["tldAllow"], true}, {"TLDs", settingItems(l.Policy["tldAllowGtld"], "tld"), []string{"com"}},
@@ -153,7 +152,7 @@ func TestAPolicySaysWhichFeaturesItTurnsOff(t *testing.T) {
 		if l.Off != want || len(issues) > 0 {
 			t.Errorf("%s: off %b, want %b; issues %v", setting, l.Off, want, issues)
 		}
-		if l.DNS["noAaaa"] != false || l.Policy["regex"] != false || l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
+		if l.DNS["noAaaa"] != false || l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
 			l.Set.Top1mEnabled || len(l.Set.SafeSearch) > 0 {
 			t.Errorf("%s: the policy's own layer has a feature on: %v %v", setting, l.DNS, l.Policy)
 		}

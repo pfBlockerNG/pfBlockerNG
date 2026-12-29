@@ -209,7 +209,7 @@ func TestAnExactAllowKeepsAWeakerAllowOfTheNamesBelow(t *testing.T) {
 				}
 				path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 				dns, policy := coretest.Settings()
-				if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", Whitelist: exact.whitelist, Feeds: feeds}, dns, policy); err != nil {
+				if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", Feeds: append(feeds, permitsOf(exact.whitelist...))}, dns, policy); err != nil {
 					t.Fatalf("WriteSnapshot: %v", err)
 				}
 				f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
@@ -263,8 +263,8 @@ func TestAControlBypassSurvivesALoadAndASettingsChangeUntilControlIsOff(t *testi
 func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
-	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example", ".p.example"},
-		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "sub.p.example"}}}}
+	set := dnsbl.Set{BuiltinLogFlag: "1",
+		Feeds: []dnsbl.Feed{permitsOf("w.example", ".p.example"), {Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "sub.p.example"}}}}
 	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
@@ -291,8 +291,8 @@ func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T
 func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
-	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
-		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example", "sub.x.p.example"}}}}
+	set := dnsbl.Set{BuiltinLogFlag: "1",
+		Feeds: []dnsbl.Feed{permitsOf(".p.example"), {Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example", "sub.x.p.example"}}}}
 	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
@@ -318,8 +318,8 @@ func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) 
 func TestATemporaryLockBelowAnUnlockBlocksTheNameItLocks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
-	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
-		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example"}}}}
+	set := dnsbl.Set{BuiltinLogFlag: "1",
+		Feeds: []dnsbl.Feed{permitsOf(".p.example"), {Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example"}}}}
 	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
@@ -343,8 +343,8 @@ func TestATemporaryLockBelowAnUnlockBlocksTheNameItLocks(t *testing.T) {
 func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
-	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example"},
-		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "b.example"}}}}
+	set := dnsbl.Set{BuiltinLogFlag: "1",
+		Feeds: []dnsbl.Feed{permitsOf("w.example"), {Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "b.example"}}}}
 	if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
