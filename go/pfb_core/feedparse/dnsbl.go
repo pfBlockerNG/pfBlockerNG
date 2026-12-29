@@ -114,6 +114,9 @@ func UnspecifiedIPv6(s string) bool {
 func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	var out DNSBLLine
 	line := scrubLine(stripBOM(raw))
+	if p.cfg.Custom && (strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@||")) { // the decider takes no text behind a rule
+		line = phpTrim(abpCommentRE.ReplaceAllString(line, ""))
+	}
 
 	// An ABP anchor or hosts-line target that is itself an IP goes to the firewall alias, never to the decider. An Adblock
 	// feed's IPs come only from its Adblock rules (issue #4272).
