@@ -67,7 +67,7 @@ def test_the_former_lists_are_shown_as_custom_sources(
 
         for name, (content, _use, lines) in lists.items():
             feed = helpers.stored_feed(vm, "dnsbl", name)
-            assert base64.b64decode(feed["text"]).decode().split("\r\n") == lines, f"{name} keeps its lines"
+            assert base64.b64decode(feed["text"]).decode().splitlines() == lines, f"{name} keeps its lines"
             _open(page, webui, f"/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&id={feed['id']}")
             expect(page.locator("#contentkind")).to_have_value(content, timeout=JS_TIMEOUT_MS)
             expect(page.locator(".cm-content")).to_contain_text(lines[0], timeout=JS_TIMEOUT_MS)
