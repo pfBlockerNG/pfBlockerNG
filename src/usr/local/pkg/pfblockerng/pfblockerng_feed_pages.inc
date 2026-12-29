@@ -1009,7 +1009,7 @@ function pfb_custom_source_lists(string $gtype): array {
 }
 
 /**
- * What the Alerts page can add an entry to: each group of an IP $gtype with an action of the kind $use, or each DNSBL group that is on, with its
+ * What the Alerts page can add an entry to: each group of an IP $gtype with an action of the kind $use, or each DNSBL group that Baseline uses, with its
  * sources for $use: to Permit, one that has any or that is the user's own; to Deny, one that does not only allow. `options` has
  * `<list>:<source>` for each source of a group and `<list>:+` for a new one, `data` each line of the group's sources by the entry as the logs have it.
  *
@@ -1019,7 +1019,7 @@ function pfb_custom_sources(string $gtype, ?string $use = NULL): array {
 	$use ??= $gtype === 'dnsbl' ? 'Deny' : 'Permit';
 	$lists = $options = [];
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
-	foreach ($gtype === 'dnsbl' && $use === 'Permit' ? array_intersect_key($groups, pfb_whitelist_groups()) : $groups as $row => $group) {
+	foreach ($gtype === 'dnsbl' ? array_intersect_key($groups, pfb_whitelist_groups()) : $groups as $row => $group) {
 		$action = is_array($group) ? $group['action'] ?? NULL : NULL;
 		if (!pfb_group_action_valid($action, $gtype) || $action !== 'unbound' && !str_contains($action, $use)) {
 			continue;
@@ -1113,13 +1113,13 @@ function pfb_own_list_add(string $gtype, string $use, string $option, string $li
 	if ($option !== '') {
 		return '';
 	}
-	$made = pfb_user_list_made("{$line}\r\n", TRUE, $name, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);
+	$made = pfb_user_list_made("{$line}\r\n", TRUE, $name, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), [], FALSE);
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $made['feeds']);
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', $made['groups']);
 	return $made['name'];
 }
 
-/** @return array<int, string> the DNSBL groups that Baseline can allow a domain with, by their place: all but those for policies only */
+/** @return array<int, string> the DNSBL groups that Baseline uses, by their place: those that are on and not for policies only */
 function pfb_whitelist_groups(): array {
 	$groups = array_filter(pfb_shared_feeds_stored('feeds/dnsbl', 1), static fn(mixed $g): bool => is_array($g) && ($g['action'] ?? '') === 'unbound');
 	return array_diff(array_map(static fn(array $g): string => $g['aliasname'] ?? '', $groups), array_column(pfb_core_policy_clients_settings()['policyOnlyGroups'], 'group'));

@@ -133,6 +133,35 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['User_DNSBL_Whitelist_2' => ['.shop.example.com', '.two.example.com'], 'User_DNSBL_Blacklist_2' => ['ads.example.org']], self::texts());
 	}
 
+	/** @return array<string, array{0: string, 1: bool}> the user's own list that "+" adds to, and whether its group is for policies only; else it is off */
+	public static function listsNotInForce(): array
+	{
+		return ['Permit, off' => ['User_DNSBL_Whitelist', FALSE], 'Permit, for policies only' => ['User_DNSBL_Whitelist', TRUE],
+			'Deny, off' => ['User_DNSBL_Blacklist', FALSE], 'Deny, for policies only' => ['User_DNSBL_Blacklist', TRUE]];
+	}
+
+	/** The entry is to work at the next Update: a list that Baseline does not use keeps its text and its name, and the next free one gets the entry. */
+	#[DataProvider('listsNotInForce')]
+	public function testAListThatIsNotInForceKeepsItsText(string $name, bool $policyOnly): void
+	{
+		$use = $name === 'User_DNSBL_Whitelist' ? 'Permit' : 'Deny';
+		self::store([$name => [$name => [$use, "# notes\r\nold.example", '']]]);
+		if ($policyOnly) {
+			$clients = pfb_core_policy_clients_settings();
+			pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => $name]]] + $clients);
+		} else {
+			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/0/action', 'Disabled');
+		}
+		$add = fn(string $domain): string => $use === 'Permit' ? $this->allow($domain, ['dnsbl_wildcard' => 'true']) : $this->block($domain, ['dnsbl_wildcard' => 'true']);
+
+		$this->assertSame([], pfb_own_lists('dnsbl', $use)['options'], 'nothing to ask: the one that is there is not offered');
+		$this->assertStringContainsString("{$name}_2", $add('one.example.com'));
+		$add('two.example.com');
+
+		$this->assertSame([$name => ['# notes', 'old.example'], "{$name}_2" => ['.one.example.com', '.two.example.com']], self::texts());
+		$this->assertSame(1, array_search("{$name}_2", pfb_whitelist_groups(), TRUE), 'Baseline uses the new group');
+	}
+
 	/** The page asks only when several Custom Sources fit, the one that is missing included; a source for another use or kind is none. */
 	public function testThePageAsksWhichSourceWhenSeveralFit(): void
 	{
@@ -199,6 +228,19 @@ final class AlertsDomainListsTest extends TestCase
 		$this->allow('ads.example.org', ['dnsbl_permitlist' => 'DNSBL_Office:Allow']);
 
 		$this->assertSame(['User_DNSBL_Whitelist' => ['keep.example'], 'Allow' => ['ads.example.org', 'www.ads.example.org'], 'Stop' => ['keep.example', 'shop.example.com']], self::texts());
+	}
+
+	/** A domain that is allowed leaves the blocks of a group for policies only too, but not those of one that is off. */
+	public function testAnAllowedDomainLeavesTheBlocksOfEveryGroupThatIsOn(): void
+	{
+		self::store(['Kids' => ['Stop' => ['Deny', "ads.example.org\r\nkeep.example", '']], 'Off' => ['Old' => ['Deny', 'ads.example.org', '']]]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/1/action', 'Disabled');
+		$clients = pfb_core_policy_clients_settings();
+		pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => 'Kids']]] + $clients);
+
+		$this->allow('ads.example.org', ['dnsbl_wildcard' => 'true']);
+
+		$this->assertSame(['Stop' => ['keep.example'], 'Old' => ['ads.example.org'], 'User_DNSBL_Whitelist' => ['.ads.example.org']], self::texts());
 	}
 
 	/** The trash takes the entry that allows the name out of every source, with its `www.` and the CNAME targets that came with it. */

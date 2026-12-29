@@ -759,14 +759,15 @@ function pfb_tld_former_line(string $line): bool {
 }
 
 /**
- * $feeds and $groups with the Custom Source of $text in the group of the user's own list $name: see pfb_user_list_convert().
+ * $feeds and $groups with the Custom Source of $text in the group of the user's own list $name: see pfb_user_list_convert(). Without $replace, one
+ * that is there already is a name that is taken.
  *
  * @return array{feeds: list<mixed>, groups: list<mixed>, name: string, id: string}
  */
-function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, array $groups, array $pairs): array {
+function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, array $groups, array $pairs, bool $replace = TRUE): array {
 	$list = (PFB_USER_LISTS + PFB_USER_BLOCKS)[$name];
 	$free = $name;
-	for ($n = 2; !in_array(TRUE, $own = array_map(static fn(mixed $g): bool => pfb_user_list_entry($g, $feeds, $name) !== NULL && $g['aliasname'] === $free, $groups), TRUE)
+	for ($n = 2; !in_array(TRUE, $own = array_map(static fn(mixed $g): bool => $replace && pfb_user_list_entry($g, $feeds, $name) !== NULL && $g['aliasname'] === $free, $groups), TRUE)
 		&& in_array($free, [...array_column($feeds, 'name'), ...array_column($groups, 'aliasname')], TRUE); $n++) {
 		$free = "{$name}_{$n}";
 	}

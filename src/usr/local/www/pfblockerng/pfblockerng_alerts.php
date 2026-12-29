@@ -1039,9 +1039,9 @@ if (isset($_POST) && !empty($_POST)) {
 			// precedence (what the user allows outranks a block).
 			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", "{$domain}^") : array($domain, "www.{$domain}");
 			$cl_changed = array();
-			foreach ($clists['dnsbl'] ?? array() as $linfo) {
-				if (isset($linfo['group'])) {	// not the 'options'
-					$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $linfo['group'], $variants));
+			foreach (pfb_shared_feeds_stored('feeds/dnsbl', 1) as $row => $group) {
+				if (($group['action'] ?? '') === 'unbound') {
+					$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $row, $variants));
 				}
 			}
 			if (!empty($cl_changed)) {
