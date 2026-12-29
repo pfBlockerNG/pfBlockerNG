@@ -28,7 +28,7 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 		'pfb', 'pfb_webgui_dark', 'local_hosts', 'dnsbl_int', 'filterfieldsarray', 'clists', 'dnsbl_unlock', 'dup',
 		'counter', 'pfbentries', 'skipcount', 'dnsblfilterlimit', 'dnsblfilterlimitentries', 'dnsfilterlimit',
 		'dnsfilterlimitentries', 'continents', 'ip_unlock', 'ipfilterlimit', 'ipfilterlimitentries', 'config',
-		'pfb_filter_ignored', 'pfb_filter_off', 'pfb_test_info_boxes_echo',
+		'pfb_filter_ignored', 'pfb_filter_off', 'pfb_filter_probe', 'pfb_test_info_boxes_echo',
 	];
 
 	private string $tmp;
@@ -116,6 +116,7 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 		$GLOBALS['ipfilterlimitentries'] = $GLOBALS['dnsfilterlimitentries'] = 0;
 		$GLOBALS['config'] = ['system' => ['webgui' => ['webguicss' => '']]];
 		$GLOBALS['pfb_filter_ignored'] = 0;
+		$GLOBALS['pfb_filter_probe'] = FALSE;
 		$GLOBALS['pfb_test_info_boxes_echo'] = TRUE;
 
 		$drawLoop = static function (string $loop): void {
@@ -342,5 +343,27 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 		$this->assertSame(1, substr_count($html, '<table'));
 		$this->assertStringContainsString('Found 1 Alert Entries', $html);
 		$this->assertStringNotContainsString(self::NOTICE, $html);
+	}
+
+	/**
+	 * Given  no filter limit, and a filter that matches every row and does not give up
+	 * When   the Alerts tables are drawn over a long DNSBL log
+	 * Then   the table streams instead of being held until the scan ends, each row is shown once, and there is no notice
+	 */
+	public function testWithNoFilterLimitAMatchingFilterStreamsTheTable(): void
+	{
+		$rows = [];
+		for ($i = 0; $i < 30; $i++) {
+			$rows[] = "limit-off-{$i}.example.com";
+		}
+
+		$html = $this->draw($rows, 'example', NULL, 0);
+
+		$this->assertSame(1, substr_count($html, '<table'), 'one table is shown');
+		$this->assertStringNotContainsString(self::NOTICE, $html);
+		$this->assertStringContainsString('Found 30 Alert Entries', $html);
+		$this->assertSame(1, substr_count($html, '>limit-off-0.example.com<'));
+		$this->assertSame(1, substr_count($html, '>limit-off-29.example.com<'));
+		$this->assertGreaterThan(20, $this->chunks, 'the filtered table is not held until the scan ends');
 	}
 }
