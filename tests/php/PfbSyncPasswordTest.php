@@ -103,7 +103,7 @@ final class PfbSyncPasswordTest extends TestCase
 	}
 
 	/** @return array<string, array{string, string}> */
-	public static function endWhitespace(): array
+	public static function ends(): array
 	{
 		return [
 			'spaces at both ends'        => [' p@ss ', 'p@ss'],
@@ -122,8 +122,8 @@ final class PfbSyncPasswordTest extends TestCase
 	/**
 	 * Whitespace, control and invisible characters at the two ends are stripped; those inside the password stay.
 	 */
-	#[DataProvider('endWhitespace')]
-	public function testWhitespaceAtTheEndsIsStripped(string $typed, string $stored): void
+	#[DataProvider('ends')]
+	public function testTheEndsAreStripped(string $typed, string $stored): void
 	{
 		$this->assertSame($stored, pfb_sync_filter_password($typed));
 	}

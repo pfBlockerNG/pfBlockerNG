@@ -124,7 +124,7 @@ final class BlacklistPostedListValuesTest extends TestCase
 	#[DataProvider('passwords')]
 	public function testAPasswordIsStoredWithoutWhatSurroundsIt(string $typed, string $stored): void
 	{
-		$result = self::save(['blacklist_ut1_password' => $typed, 'blacklist_ut1_password_confirm' => 'p@ss' === $stored ? 'p@ss' : $typed]);
+		$result = self::save(['blacklist_ut1_password' => $typed, 'blacklist_ut1_password_confirm' => $stored]);
 
 		$this->assertSame([], $result['errors']);
 		$this->assertSame($stored, self::stored('item/0/password'));
