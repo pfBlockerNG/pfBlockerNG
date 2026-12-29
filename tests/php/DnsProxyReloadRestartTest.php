@@ -182,12 +182,13 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame(1, $seen[0]['rcfile'], 'the rc script was regenerated before the restart');
 	}
 
-	/** @return array<string,array{bool,bool}> pfSense's regeneration runs the Resolver hook, and whether the pass starts Unbound itself */
+	/** @return array<string,array{bool,bool,bool,string}> pfSense's regeneration runs the Resolver hook, Unbound runs after it, the pass starts Unbound itself, and the log line */
 	public static function regenerations(): array
 	{
 		return [
-			'the hook moves the Resolver: the pass never starts it on port 53' => [TRUE, FALSE],
-			'the hook did not run: the pass restarts the Resolver as it is' => [FALSE, TRUE],
+			'the hook moves the Resolver: the pass never starts it on port 53' => [TRUE, TRUE, FALSE, 'Moved the Unbound Resolver behind pfB-DNS'],
+			'moved, but Unbound did not start: said once, and not started a second time' => [TRUE, FALSE, FALSE, 'Unbound did not start after pfSense moved it behind pfB-DNS. See the Resolver log.'],
+			'the hook did not run: the pass restarts the Resolver as it is' => [FALSE, FALSE, TRUE, 'Starting Unbound Resolver'],
 		];
 	}
 
@@ -196,7 +197,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 	 * Started from that file, Unbound answers there with nothing blocked until pfB-DNS moves it.
 	 */
 	#[DataProvider('regenerations')]
-	public function testAResolverThatIsNotMovedYetIsMovedInsteadOfStartedOnPort53(bool $hookRuns, bool $starts): void
+	public function testAResolverThatIsNotMovedYetIsMovedInsteadOfStartedOnPort53(bool $hookRuns, bool $runs, bool $starts, string $logged): void
 	{
 		// Given pfB-DNS in Unbound mode, its hook named, and an unbound.conf that has Unbound on port 53
 		$this->setProxyMode();
@@ -204,7 +205,8 @@ final class DnsProxyReloadRestartTest extends TestCase
 		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
 		config_set_path('unbound/python_script', 'pfb_core');
 		file_put_contents("{$this->dir}/unbound.conf", "server:\nport: 53\n");
-		$GLOBALS['pfb_test_unbound_configure_hook'] = function () use ($hookRuns): void {
+		$GLOBALS['pfb_test_unbound_configure_hook'] = function () use ($hookRuns, $runs): void {
+			$GLOBALS['pfb_test_process_running']['unbound'] = $runs;
 			if ($hookRuns) {
 				file_put_contents("{$this->dir}/unbound.conf", "server:\n" . PFB_DNS_PROXY_MARKER . "\n# takeover " . json_encode(pfb_dns_resolver_takeover()) . "\nport: 5354\n");
 			}
@@ -220,6 +222,27 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame([FALSE], $GLOBALS['pfb_test_unbound_configure_calls'], 'one regeneration, without the DHCP server');
 		$this->assertSame($starts, $this->startAttempts() > $before);
 		$this->assertSame([['restart', 'pfb_core']], array_column($seen, 'call'));
+		$log = (string) file_get_contents("{$this->dir}/pfblockerng.log");
+		$this->assertStringContainsString($logged, $log);
+		$this->assertSame($runs, str_contains($log, 'Moved the Unbound Resolver'), 'a move is logged only once Unbound runs');
+	}
+
+	public function testStandaloneModeLeavesAnUnmovedResolverWhereItIs(): void
+	{
+		// Given pfB-DNS that serves without Unbound, and an unbound.conf that has Unbound on port 53
+		$this->setProxyMode();
+		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
+		PfbConfig::writeSystem('dns/pfb_dns_mode', 'standalone');
+		PfbConfig::writeSystem('dns/pfb_dns_servers', 'custom');
+		PfbConfig::writeSystem('dns/pfb_dns_custom_servers', pfb_dns_custom_rows_stored([['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53', 'descr' => '']]));
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Standalone mode serves');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\nport: 53\n");
+
+		pfb_reload_unbound('enabled', TRUE);
+
+		// Then
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], 'pfSense does not regenerate the Resolver');
 	}
 
 	public function testAResolverThatRunsMovedIsRestartedAsBefore(): void
