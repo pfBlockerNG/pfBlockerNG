@@ -11,7 +11,7 @@
 # deliberately for an incomplete workstation.
 # The Go gate (go/**) needs `go` and `govulncheck` on PATH or in /usr/local/go/bin and FAILS
 # without either even under --allow-missing: a gate that could skip would let go/** ship unbuilt
-# or unscanned. scripts/go_toolchain.py installs both.
+# or unscanned. The ci image bakes govulncheck. go_toolchain.py installs it only with --with-govulncheck.
 #
 # Usage: run-gates.sh [--worktree PATH] [--diff BASE] [--plan] [--allow-missing] [--gate-timeout SECONDS]
 #   --worktree       repo checkout to run in (default: cwd's repo root)

@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import subprocess
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
@@ -458,11 +460,68 @@ def test_the_scan_runs_the_shipped_freebsd_builds_and_its_canary_must_fail_first
     runs = [step["env"]["SCAN"] for step in job["steps"] if "SCAN" in step.get("env", {})]
     assert len(runs) == 1, "the scan step moved; retarget this check"
     script = runs[0]
-    canary = script.index('VULNDB="file://$PWD/tests/fixtures/govulndb-canary"')
+    canary = script.index("file://$root/tests/fixtures/govulndb-canary")
     real = script.index("cd go/pfb_dns_gateway && sh ../../scripts/govulncheck-scan.sh")
-    assert canary < real, "the canary must run before the real scan"
-    assert re.search(r'\[ "\$canary_status" -eq 3 \]', script), "the scan canary must require exit 3"
+    loop = script.index("for arch in amd64 arm64")
+    assert loop < canary < real, "each architecture's canary must run before the real scan"
+    assert script.index('[ "$rc" -eq 3 ]') < real, "each architecture's canary must require exit 3"
     assert "//go:build freebsd" in script and "//go:build !freebsd" in script, "the canary's call must be FreeBSD-only"
+
+
+def _scan_step_script() -> str:
+    (job,) = [job for name, job in _workflow(_SCAN_WORKFLOW)["jobs"].items() if name != "ci-image"]
+    (script,) = [step["env"]["SCAN"] for step in job["steps"] if "SCAN" in step.get("env", {})]
+    return script
+
+
+def _run_scan_canary(tmp_path: Path, *, amd64: int, arm64: int) -> subprocess.CompletedProcess[str]:
+    """Run the workflow scan with a govulncheck that reports one status per architecture.
+
+    The real module's scan, after the canary, exits 0. A canary that accepts a combined status
+    still passes when one architecture was the host build (exit 0) or crashed (exit 1).
+    """
+    fake = tmp_path / "govulncheck"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$PWD" in\n'
+        "  */pfb_dns_gateway) exit 0 ;;\n"
+        "esac\n"
+        'case "$GOARCH" in\n'
+        f"  amd64) exit {amd64} ;;\n"
+        f"  arm64) exit {arm64} ;;\n"
+        "esac\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    env = os.environ | {"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}", "TMPDIR": str(tmp_path)}
+    return subprocess.run(
+        ["bash", "-ec", _scan_step_script()],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_canary_rejects_an_architecture_scanned_as_the_host_build(tmp_path: Path) -> None:
+    """Exit 0 is a scan of the host build: the FreeBSD-only call is not in it. The other architecture's
+    exit 3 must not carry that canary."""
+    result = _run_scan_canary(tmp_path, amd64=0, arm64=3)
+    assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_the_canary_rejects_an_architecture_whose_scan_crashes(tmp_path: Path) -> None:
+    """A crash on one architecture is not covered by the other architecture exiting 3."""
+    result = _run_scan_canary(tmp_path, amd64=3, arm64=1)
+    assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_the_canary_passes_when_each_architecture_exits_3(tmp_path: Path) -> None:
+    """Both shipped architectures report the entry of the fixture database, and the real scan is clean."""
+    result = _run_scan_canary(tmp_path, amd64=3, arm64=3)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_a_failed_scan_fails_the_run_that_started_it_and_this_alert_does_not_watch_it() -> None:

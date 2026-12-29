@@ -218,7 +218,7 @@ RUN set -eu; \
     "$(uv python find --managed-python 3.12)" -c 'import sys; v = ".".join(map(str, sys.version_info[:3])); assert v == sys.argv[1], v' "${PYTHON_312_VERSION}"; \
     python3 -m venv /tmp/v; rm -rf /tmp/v; \
     go version | grep -q " go${GO_VERSION} "; \
-    govulncheck -version | grep -qx "Scanner: govulncheck@${GOVULNCHECK_VERSION}"; \
+    go version -m "$(command -v govulncheck)" | grep -q "^[[:space:]]*mod[[:space:]]golang.org/x/vuln[[:space:]]${GOVULNCHECK_VERSION}[[:space:]]"; \
     [ "$(go env CGO_ENABLED)" = 1 ]; \
     [ "$(node --version)" = "v${NODE_VERSION}" ]; \
     markdownlint-cli2 --help | grep -q "^markdownlint-cli2 v${MARKDOWNLINT_CLI2_VERSION} "; \
