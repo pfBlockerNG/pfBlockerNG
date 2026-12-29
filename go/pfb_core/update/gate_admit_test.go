@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestGateStartAdmitsBeforeTruncatingTheLog(t *testing.T) {
@@ -61,6 +62,7 @@ func TestWorkerViewUsesLocalStatusOnlyBeforeFirstPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	recv(t, entered, "local launch did not enter its prepublication window")
+	setBriefHold(t, time.Hour) // the Gate knows its own Update: its view waits for no receipt
 	view, err := g.View(0, 0)
 	if err != nil || !view.Running || view.Update == nil || view.Update.Trigger != req.Trigger || view.Update.Scope != req.Scope {
 		t.Fatalf("local prepublication View = %+v, %v; want admitted in-memory status", view, err)
@@ -68,6 +70,7 @@ func TestWorkerViewUsesLocalStatusOnlyBeforeFirstPublication(t *testing.T) {
 	if _, err := os.Stat(log.Name() + ".status"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fixture published worker status before the guarded View: %v", err)
 	}
+	setBriefHold(t, 0)
 	restarted := New(log.Name(), nil, nil)
 	restarted.Admit = command.Admit
 	if view, err := restarted.View(0, 0); err == nil {
