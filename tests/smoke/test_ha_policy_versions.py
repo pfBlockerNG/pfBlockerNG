@@ -43,6 +43,7 @@ SCOPE_AFTER_UPGRADE = {"checked": "lists", "unchecked": "all"}
 EXCLUDED = f"{hp.DNSBL}/tld_wildcard_exclusion"
 EXCLUDED_A = "cGZiaGEtdmVyc2lvbnMtZXhjbHVkZWQuY29tCg=="  # base64 "pfbha-versions-excluded.com\n"
 TARGET = f"{SECONDARY_SYNC_IP}:443"
+FORMER_DNSBL_LISTS = ("whitelist", "tld_wildcard_blacklist", "pfb_regex", "pfb_regex_list")
 
 
 @pytest.fixture(scope="module")
@@ -330,6 +331,10 @@ def test_previous_sender_keeps_legacy_semantics_on_new_receiver(
     else:
         assert calls == [], f"in automatic mode core sends; the previous build made calls of its own: {calls}"
         merged = {name: hv.legacy_auto_merge(b_start.get(name), a_sent[name]) for name in payload}
+        # The receive hook takes the settings of the former DNSBL lists out, which are empty here (#6162).
+        settings = merged["pfblockerngdnsblsettings"]["config"][0]
+        for key in FORMER_DNSBL_LISTS:
+            assert settings.pop(key) == "", f"A's build must send an empty {key}"
     expected = {**b_start, **merged}
     stored = hv.pfb_sections(b)
     hv.assert_sections(hv.without_lists(stored), hv.without_lists(expected), f"B after a legacy {transport} sync")
