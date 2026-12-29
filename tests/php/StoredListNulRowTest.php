@@ -105,6 +105,14 @@ final class StoredListNulRowTest extends TestCase
 		$this->assertStringContainsString('dropped 1 stored row holding a NUL', $this->logText());
 	}
 
+	/** The upgrade's check reads a list by line feeds, and Unbound also ends a row at a carriage return. */
+	public function testRowsThatEndInACarriageReturnStayRowsOfTheirOwn(): void
+	{
+		$result = $this->runUpgrade("bad\0one\r^good1\\.example$\r^good2\\.example$\r", static fn (string $contents): array => str_contains($contents, "\r") ? ['line 1: refused: control character'] : []);
+
+		$this->assertSame("^good1\\.example$\n^good2\\.example$\n", $result['decoded'], 'both rows still block');
+	}
+
 	public function testARegexListWithoutANulIsTheSameBlobInTheResolverList(): void
 	{
 		$stored = base64_encode("^keep\\.example\\.com$\n");

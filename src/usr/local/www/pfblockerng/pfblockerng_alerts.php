@@ -2958,11 +2958,11 @@ function convert_dnsbl_log($mode, $fields) {
 			return TRUE;
 		}
 	}
+	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL']++;
 	// #4940: an unlimited filtered scan checks the row here and draws it on the next pass.
 	if (!empty($GLOBALS['pfb_filter_probe'])) {
 		return FALSE;
 	}
-	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL']++;
 
 	// Determine Whitelist type
 	list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain);
@@ -3141,11 +3141,11 @@ function convert_dns_reply_log($mode, $fields) {
 			return TRUE;
 		}
 	}
+	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNS']++;
 	// #4940: an unlimited filtered scan checks the row here and draws it on the next pass.
 	if (!empty($GLOBALS['pfb_filter_probe'])) {
 		return FALSE;
 	}
-	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNS']++;
 
 	$hostname = $local_hosts[$fields[7]] ?: '';
 	$title_hostname = '';
@@ -3472,11 +3472,11 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			return array(TRUE, '');
 		}
 	}
+	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : $rtype]++;
 	// #4940: an unlimited filtered scan checks the row here and draws it on the next pass.
 	if (!empty($GLOBALS['pfb_filter_probe'])) {
 		return array(FALSE, $p_query_port);
 	}
-	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : $rtype]++;
 
 	// Cleanup port output
 	if ($fields[6] == 'ICMP' || $fields[6] == 'ICMPV6') {
@@ -5233,6 +5233,10 @@ if (!$alert_summary):
 				continue;
 			}
 			ob_end_flush();
+		}
+		// #4940: a row logged since the first reading can make the matcher give up in the second one.
+		if ($table_draw === 2 && !$pfb_filter_off && ($pfb_filter_ignored ?? 0) > $filter_ignored_before) {
+			print_info_box(gettext('A filter pattern was too costly to evaluate, so the filter is ignored for this table.'), 'warning');
 		}
 		break;
 		endfor;

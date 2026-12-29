@@ -8959,7 +8959,8 @@ function pfb_regex_list_drop_nul_rows(string $text): string {
 			$dropped++;
 			continue;
 		}
-		$kept .= str_replace("\0", '', $line) . $nl;
+		// The upgrade's check reads rows by line feeds only.
+		$kept .= str_replace("\0", '', $line) . ($nl === "\r" ? "\n" : $nl);
 	}
 	if ($dropped > 0) {
 		$noun = ($dropped === 1) ? 'row' : 'rows';

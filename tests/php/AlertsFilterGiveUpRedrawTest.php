@@ -76,11 +76,11 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 	/**
 	 * Draw the Alerts view's tables over a DNSBL log holding $rows (oldest first; a domain, or a domain, a source and a
 	 * count) with the DNSBL domain filter $pattern, when given the DNSBL source filter $sourcePattern, and the DNSBL
-	 * filter limit $limit (the shipped default is 100; 0 is no limit).
+	 * filter limit $limit (the shipped default is 100; 0 is no limit). $lateDomain is logged after the first reading.
 	 *
 	 * @param list<string|array{0: string, 1?: string, 2?: string}> $rows
 	 */
-	private function draw(array $rows, string $pattern, ?string $sourcePattern = NULL, int $limit = 100, bool $filter = TRUE): string
+	private function draw(array $rows, string $pattern, ?string $sourcePattern = NULL, int $limit = 100, bool $filter = TRUE, ?string $lateDomain = NULL): string
 	{
 		$unique = '|^' . bin2hex(random_bytes(6)) . '-never$';
 		$pattern .= $unique;
@@ -95,7 +95,9 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 		$end = strpos($source, 'endforeach;	// End - Create four output windows', $start);
 		$this->assertNotFalse($end, 'the table loop ends with its endforeach');
 		$loop = substr($source, $start, $end - $start) . 'endforeach;';
-		$loop = str_replace("'/usr/bin/tail -r '", "'tac '", $loop);
+		file_put_contents("{$this->tmp}/late", $lateDomain === NULL ? '' : self::row($lateDomain));
+		file_put_contents("{$this->tmp}/read.sh", "tac \"\$1\"\n[ \"\$1\" = '{$log}' ] && cat '{$this->tmp}/late' >> '{$log}' && : > '{$this->tmp}/late'\nexit 0\n");
+		$loop = str_replace("'/usr/bin/tail -r '", "'sh {$this->tmp}/read.sh '", $loop);
 
 		$GLOBALS['pfb'] = [
 			'ip_blocklog' => "{$this->tmp}/none", 'ip_permitlog' => "{$this->tmp}/none", 'ip_matchlog' => "{$this->tmp}/none",
@@ -365,5 +367,41 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 		$this->assertSame(1, substr_count($html, '>limit-off-0.example.com<'));
 		$this->assertSame(1, substr_count($html, '>limit-off-29.example.com<'));
 		$this->assertGreaterThan(20, $this->chunks, 'the filtered table is not held until the scan ends');
+	}
+
+	/**
+	 * Given  no filter limit, and a row on which the matcher gives up that is logged after the first reading
+	 * When   the Alerts tables are drawn
+	 * Then   the rows are shown and the notice says that the filter did not apply
+	 */
+	public function testAGiveUpOnlyInTheSecondReadingIsSaid(): void
+	{
+		$late = str_repeat('q', 50) . 'xr';
+
+		$html = $this->draw(['early-other.example.com', 'early-match.example.com'], 'q*q*q*q*q*q*x$|early-match', NULL, 0, TRUE, $late);
+
+		$this->assertStringContainsString($late, $html, 'the second reading has the new row');
+		$this->assertStringContainsString('early-match.example.com', $html);
+		$this->assertSame(1, substr_count($html, self::NOTICE));
+		$this->assertSame(1, substr_count($html, '<table'));
+	}
+
+	/** The Unified table checks a whole log when one type has no limit; the limits of the other types still end their checks. */
+	public function testTheCheckingPassCountsTheRowsOfEachType(): void
+	{
+		$this->draw(['counted.example.com'], 'counted', NULL, 0);
+		$GLOBALS['pfb_filter_probe'] = TRUE;
+		$GLOBALS['dnsblfilterlimitentries'] = 2;
+		$GLOBALS['counter']['DNSBL'] = 0;
+		$fields = str_getcsv(trim(self::row('counted.example.com')), ',', '"', '');
+
+		$ended = [];
+		for ($i = 0; $i < 3; $i++) {
+			ob_start();
+			$ended[] = convert_dnsbl_log('DNSBL', $fields);
+			$this->assertSame('', ob_get_clean(), 'the checking pass draws nothing');
+		}
+
+		$this->assertSame([FALSE, FALSE, TRUE], $ended);
 	}
 }
