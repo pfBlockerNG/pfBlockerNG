@@ -400,7 +400,7 @@ func prefixOf(s string) netip.Prefix {
 // goes out, and for what comes in, on the interface of its tunnel, by filtertunnel of each family.
 type seen struct{ encIn, encOut, tunnel4, tunnel6 uint32 }
 
-// When enc0 shows a packet to pf, as a filter mask: IPsec decrypts what comes in and encrypts what goes out.
+// When enc0 shows a packet to pf, as a filter mask (enc(4)): before or after the outer header is taken off or put on.
 const maskBeforeIPsec, maskAfterIPsec = 1, 2
 
 // undersOf is what is under each of ifaces, those of route-based tunnels, in the two modes that pfSense has.

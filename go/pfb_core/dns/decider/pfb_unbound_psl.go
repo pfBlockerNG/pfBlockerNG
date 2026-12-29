@@ -212,7 +212,7 @@ func pslSection(lines []string) (exact, wildcard, exception []string, err error)
 // parsePslRules parses the self-describing PSL authority, retaining source order.
 func parsePslRules(text string) (pslRules, error) {
 	lines := pslSplitlines(text)
-	var positions []int
+	at := map[string]int{} // the line of each marker
 	for _, marker := range []string{dnsbl.PSLICANNBegin, dnsbl.PSLICANNEnd, dnsbl.PSLPrivateBegin, dnsbl.PSLPrivateEnd} {
 		var found []int
 		for index, line := range lines {
@@ -223,9 +223,9 @@ func parsePslRules(text string) (pslRules, error) {
 		if len(found) != 1 {
 			return pslRules{}, &valueError{"PSL authority markers missing or duplicated"}
 		}
-		positions = append(positions, found[0])
+		at[marker] = found[0]
 	}
-	begin, end, privateBegin, privateEnd := positions[0], positions[1], positions[2], positions[3]
+	begin, end, privateBegin, privateEnd := at[dnsbl.PSLICANNBegin], at[dnsbl.PSLICANNEnd], at[dnsbl.PSLPrivateBegin], at[dnsbl.PSLPrivateEnd]
 	if !(begin < end && end < privateBegin && privateBegin < privateEnd) {
 		return pslRules{}, &valueError{"PSL authority markers out of order"}
 	}
