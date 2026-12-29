@@ -478,6 +478,30 @@ def _write_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
         )
 
 
+def _keep_system_log_whole(vm: SmokeVM, *, timeout: float = 60.0) -> None:
+    """Give system.log a size no run reaches, raising loudly on failure (issue #6375).
+
+    The suite's own SSH logins fill pfSense's default of 500 KB in about ten minutes. A rotation in the middle of a
+    test then moves the lines that test waits for to an older file. Only system.log changes: the package's own log
+    keeps the rotation its tests check.
+    """
+    kept = php_eval(
+        vm,
+        "config_set_path('syslog/system_settings/logfilesize', '104857600');"  # bytes; newsyslog's file has KB
+        "write_config('pfBlockerNG smoke: keep system.log whole');"
+        "require_once('syslog.inc');"
+        "system_log_rotation_setup();"
+        "$conf = (string) file_get_contents('/var/etc/newsyslog.conf.d/pfSense.conf');"
+        "echo preg_match('#^/var/log/system[.]log[[:space:]].*[[:space:]]102400[[:space:]]#m', $conf) ? 'OK' : $conf;",
+        timeout=timeout,
+    )
+    if kept.returncode != 0 or "OK" not in kept.stdout:
+        raise RuntimeError(
+            f"boot: system.log can still rotate during a test: rc={kept.returncode} "
+            f"stdout={kept.stdout!r} stderr={kept.stderr!r}"
+        )
+
+
 def _touch_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     """Reassert the scheduled-work off-switch without changing config.xml."""
     # NEVER REMOVE: every smoke test must keep scheduled work disabled for its entire lifetime.

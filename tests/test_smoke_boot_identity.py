@@ -418,12 +418,13 @@ def test_boot_and_probe_logs_identity_after_boot_completion(monkeypatch: pytest.
     monkeypatch.setattr(smoke_conftest.subprocess, "run", fake_run)
     monkeypatch.setattr(live_helpers, "wait_boot_complete", lambda vm: events.append("boot-complete"))
     monkeypatch.setattr(live_helpers, "_write_cron_disable_flag", lambda vm: events.append("cron-disabled"))
+    monkeypatch.setattr(live_helpers, "_keep_system_log_whole", lambda vm: events.append("system-log-kept"))
     monkeypatch.setattr(smoke_conftest, "_log_guest_identity", lambda vm: events.append("identity"), raising=False)
 
     handle = smoke_conftest.boot_and_probe(Path("base.qcow2"), "smoke-key", log_path=tmp_path / "vm.log")
     handle.log_file.close()
 
-    assert events == ["boot-complete", "cron-disabled", "identity"]
+    assert events == ["boot-complete", "cron-disabled", "system-log-kept", "identity"]
 
 
 def test_smoke_vm_refuses_cron_disable_sentinel_removal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -461,3 +462,38 @@ def test_cron_disable_guard_persists_across_guest_reboots(monkeypatch: pytest.Mo
     assert len(snippets) == 1
     assert "system/earlyshellcmd" in snippets[0]
     assert "/var/db/pfb_outpost/.pfb_cron_disable" in snippets[0]
+
+
+@pytest.mark.parametrize(("returncode", "stdout"), [(0, ""), (255, "OK")])
+def test_a_system_log_that_can_still_rotate_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str
+) -> None:
+    """A rotation in the middle of a test hides the lines the test waits for (issue #6375)."""
+    live_helpers = importlib.import_module("tests.smoke.helpers")
+    monkeypatch.setattr(
+        live_helpers,
+        "php_eval",
+        lambda _vm, snippet, *, timeout: subprocess.CompletedProcess(snippet, returncode, stdout, "refused"),
+    )
+
+    with pytest.raises(RuntimeError, match=r"system\.log.*refused"):
+        live_helpers._keep_system_log_whole(cast(Any, object()))
+
+
+def test_the_system_log_gets_a_size_no_run_reaches(monkeypatch: pytest.MonkeyPatch) -> None:
+    live_helpers = importlib.import_module("tests.smoke.helpers")
+    snippets: list[str] = []
+
+    def fake_php_eval(_vm: object, snippet: str, *, timeout: float) -> subprocess.CompletedProcess[str]:
+        snippets.append(snippet)
+        return subprocess.CompletedProcess(snippet, 0, "OK", "")
+
+    monkeypatch.setattr(live_helpers, "php_eval", fake_php_eval)
+    live_helpers._keep_system_log_whole(cast(Any, object()))
+
+    (snippet,) = snippets
+    # The setting in config.xml outlives a reboot; pfSense writes newsyslog's file from it.
+    assert "config_set_path('syslog/system_settings/logfilesize', '104857600')" in snippet
+    assert snippet.index("write_config(") < snippet.index("system_log_rotation_setup()")
+    # The answer comes from newsyslog's own file, not from the setting.
+    assert "/var/etc/newsyslog.conf.d/pfSense.conf" in snippet
