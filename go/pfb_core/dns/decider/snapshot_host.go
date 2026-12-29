@@ -87,7 +87,8 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
-	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set) || len(next.layers) > 0)
+	// rebuildAndSwap turns blocking on for the first rules, which is too late for their groups' epochs.
+	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set) || next.hasRules() || len(next.layers) > 0)
 	if len(next.layers) > 0 {
 		next.layers = make(map[string]*snapshot, len(o.base.layers))
 		for id, base := range o.base.layers {
