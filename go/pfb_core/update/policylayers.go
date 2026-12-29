@@ -13,17 +13,24 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
+// inGroups is whether a feed is of one of groups, which are named as the settings do.
+func inGroups(groups []string) func(dnsbl.Feed) bool {
+	return func(f dnsbl.Feed) bool {
+		return slices.ContainsFunc(groups, func(name string) bool { return f.Group == "DNSBL_"+name })
+	}
+}
+
+// baselineFeeds is what of feeds Baseline decides by: all but those of the groups that serve only policies.
+func baselineFeeds(snap map[string]map[string]any, feeds []dnsbl.Feed) []dnsbl.Feed {
+	return slices.DeleteFunc(slices.Clone(feeds), inGroups(settingItems(snap["policy/clients"]["policyOnlyGroups"], "group")))
+}
+
 // policyLayers splits set, everything the Update published, into what Baseline decides by, which is all but the groups that serve only
 // policies, and the Group Policies: who they apply to, and a layer for each that is on (issue #1621). A policy that names a group that is not on gets no layer.
 func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (base dnsbl.Set, policies decider.Policies, issues []apply.Issue) {
 	clients, dns, policy := snap["policy/clients"], snap["dns"], snap["policy/dnsbl"]
-	of := func(groups []string) func(dnsbl.Feed) bool {
-		return func(f dnsbl.Feed) bool {
-			return slices.ContainsFunc(groups, func(name string) bool { return f.Group == "DNSBL_"+name })
-		}
-	}
 	base = set
-	base.Feeds = slices.DeleteFunc(slices.Clone(set.Feeds), of(settingItems(clients["policyOnlyGroups"], "group")))
+	base.Feeds = baselineFeeds(snap, set.Feeds)
 	groupsOn := settings.DNSBLGroups(snap["feeds/dnsbl"])
 	config := settings.ClientPolicies(clients)
 	config.DNSBLGroups = groupsOn
@@ -68,7 +75,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			}
 		}
 		for _, f := range set.Feeds {
-			if of(groups)(f) {
+			if inGroups(groups)(f) {
 				f.Top1m = false // a Group Policy permits what its own TOP1M list has, whatever its groups say
 				l.Set.Feeds = append(l.Set.Feeds, f)
 			}
