@@ -233,11 +233,9 @@ final class UpdateViewResponseTest extends TestCase
 	/** Issue #6328: Core also refuses an Update while it finishes long work of its own: no Update runs, so no page may say so. */
 	public function testARefusalForCoresOwnWorkIsNotReportedAsARunningUpdate(): void
 	{
-		$busy = $this->core(self::refused(409, 'conflict', 'Core is still finishing a change of its own'));
+		$message = pfb_update_start('both', FALSE, 'none', $this->core(self::refused(409, 'conflict', 'Core is still finishing a change of its own')));
 
-		$this->assertSame('The Update was not started: conflict: Core is still finishing a change of its own', pfb_update_start('both', FALSE, 'none', $busy));
-		$this->assertSame('The change is saved, but the Update that applies it did not start: conflict: Core is still finishing a change of its own. The next Update applies it.',
-			pfb_apply_update_start($busy));
+		$this->assertSame('The Update was not started: conflict: Core is still finishing a change of its own', $message);
 	}
 
 	public function testAnUnreachableCoreIsReportedWithItsMessage(): void

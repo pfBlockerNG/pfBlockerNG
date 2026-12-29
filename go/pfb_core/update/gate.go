@@ -27,7 +27,7 @@ const holdWait = 3 * time.Second
 type heldError struct{}
 
 func (heldError) Error() string {
-	return "Core is still finishing a change of its own, such as the end of a temporary unlock; ask again"
+	return "Core is still finishing a change of its own, such as the end of a temporary unlock"
 }
 func (heldError) Unwrap() error { return ErrRunning }
 

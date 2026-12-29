@@ -743,7 +743,7 @@ function pfb_cli_deprecate(string $verb, callable $err): void {
  * A CLI update verb (issue #4260): start $request through StartUpdate and follow the Update to its end, its log going to $out as
  * Core holds it ($out NULL: nowhere, as the pass in-process mirrored itself only to a terminal; the Update program writes the main
  * log itself). The exit status is the Update's result: 0 for success, PFB_EXIT_LOCKED for an Update skipped (the pass was
- * deferred, or pfBlockerNG is disabled: issue #4563) or refused because one runs (`conflict`: reported, nothing queued), 1
+ * deferred, or pfBlockerNG is disabled: issue #4563) or refused with `conflict` (one runs, or Core finishes work of its own: reported, nothing queued), 1
  * otherwise. A Core that is down or refuses the caller (not root) is a message on $err and 1, never a pass run in-process. Each
  * call is bounded by PFB_CORE_PAGE_TIMEOUT, and $sleep (one second) parts the polls, at most $polls of them. Ours is the Update of
  * the trigger, scope and forced parts asked for that started no earlier than the request ($now, Unix seconds, read before StartUpdate on

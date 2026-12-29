@@ -2711,7 +2711,7 @@ flock (`pfb_feed_pass.lock` under `$pfb['dbdir']`; helpers `pfb_feed_pass_*` in 
 (`pfb_feed_pass_begin()`) and defer when another holder has it: the v2 apply exits 75, which Core retries for a
 `scheduled` or `retry` Update. The Alerts page's live IP unlock and lock take it non-blocking too. The CLI verbs
 (issue #4260) run no apply: they exit `PFB_EXIT_LOCKED` (75) when Core reports their Update skipped or refuses it with
-`conflict` (one runs), 0 for success and 1 otherwise. The lock is kernel-released on process death, so a crashed holder
+`conflict` (one runs, or Core is still finishing work of its own), 0 for success and 1 otherwise. The lock is kernel-released on process death, so a crashed holder
 never wedges anything.
 
 **The package install holds it too (issue #3062).** `pfblockerng_install.inc` restages the

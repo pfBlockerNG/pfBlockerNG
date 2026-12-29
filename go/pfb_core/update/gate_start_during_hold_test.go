@@ -120,7 +120,8 @@ func TestAnUpdateWokenWhileAHoldRunsGoesOnWaiting(t *testing.T) {
 		synctest.Wait()
 		select {
 		case err := <-answer:
-			t.Fatalf("Start answered %v while a Hold ran", err)
+			t.Errorf("Start answered %v while a Hold ran", err)
+			answer <- err
 		default:
 		}
 		close(end)

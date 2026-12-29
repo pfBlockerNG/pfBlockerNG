@@ -1291,8 +1291,8 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
   `retry` from `StartUpdate`. The gate is a nonblocking lock held for the whole run: a second Update is refused, never
   queued (only a refused `apply` is asked for again, see below). Core takes the gate for short work of its own too, such as the end of a
   temporary unlock or the log trim: an Update asked for meanwhile starts when that ends, before any other such work. Once that work has lasted 3 seconds the Update is
-  refused (`conflict`, "Core is still finishing a change of its own") instead, so that the caller gets an answer in time (issue #6328). A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
-  plans them again); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
+  refused (`conflict`, "Core is still finishing a change of its own") instead, so that the caller gets an answer in time (issue #6328). While an Update runs, a `scheduled` trigger is skipped (its occurrences stay unreserved, so the next quarter hour
+  plans them again; one refused for Core's own work is skipped too); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
   [`SettingsChanged`](#settingschanged) with `pendingApply` or the quarter hour), Core then reads the settings again and starts
@@ -3525,7 +3525,7 @@ the DNSBL page's save and the Alerts page's
 settings edits send `SettingsChanged` alone, after marking the change pending, and the next Update applies it (issue #4706);
 the package resync sends one `manual`
 `StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`; after an
-install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again for about 5 s, otherwise
+install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again, 50 times at most and 0.1 s apart, otherwise
 it asks once, issue #5051; at a boot it sends none, unless it runs for an install or moved a list to its `.star` script, issue #5060). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged. A resync that ends
