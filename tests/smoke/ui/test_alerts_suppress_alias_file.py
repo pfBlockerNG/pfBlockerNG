@@ -13,7 +13,6 @@ import time
 from collections.abc import Iterator
 
 import pytest
-import requests
 
 from .. import helpers
 from .test_alerts import _post_action
@@ -61,6 +60,8 @@ def ip_group(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.IpCase]:
 
 def _log_in_again(webui: WebUI) -> None:
     """pfSense Plus drops the web session at a reboot, and the tests after this one share it."""
+    import requests
+
     deadline = time.monotonic() + 120
     while True:
         try:
