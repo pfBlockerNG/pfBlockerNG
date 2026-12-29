@@ -293,6 +293,30 @@ func TestTheCacheKeyHoldsDOAndCDAndClearCacheEmptiesIt(t *testing.T) {
 	}
 }
 
+// Scenario (#6304): a client is not served a reply to a query with other RD or AD flags.
+//
+// Given a server that copies the flags of a query, when clients ask the same question with and without RD and AD, twice, then each
+// reply has the flags of its own query, and the server is asked once for each combination.
+func TestTheCacheKeyHoldsRDAndAD(t *testing.T) {
+	up := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		m := aRecord("192.0.2.8", 300)(q)
+		m.RecursionDesired, m.AuthenticData = q.RecursionDesired, q.AuthenticData
+		return m
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}, CacheSize: 100, CacheMax: time.Hour}, newClock(), Seams{})
+	for i := range 8 {
+		rd, ad := i&1 != 0, i&2 != 0
+		wire := query(t, "flags.example.", dnsmessage.TypeA, false, false)
+		wire[2], wire[3] = byte(i&1), byte(i&2)<<4
+		if m := ask(t, r, wire); m.RecursionDesired != rd || m.AuthenticData != ad {
+			t.Errorf("query %d with RD %v and AD %v got a reply with RD %v and AD %v", i, rd, ad, m.RecursionDesired, m.AuthenticData)
+		}
+	}
+	if up.asked.Load() != 4 {
+		t.Errorf("the server was asked %d times, want 4", up.asked.Load())
+	}
+}
+
 // Scenario: a server that does not answer is passed over for the next; after two failures it rests and the next is asked first.
 func TestAServerThatDoesNotAnswerFailsOverToTheNext(t *testing.T) {
 	clock := newClock()

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // The same hostile messages on every listener. The gateway judges nothing but a runt and a message that is already a
@@ -256,7 +258,11 @@ func runHostileMessages(t *testing.T, rows []hostileRow, unboundReply func(row h
 					if len(reachedUnbound) != 1 || !bytes.Equal(reachedUnbound[0][2:], row.wire[2:]) {
 						t.Fatalf("Unbound was asked %x, want exactly the client's message %x (its Message ID aside)", reachedUnbound, row.wire)
 					}
-					if want := expected(row); !bytes.Equal(got, want) {
+					want := expected(row)
+					if tr != "udp" && tr != "tcp" {
+						want = forward.PadReply(row.wire, want)
+					}
+					if !bytes.Equal(got, want) {
 						t.Fatalf("the client got %x, want Unbound's answer %x (rcode %d)", got, want, row.rcode)
 					}
 				})

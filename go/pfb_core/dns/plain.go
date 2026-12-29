@@ -17,6 +17,8 @@ import (
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // plainListener is one --listen address: UDP and TCP on the same port.
@@ -468,7 +470,10 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		pool.close()
 	}()
 	context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) }) // ends the read below: the client left, a write failed, or stop()
-	write := func(reply []byte) {
+	write := func(wire, reply []byte) {
+		if !plain {
+			reply = forward.PadReply(wire, reply)
+		}
 		wmu.Lock()
 		defer wmu.Unlock()
 		if !broken && !hungUp.Load() && g.writeReply(stream, reply) != nil {
@@ -502,7 +507,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 			}
 			return
 		case replyNow:
-			write(reply)
+			write(wire, reply)
 			<-slots
 		case discard:
 			<-slots
@@ -513,7 +518,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 				if ctx.Err() != nil {
 					return
 				}
-				write(buildServfail(wire))
+				write(wire, buildServfail(wire))
 				<-slots
 				continue
 			}
@@ -524,7 +529,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 					<-slots
 				}()
 				if reply := g.resolve(qctx, src.Addr(), listener.Addr(), transport, wire, fwd); reply != nil {
-					write(reply)
+					write(wire, reply)
 				}
 			})
 		}

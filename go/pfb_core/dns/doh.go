@@ -18,6 +18,8 @@ import (
 	"time"
 
 	proxyproto "github.com/pires/go-proxyproto"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // DNS over HTTPS (RFC 8484) behind TLS, with an optional trusted front end (HAProxy and the like) that tells us
@@ -304,6 +306,7 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 			panic(http.ErrAbortHandler) // the decider dropped the query
 		}
 	}
+	reply = forward.PadReply(wire, reply)
 	w.Header().Set("Content-Type", dohMediaType)
 	w.Header().Set("Cache-Control", "max-age=0")               // RFC 8484 5.1: the answer depends on who asks
 	w.Header().Set("Content-Length", strconv.Itoa(len(reply))) // else an answer over 2 KiB goes chunked over HTTP/1.1

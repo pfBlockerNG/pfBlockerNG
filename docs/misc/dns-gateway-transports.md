@@ -348,6 +348,21 @@ PROXY command with an unspecified address family, ends the connection. The heade
 resolved client; a cross-family destination is normalized for PROXYv2 independently of the actual receiving IP
 carried to the decider. Neither a proxy header nor HTTP Host can supply the receiving endpoint or its interface.
 
+## Padding
+
+The length of an encrypted message can tell which name it is about, so DNS messages are padded with the EDNS Padding option
+(issue #6303), to the sizes of RFC 8467:
+
+- A reply over DoT, DoH or DoQ is padded to a multiple of 468 bytes when the client's query has an OPT record, whether or not the client
+  padded it: RFC 9250 5.4 asks for it on DoQ, and RFC 7830 section 4 allows it on the others. (Unbound's `pad-responses` pads only for a
+  query with the Padding option.) A client without EDNS gets the reply as it is, and so does any client when a record follows the
+  reply's OPT record; Unbound and pfB-DNS put it last.
+- A query that pfB-DNS sends itself (Standalone, a domain override, the fallback) to a DoT, DoH or DoQ server is always padded, to a
+  multiple of 128 bytes. A query without an OPT record gets one for it. The padding of the server's reply is taken out before the reply is
+  cached or sent on, and so is the OPT record when the client's query had none.
+
+Plain UDP and TCP messages are never padded.
+
 ## Hostile messages and fuzzing
 
 The same messages get the same result on every listener (`hostile_transports_test.go`, UDP, TCP, DoT, DoH and DoQ). The
@@ -561,6 +576,7 @@ Custom DHCP/RA lists do not block activation.
 
 - [RFC 8484](https://www.rfc-editor.org/rfc/rfc8484.html) sections 4.1, 4.2, 5.1.
 - [RFC 9250](https://www.rfc-editor.org/rfc/rfc9250.html) sections 4.1 to 4.3.
-- [RFC 9250](https://www.rfc-editor.org/rfc/rfc9250.html) sections 4.3.3 and 5.5.2 for the keepalive option.
+- [RFC 9250](https://www.rfc-editor.org/rfc/rfc9250.html) sections 4.3.3 and 5.5.2 for the keepalive option, 5.4 for padding.
+- [RFC 7830](https://www.rfc-editor.org/rfc/rfc7830.html) and [RFC 8467](https://www.rfc-editor.org/rfc/rfc8467.html) section 4.1 (padding).
 - [RFC 7766](https://www.rfc-editor.org/rfc/rfc7766.html) section 6.2.1.1 (query pipelining over TCP) and
   [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html) section 6.1 (close_notify).
