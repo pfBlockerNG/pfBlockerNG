@@ -1224,7 +1224,7 @@ function pfb_category_settings_save(array $post): array {
 			}
 			$item += ['username' => $text("blacklist_{$id}_username"), 'password' => $password === DMYPWD ? '' : $password];
 		}
-		$item = array_map(static fn(string $v): string => $v === '' ? '' : (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'), $item);
+		$item = array_map(static fn(string $v): string => in_array($v, ['', '0'], TRUE) ? $v : (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'), $item);	// pfb_filter() returns '' for '0'
 		if ($provider['login'] && $password === DMYPWD) {
 			$item['password'] = (string) ($stored[$id]['password'] ?? '');	// filtered when it was stored
 		}
