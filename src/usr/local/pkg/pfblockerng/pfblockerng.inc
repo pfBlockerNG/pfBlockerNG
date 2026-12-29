@@ -19377,16 +19377,44 @@ function pfb_deinstall_sweep_managed_objects(): void {
 	unlink_if_exists("{$pfb['outpostdir']}/pfb_sync_copied.json");
 }
 
-/** @return ?array{int, string} our entry in the package list and the installed version, when config.xml has another version; NULL otherwise */
+/** The place of our entry in the package list; NULL when pfSense has not registered the package. */
+function pfb_package_entry_id(): ?int {
+	$files = array_map(static fn($package) => $package['configurationfile'] ?? '', config_get_path('installedpackages/package', []));
+	$id = array_search('pfblockerng.xml', $files, TRUE);
+	return $id === FALSE ? NULL : $id;
+}
+
+/**
+ * Our entry in the package list and the installed version, when the install step of that version has not finished on the settings in config.xml;
+ * NULL otherwise. The version pfSense records there does not tell: pfSense writes it before the step migrates anything, and that configuration
+ * stays in Config History.
+ *
+ * @return ?array{int, string}
+ */
 function pfb_install_step_due(): ?array {
-	$packages = config_get_path('installedpackages/package', []);
-	$id = array_search('pfblockerng.xml', array_map(static fn($package) => $package['configurationfile'] ?? '', $packages), TRUE);
-	if ($id === FALSE) {
+	$id = pfb_package_entry_id();
+	if ($id === NULL) {
 		return NULL;
 	}
-	$registered = $packages[$id]['version'] ?? '';
-	$installed = (read_package_config($packages[$id]['name'])['version'] ?? '') ?: $registered;
-	return $installed === $registered ? NULL : [$id, $installed];
+	$package = config_get_path("installedpackages/package/{$id}");
+	$installed = read_package_config($package['name'])['version'] ?? '';
+	return $installed === '' || $installed === ($package['pfb_settings_version'] ?? '') ? NULL : [$id, $installed];
+}
+
+/** The end of the install step: pfb_install_step_due() has nothing to run on these settings. pfSense drops the mark when it installs a package. */
+function pfb_install_step_mark(): void {
+	$id = pfb_package_entry_id();
+	if ($id !== NULL) {
+		$version = read_package_config(config_get_path("installedpackages/package/{$id}/name"))['version'] ?? '';
+		config_set_path("installedpackages/package/{$id}/pfb_settings_version", $version);
+		write_config("pfBlockerNG: the settings are of version {$version}", FALSE, TRUE);
+	}
+}
+
+/** A package or pfSense upgrade leaves the same settings as a revert, and its own install step follows. pgrep answers 1 when it finds nothing. */
+function pfb_install_step_expected(): bool {
+	exec("/bin/pgrep -x 'pkg(-static)?' 2>/dev/null", $pids, $status);
+	return $status !== 1 || pfb_resync_at_boot();
 }
 
 /**
@@ -19394,39 +19422,36 @@ function pfb_install_step_due(): ?array {
  * that step in the background, as it restarts Core, whose read of the settings this is. daemon(8) starts no second one while the pidfile is held.
  */
 function pfb_config_revert_check(): void {
-	if (pfb_install_step_due() !== NULL) {
+	if (pfb_install_step_due() !== NULL && !pfb_install_step_expected()) {
 		mwexec('/usr/sbin/daemon -f -p /var/run/pfb_config_revert.pid /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc config_revert', TRUE);
 	}
 }
 
-/**
- * issue #6180: migrate the settings a revert brought back, as an upgrade does. FALSE leaves it to Core's next read of the settings. A package
- * or pfSense upgrade makes the same difference, and its own install step follows: so not while pkg runs or the box boots.
- */
+/** issue #6180: migrate the settings a revert brought back, as an upgrade does. FALSE leaves it to Core's next read of the settings. */
 function pfb_config_revert_upgrade(float $wait = PFB_INSTALL_FEED_PASS_WAIT): bool {
 	if (!pfb_feed_pass_acquire($contended, $wait)) {
 		return FALSE;
 	}
 	config_read_file(FALSE, TRUE);	// the wait for the lock can be long, and the install step writes the whole configuration
-	exec("/bin/pgrep -x 'pkg(-static)?' 2>/dev/null", $pids, $status);
-	return $status !== 0 && !pfb_resync_at_boot() && pfb_install_step_rerun();
+	return !pfb_install_step_expected() && pfb_install_step_rerun();
 }
 
 /**
  * issue #4064: run the package's install step when pfSense skipped it. A pfSense upgrade defers install scripts to the next boot and
  * there runs only those of packages from pfSense's own repository, so one from ours keeps the previous version's service scripts
- * and settings. pfSense records the version in config.xml when the install step starts: one that differs from the installed
- * package's was skipped. install_package_xml() runs the resync command too, so after TRUE the caller has nothing left to do.
+ * and settings. A revert in Config History (issue #6180) leaves such settings too, see pfb_install_step_due().
+ * install_package_xml() runs the resync command too, so after TRUE the caller has nothing left to do.
  */
 function pfb_install_step_rerun(): bool {
 	global $g, $pfb;
 
 	$packages = config_get_path('installedpackages/package', []);
 	[$id, $installed] = pfb_install_step_due() ?? [NULL, NULL];
-	if ($id === NULL) {
+	// a running install step holds the lock; Core's next read of the settings starts what a feed pass kept from running
+	if ($id === NULL || (!pfb_resync_at_boot() && !pfb_feed_pass_acquire())) {
 		return FALSE;
 	}
-	pfb_logger("\nThe pfBlockerNG settings are of version " . ($packages[$id]['version'] ?? '') . ": running the install step of {$installed} now.\n", 1);
+	pfb_logger("\nThe install step of pfBlockerNG {$installed} did not run on these settings; running it now.\n", 1);
 	try {
 		// After a revert (issue #6180) the install step would put back the settings this box last had in the installed version's family,
 		// and so undo the revert, unless the marker names that family. At boot the difference comes from a pfSense upgrade.
@@ -19443,6 +19468,7 @@ function pfb_install_step_rerun(): bool {
 		config_set_path("installedpackages/package/{$id}", $packages[$id]);
 		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again", FALSE, TRUE);
 		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
+		pfb_feed_pass_release();
 		return FALSE;
 	}
 }

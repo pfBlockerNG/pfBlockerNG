@@ -62,14 +62,16 @@ cat > /tmp/pfb-rerun.php <<'EOF'
 <?php
 require_once "config.inc";
 require_once "pkg-utils.inc";
-$version = "installedpackages/package/" . get_package_id($argv[1]) . "/version";
+$entry = "installedpackages/package/" . get_package_id($argv[1]);
 if ($argv[2] === "skip") {
-	config_set_path($version, "previous");
+	config_set_path("{$entry}/version", "previous");
+	config_set_path("{$entry}/pfb_settings_version", "previous");
 	write_config("smoke: an install step that pfSense skipped", false);
 	sync_package($argv[1]);
 } else {
-	$now = config_get_path($version);
-	echo "RERUN_VERSION=" . ($now === read_package_config($argv[1])["version"] ? "installed" : $now) . "\n";
+	$now = array_unique([config_get_path("{$entry}/version"), config_get_path("{$entry}/pfb_settings_version")]);
+	$installed = [read_package_config($argv[1])["version"]];
+	echo "RERUN_VERSION=" . ($now === $installed ? "installed" : implode(",", $now)) . "\n";
 }
 EOF
 php -f /tmp/pfb-rerun.php "$SHORT" skip

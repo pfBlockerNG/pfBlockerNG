@@ -29,6 +29,7 @@ final class InstallStepRerunTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		pfb_feed_pass_release();
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb']['log'] = $this->priorLog;
 		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_throws'],
@@ -40,7 +41,7 @@ final class InstallStepRerunTest extends TestCase
 	{
 		$packages = [['name' => 'Cron', 'version' => '0.3.8_6', 'configurationfile' => 'cron.xml']];
 		if ($registered !== NULL) {
-			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml',
+			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml', 'pfb_settings_version' => $registered,
 				'include_file' => '/usr/local/pkg/pfblockerng/pfblockerng.inc'];
 		}
 		$GLOBALS['config'] = ['installedpackages' => ['package' => $packages]];

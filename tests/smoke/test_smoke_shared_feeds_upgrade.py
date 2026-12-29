@@ -37,7 +37,6 @@ from .test_smoke_core_api import await_core_up, php_json
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(60)]
 
 BACKUP = "/root/pfb-smoke-6119-earlier.xml"
-EARLIER_VERSION = "4.0.0"
 SCHEDULE = {"cron": "EveryDay"}
 # What each held source serves once the earlier package has downloaded it
 CHANGED = {"up4held.txt": "198.51.100.99\n", "up6held.txt": "2001:db8:6119::99\n"}
@@ -306,13 +305,6 @@ def run(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Iterator
         print(f"PFB_6119 before: {before}", flush=True)
         copied = vm.ssh("/bin/cp", "-p", "/conf/config.xml", BACKUP)
         assert copied.returncode == 0, f"no backup of the earlier configuration: {copied.stderr}"
-        # The earlier package is built with the version of the branch package; a real one has its own
-        packages = _config(vm, "installedpackages/package")
-        version = next(p["version"] for p in packages if p.get("configurationfile") == "pfblockerng.xml")
-        stamped = vm.ssh(
-            "/usr/bin/sed", "-i", "", f"s|<version>{version}</version>|<version>{EARLIER_VERSION}</version>|", BACKUP
-        )
-        assert stamped.returncode == 0, f"the backup kept version {version}: {stamped.stderr}"
         feeds.files |= CHANGED | {"updnsheld.txt": f"{names['held later']}\n"}
 
         # When the branch package is installed over it and an Update runs
@@ -335,7 +327,7 @@ def run(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Iterator
         assert answer is True, f"pfSense's config_restore({BACKUP}) answered {answer}"
         assert _config(vm, h.CFG_IP_V4_LISTS), "before-state: the restored configuration has the earlier groups"
         assert _config(vm, "installedpackages/pfblockerngdns") is None, "before-state: it has no pfB-DNS settings"
-        assert php_json(vm, "pfb_install_step_due() !== NULL") is True, "before-state: it is of another version"
+        assert php_json(vm, "pfb_install_step_due() !== NULL") is True, "before-state: no install step finished on it"
         h.await_core_idle(vm)
         # This Update's read of the settings starts the install step, whose restart of Core ends the Update
         vm.ssh(h.PHP_BIN, h.PFB_CLI, "pfb_trigger", "scope=both", "force=false", "trigger=cron", timeout=600)

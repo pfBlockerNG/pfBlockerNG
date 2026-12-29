@@ -635,6 +635,7 @@ update_status("Refreshing the pkg repository configuration...");
 pfb_repo_conf_regenerate();
 update_status(" done.\n");
 
+pfb_install_step_mark();
 unset($g['pfblockerng_install']);	// Remove 'Install flag'
 update_status("Upgrading... done\n\nCustom commands completed ... ");
 

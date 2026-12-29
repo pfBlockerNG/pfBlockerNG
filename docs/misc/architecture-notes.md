@@ -2634,12 +2634,13 @@ alone, or stores a setting for the next Update:
   (`pfb_ip_unlock_retire()`, run by the installer). After an Update, Core ends an unlock early when only
   GeoIP and Custom Sources still block its address (issue #5811).
 - A revert in Config History can bring back the settings of an earlier version, and pfSense runs no install step for it. The
-  configuration also has the package version that wrote it: Core's next read of the settings (at an Update, or within a quarter
-  hour) finds that it is not the installed one and starts the install step in the background (`pfb_config_revert_check()`,
-  issue #6180). It waits for a running feed pass and reads the settings again, then migrates them as an upgrade does, restarts
-  Core (an Update that made the read ends there) and starts an Update of its own (`pfb_config_revert_upgrade()`). While `pkg`
-  runs or the box boots it leaves that to a later read, as an upgrade makes the same difference. A step that failed is tried
-  again at the next read.
+  install step ends by marking the settings with its version (`pfb_settings_version` in the package's entry in config.xml):
+  Core's next read of the settings (at an Update, or within a quarter hour) finds no mark of the installed version and starts the
+  install step in the background (`pfb_config_revert_check()`, issue #6180). pfSense's own `version` in that entry does not tell,
+  as pfSense writes it before the step migrates anything, and Config History keeps that configuration. The step waits for a
+  running feed pass and reads the settings again, then migrates them as an upgrade does, restarts Core (which ends an Update that
+  still runs) and starts an Update of its own (`pfb_config_revert_upgrade()`). While `pkg` runs or the box boots it leaves that to
+  a later read, as an upgrade leaves the same settings. A step that failed is tried again at the next read.
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none. pfSense clears
   `platform_booting()` before its package start, so the resync takes the boot branch while `/etc/rc`, which waits for that start,

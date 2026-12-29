@@ -3495,6 +3495,9 @@ function pfb_settings_family_replace(string $family): bool
 	foreach ($owned as $section => $value) {
 		$rebuilt[$section] = $value;
 	}
+	if ($rebuilt === $installed) {
+		return TRUE;	// a retried install step (issue #6180) adds no revision to Config History
+	}
 	// Whole-tree write deliberately bypasses field adapters so unknown and empty snapshot values,
 	// along with owned-section ordering, are restored exactly.
 	config_set_path('installedpackages', $rebuilt);
@@ -3506,6 +3509,9 @@ function pfb_settings_family_record(string $family): bool
 {
 	if (!isset(PFB_SETTINGS_FAMILY_RANK[$family])) {
 		return FALSE;
+	}
+	if (pfb_settings_family_current() === $family) {
+		return TRUE;
 	}
 	try {
 		// issue #1895: called from install/migration/upgrade paths with no web session --
