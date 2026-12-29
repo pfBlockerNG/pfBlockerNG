@@ -100,7 +100,6 @@ $section->addInput(new Form_Input(
 	'',
 	['placeholder' => $key_stored ? pfb_text('crowdsec.api_key.placeholder') : '', 'autocomplete' => 'new-password']
 ))->setHelp(pfb_text_html('crowdsec.api_key.help') . ' '
-	. pfb_text_html('crowdsec.api_key.help.own') . ' '
 	. ($key_stored ? pfb_text_html('crowdsec.api_key.stored') : pfb_text_html('crowdsec.api_key.none')));
 
 $section->addInput(new Form_Select(
