@@ -35,7 +35,7 @@ func (r *Router) Tracer() *Tracer {
 	t := NewWith(cfg, r.probe, nil, func(string, ...any) {}, Seams{TLS: r.tls, ProbeEvery: r.every})
 	t.now, t.dial = r.now, r.dial
 	if r.cache != nil {
-		t.cache = &cache{c: r.cache.c, max: r.cache.max, traced: true}
+		t.cache = &cache{c: r.cache.c, max: r.cache.max, clears: r.cache.clears, traced: true}
 	}
 	t.unboundMisses.Store(r.unboundMisses.Load())
 	t.down.Store(r.down.Load())

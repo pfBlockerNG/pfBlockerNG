@@ -2,6 +2,7 @@ package forward
 
 import (
 	"encoding/binary"
+	"sync/atomic"
 	"time"
 
 	"github.com/maypok86/otter/v2"
@@ -16,6 +17,7 @@ type cacheKey struct {
 	qtype, qclass uint16
 	route         string
 	edns, do, cd  bool
+	clears        uint64 // the cache's when the query came in, so that a reply that was on its way at a clear is not served after it
 }
 
 // cached is a raw upstream reply and how long it may be served from when it was stored.
@@ -32,7 +34,8 @@ type Clock interface{ NowNano() int64 }
 type cache struct {
 	c      *otter.Cache[cacheKey, cached]
 	max    time.Duration
-	traced bool // a trace's view of the router's cache: it reads without a mark, and stores nothing
+	clears *atomic.Uint64 // how often it was cleared
+	traced bool           // a trace's view of the router's cache: it reads without a mark, and stores nothing
 }
 
 // otterClock is Clock as otter takes it, with no periodic clean-up of its own: expired entries go as they are read or evicted.
@@ -52,7 +55,7 @@ func newCache(size int, max time.Duration, clock Clock) *cache {
 	if clock != nil {
 		o.Clock = otterClock{clock}
 	}
-	return &cache{c: otter.Must(o), max: max}
+	return &cache{c: otter.Must(o), max: max, clears: new(atomic.Uint64)}
 }
 
 // get is the reply cached for key, readied for query: query's id and question spelling, every TTL at most the time left; nil on a miss.
@@ -99,7 +102,10 @@ type CacheStats struct {
 	Max     int `json:"max"`
 }
 
-func (c *cache) clear() { c.c.InvalidateAll() }
+func (c *cache) clear() {
+	c.clears.Add(1)
+	c.c.InvalidateAll()
+}
 
 func (c *cache) stats() CacheStats {
 	c.c.CleanUp()

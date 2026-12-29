@@ -257,15 +257,16 @@ func probeQuery() []byte {
 	return wire
 }
 
-// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's subnet. A query that only
+// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's EDNS options. A query that only
 // Unbound may be sent is refused.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	if reply, refused := refuse(wire); refused {
 		return reply
 	}
-	wire = withoutECS(wire)
+	wire = withoutOptions(wire)
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
+		key.clears = r.cache.clears.Load()
 		if hit := r.cache.get(key, wire); hit != nil {
 			if r.hop != nil {
 				r.hop.Route, r.hop.Cached = rt.id, true
@@ -282,7 +283,7 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 
 // refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
 // (dnswire.ParseQuery), it asks for a zone transfer, which Unbound refuses, or the forwarder cannot match a reply to its question or
-// take the client's subnet out.
+// read its EDNS options.
 func refuse(wire []byte) (reply []byte, refused bool) {
 	const ixfr, axfr = 251, 252
 	q, rcode, err := dnswire.ParseQuery(wire)
@@ -323,12 +324,9 @@ func optionsWhole(q *dnswire.Message) bool {
 	return true
 }
 
-// optECS is EDNS Client Subnet's option code (RFC 7871).
-const optECS = 8
-
-// withoutECS is wire without its EDNS Client Subnet option: the cache key does not hold it, and a forwarded query does not
-// tell a public resolver the client's subnet.
-func withoutECS(wire []byte) []byte {
+// withoutOptions is wire without its EDNS options: they are between the client and pfB-DNS (RFC 6891 6.1.1). A server would learn the
+// client's subnet (RFC 7871) from them, and send its cookie (RFC 7873) back in a reply that the cache gives to every client.
+func withoutOptions(wire []byte) []byte {
 	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 {
 		return wire
 	}
@@ -336,24 +334,14 @@ func withoutECS(wire []byte) []byte {
 	if err != nil {
 		return wire
 	}
-	for i, rr := range q.Additional {
-		var kept []byte
-		for data := rr.Rdata; len(data) >= 4; {
-			n := min(4+int(binary.BigEndian.Uint16(data[2:])), len(data))
-			if binary.BigEndian.Uint16(data) != optECS {
-				kept = append(kept, data[:n]...)
-			}
-			data = data[n:]
-		}
-		if len(kept) == len(rr.Rdata) {
-			continue
-		}
-		q.Additional[i].Rdata = kept
-		if out, err := dnswire.Encode(q); err == nil {
-			return out
-		}
+	for i := range q.Additional {
+		q.Additional[i].Rdata = nil // refuse() lets no record but the OPT through
 	}
-	return wire
+	out, err := dnswire.Encode(q)
+	if err != nil {
+		return wire
+	}
+	return out
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
