@@ -41,33 +41,27 @@ func stringList(name, item, pattern string) Field {
 var dnsblMechanisms = []string{"disabled_log", "disabled", "nxdomain_log", "nxdomain", "nodata_log", "nodata"}
 
 // policyDNSBLProjection is settings/policy/dnsbl (issue #4031): the DNSBL build policy the Update loop applies, as the Outpost reads it
-// from its configuration: the switch, the whitelist, TOP1M, the TLD wildcard lists, TLD Allow, the Regex list, SafeSearch and the DNSBL-IP
+// from its configuration: the switch, TOP1M, the TLD Exclusion List, TLD Allow, SafeSearch and the DNSBL-IP
 // action, and the logging the Outpost derives from them and from its groups. A list holds each entry once, lower case where the Outpost
 // lowers it, and only entries the Outpost can store in one line; Core still refuses the rest, as it does not trust a backend. The last
-// three fields are derived: the Outpost answers them and ignores what a client sends back. The Regex list is the lines pfB-DNS loads.
+// three fields are derived: the Outpost answers them and ignores what a client sends back.
 // tests/core/fixtures/settings_policy_dnsbl_parity.json is the parity fixture.
 func policyDNSBLProjection() Projection {
 	logging := func(name string) Field {
 		return Field{Name: name, Type: TypeEnum, Default: "disabled_log", Enum: dnsblMechanisms,
 			Legacy: map[string]string{"enabled": "disabled_log"}} // the VIP response (#4060), as config.xml's migration
 	}
-	whitelist := stringList("whitelist", "domain", domainToken)
-	whitelist.Check = checkWhitelistDomain
 	return Projection{ID: "policy/dnsbl", Fields: []Field{
 		{Name: "enabled", Type: TypeBool, Default: false},
-		whitelist,
 		{Name: "top1m", Type: TypeBool, Default: false},
 		top1mCount(),
 		stringList("top1mInclusions", "tld", `^[A-Za-z0-9_-]+$`),
-		stringList("tldBlacklist", "tld", lowerToken),
 		stringList("tldExclusions", "domain", lowerToken),
 		{Name: "tldAllow", Type: TypeBool, Default: false},
 		stringList("tldAllowGtld", "tld", listToken),
 		stringList("tldAllowCctld", "tld", listToken),
 		stringList("tldAllowItld", "tld", listToken),
 		stringList("tldAllowBgtld", "tld", listToken),
-		{Name: "regex", Type: TypeBool, Default: false},
-		regexList(),
 		{Name: "safeSearch", Type: TypeBool, Default: false},
 		safeSearchYoutube(),
 		{Name: "safeSearchDoh", Type: TypeBool, Default: false},
@@ -80,14 +74,7 @@ func policyDNSBLProjection() Projection {
 			{Name: "primary", Type: TypeBool, Default: false},
 			{Name: "top1mFilter", Type: TypeBool, Default: false},
 		}},
-	}, Retired: []string{"blacklistLogging"}} // #6119
-}
-
-// regexList is the Regex List: a pattern a change adds is one the decider serves.
-func regexList() Field {
-	f := stringList("regexList", "pattern", regexLine)
-	f.Added = addedRegex
-	return f
+	}, Retired: []string{"blacklistLogging", "whitelist", "tldBlacklist", "regex", "regexList"}} // #6119; the lists: #6162
 }
 
 func top1mCount() Field {
@@ -98,8 +85,8 @@ func safeSearchYoutube() Field {
 	return Field{Name: "safeSearchYoutube", Type: TypeEnum, Default: "Disable", Enum: []string{"Disable", "Moderate", "Strict"}}
 }
 
-// checkWhitelistDomain holds a whitelist entry to the shape the Outpost's domain filter accepts: a dot inside, no label empty
-// or over 63 characters.
+// checkWhitelistDomain holds a domain that a policy permits, or of No AAAA, to the shape the Outpost's domain filter accepts: a dot
+// inside, no label empty or over 63 characters.
 func checkWhitelistDomain(item map[string]any) []FieldError {
 	d := item["domain"].(string)
 	fault := !strings.Contains(d, ".") || strings.Contains(d, "..")

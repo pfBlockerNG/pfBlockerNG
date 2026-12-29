@@ -67,7 +67,7 @@ func dnsblValidateManifestRaws(manifest any, baseDir string) error {
 	// issue #1841: top1m_list is RETIRED (#1542 moved TOP1M to the sidecar) but a box upgraded across that retirement
 	// still has a manifest carrying it until the next full update rewrites one: tolerated, and read as the TOP1M source
 	// of its own vintage (dnsblBuildFromManifest) -- shape still checked.
-	for _, field := range []string{"tld_wildcard_blacklist", "tld_wildcard_exclusion", "user_whitelist", "user_unlock", "top1m_list"} {
+	for _, field := range []string{"tld_wildcard_exclusion", "user_whitelist", "user_unlock", "top1m_list"} {
 		if value, present := config[field]; present && !isStringList(value) {
 			return generationErrorf("DNSBL manifest/v1 config.%s must be list[str]", field)
 		}
@@ -388,7 +388,6 @@ func (m *pfbUnbound) dnsblConfigFromManifest(manifest map[string]any, _ string) 
 		pslIncludePrivate:    set.pslIncludePrivate,
 		pslFeedPrivatePolicy: privatePolicy,
 		pslFeedIcannPolicy:   icannPolicy,
-		tldWildcardBlacklist: stringList(config["tld_wildcard_blacklist"]),
 		tldWildcardExclusion: stringList(config["tld_wildcard_exclusion"]),
 		userWhitelist:        stringList(config["user_whitelist"]),
 		// ADR-06 (#51): the temporary per-alert unlock set -> user-band whiteDB allows.
@@ -408,7 +407,7 @@ func manifestFromDocument(document map[string]any) buildManifest {
 		top1m, _ := row["top1m"].(bool)
 		manifest.feeds = append(manifest.feeds, manifestFeed{
 			raw: str("raw"), feed: str("feed"), group: str("group"), logFlag: str("log_flag"),
-			mode: str("mode"), provenance: str("provenance"), top1m: top1m,
+			mode: str("mode"), provenance: str("provenance"), content: str("content"), top1m: top1m,
 		})
 	}
 	return manifest

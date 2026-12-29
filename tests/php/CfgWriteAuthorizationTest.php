@@ -632,14 +632,14 @@ final class CfgWriteAuthorizationTest extends TestCase
 		$section = PFB_SECTIONS['dnsbl'];
 		$flushed = 0;
 		pfb_install_registry_writeback(
-			[$section => ['suppression' => ['x'], 'other' => 'y']],
+			[$section => ['tldexclusion' => ['x'], 'other' => 'y']],
 			NULL,
 			'pfb_registry_pass',
 			'PfbConfig::writeSectionSystem',
 			static function () use (&$flushed): void { $flushed++; }
 		);
 		$this->assertSame(1, $flushed);
-		$this->assertSame(['x'], config_get_path("{$section}/whitelist"));
+		$this->assertSame(['x'], config_get_path("{$section}/tld_wildcard_exclusion"));
 	}
 
 	public function testWriteSectionScalarNullAndUnregisteredArrayPassThroughUnchanged(): void

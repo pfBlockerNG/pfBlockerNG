@@ -1011,7 +1011,7 @@ final class FeedPagesTest extends TestCase
 		self::store([self::typed('bücher.example'), self::typed('allowed.example', $second), ['id' => self::DOMAINS] + self::own()],
 			['D' => [self::use(self::TYPED, ['action' => 'Deny']), self::use(self::OWN, ['action' => 'Permit']), self::use(self::DOMAINS, ['action' => 'Deny'])], 'Off' => []], 'dnsbl');
 		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/1/action', 'Disabled');
-		$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['xn--bcher-kva.example' => "xn--bcher-kva.example\r\n"]],
+		$this->assertSame(['DNSBL_D' => ['group' => 0, 'sources' => [self::TYPED => 'Typed'], 'data' => ['xn--bcher-kva.example' => "bücher.example\r\n"]],
 			'options' => ['DNSBL_D:Typed', 'DNSBL_D:+']], pfb_custom_sources('dnsbl'), 'as the logs have a name');
 		$this->assertSame(['options' => []], pfb_custom_sources('ipv6'));
 
@@ -1054,7 +1054,7 @@ final class FeedPagesTest extends TestCase
 	}
 
 	/** A list that starts with an Adblock header has no leading dot: `name^` is there the domain with its subdomains, and may have a note. */
-	#[TestWith(["[Adblock Plus]\r\n||ads.example^", 'bad.example^ # Mine'])]
+	#[TestWith(["[Adblock Plus]\r\n||ads.example^", '||bad.example^ # Mine'])]
 	#[TestWith(["ads.example\r\n[Adblock Plus]", '.bad.example # Mine'])]
 	public function testADomainWithItsSubdomainsJoinsAListAsItsFormatHasIt(string $text, string $line): void
 	{
@@ -1166,6 +1166,19 @@ final class FeedPagesTest extends TestCase
 	private static function text(Dom\HTMLDocument $page): string
 	{
 		return (string) preg_replace('/\s+/', ' ', $page->body->textContent);
+	}
+
+	/** The live check of regular expressions has the length limit that is stored: the page can switch to them, whatever it was opened with. */
+	#[TestWith(['regex', 'on', "cap: '1'"])]
+	#[TestWith(['domains', 'on', "cap: '1'"])]
+	#[TestWith(['regex', '', "cap: '0'"])]
+	public function testTheLiveCheckHasTheStoredLimit(string $content, string $cap, string $limit): void
+	{
+		PfbConfig::writeSystem('dnsbl/pfb_regex_cap', $cap);
+		$id = pfb_feed_save(self::post(['new' => 'typed', 'text' => 'ads', 'contentkind' => $content]), 'dnsbl')['id'];
+		$page = self::page('feed_edit', ['type' => 'dnsbl', 'id' => $id])->saveHtml();
+		$this->assertStringContainsString($limit, $page);
+		$this->assertStringContainsString('mountLists(', $page);
 	}
 
 	/** Every page over feeds and groups whose texts hold markup: it shows them as they are, and as nothing else. */
@@ -1306,10 +1319,11 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringContainsString('Start a line with a dot to include all subdomains: .example.com. To block, this does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked.', $typed);
 		$this->assertStringContainsString('Enter one top-level domain per line, for example xyz. Every domain that ends in it is included, also when it is in the Public Suffix List, such as co.uk.', $typed);
 		$this->assertStringContainsString('Enter one regular expression per line, in RE2 syntax.', $typed);
+		$this->assertStringContainsString('longer than 1,024 bytes, compiles to more than 5,000 instructions, has more than 32,768 character-range entries, has more than 4 \p or \P escapes, or has more than 2,048 characters to case-fold', $typed);
 
 		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
 		$group = self::text($page);
-		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block, as the DNSBL Whitelist does: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, the Regex List, your settings and rules marked $important stay.', $group);
+		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, your settings and rules marked $important stay.', $group);
 		$this->assertStringContainsString('Select Enable to activate this DNSBL group.', $group);
 		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_mechanism_help())), $group);
 		$this->assertSame(['Disabled' => 'Disabled', 'unbound' => 'Enable'], pfb_group_choices('dnsbl', [])['action']);

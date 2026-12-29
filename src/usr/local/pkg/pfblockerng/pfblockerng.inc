@@ -184,7 +184,7 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 	if (!is_string($lang) || !in_array($lang, ['regex', 'sh', 'py'], TRUE)) {
 		return $reply(400, ['error' => 'lang must be one of regex, sh, py']);
 	}
-	$privilege = $lang === 'regex' ? 'pfblockerng/pfblockerng_dnsbl.php' : 'diag_command.php';
+	$privilege = $lang === 'regex' ? 'pfblockerng/pfblockerng_feed_edit.php' : 'diag_command.php';
 	if (!$allowed($privilege)) {
 		return $reply(403, ['error' => 'insufficient privilege']);
 	}
@@ -1162,7 +1162,6 @@ $pfb['mime_types'] = array_flip(array(	'inode/x-empty',
 define('PFB_FILTER_HTML', 1);
 define('PFB_FILTER_WORD', 3);
 define('PFB_FILTER_WORD_DOT', 4);
-define('PFB_FILTER_TLD', 5);
 define('PFB_FILTER_DOMAIN', 6);
 define('PFB_FILTER_HOSTNAME', 7);
 define('PFB_FILTER_IPV4', 8);
@@ -1868,7 +1867,7 @@ function pfb_feed_local_dirs(): array {
  */
 function pfb_is_hostname(string $input): bool {
 	// Validate hostname. issue #1731: same punycode-candidate approach as
-	// PFB_FILTER_TLD -- a non-ASCII (IDN) hostname converts to its
+	// PFB_FILTER_DOMAIN -- a non-ASCII (IDN) hostname converts to its
 	// punycode candidate before is_hostname(); on success the ORIGINAL
 	// input is returned (the read path IDN-converts separately).
 	// issue #1807: run nontransitional UTS46 with CONTEXTJ checks so a
@@ -1982,20 +1981,6 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		case PFB_FILTER_WORD_DOT:
 			// Validate for '(letter, number, underscore, dash) dot (letter, number, underscore, dash)'
 			if (preg_match("/^[a-zA-Z0-9_\-]+\.{1}[a-zA-Z0-9_\-]+$/", $input)) {
-				$result = htmlspecialchars($input);
-			}
-			break;
-		case PFB_FILTER_TLD:
-			// Validate TLD. issue #1723: a non-ASCII (IDN) TLD is converted to its
-			// punycode candidate before the charset check; on success the ORIGINAL
-			// input is returned (the read path IDN-converts separately). issue #1812:
-			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
-			$candidate = $input;
-			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
-				$candidate = empty($candidate) ? FALSE : $candidate;
-			}
-			if (($candidate !== FALSE) && preg_match("/^[a-zA-Z0-9_\.\-]+$/", $candidate)) {
 				$result = htmlspecialchars($input);
 			}
 			break;
@@ -3436,8 +3421,6 @@ function pfb_global() {
 	$pfb['dnsbl_idn']	= PfbConfig::read('dnsbl/pfb_idn');				// DNSBL Resolver python IDN mode (PfbIdnMode enum)
 	$pfb['dnsbl_idn_block_malicious']	= PfbConfig::read('dnsbl/pfb_idn_block_malicious');		// Confusable: block malicious homoglyphs (default 'on')
 	$pfb['dnsbl_idn_escalate_suspicious']	= PfbConfig::read('dnsbl/pfb_idn_escalate_suspicious');	// Confusable: escalate suspicious mixed-script to block (opt-in)
-	$pfb['dnsbl_regex']	= PfbConfig::read('dnsbl/pfb_regex');			// DNSBL Resolver python regex
-	$pfb['dnsbl_regex_list']= PfbConfig::read('dnsbl/pfb_regex_list');	// DNSBL Resolver python regex list
 	$pfb['dnsbl_regex_cap']	= PfbConfig::read('dnsbl/pfb_regex_cap');			// DNSBL Resolver Python opt-in regex length cap
 	$pfb['dnsbl_cname']	= PfbConfig::read('dnsbl/pfb_cname');			// DNSBL Resolver python CNAME Validation
 	$pfb['dnsbl_tld_allow']	= PfbConfig::read('dnsbl/tld_allow');			// DNSBL Resolver TLD Allow option
@@ -5181,9 +5164,8 @@ function pfb_core_policy_ip_fields(): array {
 
 /**
  * Core's `policy/dnsbl` fields in the protocol's order (pfb_core_policy_ip_fields() describes the table): the DNSBL settings page, its
- * SafeSearch and Regex lists, and the logging policy the Outpost derives from them and from the groups. A text area is read as its
- * consumer read it: the whitelist lower-cased, IDN punycoded, a domain the filter accepts, the TLD lists as
- * pfb_text_area_decode(TRUE, FALSE, TRUE) gives them, the Regex list as pfB-DNS does (pfb_core_regex_lines()).
+ * SafeSearch lists, and the logging policy the Outpost derives from them and from the groups. The TLD Exclusion List is read as
+ * pfb_text_area_decode(TRUE, FALSE, TRUE) gives it.
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -5192,27 +5174,21 @@ function pfb_core_policy_dnsbl_fields(): array {
 		$read = trim(pfb_text_area_decode(base64_encode($line), TRUE, FALSE, TRUE)[0] ?? '');
 		return $read === '' ? NULL : $read;
 	};
-	$lower = static fn(string $field, callable $also): array => [$field, static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z}A-Z]+$/Du', $v) === 1 && $also($v), $entry];
 	$word = static fn(string $v): bool => preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1;
 	$tld = static fn(bool $trim): array => ['tld', static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z},]+$/Du', $v) === 1, $trim];
 	$mechanisms = array_fill_keys(PFB_DNSBL_CONCRETE_MECHANISMS, '');
 	$group = ['name' => ['', 'string', $word], 'logging' => ['', 'enum', $mechanisms], 'primary' => ['', 'toggle', NULL], 'top1mFilter' => ['', 'toggle', NULL]];
 	return [
 		'enabled'           => ['dnsbl/pfb_dnsbl', 'toggle', NULL],
-		'whitelist'         => ['dnsbl/whitelist', 'text', $lower('domain', static fn(string $v): bool => !empty(pfb_filter($v, PFB_FILTER_DOMAIN, 'pfb_core_settings')))],
 		'top1m'             => ['dnsbl/top1m_enable', 'toggle', NULL],
 		'top1mCount'        => ['dnsbl/top1m_count', 'range', [1, 1000000, 1000]],
 		'top1mInclusions'   => ['dnsbl/top1m_inclusion', 'csv', ['tld', static fn(string $v): bool => preg_match('/^[A-Za-z0-9_-]+$/D', $v) === 1]],
-		'tldBlacklist'      => ['dnsbl/tld_wildcard_blacklist', 'text', $lower('tld', static fn(string $v): bool => TRUE)],
-		'tldExclusions'     => ['dnsbl/tld_wildcard_exclusion', 'text', $lower('domain', static fn(string $v): bool => TRUE)],
+		'tldExclusions'     => ['dnsbl/tld_wildcard_exclusion', 'text', ['domain', static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z}A-Z]+$/Du', $v) === 1, $entry]],
 		'tldAllow'          => ['dnsbl/tld_allow', 'toggle', NULL],
 		'tldAllowGtld'      => ['dnsbl/tld_allow_gtld', 'list', $tld(FALSE)],
 		'tldAllowCctld'     => ['dnsbl/tld_allow_cctld', 'list', $tld(FALSE)],
 		'tldAllowItld'      => ['dnsbl/tld_allow_itld', 'list', $tld(FALSE)],
 		'tldAllowBgtld'     => ['dnsbl/tld_allow_bgtld', 'list', $tld(FALSE)],
-		'regex'             => ['dnsbl/pfb_regex', 'toggle', NULL],
-		'regexList'         => ['dnsbl/pfb_regex_list', 'text', ['pattern', static fn(string $v): bool => preg_match('/\p{C}/u', $v) === 0 && pfb_core_regex_entry($v) === $v,
-			'pfb_core_regex_entry', 'pfb_core_regex_lines']],
 		'safeSearch'        => ['ss/safesearch_enable', 'enable', NULL],
 		'safeSearchYoutube' => ['ss/safesearch_youtube', 'enum', ['Disable' => 'Disable', 'Moderate' => 'Moderate', 'Strict' => 'Strict']],
 		'safeSearchDoh'     => ['ss/safesearch_doh', 'enable', NULL],
@@ -5257,52 +5233,11 @@ function pfb_core_dnsbl_groups(callable $interfaces): array {
 	return $groups;
 }
 
-/**
- * The lines of a Regex list as pfB-DNS reads them (loadUserRegexEntries in the decider's pfb_unbound_build.go): the stored
- * text is strictly valid base64 (pfb_core_strict_base64()) of valid UTF-8, else the list has no line; lines end at a CR or an LF.
- *
- * @return list<string>
- */
-function pfb_core_regex_lines(string $stored64): array {
-	$text = pfb_core_strict_base64(trim($stored64));
-	if ($text === NULL || $text === '' || !mb_check_encoding($text, 'UTF-8')) {
-		return [];
-	}
-	return preg_split('/\r\n?|\n/', rtrim($text, "\r\n"));
-}
-
 /** The entry of a Regex list line as pfB-DNS takes it: the line trimmed of Python's white space, NULL when that is empty or starts a comment. */
 function pfb_core_regex_entry(string $line): ?string {
 	$space = '[\t-\r \x1c-\x1f\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]+';	// Python's str.strip() set: PCRE's \s also takes U+180E
 	$entry = (string) preg_replace("/^{$space}|{$space}\$/Du", '', $line);
 	return $entry === '' || $entry[0] === '#' ? NULL : $entry;
-}
-
-/**
- * base64.b64decode(validate=True) as Python 3.11 runs it (binascii.a2b_base64, strict mode), which pfB-DNS mirrors: only the base64
- * alphabet, padding only after a quad's second character and never followed by data, a missing padding is an error. NULL when it fails.
- */
-function pfb_core_strict_base64(string $text): ?string {
-	if (str_starts_with($text, '=')) {
-		return NULL;
-	}
-	$data = '';
-	$quad = $pads = 0;
-	$padding = FALSE;
-	for ($i = 0, $n = strlen($text); $i < $n; $i++) {
-		if ($text[$i] === '=') {
-			$padding = TRUE;
-			if ($quad >= 2 && $quad + ++$pads >= 4) {
-				return $i + 1 < $n ? NULL : (string) base64_decode($data);
-			}
-		} elseif ($padding || !preg_match('/^[A-Za-z0-9+\/]$/D', $text[$i])) {
-			return NULL;
-		} else {
-			$data .= $text[$i];
-			$quad = ($quad + 1) % 4;
-		}
-	}
-	return $quad === 0 ? (string) base64_decode($data) : NULL;
 }
 
 /** The text stored at the path-form $key: '' for an absent or non-scalar value (an array where a scalar belongs). */
@@ -5347,7 +5282,7 @@ function pfb_core_table_read(array $fields, ?callable $interfaces = NULL): array
 		$tokens = match ($kind) {
 			'csv'   => preg_match('/^[a-zA-Z0-9,_-]+$/D', $text) === 1 ? explode(',', $text) : [],
 			'list'  => $arg[2] ? array_map('trim', explode(',', $text)) : explode(',', $text),
-			'text'  => array_filter(array_map($arg[2] ?? 'pfb_core_table_line_entry', ($arg[3] ?? 'pfb_core_table_text_lines')($text)), 'is_string'),
+			'text'  => array_filter(array_map($arg[2] ?? 'pfb_core_table_line_entry', pfb_core_table_text_lines($text)), 'is_string'),
 			default => [],
 		};
 		$values[$name] = match ($kind) {
@@ -5416,17 +5351,15 @@ function pfb_core_table_faults(mixed $value, array $fields, string $id): array {
 /**
  * The text area $stored64 (base64) with its entries changed to $wanted: every line whose entry stays is kept as it is, a line that holds
  * no entry (blank, comment, no valid one) is kept, a line whose entry went is dropped, and each new entry is appended as its own line.
- * $entryOf and $linesOf are the field's own reading of a line and of a text (the defaults are pfb_core_table_line_entry() and
- * pfb_core_table_text_lines()): a kept line is one the read gives an entry that stays.
+ * $entryOf is the field's own reading of a line (the default is pfb_core_table_line_entry()): a kept line is one the read gives an entry that stays.
  *
  * @param list<string> $wanted
  * @param callable(string): bool $valid
  * @param ?callable(string): ?string $entryOf
- * @param ?callable(string): list<string> $linesOf
  */
-function pfb_core_table_text_rewrite(string $stored64, array $wanted, callable $valid, ?callable $entryOf = NULL, ?callable $linesOf = NULL): string {
+function pfb_core_table_text_rewrite(string $stored64, array $wanted, callable $valid, ?callable $entryOf = NULL): string {
 	$kept = $present = [];
-	foreach (($linesOf ?? 'pfb_core_table_text_lines')($stored64) as $line) {
+	foreach (pfb_core_table_text_lines($stored64) as $line) {
 		$entry = ($entryOf ?? 'pfb_core_table_line_entry')($line);
 		if ($entry === NULL || !$valid($entry) || in_array($entry, $wanted, TRUE)) {
 			$kept[] = $line;
@@ -5481,7 +5414,7 @@ function pfb_core_table_merge(array $wanted, array $current, array $fields, arra
 			'enum', 'adapted' => $arg[$value],
 			'value'       => $value,
 			'csv', 'list' => implode(',', array_column($value, $arg[0])),
-			'text'        => pfb_core_table_text_rewrite(pfb_core_table_text($key), array_column($value, $arg[0]), $arg[1], $arg[2] ?? NULL, $arg[3] ?? NULL),
+			'text'        => pfb_core_table_text_rewrite(pfb_core_table_text($key), array_column($value, $arg[0]), $arg[1], $arg[2] ?? NULL),
 		};
 		[$alias, $bare] = explode('/', $key, 2);
 		if (isset($registry[$key])) {
@@ -16523,17 +16456,13 @@ function pfb_dnsbl_blacklist_frequency(array $blconfig): string {
  */
 function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $default_tlds): array {
 	$on_off = static fn(string $key): string => pfb_filter($post[$key] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-	$text   = static fn(string $key): string => is_string($post[$key] ?? NULL) ? $post[$key] : '';	// an array-valued field is no text
 	$csv    = static fn(string $key): string => implode(',', (array) ($post[$key] ?? array()));
 	return array(
 		'global_log'		=> $post['global_log'] ?? '',
 		'global_log_mode'	=> $post['global_log_mode'] ?? '',
-		'pfb_regex'		=> $on_off('pfb_regex'),
-		'pfb_regex_list'	=> base64_encode($text('pfb_regex_list')),
 		'pfb_idn'		=> pfb_cfg_idn_mode_write(pfb_filter($post['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl')),
 		'tld_allow'		=> $on_off('tld_allow'),
 		'tld_wildcard'		=> $on_off('tld_wildcard'),
-		'tld_wildcard_blacklist'	=> base64_encode($text('tld_wildcard_blacklist')),
 		'tld_allow_gtld'	=> empty($post['tld_allow_gtld']) ? implode(',', $default_tlds) : "arpa,{$local_tld}," . $csv('tld_allow_gtld'),
 		'tld_allow_cctld'	=> $csv('tld_allow_cctld'),
 		'tld_allow_itld'	=> $csv('tld_allow_itld'),
@@ -21472,9 +21401,8 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	try {
 		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS), 'pfblockerngdnsblsettings']);
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
-		if (!isset($new_sections['installedpackages']['pfblockerngipsettings'])) {	// the scope 'lists'
-			$new_sections['installedpackages'] = pfb_sync_exempt_local($new_sections['installedpackages'], $stored);
-		} elseif (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
+		$new_sections['installedpackages'] = pfb_sync_lists_local($new_sections['installedpackages'], $stored);
+		if (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
 			// the installer reads the alias of 2.x where this key is absent, as it is on a peer that never had it
 			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += isset(PfbConfig::readSection(PFB_SECTIONS['ip'])['v4suppression']) ? ['v4suppression' => ''] : [];
 		}

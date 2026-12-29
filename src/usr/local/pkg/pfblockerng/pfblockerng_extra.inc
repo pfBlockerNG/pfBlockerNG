@@ -609,21 +609,21 @@ function pfb_editor_mount_lists(array $fields, bool $enabled): string
 	return "if (window.pfbCM) {\n\twindow.pfbCM.mountLists(" . json_encode($fields, JSON_THROW_ON_ERROR) . ");\n}";
 }
 
-/** Render the DNSBL regex-list CodeMirror mount, including live lint options. */
-function pfb_editor_mount_regex(bool $enabled): string
+/** Render the CodeMirror mount of a Custom Source of regular expressions, with its live check. */
+function pfb_editor_mount_regex(bool $enabled, bool $cap): string
 {
 	if (!$enabled) {
 		return '';
 	}
 
-	return <<<'JS'
-var pfbRegexListEl = document.getElementById('pfb_regex_list');
+	$cap = $cap ? '1' : '0';
+	return <<<JS
+var pfbRegexListEl = document.getElementById('text');
 if (pfbRegexListEl && window.pfbCM) {
 	window.pfbCM.fromTextarea(pfbRegexListEl, {
 		lintUrl: '/pfblockerng/pfblockerng_lint.php',
 		lintExtraParams: function() {
-			var capEl = document.getElementById('pfb_regex_cap');
-			return { cap: (capEl && capEl.checked) ? '1' : '0' };
+			return { cap: '{$cap}' };
 		}
 	});
 }
@@ -654,33 +654,6 @@ function pfb_js_asset(string $src, string $path, string $attributes = ''): strin
 		. '?v=' . pfb_file_mtime($path) . '"' . $attributes . '></script>';
 }
 
-/** The DNSBL regex-list help shown by the Form_Textarea field. */
-function pfb_dnsbl_regex_help_text(): string
-{
-	return '<p>Enter one pattern per line in <strong>Regex List</strong>. The first unescaped <code>#</code> starts a description; use <code>\#</code> to match a literal hash.</p>'
-		. '<ul>'
-		. '<li>Patterns use <a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a> and match names without regard to case. <strong>Limit regex length to 200 characters</strong> refuses longer patterns.</li>'
-		. '<li>RE2 does not support lookarounds or backreferences.</li>'
-		. '<li>Each rule is judged on its own, never against the rules before it. A rule is not used when it is longer than 1,024 bytes, compiles to more than 5,000 instructions, holds more than 32,768 character-range entries (a Unicode class such as <code>\pL</code> holds many), holds more than 4 <code>\p</code> or <code>\P</code> escapes, or holds more than 2,048 characters to case-fold in its character ranges and classes.</li>'
-		. '<li>The save check names such a rule, and the resolver log reports it. A stored rule is never commented out for its size. This list has no limit on the number of rules.</li>'
-		. '<li>Every lookup checks every regex rule in use. A feed download is refused whole, and the feed keeps its previous version, when it holds more than 10,000 regex rules or regex rules of more than 50,000 instructions in all.</li>'
-		. '<li>A feed that uses more than 1,000 regex rules or 10,000 instructions is reported in the update log and as a notice. All of its rules are still used.</li>'
-		. '</ul>'
-		. '<p>Descriptions should be 15 characters or fewer. Invalid patterns are rejected when saved; editor warnings are advisory.</p>';
-}
-
-/** Whether regex validation must run for a save request: always while the check can run, else only while the Regex List is on. */
-function pfb_dnsbl_regex_validation_required(bool $checkUsable, mixed $featureToggle): bool
-{
-	return $checkUsable || $featureToggle === 'on';
-}
-
-/** Whether the Regex List check can run (#4322): the package's pfb-core is installed. */
-function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR): bool
-{
-	return pfb_core_binary($coreDir) !== NULL;
-}
-
 /**
  * The category editor's help on the list scripts of a feed (issue #5976): `guide`, entries of its Guidelines list, and `warning`, shown
  * without opening them, '' for none.
@@ -709,23 +682,6 @@ function pfb_category_script_help(string $listPrefix): array
 	];
 }
 
-/** Render the stable anchor/section layout shared by DNSBL, widget, and log pages. */
-function pfb_page_anchor_layout(string $page): array
-{
-	return match ($page) {
-		'dnsbl' => [
-			'legacy_rows' => [],
-			'whitelist' => 'DNSBL_Whitelist_customlist',
-		],
-		'log' => [
-			'legacy_rows' => [],
-			'endofpage' => '<div id="endofpage"></div>',
-			'outside_form' => TRUE,
-		],
-		default => throw new InvalidArgumentException("unknown anchor layout: {$page}"),
-	};
-}
-
 // Page-specific render seams.  Pages keep their request handling and markup here,
 // while these small callables let the same shipped wiring be exercised without loading
 // a full pfSense request off-appliance.
@@ -733,24 +689,8 @@ function pfb_dnsbl_editor_render(bool $enabled): array
 {
 	return [
 		'asset' => pfb_editor_asset('cm-regex.min.js', $enabled),
-		'regex' => pfb_editor_mount_regex($enabled),
-		'lists' => pfb_editor_mount_lists(['pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist'], $enabled),
+		'lists' => pfb_editor_mount_lists(['pfb_noaaaa_list', 'tld_wildcard_exclusion'], $enabled),
 	];
-}
-
-function pfb_dnsbl_regex_help_render(): string
-{
-	return pfb_dnsbl_regex_help_text();
-}
-
-function pfb_dnsbl_regex_validation_required_page(bool $checkUsable, mixed $featureToggle): bool
-{
-	return pfb_dnsbl_regex_validation_required($checkUsable, $featureToggle);
-}
-
-function pfb_dnsbl_anchor_layout_render(): array
-{
-	return pfb_page_anchor_layout('dnsbl');
 }
 
 function pfb_dnsbl_js_asset_render(string $path = '/usr/local/www/pfblockerng/pfBlockerNG.js'): string
@@ -806,7 +746,7 @@ function pfb_geoip_js_asset_render(string $path = '/usr/local/www/pfblockerng/pf
 
 function pfb_log_anchor_layout_render(): array
 {
-	return pfb_page_anchor_layout('log');
+	return ['legacy_rows' => [], 'endofpage' => '<div id="endofpage"></div>', 'outside_form' => TRUE];
 }
 
 /** Read a PfbToggle from a raw stored value. */
@@ -1523,24 +1463,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-08 opt-in sub-toggle; homoglyph feature has no 3.2 counterpart, \'\' = no escalation',
 		],
 
-		// Python regex: 'on' | ''. Default ''.
-		'dnsbl/pfb_regex' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'policy',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
-		],
-
-		// Python regex list (textarea). Default ''.
-		'dnsbl/pfb_regex_list' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
-		],
-
 		// Python opt-in regex length cap ('on'|''). Default ''.
 		'dnsbl/pfb_regex_cap' => [
 			'default'       => '',
@@ -1712,16 +1634,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'new key; absent reads \'\' = no User, User Group or Group Policy',
 		],
 
-		// TLD blacklist (textarea). Default ''.
-		'dnsbl/tld_wildcard_blacklist' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'old_name'      => 'tldblacklist',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default (as tldblacklist)',
-		],
-
 		// TLD exclusion (textarea). Default ''.
 		'dnsbl/tld_wildcard_exclusion' => [
 			'default'       => '',
@@ -1730,16 +1642,6 @@ function pfb_cfg_registry(): array
 			'sync'          => 'policy',
 			'old_name'      => 'tldexclusion',
 			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default (as tldexclusion)',
-		],
-
-		// DNSBL whitelist (base64), stored as 'suppression' until issue #1921. Default ''.
-		'dnsbl/whitelist' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'old_name'      => 'suppression',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default (dnsbl-section whitelist blob, as suppression)',
 		],
 
 		// DNSBL action for IP blocking. Default 'Disabled'.
@@ -4967,7 +4869,7 @@ function pfb_adv_alias_field_errors(array $post): array
 }
 
 /**
- * The regex-description length the Regex List help text documents, and the
+ * The regex-description length that the
  * width the Alerts tab column is sized for (issue #1868). Advisory: exceeded
  * descriptions are flagged in the editor, never rejected at save.
  */
@@ -5010,9 +4912,7 @@ function pfb_split_regex_line(string $line): array
  * pfb_dnsbl_regex_description_warnings — advisory notes about over-long regex
  * descriptions (issue #1868).
  *
- * The Regex List help text caps a description at 15 characters because the
- * Alerts tab shows it, but the cap was never checked anywhere the admin could
- * see it. This is deliberately NOT wired into
+ * The Alerts tab shows the description. This is deliberately NOT wired into
  * pfb_dnsbl_regex_validation_errors(): a config that already carries a longer
  * description must keep saving, so the note reaches the admin through the lint
  * gutter instead and never blocks a save.
@@ -5113,7 +5013,8 @@ function pfb_dnsbl_regex_upgrade_probe(string $contents, bool $regex_cap, string
 
 /**
  * pfb_dnsbl_regex_upgrade_comment_out — issue #3194: on package install/upgrade,
- * comment out stored Regex List lines the save-time check (pfb-core --check-regex)
+ * comment out stored lines of the former Regex List, before it becomes a Custom Source,
+ * that the save-time check (pfb-core --check-regex)
  * would reject. Empty list, infrastructure-only diagnostics, and a missing pfb-core
  * skip silently. Already-`#` lines are skipped by the check, so a second upgrade is a
  * no-op without a special case. Feed regex is not this list and is never rewritten.
@@ -5129,8 +5030,12 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 	?callable $probe = NULL,
 	?bool $regex_cap = NULL
 ): void {
-	$read ??= static fn(): string => (string) PfbConfig::read('dnsbl/pfb_regex_list');
-	$write ??= 'PfbConfig::writeSystem';
+	$path = PFB_SECTIONS['dnsbl'] . '/pfb_regex_list';
+	$read ??= static function () use ($path): string {
+		$stored = config_get_path($path, '');
+		return is_string($stored) ? $stored : '';
+	};
+	$write ??= 'config_set_path';
 	$flush ??= 'write_config';
 	$status ??= 'update_status';
 	$notice ??= 'file_notice';
@@ -5203,7 +5108,7 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 		return;
 	}
 
-	$write('dnsbl/pfb_regex_list', base64_encode($rewritten));
+	$write($path, base64_encode($rewritten));
 	$flush('[pfBlockerNG] commented out invalid Regex List patterns at package upgrade');
 
 	// Line numbers only: a rejected row stays in the stored list (the admin's own text) and
@@ -5214,9 +5119,9 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 	if ($more > 0) {
 		$summary .= " and {$more} more";
 	}
-	$text_notice = "pfBlockerNG commented out invalid Regex List pattern(s) at package upgrade; see the '# blocked at package upgrade' {$summary}";
+	$text_notice = "pfBlockerNG commented out invalid Regex List pattern(s) at package upgrade. The list is now the Custom Source User_Regex_Blacklist on DNS > DNSBL Groups; see its '# blocked at package upgrade' {$summary}";
 	$status($text_notice);
-	$notice('pfBlockerNG', $text_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
+	$notice('pfBlockerNG', $text_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=dnsbl', 2);
 }
 
 /**
@@ -7554,9 +7459,8 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 	}
 	// the decider's is what Core reports it loaded (GetDNSStatus, issue #4459): the previous snapshot's, until this Update ends
 	$admitted = $regexes ?? pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
-	$admitted = is_int($admitted) ? $admitted : NULL;
-	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
-		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
+	if (is_int($admitted) && $admitted > 0) {
+		$rows['DNSBL_Regex'] = $admitted;
 	}
 	$left_out = array_column(array_filter($issues, static fn (array $issue): bool => ($issue['code'] ?? '') === 'policy_group_missing'), 'resource');
 	foreach (pfb_core_policy_clients_settings()['policies'] as $policy) {
@@ -9380,7 +9284,7 @@ const PFB_ALERTS_NEXT_UPDATE = ' It takes effect at the next Update.';
 const PFB_ALERTS_NOT_SAVED = ' The configuration could not be written, so nothing was saved.';
 
 /**
- * The end of an Alerts change to a setting (issue #4706, #4770): an Exempt entry, a Permit entry, or a DNSBL Whitelist, TLD Exclusion
+ * The end of an Alerts change to a setting (issue #4706, #4770): an Exempt entry, a Permit entry, or a TLD Exclusion
  * or Custom_List entry. Once config.xml holds it, it is marked pending and Core told, as the field's own page does on save, and the
  * next Update applies it. No pf table and no DNSBL data changes before.
  *
@@ -9415,7 +9319,7 @@ const PFB_ALERTS_CONFIG_READONLY = "Your account has 'Deny Config Write', so it 
  * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
  * Outpost punch or restore the live table and its alias file. An Exempt and a Whitelist store their entry for the next
  * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt. A Whitelist goes to the
- * Custom Source $source of the group, and an Exempt to the one that the option $source names (pfb_exempt_add()).
+ * Custom Source $source of the group, and an Exempt to the one that the option $source names (pfb_own_list_add()).
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @return array{redirect: bool, savemsg: string}
@@ -9430,7 +9334,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		if ($entry !== NULL) {
 			$result['savemsg'] = "The IP [ {$ip} ] is exempt already: [ {$entry[1]} ].";
 		} else {
-			$added = pfb_exempt_add("ipv{$vtype}", $source, empty($descr) ? $ip : "{$ip} # {$descr}");
+			$added = pfb_own_list_add("ipv{$vtype}", 'Exempt', $source, empty($descr) ? $ip : "{$ip} # {$descr}");
 			if ($added === '') {
 				$result['savemsg'] = "The IP [ {$ip} ] was not added: select one of the Exempt Custom Sources.";
 				return $result;

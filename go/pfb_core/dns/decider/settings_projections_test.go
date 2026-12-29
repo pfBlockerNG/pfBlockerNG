@@ -156,7 +156,7 @@ func TestProjectionsThatDoNotReadNameTheField(t *testing.T) {
 		"dns.replyLogging":          func(dns, _ map[string]any) { dns["replyLogging"] = "on" },
 		"dns.decisionCacheMax":      func(dns, _ map[string]any) { dns["decisionCacheMax"] = 1.5 },
 		"dns.noAaaaList":            func(dns, _ map[string]any) { dns["noAaaaList"] = "a.example" },
-		"policy/dnsbl.regexList":    func(_, policy map[string]any) { policy["regexList"] = items("pattern", "a\nb") },
+		"policy/dnsbl.regexList":    func(_, policy map[string]any) { policy["regex"], policy["regexList"] = true, items("pattern", "a\nb") },
 		"dns.groupPolicyBypassList": func(dns, _ map[string]any) { dns["groupPolicyBypassList"] = items("address", "192.0.2.7") },
 		"policy/dnsbl.tldAllow":     func(_, policy map[string]any) { delete(policy, "tldAllow") },
 	} {

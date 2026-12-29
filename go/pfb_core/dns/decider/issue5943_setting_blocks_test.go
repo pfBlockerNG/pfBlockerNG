@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// issue #5943: what the user defines, allow or block, outranks the feeds. The blocks of the settings (TLD Blacklist, TLD Allow, IDN
+// issue #5943: what the user defines, allow or block, outranks the feeds. The blocks of the settings (TLD Allow, IDN
 // Blocking) have a band of their own, below the user's explicit rules and above every feed's.
 
 type settingCase struct {
@@ -23,8 +23,6 @@ func (c settingCase) decide(t *testing.T) *dnsblDecision {
 	config.userWhitelist, config.userUnlock = c.white, c.unlock
 	cfg := evCfg()
 	switch c.setting {
-	case "TLD Blacklist":
-		config.tldWildcardBlacklist = []string{"xyz"}
 	case "TLD Allow":
 		cfg.tldAllow, cfg.tldAllowList = true, []string{"com"}
 	case "IDN Always":
@@ -95,7 +93,6 @@ func (c settingCase) check(t *testing.T) {
 
 func TestSettingBlocksOutrankFeedsAndYieldToTheUsersRules(t *testing.T) {
 	for _, s := range []struct{ setting, name, group string }{
-		{"TLD Blacklist", "shop.xyz", "DNSBL_TLD"},
 		{"TLD Allow", "shop.ru", "DNSBL_TLD_Allow"},
 		{"IDN Always", "xn--mnchen-3ya.de", "DNSBL_IDN"},
 		{"IDN Confusable", "xn--pple-43d.com", "DNSBL_Homoglyph"},

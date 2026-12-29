@@ -30,7 +30,7 @@ func TestWildcardBlockingZonesEveryAcceptedRegistrableDomain(t *testing.T) {
 		if d, bucket := normaliseVerdict(c.domain, false); d != c.domain {
 			t.Fatalf("%s: normaliseVerdict(%q) = %q, %q; the build must accept it for this test", c.shape, c.domain, d, bucket)
 		}
-		class, key := tldWildcardClassify(c.domain, rules, map[string]struct{}{}, true, nil)
+		class, key := tldWildcardClassify(c.domain, rules, map[string]struct{}{}, true)
 		if class != DNSBL_CLASS_ZONE || key != c.domain {
 			t.Errorf("%s: tldWildcardClassify(%q) = %q, %q; want %q, %q (its subdomains must stay blocked)",
 				c.shape, c.domain, class, key, DNSBL_CLASS_ZONE, c.domain)
@@ -39,7 +39,7 @@ func TestWildcardBlockingZonesEveryAcceptedRegistrableDomain(t *testing.T) {
 }
 
 // The fallback for a name the strict normaliser refuses keeps the classifier's other rules: a host below a registrable
-// domain stays exact, a listed suffix root or an excluded name stays exact, and a name with an empty label is never a zone.
+// domain stays exact, an excluded name stays exact, and a name with an empty label is never a zone.
 func TestWildcardBlockingFallbackKeepsTheClassifierRules(t *testing.T) {
 	rules := pslMustParse(t, pslRuntimeAuthority)
 	set := func(values ...string) map[string]struct{} {
@@ -50,20 +50,19 @@ func TestWildcardBlockingFallbackKeepsTheClassifierRules(t *testing.T) {
 		return out
 	}
 	for _, c := range []struct {
-		domain               string
-		exclusion, blacklist map[string]struct{}
-		class                string
+		domain    string
+		exclusion map[string]struct{}
+		class     string
 	}{
-		{"a.foo_bar.com", nil, nil, DNSBL_CLASS_DATA},              // a host below the registrable domain
-		{"foo_bar.com", nil, set("com"), DNSBL_CLASS_DATA},         // suffix root blacklisted
-		{"foo_bar.com", set("foo_bar.com"), nil, DNSBL_CLASS_DATA}, // the domain itself excluded
-		{"foo_bar.github.io", nil, nil, DNSBL_CLASS_ZONE},          // registrable under a non-ICANN PSL suffix
-		{"a..foo_bar.com", nil, nil, DNSBL_CLASS_DATA},             // an empty label
+		{"a.foo_bar.com", nil, DNSBL_CLASS_DATA},              // a host below the registrable domain
+		{"foo_bar.com", set("foo_bar.com"), DNSBL_CLASS_DATA}, // the domain itself excluded
+		{"foo_bar.github.io", nil, DNSBL_CLASS_ZONE},          // registrable under a non-ICANN PSL suffix
+		{"a..foo_bar.com", nil, DNSBL_CLASS_DATA},             // an empty label
 	} {
-		class, key := tldWildcardClassify(c.domain, rules, c.exclusion, true, c.blacklist)
+		class, key := tldWildcardClassify(c.domain, rules, c.exclusion, true)
 		if class != c.class || key != c.domain {
-			t.Errorf("tldWildcardClassify(%q, exclusion=%v, blacklist=%v) = %q, %q; want %q, %q",
-				c.domain, c.exclusion, c.blacklist, class, key, c.class, c.domain)
+			t.Errorf("tldWildcardClassify(%q, exclusion=%v) = %q, %q; want %q, %q",
+				c.domain, c.exclusion, class, key, c.class, c.domain)
 		}
 	}
 }

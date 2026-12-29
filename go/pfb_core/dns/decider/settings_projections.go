@@ -105,9 +105,9 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 			set.tldAllowList = append(set.tldAllowList, pysem.Lower(tld)) // issue #720
 		}
 	}
-	patterns := p.list("regexList", "pattern")
-	if !p.flag("regex") {
-		patterns = nil
+	var patterns []string
+	if _, policy := p.v["regex"]; policy && p.flag("regex") { // a Group Policy's; Baseline has none
+		patterns = p.list("regexList", "pattern")
 	}
 	if domains := d.list("noAaaaList", "domain"); d.flag("noAaaa") && len(domains) > 0 {
 		set.noAAAADB = true

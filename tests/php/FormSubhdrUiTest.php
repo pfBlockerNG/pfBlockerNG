@@ -42,7 +42,7 @@ final class FormSubhdrUiTest extends TestCase
 		$this->assertStringContainsString("pfb_form_subhdr(\$logdescr, 'pfb-loghdr')", $general);
 		$bypass = strpos($dnsbl, "new Form_Section('DNS Bypass Prevention'");
 		$this->assertNotFalse($bypass);
-		$end = strpos($dnsbl, "new Form_Section('Regex List'", $bypass);
+		$end = strpos($dnsbl, "new Form_Section('no-AAAA List'", $bypass);
 		$this->assertNotFalse($end);
 		$chunk = substr($dnsbl, $bypass, $end - $bypass);
 		$this->assertStringContainsString("pfb_form_subhdr('DNS Redirect')", $chunk);

@@ -242,7 +242,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 			if f["text"] == "" || unchanged && (wasExempt[f["id"]] || !exempt[f["id"]]) {
 				continue
 			}
-			held := map[string]bool{} // the patterns of before, as those of the Regex List: refusedRegexes
+			held := map[string]bool{} // the patterns of before, as those of a policy: refusedRegexes
 			if content == "regex" && same {
 				for _, l := range customsource.Read(was["text"].(string), content) {
 					held[regexPattern(l.Value)] = true

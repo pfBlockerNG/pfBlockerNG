@@ -1,16 +1,14 @@
-"""Reports > Alerts: whitelisting a TLD-blocked domain (issue #3647).
+"""Reports > Alerts: the "+" of a domain that a list blocked together with a name above it (issues #3647 and #6162).
 
-The hand icon on a row blocked by a TLD Blacklist entry asked to add the domain "to the TLD Whitelist"
--- a list that does not exist -- and its dialog code never assigned the button text, so on a fresh page
-the dialog read an undefined variable. The domain is added to the DNSBL Whitelist.
+A Custom Source of TLDs, one of domains with an entry that starts with a dot, and the TLD Blacklist of an earlier
+version in an old log block the evaluated name with all below it. The "+" offers the name that was asked for as an
+entry of a Custom Source on Permit, never the TLD Exclusion List, which only Wildcard Blocking reads.
 
-* Tier A (``ui_render``): the rendered icon carries the TLD whitelist action and a plain-text prompt.
-* Tier B (``ui_browser``): in a real browser on a fresh page, the icon opens the confirm, then a
-  labelled whitelist dialog, then the description step of the DNSBL Whitelist flow. The flow is
-  cancelled before it submits, so no whitelist entry is written; what the final submit carries is
-  pinned hermetically by ``tests/js/alerts_whitelist_dialog.test.js``.
+* Tier A (``ui_render``): the rendered icon carries the name that was asked for and a plain-text prompt.
+* Tier B (``ui_browser``): in a real browser on a fresh page, the icon opens the confirm, a labelled whitelist dialog
+  and, when several Custom Sources fit, the question which one gets the domain; the chosen one has it after that.
 
-Both seed one ``DNSBL_TLD`` row into ``dnsbl.log`` and truncate it back afterwards.
+Each seeds one row into ``dnsbl.log`` and truncates it back afterwards.
 """
 
 from __future__ import annotations
@@ -25,6 +23,7 @@ import pytest
 from .. import helpers
 from .conftest import mask_page_identity
 from .render_oracle import PhpErrorLogGuard, evaluate_render
+from .test_alerts import GROUPS_OF, PENDING_MARKER, _del_source_group, _post_action, _seed_source_group, _source_entries
 from .webui import looks_like_login_page, row_containing
 
 if TYPE_CHECKING:
@@ -44,13 +43,24 @@ FIXED_TS = "2030-03-01 09:00:05"
 JS_TIMEOUT_MS = 10_000
 
 # dnsbl.log CSV shape: l_type,ts,domain,src_ip,agent,block_mode,group,evaluated,feed,dup,qtype
-_ROW = "DNSBL-python,{ts},{domain},127.0.0.1,Python,DNSBL_TLD,TldGroup,{root},TLD,+,A\n"
+_ROW = "DNSBL-python,{ts},{domain},127.0.0.1,Python,{mode},{group},{root},{feed},+,A\n"
+# The list that blocked the row: mode, group and feed as the log has them, and what that source holds; "" for none.
+_LISTS = {
+    "former": ("DNSBL_TLD", "DNSBL_TLD", "DNSBL_TLD", ""),
+    "tlds": ("TLD", "DNSBL_Uitlds", "Uitlds_typed", "{root}"),
+    "dot": ("TLD", "DNSBL_Uitlds", "Uitlds_typed", ".{root}"),
+}
 
 
 @pytest.fixture
 def tld_row(smoke_vm: SmokeVM, request: pytest.FixtureRequest) -> tuple[str, str]:
-    """Seed a TLD-blocked row; restore log and toggle even if setup or another cleanup fails."""
+    """Seed a row that the list of the parameter blocked; restore all even if setup or another cleanup fails.
+
+    It yields the name that was asked for and the feed of the row.
+    """
     vm = smoke_vm
+    kind = getattr(request, "param", "tlds")
+    mode, group, feed, entry = _LISTS[kind]
     root = helpers.unique_domain("ui3647tld")
     domain = f"www.{root}"
 
@@ -90,10 +100,23 @@ def tld_row(smoke_vm: SmokeVM, request: pytest.FixtureRequest) -> tuple[str, str
     request.addfinalizer(restore_log)
     helpers.set_dnsbl_enabled(vm, True)
     helpers.ensure_core_log(vm, DNSBL_LOG)
+    if entry:
+        rowid = _seed_source_group(vm, "dnsbl", "Uitlds", "unbound", [entry.format(root=root)])
+        request.addfinalizer(lambda: _del_source_group(vm, "dnsbl", rowid))
+        if kind == "tlds":
+            path = helpers._php_str(helpers.CFG_DNSBL_FEEDS)
+            typed = helpers.php_eval(
+                vm,
+                f"$feeds = config_get_path({path});\n"
+                f"$at = array_search('{feed}', array_column($feeds, 'name'), TRUE);\n"
+                f"$feeds[$at]['content'] = 'tlds'; config_set_path({path}, $feeds);\n"
+                "write_config('pfBlockerNG smoke: a Custom Source of TLDs');\necho 'OK';",
+            )
+            assert typed.returncode == 0 and "OK" in typed.stdout, f"{feed} was not stored: {typed!r}"
 
     append = subprocess.run(
         vm.ssh_argv("tee", "-a", DNSBL_LOG),
-        input=_ROW.format(ts=FIXED_TS, domain=domain, root=root),
+        input=_ROW.format(ts=FIXED_TS, domain=domain, root=root, mode=mode, group=group, feed=feed),
         capture_output=True,
         text=True,
         timeout=30,
@@ -101,13 +124,14 @@ def tld_row(smoke_vm: SmokeVM, request: pytest.FixtureRequest) -> tuple[str, str
     )
     assert append.returncode == 0, f"failed to append the fixture row to {DNSBL_LOG}: stderr={append.stderr!r}"
 
-    return domain, root
+    return domain, feed
 
 
 @pytest.mark.ui_render
-def test_tld_row_prompt_names_the_dnsbl_whitelist(webui: WebUI, smoke_vm: SmokeVM, tld_row: tuple[str, str]) -> None:
-    """Given a TLD-blocked row, its whitelist icon carries the TLD action and a plain-text prompt."""
-    domain, root = tld_row
+@pytest.mark.parametrize("tld_row", list(_LISTS), indirect=True)
+def test_the_plus_offers_the_name_that_was_asked_for(webui: WebUI, smoke_vm: SmokeVM, tld_row: tuple[str, str]) -> None:
+    """The icon adds the name that was asked for, with a plain-text prompt that does not speak of Wildcard Blocking."""
+    domain, feed = tld_row
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
 
@@ -117,62 +141,104 @@ def test_tld_row_prompt_names_the_dnsbl_whitelist(webui: WebUI, smoke_vm: SmokeV
     assert result.ok, f"Tier-A render oracle failed for the Alerts page: {result.detail}"
 
     row = row_containing(resp.text, domain)
-    icon_id = f"DNSBLWT|tld|{domain}|{root}"
-    assert icon_id in row, f"the TLD whitelist icon {icon_id!r} is missing from the row: {row!r}"
-    title = html.unescape(re.search(r'id="' + re.escape(icon_id) + r'" title="([^"]*)"', row).group(1))  # type: ignore[union-attr]
-    assert title and "<" not in title, f"the confirm() prompt must be non-empty plain text: {title!r}"
+    icon_id = f"DNSBLWT|add|{domain}|{feed}"
+    found = re.search(r'id="' + re.escape(icon_id) + r'" title="([^"]*)"', row)
+    assert found, f"the icon {icon_id!r} is missing from the row: {row!r}"
+    title = html.unescape(found.group(1))
+    assert "blocked by a list that blocks the Evaluated Domain with all its subdomains" in title, title
+    assert "<" not in title and "Wildcard Blocking" not in title, f"the confirm() prompt: {title!r}"
 
     guard.assert_no_growth()
 
 
 @pytest.mark.ui_browser
-def test_tld_whitelist_dialog_opens_labelled_on_a_fresh_page(
+def test_the_plus_asks_which_custom_source_gets_the_domain(
     browser_page: Page,
     webui: WebUI,
+    smoke_vm: SmokeVM,
     screenshot_dir: Path,
     tld_row: tuple[str, str],
 ) -> None:
-    """On a fresh page the TLD icon opens the confirm, a labelled dialog, and the DNSBL Whitelist description step.
+    """The dialogs of the "+" on a fresh page, with two Custom Sources on Permit.
 
-    Given a freshly loaded Alerts page (no other whitelist dialog has run) with a TLD-blocked row,
-    When  the row's hand icon is clicked and the confirm accepted,
-    Then  a confirm is shown, the dialog is titled and its buttons labelled for
-          whitelisting, and choosing "2. Whitelist" opens the DNSBL Whitelist description step.
+    Given the user's own list and another group with a Custom Source on Permit,
+    When  the icon of a row that a TLD blocked is clicked, and "2. Whitelist" and the other group's source are chosen,
+    Then  each dialog has its labels, no choice names the TLD Exclusion List, and only the chosen source has the domain.
     """
     sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
     expect = sync_api.expect
-    page = browser_page
-    domain, root = tld_row
+    vm, page = smoke_vm, browser_page
+    domain, feed = tld_row
+    before = helpers.whitelist_lines(vm)
+    rowid = _seed_source_group(vm, "dnsbl", "Uiallow", "unbound", ["kept.example"])
+    try:
+        helpers.config_set(vm, f"{GROUPS_OF['dnsbl']}/{rowid}/item/0/action", "Permit")
+        helpers.set_whitelist(vm, ["mine.example"])
 
-    page.goto(webui.url(ALERTS_PAGE), wait_until="domcontentloaded", timeout=JS_TIMEOUT_MS * 3)
-    page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
-    assert page.locator("#usernamefld").count() == 0, "Alerts GET showed the login form -- cookie not authenticated"
+        page.goto(webui.url(ALERTS_PAGE), wait_until="domcontentloaded", timeout=JS_TIMEOUT_MS * 3)
+        page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
+        assert page.locator("#usernamefld").count() == 0, "Alerts GET showed the login form -- cookie not authenticated"
+        confirms: list[str] = []
 
-    confirms: list[str] = []
+        def _accept(dialog: object) -> None:
+            confirms.append(dialog.message)  # type: ignore[attr-defined]
+            dialog.accept()  # type: ignore[attr-defined]
 
-    def _accept(dialog: object) -> None:
-        confirms.append(dialog.message)  # type: ignore[attr-defined]
-        dialog.accept()  # type: ignore[attr-defined]
+        page.on("dialog", _accept)
+        icon = page.locator(f'[id="DNSBLWT|add|{domain}|{feed}"]')
+        open_dialog = page.locator(".ui-dialog:visible")
+        buttons = open_dialog.locator(".ui-dialog-buttonpane button")
+        expect(icon).to_be_visible(timeout=JS_TIMEOUT_MS)
+        expect(open_dialog).to_have_count(0)  # before-state: no dialog is open yet
 
-    page.on("dialog", _accept)
+        icon.click()
 
-    icon = page.locator(f'[id="DNSBLWT|tld|{domain}|{root}"]')
-    open_dialog = page.locator(".ui-dialog:visible")
-    expect(icon).to_be_visible(timeout=JS_TIMEOUT_MS)
-    expect(open_dialog).to_have_count(0)  # before-state: no dialog is open yet
-    assert confirms == [], "a confirm fired before the icon was clicked"
+        expect(open_dialog.locator(".ui-dialog-title")).to_have_text("Domain Whitelisting:", timeout=JS_TIMEOUT_MS)
+        assert len(confirms) == 1, f"expected exactly one confirm, saw {confirms!r}"
+        expect(buttons).to_have_text(["1. Wildcard Whitelist", "2. Whitelist", "Cancel"])
+        mask_page_identity(page)
+        page.screenshot(path=str(screenshot_dir / "alerts_domain_whitelist_dialog.png"), full_page=True)
 
-    icon.click()
+        buttons.filter(has_text="2. Whitelist").click()
 
-    expect(open_dialog.locator(".ui-dialog-title")).to_have_text("Domain Whitelisting:", timeout=JS_TIMEOUT_MS)
-    assert len(confirms) == 1, f"expected exactly one confirm, saw {confirms!r}"
-    buttons = open_dialog.locator(".ui-dialog-buttonpane button")
-    expect(buttons).to_have_text(["1. Wildcard Whitelist", "2. Whitelist", "Cancel"])
+        chosen = "DNSBL_Uiallow:Uiallow_typed"
+        own = f"DNSBL_{helpers.WHITELIST_NAME}"
+        expect(buttons.filter(has_text=chosen)).to_have_count(1, timeout=JS_TIMEOUT_MS)
+        expect(buttons.filter(has_text=f"{own}:{helpers.WHITELIST_NAME}")).to_have_count(1)
+        expect(buttons.filter(has_text="(new Custom Source)")).to_have_count(2)
+        mask_page_identity(page)
+        page.screenshot(path=str(screenshot_dir / "alerts_domain_source_dialog.png"), full_page=True)
 
-    buttons.filter(has_text="2. Whitelist").click()
+        buttons.filter(has_text=chosen).click()
+        with page.expect_navigation(timeout=JS_TIMEOUT_MS * 6):
+            buttons.filter(has_text="No").click()
 
-    expect(open_dialog.locator(".ui-dialog-title")).to_have_text("Whitelist description:", timeout=JS_TIMEOUT_MS)
-    open_dialog.locator(".ui-dialog-buttonpane button", has_text="Cancel").click()
-    expect(open_dialog).to_have_count(0, timeout=JS_TIMEOUT_MS)
-    mask_page_identity(page)
-    page.screenshot(path=str(screenshot_dir / "alerts_tld_whitelist_dialog.png"), full_page=True)
+        assert _source_entries(vm, "dnsbl", "Uiallow_typed") == {"kept.example", domain, domain.removeprefix("www.")}
+        assert helpers.whitelist_lines(vm) == ["mine.example"], "the user's own list must not change"
+        mask_page_identity(page)
+        page.screenshot(path=str(screenshot_dir / "alerts_domain_whitelisted.png"), full_page=True)
+    finally:
+        _del_source_group(vm, "dnsbl", rowid)
+        helpers.set_whitelist(vm, before)
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER, timeout=15)
+
+
+@pytest.mark.ui_e2e
+def test_the_newest_action_on_a_domain_wins(webui: WebUI, smoke_vm: SmokeVM) -> None:
+    """A block from a DNS Reply row makes ``User_DNSBL_Blacklist``; the "+" then moves the domain to the whitelist."""
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiblock")
+    try:
+        _post_action(webui, {"dnsbl_add": "true", "domain": domain, "dnsbl_customlist": "", "dnsbl_wildcard": "false"})
+        assert _source_entries(vm, "dnsbl", "User_DNSBL_Blacklist") == {domain}
+
+        add = {"addwhitelistdom": "true", "domain": domain, "table": "DNSBL", "dnsbl_wildcard": "false"}
+        _post_action(webui, {**add, "dnsbl_exclude": "false"})
+        assert domain in helpers.whitelist_entries(vm)
+        assert _source_entries(vm, "dnsbl", "User_DNSBL_Blacklist") == set()
+
+        _post_action(webui, {"dnsbl_add": "true", "domain": domain, "dnsbl_customlist": "", "dnsbl_wildcard": "false"})
+        assert domain not in helpers.whitelist_entries(vm)
+        assert _source_entries(vm, "dnsbl", "User_DNSBL_Blacklist") == {domain}
+    finally:
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER, timeout=15)  # the config is restored after a test of this tier

@@ -8,9 +8,7 @@ final class DnsblListEditorWiringTest extends TestCase
 {
 	private const FIELDS = [
 		'pfb_noaaaa_list',
-		'whitelist',
 		'tld_wildcard_exclusion',
-		'tld_wildcard_blacklist',
 	];
 
 	public function testDisabledEditorEmitsNoPlainListMount(): void

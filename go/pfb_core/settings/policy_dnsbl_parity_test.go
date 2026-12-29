@@ -92,8 +92,8 @@ func TestTheProductionSchemaListsPolicyDnsblWritableAfterGeoipWithTheFixturesFie
 	for _, f := range p.Fields {
 		names = append(names, f.Name)
 	}
-	want := []string{"enabled", "whitelist", "top1m", "top1mCount", "top1mInclusions", "tldBlacklist", "tldExclusions", "tldAllow", "tldAllowGtld", "tldAllowCctld",
-		"tldAllowItld", "tldAllowBgtld", "regex", "regexList", "safeSearch", "safeSearchYoutube", "safeSearchDoh", "safeSearchDohList", "dnsblIpAction", "logging", "groups"}
+	want := []string{"enabled", "top1m", "top1mCount", "top1mInclusions", "tldExclusions", "tldAllow", "tldAllowGtld", "tldAllowCctld",
+		"tldAllowItld", "tldAllowBgtld", "safeSearch", "safeSearchYoutube", "safeSearchDoh", "safeSearchDohList", "dnsblIpAction", "logging", "groups"}
 	if !slices.Equal(names, want) {
 		t.Errorf("policy/dnsbl fields = %v, want %v", names, want)
 	}

@@ -13,7 +13,7 @@ func Settings() (dns, policy map[string]any) {
 	}
 	policy = map[string]any{
 		"enabled": true, "tldAllow": false, "tldAllowGtld": []any{}, "tldAllowCctld": []any{}, "tldAllowItld": []any{},
-		"tldAllowBgtld": []any{}, "regex": false, "regexList": []any{},
+		"tldAllowBgtld": []any{},
 	}
 	return dns, policy
 }

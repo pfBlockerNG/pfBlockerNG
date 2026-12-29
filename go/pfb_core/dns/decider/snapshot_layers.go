@@ -16,7 +16,7 @@ type Layer struct {
 	DNS, Policy map[string]any
 	Deny        []string // domains: itself alone, or with a leading dot itself and all its subdomains
 	Off         Features // what it switches off in every layer after it
-	PermitRegex []string // as the Regex List's lines
+	PermitRegex []string // a pattern to a line, with its description
 }
 
 // Features are the switches that a Group Policy can leave alone, turn on, or turn off for every layer after it (issue #1617). The

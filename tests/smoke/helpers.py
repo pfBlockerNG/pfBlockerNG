@@ -230,8 +230,11 @@ class DnsblCase:
                        (on ``next`` python mode is always on; dnsbl_mode /
                        pfb_py_block are dead config keys)
       wildcard      -> feed entry style; a wildcard feed line blocks subdomains
-      whitelist     -> CFG_DNSBL_SETTINGS/whitelist (newline list; a leading
-                       '.' suppresses the whole subtree)
+      whitelist     -> the Custom Source User_DNSBL_Whitelist on Permit; a leading '.'
+                       adds the whole subtree. Written as the former setting, which
+                       ``replace_groups_php`` has the package convert (issue #6162)
+      tld_blacklist -> the Custom Source User_TLD_Blacklist (TLDs) on Deny, written
+                       the same way; it is off unless ``tld_enabled``
       dnsbl_ip_action -> CFG_DNSBL_SETTINGS/action (the "DNSBL IP" firewall
                        feature): "" (Disabled) or e.g. "Deny_Both". When set,
                        IP literals embedded in the DNSBL feed populate the
@@ -250,10 +253,10 @@ class DnsblCase:
                        feeds whose rules the Python build MERGES — this is how a
                        cross-feed ``@@``/``$badfilter`` (an exception/prune in feed
                        B acting on a block in feed A) is exercised end-to-end.
-      user_regex    -> the user "Python Regex List" (CFG_DNSBL_SETTINGS/pfb_regex
-                       'on' + pfb_regex_list, newline list, inc:849-850,2711). User
-                       regex are sovereign block patterns; they load into userRegexDB
-                       and count toward GetDNSStatus's dnsbl.regex.
+      user_regex    -> the Custom Source User_Regex_Blacklist (Regular expressions)
+                       on Deny, converted as ``whitelist`` is. User regex are sovereign
+                       block patterns; they are entries of their group and do not count
+                       toward GetDNSStatus's dnsbl.regex.
       regex_cap     -> the opt-in "Limit regex length to 200 characters" static cap
                        (CFG_DNSBL_SETTINGS/pfb_regex_cap 'on', inc:2685 -> ini
                        regex_cap=on). When on, an over-length (>200) pattern is
@@ -318,6 +321,7 @@ class DnsblCase:
     # coexisting with a plain feed does not disturb ordinary DNSBL blocking. False
     # (default) emits nothing.
     tld_enabled: bool = False
+    tld_blacklist: list[str] = field(default_factory=list)
 
     @property
     def alias(self) -> str:
@@ -1240,7 +1244,9 @@ def replace_groups_php(groups: dict[str, str]) -> str:
 
     The groups are written down as an earlier version stored them, each with its feeds as rows, and the package converts
     them (issue #6119), as it does after a restored backup: a feed whose name is there keeps its ID, and one that no
-    group uses any more goes. A package of an earlier version, or none, finds them as they are. The caller's
+    group uses any more goes. The Custom Sources of the former lists go first, or the next ones would get a number.
+    The notice of the conversion is closed: every later page would have it as a second ``.modal`` beside its own dialog.
+    A package of an earlier version, or none, finds them as they are. The caller's
     ``write_config`` follows. No ``pfb_global()`` here: it reads config.xml again, so what the snippet has
     set would be gone. The closure keeps pfblockerng.inc's ``global $g`` away from the snippet's own ``$g``.
     """
@@ -1250,7 +1256,15 @@ def replace_groups_php(groups: dict[str, str]) -> str:
         "  foreach ($former as $path => $groups) { config_set_path($path, $groups); }\n"
         "  if (!is_file('/usr/local/pkg/pfblockerng/pfblockerng_feeds.inc')) { return; }\n"
         "  require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        "  foreach (PFB_FEEDS_FORMER_SECTIONS as $type => $section) {\n"
+        '    if (!isset($former["installedpackages/{$section}/config"])) { continue; }\n'
+        "    $path = 'installedpackages/' . PFB_FEEDS_SECTIONS[$type] . '/config';\n"
+        "    $kept = fn($feed) => !isset(PFB_USER_LISTS[$feed['name'] ?? '']);\n"
+        "    $feeds = array_filter(config_get_path($path, array()), $kept);\n"
+        "    config_set_path($path, array_values($feeds));\n"
+        "  }\n"
         "  if (!pfb_feeds_convert_stored()) { throw new RuntimeException('the groups were not converted'); }\n"
+        "  pfb_core_dns_notice('', 'pfBlockerNG Feeds');\n"
         "  foreach (PFB_FEEDS_FORMER_SECTIONS as $type => $section) {\n"
         '    if (!isset($former["installedpackages/{$section}/config"])) { continue; }\n'
         "    $groups = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS[$type] . '/config', array());\n"
@@ -1274,6 +1288,25 @@ def stored_feed(vm: SmokeVM, family: str, name: str) -> dict[str, Any]:
         if feed.get("name") == name:
             return feed
     raise RuntimeError(f"no {family} feed {name!r} is stored: {[feed.get('name') for feed in feeds]}")
+
+
+def set_source_text(vm: SmokeVM, family: str, name: str, lines: list[str], *, timeout: float = 60.0) -> None:
+    """Make the stored Custom Source ``name`` of ``family`` hold exactly ``lines``; its absence is an error."""
+    path = _php_str(_FEEDS_OF[family])
+    result = php_eval(
+        vm,
+        f"$feeds = config_get_path({path}, array());\n"
+        f"$at = array_search({_php_str(name)}, array_column($feeds, 'name'), TRUE);\n"
+        "if ($at === FALSE) { throw new RuntimeException('no such Custom Source'); }\n"
+        f"$feeds[$at]['text'] = {_php_str(_b64_textarea(lines))};\n"
+        f"config_set_path({path}, $feeds);\n"
+        "write_config('pfBlockerNG smoke: a Custom Source');\necho 'OK';",
+        timeout=timeout,
+    )
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(
+            f"set_source_text({name!r}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
+        )
 
 
 def feed_stem(vm: SmokeVM, family: str, name: str) -> str:
@@ -1845,9 +1878,8 @@ def enable_strict_php_error_reporting(vm: SmokeVM, *, timeout: float = 30.0) -> 
 def _b64_textarea(lines: list[str]) -> str:
     """Base64-encode a CRLF-joined textarea value — the shape pfBlockerNG stores.
 
-    pfBlockerNG TEXTAREA settings (``whitelist``, ``pfb_regex_list``, ``custom``, …)
-    are kept base64-encoded in config (the GUI base64_encodes on save). Python regex
-    transport decodes ``pfb_regex_list`` from MAIN.regex_list; other textareas use
+    pfBlockerNG TEXTAREA settings and the ``text`` of a Custom Source are kept
+    base64-encoded in config (the GUI base64_encodes on save) and read with
     ``pfb_text_area_decode()``. Encode with CRLF separators so every consumer sees
     the intended rows. Empty list -> '' (no entries)."""
     return base64.b64encode("\r\n".join(lines).encode()).decode()
@@ -2118,6 +2150,48 @@ def exempt_entries(vm: SmokeVM, family: str) -> set[str]:
     texts = [feed["text"] for feed in json.loads(raw) or [] if feed.get("name") == EXEMPT_NAMES[family]]
     lines = base64.b64decode(texts[0]).decode("utf-8", "replace").splitlines() if texts else []
     return {line.split()[0] for line in lines if line.strip()}
+
+
+# The Custom Source of the domains that the user allows, and the DNSBL group that has it on Permit (issue #6162).
+WHITELIST_NAME = "User_DNSBL_Whitelist"
+
+
+def set_whitelist(vm: SmokeVM, lines: list[str], *, timeout: float = 60.0) -> None:
+    """Make the user's ``User_DNSBL_Whitelist`` group hold exactly these lines; without lines it is removed.
+
+    ``inject()`` and ``inject_dnsbl_lists()`` replace all groups, so call this after them.
+    """
+    source = {"id": str(uuid.uuid4()), "name": WHITELIST_NAME, "text": _b64_textarea(lines), "state": "Enabled"}
+    entry = {"kind": "feed", "state": "Enabled", "feed": source["id"], "action": "Permit"}
+    name, feeds, groups = _php_str(WHITELIST_NAME), _php_str(CFG_DNSBL_FEEDS), _php_str(CFG_DNSBL_GROUPS)
+    snippet = (
+        "$without = fn($path, $key) => array_values(array_filter(\n"
+        f"  config_get_path($path, array()), fn($row) => ($row[$key] ?? '') !== {name}));\n"
+        f"$feeds = $without({feeds}, 'name');\n$groups = $without({groups}, 'aliasname');\n"
+    )
+    if lines:
+        snippet += (
+            f"$feeds[] = {_php_kv_array(source)};\n"
+            f"$groups[] = array('aliasname' => {name}, 'action' => 'unbound', 'logging' => 'default', "
+            f"'item' => array({_php_kv_array(entry)}));\n"
+        )
+    snippet += f"config_set_path({feeds}, $feeds);\nconfig_set_path({groups}, $groups);\n"
+    result = php_eval(vm, snippet + "write_config('pfBlockerNG smoke: whitelist');\necho 'OK';", timeout=timeout)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(f"set_whitelist failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+
+
+def whitelist_lines(vm: SmokeVM) -> list[str]:
+    """The lines of the Custom Source ``User_DNSBL_Whitelist``, without empty ones; none when it does not exist."""
+    raw = _php_read_scalar(vm, "", f"json_encode(config_get_path({_php_str(CFG_DNSBL_FEEDS)}, array()))")
+    texts = [feed["text"] for feed in json.loads(raw) or [] if feed.get("name") == WHITELIST_NAME]
+    lines = base64.b64decode(texts[0]).decode("utf-8", "replace").splitlines() if texts else []
+    return [line.strip() for line in lines if line.strip()]
+
+
+def whitelist_entries(vm: SmokeVM) -> set[str]:
+    """The entries of :func:`whitelist_lines`, without their comments."""
+    return {line.split()[0] for line in whitelist_lines(vm)}
 
 
 def set_ip_continent(
@@ -3418,10 +3492,7 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
     settings = _dnsbl_mode_settings(spec.mode)
     settings["pfb_dnsbl"] = "on"
     if spec.whitelist:
-        # whitelist is a pfBlockerNG TEXTAREA field (stored as 'suppression' until
-        # issue #1921): config stores it base64-encoded (GUI pfblockerng_dnsbl.php:555)
-        # and pfb_text_area_decode() base64_decodes + splits on CRLF. A PLAIN value here
-        # decodes to GARBAGE — so encode it.
+        # The former setting: replace_groups_php() below has the package convert it to a Custom Source.
         settings["whitelist"] = _b64_textarea(spec.whitelist)
     if spec.dnsbl_ip_action:
         # The "DNSBL IP" firewall feature: collect IP literals from the DNSBL
@@ -3429,9 +3500,7 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
         # from CFG_DNSBL_SETTINGS/action; != 'Disabled' enables it).
         settings["action"] = spec.dnsbl_ip_action
     if spec.user_regex:
-        # User "Python Regex List" is emitted only when pfb_regex=on and
-        # pfb_regex_list is non-empty; value remains a base64 MAIN.regex_list payload
-        # decoded by Python at the shared INI boundary (sovereign block, band 7).
+        # The former settings, converted as the whitelist is; the source is on because pfb_regex is.
         settings["pfb_regex"] = "on"
         settings["pfb_regex_list"] = _b64_textarea(spec.user_regex)
     if spec.regex_cap:
@@ -3464,6 +3533,8 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
     if spec.tld_enabled:
         # "TLD Function" (CFG_DNSBL_SETTINGS/tld_wildcard).
         settings["tld_wildcard"] = "on"
+    if spec.tld_blacklist:
+        settings["tld_wildcard_blacklist"] = _b64_textarea(spec.tld_blacklist)
     ip_iface_line = _dnsbl_ip_iface_php(spec.dnsbl_ip_action)
     return (
         # pfBlockerNG must be globally enabled for the DNSBL (and DNSBL-IP)
@@ -5567,9 +5638,9 @@ def dnsbl_status(vm: SmokeVM) -> dict[str, Any]:
 def regex_admitted_count(vm: SmokeVM) -> int | None:
     """The ADMITTED regex total the decider loaded (``dnsbl.regex``), the same total as the DNSBL_Regex row.
 
-    It includes the regexes that only Group Policies block by (#5667).
-    The decider counts its block and allow regex lists AFTER the user REGEX load, the
-    feed and Custom_List regex load AND after the opt-in static cap drops over-cap
+    It includes the regexes that only Group Policies block by (#5667), and not those of a Custom Source of regular
+    expressions, which are entries of their group. The decider counts its block and allow regex lists AFTER the
+    feed and Custom Source load AND after the opt-in static cap drops over-cap
     patterns — so this is the *admitted* count, which legitimately shrinks when
     ``regex_cap`` is on (ADR-07 "Counts change by design").
     """

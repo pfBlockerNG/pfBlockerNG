@@ -411,9 +411,9 @@ func selectedTldRoots(values []string) []string {
 	return roots
 }
 
-// tldWildcardClassify returns (DNSBL_CLASS_ZONE, registrable-domain) or exact DATA. blacklist is already dot-stripped
-// TLD roots -- the contract exclusion also carries -- normalized ONCE by build() at the config boundary (#3050).
-func tldWildcardClassify(domain string, rules pslRules, exclusion map[string]struct{}, includePrivate bool, blacklist map[string]struct{}) (string, string) {
+// tldWildcardClassify returns (DNSBL_CLASS_ZONE, registrable-domain) or exact DATA. exclusion is already dot-stripped,
+// normalized ONCE by build() at the config boundary (#3050).
+func tldWildcardClassify(domain string, rules pslRules, exclusion map[string]struct{}, includePrivate bool) (string, string) {
 	if len(rules.icannExact)+len(rules.icannWildcard)+len(rules.icannException)+
 		len(rules.privateExact)+len(rules.privateWildcard)+len(rules.privateException) == 0 {
 		return DNSBL_CLASS_DATA, domain
@@ -433,12 +433,10 @@ func tldWildcardClassify(domain string, rules pslRules, exclusion map[string]str
 		suffix = resolution.publicSuffix
 	}
 	root := suffix[strings.LastIndex(suffix, ".")+1:]
-	_, suffixBlacklisted := blacklist[suffix]
-	_, rootBlacklisted := blacklist[root]
 	_, suffixExcluded := exclusion[suffix]
 	_, rootExcluded := exclusion[root]
 	_, domainExcluded := exclusion[domain]
-	if suffixBlacklisted || rootBlacklisted || suffixExcluded || rootExcluded || domainExcluded {
+	if suffixExcluded || rootExcluded || domainExcluded {
 		return DNSBL_CLASS_DATA, domain
 	}
 	labels := strings.Split(domain, ".")

@@ -56,10 +56,7 @@ final class CfgRegistryGrandfatherGateTest extends TestCase
 		'pfb_pytlds_itld',
 		'pfb_pytlds_bgtld',
 		'pfb_tld',
-		'tldblacklist',
 		'tldexclusion',
-		// issue #1921: the DNSBL whitelist blob's own retired spelling.
-		'suppression',
 		// issue #4272: the ADR-22 checkbox, widened to dnsbl/pfb_dnsbl_parse_mode.
 		'pfb_dnsbl_lenient',
 	];
@@ -274,8 +271,7 @@ final class CfgRegistryGrandfatherGateTest extends TestCase
 
 		// No DNSBL-section bare key may itself be a retired spelling -- a re-registration
 		// under an old name would shadow the rename branch. (Scoped to 'dnsbl/': every
-		// retired spelling lived in that section; 'suppression' lives on legitimately as
-		// the ip/suppression toggle's bare key.)
+		// retired spelling lived in that section.)
 		foreach ($registry as $key => $entry) {
 			if (str_starts_with($key, 'dnsbl/')) {
 				$this->assertNotContains(substr($key, strlen('dnsbl/')), self::RETIRED_SCALAR_SPELLINGS,

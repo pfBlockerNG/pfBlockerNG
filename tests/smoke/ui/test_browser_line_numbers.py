@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .test_browser_lint import (
-    DNSBL_PAGE,
     HOOKS_PAGE,
     JS_TIMEOUT_MS,
     _clear_and_type,
@@ -86,10 +85,9 @@ def test_regex_editor_gutter_numbers_every_line(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """The DNSBL regex-list editor numbers its lines 1, 2, 3 -- in that order."""
+    """The regex editor of a Custom Source numbers its lines 1, 2, 3 -- in that order."""
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
 
     _clear_and_type(content, THREE_LINES)
     numbers = _line_numbers(content)
@@ -112,8 +110,7 @@ def test_regex_editor_line_numbers_track_added_lines(
     first assertion and fail this one.
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
 
     _clear_and_type(content, THREE_LINES)
     assert _line_numbers(content) == ["1", "2", "3"], "precondition: three lines number 1-3"
@@ -161,8 +158,7 @@ def test_line_numbers_do_not_displace_the_lint_gutter(
     touching either bundle entry point.
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
     _clear_and_type(content, THREE_LINES)
 
     editor = _editor_root(content)

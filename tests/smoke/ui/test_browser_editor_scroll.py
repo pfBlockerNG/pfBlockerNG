@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .test_browser_lint import (
-    DNSBL_PAGE,
     HOOKS_PAGE,
     JS_TIMEOUT_MS,
     _clear_and_type,
@@ -330,10 +329,9 @@ def test_regex_editor_newline_scrolls_back_to_the_left(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """DNSBL regex list: Enter at the end of a long line brings the view back left."""
+    """Regex Custom Source: Enter at the end of a long line brings the view back left."""
     page, form_factor = editor_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
     _newline_returns_to_left(
         page, content, LONG_REGEX_LINE, screenshot_dir, f"regex_editor_newline_scroll_{form_factor}"
     )
@@ -343,10 +341,9 @@ def test_regex_editor_typing_on_a_short_line_stays_visible(
     editor_page: tuple[Page, str],
     webui: WebUI,
 ) -> None:
-    """DNSBL regex list: each keystroke on a short line keeps the caret on screen."""
+    """Regex Custom Source: each keystroke on a short line keeps the caret on screen."""
     page, _ = editor_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
     _typing_at_left_keeps_view_at_left(page, content, LONG_REGEX_LINE, "^ok")
 
 

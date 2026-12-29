@@ -1,9 +1,6 @@
 {
   "version": 1,
   "config": {
-    "tld_wildcard_blacklist": [
-      "zip"
-    ],
     "tld_wildcard_exclusion": [
       "excluded.com"
     ],

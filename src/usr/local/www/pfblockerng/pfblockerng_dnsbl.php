@@ -30,7 +30,7 @@ pfb_global();
 $pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
 
 // issue #1669 slice C: General-settings toggle gating the CodeMirror 6 live-highlight
-// overlay for the pfb_regex_list field below (registered in the general section,
+// overlay for the lists below (registered in the general section,
 // default on, LENIENT adapter -- mirrors pfb_keep; owned/rendered by
 // pfblockerng_general.php). Read via the PfbConfig gateway (PfbConfig::read() returns
 // the enum directly here, compared with ===, not ->value).
@@ -75,7 +75,6 @@ $pconfig['pfb_idn']		= PfbConfig::read('dnsbl/pfb_idn')->value;
 // Default 'on' owned by the registry (ADR-29); PfbConfig::read applies it when absent.
 $pconfig['pfb_idn_block_malicious']	= PfbConfig::read('dnsbl/pfb_idn_block_malicious');
 $pconfig['pfb_idn_escalate_suspicious']	= PfbConfig::read('dnsbl/pfb_idn_escalate_suspicious');
-$pconfig['pfb_regex']		= PfbConfig::read('dnsbl/pfb_regex');
 $pconfig['pfb_regex_cap']	= PfbConfig::read('dnsbl/pfb_regex_cap');
 $pconfig['pfb_cname']		= PfbConfig::read('dnsbl/pfb_cname');
 // issue #4272: feed-line parsing mode (Strict / Allow Ports / Lenient), the ADR-22 checkbox widened.
@@ -87,7 +86,6 @@ $pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'
 $pconfig['tld_allow_cctld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_cctld'));
 $pconfig['tld_allow_itld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_itld'));
 $pconfig['tld_allow_bgtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_bgtld'));
-$pconfig['pfb_regex_list']	= pfb_b64_text(PfbConfig::read('dnsbl/pfb_regex_list'));
 $pconfig['pfb_noaaaa_list']	= pfb_b64_text(PfbConfig::read('dnsbl/pfb_noaaaa_list'));
 $pconfig['action']		= PfbConfig::read('dnsbl/action');
 $pconfig['aliaslog']		= PfbConfig::read('dnsbl/aliaslog');
@@ -114,8 +112,6 @@ $pconfig['aliasaddr_out']	= PfbConfig::read('dnsbl/aliasaddr_out');
 $pconfig['autoproto_out']	= PfbConfig::read('dnsbl/autoproto_out');
 $pconfig['agateway_out']	= PfbConfig::read('dnsbl/agateway_out');
 
-$pconfig['whitelist']		= pfb_b64_text(PfbConfig::read('dnsbl/whitelist'));
-
 $pconfig['top1m_enable']	= PfbConfig::read('dnsbl/top1m_enable');
 // Routed via the gateway (not the section array) so a stored legacy 'alexa'
 // (dead TOP1M source, #872/#877) coalesces to 'tranco' for the form select.
@@ -128,7 +124,6 @@ $pconfig['pfb_py_cache_max']	= pfb_decision_cache_max_in_range($pfb['dconfig']) 
 $pconfig['top1m_inclusion']	= pfb_csv_list(PfbConfig::read('dnsbl/top1m_inclusion'), array('com','net','org','ca','co','io'));
 
 $pconfig['tld_wildcard_exclusion']	= pfb_b64_text(PfbConfig::read('dnsbl/tld_wildcard_exclusion'));
-$pconfig['tld_wildcard_blacklist']	= pfb_b64_text(PfbConfig::read('dnsbl/tld_wildcard_blacklist'));
 
 // DoH/DoT/DoQ blocking — stored in pfblockerngsafesearch; read via gateway (registered keys)
 $pconfig['safesearch_doh']		= PfbConfig::read('ss/safesearch_doh');
@@ -2093,7 +2088,7 @@ if ($_POST) {
 				'pfb_zta_mode', 'pfb_zta_exempt', 'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
-		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
+		foreach (array('pfb_noaaaa_list', 'tld_wildcard_exclusion') as $pfb_text_area_field) {
 			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
 		}
 
@@ -2167,11 +2162,6 @@ if ($_POST) {
 			$input_errors[] = 'DNSBL Decision cache max entries must be a whole number between 1000 and 5000000.';
 		}
 
-		// Non-ascii characters are not allowed for DNSBL Regex
-		if (!mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)) {
-			$input_errors[] = 'DNSBL Regex list contains non-ascii characters';
-		}
-
 		// ADR-08: IDN Blocking mode must be one of the <select> options. PFB_FILTER_WORD
 		// only checks shape, so without this an out-of-vocabulary value (e.g. a tampered
 		// POST) would canonicalise to Off and silently disable IDN blocking.
@@ -2195,9 +2185,7 @@ if ($_POST) {
 		// Validate customlists
 		foreach (array(
 				'pfb_noaaaa_list'	=> 'domain',
-				'whitelist'		=> 'domain',
-				'tld_wildcard_exclusion'		=> 'hostname',
-				'tld_wildcard_blacklist'		=> 'tld' ) as $custom_type => $custom_format) {
+				'tld_wildcard_exclusion'		=> 'hostname' ) as $custom_type => $custom_format) {
 
 				if (!empty($_POST[$custom_type])) {
 					// issue #1723: the ingestion prologue already normalized CRLF/CR to LF,
@@ -2229,11 +2217,6 @@ if ($_POST) {
 										$input_errors[] = "Customlist {$custom_type}: Invalid Domain name entry: [ " . htmlspecialchars($line) . " ]";
 									}
 									break;
-								case 'tld':
-									if (empty(pfb_filter($value[0], PFB_FILTER_TLD, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid TLD entry: [ " . htmlspecialchars($line) . " ]";
-									}
-									break;
 								default:
 									break;
 							}
@@ -2241,18 +2224,6 @@ if ($_POST) {
 					}
 				}
 		}
-		// The check (pfb-core --check-regex, #4322) always runs when it can, so an entry the decider would drop is reported
-		// whether or not the feature is on yet. Only the fail-closed branch is gated: with no pfb-core installed, the
-		// check runs only while the Regex List is on, so an unloaded list never makes the whole page unsavable.
-		if (pfb_dnsbl_regex_validation_required_page(
-			pfb_dnsbl_regex_check_usable(),
-			$_POST['pfb_regex'] ?? ''
-		)) {
-			foreach (pfb_dnsbl_regex_validation_errors((string) ($_POST['pfb_regex_list'] ?? ''), ($_POST['pfb_regex_cap'] ?? '') === 'on') as $regex_error) {
-				$input_errors[] = 'Customlist pfb_regex_list: ' . htmlspecialchars($regex_error, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-			}
-		}
-
 		$pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);
 
 		// Validate Adv. firewall rule 'Protocol' setting
@@ -2389,7 +2360,6 @@ if ($_POST) {
 
 			// issue #1723: already sanitized by the ingestion prologue above -- plain encode.
 			$pfb['dconfig']['pfb_noaaaa_list']	= base64_encode($_POST['pfb_noaaaa_list'] ?? '');
-			$pfb['dconfig']['whitelist']		= base64_encode($_POST['whitelist'] ?? '');
 			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
 
 			$pfb['dconfig']['top1m_source'] = $_POST['top1m_source'] ?: 'tranco';
@@ -2525,14 +2495,14 @@ $dnsbl_text = '<div class="infoblock">'
 		. '<li><strong>Feed lists, wildcard/zone</strong> — Wildcard Blocking classifies registrable domains (logged as TLD).</li>'
 		. '<li><strong>TLD Allow</strong> — when enabled, a name whose suffix is not selected is blocked here (logged as TLD_Allow).</li>'
 		. '<li><strong>IDN Blocking</strong> — Off / Confusable / Always. Confusable can raise a non-blocking alert instead of a block.</li>'
-		. '<li><strong>Regex Blocking</strong> — user regex and ABP feed block-regex.</li>'
+		. '<li><strong>Regular expressions</strong> — those of <strong>Custom Sources</strong> and of feeds.</li>'
 		. '</ol>'
-		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and Regex (3–5) still run.<br /><br />'
+		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and regular expressions (3–5) still run.<br /><br />'
 		. 'If several rules match, the strongest one decides:'
 		. '<ol id="dnsbl_precedence">'
-		. '<li>Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.</li>'
-		. '<li>Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>, and <strong>Regex List</strong>.</li>'
-		. '<li>Blocks from your settings: <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.</li>'
+		. '<li>Your allows: a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.</li>'
+		. '<li>Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>.</li>'
+		. '<li>Blocks from your settings: <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.</li>'
 		. '<li>Allows of a feed: <code>@@</code> lines, and the domains of a feed set to <strong>Permit</strong>.</li>'
 		. '<li>Blocks of a feed.</li>'
 		. '</ol>'
@@ -2563,7 +2533,7 @@ $section->addInput(new Form_Checkbox(
 );
 
 $tld_wildcard_text = 'Block the domains of downloaded feeds and DNSBL categories with their subdomains. In a <strong>Custom Source</strong>, only a leading dot (<code>.example.com</code>) does that. '
-		. pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'])
+		. pfb_list_section_help_note(['TLD Exclusion List'])
 		. '<div id="dnsbl_tld_info" class="infoblock">
 
 		<strong>Definition: Public suffix</strong> -
@@ -2582,10 +2552,10 @@ $tld_wildcard_text = 'Block the domains of downloaded feeds and DNSBL categories
 
 		To exclude a suffix or domain from wildcard expansion, add it to the <strong>TLD Exclusion List</strong>; explicitly listed names stay blocked.<br /><br />
 		<strong>Note:</strong>
-		A specific subdomain added to the <strong>DNSBL Whitelist</strong> is allowed even when its parent is wildcard blocked.<br />
-		To allow a domain and its subdomains, add <code>.example.com</code> to <strong>DNSBL Whitelist</strong>.<br /><br />
+		A specific subdomain in a <strong>Custom Source</strong> set to <strong>Permit</strong> is allowed even when its parent is wildcard blocked.<br />
+		To allow a domain and its subdomains, add <code>.example.com</code> to such a <strong>Custom Source</strong>.<br /><br />
 
-		<strong>TLD Blacklist</strong> can be used to block whole TLDs. For example: <code>xyz</code><br />
+		To block whole TLDs, for example <code>xyz</code>, add a <strong>Custom Source</strong> of the type <strong>TLDs</strong> to a DNSBL group.<br />
 
 
 
@@ -2620,7 +2590,7 @@ $section->addInput(new Form_Select(
 		. '<li><strong>Confusable</strong> - block only cross-script homoglyphs (Latin/Cyrillic/Greek mixes, '
 		. 'including Cyrillic+Greek).<br />Does not catch whole-script confusables or pure-ASCII typosquats.</li>'
 		. '<li><strong>Always</strong> - block every IDN/\'xn--\' domain (blunt).</li></ul>'
-		. 'An allow of a feed does not open a name blocked here; the <strong>DNSBL Whitelist</strong> does.'
+		. 'An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.'
 		. '</div>');
 
 $section->addInput(new Form_Checkbox(
@@ -2641,25 +2611,15 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('In <strong>Confusable</strong> mode, block suspicious mixed-script names and IDNs that cannot be decoded instead of only raising an alert. By default it only alerts.');
 
 $section->addInput(new Form_Checkbox(
-	'pfb_regex',
-	gettext('Regex Blocking'),
-	'Enable',
-	pfb_cfg_toggle_read($pconfig['pfb_regex']) === PfbToggle::On,
-	'on'
-))->setHelp('Enable the Regex blocking feature. '
-		. pfb_list_section_help_note(['Regex List']));
-
-$section->addInput(new Form_Checkbox(
 	'pfb_regex_cap',
 	gettext('Limit regex length to 200 characters'),
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_regex_cap']) === PfbToggle::On,
 	'on'
-))->setHelp('Drop regular expressions longer than 200 characters from feeds and from the <strong>Regex List</strong>. Default: <strong>Disabled</strong>.'
+))->setHelp('Drop regular expressions longer than 200 characters from feeds and from <strong>Custom Sources</strong>. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><ul>'
-		. '<li>Feed rules are checked even when <strong>Regex Blocking</strong> is off; the <strong>Regex List</strong> only when it is on.</li>'
-		. '<li>When this is disabled, a valid pattern of up to 1,024 bytes is used, within the other limits on each rule such as 5,000 instructions; see <strong>Regex List</strong>.</li>'
-		. '<li><strong>Regex List</strong> patterns are checked before feed rules.</li>'
+		. '<li>When this is disabled, a valid pattern of up to 1,024 bytes is used, within the other limits on each rule such as 5,000 instructions; the page of a <strong>Custom Source</strong> names them.</li>'
+		. '<li>The patterns of <strong>Custom Sources</strong> are checked before feed rules.</li>'
 		. '<li>Slow rules are reported in the resolver log, never removed.</li>'
 		. '</ul></div>');
 
@@ -2732,7 +2692,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['tld_allow']) === PfbToggle::On,
 	'on'
 ))->setHelp('Enable <strong>Allow Only Selected Domain Suffixes</strong> (' . number_format($tld_total) . ' TLDs available). '
-		. 'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; the <strong>DNSBL Whitelist</strong> does. '
+		. 'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; a <strong>Custom Source</strong> set to <strong>Permit</strong> does. '
 		. pfb_list_section_help_note(['TLD Allow list'])
 		. '<div class="infoblock">A name is judged by its TLD even when another label of it is not valid UTF-8, so such a name is blocked too when its TLD is not selected.</div>');
 
@@ -2766,8 +2726,8 @@ $psl_feed_policy_help = '<div class="infoblock"><ul>'
 	. '<li><strong>Block the suffix apex only</strong> - only the exact suffix name is blocked or allowed; this entry no longer affects names under the suffix (other list entries still apply). An allow also covers the name with <code>www.</code> in front.</li>'
 	. '<li><strong>Honor list rules</strong> - the list is honored as written, including an explicit ABP wildcard rule that may still blanket the suffix.</li>'
 	. '</ul>'
-	. 'Applies only to the entries of feeds, blocks and allows alike; <strong>Custom Source</strong> and <strong>DNSBL Whitelist</strong> entries are not affected. Intentional whole-suffix blocking belongs in '
-	. '<strong>TLD Blacklist</strong> below (dotted entries supported).</div>';
+	. 'Applies only to the entries of feeds, blocks and allows alike; <strong>Custom Source</strong> entries are not affected. To block a whole suffix, use a '
+	. '<strong>Custom Source</strong> of the type <strong>TLDs</strong> (dotted entries supported).</div>';
 
 $section->addInput(new Form_Select(
 	'pfb_psl_feed_private_policy',
@@ -3132,27 +3092,10 @@ $section->addInput(new Form_Select(
   ->setHelp(gettext('For every client: connections to the addresses in this Host or Network alias never count as denied. Default: <strong>None</strong>.'));
 $form->add($section);
 
-$regex_text = pfb_dnsbl_regex_help_render();
-
-$section = new Form_Section('Regex List', 'Python_regex_list', COLLAPSIBLE|SEC_CLOSED);
-$section->addInput(new Form_Textarea(
-	'pfb_regex_list',
-	'Regex List',
-	$pconfig['pfb_regex_list']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp($regex_text);
-
-$form->add($section);
-
 $noaaaa_text = 'List of no-AAAA domains to block the (IPv6) AAAA DNS Resolution.<br /><br />
 		Enter a single domain per line.<br />
 		Prefix a domain with "." to apply the no-AAAA entry to all its subdomains, for example <code>.example.com</code>.<br /><br />
-		AAAA queries for domains in <strong>no-AAAA List</strong> get an empty answer (no IPv6 address). Other query types remain subject to DNSBL; use <strong>DNSBL Whitelist</strong> to allow a domain.';
+		AAAA queries for domains in <strong>no-AAAA List</strong> get an empty answer (no IPv6 address). Other query types remain subject to DNSBL; use a <strong>Custom Source</strong> set to <strong>Permit</strong> to allow a domain.';
 
 $section = new Form_Section('no-AAAA List', 'Python_noaaaa_list', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_Textarea(
@@ -3166,36 +3109,6 @@ $section->addInput(new Form_Textarea(
   ->setAttribute('wrap', 'off')
   ->setAttribute('style', 'width: 100%')
   ->setHelp($noaaaa_text);
-
-$form->add($section);
-
-// issue #1881: the "#Whitelist" page anchor that used to live here was its own empty
-// Form_StaticText row -- every .form-group carries a theme border-bottom, so it drew a
-// separator with nothing above it. Its only consumer, the dashboard widget, now links
-// the DNSBL Whitelist section's own id (#DNSBL_Whitelist_customlist) instead.
-$whitelist_text = 'Regex entries are not allowed.
-			<div class="infoblock">
-				Enter one domain name per line.<br />
-				Prefix a domain with "." to allow all its subdomains, for example <code>.example.com</code>.<br />
-				You may use "<strong>#</strong>" after any domain name to add comments, for example <code>example.com # Whitelist example.com</code>.<br />
-
-				Use the <strong>+</strong> Whitelist icon on <strong>Reports</strong> &gt; <strong>Alerts</strong> to remove a domain, and its CNAMEs, from DNSBL at the next Update.<br />
-				When adding a domain manually, check for associated CNAMEs, for example with <code>drill @8.8.8.8 example.com</code>.
-			</div>';
-
-$pfb_dnsbl_anchor_layout = pfb_dnsbl_anchor_layout_render();
-$section = new Form_Section('DNSBL Whitelist', $pfb_dnsbl_anchor_layout['whitelist'], COLLAPSIBLE|SEC_CLOSED);
-$section->addInput(new Form_Textarea(
-	'whitelist',
-	NULL,
-	$pconfig['whitelist']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp($whitelist_text);
 
 $form->add($section);
 
@@ -3218,7 +3131,7 @@ $top1m_text = '<p><span class="text-danger"><strong>Warning:</strong></span> Pop
 		. '</ul>'
 		. '<div class="infoblock">'
 		. '<p><strong>Group scope:</strong> TOP1M is checked only for groups with <strong>TOP1M Whitelist</strong> ticked. Clear the box on groups that carry advertising feeds, such as yoyo or Adaway. Other groups and Category feeds still block TOP1M domains.</p>'
-		. '<p>To block a TOP1M domain, add it to a <strong>Custom Source</strong> of a group and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. The <strong>DNSBL Whitelist</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override what the policy denies, nor the <strong>Custom Source</strong> of a group that the policy uses.</p>'
+		. '<p>To block a TOP1M domain, add it to a <strong>Custom Source</strong> of a group and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. A <strong>Custom Source</strong> set to <strong>Permit</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override what the policy denies, nor the <strong>Custom Source</strong> of a group that the policy uses.</p>'
 		. '<p>For a name in the TOP1M list, a ticked group no longer blocks the name or its <code>www.</code> form as a domain entry; deeper subdomains stay blocked. Regex rules are not filtered, so a regex from a ticked group can still block a listed name.</p>'
 		. '<p>When enabled, the list is checked for updates daily at the <strong>Default Schedule</strong> time. After an upgrade, run a DNSBL update to apply saved group settings.</p>'
 		. '</div>';
@@ -3296,34 +3209,6 @@ $section->addInput(new Form_Textarea(
   ->setAttribute('wrap', 'off')
   ->setAttribute('style', 'width: 100%')
   ->setHelp($tld_exclusion_text);
-
-$form->add($section);
-
-$section = new Form_Section('TLD Blacklist', 'TLD_BW_list', COLLAPSIBLE|SEC_CLOSED);
-
-$section->addInput(new Form_StaticText(
-	'Alerts',
-	'Blocks every name under each listed TLD, for example <code>pw</code>. Responses and logging follow <strong>Global Logging/Blocking Mode</strong>. Requires <strong>Wildcard Blocking</strong>. An allow of a feed does not open such a name; the <strong>DNSBL Whitelist</strong> does.'
-));
-
-$tld_blacklist_text = 'Enter TLDs to block.
-			<div class="infoblock">
-				Enter one <strong>TLD</strong> per line, for example <code>xyz</code>.<br />
-				No Regex Entries and no leading/trailing \'dot\' allowed!<br />
-				You may use "<strong>#</strong>" after any TLD to add comments, for example <code>xyz # Blacklist XYZ TLD</code>.<br />
-			</div>';
-
-$section->addInput(new Form_Textarea(
-	'tld_wildcard_blacklist',
-	'TLD Blacklist',
-	$pconfig['tld_wildcard_blacklist']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp($tld_blacklist_text);
 
 $form->add($section);
 
@@ -3522,11 +3407,9 @@ function pfb_fill_interfaces(selectName, fillSet) {
 function enable_tld() {
 	if ($('#tld_wildcard').prop('checked')) {
 		$('#TLD_Exclusion').show();
-		$('#TLD_BW_list').show();
 		disableInput('pfb_psl_include_private', false);
 	} else {
 		$('#TLD_Exclusion').hide();
-		$('#TLD_BW_list').hide();
 		disableInput('pfb_psl_include_private', true);
 	}
 }
@@ -3567,16 +3450,6 @@ function enable_top1m_token() {
 	hideInput('top1m_token', pfb_top1m_no_token);
 }
 
-function enable_python_regex() {
-	if ($('#pfb_regex').prop('checked')) {
-		$('#Python_regex_list').show();
-		hideCheckbox('pfb_regex_cap', false);
-	} else {
-		$('#Python_regex_list').hide();
-		hideCheckbox('pfb_regex_cap', true);
-	}
-}
-
 function enable_python_noaaaa() {
 	if ($('#pfb_noaaaa').prop('checked')) {
 		$('#Python_noaaaa_list').show();
@@ -3598,7 +3471,6 @@ function enable_dnsblip() {
 }
 
 events.push(function(){
-<?=$pfb_dnsbl_editor['regex']?>
 <?=$pfb_dnsbl_editor['lists']?>
 
 	$('#tld_wildcard').click(function() {
@@ -3620,11 +3492,6 @@ events.push(function(){
 		enable_top1m_token();
 	});
 	enable_top1m_token();
-
-	$('#pfb_regex').on('click change', function() {
-		enable_python_regex();
-	});
-	enable_python_regex();
 
 	$('#pfb_noaaaa').click(function() {
 		enable_python_noaaaa();

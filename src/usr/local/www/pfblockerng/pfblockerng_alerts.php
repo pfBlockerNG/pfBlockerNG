@@ -217,51 +217,38 @@ if (isset($_GET) && isset($_GET['view']) || isset($_REQUEST) && isset($_REQUEST[
 // defined even when the (!$alert_summary) collection block below is skipped (empty = no lists).
 $clists = array();
 $pfb_source_notes = array();
-$pfb_exempt_choices = array();	// by IP family, each Exempt Custom Source to ask about, with its note
+$pfb_source_choices = array('4' => array(), '6' => array(), 'Permit' => array(), 'Deny' => array());	// by IP family, or what a domain is to get, each Custom Source to ask about, with its note
 
-// Collect the Custom Sources of the Permit, Exempt and DNSBL groups, and the Whitelist and Exclusion lists
+// Collect the Custom Sources of the Permit, Exempt and DNSBL groups, and the Exclusion list
 if (!$alert_summary) {
 
-	foreach (array('ipwhitelist4' => 'ipv4', 'ipwhitelist6' => 'ipv6', 'dnsbl' => 'dnsbl') as $type => $gtype) {
+	foreach (array('ipwhitelist4' => 'ipv4', 'ipwhitelist6' => 'ipv6') as $type => $gtype) {
 		$clists[$type] = pfb_custom_sources($gtype);
 		$pfb_source_notes += pfb_custom_source_notes($gtype, $clists[$type]);
 
 		// Add Default pfBlockerNG IP Whitelist
 		if (empty($clists[$type]['options'])) {
-			$clists[$type]['options'][] = $gtype == 'dnsbl' ? "Create new DNSBL Group" : 'Create new pfB_Whitelist_' . substr($gtype, 2);
+			$clists[$type]['options'][] = 'Create new pfB_Whitelist_' . substr($gtype, 2);
 		}
 	}
 
-	foreach (array(4, 6) as $vtype) {
-		$clists['ipexempt' . $vtype] = pfb_exempt_lists("ipv{$vtype}");
-		$pfb_exempt_choices[$vtype] = array_replace(array_fill_keys($clists['ipexempt' . $vtype]['options'], ''), pfb_custom_source_notes("ipv{$vtype}", $clists['ipexempt' . $vtype]));
+	foreach (array(array('ipexempt4', 'ipv4', 'Exempt', '4'), array('ipexempt6', 'ipv6', 'Exempt', '6'), array('dnsblpermit', 'dnsbl', 'Permit', 'Permit'), array('dnsbl', 'dnsbl', 'Deny', 'Deny')) as [$type, $gtype, $use, $choice]) {
+		$clists[$type] = pfb_own_lists($gtype, $use);
+		$pfb_source_choices[$choice] = array_replace(array_fill_keys($clists[$type]['options'], ''), pfb_custom_source_notes($gtype, $clists[$type]));
 	}
+	$clists['dnsblwhitelist'] = array('data' => pfb_whitelisted());
 
-	foreach (array('dnsblwhitelist' => 'dnsbl/whitelist', 'tld_wildcard_exclusion' => 'dnsbl/tld_wildcard_exclusion') as $type => $field) {
+	$clists['tld_wildcard_exclusion'] = array('data' => array());
+	// issue #1782: $idn=TRUE, as its runtime consumer (pfblockerng.inc) decodes it: a Unicode key
+	// here would never match a $domain derived from a punycode log field.
+	foreach (pfb_text_area_decode(PfbConfig::read('dnsbl/tld_wildcard_exclusion'), TRUE, TRUE, TRUE) as $line) {
 
-		if (!isset($clists[$type]) || !is_array($clists[$type])) {
-			$clists[$type] = array();
-		}
-
-		$clists[$type]['base64']	= PfbConfig::read($field);
-		$clists[$type]['data']		= array();
-		if (isset($clists[$type]['base64']) && !empty($clists[$type]['base64'])) {
-			// issue #1782: $idn=TRUE -- 'whitelist'/'tld_wildcard_exclusion' are decoded with
-			// $idn=TRUE by their runtime consumers (pfblockerng.inc); a Unicode key
-			// here would never match a $domain derived from a punycode log field.
-			$decoded = pfb_text_area_decode($clists[$type]['base64'], TRUE, TRUE, TRUE);
-			if (!empty($decoded)) {
-				foreach ($decoded as $line) {
-
-					// Create string (Domain and Comment if found)
-					if (isset($line[1])) {
-						$clists[$type]['data'][$line[0]] = "{$line[0]} {$line[1]}\r\n";
-					} else {
-						$line[0] = trim($line[0]);
-						$clists[$type]['data'][$line[0]] = "{$line[0]}\r\n";
-					}
-				}
-			}
+		// Create string (Domain and Comment if found)
+		if (isset($line[1])) {
+			$clists['tld_wildcard_exclusion']['data'][$line[0]] = "{$line[0]} {$line[1]}\r\n";
+		} else {
+			$line[0] = trim($line[0]);
+			$clists['tld_wildcard_exclusion']['data'][$line[0]] = "{$line[0]}\r\n";
 		}
 	}
 }
@@ -775,11 +762,11 @@ if (isset($_POST) && !empty($_POST)) {
 	elseif (isset($_POST['dnsbl_add']) && !empty($_POST['dnsbl_add'])) {
 
 		$domain	= pfb_filter($_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_add');
-		[$list, $source] = pfb_custom_source_posted($_POST['dnsbl_customlist'] ?? NULL);
+		$option	= is_string($_POST['dnsbl_customlist'] ?? NULL) ? $_POST['dnsbl_customlist'] : '';
 
-		// If Domain or DNSBL group field is empty, exit.
-		if (empty($domain) || !isset($clists['dnsbl'][$list]['group'])) {
-			$savemsg = gettext('Cannot add the domain to a DNSBL Group - Domain name or DNSBL Group missing');
+		// If Domain field is empty, exit.
+		if (empty($domain)) {
+			$savemsg = gettext('Cannot add the domain to a DNSBL Group - Domain name missing');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -788,58 +775,23 @@ if (isset($_POST) && !empty($_POST)) {
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts dnsbl_add');
 		}
-		// Issue #37: adding a domain to a Custom Source is the user's "block this"
-		// intent. If the same domain sits in the DNSBL Whitelist, the two user stores
-		// would silently disagree -- the whitelist would keep it resolving
-		// despite the new block. Newest action wins: strip it from
-		// the whitelist so the block takes effect. (The dead file_put_contents into
-		// pfb_py_data/pfb_py_zone was removed: under ADR-06 the resolver builds the
-		// DNSBL structures from the manifest raws, never those legacy CSVs -- see
-		// the gateway's 'if not dnsbl_built' guard.)
-		$wl_base = $domain;
-		if (str_starts_with($wl_base, 'www.')) {
-			$wl_base = substr($wl_base, 4);
-		}
-		$wl_variants = array($wl_base, "www.{$wl_base}");
-		if ($_POST['dnsbl_wildcard'] == 'true') {
-			$wl_variants[] = ".{$wl_base}";
-		}
-		$wl_removed = FALSE;
-		$history = array();	// what this changes: one write below stores it all, or nothing
-		foreach ($wl_variants as $variant) {
-			if (isset($clists['dnsblwhitelist']['data'][$variant])) {
-				unset($clists['dnsblwhitelist']['data'][$variant]);
-				$wl_removed = TRUE;
-			}
-		}
-		if ($wl_removed) {
-			$data = '';
-			foreach ($clists['dnsblwhitelist']['data'] as $line) {
-				// Drop CNAME entries that had been whitelisted for this domain
-				if (strpos($line, "({$wl_base})") === FALSE) {
-					$data .= "{$line}";
-				}
-			}
-			$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
-			PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-			$history[] = "Removed [ {$wl_base} ] from DNSBL Whitelist (added to a Custom Source)";
-		}
-	
 		// Save changes
-		// Issue #6119: '.<domain>', '<domain>^' in a list of Adblock rules, is the domain with all its subdomains. A public suffix is blocked alone.
+		// Issue #6119: '.<domain>', '||<domain>^' in a list of Adblock rules, is the domain with all its subdomains. A public suffix is blocked alone.
 		$suffix = $_POST['dnsbl_wildcard'] == 'true' && pfb_psl_is_public_suffix($domain) === TRUE;
 		$subtree = $_POST['dnsbl_wildcard'] == 'true' && !$suffix;
 		$entry = $subtree ? ".{$domain}" : $domain;
-		$held = array($entry, ".{$domain}", "{$domain}^");
-		if (array_intersect_key($clists['dnsbl'][$list]['data'], array_flip($held))) {
+		$list = $option === '' ? $clists['dnsbl']['default'] : pfb_custom_source_posted($option)[0];
+		$history = array();	// what this changes: one write below stores it all, or nothing
+		$refused = array();
+		if (array_intersect_key($clists['dnsbl'][$list]['data'] ?? array(), array_flip(array_map('pfb_custom_source_domain', array($entry, ".{$domain}"))))) {
+			$added = $list;
 			$savemsg = "Domain [ {$entry} ] already exists in DNSBL Group [ {$list} ]";
 		} else {
-			$added = pfb_custom_source_add('dnsbl', $clists['dnsbl'][$list]['group'], $source, empty($descr) ? $entry : "{$entry} # {$descr}");
+			$added = pfb_own_list_add('dnsbl', 'Deny', $option, empty($descr) ? $entry : "{$entry} # {$descr}", $refused);
 			if ($added === '') {
-				$savemsg = "Domain [ {$entry} ] was not added: DNSBL Group [ {$list} ] has several Custom Sources, and none of them was selected.";
-				[$history, $wl_removed] = array(array(), FALSE);	// nor does it leave the whitelist
+				$savemsg = "Domain [ {$entry} ] was not added: " . ($refused ? reset($refused) . ' Use Wildcard, or another Custom Source.' : 'select one of the Custom Sources of the DNSBL Groups.');
 			} else {
-				$savemsg = "Added domain [ {$entry} ] to the Custom Source [ {$added} ] of DNSBL Group [ {$list} ]. You may need to flush your OS/Browser DNS Cache!";
+				$savemsg = "Added domain [ {$entry} ] to the DNSBL Custom Source [ {$added} ]. You may need to flush your OS/Browser DNS Cache!";
 				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
 			}
 			if ($suffix) {
@@ -847,14 +799,17 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 		}
 
-		// Issue #37: note the reverse-direction reconciliation in the UI message.
-		if ($wl_removed) {
-			$savemsg .= gettext(' Removed [ ') . "{$wl_base}" . gettext(' ] from the DNSBL Whitelist.');
+		// Issue #37: the newest action wins. What the user allows outranks every block, so the domain leaves the Custom Sources that allow it.
+		$allowed = $added === '' ? array() : pfb_whitelist_remove($domain, $_POST['dnsbl_wildcard'] == 'true');
+		if ($allowed) {
+			$history[] = "Removed [ {$domain} ] from the Custom Sources that allow it";
+			$savemsg .= " Removed [ {$domain} ] from the Custom Source(s) that allow it: " . implode(', ', $allowed) . '.';
 		}
+		$savemsg .= $added === '' ? '' : pfb_whitelist_still($domain);
 
-		// Issue #4706: the Custom Source and the whitelist are settings; as their pages' saves do, the next Update applies them.
+		// Issue #4706: the Custom Sources are settings; as their page's save does, the next Update applies them.
 		if ($history && pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE))) {
-			$savemsg = "Domain [ {$domain} ], DNSBL Group [ {$list} ]:" . PFB_ALERTS_NOT_SAVED;
+			$savemsg = "Domain [ {$domain} ]:" . PFB_ALERTS_NOT_SAVED;
 		} elseif ($history) {
 			pfb_alerts_setting_saved('pfb_core_call');
 			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
@@ -869,7 +824,7 @@ if (isset($_POST) && !empty($_POST)) {
 		exit;
 	}
 
-	// Add Domain/CNAME(s) to the DNSBL Whitelist customlist or TLD Exclusion customlist
+	// Add Domain/CNAME(s) to a Custom Source that allows them, or to the TLD Exclusion customlist
 	elseif (isset($_POST['addwhitelistdom']) && !empty($_POST['addwhitelistdom'])) {
 
 		$domain	= pfb_alerts_post_domain($_POST['domain'], 'alerts addwhitelistdom');
@@ -1026,9 +981,24 @@ if (isset($_POST) && !empty($_POST)) {
 				}
 			}
 
+			// Save changes. Exact apex already listed must not skip a
+			// leading-dot wildcard write — TLD/zone children stay blocked
+			// until ".{$domain}" exists.
+			$allowed	= '';
+			$wl_untaken	= array();	// CNAME targets that the Custom Source does not take
+			if ($whitelist !== '') {
+				$allowed = pfb_own_list_add('dnsbl', 'Permit', is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '', $whitelist, $wl_untaken);
+				if ($allowed === '') {
+					$savemsg = "Domain [ {$domain} ] was not added: " . ($wl_untaken ? reset($wl_untaken) . ' Use Wildcard, or another Custom Source.' : 'select one of the Custom Sources that allow domains.');
+					header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+					exit;
+				}
+				$wl_added = array_diff($wl_added, array_keys($wl_untaken));
+			}
+
 			$savemsg = '';
 			if (!empty($wl_added)) {
-				$savemsg = gettext('Added to the DNSBL Whitelist: [ ') . implode(' | ', $wl_added) . ' ].';
+				$savemsg = gettext('Whitelisted: [ ') . implode(' | ', $wl_added) . ' ].';
 			}
 			if (!empty($wl_listed)) {
 				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Already whitelisted: [ ') . implode(' | ', $wl_listed) . ' ].';
@@ -1043,37 +1013,23 @@ if (isset($_POST) && !empty($_POST)) {
 			if (!empty($wl_unusable)) {
 				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, not a usable name: [ ') . implode(' | ', $wl_unusable) . ' ].';
 			}
-			if (!empty($wl_added)) {
-				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!');
+			if (!empty($wl_untaken)) {
+				$savemsg .= ' Not whitelisted: [ ' . implode(' | ', array_keys($wl_untaken)) . ' ]: ' . reset($wl_untaken) . " It can still block [ {$domain} ].";
 			}
-
-			// Save changes. Exact apex already listed must not skip a
-			// leading-dot wildcard write — TLD/zone children stay blocked
-			// until ".{$domain}" exists.
-			if ($whitelist !== '') {
-				$data = '';
-				if (isset($clists['dnsblwhitelist']) && is_array($clists['dnsblwhitelist']['data'])) {
-					foreach ($clists['dnsblwhitelist']['data'] as $line) {
-						$data .= "{$line}";
-					}
-				}
-				$data .= "{$whitelist}\r\n";
-				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
-				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-				$history[] = 'Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist';
+			if (!empty($wl_added)) {
+				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!') . " Custom Source: [ {$allowed} ].";
+				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom Source [ {$allowed} ]";
 			}
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
 			// user's "stop blocking this" intent, so also strip it (its www. and, when
-			// wildcarded, the forms with all subdomains) from every Custom Source that a DNSBL group
+			// wildcarded, the entries with all subdomains) from every Custom Source that Baseline
 			// blocks with -- the stores then agree at rest, not merely via query-time band
-			// precedence (the whitelist outranks a group).
-			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", "{$domain}^") : array($domain, "www.{$domain}");
+			// precedence (what the user allows outranks a block). A group for policies only keeps its own.
+			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", '.' . strtolower($posted_domain)) : array($domain, "www.{$domain}");
 			$cl_changed = array();
-			foreach ($clists['dnsbl'] ?? array() as $linfo) {
-				if (isset($linfo['group'])) {	// not the 'options'
-					$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $linfo['group'], $variants));
-				}
+			foreach (array_keys(pfb_whitelist_groups()) as $row) {
+				$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $row, $variants));
 			}
 			if (!empty($cl_changed)) {
 				$history[] = "Removed [ {$domain} ] from Custom Source [ " . implode(' ], [ ', $cl_changed) . ' ] (whitelisted)';
@@ -1165,7 +1121,7 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 		}
 
-		// Issue #4706: the whitelist and the TLD Exclusion are settings; as their page's save does, the next Update applies
+		// Issue #4706: the whitelist and the TLD Exclusion are settings; as their pages' saves do, the next Update applies
 		// them. That Update's build ends the temporary unlock of a domain the whitelist now covers (issue #1508), unless a
 		// temporary lock above the domain keeps the unlock in force.
 		if ($dnsbl_changed) {
@@ -1176,7 +1132,7 @@ if (isset($_POST) && !empty($_POST)) {
 		exit;
 	}
 
-	// Delete entry from customlists (DNSBL Whitelist and TLD Exclusion) and Custom Sources (Exempt and Permit)
+	// Delete entry from the TLD Exclusion customlist and from Custom Sources (Exempt and Permit)
 	elseif (isset($_POST['entry_delete']) && !empty($_POST['entry_delete'])) {
 
 		$entry = '';
@@ -1214,60 +1170,12 @@ if (isset($_POST) && !empty($_POST)) {
 
 		switch ($_POST['entry_delete']) {
 			case 'delete_domain':
-				$savemsg = "The Domain [ {$entry} ] has been deleted from the DNSBL Whitelist!";
-				if (isset($clists['dnsblwhitelist']['data'][$entry]) ||
-				    isset($clists['dnsblwhitelist']['data']['www.' . $entry])) {
-
-					if (isset($clists['dnsblwhitelist']['data'][$entry])) {
-						unset($clists['dnsblwhitelist']['data'][$entry]);
-					}
-
-					if (isset($clists['dnsblwhitelist']['data']['www.' . $entry])) {
-						unset($clists['dnsblwhitelist']['data']['www.' . $entry]);
-					}
-
-					// ADR-06: re-blocking is driven by the whiteDB refresh below
-					// (gated on $dnsbl_py_changes); the legacy pfb_py_data write was
-					// dead (the resolver builds from the manifest, not that CSV).
-					$dnsbl_py_changes = TRUE;
-				}
 			case 'delete_domainwildcard':
-				$type = 'DNSBL Whitelist';
-				// $savemsg is always set below when this case is reached directly (the
-				// condition is a tautology on that path) or already set by the
-				// 'delete_domain' fallthrough above; PHPStan can't trace either
-				// correlation, so this coalesce is a runtime no-op that keeps the
-				// post-switch read provably defined.
-				$savemsg = $savemsg ?? '';
-				if ($_POST['entry_delete'] == 'delete_domainwildcard') {
-					$savemsg = "The Wildcard Domain [ .{$entry} ] has been deleted from the {$type} customlist!";
-					if (isset($clists['dnsblwhitelist']['data']['.' . $entry]) ||
-					    isset($clists['dnsblwhitelist']['data'][$entry])) {
-
-						if (isset($clists['dnsblwhitelist']['data']['.' . $entry])) {
-							unset($clists['dnsblwhitelist']['data']['.' . $entry]);
-						}
-
-						if (isset($clists['dnsblwhitelist']['data'][$entry])) {
-							unset($clists['dnsblwhitelist']['data'][$entry]);
-						}
-
-						// ADR-06: re-blocking is driven by the whiteDB refresh below
-						// (gated on $dnsbl_py_changes); the legacy pfb_py_zone write
-						// was dead (the resolver builds from the manifest, not that CSV).
-						$dnsbl_py_changes = TRUE;
-					}
-				}
-
-				$data = '';
-				foreach ($clists['dnsblwhitelist']['data'] as $line) {
-					// Delete any associated CNAME entries
-					if (strpos($line, "({$entry})") === FALSE) {
-						$data .= "{$line}";
-					}
-				}
-				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
-				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
+				$type	= 'DNSBL Whitelist';
+				$changed = pfb_whitelist_remove($entry, $_POST['entry_delete'] == 'delete_domainwildcard');
+				$pfb_found = $dnsbl_py_changes = $changed !== array();
+				$savemsg = $pfb_found ? "Removed [ {$entry} ] from the Custom Source(s) that allow it: " . implode(', ', $changed) . '.' . pfb_whitelist_still($entry)
+					: "Domain: [ {$entry} ] was not found in a Custom Source that allows it!";
 				break;
 			case 'delete_exclusion':
 				$type = 'TLD Exclusion';
@@ -2066,8 +1974,8 @@ function dnsbl_log_details($fields) {
 		$qdomain = $fields[7];
 	}
 
-	// Determine if blocked Domain is a TLD Exclusion
-	if ($isTLD && isset($clists['tld_wildcard_exclusion']['data'][$fields[7]])) {
+	// Determine if blocked Domain is a TLD Exclusion, which only Wildcard Blocking reads (issue #6162)
+	if ($isTLD && !pfb_row_blocked_below($fields) && isset($clists['tld_wildcard_exclusion']['data'][$fields[7]])) {
 		$wt_line = rtrim($clists['tld_wildcard_exclusion']['data'][$fields[7]], "\x00..\x1F");
 		$isExclusion = TRUE;
 	}
@@ -2076,8 +1984,13 @@ function dnsbl_log_details($fields) {
 }
 
 
+/** Whether the list of a dnsbl.log row blocks what is below a domain by itself, not through Wildcard Blocking; so did the former TLD Blacklist, `DNSBL_TLD`. */
+function pfb_row_blocked_below(array $fields): bool {
+	return $fields[6] === 'DNSBL_TLD' || pfb_feed_blocks_below($fields[8]);
+}
+
 // Function to determine Whitelist type for DNSBL and DNS Reply
-function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) {
+function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 	global $pfb;
 
 	// A Group Policy blocked it (issue #1617): TLD Exclusion here is Baseline's, which its block does not read, and the
@@ -2094,7 +2007,6 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	$h_f6		= pfb_hsc($fields[6]);
 	$h_f7		= pfb_hsc($fields[7]);
 	$h_f8		= pfb_hsc($fields[8]);
-	$h_qdomain	= pfb_hsc($qdomain);
 
 	$ex_dom = $s_txt = '';
 	if ($isExclusion) {
@@ -2109,125 +2021,53 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. 'delete_exclusion|' . pfb_alerts_id_token($fields[7]) . '" title="' . $s_txt . '"></i>';
 	}
 
-	$supp_dom = $s_txt = '';
-	// Default Whitelist text for DNSBL/TLD domains
-	if ($isTLD) {
-		$s_txt  = "Note:&emsp;The following Domain was blocked by Wildcard Blocking.\n\n"
-			. "Blocked Domain:&emsp;&emsp;[ {$h_f2} ]\n"
-			. "Evaluated Domain:&emsp;&nbsp;[ {$h_f7} ]\n\n"
-			. "DNSBL Groupname:&emsp;[ {$h_f6} ]\n"
-			. "DNSBL Feedname:&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
+	$options = "Whitelist [ {$h_f2} ]\n\n"
+		. "Note:&emsp;The next Update removes the blocked Domain\n"
+		. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
+		. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
+		. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
+		. "Whitelisting Options:\n\n"
+		. "1) Wildcard whitelist [ .{$h_f2} ]\n"
+		. "2) Whitelist only [ {$h_f2} ]\n";
+	$blocked = "Blocked Domain:&emsp;&emsp;[ {$h_f2} ]\n"
+		. "Evaluated Domain:&emsp;&nbsp;[ {$h_f7} ]\n\n"
+		. "DNSBL Groupname:&emsp;[ {$h_f6} ]\n"
+		. "DNSBL Feedname:&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
 
-		$s_txt .= "Whitelist [ {$h_f2} ]\n\n"
-			. "Note:&emsp;The next Update removes the blocked Domain\n"
-			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
-			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
-			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
-			. "Whitelisting Options:\n\n"
-			. "1) Wildcard whitelist [ .{$h_f2} ]\n"
-			. "2) Whitelist only [ {$h_f2} ]\n";
+	// Issue #6162: what the user allows, by the name that was asked for. A DNS Reply row has no evaluated domain: there only its own entry counts.
+	$supp_dom = '';
+	$asked = strtolower($fields[2]);
+	$allowed = $clists['dnsblwhitelist']['data'] ?? array();
+	$entry = pfb_whitelist_entry($asked, $allowed, $fields[7] !== '');
+	if ($entry === '' && str_contains($fields[5], '_CNAME')) {	// Core also lets an answer through whose CNAME target is allowed; a row of a zone has the zone, not the target below it
+		$entry = pfb_whitelist_entry($fields[7], $isTLD ? array_filter($allowed, static fn(int|string $of): bool => str_starts_with((string) $of, '.'), ARRAY_FILTER_USE_KEY) : $allowed);
 	}
-	else {
-		$s_txt = "Whitelist [ {$h_f2} ]\n\n"
-			. "Note:&emsp;The next Update removes the blocked Domain\n"
-			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
-			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
-			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
-			. "Whitelisting Options:\n\n"
-			. "1) Wildcard whitelist [ .{$h_f2} ]\n"
-			. "2) Whitelist only [ {$h_f2} ]\n";
+	if ($entry !== '') {
+		$isWhitelist_found = TRUE;
+		$h_line = pfb_hsc(rtrim($clists['dnsblwhitelist']['data'][$entry], "\x00..\x1F"));
+		$s_txt = "Note:&emsp;A Custom Source on Permit allows the following Domain:\n\n"
+			. "Whitelisted:&emsp;[ {$h_line} ]\n\n"
+			. "To remove this entry from every such Custom Source, press 'OK'";
+		$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
+			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token($entry[0] === '.' ? $entry : pfb_alerts_whitelist_name($entry))
+			. '" title="' . $s_txt . '"></i>';
 	}
-
-	// Determine if Domain is blocked via TLD Blacklist
-	if ($fields[5] != 'DNSBL_TLD') {
-
-		// Remove Whitelist Icon for 'Unknown'
-		if ($fields[6] != 'Unknown') {
-		
-			// Default - Domain not in Whitelist
-			$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-					. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
-		}
-
-		// Determine if Blocked Domain is in DNSBL Whitelist
-		if (isset($clists['dnsblwhitelist']['data'][$fields[2]])) {
-			$w_line = rtrim($clists['dnsblwhitelist']['data'][$fields[2]], "\x00..\x1F");
-			$h_w_line = pfb_hsc($w_line);
-			$isWhitelist_found = TRUE;
-
-			// Verify if the Whitelisted Domain matches the Evaluated Domain
-			if ($fields[2] == $qdomain || $fields[6] == 'Unknown') {
-				$s_txt = "Note:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-					. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
-					. "To remove this Domain from the DNSBL Whitelist, press 'OK'";
-			} else {
-				$s_txt = "Note:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-					. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
-					. "However it is still being Wildcard blocked by the following Domain:\n"
-					. "Whitelisted:&emsp;[ {$h_qdomain} ]\n\n"
-					. "To remove this Domain [ {$h_f2} ] from the DNSBL Whitelist"
-					. ", Click 'OK'";
-			}
-			$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
-					. 'delete_domain|' . pfb_alerts_id_token($fields[2]) . '" title="' . $s_txt . '"></i>';
-		}
-
-		// Determine if Blocked Domain is in DNSBL Whitelist (prefixed by a "dot" )
-		elseif (!empty($clists['dnsblwhitelist']['data'])) {
-
-			$q_wdomain = ltrim($fields[7], '.');	// Is this needed?
-			$dparts	= explode('.', $q_wdomain);
-			$dcnt	= count($dparts);
-			for ($i=$dcnt; $i > 0; $i--) {
-
-				$d_query = implode('.', array_slice($dparts, -$i, $i, TRUE));
-				if (isset($clists['dnsblwhitelist']['data']['.' . $d_query])) {
-					$w_line = rtrim($clists['dnsblwhitelist']['data']['.' . $d_query], "\x00..\x1F");
-					$h_w_line = pfb_hsc($w_line);
-					$h_d_query = pfb_hsc($d_query);
-					$isWhitelist_found = TRUE;
-
-					if ($d_query == $qdomain || $fields[6] == 'Unknown') {
-						$s_txt = "Note:&emsp;The following Domain exists"
-							. " in the DNSBL Whitelist:\n\n"
-							. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
-							. "To remove this Domain from the DNSBL Whitelist,"
-							. " press 'OK'";
-					} else {
-						$s_txt = "Note:&emsp;The following Domain exists in the"
-							. " DNSBL Whitelist:\n\n"
-							. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
-							. "However it is still being Wildcard blocked"
-							. " by the following Domain:\n"
-							. "Whitelisted:&emsp;[ {$h_qdomain} ]\n\n"
-							. "To remove this Domain [ {$h_d_query} ]"
-							. "from the DNSBL Whitelist, Click 'OK'";
-					}
-					$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer"'
-							. ' id="DNSBLWT|' . "delete_domainwildcard|" . pfb_alerts_id_token($d_query)
-							. '" title="' . $s_txt . '"></i>';
-					break;
-				}
-			}
-		}
-
-		// Root Domain blocking all Sub-Domains and is not in whitelist and not in TLD Exclusion
-		if ($isTLD && !$isWhitelist_found && !$isExclusion) {
-			$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="DNSBLWT|' . 'add|'
-				. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '|' . pfb_alerts_id_token($fields[5])
-				. '" title="' . $s_txt . '"></i>';
-		}
+	elseif ($isTLD && pfb_row_blocked_below($fields)) {
+		$s_txt = "Note:&emsp;The following Domain was blocked by a list that blocks the Evaluated Domain with all its subdomains.\n\n{$blocked}{$options}";
+		$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="DNSBLWT|' . 'add|'
+			. pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
 	}
-
-	// Whole TLD is blocked
-	else {
-		$s_txt  = "Note:&emsp;The following Domain was blocked by a 'TLD Blacklist' entry:\n\n"
-			. "Blocked Domain:&emsp;&emsp;[ {$h_f2} ]\n"
-			. "Evaluated Domain:&emsp;&nbsp;[ {$h_f7} ]\n\n"
-			. "Add [ {$h_f2} ] to 'DNSBL Whitelist'?";
-
-		$supp_dom = '<i class="fa-regular fa-hand icon-pointer" id="DNSBLWT|' . 'tld|'
-			. pfb_alerts_id_token($fields[2]) . '|' . pfb_alerts_id_token($fields[7]) . '" title="' . $s_txt . '"></i>';
+	// Root Domain blocking all Sub-Domains and is not in TLD Exclusion
+	elseif ($isTLD) {
+		$s_txt = "Note:&emsp;The following Domain was blocked by Wildcard Blocking.\n\n{$blocked}{$options}";
+		$supp_dom = '<i class="fa-solid ' . ($isExclusion ? 'fa-plus' : 'fa-plus-circle') . ' icon-pointer" id="DNSBLWT|' . 'add|'
+			. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . ($isExclusion ? '' : '|' . pfb_alerts_id_token($fields[5]))
+			. '" title="' . $s_txt . '"></i>';
+	}
+	// No Whitelist Icon for 'Unknown'
+	elseif ($fields[6] != 'Unknown') {
+		$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
+			. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $options . '"></i>';
 	}
 
 	return array ($supp_dom, $ex_dom, $isWhitelist_found);
@@ -2284,7 +2124,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. '" title="' . $supp_txt . '"></i>';
 	} elseif ($lock) {
 		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $id_ops
-			. '" title="End the temporary lock of Domain: [ ' . $h_entry . ' ]? The DNSBL Whitelist allows it again."></i>';
+			. '" title="End the temporary lock of Domain: [ ' . $h_entry . ' ]? A Custom Source on Permit allows it again."></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
 			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
@@ -2388,7 +2228,7 @@ function convert_dnsbl_log($mode, $fields) {
 	list ( $isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain ) = dnsbl_log_details($fields);
 
 	// Determine Whitelist type
-	list ( $supp_dom, $ex_dom, $isWhitelist_found ) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain);
+	list ( $supp_dom, $ex_dom, $isWhitelist_found ) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD);
 
 	// ADR-65: rows render their OWN logged fields -- the render-time re-check
 	// against the (retired) interchange files is gone; no group/feed/mode/domain
@@ -2533,7 +2373,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL']++;
 
 	// Determine Whitelist type
-	list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain);
+	list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD);
 
 	// Lock/Unlock Domain Icon
 	$s_txt = '';
@@ -2555,7 +2395,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$h_asked	= pfb_hsc($asked);
 	$id_ops		= pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($unlock_type);
 
-	$allowed	= $isWhitelist_found ? "\n\nNote:&emsp;The DNSBL Whitelist allows the following Domain:\n\n" : '';
+	$allowed	= $isWhitelist_found ? "\n\nNote:&emsp;A Custom Source on Permit allows the following Domain:\n\n" : '';
 
 	if (!isset($dnsbl_unlock[$asked])) {
 		if ($isWhitelist_found) {
@@ -2740,32 +2580,9 @@ function convert_dns_reply_log($mode, $fields) {
 	// Determine Whitelist type
 	else {
 
-		// issue #1777: dnsbl_whitelist_type() unconditionally reads keys 5/7/8 too
-		// (DNSBL Mode / Evaluated Domain / Feed Name) -- a DNS reply row has none of
-		// them at these indexes (those of an outranked block, issue #6189, are only
-		// for its note), so each key preserves the pre-fix
-		// implicit-NULL read at its own call site:
-		//   - key 5 (DNSBL Mode, gates the != 'DNSBL_TLD' branch split): '' keeps
-		//     the pre-fix branch selection byte-for-byte, since NULL != 'DNSBL_TLD'
-		//     is also TRUE.
-		//   - key 7 (Evaluated Domain): '' -- NOT $fields[6]. A prior fix set this
-		//     to $fields[6] (the replied domain) reasoning only about the
-		//     exclusion-icon id; it missed that dnsbl_whitelist_type() ALSO feeds
-		//     key 7 into the dot-prefixed wildcard-whitelist walk
-		//     (dnsbl_whitelist_type() ~:2056, `ltrim($fields[7], '.')`). A real
-		//     domain there enters that walk and can flip $isWhitelist_found to
-		//     TRUE for any dot-prefixed whitelist entry that is an ancestor
-		//     domain -- silently reclassifying an unrelated reply row as
-		//     already-whitelisted. '' is chosen because
-		//     ltrim(NULL, '.') === ltrim('', '.') === '', so it reproduces the
-		//     pre-fix NULL read exactly and never enters the walk.
-		//   - key 8 (Feed Name) is read only inside the `$fields[6] != 'Unknown'`
-		//     branch (dnsbl_whitelist_type() ~:2023), which the caller's own
-		//     hardcoded '6' => 'Unknown' provably never enters -- no reply-log
-		//     analogue exists and none is needed; '' is inert by construction.
-		// The replied domain doubles as key 2 and the $qdomain argument below.
+		// dnsbl_whitelist_type() reads keys 5, 7 and 8 too, which a DNS reply row does not have (issue #1777)
 		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '');
-		list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($dns_fields, $clists, $isExclusion, FALSE, $fields[6]);
+		list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($dns_fields, $clists, $isExclusion, FALSE);
 
 		// Threat Lookup Icon
 		$icons = '<a class="fa-solid fa-info icon-pointer" title="Click for Threat Domain Lookup." target="_blank" rel="noopener noreferrer" ' .
@@ -2779,7 +2596,7 @@ function convert_dns_reply_log($mode, $fields) {
 		else {
 			$h_f6 = pfb_hsc($fields[6]);
 			$icons .= '&nbsp;<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'dnsbl_add|'
-				. pfb_alerts_id_token($fields[6]) . '|' . implode('|', array_map('pfb_alerts_id_token', $clists['dnsbl']['options'])) . '" title="'
+				. pfb_alerts_id_token($fields[6]) . '" title="'
 				. "Add Domain [ {$h_f6} ] to DNSBL" . '"></i>';
 		}
 
@@ -3665,7 +3482,7 @@ if ($pfb['dnsbl'] === PfbToggle::On) {
 		'DNS lookup',
 		$pfb['extdns'],
 		$options_pfbextdns
-	))->setHelp('Select the DNS server for the DNSBL Whitelist CNAME lookup')
+	))->setHelp('Select the DNS server that looks up the CNAMEs of a domain that you whitelist')
 	  ->setAttribute('style', 'width: auto');
 }
 $section->add($group);
@@ -4214,6 +4031,7 @@ if (!$alert_summary) {
 
 	$form->addGlobal(new Form_Input('domain', 'domain', 'hidden', ''));
 	$form->addGlobal(new Form_Input('dnsbl_customlist', 'dnsbl_customlist', 'hidden', ''));
+	$form->addGlobal(new Form_Input('dnsbl_permitlist', 'dnsbl_permitlist', 'hidden', ''));
 	$form->addGlobal(new Form_Input('table', 'table', 'hidden', ''));
 	$form->addGlobal(new Form_Input('descr', 'descr', 'hidden', ''));
 	$form->addGlobal(new Form_Input('ip', 'ip', 'hidden', ''));
@@ -4851,8 +4669,6 @@ if (!$alert_summary):
 			<dd><?=gettext('Whitelist an IP/Domain');?></dd>
 		<dt><i class="fa-solid fa-plus-circle"></i></dt>
 			<dd><?=gettext('Whitelist a GeoIP-blocked IP in a Permit list, or a domain blocked by <strong>Wildcard Blocking</strong>');?></dd>
-		<dt><i class="fa-regular fa-hand"></i></dt>
-			<dd><?=gettext('Domain is blocked by a <strong>TLD Blacklist</strong> entry');?></dd>
 		<dt><i class="fa-solid fa-trash-can"></i></dt>
 			<dd><?=gettext('IP/Domain is already Whitelisted');?></dd>
 		<dt><i class="fa-regular fa-trash-can"></i></dt>
@@ -5007,7 +4823,7 @@ function ip_whitelist() {
 
 function dnsbl_customlist() {
 
-	if (domain && dnsbl_customlist) {
+	if (domain) {
 		$('#dnsbl_add').val('true');
 		$('form').submit();
 	}
@@ -5021,17 +4837,17 @@ function ip_exempt() {
 	}
 }
 
-// The Exempt Custom Sources to choose from, by IP family, each with its note: none when only one fits.
-var exempt_choices = <?=json_encode($pfb_exempt_choices, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
+// The Custom Sources to choose from, by IP family to Exempt, or to Permit or Deny a domain, each with its note: none when only one fits.
+var source_choices = <?=json_encode($pfb_source_choices, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
 
-function ip_exempt_list() {
+// Asks for the Custom Source when several fit, then for a description.
+function select_source(mode, field, choices) {
 
-	var choices = exempt_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4];
-	$('#exempt_list').val('');
+	$(field).val('');
 	if (Object.keys(choices).length) {
-		select_whitelist('exempt', Object.keys(choices), choices);
+		select_whitelist(mode, Object.keys(choices), choices);
 	} else {
-		add_description('exempt');
+		add_description(mode);
 	}
 }
 
@@ -5105,6 +4921,8 @@ function select_whitelist(mode, permit_list, notes) {
 									$('#table').val(val);
 								} else if (mode == 'exempt') {
 									$('#exempt_list').val(val);
+								} else if (mode == 'dnsbl') {
+									$('#dnsbl_permitlist').val(val);
 								} else {
 									$('#dnsbl_customlist').val(val);
 								}
@@ -5120,6 +4938,9 @@ function select_whitelist(mode, permit_list, notes) {
 	} else if (mode == 'exempt') {
 		s_title = 'Exempt group';
 		d_title = 'Select the Exempt group whose Custom Source receives this IP:';
+	} else if (mode == 'dnsbl') {
+		s_title = 'DNSBL group';
+		d_title = 'Select the DNSBL group whose Custom Source on Permit receives this domain:';
 	} else {
 		s_title = 'DNSBL group';
 		d_title = 'Select the DNSBL group whose Custom Source receives this domain:';
@@ -5197,20 +5018,19 @@ events.push(function() {
 			$('meta[http-equiv=refresh]').remove();
 			var arr = pfb_alerts_id_operands(this.id);
 
-			var DNSBLWT_Type = arr[1];	// add/delete/exclude/TLD
+			var DNSBLWT_Type = arr[1];	// add/delete/exclude
 			$('#domain').val(arr[2]);	// Domain or IP
 			if (typeof arr[2] === 'undefined') {
 				return;
 			}
 			var blocktype = '';		// Types (DNSBL/TLD/DNSBL TLD)
-			var button_text = '', descr_type = '';	// Local: never inherit the previous dialog's values
+			var button_text = '';	// Local: never inherit the previous dialog's value
 
 			switch (DNSBLWT_Type) {
 				case 'add':
 					$('#table').val(arr[3]);	// Feed Name
 					var blocktype = arr[4];
 					button_text = 'Whitelist';
-					descr_type = 'dnsbl';
 					break;
 				case 'delete_domain':
 				case 'delete_domainwildcard':
@@ -5223,17 +5043,9 @@ events.push(function() {
 					$('#entry_delete').val(DNSBLWT_Type);
 					$('form').submit();
 					return;
-				case 'tld':
-					$('#table').val(arr[3]);
-					var blocktype = arr[4];
-					button_text = 'Whitelist';
-					descr_type = 'dnsbl';
-					break;
 				case 'dnsbl_add':
 					button_text = 'Block';
 					blocktype = 'dnsbl';
-					descr_type = 'dns_reply';
-					var dnsbl_customlist = arr.splice(3)
 					break;
 				default:
 					return;
@@ -5243,27 +5055,25 @@ events.push(function() {
 			$('#dnsbl_wildcard').val('false');
 			$('#dnsbl_exclude').val('false');
 
+			var add = function() {
+				if (DNSBLWT_Type == 'dnsbl_add') {
+					select_source('dns_reply', '#dnsbl_customlist', source_choices.Deny);
+				} else {
+					select_source('dnsbl', '#dnsbl_permitlist', source_choices.Permit);
+				}
+			};
 			var buttons = {};
 			buttons['1. Wildcard ' + button_text] = function() {
 					$('#dnsbl_wildcard').val('true');
 					$(this).dialog('close');
-
-					if (DNSBLWT_Type == 'dnsbl_add') {
-						select_whitelist('dns_reply', dnsbl_customlist);
-					} else {
-						add_description(descr_type);
-					}
+					add();
 				};
 
 			if (blocktype != 'TLD') {
 				msg = 'Do you wish to Wildcard ' + button_text + ' [ .' + arr[2] + ' ] or only ' + button_text + ' [ ' + arr[2] + ' ]?';
 				buttons['2. ' + button_text] = function() {
 							$(this).dialog('close');
-							if (DNSBLWT_Type == 'dnsbl_add') {
-								select_whitelist('dns_reply', dnsbl_customlist);
-							} else {
-								add_description(descr_type);
-							}
+							add();
 						};
 			}
 			else {
@@ -5271,7 +5081,7 @@ events.push(function() {
 				buttons['2. Exclude'] = function() {
 							$('#dnsbl_exclude').val('true');
 							$(this).dialog('close');
-							add_description(descr_type);
+							add_description('dnsbl');
 						};
 			}
 			buttons['Cancel'] = function() { $(this).dialog('close'); };
@@ -5301,37 +5111,32 @@ events.push(function() {
 			$('#table').val(arr[3]);
 
 			var permit_list = arr.splice(4);
-			if (permit_list) {
 
-				$('<div></Div>').appendTo('body')
-				.html('<div><h6>Do you want to Exempt the IP or Add it to a Permit Whitelist Alias?</h6></div>')
-				.dialog({
-					modal: true,
-					autoOpen: true,
-					resizable: false,
-					closeOnEscape: true,
-					width: 'auto',
-					title: 'Whitelist Description:',
-					position: { my: 'top', at: 'top' },
-					buttons: {
-						'1) Exempt': function () {
-								$(this).dialog('close');
-								ip_exempt_list();
-						},
-						'2) Whitelist': function () {
-								$(this).dialog('close');
-								select_whitelist('ip', permit_list);
-						},
-						'Cancel': function (event, ui) {
+			$('<div></Div>').appendTo('body')
+			.html('<div><h6>Do you want to Exempt the IP or Add it to a Permit Whitelist Alias?</h6></div>')
+			.dialog({
+				modal: true,
+				autoOpen: true,
+				resizable: false,
+				closeOnEscape: true,
+				width: 'auto',
+				title: 'Whitelist Description:',
+				position: { my: 'top', at: 'top' },
+				buttons: {
+					'1) Exempt': function () {
 							$(this).dialog('close');
-						}
+							select_source('exempt', '#exempt_list', source_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4]);
+					},
+					'2) Whitelist': function () {
+							$(this).dialog('close');
+							select_whitelist('ip', permit_list);
+					},
+					'Cancel': function (event, ui) {
+						$(this).dialog('close');
 					}
-				}).css({'background-color': '#ffd700', 'color': '#000000'});
-				$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
-			}
-			else {
-				ip_exempt_list();
-			}
+				}
+			}).css({'background-color': '#ffd700', 'color': '#000000'});
+			$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 		}
 	});
 

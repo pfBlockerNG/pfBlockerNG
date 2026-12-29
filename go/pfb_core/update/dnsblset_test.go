@@ -60,7 +60,7 @@ func staged(t *testing.T, s DNSBLSet, name string, domains ...string) {
 
 func dnsblPolicy(extra map[string]any) map[string]any {
 	p := map[string]any{"enabled": true, "logging": "disabled_log", "groups": []any{},
-		"whitelist": []any{}, "top1m": false, "tldBlacklist": []any{}, "tldExclusions": []any{}, "safeSearch": false,
+		"top1m": false, "tldExclusions": []any{}, "safeSearch": false,
 		"safeSearchYoutube": "Disable", "safeSearchDoh": false, "safeSearchDohList": []any{}, "dnsblIpAction": "Disabled"}
 	maps.Copy(p, extra)
 	return p
@@ -202,8 +202,8 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 	}
 }
 
-// WHEN DNSBL is configured THEN the manifest's config, whitelist and TLD rows come from the settings: the built-in log flag is
-// the global mechanism's, the TLD lists ride only while dns.tldWildcard is on, and the unlock set is empty (a full build
+// WHEN DNSBL is configured THEN the manifest's config and TLD Exclusion rows come from the settings: the built-in log flag is
+// the global mechanism's, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
 // clears it, as today's writer does).
 func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 	t.Parallel()
@@ -215,8 +215,6 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 		t.Run(c.logging, func(t *testing.T) {
 			s := dnsblTree(t)
 			settings := dnsblSettings([]any{}, dnsblPolicy(map[string]any{"logging": c.logging,
-				"whitelist":     []any{map[string]any{"domain": ".w.example"}, map[string]any{"domain": "v.example"}},
-				"tldBlacklist":  []any{map[string]any{"tld": "zip"}},
 				"tldExclusions": []any{map[string]any{"domain": "ok.zip"}}}))
 			settings["dns"]["tldWildcard"] = c.wildcard
 			if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
@@ -224,12 +222,10 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 			}
 			m := manifest(t, s.Store)
 			want := map[string][]map[string]any{
-				"config":    {{"builtinLogFlag": c.flag, "top1mEnabled": false}},
-				"whitelist": {{"domain": ".w.example"}, {"domain": "v.example"}},
-				"member":    {{"resource": dnsbl.PSLID}},
+				"config": {{"builtinLogFlag": c.flag, "top1mEnabled": false}},
+				"member": {{"resource": dnsbl.PSLID}},
 			}
 			if c.wildcard {
-				want["tld_blacklist"] = []map[string]any{{"tld": "zip"}}
 				want["tld_exclusion"] = []map[string]any{{"domain": "ok.zip"}}
 			}
 			for _, r := range m["member"] {
@@ -607,8 +603,8 @@ func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
 		t.Fatalf("before: Unlocks = %v, want all six", got)
 	}
 
-	whitelist := []any{map[string]any{"domain": "w.example"}, map[string]any{"domain": ".wild.example"}, map[string]any{"domain": "apex.example"}}
-	after := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	whitelist := []string{"w.example", ".wild.example", "apex.example"}
+	after := permitting(t, s, dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil)), whitelist...)
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: after}); err != nil {
 		t.Fatal(err)
 	}
@@ -645,11 +641,8 @@ func TestABuildEndsAnUnlockOnlyWhenTheWhitelistAllowsAllItAllows(t *testing.T) {
 		t.Fatalf("SetUnlocks = %t, %v", ok, err)
 	}
 
-	var whitelist []any
-	for _, d := range []string{"www.bare.example", "upper.example", "www.apex.example", ".www.narrow.example", "exact.example"} {
-		whitelist = append(whitelist, map[string]any{"domain": d})
-	}
-	after := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	whitelist := []string{"www.bare.example", "upper.example", "www.apex.example", ".www.narrow.example", "exact.example"}
+	after := permitting(t, s, dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil)), whitelist...)
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: after}); err != nil {
 		t.Fatal(err)
 	}
@@ -704,8 +697,8 @@ func TestABuildKeepsTheTemporaryLockOfAWhitelistedDomainUntilItsExpiry(t *testin
 	t.Parallel()
 	s := dnsblTree(t)
 	staged(t, s, "Keep", "w.example")
-	whitelist := []any{map[string]any{"domain": "w.example"}}
-	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	whitelist := []string{"w.example"}
+	settings := permitting(t, s, dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil)), whitelist...)
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
@@ -743,8 +736,8 @@ func TestABuildKeepsAnUnlockBelowATemporaryLockThatTheWhitelistCovers(t *testing
 	t.Parallel()
 	s := dnsblTree(t)
 	staged(t, s, "Keep", "p.example")
-	whitelist := []any{map[string]any{"domain": ".p.example"}}
-	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	whitelist := []string{".p.example"}
+	settings := permitting(t, s, dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil)), whitelist...)
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}

@@ -73,8 +73,8 @@ final class DnsblPslPolicyUiTest extends TestCase
 			// User-defined lists are never affected by this feed-only policy.
 			'Custom Source',
 			'never affected',
-			// Intentional whole-suffix blocking belongs in TLD Blacklist (dotted entries).
-			'TLD Blacklist',
+			// Intentional whole-suffix blocking belongs in a Custom Source of the type TLDs (dotted entries).
+			'of the type <strong>TLDs</strong>',
 			'dotted entries',
 			// PRIVATE-select-specific: PSL PRIVATE means shared domains, not private DNS.
 			'github.io',

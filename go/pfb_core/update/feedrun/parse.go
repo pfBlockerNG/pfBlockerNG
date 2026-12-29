@@ -172,7 +172,11 @@ func (s *Stage) ipConfig(l *feedset.List) feedparse.IPConfig {
 }
 
 func (s *Stage) dnsblConfig(l *feedset.List) feedparse.DNSBLConfig {
-	return feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, ReservedFilter: s.ReservedFilter, ICANN: s.ICANN}
+	cfg := feedparse.DNSBLConfig{DNSBLIP: s.DNSBLIP, ParseMode: s.ParseMode, Custom: l.Origin == feedset.Typed, ReservedFilter: s.ReservedFilter, ICANN: s.ICANN}
+	if cfg.Custom { // as its save reads it: customsource.Read
+		cfg.ICANN = feedparse.AnyTLD
+	}
+	return cfg
 }
 
 func (r *run) parseIP(content io.Reader, path string, droppedNUL bool, post feedparse.PostScript) Result {

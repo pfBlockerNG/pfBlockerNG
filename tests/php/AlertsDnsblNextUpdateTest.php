@@ -21,7 +21,7 @@ final class AlertsDnsblNextUpdateTest extends TestCase
 	public function testTheWhitelistPromptsSayTheNextUpdateRemovesTheDomain(): void
 	{
 		$this->assertSame(0, substr_count(self::$source, 'This will immediately remove the blocked Domain'), 'a whitelist add waits for the next Update');
-		$this->assertSame(3, substr_count(self::$source, 'The next Update removes the blocked Domain'), 'each Whitelist prompt says when it acts');
+		$this->assertSame(2, substr_count(self::$source, 'The next Update removes the blocked Domain'), 'each Whitelist prompt says when it acts');
 	}
 
 	public function testADnsblRemovalTakesTheSavePathInItsOwnBranch(): void

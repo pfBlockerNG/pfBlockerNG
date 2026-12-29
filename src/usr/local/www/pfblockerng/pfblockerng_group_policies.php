@@ -156,8 +156,8 @@ if ($act === '') {
 	print_info_box('<p>A Group Policy adds rules for the clients of its User Groups to those of the DNSBL settings.</p>'
 		. '<ul>'
 		. '<li>The strongest rule for a domain decides, whichever policy has it:<ol>'
-		. '<li>What you permit or block yourself: the domains and regular expressions of a policy, <strong>Custom Sources</strong>, the <strong>DNSBL Whitelist</strong> and the <strong>Regex List</strong>.</li>'
-		. '<li>What your settings block: <strong>TLD Blacklist</strong>, <strong>TLD Allow</strong> and <strong>IDN Blocking</strong>.</li>'
+		. '<li>What you permit or block yourself: the domains and regular expressions of a policy, and <strong>Custom Sources</strong>.</li>'
+		. '<li>What your settings block: <strong>TLD Allow</strong> and <strong>IDN Blocking</strong>.</li>'
 		. '<li>Feeds and <strong>TOP1M</strong>.</li>'
 		. '</ol></li>'
 		. '<li>Between rules of the same strength, the first policy of the client decides.</li>'
@@ -266,7 +266,7 @@ $section->addInput($feature('tldWildcard'))
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');
 $section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list. Names under shared-hosting suffixes such as <code>github.io</code> are allowed as Baseline allows them, by <strong>Allow Shared-Hosting Suffixes (PSL PRIVATE)</strong> on the DNSBL page.');
 $section->addInput($lines('tldAllowList'))->setHelp('One TLD per line, for example <code>com</code>.');
-$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, and no feed of a later policy or of Baseline, blocks them. What you block yourself, and what <strong>' . $label('tldAllow') . '</strong>, <strong>' . $label('idnMode') . '</strong> or the <strong>TLD Blacklist</strong> blocks, stays blocked in every policy.');
+$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, and no feed of a later policy or of Baseline, blocks them. What you block yourself, and what <strong>' . $label('tldAllow') . '</strong> or <strong>' . $label('idnMode') . '</strong> blocks, stays blocked in every policy.');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
 $section->addInput($lines('top1mInclusions'))->setHelp('One TLD per line. Only domains of these TLDs are permitted.');
 $section->addInput($feature('idnMode'))->setHelp('Block internationalized domain names.');

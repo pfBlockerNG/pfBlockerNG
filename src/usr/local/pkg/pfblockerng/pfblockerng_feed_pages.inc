@@ -988,11 +988,11 @@ function pfb_failed_item_link(string $item): ?array {
 	return NULL;
 }
 
-/** @return array<int, array<string, mixed>> the Custom Sources that the group at $row has on, for DNSBL to block domains with, by their place among the feeds */
-function pfb_custom_sources_of(string $gtype, int $row): array {
+/** @return array<int, array<string, mixed>> the Custom Sources that the group at $row has on, for DNSBL those of domains with the action $use, by their place among the feeds */
+function pfb_custom_sources_of(string $gtype, int $row, string $use = 'Deny'): array {
 	$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[$row] ?? NULL;
 	$on = array_column(array_filter(is_array($group) && is_array($group['item'] ?? NULL) ? $group['item'] : [], static fn(mixed $i): bool => is_array($i)
-		&& ($i['kind'] ?? '') === 'feed' && ($i['state'] ?? '') !== 'Disabled' && ($gtype !== 'dnsbl' || ($i['action'] ?? '') !== 'Permit')), 'feed');
+		&& ($i['kind'] ?? '') === 'feed' && ($i['state'] ?? '') !== 'Disabled' && ($gtype !== 'dnsbl' || (($i['action'] ?? '') === 'Permit') === ($use === 'Permit'))), 'feed');
 	return array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && isset($f['text'])
 		&& !in_array($f['content'] ?? '', PFB_FEED_CONTENTS, TRUE) && in_array($f['id'] ?? '', $on, TRUE));
 }
@@ -1009,22 +1009,36 @@ function pfb_custom_source_lists(string $gtype): array {
 }
 
 /**
- * What the Alerts page can add an entry to: each group of an IP $gtype with an action of the kind $use, or each DNSBL group that is on. `options` has
+ * What the Alerts page can add an entry to: each group of an IP $gtype with an action of the kind $use, or each DNSBL group that Baseline uses, with its
+ * sources for $use: to Permit, one that has any or that is the user's own; to Deny, one that does not only allow. `options` has
  * `<list>:<source>` for each source of a group and `<list>:+` for a new one, `data` each line of the group's sources by the entry as the logs have it.
  *
  * @return array<string, array<mixed>> array{group: int, sources: array<string, string>, data: array<string, string>} by the list's name, and options
  */
-function pfb_custom_sources(string $gtype, string $use = 'Permit'): array {
+function pfb_custom_sources(string $gtype, ?string $use = NULL): array {
+	$use ??= $gtype === 'dnsbl' ? 'Deny' : 'Permit';
 	$lists = $options = [];
-	foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $row => $group) {
+	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
+	foreach ($gtype === 'dnsbl' ? array_intersect_key($groups, pfb_whitelist_groups()) : $groups as $row => $group) {
 		$action = is_array($group) ? $group['action'] ?? NULL : NULL;
 		if (!pfb_group_action_valid($action, $gtype) || $action !== 'unbound' && !str_contains($action, $use)) {
 			continue;
 		}
 		$list = $use === 'Exempt' ? "Exempt_{$group['aliasname']}" : ($gtype === 'dnsbl' ? "DNSBL_{$group['aliasname']}" : "pfB_{$group['aliasname']}_" . substr($gtype, 2));
-		$sources = pfb_custom_sources_of($gtype, $row);
+		$sources = pfb_custom_sources_of($gtype, $row, $use);
+		if ($gtype === 'dnsbl' && $sources === []) {
+			$items = array_filter(is_array($group['item'] ?? NULL) ? $group['item'] : [], 'is_array');
+			$allows = $items !== [] && array_filter($items, static fn(array $i): bool => ($i['action'] ?? '') !== 'Permit') === [];
+			if ($use === 'Permit' ? !$allows || preg_match('/^' . pfb_own_list_name($gtype, $use) . '(_\d+)?$/D', $group['aliasname']) !== 1 : $allows) {
+				continue;
+			}
+		}
 		$data = [];
 		foreach ($sources as $source) {
+			if ($gtype === 'dnsbl') {
+				$data += pfb_custom_source_domains($source['text']);
+				continue;
+			}
 			foreach (pfb_text_area_decode($source['text'], TRUE, TRUE, TRUE) as $line) {	// issue #1782: a name in its ASCII form, as the logs have it
 				$data[trim($line[0])] ??= trim(implode(' ', $line)) . "\r\n";
 			}
@@ -1060,13 +1074,18 @@ function pfb_custom_source_notes(string $gtype, array $lists): array {
 	return $notes;
 }
 
+/** The user's own list of $gtype for $use, Exempt, or Permit or Deny for DNSBL: the name of its Custom Source and of the group that has it. */
+function pfb_own_list_name(string $gtype, string $use): string {
+	return array_key_first(array_filter(PFB_USER_LISTS + PFB_USER_BLOCKS, static fn(array $list): bool => $list['gtype'] === $gtype && $list['use'] === $use && !isset($list['content'])));
+}
+
 /**
- * The Exempt groups of $gtype, as pfb_custom_sources() has them (issue #6162). `options` is what the page asks about: nothing when one Custom
- * Source fits, which is then the user's own list, PFB_EXEMPT_NAMES. One that is missing is an option too. `default` is the group of that list.
+ * The groups of $gtype for $use, as pfb_custom_sources() has them (issue #6162). `options` is what the page asks about: nothing when one Custom
+ * Source fits, which is then the user's own list. One that is missing is an option too. `default` is the group of that list.
  */
-function pfb_exempt_lists(string $gtype): array {
-	$lists = pfb_custom_sources($gtype, 'Exempt');
-	$name = 'Exempt_' . PFB_EXEMPT_NAMES[$gtype];
+function pfb_own_lists(string $gtype, string $use): array {
+	$lists = pfb_custom_sources($gtype, $use);
+	$name = ($gtype === 'dnsbl' ? 'DNSBL_' : 'Exempt_') . pfb_own_list_name($gtype, $use);
 	$default = array_values(preg_grep("/^{$name}(_\d+)?$/D", array_keys($lists)))[0] ?? '';
 	$sources = count(array_merge(...array_values(array_column($lists, 'sources'))));
 	if ($default === '') {
@@ -1079,28 +1098,116 @@ function pfb_exempt_lists(string $gtype): array {
 }
 
 /**
- * Add $line to the Custom Source that $option names, an option of pfb_exempt_lists(), or '' for the user's own list, which is made when it is
+ * Add $line to the Custom Source that $option names, an option of pfb_own_lists(), or '' for the user's own list, which is made when it is
  * missing. The caller writes the configuration.
  *
- * @return string the source's name, or '' when there is no such source, or several without an option
+ * @return string the source's name, or '' when there is no such source, or several without an option, or when that takes no domain of $line
  */
-function pfb_exempt_add(string $gtype, string $option, string $line): string {
-	$lists = pfb_exempt_lists($gtype);
-	$new = 'Exempt_' . PFB_EXEMPT_NAMES[$gtype];
+function pfb_own_list_add(string $gtype, string $use, string $option, string $line, array &$refused = []): string {
+	$lists = pfb_own_lists($gtype, $use);
+	$name = pfb_own_list_name($gtype, $use);
+	$new = ($gtype === 'dnsbl' ? 'DNSBL_' : 'Exempt_') . $name;
 	if ($option === "{$new}:+" && !isset($lists[$new])) {	// from a page that was open before the list was made
 		$option = '';
 	}
 	[$list, $source] = $option === '' ? [$lists['default'], ''] : pfb_custom_source_posted($option);
 	if (isset($lists[$list]['group'])) {
-		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line);
+		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line, $use, $refused);
 	}
 	if ($option !== '') {
 		return '';
 	}
-	$made = pfb_exempt_made($line, TRUE, $gtype, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), []);
+	$made = pfb_user_list_made("{$line}\r\n", TRUE, $name, pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1), [], FALSE);
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', $made['feeds']);
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', $made['groups']);
 	return $made['name'];
+}
+
+/** @return array<int, string> the DNSBL groups that Baseline uses, by their place: those that are on and not for policies only */
+function pfb_whitelist_groups(): array {
+	$groups = array_filter(pfb_shared_feeds_stored('feeds/dnsbl', 1), static fn(mixed $g): bool => is_array($g) && ($g['action'] ?? '') === 'unbound');
+	return array_diff(array_map(static fn(array $g): string => $g['aliasname'] ?? '', $groups), array_column(pfb_core_policy_clients_settings()['policyOnlyGroups'], 'group'));
+}
+
+/** The entry of a line of a Custom Source of domains, in lower case and as punycode: a rule `||<domain>^`, or `<domain>^`, as `.<domain>`, and the first behind an address without that. */
+function pfb_custom_source_domain(string $line): string {
+	$entry = preg_replace(['/(^|[ \t]+)#.*$/', '/^[\da-f.:]*[.:][\da-f.:]*[ \t]+([^ \t]+).*$/i', '/\.$/D', '/^(?:\|\|)?([^|^\/]+)\^$/D'], ['', '$1', '', '.$1'], trim(pfb_sanitize_text_area($line)));
+	return strtolower(ctype_print($entry) ? $entry : pfb_idn_to_ascii_wildcard($entry));
+}
+
+/** @return array<string, string> each line of the stored $text of a Custom Source of domains by its entry, pfb_custom_source_domain() */
+function pfb_custom_source_domains(string $text): array {
+	$data = [];
+	foreach (preg_split('/\r\n|\r|\n/', (string) base64_decode($text)) as $line) {	// \R also cuts at the byte 0x85, a part of letters such as ą
+		$entry = pfb_custom_source_domain($line);
+		if ($entry !== '') {
+			$data[$entry] ??= trim($line) . "\r\n";
+		}
+	}
+	return $data;
+}
+
+/** @return array<string, string> what the user's Custom Sources on Permit allow in Baseline, as pfb_custom_source_domains() has it */
+function pfb_whitelisted(): array {
+	$data = [];
+	foreach (array_keys(pfb_whitelist_groups()) as $row) {
+		foreach (pfb_custom_sources_of('dnsbl', $row, 'Permit') as $source) {
+			$data += pfb_custom_source_domains($source['text']);
+		}
+	}
+	return $data;
+}
+
+/** The entry of $data (pfb_whitelisted()) that allows $domain: its own, which stands for its `www.` too, or, with $above, the nearest `.<domain>`; '' for none. */
+function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): string {
+	$name = pfb_alerts_whitelist_name(strtolower($domain));
+	foreach ([$name, "www.{$name}"] as $entry) {
+		if (isset($data[$entry])) {
+			return $entry;
+		}
+	}
+	for ($from = ".{$name}"; $above && $from !== FALSE; $from = strpos($from, '.', 1) === FALSE ? FALSE : substr($from, strpos($from, '.', 1))) {
+		if (isset($data[$from])) {
+			return $from;
+		}
+	}
+	return '';
+}
+
+/**
+ * Take $domain, which can be the entry `.<domain>`, with its `www.`, and with $below what is below it too, out of every Custom Source that allows it, and the CNAME targets that "+" added for it.
+ * The caller writes the configuration.
+ *
+ * @return list<string> the sources that had one, as pfb_custom_source_remove() has them
+ */
+function pfb_whitelist_remove(string $domain, bool $below): array {
+	$name = str_starts_with($domain, '.') ? strtolower(substr($domain, 1)) : pfb_alerts_whitelist_name(strtolower($domain));
+	$entries = [$name, "www.{$name}", ...($below ? [".{$name}", '.' . strtolower(ltrim($domain, '.'))] : [])];
+	$changed = [];
+	if (array_intersect_key(pfb_whitelisted(), array_flip($entries)) === []) {	// the CNAME targets stay with an entry that stays
+		return $changed;
+	}
+	foreach (array_keys(pfb_whitelist_groups()) as $row) {
+		$changed = [...$changed, ...pfb_custom_source_remove('dnsbl', $row, $entries, 'Permit')];
+	}
+	return array_values(array_unique($changed));
+}
+
+/** What the page adds when a Custom Source on Permit still allows $domain, as stored now, which can be the entry `.<domain>`; '' when none does. */
+function pfb_whitelist_still(string $domain): string {
+	$name = strtolower(ltrim($domain, '.'));
+	$entry = pfb_whitelist_entry($name, pfb_whitelisted());
+	return $entry === '' ? '' : " [ {$name} ] is still allowed: a Custom Source on Permit has [ {$entry} ].";
+}
+
+/** Whether the DNSBL feed $name blocks what is below a domain by itself, whatever Wildcard Blocking says: a Custom Source. */
+function pfb_feed_blocks_below(string $name): bool {
+	foreach (pfb_shared_feeds_stored('feeds/dnsbl', 0) as $feed) {
+		if (is_array($feed) && ($feed['name'] ?? '') === $name) {
+			return isset($feed['text']);
+		}
+	}
+	return FALSE;
 }
 
 /** The number of entries in the Custom Sources of the Exempt groups that are on, for the widget. */
@@ -1112,7 +1219,7 @@ function pfb_exempt_count(): int {
 	return $count;
 }
 
-/** The most specific entry of $lists (pfb_exempt_lists()) that has $ip. @return ?array{string, string} the entry and its line, or NULL */
+/** The most specific entry of $lists (pfb_own_lists()) that has $ip. @return ?array{string, string} the entry and its line, or NULL */
 function pfb_exempt_entry(string $ip, array $lists): ?array {
 	$lines = array_map(rtrim(...), array_merge(...array_values(array_map(static fn(array $data): array => array_values($data), array_column($lists, 'data')))));
 	$line = pfb_ip_covering_entry($ip, $lines);
@@ -1126,23 +1233,25 @@ function pfb_custom_source_posted(mixed $option): array {
 
 /**
  * Add $line to the Custom Source $source of the group at $row, which needs no name when it is the only one. `+`, or a group without one, makes a new one.
- * `.<domain>`, with its subdomains, goes into a list of Adblock rules as `<domain>^`: that has no leading dot.
+ * `.<domain>`, with its subdomains, goes into a list of Adblock rules as `||<domain>^`: that has no leading dot, and Core takes `<domain>^` only for some names.
  * The caller writes the configuration.
  *
- * @return string the source's name, or '' when the group has several and $source names none of them
+ * @param array<string, string> $refused why, by the name: those of $line that such a list does not take, as Core refuses the next save of its text. A CNAME target
+ *   is left out, and the domain itself stops it all.
+ * @return string the source's name, or '' when the group has several and $source names none of them, or does not take the domain
  */
-function pfb_custom_source_add(string $gtype, int $row, string $source, string $line): string {
+function pfb_custom_source_add(string $gtype, int $row, string $source, string $line, string $use = 'Deny', array &$refused = []): string {
 	$feeds = 'installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config';
 	$group = 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . "/config/{$row}";
 	$items = config_get_path("{$group}/item");
 	$items = is_array($items) ? $items : [];
 	$names = [...array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name'), ...array_column($items, 'name')];
-	$sources = array_map(static fn(array $f): string => $f['name'], pfb_custom_sources_of($gtype, $row));
+	$sources = array_map(static fn(array $f): string => $f['name'], pfb_custom_sources_of($gtype, $row, $use));
 	if ($sources === [] || $source === '+') {
 		$new = ['id' => pfb_feed_id_new(), 'name' => pfb_feed_free_name(substr(config_get_path("{$group}/aliasname"), 0, PFB_FEED_NAME_MAX - 7) . '_custom', $names),
 			'text' => base64_encode("{$line}\r\n"), 'state' => 'Enabled', 'cron' => 'Weekly'];
 		config_set_path($feeds, [...pfb_shared_feeds_stored("feeds/{$gtype}", 0), $new]);
-		config_set_path("{$group}/item", [...$items, ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $new['id']] + ($gtype === 'dnsbl' ? ['action' => 'Deny'] : [])]);
+		config_set_path("{$group}/item", [...$items, ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $new['id']] + ($gtype === 'dnsbl' ? ['action' => $use] : [])]);
 		return $new['name'];
 	}
 	$at = count($sources) === 1 && $source === '' ? array_key_first($sources) : array_search($source, $sources, TRUE);
@@ -1151,24 +1260,42 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
 	}
 	$text = rtrim((string) base64_decode(config_get_path("{$feeds}/{$at}/text", '')), "\r\n");
 	if ($gtype === 'dnsbl' && pfb_custom_text_is_adblock($text)) {
-		$line = preg_replace('/^\.(\S+)/', '$1^', $line);
+		$taken = [];
+		foreach (preg_split('/\r\n|\r|\n/', preg_replace('/^\.([^ \r\n]+)/', '||$1^', $line)) as $new) {
+			$name = strtok($new, ' ');
+			if (str_starts_with($name, '||') || preg_match('/_|(^|\.)-|-(\.|$)/D', $name) !== 1) {
+				$taken[] = $new;
+				continue;
+			}
+			$refused[$name] = "the Custom Source [ {$sources[$at]} ] is a list of Adblock rules, which does not take this name without its subdomains.";
+			if (!str_contains($new, ' # CNAME for (')) {
+				return '';
+			}
+		}
+		if ($taken === []) {
+			return $sources[$at];
+		}
+		$line = implode("\r\n", $taken);
 	}
 	config_set_path("{$feeds}/{$at}/text", base64_encode(($text === '' ? '' : "{$text}\r\n") . "{$line}\r\n"));
 	return $sources[$at];
 }
 
 /**
- * Take the lines of $entries, as pfb_custom_sources() has them, out of every Custom Source of the group at $row. The caller writes the configuration.
+ * Take the lines of $entries, as pfb_custom_sources() has them, out of every Custom Source of the group at $row. One of DNSBL to Permit also loses the
+ * CNAME targets that "+" added for the first of $entries. The caller writes the configuration.
  *
  * @param list<string> $entries
  * @return list<string> the sources that had one: the name of each, and which other groups it changes too
  */
-function pfb_custom_source_remove(string $gtype, int $row, array $entries): array {
+function pfb_custom_source_remove(string $gtype, int $row, array $entries, string $use = 'Deny'): array {
 	$changed = [];
+	$target = '/^[ \t]*[^ \t#]+[ \t]+#[ \t]*CNAME for \(' . preg_quote($entries[0], '/') . '\)/i';	// the former page stored it in lower case
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
-	foreach (pfb_custom_sources_of($gtype, $row) as $at => $source) {
+	foreach (pfb_custom_sources_of($gtype, $row, $use) as $at => $source) {
 		$lines = preg_split('/(?<=\n)/', (string) base64_decode($source['text']));
-		$kept = array_filter($lines, static fn(string $l): bool => !in_array(trim(pfb_text_area_decode(base64_encode($l), TRUE, TRUE, TRUE)[0][0] ?? ''), $entries, TRUE));
+		$kept = array_filter($lines, static fn(string $l): bool => !in_array($gtype === 'dnsbl' ? pfb_custom_source_domain($l) : trim(pfb_text_area_decode(base64_encode($l), TRUE, TRUE, TRUE)[0][0] ?? ''), $entries, TRUE)
+			&& ($use !== 'Permit' || preg_match($target, $l) !== 1));
 		if ($kept !== $lines) {
 			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . "/config/{$at}/text", base64_encode(implode('', $kept)));
 			$others = array_column(array_diff_key(pfb_feed_uses($source['id'], $groups), [$row => 0]), 'name');

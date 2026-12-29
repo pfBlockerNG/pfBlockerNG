@@ -1,8 +1,8 @@
 """Tier-A ``ui_render`` coverage for the Alerts page's DNSBL settings edits (issue #4706, owner 2026-12-17).
 
-An Alerts action that adds a domain to, or removes one from, the DNSBL Whitelist, the TLD Exclusion or a DNSBL group's
-Custom Source does what saving that field on its own page does: it stores the change, marks it pending and tells Core,
-and the next Update applies it. None of those fields is a DNSBL build setting, so no save of them starts an Update.
+An Alerts action that adds a domain to, or removes one from, a DNSBL group's Custom Source or the TLD Exclusion does
+what saving that field on its own page does: it stores the change, marks it pending and tells Core, and the next
+Update applies it. None of those fields is a DNSBL build setting, so no save of them starts an Update.
 
 * The page message says the change takes effect at the next Update, and no Update starts.
 * A whitelist add leaves the domain's temporary unlock held until that Update, whose DNSBL build ends the unlock the
@@ -22,7 +22,6 @@ from .. import helpers
 from ..test_smoke_core_api import await_core_up
 from .test_alerts import (
     CFG_TLD_WILDCARD_EXCLUSION,
-    CFG_WHITELIST,
     NEXT_UPDATE,
     PENDING_MARKER,
     _build_a_dnsbl_manifest,
@@ -156,7 +155,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiunlockkept")
-    original = helpers.config_get_state(vm, CFG_WHITELIST)
+    original = helpers.whitelist_lines(vm)
     try:
         await_core_up(vm)
         _wait_no_update_running(webui)
@@ -166,7 +165,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
 
         html = _add(webui, domain, exclude=False)
 
-        assert domain in _list_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
+        assert domain in helpers.whitelist_entries(vm), "the whitelist entry must be written"
         _assert_stored_for_the_next_update(vm, html, before, "a whitelist add")
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, f"the page must leave the unlock to the next Update\n  Core holds: {held!r}"
@@ -176,7 +175,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
         after = helpers.dnsbl_unlocks(vm)
         assert domain not in after, f"the next Update must end the unlock with the entry\n  Core holds: {after!r}"
     finally:
-        helpers.config_restore_state(vm, CFG_WHITELIST, original)
+        helpers.set_whitelist(vm, original)
         helpers.apply_update(vm)
 
 
@@ -185,18 +184,18 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
 ) -> None:
     """Scenario: deleting the whitelist entry of a temporarily unlocked domain (issue #1508, owner 2026-12-14).
 
-    Given: the domain is in the DNSBL whitelist, an Update has applied it, and Core then holds a temporary unlock of it.
+    Given: the domain is in User_DNSBL_Whitelist, an Update has applied it, and Core then holds its temporary unlock.
     When: the Alerts page deletes the whitelist entry, and the next Update runs.
     Then: the delete waited for that Update, and Core still holds the unlock: it runs to its expiry.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiwldelkept")
-    original = helpers.config_get_state(vm, CFG_WHITELIST)
+    original = helpers.whitelist_lines(vm)
     try:
         await_core_up(vm)
         _wait_no_update_running(webui)
         _add(webui, domain, exclude=False)
-        assert domain in _list_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
+        assert domain in helpers.whitelist_entries(vm), "the whitelist entry must be written"
         _wait_no_update_running(webui)
         helpers.apply_update(vm)  # its build ends any unlock the entry covers; the unlock below comes after it
         helpers.set_dnsbl_unlocks(vm, {**unlockable, domain: "DNSBL"})
@@ -206,7 +205,7 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
 
         html = _delete(webui, "delete_domain", domain)
 
-        assert domain not in _list_entries(vm, CFG_WHITELIST), "the whitelist entry must be deleted"
+        assert domain not in helpers.whitelist_entries(vm), "the whitelist entry must be deleted"
         _assert_stored_for_the_next_update(vm, html, before, "a whitelist delete")
         helpers.apply_update(vm)
         held = helpers.dnsbl_unlocks(vm)
@@ -215,5 +214,5 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
         )
     finally:
         _wait_no_update_running(webui)
-        helpers.config_restore_state(vm, CFG_WHITELIST, original)
+        helpers.set_whitelist(vm, original)
         helpers.apply_update(vm)

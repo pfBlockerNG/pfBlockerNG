@@ -106,8 +106,8 @@ name of a setting, and by its parent's name too where its own says too little (`
   proxies, feeds and category providers, every `value` of a credential set
   (`pfblockerngcredentials`), and every `value` of a feed's request header. The names of the
   sets, of their values and of the headers stay.
-- **Encoded text**: a setting stored as base64 (custom lists, suppression lists, the
-  whitelist, the regex list, `pfb_client_policies`) is decoded, treated line by line or as
+- **Encoded text**: a setting stored as base64 (Custom Sources, the no-AAAA and
+  TLD Exclusion lists, `pfb_client_policies`) is decoded, treated line by line or as
   JSON, and written as readable text. One that cannot be decoded is `REDACTED`.
 - **URLs**: an address that the feeds catalog holds stays as it is: it has a field's name where
   a key goes. In any other, userinfo becomes `REDACTED@`, the entire query string `?REDACTED`,

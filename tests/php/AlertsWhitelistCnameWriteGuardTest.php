@@ -86,6 +86,9 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		if ($includePrivate !== NULL) {
 			PfbConfig::write('dnsbl/pfb_psl_include_private', $includePrivate);
 		}
+		if ($stored !== []) {
+			pfb_own_list_add('dnsbl', 'Permit', '', implode("\r\n", $stored));
+		}
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 
 		$data = [];
@@ -97,7 +100,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		[$message, $changed] = $function($domain, $wildcard, $clists);
 		$written = $GLOBALS['pfb_test_write_config_calls'] === []
 			? implode("\r\n", $stored)
-			: base64_decode((string) PfbConfig::read('dnsbl/whitelist'));
+			: base64_decode(array_column(pfb_shared_feeds_stored('feeds/dnsbl', 0), 'text', 'name')['User_DNSBL_Whitelist'] ?? '');
 		return [
 			'message' => $message,
 			'stored'  => array_values(array_filter(preg_split('/\r?\n/', $written), static fn (string $line): bool => $line !== '')),
@@ -144,7 +147,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 
 		$this->assertSame(1, $run['writes']);
 		$this->assertSame(['edge.example.net', '.cdn.example.org', 'y.example.com', 'www.y.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ y.example.com ]', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ y.example.com ]', $run['message']);
 		$this->assertStringContainsString('Already whitelisted: [ edge.example.net | cdn.example.org ]', $run['message']);
 	}
 
@@ -175,7 +178,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 
 		$this->assertSame(1, $run['writes']);
 		$this->assertSame(['.w.example.com', 'edge.example.net # CNAME for (w.example.com)'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ .w.example.com | edge.example.net ]', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ .w.example.com | edge.example.net ]', $run['message']);
 		$this->assertStringNotContainsString('Already whitelisted', $run['message']);
 	}
 
@@ -190,7 +193,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 
 		$this->assertSame(1, $run['writes']);
 		$this->assertSame(['x.example.com', 'www.x.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ x.example.com ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ x.example.com ].', $run['message']);
 		$this->assertStringNotContainsString('Already whitelisted', $run['message']);
 	}
 
@@ -207,7 +210,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$this->assertSame(1, $run['writes']);
 		$this->assertSame(['v.example.com', 'www.v.example.com', 'edge.example.net # CNAME for (v.example.com)',
 			'cdn.example.org # CNAME for (v.example.com)'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ cdn.example.org ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ cdn.example.org ].', $run['message']);
 		$this->assertStringContainsString('Already whitelisted: [ v.example.com | edge.example.net ].', $run['message']);
 	}
 
@@ -224,7 +227,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$this->assertSame(['i.example.com', 'www.i.example.com', 'good.example.org # CNAME for (i.example.com)'], $run['stored']);
 		$this->assertStringContainsString('Not whitelisted, not a usable name: [ bad\\038x\\0611.example.net ].', $run['message']);
 		$this->assertStringNotContainsString('&', $run['message']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ i.example.com | good.example.org ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ i.example.com | good.example.org ].', $run['message']);
 	}
 
 	/**
@@ -237,7 +240,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$run = $this->whitelist('www.wx.example.com', TRUE, ['wx.example.com'], []);
 
 		$this->assertSame(['.wx.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ .wx.example.com ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ .wx.example.com ].', $run['message']);
 	}
 
 	/**
@@ -250,7 +253,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$run = $this->whitelist('wy.example.com', FALSE, ['www.wy.example.com'], []);
 
 		$this->assertSame(['wy.example.com', 'www.wy.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ wy.example.com ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ wy.example.com ].', $run['message']);
 	}
 
 	/** @return array<string, array{bool, string}> */
@@ -277,7 +280,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$domain = $wildcard ? ['.p.example.com'] : ['p.example.com', 'www.p.example.com'];
 		$this->assertSame([...$domain, 'edge.example.net # CNAME for (p.example.com)'], $run['stored']);
 		$this->assertStringContainsString("Not whitelisted, a whole public suffix: [ {$suffix} ].", $run['message']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ ' . $domain[0] . ' | edge.example.net ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ ' . $domain[0] . ' | edge.example.net ].', $run['message']);
 	}
 
 	/** @return array<string, array{string}> */
@@ -301,7 +304,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$run = $this->whitelist($posted, FALSE, ['x.example.com'], []);
 
 		$this->assertSame(['x.example.com', 'www.x.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ x.example.com ].', $run['message']);
+		$this->assertStringContainsString('Whitelisted: [ x.example.com ].', $run['message']);
 	}
 
 	/**
@@ -326,7 +329,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	{
 		$run = $this->whitelist('h.example.com', FALSE, ['new.example.net'], ['h.example.com', 'www.h.example.com']);
 
-		$this->assertSame(['pfBlockerNG: Added [ new.example.net ] to DNSBL Whitelist'], $run['history']);
+		$this->assertSame(['pfBlockerNG: Added [ new.example.net ] to the Custom Source [ User_DNSBL_Whitelist ]'], $run['history']);
 	}
 
 	/**

@@ -6,7 +6,7 @@
 //
 // A settings change applies what lives outside the snapshot (the decision cache's size, the client
 // metrics authority, the GeoIP reader) as a restart would, and, like a restart, keeps what control commands hold (Held).
-// A setting the build reads or records (Regex List, the PSL policies and private switches, TLD Wildcard, TLD Allow, IDN Blocking,
+// A setting the build reads or records (the PSL policies and private switches, TLD Wildcard, TLD Allow, IDN Blocking,
 // CNAME Validation, regexCap) takes effect only through the next Update's snapshot; the page that saves one marks it pending and
 // starts no Update (issues #4706, #4806, #4828). What the snapshot file leaves to the settings (noAAAA, the Group Policy bypass) is
 // composed from them at each settings change; Core hands them in as the last Update had them, so a saved one waits too (issue #6100).
@@ -87,7 +87,8 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
-	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set) || len(next.layers) > 0)
+	// rebuildAndSwap turns blocking on for the first rules, which is too late for their groups' epochs.
+	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set) || next.hasRules() || len(next.layers) > 0)
 	if len(next.layers) > 0 {
 		next.layers = make(map[string]*snapshot, len(o.base.layers))
 		for id, base := range o.base.layers {

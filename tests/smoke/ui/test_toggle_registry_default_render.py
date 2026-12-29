@@ -313,7 +313,6 @@ _SWEPT_DNSBL_TOGGLES = {
     "pfb_idn_escalate_suspicious": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_idn_escalate_suspicious",
     "pfb_regex_cap": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex_cap",
     "top1m_enable": "installedpackages/pfblockerngdnsblsettings/config/0/top1m_enable",
-    "pfb_regex": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex",
     "pfb_cname": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_cname",
     "tld_allow": "installedpackages/pfblockerngdnsblsettings/config/0/tld_allow",
     "pfb_noaaaa": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa",
@@ -431,7 +430,14 @@ def test_absent_aliaslog_renders_enabled(
 @pytest.mark.parametrize(
     ("path", "page", "title", "field", "stored", "expected"),
     [
-        (f"{_CFG_DNSBL}/whitelist", _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL", "whitelist", "MA==", "0"),
+        (
+            f"{_CFG_DNSBL}/pfb_noaaaa_list",
+            _DNSBL_SETTINGS_PAGE,
+            "Clients That Bypass DNSBL",
+            "pfb_noaaaa_list",
+            "MA==",
+            "0",
+        ),
         (
             "installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist",
             _GENERAL_SETTINGS_PAGE,

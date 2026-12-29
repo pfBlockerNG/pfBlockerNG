@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  * fields move to the gateway. Other pre-existing diagnostics remain outside this class.
  *
  * Extraction is anchored on the unique `$pconfig = array();` line through the trailing
- * `tld_wildcard_blacklist` assignment and runs as a function of the raw section mirror,
+ * `tld_wildcard_exclusion` assignment and runs as a function of the raw section mirror,
  * registered config state, and local-domain-derived default TLD list.
  */
 final class DnsblFreshPconfigTest extends TestCase
@@ -37,7 +37,7 @@ final class DnsblFreshPconfigTest extends TestCase
 		if (!function_exists('pfb_dnsbl_oracle_fresh_pconfig')) {
 			if (!preg_match(
 				'/\$pconfig\s*= array\(\);\n'
-				. '(.*?\n\s*\$pconfig\[\'tld_wildcard_blacklist\'\][^\n]*\n)/s',
+				. '(.*?\n\s*\$pconfig\[\'tld_wildcard_exclusion\'\][^\n]*\n)/s',
 				$src,
 				$m
 			)) {
@@ -132,12 +132,9 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_cctld'        => 'uk,de',
 			'tld_allow_itld'         => 'xn--p1ai',
 			'tld_allow_bgtld'        => 'app,dev',
-			'pfb_regex_list'         => base64_encode("foo\nbar"),
 			'pfb_noaaaa_list'        => base64_encode('example.com'),
-			'whitelist'              => base64_encode('192.0.2.0/24'),
 			'top1m_inclusion'        => 'com,net,org',
 			'tld_wildcard_exclusion' => base64_encode('example.test'),
-			'tld_wildcard_blacklist' => base64_encode('bad.example'),
 		];
 
 		[$pconfig, $diagnostics] = $this->runCapturingDiagnostics(
@@ -150,12 +147,9 @@ final class DnsblFreshPconfigTest extends TestCase
 		$this->assertSame(['uk', 'de'], $pconfig['tld_allow_cctld']);
 		$this->assertSame(['xn--p1ai'], $pconfig['tld_allow_itld']);
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);
-		$this->assertSame("foo\nbar", $pconfig['pfb_regex_list']);
 		$this->assertSame('example.com', $pconfig['pfb_noaaaa_list']);
-		$this->assertSame('192.0.2.0/24', $pconfig['whitelist']);
 		$this->assertSame(['com', 'net', 'org'], $pconfig['top1m_inclusion']);
 		$this->assertSame('example.test', $pconfig['tld_wildcard_exclusion']);
-		$this->assertSame('bad.example', $pconfig['tld_wildcard_blacklist']);
 	}
 
 	public function testListAndTextareaConsumersUseAuthoritativeGatewayValuesWithoutChangingFallbacks(): void
@@ -165,22 +159,17 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_cctld'        => 'mirror',
 			'tld_allow_itld'         => 'mirror',
 			'tld_allow_bgtld'        => 'mirror',
-			'pfb_regex_list'         => base64_encode('mirror'),
 			'pfb_noaaaa_list'        => base64_encode('mirror'),
-			'whitelist'              => base64_encode('mirror'),
 			'top1m_inclusion'        => 'mirror',
 			'tld_wildcard_exclusion' => base64_encode('mirror'),
-			'tld_wildcard_blacklist' => base64_encode('mirror'),
 		];
 		$stored = [
 			'tld_allow_gtld'         => '',
 			'tld_allow_cctld'        => 'uk,de',
 			'tld_allow_bgtld'        => 'app,dev',
-			'pfb_regex_list'         => base64_encode(" foo\nbar "),
 			'pfb_noaaaa_list'        => '%%%',
-			'whitelist'              => base64_encode(base64_encode('once')),
 			'top1m_inclusion'        => '',
-			'tld_wildcard_exclusion' => base64_encode("one\ntwo"),
+			'tld_wildcard_exclusion' => base64_encode(base64_encode('once')),
 		];
 		$default_tlds = ['arpa', 'corp', 'com', 'net'];
 
@@ -192,13 +181,10 @@ final class DnsblFreshPconfigTest extends TestCase
 		$this->assertSame(['uk', 'de'], $pconfig['tld_allow_cctld']);
 		$this->assertSame([], $pconfig['tld_allow_itld'], 'a missing CSV field remains an empty list');
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);
-		$this->assertSame(" foo\nbar ", $pconfig['pfb_regex_list']);
 		$this->assertSame('', $pconfig['pfb_noaaaa_list'], 'malformed base64 keeps the current empty fallback');
-		$this->assertSame(base64_encode('once'), $pconfig['whitelist'],
-			'a gateway-backed textarea must be decoded exactly once');
 		$this->assertSame(['com', 'net', 'org', 'ca', 'co', 'io'], $pconfig['top1m_inclusion']);
-		$this->assertSame("one\ntwo", $pconfig['tld_wildcard_exclusion']);
-		$this->assertSame('', $pconfig['tld_wildcard_blacklist'], 'a missing textarea remains empty');
+		$this->assertSame(base64_encode('once'), $pconfig['tld_wildcard_exclusion'],
+			'a gateway-backed textarea must be decoded exactly once');
 	}
 
 	/**

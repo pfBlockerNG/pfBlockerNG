@@ -146,15 +146,12 @@ foreach (array_unique($posted[1]) as $key) {
 	$_POST[$key] = '';
 }
 $_POST['pfb_dnsbl'] = 'on';
-// The eight DNSBL policy fields, each different from the seeded section so a save that drops one shows on disk.
+// The DNSBL policy fields, each different from the seeded section so a save that drops one shows on disk.
 $_POST['global_log'] = 'nxdomain';
 $_POST['global_log_mode'] = 'override';
-$_POST['pfb_regex'] = 'on';
-$_POST['pfb_regex_list'] = 'a.*';
 $_POST['pfb_idn'] = 'confusable';
 $_POST['tld_allow'] = 'on';
 $_POST['tld_wildcard'] = 'on';
-$_POST['tld_wildcard_blacklist'] = 'zip';
 $_POST['pfb_py_cache_max'] = '7777';	// the unrelated field this save changes
 $_POST['top1m_count'] = '1000';
 $_POST['pfb_zta_mode'] = 'off';

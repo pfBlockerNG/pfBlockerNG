@@ -77,8 +77,6 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 			`"groups":[{"name":"g","action":"Exempt","entries":[{"ref":"11111111-1111-4111-8111-111111111111"}]}]}}`,
 			"feeds/ipv6.feeds[0].text", "typed_exempt_size", `{"line":1,"max":128,"min":32,"value":"2a00::/31"}`,
 			`line 1 is outside the size that an Exempt group takes, a prefix length from 32 to 128: "2a00::/31"`},
-		{"", `{"policy/dnsbl":{"whitelist":[{"domain":"a..b"}]}}`, "policy/dnsbl.whitelist[0].domain", "invalid_domain", "",
-			"must be a domain: labels of at most 63 characters joined by dots, none empty"},
 		{"", `{"hooks":{"rows":[{"id":"0","when":"pre","script":"hook_post_a.sh"}]}}`, "hooks.rows[0].script", "hook_script_name", "",
 			"must be named for the row's fire point: hook_<when>_"},
 		{"", `{"feeds/geoip":{"groups":[]}}`, "feeds/geoip.groups", "continents_incomplete", `{"count":9}`,

@@ -538,7 +538,8 @@ final class FeedsConvertTest extends TestCase
 		$result = self::convert(['dnsbl' => [self::group('G', [], ['action' => 'unbound', 'custom' => base64_encode($text)])]],
 			['installedpackages/pfblockerngdnsblsettings/config/0' => $settings]);
 		$this->assertSame($after, self::text(self::feed($result, 'G_custom', 'dnsbl')));
-		$this->assertArrayNotHasKey('installedpackages/pfblockerngdnsblsettings/config/0', $result['sections'], 'the option stays as it is');
+		$option = static fn(array $of): array => array_diff_key($of, ['tld_wildcard_blacklist' => 0, 'tldblacklist' => 0]);	// a Custom Source from now on (issue #6162)
+		$this->assertSame($option($settings), $option($result['sections']['installedpackages/pfblockerngdnsblsettings/config/0'] ?? $settings), 'the option stays as it is');
 	}
 
 	/** 4.0's shell scripts for AWS are the catalog's Starlark ones under their former names (issue #4365). */

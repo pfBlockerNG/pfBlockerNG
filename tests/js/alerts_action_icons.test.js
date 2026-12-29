@@ -26,13 +26,15 @@ const PAGE_SCRIPT = SOURCE.slice(SOURCE.indexOf(OPEN) + OPEN.length, SOURCE.inde
 // The one value that PHP writes as an object: what stands beside a choice of Custom Source.
 const NOTES = /<\?=json_encode\(\(object\) \$pfb_source_notes,.*?\?>/;
 assert.match(PAGE_SCRIPT, NOTES);
-// The Exempt Custom Sources that the page asks about, by IP family: none for IPv4, two for IPv6.
-const EXEMPT = /<\?=json_encode\(\$pfb_exempt_choices,.*?\?>/;
-assert.match(PAGE_SCRIPT, EXEMPT);
-const SCRIPT = PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
-	.replace(EXEMPT, () => '{"4": [], "6": {"Mine:Typed": "(also changes Other)", "Mine:+": "(new Custom Source)"}}');
+// The Custom Sources that the page asks about: none for IPv4 and for a domain, two to Exempt an IPv6 address, and for a domain two of each when asked.
+const CHOICES = /<\?=json_encode\(\$pfb_source_choices,.*?\?>/;
+assert.match(PAGE_SCRIPT, CHOICES);
+const script = (domains) => PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
+	.replace(CHOICES, () => '{"4": [], "6": {"Mine:Typed": "(also changes Other)", "Mine:+": "(new Custom Source)"}, ' + (domains
+		? '"Permit": {"DNSBL_W:W": "", "DNSBL_W:+": "(new Custom Source)"}, "Deny": {"DNSBL_B:+": "(new Custom Source)", "DNSBL_G:G": "(also changes Other)"}}'
+		: '"Permit": [], "Deny": []}'));
 
-function loadPage() {
+function loadPage(domains = false) {
 	const vals = {};
 	const submits = [];
 	const dialogs = [];
@@ -75,7 +77,7 @@ function loadPage() {
 		prompt: () => '',
 		alert: (message) => notices.push(message),
 	});
-	vm.runInContext(SCRIPT, context);
+	vm.runInContext(script(domains), context);
 	ready.forEach((fn) => fn());
 
 	const newest = () => dialogs[dialogs.length - 1];
@@ -173,20 +175,6 @@ test('DNSBLWT add whitelists the whole name into the whole feed', () => {
 	assert.equal(sent['#table'], 'Feed|A');
 });
 
-test('DNSBLWT dnsbl_add offers each whole customlist and blocks the whole name', () => {
-	const page = loadPage();
-	page.click('DNSBLWT|dnsbl_add|a%7Cb.example|Group%7C1|Group2');
-	const chooser = page.press('2. Block');
-	assert.deepEqual(page.labels(chooser), ['0) Group|1', '1) Group2', 'Cancel']);
-	page.press('0) Group|1');
-	page.press('No');
-
-	const sent = onlySubmit(page);
-	assert.equal(sent['#dnsbl_add'], 'true');
-	assert.equal(sent['#domain'], 'a|b.example');
-	assert.equal(sent['#dnsbl_customlist'], 'Group|1');
-});
-
 test('a new Custom Source is a choice beside the ones that are there', () => {
 	const page = loadPage();
 	const chooser = page.click('PFBIPWHITE|192.0.2.1|pfB_Q|pfB_Q:+');
@@ -267,11 +255,9 @@ function dialogText(el) {
 
 for (const [kind, icon, shown] of [
 	['add', 'DNSBLWT|add|a<b>.example|FeedA', 'Do you wish to Wildcard Whitelist [ .a<b>.example ] or only Whitelist [ a<b>.example ]?'],
-	['tld', 'DNSBLWT|tld|a<b>.example|www.a<b>.example',
-		'Do you wish to Wildcard Whitelist [ .a<b>.example ] or only Whitelist [ a<b>.example ]?'],
 	['TLD-wildcard add', 'DNSBLWT|add|a<b>.example|FeedA|TLD',
 		'Do you wish to Wildcard Whitelist [ .a<b>.example ] or add it to the TLD Exclusion customlist?'],
-	['dnsbl_add', 'DNSBLWT|dnsbl_add|a<b>.example|GroupA', 'Do you wish to Wildcard Block [ .a<b>.example ] or only Block [ a<b>.example ]?'],
+	['dnsbl_add', 'DNSBLWT|dnsbl_add|a<b>.example', 'Do you wish to Wildcard Block [ .a<b>.example ] or only Block [ a<b>.example ]?'],
 ]) {
 	test('DNSBLWT ' + kind + ' dialog shows the logged name as text, never as markup', () => {
 		const page = loadPage();
@@ -303,7 +289,7 @@ test('a cancelled wildcard choice does not carry over to the next row', () => {
 
 test('a cancelled exclude choice does not carry over to the next row', () => {
 	const page = loadPage();
-	page.click('DNSBLWT|tld|a.example|FeedA|TLD');
+	page.click('DNSBLWT|add|a.example|FeedA|TLD');
 	page.press('2. Exclude');
 	page.press('Cancel');
 	assert.equal(page.submits.length, 0, 'the cancelled dialog submitted the form');
@@ -331,11 +317,61 @@ test('a wildcard choice still posts the wildcard whitelist', () => {
 
 test('an exclude choice still posts the TLD exclusion', () => {
 	const page = loadPage();
-	page.click('DNSBLWT|tld|a.example|FeedA|TLD');
+	page.click('DNSBLWT|add|a.example|FeedA|TLD');
 	page.press('2. Exclude');
 	page.press('No');
 
 	const sent = onlySubmit(page);
 	assert.equal(sent['#dnsbl_exclude'], 'true');
 	assert.notEqual(sent['#dnsbl_wildcard'], 'true');
+});
+
+test('DNSBLWT add and dnsbl_add ask for no Custom Source when one fits', () => {
+	for (const [icon, button, flag] of [['DNSBLWT|add|a.example|FeedA', '2. Whitelist', '#addwhitelistdom'], ['DNSBLWT|dnsbl_add|a.example', '2. Block', '#dnsbl_add']]) {
+		const page = loadPage();
+		page.click(icon);
+		page.press(button);
+		page.press('No');
+
+		const sent = onlySubmit(page);
+		assert.equal(sent[flag], 'true');
+		assert.equal(sent['#domain'], 'a.example');
+		assert.equal((sent['#dnsbl_permitlist'] ?? '') + (sent['#dnsbl_customlist'] ?? ''), '');
+	}
+});
+
+test('DNSBLWT add asks which Custom Source on Permit gets the domain when several fit', () => {
+	const page = loadPage(true);
+	page.click('DNSBLWT|add|a.example|FeedA');
+	const chooser = page.press('1. Wildcard Whitelist');
+	assert.deepEqual(page.labels(chooser), ['0) DNSBL_W:W', '1) DNSBL_W (new Custom Source)', 'Cancel']);
+	page.press('0) DNSBL_W:W');
+	page.press('Yes');
+
+	const sent = onlySubmit(page);
+	assert.equal(sent['#addwhitelistdom'], 'true');
+	assert.equal(sent['#dnsbl_permitlist'], 'DNSBL_W:W');
+	assert.equal(sent['#dnsbl_wildcard'], 'true');
+});
+
+test('DNSBLWT dnsbl_add asks which Custom Source blocks the domain when several fit', () => {
+	const page = loadPage(true);
+	page.click('DNSBLWT|dnsbl_add|a%7Cb.example');
+	const chooser = page.press('2. Block');
+	assert.deepEqual(page.labels(chooser), ['0) DNSBL_B (new Custom Source)', '1) DNSBL_G:G (also changes Other)', 'Cancel']);
+	page.press('0) DNSBL_B (new Custom Source)');
+	page.press('No');
+
+	const sent = onlySubmit(page);
+	assert.equal(sent['#dnsbl_add'], 'true');
+	assert.equal(sent['#domain'], 'a|b.example');
+	assert.equal(sent['#dnsbl_customlist'], 'DNSBL_B:+');
+});
+
+test('the TLD Exclusion choice asks for no Custom Source', () => {
+	const page = loadPage(true);
+	page.click('DNSBLWT|add|a.example|FeedA|TLD');
+	page.press('2. Exclude');
+	page.press('No');
+	assert.equal(onlySubmit(page)['#dnsbl_exclude'], 'true');
 });

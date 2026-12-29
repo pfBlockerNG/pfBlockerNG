@@ -3,7 +3,7 @@
 // sidecar, the SafeSearch table and the PSL authority. Publish writes the bodies first and dnsbl/manifest last; the
 // manifest names the generation and digest of each body it goes with.
 //
-//	dnsbl/manifest     JSON Lines: one config row; one whitelist, unlock, lock, tld_blacklist or tld_exclusion row per entry;
+//	dnsbl/manifest     JSON Lines: one config row; one unlock, lock or tld_exclusion row per entry;
 //	                   one feed row per feed (position, attributes, and its body's resource, generation, digest and
 //	                   entries); one member row per other body. Metadata: the per-group entry counts.
 //	dnsbl/feed-<name>  plain text: the feed's rows, each a domain or an ABP rule, as a .raw file holds them.
@@ -72,10 +72,9 @@ type Set struct {
 	BuiltinLogFlag string
 	Top1mEnabled   bool     // dnsbl/top1m is published exactly while it is on, and then Top1m must not be nil
 	Top1m          []string // filtered and sorted in place
-	Whitelist      []string
+	Whitelist      []string // what a Group Policy permits; Baseline has none
 	Unlock         []Unlock
-	TLDWildcard    bool     // dns.tldWildcard: both TLD lists are published only while it is on
-	TLDBlacklist   []string // what policy/dnsbl lists, whether TLDWildcard is on or not
+	TLDWildcard    bool // dns.tldWildcard: TLDExclusions is published only while it is on
 	TLDExclusions  []string
 	Feeds          []Feed       // two feeds of one name share one body holding the rows of both
 	SafeSearch     []SafeSearch // a host listed twice keeps its last row
@@ -381,7 +380,7 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 	return res, nil
 }
 
-// domainRow is a manifest row that names a domain: whitelist or tld_exclusion.
+// domainRow is a manifest row that names a domain: tld_exclusion.
 type domainRow struct {
 	Kind   string `json:"kind"`
 	Domain string `json:"domain"`
@@ -412,22 +411,11 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 	if !set.TLDWildcard {
 		exclusions = nil
 	}
-	for _, v := range set.Whitelist {
-		add(domainRow{"whitelist", v})
-	}
 	for _, u := range set.Unlock {
 		rows = append(rows, u.row())
 	}
 	for _, v := range exclusions {
 		add(domainRow{"tld_exclusion", v})
-	}
-	if set.TLDWildcard {
-		for _, v := range set.TLDBlacklist {
-			add(struct {
-				Kind string `json:"kind"`
-				TLD  string `json:"tld"`
-			}{"tld_blacklist", v})
-		}
 	}
 	for i, f := range feeds {
 		mode, provenance := "deny", "feed"

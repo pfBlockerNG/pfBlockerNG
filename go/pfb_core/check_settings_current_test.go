@@ -313,8 +313,7 @@ func country(code, name string) string {
 
 // Scenario (#5179): the faults a change makes across projections come in the order of the projections, as every other field error does.
 func TestTheFaultsOfAChangeComeInTheOrderOfTheProjections(t *testing.T) {
-	code, stdout, stderr := checkAgainst(t, `{}`, `{"dns":{"regexCap":true},"policy/dnsbl":{"regexList":[{"pattern":"`+strings.Repeat("a", 201)+
-		`"}]},"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]},"feeds/dnsbl":{"feeds":[`+feedJSON("A", `"typed":true,"text":"no domain"`)+`]}}`)
+	code, stdout, stderr := checkAgainst(t, `{}`, `{"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]},"feeds/dnsbl":{"feeds":[`+feedJSON("A", `"typed":true,"text":"no domain"`)+`]}}`)
 	if code != 1 {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
 	}
@@ -322,7 +321,7 @@ func TestTheFaultsOfAChangeComeInTheOrderOfTheProjections(t *testing.T) {
 	for _, f := range report(t, stdout).FieldErrors {
 		got = append(got, f.Field)
 	}
-	want := []string{"feeds/dnsbl.feeds[0].text", "policy/dnsbl.regexList[0].pattern", "policy/clients.policyOnlyGroups[0].group"}
+	want := []string{"feeds/dnsbl.feeds[0].text", "policy/clients.policyOnlyGroups[0].group"}
 	if !slices.Equal(got, want) {
 		t.Errorf("field errors %q, want %q", got, want)
 	}

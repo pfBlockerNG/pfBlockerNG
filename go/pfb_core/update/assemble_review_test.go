@@ -19,7 +19,7 @@ import (
 // Owner decision: a narrow scope skips the other side's stages, as today, but a dnsbl one builds and applies DNSBLIP's sets
 // (issue #4564).
 //
-// GIVEN a published Update, then a DNSBL whitelist edit and an IP group action edit
+// GIVEN a published Update, then an edit of the TLD Exclusion List and an IP group action edit
 // WHEN an ip Update runs, then a dnsbl Update
 // THEN the ip Update leaves the DNSBL manifest's generation where it was, and the dnsbl Update leaves the IP set where it
 // was and lists DNSBLIP's sets alone in its request (issue #4564).
@@ -30,7 +30,7 @@ func TestANarrowScopeBuildsNothingOfTheOtherSide(t *testing.T) {
 	}
 	manifest := generation(t, fx.storeOf(), dnsbl.ManifestID)
 	set := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4")
-	fx.settings["policy/dnsbl"]["whitelist"] = []any{map[string]any{"domain": "allowed.example"}}
+	fx.settings["policy/dnsbl"]["tldExclusions"] = []any{map[string]any{"domain": "allowed.example"}}
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["action"] = "Deny_Both"
 	fx.reply(t)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {

@@ -4,22 +4,16 @@ Three page anchors were each their own empty ``Form_StaticText`` row -- ``#White
 (DNSBL settings), ``#Suppression`` (IP settings), ``#endofpage`` (Logs). Every
 ``.form-group`` carries ``border-bottom: 1px solid`` from the pfSense theme, so each drew
 a horizontal rule with nothing above it. The issue's original "all three are dead, delete
-them" premise was falsified on the issue thread: the dashboard widget links
-``#Suppression``/``#Whitelist`` dynamically, and ``#endofpage`` is the Logs page's own
-auto-scroll target. The fix relocates instead of deleting: the widget now links the DNSBL
-Whitelist section's own id (its other link goes to the IPv4 groups, issue #6162), and
-``#endofpage`` renders outside the form.
+them" premise was falsified on the issue thread: ``#endofpage`` is the Logs page's own
+auto-scroll target. It renders outside the form. The dashboard widget links the pages of
+the groups instead of the other two (issue #6162).
 
 This is rendered-geometry behaviour (testing.md mandate 4): a source pin proves the rows'
 markup is gone, but only a browser proves no empty bordered row actually renders and the
 relocated scroll target still has a box to scroll to.
 
 Red/green split: the empty-row scans and the endofpage-outside-form/scroll tests are the
-red-first proof (red on devel, where the anchor rows still render). The section-id
-existence tests are green-by-design -- those ids predate this change; they pin the
-contract that the widget's retargeted hrefs (pinned hermetically in
-``AnchorRowRelocationWiringTest``) resolve to real elements, so either side regressing
-turns one of the two suites red.
+red-first proof (red on devel, where the anchor rows still render).
 """
 
 from __future__ import annotations
@@ -28,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
+from .test_browser_feeds import _open, _shot
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -124,33 +118,6 @@ def test_log_status_row_has_visible_initial_content(
         "the initial #fileStatus is hidden or empty, leaving its bordered .form-group "
         f"as a separator-only row: {status!r}"
     )
-
-
-@pytest.mark.parametrize(
-    ("path", "section_id"),
-    [(DNSBL_PAGE, "DNSBL_Whitelist_customlist")],
-    ids=["dnsbl-whitelist"],
-)
-def test_widget_link_target_section_id_exists(
-    browser_page: Page,
-    webui: WebUI,
-    path: str,
-    section_id: str,
-) -> None:
-    """The section id the dashboard widget now links to resolves to a real element.
-
-    Green-by-design (the ids predate this change) -- this is the browser half of the
-    widget-retarget contract; the widget's href side is pinned in
-    ``AnchorRowRelocationWiringTest``.
-    """
-    page = browser_page
-    page.set_viewport_size(DESKTOP)
-    _open(page, webui, path)
-
-    target = page.locator(f"#{section_id}")
-    expect(target).to_be_attached(timeout=JS_TIMEOUT_MS)
-    count = target.count()
-    assert count == 1, f"{path}: expected exactly one #{section_id} element for the widget link to land on; got {count}"
 
 
 def test_log_endofpage_target_lives_outside_the_form_and_scrolls(

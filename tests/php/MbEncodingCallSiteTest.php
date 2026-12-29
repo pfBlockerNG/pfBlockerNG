@@ -73,7 +73,7 @@ final class MbEncodingCallSiteTest extends TestCase
 	public function testCallFinderFindsTheKnownCalls(): void
 	{
 		// Control: a call finder that silently finds nothing would pass the rest.
-		$files = array_column(self::calls('mb_detect_encoding'), 'file');
+		$files = array_column(self::calls('base64_encode'), 'file');
 		$this->assertContains('usr/local/www/pfblockerng/pfblockerng_dnsbl.php', $files);
 	}
 

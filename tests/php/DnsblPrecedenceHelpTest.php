@@ -25,9 +25,9 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		$this->assertSame(1, preg_match('/<ol id="dnsbl_precedence">(.*?)<\/ol>/s', $source, $m), 'the DNSBL page lists the levels');
 		$last = -1;
 		foreach ([
-			'Your allows: <strong>DNSBL Whitelist</strong>, a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.',
-			'Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>, and <strong>Regex List</strong>.',
-			'Blocks from your settings: <strong>TLD Blacklist</strong>, <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.',
+			'Your allows: a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.',
+			'Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>.',
+			'Blocks from your settings: <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.',
 			'Allows of a feed: <code>@@</code> lines, and the domains of a feed set to <strong>Permit</strong>.',
 			'Blocks of a feed.',
 		] as $level) {
@@ -43,9 +43,8 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	{
 		$source = self::page('pfblockerng_dnsbl.php');
 		foreach ([
-			"An allow of a feed does not open a name blocked here; the <strong>DNSBL Whitelist</strong> does.",
-			'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; the <strong>DNSBL Whitelist</strong> does. ',
-			'Requires <strong>Wildcard Blocking</strong>. An allow of a feed does not open such a name; the <strong>DNSBL Whitelist</strong> does.',
+			"An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.",
+			'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; a <strong>Custom Source</strong> set to <strong>Permit</strong> does. ',
 		] as $text) {
 			$this->assertStringContainsString($text, $source);
 		}
@@ -67,7 +66,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void
 	{
-		$this->assertStringContainsString("What you block yourself, and what <strong>' . \$label('tldAllow') . '</strong>, <strong>' . \$label('idnMode') . '</strong> or the <strong>TLD Blacklist</strong> blocks, stays blocked in every policy.",
+		$this->assertStringContainsString("What you block yourself, and what <strong>' . \$label('tldAllow') . '</strong> or <strong>' . \$label('idnMode') . '</strong> blocks, stays blocked in every policy.",
 			self::page('pfblockerng_group_policies.php'));
 	}
 }

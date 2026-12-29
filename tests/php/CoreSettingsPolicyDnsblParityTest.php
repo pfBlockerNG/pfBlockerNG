@@ -12,17 +12,15 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #4031: freezes today's PHP behaviour for Core's `policy/dnsbl` projection (the DNSBL build policy: the DNSBL switch, the
- * whitelist, TOP1M, TLD wildcard lists, TLD Allow, the Regex list, SafeSearch, the DNSBL-IP action, and the logging policy
+ * TLD Exclusion List, TOP1M, TLD Allow, SafeSearch, the DNSBL-IP action, and the logging policy
  * derived from the settings and the groups) as the parity fixture tests/core/fixtures/settings_policy_dnsbl_parity.json;
  * go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: the fixture's `base` (a section the DNSBL page saved: Default mode, Null Blocking) under the case's
  *     `config` (key => stored value), `text` (key => text stored base64 as the pages store it), `groups` (the stored DNSBL
  *     groups); `bare` drops the base. `php` is what the PHP readers made of it
- *     (the shipped statements of pfb_global() and the apply pass, run as shipped, checked still; the whitelist, TLD list and Regex
- *     list readings came from the manifest and ini writers, gone since #3977, and stay in the fixture as frozen), `policyDnsbl` (over the fixture's defaults) what the settings adapter's read answers. Where Core
+ *     (the shipped statements of pfb_global() and the apply pass, run as shipped, checked still; the TLD list
+ *     readings came from the manifest and ini writers, gone since #3977, and stay in the fixture as frozen), `policyDnsbl` (over the fixture's defaults) what the settings adapter's read answers. Where Core
  *     and today's PHP differ (a value no page offers, or one Core cannot hold) the case says why.
- *   - The Regex list is read by pfB-DNS (go/pfb_core/dns/decider loadUserRegexEntries), not by PHP: its cases freeze what
- *     PHP hands the ini, and `policyDnsbl.regexList` is that reader's entries.
  *   - A refused row is a value Core refuses to read; the adapter's write refuses it too, naming the field.
  */
 #[CoversFunction('pfb_core_settings')]
@@ -37,7 +35,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 	private const PFB = 'src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 	private const APPLY = 'src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
 	/** The readings whose PHP reader is gone (#3977). */
-	private const GONE = ['whitelist' => TRUE, 'tldAllowList' => TRUE, 'tldBlacklist' => TRUE, 'tldExclusions' => TRUE, 'regexIni' => TRUE];
+	private const GONE = ['tldAllowList' => TRUE, 'tldExclusions' => TRUE];
 
 	/** @var array<string, string>|null the shipped statements the observations run, extracted once */
 	private static ?array $code = NULL;
@@ -91,7 +89,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 	}
 
 	/**
-	 * The cases with a reading of a reader PHP still runs: the whitelist, the TLD lists and the Regex list left PHP with the manifest
+	 * The cases with a reading of a reader PHP still runs: the TLD lists left PHP with the manifest
 	 * and ini writers (#3977), so pfB-DNS takes them from Core, and only the adapter's projection of them is checked.
 	 *
 	 * @return array<string, array{0: array<string, mixed>}>
@@ -168,7 +166,6 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 				'/\$pfb\[\'blconfig\'\]\s*=\s*config_get_path/',
 				'/\$pfb\[\'dnsbl\'\]\s*=\s*PfbConfig::read\(\'dnsbl\/pfb_dnsbl\'\)/',
 				'/\$pfb\[\'dnsbl_top1m\'\]\s*=\s*PfbConfig::read/',
-				'/\$pfb\[\'dnsbl_regex\'\]\s*=\s*PfbConfig::read/',
 				'/\$pfb\[\'dnsbl_tld_allow\'\]\s*=\s*PfbConfig::read/',
 			])),
 			'policy' => pfb_test_page_region(self::PFB, "\t\$pfb_dnsbl_groups = config_get_path(", "\t\$pfb['dnsbl_top1m']\t= PfbConfig::read('dnsbl/top1m_enable');"),
@@ -213,7 +210,6 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 				'enabled'           => static fn(): bool => $pfb['dnsbl'] === PfbToggle::On,
 				'top1m'             => static fn(): bool => $pfb['dnsbl_top1m'] === PfbToggle::On,
 				'tldAllow'          => static fn(): bool => $pfb['dnsbl_tld_allow'] === PfbToggle::On,
-				'regex'             => static fn(): bool => $pfb['dnsbl_regex'] === PfbToggle::On,
 				'top1mCount'        => static fn(): mixed => $pfb['dnsbl_top1m_cnt'],
 				'top1mInclusions'   => static fn(): mixed => $pfb['dnsbl_top1m_inc'],
 				'safeSearch'        => static fn(): bool => $pfb['safesearch_enable'] == 'Enable',
@@ -239,7 +235,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
 		$expected = ['defaults'];
-		foreach (['enabled', 'top1m', 'tldAllow', 'regex'] as $toggle) {
+		foreach (['enabled', 'top1m', 'tldAllow'] as $toggle) {
 			array_push($expected, ...array_map(static fn(string $v): string => "{$toggle}-{$v}", ['on', 'empty', 'upper', 'off', 'array']));
 		}
 		foreach (['safeSearch', 'safeSearchDoh'] as $toggle) {
@@ -253,13 +249,8 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 			'safeSearchDohList-one', 'safeSearchDohList-several', 'safeSearchDohList-spaces-around', 'safeSearchDohList-empty-tokens', 'safeSearchDohList-array',
 			'dnsblIpAction-Disabled', 'dnsblIpAction-Deny_Inbound', 'dnsblIpAction-Deny_Outbound', 'dnsblIpAction-Deny_Both', 'dnsblIpAction-Alias_Deny',
 			'dnsblIpAction-Alias_Native', 'dnsblIpAction-Permit_Both', 'dnsblIpAction-invalid', 'dnsblIpAction-array');
-		foreach (['whitelist', 'tldBlacklist', 'tldExclusions', 'regexList'] as $list) {
-			array_push($expected, ...array_map(static fn(string $v): string => "{$list}-{$v}", ['one', 'several', 'comments-blank-crlf', 'repeated', 'array']));
-		}
-		array_push($expected, 'whitelist-leading-dot-wildcard', 'whitelist-idn', 'whitelist-upper-case', 'whitelist-invalid-domain-dropped', 'whitelist-nul-inside',
-			'whitelist-bare-cr', 'whitelist-invalid-utf8', 'whitelist-base64-garbage',
-			'regexList-hash-prefix', 'regexList-inline-hash', 'regexList-upper-case-kept', 'regexList-nul-inside', 'regexList-bare-cr', 'regexList-invalid-utf8',
-			'regexList-base64-garbage', 'regexList-unpadded-base64');
+		array_push($expected, ...array_map(static fn(string $v): string => "tldExclusions-{$v}", ['one', 'several', 'comments-blank-crlf', 'repeated', 'array',
+			'idn', 'upper-case', 'nul-inside', 'bare-cr', 'invalid-utf8', 'base64-garbage']));
 		foreach (['Gtld', 'Cctld', 'Itld', 'Bgtld'] as $bucket) {
 			array_push($expected, "tldAllow{$bucket}-one", "tldAllow{$bucket}-several", "tldAllow{$bucket}-array");
 		}
@@ -277,13 +268,13 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
-		foreach (['whitelist-newline', 'whitelist-nul', 'whitelist-empty-entry', 'whitelist-repeated-entry', 'regex-list-newline', 'top1m-count-zero', 'top1m-count-negative',
+		foreach (['tld-exclusions-newline', 'tld-exclusions-nul', 'tld-exclusions-empty-entry', 'tld-exclusions-repeated-entry', 'top1m-count-zero', 'top1m-count-negative',
 			'top1m-count-over-range', 'top1m-count-string', 'tld-allow-comma', 'tld-allow-space', 'dnsbl-ip-action-unknown', 'logging-unknown', 'safe-search-youtube-unknown',
 			'groups-repeated-name'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
-		$this->assertSame(['enabled', 'whitelist', 'top1m', 'top1mCount', 'top1mInclusions', 'tldBlacklist', 'tldExclusions', 'tldAllow', 'tldAllowGtld', 'tldAllowCctld',
-			'tldAllowItld', 'tldAllowBgtld', 'regex', 'regexList', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'safeSearchDohList', 'dnsblIpAction', 'logging',
+		$this->assertSame(['enabled', 'top1m', 'top1mCount', 'top1mInclusions', 'tldExclusions', 'tldAllow', 'tldAllowGtld', 'tldAllowCctld',
+			'tldAllowItld', 'tldAllowBgtld', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'safeSearchDohList', 'dnsblIpAction', 'logging',
 			'groups'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 

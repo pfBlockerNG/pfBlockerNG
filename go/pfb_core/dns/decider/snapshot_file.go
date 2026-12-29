@@ -225,7 +225,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 			}
 		}
 	}
-	// The rows alone are judged before the settings are read: the Regex List is compiled only for a set whose rows fit.
+	// The rows alone are judged before the settings are read: a policy's own regular expressions are compiled only for a set whose rows fit.
 	// shortcut: a group that several policies use is built, and so charged, once for each; share its tables if that stops fitting
 	entries := 0
 	for _, l := range builds {
@@ -267,7 +267,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 
 // snapshotRetainedBytes is what set's rows and the user regex retain once built, as the RAM gate charges them, and the
 // count of entries. build() reads one body per feed name (the last feed's rows) and keeps an entry per row of it once, and
-// compiles each feed regex rule it serves (feedRegexRules); the Regex List compiles each pattern. Each served rule is charged
+// compiles each feed regex rule it serves (feedRegexRules); a policy's own list compiles each pattern. Each served rule is charged
 // its compiled program. It stops adding once past budget.
 func snapshotRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
 	capped, _ := capRegexFeeds(set, regexCap)
@@ -358,7 +358,7 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 		builtinLogFlag:       set.BuiltinLogFlag,
 	}
 	if set.TLDWildcard { // the manifest lists them only while TLD Wildcard is on
-		config.tldWildcardBlacklist, config.tldWildcardExclusion = set.TLDBlacklist, set.TLDExclusions
+		config.tldWildcardExclusion = set.TLDExclusions
 	}
 	var manifest buildManifest
 	bodies := map[string][]string{}

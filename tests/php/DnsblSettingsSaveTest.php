@@ -58,7 +58,7 @@ final class DnsblSettingsSaveTest extends TestCase
 		$this->assertSame('7777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'the posted decision cache cap is saved');
 	}
 
-	public function testASaveWritesTheEightPostedPolicyFieldsToDiskInTheirStoredForm(): void
+	public function testASaveWritesThePostedPolicyFieldsToDiskInTheirStoredForm(): void
 	{
 		// Given a save that posts a value different from the seeded one for every DNSBL policy field
 		$result = $this->runScenario('plain');
@@ -67,12 +67,9 @@ final class DnsblSettingsSaveTest extends TestCase
 		$stored = [
 			'global_log'             => 'nxdomain',
 			'global_log_mode'        => 'override',
-			'pfb_regex'              => 'on',
-			'pfb_regex_list'         => base64_encode('a.*'),
 			'pfb_idn'                => 'confusable',
 			'tld_allow'              => 'on',
 			'tld_wildcard'           => 'on',
-			'tld_wildcard_blacklist' => base64_encode('zip'),
 		];
 		foreach ($stored as $key => $value) {
 			$this->assertSame($value, self::at($result['disk'], self::DNSBL . "/{$key}"), "the saved {$key}");

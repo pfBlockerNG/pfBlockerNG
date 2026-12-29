@@ -246,6 +246,26 @@ func TestOpenDropsTheRetiredBlacklistMechanism(t *testing.T) {
 	}
 }
 
+// A store that holds the Whitelist, the TLD Blacklist or the Regex List, which are Custom Sources since #6162, loads without them, and the API takes
+// them from no one.
+func TestOpenDropsTheRetiredDNSBLLists(t *testing.T) {
+	for field, value := range map[string]string{"whitelist": `[{"domain":"a.example"}]`, "tldBlacklist": `[{"tld":"xyz"}]`, "regex": `true`, "regexList": `[{"pattern":"^a"}]`} {
+		dir := writeStore(t, `{"format":1,"revision":2,"projections":{"policy/dnsbl":{"values":{"`+field+`":`+value+`,"top1m":true}}}}`)
+		st, err := Open(dir, Production())
+		if err != nil {
+			t.Fatalf("Open of a store holding %s: %v", field, err)
+		}
+		dnsbl := projection(t, get(t, st), "policy/dnsbl").Value
+		if _, ok := dnsbl[field]; ok || dnsbl["top1m"] != true {
+			t.Errorf("policy/dnsbl read as %s, want no %s and the rest as it was", jsonOf(t, dnsbl), field)
+		}
+		var invalid *ValidationError
+		if err := st.Validate(changes(t, `{"policy/dnsbl": {"`+field+`": `+value+`}}`)); !errors.As(err, &invalid) {
+			t.Errorf("Validate of %s = %v, want a validation error", field, err)
+		}
+	}
+}
+
 // A store saved before #4273 holds ingest.dnsblLenient, which dnsblParseMode replaced: Open drops it instead of refusing the
 // whole store (Core would not start, and every Update would fail). Ingest is read-only, so the dropped value was a default.
 func TestOpenDropsTheRetiredDnsblLenient(t *testing.T) {

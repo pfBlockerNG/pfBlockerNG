@@ -109,8 +109,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	invalid, refused := map[string]int{}, map[string]bool{}
 	if enabled {
 		set = dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(policy, "logging")), Top1mEnabled: settingBool(policy, "top1m"),
-			Whitelist: settingItems(policy["whitelist"], "domain"), TLDWildcard: settingBool(in.Settings["dns"], "tldWildcard"),
-			TLDBlacklist: settingItems(policy["tldBlacklist"], "tld"), TLDExclusions: settingItems(policy["tldExclusions"], "domain")}
+			TLDWildcard: settingBool(in.Settings["dns"], "tldWildcard"), TLDExclusions: settingItems(policy["tldExclusions"], "domain")}
 		if set.Top1mEnabled {
 			b, err := os.ReadFile(s.Top1m)
 			switch {
@@ -193,8 +192,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 				locks = append(locks, u.Domain)
 			}
 		}
-		covered, locked := decider.WhitelistCovers(set.Whitelist), decider.LockCovers(locks) // an unlock below a lock stays needed
-		// a Group Policy may deny what Baseline's whitelist allows
+		covered := decider.WhitelistCovers(ownPermits(baselineFeeds(in.Settings, set.Feeds), set.Feeds))
+		locked := decider.LockCovers(locks) // an unlock below a lock stays needed
+		// a Group Policy may deny what Baseline allows
 		policies := slices.ContainsFunc(rows(in.Settings["policy/clients"]["policies"]), func(p map[string]any) bool { return settingBool(p, "enabled") })
 		set.Unlock = slices.DeleteFunc(live, func(u dnsbl.Unlock) bool { return !u.Lock && !policies && covered(u.Domain) && !locked(u.Domain) })
 		var waiting []waitingFeed
@@ -266,6 +266,31 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	return out, err
 }
 
+// ownPermits is the names that the user's Custom Sources among feeds permit, as lines of a source of domains. The first use of a source has its
+// rows, and that can be in a group of all that feeds leaves out.
+func ownPermits(feeds, all []dnsbl.Feed) (names []string) {
+	body := map[string][]string{}
+	for _, f := range all {
+		if f.Provenance == "user" {
+			body[f.Name] = append(body[f.Name], f.Rows...)
+		}
+	}
+	for _, f := range feeds {
+		if f.Provenance != "user" || f.Mode != "permit" {
+			continue
+		}
+		switch f.Content {
+		case "":
+			names = append(names, body[f.Name]...)
+		case "tlds":
+			for _, tld := range body[f.Name] {
+				names = append(names, "."+tld)
+			}
+		}
+	}
+	return names
+}
+
 // groups is the apply request's dnsbl: the manifest's generation and its groups, each changed when a feed of it was parsed
 // this Update. The manifest names a group DNSBL_<name>; the request names it as the settings do.
 func (s DNSBLSet) groups(generation uint64, feeds []dnsblSource, changed map[string]bool) (*apply.DNSBL, error) {
@@ -335,7 +360,7 @@ func checkDNSBLSettings(settings map[string]map[string]any) error {
 		fields []field
 	}{
 		{"feeds/dnsbl", []field{{"feeds", "list"}, {"groups", "list"}}},
-		{"policy/dnsbl", []field{{"enabled", "bool"}, {"groups", "list"}, {"whitelist", "list"}, {"tldBlacklist", "list"},
+		{"policy/dnsbl", []field{{"enabled", "bool"}, {"groups", "list"},
 			{"tldExclusions", "list"}, {"top1m", "bool"}, {"safeSearchDohList", "list"}, {"dnsblIpAction", "text"}}},
 		{"dns", []field{{"tldWildcard", "bool"}, {"pfbDnsEnabled", "bool"}}},
 		{"schedule", []field{{"categoryUpdates", "bool"}, {"categoryProviders", "list"}}},

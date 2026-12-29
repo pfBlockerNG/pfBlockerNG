@@ -45,7 +45,7 @@ final class PfbDiagExport
 			pfb_syntax_highlight log_syslog pfb_wizard_skip pfb_dns_listen_vip pfb_dns_listen_vip_only pfb_dns_listen_vip4 pfb_dns_listen_vip6
 			pfb_dns_listen_interface
 			pfb_dnsbl top1m_enable top1m_source top1m_count top1m_inclusion global_log global_log_mode pfb_dnsbl_parse_mode pfb_py_reply pfb_idn
-			pfb_idn_block_malicious pfb_idn_escalate_suspicious pfb_regex pfb_regex_cap pfb_cname tld_allow pfb_psl_include_private
+			pfb_idn_block_malicious pfb_idn_escalate_suspicious pfb_regex_cap pfb_cname tld_allow pfb_psl_include_private
 			pfb_psl_allow_private pfb_psl_feed_private_policy pfb_psl_feed_icann_policy tld_allow_sort tld_allow_gtld tld_allow_cctld tld_allow_itld
 			tld_allow_bgtld pfb_noaaaa pfb_gp action pfb_control pfb_control_legacy pfb_py_cache_max tld_wildcard aliaslog dnsbl_redir dnsbl_redir_int
 			dnsbl_redir_exclude dnsbl_dot_block dnsbl_dot_block_int dnsbl_dot_block_exclude dnsbl_dot_block_action dnsbl_dot_block_floating
@@ -73,9 +73,9 @@ final class PfbDiagExport
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader countryProvider asnProvider maxmindLocale top1mProvider postScript
 			preScript catalogFeed content updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
-			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain whitelist.domain
+			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain
 			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
-			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldBlacklist.tld tldExclusions.domain tldWildcard
+			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
 			countryWhitelistAction etBlock.category etMatch.category categoryFrequency spoa.aliases',
 		'secret' => 'pfb_dns_custom_servers.host maxmind_account maxmind_key asn_token ip2location_token top1m_token api_key captcha_secret captcha_site_key basic_user basic_password username password
@@ -90,8 +90,8 @@ final class PfbDiagExport
 		'server-address' => 'pfb_dns_custom_servers.address',
 		'servers' => 'customServers',
 		'json64' => 'pfb_dns_custom_servers pfb_client_policies',
-		'list' => 'feeds.text denyRegex.pattern permitRegex.pattern regexList.pattern',
-		'list64' => 'custom config.text v4suppression v6suppression whitelist pfb_regex_list pfb_noaaaa_list tld_wildcard_blacklist tld_wildcard_exclusion',
+		'list' => 'feeds.text denyRegex.pattern permitRegex.pattern',
+		'list64' => 'custom config.text v4suppression v6suppression pfb_noaaaa_list tld_wildcard_exclusion',
 		'address64' => 'pfb_gp_bypass_list pfb_feed_internal_allowlist',
 		'name:user' => 'users.name users.user',
 		'name:user-group' => 'userGroups.name',
@@ -110,7 +110,7 @@ final class PfbDiagExport
 		128 => [['1111110', 8], ['1111111010', 64]],
 	];
 
-	// A dot can be escaped: a Regex List has addresses and names too
+	// A dot can be escaped: a list of regular expressions has addresses and names too
 	// and a letter before it can be of an escape, such as \b
 	private const IPV4 = '(?:(?<![\w.])|(?<=\\\\[a-z]))\d{1,3}(?:\\\\?\.\d{1,3}){3}(?:/\d{1,3})?(?!\w|\\\\?\.\w)';
 	private const IPV6 = '(?<![\w:.])[0-9a-f]{0,4}:[0-9a-f:]*:(?:[0-9a-f]{0,4}|\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,3})?(?![\w:]|\.\w)';

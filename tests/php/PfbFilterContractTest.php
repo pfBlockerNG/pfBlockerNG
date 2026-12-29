@@ -102,7 +102,7 @@ final class PfbFilterContractTest extends TestCase
 		$this->assertSame('', pfb_filter($input, PFB_FILTER_DOMAIN, 'PFBL-01 contract'));
 	}
 
-	// --- PFB_FILTER_DOMAIN / PFB_FILTER_TLD: Unicode/IDN acceptance (issue #1723) --
+	// --- PFB_FILTER_DOMAIN: Unicode/IDN acceptance (issue #1723) -------------------
 	//
 	// Non-ASCII input is converted to its punycode candidate for validation
 	// (dots/length/labels/charset), but on success the ORIGINAL Unicode input is
@@ -135,17 +135,7 @@ final class PfbFilterContractTest extends TestCase
 		$this->assertSame($domain, pfb_filter($domain, PFB_FILTER_DOMAIN, 'PFBL-01 contract'));
 	}
 
-	public function testTldFilterAcceptsUnicodeIdnUnchanged(): void
-	{
-		$this->assertSame('рф', pfb_filter('рф', PFB_FILTER_TLD, 'PFBL-01 contract'));
-	}
-
-	public function testTldFilterAcceptsContextjValidPersianZwnj(): void
-	{
-		$this->assertSame("\u{0646}\u{0627}\u{0645}\u{0647}\u{200C}\u{0627}\u{06CC}", pfb_filter("\u{0646}\u{0627}\u{0645}\u{0647}\u{200C}\u{0627}\u{06CC}", PFB_FILTER_TLD, 'PFBL-01 contract'));
-	}
-
-	// --- PFB_FILTER_{TLD,DOMAIN,HOSTNAME}: emoji label acceptance (issue #1779) --
+	// --- PFB_FILTER_{DOMAIN,HOSTNAME}: emoji label acceptance (issue #1779) ------
 	// Pin both the Unicode representation and its accepted A-label equivalent;
 	// successful filtering preserves whichever representation the caller supplied.
 
@@ -153,8 +143,6 @@ final class PfbFilterContractTest extends TestCase
 	public static function emojiLabelAcceptedProvider(): array
 	{
 		return [
-			'TLD Unicode emoji'          => ['😀', PFB_FILTER_TLD],
-			'TLD equivalent A-label'     => ['xn--e28h', PFB_FILTER_TLD],
 			'DOMAIN Unicode emoji'       => ['😀.example', PFB_FILTER_DOMAIN],
 			'DOMAIN equivalent A-label'  => ['xn--e28h.example', PFB_FILTER_DOMAIN],
 			'HOSTNAME Unicode emoji'     => ['😀.example', PFB_FILTER_HOSTNAME],
@@ -166,20 +154,6 @@ final class PfbFilterContractTest extends TestCase
 	public function testEmojiLabelsAcceptedAndPreserved(string $input, int $filterType): void
 	{
 		$this->assertSame($input, pfb_filter($input, $filterType, 'PFBL-01 contract'));
-	}
-
-	/** @return array<string, array{0: string}> label => CONTEXTJ-forbidden TLD */
-	public static function tldContextjRejectedProvider(): array
-	{
-		return [
-			'leading ZWJ' => ["\u{200D}рф"],
-		];
-	}
-
-	#[DataProvider('tldContextjRejectedProvider')]
-	public function testTldFilterRejectsContextjForbiddenJoiners(string $input): void
-	{
-		$this->assertSame('', pfb_filter($input, PFB_FILTER_TLD, 'PFBL-01 contract'));
 	}
 
 	/** @return array<string, array{0: string}> label => hostile/boundary value the DOMAIN filter must still reject */
@@ -247,7 +221,7 @@ final class PfbFilterContractTest extends TestCase
 	//
 	// dnsbl.php's TLD Exclusion rows are hostname-typed (PFB_FILTER_HOSTNAME) but
 	// used to reject any non-ASCII input outright (bare is_hostname(), no IDN
-	// branch) while the adjacent TLD Blacklist (PFB_FILTER_TLD, issue #1723)
+	// branch) while PFB_FILTER_DOMAIN (issue #1723)
 	// already accepted punycode-convertible Unicode. Same fix, same shape: a
 	// non-ASCII input is converted to its punycode candidate before
 	// is_hostname() runs; on success the ORIGINAL Unicode input is returned

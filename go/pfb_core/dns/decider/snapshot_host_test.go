@@ -145,6 +145,30 @@ func TestWithNoSnapshotTheDNSBLIsReportedDegradedUntilOneLoads(t *testing.T) {
 	}
 }
 
+// A decider opened with no snapshot file counts the blocks of the first one that loads: its generation has the groups' epochs.
+func TestTheFirstSnapshotThatLoadsHasItsBlocksCounted(t *testing.T) {
+	path, stats := filepath.Join(t.TempDir(), "dnsbl.snapshot"), t.TempDir()
+	db := filepath.Join(stats, DNSBLStatsFile)
+	sqlExec(t, db, sqlCustomGroups(0, "DNSBL_Test")...)
+	dns, policy := coretest.Settings()
+	f, err := Open(Options{StatsDir: stats, LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	writeBlocking(t, path, "late.example")
+	if err := f.Reload(nil); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if !blockedBy(t, f, "late.example") {
+		t.Fatal("late.example is not blocked")
+	}
+	f.Close() // writes what is queued
+	if got := sqlValue(t, db, "SELECT COALESCE(SUM(count), 0) FROM dns_metric_totals WHERE owner = 'DNSBL_Test'"); got != int64(1) {
+		t.Errorf("%v blocks of DNSBL_Test are counted, want 1", got)
+	}
+}
+
 // A temporary unlock is merged into the generation served, and widens a user whitelist entry rather than narrowing it.
 func TestAnUnlockLiftsTheBlockUntilTheNextSetOfUnlocks(t *testing.T) {
 	f, _ := hostedFrontend(t, "ads.example")

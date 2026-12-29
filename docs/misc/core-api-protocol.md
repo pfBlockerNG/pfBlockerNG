@@ -585,7 +585,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
-  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy and of the Regex List), and
+  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy and of a Custom Source), and
   no Group Policy may lose a DNSBL group it names, and no feed may take the header of a group's own entries. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
@@ -774,7 +774,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 The DNSBL resolver settings pfB-DNS serves. Issue #4303: pfB-DNS runs in Core's process, so it reads this projection and
 `policy/dnsbl` from Core's settings at start and takes a change at `SettingsChanged` or once an Update is done, as one new
 generation over the DNSBL snapshot it serves, except that what the snapshot is built with or records (`tldWildcard`, `regexCap`,
-the `psl*` and `idn*` fields, `cnameValidation`, and from `policy/dnsbl` the Regex List (`regex`, `regexList`) and TLD Allow
+the `psl*` and `idn*` fields, `cnameValidation`, and from `policy/dnsbl` TLD Allow
 (`tldAllow` and its four lists)) takes effect with the next Update's snapshot, and a snapshot of an earlier version serves the saved
 settings for what it lacks until then. `noAaaa`, `noAaaaList`, `groupPolicy` and `groupPolicyBypassList`, and `enabled` of `policy/dnsbl`,
 wait for the next Update too: Core serves them as the last Update that applied them had them, on every platform, a `--settings-file` one
@@ -849,7 +849,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
 | `name` | string `[A-Za-z0-9_]+` | unique in the type, not `DNSBLIP` or a GeoIP continent alias; what logs and reports show |
 | `typed`, `text` | bool, `false`; UTF-8 string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content. In a DNSBL one, a domain with a leading dot is itself and all its subdomains, and may be a top-level domain, `.lan`. As Deny, one that the Public Suffix List has (`.com`, `.co.uk`; `.github.io` while `pslIncludePrivate` is on) is itself alone. Without the dot it is, as Permit, itself and its `www.` name, and as Deny itself alone: `tldWildcard` and `tldExclusions` are for downloaded feeds. Under an Adblock header a line with a leading dot is refused |
-| `content` (DNSBL only) | enum `domains`, `regex`, `tlds`; `domains` | what the `text` of a typed feed is a list of (issue #6162); a download has `domains`. `regex`: a line is an RE2 pattern and an optional description after a `#`, as in `regexList` of `policy/dnsbl`. `tlds`: a line is a domain name suffix, which blocks or allows every name under it and itself, on the Public Suffix List or not; what follows a `#` is a comment |
+| `content` (DNSBL only) | enum `domains`, `regex`, `tlds`; `domains` | what the `text` of a typed feed is a list of (issue #6162); a download has `domains`. `regex`: a line is an RE2 pattern and an optional description after a `#`, as in `denyRegex` of a [Group Policy](#projection-policyclients). `tlds`: a line is a domain name suffix, which blocks or allows every name under it and itself, on the Public Suffix List or not; what follows a `#` is a comment |
 | `state` | enum `enabled` `hold` `flex`, `enabled` | of a downloaded feed only. On and off belong to a group's entry |
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has a domain name, `Never` is refused; else it says nothing |
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in [`schedule`](#projection-schedule) | a time of its own instead of the Default Schedule |
@@ -1160,22 +1160,18 @@ The DNSBL build policy the Update loop applies (issue #4031), published as `sett
 it from the field table `pfb_core_policy_dnsbl_fields()` (field, config.xml key, kind), the mechanism of `policy/ip` extended with
 kinds for the Enable/Disable switches, a bounded count, CSVs without the whole-CSV rule, text areas with their own line reading and
 derived fields; Core's schema (`go/pfb_core/settings/policy.go`) holds the same rules. pfB-DNS's decider on the Core input reads
-`tldAllow` with its four lists, `regex` and `regexList` (issue #4036). `dns.idnMode` stays
+`tldAllow` with its four lists (issue #4036). `dns.idnMode` stays
 the only projection of the IDN mode.
 
 | Field | Type, default | config.xml (PHP reader) |
 |---|---|---|
 | `enabled` | bool, `false` | dnsbl `pfb_dnsbl` is `on`, any case |
-| `whitelist` | list keyed by `domain`, `[]`; item a lower-case domain | dnsbl `whitelist` (base64 text area), the lines `pfb_dnsbl_whitelist_lines()` yields |
 | `top1m` | bool, `false` | dnsbl `top1m_enable` |
 | `top1mCount` | int 1 to 1000000, `1000` | dnsbl `top1m_count`: plain digits 1 to 1000000, else 1000 |
 | `top1mInclusions` | list keyed by `tld`, `[]`; item `[A-Za-z0-9_-]+` | dnsbl `top1m_inclusion` (CSV, whole-CSV rule) |
-| `tldBlacklist` | list keyed by `tld`, `[]`; item without control character, space or upper case | dnsbl `tld_wildcard_blacklist` (text area), listed whether `dns.tldWildcard` is on or not |
 | `tldExclusions` | list keyed by `domain`, `[]`; same item | dnsbl `tld_wildcard_exclusion` (text area) |
 | `tldAllow` | bool, `false` | dnsbl `tld_allow` |
 | `tldAllowGtld`, `tldAllowCctld`, `tldAllowItld`, `tldAllowBgtld` | list keyed by `tld`, `[]`; item without control character, space or comma | dnsbl `tld_allow_gtld`, `_cctld`, `_itld`, `_bgtld` (CSV, no whole-CSV rule) |
-| `regex` | bool, `false` | dnsbl `pfb_regex` |
-| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character; one a write adds must be one pfB-DNS serves, one stored before still loads and saves; an entry is held by its pattern, the line without its `#` description, so a change of the description alone adds none | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
 | `safeSearch` | bool, `false` | SafeSearch `safesearch_enable` is exactly `Enable` |
 | `safeSearchYoutube` | enum `Disable` `Moderate` `Strict`, `Disable` | SafeSearch `safesearch_youtube`, the exact token |
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
@@ -1184,19 +1180,29 @@ the only projection of the IDN mode.
 | `logging` (derived) | enum `disabled_log` `disabled` `nxdomain_log` `nxdomain` `nodata_log` `nodata`, `disabled_log` (issue #4053 removed `enabled`, the VIP) | the mechanism of `pfb_dnsbl_policy_config()` (dnsbl `global_log_mode`, `global_log`) |
 | `groups` (derived) | list keyed by `name`, `[]`; item `{name, logging: the enum above, primary: bool, top1mFilter: bool}` | the groups `feeds/dnsbl` projects, in its order: the effective logging of the group, whether its stored `order` is `primary`, whether its `filter_top1m` toggle is on |
 
-- **Lists.** Each entry is listed once (the first). A whitelist, TLD blacklist or TLD exclusion entry is what
-  `pfb_text_area_decode()` yields (comments cut, lower-cased, a whitelist's IDN punycoded, a NUL stripped, a CR a line end); a
-  whitelist entry must also pass the domain filter. An entry Core cannot hold (a TLD entry with a space inside) is not listed. The
-  **Regex list** is not read by PHP but by pfB-DNS: the stored text must be strictly valid base64 (a missing padding is an error) of
-  valid UTF-8, else the list is empty; each line, split at CR or LF and trimmed of Python's white space, that is not blank and does
-  not start with `#` is an entry, **kept whole** (an inline `#` description, upper case); an entry holding a control character
-  (pfB-DNS would take it) is not listed. The TLD Allow buckets and the DoH list take the stored CSV's tokens (the DoH ones
+- **Lists.** Each entry is listed once (the first). A TLD exclusion entry is what
+  `pfb_text_area_decode()` yields (comments cut, lower-cased, a NUL stripped, a CR a line end). An entry Core cannot hold (one with
+  a space inside) is not listed. The TLD Allow buckets and the DoH list take the stored CSV's tokens (the DoH ones
   trimmed), the gtld bucket's empty token after `arpa` (no local TLD) is dropped, and an array where a scalar is stored reads as no
   entry. A write of a text area follows the rule of `policy/ip`: lines whose entry stays are kept, lines that hold no entry are
   kept, and the other entries are appended; a CSV is stored in the given order. A text entry its own reader would cut or skip (one
   holding `#`: the text area ends a line there) is refused, since it would not be read back. Core rebuilds the TOP1M whitelist
-  before each DNSBL build, so a write that changes `top1m`, `top1mCount` or `top1mInclusions` flags nothing. A stored regex list pfB-DNS cannot decode (text
-  that is not strict base64, as a hand edit can leave it) reads as no entries, and a write of the list replaces that text.
+  before each DNSBL build, so a write that changes `top1m`, `top1mCount` or `top1mInclusions` flags nothing.
+- *Amendment 2026-12-29 (issue #6162): `whitelist`, `tldBlacklist`, `regex` and `regexList` are removed. A stored one is dropped as the
+  settings load, and a save that sends one is refused (`unknown_field`). Each list is a [Custom Source](#projections-feedsipv4-feedsipv6-feedsdnsbl): a feed of
+  `feeds/dnsbl` with `typed` `true` and the lines in `text`, in a group of its own that has the action `unbound` and the default blocking mode. An Outpost that
+  stores the lists converts them itself, before Core reads its settings:*
+
+  | Removed | Name of the feed and of the group | `content` of the feed | `action` of the entry | `enabled` of the entry |
+  |---|---|---|---|---|
+  | `whitelist` | `User_DNSBL_Whitelist` | `domains` | `permit` | `true` |
+  | `tldBlacklist` | `User_TLD_Blacklist` | `tlds` | `deny` | as `dns.tldWildcard` was |
+  | `regexList`, `regex` | `User_Regex_Blacklist` | `regex` | `deny` | as `regex` was |
+
+  *An empty list makes no source. The order of the lines and all comments stay; a leading dot in the whitelist stays and covers every name under the
+  domain. A line that the list did not use becomes a comment, as a save would refuse it. Where a name is taken, the converted source or group gets a number
+  behind its name. `regexCap` of `dns` stays and holds for the patterns of a Custom Source. In a Group Policy, `regex` switches `denyRegex` alone: a policy
+  no longer turns off Baseline's former list. A log row names the group and the source (`DNSBL_User_TLD_Blacklist`, `DNSBL_User_Regex_Blacklist`) where it had `DNSBL_TLD` and `DNSBL_Regex`.*
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.
 - **Derived fields.** `logging` and `groups` are answered by every read and validated for type, and a write
@@ -1213,7 +1219,7 @@ the only projection of the IDN mode.
   with the other projections; an unchanged write is a no-op.
 
 Parity fixture: `tests/core/fixtures/settings_policy_dnsbl_parity.json`. `CoreSettingsPolicyDnsblParityTest` freezes it against
-the statements of `pfb_global()` and the apply pass, run as shipped, and the adapter read (the whitelist, TLD lists, regex and
+the statements of `pfb_global()` and the apply pass, run as shipped, and the adapter read (the TLD Exclusion List and
 TLD Allow rows lost their PHP readers with the manifest writer, issue #3977); `CoreSettingsPolicyDnsblBackendTest` covers the write.
 `go/pfb_core/settings/policy_dnsbl_parity_test.go` runs Core against it, hostile rows included.
 
@@ -1431,12 +1437,12 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | Field | Type, default |
   |---|---|
   | `dnsblGroups` | list of `{group}`: names of groups of `feeds/dnsbl`, or titles of Blacklist category providers of `schedule` |
-  | `permit`, `deny` | lists of `{domain}`, each held to the rules of `policy/dnsbl`'s `whitelist`: a domain alone, or with a leading dot itself and all its subdomains (`.xyz` is a whole TLD). One a write adds to `deny` is one a query can have |
-  | `permitRegex`, `denyRegex` | lists of `{pattern}`, as `policy/dnsbl`'s `regexList`; one a write adds must compile |
+  | `permit`, `deny` | lists of `{domain}`, each lower case and with a dot inside, no label empty or over 63 characters: a domain alone, or with a leading dot itself and all its subdomains (`.xyz` is a whole TLD). One a write adds to `deny` is one a query can have |
+  | `permitRegex`, `denyRegex` | lists of `{pattern}`: trimmed, not starting with `#`, no control character, with an optional description after a `#`. One a write adds must be one pfB-DNS serves; an entry is held by its pattern, so a change of the description alone adds none |
   | `regex` | switches `denyRegex` |
   | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone |
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
-  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted against the feeds of the policy, of every later one and of Baseline. What the user blocks and what a setting blocks (`tldAllow`, `idnMode`, the TLD Blacklist) stays blocked, whichever policy has it (#6096) |
+  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted against the feeds of the policy, of every later one and of Baseline. What the user blocks and what a setting blocks (`tldAllow`, `idnMode`) stays blocked, whichever policy has it (#6096) |
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
   | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
@@ -1852,22 +1858,22 @@ Lock and Unlock on the page sends the whole set of unlocked domains, each with i
 and its metadata as they were, without running an Update; pfB-DNS on the Core input takes them through its poll and reads
 the domain of each unexpired row alone. Issue #1508 (owner, 2026-12-14): each unlock lasts until its `expires` (Unix
 seconds), a day at most. An Update's DNSBL build keeps every unexpired unlock, and ends one only when it has expired or when
-the whitelist it publishes allows every name the unlock allows, as pfB-DNS reads both. Amendment (owner, 2026-12-14): before
+a Custom Source on Permit in a DNSBL group of Baseline allows every name the unlock allows, as pfB-DNS reads both, and no Group Policy is on. Amendment (owner, 2026-12-14): before
 an unlock takes effect, Core records it in its ledger of temporary actions, the store resource `temporary-actions` (one row
 per action: `kind` `dnsbl-unlock`, `target` the domain, `scope` the type, `expires`), and arms one timer for its expiry. A
 Set records only the unlocks it adds; one it keeps was recorded when it was added. The timer republishes the manifest without
 the row of that domain, type and expiry, then removes the entry. When Core starts, it undoes and removes every entry already
 past its expiry and arms the rest again. An undo that fails, for example while an Update runs, stays in the ledger and is
 retried after 5 seconds, doubling up to one minute. pfB-DNS reads the unlocks again at the first expiry among those it
-serves, so it stops serving an unlock at its expiry even while an Update holds the store. Deleting a whitelist entry does
+serves, so it stops serving an unlock at its expiry even while an Update holds the store. Deleting an entry of such a source does
 not end an unlock: it runs to its expiry.
 
-An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a whitelisted domain), stored as
+An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a permitted domain), stored as
 a `lock` row: pfB-DNS blocks a name at or under that domain that its DNSBL validation would block (a feed listing, or a TLD
-Allow, IDN or block-regex match) though the whitelist or an allow rule allows it, and the entry closest to the name wins between a lock and an
+Allow, IDN or block-regex match) though an allow of the user or of a feed allows it, and the entry closest to the name wins between a lock and an
 unlock. A query pfB-DNS does not validate against DNSBL (a client of a Group Policy that bypasses all) is not
 affected. A lock follows the unlock's rules: it lasts until its `expires`, Updates keep it
-(the whitelist does not end it, nor an unlock below a live lock), a Set records only the locks it adds, pfB-DNS stops serving one at its expiry even while an
+(a permit does not end it, nor an unlock below a live lock), a Set records only the locks it adds, pfB-DNS stops serving one at its expiry even while an
 Update runs, and its ledger row has the `kind` `dnsbl-lock`, whose timer republishes the manifest without that domain's lock
 row of that expiry. A set names each domain once, ignoring case and leading or trailing dots; a second entry is
 `invalid_argument` on its `unlocks[<i>].domain`.
@@ -2263,7 +2269,7 @@ after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AA
 
 | Layer | Code | Change |
 |---|---|---|
-| `dns` | `allow_domain` (`policy`, `domain`) | permit the domain in this policy: a Group Policy's ID, or `group-policy.dnsbl.baseline` for the DNSBL's own Whitelist. It covers the CNAME targets of the domain. A single label has a leading dot, as the settings want it, and so covers what is under it |
+| `dns` | `allow_domain` (`policy`, `domain`) | permit the domain in this policy: a Group Policy's ID, or `group-policy.dnsbl.baseline` for a Custom Source that a DNSBL group of Baseline uses as Permit. It covers the CNAME targets of the domain. A single label has a leading dot, as the settings want it, and so covers what is under it |
 | `dns` | `remove_deny` (`policy`, `entry`) | take the domain itself out of the policy's Deny, which cannot hold it beside a Permit. For a name in a subtree that is denied, `allow_domain` leaves the rest denied |
 | `dns` | `end_lock` (`domain`) | end the temporary lock of this domain, which can be one above the name, at once |
 | `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `noAaaa`, `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `noAaaa` and `safeSearchDoh` have a list too, which can leave the name out instead |
@@ -3032,9 +3038,10 @@ answered as a `delta` whose `addEntries` and `removeEntries` are `0`.
 The manifest's rows, one per line:
 
 - `{"kind": "config", "builtinLogFlag", "top1mEnabled"}`, once;
-- `{"kind": "whitelist", "domain"}`, `{"kind": "unlock" | "lock", "domain", "type", "expires"}` (a temporary unlock or
-  lock, [SetTemporaryUnlocks](#settemporaryunlocks)), `{"kind": "tld_blacklist", "tld"}` and
-  `{"kind": "tld_exclusion", "domain"}`, one per entry, the two TLD lists only while `dns.tldWildcard` is on;
+- `{"kind": "unlock" | "lock", "domain", "type", "expires"}` (a temporary unlock or
+  lock, [SetTemporaryUnlocks](#settemporaryunlocks)) and
+  `{"kind": "tld_exclusion", "domain"}`, one per entry, the exclusions only while `dns.tldWildcard` is on (the kinds `whitelist` and
+  `tld_blacklist` are gone with their settings, issue #6162);
 - `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit",
   "top1m", "content", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
   feeds in, and the last four describe the feed's body. `content` is there only for a Custom Source of another content than

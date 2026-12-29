@@ -105,10 +105,11 @@ final class PfbDiagExportTest extends TestCase
 			. '</config></pfblockernglistsv4>'
 			. '<pfblockerngblacklist><blacklist_enable>Enable</blacklist_enable><item>' . $x('title', 'UT1') . $x('username', $s) . $x('password', $s)
 			. '</item></pfblockerngblacklist>'
-			. '<pfblockerngdnsblsettings><config>' . $x('whitelist', $list("printer.acme.example\n.nas.lan\n.example.com # my private note a483.e711.2233"))
-			. $x('pfb_gp_bypass_list', $list("192.168.7.20\n10.9.8.7\n198.51.201.9")) . $x('top1m_token', $s) . $x('pfb_regex_list', $list('^ads[0-9]+\\.'))
+			. '<pfblockerngdnsblsettings><config>' . $x('pfb_noaaaa_list', $list("printer.acme.example\n.nas.lan\n.example.com # my private note a483.e711.2233"))
+			. $x('pfb_gp_bypass_list', $list("192.168.7.20\n10.9.8.7\n198.51.201.9")) . $x('top1m_token', $s)
 			. $x('pfb_client_policies', $list((string) json_encode($this->clients()))) . $x('tld_wildcard_exclusion', '%%% no base64')
 			. '</config></pfblockerngdnsblsettings>'
+			. '<pfblockerngdnsbl><config>' . $x('aliasname', 'Patterns') . $x('custom', $list('^ads[0-9]+\\.')) . '</config></pfblockerngdnsbl>'
 			. '<pfblockerngdns><config>' . $x('pfb_dns_name', 'dns.acme.example') . $x('pfb_dns_custom_servers', $list((string) json_encode([
 				['transport' => 'dot', 'host' => "{$s}.dns.example.com", 'address' => '9.9.9.9', 'descr' => 'my private note']]))) . '</config></pfblockerngdns>'
 			. '<pfblockerngcrowdsec><config>' . $x('lapi_url', 'http://10.9.8.7:8080/') . $x('api_key', $s) . $x('captcha_secret', $s)
@@ -160,7 +161,7 @@ final class PfbDiagExportTest extends TestCase
 	{
 		$xml = $this->export($standIns, $cdata);
 		foreach (['enable_cb' => 'on', 'pfb_quiet_hours' => '01:00-05:00', 'aliasname' => 'PRI1', 'maxmind_locale' => 'de', 'geoip_provider' => 'ipinfo', 'asn_provider' => 'ip2location', 'ip2location_token' => 'REDACTED', 'maxmind_account' => 'REDACTED',
-			'pfb_regex_list' => '^ads[0-9]+\\.', 'credential' => 'acme', 'title' => 'UT1', 'brand_new_setting' => 'REDACTED',
+			'credential' => 'acme', 'title' => 'UT1', 'brand_new_setting' => 'REDACTED',
 			'tld_wildcard_exclusion' => 'REDACTED', 'wg_tokens' => 'REDACTED', 'id' => 'acme'] as $name => $want) {
 			$this->assertSame($want, $this->value($xml, $name), $name);
 		}
@@ -178,7 +179,8 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame('X-Api', $core['feeds/ipv4']['feeds'][1]['headers'][0]['name']);
 		$this->assertStringContainsString('dot 9.9.9.9 REDACTED', $core['pfbdns']['customServers']);
 		$this->assertStringContainsString('198.51.100.9', (string) $this->value($xml, 'v4suppression'), 'a public address of a list stays');
-		$this->assertStringContainsString('.example.com', (string) $this->value($xml, 'whitelist'));
+		$this->assertStringContainsString('.example.com', (string) $this->value($xml, 'pfb_noaaaa_list'));
+		$this->assertSame('^ads[0-9]+\\.', $this->value($xml, 'custom', 1), 'a pattern stays');
 	}
 
 	/** Issue #6119: a feed once, and groups whose entries refer to it; what is typed is a list of the user's own. */
@@ -320,10 +322,10 @@ final class PfbDiagExportTest extends TestCase
 	public function testADomainOfTheBoxWithAnEscapedHyphenIsReplaced(): void
 	{
 		foreach (['my-home.example', 'my-home'] as $domain) {
-			$xml = $this->export(TRUE, FALSE, "<pfsense><system><domain>{$domain}</domain></system><installedpackages><pfblockerngdnsblsettings><config><pfb_regex_list>"
+			$xml = $this->export(TRUE, FALSE, "<pfsense><system><domain>{$domain}</domain></system><installedpackages><pfblockerngdnsbl><config><custom>"
 				. base64_encode('^nas\\.' . str_replace(['-', '.'], ['\\-', '\\.'], $domain) . "$\nnas.{$domain}")
-				. '</pfb_regex_list></config></pfblockerngdnsblsettings></installedpackages></pfsense>');
-			$this->assertSame("^host-1\\.home\\.arpa$\nhost-1.home.arpa", $this->value($xml, 'pfb_regex_list'), $domain);
+				. '</custom></config></pfblockerngdnsbl></installedpackages></pfsense>');
+			$this->assertSame("^host-1\\.home\\.arpa$\nhost-1.home.arpa", $this->value($xml, 'custom'), $domain);
 		}
 	}
 
@@ -359,13 +361,11 @@ final class PfbDiagExportTest extends TestCase
 	/** Core keeps a description after a regular expression (pfb_core_regex_entry()). */
 	public function testADescriptionInCoresRegularExpressionsIsHidden(): void
 	{
-		$policy = ['name' => 'x', 'denyRegex' => [['pattern' => 'ads[0-9]+ # my private note']], 'permitRegex' => [['pattern' => 'ok # my private note']]];
+		$policy = ['name' => 'x', 'denyRegex' => [['pattern' => '(^|\.)tiktok\.com$ # my private note']], 'permitRegex' => [['pattern' => 'ok # my private note']]];
 		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['revision' => 1, 'projections' => [
-			['resourceId' => 'settings/dns', 'value' => ['regexList' => [['pattern' => '(^|\.)tiktok\.com$ # my private note']]]],
 			['resourceId' => 'settings/policy/clients', 'value' => ['policies' => [$policy]]]]]];
 		$core = $this->coreOf($this->export(TRUE));
-		$this->assertSame('(^|\.)tiktok\.com$ # REDACTED', $core['dns']['regexList'][0]['pattern']);
-		$this->assertSame('ads[0-9]+ # REDACTED', $core['policy/clients']['policies'][0]['denyRegex'][0]['pattern']);
+		$this->assertSame('(^|\.)tiktok\.com$ # REDACTED', $core['policy/clients']['policies'][0]['denyRegex'][0]['pattern']);
 		$this->assertSame('ok # REDACTED', $core['policy/clients']['policies'][0]['permitRegex'][0]['pattern']);
 		$this->assertStringContainsString('my private note', (string) json_encode($this->coreOf($this->export(FALSE))));
 	}

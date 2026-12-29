@@ -183,7 +183,7 @@ final class AlertsIpRowIconOperandsTest extends TestCase
 		convert_dns_reply_log('Reports', $fields);
 		$html = (string) ob_get_clean();
 
-		$this->assertSame([['dnsbl_add', 'reply.example', 'Group|1']], self::iconOperands($html, 'DNSBLWT'), $html);
+		$this->assertSame([['dnsbl_add', 'reply.example']], self::iconOperands($html, 'DNSBLWT'), $html);
 	}
 
 }

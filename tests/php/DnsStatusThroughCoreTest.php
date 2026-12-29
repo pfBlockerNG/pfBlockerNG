@@ -28,7 +28,7 @@ final class DnsStatusThroughCoreTest extends TestCase
 
 	protected function setUp(): void
 	{
-		foreach (['dnsbl_idn', 'dnsbl_tld_allow', 'dnsbl_regex', 'dnsbl_regex_list', 'log', 'errlog'] as $key) {
+		foreach (['dnsbl_idn', 'dnsbl_tld_allow', 'log', 'errlog'] as $key) {
 			$this->saved[$key] = [array_key_exists($key, $GLOBALS['pfb'] ?? []), $GLOBALS['pfb'][$key] ?? NULL];
 		}
 		$GLOBALS['pfb']['log'] = $GLOBALS['pfb']['errlog'] = '/dev/null';
@@ -172,7 +172,6 @@ final class DnsStatusThroughCoreTest extends TestCase
 	{
 		$GLOBALS['pfb']['dnsbl_idn'] = PfbIdnMode::Off;
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::Off;
-		$GLOBALS['pfb']['dnsbl_regex'] = PfbToggle::Off;
 		$GLOBALS['pfb']['dnsbl_regex_list'] = '';
 		$this->core(self::reply('serving', 1, self::INSTANCE, ['entries' => 10, 'regex' => 4, 'rejects' => [], 'ledger' => []]));
 		$this->assertSame(['DNSBL_Regex' => 4], pfb_outpost_dnsbl_builtin_rows(), 'the feeds\' regex patterns the decider loaded');

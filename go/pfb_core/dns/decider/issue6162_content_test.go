@@ -17,7 +17,7 @@ func contentOf(content, mode, logFlag string, rows ...string) dnsbl.Feed {
 
 // Scenario: a Custom Source of TLDs
 // GIVEN a source of the TLDs lan, xyz and co.uk, with Wildcard Blocking off and co.uk a public suffix
-// WHEN its group denies with it THEN each TLD and all of its subdomains are blocked, as by the TLD Blacklist, also what a feed allows;
+// WHEN its group denies with it THEN each TLD and all of its subdomains are blocked, also what a feed allows;
 // WHEN its group permits with it THEN they all resolve, also what a feed blocks as important.
 func TestASourceOfTLDsCoversEachWholeTLD(t *testing.T) {
 	names := []string{"lan", "a.lan", "b.a.lan", "xyz", "a.xyz", "co.uk", "a.co.uk"}
@@ -83,7 +83,7 @@ func TestTheFirstGroupOfASharedSourceAnswers(t *testing.T) {
 }
 
 // GIVEN a source beside another rule of the user or of the settings for the same name THEN its rank is that of the user's own rules:
-// Deny comes before the TLD Blacklist, and Permit before a Custom Source on Deny.
+// Deny comes before TLD Allow, and Permit before a Custom Source on Deny.
 func TestASourceRanksAsTheUsersOwn(t *testing.T) {
 	result, err := buildFromSet(dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{contentOf("tlds", "", "1", "xyz")}}, &pfbSettings{pslFeedPrivatePolicy: "honor", pslFeedIcannPolicy: "honor"})
 	if err != nil {
@@ -94,7 +94,7 @@ func TestASourceRanksAsTheUsersOwn(t *testing.T) {
 	}
 	for content, row := range map[string]string{"tlds": "xyz", "regex": `000001 ^ads\.xyz$`} {
 		b := baseline("||ads.xyz^$important")
-		b.set.TLDWildcard, b.set.TLDBlacklist = true, []string{"xyz"}
+		b.policy["tldAllow"], b.policy["tldAllowGtld"] = true, listOf("tld", "example")
 		b.set.Feeds = append(b.set.Feeds, contentOf(content, "", "3", row))
 		if got := asks(t, b.open(t), other, "ads.xyz", RR_TYPE_A); got != "nxdomain" {
 			t.Errorf("Deny, %s: %s, want nxdomain", content, got)

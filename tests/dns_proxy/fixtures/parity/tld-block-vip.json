@@ -1,6 +1,6 @@
 {
   "schema": 4,
-  "description": "a blacklisted TLD (xyz) blocks every name under it; the built-in log flag 1 sets the answer shape",
+  "description": "a Custom Source of the TLD xyz blocks every name under it; the log flag 1 sets the answer shape",
   "module": {
     "ini": {
       "MAIN": {
@@ -11,11 +11,13 @@
     },
     "manifest": {
       "version": 1,
-      "config": {"tld_wildcard_blacklist": [".xyz"], "builtin_log_flag": "1"},
-      "feeds": []
+      "config": {},
+      "feeds": [
+        {"raw": "pfb_py_raw/tlds.txt", "feed": "User_TLDs", "group": "DNSBL_User_TLDs", "log_flag": "1", "provenance": "user", "content": "tlds"}
+      ]
     },
     "files": {
-
+      "pfb_py_raw/tlds.txt": ["xyz"]
     }
   },
   "upstream": {
@@ -26,7 +28,7 @@
     {
       "id": "name-under-the-tld-is-blocked",
       "family": "tld_block",
-      "description": "a name under the blacklisted TLD is blocked",
+      "description": "a name under the listed TLD is blocked",
       "query": {"name": "site.xyz.", "type": "A"},
       "expect": {
         "decision": "answer",

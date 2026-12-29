@@ -357,9 +357,6 @@ func bldLedger(m *pfbUnbound, dir string) []string {
 func bldEntryDiff(got *blockEntry, want bldEntry) string {
 	var problems []string
 	band := want.Band.band()
-	if want.GroupOwner != nil && *want.GroupOwner == "DNSBL_TLD" {
-		band = PRIO_SETTING_BLOCK // recorded as a feed's (issue #5943)
-	}
 	if got.log != want.Log || got.index != want.Index || got.important != want.Important || got.band != band {
 		problems = append(problems, fmt.Sprintf("log/index/important/band = %q/%d/%v/%d, want %q/%d/%v/%d",
 			got.log, got.index, got.important, got.band, want.Log, want.Index, want.Important, band))

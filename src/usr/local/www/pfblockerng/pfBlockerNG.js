@@ -19,7 +19,7 @@
  * limitations under the License.
  */
 
-// Called by widget (Whitelist href link), CustomList anchors and links to a section
+// Called by CustomList anchors and links to a section
 // Scroll to page anchor and open collapsed window
 window.onload = function() {
 	if (location.hash) {

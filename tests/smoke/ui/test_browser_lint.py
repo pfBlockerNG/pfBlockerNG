@@ -5,9 +5,8 @@ CodeMirror gutter on the LIVE webConfigurator, for BOTH CM6 editors this branch 
 Two lint sources feed the same ``@codemirror/lint`` gutter, and this file proves each
 one independently:
 
-* The DNSBL page's regex-list editor (``#pfb_regex_list`` -> ``#Python_regex_list
-  .cm-content``) carries BOTH an INSTANT, offline Lezer bracket lint (unbalanced/
-  unclosed ``(`` or ``[``, ``cm-lint.js`` ``lezerErrorLint()`` -- no network) and the
+* The editor of a Custom Source of regular expressions (``#text``) carries BOTH an INSTANT, offline
+  Lezer bracket lint (unbalanced/unclosed ``(`` or ``[``, ``cm-lint.js`` ``lezerErrorLint()`` -- no network) and the
   advisory SERVER round-trip (``lang=regex`` POST, ~750ms debounce). Test 1 drives the
   offline path with an input the tolerant Lezer grammar itself flags
   (``tools/webassets/test/cm-lint.test.js`` pins the same bare ``"("`` doc). Test 2
@@ -34,11 +33,9 @@ real ``.py`` hook just to prove the SAME code path again buys nothing this tier 
 The Python lint branch itself (``pfb_lint_py_diagnostics()``/``pfb_lint_parse_py_stderr()``)
 is covered by the endpoint's PHPUnit tests.
 
-Never mutates persisted config: neither test clicks Save or issues a POST -- the DNSBL
-``#pfb_regex`` checkbox flip is the same client-side show/hide already exercised
-without saving in ``test_browser_dnsbl.py``, and typing into a CM editor only updates
-its own in-memory doc (+ the hidden mirror textarea's ``.value``, per ``cm-regex.js``/
-``cm-hooks.js``'s ``updateListener``) -- nothing is ever submitted.
+Never mutates persisted config: nothing is saved, and typing into a CM
+editor only updates its own in-memory doc (+ the hidden mirror textarea's ``.value``, per
+``cm-regex.js``/``cm-hooks.js``'s ``updateListener``).
 
 CM class names are pinned against the SHIPPED vendor bundle, not the upstream package
 docs: ``grep -o 'cm-lint-marker[a-zA-Z-]*\\|cm-tooltip-lint\\|cm-gutter-lint'
@@ -81,7 +78,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_browser
 
-DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
+SOURCE_PAGE = "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed"
 HOOKS_PAGE = "/pfblockerng/pfblockerng_edit_hooks.php"
 
 # DOM-settle ceiling (checkbox click, section show/hide, editor mount): synchronous JS,
@@ -150,41 +147,15 @@ def _lint_markers(content: Locator) -> Locator:
     return editor.locator(".cm-gutter-lint .cm-lint-marker")
 
 
-def _regex_editor(page: Page) -> Locator:
-    """Open the DNSBL page's regex-list CM editor, normalized to a known-EMPTY doc.
+def _regex_editor(page: Page, webui: WebUI) -> Locator:
+    """Open the CM editor of a new Custom Source of regular expressions, normalized to a known-EMPTY doc.
 
-    Ensures ``#pfb_regex`` is checked -- native ``el.click()`` via ``evaluate`` so the
-    bound jQuery handler fires regardless of control geometry, mirroring
-    ``_assert_checkbox_gates_section`` in ``test_browser_dnsbl.py`` -- so the
-    ``#Python_regex_list`` section (and the CM editor inside it) is visible. Never
-    saves: the checkbox flip is the same client-side show/hide those sibling tests
-    already exercise without a POST. The editor itself may load with a PREVIOUSLY
-    SAVED regex list (another test's leftover config) -- clearing it here, rather than
-    assuming it starts empty, is what makes the "before" state deterministic.
+    The editor follows the content that is selected (issue #6162), so nothing is saved.
     """
-    box = page.locator("#pfb_regex")
-    expect(box).to_be_attached(timeout=JS_TIMEOUT_MS)
-    if not box.is_checked():
-        box.evaluate("el => el.click()")
-    expect(box).to_be_checked(timeout=JS_TIMEOUT_MS)
+    _open(page, webui, SOURCE_PAGE)
+    page.select_option("#contentkind", "regex")
 
-    section = page.locator("#Python_regex_list")
-    expect(section).to_be_visible(timeout=JS_TIMEOUT_MS)
-
-    # The section is COLLAPSIBLE|SEC_CLOSED (pfblockerng_dnsbl.php:3056): the checkbox
-    # .show()s the panel, but its BODY renders as `<id>_panel-body.panel-body.collapse`
-    # and stays collapsed (zero-size, so nothing inside is Playwright-visible) until the
-    # panel-title toggle anchor is clicked — Form/Section.class.php's COLLAPSIBLE
-    # markup. Expanding here is also exactly the "CM6 re-measure on first expansion of
-    # the collapsed Python-regex section" concern issue #1669 left for this tier: the
-    # typing + gutter assertions below fail if CM never becomes usable after expansion.
-    body = page.locator("#Python_regex_list_panel-body")
-    expect(body).to_be_attached(timeout=JS_TIMEOUT_MS)
-    if "in" not in (body.get_attribute("class") or ""):
-        page.locator('a[data-toggle="collapse"][href="#Python_regex_list_panel-body"]').click()
-    expect(body).to_be_visible(timeout=JS_TIMEOUT_MS)
-
-    content = section.locator(".cm-content")
+    content = page.locator(".cm-content")
     expect(content).to_be_visible(timeout=JS_TIMEOUT_MS)
     _clear_and_type(content, "")
     return content
@@ -224,8 +195,7 @@ def test_regex_editor_offline_bracket_lint_marks_instantly(
     severity-blind and stayed green in both directions.
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
     markers = _lint_markers(content)
 
     expect(markers).to_have_count(0, timeout=LINT_TIMEOUT_MS)
@@ -247,6 +217,22 @@ def test_regex_editor_offline_bracket_lint_marks_instantly(
     _shot(page, screenshot_dir, "lint_regex_offline_after_cleared")
 
 
+def test_the_check_follows_the_content_that_is_selected(browser_page: Page, webui: WebUI) -> None:
+    """Only regular expressions are checked, and the text stays when the content changes (issue #6162)."""
+    page = browser_page
+    content = _regex_editor(page, webui)
+    _clear_and_type(content, "ads(")
+    expect(_lint_markers(content)).to_have_count(1, timeout=LINT_TIMEOUT_MS)
+
+    page.select_option("#contentkind", "domains")
+    expect(page.locator(".cm-editor")).to_have_count(1)
+    expect(content).to_have_text("ads(")
+    expect(page.locator(".cm-gutter-lint")).to_have_count(0)
+
+    page.select_option("#contentkind", "regex")
+    expect(_lint_markers(content)).to_have_count(1, timeout=LINT_TIMEOUT_MS)
+
+
 def test_regex_editor_offline_lint_accepts_quantifier_before_flag_letter(
     browser_page: Page,
     webui: WebUI,
@@ -259,8 +245,7 @@ def test_regex_editor_offline_lint_accepts_quantifier_before_flag_letter(
     live), then type the pattern and require the marker to disappear.
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
     markers = _lint_markers(content)
 
     expect(markers).to_have_count(0, timeout=LINT_TIMEOUT_MS)
@@ -294,8 +279,7 @@ def test_regex_editor_server_lint_reports_re2_only_error(
     literal (``example``) is a valid pattern -- marker disappears.
     """
     page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    content = _regex_editor(page)
+    content = _regex_editor(page, webui)
     markers = _lint_markers(content)
 
     expect(markers).to_have_count(0, timeout=LINT_TIMEOUT_MS)

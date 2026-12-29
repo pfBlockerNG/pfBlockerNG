@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *   - the three Enable/Disable switches store those tokens, a CSV is stored in the given order, the count as plain digits;
  *   - a text area that changes its entries keeps the lines it does not own (comments, blank lines, lines holding no valid entry) and the
  *     comments of the entries that stay, drops the lines of the entries that went, and appends each new entry; a reorder alone writes nothing;
- *     each text area is read as its consumer reads it (the whitelist's IDN lines, the Regex list's raw lines);
+ *     the text area is read as its consumer reads it (IDN lines too);
  *   - the derived fields (logging, groups) are accepted and never stored, and the revision follows them;
  *   - a malformed projection is invalid_argument naming policy/dnsbl.<field>, changing nothing.
  */
@@ -34,9 +34,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 	private const SS = 'installedpackages/pfblockerngsafesearch';
 	private const GROUPS = 'installedpackages/pfblockernggroupsdnsbl/config';
 	private const MESSAGE = '[pfBlockerNG] pfBlockerNG Core saved the settings';
-	private const WHITELIST = "example.com # mine\n# keep me\nbogus line!\nexample.org\n\nOld.example # x\n";
-	private const TLDS = "xyz # bad\nzip\n";
-	private const REGEX = "# header\r\n^ads\\. # trailing\r\n^TRACK\r\nbogus\ttab\r\n";
+	private const EXCLUSIONS = "example.com # mine\n# keep me\nexample.org\n\nOld.example # x\n";
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -72,10 +70,10 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 	private function arrange(array $over = []): void
 	{
 		$sections = $over + [
-			self::DNSBL => ['pfb_dnsbl' => 'on', 'whitelist' => base64_encode(self::WHITELIST), 'top1m_enable' => '', 'top1m_count' => '500', 'top1m_inclusion' => 'com,net',
-				'tld_wildcard_blacklist' => base64_encode(self::TLDS), 'tld_wildcard_exclusion' => base64_encode("example.com\n"), 'tld_allow' => '',
-				'tld_allow_gtld' => 'arpa,,com', 'tld_allow_cctld' => 'de', 'tld_allow_itld' => '', 'tld_allow_bgtld' => '', 'pfb_regex' => '',
-				'pfb_regex_list' => base64_encode(self::REGEX), 'action' => 'Deny_Both', 'global_log_mode' => 'default', 'global_log' => 'disabled_log', 'pfb_dnsport' => '8081'],
+			self::DNSBL => ['pfb_dnsbl' => 'on', 'top1m_enable' => '', 'top1m_count' => '500', 'top1m_inclusion' => 'com,net',
+				'tld_wildcard_exclusion' => base64_encode(self::EXCLUSIONS), 'tld_allow' => '',
+				'tld_allow_gtld' => 'arpa,,com', 'tld_allow_cctld' => 'de', 'tld_allow_itld' => '', 'tld_allow_bgtld' => '',
+				'action' => 'Deny_Both', 'global_log_mode' => 'default', 'global_log' => 'disabled_log', 'pfb_dnsport' => '8081'],
 			self::SS => ['safesearch_enable' => 'Disable', 'safesearch_youtube' => 'Strict', 'safesearch_doh' => 'Disable', 'safesearch_doh_list' => 'dns.google'],
 			self::GROUPS => [['aliasname' => 'g1', 'action' => 'unbound', 'logging' => 'nodata', 'order' => 'primary', 'filter_top1m' => 'on']],
 		];
@@ -168,7 +166,6 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 			'tld allow cctld emptied'          => ['tldAllowCctld', [], [$d . 'tld_allow_cctld' => ['de', '']]],
 			'tld allow itld from empty'        => ['tldAllowItld', [['tld' => 'arpa']], [$d . 'tld_allow_itld' => ['', 'arpa']]],
 			'tld allow bgtld from empty'       => ['tldAllowBgtld', [['tld' => 'app'], ['tld' => 'dev']], [$d . 'tld_allow_bgtld' => ['', 'app,dev']]],
-			'regex on'                         => ['regex', TRUE, [$d . 'pfb_regex' => ['', 'on']]],
 			'safe search on'                   => ['safeSearch', TRUE, [$s . 'safesearch_enable' => ['Disable', 'Enable']]],
 			'youtube moderate'                 => ['safeSearchYoutube', 'Moderate', [$s . 'safesearch_youtube' => ['Strict', 'Moderate']]],
 			'youtube disable'                  => ['safeSearchYoutube', 'Disable', [$s . 'safesearch_youtube' => ['Strict', 'Disable']]],
@@ -242,13 +239,13 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$revision = $this->read()['revision'];
 
 		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['regex'] = TRUE;
+			$policy['tldAllow'] = TRUE;
 			$policy['logging'] = 'nxdomain';
 			$policy['groups'] = [];
 			return $policy;
 		});
 
-		$this->assertWrittenOnly([self::DNSBL . '/pfb_regex' => ['', 'on']], $before, $reply, $revision);
+		$this->assertWrittenOnly([self::DNSBL . '/tld_allow' => ['', 'on']], $before, $reply, $revision);
 		$this->assertSame('disabled_log', $this->read()['settings']['policy/dnsbl']['logging'], 'what the client sent for a derived field never sticks');
 	}
 
@@ -265,78 +262,35 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$this->assertNotSame($first['revision'], $second['revision'], 'a derived value that changed moves the revision');
 	}
 
-	public function testAWhitelistKeepsItsCommentsAndInvalidLinesDropsTheEntriesThatWentAndAppendsTheNewOnes(): void
+	public function testAnExclusionListKeepsItsCommentsDropsTheEntriesThatWentAndAppendsTheNewOnes(): void
 	{
 		$before = $GLOBALS['config'];
 		$revision = $this->read()['revision'];
-		$this->assertSame([['domain' => 'example.com'], ['domain' => 'example.org'], ['domain' => 'old.example']], $this->read()['settings']['policy/dnsbl']['whitelist'], 'before-state');
+		$this->assertSame([['domain' => 'example.com'], ['domain' => 'example.org'], ['domain' => 'old.example']], $this->read()['settings']['policy/dnsbl']['tldExclusions'], 'before-state');
 
 		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['whitelist'] = [['domain' => 'example.org'], ['domain' => 'example.com'], ['domain' => '.new.example.net']];
+			$policy['tldExclusions'] = [['domain' => 'example.org'], ['domain' => 'example.com'], ['domain' => 'new.example.net']];
 			return $policy;
 		});
 
-		$text = "example.com # mine\n# keep me\nbogus line!\nexample.org\n\n.new.example.net";
-		$this->assertWrittenOnly([self::DNSBL . '/whitelist' => [base64_encode(self::WHITELIST), base64_encode($text)]], $before, $reply, $revision);
-		$this->assertSame($text, base64_decode(config_get_path(self::DNSBL . '/whitelist')), 'the stored text');
+		$text = "example.com # mine\n# keep me\nexample.org\n\nnew.example.net";
+		$this->assertWrittenOnly([self::DNSBL . '/tld_wildcard_exclusion' => [base64_encode(self::EXCLUSIONS), base64_encode($text)]], $before, $reply, $revision);
+		$this->assertSame($text, base64_decode(config_get_path(self::DNSBL . '/tld_wildcard_exclusion')), 'the stored text');
 	}
 
-	public function testAnIdnWhitelistLineStaysWhenItsPunycodeEntryStays(): void
+	public function testAnIdnLineStaysWhenItsPunycodeEntryStays(): void
 	{
-		$this->arrange([self::DNSBL => ['whitelist' => base64_encode("bücher.de # shop\n")]]);
-		$this->assertSame([['domain' => 'xn--bcher-kva.de']], $this->read()['settings']['policy/dnsbl']['whitelist'], 'before-state');
+		$this->arrange([self::DNSBL => ['tld_wildcard_exclusion' => base64_encode("bücher.de # shop\n")]]);
+		$this->assertSame([['domain' => 'xn--bcher-kva.de']], $this->read()['settings']['policy/dnsbl']['tldExclusions'], 'before-state');
 		$before = $GLOBALS['config'];
 
 		$this->writePolicy(static function (array $policy): array {
-			$policy['whitelist'][] = ['domain' => 'example.com'];
+			$policy['tldExclusions'][] = ['domain' => 'example.com'];
 			return $policy;
 		});
 
-		$this->assertSame("bücher.de # shop\nexample.com", base64_decode(config_get_path(self::DNSBL . '/whitelist')), 'the Unicode line is kept as the user typed it');
+		$this->assertSame("bücher.de # shop\nexample.com", base64_decode(config_get_path(self::DNSBL . '/tld_wildcard_exclusion')), 'the Unicode line is kept as the user typed it');
 		$this->assertNotSame([], self::changes($before, $GLOBALS['config']));
-	}
-
-	public function testATldListAndAnExclusionListAreRewrittenLikeTheWhitelist(): void
-	{
-		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['tldBlacklist'] = [['tld' => 'zip'], ['tld' => 'mov']];
-			$policy['tldExclusions'] = [];
-			return $policy;
-		});
-
-		$this->assertArrayHasKey('revision', $reply, json_encode($reply));
-		$this->assertSame("zip\nmov", base64_decode(config_get_path(self::DNSBL . '/tld_wildcard_blacklist')), 'xyz went with its comment, zip stays, mov is new');
-		$this->assertSame('', base64_decode(config_get_path(self::DNSBL . '/tld_wildcard_exclusion')), 'the only entry went');
-	}
-
-	public function testTheRegexListKeepsItsRawLinesAndTheInlineHashOfAnEntryThatStays(): void
-	{
-		$before = $GLOBALS['config'];
-		$revision = $this->read()['revision'];
-		$this->assertSame([['pattern' => '^ads\\. # trailing'], ['pattern' => '^TRACK']], $this->read()['settings']['policy/dnsbl']['regexList'], 'before-state');
-
-		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['regexList'] = [['pattern' => '^TRACK'], ['pattern' => '^New\\.']];
-			return $policy;
-		});
-
-		$text = "# header\n^TRACK\nbogus\ttab\n^New\\.";
-		$this->assertWrittenOnly([self::DNSBL . '/pfb_regex_list' => [base64_encode(self::REGEX), base64_encode($text)]], $before, $reply, $revision);
-		$this->assertSame($text, base64_decode(config_get_path(self::DNSBL . '/pfb_regex_list')), 'upper case is kept, the line with a tab (no entry Core holds) is left alone');
-	}
-
-	public function testARegexListThatPfbDnsCannotLoadIsRewrittenFromNothing(): void
-	{
-		$this->arrange([self::DNSBL => ['pfb_regex_list' => '!!!not base64']]);
-		$this->assertSame([], $this->read()['settings']['policy/dnsbl']['regexList'], 'before-state');
-
-		$this->writePolicy(static function (array $policy): array {
-			$policy['regexList'] = [['pattern' => '^a$']];
-			return $policy;
-		});
-
-		$this->assertSame('^a$', base64_decode(config_get_path(self::DNSBL . '/pfb_regex_list')), 'what pfB-DNS ignored is replaced');
-		$this->assertSame([['pattern' => '^a$']], $this->read()['settings']['policy/dnsbl']['regexList']);
 	}
 
 	public function testAReorderedTextAreaWritesNothing(): void
@@ -344,8 +298,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$before = $GLOBALS['config'];
 
 		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['whitelist'] = array_reverse($policy['whitelist']);
-			$policy['regexList'] = array_reverse($policy['regexList']);
+			$policy['tldExclusions'] = array_reverse($policy['tldExclusions']);
 			return $policy;
 		});
 
@@ -353,17 +306,14 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'a reorder of text area lists');
 	}
 
-	public function testAMegabyteLineReadsWithoutAWarningAndIsHeldAsTheListsRulesSay(): void
+	public function testAMegabyteLineReadsWithoutAWarning(): void
 	{
 		$line = str_repeat('a', 1000000);
-		$this->arrange([self::DNSBL => ['whitelist' => base64_encode("{$line}.example.com\nexample.com\n"), 'pfb_regex_list' => base64_encode("{$line}\n^x$\n"),
-			'tld_wildcard_blacklist' => base64_encode("{$line}\nxyz\n")]]);
+		$this->arrange([self::DNSBL => ['tld_wildcard_exclusion' => base64_encode("{$line}\nxyz\n")]]);
 
 		$policy = $this->read()['settings']['policy/dnsbl'];
 
-		$this->assertSame([['domain' => 'example.com']], $policy['whitelist'], 'the domain filter drops a line longer than a domain');
-		$this->assertSame([['pattern' => $line], ['pattern' => '^x$']], $policy['regexList'], 'a long pattern is an entry, as pfB-DNS loads it');
-		$this->assertSame([['tld' => $line], ['tld' => 'xyz']], $policy['tldBlacklist']);
+		$this->assertSame([['domain' => $line], ['domain' => 'xyz']], $policy['tldExclusions']);
 	}
 
 	public function testOneWriteCarriesAPolicyIpChangeAndAPolicyDnsblChange(): void
@@ -438,12 +388,11 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 			'a count over the range' => [static fn(array $p): array => ['top1mCount' => 1000001] + $p, 'policy/dnsbl.top1mCount', 'not an integer from 1 to 1000000'],
 			'an enum off its tokens' => [static fn(array $p): array => ['safeSearchYoutube' => 'strict'] + $p, 'policy/dnsbl.safeSearchYoutube', 'not a valid value'],
 			'an action off its tokens' => [static fn(array $p): array => ['dnsblIpAction' => 'Deny'] + $p, 'policy/dnsbl.dnsblIpAction', 'not a valid value'],
-			'a list that is a string' => [static fn(array $p): array => ['whitelist' => 'example.com'] + $p, 'policy/dnsbl.whitelist', 'not a list'],
+			'a list that is a string' => [static fn(array $p): array => ['tldExclusions' => 'example.com'] + $p, 'policy/dnsbl.tldExclusions', 'not a list'],
 			'an item that is a string' => [static fn(array $p): array => ['tldAllowGtld' => ['com']] + $p, 'policy/dnsbl.tldAllowGtld[0]', 'not an object'],
-			'an upper-case domain'   => [static fn(array $p): array => ['whitelist' => [['domain' => 'Example.com']]] + $p, 'policy/dnsbl.whitelist[0].domain', 'not a valid value'],
-			'a domain with no dot'   => [static fn(array $p): array => ['whitelist' => [['domain' => 'nodots']]] + $p, 'policy/dnsbl.whitelist[0].domain', 'not a valid value'],
-			'a regex with a line break' => [static fn(array $p): array => ['regexList' => [['pattern' => "a\nb"]]] + $p, 'policy/dnsbl.regexList[0].pattern', 'not a valid value'],
-			'a regex that is a comment' => [static fn(array $p): array => ['regexList' => [['pattern' => '#a']]] + $p, 'policy/dnsbl.regexList[0].pattern', 'not a valid value'],
+			'an upper-case domain'   => [static fn(array $p): array => ['tldExclusions' => [['domain' => 'Example.com']]] + $p, 'policy/dnsbl.tldExclusions[0].domain', 'not a valid value'],
+			'a domain with a line break' => [static fn(array $p): array => ['tldExclusions' => [['domain' => "a\nb"]]] + $p, 'policy/dnsbl.tldExclusions[0].domain', 'not a valid value'],
+			'a domain that is a comment' => [static fn(array $p): array => ['tldExclusions' => [['domain' => '#a']]] + $p, 'policy/dnsbl.tldExclusions[0].domain', 'not a valid value'],
 			'a TLD with a comma'     => [static fn(array $p): array => ['tldAllowCctld' => [['tld' => 'a,b']]] + $p, 'policy/dnsbl.tldAllowCctld[0].tld', 'not a valid value'],
 			'a repeated item'        => [static fn(array $p): array => ['tldAllowBgtld' => [['tld' => 'app'], ['tld' => 'app']]] + $p, 'policy/dnsbl.tldAllowBgtld[1].tld', "repeats an earlier item's"],
 			'an item with a field the list lacks' => [static fn(array $p): array => ['safeSearchDohList' => [['host' => 'a.example', 'x' => 1]]] + $p, 'policy/dnsbl.safeSearchDohList[0].x', 'no such field'],

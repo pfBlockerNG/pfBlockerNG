@@ -218,11 +218,18 @@ function step4_submitphpaction() {
 	$new_config['pfblockerngdns']['config'][0]['pfb_dns']				= 'on';
 	$new_config['pfblockerngdns']['config'][0]['pfb_dns_dnsbl_migrated']		= 'on';
 
+	// Groups of the default installation
+	foreach (array('ipv4' => 'PRI1', 'dnsbl' => 'ADs_Basic') as $gtype => $name) {
+		[$feeds, $group] = pfb_wizard_group($gtype, $name, $feed_info_raw[$gtype][$name]);
+		$new_config[PFB_FEEDS_SECTIONS[$gtype]]['config'] = $feeds;
+		$new_config[PFB_GROUPS_SECTIONS[$gtype]]['config'] = array($group);
+	}
+
 	// Default DNSBL Whitelist
 	// foreign section: pfblockerng_wizard/step3/suppression is a wizard temp key, not in registry
 	if (pfb_cfg_toggle_read(config_get_path('pfblockerng_wizard/step3/suppression')) === PfbToggle::On) {
 
-		$new_config['pfblockerngdnsblsettings']['config'][0]['whitelist']	=
+		$whitelist =
 
 "czMuYW1hem9uYXdzLmNvbQ0KczMtMS5hbWF6b25hd3MuY29tICMgQ05BTUUgZm9yIChzMy5hbWF6
 b25hd3MuY29tKQ0KLmdpdGh1Yi5jb20NCi5naXRodWJ1c2VyY29udGVudC5jb20gDQpnaXRodWIu
@@ -256,13 +263,9 @@ ODMxNS5lY2Rucy5uZXQgIyBDTkFNRSBmb3IgKHBicy50d2ltZy5jb20pDQpjczQ1LndhYy5lZGdl
 Y2FzdGNkbi5uZXQgIyBDTkFNRSBmb3IgKHBicy50d2ltZy5jb20pDQoucGZzZW5zZS5vcmcNCi5u
 ZXRnYXRlLmNvbQ0K
 ";
-	}
-
-	// Groups of the default installation
-	foreach (array('ipv4' => 'PRI1', 'dnsbl' => 'ADs_Basic') as $gtype => $name) {
-		[$feeds, $group] = pfb_wizard_group($gtype, $name, $feed_info_raw[$gtype][$name]);
-		$new_config[PFB_FEEDS_SECTIONS[$gtype]]['config'] = $feeds;
-		$new_config[PFB_GROUPS_SECTIONS[$gtype]]['config'] = array($group);
+		$made = pfb_user_list_made(base64_decode($whitelist), TRUE, 'User_DNSBL_Whitelist', $new_config[PFB_FEEDS_SECTIONS['dnsbl']]['config'], $new_config[PFB_GROUPS_SECTIONS['dnsbl']]['config'], []);
+		$new_config[PFB_FEEDS_SECTIONS['dnsbl']]['config'] = $made['feeds'];
+		$new_config[PFB_GROUPS_SECTIONS['dnsbl']]['config'] = $made['groups'];
 	}
 
 	// foreign structure: bulk wizard init writes the whole installedpackages blob; not routed per-key

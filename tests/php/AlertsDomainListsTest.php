@@ -1,0 +1,564 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
+
+/**
+ * Issue #6162: "+" and the trash of the Alerts page for domains use the Custom Sources: User_DNSBL_Whitelist for what the user allows,
+ * User_DNSBL_Blacklist for what the user blocks from a DNS Reply row.
+ */
+#[CoversFunction('pfb_own_lists')]
+#[CoversFunction('pfb_own_list_add')]
+#[CoversFunction('pfb_whitelisted')]
+#[CoversFunction('pfb_whitelist_entry')]
+#[CoversFunction('pfb_whitelist_remove')]
+#[CoversFunction('dnsbl_whitelist_type')]
+#[CoversFunction('dnsbl_log_details')]
+final class AlertsDomainListsTest extends TestCase
+{
+	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
+
+	/** @var array<string, mixed> */
+	private array $saved = [];
+
+	public static function setUpBeforeClass(): void
+	{
+		require_once __DIR__ . '/AlertsPageLoader.php';
+		pfb_test_load_alerts_page_functions();
+	}
+
+	protected function setUp(): void
+	{
+		foreach (['pfb', 'config', '_POST', 'clists', 'pfb_test_write_config_calls'] as $name) {
+			$this->saved[$name] = $GLOBALS[$name] ?? NULL;
+		}
+		$GLOBALS['pfb'] = ['dnsbl_psl' => __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'log' => '/dev/null', 'errlog' => '/dev/null', 'extdns' => '', 'core_settings_failed' => '/nonexistent/pfb',
+			'pending_marker' => (string) tempnam(sys_get_temp_dir(), 'pfb_pending')];
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+	}
+
+	protected function tearDown(): void
+	{
+		array_map(unlink(...), glob($GLOBALS['pfb']['pending_marker'] . '*'));	// and its .pages
+		foreach ($this->saved as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+	}
+
+	/** DNSBL groups: `[<group> => [<source> => [<use>, <text>, <content>]]]`; a text of NULL is a downloaded feed. */
+	private static function store(array $groups): void
+	{
+		$feeds = $stored = [];
+		foreach ($groups as $name => $sources) {
+			$items = [];
+			foreach ($sources as $source => [$use, $text, $content]) {
+				$id = sprintf('cccccccc-cccc-4ccc-8ccc-%012d', count($feeds));
+				$feeds[] = ['id' => $id, 'name' => $source] + ($text === NULL ? ['url' => 'https://lists.example/x'] : ['text' => base64_encode($text)])
+					+ ($content === '' ? [] : ['content' => $content]) + ['state' => 'Enabled', 'cron' => 'Weekly'];
+				$items[] = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $id, 'action' => $use];
+			}
+			$stored[] = ['aliasname' => $name, 'action' => 'unbound', 'item' => $items];
+		}
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['dnsbl'] . '/config', $feeds);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', $stored);
+	}
+
+	/** @return array<string, list<string>> the lines of each Custom Source */
+	private static function texts(): array
+	{
+		$typed = array_filter(pfb_shared_feeds_stored('feeds/dnsbl', 0), static fn(array $f): bool => isset($f['text']));
+		return array_map(static fn(string $t): array => array_values(array_filter(preg_split('/\r\n|\r|\n/', (string) base64_decode($t)))), array_column($typed, 'text', 'name'));
+	}
+
+	/** What the page answers to $post: it runs the block that starts with the line $start. */
+	private function post(string $start, array $post): string
+	{
+		$_POST = $post + ['alert_view' => '', 'dnsbl_wildcard' => 'false', 'dnsbl_exclude' => 'false', 'descr' => '', 'table' => 'FeedA'];
+		$clists = ['dnsbl' => pfb_own_lists('dnsbl', 'Deny'), 'dnsblwhitelist' => ['data' => pfb_whitelisted()], 'tld_wildcard_exclusion' => ['data' => []]];
+		$source = str_replace(['header(', 'exit;', "'pfb_core_call'"], ['$redirect = (', 'return $redirect;', "static fn (): array => ['status' => 200, 'body' => [], 'error' => NULL]"], pfb_test_page_block_from(self::PAGE, $start));
+		$redirect = eval('return (static function (array $clists): string { global $pfb, $g; $redirect = ""; if (FALSE) {} ' . $source . ' return $redirect; })($clists);');
+		parse_str((string) parse_url(substr($redirect, 10), PHP_URL_QUERY), $query);
+		return $query['savemsg'];
+	}
+
+	private function allow(string $domain, array $post = []): string
+	{
+		return $this->post("elseif (isset(\$_POST['addwhitelistdom'])", ['addwhitelistdom' => 'true', 'domain' => $domain] + $post);
+	}
+
+	private function block(string $domain, array $post = []): string
+	{
+		return $this->post("elseif (isset(\$_POST['dnsbl_add'])", $post + ['dnsbl_add' => 'true', 'domain' => $domain, 'dnsbl_customlist' => '']);
+	}
+
+	private function trash(string $domain, string $action): string
+	{
+		return $this->post("elseif (isset(\$_POST['entry_delete'])", ['entry_delete' => $action, 'domain' => $domain]);
+	}
+
+	/** The user's list for each is made when it is missing, whatever feeds there are, and gets the next entry too. */
+	public function testThePlusMakesTheUsersList(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+
+		$this->assertStringContainsString('User_DNSBL_Whitelist', $this->allow('Shop.Example.com', ['descr' => 'Bob']));
+		$this->allow('cdn.example.net', ['dnsbl_wildcard' => 'true']);
+		$this->assertStringContainsString('User_DNSBL_Blacklist', $this->block('ads.example.org'));
+		$this->block('track.example.org', ['dnsbl_wildcard' => 'true', 'descr' => 'Eve']);
+
+		$this->assertSame(['User_DNSBL_Whitelist' => ['shop.example.com # Bob', 'www.shop.example.com # Bob', '.cdn.example.net'],
+			'User_DNSBL_Blacklist' => ['ads.example.org', '.track.example.org # Eve']], self::texts());
+		$groups = array_column(pfb_shared_feeds_stored('feeds/dnsbl', 1), NULL, 'aliasname');
+		$this->assertSame(['Permit', 'Deny'], [$groups['User_DNSBL_Whitelist']['item'][0]['action'], $groups['User_DNSBL_Blacklist']['item'][0]['action']]);
+		$this->assertSame('default', $groups['User_DNSBL_Blacklist']['logging']);
+		$this->assertCount(4, $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** A name that is taken by something else stays with its owner. */
+	public function testATakenNameStaysWithItsOwner(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['EasyList' => ['Deny', NULL, '']], 'Mine' => ['User_DNSBL_Blacklist' => ['Deny', NULL, '']]]);
+
+		$this->allow('shop.example.com', ['dnsbl_wildcard' => 'true']);
+		$this->allow('two.example.com', ['dnsbl_wildcard' => 'true']);
+		$this->block('ads.example.org');
+
+		$this->assertSame(['User_DNSBL_Whitelist_2' => ['.shop.example.com', '.two.example.com'], 'User_DNSBL_Blacklist_2' => ['ads.example.org']], self::texts());
+	}
+
+	/** @return array<string, array{0: string, 1: bool}> the user's own list that "+" adds to, and whether its group is for policies only; else it is off */
+	public static function listsNotInForce(): array
+	{
+		return ['Permit, off' => ['User_DNSBL_Whitelist', FALSE], 'Permit, for policies only' => ['User_DNSBL_Whitelist', TRUE],
+			'Deny, off' => ['User_DNSBL_Blacklist', FALSE], 'Deny, for policies only' => ['User_DNSBL_Blacklist', TRUE]];
+	}
+
+	/** The entry is to work at the next Update: a list that Baseline does not use keeps its text and its name, and the next free one gets the entry. */
+	#[DataProvider('listsNotInForce')]
+	public function testAListThatIsNotInForceKeepsItsText(string $name, bool $policyOnly): void
+	{
+		$use = $name === 'User_DNSBL_Whitelist' ? 'Permit' : 'Deny';
+		self::store([$name => [$name => [$use, "# notes\r\nold.example", '']]]);
+		if ($policyOnly) {
+			$clients = pfb_core_policy_clients_settings();
+			pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => $name]]] + $clients);
+		} else {
+			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/0/action', 'Disabled');
+		}
+		$add = fn(string $domain): string => $use === 'Permit' ? $this->allow($domain, ['dnsbl_wildcard' => 'true']) : $this->block($domain, ['dnsbl_wildcard' => 'true']);
+
+		$this->assertSame([], pfb_own_lists('dnsbl', $use)['options'], 'nothing to ask: the one that is there is not offered');
+		$this->assertStringContainsString("{$name}_2", $add('one.example.com'));
+		$add('two.example.com');
+
+		$this->assertSame([$name => ['# notes', 'old.example'], "{$name}_2" => ['.one.example.com', '.two.example.com']], self::texts());
+		$this->assertSame(1, array_search("{$name}_2", pfb_whitelist_groups(), TRUE), 'Baseline uses the new group');
+	}
+
+	/** The page asks only when several Custom Sources fit, the one that is missing included; a source for another use or kind is none. */
+	public function testThePageAsksWhichSourceWhenSeveralFit(): void
+	{
+		$asks = static fn(string $use): array => pfb_own_lists('dnsbl', $use)['options'];
+		$this->assertSame([[], []], [$asks('Permit'), $asks('Deny')], 'none yet');
+
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', 'a.example', '']], 'User_TLD_Blacklist' => ['User_TLD_Blacklist' => ['Deny', 'xyz', 'tlds']],
+			'Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		$this->assertSame([[], []], [$asks('Permit'), $asks('Deny')], 'the list of the user');
+
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', 'a.example', '']], 'Office' => ['Allow' => ['Permit', 'b.example', ''], 'Stop' => ['Deny', 'c.example', '']]]);
+		$this->assertSame(['DNSBL_User_DNSBL_Whitelist:User_DNSBL_Whitelist', 'DNSBL_User_DNSBL_Whitelist:+', 'DNSBL_Office:Allow', 'DNSBL_Office:+'], $asks('Permit'));
+		$this->assertSame(['DNSBL_User_DNSBL_Blacklist:+', 'DNSBL_Office:Stop', 'DNSBL_Office:+'], $asks('Deny'), 'a group that only allows is no place for a block');
+	}
+
+	/** The entry goes to the source that was selected, a new one to its group, with what the group is to do with it. */
+	public function testThePlusAddsToTheSelectedSource(): void
+	{
+		$office = ['Office' => ['Allow' => ['Permit', 'b.example', ''], 'Stop' => ['Deny', 'c.example', '']]];
+		self::store($office);
+		$this->allow('one.example.com', ['dnsbl_wildcard' => 'true', 'dnsbl_permitlist' => 'DNSBL_Office:Allow']);
+		$this->allow('two.example.com', ['dnsbl_wildcard' => 'true', 'dnsbl_permitlist' => 'DNSBL_Office:+']);
+		$this->block('one.example.org', ['dnsbl_customlist' => 'DNSBL_Office:Stop']);
+		$this->assertSame(['Allow' => ['b.example', '.one.example.com'], 'Stop' => ['c.example', 'one.example.org'], 'Office_custom' => ['.two.example.com']], self::texts());
+		$this->assertSame(['Permit', 'Deny', 'Permit'], array_column(pfb_shared_feeds_stored('feeds/dnsbl', 1)[0]['item'], 'action'));
+
+		self::store($office);
+		$this->allow('two.example.com', ['dnsbl_wildcard' => 'true', 'dnsbl_permitlist' => 'DNSBL_User_DNSBL_Whitelist:+']);
+		$this->assertSame(['.two.example.com'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
+	/** A selection that is not there, as from an old page, changes nothing: no list is replaced, and the domain leaves none. */
+	public function testASelectionThatIsNotThereSavesNothing(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['One' => ['Permit', 'a.example.com', ''], 'Two' => ['Permit', 'b.example.com', '']], 'Office' => ['Stop' => ['Deny', 'x.example.com', '']]]);
+		$before = self::texts();
+		foreach (['', 'DNSBL_Gone:One', 'DNSBL_User_DNSBL_Whitelist:Gone', '../etc'] as $option) {
+			$this->assertStringContainsString('not added', $this->allow('x.example.com', ['dnsbl_permitlist' => $option]), $option);
+			$this->assertSame($before, self::texts(), $option);
+		}
+		$this->assertStringContainsString('not added', $this->block('a.example.com', ['dnsbl_customlist' => 'DNSBL_Office:Gone']));
+		$this->assertSame($before, self::texts());
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** The page was open while the list was made and filled: the entry joins it. */
+	public function testAPageThatWasOpenBeforeKeepsTheListThatIsThere(): void
+	{
+		$clists = ['dnsbl' => pfb_own_lists('dnsbl', 'Deny'), 'dnsblwhitelist' => ['data' => []]];
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "# notes\r\na.example.com # A", '']]]);
+		$this->assertSame([], $clists['dnsbl']['options']);
+
+		$this->assertSame('User_DNSBL_Whitelist', pfb_own_list_add('dnsbl', 'Permit', '', '.b.example.com'));
+		$this->assertSame(['User_DNSBL_Whitelist' => ['# notes', 'a.example.com # A', '.b.example.com']], self::texts());
+	}
+
+	/** The newest choice wins: a domain that is allowed leaves the blocks, and one that is blocked leaves the allows, with the CNAME targets that came with it. */
+	public function testAnEntryLeavesTheOtherSide(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "shop.example.com\r\nwww.shop.example.com\r\ncdn.example.net # CNAME for (shop.example.com)\r\nkeep.example", '']],
+			'Office' => ['Allow' => ['Permit', 'Shop.example.com', ''], 'Stop' => ['Deny', "ads.example.org\r\nkeep.example", '']]]);
+
+		$this->block('shop.example.com', ['dnsbl_customlist' => 'DNSBL_Office:Stop']);
+		$this->allow('ads.example.org', ['dnsbl_permitlist' => 'DNSBL_Office:Allow']);
+
+		$this->assertSame(['User_DNSBL_Whitelist' => ['keep.example'], 'Allow' => ['ads.example.org', 'www.ads.example.org'], 'Stop' => ['keep.example', 'shop.example.com']], self::texts());
+	}
+
+	/** A Permit in Baseline does not weaken a policy: a domain that is allowed leaves the blocks of Baseline, also in a source that a policy shares, but not those of a group for policies only or of one that is off. */
+	public function testAnAllowedDomainLeavesTheBlocksOfBaseline(): void
+	{
+		$stop = static fn(string $keep): array => ['Deny', "ads.example.org\r\n{$keep}", ''];
+		self::store(['Base' => ['Stop' => $stop('a.example')], 'Kids' => ['Strict' => $stop('b.example')], 'Off' => ['Old' => $stop('c.example')]]);
+		$items = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config');
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/1/item', [...$items[1]['item'], ...$items[0]['item']]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/2/action', 'Disabled');
+		$clients = pfb_core_policy_clients_settings();
+		pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => 'Kids']]] + $clients);
+
+		$this->assertStringContainsString('Also removed from Custom Source(s): Stop (also changes Kids).', $this->allow('ads.example.org', ['dnsbl_wildcard' => 'true']));
+
+		$this->assertSame(['Stop' => ['a.example'], 'Strict' => ['ads.example.org', 'b.example'], 'Old' => ['ads.example.org', 'c.example'], 'User_DNSBL_Whitelist' => ['.ads.example.org']], self::texts());
+	}
+
+	/** Core still allows a name that a wider entry covers: the page names the entry, and leaves it as it is. */
+	#[TestWith(['block', 'false', ['.example.com', 'shop.example.com'], '.example.com'])]
+	#[TestWith(['block', 'false', ['.shop.example.com'], '.shop.example.com'])]
+	#[TestWith(['block', 'true', ['.example.com', '.shop.example.com'], '.example.com'])]
+	#[TestWith(['block', 'true', ['.shop.example.com', '.a.shop.example.com'], ''])]
+	#[TestWith(['block', 'false', ['shop.example.com'], ''])]
+	#[TestWith(['trash', 'delete_domain', ['.example.com', 'shop.example.com'], '.example.com'])]
+	#[TestWith(['trash', 'delete_domain', ['shop.example.com', 'other.example.com'], ''])]
+	#[TestWith(['trash', 'delete_domainwildcard', ['.example.com', '.shop.example.com'], '.example.com'])]
+	#[TestWith(['trash', 'delete_domainwildcard', ['.shop.example.com', 'shop.example.com'], ''])]
+	public function testThePageSaysWhatStillAllowsTheName(string $verb, string $how, array $entries, string $still): void
+	{
+		self::store(['Office' => ['Allow' => ['Permit', implode("\r\n", $entries), ''], 'Stop' => ['Deny', 'x.example', '']]]);
+		$says = $verb === 'block' ? $this->block('shop.example.com', ['dnsbl_wildcard' => $how, 'dnsbl_customlist' => 'DNSBL_Office:Stop'])
+			: $this->trash(($how === 'delete_domain' ? '' : '.') . 'shop.example.com', $how);
+		if ($still === '') {
+			$this->assertStringNotContainsString('still allowed', $says);
+		} else {
+			$this->assertStringContainsString("[ shop.example.com ] is still allowed: a Custom Source on Permit has [ {$still} ].", $says);
+			$this->assertContains($still, self::texts()['Allow']);
+		}
+	}
+
+	/** The trash takes the entry that allows the name out of every source, with its `www.` and the CNAME targets that came with it. */
+	public function testTheTrashTakesTheEntryOutOfEverySource(): void
+	{
+		$groups = ['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "# mine\r\nshop.example.com # Bob\r\nwww.shop.example.com\r\nt.example.net # CNAME for (shop.example.com)\r\n.wide.example.com\r\nu.example.net # CNAME for (wide.example.com)\r\n.a.wide.example.com", '']],
+			'Office' => ['Allow' => ['Permit', "SHOP.example.com\r\nother.example", ''], 'Stop' => ['Deny', 'shop.example.com', '']]];
+		self::store($groups);
+		$says = $this->trash('shop.example.com', 'delete_domain');
+		$this->assertStringContainsString('User_DNSBL_Whitelist, Allow', $says);
+		$this->assertSame(['User_DNSBL_Whitelist' => ['# mine', '.wide.example.com', 'u.example.net # CNAME for (wide.example.com)', '.a.wide.example.com'], 'Allow' => ['other.example'], 'Stop' => ['shop.example.com']], self::texts());
+
+		$this->trash('.wide.example.com', 'delete_domainwildcard');
+		$this->assertSame(['# mine', '.a.wide.example.com'], self::texts()['User_DNSBL_Whitelist']);
+		$this->assertCount(2, $GLOBALS['pfb_test_write_config_calls'], 'one write for each');
+
+		$this->assertStringContainsString('not found', $this->trash('gone.example.com', 'delete_domain'));
+		$this->assertCount(2, $GLOBALS['pfb_test_write_config_calls'], 'nothing to store');
+	}
+
+	/** The trash of a row below a whole TLD that is allowed names it in a form that the page takes, which a single label is not. */
+	public function testTheTrashTakesAWholeTldOut(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "keep.example\r\n.lan # home", '']]]);
+		[$ids, $listed] = self::icons([2 => 'nas.lan', 5 => 'DNSBL', 7 => 'nas.lan']);
+		$this->assertTrue($listed);
+		$this->assertCount(1, $ids);
+		[$action, $name] = explode('|', $ids[0]);
+		$this->assertStringContainsString('User_DNSBL_Whitelist', $this->trash($name, $action));
+		$this->assertSame(['keep.example'], self::texts()['User_DNSBL_Whitelist']);
+		$this->assertStringContainsString('missing or invalid', $this->trash('lan', $action), 'a single label is still refused');
+	}
+
+	/** An entry of a `www.` with its subdomains is taken out as it is, and not looked for without that. */
+	public function testTheTrashTakesAWildcardOfAWwwOut(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "keep.example\r\n.www.shop.example\r\nshop.example.net", '']]]);
+		[$ids] = self::icons([2 => 'a.www.shop.example', 5 => 'DNSBL', 7 => 'a.www.shop.example']);
+		[$action, $name] = explode('|', $ids[0]);
+		$this->assertStringContainsString('Removed [ .www.shop.example ]', $this->trash($name, $action));
+		$this->assertSame(['keep.example', 'shop.example.net'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
+	/** Core reads a name with a dot behind it, and one behind the address of a line of a hosts file: such an entry counts, and the trash takes it out. */
+	#[TestWith(['shop.example.com. # Bob'])]
+	#[TestWith(['0.0.0.0 shop.example.com'])]
+	#[TestWith(["127.0.0.1\tShop.example.com. # Bob"])]
+	#[TestWith(['::1 shop.example.com'])]
+	#[TestWith(['0.0.0.0 shop.example.com b.example # Bob'])]
+	public function testAnEntryInAnotherFormThatCoreReadsCounts(string $line): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "{$line}\r\nkeep.example", '']]]);
+		$this->assertSame('shop.example.com', pfb_whitelist_entry('shop.example.com', pfb_whitelisted()));
+		$this->trash('shop.example.com', 'delete_domain');
+		$this->assertSame(['keep.example'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
+	/** `||name^`, which "+" writes to a list of Adblock rules, is the name with its subdomains, as `name^` is: that, Core takes no underscore in. */
+	#[TestWith(['shop.example.com'])]
+	#[TestWith(['my_shop.example.com'])]
+	public function testAListOfAdblockRulesIsReadAsItsFormatHasIt(string $name): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "[Adblock Plus]\r\nz.example^", '']]]);
+		$this->allow($name, ['dnsbl_wildcard' => 'true']);
+		$this->assertSame(['[Adblock Plus]', 'z.example^', "||{$name}^"], self::texts()['User_DNSBL_Whitelist']);
+		$this->assertSame(".{$name}", pfb_whitelist_entry("a.{$name}", pfb_whitelisted()));
+		$this->trash(".{$name}", 'delete_domainwildcard');
+		$this->assertSame('.z.example', pfb_whitelist_entry('a.z.example', pfb_whitelisted()));
+		$this->assertSame(['[Adblock Plus]', 'z.example^'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
+	/** @return iterable<string, array{string, string, string, string, list<string>}> each line of the fixture, which Core's reader takes too */
+	public static function lines(): iterable
+	{
+		foreach (json_decode((string) file_get_contents(__DIR__ . '/../fixtures/custom_source_domain_lines.json'), TRUE, 8, JSON_THROW_ON_ERROR) as $type => $of) {
+			foreach ($of['stored'] as [$kind, $name, $line]) {
+				yield "{$type}: {$line}" => [$of['header'], $kind, $name, $line, $of['written']];
+			}
+		}
+	}
+
+	/**
+	 * What each action does to a source that has $line, an entry of the $kind: `add` its own entry, or find that it `has` one; `out` when $line leaves.
+	 * A note or a comment with the name in it stays, and a target that came with the name leaves with it.
+	 */
+	#[DataProvider('lines')]
+	public function testThePageSaysAndStoresTheSameForEachForm(string $header, string $kind, string $name, string $line, array $written): void
+	{
+		$wants = [	// the source that has $line, the action, its posted name, and its outcome by $kind
+			['Allow', 'allow', '', ['exact' => 'has', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'allow below', '', ['exact' => 'add', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'block', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'block below', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add', 'tld' => 'add']],
+			['Allow', 'block below', 'www.', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add out', 'tld' => 'add']],
+			['Stop', 'block', '', ['exact' => 'has', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'block below', '', ['exact' => 'add', 'www' => 'add', 'below' => 'has', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'allow', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'allow below', '', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add', 'tld' => 'add']],
+			['Stop', 'allow below', 'www.', ['exact' => 'add out', 'www' => 'add out', 'below' => 'add out', 'below www' => 'add out', 'tld' => 'add']],
+		];
+		$base = $kind === 'tld' ? 'lan' : $name;
+		$target = "t.example.net # CNAME for ({$base})";
+		$others = ["printer.example # printer ({$base})", "# devices ({$base})", "# blokują {$base}", $target];
+		$adblock = $header[0] === '[';
+		$want = $got = [];
+		foreach ($wants as [$holder, $action, $www, $outcomes]) {
+			self::store(['Office' => ['Allow' => ['Permit', $header . ($holder === 'Allow' ? "\r\n{$line}" : '') . "\r\n" . implode("\r\n", $others), ''],
+				'Stop' => ['Deny', $header . ($holder === 'Stop' ? "\r\n{$line}" : '') . "\r\n# blokują {$name}\r\nkeep.example", '']]]);
+			[$verb, $below] = [strtok($action, ' '), str_contains($action, 'below')];
+			$do = fn(string $domain): string => $this->{$verb}($domain, ['dnsbl_wildcard' => $below ? 'true' : 'false', 'dnsbl_permitlist' => 'DNSBL_Office:Allow', 'dnsbl_customlist' => 'DNSBL_Office:Stop']);
+			$outcome = $outcomes[$kind];
+			if ($adblock && !$below && preg_match('/_|\.-/', $name) === 1 && $outcome !== 'has') {
+				$outcome = 'refused';
+			}
+			$case = "{$action} {$www}{$name}, held by {$holder}";
+			$out = str_contains($outcome, 'out');
+			$new = $verb === 'allow' ? $name : "{$www}{$name}";
+			$added = !str_contains($outcome, 'add') ? [] : ($below ? [$adblock ? "||{$new}^" : ".{$new}"] : ($verb === 'allow' ? [$new, "www.{$new}"] : [$new]));
+			$text = static fn(string $source, array $rest): array => [$header, ...($holder === $source && !$out ? [$line] : []), ...$rest, ...(($source === 'Allow') === ($verb === 'allow') ? $added : [])];
+			$want[$case] = [$outcome, ['Allow' => $text('Allow', $out && $holder === 'Allow' ? array_diff($others, [$target]) : $others), 'Stop' => $text('Stop', ["# blokują {$name}", 'keep.example'])]];
+			$got[$case] = [self::outcome($do("{$www}{$name}")), self::texts()];
+			$want["{$case}, again"] = [$outcome === 'refused' ? 'refused' : 'has', $got[$case][1]];
+			$got["{$case}, again"] = [self::outcome($do(strtoupper("{$www}{$name}"))), self::texts()];
+			$this->assertSame([], array_diff($added, $written), 'Core is asked about each line that is written');
+		}
+		self::store(['Office' => ['Allow' => ['Permit', "{$header}\r\n{$line}\r\n" . implode("\r\n", $others), '']]]);
+		$asked = ['exact' => $name, 'www' => "www.{$name}", 'below' => "a.{$name}", 'below www' => "a.www.{$name}", 'tld' => $name][$kind];
+		[$ids, $listed] = self::icons([2 => $asked, 5 => 'DNSBL', 7 => $asked]);
+		$this->assertTrue($listed, 'the row has the trash');
+		[$action, $entry] = explode('|', $ids[0]);
+		$want['trash'] = ['out', ['Allow' => [$header, ...($kind === 'below www' ? $others : array_diff($others, [$target]))]]];
+		$got['trash'] = [self::outcome($this->trash($entry, $action)), self::texts()];
+		$this->assertSame(self::plain($want), self::plain($got));
+	}
+
+	/** What the page says, in the words of the table. */
+	private static function outcome(string $says): string
+	{
+		$words = ['refused' => 'was not added', 'has' => 'lready (whitelisted|exists)', 'add' => '(Added domain|Whitelisted:) \[', 'out' => '(^| )Removed \[|Also removed from'];
+		return implode(' ', array_keys(array_filter($words, static fn(string $word): bool => preg_match("/{$word}/", $says) === 1)));
+	}
+
+	/** Lists without the gaps that array_diff() leaves. */
+	private static function plain(array $cases): array
+	{
+		return array_map(static fn(array $case): array => [$case[0], array_map(array_values(...), $case[1])], $cases);
+	}
+
+	/** Every form of the note that a "+" has written: the former page also stored the list in lower case, with two blanks. */
+	#[TestWith(['cdn.example.net # CNAME for (shop.example)', FALSE])]
+	#[TestWith(['cdn.example.net  # cname for (shop.example)', FALSE])]
+	#[TestWith(['cdn.example.net # CNAME for (www.shop.example)', TRUE])]
+	#[TestWith(['cdn.example.net # see CNAME for (shop.example)', TRUE])]
+	#[TestWith(['# CNAME for (shop.example)', TRUE])]
+	#[TestWith(['cdn.example.net # CNAME for (shopxexample)', TRUE])]
+	public function testOnlyTheNoteOfAPlusTakesATargetOut(string $line, bool $stays): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "shop.example\r\n{$line}\r\nkeep.example", '']]]);
+		$this->trash('shop.example', 'delete_domain');
+		$this->assertSame([...($stays ? [$line] : []), 'keep.example'], self::texts()['User_DNSBL_Whitelist']);
+	}
+
+	/** Core refuses the next save of a list of Adblock rules with such a line, so the page names the list and the way out, for the user's own list too. */
+	#[TestWith(['User_DNSBL_Whitelist', 'Permit', ''])]
+	#[TestWith(['Office', 'Permit', 'DNSBL_Office:Mine'])]
+	#[TestWith(['User_DNSBL_Blacklist', 'Deny', ''])]
+	#[TestWith(['Office', 'Deny', 'DNSBL_Office:Mine'])]
+	public function testAnExactNameThatAListOfAdblockRulesDoesNotTakeIsRefused(string $group, string $use, string $option): void
+	{
+		$other = $use === 'Permit' ? 'Deny' : 'Permit';
+		self::store([$group => ['Mine' => [$use, "[Adblock Plus]\r\n||z.example^", '']], 'Rest' => ['Other' => [$other, 'my_shop.example', '']]]);
+		$before = self::texts();
+		$says = $use === 'Permit' ? $this->allow('my_shop.example', ['dnsbl_permitlist' => $option]) : $this->block('my_shop.example', ['dnsbl_customlist' => $option]);
+		foreach (['[ my_shop.example ] was not added', '[ Mine ]', 'Wildcard', 'another Custom Source'] as $part) {
+			$this->assertStringContainsString($part, $says);
+		}
+		$this->assertSame($before, self::texts());
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** A description is no part of the name, whatever its bytes are. */
+	public function testADescriptionDoesNotRefuseTheDomain(): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['Mine' => ['Permit', '[Adblock Plus]', '']]]);
+		$this->assertStringContainsString('Whitelisted: [ shop.example ]', $this->allow('shop.example', ['descr' => 'dla mamą - sklep']));
+		$this->assertSame(['[Adblock Plus]', 'shop.example # dla mamą - sklep', 'www.shop.example # dla mamą - sklep'], self::texts()['Mine']);
+	}
+
+	/** A CNAME target that a list of Adblock rules does not take is left out and named, and the rest is stored, if there is any. */
+	public function testATargetThatAListOfAdblockRulesDoesNotTakeIsLeftOut(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_target_' . bin2hex(random_bytes(6));
+		mkdir($dir);
+		file_put_contents("{$dir}/drill", "#!/bin/sh\nprintf ';; ANSWER SECTION:\\nshop.example.\\t300\\tIN\\tCNAME\\tmy_cdn.example.net.\\nmy_cdn.example.net.\\t300\\tIN\\tCNAME\\tedge.example.net.\\n\\n'\n");
+		file_put_contents("{$dir}/timeout", "#!/bin/sh\nshift 5\n\"\$@\"\n");
+		array_map(static fn(string $f): bool => chmod("{$dir}/{$f}", 0755), ['drill', 'timeout']);
+		$g = $GLOBALS['g'] ?? NULL;
+		$GLOBALS['g'] = ['tmp_path' => $dir];
+		$GLOBALS['pfb'] = ['extdns' => '127.0.0.1', 'drill' => "{$dir}/drill", 'timeout' => "{$dir}/timeout"] + $GLOBALS['pfb'];
+		try {
+			self::store(['User_DNSBL_Whitelist' => ['Mine' => ['Permit', '[Adblock Plus]', '']]]);
+			$want = ['[Adblock Plus]', '||shop.example^', 'edge.example.net # CNAME for (shop.example)'];
+			foreach (['Whitelisted: [ .shop.example | edge.example.net ].', 'Already whitelisted: [ .shop.example | edge.example.net ].'] as $rest) {
+				$says = $this->allow('shop.example', ['dnsbl_wildcard' => 'true']);
+				$this->assertStringContainsString($rest, $says);
+				$this->assertStringContainsString('Not whitelisted: [ my_cdn.example.net ]', $says);
+				$this->assertStringContainsString('[ Mine ]', $says);
+				$this->assertStringContainsString('can still block [ shop.example ]', $says);
+				$this->assertStringNotContainsString('was not added', $says);
+				$this->assertSame($want, self::texts()['Mine']);
+				$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the second time there is nothing to store');
+			}
+		} finally {
+			array_map('unlink', glob("{$dir}/*"));
+			rmdir($dir);
+			$GLOBALS['g'] = $g;
+		}
+	}
+
+	/** Baseline does not use a group for policies only, one that is off, or an entry that is. */
+	public function testOnlyWhatBaselineAllowsIsWhitelisted(): void
+	{
+		self::store(['A' => ['One' => ['Permit', 'a.example', '']], 'B' => ['Two' => ['Permit', 'b.example', '']], 'C' => ['Three' => ['Permit', 'c.example', '']],
+			'D' => ['Four' => ['Permit', 'd.example', ''], 'Five' => ['Deny', 'e.example', '']]]);
+		$clients = pfb_core_policy_clients_settings();
+		pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => 'B']]] + $clients);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/2/action', 'Disabled');
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/3/item/0/state', 'Disabled');
+		$this->assertSame(['a.example'], array_keys(pfb_whitelisted()));
+	}
+
+	/** The operands of the icons of a dnsbl.log row, decoded, and the title of the first. */
+	private static function icons(array $cells): array
+	{
+		$fields = $cells + [0 => 'DNSBL-python', 1 => '', 3 => '192.0.2.5', 4 => '', 5 => 'TLD', 6 => 'DNSBL_Mine', 8 => 'Mine', 9 => '+'];
+		$GLOBALS['clists'] = ['dnsblwhitelist' => ['data' => pfb_whitelisted()], 'tld_wildcard_exclusion' => ['data' => ['shop.example' => "shop.example\r\n", 'co.uk' => "co.uk\r\n"]]];
+		[$isTLD, , , $isExclusion, , $qdomain] = dnsbl_log_details($fields);
+		[$plus, $exclusion, $listed] = dnsbl_whitelist_type($fields, $GLOBALS['clists'], $isExclusion, $isTLD, $qdomain);
+		$ids = preg_match_all('/id="DNSBLWT\|([^"]*)"/', $plus . $exclusion, $m) ? $m[1] : [];
+		return [$ids, $listed, preg_match('/title="([^"]*)"/', $plus, $t) ? html_entity_decode($t[1]) : ''];
+	}
+
+	/** @return array<string, array{array<string, mixed>, string}> groups, the logged name of what blocked */
+	public static function ownBlocks(): array
+	{
+		return ['a list of TLDs that is typed' => [['Mine' => ['Mine' => ['Deny', 'co.uk', 'tlds']]], 'Mine', 'DNSBL_Mine'],
+			'domains with a dot before them' => [['Mine' => ['Mine' => ['Deny', '.shop.example', '']]], 'Mine', 'DNSBL_Mine'],
+			'a row of the former TLD Blacklist' => [[], 'DNSBL_TLD', 'DNSBL_TLD']];
+	}
+
+	/** Wildcard Blocking and its TLD Exclusion List have no part in these rows: "+" offers the name that was asked for, and nothing else. */
+	#[DataProvider('ownBlocks')]
+	public function testARowThatTheUsersOwnListBlockedOffersTheNameThatWasAskedFor(array $groups, string $feed, string $group): void
+	{
+		self::store($groups);
+		foreach (['TLD' => 'shop.example', 'TLD_CNAME' => 'co.uk'] as $mode => $evaluated) {
+			[$ids, $listed, $title] = self::icons([2 => 'Ads.Shop.Example', 5 => $mode, 6 => $group, 7 => $evaluated, 8 => $feed]);
+			$this->assertSame(["add|ads.shop.example|{$feed}"], $ids);
+			$this->assertFalse($listed);
+			$this->assertStringNotContainsString('Wildcard Blocking', $title);
+			$this->assertStringContainsString("[ {$evaluated} ]", $title);
+		}
+	}
+
+	public function testARowOfWildcardBlockingKeepsItsOffers(): void
+	{
+		self::store(['Ads' => ['Mine' => ['Deny', NULL, '']]]);
+		$this->assertSame(['add|tracker.example|Mine|TLD'], self::icons([2 => 'ads.tracker.example', 7 => 'tracker.example'])[0]);
+		$this->assertSame(['add|shop.example|Mine', 'delete_exclusion|shop.example'], self::icons([2 => 'ads.shop.example', 7 => 'shop.example'])[0]);
+	}
+
+	/** Whether a row is whitelisted depends on the name that was asked for, in any spelling, or on the CNAME target: a row of a zone has that zone, and not the target below it. */
+	#[TestWith(['Ads.Shop.Example', 'TLD', 'shop.example', "ads.shop.example", 'delete_domain|ads.shop.example'])]
+	#[TestWith(['www.ads.shop.example', 'TLD', 'shop.example', 'ads.shop.example', 'delete_domain|ads.shop.example'])]
+	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'WWW.Ads.shop.example', 'delete_domain|ads.shop.example'])]
+	#[TestWith(['X.Ads.Shop.Example', 'TLD', 'shop.example', '.ads.shop.example', 'delete_domainwildcard|.ads.shop.example'])]
+	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'tracker.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
+	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'x.tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'X.Tracker.example', 'x.tracker.example', 'delete_domain|x.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', 'tracker.example', ''])]
+	#[TestWith(['ads.shop.example', 'DNSBL', 'x.tracker.example', 'x.tracker.example', ''])]
+	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'shop.example', ''])]
+	public function testARowIsWhitelistedByTheNameThatWasAskedFor(string $asked, string $mode, string $evaluated, string $entry, string $trash): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "{$entry} # Bob", '']], 'Mine' => ['Mine' => ['Deny', '.shop.example', '']]]);
+		[$ids, $listed] = self::icons([2 => $asked, 5 => $mode, 7 => $evaluated]);
+		$this->assertSame($trash !== '', $listed);
+		if ($trash === '') {
+			$this->assertStringStartsWith('add|', $ids[0]);
+		} else {
+			$this->assertSame([$trash], $ids);
+		}
+	}
+}

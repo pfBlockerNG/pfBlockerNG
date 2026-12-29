@@ -910,7 +910,8 @@ final class PfbSimulatorTest extends TestCase
 	{
 		return [
 			'a policy' => ['dns', 'allow_domain', ['policy' => 'p.a&b', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.a%26b'],
-			'Baseline' => ['dns', 'allow_domain', ['policy' => 'group-policy.dnsbl.baseline', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_dnsbl.php'],
+			'Baseline' => ['dns', 'allow_domain', ['policy' => 'group-policy.dnsbl.baseline', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_category.php?type=dnsbl'],
+			'a feature of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'noAaaa'], '/pfblockerng/pfblockerng_dnsbl.php'],
 			'the SafeSearch of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_safesearch.php'],
 			'the DoH block of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'safeSearchDoh'], '/pfblockerng/pfblockerng_dnsbl.php'],
 			'the SafeSearch of a policy' => ['dns', 'turn_off', ['policy' => 'p.kids', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.kids'],
@@ -989,7 +990,7 @@ final class PfbSimulatorTest extends TestCase
 			   - In on igb1: blocked by "Block <b>the</b> list"
 
 			What to change:
-			- Permit ads.example in Baseline. Applies on the next Update.
+			- Add ads.example to a Custom Source on Permit in a DNSBL group. Applies on the next Update.
 			  ! An IP list still blocks its address.
 
 			REPORT;

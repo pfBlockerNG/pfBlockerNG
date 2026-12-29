@@ -63,102 +63,28 @@ def _hook_script_bytes(vm: helpers.SmokeVM, path: str) -> str:
     return base64.b64decode(helpers._php_read_scalar(vm, pre, "$e", timeout=120.0)).decode("utf-8")
 
 
-def test_dnsbl_textarea_save_normalizes_line_endings_and_controls(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """``pfb_regex_list`` save normalizes line endings and strips control chars.
+def _saved_source(webui: WebUI, vm: helpers.SmokeVM, raw: str, **cells: str) -> str:
+    """The stored text of a new DNSBL Custom Source that the form saves with ``raw``; the source is removed again."""
+    name = f"smksan{uuid.uuid4().hex[:12]}"
+    try:
+        tce._save_feed(webui, "dnsbl", query={"new": "typed"}, name=name, text=raw, **cells)
+        return _decoded(helpers.stored_feed(vm, "dnsbl", name)["text"])
+    finally:
+        tce._drop_feeds(vm, "dnsbl", name)
 
-    Raw payload mixes: a LF-terminated row with trailing space+tab, and a row
-    separated from the next by a BARE CR (old-Mac line ending, no LF) with an
-    embedded ``\\x0B`` (vertical tab).
 
-    Design notes (two independent, pre-existing gates this field carries that
-    the other multi-line fields do not -- neither is touched by this fix, and
-    the payload is shaped to survive both so the ENCODE-time sanitizer stays
-    the sole variable under test):
-
-    * pfBlockerNG's separate regex check (``pfb_dnsbl_regex_validation_errors``
-      runs ``pfb-core --check-regex`` on the sanitized list, #4322) splits its stdin
-      ONLY on ``\\n`` -- unlike PHP's sanitizer, it does NOT treat a bare
-      ``\\r`` as a line break, so a raw ``\\r`` stays embedded INSIDE whatever
-      line it falls in, and any pattern it refuses aborts the WHOLE DNSBL
-      settings save. Prefixing the CR/VT-bearing row with ``#`` keeps it out of
-      that check: a line starting with ``#`` is skipped outright, without ever
-      being compiled.
-    * ``pfblockerng_dnsbl.php`` ALSO gates the whole field on
-      ``mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)``
-      ("DNSBL Regex list contains non-ascii characters") -- so, unlike every
-      other field this issue touches, this one cannot carry an NBSP-only-row
-      (or any non-ASCII byte) at all; that Unicode-aware-strip property is
-      pinned on ``whitelist`` instead (next test below), which has no such
-      gate and already needs Unicode content for its own assertion.
-
-    RED (before commit 2): ``base64_encode($_POST['pfb_regex_list'])`` stores
-    the raw bytes verbatim -- the CR-only row boundary, the trailing
-    whitespace, and the VT all survive undecoded.
-
-    GREEN (after): ``pfb_text_area_encode()`` runs ``pfb_sanitize_text_area()``
-    first -- CR/CRLF normalize to LF, every control char (incl. ``\\x0B``) is
-    stripped, and each line is right-stripped.
-    """
-    vm = smoke_vm
+def test_regex_source_save_normalizes_line_endings_and_controls(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Custom Source of regular expressions is stored with LF rows, right-stripped and without control characters."""
     domain = helpers.unique_domain("pfbregex")
-    raw = f"{domain}  \t\n#plainrow2\rvtrow3\x0b\nfinalrow4"
-    expected = f"{domain}\n#plainrow2\nvtrow3\nfinalrow4"
-    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex_list"
-
-    before = helpers.config_get(vm, cfg)
-    resp = webui.post(DNSBL_PAGE, {"pfb_regex_list": raw}, timeout=SETTINGS_SAVE_TIMEOUT)
-    assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
-
-    after = helpers.config_get(vm, cfg)
-    assert after != before, "pfb_regex_list did not change -- the save did not take (POST must CAUSE the change)"
-    assert _decoded(after) == expected, f"pfb_regex_list not normalized: expected {expected!r}, got {_decoded(after)!r}"
+    stored = _saved_source(webui, smoke_vm, f"{domain}  \t\n#plainrow2\rvtrow3\x0b\nfinalrow4", contentkind="regex")
+    assert stored.replace("\r\n", "\n") == f"{domain}\n#plainrow2\nvtrow3\nfinalrow4"
 
 
-def test_dnsbl_whitelist_comment_control_char_stripped(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """DNSBL ``whitelist`` save strips a control char from a comment, keeps Unicode.
-
-    Also carries the NBSP-only-row property originally planned for the
-    ``pfb_regex_list`` test (test 1): that field has its OWN, unrelated
-    ``mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)`` save-time
-    gate ("DNSBL Regex list contains non-ascii characters") that rejects ANY
-    non-ASCII byte outright -- NBSP included -- so it structurally cannot
-    carry this property; ``whitelist`` has no such gate and already needs
-    Unicode content for the control-char/comment assertion above, so it is
-    the natural home for it. The two-line raw body stays validation-inert:
-    pfBlockerNG's customlist validator here also splits on the LITERAL
-    ``"\\r\\n"`` substring (absent from a bare ``\\n``-joined body), so the
-    whole two-line payload is handled as ONE "line" containing a ``#`` --
-    only the text BEFORE the first ``#`` (our clean ASCII domain) is
-    validated; everything after, including the second line, is comment tail.
-
-    RED (before commit 2): the raw ``\\x07`` (BEL) survives in the persisted
-    base64 blob, and the NBSP-only second row survives as literal NBSP
-    (not an empty line).
-
-    GREEN (after): ``pfb_text_area_encode()`` strips the ``\\x07`` while
-    leaving the Unicode comment text (``é``, ``☕``) byte-identical, and
-    right-strips the NBSP-only row to an EMPTY line (Unicode-aware, not
-    ASCII-only whitespace).
-    """
-    vm = smoke_vm
+def test_dnsbl_source_comment_control_char_stripped(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Custom Source loses the control character of a comment and keeps its Unicode; a row of only NBSP is empty."""
     domain = helpers.unique_domain("pfbsupp")
-    raw = f"{domain} # caf\x07é ☕\n\xa0"
-    expected = f"{domain} # café ☕\n"
-    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
-
-    before = helpers.config_get(vm, cfg)
-    resp = webui.post(DNSBL_PAGE, {"whitelist": raw}, timeout=SETTINGS_SAVE_TIMEOUT)
-    assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
-
-    after = helpers.config_get(vm, cfg)
-    assert after != before, "whitelist did not change -- the save did not take (POST must CAUSE the change)"
-    assert _decoded(after) == expected, f"whitelist control-char not stripped: got {_decoded(after)!r}"
+    stored = _saved_source(webui, smoke_vm, f"{domain} # caf\x07é ☕\n\xa0")
+    assert stored.replace("\r\n", "\n").rstrip("\n") == f"{domain} # café ☕"
 
 
 def test_custom_source_cr_only_rows_persist_as_lines(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
@@ -280,67 +206,10 @@ def test_a_feeds_name_and_address_are_sanitized(webui: WebUI, smoke_vm: helpers.
         tce._drop_feeds(vm, "dnsbl", "smokesan")
 
 
-def test_dnsbl_whitelist_accepts_single_dot_wildcard_row(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """The Whitelist list keeps taking the single-dot wildcard row (issue #1741).
-
-    The before-state half of the pair below: ``.example.com`` is the legal
-    wildcard form and must still save, so the rejection of ``..example.com``
-    is proven to be about the SECOND dot and not about leading dots at all.
-    """
-    vm = smoke_vm
+def test_dnsbl_source_keeps_the_leading_dot(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """``.example.com``, the row with all subdomains, is stored as it was typed (issue #1741)."""
     domain = helpers.unique_domain("pfbwild")
-    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
-
-    before = helpers.config_get(vm, cfg)
-    resp = webui.post(DNSBL_PAGE, {"whitelist": f".{domain}"}, timeout=SETTINGS_SAVE_TIMEOUT)
-    assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
-
-    after = helpers.config_get(vm, cfg)
-    assert after != before, "whitelist did not change -- the save did not take (POST must CAUSE the change)"
-    assert _decoded(after) == f".{domain}", (
-        f"the single-dot wildcard row must persist verbatim, got {_decoded(after)!r}"
-    )
-
-
-def test_dnsbl_whitelist_rejects_double_dot_row(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """The Whitelist list refuses a multi-dot row (issue #1741).
-
-    ``..example.com`` is not a wildcard row. The page validated a
-    ``trim($value[0], '.')`` copy, which drops EVERY leading dot, so the row
-    validated as the bare domain and was saved -- and the build path then
-    ltrim'd it into ``example.com,1``, a whitelist entry covering the whole
-    domain and every subdomain the operator never wrote.
-
-    Live counterpart of ``tests/php/DnsblCustomListWildcardValidationTest.php``:
-    the save must abort, leaving the persisted field untouched.
-    """
-    vm = smoke_vm
-    domain = helpers.unique_domain("pfbdotdot")
-    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
-
-    before = helpers.config_get(vm, cfg)
-    resp = webui.post(DNSBL_PAGE, {"whitelist": f"..{domain}"}, timeout=SETTINGS_SAVE_TIMEOUT)
-    assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
-
-    # The rejection must be THIS row's, not an unrelated save-wide abort: assert the
-    # page's own per-row message before asserting that nothing persisted.
-    expected_error = f"Customlist whitelist: Invalid Domain name entry: [ ..{domain} ]"
-    assert expected_error in resp.text, (
-        f"the page did not report the multi-dot row as invalid (expected {expected_error!r}) -- "
-        "an unrelated validation failure would abort the save too"
-    )
-
-    after = helpers.config_get(vm, cfg)
-    assert after == before, (
-        f"the multi-dot row was saved -- whitelist changed from {_decoded(before)!r} "
-        f"to {_decoded(after)!r}; the validator must refuse it"
-    )
+    assert _saved_source(webui, smoke_vm, f".{domain}") == f".{domain}"
 
 
 def test_dnsbl_tld_exclusion_accepts_idn_row(
@@ -351,10 +220,9 @@ def test_dnsbl_tld_exclusion_accepts_idn_row(
 
     TLD Exclusion (``tld_wildcard_exclusion``, PFB_FILTER_HOSTNAME) used to reject
     any non-ASCII row outright -- bare ``is_hostname()``, no IDN branch -- while
-    the adjacent TLD Blacklist (``tld_wildcard_blacklist``, PFB_FILTER_TLD, issue #1723)
-    already accepted a punycode-convertible Unicode row. pfb_filter()'s
-    PFB_FILTER_HOSTNAME case now converts a non-ASCII input to its punycode
-    candidate before ``is_hostname()`` runs, matching PFB_FILTER_TLD.
+    PFB_FILTER_DOMAIN (issue #1723) already accepted a punycode-convertible Unicode row.
+    pfb_filter()'s PFB_FILTER_HOSTNAME case now converts a non-ASCII input to its punycode
+    candidate before ``is_hostname()`` runs, matching PFB_FILTER_DOMAIN.
     """
     vm = smoke_vm
     idn_row = "bü" + helpers.unique_domain("pfbtldxidn")

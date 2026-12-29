@@ -148,22 +148,6 @@ func TestTheTempFileIsReplacedAndRemoved(t *testing.T) {
 	}
 }
 
-// The TLD lists reach the build only while TLD Wildcard is on, as the manifest carries them.
-func TestTheTLDBlacklistNeedsTheWildcard(t *testing.T) {
-	settings := newModuleSettings("")
-	for _, wildcard := range []bool{false, true} {
-		set := smallSet()
-		set.TLDWildcard, set.TLDBlacklist = wildcard, []string{"zz"}
-		s, err := snapshotFromSet(set, &settings, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := s.zoneDB["zz"]; ok != wildcard {
-			t.Errorf("TLD Wildcard %t: zone zz present %t", wildcard, ok)
-		}
-	}
-}
-
 // A `.host^` zone keeps the payload next in rank that blocks its host (issue #4284) through the file.
 func TestAHostCaretZoneKeepsItsApexThroughTheFile(t *testing.T) {
 	settings := newModuleSettings("")

@@ -118,10 +118,10 @@ func lineSeq(lines []string) iter.Seq2[string, error] {
 // ---------------------------------------------------------------------------------------------------------------
 // _load_user_regex_entries (1491-1525)
 
-// userRegexEntry is one (name, pattern) row of the Regex List.
+// userRegexEntry is one (name, pattern) row of the admin's regular expressions.
 type userRegexEntry struct{ name, pattern string }
 
-// loadUserRegexEntries is the rows of the Regex List's text, a pattern to a line: its description, if it has one, names it.
+// loadUserRegexEntries is the rows of a text of regular expressions, a pattern to a line: its description, if it has one, names it.
 func loadUserRegexEntries(text string) []userRegexEntry {
 	var entries []userRegexEntry
 	names := map[string]struct{}{}
@@ -237,7 +237,7 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	return db, admitted
 }
 
-// dnsblCompileUserRegex compiles the admin's Regex List rows into user-block regex-DB entries. A row
+// dnsblCompileUserRegex compiles the admin's typed regular expressions into user-block regex-DB entries. A row
 // regexrules.Compile refuses (with the opt-in length cap regexCap) is skipped and logged by excerpt with its 1-based row
 // number.
 func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
@@ -285,7 +285,6 @@ type buildConfig struct {
 	pslIncludePrivate    bool
 	pslFeedPrivatePolicy string
 	pslFeedIcannPolicy   string
-	tldWildcardBlacklist []string
 	tldWildcardExclusion []string
 	userWhitelist        []string
 	userUnlock           []string
@@ -327,10 +326,6 @@ func dnsblTop1mNames(lines iter.Seq2[string, error]) (map[string]struct{}, error
 // The error is what a Python line_reader or top1m_lines raises.
 func build(manifest buildManifest, config buildConfig, lineReader lineReader, top1mEnabled bool, top1mLines iter.Seq2[string, error]) (*buildResult, error) {
 	// issue #3050: dot-stripped ONCE here; every consumer below reads these as-is.
-	blacklistRoots := map[string]struct{}{}
-	for _, tld := range config.tldWildcardBlacklist {
-		blacklistRoots[strings.Trim(tld, ".")] = struct{}{}
-	}
 	exclusion := map[string]struct{}{}
 	for _, e := range config.tldWildcardExclusion {
 		exclusion[strings.Trim(e, ".")] = struct{}{}
@@ -377,7 +372,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 	}
-	// issue #4294: feed/group index -> its first manifest row; an entry of no row (DNSBL_TLD) comes last.
+	// issue #4294: feed/group index -> its first manifest row; an entry of no row comes last.
 	firstRow := map[feedGroup]int{}
 	for position, row := range manifest.feeds {
 		key := feedGroup{row.feed, row.group}
@@ -482,27 +477,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		zoneRanked[key] = slices.Concat(lower, []*blockEntry{entry}, ranked[at:])
 	}
 
-	// Whole-TLD block: a blacklisted TLD becomes a synthetic DNSBL_TLD zone entry carrying the global mechanism flag
-	// (issue #3332).
-	builtinLogFlag := config.builtinLogFlag
-	// Python sorts the roots so a set inserts in a fixed order; a Go map has no insertion order to fix, and every
-	// TLD zone takes the one DNSBL_TLD feed/group index.
-	for tld := range blacklistRoots {
-		if tld == "" {
-			continue
-		}
-		idx := indexFor("DNSBL_TLD", "DNSBL_TLD")
-		zoneDB[tld] = &blockEntry{
-			log:            builtinLogFlag,
-			index:          idx,
-			band:           PRIO_SETTING_BLOCK,
-			groupOwner:     "DNSBL_TLD",
-			groupOrigin:    "builtin",
-			hasGroupOwner:  true,
-			hasGroupOrigin: true,
-		}
-	}
-
 	// ADR-06 (#51): the temporary per-alert Unlock store loads into whiteDB exactly like the permanent user whitelist
 	// -- both are sovereign user allows. Merge it WITHOUT narrowing an existing permanent allow: widen on
 	// collision instead.
@@ -547,11 +521,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				rows = append(rows, row)
 			}
 			permits := feedRow.mode == "permit"
-			importantRules = importantRules || permits && len(rows) > 0
 			if feedRow.content == "regex" {
 				db, band := sourceBlocks, PRIO_USER_BLOCK
 				if permits {
 					db, band = sourceAllows, PRIO_USER_ALLOW
+					importantRules = importantRules || len(rows) > 0 // the plain path reads no permit regex
 				}
 				for name, entry := range dnsblCompileUserRegex(sourceRegexEntries(rows), staticCap).items() {
 					if _, taken := db.get(feed + "#" + name); taken { // the first group of a shared source answers: outranks
@@ -573,7 +547,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			continue
 		}
 		// ADR-31: permit-mode feeds -- every host line is a band-2 wildcard allow, but at a public suffix (allowAtSuffix). One of a Custom
-		// Source is the user's own allow, as the DNSBL Whitelist's (issue #6119): its lines are read as those, at its band, and at a suffix too.
+		// Source is the user's own allow (issue #6119): it counts at a suffix too.
 		if feedRow.mode == "permit" {
 			band, user := PRIO_FEED_ALLOW, feedRow.provenance == "user"
 			if user {
@@ -626,7 +600,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				newEntry := whiteEntry{wildcard: wildcard, important: user, band: band, hasBand: true, index: idx, hasIndex: true}
 				if existing, found := whiteDB[domain]; !found || whiteEntryBelowBand(existing) < band {
 					whiteAdd(whiteDB, domain, newEntry)
-					importantRules = true // ADR-31 §2.2.3: a higher-band block still wins over a permit feed
+					importantRules = importantRules || !user // ADR-31 §2.2.3: a higher-band block still wins over a permit feed, and none over the user's
 				}
 			}
 			continue
@@ -690,7 +664,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if subtree && !pslListed(domain, psl, config.pslIncludePrivate) { // one line never blocks all sites under a public suffix
 				cls = DNSBL_CLASS_ZONE
 			} else if !user {
-				cls, key = tldWildcardClassify(domain, pslClassification, exclusion, config.pslIncludePrivate, blacklistRoots)
+				cls, key = tldWildcardClassify(domain, pslClassification, exclusion, config.pslIncludePrivate)
 			}
 			// Non-ABP block: band 1 (downloaded feed) or the user block (USER Custom_List); never $important (the plain path has no
 			// $options grammar).
@@ -791,7 +765,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		importantRules = importantRules || userRegexDB.len() > 0 || userAllowRegexDB.len() > 0
 	}
 
-	regexDBUpdate(userRegexDB, sourceBlocks)
+	regexDBUpdate(sourceBlocks, userRegexDB) // a source of patterns is read before the patterns of a domain source, as the Regex List was
+	userRegexDB = sourceBlocks
 	regexDBUpdate(userAllowRegexDB, sourceAllows)
 
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
@@ -824,7 +799,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	result.regexCount = regexCount
 	result.rejects = rejects
 	result.pslRules = psl
-	result.builtinLogFlag = builtinLogFlag
+	result.builtinLogFlag = config.builtinLogFlag
 	return result, nil
 }
 

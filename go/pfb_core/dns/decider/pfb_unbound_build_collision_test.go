@@ -190,21 +190,6 @@ func TestALosingRegexRowKeepsItsMarkWithTOP1MOff(t *testing.T) {
 	}
 }
 
-func TestOnlyACustomListRowReplacesAWholeTLDBlock(t *testing.T) {
-	// A TLD Blacklist entry outranks a feed's row, and yields to the user's own (issue #5943). The winner names the block and picks the reply.
-	config := newBuildConfig()
-	config.pslRules, config.tldWildcardBlacklist = bldRules(t, bldAuthority([]string{"com", "co.uk"})), []string{"co.uk"}
-	feed := bldFeed("r", "F", "G")
-	feed.logFlag = "3"
-	for provenance, want := range map[string][2]string{"": {"DNSBL_TLD", "0"}, "user": {"G", "3"}} {
-		feed.provenance = provenance
-		result := bldMustBuild(t, []manifestFeed{feed}, config, bldReader("||co.uk^"))
-		if entry := result.zoneDB["co.uk"]; colGroup(result, entry) != want[0] || entry.log != want[1] {
-			t.Errorf("provenance %q: co.uk is blocked by %q (%+v), want %s with flag %s", provenance, colGroup(result, entry), entry, want[0], want[1])
-		}
-	}
-}
-
 func TestTheFirstGroupPicksTheReply(t *testing.T) {
 	// Given one domain in two groups with different blocking modes, When it is queried,
 	// Then the group listed first (a Primary group is) picks the reply and is the one logged.

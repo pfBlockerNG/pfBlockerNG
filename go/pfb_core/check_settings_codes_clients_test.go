@@ -66,6 +66,8 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 		{rules(`"safeSearchDoh":"on"`), "policies[0].safeSearchDohList", "doh_server_required", "", "blocking DNS over HTTPS needs at least one server"},
 		{rules(`"permit":[{"domain":"a.example"}],"deny":[{"domain":"a.example"}]`), "policies[0].deny[0].domain", "permitted_too", "",
 			"the policy permits it too"},
+		{rules(`"permit":[{"domain":"a..b"}]`), "policies[0].permit[0].domain", "invalid_domain", "",
+			"must be a domain: labels of at most 63 characters joined by dots, none empty"},
 		{rules(`"permit":[{"domain":"-.example"}]`), "policies[0].permit[0].domain", "domain_not_permittable", "", "is not a domain that DNSBL can permit"},
 		{rules(`"deny":[{"domain":"-.example"}]`), "policies[0].deny[0].domain", "domain_not_blockable", "", "is not a domain that DNSBL can block"},
 		{rules(`"regex":"on","denyRegex":[{"pattern":"a(b # why"}]`), "policies[0].denyRegex[0].pattern", "invalid_regex",

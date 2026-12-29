@@ -1,0 +1,100 @@
+package feedparse_test
+
+import (
+	"net/netip"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+)
+
+func rowsOf(line string, cfg feedparse.DNSBLConfig) (rows []string) {
+	for _, r := range feedparse.NewDNSBLParser(cfg).Line(line + "\r\n").Rows {
+		rows = append(rows, r.Text)
+	}
+	return rows
+}
+
+// GIVEN a rule with a comment, as "+" on the Alerts page writes it, in a Custom Source WHEN the source denies or permits THEN the DNS answer for a
+// name below the host follows it (issue #6162).
+func TestATypedRuleWithACommentDecides(t *testing.T) {
+	typed := feedparse.DNSBLConfig{Custom: true, ABPFeed: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
+	resolved := netip.MustParseAddr("192.0.2.80")
+	forward := func(query []byte) []byte {
+		var m dnsmessage.Message
+		if err := m.Unpack(query); err != nil {
+			t.Error(err)
+			return nil
+		}
+		m.Response = true
+		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60},
+			Body: &dnsmessage.AResource{A: resolved.As4()}}}
+		b, _ := m.Pack()
+		return b
+	}
+	for _, c := range []struct{ line, name string }{
+		{"||shop.example.com^", "a.shop.example.com."},
+		{"||shop.example.com^ # Bob", "a.shop.example.com."},
+		{"||shop.example.com^\t# Bob", "a.shop.example.com."},
+		{"||t.example.net^ # CNAME for (shop.example.com)", "a.t.example.net."},
+		{"||my_shop.example.com^ # Bob # and Eve", "a.my_shop.example.com."},
+	} {
+		for mode, blocked := range map[string]bool{"deny": true, "permit": false} {
+			t.Run(mode+" "+c.line, func(t *testing.T) {
+				feeds := []dnsbl.Feed{{Name: "Mine", Group: "DNSBL_Mine", LogFlag: "1", Provenance: "user", Mode: mode, Rows: rowsOf(c.line, typed)}}
+				if mode == "permit" {
+					feeds = append(feeds, dnsbl.Feed{Name: "Ads", Group: "DNSBL_Ads", LogFlag: "1", Mode: "deny", Rows: []string{"||example.com^", "||example.net^"}})
+				}
+				path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+				dns, policy := coretest.Settings()
+				if _, err := decider.WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", Feeds: feeds}, dns, policy); err != nil {
+					t.Fatal(err)
+				}
+				f, err := decider.Open(decider.Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
+					Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(c.name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+				wire, err := q.Pack()
+				if err != nil {
+					t.Fatal(err)
+				}
+				var reply dnsmessage.Message
+				if err := reply.Unpack(f.Resolve(wire, "127.0.0.1", forward, "udp", "127.0.0.1", "")); err != nil || len(reply.Answers) != 1 {
+					t.Fatalf("the answer for %s = %+v, %v; want one record", c.name, reply.Answers, err)
+				}
+				if a, ok := reply.Answers[0].Body.(*dnsmessage.AResource); !ok || (netip.AddrFrom4(a.A) != resolved) != blocked {
+					t.Errorf("the answer for %s = %v, want blocked %t", c.name, reply.Answers[0].Body, blocked)
+				}
+			})
+		}
+	}
+}
+
+// GIVEN a line with a # that is no comment of a rule, or a rule of a downloaded feed WHEN it is parsed THEN its text stays as it is.
+func TestOnlyATypedRuleLosesItsComment(t *testing.T) {
+	for _, c := range []struct{ line, typed string }{
+		{"||shop.example.com^ # Bob", "||shop.example.com^"},
+		{"@@||shop.example.com^$important # Bob", "@@||shop.example.com^$important"},
+		{"||shop.example.com^#Bob", "||shop.example.com^#Bob"},
+		{"/^ads #[0-9]+/", "/^ads #[0-9]+/"},
+		{"shop.example.com## .ad #top", "shop.example.com## .ad #top"},
+		{"shop.example.com##.ad #top", "shop.example.com##.ad #top"},
+	} {
+		for _, header := range []bool{true, false} {
+			for custom, want := range map[bool]string{true: c.typed, false: c.line} {
+				if got := rowsOf(c.line, feedparse.DNSBLConfig{Custom: custom, ABPFeed: header, ParseMode: feedparse.ParseStrict}); !reflect.DeepEqual(got, []string{want}) {
+					t.Errorf("%q, typed %t, Adblock header %t: rows %q, want %q", c.line, custom, header, got, want)
+				}
+			}
+		}
+	}
+}

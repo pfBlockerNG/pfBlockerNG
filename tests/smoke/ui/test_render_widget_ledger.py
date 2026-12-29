@@ -35,7 +35,6 @@ leaks state onward either.
 
 from __future__ import annotations
 
-import base64
 import re
 import subprocess
 from typing import TYPE_CHECKING
@@ -84,8 +83,6 @@ def dnsbl_demand_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
         for key, value in {
             "global_log_mode": "default",
             "global_log": "disabled_log",
-            "pfb_regex": "",
-            "pfb_regex_list": "",
             "pfb_idn": "",
             "tld_allow": "",
             "tld_wildcard": "",
@@ -390,8 +387,7 @@ def test_dnsbl_row_live_states_transition_on_php_entries(
 
     # issue #4053: a real built-in block names no VIP or port either, whatever the stored mechanism says.
     helpers.config_set(vm, f"{CFG_DNSBL}/global_log", "enabled")
-    helpers.config_set(vm, f"{CFG_DNSBL}/pfb_regex", "on")
-    helpers.config_set(vm, f"{CFG_DNSBL}/pfb_regex_list", base64.b64encode(b"pfb3539inert\n").decode("ascii"))
+    helpers.config_set(vm, f"{CFG_DNSBL}/pfb_idn", "on")
     helpers.reload(vm, "updatednsbl")
     body = _widget_body(webui)
     assert _dnsblstatus_marker(ICON_GREEN, "DNSBL is Active.") in body, "a built-in block lost the green status"

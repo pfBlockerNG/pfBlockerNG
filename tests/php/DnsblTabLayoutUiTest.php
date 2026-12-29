@@ -29,12 +29,9 @@ final class DnsblTabLayoutUiTest extends TestCase
 			'TLD Allow list',
 			'DNSBL Control',
 			'DNS Bypass Prevention',
-			'Regex List',
 			'no-AAAA List',
-			'DNSBL Whitelist',
 			'TOP1M Whitelist',
 			'TLD Exclusion List',
-			'TLD Blacklist',
 			'DNSBL IPs',
 		];
 		$positions = [];
@@ -99,18 +96,14 @@ final class DnsblTabLayoutUiTest extends TestCase
 		);
 	}
 
-	public function testIdnAndRegexGatesStillHideThePairedControls(): void
+	public function testTheIdnGateStillHidesThePairedControls(): void
 	{
 		$source = self::source();
 		$this->assertStringContainsString("hideCheckbox('pfb_idn_block_malicious'", $source);
 		$this->assertStringContainsString("hideCheckbox('pfb_idn_escalate_suspicious'", $source);
-		$this->assertStringContainsString("hideCheckbox('pfb_regex_cap'", $source);
-		$this->assertStringContainsString("$('#pfb_regex').on('click change'", $source);
 		$this->assertStringContainsString("$('#pfb_idn').change(", $source);
-		$this->assertStringContainsString("new Form_Checkbox(\n\t'pfb_regex'", $source);
 		$this->assertStringContainsString("new Form_Select(\n\t'pfb_idn'", $source);
 		$this->assertStringContainsString('function enable_idn_mode()', $source);
-		$this->assertStringContainsString('function enable_python_regex()', $source);
 	}
 
 	public function testExpandAllToggleSitsOnTheDnsblSectionTitle(): void
@@ -147,6 +140,6 @@ final class DnsblTabLayoutUiTest extends TestCase
 	{
 		$source = self::source();
 		$this->assertStringNotContainsString('background:#fafafa', $source);
-		$this->assertSame(5, substr_count($source, "->setAttribute('style', 'width: 100%')"));
+		$this->assertSame(2, substr_count($source, "->setAttribute('style', 'width: 100%')"));
 	}
 }

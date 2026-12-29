@@ -316,41 +316,38 @@ def test_abp_regex_block_and_allow(deployed_vm: SmokeVM, client_vm: SmokeVM, moc
         assert h.resolves_to(ans_allow, STUB_DNS_A), f"@@ regex should un-block {unblocked} via stub, got {ans_allow}"
 
 
-@pytest.mark.timeout(90)  # two CaseContext reload cycles, and BOTH change module settings (pfb_regex_list, then
-# pfb_regex_cap), which pfB-DNS takes on its next 10 s poll of Core; the second cycle also waits for that swap.
+@pytest.mark.timeout(90)  # two CaseContext reload cycles; the second changes a module setting (pfb_regex_cap),
+# which pfB-DNS takes on its next 10 s poll of Core.
 def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """The DNSBL_Regex count reflects ADMITTED regex; the length cap (opt-in) shrinks it.
 
-    Two USER regex patterns — one short benign (``ads[0-9]+``), one long-but-benign
+    Two regex patterns of a feed — one short benign (``ads[0-9]+``), one long-but-benign
     (a >200-char literal alternation, structurally safe). With the opt-in length cap
     OFF both are admitted (count 2); with it ON the over-length pattern is dropped at
     load (count 1). A pattern RE2 does not compile would be dropped regardless of
     the cap — that UNCONDITIONAL drop is asserted separately in ``test_abp_re2_refused_regex_dropped``;
-    here the long-but-benign pattern proves the LENGTH ceiling stays gated. A minimal
-    plain feed is present so the DNSBL build runs and reports the count. (allowRegexDB
+    here the long-but-benign pattern proves the LENGTH ceiling stays gated. (allowRegexDB
     is empty here, so the count is purely regexDB.)
     """
     domain = h.unique_domain("abpcnt")
-    feed_url = h.write_local_feed(deployed_vm, "smoke_abp_cnt.txt", f"{domain}\n")
     # A long pattern RE2 compiles: a long concatenation of literal labels with a single
     # optional group, over the 200-char length ceiling -- so only the opt-in LENGTH cap
     # can drop it.
     long_benign = r"^(sub)?" + "verylongsubdomainlabel" * 10 + r"\.example\.com$"
     assert len(long_benign) > 200
-    patterns = [r"ads[0-9]+", long_benign]
-
-    spec_off = h.DnsblCase(
-        aliasname="smokeabpcnt", feed_url=feed_url, header="smokeabpcnt", mode=h.DnsblMode.NULL_LOG, user_regex=patterns
+    feed_url = h.write_local_feed(
+        deployed_vm, "smoke_abp_cnt.txt", h.abp_feed(f"||{domain}^", r"/ads[0-9]+/", f"/{long_benign}/")
     )
+
+    spec_off = h.DnsblCase(aliasname="smokeabpcnt", feed_url=feed_url, header="smokeabpcnt", mode=h.DnsblMode.NULL_LOG)
     with h.CaseContext(deployed_vm, spec_off):
         n_off = h.regex_admitted_count(deployed_vm)
-    assert n_off == 2, f"cap OFF: both user regex admitted (length cap not enforced), expected 2, got {n_off!r}"
+    assert n_off == 2, f"cap OFF: both regex admitted (length cap not enforced), expected 2, got {n_off!r}"
 
     spec_on = h.DnsblCase(
         aliasname="smokeabpcnt",
         feed_url=feed_url,
         header="smokeabpcnt",
-        user_regex=patterns,
         regex_cap=True,
     )
     with h.CaseContext(deployed_vm, spec_on):
@@ -409,7 +406,7 @@ def test_a_group_policys_regexes_are_in_the_first_updates_count(
 
 
 def test_abp_re2_refused_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """A user regex RE2 does not compile is dropped at load with the length cap OFF (#4322).
+    """A feed's regex RE2 does not compile is dropped at load with the length cap OFF (#4322).
 
     The decider serves every pattern RE2 compiles, independent of the opt-in "Limit regex length
     to 200 characters" setting: a lookahead (``(?=x)evil``, which RE2 refuses) is never compiled
@@ -419,15 +416,16 @@ def test_abp_re2_refused_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM,
     that gap (#582).
     """
     domain = h.unique_domain("abpcat")
-    feed_url = h.write_local_feed(deployed_vm, "smoke_abp_cat.txt", f"{domain}\n")
-    patterns = [r"ads[0-9]+", r"(a+)+evil", r"(?=x)evil"]
+    feed_url = h.write_local_feed(
+        deployed_vm,
+        "smoke_abp_cat.txt",
+        h.abp_feed(f"||{domain}^", r"/ads[0-9]+/", r"/(a+)+evil/", r"/(?=x)evil/"),
+    )
     uid = h.unique_domain("abpcatrx").split(".", 1)[0]  # the uuid label only
     ads_hit = f"ads1-{uid}.com"  # matches the ads[0-9]+ pattern only
     nested_hit = f"aaevil-{uid}.com"  # matches the (a+)+evil pattern only
 
-    spec = h.DnsblCase(
-        aliasname="smokeabpcat", feed_url=feed_url, header="smokeabpcat", mode=h.DnsblMode.NULL_LOG, user_regex=patterns
-    )
+    spec = h.DnsblCase(aliasname="smokeabpcat", feed_url=feed_url, header="smokeabpcat", mode=h.DnsblMode.NULL_LOG)
     with h.CaseContext(deployed_vm, spec):
         n = h.regex_admitted_count(deployed_vm)
         ans = h.dns_probe_client(client_vm, ads_hit, "A")
@@ -473,7 +471,7 @@ def test_abp_whitelist_sovereign_over_important(
 
 
 def test_user_regex_blocks(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """A user "Python Regex List" pattern blocks a matching name (VIP shape).
+    """A pattern of a Custom Source of regular expressions blocks a matching name (VIP shape).
 
     The user regex loads into userRegexDB (a ``{"re", "important", "band"}`` payload); a regex
     block forces ``log_type='1'`` → VIP. This pins user-regex *functionality* end-to-end (a
@@ -500,7 +498,7 @@ def test_user_regex_beats_feed_important_allow(
 ) -> None:
     """A user regex is SOVEREIGN over an ABP feed allow — even ``@@…$important``.
 
-    A user ``pfb_regex_list`` pattern matching the name (a user block) vs a feed
+    A pattern of the user's Custom Source matching the name (a user block) vs a feed
     ``@@||name^$important`` (band 4, feed allow+important): user block > feed allow
     → the name stays null-blocked. The user regex loads as the payload
     (``PRIO_USER_BLOCK``) so a feed ``@@`` can never un-block it; only the user
@@ -635,7 +633,7 @@ def test_exact_whitelist_entry_keeps_the_feed_exception_below_it(deployed_vm: Sm
 def test_user_settings_beat_a_feeds_allow(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """Issue #5943: a feed's allow does not open what the TLD Blacklist or IDN Confusable blocks; the Whitelist does."""
+    """Issue #5943: a feed's allow does not open what the user's TLDs or IDN Confusable block; a user's does."""
     tld = f"pfb{uuid.uuid4().hex}"
     shop, opened = f"shop.{tld}", f"open.{tld}"
     confusable = "xn--pple-43d.com"
@@ -652,19 +650,13 @@ def test_user_settings_beat_a_feeds_allow(
         extra_rows=[("smoke5943alw", allows)],
         whitelist=[opened],
         tld_enabled=True,
+        tld_blacklist=[tld],
         idn_mode="confusable",
         idn_block_malicious=True,
     )
     h.unblock_egress()
     try:
         h.inject(deployed_vm, spec)
-        stored = h.php_eval(
-            deployed_vm,
-            f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS + '/tld_wildcard_blacklist')}, "
-            f"{h._php_str(h._b64_textarea([tld]))}); write_config('pfBlockerNG smoke: TLD Blacklist'); echo 'OK';",
-            timeout=90,
-        )
-        assert stored.returncode == 0 and "OK" in stored.stdout, f"TLD Blacklist not stored: {stored!r}"
         h.reload(deployed_vm, "updatednsbl")
         h.unblock_egress()
         answers = {n: h.dns_probe_client(client_vm, n, "A") for n in (shop, confusable, bad, opened, good)}

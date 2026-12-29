@@ -248,7 +248,8 @@ may open the wizard itself until you finish or skip it.
 | Set the cron interval on General | Default time is **General → Scheduling**. Each feed *group* can override that on its edit page (**Update Frequency** / **Override Default Schedule**). On **Update → Run**, the **Schedule** *section* (not a tab) is status only |
 | Picked DNSBL Mode (Unbound vs Python) | There is no mode switch on DNSBL settings. DNSBL is Python-only. Reports may still show a “DNSBL Modes” column — that is a report view, not a setting |
 | Looked at “Python Group Policy / Regex / no AAAA” | Same ideas, without the word “Python” in the title |
-| Had TLD blacklist and whitelist together | **TLD Allow list** and **TLD Blacklist** |
+| Had TLD blacklist and whitelist together | **TLD Allow list**, and the Custom Source `User_TLD_Blacklist` on **DNSBL** |
+| Had a DNSBL Whitelist or a Regex List | They are the Custom Sources `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, then set it enabled on the group edit page |
 | Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force parse** and **Force download** are separate (see below) |
 | Had an IPv4 Suppression list | It is the Custom Source `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
@@ -473,8 +474,8 @@ its subdomains.” A public suffix itself (like `com` or `co.uk`) is never
 wildcarded that way.
 
 **TLD Exclusion List** takes names *out* of that wildcard process (it is not
-a whitelist). **TLD Blacklist** still blocks whole suffixes (for example
-`xyz`).
+a whitelist). A **Custom Source** of the type **TLDs** blocks whole suffixes
+(for example `xyz`).
 
 - [ ] If you already used wildcard/TLD in v3, confirm the same names still
       block after a DNSBL update
@@ -685,7 +686,7 @@ suffixes (ICANN, e.g. `co.uk`). Set them separately.
 | Honor list rules | Do what the list wrote, block or allow, including an explicit wildcard |
 
 Your own custom list is not changed by this policy. Whole-TLD blocks still
-belong in **TLD Blacklist**.
+belong in a **Custom Source** of the type **TLDs**.
 
 Two extra checkboxes in the same section:
 
