@@ -116,6 +116,12 @@ UPGRADE_REPO_DIR = f"{GUEST_SPIKE_DIR}/upgrade"
 OURS_REPO_NAME = "pfblockerng"  # the %R origin a from-our-repo install reports (shared release repo)
 DECOY_REPO_NAME = "netgate-decoy"  # a controlled file:// stand-in for a competing repo
 NETGATE_REPO_NAME = "pfSense"  # the real base-system Netgate repo (left enabled; loses on priority)
+# A file:// catalogue this one test publishes when the box has no pfSense
+# repository. Not a project repo name, so install.sh leaves the conf alone
+# and the dependency's origin cannot be a project repository.
+OTHER_DEP_REPO_NAME = "smoke-other"
+OTHER_DEP_REPO_CONF = "/usr/local/etc/pkg/repos/smoke-other.conf"
+OTHER_DEP_REPO_DIR = f"{GUEST_SPIKE_DIR}/other-dep"
 GUEST_FILE_LIST = f"{GUEST_SPIKE_DIR}/installed_files.txt"
 
 # Phase-2 (ADR-17) catalog generator under test. ``build-repo.sh`` is the real,
@@ -3345,8 +3351,45 @@ def _installed_pkg_names(vm: SmokeVM) -> set[str]:
     return {line.strip() for line in _ssh_check(vm, "pkg", "query", "%n").stdout.splitlines() if line.strip()}
 
 
-def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path) -> str:
-    """A RUN_DEPENDS of the branch package that ONLY the real Netgate repo can supply, and that
+def _repo_conf_target_missing(vm: SmokeVM, path: str) -> bool:
+    """True when ``path`` is a symlink and the file it names is absent.
+
+    ``test -e`` follows the link, so it is false for a dangling symlink.
+    A regular conf, or no conf at all, is not this case.
+    """
+    if vm.ssh("/bin/test", "-L", path).returncode != 0:
+        return False
+    return vm.ssh("/bin/test", "-e", path).returncode != 0
+
+
+def _publish_other_dep_repo(vm: SmokeVM, package: str) -> None:
+    """Publish one installed package as a NONE-signed ``file://`` catalogue.
+
+    The catalogue name is not a project repository, so ``install.sh`` leaves the
+    conf in place and the dependency cannot be recorded as coming from one.
+    """
+    _ssh_check(vm, "/bin/rm", "-rf", OTHER_DEP_REPO_DIR)
+    _ssh_check(vm, "/bin/mkdir", "-p", OTHER_DEP_REPO_DIR)
+    _ssh_check(vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "create", "-o", OTHER_DEP_REPO_DIR, package)
+    pkg_repo_index(vm, OTHER_DEP_REPO_DIR)
+    _write_guest_file(vm, OTHER_DEP_REPO_CONF, _repo_block(OTHER_DEP_REPO_NAME, OTHER_DEP_REPO_DIR, 0))
+
+
+def _restore_parked_repo_conf(vm: SmokeVM, live: str, held: str) -> None:
+    """Move a parked repository symlink back when the live path is empty.
+
+    The held name does not end in ``.conf``, so pkg ignores it. ``test -e`` is
+    false for a dangling symlink, so the held path is recognised with ``test -L``.
+    """
+    if vm.ssh("/bin/test", "-L", held).returncode != 0:
+        return
+    if vm.ssh("/bin/test", "-L", live).returncode == 0 or vm.ssh("/bin/test", "-e", live).returncode == 0:
+        return
+    _ssh_check(vm, "/bin/mv", held, live)
+
+
+def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path, offered_by: str | None = NETGATE_REPO_NAME) -> str:
+    """A RUN_DEPENDS of the branch package that another repository must supply, and that
     can be deleted on its own.
 
     Derived at run time from the package's own declared deps, never from a hardcoded name —
@@ -3357,10 +3400,12 @@ def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path) -> str:
         project repo itself, which would prove nothing about a second repository),
       * installed on the box (the image bakes the deps),
       * a leaf — nothing installed requires it, so deleting it removes it alone, and
-      * offered by the real ``pfSense`` repo (``pkg rquery -r pfSense``).
+      * offered by ``offered_by`` (``pkg rquery -r``), when that name is given. ``None``
+        skips the catalogue check: the caller publishes the chosen package itself.
 
     The first qualifying name in sorted order wins. None qualifying fails loudly with the
-    reason each declared dep was rejected.
+    reason each declared dep was rejected. The default ``offered_by`` is the real ``pfSense``
+    repo, and that failure text stays the one the CE path has always raised.
     """
     declared = read_compact_manifest(branch_pkg).get("deps")
     assert isinstance(declared, dict) and declared, f"{branch_pkg.name}: +COMPACT_MANIFEST declares no deps"
@@ -3374,13 +3419,19 @@ def _netgate_leaf_dependency(vm: SmokeVM, branch_pkg: Path) -> str:
         if dependents.returncode != 0 or dependents.stdout.strip():
             rejected[dep] = f"not a leaf (rc={dependents.returncode}, dependents: {dependents.stdout.split()})"
             continue
-        offered = vm.ssh("pkg", "rquery", "-r", NETGATE_REPO_NAME, "%n", dep)
-        if offered.returncode != 0 or offered.stdout.strip() != dep:
-            rejected[dep] = f"not offered by {NETGATE_REPO_NAME} (rc={offered.returncode}, got {offered.stdout!r})"
-            continue
+        if offered_by is not None:
+            offered = vm.ssh("pkg", "rquery", "-r", offered_by, "%n", dep)
+            if offered.returncode != 0 or offered.stdout.strip() != dep:
+                rejected[dep] = f"not offered by {offered_by} (rc={offered.returncode}, got {offered.stdout!r})"
+                continue
         return dep
+    if offered_by is None:
+        pytest.fail(
+            f"no declared dep of {branch_pkg.name} is an installed leaf "
+            f"and not shipped via SMOKE_DEP_PKGS; rejected: {rejected}"
+        )
     pytest.fail(
-        f"no declared dep of {branch_pkg.name} is an installed leaf offered by {NETGATE_REPO_NAME} "
+        f"no declared dep of {branch_pkg.name} is an installed leaf offered by {offered_by} "
         f"and not shipped via SMOKE_DEP_PKGS; rejected: {rejected}"
     )
 
@@ -3403,18 +3454,26 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
     above cannot see this, because the image bakes every dependency, so a repo-restricted
     ``pkg install -r`` never has anything to resolve elsewhere.
 
+    When ``/usr/local/etc/pkg/repos/pfSense.conf`` is a symlink to a missing file, pkg has
+    no repository to refresh (#6285). This test then publishes that one installed dependency
+    in its own ``file://`` catalogue, under a name that is not a project repository, and
+    removes the catalogue afterwards. When the pfSense repository is usable, the dependency
+    still comes from it.
+
     Scenario: a fresh box missing a dependency subscribes and installs via the one-file installer.
 
     Given nothing pfBlockerNG-shaped is installed, no project conf exists, and one RUN_DEPENDS
-      of the package — a leaf the real ``pfSense`` repo offers and the project catalogue does
-      NOT — has been deleted (BEFORE asserted: package, conf and dependency all absent, and
-      the delete removed nothing else),
+      of the package — an installed leaf the project catalogue does NOT ship — has been
+      deleted (BEFORE asserted: package, conf and dependency all absent, and the delete
+      removed nothing else). On a box whose pfSense repository answers, that leaf is one the
+      pfSense repository offers. On a box whose pfSense conf is a symlink to a missing file,
+      this test publishes that leaf and its origin is that catalogue,
     When  ``env PFB_BASE_URL=<file://catalogue> /bin/sh -c
       "fetch -qo - file://install.sh | /bin/sh -s -- --channel <channel>"`` runs, piped,
     Then  it exits 0, reports ``==> Done``, the box carries EXACTLY the canonical identity at
       the version this channel's catalogue serves, from this channel's repository,
     And   the deleted dependency is installed again, from a repository that is NOT a project
-      repo.
+      repo (the catalogue this test published, when the pfSense conf was unusable).
 
     The dependency is reinstalled in ``finally`` so later cases sharing this guest keep the
     baked dependency set.
@@ -3424,16 +3483,32 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
 
     reset_channel_subscription(repo_vm)
     dependency: str | None = None
+    held_conf: str | None = None
+    other_repo = False
+    netgate_conf = f"/usr/local/etc/pkg/repos/{NETGATE_REPO_NAME}.conf"
     try:
-        # GIVEN: nothing installed, no project conf, and a fresh view of the real repo's catalogue.
-        pkg_update(repo_vm)
+        # GIVEN: nothing installed, no project conf, and a fresh catalogue. A dangling
+        # pfSense.conf is parked (pkg reads only *.conf) and the one dependency is
+        # published for this test (#6285). A usable pfSense repo is left as it is.
+        if _repo_conf_target_missing(repo_vm, netgate_conf):
+            held = netgate_conf + ".held"
+            _ssh_check(repo_vm, "/bin/mv", netgate_conf, held)
+            held_conf = held
+            dependency = _netgate_leaf_dependency(repo_vm, Path(pkg), offered_by=None)
+            _publish_other_dep_repo(repo_vm, dependency)
+            other_repo = True
+            pkg_update(repo_vm)
+        else:
+            pkg_update(repo_vm)
         names_before = installed_pfblockerng_names(repo_vm)
         assert names_before == [], f"BEFORE: expected nothing installed, found {names_before}"
         confs_before = project_confs_present(repo_vm)
         assert confs_before == set(), f"BEFORE: expected no project conf, found {sorted(confs_before)}"
 
         # GIVEN: one dependency only another repository can supply, deleted ALONE.
-        dependency = _netgate_leaf_dependency(repo_vm, Path(pkg))
+        # The dangling-conf path already chose it, before publishing the catalogue.
+        if not other_repo:
+            dependency = _netgate_leaf_dependency(repo_vm, Path(pkg))
         installed_before_delete = _installed_pkg_names(repo_vm)
         deleted = _pkg_retry(repo_vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "delete", "-y", dependency, timeout=300.0)
         assert deleted.returncode == 0, (
@@ -3468,16 +3543,47 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
             f"AFTER: dependency {dependency} came from the project repo {dependency_repo!r}; "
             f"this case needs a dependency only another repository ({NETGATE_REPO_NAME}) supplies"
         )
-    finally:
-        if dependency is not None:
-            reinstalled = _pkg_retry(
-                repo_vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", dependency, timeout=600.0
+        if other_repo:
+            assert dependency_repo == OTHER_DEP_REPO_NAME, (
+                f"AFTER: dependency {dependency} came from {dependency_repo!r}, "
+                f"expected the catalogue this test published ({OTHER_DEP_REPO_NAME})"
             )
-            if reinstalled.returncode != 0 or pkg_installed_version_of(repo_vm, dependency) is None:
-                raise RuntimeError(
-                    f"restoring dependency {dependency} failed: rc={reinstalled.returncode}\n"
-                    f"stdout:\n{reinstalled.stdout}\nstderr:\n{reinstalled.stderr}"
+    finally:
+        reinstall_error: BaseException | None = None
+        try:
+            # Reinstall while a catalogue that carries the dependency is still enabled.
+            # On the CE path that catalogue is pfSense. On the dangling-conf path it is
+            # the one this test published, so the conf stays until this returns.
+            if dependency is not None and (
+                held_conf is None or other_repo or pkg_installed_version_of(repo_vm, dependency) is None
+            ):
+                reinstalled = _pkg_retry(
+                    repo_vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", dependency, timeout=600.0
                 )
+                if reinstalled.returncode != 0 or pkg_installed_version_of(repo_vm, dependency) is None:
+                    raise RuntimeError(
+                        f"restoring dependency {dependency} failed: rc={reinstalled.returncode}\n"
+                        f"stdout:\n{reinstalled.stdout}\nstderr:\n{reinstalled.stderr}"
+                    )
+        except Exception as exc:
+            reinstall_error = exc
+        cleanup_error: BaseException | None = None
+        try:
+            if held_conf is not None:
+                try:
+                    _ssh_check(repo_vm, "/bin/rm", "-f", OTHER_DEP_REPO_CONF)
+                    _ssh_check(repo_vm, "/bin/rm", "-rf", OTHER_DEP_REPO_DIR)
+                finally:
+                    # The parked symlink goes back even when removing the catalogue fails.
+                    _restore_parked_repo_conf(repo_vm, netgate_conf, held_conf)
+        except Exception as exc:
+            cleanup_error = exc
+        if reinstall_error is not None:
+            if cleanup_error is not None:
+                raise reinstall_error from cleanup_error
+            raise reinstall_error
+        if cleanup_error is not None:
+            raise cleanup_error
 
 
 @pytest.mark.timeout(1800)
