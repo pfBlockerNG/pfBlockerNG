@@ -23,7 +23,7 @@ const (
 
 // keepPrevious gives the file at path the previous one's name too, unless it does not verify: a damaged file never replaces a good one.
 func keepPrevious(path string) error {
-	if verifySnapshotFile(path) != nil {
+	if CheckSnapshot(path) != nil {
 		return nil
 	}
 	link := path + previousSuffix + ".tmp"
@@ -36,8 +36,18 @@ func keepPrevious(path string) error {
 	return os.Rename(link, path+previousSuffix)
 }
 
-// verifySnapshotFile checks the magic, the version and the digest of the file at path without building its tables.
-func verifySnapshotFile(path string) error {
+// RemoveSnapshot deletes the snapshot at path and what was kept beside it: DNSBL is off.
+func RemoveSnapshot(path string) (err error) {
+	for _, suffix := range []string{"", ".tmp", previousSuffix, previousSuffix + ".tmp", loadingSuffix} {
+		if rerr := os.Remove(path + suffix); !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return err
+}
+
+// CheckSnapshot checks the magic, the version and the digest of the file at path without building its tables.
+func CheckSnapshot(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err

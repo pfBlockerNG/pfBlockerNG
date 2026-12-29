@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -562,8 +563,12 @@ func (u *updater) changeDetection() error {
 		}
 		return nil
 	}
-	return u.planLists(dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound))
+	// issue #4986: a snapshot that pfB-DNS cannot load is built again, whatever is due
+	return u.planLists(dnsblActive(u.snap) && (errors.Is(manifestErr, resources.ErrNotFound) || decider.CheckSnapshot(u.snapshotPath()) != nil))
 }
+
+// snapshotPath is the DNSBL snapshot that pfB-DNS serves.
+func (u *updater) snapshotPath() string { return filepath.Join(u.stateDir, "dnsbl.snapshot") }
 
 // supersede forgets the token applied last when the settings file is another one, and says whether it did (issue #5713): what
 // this Update builds may reach the firewall whether or not it settles the file's token, so the earlier file has to wait again.
@@ -691,7 +696,7 @@ func (u *updater) publishDNSBLStage() error {
 	}
 	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
-		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot"),
+		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: u.snapshotPath(),
 		Log: u.lineWriter()}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out

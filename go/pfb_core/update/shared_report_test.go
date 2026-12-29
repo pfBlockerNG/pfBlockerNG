@@ -152,6 +152,23 @@ func TestALostManifestOfSharedFeedsIsMadeAgain(t *testing.T) {
 	}
 }
 
+// Scenario (#4986): a DNSBL snapshot that pfB-DNS cannot load is built again by the next scheduled Update, with no feed due.
+func TestADamagedSnapshotIsMadeAgain(t *testing.T) {
+	fx := sharedFixture(t)
+	path := filepath.Join(fx.state, "dnsbl.snapshot")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, good[:len(good)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fx.mustRun(t, scheduled())
+	if again, _ := os.ReadFile(path); len(again) <= len(good)/2 {
+		t.Error("the damaged snapshot is still there")
+	}
+}
+
 // GIVEN a feed on Hold and one that is not WHEN both are due THEN the schedule is told of both, and that the second alone was checked.
 // A forced download that reaches the feeds on Hold downloads the first too.
 func TestTheScheduleIsToldOfEachDueFeed(t *testing.T) {

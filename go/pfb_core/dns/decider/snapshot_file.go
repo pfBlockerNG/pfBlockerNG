@@ -420,9 +420,7 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := keepPrevious(path); err != nil {
-		return err
-	}
+	_ = keepPrevious(path) // the new snapshot matters more than the fallback
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
