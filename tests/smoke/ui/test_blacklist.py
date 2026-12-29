@@ -417,6 +417,36 @@ def test_blacklist_single_category_posted_without_a_list_is_stored(webui: WebUI,
         _direct_post(webui, _save_payload(**({f"blacklist_{PROVIDER_XML}[]": original} if original else {})))
 
 
+def test_blacklist_password_is_trimmed_or_refused(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given a provider's password with a tab after it, in both fields, a Save stores it without the tab;
+    with a tab inside it, the Save is an input error and the stored password stays (issue #6298).
+
+    ut1 shows no password fields, but the page saves a posted password for any provider.
+    """
+    vm = smoke_vm
+    field = f"blacklist_{PROVIDER_XML}_password"
+    selection = _provider_selected(vm)
+
+    def stored() -> str:
+        pre = (
+            f"$items = config_get_path({helpers._php_str(CFG_ROOT + '/item')}, array());\n"
+            "if (isset($items['xml'])) { $items = array($items); }\n"
+            f"$out = (string) (array_column($items, 'password', 'xml')[{helpers._php_str(PROVIDER_XML)}] ?? '');"
+        )
+        return helpers._php_read_scalar(vm, pre, "$out")
+
+    try:
+        assert stored() == "", "ut1 has a stored password already"
+        _direct_post(webui, _save_payload(**{field: "sm0ke pass\t", f"{field}_confirm": "sm0ke pass\t"}))
+        assert stored() == "sm0ke pass"
+        resp = _direct_post(webui, _save_payload(**{field: "sm0ke\tpass", f"{field}_confirm": "sm0ke\tpass"}))
+        assert "The password contains a control character" in (input_errors_block(resp.text) or "")
+        assert stored() == "sm0ke pass", "a refused password changed config.xml"
+    finally:
+        # A Save without a password removes it.
+        _direct_post(webui, _save_payload(**({f"blacklist_{PROVIDER_XML}[]": selection} if selection else {})))
+
+
 # --------------------------------------------------------------------------- #
 # 4) enable / lang auto-submit path without the Save button.
 # --------------------------------------------------------------------------- #

@@ -7,8 +7,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_sync_filter_password() — normalises an XMLRPC sync password for storage: whitespace of any kind at its two
- * ends is stripped (pfSense's config.xml parser drops or rejects it there), and everything else is kept verbatim.
+ * pfb_sync_filter_password() — normalises a password for storage: whitespace, control and invisible characters at its two
+ * ends are stripped, and everything else is kept verbatim.
  *
  * Bug pinned (issue #339): pfblockerng_sync.php ran varsyncpassword through
  * htmlspecialchars() on save, so a password containing & " ' < > was stored
@@ -26,8 +26,8 @@ use PHPUnit\Framework\TestCase;
  *   3. A plain alphanumeric password round-trips unchanged.
  *   4. An empty password returns empty.
  *   5. Before/after contrast: htmlspecialchars() corrupts; the helper does not.
- *   6. Whitespace at the ends (space, no-break space, em space, tab, line break) is stripped; inner whitespace stays;
- *      a password of whitespace only becomes empty.
+ *   6. Whitespace, control and invisible characters at the ends are stripped (#6298); those inside stay, for the page to
+ *      refuse; a password of nothing else becomes empty.
  *   7. Bytes that are not UTF-8 are returned unchanged, so the page's UTF-8 check refuses them.
  */
 #[CoversFunction('pfb_sync_filter_password')]
@@ -103,7 +103,7 @@ final class PfbSyncPasswordTest extends TestCase
 	}
 
 	/** @return array<string, array{string, string}> */
-	public static function endWhitespace(): array
+	public static function ends(): array
 	{
 		return [
 			'spaces at both ends'        => [' p@ss ', 'p@ss'],
@@ -111,15 +111,19 @@ final class PfbSyncPasswordTest extends TestCase
 			'tab and line break'         => ["\tp@ss\r\n", 'p@ss'],
 			'inner space kept'           => [' n3w pass ', 'n3w pass'],
 			'inner no-break space kept'  => ["p\u{A0}w", "p\u{A0}w"],
+			'control characters at the ends' => ["\0\x1B\tp@ss\x7F\u{85}", 'p@ss'],
+			'invisible characters at the ends' => ["\u{FEFF}p@ss\u{200B}", 'p@ss'],
+			'control characters and spaces mixed' => [" \x01 p@ss \x02 ", 'p@ss'],
+			'inner tab kept, for the page to refuse' => ["p@\tss", "p@\tss"],
 			'whitespace only'            => [" \u{A0}\t\u{3000} ", ''],
 		];
 	}
 
 	/**
-	 * Whitespace of any kind at the two ends is stripped; whitespace inside the password stays.
+	 * Whitespace, control and invisible characters at the two ends are stripped; those inside the password stay.
 	 */
-	#[DataProvider('endWhitespace')]
-	public function testWhitespaceAtTheEndsIsStripped(string $typed, string $stored): void
+	#[DataProvider('ends')]
+	public function testTheEndsAreStripped(string $typed, string $stored): void
 	{
 		$this->assertSame($stored, pfb_sync_filter_password($typed));
 	}

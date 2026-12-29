@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * DNSBL Category save: a list posted where the page reads one value, or a list inside a list, is an
  * input error that names the field, never a PHP error. One category posted as a plain value is saved.
+ * A provider's password is stored without whitespace or control characters at its ends (#6298).
  *
  * The page cannot be required off-appliance, so its own option arrays and save block are extracted
  * from the shipped source and evaluated (PageStatementLoader.php) with one provider, "ut1".
@@ -25,6 +26,7 @@ final class BlacklistPostedListValuesTest extends TestCase
 	public static function setUpBeforeClass(): void
 	{
 		require_once __DIR__ . '/PageStatementLoader.php';
+		defined('DMYPWD') || define('DMYPWD', '********');	// guiconfig.inc's
 	}
 
 	protected function setUp(): void
@@ -106,6 +108,73 @@ final class BlacklistPostedListValuesTest extends TestCase
 		$this->assertSame('DE', self::stored('blacklist_lang'));
 		$this->assertSame('ut1', self::stored('blacklist_selected'));
 		$this->assertSame('cars,porn', self::stored('item/0/selected'));
+	}
+
+	/** @return array<string, array{string, string}> the typed password, the stored one */
+	public static function passwords(): array
+	{
+		return [
+			'as typed'                       => ['p@ss word', 'p@ss word'],
+			'a pasted tab at the end'        => ["p@ss\t", 'p@ss'],
+			'a zero, which is falsy'         => [' 0 ', '0'],
+			'spaces and a line break around' => ["\u{A0} p@ss \r\n", 'p@ss'],
+			'control and invisible characters around' => ["\0\x1Bp@ss\x7F\u{200B}", 'p@ss'],
+		];
+	}
+
+	#[DataProvider('passwords')]
+	public function testAPasswordIsStoredWithoutWhatSurroundsIt(string $typed, string $stored): void
+	{
+		foreach ([$typed, $stored] as $confirm) {
+			$GLOBALS['config'] = [];
+			$result = self::save(['blacklist_ut1_password' => $typed, 'blacklist_ut1_password_confirm' => $confirm]);
+
+			$this->assertSame([], $result['errors']);
+			$this->assertSame($stored, self::stored('item/0/password'));
+		}
+	}
+
+	public function testThePlaceholderOfAnUnchangedPasswordIsNotStoredAsThePassword(): void
+	{
+		$result = self::save(['blacklist_ut1_password' => DMYPWD, 'blacklist_ut1_password_confirm' => DMYPWD]);
+
+		$this->assertSame([], $result['errors']);
+		$this->assertNotSame(DMYPWD, self::stored('item/0/password'));
+	}
+
+	/** @return array<string, array{mixed, mixed}> the password, its confirmation */
+	public static function passwordsThatDoNotMatch(): array
+	{
+		return ['another password' => ['p@ss', 'p@st'], 'equal as numbers only' => ['1e3', '1000'], 'lists' => [['x'], ['x']]];
+	}
+
+	#[DataProvider('passwordsThatDoNotMatch')]
+	public function testPasswordsThatDoNotMatchAreAnInputError(mixed $password, mixed $confirm): void
+	{
+		$result = self::save(['blacklist_ut1_password' => $password, 'blacklist_ut1_password_confirm' => $confirm]);
+
+		$this->assertSame(['[ UT1 ] The password does not match the confirm password!'], $result['errors']);
+	}
+
+	/** @return array<string, array{string}> */
+	public static function refusedPasswords(): array
+	{
+		return ['a tab inside' => ["SEC\tRET"], 'an invisible character inside' => ["SEC\u{200B}RET"], 'not UTF-8' => ["SEC\xffRET"]];
+	}
+
+	#[DataProvider('refusedPasswords')]
+	public function testAPasswordWithAControlCharacterInsideIsAnInputErrorAndNotLogged(string $typed): void
+	{
+		$prior = $GLOBALS['pfb']['errlog'] ?? NULL;
+		$GLOBALS['pfb']['errlog'] = $log = (string) tempnam(sys_get_temp_dir(), 'pfb_blacklist_');
+		try {
+			$result = self::save(['blacklist_ut1_password' => $typed, 'blacklist_ut1_password_confirm' => $typed]);
+			$this->assertSame(['[ UT1 ] The password contains a control character, such as a tab, or another character that cannot be shown.'], $result['errors']);
+			$this->assertSame('', file_get_contents($log));
+		} finally {
+			unlink($log);
+			$GLOBALS['pfb']['errlog'] = $prior;
+		}
 	}
 
 	/** @return iterable<string, array{0: string, 1: mixed}> refused field, posted value */
