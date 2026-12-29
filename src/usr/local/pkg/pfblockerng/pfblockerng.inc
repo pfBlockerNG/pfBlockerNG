@@ -315,8 +315,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		}
 	}
 
-	// A refused value with one of these references is a credential: it is never logged
-	$credentials = array('maxmind_key', 'asn_token', 'blacklist_password');
+	// A refused value with one of these references is a credential: its log line does not show it
+	$credential = in_array($reference, array('maxmind_key', 'asn_token', 'blacklist_password'));
 
 	// Check for control characters
 	if (is_array($input)) {
@@ -329,9 +329,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{C}]+/", $input)) {
-			if (!in_array($reference, $credentials)) {
-				pfb_logger("{$header} Control characters found [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-			}
+			pfb_logger("{$header} Control characters found [ " . ($credential ? '[redacted]' : htmlspecialchars(pfb_redact_url($input))) . " ]", 6);
 			return $return_type;
 		}
 	}
@@ -662,11 +660,11 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	    !in_array($type, array(PFB_FILTER_URL, PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
 
 		// Exceptions
-		if (in_array($reference, array(	'DNSBL_Download', ...$credentials))) {
+		if (in_array($reference, array(	'DNSBL_Download'))) {
 			//
 		} else {
 			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
-			pfb_logger("{$header} Failed validation [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+			pfb_logger("{$header} Failed validation [ " . ($credential ? '[redacted]' : htmlspecialchars(pfb_redact_url($input))) . " ]", 6);
 		}
 	}
 
