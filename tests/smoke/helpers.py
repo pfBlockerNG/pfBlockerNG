@@ -1306,16 +1306,17 @@ def replace_groups_php(groups: dict[str, str]) -> str:
 _FEEDS_OF = {"dnsbl": CFG_DNSBL_FEEDS, "v4": CFG_IP_V4_FEEDS, "v6": CFG_IP_V6_FEEDS}
 
 
-def policy_group_php(name: str, sources: list[tuple[str, str, list[str]]]) -> str:
-    """PHP that adds the DNSBL group ``name``, for Group Policies only, with a Custom Source per item of ``sources``.
+def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
+    """PHP that adds the DNSBL group ``name``, the only one for Group Policies only, with a Custom Source of domains per
+    item of ``sources``.
 
-    An item is the action (``Deny`` or ``Permit``), the content (``domains``, ``regex`` or ``tlds``) and the lines. The
-    snippet has loaded pfblockerng.inc as the page's administrator, and collects refusals in ``$no``.
+    An item is the action (``Deny`` or ``Permit``) and the lines. The snippet has loaded pfblockerng.inc as the page's
+    administrator, and collects refusals in ``$no``.
     """
     feeds, items = [], []
-    for at, (action, content, lines) in enumerate(sources):
+    for at, (action, lines) in enumerate(sources):
         feed = {"id": str(uuid.uuid4()), "name": f"{name}_{at}", "text": _b64_textarea(lines), "state": "Enabled"}
-        feeds.append(_php_kv_array(feed | ({} if content == "domains" else {"content": content})))
+        feeds.append(_php_kv_array(feed))
         items.append(_php_kv_array({"kind": "feed", "state": "Enabled", "feed": feed["id"], "action": action}))
     group = {"aliasname": name, "action": "unbound", "logging": "disabled_log"}
     feeds_path, groups_path = _php_str(CFG_DNSBL_FEEDS), _php_str(CFG_DNSBL_GROUPS)

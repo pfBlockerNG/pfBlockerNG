@@ -80,7 +80,7 @@ def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
             f"config_set_path('{helpers.CFG_IP_SETTINGS}/outbound_interface', 'lan');\n"
             "write_config('pfBlockerNG smoke: block for the LAN (#4301)');\n"
             f"$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '{CLIENT_LAN_IP}']);\n"
-            f"{helpers.policy_group_php('smoke4301kids', [('Deny', 'domains', [names.denied])])}"
+            f"{helpers.policy_group_php('smoke4301kids', [('Deny', [names.denied])])}"
             "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
             "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
             "    'logging' => 'disabled_log', 'dnsblGroups' => ['smoke4301kids']]\n"
@@ -129,7 +129,8 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     page = _simulate(webui, f"https://{names.denied}/x", CLIENT_LAN_IP)
     report = _report(page)
     assert no_address in report and f"Kids blocks the domain: {names.denied}" in report
-    assert f"Add {names.denied} to a Custom Source on Permit in a DNSBL group that Kids uses." in report
+    advice = f"Add {names.denied} to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected"
+    assert f"{advice} in Kids." in report
     solutions = page[page.index('id="pfb-sim-solutions"') :]
     link = re.search(r'href="(/pfblockerng/pfblockerng_category\.php\?type=dnsbl)"', solutions)
     assert link, solutions[:1500]

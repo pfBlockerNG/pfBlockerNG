@@ -67,7 +67,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	/** Issue #6162: a block meant for one policy applies to other clients too while Baseline uses its group, and the page of a policy says how to change that. */
 	public function testTheGroupsOfAPolicySayThatBaselineUsesThemToo(): void
 	{
-		$this->assertStringContainsString("Baseline uses every enabled group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, select it under <strong>' . PFB_POLICY_LABELS['policyOnlyGroups'] . '</strong> in <a href=\"' . PFB_GROUP_POLICIES_PAGE . '?act=baseline\">Baseline</a>.",
+		$this->assertStringContainsString("Baseline uses every enabled group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, select it under <strong>' . PFB_POLICY_LABELS['policyOnlyGroups'] . '</strong> in <a href=\"' . PFB_GROUP_POLICIES_PAGE . '?act=baseline\">Baseline</a> before you enable it.",
 			self::page('pfblockerng_group_policies.php'));
 	}
 

@@ -401,9 +401,7 @@ def _configure_resolver(vm: SmokeVM, refid: str) -> None:
 def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
     """The client's alias address as the one bypassed address, and a Group Policy for its third one, which permits and
     denies a name with the Custom Sources of a DNSBL group that only it uses."""
-    own = h.policy_group_php(
-        POLICY_GROUP, [("Permit", "domains", [names.permitted]), ("Deny", "domains", [names.denied])]
-    )
+    own = h.policy_group_php(POLICY_GROUP, [("Permit", [names.permitted]), ("Deny", [names.denied])])
     bypass = h._b64_textarea([BYPASSED_ALIAS_IP])
     _php_ok(
         vm,
