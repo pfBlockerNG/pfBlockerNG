@@ -404,4 +404,16 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 
 		$this->assertSame([FALSE, FALSE, TRUE], $ended);
 	}
+
+	/** Without a filter limit, the second reading filters as the first one checked: other rows stay hidden. */
+	public function testWithNoFilterLimitRowsThatDoNotMatchStayHidden(): void
+	{
+		$html = $this->draw(['kept-one.example.com', 'other-row.example.com', 'kept-two.example.com'], 'kept', NULL, 0);
+
+		$this->assertSame(1, substr_count($html, '>kept-one.example.com<'));
+		$this->assertSame(1, substr_count($html, '>kept-two.example.com<'));
+		$this->assertStringNotContainsString('other-row.example.com', $html);
+		$this->assertStringContainsString('Found 2 Alert Entries', $html);
+		$this->assertStringNotContainsString(self::NOTICE, $html);
+	}
 }

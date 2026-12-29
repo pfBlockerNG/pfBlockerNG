@@ -131,4 +131,11 @@ final class HookEditorNulByteTest extends TestCase
 		$this->assertSame($body, file_get_contents($path));
 		$this->assertNull($state['redirect']);
 	}
+
+	public function testTheMessageNamesTheLinesAndCountsTheRest(): void
+	{
+		$this->assertStringContainsString('on line 2 --', pfb_hook_script_nul_message(pfb_hook_script_nul_lines("a\nb\0\nc")));
+		$this->assertStringContainsString('on lines 1, 3 --', pfb_hook_script_nul_message(pfb_hook_script_nul_lines("a\0\r\nb\rc\0")));
+		$this->assertStringContainsString('19, 20 and 2 more --', pfb_hook_script_nul_message(pfb_hook_script_nul_lines(str_repeat("\0\n", 22))));
+	}
 }

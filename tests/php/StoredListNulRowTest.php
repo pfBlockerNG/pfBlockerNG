@@ -113,6 +113,20 @@ final class StoredListNulRowTest extends TestCase
 		$this->assertSame("^good1\\.example$\n^good2\\.example$\n", $result['decoded'], 'both rows still block');
 	}
 
+	public function testAListOfOnlyRowsHoldingANulGivesTheResolverNoList(): void
+	{
+		$this->assertStringNotContainsString('regex_list', $this->emitIni('on', base64_encode("bad\0one\nbad\0two\n")));
+	}
+
+	public function testTheUpgradeStoresTheListWithoutTheRowWhenTheCheckAcceptsTheRest(): void
+	{
+		$result = $this->runUpgrade("^keep\\.example$\nbad\0one\n", static fn (): array => []);
+		$this->assertSame("^keep\\.example$\n", $result['decoded']);
+
+		$result = $this->runUpgrade("^keep\\.example$\n", static fn (): array => []);
+		$this->assertNull($result['decoded'], 'a list without a NUL is not written again');
+	}
+
 	public function testARegexListWithoutANulIsTheSameBlobInTheResolverList(): void
 	{
 		$stored = base64_encode("^keep\\.example\\.com$\n");
