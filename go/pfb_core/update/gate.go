@@ -19,6 +19,18 @@ const (
 	genMask    = 1<<(63-offsetBits) - 1
 )
 
+// holdWait is how old a Hold gets before Start refuses instead of waiting for it: well within the page's own wait for Core
+// (PFB_CORE_PAGE_TIMEOUT, 5 s), so the page never reports a failure for an Update Core then starts.
+const holdWait = 3 * time.Second
+
+// heldError refuses an Update during a Hold older than holdWait. Callers handle it as ErrRunning; only the reason differs.
+type heldError struct{}
+
+func (heldError) Error() string {
+	return "Core is still finishing a change of its own, such as the end of a temporary unlock; ask again"
+}
+func (heldError) Unwrap() error { return ErrRunning }
+
 var (
 	ErrRunning = errors.New("an Update is running")
 	ErrStopped = errors.New("Core is stopping")
@@ -126,7 +138,8 @@ type Gate struct {
 	stopped        bool
 	prepublication bool       // this process admitted a worker whose initial status is not published yet
 	holding        bool       // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
-	unheld         *sync.Cond // on mu: a Hold ended, or the gate stopped
+	heldAt         time.Time  // when that Hold began
+	unheld         *sync.Cond // on mu: a Hold ended or got as old as holdWait, or the gate stopped
 }
 
 // New returns a Gate with no local admission. A worker-backed Gate observes any retained worker from its durable receipt. Start
@@ -162,7 +175,7 @@ func (g *Gate) Hold(fn func() error) error {
 			return err
 		}
 	}
-	g.holding = true
+	g.holding, g.heldAt = true, time.Now()
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
@@ -178,14 +191,20 @@ func (g *Gate) Hold(fn func() error) error {
 	return fn()
 }
 
-// Start admits req, or returns ErrRunning at once while an Update runs. It waits for a Hold, which is no Update (issue #6328): never
-// call it from a Hold's fn. commit, when set, runs once after the
+// Start admits req, or returns ErrRunning at once while an Update runs. It waits for a Hold, which is no Update (issue #6328), until that is
+// holdWait old: then it returns an error that is ErrRunning too. commit, when set, runs once after the
 // admission lease is held and before the worker is released. It also refuses after Stop with ErrStopped.
 func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for g.holding && !g.stopped {
+		left := holdWait - time.Since(g.heldAt)
+		if left <= 0 {
+			return heldError{}
+		}
+		wake := time.AfterFunc(left, func() { g.mu.Lock(); g.unheld.Broadcast(); g.mu.Unlock() }) // under mu: Start waits by then
 		g.unheld.Wait()
+		wake.Stop()
 	}
 	if g.stopped {
 		return ErrStopped

@@ -1289,7 +1289,9 @@ layer relays these calls but `GetUpdateFailures` from its authenticated pages; C
 
 - **One Update at a time.** Every trigger goes through one gate: the scheduler's own `scheduled`, and `manual`, `apply` and
   `retry` from `StartUpdate`. The gate is a nonblocking lock held for the whole run: a second Update is refused, never
-  queued (only a refused `apply` is asked for again, see below). A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
+  queued (only a refused `apply` is asked for again, see below). Core takes the gate for short work of its own too, such as the end of a
+  temporary unlock or the log trim: an Update asked for meanwhile starts when that ends. Once that work has lasted 3 seconds the Update is
+  refused (`conflict`, "Core is still finishing a change of its own") instead, so that the caller gets an answer in time (issue #6328). A `scheduled` trigger that finds it taken is skipped (its occurrences stay unreserved, so the next quarter hour
   plans them again); a `StartUpdate` gets `conflict` ("an Update is running") and can read the running Update with
   `GetUpdate`.
 - **A refused `apply` starts when the running Update ends** (issue #5868). Whoever asked for it (a `StartUpdate`, a
@@ -1357,8 +1359,8 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 (`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`), `IpParseErr` (`ip_parse_err`,
 `ip_parsed_error.log`), `IpBlocklog` (`ip_blocklog`, `ip_block.log`), `IpPermitlog` (`ip_permitlog`, `ip_permit.log`), `IpMatchlog`
 (`ip_matchlog`, `ip_match.log`) and `Unilog` (`unilog`, `unified.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
-admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked to start meanwhile is
-refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
+admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked for meanwhile
+[starts after it](#update-and-schedule). Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
 so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
 either is rewritten can be lost, as with the driver's trim before. The event log (issue #4724) appends nothing to its four logs while
 they are rewritten, and loses no row. Core does not trim the files that [a journal](#the-journal) replaced, and without `--log-dir` it trims none.

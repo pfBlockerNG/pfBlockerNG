@@ -2,8 +2,10 @@ package update
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // Issue #6328: a Hold is Core's own short write (the end of a temporary unlock, the trim of the logs), not an Update. An Update
@@ -62,5 +64,66 @@ func TestAnUpdateWaitingForAHoldIsRefusedOnceTheGateStops(t *testing.T) {
 			t.Errorf("Start = %v once the gate stopped, want ErrStopped", err)
 		}
 		close(end)
+	})
+}
+
+// A Hold can last: an IP unlock's has the Outpost change one table after the other. The page that asks for an Update waits 5 s for
+// Core's answer, and tells the admin that none started without one.
+//
+// GIVEN a Hold that outlasts holdWait
+// WHEN Updates are asked for
+// THEN each is refused by the time the Hold is holdWait old, not once per caller, with a reason that names no Update; one asked for after
+// the Hold starts.
+func TestAnUpdateDoesNotWaitLongerThanItsClientForAHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHold()
+		g := newGate(t, h.run, nil)
+		held, end := make(chan struct{}), make(chan struct{})
+		go func() { _ = g.Hold(func() error { close(held); <-end; return nil }) }()
+		<-held
+		began := time.Now()
+		for range 2 {
+			err := g.Start(Request{Trigger: "manual"}, nil)
+			if !errors.Is(err, ErrRunning) || strings.Contains(err.Error(), ErrRunning.Error()) {
+				t.Errorf("Start during a long Hold = %v, want a refusal callers treat as ErrRunning that does not claim an Update runs", err)
+			}
+		}
+		if waited := time.Since(began); waited != 3*time.Second {
+			t.Errorf("the two Starts took %v, want 3s in total", waited)
+		}
+		close(end)
+		synctest.Wait()
+		if err := g.Start(Request{Trigger: "manual"}, nil); err != nil {
+			t.Errorf("Start after the Hold = %v", err)
+		}
+		h.finish(t, nil)
+	})
+}
+
+// GIVEN an Update that waits for a Hold
+// WHEN it is woken and the gate is held again, as when another Hold follows at once
+// THEN it goes on waiting.
+func TestAnUpdateWokenWhileAHoldRunsGoesOnWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHold()
+		g := newGate(t, h.run, nil)
+		held, end := make(chan struct{}), make(chan struct{})
+		go func() { _ = g.Hold(func() error { close(held); <-end; return nil }) }()
+		<-held
+		answer := make(chan error, 1)
+		go func() { answer <- g.Start(Request{Trigger: "manual"}, nil) }()
+		synctest.Wait()
+		g.unheld.Broadcast()
+		synctest.Wait()
+		select {
+		case err := <-answer:
+			t.Fatalf("Start answered %v while a Hold ran", err)
+		default:
+		}
+		close(end)
+		if err := <-answer; err != nil {
+			t.Errorf("Start = %v after the Hold", err)
+		}
+		h.finish(t, nil)
 	})
 }
