@@ -21,12 +21,12 @@ func TestAQuarterHourThatWaitsForAHoldStartsNoUpdateAsCoreStops(t *testing.T) {
 		quarterTimer = func(time.Duration) <-chan time.Time { return fire }
 		defer func() { quarterTimer = prev }()
 		gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
-		var asked []error
+		answer := make(chan error, 1)
 		sched := scheduler.New(scheduler.Config{StatePath: filepath.Join(t.TempDir(), "state.json"), Logf: t.Logf,
 			Off: func() (bool, bool) { return true, true }}) // the change that waits for an apply is due at the quarter hour
 		sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 			err := gate.Start(req, func() (map[string]int64, error) { return nil, errors.New("admitted") })
-			asked = append(asked, err)
+			answer <- err
 			return err
 		})
 		held, end := make(chan struct{}), make(chan struct{})
@@ -37,11 +37,10 @@ func TestAQuarterHourThatWaitsForAHoldStartsNoUpdateAsCoreStops(t *testing.T) {
 		synctest.Wait()
 		stopped := make(chan struct{})
 		go func() { stop(); close(stopped) }()
-		synctest.Wait()
+		if err := <-answer; !errors.Is(err, update.ErrStopped) { // while the Hold still runs
+			t.Errorf("the quarter hour's Update got %v as Core stopped, want ErrStopped", err)
+		}
 		close(end)
 		<-stopped
-		if len(asked) != 1 || !errors.Is(asked[0], update.ErrStopped) {
-			t.Errorf("the quarter hour's Update got %v as Core stopped, want ErrStopped once", asked)
-		}
 	})
 }
