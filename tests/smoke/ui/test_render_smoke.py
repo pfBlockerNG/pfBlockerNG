@@ -1343,7 +1343,6 @@ def test_update_page_schedule_shows_seconds_precision(
 
 _CFG_PFB_ENABLE = "installedpackages/pfblockerng/config/0/enable_cb"
 _CFG_TICK_INTERVAL = "installedpackages/pfblockerng/config/0/pfb_tick_interval"
-_DNSBL_STAT_DB = "/var/unbound/pfb_py_dnsbl.sqlite"
 _WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
 
@@ -1377,9 +1376,9 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
     )
     try:
         seed_snippet = (
-            f"$db = new SQLite3('{_DNSBL_STAT_DB}');"
-            '$db->exec("CREATE TABLE IF NOT EXISTS dnsbl '
-            '(groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER);");'
+            # The package opens or makes it (#6286): the page sets a database of root's aside and never shows its rows.
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); pfb_global();"
+            "$db = pfb_open_sqlite(1, 'smoke');"
             "$saved = [];"
             "$q = $db->prepare('SELECT * FROM dnsbl WHERE groupname = :g');"
             f"$q->bindValue(':g', '{group}', SQLITE3_TEXT);"
@@ -1400,7 +1399,7 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
             "  $stmt->execute();"
             "  echo 'PFB_SAVED[' . base64_encode($enc) . ']';"
             "}"
-            "$db->close();"
+            "pfb_close_sqlite($db);"
         )
         seed = helpers.php_eval(vm, seed_snippet)
         # php_eval runs through pfSsh.php, whose banner precedes the snippet's own output.
@@ -1413,7 +1412,8 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
         finally:
             restore = helpers.php_eval(
                 vm,
-                f"$db = new SQLite3('{_DNSBL_STAT_DB}');"
+                "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); pfb_global();"
+                "$db = pfb_open_sqlite(1, 'smoke');"
                 "$stmt = $db->prepare('DELETE FROM dnsbl WHERE groupname = :g');"
                 f"$stmt->bindValue(':g', '{group}', SQLITE3_TEXT);"
                 "$stmt->execute();"
@@ -1424,7 +1424,7 @@ def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int
                 "  foreach ($row as $col => $value) { $stmt->bindValue(':' . $col, $value); }"
                 "  $stmt->execute();"
                 "}"
-                "$db->close();"
+                "pfb_close_sqlite($db);"
                 "echo 'PFB_' . 'RESTORED';",
             )
             assert "PFB_RESTORED" in restore.stdout, (

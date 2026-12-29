@@ -295,6 +295,25 @@ Describe 'run-gates.sh gates_for()'
     The lines of output should equal 2
   End
 
+  # issue #5077: test_ci_tool_pins.py reads the vuln canary and govulncheck.yml.
+  # A diff of only those files must select pytest, or that canary is not re-proved
+  # on the machine that edited it.
+  It 'maps a govulndb-canary-fixture-only diff to the pytest gate'
+    Data "tests/fixtures/govulndb-canary/ID/GO-0000-0001.json"
+    When call gates_for
+    The line 1 of output should equal 'uv run --locked pytest'
+    The line 2 of output should equal "$shellspec_gate"
+    The lines of output should equal 2
+  End
+
+  It 'maps a govulncheck-workflow-only diff to the pytest gate'
+    Data ".github/workflows/govulncheck.yml"
+    When call gates_for
+    The line 1 of output should equal 'uv run --locked pytest'
+    The line 2 of output should equal "$shellspec_gate"
+    The lines of output should equal 2
+  End
+
   It 'emits the pytest gate once when the diff touches both the allowlist and a Python file'
     Data
       #|tests/skip-allowlist.txt
@@ -306,13 +325,17 @@ Describe 'run-gates.sh gates_for()'
 
   # The arms match the whole line: a near-miss path must not select the pytest suite,
   # or an unrelated .txt or fixture edit pays for it. ShellSpec alone is selected -- its
-  # truncate-survival guard scans every file under tests/.
+  # truncate-survival guard scans every file under tests/. A sibling of the vuln canary
+  # or a backup of the scan workflow stays off pytest for the same reason.
   It 'keeps a near-miss allowlist or canary path off the pytest gate'
     Data
       #|tests/fixtures/other.txt
       #|tests/skip-allowlist.txt.bak
       #|tests/fixtures/skip-allowlist-canary.xml.bak
       #|other/tests/skip-allowlist.txt
+      #|tests/fixtures/govulndb-canary.txt
+      #|tests/fixtures/govulndb-canary
+      #|.github/workflows/govulncheck.yml.bak
     End
     When call gates_for
     The output should equal "$shellspec_gate"

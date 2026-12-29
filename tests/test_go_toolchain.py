@@ -10,7 +10,7 @@ with a fake download (a few bytes of tarball, a `go` that is a shell script), ne
   that follows links;
 * a platform with no pinned archive fails by name, without a download and without picking another archive;
 * a failed install leaves nothing behind, and `remove` deletes only a directory this helper made;
-* govulncheck, the Go gate's scanner, is installed beside go at its pinned version, and another version is refused.
+* govulncheck is not installed unless asked; when it is, its module must be the pinned version.
 """
 
 from __future__ import annotations
@@ -33,12 +33,23 @@ from tests.test_ci_tool_pins import GO_PIN, GOVULNCHECK_PIN
 
 ARCHIVE = f"{go_toolchain.GO_VERSION}.linux-amd64.tar.gz"
 GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
-# A `go` double: `go install` records its arguments and GOBIN, and writes a govulncheck that names {scanner}.
+# A `go` double: `go install` records its arguments and GOBIN and writes {tool_line} as govulncheck.
+# `go version -m` prints a module line for {module} and does not run that program.
 GO_SCRIPT = """#!/bin/sh
 if [ "$1" = install ]; then
   printf '%s|%s\\n' "$*" "$GOBIN" >> "$GOBIN/../../go-install.log"
-  printf '#!/bin/sh\\necho "Scanner: govulncheck@{scanner}"\\n' > "$GOBIN/govulncheck"
+  printf '%s|%s\\n' "${{GOOS-}}" "${{GOARCH-}}" >> "$GOBIN/../../go-target.log"
+  printf '%s\\n' '#!/bin/sh' '{tool_line}' > "$GOBIN/govulncheck"
   chmod +x "$GOBIN/govulncheck"
+  exit 0
+fi
+if [ "$1" = env ]; then
+  printf '%s\\n' linux amd64
+  exit 0
+fi
+if [ "$1" = version ] && [ "$2" = -m ]; then
+  printf '%s\\n' "$*" >> "$GOBIN/../../go-version-m.log"
+  printf 'mod golang.org/x/vuln %s h1:sum\\n' "{module}"
   exit 0
 fi
 echo 'go version {version} linux/amd64'
@@ -62,11 +73,17 @@ def add_special(tar: tarfile.TarFile, name: str, kind: bytes, target: str = "") 
 def archive_bytes(
     version: str = go_toolchain.GO_VERSION,
     extra: Callable[[tarfile.TarFile], None] | None = None,
-    scanner: str = GOVULNCHECK_PIN,
+    tool: str = GOVULNCHECK_PIN,
+    module: str | None = None,
+    tool_line: str | None = None,
 ) -> bytes:
+    module = tool if module is None else module
+    if tool_line is None:
+        tool_line = f'echo "govulncheck@{tool}"'
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        add_file(tar, "go/bin/go", GO_SCRIPT.format(version=version, scanner=scanner).encode(), 0o755)
+        script = GO_SCRIPT.format(version=version, module=module, tool_line=tool_line)
+        add_file(tar, "go/bin/go", script.encode(), 0o755)
         add_file(tar, "go/VERSION", f"{version}\n".encode())
         if extra:
             extra(tar)
@@ -97,8 +114,10 @@ def pin(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes], None]:
     return pin_payload
 
 
-def install(parent: Path, fetch: Fetch, machine: str = "x86_64", system: str = "Linux") -> Path:
-    return go_toolchain.install(parent, system=system, machine=machine, fetch=fetch)
+def install(
+    parent: Path, fetch: Fetch, machine: str = "x86_64", system: str = "Linux", *, with_govulncheck: bool = False
+) -> Path:
+    return go_toolchain.install(parent, system=system, machine=machine, fetch=fetch, with_govulncheck=with_govulncheck)
 
 
 def test_the_pin_is_the_one_ci_installs_and_names_a_real_archive_per_platform() -> None:
@@ -337,29 +356,115 @@ def test_a_compiler_that_reports_another_version_is_refused(tmp_path: Path, pin:
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_plain_install_does_not_build_govulncheck(tmp_path: Path, pin: Callable[[bytes], None]) -> None:
+    """Smoke and any other caller that just installs Go do not fetch or build govulncheck."""
+    payload = archive_bytes()
+    pin(payload)
+
+    root = install(tmp_path, Fetch(payload))
+
+    assert not (root / "go-install.log").exists()
+    assert not (root / "go" / "bin" / "govulncheck").exists()
+
+
+def test_govulncheck_is_installed_only_when_asked(tmp_path: Path, pin: Callable[[bytes], None]) -> None:
+    """`install --with-govulncheck` still builds the pinned tool beside go."""
+    payload = archive_bytes()
+    pin(payload)
+
+    root = go_toolchain.install(tmp_path, system="Linux", machine="x86_64", fetch=Fetch(payload), with_govulncheck=True)
+
+    assert f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}" in (root / "go-install.log").read_text(encoding="utf-8")
+    assert (root / "go" / "bin" / "govulncheck").is_file()
+
+
+def test_the_install_command_skips_govulncheck_unless_the_flag_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell entry smoke calls passes the flag through: off by default, on when asked."""
+    seen: list[bool] = []
+
+    def fake_install(parent: Path | None = None, *, with_govulncheck: bool = True) -> Path:
+        seen.append(with_govulncheck)
+        root = tmp_path / "pfb-go-cli"
+        root.mkdir(exist_ok=True)
+        return root
+
+    monkeypatch.setattr(go_toolchain, "install", fake_install)
+
+    assert go_toolchain.main(["install", "--parent", str(tmp_path)]) == 0
+    assert go_toolchain.main(["install", "--with-govulncheck", "--parent", str(tmp_path)]) == 0
+    assert seen == [False, True]
+
+
+def test_govulncheck_is_built_for_the_host_when_the_caller_targets_another_os(
+    tmp_path: Path, pin: Callable[[bytes], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cross GOOS/GOARCH in the environment must not be the build of govulncheck.
+
+    `go install` with GOBIN set refuses a cross-compiled binary and the install then removes the toolchain.
+    The tool is built for the host `go env` reports.
+    """
+    monkeypatch.setenv("GOOS", "freebsd")
+    monkeypatch.setenv("GOARCH", "arm64")
+    payload = archive_bytes()
+    pin(payload)
+
+    root = install(tmp_path, Fetch(payload), with_govulncheck=True)
+
+    assert (root / "go-target.log").read_text(encoding="utf-8").strip() == "linux|amd64"
+
+
 def test_it_installs_the_pinned_govulncheck_beside_go(tmp_path: Path, pin: Callable[[bytes], None]) -> None:
     # Given the pinned archive
     payload = archive_bytes()
     pin(payload)
 
-    # When it is installed
-    root = install(tmp_path, Fetch(payload))
+    # When it is installed, because the caller asked for the tool
+    root = install(tmp_path, Fetch(payload), with_govulncheck=True)
 
-    # Then go installed the pinned scanner into go/bin, which the run environment puts on PATH
+    # Then go installed the pinned tool into go/bin, which the run environment puts on PATH
     bin_dir = root / "go" / "bin"
     assert (root / "go-install.log").read_text().splitlines() == [f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}|{bin_dir}"]
     assert (bin_dir / "govulncheck").stat().st_mode & stat.S_IXUSR
     assert go_toolchain.environment(root)["PATH"].startswith(f"{bin_dir}{os.pathsep}")
 
 
+def test_the_govulncheck_version_check_passes_without_running_it(tmp_path: Path, pin: Callable[[bytes], None]) -> None:
+    """`go version -m` names the pinned module. govulncheck itself is not run, so a database
+    it cannot open does not fail the install."""
+    payload = archive_bytes(tool_line="echo creating client: db >&2; exit 1")
+    pin(payload)
+
+    root = install(tmp_path, Fetch(payload), with_govulncheck=True)
+
+    version_log = (root / "go-version-m.log").read_text(encoding="utf-8")
+    assert "version -m " in version_log
+    assert f"{GOVULNCHECK}@{GOVULNCHECK_PIN}" in (root / "go-install.log").read_text(encoding="utf-8")
+
+
+def test_a_govulncheck_module_version_other_than_the_pin_is_refused(
+    tmp_path: Path, pin: Callable[[bytes], None]
+) -> None:
+    """A govulncheck whose module line is another version is refused, even when `govulncheck -version`
+    would have printed the pinned tool line."""
+    payload = archive_bytes(module="v9.9.9")
+    pin(payload)
+
+    with pytest.raises(go_toolchain.ToolchainError, match=go_toolchain.GOVULNCHECK_VERSION):
+        install(tmp_path, Fetch(payload), with_govulncheck=True)
+
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_govulncheck_that_reports_another_version_is_refused_and_leaves_nothing(
     tmp_path: Path, pin: Callable[[bytes], None]
 ) -> None:
-    payload = archive_bytes(scanner="v1.0.0")
+    payload = archive_bytes(tool="v1.0.0")
     pin(payload)
 
     with pytest.raises(go_toolchain.ToolchainError, match=f"govulncheck@{GOVULNCHECK_PIN}"):
-        install(tmp_path, Fetch(payload))
+        install(tmp_path, Fetch(payload), with_govulncheck=True)
 
     assert list(tmp_path.iterdir()) == []
 
