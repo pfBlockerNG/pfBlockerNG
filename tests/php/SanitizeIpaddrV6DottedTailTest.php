@@ -69,25 +69,25 @@ final class SanitizeIpaddrV6DottedTailTest extends TestCase
 	}
 
 	/**
-	 * An address in ::/96 other than :: and ::1 (IPv4-compatible, deprecated) is not one of the ranges the filter
-	 * drops, and inet_ntop() prints it with a dotted tail: ::102:304 is written ::1.2.3.4. Both spellings stay kept.
+	 * An address in ::/96 other than :: and ::1 is deprecated IPv4-compatible. inet_ntop() prints it with a dotted
+	 * tail (::102:304 is written ::1.2.3.4). Suppression drops both spellings (issue #5343); they still agree.
 	 *
-	 * @return array<string, array{string, string|int, string}> [address, CIDR Limit, published form]
+	 * @return array<string, array{string, string|int}> [address, CIDR Limit]
 	 */
 	public static function compatibleProvider(): array
 	{
 		return [
-			'hex spelling'             => ['::102:304', 'Disabled', '::1.2.3.4'],
-			'dotted spelling'          => ['::1.2.3.4', 'Disabled', '::1.2.3.4'],
-			'hex cidr under the limit' => ['::102:304/96', 97, '::1.2.3.4'],
-			'dotted cidr'              => ['::1.2.3.0/120', 'Disabled', '::1.2.3.0/120'],
+			'hex spelling'             => ['::102:304', 'Disabled'],
+			'dotted spelling'          => ['::1.2.3.4', 'Disabled'],
+			'hex cidr under the limit' => ['::102:304/96', 97],
+			'dotted cidr'              => ['::1.2.3.0/120', 'Disabled'],
 		];
 	}
 
 	#[DataProvider('compatibleProvider')]
-	public function testIpv4CompatibleAddressIsKeptInEitherSpelling(string $addr, string|int $floor, string $published): void
+	public function testIpv4CompatibleAddressIsDroppedInEitherSpelling(string $addr, string|int $floor): void
 	{
-		$this->assertSame($published, self::sanitize($addr, $floor));
+		$this->assertNull(self::sanitize($addr, $floor));
 	}
 
 	/** @return array<string, mixed> */

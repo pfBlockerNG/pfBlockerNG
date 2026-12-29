@@ -23443,6 +23443,7 @@ function pfb_cidr_public_part(string $addr, int $bits): ?array {
 			'0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.2.0/24',
 			'192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
 			'::/128', '::1/128', '::ffff:0:0/96', '64:ff9b::/96', '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+			'100::/64', 'fec0::/10', '3fff::/20', '5f00::/16', '::/96', '2001:2::/48', '2001:10::/28',
 		] as $block) {
 			[$block_ip, $len] = explode('/', $block);
 			$block_addr = inet_pton($block_ip);
@@ -23466,6 +23467,13 @@ function pfb_cidr_public_part(string $addr, int $bits): ?array {
 			}
 			if (str_starts_with($block, $piece)) {
 				array_push($todo, "{$piece}1", "{$piece}0");
+				continue 2;
+			}
+		}
+		// A piece inside a reserved block is not public. A block wider than this
+		// row is not among the narrower blocks split above (issue #5343).
+		foreach ($blocks[$size] as $block) {
+			if (str_starts_with($piece, $block)) {
 				continue 2;
 			}
 		}
@@ -23609,7 +23617,10 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
  * (RFC 3849), multicast, and the NAT64 prefix (RFC 6052), which PHP's filter
  * flags leave routable (issue #760) — explicit prefix checks so behaviour is
  * independent of PHP's patch level (RFC 6890 moved 2001:db8::/32 between
- * filter sets in 8.3.16/8.4.3). $pfbcidr: per-category Advanced "Suppression
+ * filter sets in 8.3.16/8.4.3). Also drops discard-only (100::/64), deprecated
+ * site-local (fec0::/10), documentation (3fff::/20), SRv6 (5f00::/16),
+ * IPv4-compatible (::/96), benchmarking (2001:2::/48) and deprecated ORCHID
+ * (2001:10::/28) (issue #5343). $pfbcidr: per-category Advanced "Suppression
  * CIDR Limit" floor (issue #760 §3). The returned address is the canonical
  * inet_ntop() form (issue #1084): textual variants of one address (case,
  * zero-run, leading zeros) collapse to one string, and an unparseable address
@@ -23685,17 +23696,23 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 		// 2600:1f18:1::10.20.30.40 was dropped while its hex spelling was kept,
 		// and inet_ntop() itself writes ::102:304 as ::1.2.3.4 (#5334).
 		$s_groups = implode(':', str_split(bin2hex($bin), 4));
-		if (!filter_var($s_groups, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ||
-		    !filter_var($s_groups, FILTER_CALLBACK, array('options' => 'FILTER_FLAG_NO_LOOPBACK_RANGE'))) {
+		if (!filter_var($s_groups, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
 			return ['address' => NULL, 'messages' => $messages];
 		}
 
-		// The filter flags above keep documentation (2001:db8::/32), multicast
-		// (ff00::/8) and the NAT64 well-known prefix (64:ff9b::/96) routable;
-		// explicit prefix checks close that gap (issue #760).
+		// The filter flags above keep these prefixes routable. Suppression drops
+		// each one: it is not a peer on the internet (issues #760, #5343).
+		// 6to4, Teredo and the other globally reachable assignments are not here.
 		if (substr($bin, 0, 4) === "\x20\x01\x0d\xb8" ||					// 2001:db8::/32 documentation
 			substr($bin, 0, 1) === "\xff" ||								// ff00::/8 multicast
-			substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\x00", 8)	// 64:ff9b::/96 NAT64
+			substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\x00", 8) ||	// 64:ff9b::/96 NAT64
+			substr($bin, 0, 8) === "\x01\x00\x00\x00\x00\x00\x00\x00" ||			// 100::/64 discard-only
+			(ord($bin[0]) === 0xfe && (ord($bin[1]) & 0xc0) === 0xc0) ||			// fec0::/10 site-local
+			(substr($bin, 0, 2) === "\x3f\xff" && (ord($bin[2]) & 0xf0) === 0) ||	// 3fff::/20 documentation
+			substr($bin, 0, 2) === "\x5f\x00" ||						// 5f00::/16 SRv6 SIDs
+			substr($bin, 0, 12) === str_repeat("\x00", 12) ||				// ::/96 IPv4-compatible
+			substr($bin, 0, 6) === "\x20\x01\x00\x02\x00\x00" ||				// 2001:2::/48 benchmarking
+			(substr($bin, 0, 3) === "\x20\x01\x00" && (ord($bin[3]) & 0xf0) === 0x10)	// 2001:10::/28 ORCHID
 		) {
 			return ['address' => NULL, 'messages' => $messages];
 		}
@@ -23742,13 +23759,6 @@ function pfb_ip_exact_entry_pattern($entry): ?string {
 	}
 
 	return '^' . str_replace('.', '\.', $entry) . '$';
-}
-
-
-// Function to check for loopback addresses (IPv4 range: 127.0.0.0/8, excluding IPv6)
-function FILTER_FLAG_NO_LOOPBACK_RANGE($value) {
-	// http://www.php.net/manual/en/filter.filters.flags.php
-	return filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? $value : (((ip2long($value) & 0xff000000) == 0x7f000000) ? FALSE : $value);
 }
 
 
