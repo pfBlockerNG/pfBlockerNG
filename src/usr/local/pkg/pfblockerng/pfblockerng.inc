@@ -17118,6 +17118,7 @@ function pfb_unbound_dnsbl($mode) {
 	}
 
 	$unbound_py_script = FALSE;	// the wanted 'python:' script block is present
+	$other_scripts = count(preg_grep('/^\s*python-script:(?!\s*(pfb_unbound|' . PFB_DNS_PROXY_OBSERVER . ')\.py)/', $conf));
 
 	$u_update = FALSE;
 	$u_msg = '';
@@ -17135,30 +17136,27 @@ function pfb_unbound_dnsbl($mode) {
 			unset($conf[$key]);
 		}
 
-		elseif (strpos($line, 'module-config:') !== FALSE) {
+		elseif (preg_match('/module-config: "([^"]*)"/', $line, $list) === 1) {
+			// Unbound gives each python in the list, wherever it is, the next script: ours needs one beside those of other scripts.
+			$missing = $other_scripts + 1 - preg_match_all('/\bpython\b/', $list[1]);
 			if ($script !== NULL) {
 				// Ensure the python module is loaded. The pfb_unbound.py script
 				// block is tracked separately ($unbound_py_script) and ensured
 				// after the loop, so do NOT infer its presence from this line.
-				// Our script's python can be anywhere in the list (pfSense's Python Module Order). Another script's is not ours.
-				$loaded = pfb_unbound_conf_names_script() ? '[^"]*\bpython\b' : 'python';
-				if (preg_match("/module-config: \"(?!{$loaded})/", $line) === 1) {
+				if ($missing > 0) {
 					$u_update = TRUE;
 					$u_msg .= "  Added DNSBL Unbound Python mode\n";
-					$conf[$key] = str_replace('module-config: "', 'module-config: "python ', $line);
+					$conf[$key] = str_replace('module-config: "', 'module-config: "' . str_repeat('python ', $missing), $line);
 				}
 			}
-			else {
-				// Only remove python module if the script is ours ('pfb_unbound' or the upstream observer). Not always the
-				// first one in the list: pfSense's Python Module Order (issue #6272).
-				$without = preg_replace('/(module-config: "[^"]*?)\bpython\b ?/', '$1', $line);
-				if ($without !== $line &&
-				    (in_array("python-script: pfb_unbound.py\n", $conf) ||
-				    in_array('python-script: ' . PFB_DNS_PROXY_OBSERVER . ".py\n", $conf))) {
-					$u_update = TRUE;
-					$u_msg .= "  Removed DNSBL Unbound Python mode\n";
-					$conf[$key] = $without;
-				}
+			// Only remove python module if the script is ours ('pfb_unbound' or the upstream observer) and has one of its own.
+			// Not always the first one in the list: pfSense's Python Module Order (issue #6272).
+			elseif ($missing <= 0 &&
+			    (in_array("python-script: pfb_unbound.py\n", $conf) ||
+			    in_array('python-script: ' . PFB_DNS_PROXY_OBSERVER . ".py\n", $conf))) {
+				$u_update = TRUE;
+				$u_msg .= "  Removed DNSBL Unbound Python mode\n";
+				$conf[$key] = preg_replace('/(module-config: "[^"]*?)\bpython\b ?/', '$1', $line);
 			}
 		}
 
@@ -21924,6 +21922,11 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 // Unbound python unmount
 function pfb_unbound_python_unmount() {
 	global $pfb;
+
+	// Unbound does not start with a script and without these folders. The script can be an admin's own (issue #6275).
+	if (preg_match('/^\s*python-script:/m', (string) pfb_own_content("{$pfb['dnsbldir']}/unbound.conf")) === 1) {
+		return;
+	}
 
 	// Unmount lib and bin folders
 	$base_py = '/usr/local';
