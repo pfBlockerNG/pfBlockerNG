@@ -93,7 +93,7 @@ if ($_POST && isset($_POST['save'])) {
 		header('Location: /pfblockerng/pfblockerng_software.php');
 		exit;
 	}
-	$input_errors[] = 'Software: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+	$input_errors[] = pfb_text('software.error.not_written');
 }
 
 $pfb_sw_check	= $input_errors ? !empty($_POST['pfb_software_check']) : pfb_software_check_enabled();	// a refused save shows the form as it was posted
@@ -130,7 +130,7 @@ if ($input_errors) {
 // It names the CONTROL the admin pressed, which distinguishes it from the Status row's
 // standing-state help below; the two must not share a sentence.
 if (($_GET['check'] ?? '') === 'failed') {
-	print_info_box(gettext('<strong>Check now</strong> could not read the pfBlockerNG repository catalogue. The versions below are from the last check that succeeded.'), 'warning');
+	print_info_box(pfb_text_html('software.check.failed'), 'warning');
 }
 
 pfb_display_top_tabs('software');
@@ -152,12 +152,12 @@ $cache		= pfb_software_read_cache();
 $cache_current	= pfb_software_cache_matches_install($cache, $pfb_sw_pkgname, $pfb_sw_repo);
 $cached_latest	= $cache_current ? (string) ($cache['latest'] ?? '') : '';
 $installed_ver	= pfb_pkg_installed_version($pfb_sw_pkgname);
-$disp_channel	= $pfb_sw_channel ?: gettext('unknown');
-$disp_installed	= ($installed_ver !== '') ? $installed_ver : gettext('unknown');
-$disp_latest	= ($cached_latest !== '') ? $cached_latest : gettext('Not checked yet');
+$disp_channel	= $pfb_sw_channel ?: pfb_text('software.unknown');
+$disp_installed	= ($installed_ver !== '') ? $installed_ver : pfb_text('software.unknown');
+$disp_latest	= ($cached_latest !== '') ? $cached_latest : pfb_text('software.not_checked');
 $disp_checked	= ($cache_current && !empty($cache['last_checked']))
 			? date('Y-m-d H:i:s', (int) $cache['last_checked'])
-			: gettext('never');
+			: pfb_text('software.never');
 // issue #2674: WHEN the last attempt failed, or 0 for the ordinary case (the last thing that
 // happened was not a failure). Non-zero adds ONE row below; it never restyles the rest, so a
 // box serving a cached answer after a transient failure stays readable rather than alarming.
@@ -165,68 +165,67 @@ $failed_at	= pfb_software_failed_at($cache, $cache_current);
 
 $update_available = pfb_update_available($installed_ver, $cached_latest);
 if ($update_available) {
-	$disp_status = '<span class="text-warning">' . gettext('Update available') . '</span>';
+	$disp_status = '<span class="text-warning">' . pfb_text_html('software.available') . '</span>';
 } elseif ($cached_latest !== '') {
-	$disp_status = '<span class="text-success">' . gettext('Up to date') . '</span>';
+	$disp_status = '<span class="text-success">' . pfb_text_html('software.up_to_date') . '</span>';
 } else {
-	$disp_status = gettext('Not checked yet');
+	$disp_status = pfb_text_html('software.not_checked');
 }
 
 // pfb-software-panel — the page-specific render marker (ADR-14 ui_render oracle).
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 
-$section = new Form_Section('Software Status');
+$section = new Form_Section(pfb_text('software.section.status'));
 $section->addInput(new Form_StaticText(
-	'Channel',
+	pfb_text('software.channel.label'),
 	'<span id="pfb-software-panel">' . htmlspecialchars((string) $disp_channel) . '</span>'
 ));
 $section->addInput(new Form_StaticText(
-	'Installed version',
+	pfb_text('software.installed.label'),
 	'<span id="pfb-sw-installed">' . htmlspecialchars((string) $disp_installed) . '</span>'
 ));
 $section->addInput(new Form_StaticText(
-	'Latest version',
+	pfb_text('software.latest.label'),
 	htmlspecialchars((string) $disp_latest)
 ));
 $section->addInput(new Form_StaticText(
-	'Status',
+	pfb_text('software.status.label'),
 	'<span id="pfb-sw-status">' . $disp_status . '</span>'
 ));
 $section->addInput(new Form_StaticText(
-	'Last checked',
+	pfb_text('software.checked.label'),
 	'<span id="pfb-sw-checked">' . htmlspecialchars((string) $disp_checked) . '</span>'
-))->setHelp('When a version check last completed successfully.');
+))->setHelp(pfb_text_html('software.checked.help'));
 if ($failed_at > 0) {
 	$section->addInput(new Form_StaticText(
-		'Last check failed',
+		pfb_text('software.failed.label'),
 		'<span id="pfb-sw-check-failed" class="text-warning">'
 			. htmlspecialchars(date('Y-m-d H:i:s', $failed_at))
 			. '</span>'
-	))->setHelp('The most recent version check could not read the pfBlockerNG repository catalogue, '
-		. 'so the versions above are from the last check that succeeded.');
+	))->setHelp(pfb_text_html('software.failed.help'));
 }
 $form->add($section);
 
-$section = new Form_Section('Updates');
+$section = new Form_Section(pfb_text('software.section.updates'));
 // The 5th argument is the token this box POSTS when ticked, and it is load-bearing:
 // pfSense defaults it to 'yes', which the save path's PFB_FILTER_ON_OFF rejects, so a
 // checked Save would persist the disabled token and the setting could never be turned
 // back on (issue #2367).
 $section->addInput(new Form_Checkbox(
 	'pfb_software_check',
-	'New version check',
-	'Enabled',
+	pfb_text('software.check.label'),
+	pfb_text('common.enabled'),
 	$pfb_sw_check,
 	'on'
-))->setHelp('Periodically check for a new version and notify when one is available.');
+))->setHelp(pfb_text_html('software.check.help'));
 $form->add($section);
 
-$section = new Form_Section('Actions');
+$section = new Form_Section(pfb_text('software.section.actions'));
 
 // Check now — a local cache refresh from the pfBlockerNG repo (no network mutation), POSTed below.
 $btn_check = new Form_Button(
 	'pfb_sw_check',
-	'Check now',
+	pfb_text('software.check_now.label'),
 	null,
 	'fa-solid fa-arrows-rotate'
 );
@@ -234,7 +233,7 @@ $btn_check->removeClass('btn-primary')->addClass('btn-primary btn-xs')->setWidth
 // A button is a Form_Element, not a Form_Input — wrap each in a Form_StaticText (the
 // established pattern) so it gets its own labelled row + per-line help.
 $section->addInput(new Form_StaticText(null, $btn_check))
-	->setHelp('Check for a new version now.');
+	->setHelp(pfb_text_html('software.check_now.help'));
 
 // Update / Uninstall. Enabled by what the operation needs -- an update to install, and a
 // known package name -- never by the origin (issue #2653).
@@ -243,7 +242,7 @@ $pfb_sw_uninstall_href	= pfb_software_uninstall_href($pfb_sw_pkgname);
 
 $btn_update = new Form_Button(
 	'pfb_sw_update',
-	'Update now',
+	pfb_text('software.update.label'),
 	$pfb_sw_update_href,
 	'fa-solid fa-download'
 );
@@ -252,12 +251,12 @@ if ($pfb_sw_update_href === '#') {
 	$btn_update->addClass('disabled')->setAttribute('disabled', 'disabled')->setAttribute('aria-disabled', 'true');
 }
 $section->addInput(new Form_StaticText(null, $btn_update))
-	->setHelp('Install the latest version via the pfSense Package Manager. Available only when an update is found.');
+	->setHelp(pfb_text_html('software.update.help'));
 
 // Uninstall. #697: a `pkg delete` is a removal (pre-deinstall tears down).
 $btn_uninstall = new Form_Button(
 	'pfb_sw_uninstall',
-	'Uninstall',
+	pfb_text('software.uninstall.label'),
 	$pfb_sw_uninstall_href,
 	'fa-solid fa-trash-can'
 );
@@ -266,7 +265,7 @@ if ($pfb_sw_uninstall_href === '#') {
 	$btn_uninstall->addClass('disabled')->setAttribute('disabled', 'disabled')->setAttribute('aria-disabled', 'true');
 }
 $section->addInput(new Form_StaticText(null, $btn_uninstall))
-	->setHelp('Remove pfBlockerNG from this firewall via the pfSense Package Manager (it will ask you to confirm).');
+	->setHelp(pfb_text_html('software.uninstall.help'));
 $form->add($section);
 
 print($form);

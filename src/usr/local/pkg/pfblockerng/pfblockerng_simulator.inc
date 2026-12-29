@@ -249,7 +249,7 @@ function pfb_simulator_behind(string $client): string {
  */
 function pfb_simulate(array $params, array $traffic, callable $call, callable $rules): array {
 	$reply = $call('SimulateTraffic', $params, NULL, 30);
-	if (($failure = pfb_update_core_failure($reply)) !== NULL) {
+	if (($failure = pfb_core_failure_text($reply)) !== NULL) {
 		$wrong = $reply['body']['error']['fieldErrors'][0] ?? [];
 		$name = match ($wrong['field'] ?? '') {
 			'target' => pfb_text('diagnostics.simulator.field.target'),
@@ -685,7 +685,7 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
 		$failure = $down;
 		if ($failure === NULL) {
 			$reply = $call('SimulateFirewall', $packet, NULL, 10);
-			$failure = pfb_update_core_failure($reply);
+			$failure = pfb_core_failure_text($reply);
 			if ($failure === NULL) {
 				[$fwStatus, $fwText, $fwDetails, $translated] = pfb_simulator_path($reply['body'], $rules(), $packet);
 				$steps[] = $step($address, $fwStatus, $fwText, $fwDetails);

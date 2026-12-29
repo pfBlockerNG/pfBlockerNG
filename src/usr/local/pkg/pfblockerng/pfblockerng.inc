@@ -200,23 +200,32 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 }
 
 /**
- * Why a call to Core gave no usable answer, as one line: the transport's error, else Core's own `code: message`; NULL when it
- * answered 200 with a reply object. For the Update page (issue #3941), which relays Core's answers to a person, and the maintenance.
+ * Why a call to Core gave no usable answer, as one line in English, as the logs need it: the transport's error, else Core's own
+ * `code: message`; NULL when it answered 200 with a reply object. A page shows pfb_core_failure_text() instead.
  * Whether Core was reached at all is `status === 0` (no HTTP reply came): a Core that answered with an error is up.
  *
- * @param array{status: int, body: ?array, error: ?string} $answer pfb_core_call()'s answer
+ * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
  */
 function pfb_update_core_failure(array $answer): ?string {
+	return pfb_text_english(static fn(): ?string => pfb_core_failure_text($answer));
+}
+
+/**
+ * pfb_update_core_failure() in the language of the UI, for a page. What Core itself says stays as it is.
+ *
+ * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
+ */
+function pfb_core_failure_text(array $answer): ?string {
 	if ($answer['status'] === 200 && $answer['body'] !== NULL) {
 		return NULL;
 	}
 	if ($answer['error'] !== NULL) {
-		return $answer['error'];
+		return isset($answer['say']) ? $answer['say']() : $answer['error'];
 	}
 	$error = (array) ($answer['body']['error'] ?? []);
 	$code = is_scalar($error['code'] ?? NULL) ? (string) $error['code'] : '';
 	$message = is_scalar($error['message'] ?? NULL) ? (string) $error['message'] : '';
-	return $code === '' && $message === '' ? "the pfBlockerNG service answered {$answer['status']}" : trim("{$code}: {$message}", ': ');
+	return $code === '' && $message === '' ? pfb_text('core.error.status', ['status' => (string) $answer['status']]) : trim("{$code}: {$message}", ': ');
 }
 
 /**
@@ -259,7 +268,7 @@ function pfb_update_view_response(array $query, callable $call): array {
 		$params['after'] = $after;
 	}
 	$answer = $call('GetUpdate', $params, NULL, PFB_CORE_PAGE_TIMEOUT);
-	$failure = pfb_update_core_failure($answer);
+	$failure = pfb_core_failure_text($answer);
 	if ($failure !== NULL) {
 		$payload = ['error' => $failure, 'running' => FALSE, 'done' => TRUE, 'log' => '', 'next' => '0', 'update' => NULL];
 	} else {
@@ -291,10 +300,10 @@ enum PfbForceDownload: string
 	public function label(): string
 	{
 		return match ($this) {
-			self::None      => 'None',
-			self::Scheduled => 'Scheduled feeds',
-			self::Feeds     => 'All feeds',
-			self::All       => 'All downloadable data',
+			self::None      => pfb_text('update.download.none'),
+			self::Scheduled => pfb_text('update.download.scheduled'),
+			self::Feeds     => pfb_text('update.download.feeds'),
+			self::All       => pfb_text('update.download.all'),
 		};
 	}
 }
@@ -316,7 +325,7 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 	$download = (PfbForceDownload::tryFrom($download) ?? PfbForceDownload::None)->value;
 	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'manual', 'scope' => $scope,
 		'forceParse' => $parse, 'forceDownload' => $download], NULL, PFB_CORE_PAGE_TIMEOUT);
-	$failure = pfb_update_core_failure($answer);
+	$failure = pfb_core_failure_text($answer);
 	if ($failure === NULL) {
 		return pfb_text('update.started', ['scope' => $scope, 'parse' => $parse ? 'yes' : 'no', 'download' => $download]);
 	}
@@ -338,7 +347,7 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 function pfb_apply_update_start(callable $call): ?string {
 	pfb_mark_pending_changes();
 	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'apply'], NULL, PFB_CORE_PAGE_TIMEOUT);
-	$failure = pfb_update_core_failure($answer);
+	$failure = pfb_core_failure_text($answer);
 	if ($failure === NULL) {
 		return NULL;
 	}
@@ -844,7 +853,7 @@ function pfb_cli_update_run(array $request, callable $call, ?callable $out, call
  */
 function pfb_update_schedule_view(callable $call): array {
 	$answer = $call('GetSchedule', [], NULL, PFB_CORE_PAGE_TIMEOUT);
-	$view = ['error' => pfb_update_core_failure($answer), 'unreachable' => $answer['status'] === 0, 'feeds' => NULL, 'dcc' => NULL, 'bl' => NULL];
+	$view = ['error' => pfb_core_failure_text($answer), 'unreachable' => $answer['status'] === 0, 'feeds' => NULL, 'dcc' => NULL, 'bl' => NULL];
 	if ($view['error'] !== NULL) {
 		return $view;
 	}
@@ -3886,13 +3895,14 @@ EOF;
  * A curl handle that posts $params as one JSON object to /v1/<Method> on the Core's Unix socket.
  *
  * @param array<string, mixed> $params
- * @return CurlHandle|string the handle, or why the parameters cannot be sent
+ * @return CurlHandle|Closure(): string the handle, or what says why the parameters cannot be sent
  */
-function pfb_core_request(string $method, array $params, ?string $socket, int $timeout): CurlHandle|string {
+function pfb_core_request(string $method, array $params, ?string $socket, int $timeout): CurlHandle|Closure {
 	global $pfb;
 	$payload = json_encode((object) $params);
 	if ($payload === FALSE) {
-		return 'the parameters cannot be encoded as JSON: ' . json_last_error_msg();
+		$reason = json_last_error_msg();
+		return static fn(): string => pfb_text('core.error.params', ['reason' => $reason]);
 	}
 	$ch = curl_init('http://localhost/' . PFB_CORE_API_VERSION . '/' . rawurlencode($method));
 	curl_setopt_array($ch, [
@@ -3911,17 +3921,19 @@ function pfb_core_request(string $method, array $params, ?string $socket, int $t
  *
  * @param array<string, mixed> $params the method's parameters (a mutating method's include its requestId)
  * @param int $timeout seconds the whole call may take
- * @return array{status: int, body: ?array, error: ?string} the HTTP status and the decoded reply object, the error envelope included;
- *   status 0 when no HTTP reply came, and error set (with body NULL) whenever there is no reply object to hand back
+ * @return array{status: int, body: ?array, error: ?string, say?: Closure(): string} the HTTP status and the decoded reply object, the
+ *   error envelope included; status 0 when no HTTP reply came, and error set (with body NULL) whenever there is no reply object to hand
+ *   back: in English, for the logs, while say() gives it in the language of the UI (pfb_core_failure_text())
  */
 function pfb_core_call(string $method, array $params = [], ?string $socket = NULL, int $timeout = 30): array {
 	// TEST SEAM: a unit test answers Core in its own process (method, params, timeout => the reply)
 	if (isset($GLOBALS['pfb_test_core_call'])) {
 		return $GLOBALS['pfb_test_core_call']($method, $params, $timeout);
 	}
+	$fail = static fn(int $status, Closure $say): array => ['status' => $status, 'body' => NULL, 'error' => pfb_text_english($say), 'say' => $say];
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
-	if (is_string($ch)) {
-		return ['status' => 0, 'body' => NULL, 'error' => $ch];
+	if ($ch instanceof Closure) {
+		return $fail(0, $ch);
 	}
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
 	$reply = curl_exec($ch);
@@ -3929,11 +3941,11 @@ function pfb_core_call(string $method, array $params = [], ?string $socket = NUL
 	// Pages show this reason: curl_error() would name the socket
 	$curlError = curl_strerror(curl_errno($ch));
 	if (!is_string($reply)) {
-		return ['status' => 0, 'body' => NULL, 'error' => "the pfBlockerNG service did not answer: {$curlError}"];
+		return $fail(0, static fn(): string => pfb_text('core.error.no_answer', ['reason' => (string) $curlError]));
 	}
 	$body = json_decode($reply, TRUE);
 	if (!is_array($body) || ($body !== [] && array_is_list($body))) {
-		return ['status' => $status, 'body' => NULL, 'error' => 'the reply of the pfBlockerNG service is not a JSON object'];
+		return $fail($status, static fn(): string => pfb_text('core.error.reply'));
 	}
 	return ['status' => $status, 'body' => $body, 'error' => NULL];
 }
@@ -4069,8 +4081,8 @@ const PFB_OUTPOST_CURSOR_MAX = 1048576;
  */
 function pfb_core_fetch_body(array $params, $file, int $max, ?string $socket = NULL, int $timeout = 30): array {
 	$ch = pfb_core_request('GetResourceBody', $params, $socket, $timeout);
-	if (is_string($ch)) {
-		return ['status' => 0, 'code' => NULL, 'error' => $ch];
+	if ($ch instanceof Closure) {
+		return ['status' => 0, 'code' => NULL, 'error' => pfb_text_english($ch)];
 	}
 	$body = static function ($ch): bool {
 		$type = strtolower((string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
@@ -4147,7 +4159,7 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 		return $GLOBALS['pfb_test_core_body']($method, $params, $start, $to);
 	}
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
-	if (is_string($ch)) {
+	if ($ch instanceof Closure) {
 		return 'unreachable';
 	}
 	$status = 0;
@@ -18463,7 +18475,7 @@ function pfb_feeds_catalog_accept(mixed $version): ?string {
 	if (pfb_alerts_user_config_readonly()) {
 		return pfb_text('feeds.catalog.error.read_only');
 	}
-	$failed = pfb_update_core_failure(pfb_core_call('AcceptFeedCatalog',
+	$failed = pfb_core_failure_text(pfb_core_call('AcceptFeedCatalog',
 		['requestId' => bin2hex(random_bytes(16)), 'version' => is_string($version) ? $version : ''], NULL, PFB_CORE_PAGE_TIMEOUT));
 	return $failed === NULL ? NULL : pfb_text('feeds.catalog.error.accept', ['reason' => $failed]);
 }

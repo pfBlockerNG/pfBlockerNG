@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_update_view_response')]
 #[CoversFunction('pfb_update_start')]
+#[CoversFunction('pfb_core_failure_text')]
 #[CoversFunction('pfb_update_schedule_view')]
 final class UpdateViewResponseTest extends TestCase
 {
@@ -245,6 +246,19 @@ final class UpdateViewResponseTest extends TestCase
 		$this->assertStringContainsString('the Core API did not answer: Failed to connect', $message);
 		$this->assertStringNotContainsString('Running:', $message);
 		$this->assertStringNotContainsString('An Update is running.', $message);
+	}
+
+	/** Issue #6359: a page shows the reason in the language of the UI; a log line, which takes it from the same answer, has it in English. */
+	public function testAPageShowsTheReasonInTheLanguageOfTheUiAndALogHasItInEnglish(): void
+	{
+		$answer = ['say' => static fn(): string => isset($GLOBALS['pfb_text_english']) ? 'no answer' : 'keine Antwort'] + self::down('no answer');
+
+		$this->assertSame('no answer', pfb_update_core_failure($answer));
+		$this->assertSame('no answer', pfb_reset_feed_failures($this->core($answer)), 'the widget logs it');
+		$this->assertSame('keine Antwort', $this->decoded(pfb_update_view_response([], $this->core($answer)))['error']);
+		$this->assertSame('keine Antwort', pfb_update_schedule_view($this->core($answer))['error']);
+		$this->assertStringContainsString('keine Antwort', pfb_update_start('both', FALSE, 'none', $this->core($answer)));
+		$this->assertStringContainsString('keine Antwort', (string) pfb_apply_update_start($this->core($answer)));
 	}
 
 	public function testACoreThatRunsNoSchedulerIsReportedWithItsMessage(): void
