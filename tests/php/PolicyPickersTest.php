@@ -69,12 +69,13 @@ final class PolicyPickersTest extends TestCase
 	}
 
 	#[DataProvider('choices')]
-	public function testBaselineSelectsTheGroupsForPoliciesOnlyAlone(array $stored): void
+	public function testBaselineSelectsTheGroupsItDoesNotLeaveOutAlone(array $stored): void
 	{
-		$html = $this->html($this->helpers() . pfb_test_page_region(self::POLICIES, "\$selected = \$picked('policyOnlyGroups'", '$section = new Form_Section(')
-			. pfb_test_page_statement(self::POLICIES, '/\$section->addInput\([^;]*?\'policyOnlyGroups\'/'),
-			['posted' => NULL, 'clients' => ['policyOnlyGroups' => self::rows('group', $stored)], 'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
-		$this->assertPicker('policyOnlyGroups[]', $stored, $html);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', array_map(static fn(string $n): array => ['aliasname' => $n, 'action' => 'unbound'], self::NAMES));
+		$html = $this->html($this->helpers() . pfb_test_page_region(self::POLICIES, "\$selected = \$posted !== NULL", '$section = new Form_Section(')
+			. pfb_test_page_statement(self::POLICIES, '/\$section->addInput\(pfb_name_select\(\'dnsblGroups\', PFB_POLICY_LABELS/'),
+			['posted' => NULL, 'baseline' => pfb_policy_baseline_groups(['policyOnlyGroups' => self::rows('group', $stored)]), 'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
+		$this->assertPicker('dnsblGroups[]', array_values(array_diff(self::NAMES, $stored)), $html);
 	}
 
 	/** @return list<array<string, string>> */

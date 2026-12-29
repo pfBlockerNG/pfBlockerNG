@@ -24,6 +24,14 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 	{
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$GLOBALS['config'] = [];
+		self::layers(['Ads']);
+	}
+
+	/** Stores that Baseline leaves out the DNSBL groups $names: with any, there are layers (pfb_policy_layers()). */
+	private static function layers(array $names): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies', base64_encode((string) json_encode(
+			['users' => [], 'userGroups' => [], 'policies' => [], 'policyOnlyGroups' => array_map(static fn(string $n): array => ['group' => $n], $names)])));
 	}
 
 	protected function tearDown(): void

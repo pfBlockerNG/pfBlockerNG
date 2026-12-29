@@ -119,7 +119,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_dnsbl.php",
         (
             "Clients That Bypass DNSBL",
-            "Baseline Zero Trust (pfB-ZTA)",  # issue #6100: Baseline's Mode and exempt destinations
+            "Zero Trust (pfB-ZTA)",  # issue #6100: the Mode and exempt destinations of every client
             "Decision cache max entries",
             "Public-suffix handling",
             "TLD Allow list",
@@ -210,9 +210,8 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "group_policy_edit",
         "/pfblockerng/pfblockerng_group_policies.php?act=policy",
-        ("Baseline uses every enabled group too",),
+        ("Baseline uses a new group too",),
     ),
-    Page("baseline_edit", "/pfblockerng/pfblockerng_group_policies.php?act=baseline", ("Baseline does not block by",)),
     Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add field")),
     Page(
         "credentials_saved", "/pfblockerng/pfblockerng_credentials.php?saved=1", ("Feeds that waited for a value run",)

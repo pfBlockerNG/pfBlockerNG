@@ -151,7 +151,7 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
             shown = section(DNS_GENERAL_PAGE, "Zero Trust (pfB-ZTA)")
             assert re.search(r'<option value="lan" selected', shown), "the LAN is not shown as selected"
             assert 'value="wan"' not in shown.split("Advanced Settings", 1)[0], "the WAN is offered for protection"
-            shown = section(DNSBL_PAGE, "Baseline Zero Trust (pfB-ZTA)")
+            shown = section(DNSBL_PAGE, "Zero Trust (pfB-ZTA)")
             assert re.search(r'<option value="monitor" selected', shown), "Monitor is not shown as selected"
             assert opened(webui.get(DNSBL_PAGE).text), "the section with the status is closed while the Mode is on"
 
@@ -182,7 +182,7 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
             # the alias of exempt destinations is stored, shown again, and refused when the page does not offer it
             assert dnsbl({"pfb_zta_exempt": "smoke5744"}) == NO_INPUT_ERRORS
             assert _stored(vm, [exempt]) == {exempt: "smoke5744"}
-            shown = section(DNSBL_PAGE, "Baseline Zero Trust (pfB-ZTA)")
+            shown = section(DNSBL_PAGE, "Zero Trust (pfB-ZTA)")
             assert re.search(r'<option value="smoke5744" selected', shown), "the alias is not shown as selected"
             unknown = dnsbl({"pfb_zta_exempt": "no_such_alias"})
             assert "Zero Trust: select an alias from the list" in unknown, unknown

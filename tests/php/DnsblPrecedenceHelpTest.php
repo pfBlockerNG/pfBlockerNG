@@ -64,11 +64,22 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		}
 	}
 
-	/** Issue #6162: a block meant for one policy applies to other clients too while Baseline uses its group, and the page of a policy says how to change that. */
+	/** Issues #6162, #6300: a block meant for one policy applies to other clients too while Baseline uses its group, and the page of a policy says how to change that. */
 	public function testTheGroupsOfAPolicySayThatBaselineUsesThemToo(): void
 	{
-		$this->assertStringContainsString("Baseline uses every enabled group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, select it under <strong>' . PFB_POLICY_LABELS['policyOnlyGroups'] . '</strong> in <a href=\"' . PFB_GROUP_POLICIES_PAGE . '?act=baseline\">Baseline</a> before you enable it.",
-			self::page('pfblockerng_group_policies.php'));
+		$source = self::page('pfblockerng_group_policies.php');
+		$this->assertStringContainsString('Baseline uses a new group too, so what a group blocks or permits applies to other clients too.', $source);
+		$this->assertStringContainsString('save this policy, then clear the group in ', $source);
+	}
+
+	/** Issue #6300: these pages are for users without Group Policies too, for whom there is no Baseline. */
+	public function testThePagesForEveryUserDoNotNameBaseline(): void
+	{
+		foreach (['pfblockerng_dnsbl.php', 'pfblockerng_dns_general.php'] as $name) {
+			$text = implode("\n", array_map(static fn(array|string $t): string => is_array($t) && !in_array($t[0], [T_COMMENT, T_DOC_COMMENT, T_STRING], TRUE) ? $t[1] : '', token_get_all(self::page($name))));
+			$this->assertStringNotContainsStringIgnoringCase('baseline', $text, $name);
+		}
+		$this->assertStringContainsString("'Zero Trust (pfB-ZTA)', 'dnsbl_zta'", self::page('pfblockerng_dnsbl.php'));
 	}
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void

@@ -33,6 +33,14 @@ final class PfbSimulatorTest extends TestCase
 	{
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$GLOBALS['config'] = [];
+		self::layers(['Ads']);
+	}
+
+	/** Stores that Baseline leaves out the DNSBL groups $names: with any, there are layers (pfb_policy_layers()). */
+	private static function layers(array $names): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies', base64_encode((string) json_encode(
+			['users' => [], 'userGroups' => [], 'policies' => [], 'policyOnlyGroups' => array_map(static fn(string $n): array => ['group' => $n], $names)])));
 	}
 
 	protected function tearDown(): void
@@ -912,7 +920,7 @@ final class PfbSimulatorTest extends TestCase
 		$text = static fn(string $policy): array => pfb_simulator_solution(['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => $policy, 'domain' => 'ads.example'], 'guardrails' => []]);
 		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in p.kids. Baseline and other policies that use the group then permit the domain too. Applies on the next Update.', $text('p.kids')['text']);
 		$this->assertSame('DNSBL Groups', $text('p.kids')['page']);
-		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
+		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
 	}
 
 	public static function solutionLinks(): array
@@ -1000,7 +1008,7 @@ final class PfbSimulatorTest extends TestCase
 			   - In on igb1: blocked by "Block <b>the</b> list"
 
 			What to change:
-			- Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group. Applies on the next Update.
+			- Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Applies on the next Update.
 			  ! An IP list still blocks its address.
 
 			REPORT;
@@ -1018,6 +1026,29 @@ final class PfbSimulatorTest extends TestCase
 		unset($core['input']['client']);
 		$sim = $this->simulate($core, [], ['sim_client' => '']);
 		$this->assertStringContainsString('Baseline alone', pfb_simulator_report($sim));
+	}
+
+	/** Issue #6300: without Group Policies there are no layers, so no text names Baseline. */
+	public function testWithoutLayersNothingNamesBaseline(): void
+	{
+		self::layers([]);
+		$block = ['policy' => 'group-policy.dnsbl.baseline', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Ads', 'feed' => 'Ads_feed']];
+		$core = self::answer([
+			['id' => 'clients', 'status' => 'pass', 'code' => 'policies', 'details' => ['policies' => ['group-policy.dnsbl.baseline']]],
+			['id' => 'layers', 'status' => 'blocked', 'code' => 'block', 'params' => ['policy' => 'group-policy.dnsbl.baseline', 'rule' => 'ads.example'], 'details' => [$block]],
+		], [['layer' => 'dns', 'code' => 'blocked', 'params' => ['policy' => 'group-policy.dnsbl.baseline', 'rule' => 'ads.example']]],
+			[['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => 'group-policy.dnsbl.baseline', 'domain' => 'ads.example'], 'guardrails' => []]]);
+		$report = pfb_simulator_report($this->simulate($core));
+		$this->assertStringNotContainsStringIgnoringCase('baseline', $report);
+		$this->assertStringContainsString('DNSBL blocks the domain: ads.example', $report);
+		$this->assertStringContainsString('on Permit, in a DNSBL group. Applies on the next Update.', $report);
+
+		unset($core['input']['client']);
+		$core['segments'][0] = ['id' => 'clients', 'status' => 'pass', 'code' => 'no_client'];
+		$report = pfb_simulator_report($this->simulate($core, [], ['sim_client' => '']));
+		$this->assertStringNotContainsStringIgnoringCase('baseline', $report);
+		$this->assertStringContainsString('Client: none', $report);
+		$this->assertStringContainsString('No client given.', $report);
 	}
 
 	/** Blocked, alert, error, and unknown steps auto-open Details; pass and skipped steps stay collapsed. */

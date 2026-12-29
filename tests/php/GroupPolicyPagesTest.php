@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #1621 -- what DNS > User Groups and DNS > Group Policies store. Core checks each change before it is stored (go/pfb_core tests
  * what it refuses): here a stand-in answers for it and keeps the two documents it was given.
@@ -13,7 +15,10 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_policy_user_save')]
 #[CoversFunction('pfb_policy_user_group_save')]
 #[CoversFunction('pfb_policy_save')]
-#[CoversFunction('pfb_policy_only_groups_save')]
+#[CoversFunction('pfb_policy_baseline_save')]
+#[CoversFunction('pfb_policy_baseline_groups')]
+#[CoversFunction('pfb_policy_layers')]
+#[CoversFunction('pfb_policy_unused_dnsbl_groups')]
 #[CoversFunction('pfb_policy_delete')]
 #[CoversFunction('pfb_policy_form_loaded')]
 #[CoversFunction('pfb_policy_move')]
@@ -117,6 +122,51 @@ final class GroupPolicyPagesTest extends TestCase
 		return pfb_policy_save($post + ['loaded' => '', 'name' => $name, 'description' => '', 'enabled' => 'on', 'userGroups' => [self::stored()['userGroups'][0]['id']],
 			'dnsblGroups' => ['Ads']] + ['schedule' => '', 'top1mCount' => '1000', 'logging' => 'disabled_log']
 			+ array_fill_keys(self::FEATURES, 'fallthrough'), $this->coreDir());
+	}
+
+	/** Saves Baseline's form with the DNSBL groups $groups selected, opened on the version $seen. */
+	private function baseline(mixed $groups, ?string $seen = NULL): array
+	{
+		return pfb_policy_baseline_save(($groups === [] ? [] : ['dnsblGroups' => $groups]) + ($seen === NULL ? [] : ['seen' => $seen]), $this->coreDir());
+	}
+
+	/** @param array<string, string> $groups the action of each stored DNSBL group, by its name */
+	private function dnsblGroups(array $groups): void
+	{
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config',
+			array_map(static fn(int|string $name, string $action): array => ['aliasname' => (string) $name, 'action' => $action], array_keys($groups), $groups));
+	}
+
+	/** Stores that Baseline leaves out the DNSBL groups $names. */
+	private function leftOut(array $names): void
+	{
+		PfbConfig::write('dnsbl/pfb_client_policies', pfb_core_policy_clients_stored(
+			['policyOnlyGroups' => array_map(static fn(string $n): array => ['group' => $n], $names)] + self::stored()));
+	}
+
+	/** Turns the first Group Policy off. */
+	private function turnOff(): void
+	{
+		$clients = self::stored();
+		$clients['policies'][0]['enabled'] = FALSE;
+		PfbConfig::write('dnsbl/pfb_client_policies', pfb_core_policy_clients_stored($clients));
+	}
+
+	/** The list of DNS > Group Policies and its info box, as the page prints them. */
+	private function listed(): string
+	{
+		$clients = self::stored();
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		ob_start();
+		try {
+			pfb_test_page_eval(pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_group_policies.php', '$alias_names = pfb_policy_alias_names();', "include('foot.inc');"),
+				['clients' => $clients, 'group_names' => array_column($clients['userGroups'], 'name', 'id'), 'dnsbl_groups' => pfb_policy_dnsbl_groups(),
+					'baseline' => pfb_policy_baseline_groups($clients)]);
+		} finally {
+			$html = (string) ob_get_clean() . implode(array_column($GLOBALS['pfb_test_info_boxes'], 0));
+			unset($GLOBALS['pfb_test_info_boxes']);
+		}
+		return $html;
 	}
 
 	public function testAUserIsStoredAsCoreReadsItAndKeepsItsGroupsWhenRenamed(): void
@@ -248,20 +298,104 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertStringNotContainsString('s3cret', (string) file_get_contents("{$this->dir}/after"));
 	}
 
-	public function testARefusedGroupForPoliciesOnlyIsNamedAsThePageDoes(): void
+	public function testARefusedGroupOfBaselineIsNamedAsThePageDoes(): void
 	{
 		$this->core(1, ['policy/clients.policyOnlyGroups[0].group' => 'there is no DNSBL group "Ads"']);
-		$this->assertSame(['DNSBL Groups for Policies Only: there is no DNSBL group "Ads"'], pfb_policy_only_groups_save(['policyOnlyGroups' => ['Ads']], $this->coreDir()));
+		$this->assertSame(['Baseline, DNSBL Groups: there is no DNSBL group "Ads"'], $this->baseline([]));
+	}
+
+	/** Issue #6300: Baseline's form selects the groups it uses, and those that are on and not selected are stored as left out. */
+	public function testBaselineLeavesOutTheGroupsThatAreNotSelected(): void
+	{
+		$this->dnsblGroups(['Ads' => 'unbound', '1' => 'unbound', '01' => 'unbound', 'Off' => 'Disabled', 'Later' => 'Disabled']);
+		$left = static fn(): array => array_column(self::stored()['policyOnlyGroups'], 'group');
+		$this->leftOut(['Later', 'Gone']);
+		$this->assertSame(['used' => ['Ads', '1', '01'], 'unused' => [], 'off' => ['Later']], pfb_policy_baseline_groups(self::stored()));
+
+		$this->assertSame([], $this->baseline(['Ads', '01']));
+		$this->assertSame(['1', 'Later'], $left(), 'a group that is off stays left out, and one that is gone is forgotten');
+		$this->assertSame(['used' => ['Ads', '01'], 'unused' => ['1'], 'off' => ['Later']], pfb_policy_baseline_groups(self::stored()));
+		$this->assertSame([], $this->baseline(['Ads', '1', '01']));
+		$this->assertSame(['Later'], $left());
+
+		foreach ([['Off'], ['Later'], ['Gone'], 'Ads', [['Ads']]] as $posted) {
+			$this->assertSame(['Invalid value submitted.'], $this->baseline($posted));
+			$this->assertSame(['Later'], $left());
+		}
+	}
+
+	/** Issue #6300: a group that is made or enabled is used by Baseline, without a save of it. */
+	public function testANewGroupIsUsedByBaseline(): void
+	{
+		$this->leftOut(['Ads']);
+		$this->dnsblGroups(['Ads' => 'unbound', 'Off' => 'unbound', 'New' => 'unbound']);
+		$this->assertSame(['Off', 'New'], pfb_policy_baseline_groups(self::stored())['used']);
+	}
+
+	/** Issue #6300: there are layers with a policy, on or off, and after the last one is deleted until Baseline leaves no group out. */
+	public function testThereAreLayersWithAPolicyOrAGroupThatBaselineLeavesOut(): void
+	{
+		$this->assertFalse(pfb_policy_layers());
+		$this->group('Kids');
+		$this->assertFalse(pfb_policy_layers(), 'a User Group is no layer');
+		$this->assertSame([], $this->policy('Evening'));
+		$this->turnOff();
+		$this->assertTrue(pfb_policy_layers(), 'a policy that is off');
+		$this->assertSame([], $this->baseline([]));
+		$this->assertNull(pfb_policy_delete('policies', self::stored()['policies'][0]['id'], $this->coreDir()));
+		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups'], 'deleting the last policy changes no selection');
+		$this->assertTrue(pfb_policy_layers());
+		$this->assertSame([], $this->baseline(['Ads']));
+		$this->assertFalse(pfb_policy_layers());
+	}
+
+	/** Issue #6300: a group that is on does nothing while neither Baseline nor a policy that is on uses it. */
+	public function testTheGroupsThatNothingUses(): void
+	{
+		$this->dnsblGroups(['Ads' => 'unbound', 'Kept' => 'unbound', 'Off' => 'Disabled']);
+		$this->assertSame([], pfb_policy_unused_dnsbl_groups());
+		$this->leftOut(['Ads', 'Off']);
+		$this->assertSame(['Ads'], pfb_policy_unused_dnsbl_groups());
+		$this->group('Kids');
+		$this->policy('Evening');
+		$this->assertSame([], pfb_policy_unused_dnsbl_groups());
+		$this->turnOff();
+		$this->assertSame(['Ads'], pfb_policy_unused_dnsbl_groups());
+	}
+
+	/** Issue #6300: a list without policies has no layers, so it does not name Baseline. */
+	public function testTheListNamesBaselineOnlyWithLayers(): void
+	{
+		$html = $this->listed();
+		$this->assertStringNotContainsStringIgnoringCase('baseline', $html);
+		$this->assertStringContainsString('Every enabled DNSBL group applies to all clients.', $html);
+
+		$this->group('Kids');
+		$this->policy('Evening');
+		$html = $this->listed();
+		$this->assertStringContainsString('<tr id="baseline">', $html);
+		$this->assertStringContainsString('<strong>Baseline</strong> is always last', $html);
+		$this->assertStringNotContainsString('Every enabled DNSBL group applies to all clients.', $html);
+		$this->assertStringContainsString('DNSBL Groups: Ads<br />', substr($html, (int) strpos($html, '<tr id="baseline">')));
+
+		$this->baseline([]);
+		$this->assertStringContainsString('DNSBL Groups: None<br />', $this->listed());
 	}
 
 	/** Baseline's form opened before another save of it stores nothing, as a policy's does. */
 	public function testAStaleBaselineFormStoresNothing(): void
 	{
-		$save = fn(array $groups, array $seen): array => pfb_policy_only_groups_save(['policyOnlyGroups' => $groups, 'seen' => pfb_policy_seen($seen)], $this->coreDir());
-		$this->assertSame([], $save(['Ads'], []));
-		$this->assertStringContainsString('changed by another save', implode($save(['UT1'], [])));
+		$seen = static fn(): string => pfb_policy_seen(pfb_policy_baseline_groups(self::stored()));
+		$opened = $seen();
+		$this->assertSame([], $this->baseline([], $opened));
+		$this->assertStringContainsString('changed by another save', implode($this->baseline(['Ads'], $opened)));
 		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups']);
-		$this->assertSame([], $save(['UT1'], [['group' => 'Ads']]));
+
+		$opened = $seen();
+		$this->dnsblGroups(['Ads' => 'unbound', 'Off' => 'unbound']);
+		$this->assertStringContainsString('changed by another save', implode($this->baseline(['Ads'], $opened)), 'the form did not offer the group that is on now');
+		$this->assertSame([], $this->baseline(['Off'], $seen()));
+		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups']);
 	}
 
 	public function testWithoutAnAnswerFromCoreNothingIsStored(): void
@@ -418,7 +552,8 @@ final class GroupPolicyPagesTest extends TestCase
 	{
 		$this->group('Kids');
 		$this->policy('Evening');
-		$this->assertSame([], pfb_policy_only_groups_save(['policyOnlyGroups' => ['Ads', 'UT1']], $this->coreDir()));
+		$this->dnsblGroups(['Ads' => 'unbound', 'UT1' => 'unbound']);
+		$this->assertSame([], $this->baseline([]));
 		$calls = count($GLOBALS['pfb_test_write_config_calls']);
 
 		$this->assertNull(pfb_policy_dnsbl_group_refusal('UT1'));
@@ -521,7 +656,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $this->user('Alice', '192.0.2.7', 'Alice'));
 		$this->assertSame([], $this->group('Kids', ['loaded' => $group, 'users' => ['Alice']]));
 		$this->assertSame([], $this->policy('Evening', ['loaded' => $policy]));
-		$this->assertSame([], pfb_policy_only_groups_save([], $this->coreDir()));
+		$this->assertSame([], $this->baseline(['Ads']));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 	}

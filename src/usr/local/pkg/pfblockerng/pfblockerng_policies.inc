@@ -62,7 +62,6 @@ const PFB_POLICY_LABELS = [
 	'logging'               => 'Block Response and Logging',
 	'ztaMode'               => 'Zero Trust Mode',
 	'ztaExempt'             => 'Zero Trust Exempt Destinations',
-	'policyOnlyGroups'      => 'DNSBL Groups for Policies Only',
 ];
 
 /** The lists of a policy that are typed one entry per line. */
@@ -144,7 +143,7 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 /** A refusal of Core with the page's names for the entry and the field of $clients it is about, and the value there. */
 function pfb_policy_error_text(string $field, string $message, array $clients): string {
 	if (str_starts_with($field, 'policy/clients.policyOnlyGroups[')) {
-		return PFB_POLICY_LABELS['policyOnlyGroups'] . ": {$message}";
+		return gettext('Baseline') . ', ' . PFB_POLICY_LABELS['dnsblGroups'] . ": {$message}";
 	}
 	if (preg_match('/^policy\/clients\.(users|userGroups|policies)\[(\d+)\]\.(\w+)(?:\[(\d+)\]\.(\w+))?$/D', $field, $m) !== 1 || !isset($clients[$m[1]][$m[2]])) {
 		return "{$field}: {$message}";
@@ -476,19 +475,64 @@ function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 }
 
 /**
- * Store the DNSBL groups that only policies use, which Baseline leaves out.
- *
- * @param array<mixed> $post `policyOnlyGroups`, a list of names, and `seen`, which version of the stored list the form was opened on
- * @return list<string> why they were not stored; none when they were
+ * Whether the user has layers (issue #6300): a Group Policy, on or off, or a DNSBL group that Baseline leaves out, which the last policy left
+ * behind. Without them an enabled group applies to every client, and no page names Baseline.
  */
-function pfb_policy_only_groups_save(array $post, string $coreDir = PFB_CORE_DIR): array {
-	if (!pfb_policy_post_valid($post, ['policyOnlyGroups'])) {
+function pfb_policy_layers(): bool {
+	$clients = pfb_core_policy_clients_settings();
+	return $clients['policies'] !== [] || $clients['policyOnlyGroups'] !== [];
+}
+
+/**
+ * The DNSBL groups by what Baseline does with them: those that are on, used and not, and those that are off and that it would not use.
+ *
+ * @param array<string, mixed> $clients the stored Users, User Groups and Group Policies
+ * @return array{used: list<string>, unused: list<string>, off: list<string>}
+ */
+function pfb_policy_baseline_groups(array $clients): array {
+	$left = array_column($clients['policyOnlyGroups'], 'group');
+	$groups = ['used' => [], 'unused' => [], 'off' => []];
+	foreach (pfb_policy_dnsbl_groups() as $name => $on) {
+		$out = in_array((string) $name, $left, TRUE);
+		if ($on || $out) {
+			$groups[!$on ? 'off' : ($out ? 'unused' : 'used')][] = (string) $name;
+		}
+	}
+	return $groups;
+}
+
+/** The DNSBL groups that are on but that neither Baseline nor a Group Policy that is on uses. @return list<string> */
+function pfb_policy_unused_dnsbl_groups(): array {
+	$clients = pfb_core_policy_clients_settings();
+	$policies = array_filter($clients['policies'], static fn(array $p): bool => $p['enabled']);
+	return array_values(array_diff(pfb_policy_baseline_groups($clients)['unused'],
+		...array_map(static fn(array $p): array => array_column($p['dnsblGroups'], 'group'), array_values($policies))));
+}
+
+/**
+ * Store which DNSBL groups Baseline uses. What is stored are the others, so that a new group is used without a save. One that is off is no
+ * choice of the form, and stays left out if it was.
+ *
+ * @param array<mixed> $post `dnsblGroups`, the names of the groups that are on and used, and `seen`, pfb_policy_seen() of the pfb_policy_baseline_groups()
+ *  the form was opened on
+ * @return list<string> why it was not stored; none when it was
+ */
+function pfb_policy_baseline_save(array $post, string $coreDir = PFB_CORE_DIR): array {
+	if (!pfb_policy_post_valid($post, ['dnsblGroups'])) {
 		return [gettext('Invalid value submitted.')];
 	}
-	$groups = array_map(static fn(string $v): array => ['group' => $v], array_values(array_unique($post['policyOnlyGroups'] ?? [])));
-	return pfb_policy_clients_change(static fn(array $clients): array|string => isset($post['seen']) && $post['seen'] !== pfb_policy_seen($clients['policyOnlyGroups'])
-		? gettext('Baseline was changed by another save, so nothing was saved. Open it again to edit it.')
-		: ['policyOnlyGroups' => $groups] + $clients, 'saved the DNSBL groups for policies only', $coreDir);
+	return pfb_policy_clients_change(static function (array $clients) use ($post): array|string {
+		$groups = pfb_policy_baseline_groups($clients);
+		if (isset($post['seen']) && $post['seen'] !== pfb_policy_seen($groups)) {
+			return gettext('Baseline or a DNSBL group was changed by another save, so nothing was saved. Open Baseline again to edit it.');
+		}
+		$on = [...$groups['used'], ...$groups['unused']];
+		$selected = $post['dnsblGroups'] ?? [];
+		if (array_diff($selected, $on) !== []) {
+			return gettext('Invalid value submitted.');
+		}
+		return ['policyOnlyGroups' => array_map(static fn(string $g): array => ['group' => $g], [...array_values(array_diff($on, $selected)), ...$groups['off']])] + $clients;
+	}, 'saved the DNSBL groups of Baseline', $coreDir);
 }
 
 /** Delete the User, User Group or Group Policy $id, unless another entry uses it: why it was not deleted, NULL when it was. */

@@ -452,6 +452,7 @@ if (isset($savemsg)) {
 				// below provably assign it (foreach over a proven non-empty $rowdata,
 				// or the else's explicit -1); this default changes nothing at runtime.
 				$r_id = -1;
+				$unused_groups = $gtype === 'dnsbl' ? pfb_policy_unused_dnsbl_groups() : [];
 				if (!empty($rowdata) && !empty($rowdata[0])):
 					foreach ($rowdata as $r_id => $row): ?>
 
@@ -509,6 +510,10 @@ if (isset($savemsg)) {
 						);
 						$selectadd->setWidth(8)->setAttribute('style', 'width: auto');
 						print ($selectadd);
+						if (in_array($aliasname_raw, $unused_groups, TRUE)) {
+							print ('<span class="text-danger">' . sprintf(gettext('Not in use: select the group in %1$sBaseline%2$s or in an enabled Group Policy.'),
+								'<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline">', '</a>') . '</span>');
+						}
 					?>
 					</td>
 
