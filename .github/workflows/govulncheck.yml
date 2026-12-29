@@ -54,9 +54,10 @@ jobs:
           persist-credentials: false
 
       - name: Scan the FreeBSD builds (red canary first)
-        # The canary leads (testing.md red canary): one module per shipped architecture, each required
-        # to exit 3 against the offline database. The scan script's first nonzero status is not enough:
-        # a host build (exit 0) or a crash on one architecture still leaves the other's exit 3.
+        # The canary leads (testing.md red canary): one module per shipped architecture, whose marked
+        # call exists only in its FreeBSD build for that architecture. Each must make the same script exit 3
+        # against the committed offline database, so a scan of the host's build or of one architecture
+        # twice, a crash or a missing govulncheck cannot pass for a working one.
         env:
           SCAN: |
             root=$PWD
@@ -64,9 +65,9 @@ jobs:
               canary="$(mktemp -d)"
               printf 'module canary\n\ngo 1.27.5\n' > "$canary/go.mod"
               printf 'package main\n\nfunc main() { run() }\n' > "$canary/main.go"
-              printf '//go:build !freebsd\n\npackage main\n\nfunc run() {}\n' > "$canary/run_other.go"
-              printf '//go:build freebsd\n\npackage main\n\nimport "strings"\n\nfunc run() { println(strings.Repeat("x", 2)) }\n' > "$canary/run_freebsd.go"
-              (cd "$canary" && CGO_ENABLED=0 GOOS=freebsd GOARCH="$arch" govulncheck -db "file://$root/tests/fixtures/govulndb-canary" ./...) && rc=0 || rc=$?
+              printf '//go:build !(freebsd && %s)\n\npackage main\n\nfunc run() {}\n' "$arch" > "$canary/run_other.go"
+              printf '//go:build freebsd && %s\n\npackage main\n\nimport "strings"\n\nfunc run() { println(strings.Repeat("x", 2)) }\n' "$arch" > "$canary/run_freebsd.go"
+              (cd "$canary" && VULNDB="file://$root/tests/fixtures/govulndb-canary" sh "$root/scripts/govulncheck-scan.sh") && rc=0 || rc=$?
               rm -rf "$canary"
               [ "$rc" -eq 3 ] || { echo "red canary failed for $arch: exit $rc, expected govulncheck's 3"; exit 1; }
             done

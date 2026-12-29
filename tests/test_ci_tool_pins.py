@@ -465,7 +465,12 @@ def test_the_scan_runs_the_shipped_freebsd_builds_and_its_canary_must_fail_first
     loop = script.index("for arch in amd64 arm64")
     assert loop < canary < real, "each architecture's canary must run before the real scan"
     assert script.index('[ "$rc" -eq 3 ]') < real, "each architecture's canary must require exit 3"
-    assert "//go:build freebsd" in script and "//go:build !freebsd" in script, "the canary's call must be FreeBSD-only"
+    assert script.index('sh "$root/scripts/govulncheck-scan.sh"') < real, (
+        "the canary must go through the script of the real scan"
+    )
+    assert "//go:build freebsd && %s" in script and "//go:build !(freebsd && %s)" in script, (
+        "the canary's call must exist in one FreeBSD build only"
+    )
 
 
 def _scan_step_script() -> str:
@@ -474,8 +479,11 @@ def _scan_step_script() -> str:
     return script
 
 
-def _run_scan_canary(tmp_path: Path, *, amd64: int, arm64: int) -> subprocess.CompletedProcess[str]:
-    """Run the workflow scan with a govulncheck that reports one status per architecture.
+def _run_scan_canary(
+    tmp_path: Path, *, amd64: int, arm64: int, reads: str = "$GOARCH"
+) -> subprocess.CompletedProcess[str]:
+    """Run the workflow scan with a govulncheck that reports one status per architecture, for a module
+    whose call is in the build of the architecture it ``reads``.
 
     The real module's scan, after the canary, exits 0. A canary that accepts a combined status
     still passes when one architecture was the host build (exit 0) or crashed (exit 1).
@@ -486,7 +494,9 @@ def _run_scan_canary(tmp_path: Path, *, amd64: int, arm64: int) -> subprocess.Co
         'case "$PWD" in\n'
         "  */pfb_dns_gateway) exit 0 ;;\n"
         "esac\n"
-        'case "$GOARCH" in\n'
+        f'arch="{reads}"\n'
+        'grep -q "^//go:build freebsd && $arch$" run_freebsd.go || exit 0\n'
+        'case "$arch" in\n'
         f"  amd64) exit {amd64} ;;\n"
         f"  arm64) exit {arm64} ;;\n"
         "esac\n"
@@ -516,6 +526,13 @@ def test_the_canary_rejects_an_architecture_whose_scan_crashes(tmp_path: Path) -
     """A crash on one architecture is not covered by the other architecture exiting 3."""
     result = _run_scan_canary(tmp_path, amd64=3, arm64=1)
     assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_the_canary_rejects_a_scan_that_reads_one_architecture_twice(tmp_path: Path) -> None:
+    """A scan that ignores GOARCH finds the call of amd64 twice and that of arm64 never."""
+    result = _run_scan_canary(tmp_path, amd64=3, arm64=3, reads="amd64")
+    assert "red canary failed for arm64" in result.stdout, result.stdout + result.stderr
+    assert result.returncode != 0
 
 
 def test_the_canary_passes_when_each_architecture_exits_3(tmp_path: Path) -> None:
