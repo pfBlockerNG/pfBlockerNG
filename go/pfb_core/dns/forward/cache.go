@@ -85,9 +85,9 @@ func (c *cache) get(key cacheKey, query []byte) []byte {
 // maxCached is the largest reply cached: the cache size counts replies, so this bounds its memory (10000 replies, about 40 MiB).
 const maxCached = 4096
 
-// put stores reply under key when it may be cached: NOERROR with answers for its least TTL, NXDOMAIN and NODATA for the SOA's
-// negative TTL (RFC 2308: min of its TTL and MINIMUM), never SERVFAIL, REFUSED, a truncated reply, one without that SOA or one
-// over maxCached bytes.
+// put stores reply under key when it may be cached: NOERROR with answers for the least TTL of all its records, NXDOMAIN
+// and NODATA also no longer than the SOA's MINIMUM (RFC 2308), never SERVFAIL, REFUSED, a truncated reply, one without the question
+// or that SOA, or one over maxCached bytes.
 func (c *cache) put(key cacheKey, reply []byte) {
 	if c.traced || len(reply) > maxCached {
 		return
@@ -117,7 +117,7 @@ func (c *cache) stats() CacheStats {
 func cacheTTL(reply []byte) (time.Duration, bool) {
 	var p dnsmessage.Parser
 	h, err := p.Start(reply)
-	if err != nil || h.Truncated || (h.RCode != dnsmessage.RCodeSuccess && h.RCode != dnsmessage.RCodeNameError) {
+	if err != nil || questionEnd(reply) == 0 || h.Truncated || (h.RCode != dnsmessage.RCodeSuccess && h.RCode != dnsmessage.RCodeNameError) {
 		return 0, false
 	}
 	if err := p.SkipAllQuestions(); err != nil {
@@ -128,10 +128,8 @@ func cacheTTL(reply []byte) (time.Duration, bool) {
 		return 0, false
 	}
 	least := ^uint32(0)
+	eachTTL(reply, func(ttl []byte) { least = min(least, binary.BigEndian.Uint32(ttl)) })
 	if h.RCode == dnsmessage.RCodeSuccess && len(answers) > 0 {
-		for _, rr := range answers {
-			least = min(least, rr.Header.TTL)
-		}
 		return time.Duration(least) * time.Second, true
 	}
 	for {
@@ -149,12 +147,19 @@ func cacheTTL(reply []byte) (time.Duration, bool) {
 		if err != nil {
 			return 0, false
 		}
-		return time.Duration(min(rh.TTL, soa.MinTTL)) * time.Second, true
+		return time.Duration(min(least, soa.MinTTL)) * time.Second, true
 	}
 }
 
-// capTTLs lowers every TTL of wire's records (OPT aside) to at most ttl, in place.
-func capTTLs(wire []byte, ttl uint32) {
+// capTTLs lowers every TTL of wire's records to at most limit, in place.
+func capTTLs(wire []byte, limit uint32) {
+	eachTTL(wire, func(ttl []byte) {
+		binary.BigEndian.PutUint32(ttl, min(limit, binary.BigEndian.Uint32(ttl)))
+	})
+}
+
+// eachTTL calls do with the TTL field of each of wire's records, in every section. An OPT record has none: that field holds its flags.
+func eachTTL(wire []byte, do func(ttl []byte)) {
 	// The parser reports no offsets: walk the records by hand, after the question section
 	off := questionEnd(wire)
 	if off == 0 {
@@ -167,8 +172,8 @@ func capTTLs(wire []byte, ttl uint32) {
 			return
 		}
 		typ := binary.BigEndian.Uint16(wire[off:])
-		if typ != uint16(dnsmessage.TypeOPT) && binary.BigEndian.Uint32(wire[off+4:]) > ttl {
-			binary.BigEndian.PutUint32(wire[off+4:], ttl)
+		if typ != uint16(dnsmessage.TypeOPT) {
+			do(wire[off+4 : off+8])
 		}
 		off += 10 + int(binary.BigEndian.Uint16(wire[off+8:]))
 	}

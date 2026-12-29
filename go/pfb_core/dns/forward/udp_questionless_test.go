@@ -55,3 +55,20 @@ func TestAQuestionlessTruncatedUDPReplyIsAskedAgainOverTCP(t *testing.T) {
 			up.asked.Load())
 	}
 }
+
+// Scenario (#6316): an NXDOMAIN with no question is passed on but not cached: a hit writes the query's question into the reply, over its
+// first record here.
+func TestAQuestionlessNXDOMAINIsNotCached(t *testing.T) {
+	up := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		m := rcodeOnly(dnsmessage.RCodeNameError, true, 600, 600)(q)
+		m.Questions = nil
+		return m
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}, CacheSize: 100, CacheMax: time.Hour}, newClock(), Seams{})
+	for i := range 2 {
+		m := ask(t, r, query(t, "gone.example.", dnsmessage.TypeA, false, false))
+		if m.RCode != dnsmessage.RCodeNameError || len(m.Authorities) != 1 || m.Authorities[0].Header.Type != dnsmessage.TypeSOA {
+			t.Errorf("reply %d is %+v, want the server's NXDOMAIN with its SOA", i+1, m)
+		}
+	}
+}
