@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `66d6a3451`  core, www: DNSBL lists as Custom Sources  (#6318) — 186 files, over its limit of 100; Leveret triaged, Codex clean
+- `64377f9ba`  tests: a restore that leaves a table fails  (#6338) — quota; Leveret triaged, Codex clean
 - `c6c1a6367`  smoke: read the EDNS size only while Unbound is asked  (#6372) — not requested (owner); Leveret triaged, Codex clean on d2ef9a2b3
 - `3d5ac234f`  core: start an Update asked for during Core's own short work  (#6333) — quota refused twice; Leveret and Codex triaged
 - `6cbd393cf`  dnsbl: never start Unbound unfiltered in the Update after an upgrade  (#6331) — quota refused twice; Leveret and Codex triaged
