@@ -326,8 +326,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{C}]+/", $input)) {
-			$log_input = strpbrk($input, '/@?#') !== FALSE ? pfb_redact_url($input) : $input;
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($log_input) . " ]", 6);
+			pfb_logger("{$header} Control characters found [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 			return $return_type;
 		}
 	}
@@ -662,8 +661,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			//
 		} else {
 			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
-			$log_input = strpbrk($input, '/@?#') !== FALSE ? pfb_redact_url($input) : $input;
-			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($log_input) . " ]", 6);
+			pfb_logger("{$header} Failed validation [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 		}
 	}
 
