@@ -116,6 +116,7 @@ final class BlacklistPostedListValuesTest extends TestCase
 		return [
 			'as typed'                       => ['p@ss word', 'p@ss word'],
 			'a pasted tab at the end'        => ["p@ss\t", 'p@ss'],
+			'a zero, which is falsy'         => [' 0 ', '0'],
 			'spaces and a line break around' => ["\u{A0} p@ss \r\n", 'p@ss'],
 			'control and invisible characters around' => ["\0\x1Bp@ss\x7F\u{200B}", 'p@ss'],
 		];
