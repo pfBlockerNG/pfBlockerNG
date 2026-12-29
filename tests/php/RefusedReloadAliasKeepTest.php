@@ -918,6 +918,44 @@ final class RefusedReloadAliasKeepTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/kernel/pfB_Mine_v4");
 	}
 
+	/** No file of the list is left, so nothing else asks for a filter reload. */
+	public function testAnEmptiedListWithoutAFileIsReloadedAway(): void
+	{
+		$this->setLimit(1000);
+		$rows = ['Mine' => "198.51.100.40\n", 'Watch' => "198.51.100.41\n"];
+		$this->update($rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->rules("block drop in quick on vtnet0 inet from <pfB_Mine_v4:1> to any label \"USER_RULE: mine\"\n");
+		foreach (glob("{$this->dir}/deny/Mine*") ?: [] as $file) {
+			unlink($file);
+		}
+
+		$this->begin('alias-emptied');
+		$this->update(['Mine' => ''] + $rows, actions: ['Mine' => 'Alias_Deny']);
+		$this->assertStringContainsString('reload-commit', $this->steps());
+		$this->assertFileDoesNotExist("{$this->dir}/kernel/pfB_Mine_v4");
+	}
+
+	public function testAnAggregateThatIsSwitchedOffIsReloadedAway(): void
+	{
+		$name = 'pfB_Deny_Aggregated_v4';
+		$this->setLimit(1000);
+		$rows = ['Watch' => "198.51.100.41\n"];
+		$this->update($rows);
+		file_put_contents("{$GLOBALS['pfb']['aliasdir']}/{$name}.txt", "198.51.100.10\n");
+		$this->plant($name, "198.51.100.10\n");
+		$this->rules("block drop in quick on vtnet0 inet from <{$name}:1> to any label \"USER_RULE: mine\"\n");
+
+		$this->begin('aggregate-off');
+		$this->update($rows);
+		$this->assertStringContainsString('reload-commit', $this->steps());
+		$this->assertFileDoesNotExist("{$this->dir}/kernel/{$name}");
+
+		$this->rules("pass in quick on em1 inet from any to any\n");
+		$this->begin('next');
+		$this->update($rows);
+		$this->assertStringNotContainsString('reload-begin', $this->steps(), 'only the Update that drops the table reloads');
+	}
+
 	public function testTheTableOfAnAggregateThatIsSwitchedOffStaysWhileALoadedRuleBlocksWithIt(): void
 	{
 		$name = 'pfB_Deny_Aggregated_v4';

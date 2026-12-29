@@ -6198,7 +6198,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 				// Skip any Alias that are 'enabled' but Lists/customlists are not defined.
 				if (empty($list['row'][0]['url']) && empty($list['custom'])) {
-					pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']));
+					if (!pfb_ip_table_remove($alias, pfb_loaded_block_tables($pfb['pfctl']))) {
+						$pfb['filter_configure'] = TRUE;	// it goes with the rule, and nothing else may ask for the reload
+					}
 					continue;
 				}
 				if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $list)) {

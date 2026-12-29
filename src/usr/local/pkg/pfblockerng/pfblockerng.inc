@@ -15073,7 +15073,9 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 					unlink_if_exists("{$aggout}.tmp");
 					unlink_if_exists("{$consumer}.tmp");
 					// Kill the pf table only when we had built this aggregate before.
-					pfb_ip_table_remove($aliasname, pfb_loaded_block_tables($pfb['pfctl']));
+					if (!pfb_ip_table_remove($aliasname, pfb_loaded_block_tables($pfb['pfctl']))) {
+						$pfb['filter_configure'] = TRUE;	// it goes with the rule, and nothing else may ask for the reload
+					}
 				}
 				continue;
 			}
