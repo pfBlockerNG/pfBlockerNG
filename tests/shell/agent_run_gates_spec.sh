@@ -683,7 +683,8 @@ CHECK
     tries=0
     while [ ! -e "$signal_ready" ]; do
       tries=$((tries + 1))
-      if [ "$tries" -ge 100 ]; then
+      # A runner that ended will never signal; the count only bounds one that is stuck.
+      if ! kill -0 "$runner_pid" 2>/dev/null || [ "$tries" -ge 6000 ]; then
         # TERM lets the runner reap its gate; KILL after its 10 s grace bounds a stuck runner.
         kill -TERM "$runner_pid"
         tries=0

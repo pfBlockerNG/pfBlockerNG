@@ -351,7 +351,7 @@ pfSense-upgrade -uf exit: 1'
       log()  { printf "==> %s\n" "$*"; }
       die()  { printf "ERROR: %s\n" "$*" >&2; exit 1; }
       eval "$(sed -n "/^# pfb_wait_pkg_metadata BEGIN/,/^# pfb_wait_pkg_metadata END/p" "$1")"
-      METADATA_INTERVAL=1
+      METADATA_INTERVAL=600 # the whole 600 s fallback in one sleep: two probes, not 601
       sleep() { :; }
       ssh_guest() { printf "gone\r\n"; }
       pfb_wait_pkg_metadata not-a-number
