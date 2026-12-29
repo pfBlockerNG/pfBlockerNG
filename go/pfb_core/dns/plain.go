@@ -17,6 +17,8 @@ import (
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // plainListener is one --listen address: UDP and TCP on the same port.
@@ -470,7 +472,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) }) // ends the read below: the client left, a write failed, or stop()
 	write := func(wire, reply []byte) {
 		if !plain {
-			reply = padded(wire, reply)
+			reply = forward.PadReply(wire, reply)
 		}
 		wmu.Lock()
 		defer wmu.Unlock()

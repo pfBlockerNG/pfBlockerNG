@@ -8,15 +8,19 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// Scenario (#6303): a client that pads its query on an encrypted transport gets a padded reply, and no other client does.
+// Scenario (#6303): on an encrypted transport a client that supports EDNS gets a padded reply, and no other client does.
 //
-// Given each listener, when a client asks with and without the Padding option, then the reply to a padded query on DoT, DoH and DoQ is
-// 468 bytes (RFC 8467), the answer and the padding, whoever made it: the decider, or the gateway that refuses the client. Any other
-// reply is the answer as it was made.
-func TestAPaddedQueryOnAnEncryptedTransportGetsAPaddedReply(t *testing.T) {
+// Given each listener, when a client asks with the Padding option, with another option, and without EDNS, then the reply on DoT, DoH and
+// DoQ to the first two is 468 bytes (RFC 8467), the answer and the padding, whoever made it: the decider, or the gateway that refuses
+// the client. Any other reply is the answer as it was made.
+func TestAnEDNSQueryOnAnEncryptedTransportGetsAPaddedReply(t *testing.T) {
 	m := newTLSMaterial(t)
 	r := newRig(t, rigConfig{acl: aclMixed})
+	noEDNS := buildQuery(t, 0, "padded.example.", true)
 	r.autoAnswer(func(q decidedQuery) []byte {
+		if len(q.wire) == len(noEDNS) {
+			return echoAnswer(q)
+		}
 		answer := bytes.Clone(q.wire[:len(q.wire)-6]) // without the query's option
 		answer[2] |= 0x80
 		binary.BigEndian.PutUint16(answer[len(answer)-2:], 0)
@@ -39,25 +43,29 @@ func TestAPaddedQueryOnAnEncryptedTransportGetsAPaddedReply(t *testing.T) {
 		"DoQ": func(source string, wire []byte) []byte { return dialDoQ(t, doq, m, source).query(wire) },
 	}
 	for name, exchange := range ask {
-		for _, code := range []uint16{ednsPadding, ednsCookie} {
+		for asked, wire := range map[string][]byte{"padding": ednsQuery(t, "padded.example.", ednsPadding), "cookie": ednsQuery(t, "padded.example.", ednsCookie), "no EDNS": noEDNS} {
 			for _, source := range []string{clientAllowed, clientRefused} {
-				wire := ednsQuery(t, "padded.example.", code)
-				got := exchange(source, wire)
+				got := exchange(source, bytes.Clone(wire))
 				reply := parseReply(t, got)
 				if len(reply.Questions) != 1 || reply.ID != 0 || (reply.RCode == dnsmessage.RCodeRefused) != (source == clientRefused) {
-					t.Fatalf("%s, option %d, client %s: reply %+v; want the answer, or REFUSED for %s", name, code, source, reply, clientRefused)
+					t.Fatalf("%s, %s, client %s: reply %+v; want the answer, or REFUSED for %s", name, asked, source, reply, clientRefused)
 				}
-				if name == "UDP" || name == "TCP" || code != ednsPadding {
-					if want := len(wire) - 6; source == clientAllowed && len(got) != want || source == clientRefused && len(reply.Additionals) != 0 {
-						t.Errorf("%s, option %d, client %s: the reply is %d bytes, %+v; want it unpadded", name, code, source, len(got), reply)
+				if name == "UDP" || name == "TCP" || asked == "no EDNS" {
+					want := len(wire)
+					if asked != "no EDNS" {
+						want -= 6
+					}
+					if source == clientAllowed && len(got) != want || source == clientRefused && len(reply.Additionals) != 0 {
+						t.Errorf("%s, %s, client %s: the reply is %d bytes, %+v; want it unpadded", name, asked, source, len(got), reply)
 					}
 					continue
 				}
 				if len(got) != 468 || len(reply.Additionals) != 1 {
-					t.Fatalf("%s, client %s: the reply is %d bytes, %+v; want 468 with one OPT record", name, source, len(got), reply)
+					t.Errorf("%s, %s, client %s: the reply is %d bytes, %+v; want 468 with one OPT record", name, asked, source, len(got), reply)
+					continue
 				}
 				if opt := reply.Additionals[0].Body.(*dnsmessage.OPTResource); len(opt.Options) != 1 || opt.Options[0].Code != ednsPadding {
-					t.Errorf("%s, client %s: the reply has the options %+v; want padding alone", name, source, opt.Options)
+					t.Errorf("%s, %s, client %s: the reply has the options %+v; want padding alone", name, asked, source, opt.Options)
 				}
 			}
 		}

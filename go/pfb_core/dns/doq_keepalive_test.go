@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // Option codes from the IANA "DNS EDNS0 Option Codes" registry, written out so no test trusts the code under test.
@@ -48,7 +50,7 @@ func TestDoQQueryWithTCPKeepaliveClosesTheConnectionWithProtocolError(t *testing
 
 	other := dialDoQ(t, addr, m, clientAllowed) // the server is fine, and another option is not the keepalive
 	otherQuery := ednsQuery(t, "cookie.example.", ednsCookie)
-	if got, want := other.query(otherQuery), withID0(echoAnswer(decidedQuery{wire: otherQuery})); len(got) == 0 || !bytes.Equal(got[2:], want[2:]) {
+	if got, want := other.query(otherQuery), forward.PadReply(otherQuery, withID0(echoAnswer(decidedQuery{wire: otherQuery}))); len(got) == 0 || !bytes.Equal(got[2:], want[2:]) {
 		t.Fatalf("a query with a cookie option got %x, want the decider's answer %x", got, want)
 	}
 	if q := r.nextQuery(); !bytes.Equal(q.wire[2:], otherQuery[2:]) {

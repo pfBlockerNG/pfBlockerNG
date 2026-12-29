@@ -470,7 +470,7 @@ func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wir
 		var reply []byte
 		reply, err = c.exchange(ctx, sent)
 		if err == nil && t.Encrypted() {
-			return unpadded(wire, reply), nil
+			reply = unpadded(wire, reply)
 		}
 		if err == nil || ctx.Err() != nil {
 			return reply, err

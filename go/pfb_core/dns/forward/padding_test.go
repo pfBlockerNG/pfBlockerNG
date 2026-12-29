@@ -49,7 +49,7 @@ func (s *paddingServer) exchange(_ context.Context, wire []byte) ([]byte, error)
 // bytes with its padding, a plain one the client's own query; and each client gets the answer without the padding, the first with
 // the server's other options, the second without an OPT record, from the server as from the cache.
 func TestAQueryToAnEncryptedServerIsPaddedAndItsReplysPaddingIsTakenOut(t *testing.T) {
-	for _, tr := range []Transport{DoT, DoH3, DoH2, DoQ, UDP, TCP} {
+	for tr, encrypted := range map[Transport]bool{DoT: true, DoH3: true, DoH2: true, DoQ: true, UDP: false, TCP: false} {
 		for _, edns := range []bool{true, false} {
 			for _, extra := range []bool{false, true} {
 				s := &paddingServer{t: t, extra: extra}
@@ -62,17 +62,17 @@ func TestAQueryToAnEncryptedServerIsPaddedAndItsReplysPaddingIsTakenOut(t *testi
 					if len(m.Answers) != 1 {
 						t.Fatalf("%s, edns %v, from the %s: %+v; want one answer", tr, edns, from, m)
 					}
-					if !tr.Encrypted() {
+					if !encrypted {
 						continue
 					}
 					if !edns {
-						if len(m.Additionals) != 0 && (!extra || len(m.Additionals) != 1 || m.Additionals[0].Header.Type == dnsmessage.TypeOPT) {
-							t.Errorf("%s, no edns, from the %s: the client got %+v; want no OPT record", tr, from, m.Additionals)
+						if len(m.Additionals) != 0 {
+							t.Errorf("%s, no edns, from the %s: the client got %+v; want no additional record", tr, from, m.Additionals)
 						}
 						continue
 					}
-					if len(m.Additionals) == 0 {
-						t.Fatalf("%s, from the %s: the client got no OPT record", tr, from)
+					if len(m.Additionals) != 1 {
+						t.Fatalf("%s, from the %s: the client got %+v; want one OPT record", tr, from, m.Additionals)
 					}
 					opt, ok := m.Additionals[0].Body.(*dnsmessage.OPTResource)
 					if !ok || len(opt.Options) != 1 || opt.Options[0].Code != ednsEDE || !bytes.Equal(opt.Options[0].Data, []byte{0, 3}) {
@@ -83,7 +83,7 @@ func TestAQueryToAnEncryptedServerIsPaddedAndItsReplysPaddingIsTakenOut(t *testi
 					t.Fatalf("%s: the server was asked %d times, want once", tr, len(s.seen))
 				}
 				sent := s.seen[0]
-				if !tr.Encrypted() {
+				if !encrypted {
 					if !bytes.Equal(sent, wire) {
 						t.Errorf("%s: the server was sent %x, want the client's query %x", tr, sent, wire)
 					}
@@ -119,7 +119,7 @@ func TestPadBringsAMessageToTheBlockOrLeavesItAsItIs(t *testing.T) {
 	} {
 		got := Pad(c.wire, c.block)
 		var m dnsmessage.Message
-		if err := m.Unpack(got); err != nil || len(got) != c.want || len(m.Additionals) != 1 || len(m.Questions) != 1 {
+		if err := m.Unpack(got); err != nil || len(got) != c.want || len(m.Additionals) != 1 || m.Additionals[0].Header.Type != dnsmessage.TypeOPT {
 			t.Errorf("%s: %d bytes, %x (%v); want %d with one OPT record", c.name, len(got), got, err, c.want)
 		}
 	}
@@ -141,5 +141,29 @@ func TestPadBringsAMessageToTheBlockOrLeavesItAsItIs(t *testing.T) {
 	}
 	if got := Pad(filled(4), 128); len(got) != 65535 {
 		t.Errorf("a message with room for an empty padding option became %d bytes, want 65535", len(got))
+	}
+}
+
+// Scenario (#6303): an encrypted server's odd reply loses its padding when it can be read, and is relayed as it is when it cannot.
+func TestUnpaddedTakesOddRepliesAsTheyCome(t *testing.T) {
+	const a, optHead = "\x00\x00\x01\x00\x01\x00\x00\x00\x3c\x00\x04\xc0\x00\x02\x07", "\x00\x00\x29\x04\xd0\x00\x00\x80\x00"
+	message := func(answers, additional byte, records string) string {
+		return "\x42\x98\x81\x00\x00\x01\x00" + string(answers) + "\x00\x00\x00" + string(additional) + "\x03www\x07example\x00\x00\x01\x00\x01" + records
+	}
+	const padding, ede = "\x00\x0c\x00\x02\x00\x00", "\x00\x0f\x00\x02\x00\x03"
+	for _, c := range []struct{ name, reply, edns, plain string }{
+		{"records before the OPT record", message(1, 2, a+a+optHead+"\x00\x0c"+padding+ede), message(1, 2, a+a+optHead+"\x00\x06"+ede), message(1, 1, a+a)},
+		{"no padding, and a record after the OPT record", message(1, 2, a+optHead+"\x00\x06"+ede+a), message(1, 2, a+optHead+"\x00\x06"+ede+a), message(1, 0, a)},
+		{"an OPT record among the answers", message(1, 0, optHead+"\x00\x06"+padding), message(1, 0, optHead+"\x00\x06"+padding), message(1, 0, optHead+"\x00\x06"+padding)},
+		{"padding that says it is longer than its record", message(1, 1, a+optHead+"\x00\x06\x00\x0c\xff\xff\x00\x00"), message(1, 1, a+optHead+"\x00\x00"), message(1, 0, a)},
+		{"a record cut short", message(1, 1, a+optHead+"\x00\x07"+padding), message(1, 1, a+optHead+"\x00\x07"+padding), message(1, 1, a+optHead+"\x00\x07"+padding)},
+		{"no OPT record", message(1, 1, a+a), message(1, 1, a+a), message(1, 1, a+a)},
+	} {
+		for i, want := range []string{c.edns, c.plain} {
+			edns := i == 0
+			if got := unpadded(query(t, "www.example.", dnsmessage.TypeA, edns, false), []byte(c.reply)); string(got) != want {
+				t.Errorf("%s, edns %v:\ngot  %x\nwant %x", c.name, edns, got, want)
+			}
+		}
 	}
 }

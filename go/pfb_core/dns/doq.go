@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/quic-go/quic-go"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // DNS over QUIC (RFC 9250): ALPN doq, one bidirectional stream per query, each message behind a 2-byte length.
@@ -324,7 +326,7 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 			return
 		}
 	}
-	reply = padded(wire, reply)
+	reply = forward.PadReply(wire, reply)
 	if len(reply) >= 2 {
 		binary.BigEndian.PutUint16(reply, 0) // and a DoQ client gets Message ID 0 back
 	}

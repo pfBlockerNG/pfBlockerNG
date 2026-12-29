@@ -10,6 +10,7 @@ import (
 const (
 	optPadding = 12    // the EDNS Padding option (RFC 7830)
 	queryBlock = 128   // what a query is padded to a multiple of (RFC 8467 4.1)
+	replyBlock = 468   // and a reply
 	maxMessage = 65535 // the largest DNS message
 )
 
@@ -63,6 +64,15 @@ func Pad(wire []byte, block int) []byte {
 	out = append(out, make([]byte, n)...)
 	binary.BigEndian.PutUint16(out[o.data-2:], uint16(len(out)-o.data))
 	return out
+}
+
+// PadReply is reply as it goes over DoT, DoH or DoQ to the client that asked query: padded when query has an OPT record, whether or not
+// it was padded itself. RFC 9250 5.4 wants every DoQ reply padded, and RFC 7830 4 allows it on the others, but not without EDNS.
+func PadReply(query, reply []byte) []byte {
+	if o, ok := findOPT(query); !ok || o.start == 0 {
+		return reply
+	}
+	return Pad(reply, replyBlock)
 }
 
 // unpadded is an encrypted server's reply to query, as Pad sent it, for the client that asked query: without the padding, which hid the
