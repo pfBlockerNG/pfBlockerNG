@@ -324,6 +324,7 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 			return
 		}
 	}
+	reply = padded(wire, reply)
 	if len(reply) >= 2 {
 		binary.BigEndian.PutUint16(reply, 0) // and a DoQ client gets Message ID 0 back
 	}

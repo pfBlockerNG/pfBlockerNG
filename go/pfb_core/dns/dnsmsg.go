@@ -4,15 +4,30 @@ import (
 	"slices"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
-// optTCPKeepalive is the option code of edns-tcp-keepalive (RFC 7828), which RFC 9250 5.5.2 forbids in DoQ.
-const optTCPKeepalive = 11
+const (
+	optTCPKeepalive = 11  // edns-tcp-keepalive (RFC 7828), which RFC 9250 5.5.2 forbids in DoQ
+	optPadding      = 12  // RFC 7830
+	replyBlock      = 468 // what a reply is padded to a multiple of (RFC 8467 4.1)
+)
 
-// hasTCPKeepalive reports whether the first OPT record of wire has the edns-tcp-keepalive option. A message carries one OPT
+// padded is reply as it goes to a client over DoT, DoH or DoQ: padded when the client's query, wire, was (RFC 7830 4).
+func padded(wire, reply []byte) []byte {
+	if !hasOption(wire, optPadding) {
+		return reply
+	}
+	return forward.Pad(reply, replyBlock)
+}
+
+func hasTCPKeepalive(wire []byte) bool { return hasOption(wire, optTCPKeepalive) }
+
+// hasOption reports whether the first OPT record of wire has the EDNS option code. A message carries one OPT
 // record (RFC 6891 6.1.1): the first decides, as in clientOPT, and no record after it is unpacked. A message that does not
 // parse says no: the decider has its own checks for those.
-func hasTCPKeepalive(wire []byte) bool {
+func hasOption(wire []byte, code uint16) bool {
 	var p dnsmessage.Parser
 	if _, err := p.Start(wire); err != nil || p.SkipAllQuestions() != nil || p.SkipAllAnswers() != nil || p.SkipAllAuthorities() != nil {
 		return false
@@ -32,7 +47,7 @@ func hasTCPKeepalive(wire []byte) bool {
 		if err != nil {
 			return false
 		}
-		return slices.ContainsFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optTCPKeepalive })
+		return slices.ContainsFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == code })
 	}
 }
 

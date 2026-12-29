@@ -454,16 +454,25 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	return nil
 }
 
-// ask asks the server over t, at each of addrs in turn.
+// ask asks the server over t, at each of addrs in turn: over an encrypted t with a padded query, so that its length does not tell
+// which name it asks for (#6303).
 func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wire []byte) ([]byte, error) {
 	err := errors.New("no address: the bootstrap servers did not resolve the server's name")
+	sent := wire
+	if t.Encrypted() {
+		sent = Pad(wire, queryBlock)
+	}
 	for _, a := range addrs {
 		c := u.client(a, t)
 		if c == nil {
 			return nil, errClosed
 		}
 		var reply []byte
-		if reply, err = c.exchange(ctx, wire); err == nil || ctx.Err() != nil {
+		reply, err = c.exchange(ctx, sent)
+		if err == nil && t.Encrypted() {
+			return unpadded(wire, reply), nil
+		}
+		if err == nil || ctx.Err() != nil {
 			return reply, err
 		}
 	}

@@ -9,6 +9,7 @@ import (
 
 // Option codes from the IANA "DNS EDNS0 Option Codes" registry, written out so no test trusts the code under test.
 const (
+	ednsCookie       = 10 // RFC 7873
 	ednsTCPKeepalive = 11 // RFC 7828
 	ednsPadding      = 12 // RFC 7830
 )
@@ -37,7 +38,7 @@ func ednsQuery(t *testing.T, name string, code uint16) []byte {
 
 // RFC 9250 5.5.2: DoQ clients and servers MUST NOT send edns-tcp-keepalive (option 11), and a message that carries it
 // is a protocol error, which 4.3.3 has answered with CONNECTION_CLOSE and DOQ_PROTOCOL_ERROR like a non-zero Message
-// ID. Another option, padding, is fine.
+// ID. Another option, a cookie, is fine.
 func TestDoQQueryWithTCPKeepaliveClosesTheConnectionWithProtocolError(t *testing.T) {
 	r, m, addr := newDoQRig(t, rigConfig{})
 	r.autoAnswer(echoAnswer)
@@ -45,12 +46,12 @@ func TestDoQQueryWithTCPKeepaliveClosesTheConnectionWithProtocolError(t *testing
 	sendDoQ(t, c.stream(), ednsQuery(t, "keepalive.example.", ednsTCPKeepalive))
 	requireConnClosed(t, c.conn, rfcDoQProtocolError)
 
-	padded := dialDoQ(t, addr, m, clientAllowed) // the server is fine, and another option is not the keepalive
-	paddedQuery := ednsQuery(t, "padded.example.", ednsPadding)
-	if got, want := padded.query(paddedQuery), withID0(echoAnswer(decidedQuery{wire: paddedQuery})); len(got) == 0 || !bytes.Equal(got[2:], want[2:]) {
-		t.Fatalf("a query with a padding option got %x, want the decider's answer %x", got, want)
+	other := dialDoQ(t, addr, m, clientAllowed) // the server is fine, and another option is not the keepalive
+	otherQuery := ednsQuery(t, "cookie.example.", ednsCookie)
+	if got, want := other.query(otherQuery), withID0(echoAnswer(decidedQuery{wire: otherQuery})); len(got) == 0 || !bytes.Equal(got[2:], want[2:]) {
+		t.Fatalf("a query with a cookie option got %x, want the decider's answer %x", got, want)
 	}
-	if q := r.nextQuery(); !bytes.Equal(q.wire[2:], paddedQuery[2:]) {
+	if q := r.nextQuery(); !bytes.Equal(q.wire[2:], otherQuery[2:]) {
 		t.Fatalf("the decider's first query is %x: the keepalive query reached it", q.wire)
 	}
 	r.requireNoOtherQuery()
