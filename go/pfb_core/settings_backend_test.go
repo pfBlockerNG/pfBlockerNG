@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,12 +141,22 @@ func coreArgs(dir, sock string, extra ...string) []string {
 		"--allow-uid", strconv.Itoa(os.Getuid())}, extra...)
 }
 
+// linkedCore is the last Core started with --jobs-fd. The Outpost link is the process's (process.SetLink), so a second Core
+// beside it would replace the link, and clear it as it stops, while the first one reads it.
+var linkedCore *runningCore
+
 // startCore runs Core in dir (from scratchDir) until it serves; a Core that exits first fails the test with its log.
 func startCore(t *testing.T, dir string, extra ...string) *runningCore {
 	t.Helper()
 	args := coreArgs(dir, "run", extra...)
 	socket := args[1]
 	c := &runningCore{t: t, state: args[3], stderr: &syncBuffer{}, done: make(chan int, 1)}
+	if slices.Contains(extra, "--jobs-fd") {
+		if linkedCore != nil && !linkedCore.stopped {
+			t.Fatal("another Core of this process has the Outpost link: stop it first")
+		}
+		linkedCore = c
+	}
 	c.client = &http.Client{Timeout: watchdog, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)

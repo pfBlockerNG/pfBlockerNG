@@ -213,6 +213,7 @@ func TestDNSBLControlMethodsRefuseWhatTodaysValidationRefuses(t *testing.T) {
 		t.Error("a refused command changed the decider: blocked-a.example is not blocked")
 	}
 
+	h.stop()
 	off := startDNSCore(t, scratchDirWith(t, dir), nil)
 	if got := off.control("DNSBLDisable", ``); got.status != 409 || !off.blocked("blocked-a.example") {
 		t.Errorf("DNSBLDisable with DNSBL Control off = %d %s, want 409 and blocking on", got.status, got.body)
