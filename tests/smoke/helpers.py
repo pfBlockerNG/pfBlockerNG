@@ -4069,7 +4069,13 @@ def _assert_no_table_outlived(vm: SmokeVM, snapshot_path: str) -> None:
     reload succeeds with the old rules. The evidence tells the causes apart: a configuration that another process
     wrote back (its history), rules that did not load (the notices, and the hashes of the loaded and the written
     rules), or a reload that began before the restore and ended after it (the processes, the files' times).
+
+    pfSense reloads one at a time, under its filter lock. A reload that read the old configuration and waited for the
+    restore's own reload loads its rules after it, so the tables are read once that lock was free again.
     """
+    lock = vm.ssh("lockf -k -t 120 /tmp/filter.lock true", timeout=150.0)
+    if lock.returncode != 0:
+        raise RuntimeError(f"the filter lock stayed taken after the restore: rc={lock.returncode} {lock.stderr!r}")
     tables = [table for table in pfctl_tables(vm) if table.startswith("pfB_")]
     if not tables:
         return
@@ -4083,13 +4089,14 @@ def _assert_no_table_outlived(vm: SmokeVM, snapshot_path: str) -> None:
         "date; "
         f"echo '--- in config.xml now:'; grep -c '<name>{left[0]}</name>' /conf/config.xml; "
         "echo '--- its last writes:'; grep -A4 -m1 '<revision>' /conf/config.xml; ls -lT /conf/backup | tail -n 8; "
-        "tail -c 1500 /conf/backup/backup.cache; echo; "
+        "head -c 1500 /conf/backup/backup.cache; echo; "
         "echo '--- rules loaded:'; /sbin/pfctl -sr | grep -o 'ruleset:[0-9a-f]*' | sort -u; "
         "echo '--- rules written:'; grep -o 'ruleset:[0-9a-f]*' /tmp/rules.debug | sort -u; "
         "ls -lT /tmp/rules.debug /conf/rules.debug.old /conf/config.xml /tmp/filter.lock; "
         "echo '--- notices:'; tail -c 2000 /tmp/notices; echo; "
-        "echo '--- processes:'; ps -axwwo pid,ppid,lstart,command | grep -E '[p]hp|[r]c[.]|[p]fctl'; "
-        "echo '--- system log:'; tail -n 60 /var/log/system.log"
+        "echo '--- processes:'; ps -axwwo pid,ppid,lstart,command | grep -E '[p]hp|[r]c[.]|[p]fctl' "
+        "| grep -vE 'minicron|dpinger'; "
+        "echo '--- system log:'; grep -v sshd /var/log/system.log | tail -n 60"
     )
     raise RuntimeError(
         f"restore_pfb_config_baseline: {', '.join(left)} still loaded after the filter reload\n"
