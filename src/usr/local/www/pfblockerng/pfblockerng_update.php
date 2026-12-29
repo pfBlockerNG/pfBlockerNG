@@ -306,7 +306,7 @@ $form->add($section);
 // ---- Schedule section ----
 $section = new Form_Section(pfb_text('update.section.schedule'));
 $section->addInput(new Form_StaticText(
-	pfb_text('update.status.label'),
+	pfb_text('common.status'),
 	$status
 ));
 $section->addInput(new Form_StaticText(

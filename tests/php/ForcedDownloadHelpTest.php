@@ -55,6 +55,21 @@ final class ForcedDownloadHelpTest extends TestCase
 		$this->assertSame([$parse, $download], [$scope['pfb_force_parse'], $scope['pfb_force_download']]);
 	}
 
+	/** Issue #6359: the button posts its label. Only a press of View starts the log view and offers End View. */
+	#[DataProvider('logViewPosts')]
+	public function testOnlyAPressOfViewStartsTheLogView(array $post, bool $started): void
+	{
+		$source = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_update.php', '$pfb_view_start = ', "\n");
+		$this->assertSame($started, pfb_test_page_eval($source, ['pconfig' => $post])['pfb_view_start']);
+		$this->assertStringContainsString("\t\$pfb_view_start ? pfb_text('update.view.end') : pfb_text('update.view.start'),", self::page('pfblockerng_update.php'));
+	}
+
+	/** @return array<string, array{array<string, string>, bool}> */
+	public static function logViewPosts(): array
+	{
+		return ['no button' => [[], FALSE], 'View' => [['log_view' => 'View'], TRUE], 'End View' => [['log_view' => 'End View'], FALSE]];
+	}
+
 	/** @return array<string, array{array<string, string>, array<string, string>, list<mixed>}> */
 	public static function runs(): array
 	{

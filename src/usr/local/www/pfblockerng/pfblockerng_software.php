@@ -189,7 +189,7 @@ $section->addInput(new Form_StaticText(
 	htmlspecialchars((string) $disp_latest)
 ));
 $section->addInput(new Form_StaticText(
-	pfb_text('software.status.label'),
+	pfb_text('common.status'),
 	'<span id="pfb-sw-status">' . $disp_status . '</span>'
 ));
 $section->addInput(new Form_StaticText(
