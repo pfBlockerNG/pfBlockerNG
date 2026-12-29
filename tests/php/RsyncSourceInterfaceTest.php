@@ -137,14 +137,14 @@ SH;
 		return (string) @file_get_contents((string) $GLOBALS['pfb']['log']);
 	}
 
-	private function fetch(string $listUrl, string|false $sourceInterface): PfbDownloadResult
+	private function fetch(string $listUrl, string|false $sourceInterface, string $format = 'rsync'): PfbDownloadResult
 	{
 		return pfb_download(new PfbDownloadRequest(
 			listUrl: $listUrl,
 			downloadPath: "{$this->workdir}/feed",
 			flex: FALSE,
 			header: 'RsyncIface',
-			format: 'rsync',
+			format: $format,
 			logType: 1,
 			versionType: '',
 			timeout: 30,
@@ -536,5 +536,29 @@ SH;
 			$this->rsyncArgs(),
 			'the pin stays on the exceptions list, and it is the address the interface can use'
 		);
+	}
+
+	/** Issue #5324: a web download takes the address of a family that the interface has, here with a listener on the other one. */
+	public function test_a_web_feed_of_a_dual_stack_name_does_not_connect_to_the_family_the_interface_lacks(): void
+	{
+		$listener = stream_socket_server('tcp://127.0.0.1:0');
+		$this->assertIsResource($listener);
+		$port = (int) substr((string) strrchr((string) stream_socket_get_name($listener, FALSE), ':'), 1);
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode("127.0.0.1\n::1"));
+		$GLOBALS['pfb_test_resolve_map']['dual.feeds.example.'] = [
+			['type' => 'A', 'data' => '127.0.0.1'],
+			['type' => 'A', 'data' => self::FEED_V4],	// a name of only loopback addresses is read as a local file
+			['type' => 'AAAA', 'data' => '::1'],
+		];
+		$GLOBALS['pfb_test_find_interface_ip']   = ['lo' => ''];
+		$GLOBALS['pfb_test_find_interface_ipv6'] = ['lo' => '::1'];	// cURL binds to it, so it has to exist here
+
+		$this->assertFalse($this->fetch("http://dual.feeds.example:{$port}/list", 'lo', 'auto')->success);
+
+		$this->assertStringContainsString('will be downloaded via interface: lo', $this->logText(), 'the download was tried');
+		$waiting = [$listener];
+		$none    = NULL;
+		$this->assertSame(0, stream_select($waiting, $none, $none, 0), 'no connection to the IPv4 address');
+		fclose($listener);
 	}
 }

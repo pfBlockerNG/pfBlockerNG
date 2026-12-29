@@ -52,6 +52,7 @@ final class SanitizeIpaddrV6ReservedTest extends TestCase
 	public static function droppedProvider(): array
 	{
 		return [
+			'NAT64'                     => ['64:ff9b::1'],
 			'discard-only'              => ['100::1'],
 			'discard-only network'      => ['100::'],
 			'deprecated site-local'     => ['fec0::1'],

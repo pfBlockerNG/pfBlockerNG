@@ -108,6 +108,7 @@ final class CategoryEditSameHeaderTest extends TestCase
 		$this->assertStringContainsString("group '{$name}'", $errors[0]);
 		$this->assertStringContainsString('same files', $errors[0]);
 		$this->assertStringContainsString('more than one source', $errors[0]);
+		$this->assertStringContainsString('same URL and Format', $errors[0]);
 	}
 
 	public function testDnsblRefusesTheSameHeaderWithADifferentUrl(): void
@@ -257,6 +258,20 @@ final class CategoryEditSameHeaderTest extends TestCase
 		]), 'before: two rows with different Headers are saved');
 
 		$this->assertOneGroup($this->saveErrors([], 0, 'Ads', 'unbound', $rows), 'Trackers', 'Ads');
+	}
+
+	/** Issue #6283: one message for a Header, however many rows have it, and one for each Header. */
+	public function testEachSharedHeaderOfAGroupIsNamedOnce(): void
+	{
+		$three = [self::source('Trackers', 'https://a.example/1'), self::source('Trackers', 'https://a.example/2'), self::source('Trackers', 'https://a.example/3')];
+		$this->assertOneGroup($this->saveErrors([], 0, 'Ads', 'unbound', $three), 'Trackers', 'Ads');
+
+		$two  = [self::source('Banners', 'https://a.example/4'), self::source('Banners', 'https://a.example/5')];
+		$both = $this->saveErrors([], 0, 'Ads', 'unbound', [...$three, ...$two]);
+		$this->assertCount(2, $both, implode(' | ', $both));
+
+		$stored = [self::group('Ads', 'unbound', $three)];
+		$this->assertOneGroup($this->saveErrors($stored, 0, 'Ads', 'unbound', [...$three, ...$two]), 'Banners', 'Ads');
 	}
 
 	/** Issue #6283: an IPv4 group is refused the same way. */
