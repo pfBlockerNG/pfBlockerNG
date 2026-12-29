@@ -105,7 +105,6 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Private and Reserved Address Filter",
             # issue #3413: the global CIDR Limit (IPv4 and IPv6 selects) beside the toggle.
             "CIDR Limit",
-            "Save IP settings",
         ),
     ),
     # "DNS Redirect" is the ADR-36 section title added to this page (Phase 3).
@@ -749,6 +748,7 @@ def test_ip_page_has_the_filter_and_its_limits(webui: WebUI) -> None:
     """The IP page has the switch of its address filter, and the CIDR Limits (issue #6162)."""
     resp = webui.get(_IP_PAGE)
     assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
+    assert "Save IP settings" in resp.text, "the Save button has no text"
     for name in ("suppression", "suppression_cidr", "suppression_cidr_v6"):
         assert f'name="{name}"' in resp.text, f"{_IP_PAGE} has no control {name!r}"
 

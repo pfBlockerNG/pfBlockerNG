@@ -59,9 +59,9 @@ final class PageTabsTest extends TestCase
 		}
 		yield 'DNSBL groups' => ['category', ['DNS', 'DNSBL Groups'], [[self::TOP, 'DNS'], [self::DNS, 'DNSBL Groups']], ['gtype' => 'dnsbl'], FALSE];
 		foreach (['ipv4' => 'IPv4', 'ipv6' => 'IPv6'] as $gtype => $type) {
-			yield "{$type} group editor" => ['category_edit', ['IP', $type], [[self::TOP, 'IP'], [self::IP, $type]], ['gtype' => $gtype, 'type' => $type], FALSE];
+			yield "{$type} group editor" => ['category_edit', ['IP', $type], [[self::TOP, 'IP'], [self::IP, $type]], ['gtype' => $gtype], FALSE];
 		}
-		yield 'DNSBL group editor' => ['category_edit', ['DNS', 'DNSBL Groups'], [[self::TOP, 'DNS'], [self::DNS, 'DNSBL Groups']], ['gtype' => 'dnsbl', 'type' => 'DNSBL'], FALSE];
+		yield 'DNSBL group editor' => ['category_edit', ['DNS', 'DNSBL Groups'], [[self::TOP, 'DNS'], [self::DNS, 'DNSBL Groups']], ['gtype' => 'dnsbl'], FALSE];
 		yield 'DNS' => ['dns_general', ['DNS', 'General'], [[self::TOP, 'DNS'], [self::DNS, 'General']], [], TRUE];
 		yield 'DNS status' => ['dns_status', ['DNS', 'Status'], [[self::TOP, 'DNS'], [self::DNS, 'Status']], [], FALSE];
 		yield 'DNSBL' => ['dnsbl', ['DNS', 'DNSBL'], [[self::TOP, 'DNS'], [self::DNS, 'DNSBL']], [], FALSE];
@@ -107,6 +107,13 @@ final class PageTabsTest extends TestCase
 		}
 	}
 
+	public function testAUserWhoMayNotOpenTheWizardHasNoTabForIt(): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['/wizard.php?xml=pfblockerng_wizard.xml' => FALSE];
+		pfb_display_top_tabs('general', TRUE);
+		$this->assertSame(self::row(self::TOP, 'General'), $GLOBALS['pfb_test_top_tabs'][0][0]);
+	}
+
 	/** With a package of this project's repository, the Software tab stands before the Wizard tab, and its own page selects it. */
 	public function testTheSoftwareTabIsInTheTopRow(): void
 	{
@@ -144,7 +151,7 @@ final class PageTabsTest extends TestCase
 	{
 		$path = self::WWW . "/pfblockerng_{$page}.php";
 		$source = pfb_test_page_source($path);
-		$from = (int) (strpos($source, "\n\$type_label = ") ?: strpos($source, "\n\$pgtitle = "));
+		$from = (int) strpos($source, "\n\$pgtitle = ");
 		$this->assertGreaterThan(0, $from);
 		$this->assertSame(1, preg_match('/^.*\b(?:display_top_tabs|pfb_\w*display\w*_tabs)\([^\n]*/s', substr($source, $from), $head), "{$page} prints tabs");
 		$code = str_replace("include_once('head.inc');", '', $head[0]);
