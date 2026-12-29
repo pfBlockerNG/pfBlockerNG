@@ -1223,7 +1223,8 @@ def test_dns_redirect_uninstall_keep_on_removes_rules_retains_sections(
     Scenario: uninstall keep=on — live firewall objects torn down unconditionally;
     settings sections retained because pfb_keep=on.
 
-      Given pfb_keep is set to 'on' (retain settings + data on uninstall),
+      Given the package and DNSBL are both enabled (this test turns them on itself),
+        And pfb_keep is set to 'on' (retain settings + data on uninstall),
         And DNS redirect is enabled on the primary non-WAN interface (redirect toggle ON),
         And 2 pfB_DNS_Redirect_<iface>_* nat/rule entries are present (before-state),
         And a user nat/rule entry (no pfB marker) is present in config.xml (before-state),
@@ -1243,6 +1244,11 @@ def test_dns_redirect_uninstall_keep_on_removes_rules_retains_sections(
     iface = primary_iface
 
     try:
+        # GIVEN — establish $mode='enabled' (master ON + DNSBL ON + resolver up) so
+        # pfblockerng will create DNS-redirect NAT rules on reload (#484 coupling).
+        # This test turns both on itself: a filtered run does not inherit them (#6305).
+        h.set_package_enabled(vm, True)
+        h.set_dnsbl_enabled(vm, True)
         # GIVEN — set keep=on; enable redirect; seed user NAT; assert all before-states.
         h.set_pfb_keep(vm, True)
         _set_dns_redirect(vm, enabled=True, ifaces=[iface], exception="")
