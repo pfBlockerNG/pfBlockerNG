@@ -527,6 +527,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$disk = $GLOBALS['pfb_test_write_config_hook'];
 		$GLOBALS['pfb_test_write_config_hook'] = function (string $description) use ($disk): void {
 			$this->events[] = 'write_config';
+			$this->assertTrue(isset($GLOBALS['pfb_text_english']), 'a refusal would reach Core in English');
 			$disk($description);
 		};
 		$current = pfb_core_dns_settings();

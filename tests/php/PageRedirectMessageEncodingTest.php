@@ -36,7 +36,7 @@ final class PageRedirectMessageEncodingTest extends TestCase
 		$dir = dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng';
 		foreach (['pfblockerng_category.php' => 1, 'pfblockerng_ip.php' => 1,
 			'pfblockerng_safesearch.php' => 1] as $page => $count) {
-			$this->assertGreaterThanOrEqual($count, substr_count(php_strip_whitespace("{$dir}/{$page}"), 'savemsg=" . urlencode($savemsg)'), $page);
+			$this->assertGreaterThanOrEqual($count, substr_count(php_strip_whitespace("{$dir}/{$page}"), 'savemsg=" . urlencode('), $page);
 		}
 	}
 }

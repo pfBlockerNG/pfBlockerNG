@@ -32,9 +32,8 @@ final class GeneralCoreSafeModeUiTest extends TestCase
 	{
 		$source = self::source();
 		$read = strpos($source, '$pfb_safe_mode = pfb_core_safe_mode();');
-		$box = strpos($source, "print_info_box(sprintf(gettext('The pfBlockerNG service is in safe mode since %s: it stopped unexpectedly too often and now runs for DNS only (last exit: %s). "
-			. "pfB-DNS keeps filtering DNS. Updates, hooks, CrowdSec and HAProxy checks do not run until you reset safe mode.'), date('Y-m-d H:i:s', \$pfb_safe_mode['since']), "
-			. "htmlspecialchars(\$pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');");
+		$box = strpos($source, "print_info_box(pfb_text_html('general.safe_mode', array('since' => date('Y-m-d H:i:s', \$pfb_safe_mode['since']), 'reason' => \$pfb_safe_mode['last'])),\n\t\t"
+			. "'danger', 'core_safe_mode_reset', pfb_text_html('general.safe_mode.reset'), 'fa-solid fa-rotate', 'warning');");
 
 		$this->assertNotFalse($read, 'the page must read safe mode from pfb_core_safe_mode()');
 		$this->assertNotFalse($box, 'the page must show safe mode with its last exit (escaped) and a reset button');

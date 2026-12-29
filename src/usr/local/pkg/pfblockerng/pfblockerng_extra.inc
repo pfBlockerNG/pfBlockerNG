@@ -561,13 +561,12 @@ function pfb_form_subhdr(string $title, string $extraClass = ''): Form_Group
 /** Label and help rendered for the General-page editor toggle. */
 function pfb_editor_toggle_label(): string
 {
-	return 'Advanced Text Editor';
+	return pfb_text('editor.toggle.label');
 }
 
 function pfb_editor_toggle_help(): string
 {
-	return 'Adds line numbers, highlighting and undo to list and script fields; regex and hook fields also show syntax warnings. '
-		. 'Turn off for plain text boxes. Syntax warnings appear only in the editor; regex entries are still checked when saved, hook scripts are not.';
+	return pfb_text_html('editor.toggle.help');
 }
 
 /** Render one CodeMirror asset tag when the Advanced Text Editor is enabled. */

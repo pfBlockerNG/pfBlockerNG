@@ -51,15 +51,15 @@ final class GeneralAdvancedTimeoutUiTest extends TestCase
 	{
 		$source = self::source();
 
-		$advanced = strpos($source, "new Form_Section('Advanced Settings', 'general_advanced', COLLAPSIBLE|SEC_CLOSED)");
+		$advanced = strpos($source, "new Form_Section(pfb_text('general.section.advanced'), 'general_advanced', COLLAPSIBLE|SEC_CLOSED)");
 		$this->assertNotFalse($advanced,
 			'the General tab must carry a collapsible Advanced Settings section (the house shape, cf. ip_advanced)');
 
-		$field = strpos($source, "'pfb_reentry_timeout',\n\t'Database download timeout',\n\t'number',");
+		$field = strpos($source, "'pfb_reentry_timeout',\n\tpfb_text('general.reentry_timeout.label'),\n\t'number',");
 		$this->assertNotFalse($field, 'the "Database download timeout" number input must exist');
 		$this->assertGreaterThan($advanced, $field, 'the field must live inside the Advanced Settings section');
 
-		$support = strpos($source, "new Form_Section('Support')");
+		$support = strpos($source, "new Form_Section(pfb_text('general.section.support'))");
 		$this->assertNotFalse($support);
 		$this->assertLessThan($support, $advanced, 'Advanced Settings must sit before the trailing Support section');
 	}
@@ -92,7 +92,7 @@ final class GeneralAdvancedTimeoutUiTest extends TestCase
 			'the help must name the accepted range from the runtime window');
 		$this->assertStringContainsString('PFB_REENTRY_TIMEOUT_MAX', $help,
 			'the help must name the accepted range from the runtime window');
-		$this->assertStringContainsString('Default: <strong>\' . PFB_REENTRY_TIMEOUT', $help,
+		$this->assertStringContainsString("pfb_text_html('general.reentry_timeout.range', array('default' => (string) PFB_REENTRY_TIMEOUT,", $help,
 			'the help must name the 1800-second default from the runtime constant');
 	}
 }

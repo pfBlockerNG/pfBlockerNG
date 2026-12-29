@@ -1577,11 +1577,11 @@ function pfb_general_schedule_validate(array $post): array
 	$scalar_set = static function (string $key, array $allowed, string $label) use (&$errors, &$values, $post): void {
 		$value = $post[$key] ?? NULL;
 		if ($value === NULL) {
-			$errors[] = "{$label} is required.";
+			$errors[] = pfb_text('general.schedule.error.required', ['field' => $label]);
 			return;
 		}
 		if (!is_string($value) || !in_array($value, $allowed, TRUE)) {
-			$errors[] = "{$label} is invalid.";
+			$errors[] = pfb_text('general.schedule.error.invalid', ['field' => $label]);
 			return;
 		}
 		$values[$key] = $value;
@@ -1589,13 +1589,13 @@ function pfb_general_schedule_validate(array $post): array
 
 	$scheduled = $post['pfb_scheduled_feed_updates'] ?? '';
 	if (is_array($scheduled) || !in_array($scheduled, ['', 'on'], TRUE)) {
-		$errors[] = 'Scheduled Feed Updates is invalid.';
+		$errors[] = pfb_text('general.schedule.error.invalid', ['field' => pfb_text('general.schedule.label')]);
 	} else {
 		$values['pfb_scheduled_feed_updates'] = $scheduled;
 	}
-	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], 'Schedule weekday');
-	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), 'Schedule hour');
-	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], 'Schedule minute');
+	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], pfb_text('general.schedule.weekday'));
+	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), pfb_text('general.schedule.hour'));
+	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], pfb_text('general.schedule.minute'));
 
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
@@ -7233,8 +7233,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	} else {
 		// The General page's order (pfb_metrics_client_save()): off purges client identities before the configuration says so; on
 		// writes the configuration before Core grants
-		$error = pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
-		    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS);
+		$error = pfb_text_english(static fn(): ?string => pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
+		    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS));
 		if ($error !== NULL) {
 			pfb_dns_config_write_failed($written);	// a refused write leaves its change in this process's copy of the configuration: read it again
 			return pfb_core_settings_refusal('unavailable', $error);
@@ -7356,9 +7356,9 @@ function pfb_core_settings_validate(?callable $call = NULL, array $dns = []): ar
 	$text = static fn(mixed $value): string => is_scalar($value) ? (string) $value : '';
 	foreach ((array) ($error['fieldErrors'] ?? []) as $fault) {
 		$fault = (array) $fault;
-		$messages[] = 'DNS settings: ' . preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '');
+		$messages[] = pfb_text('dns.error.settings', ['reason' => preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '')]);
 	}
-	return $messages ?: ['DNS settings: ' . $text($error['message'] ?? '')];
+	return $messages ?: [pfb_text('dns.error.settings', ['reason' => $text($error['message'] ?? '')])];
 }
 
 
@@ -9935,7 +9935,7 @@ function pfb_reentry_timeout($raw): int {
 // 'on' is let through: the enabled box re-posts it with every General save, and refusing it would block them all.
 function pfb_metrics_export_allowed(?string $posted, bool $pkg_present, bool $stored_on): ?string {
 	if ($posted === 'on' && !$pkg_present && !$stored_on) {
-		return 'Metrics export requires the node_exporter package.';
+		return pfb_text('general.metrics.error.package');
 	}
 	return NULL;
 }
@@ -12343,10 +12343,10 @@ function pfb_metrics_lock(float $wait_s) {
 
 // Core's half of the client-IP setting (MetricsClientReconcile, issue #4449): on, every statistics database grants client
 // addresses (one that already grants keeps its epoch); off, each purges them and revokes. Each database commits on its own, so a
-// failed call may leave one reconciled. NULL once Core acknowledged it; otherwise why not. $busy_ms caps each database's wait, and
+// failed call may leave one reconciled. NULL once Core acknowledged it; otherwise why not, in the language of the UI. $busy_ms caps each database's wait, and
 // both waits bound the call: the settings adapter's path fits Core's write deadline (CoreSettingsAdapterDeadlineTest).
 function pfb_metrics_client_reconcile(bool $enabled, int $busy_ms = 5000): ?string {
-	return pfb_update_core_failure(pfb_core_call('MetricsClientReconcile', ['requestId' => bin2hex(random_bytes(16)), 'on' => $enabled,
+	return pfb_core_failure_text(pfb_core_call('MetricsClientReconcile', ['requestId' => bin2hex(random_bytes(16)), 'on' => $enabled,
 	    'waitMs' => $busy_ms], NULL, max(1, (int) ceil(2 * $busy_ms / 1000))));
 }
 
@@ -12365,7 +12365,7 @@ function pfb_metrics_client_apply(): void {
 		if (config_read_file(FALSE, pfb_config_own_copy()) !== TRUE || PfbConfig::read('gen/pfb_metrics_client_ip') !== PfbToggle::On) {
 			return;
 		}
-		$error = pfb_metrics_client_reconcile(TRUE);
+		$error = pfb_text_english(static fn(): ?string => pfb_metrics_client_reconcile(TRUE));
 		if ($error !== NULL) {
 			pfb_logger("\nClient IP metrics permission could not be applied: {$error}", 2);
 		}
@@ -12379,7 +12379,7 @@ function pfb_metrics_client_apply(): void {
 // report is unknown, so collection is not ruled out there. $busy_ms bounds each read.
 function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 	$on = $unknown = array();
-	foreach (array('GetDNSBLStats' => 'the DNSBL statistics', 'GetResolverStats' => 'the Resolver statistics') as $method => $name) {
+	foreach (array('GetDNSBLStats' => pfb_text('general.metrics_client.dnsbl'), 'GetResolverStats' => pfb_text('general.metrics_client.resolver')) as $method => $name) {
 		$answer = pfb_core_call($method, array(), NULL, max(1, (int) ceil($busy_ms / 1000)));
 		$epoch = pfb_update_core_failure($answer) === NULL ? ($answer['body']['clientEpoch'] ?? NULL) : NULL;
 		if (!is_string($epoch)) {
@@ -12390,10 +12390,10 @@ function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 	}
 	$unread = implode(', ', $unknown);
 	if (!$on) {
-		return $unknown ? "client-IP collection could not be ruled out in: {$unread} (policy unreadable)" : 'no metrics database permits client-IP collection';
+		return $unknown ? pfb_text('general.metrics_client.state.unknown', array('unread' => $unread)) : pfb_text('general.metrics_client.state.off');
 	}
-	$state = 'client-IP collection is permitted in: ' . implode(', ', $on);
-	return $unknown ? "{$state}; unknown (policy unreadable) in: {$unread}" : $state;
+	return $unknown ? pfb_text('general.metrics_client.state.partly', array('databases' => implode(', ', $on), 'unread' => $unread))
+		: pfb_text('general.metrics_client.state.on', array('databases' => implode(', ', $on)));
 }
 
 // Save-time privacy is serialized with publication and config persistence, not with DNS service availability. $persist writes
@@ -12402,39 +12402,40 @@ function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $dir = '/var/tmp/node_exporter', float $lock_wait_s = 10.0, int $busy_ms = 5000): ?string {
 	$previous = PfbConfig::read('gen/pfb_metrics_client_ip');
 	if ($previous === $desired) {
-		return $persist() ? NULL : 'pfSense refused the configuration write.';
+		return $persist() ? NULL : pfb_text('general.error.refused');
 	}
 	$lock = pfb_metrics_lock($lock_wait_s);
 	if ($lock === FALSE) {
-		return "Client IP metrics could not be changed: metrics publication stayed busy for {$lock_wait_s} s. " . ($previous === PfbToggle::On ? 'Client IP metrics are still enabled.' : 'Client IP metrics remain disabled.');
+		return pfb_text('general.metrics_client.error.busy', array('seconds' => (string) $lock_wait_s)) . ' '
+			. ($previous === PfbToggle::On ? pfb_text('general.metrics_client.still_on') : pfb_text('general.metrics_client.still_off'));
 	}
 	try {
 		if ($desired === PfbToggle::On) {
 			// config.xml says on before any database collects client IPs: a refused write leaves the databases as they were
 			if (!$persist()) {
-				return 'Client IP metrics could not be changed: pfSense refused the configuration write. Client IP metrics remain disabled; retry Save.';
+				return pfb_text('general.metrics_client.error.refused_on');
 			}
-			$error = pfb_metrics_client_reconcile(TRUE, $busy_ms);
-			if ($error !== NULL) {
-				pfb_logger("\nClient IP metrics are saved as enabled, but {$error}: " . pfb_metrics_client_collecting($busy_ms) . '; the next Update applies the rest.', 2);
-			}
+			pfb_text_english(static function () use ($busy_ms): void {
+				$error = pfb_metrics_client_reconcile(TRUE, $busy_ms);
+				if ($error !== NULL) {
+					pfb_logger("\nClient IP metrics are saved as enabled, but {$error}: " . pfb_metrics_client_collecting($busy_ms) . '; the next Update applies the rest.', 2);
+				}
+			});
 			return NULL;
 		}
 		// Off purges before config.xml says so: client identities never outlive the request to drop them. A failed purge may have
 		// reconciled a database already, or Core may finish it after this stopped waiting (a mutating call runs to its end)
 		$error = pfb_metrics_client_reconcile(FALSE, $busy_ms);
 		if ($error !== NULL) {
-			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled in the configuration, but pfBlockerNG '
-			    . 'may already have dropped client addresses from its statistics; retry Save.';
+			return pfb_text('general.metrics_client.error.core', array('reason' => $error));
 		}
 		if (!is_link($dir)) {
 			unlink_if_exists("{$dir}/pfblockerng.prom");
 		}
 		if (!$persist()) {
 			$undo = pfb_metrics_client_reconcile(TRUE, $busy_ms);
-			return 'Client IP metrics could not be changed: pfSense refused the configuration write. '
-			    . ($undo === NULL ? 'Client IP metrics are still enabled; retry Save.'
-			        : "Turning client IP collection back on failed too ({$undo}), so " . pfb_metrics_client_collecting($busy_ms) . ' until the next Update applies the stored setting; retry Save.');
+			return $undo === NULL ? pfb_text('general.metrics_client.error.refused_off')
+				: pfb_text('general.metrics_client.error.undo', array('reason' => $undo, 'state' => pfb_metrics_client_collecting($busy_ms)));
 		}
 		return NULL;
 	} finally {
