@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // statusConfig is a gateway config with DoT served on a good certificate.
@@ -15,7 +17,7 @@ func statusConfig(t *testing.T) (config, *capture) {
 	t.Helper()
 	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
-	cfg.dotListen, cfg.dotPort, cfg.binder = cfg.listen, freePort(t), cfgBinder{pem: path}
+	cfg.dotListen, cfg.dotPort, cfg.binder = cfg.listen, freeport.Get(t), cfgBinder{pem: path}
 	return cfg, logs
 }
 

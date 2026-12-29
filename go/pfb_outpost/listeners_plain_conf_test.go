@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -86,7 +87,7 @@ func TestAConfigThatCannotBeReadIsNotTakenForOneWithoutTheClause(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+			p := &fakePlatform{mode: "unbound", port: freeport.Get(t), keep: true}
 			l := newTestListeners(t, p)
 			var log strings.Builder
 			l.logf = func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
@@ -124,7 +125,7 @@ func TestAConfigThatCannotBeReadIsNotTakenForOneWithoutTheClause(t *testing.T) {
 
 // An error of the open or the read itself may pass with the file unchanged, so that one config is judged again; a socket gives one.
 func TestAConfigWhoseReadFailsIsJudgedAgain(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), keep: true}
 	l := newTestListeners(t, p)
 	var log strings.Builder
 	l.logf = func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }

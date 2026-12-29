@@ -13,27 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
-
-// freePort is a port nothing listens on, TCP or UDP, on 127.0.0.1.
-func freePort(t *testing.T) int {
-	t.Helper()
-	for range 20 {
-		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := ln.Addr().(*net.TCPAddr).Port
-		_ = ln.Close()
-		if c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}); err == nil {
-			_ = c.Close()
-			return port
-		}
-	}
-	t.Fatal("no free port")
-	return 0
-}
 
 // fakePlatform is the settings job as the Outpost runs it: its listeners op answers with what the test sets, and each unbound
 // op is recorded with whether port, the plain DNS port, was bound at that moment.
@@ -148,7 +130,7 @@ func askHeld(t *testing.T, l *listeners, name string) []string {
 // asks for the set before its gateway is up, then it gets none; when it says it serves, then the Outpost binds them; when it says
 // it no longer serves, then they are closed.
 func TestTheOutpostBindsDNSListenersOnlyWhileCoreServes(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), dot: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), dot: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	plain, dot := fmt.Sprintf("127.0.0.1:%d", p.port), fmt.Sprintf("127.0.0.1:%d", p.dot)
 
@@ -173,7 +155,7 @@ func TestTheOutpostBindsDNSListenersOnlyWhileCoreServes(t *testing.T) {
 
 // A reconcile with nothing changed keeps every socket: a client that connected before it is accepted on the socket handed after it.
 func TestAnUnchangedReconcileKeepsTheSameSockets(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	askHeld(t, l, link.ListenersUp)
 	client, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", p.port))
@@ -205,7 +187,7 @@ func TestAnUnchangedReconcileKeepsTheSameSockets(t *testing.T) {
 func TestStandaloneBindsBeforeItStopsUnboundAndGivesItBackAfterItCloses(t *testing.T) {
 	for _, end := range []string{"down", "core exit", "outpost stop"} {
 		t.Run(end, func(t *testing.T) {
-			p := &fakePlatform{mode: "standalone", port: freePort(t)}
+			p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
 			if got := askHeld(t, l, link.Listeners); len(got) != 0 || len(p.unbound) != 0 {
 				t.Fatalf("before Core serves: sockets %v, Unbound %v; want none and Unbound untouched", got, p.unbound)
@@ -235,7 +217,7 @@ func TestStandaloneBindsBeforeItStopsUnboundAndGivesItBackAfterItCloses(t *testi
 func TestUnboundModeBindsBeforeItMovesTheResolverAndGivesItBackAfterItCloses(t *testing.T) {
 	for _, end := range []string{"down", "core exit", "outpost stop"} {
 		t.Run(end, func(t *testing.T) {
-			p := &fakePlatform{mode: "unbound", port: freePort(t)}
+			p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
 			if got := askHeld(t, l, link.Listeners); len(got) != 0 || len(p.unboundCalls()) != 0 {
 				t.Fatalf("before Core serves: sockets %v, Unbound %v; want none and Unbound untouched", got, p.unboundCalls())
@@ -264,8 +246,8 @@ func TestUnboundModeBindsBeforeItMovesTheResolverAndGivesItBackAfterItCloses(t *
 // Scenario (#4303): a Resolver that cannot be moved (an admin's port: line in its Custom Options) keeps its port. The Outpost binds
 // no DNS listener, refuses each with the reason, and gives Unbound back as config.xml has it; the SPOA listener is not affected.
 func TestAResolverThatCannotBeMovedKeepsItsPort(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the Custom Options hold a port: line"}
-	p.spoa = fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), noMove: "the Custom Options hold a port: line"}
+	p.spoa = fmt.Sprintf("127.0.0.1:%d", freeport.Get(t))
 	l := newTestListeners(t, p)
 	b, files, _ := l.ask(link.ListenersUp)
 	got := held(t, b, files)
@@ -287,7 +269,7 @@ func TestAResolverThatCannotBeMovedKeepsItsPort(t *testing.T) {
 // Scenario (#4672): Core asks again while the Resolver cannot be moved. Plain DNS bound beside an Unbound that keeps the port takes
 // queries nobody answers, so after a refusal the port is bound only once a move succeeds.
 func TestARetryAfterARefusedMoveTakesNoQueryFromUnbound(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the Custom Options hold a port: line"}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), noMove: "the Custom Options hold a port: line"}
 	l := newTestListeners(t, p)
 	for range 2 {
 		b, files, _ := l.ask(link.ListenersUp)
@@ -309,7 +291,7 @@ func TestARetryAfterARefusedMoveTakesNoQueryFromUnbound(t *testing.T) {
 
 // A burst of requests costs at most two reconciles: the one running, and one shared by every request that came meanwhile.
 func TestABurstOfReconcilesCollapsesIntoTwoRuns(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), gate: make(chan struct{}), entered: make(chan struct{}, 2)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), gate: make(chan struct{}), entered: make(chan struct{}, 2)}
 	l := newTestListeners(t, p)
 	first := l.join()
 	<-p.entered // the first run is reading its inputs
@@ -329,7 +311,7 @@ func TestABurstOfReconcilesCollapsesIntoTwoRuns(t *testing.T) {
 
 // A listener that cannot be bound is refused under the key pfB-DNS's status uses, with the system's reason; the rest are bound.
 func TestAListenerThatCannotBeBoundIsRefusedWithItsReason(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), dot: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), dot: freeport.Get(t)}
 	taken, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: p.port})
 	if err != nil {
 		t.Fatal(err)
@@ -350,14 +332,14 @@ func TestAListenerThatCannotBeBoundIsRefusedWithItsReason(t *testing.T) {
 // Scenario: the SPOA listener follows its setting with no Core restart. Given SPOA on a TCP address, when the address moves to
 // another, then the old socket is closed and the new one is bound; when SPOA is turned off, it goes too.
 func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
-	tcp := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
+	tcp := fmt.Sprintf("127.0.0.1:%d", freeport.Get(t))
 	p.spoa = tcp
 	l := newTestListeners(t, p)
 	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + tcp}) {
 		t.Fatalf("SPOA on %s: %v, want its socket alone", tcp, got)
 	}
-	moved := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	moved := fmt.Sprintf("127.0.0.1:%d", freeport.Get(t))
 	p.mu.Lock()
 	p.spoa = moved
 	p.mu.Unlock()
@@ -379,9 +361,9 @@ func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 // Scenario (#4804): the SPOA port saved again with leading zeros is the address already held. Given Core serves on its copy of the
 // socket, then the Outpost keeps the socket and hands it over again under the same address, and refuses nothing.
 func TestTheSPOAPortWithLeadingZerosIsTheSameAddress(t *testing.T) {
-	port := freePort(t)
+	port := freeport.Get(t)
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: addr}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), spoa: addr}
 	l := newTestListeners(t, p)
 	b, files, _ := l.ask(link.Listeners)
 	defer func() { // Core's copy, open while the Outpost is asked again
@@ -420,7 +402,7 @@ func TestTheOutpostRefusesAUnixSPOAAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{foreign, filepath.Join(dir, "spoa.sock")} {
-		p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: "unix:" + path}
+		p := &fakePlatform{mode: "unbound", port: freeport.Get(t), spoa: "unix:" + path}
 		l := newTestListeners(t, p)
 		b, files, _ := l.ask(link.Listeners)
 		if got := held(t, b, files); len(got) != 0 {
@@ -440,7 +422,7 @@ func TestTheOutpostRefusesAUnixSPOAAddress(t *testing.T) {
 
 // Settings that cannot be read change nothing: the sockets held stay, and the answer says why.
 func TestUnreadableSettingsKeepTheListenersHeld(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	before := askHeld(t, l, link.ListenersUp)
 	p.mu.Lock()
@@ -458,7 +440,7 @@ func TestAListenerRequestWithDataIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	go serveJobs(mine, t.TempDir(), localFeeds{}, newTestListeners(t, p), nil, t.Logf)
 	c, err := net.FileConn(theirs)
 	_ = theirs.Close()

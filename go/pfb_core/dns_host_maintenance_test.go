@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // Issue #4599 (owner, 2026-12-11): the PHP tick's PlatformChanged is Core's own wake of pfB-DNS on its quarter-hour
@@ -31,7 +33,7 @@ func TestTheQuarterHourMaintenanceHasPfbDNSReadThePlatformAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil) // staged for the maintenance job to publish
 	if err := os.Rename(facts, facts+".next"); err != nil {
 		t.Fatal(err)
@@ -97,7 +99,7 @@ func TestARevisionReadWithNoWakeStillReconfiguresPfbDNS(t *testing.T) {
 	maint := maintenanceTestProgram(t, program, "touch '"+ran+"'")
 	h := startDNSCore(t, dir, nil, "--update-cmd", f.path, "--maintenance-cmd", maint)
 	waitFor(t, func() bool { return q.armed.Load() == 1 })
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	want := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
 	up, _ := plainUpstream(t) // Standalone forwards to the system's DNS servers
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{"system": map[string]any{"servers": []any{map[string]any{"address": up}}}})

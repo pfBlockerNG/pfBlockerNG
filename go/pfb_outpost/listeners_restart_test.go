@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -16,7 +17,7 @@ import (
 func TestANewOutpostGivesBackTheUnboundItsPredecessorTook(t *testing.T) {
 	for mode, took := range map[string]string{"standalone": "stop:bound", "unbound": "move:bound"} {
 		t.Run(mode, func(t *testing.T) {
-			p := &fakePlatform{mode: mode, port: freePort(t)}
+			p := &fakePlatform{mode: mode, port: freeport.Get(t)}
 			pkg, run := t.TempDir(), t.TempDir()
 			open := func() *listeners {
 				l := newListeners(pkg, run, "", t.Logf)

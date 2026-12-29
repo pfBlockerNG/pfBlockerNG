@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
@@ -247,12 +248,7 @@ func TestATop1MListWithoutRoomKeepsTheList(t *testing.T) {
 // A self-hosted source's transfer error names the URL as the row has it, its query too: a key typed into a Blacklist URL
 // is no known secret (#5492).
 func TestATransferRefusalNamesTheURLAsConfigured(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-	ln.Close() // nothing listens: the transfer fails with the client's error
+	port := strconv.Itoa(freeport.Get(t)) // nothing listens: the transfer fails with the client's error
 	f := &feedfetch.Fetcher{RetryDelay: 1}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil

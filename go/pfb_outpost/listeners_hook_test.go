@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -44,7 +45,7 @@ func TestAnUnboundConfPfSenseRegeneratedWithoutTheClauseIsTakenAsideAgain(t *tes
 		{"the clause's first line pasted", "unbound", "move:bound", "move:bound", pastedConf},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := &fakePlatform{mode: c.mode, port: freePort(t), keep: true}
+			p := &fakePlatform{mode: c.mode, port: freeport.Get(t), keep: true}
 			l := newTestListeners(t, p)
 			write := confOf(t, l, movedConf)
 			want := []string{c.up}
@@ -73,7 +74,7 @@ func TestAnUnboundConfPfSenseRegeneratedWithoutTheClauseIsTakenAsideAgain(t *tes
 // Scenario: Unbound was given back (pfB-DNS off, or a Resolver the move refuses): pfSense regenerates it as config.xml has it, and the
 // Outpost leaves it alone.
 func TestAnUnboundGivenBackIsNotTakenAsideAgain(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	write := confOf(t, l, movedConf)
 	askHeld(t, l, link.ListenersUp)
@@ -98,7 +99,7 @@ func TestANewOutpostGivesBackAnUnboundTheHookMovedAtBoot(t *testing.T) {
 		{"on its port", unmovedConf, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p := &fakePlatform{mode: "unbound", port: freePort(t)}
+			p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
 			confOf(t, l, c.conf)
 
@@ -114,7 +115,7 @@ func TestANewOutpostGivesBackAnUnboundTheHookMovedAtBoot(t *testing.T) {
 // Scenario (#4672): the settings job fails once while pfSense's regeneration has Unbound on its port. The same unbound.conf is asked about
 // again, as no other regeneration may come.
 func TestAFailedRetakeIsAskedAgain(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), keep: true}
 	l := newTestListeners(t, p)
 	write := confOf(t, l, movedConf)
 	askHeld(t, l, link.ListenersUp)
@@ -135,7 +136,7 @@ func TestAFailedRetakeIsAskedAgain(t *testing.T) {
 // Scenario (#4672): the move was refused, so Unbound was given back; the admin corrects the Resolver, which the hook then moves, and turns
 // pfB-DNS off before Core asked again. The Outpost sees in unbound.conf that Unbound is aside and gives it back.
 func TestAnUnboundTheHookMovedAfterARefusalIsGivenBack(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the Custom Options hold a port: line"}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), noMove: "the Custom Options hold a port: line"}
 	l := newTestListeners(t, p)
 	write := confOf(t, l, unmovedConf)
 	askHeld(t, l, link.ListenersUp)
@@ -150,7 +151,7 @@ func TestAnUnboundTheHookMovedAfterARefusalIsGivenBack(t *testing.T) {
 
 // Scenario (#4986): a job is judged for safe mode while Unbound is being moved, which can take half a minute: it does not wait for it.
 func TestAJobIsNotHeldUpByAnUnboundMove(t *testing.T) {
-	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t)})
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t)})
 	l.mu.Lock() // as run() holds it over the settings job
 	defer l.mu.Unlock()
 	done := make(chan bool, 1)
@@ -168,7 +169,7 @@ func TestAJobIsNotHeldUpByAnUnboundMove(t *testing.T) {
 // Scenario (#4672): pfB-DNS is turned off and the settings job fails once while Unbound is still moved. Nothing answers port 53 then, and
 // no regeneration may come, so the start is asked again by itself.
 func TestAFailedGiveBackIsAskedAgain(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	confOf(t, l, movedConf)
 	askHeld(t, l, link.ListenersUp)
@@ -187,7 +188,7 @@ func TestAFailedGiveBackIsAskedAgain(t *testing.T) {
 // Scenario (#4672): a start fails as Core exits, and the next Core serves before the retry is due: that takeover settles it, and nothing is
 // asked again.
 func TestATakeoverSettlesAFailedStart(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), keep: true}
 	l := newTestListeners(t, p)
 	confOf(t, l, movedConf)
 	askHeld(t, l, link.ListenersUp)
@@ -207,7 +208,7 @@ func TestATakeoverSettlesAFailedStart(t *testing.T) {
 // Scenario (#4672): the hook cannot be named while pfSense does not take the configuration write, so the move and the return are both refused, and
 // Unbound answers meanwhile. The Outpost asks for the move again by itself, and serves.
 func TestAMoveRefusedForTheMomentIsAskedAgain(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the hook is not named yet", noStart: 1}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), noMove: "the hook is not named yet", noStart: 1}
 	l := newTestListeners(t, p)
 	confOf(t, l, unmovedConf)
 	askHeld(t, l, link.ListenersUp)

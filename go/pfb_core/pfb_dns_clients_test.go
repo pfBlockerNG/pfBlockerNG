@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
@@ -153,7 +154,7 @@ func newClientsRigOf(t *testing.T, a platform.Aliases, s platform.Schedules, own
 	t.Helper()
 	r := &clientsRig{t: t, state: scratchDir(t)}
 	storeOwnSettings(t, r.state, 1, own)
-	r.port = freeDNSPort(t)
+	r.port = freeport.Get(t)
 	storeOwnPlatform(t, r.state, r.port, "127.0.0.1:53")
 	r.document(a, s)
 	var err error

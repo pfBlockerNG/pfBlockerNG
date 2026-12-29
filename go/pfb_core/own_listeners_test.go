@@ -25,6 +25,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -72,11 +73,9 @@ func storeOwnPlatform(t *testing.T, state string, port int, upstream string) {
 // distinctPorts are n loopback ports, each free for UDP and TCP now and none twice.
 func distinctPorts(t *testing.T, n int) []int {
 	t.Helper()
-	var ports []int
-	for len(ports) < n {
-		if p := freeDNSPort(t); !slices.Contains(ports, p) {
-			ports = append(ports, p)
-		}
+	ports := make([]int, n)
+	for i := range ports {
+		ports[i] = freeport.Get(t)
 	}
 	return ports
 }
@@ -85,7 +84,7 @@ func distinctPorts(t *testing.T, n int) []int {
 func startOwnCore(t *testing.T, pfbdns map[string]any, extra ...string) (*dnsHost, string) {
 	t.Helper()
 	upstream := fakeResolver(t)
-	return startOwnCoreOn(t, upstream, freeDNSPort(t), pfbdns, extra...), upstream
+	return startOwnCoreOn(t, upstream, freeport.Get(t), pfbdns, extra...), upstream
 }
 
 // startOwnCoreOn is startOwnCore with plain DNS on port and Unbound's fake backend at upstream.
@@ -177,7 +176,7 @@ func TestOnlyAChangeThatMovesAListenerRestartsPfbDNSOnCoresOwnSockets(t *testing
 	}
 
 	old := h.addr
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	storeOwnPlatform(t, h.state, port, upstream)
 	h.reconfigure()
 	if h.addr = lastListener(t, h.runningCore); h.addr != loopbackAddr(port) || !h.forwarded("free.example") {
@@ -225,7 +224,7 @@ func TestWithoutAPlatformDocumentPfbDNSWaitsForOne(t *testing.T) {
 	}
 
 	upstream := fakeResolver(t)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	storeOwnPlatform(t, state, port, upstream)
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	waitFor(t, h.ready)
@@ -265,7 +264,7 @@ func TestAListenerCoreCannotBindIsListedWithItsReasonWhileTheRestServe(t *testin
 // answers: the two never share the socket address.
 func TestDoQOnThePlainDNSPortIsRefusedAndPlainDNSAnswers(t *testing.T) {
 	upstream := fakeResolver(t)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	h := startOwnCoreOn(t, upstream, port, map[string]any{"doq": true, "doqPort": strconv.Itoa(port), "doqInterfaces": "lo0",
 		"dnsName": "dns.example"})
 	if state, reason := h.listener("doq", loopbackAddr(port)); state != "refused" || !strings.Contains(reason, "address already in use") {

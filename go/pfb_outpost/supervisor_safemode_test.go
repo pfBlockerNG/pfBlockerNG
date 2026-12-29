@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -75,7 +76,7 @@ func dnsOnlyStarts(dir string) []string {
 func TestSafeModeRunsCoreForDNSOnlyAndStartsItAgainHoweverOftenItExits(t *testing.T) {
 	shortRestarts(t)
 	dir := t.TempDir()
-	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t)})
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t)})
 	runSupervisor(t, &supervisor{core: crashingCore(t, dir, 0), args: []string{"--state-dir", "x"}, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: l})
 
 	waitFor(t, func() bool { return len(dnsOnlyStarts(dir)) == 1 })
@@ -91,7 +92,7 @@ func TestADNSOnlyCoreThatKeepsExitingIsStartedAgainAndTheNoticeSaysSo(t *testing
 	shortRestarts(t)
 	enforcing(t)
 	dir := t.TempDir()
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	core := filepath.Join(dir, "core.sh")
 	if err := os.WriteFile(core, []byte("#!/bin/sh\ncase \" $* \" in *' --dns-only '*) echo x >> "+dir+"/dnsonly; exit 4;; esac\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func TestEnforceIsSuspendedOnceCoreCannotKeepRunning(t *testing.T) {
 	shortRestarts(t)
 	dir := t.TempDir()
 	anchors := enforcing(t)
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	crashFile := filepath.Join(dir, "crashes")
 	stop := runSupervisor(t, &supervisor{core: crashingCore(t, dir, 0), pidfile: filepath.Join(dir, "core.pid"), crashFile: crashFile, logf: t.Logf, listeners: newTestListeners(t, p)})
 	waitFor(t, func() bool { return len(dnsOnlyStarts(dir)) == 1 && len(p.noticesFiled()) == 1 })
@@ -175,7 +176,7 @@ func TestTheSuspensionOfEnforceIsTriedAgain(t *testing.T) {
 		return false
 	}
 	anchors.fail = refuse
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 	core := filepath.Join(dir, "core.sh")
 	if err := os.WriteFile(core, []byte("#!/bin/sh\nexit 4\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -225,7 +226,7 @@ func TestSafeModeServesOnlyTheJobsDNSNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer core.Close()
-	p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: fmt.Sprintf("127.0.0.1:%d", freePort(t))}
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), spoa: fmt.Sprintf("127.0.0.1:%d", freeport.Get(t))}
 	l := newTestListeners(t, p)
 	go serveJobs(mine, dir, localFeeds{}, l, nil, t.Logf)
 	if got := askHeld(t, l, link.Listeners); len(got) != 1 || !strings.HasPrefix(got[0], "spoa ") {

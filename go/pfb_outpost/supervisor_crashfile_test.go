@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // Scenario (#4451): Core keeps exiting. Given an Outpost whose Core exited twice and runs a third time, when daemon(8) restarts
@@ -16,7 +18,7 @@ func TestACoreThatKeepsExitingEndsInSafeModeThroughAnOutpostRestartUntilReset(t 
 	dir := t.TempDir()
 	crashes := filepath.Join(dir, "crashes")
 	core := crashingCore(t, dir, 3)
-	p := &fakePlatform{mode: "standalone", port: freePort(t)}
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 
 	outpost := func() func() { // each a process of its own: nothing but the crash file outlives it
 		return runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: newTestListeners(t, p), crashFile: crashes})

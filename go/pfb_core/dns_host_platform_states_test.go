@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 )
 
@@ -37,7 +38,7 @@ func TestPfbDNSServesNothingUntilTheFirstGoodDocument(t *testing.T) {
 		t.Fatalf("pfB-DNS took over without a good platform document: ready %t", h.ready())
 	}
 
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
 	if err := os.Remove(filepath.Join(h.adapter.dir, "facts.fail")); err != nil {
 		t.Fatal(err)
@@ -78,7 +79,7 @@ func TestAFailedSectionKeepsItsLastGoodData(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	h := startDNSCore(t, dir, nil)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}}})
 	h.reconfigure()
@@ -127,7 +128,7 @@ func TestAFailingDHCPServerNeverHoldsDNSBack(t *testing.T) {
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, nil, nil)), dir: dir}
 	k := &fakeKea{}
 	k.set(`[]`, true)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"kea": map[string]any{"socket4": keaSocket(t, filepath.Join(dir, "kea4.sock"), k)}})
 	o := &fakeOutpost{t: t, adapter: h.adapter}

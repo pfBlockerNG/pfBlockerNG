@@ -8,17 +8,9 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
-)
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
-}
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
+)
 
 // inUse is what ListenUDP reports when another socket holds the UDP port.
 func inUse() error {
@@ -60,7 +52,7 @@ func TestAPortThatWasAskedForIsNotPickedAgain(t *testing.T) {
 		port int
 		err  error
 	}{
-		"fixed port in use":          {freePort(t), inUse()},
+		"fixed port in use":          {freeport.Get(t), inUse()},
 		"port 0, another bind error": {0, listenError("127.0.0.1:1", &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EACCES)})},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -68,7 +60,7 @@ func TestAPortThatWasAskedForIsNotPickedAgain(t *testing.T) {
 			var tcp *net.TCPListener
 			var udp *net.UDPConn
 			var err error
-			for port, tries := c.port, 0; ; port, tries = freePort(t), tries+1 {
+			for port, tries := c.port, 0; ; port, tries = freeport.Get(t), tries+1 {
 				calls = 0
 				tcp, udp, err = listenPlainWith("127.0.0.1", port, failingUDP(100, c.err, &calls))
 				// a fixed port another process took before its real TCP bind is no case of this test: another port is
@@ -179,7 +171,7 @@ func TestPlainDNSBindsASpecificAddressBesideAWildcardHolder(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		t.Skip("Linux: ListenUDP sets no SO_REUSEADDR there, where it would share an address already in use (#4740)")
 	}
-	port := freePort(t)
+	port := freeport.Get(t)
 	defer reusingUDP(t, "0.0.0.0", port).Close()
 	udp, err := ListenUDP("127.0.0.1", port)
 	if err != nil {

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -300,16 +301,6 @@ func (p *gatewayProcess) exit() int {
 	}
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
 func listenAddr(t *testing.T, line string) netip.AddrPort {
 	t.Helper()
 	ap, err := netip.ParseAddrPort(strings.TrimPrefix(line, "listening udp+tcp "))
@@ -491,7 +482,7 @@ func TestStartupReportsEachListenerThenTheUpstreamOnlyAfterReady(t *testing.T) {
 func TestADeciderThatCannotBootFailsTheStartAndFreesThePort(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	cfg.open = func(decider.Options) (frontend, error) { return nil, errors.New("no pfb_unbound.ini") }
-	cfg.port = freePort(t)
+	cfg.port = freeport.Get(t)
 	srv, err := startBound(cfg, logs.logf)
 	if err == nil || err.Error() != "decider: no pfb_unbound.ini" {
 		t.Fatalf("start: got srv=%v err=%v, want the boot error", srv, err)

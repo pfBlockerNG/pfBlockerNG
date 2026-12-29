@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // reconfigure sends SettingsChanged and waits until the gateway reports the reconfigure generation it named applied: the gateway
@@ -23,7 +25,7 @@ func TestTheStatusReportsTheGenerationSettingsChangedNamedOnlyOnceItsListenersSe
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	h := startDNSCore(t, dir, nil)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
 
 	generation := h.reconfigure()

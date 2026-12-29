@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -122,7 +123,7 @@ func (r *generationRig) resolved() {
 // moved has pfB-DNS restart on another port, and returns the address.
 func (r *generationRig) moved() string {
 	r.t.Helper()
-	port := freeDNSPort(r.t)
+	port := freeport.Get(r.t)
 	storeOwnPlatform(r.t, r.state, port, fakeResolver(r.t))
 	r.dns.platformChanged()
 	return loopbackAddr(port)

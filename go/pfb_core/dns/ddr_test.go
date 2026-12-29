@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // issue #3583: with --ddr the gateway answers resolver.arpa. (RFC 9462) itself. Every expected record below is written
@@ -995,7 +997,7 @@ func TestDDRStartAnswersFromTheBoundListenersIncludingPortsPickedByTheKernel(t *
 	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
 	cfg.binder = cfgBinder{pem: path}
-	cfg.dotListen, cfg.dotPort = cfg.listen, freePort(t)
+	cfg.dotListen, cfg.dotPort = cfg.listen, freeport.Get(t)
 	cfg.dohListen, cfg.dohPort = cfg.listen, 0
 	cfg.doqListen, cfg.doqPort = cfg.listen, 0
 	cfg.dnsName, cfg.ddr = ddrTarget, true
@@ -1042,7 +1044,7 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 			cfg, logs := lifecycleConfig(t)
 			path, _ := goodPEM(t)
 			cfg.listen, cfg.binder, cfg.dnsName, cfg.ddr = []string{"0.0.0.0"}, cfgBinder{pem: path}, ddrTarget, true
-			cfg.dotListen, cfg.dotPort = []string{c.tlsListen}, freePort(t)
+			cfg.dotListen, cfg.dotPort = []string{c.tlsListen}, freeport.Get(t)
 			if c.tlsListen == "0.0.0.0" {
 				cfg.dohListen, cfg.dohPort = cfg.dotListen, 0
 				cfg.doqListen, cfg.doqPort = cfg.dotListen, 0

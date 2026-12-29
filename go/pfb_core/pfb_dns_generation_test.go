@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -88,7 +89,7 @@ func newGenerationRig(t *testing.T, schema settings.Schema) *generationRig {
 	state := filepath.Join(dir, "state")
 	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
 	storeOwnSettings(t, state, 1, nil)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	storeOwnPlatform(t, state, port, fakeResolver(t))
 	store, err := settings.Open(state, schema)
 	if err != nil {
@@ -201,7 +202,7 @@ func TestTheGenerationOfSettingsTheDeciderRefusesIsNotReported(t *testing.T) {
 	r := newGenerationRig(t, schema)
 	refused, read := r.noticed(map[string]map[string]json.RawMessage{"policy/dnsbl": {"regexList": json.RawMessage(`[{"pattern": "a\nb"}]`)}})
 	<-read.reached
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	storeOwnPlatform(t, r.state, port, fakeResolver(t))
 	close(read.proceed)
 
@@ -239,7 +240,7 @@ func TestTheGenerationOfANoticeBeforeTheFirstPlatformDocumentIsReportedOncePfbDN
 		t.Fatalf("without a platform document: generation %d, outcome %+v; want nothing applied and nothing served", st.Generation, st.Outcome)
 	}
 
-	storeOwnPlatform(t, state, freeDNSPort(t), fakeResolver(t))
+	storeOwnPlatform(t, state, freeport.Get(t), fakeResolver(t))
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	waitFor(t, h.ready)
 	if got := h.dnsStatus().Generation; got < generation {

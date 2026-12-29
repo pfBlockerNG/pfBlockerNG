@@ -432,7 +432,8 @@ jobs:
         run: $CI_RUN docker pull "$PFB_UNBOUND_IMAGE"
 
       - name: Go gate (gofmt, vet, race incl. Docker oracle, FreeBSD builds)
-        # Same chain as scripts/agent/run-gates.sh's go/** line. The canary leads this run: block and must fail
+        # Same chain as scripts/agent/run-gates.sh's go/** line, without its private-net.sh: the runner is this job's own.
+        # The canary leads this run: block and must fail
         # both fixtures first (testing.md red canary). `gofmt -l` exits 0 even when it lists files, so the gate
         # tests its output; no pipe, because a pipe hides go test's exit status. The reachable-vulnerability scan is
         # the Go vulnerability scan workflow, not this file: it runs nightly and on pull requests that touch go/.

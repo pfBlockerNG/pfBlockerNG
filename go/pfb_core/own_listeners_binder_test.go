@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // Scenario (#4740): given sockets handed once, when the gateway asks again, then it is handed the very same sockets: a client that
@@ -113,7 +114,7 @@ func TestOwnListenersGoOnAfterARefusalAndCloseWhatThePlanDrops(t *testing.T) {
 // it serves on and asks again; and the copy made before it is closed.
 func TestASocketThatCannotBeCopiedIsAnErrorNotARefusal(t *testing.T) {
 	ctx := context.Background()
-	addr := loopbackAddr(freeDNSPort(t))
+	addr := loopbackAddr(freeport.Get(t))
 	_, p, _ := net.SplitHostPort(addr)
 	port, _ := strconv.Atoi(p)
 	o := &ownListeners{logf: t.Logf, held: map[string]*os.File{}}
@@ -145,7 +146,7 @@ func TestWithoutTheOutpostThePlatformDocumentIsTheFileWhateverTheSettingsBackend
 	state := filepath.Join(dir, "state")
 	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
 	upstream := fakeResolver(t)
-	port := freeDNSPort(t)
+	port := freeport.Get(t)
 	storeOwnPlatform(t, state, port, upstream)
 	adapter := dnsAdapter(t, dnsReadReply(t, 1, nil, nil))
 	h := &dnsHost{dir: dir, adapter: adapter, addr: loopbackAddr(port),
@@ -175,7 +176,7 @@ func TestWithTheOutpostCoreBindsNoDNSListenerItself(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h := startDNSCoreOff(t, dir, nil, map[string]any{"dot": true, "dotPort": strconv.Itoa(freeDNSPort(t)), "dotInterfaces": "lo0",
+	h := startDNSCoreOff(t, dir, nil, map[string]any{"dot": true, "dotPort": strconv.Itoa(freeport.Get(t)), "dotInterfaces": "lo0",
 		"dnsName": "dns.example"}, "--dns-tls-pem", fifo)
 	t.Cleanup(func() { // before Core's stop: a Core that waits on the FIFO is let go
 		if t.Failed() {

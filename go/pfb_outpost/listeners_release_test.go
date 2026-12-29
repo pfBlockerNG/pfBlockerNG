@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -38,7 +39,7 @@ func portFree(t *testing.T, port int) bool {
 func TestPort53GoesBackToUnboundWhileTheSettingsCannotBeRead(t *testing.T) {
 	for _, end := range []string{"down", "core exit"} {
 		t.Run(end, func(t *testing.T) {
-			p := &fakePlatform{mode: "standalone", port: freePort(t)}
+			p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
 			askHeld(t, l, link.ListenersUp)
 			p.set(func(p *fakePlatform) { p.fail = true })
@@ -62,7 +63,7 @@ func TestPort53GoesBackToUnboundWhileTheSettingsCannotBeRead(t *testing.T) {
 // gives back.
 func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 	t.Run("unbound to standalone", func(t *testing.T) {
-		p := &fakePlatform{mode: "unbound", port: freePort(t)}
+		p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 		l := newTestListeners(t, p)
 		askHeld(t, l, link.ListenersUp)
 		p.set(func(p *fakePlatform) { p.mode = "standalone" })
@@ -77,7 +78,7 @@ func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 		}
 	})
 	t.Run("standalone to unbound", func(t *testing.T) {
-		p := &fakePlatform{mode: "standalone", port: freePort(t)}
+		p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 		l := newTestListeners(t, p)
 		askHeld(t, l, link.ListenersUp)
 		p.set(func(p *fakePlatform) { p.mode = "unbound" })
@@ -98,7 +99,7 @@ func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 
 // An Unbound that cannot be started again is tried again at the next reconcile.
 func TestAnUnboundThatDidNotStartIsStartedAtTheNextReconcile(t *testing.T) {
-	p := &fakePlatform{mode: "standalone", port: freePort(t), noStart: 1}
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t), noStart: 1}
 	l := newTestListeners(t, p)
 	askHeld(t, l, link.ListenersUp)
 	askHeld(t, l, link.ListenersDown)
@@ -111,7 +112,7 @@ func TestAnUnboundThatDidNotStartIsStartedAtTheNextReconcile(t *testing.T) {
 // Scenario (#4303): Core asks for its listeners and exits before the answer reaches it. The Up it never received is undone: the
 // Outpost holds no DNS socket and Unbound has port 53 back.
 func TestAnUpCoreNeverReceivedIsUndone(t *testing.T) {
-	p := &fakePlatform{mode: "standalone", port: freePort(t)}
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 	l := newTestListeners(t, p)
 	ctrl, core, err := link.Pair()
 	if err != nil {

@@ -5,13 +5,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // Scenario (#4303): the Outpost stops while a reconcile for a late Up still reads its settings. Once stopped it holds nothing and
 // leaves Unbound running: that reconcile, when its read returns, binds nothing and stops nothing.
 func TestAReconcileThatEndsAfterTheOutpostStoppedTakesNothingOver(t *testing.T) {
-	p := &fakePlatform{mode: "standalone", port: freePort(t), gate: make(chan struct{}), entered: make(chan struct{}, 4)}
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t), gate: make(chan struct{}), entered: make(chan struct{}, 4)}
 	l := newTestListeners(t, p)
 	asked := make(chan []*os.File, 1)
 	go func() {
