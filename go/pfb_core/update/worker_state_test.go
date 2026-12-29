@@ -128,7 +128,7 @@ func TestWorkerPublishesActualResultBeforeReleasingOwnershipAfterObserverLeaves(
 	}
 }
 
-// issue #6330: a status file that the worker replaces while it is opened is opened again, not refused.
+// issue #6330: a status file that the worker replaces while it is opened is read: the open file still holds all of it.
 func TestAStateReplacedWhileItIsOpenedIsRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "update.log.status")
 	replace := func() {
