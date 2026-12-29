@@ -96,7 +96,7 @@ final class AlertsFilterGiveUpRedrawTest extends TestCase
 		$this->assertNotFalse($end, 'the table loop ends with its endforeach');
 		$loop = substr($source, $start, $end - $start) . 'endforeach;';
 		file_put_contents("{$this->tmp}/late", $lateDomain === NULL ? '' : self::row($lateDomain));
-		file_put_contents("{$this->tmp}/read.sh", "tac \"\$1\"\n[ \"\$1\" = '{$log}' ] && cat '{$this->tmp}/late' >> '{$log}' && : > '{$this->tmp}/late'\nexit 0\n");
+		file_put_contents("{$this->tmp}/read.sh", "tac \"\$1\"\n[ \"\$1\" = '{$log}' ] && cat '{$this->tmp}/late' >> '{$log}' && true > '{$this->tmp}/late'\nexit 0\n");
 		$loop = str_replace("'/usr/bin/tail -r '", "'sh {$this->tmp}/read.sh '", $loop);
 
 		$GLOBALS['pfb'] = [
