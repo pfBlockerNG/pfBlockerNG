@@ -654,6 +654,7 @@ test_smoke_shared_feeds_upgrade.py::test_no_feed_on_hold_is_downloaded_again[rei
 test_smoke_shared_feeds_upgrade.py::test_no_feed_on_hold_is_downloaded_again[restored] 0.21
 test_smoke_shared_feeds_upgrade.py::test_no_feed_on_hold_is_downloaded_again[upgraded] 0.21
 test_smoke_shared_feeds_upgrade.py::test_the_dns_answers_are_as_before[reinstalled] 0.21
+test_smoke_shared_feeds_upgrade.py::test_the_dns_answers_are_as_before[restored] 0.21
 test_smoke_shared_feeds_upgrade.py::test_the_dns_answers_are_as_before[upgraded] 0.21
 test_smoke_shared_feeds_upgrade.py::test_the_earlier_package_ran_its_groups 184.07
 test_smoke_shared_feeds_upgrade.py::test_the_tables_are_as_before[reinstalled] 0.20
