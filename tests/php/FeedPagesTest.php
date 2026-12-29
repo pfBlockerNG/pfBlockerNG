@@ -965,6 +965,11 @@ final class FeedPagesTest extends TestCase
 				$this->assertSame([], pfb_category_settings_save($post($password)));
 				$this->assertSame('n3w', array_column(self::categories()['item'], 'password', 'xml')['login']);
 			}
+			foreach (['0', ' 0 '] as $password) {	// falsy, but a password
+				$this->assertSame([], pfb_category_settings_save($post($password)));
+				$this->assertSame('0', array_column(self::categories()['item'], 'password', 'xml')['login']);
+			}
+			$this->assertSame([], pfb_category_settings_save($post('n3w')));
 			$GLOBALS['pfb']['errlog'] = "{$this->dir}/refused.log";
 			foreach (["SEC\tRET", "SEC\u{200B}RET", "SEC\xffRET"] as $password) {
 				$this->assertSame(['The password for Login contains a control character, such as a tab, or another character that cannot be shown.'], pfb_category_settings_save($post($password)));
