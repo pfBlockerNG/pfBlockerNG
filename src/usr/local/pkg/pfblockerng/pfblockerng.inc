@@ -15357,27 +15357,34 @@ function pfb_alias_members_changed(string $alias, string $members): ?bool {
 	return $last !== pfb_alias_members_split($members);
 }
 
+/** True when the path is a file of addresses that can be read. A directory in its place is not. */
+function pfb_alias_member_file_readable(string $path): bool {
+	return is_file($path) && is_readable($path);
+}
+
 /**
- * Whether a member of an alias ("member,member,") that had a member file in the last applied pass ($had) has none now, or
- * one that cannot be read. A RAM-disk boot, or a list not staged again (not due, held, at its failure threshold, a failed
- * download), leaves it without: such a member is not an empty member, so the alias must not be rebuilt from the files
- * that are left. A member that had no file (a Custom List or feed row that yields no addresses, a member just added) is
- * not missing.
+ * Whether a member of an alias ("member,member,") must not be read as an empty list. A member that had a member file in
+ * the last applied pass ($had) and has none now is missing. A file that is there but cannot be read is missing even
+ * when no earlier pass recorded it (issue #5083). A member that had no file (a Custom List or feed row that yields no
+ * addresses, a member just added) is not missing. A missing member is not an empty member: the alias is not rebuilt
+ * from the files that are left.
  *
  * @param list<string> $had the members that had a member file in the last applied pass
  */
 function pfb_alias_members_missing(string $folder, string $members, array $had = []): bool {
 	foreach (pfb_alias_members_split($members) as $member) {
-		if (in_array($member, $had, TRUE) && !is_readable("{$folder}/{$member}.txt")) {
+		$path = "{$folder}/{$member}.txt";
+		if ((file_exists($path) && !pfb_alias_member_file_readable($path))
+		    || (in_array($member, $had, TRUE) && !is_readable($path))) {
 			return TRUE;
 		}
 	}
 	return FALSE;
 }
 
-/** @return list<string> the members of an alias ("member,member,") whose member file can be read, sorted. */
+/** @return list<string> the members of an alias ("member,member,") whose member file is a readable file, sorted. */
 function pfb_alias_members_with_files(string $folder, string $members): array {
-	return array_values(array_filter(pfb_alias_members_split($members), static fn (string $m): bool => is_readable("{$folder}/{$m}.txt")));
+	return array_values(array_filter(pfb_alias_members_split($members), static fn (string $m): bool => pfb_alias_member_file_readable("{$folder}/{$m}.txt")));
 }
 
 /**
@@ -15399,12 +15406,13 @@ function pfb_alias_member_files_recorded(array $aliases): array {
 	return $kept;
 }
 
-/** The entries of an alias's member files ("member,member,"), concatenated; a member with no file adds nothing. */
+/** The entries of an alias's member files ("member,member,"), concatenated; a member with no readable file adds nothing. */
 function pfb_alias_members_content(string $folder, string $members): string {
 	$content = '';
 	foreach (pfb_alias_members_split($members) as $member) {
-		if (file_exists("{$folder}/{$member}.txt")) {
-			$content .= (string) @file_get_contents("{$folder}/{$member}.txt");
+		$path = "{$folder}/{$member}.txt";
+		if (pfb_alias_member_file_readable($path)) {
+			$content .= (string) @file_get_contents($path);
 		}
 	}
 	return $content;
