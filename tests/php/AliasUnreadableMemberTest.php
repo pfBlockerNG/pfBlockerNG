@@ -126,7 +126,7 @@ final class AliasUnreadableMemberTest extends TestCase
 	 * @param list<string>|null $had
 	 * @return array{lists: list<string>, now: array<string, string>, mirror: string|false, held: list<string>, files: array<string, list<string>>}
 	 */
-	private function runRegion(?string $lastMembers, array $rows, ?string $mirror, bool $crossList, ?array $had): array
+	private function runRegion(?string $lastMembers, array $rows, ?string $mirror, bool $crossList, ?array $had, string $custom = ''): array
 	{
 		if ($lastMembers !== NULL) {
 			$this->assertTrue(pfb_alias_members_settle([self::ALIAS => $lastMembers], TRUE));
@@ -138,7 +138,7 @@ final class AliasUnreadableMemberTest extends TestCase
 			file_put_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt', $mirror);
 		}
 
-		$list = ['aliasname' => 'Unread', 'action' => 'Deny_Both', 'custom' => '', 'stateremoval' => 'enabled', 'row' => []];
+		$list = ['aliasname' => 'Unread', 'action' => 'Deny_Both', 'custom' => $custom, 'stateremoval' => 'enabled', 'row' => []];
 		foreach ($rows as [$header, $state]) {
 			$list['row'][] = ['header' => $header, 'url' => "/var/db/pfblockerng/{$header}.txt", 'state' => $state];
 		}
@@ -227,5 +227,22 @@ final class AliasUnreadableMemberTest extends TestCase
 		$this->assertSame([self::ALIAS], $out['lists']);
 		$this->assertSame([], $out['held']);
 		$this->assertStringNotContainsString('Kept as it is', $this->log());
+	}
+
+	/** The Custom List of a group has a member file of its own. */
+	public function testACustomListIsReadAndAnUnreadableOneKeepsTheAlias(): void
+	{
+		$rows   = [['feeda', 'Enabled']];
+		$custom = base64_encode("192.0.2.77\n");
+		$file   = "{$this->tmp}/deny/Unread_custom_v4.txt";
+		file_put_contents($file, "192.0.2.77\n");
+		$out = $this->runRegion(NULL, $rows, "192.0.2.1\n", TRUE, NULL, $custom);
+		$this->assertSame("192.0.2.1\n192.0.2.77\n", $out['mirror']);
+
+		$this->assertTrue(unlink($file) && mkdir($file));
+		$out = $this->runRegion(NULL, $rows, "192.0.2.1\n192.0.2.77\n", TRUE, NULL, $custom);
+		$this->assertSame("192.0.2.1\n192.0.2.77\n", $out['mirror']);
+		$this->assertSame([self::ALIAS], $out['held']);
+		rmdir($file);
 	}
 }

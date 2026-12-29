@@ -303,4 +303,32 @@ final class AliasKeptFollowUpTest extends TestCase
 
 		$this->assertStringContainsString('the next Update loads the empty table from the alias file', $this->log());
 	}
+
+	public function testASaveDoesNotNameAnAliasWhoseFileAlreadyHoldsTheSet(): void
+	{
+		$saved = $GLOBALS['pfb']['save'] ?? NULL;
+		$GLOBALS['pfb']['save'] = TRUE;
+		try {
+			$out = $this->runRegion('feeda_v4,feedb_v4,', [['feeda', 'Enabled'], ['feedb', 'Enabled']], "192.0.2.1\n192.0.2.2\n", TRUE, ['feeda_v4', 'feedb_v4'], FALSE);
+		} finally {
+			if ($saved === NULL) {
+				unset($GLOBALS['pfb']['save']);
+			} else {
+				$GLOBALS['pfb']['save'] = $saved;
+			}
+		}
+		$this->assertSame([], $out['written']);
+	}
+
+	/** Only a list that had a file in the last Update is missing one. */
+	public function testTheLogDoesNotNameAListThatNeverHadAFile(): void
+	{
+		$this->assertTrue(unlink("{$this->tmp}/deny/feedb_v4.txt"));
+		$this->assertTrue(unlink("{$this->tmp}/deny/feedc_v4.txt"));
+
+		$this->runRegion('feeda_v4,feedb_v4,feedc_v4,', [['feeda', 'Enabled'], ['feedb', 'Enabled'], ['feedc', 'Enabled']], "192.0.2.1\n192.0.2.2\n", FALSE, ['feeda_v4', 'feedb_v4'], FALSE);
+
+		$this->assertStringContainsString('no member file for feedb_v4;', $this->log());
+		$this->assertStringNotContainsString('feedc_v4', $this->log());
+	}
 }
