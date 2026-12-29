@@ -686,7 +686,8 @@ final class PfbSimulatorTest extends TestCase
 		$own = $find('fwsim/model.go', '/^\tWhy\w+\s*= "(\w+)"/m');
 		$pf = [];
 		foreach (['convert', 'env', 'host_freebsd', 'simulate'] as $file) {
-			array_push($pf, ...$find("internal/pfread/{$file}.go", '/(?:\bWhy|\bUnknown)\w*\b[^"\n]*"([a-z_]+)(?:%d)?"/'), ...$find("internal/pfread/{$file}.go", '/return nil, "([a-z_]+)"/'));
+			array_push($pf, ...$find("internal/pfread/{$file}.go", '/(?:\bWhy|\bUnknown)\w*\b[^"\n]*"([a-z_]+)(?:%d)?"/'), ...$find("internal/pfread/{$file}.go", '/return nil, "([a-z_]+)"/'),
+				...$find("internal/pfread/{$file}.go", '/^\twhy\w+\s*= "(\w+)"/m'));
 		}
 		$pf = array_unique($pf);
 		if (count($own) < 11 || count($pf) < 20) {
