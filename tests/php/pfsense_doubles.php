@@ -2246,6 +2246,8 @@ if (!class_exists('Form_Input', FALSE)) {
 	class Form_Input
 	{
 		public string $help = '';
+		/** The <div> around the field, which this double does not render. */
+		public object $column;
 
 		/** @param array<string, mixed> $attributes */
 		public function __construct(
@@ -2255,6 +2257,12 @@ if (!class_exists('Form_Input', FALSE)) {
 			public mixed $value = '',
 			public array $attributes = []
 		) {
+			$this->column = new class {
+				public function addClass(string ...$classes): static
+				{
+					return $this;
+				}
+			};
 		}
 
 		public function setHelp(mixed $help): static

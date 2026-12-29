@@ -149,8 +149,17 @@ final class SyncPageTargetPasswordTest extends TestCase
 		return preg_match('~<div class="input-errors"><ul><li>(.*?)</li></ul></div>~s', $html, $match) === 1 ? explode('</li><li>', $match[1]) : [];
 	}
 
-	public function testThePageNeverHoldsAStoredPassword(): void
+	/** @return array<string, array{bool}> */
+	public static function viewers(): array
 	{
+		return ['a user who may save the page' => [TRUE], 'a user who may only open it' => [FALSE]];
+	}
+
+	#[DataProvider('viewers')]
+	public function testThePageNeverHoldsAStoredPassword(bool $may_save): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => $may_save];
+
 		$html = $this->page();
 
 		$fields = self::fields($html);
@@ -215,6 +224,14 @@ final class SyncPageTargetPasswordTest extends TestCase
 		]);
 
 		$this->assertSame([self::A, self::B], $rows);
+	}
+
+	/** "Sync to configured system backup server" needs no host here, so a blank one is accepted. After Delete, the row number is another target's. */
+	public function testABlankHostDoesNotTakeTheOneStoredAtItsRowNumber(): void
+	{
+		$rows = $this->save(['varsynconchanges' => 'auto'] + self::form([['varsyncstoredrow' => '1', 'varsyncipaddress' => '', 'varsyncpassword' => 'typed-b'] + self::B]));
+
+		$this->assertSame([['varsyncipaddress' => '', 'varsyncpassword' => 'typed-b']], array_map(static fn(array $row): array => array_intersect_key($row, ['varsyncipaddress' => '', 'varsyncpassword' => '']), $rows));
 	}
 
 	/** @return array<string, array{string}> */

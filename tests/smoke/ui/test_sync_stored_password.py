@@ -14,12 +14,11 @@ import uuid
 import pytest
 
 from .. import helpers
-from .test_sync import CFG_SYNC, _post_sync, _row_path, _seed_row, _seed_sync
+from ..ha_policy import SYNC_POLICY
+from .test_sync import CFG_SYNC, CFG_SYNC_MODE, SYNC_PAGE, _post_sync, _row_path, _seed_row, _seed_sync
 from .webui import WebUI, looks_like_login_page, scrape_form_fields
 
 pytestmark = pytest.mark.ui_e2e
-
-SYNC_PAGE = "/pfblockerng/pfblockerng_sync.php"
 
 
 def _row(password: str, host: str = "peer.example") -> dict[str, str]:
@@ -56,10 +55,11 @@ def test_sync_page_keeps_the_stored_password_out_of_the_page(webui: WebUI, smoke
         assert "varsyncpassword-0" in page, "the Sync page did not render target 0"
         assert secret not in page, "the rendered Sync page carries the stored target password"
 
-        base = {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy"}
+        base = {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY}
         _post_sync(webui, base | _row_post(_row("")))
         kept = helpers.config_get(vm, _row_path(0, "varsyncpassword"))
         assert kept == secret, f"a blank password did not keep the stored one: {kept!r}"
+        assert helpers.config_get(vm, CFG_SYNC_MODE) == "manual", "the Save with a blank password was refused"
 
         _post_sync(webui, base | _row_post(_row("", host="elsewhere.example")))
         host = helpers.config_get(vm, _row_path(0, "varsyncipaddress"))
@@ -98,7 +98,7 @@ def test_sync_refused_save_shows_what_was_posted_but_no_password(webui: WebUI, s
         shown = {name: fields.get(name) for name in base}
         assert shown == base, f"the refused page does not show what was posted: {shown!r}"
 
-        resubmit = {name: value for name, value in fields.items() if name != "__csrf_magic"}
+        resubmit = {name: str(value) for name, value in fields.items() if name != "__csrf_magic"}
         _post_sync(webui, resubmit | {"varsyncusername-0": "syncer", "varsyncpassword-0": typed})
         stored = helpers.config_get(vm, _row_path(0, "varsyncpassword"))
         assert stored == typed, (
@@ -141,7 +141,7 @@ def test_sync_password_survives_a_config_xml_parse_or_is_refused(webui: WebUI, s
         _seed_row(vm, 0, _row(secret))
         assert _parsed_password(vm) == secret, "precondition: the seeded password does not parse back"
 
-        base = {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": "policy"}
+        base = {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY}
         refused_page = _post_sync(webui, base | _row_post(_row("p\u00a0w")))
         assert "Target #1: the password contains a character that cannot be stored" in refused_page, (
             "a password with a no-break space inside it was not refused"

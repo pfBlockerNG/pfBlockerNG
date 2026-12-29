@@ -16,7 +16,8 @@ import pytest
 
 from .. import helpers
 from .conftest import mask_page_identity
-from .test_sync import _row_path, _seed_row, _seed_sync
+from .test_sync import CFG_SYNC_MODE, SYNC_PAGE, _row_path, _seed_row, _seed_sync
+from .test_sync_stored_password import _row
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -28,7 +29,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_browser
 
-SYNC_PAGE = "/pfblockerng/pfblockerng_sync.php"
 PLACEHOLDER = "Blank keeps any stored password"
 
 # JS-driven DOM settles synchronously; this is a flake ceiling, not a wait knob.
@@ -46,17 +46,6 @@ def _shot(page: Page, screenshot_dir: Path, name: str) -> None:
     page.screenshot(path=str(screenshot_dir / f"{name}.png"), full_page=True)
 
 
-def _peer(password: str) -> dict[str, str]:
-    return {
-        "varsyncdestinenable": "",
-        "varsyncprotocol": "https",
-        "varsyncipaddress": "peer-a.example",
-        "varsyncport": "443",
-        "varsyncusername": "syncer",
-        "varsyncpassword": password,
-    }
-
-
 def test_sync_rows_keep_their_passwords_through_delete_and_add(
     browser_page: Page,
     webui: WebUI,
@@ -67,20 +56,16 @@ def test_sync_rows_keep_their_passwords_through_delete_and_add(
     When the first row is deleted with the page's Delete button and the page is saved,
     Then the surviving row keeps its own password, not the deleted row's;
     And when a row is then added with the Add button, the new row's password field carries the
-      same neutral placeholder and its stored-row field is empty.
+      same neutral placeholder and its stored-row field is empty;
+    And when that last row is deleted, its help texts move to the row above, each of them once.
     """
     page = browser_page
     page.on("dialog", lambda dialog: dialog.accept())
     _seed_sync(smoke_vm)
     try:
-        _seed_row(smoke_vm, 0, _peer("pfbsmoke-first"))
-        _seed_row(smoke_vm, 1, _peer("pfbsmoke-second"))
-        manual = helpers.php_eval(
-            smoke_vm,
-            "config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'manual');"
-            " write_config('pfBlockerNG smoke: sync manual'); echo 'OK';",
-        )
-        assert "OK" in manual.stdout, f"setup: could not select manual sync: {manual.stderr!r}"
+        _seed_row(smoke_vm, 0, _row("pfbsmoke-first"))
+        _seed_row(smoke_vm, 1, _row("pfbsmoke-second"))
+        helpers.config_set(smoke_vm, CFG_SYNC_MODE, "manual")
 
         _open(page, webui)
         expect(page.locator('input[name="varsyncstoredrow-1"]')).to_have_value("1", timeout=JS_TIMEOUT_MS)
@@ -104,5 +89,9 @@ def test_sync_rows_keep_their_passwords_through_delete_and_add(
         expect(page.locator('input[name="varsyncpassword-0"]')).to_have_attribute("placeholder", PLACEHOLDER)
         expect(page.locator('input[name="varsyncstoredrow-1"]')).to_have_value("", timeout=JS_TIMEOUT_MS)
         _shot(page, screenshot_dir, "sync_rows_after_add")
+
+        page.locator("#deleterow1").click()
+        expect(added).to_have_count(0, timeout=JS_TIMEOUT_MS)
+        expect(page.locator(".repeatable .help-block:visible", has_text="Target Password")).to_have_count(1)
     finally:
         _seed_sync(smoke_vm)

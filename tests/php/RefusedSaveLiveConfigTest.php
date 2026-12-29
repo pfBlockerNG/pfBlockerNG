@@ -208,6 +208,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 		$this->assertSame(['auto', '300', 'all'], [$scope['pconfig']['varsynconchanges'], $scope['pconfig']['varsynctimeout'], $scope['pconfig']['syncscope']]);
 		$this->assertSame('other.example', $scope['pfb']['sconfig']['row'][0]['varsyncipaddress']);
+		$this->assertContains('Type the password again for Target #1. This page never shows a password.', $scope['input_errors']);
 	}
 
 	public function testAGoodSyncSaveStoresTheRowsOfTheFormAlone(): void
