@@ -82,3 +82,30 @@ func TestOnlyACustomSourceKeepsTheLeadingDot(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a name under a top-level domain that the ICANN section lacks, below an Adblock header WHEN it is parsed THEN a Custom Source keeps it, as its
+// save takes it, AND a downloaded list does not (issue #6162).
+func TestACustomSourceKeepsAnyTopLevelDomain(t *testing.T) {
+	const text = "[Adblock Plus]\ndevice.lan\nnas.lan^\nshop.example.com\n"
+	for origin, want := range map[feedset.Origin]string{
+		feedset.Typed:    "[\"d\",\"device.lan\"]\n[\"a\",\"||nas.lan^\"]\n[\"d\",\"shop.example.com\"]\n",
+		feedset.Download: "[\"d\",\"shop.example.com\"]\n",
+	} {
+		stage, _, source := localStage(t)
+		stage.ICANN = icannOf(t, "com")
+		writeFile(t, source, text)
+		feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
+		if feed.Origin = origin; origin == feedset.Typed {
+			feed.Text, feed.Source = text, ""
+		}
+		if got := runs(stage, feed, "none"); got.Outcome != "changed" {
+			t.Fatalf("origin %v: Run = %+v", origin, got)
+		}
+		if got := readFile(t, filepath.Join(stage.Dirs["ipv4"], feed.Stem+".parsed.ndjson")); got != want {
+			t.Errorf("origin %v: rows = %q, want %q", origin, got, want)
+		}
+		if got := feedparse.AnyTLD.String(); got == "" {
+			t.Error("the record of the parse settings does not name the TLDs of a Custom Source")
+		}
+	}
+}

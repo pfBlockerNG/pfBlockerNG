@@ -37,7 +37,6 @@ var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
-	// shortcut: under an Adblock header, a name with an unknown top-level domain is not told, load the suffix list here if users miss it
 	cfg := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD}
 	if kind == "dnsbl" {
 		cfg.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)

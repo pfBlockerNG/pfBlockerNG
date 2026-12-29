@@ -73,8 +73,8 @@ func LoadICANNTLDs(path string) (*ICANNTLDs, error) {
 	return t, nil
 }
 
-// AnyTLD takes every top-level domain but a number, which only an address ends in: for a reader that has no suffix list.
-var AnyTLD = &ICANNTLDs{any: true}
+// AnyTLD takes every top-level domain but a number, which only an address ends in: for a Custom Source, whose names the user chose.
+var AnyTLD = &ICANNTLDs{any: true, sum: "any TLD"}
 
 // Len is the number of TLDs: 0 when the PSL has none, so that an Adblock feed keeps no hostname.
 func (t *ICANNTLDs) Len() int {
