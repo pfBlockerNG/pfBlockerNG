@@ -110,7 +110,10 @@ gates_for() {
 	# issue #3174: the same gates run their canary against tests/fixtures/skip-allowlist-
 	# canary.xml, so a fixture-only diff must select that gate too or nothing re-proves
 	# the canary red locally.
-	elif printf '%s\n' "$suite_files" | LC_ALL=C grep -qxE 'tests/(skip-allowlist\.txt|fixtures/skip-allowlist-canary\.xml)'; then
+	# issue #5077: test_ci_tool_pins.py reads the vuln canary and govulncheck.yml.
+	# Those paths are not .py files, so a fixture-only or workflow-only diff must
+	# still select pytest or that canary is not re-proved locally.
+	elif printf '%s\n' "$suite_files" | LC_ALL=C grep -qxE 'tests/(skip-allowlist\.txt|fixtures/skip-allowlist-canary\.xml|fixtures/govulndb-canary/.+)|\.github/workflows/govulncheck\.yml'; then
 		out="${out}uv run --locked pytest${nl}"
 	fi
 	if printf '%s\n' "$suite_files" | LC_ALL=C grep -Eq '\.(php|inc)$'; then
