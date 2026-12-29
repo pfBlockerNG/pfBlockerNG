@@ -3549,14 +3549,9 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
                 f"expected the catalogue this test published ({OTHER_DEP_REPO_NAME})"
             )
     finally:
-        reinstall_error: BaseException | None = None
         try:
-            # Reinstall while a catalogue that carries the dependency is still enabled.
-            # On the CE path that catalogue is pfSense. On the dangling-conf path it is
-            # the one this test published, so the conf stays until this returns.
-            if dependency is not None and (
-                held_conf is None or other_repo or pkg_installed_version_of(repo_vm, dependency) is None
-            ):
+            # Put the dependency back while a repository that has it is still enabled.
+            if dependency is not None and pkg_installed_version_of(repo_vm, dependency) is None:
                 reinstalled = _pkg_retry(
                     repo_vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", dependency, timeout=600.0
                 )
@@ -3565,25 +3560,12 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
                         f"restoring dependency {dependency} failed: rc={reinstalled.returncode}\n"
                         f"stdout:\n{reinstalled.stdout}\nstderr:\n{reinstalled.stderr}"
                     )
-        except Exception as exc:
-            reinstall_error = exc
-        cleanup_error: BaseException | None = None
-        try:
+        finally:
             if held_conf is not None:
                 try:
-                    _ssh_check(repo_vm, "/bin/rm", "-f", OTHER_DEP_REPO_CONF)
-                    _ssh_check(repo_vm, "/bin/rm", "-rf", OTHER_DEP_REPO_DIR)
+                    _ssh_check(repo_vm, "/bin/rm", "-rf", OTHER_DEP_REPO_CONF, OTHER_DEP_REPO_DIR)
                 finally:
-                    # The parked symlink goes back even when removing the catalogue fails.
                     _restore_parked_repo_conf(repo_vm, netgate_conf, held_conf)
-        except Exception as exc:
-            cleanup_error = exc
-        if reinstall_error is not None:
-            if cleanup_error is not None:
-                raise reinstall_error from cleanup_error
-            raise reinstall_error
-        if cleanup_error is not None:
-            raise cleanup_error
 
 
 @pytest.mark.timeout(1800)
