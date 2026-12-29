@@ -107,14 +107,14 @@ function pfb_crowdsec_off_reason(): ?string {
 	global $pfb;
 
 	if (($pfb['enable'] ?? PfbConfig::read('gen/enable_cb')) !== PfbToggle::On) {
-		return gettext('pfBlockerNG is disabled');
+		return pfb_text('crowdsec.off.pfblockerng');
 	}
 	if (PfbConfig::read('crowdsec/enable') !== PfbToggle::On) {
-		return gettext('CrowdSec is disabled');
+		return pfb_text('crowdsec.off.crowdsec');
 	}
 	// A key the Settings would refuse is none, as Core's crowdsec projection reads it (pfb_core_crowdsec_settings())
 	$key = PfbConfig::read('crowdsec/api_key');
-	return (is_string($key) && preg_match(PFB_CROWDSEC_KEY_PATTERN, $key)) ? NULL : gettext('no bouncer API key is stored on this node');
+	return (is_string($key) && preg_match(PFB_CROWDSEC_KEY_PATTERN, $key)) ? NULL : pfb_text('crowdsec.off.no_key');
 }
 
 /** Should the bouncer run (D4): pfb_crowdsec_off_reason() finds no reason against it. */
@@ -160,25 +160,25 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 
 	$url = is_string($post['lapi_url'] ?? '') ? pfb_sanitize_text($post['lapi_url'] ?? '') : NULL;
 	if ($url === NULL || ($url !== '' && !pfb_crowdsec_url_valid($url))) {
-		$errors[] = gettext('The Remote LAPI URL must be an http:// or https:// URL with a host, without credentials, query or fragment.');
+		$errors[] = pfb_text('crowdsec.lapi_url.error');
 	} elseif ($url === '' && $enabled) {
-		$errors[] = gettext('Enter the Remote LAPI URL to enable the bouncer.');
+		$errors[] = pfb_text('crowdsec.lapi_url.error.required');
 	}
 	$values['lapi_url'] = $url ?? '';
 
 	$key = $raw('api_key');
 	$values['api_key'] = $storedKey;
 	if ($key === NULL || ($key !== '' && !preg_match(PFB_CROWDSEC_KEY_PATTERN, $key))) {
-		$errors[] = gettext('The Bouncer API key must be 1 to 256 printable ASCII characters, without spaces.');
+		$errors[] = pfb_text('crowdsec.api_key.error');
 	} elseif ($key !== '') {
 		$values['api_key'] = $key;
 	} elseif ($storedKey === '' && $enabled) {
-		$errors[] = gettext('Enter the Bouncer API key to enable the bouncer.');
+		$errors[] = pfb_text('crowdsec.api_key.error.required');
 	}
 
 	$level = $post['log_level'] ?? NULL;
 	if (!is_string($level) || !in_array($level, PFB_CROWDSEC_LOG_LEVELS, TRUE)) {
-		$errors[] = gettext('The log level must be one of debug, info, warning or error.');
+		$errors[] = pfb_text('crowdsec.log_level.error');
 		$level = 'info';
 	}
 	$values['log_level'] = $level;
@@ -186,17 +186,17 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	$values['rules_all_interfaces'] = $toggle('rules_all_interfaces');
 	$chosen = $post['rules_interfaces'] ?? [];
 	if (!is_array($chosen) || array_filter($chosen, static fn (mixed $i): bool => !is_string($i) || !in_array($i, $interfaces, TRUE)) !== []) {
-		$errors[] = gettext('Each selected interface must be one of the configured interfaces.');
+		$errors[] = pfb_text('crowdsec.rules_interfaces.error');
 		$chosen = [];
 	} elseif ($chosen === [] && $values['rules_all_interfaces'] === '') {
-		$errors[] = gettext('Select at least one interface, or apply the rules to all interfaces.');
+		$errors[] = pfb_text('crowdsec.rules_interfaces.error.required');
 	}
 	$values['rules_interfaces'] = implode(',', array_unique($chosen));
 
 	$values['rules_log'] = $toggle('rules_log');
 	$tag = $raw('rules_tag');
 	if ($tag === NULL || ($tag !== '' && !preg_match(PFB_CROWDSEC_TAG_PATTERN, $tag))) {
-		$errors[] = gettext('The Tag must be empty, or 1 to 63 letters, digits, _ or -.');
+		$errors[] = pfb_text('crowdsec.rules_tag.error');
 		$tag = '';
 	}
 	$values['rules_tag'] = $tag;
@@ -205,7 +205,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 
 	$appsecUrl = is_string($post['appsec_url'] ?? '') ? pfb_sanitize_text($post['appsec_url'] ?? '') : NULL;
 	if ($appsecUrl === NULL || ($appsecUrl !== '' && !pfb_crowdsec_url_valid($appsecUrl))) {
-		$errors[] = gettext('The AppSec Engine URL must be an http:// or https:// URL with a host, without credentials, query or fragment.');
+		$errors[] = pfb_text('crowdsec.appsec_url.error');
 		$appsecUrl = '';
 	}
 	$values['appsec_url'] = $appsecUrl;
@@ -215,39 +215,39 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 		$appsecTimeout = PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT;
 	}
 	if ($appsecTimeout === NULL || !pfb_spoa_timeout_valid($appsecTimeout)) {
-		$errors[] = gettext('The AppSec Timeout must be between 50ms and 30s, for example 500ms or 2s.');
+		$errors[] = pfb_text('crowdsec.appsec_timeout.error');
 		$appsecTimeout = PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT;
 	}
 	$values['appsec_timeout'] = $appsecTimeout;
 
 	$appsecAction = $post['appsec_failure_action'] ?? 'passthrough';
 	if (!is_string($appsecAction) || !in_array($appsecAction, PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE)) {
-		$errors[] = gettext('The AppSec Failure Action must be Passthrough or Deny.');
+		$errors[] = pfb_text('crowdsec.appsec_failure_action.error');
 		$appsecAction = 'passthrough';
 	}
 	$values['appsec_failure_action'] = $appsecAction;
 
 	$provider = $post['captcha_provider'] ?? '';
 	if (!is_string($provider) || ($provider !== '' && !isset(PFB_CROWDSEC_CAPTCHA_PROVIDERS[$provider]))) {
-		$errors[] = gettext('The captcha provider must be Cloudflare Turnstile, hCaptcha or Google reCAPTCHA.');
+		$errors[] = pfb_text('crowdsec.captcha_provider.error');
 		$provider = $storedCaptchaProvider;
 	}
 	$values['captcha_provider'] = $provider;
 	$siteKey = $raw('captcha_site_key');
 	if ($siteKey === NULL || ($siteKey !== '' && !preg_match(PFB_CROWDSEC_SITE_KEY_PATTERN, $siteKey))) {
-		$errors[] = gettext('The captcha site key must be 1 to 256 letters, digits, hyphens or underscores.');
+		$errors[] = pfb_text('crowdsec.captcha_site_key.error');
 		$siteKey = '';
 	}
 	$values['captcha_site_key'] = $siteKey;
 	$secret = $raw('captcha_secret');
 	$values['captcha_secret'] = $provider === $storedCaptchaProvider ? $storedCaptchaSecret : '';
 	if ($secret === NULL || ($secret !== '' && !preg_match(PFB_CROWDSEC_KEY_PATTERN, $secret))) {
-		$errors[] = gettext('The captcha secret must be 1 to 256 printable ASCII characters, without spaces.');
+		$errors[] = pfb_text('crowdsec.captcha_secret.error');
 	} elseif ($secret !== '') {
 		$values['captcha_secret'] = $secret;
 	}
 	if ($provider !== '' && $errors === [] && ($siteKey === '' || $values['captcha_secret'] === '')) {
-		$errors[] = gettext('Enter the captcha site key and secret to use a captcha provider.');
+		$errors[] = pfb_text('crowdsec.captcha_provider.error.keys');
 	}
 
 	return ['values' => $values, 'errors' => $errors];
@@ -469,18 +469,18 @@ function pfb_crowdsec_log_rows(string $log, string $cat = ''): array {
 function pfb_crowdsec_lookup(string $ip, string $url, string $key, ?callable $get = NULL): array {
 	$fail = static fn (string $error): array => array('error' => $error, 'decisions' => array());
 	if (filter_var($ip, FILTER_VALIDATE_IP) === FALSE) {
-		return $fail(gettext('The lookup address is not an IP address.'));
+		return $fail(pfb_text('crowdsec.lookup.error.address'));
 	}
 	// Both as the Settings accept them: the URL http(s) only, the key fit for a request header. A stored value may come from elsewhere.
 	if (!pfb_crowdsec_url_valid($url) || !preg_match(PFB_CROWDSEC_KEY_PATTERN, $key)) {
-		return $fail(gettext('Store the Remote LAPI URL and the Bouncer API key on the Settings subtab first.'));
+		return $fail(pfb_text('crowdsec.lookup.error.settings'));
 	}
 	$answer = ($get ?? 'pfb_crowdsec_lapi_get')(rtrim($url, '/') . '/v1/decisions?ip=' . rawurlencode($ip), $key);
 	if ($answer['error'] !== '') {
-		return $fail(sprintf(gettext('The LAPI request failed: %s'), $answer['error']));
+		return $fail(pfb_text('crowdsec.lookup.error.failed', array('reason' => $answer['error'])));
 	}
 	if ($answer['status'] !== 200) {
-		return $fail(sprintf(gettext('The LAPI answered HTTP %d.'), $answer['status']));
+		return $fail(pfb_text('crowdsec.lookup.error.status', array('status' => (string) $answer['status'])));
 	}
 	// The LAPI answers `null` when no decision matches
 	$list = json_decode($answer['body'], TRUE, 8);
@@ -488,7 +488,7 @@ function pfb_crowdsec_lookup(string $ip, string $url, string $key, ?callable $ge
 		return array('error' => NULL, 'decisions' => array());
 	}
 	if (!is_array($list) || !array_is_list($list) || array_filter($list, 'is_array') !== $list) {
-		return $fail(gettext('The LAPI answer is not a list of decisions.'));
+		return $fail(pfb_text('crowdsec.lookup.error.answer'));
 	}
 	$decisions = array();
 	foreach ($list as $decision) {
@@ -530,7 +530,7 @@ function pfb_crowdsec_lapi_get(string $url, string $key): array {
 	return array(
 		'status' => (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE),
 		'body'   => $body,
-		'error'  => $ok === FALSE ? (curl_error($ch) ?: gettext('no answer')) : '',
+		'error'  => $ok === FALSE ? (curl_error($ch) ?: pfb_text('crowdsec.lookup.error.no_answer')) : '',
 	);
 }
 
