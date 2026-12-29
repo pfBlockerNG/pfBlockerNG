@@ -399,28 +399,21 @@ final class DnsProxyReloadRestartTest extends TestCase
 	}
 
 	/**
-	 * @return array<string,array{string,string,bool}> the part the gateway reports degraded, its reason, and whether the data fast path is still
-	 *   taken (docs/misc/dns-gateway-transports.md "Applied status": only the decider's two reasons, no snapshot and no settings, are a module an Update or a settings notice ends, #4303)
+	 * @return array<string,array{string,string}> the part the gateway reports degraded, and its reason
 	 */
 	public static function degradedParts(): array
 	{
 		return [
-			'DNSBL is not blocking: the gateway booted without its module (a boot error)' =>
-				['dnsbl', 'decider: init_standard: [MAIN] python_enable: not a boolean', FALSE],
-			'DNSBL is not blocking: the gateway booted without its module (a boot timeout)' => ['dnsbl', 'decider did not boot within 5m0s', FALSE],
-			'DNSBL is not blocking: the module booted with no ini, which only a restart reads (issue #3889)' =>
-				['dnsbl', 'Failed to load ini configuration. Ini file missing.', FALSE],
-			'DNSBL is not blocking for a reason this package does not know: the restart is the safe path' => ['dnsbl', 'a newer gateway\'s reason', FALSE],
-			'DNSBL is not blocking: the module booted before an Update wrote a snapshot, which the next Update ends (#4303)' =>
-				['dnsbl', 'No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: open: no such file or directory', TRUE],
+			'DNSBL is not blocking: the module booted before an Update wrote a snapshot, which this one ends (#4303)' =>
+				['dnsbl', 'No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: open: no such file or directory'],
 			'DNSBL is not blocking: the module read no settings, which the settings notice ends (#4303)' =>
-				['dnsbl', 'No DNSBL settings from Core -- DNSBL not loaded', TRUE],
-			'another part is degraded: the module is there' => ['ddr', '--ddr needs --dns-name', TRUE],
+				['dnsbl', 'No DNSBL settings from Core -- clients get SERVFAIL until the next Update: x'],
+			'another part is degraded: the module is there' => ['ddr', '--ddr needs --dns-name'],
 		];
 	}
 
 	#[DataProvider('degradedParts')]
-	public function testTheFastPathIsNotTakenWhileTheGatewayBootedWithoutItsModule(string $part, string $reason, bool $swapped): void
+	public function testADegradedPartLeavesTheDataFastPathAsItIs(string $part, string $reason): void
 	{
 		// Given a data update, a live proxy that hosts the module, and a gateway whose applied status lists a degraded part
 		$this->setProxyMode();
@@ -435,11 +428,10 @@ final class DnsProxyReloadRestartTest extends TestCase
 		// When the reload runs as a data-only update
 		$taken = pfb_reload_unbound('enabled', FALSE, TRUE);
 
-		// Then a module-less gateway is restarted (the restart boots the module again); a module with no DNSBL build takes the next
-		// build from Core, and any other degraded part leaves the fast path as it was
-		$this->assertSame($swapped, $taken);
-		$this->assertSame($swapped ? [] : [['restart', 'pfb_core']], array_column($seen, 'call'));
-		$this->assertSame($swapped, $this->startAttempts() === $before, 'Unbound restarted only on the restart path');
+		// Then the gateway, which always hosts the module while DNSBL is on (#4986), takes the data from Core
+		$this->assertTrue($taken);
+		$this->assertSame([], array_column($seen, 'call'));
+		$this->assertSame($before, $this->startAttempts(), 'Unbound restarted');
 	}
 
 	public function testWithoutProxyModeTheRestartPathNeverTouchesTheProxyService(): void

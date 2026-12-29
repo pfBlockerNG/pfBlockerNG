@@ -237,6 +237,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			'damaged'          => ['not a DNSBL snapshot'],
 			'another version'  => ['version 3, want 4'],
 			'cut short'        => ['truncated'],
+			'with no previous one' => ['truncated; the previous one: open /usr/local/etc/pfb_core/dnsbl.snapshot.previous: no such file or directory'],
 			'unreadable'       => ['open /usr/local/etc/pfb_core/dnsbl.snapshot: permission denied'],
 		];
 	}
@@ -245,13 +246,13 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	#[DataProvider('unloadableSnapshots')]
 	public function testADnsblSnapshotThatExistsButDoesNotLoadIsStillAProblemOfTheStart(string $why): void
 	{
-		$reason = "No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: {$why}";
+		$reason = "No DNSBL snapshot -- clients get SERVFAIL until the next Update: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: {$why}";
 		$this->box();
 		$this->degrade([['part' => 'dnsbl', 'reason' => $reason]]);
 
 		pfb_dns_proxy_startup_check(TRUE);
 
-		$this->assertSame([$this->problemText("DNSBL is not blocking: {$reason}.")], $this->startupTexts());
+		$this->assertSame([$this->problemText("DNSBL: {$reason}.")], $this->startupTexts());
 	}
 
 	/** @return array<string, array{array{part: string, reason: string}, string}> a missing file named by another row, and what the notice says */

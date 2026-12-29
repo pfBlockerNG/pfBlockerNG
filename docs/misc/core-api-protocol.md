@@ -451,6 +451,7 @@ included, as it is. Core tells the user through its platform's notification driv
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}`, with `"held": true` for a `start` that kept Unbound off port 53 |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "zta_notice", "text": "..."}` | `{"version": 1}` |
+| `{"version": 1, "op": "dnsbl_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "listeners"}` | `{"version": 1, "listeners": {"pfbdns", "pfbDns", "enabled", "spoa", "dns"}}` |
 
@@ -479,6 +480,7 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
 - `dns_notice` files pfB-DNS's own notice (`pfBlockerNG pfB-DNS`, the Unbound-mode forwarding fallback), or closes it when `text` is
   `""` (`pfb_core_dns_notice()`).
 - `zta_notice` does the same for the notice `pfBlockerNG Zero Trust` (issue #5744): the firewall refuses pfB-ZTA's rules.
+- `dnsbl_notice` does the same for the notice `pfBlockerNG DNSBL snapshot` (issue #4986): pfB-DNS serves the previous DNSBL snapshot, or SERVFAIL.
 - `core_notice` is the Outpost's, not Core's (issue #4451): it files the crash-loop safe-mode notice (`pfBlockerNG Core safe mode`), or
   closes it when `text` is `""`.
 
@@ -3413,7 +3415,7 @@ system without that user starts Core with no client.*
 | Core's account | Issue #4229: pfb-core and every program it starts (the Update worker, the feed phase's list scripts and rsync) run as `_pfblockerng`, with its group alone; the Outpost, its jobs (but the `localfeed` reader, which runs as Core) and the lifecycle hooks but the Starlark ones (`--hook-user`, issue #5107) stay root. The account is Core's by its name and its shape (comment `pfBlockerNG Core`, home `/nonexistent`, shell `/usr/sbin/nologin`, primary group `_pfblockerng`), whatever its ids, which the Outpost looks up by name at each start. rc start makes the account when it is missing (`pw groupadd`, `pw useradd … -d /nonexistent -s /usr/sbin/nologin -h -`), with uid and gid 753 when both are free (free in freebsd-ports' `UIDs`/`GIDs`, below `pw`'s ids from 1000 and pfSense's local users from 2000) and else with ids `pw` picks, and refuses to start, logging why (the record without its password hash), when an account of that name has another shape. Before each Core start the Outpost makes Core's folders (`--core-folder`, 0755, and `--core-state`, 0700) where missing, under folders of root's, and refuses a link, a non-folder, or one another account owns; a folder of a uid no account has (the account lost and made again with other ids) is taken as root's. While the state folder is still root's (the first start after the upgrade from 4.0, whose Core ran as root) the Outpost first runs `pfb-core --move-earlier <Core flags>` as root, which moves 4.0's data into Core's folders under Core's lock and exits, then hands every tree to the account without following a link and leaving its owner a hard-linked file with a name outside Core's folders, the state folder itself last (an interrupted hand-over is redone in full); once the state folder is the account's, a start hands over only the folders themselves. `/var/db/pfblockerng` and its settings snapshots stay root's |
 | Log | `/var/log/pfblockerng/core.log` (the Outpost's and pfb-core's stderr, through `daemon -o`) |
 | Socket | `/var/run/pfb_core/api.sock`, the Outpost's: its directory 0700 and the socket 0600, root's |
-| State (`--state-dir`) | `/usr/local/etc/pfb_core` (0700, `_pfblockerng`'s): Core's data and its lock, never settings; with `--update-cmd` also `schedule_state.json`, `update.log` and `lists/`, a copy of each feed's last parsed lists; with pfB-DNS also `dnsbl.snapshot`; outside `/var`, so all of it survives a RAM-disk reboot without the RAM-disk archives |
+| State (`--state-dir`) | `/usr/local/etc/pfb_core` (0700, `_pfblockerng`'s): Core's data and its lock, never settings; with `--update-cmd` also `schedule_state.json`, `update.log` and `lists/`, a copy of each feed's last parsed lists; with pfB-DNS also `dnsbl.snapshot` and the one before it, `dnsbl.snapshot.previous`; outside `/var`, so all of it survives a RAM-disk reboot without the RAM-disk archives |
 | Settings backend | `/usr/local/pkg/pfblockerng/pfb_core_settings.sh` (`--settings-backend-cmd`): `config.xml` through PHP |
 | Update program | `/usr/local/pkg/pfblockerng/pfb_core_update.sh` (`--update-cmd`): the `core_update` verb of `pfblockerng.inc` |
 | Metrics program | `/usr/local/pkg/pfblockerng/pfb_core_metrics.sh` (`--metrics-cmd`): runs the `metrics` verb under `timeout -s TERM -k 5 50`; it tests nothing, Core decides |

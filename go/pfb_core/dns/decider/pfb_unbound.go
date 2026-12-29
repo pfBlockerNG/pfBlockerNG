@@ -266,7 +266,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 		failure := "Failed to read the DNSBL settings: " + err.Error()
 		pyStderr("[pfBlockerNG]: " + failure)
 		m.settingsFailure.set(failure)
-		o.base.dnsblUnbuilt = "No DNSBL settings from Core -- DNSBL not loaded"
+		o.base.refuse, o.base.dnsblUnbuilt = true, "No DNSBL settings from Core -- "+refused+err.Error()
 		set = pfb
 	} else {
 		o.tables = tables

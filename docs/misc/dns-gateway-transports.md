@@ -64,12 +64,13 @@ changes nothing and logs `TLS certificate not replaced: <reason>; keeping the pr
   - `degraded` (issue #3848): always present, `[]` when nothing is lost (a gateway older than the field sends none). A row is
     `part` and `reason` (one line, no control characters, at most 300 bytes). The parts, in the order the rows come, each at
     most once:
-    - `dnsbl`: the DNSBL does not block. The decider could not boot (an error, or no boot within 300 s), so it was booted again
-      with no module and every query is forwarded; or it booted with settings it could not read (`No DNSBL settings from Core -- DNSBL not loaded`);
-      or it booted with no snapshot that loads (`No DNSBL snapshot -- DNSBL not loaded: …`). An Update's snapshot or a settings notice
-      ends the last two without a restart; the update pass restarts the gateway for every other `dnsbl` reason. A reload that fails
-      after a good load keeps the last good lists and lists nothing.
-    - `dnsbl_settings`: Core's settings could not be read: at a start the DNSBL does not block, at a later change the settings served stay.
+    - `dnsbl`: the DNSBL is not the one the last Update built. No snapshot was written yet, so every query is forwarded
+      (`No DNSBL snapshot -- DNSBL not loaded: …`); the current one does not load and the one before it is served
+      (`The previous DNSBL snapshot is served until the next Update: …`); neither loads, or Core's settings could not be read, and clients
+      get SERVFAIL (`No DNSBL snapshot -- clients get SERVFAIL until the next Update: …`, `No DNSBL settings from Core -- clients get …`;
+      issue #4986). The next Update's snapshot ends each without a restart. A reload that fails after a good load keeps the last good lists and
+      lists nothing.
+    - `dnsbl_settings`: Core's settings could not be read: at a start clients get SERVFAIL, at a later change the settings served stay.
     - `dns_name`: the DNS name or its answers cannot be used: no DNS name answers, and no DDR (see DNS name).
     - `ddr`: DDR is off although it was asked for (see DDR).
     - `tls_certificate`: no usable certificate; DoT, DoH and DoQ handshakes fail until one is handed over.

@@ -6257,6 +6257,9 @@ const PFB_CORE_SAFE_MODE_NOTICE = 'pfBlockerNG Core safe mode';
 /** Core's notice that the firewall refuses pfB-ZTA's rules (issue #5744). */
 const PFB_ZTA_NOTICE = 'pfBlockerNG Zero Trust';
 
+/** Core's notice that pfB-DNS does not serve the DNSBL the last Update built (issue #4986). */
+const PFB_DNSBL_SNAPSHOT_NOTICE = 'pfBlockerNG DNSBL snapshot';
+
 /**
  * Core's crash-loop safe mode (issue #4451), as the Outpost's crash file holds it: since when (Unix seconds), Core's last exit, and
  * since when pfB-ZTA's Enforce is suspended because Core cannot run in safe mode either (issue #5744), 0 while it is not; NULL while Core runs with every part (no file, a file without safe mode, or one the Outpost would not read either).
@@ -6952,9 +6955,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	$op = $request['op'] ?? NULL;
 	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults'],
 		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text'],
-		'zta_notice' => ['version', 'op', 'text'], 'core_notice' => ['version', 'op', 'text'], 'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
+		'zta_notice' => ['version', 'op', 'text'], 'core_notice' => ['version', 'op', 'text'],
+		'dnsbl_notice' => ['version', 'op', 'text'], 'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice", "zta_notice", "core_notice" or "listeners"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice", "zta_notice", "core_notice", "dnsbl_notice" or "listeners"');
 	}
 	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
 	$optional = ['write' => ['renamed']][$op] ?? [];
@@ -6968,7 +6972,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return in_array($request['action'], ['stop', 'move', 'start'], TRUE) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'action is "stop", "move" or "start"', [['field' => 'action', 'message' => 'not "stop", "move" or "start"']]);
 	}
-	if (in_array($op, ['dns_notice', 'zta_notice', 'core_notice'], TRUE)) {
+	if (in_array($op, ['dns_notice', 'zta_notice', 'core_notice', 'dnsbl_notice'], TRUE)) {
 		return is_string($request['text']) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'text is a string', [['field' => 'text', 'message' => 'not a string']]);
 	}
@@ -7107,6 +7111,10 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	if ($request['op'] === 'zta_notice') {
 		pfb_core_dns_notice($request['text'], PFB_ZTA_NOTICE);
+		return ['version' => 1];
+	}
+	if ($request['op'] === 'dnsbl_notice') {
+		pfb_core_dns_notice($request['text'], PFB_DNSBL_SNAPSHOT_NOTICE, '/pfblockerng/pfblockerng_update.php');
 		return ['version' => 1];
 	}
 	// issue #4451: the Outpost's safe-mode notice, filed when Core spent its crash budget
@@ -8502,7 +8510,13 @@ function pfb_dns_proxy_applied_listeners(?array $status): ?array {
  * @param array{part:string,reason:string} $row
  */
 function pfb_dns_proxy_degraded_text(array $row): string {
-	return PFB_DNS_PROXY_DEGRADED[$row['part']] . ": {$row['reason']}";
+	$filtered = $row['part'] === 'dnsbl' && pfb_dns_proxy_dnsbl_filtered($row['reason']);
+	return ($filtered ? 'DNSBL' : PFB_DNS_PROXY_DEGRADED[$row['part']]) . ": {$row['reason']}";
+}
+
+/** A degraded DNSBL that answers no client unfiltered (issue #4986): the previous snapshot is served, or clients get SERVFAIL, as the decider's $reason says. */
+function pfb_dns_proxy_dnsbl_filtered(string $reason): bool {
+	return str_starts_with($reason, 'The previous DNSBL snapshot is served ') || str_contains($reason, ' -- clients get SERVFAIL ');
 }
 
 /** Unbound runs: its pidfile names a live process (issue #4352: who holds its ports is never looked at). What the gateway forwards to P needs. */
@@ -8598,23 +8612,6 @@ function pfb_dns_proxy_await_ready(): bool {
 function pfb_dns_proxy_upstream_stale(?array $applied): bool {
 	return isset($applied['upstream']) &&
 	    $applied['upstream'] !== pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port());
-}
-
-/**
- * Must a data update restart Core's gateway: does its applied status list `dnsbl` as degraded for any reason but the decider's own two,
- * no snapshot loaded yet or no settings read, which an Update's snapshot or a settings notice ends without a restart (issue #4303)? A
- * gateway that booted without its module cannot load one, and an unknown reason restarts too: a restart always converges. No readable
- * status is no evidence.
- */
-function pfb_dns_proxy_dnsbl_restart_wanted(): bool {
-	foreach (pfb_dns_proxy_applied_status()['degraded'] ?? [] as $row) {
-		$reason = (string) ($row['reason'] ?? '');
-		if (($row['part'] ?? NULL) === 'dnsbl' && !str_starts_with($reason, 'No DNSBL snapshot -- ') &&
-		    !str_starts_with($reason, 'No DNSBL settings from Core -- ')) {
-			return TRUE;
-		}
-	}
-	return FALSE;
 }
 
 /**
@@ -8769,7 +8766,7 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 			foreach ($applied['degraded'] ?? [] as $row) {
 				// issue #4798: a save that turns pfB-DNS on is checked before the Update it starts builds the snapshot, so a snapshot not
 				// built yet (Go's ENOENT text) is that Update's to report; one that exists and does not load is a problem now
-				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- ') ||
+				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- DNSBL not loaded: ') ||
 				    !str_ends_with($row['reason'], ': no such file or directory')) {
 					$problems[] = pfb_dns_proxy_degraded_text($row);
 				}
@@ -14471,9 +14468,11 @@ function pfb_dns_status(): array {
 	$degraded = $applied['degraded'] ?? [];
 	$reasons = array_column($degraded, 'reason', 'part');
 	if ($dnsbl) {
-		$mode = isset($reasons['dnsbl'])
-		    ? 'On, with DNSBL: ' . pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; pfB-DNS forwards every query'
-		    : 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
+		$mode = 'On, with DNSBL: ' . match (TRUE) {
+			!isset($reasons['dnsbl'])                          => 'pfB-DNS answers blocked names and forwards everything else',
+			pfb_dns_proxy_dnsbl_filtered($reasons['dnsbl'])    => $reasons['dnsbl'],
+			default => pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; pfB-DNS forwards every query',
+		};
 	} else {
 		$mode = 'On, without DNSBL: pfB-DNS forwards every query';
 	}
@@ -15868,7 +15867,6 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	if ($datapath &&
 	    $mode == 'enabled' &&
 	    pfb_unbound_py_host_running() &&
-	    !pfb_dns_proxy_dnsbl_restart_wanted() &&
 	    empty($pfb['dnsbl_python_unmount'])) {
 		pfb_logger("\nReloading Unbound Resolver{$type} [ pfB-DNS takes the data from Core ]", 1);
 		$apply_ledger();

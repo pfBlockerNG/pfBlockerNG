@@ -16,9 +16,8 @@ import (
 
 // Durations the tests' gateway asks its timer for, each its own: the timer seam tells them apart by them.
 const (
-	testReadyTimeout = time.Hour
-	testCloseBudget  = 7 * time.Second
-	testRetryDelay   = 11 * time.Second
+	testCloseBudget = 7 * time.Second
+	testRetryDelay  = 11 * time.Second
 )
 
 // applyRig is a Gateway with a controlled decider boot and controlled timers: every event is recorded in order.
@@ -68,10 +67,10 @@ func newApplyRig(t *testing.T) *applyRig {
 	for _, d := range []time.Duration{testCloseBudget, testRetryDelay} {
 		r.fires[d] = make(chan time.Time, 1)
 	}
-	s := seams{readyTimeout: testReadyTimeout, closeBudget: testCloseBudget, retryDelay: testRetryDelay}
-	s.bootTimer = func(d time.Duration) (<-chan time.Time, func() bool) {
+	s := seams{closeBudget: testCloseBudget, retryDelay: testRetryDelay}
+	s.timer = func(d time.Duration) (<-chan time.Time, func() bool) {
 		r.record("timer " + d.String())
-		return r.fires[d], func() bool { return true } // nil for the boot's own deadline: it never fires
+		return r.fires[d], func() bool { return true }
 	}
 	s.open = func(opts decider.Options) (frontend, error) {
 		r.record("open")
@@ -232,7 +231,7 @@ func TestARestartBootsTheNextDeciderOnceTheOldOneClosedOrItsBudgetRanOut(t *test
 // Scenario (#4303 round 2, finding 6): a start that failed is tried again while its Config is still the one asked for.
 func TestAFailedStartIsTriedAgainAfterTheRetryDelay(t *testing.T) {
 	r := newApplyRig(t)
-	r.fail = 2 // the boot with the DNSBL, and the one without it
+	r.fail = 1
 	r.g.Apply(testConfig("127.0.0.1:5305"))
 	within(t, "the retry timer", func() bool { return slices.Contains(r.seen(), "timer "+testRetryDelay.String()) })
 	if r.g.Serving() {

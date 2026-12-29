@@ -297,6 +297,8 @@ type DNSBLStatus struct {
 	Ledger  []LedgerEntry `json:"ledger"`
 	// SnapshotServed is whether the latest load of the snapshot file, at Open or by Reload, is served (GetDNSStatus's snapshot, #4850).
 	SnapshotServed bool `json:"-"`
+	// Problem is why what is served is not what the last Update built: the previous snapshot, or SERVFAIL for clients (#4986); "" when it is.
+	Problem string `json:"-"`
 	// Clients is who the Group Policies of the snapshot served apply to (Policies.Clients); nil without any.
 	Clients []byte `json:"-"`
 }
@@ -343,5 +345,5 @@ func (f *Frontend) DNSBL() *DNSBLStatus {
 	}
 	s := m.snapshot.Load()
 	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries(),
-		SnapshotServed: m.snapshotServed.Load(), Clients: s.clients}
+		SnapshotServed: m.snapshotServed.Load(), Problem: s.problem(), Clients: s.clients}
 }

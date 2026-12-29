@@ -339,6 +339,28 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		);
 	}
 
+	/** @return array<string, array{string}> why the DNSBL served is not what the last Update built, while clients are not answered unfiltered */
+	public static function filteredReasons(): array
+	{
+		return [
+			'the previous snapshot' => ['The previous DNSBL snapshot is served until the next Update: truncated'],
+			'none that loads'       => ['No DNSBL snapshot -- clients get SERVFAIL until the next Update: truncated'],
+			'no settings'           => ['No DNSBL settings from Core -- clients get SERVFAIL until the next Update: no text field'],
+		];
+	}
+
+	/** issue #4986: neither the row nor the mode says that clients are answered unfiltered when they are not. */
+	#[DataProvider('filteredReasons')]
+	public function testADnsblThatIsNotServedAsBuiltIsNotSaidToForwardEveryQuery(string $reason): void
+	{
+		$this->box();
+		$this->degrade([['part' => 'dnsbl', 'reason' => $reason]]);
+
+		$status = pfb_dns_status();
+		$this->assertSame("On, with DNSBL: {$reason}", $status['mode']);
+		$this->assertSame("DNSBL: {$reason}", $this->panel($status)->evaluate("string(//tr[@id='pfb-dns-status-degraded-dnsbl']/td)"));
+	}
+
 	public function testNoUsableCertificateMakesEveryListeningEncryptedRowNotServedAndPlainDnsStaysListening(): void
 	{
 		// Given every transport serving, and plain DNS and every encrypted listener listed as listening

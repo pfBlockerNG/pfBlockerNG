@@ -16,6 +16,7 @@ type Trace struct {
 	Clients     []byte // Policies.Clients of that snapshot
 	NoModule    bool   // the decider has no DNSBL: nothing below is set
 	Unbuilt     string // why no snapshot is loaded; "" when one is
+	Refused     bool   // the client gets SERVFAIL for want of one (Frontend.refuses)
 	BlockingOff bool   // DNSBL Control switched blocking off
 	Bypass      string // BypassList or BypassControl: no layer applies to the client
 	Control     bool   // a DNS-TXT control command (deprecated), which a trace does not run: the Reply is not the client's
@@ -102,7 +103,7 @@ var featureNames = []struct {
 func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []byte, policiesOf func(clients []byte, client netip.Addr) []string, lasting bool) Trace {
 	silent := newFrontend(nil)
 	silent.silent = true
-	t := Trace{NoModule: f.module == nil}
+	t := Trace{NoModule: f.module == nil, Refused: f.refuses(clientIP)}
 	if m := f.module; m != nil {
 		silent.module = &pfbUnbound{decisionDB: newLruCache[*decision](0), regexRuntime: &regexRuntime{timedSearch: m.regexRuntime.timedSearch},
 			rcodeDB: m.rcodeDB, held: &Held{}, policiesOf: policiesOf, trace: &t}

@@ -47,7 +47,7 @@ const snapshotFile = "dnsbl.snapshot"
 // from (go/internal/platform, #4448), and the notices of pfB-DNS and pfB-ZTA. The Outpost stops and starts Unbound for Standalone (#4303).
 type dnsPlatform interface {
 	Platform(ctx context.Context) (json.RawMessage, error)
-	Notice(ctx context.Context, which, text string) error // which: settings.NoticeDNS or NoticeZTA
+	Notice(ctx context.Context, which, text string) error // which: settings.NoticeDNS, NoticeZTA or NoticeDNSBL
 	// Neighbours is which MAC address holds each client address now, and on which interface (#1621)
 	Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error)
 	// Pinholes carries out op on the firewall's pinholes (#5744)
@@ -108,6 +108,7 @@ type pfbDNS struct {
 	bypass   decider.Bypass                 // whom pfB-DNS bypassed when it last served; the worker's alone
 	noDNSBL  bool                           // the configuration to serve has no DNSBL, so nobody is bypassed; the worker's alone
 	settled  bool                           // bypass is known in this run, or pfB-DNS could not start; the worker's alone
+	told     *string                        // the text of NoticeDNSBL filed last, nil before this run's first; the worker's alone
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 
 	clientState
@@ -270,9 +271,29 @@ func (h *pfbDNS) serve() {
 		if want.exempt || want.reload {
 			h.protect()
 		}
+		if want.config || want.reload {
+			h.tellSnapshot()
+		}
 		if clients != nil { // told once, as the snapshot may have switched off a policy that configure still found served (#5197)
 			h.reportClients(clients)
 		}
+	}
+}
+
+// tellSnapshot files the notice that the DNSBL served is not what the last Update built (#4986), or closes it, also one that an earlier run of
+// Core filed.
+func (h *pfbDNS) tellSnapshot() {
+	st, err := h.gateway.Status()
+	if err != nil || h.protects == nil || st.DNSBL == nil && !h.noDNSBL && !h.gateway.Off() { // not configured yet, starting, or failed
+		return
+	}
+	text := ""
+	if st.DNSBL != nil && st.DNSBL.Problem != "" {
+		text = "DNSBL: " + st.DNSBL.Problem + ". Run an Update to build the DNSBL again."
+	}
+	if h.told == nil || *h.told != text {
+		h.told = &text
+		h.notice(settings.NoticeDNSBL, text)
 	}
 }
 

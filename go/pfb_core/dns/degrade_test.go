@@ -6,10 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
@@ -102,53 +100,6 @@ func requirePlainDNS(t *testing.T, logs *capture) {
 	}
 }
 
-// forwardingFrontend is the decider with no module: every query goes to Unbound as it came.
-type forwardingFrontend struct{}
-
-func (forwardingFrontend) Resolve(wire []byte, _ string, fwd func([]byte) []byte, _, _, _ string) []byte {
-	return fwd(wire)
-}
-
-func (forwardingFrontend) Close() {}
-
-// bootScript is the decider boot of a test: a boot with the module fails with moduleErr, one without gives fe. It keeps the
-// options of every boot.
-type bootScript struct {
-	moduleErr error
-	fe        frontend
-	mu        sync.Mutex
-	boots     []decider.Options
-}
-
-func (b *bootScript) open(o decider.Options) (frontend, error) {
-	b.mu.Lock()
-	b.boots = append(b.boots, o)
-	b.mu.Unlock()
-	if !o.NoModule {
-		return nil, b.moduleErr
-	}
-	return b.fe, nil
-}
-
-func (b *bootScript) seen() []decider.Options {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.boots)
-}
-
-// requireForwarded fails unless a query sent to the gateway reaches the fake Unbound as the client sent it.
-func requireForwarded(t *testing.T, logs *capture, up *fakeUpstream) {
-	t.Helper()
-	query := buildQuery(t, 0x3849, "forwarded.example.", true)
-	to := listenAddr(t, firstLine(logs.text(), "listening udp+tcp "))
-	if got, want := udpQuery(t, to, query), echoWithQR(seenQuery{wire: query})[0]; !bytes.Equal(got, want) {
-		t.Fatalf("the reply through the gateway is %x, want Unbound's %x", got, want)
-	}
-	if seen := up.next(); !bytes.Equal(seen.wire, query) {
-		t.Fatalf("Unbound saw %x, want the client's query %x", seen.wire, query)
-	}
-}
-
 // A1: a DNS name or DDR flag that cannot be built is served without. The gateway starts, answers plain DNS, and the status
 // says which part is gone; what still works (a valid name beside a bad --ddr-doh-443) keeps working.
 func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.T) {
@@ -180,67 +131,25 @@ func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.
 	}
 }
 
-// A5: a decider that cannot boot does not stop the gateway: it boots again with no module (every query forwarded), and the
-// status says the DNSBL is not blocking, with the first error.
-func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAndForwards(t *testing.T) {
-	up := newFakeUpstream(t)
-	cfg, logs := lifecycleConfig(t)
-	cfg.upstream, cfg.statsDir, cfg.logDir = up.addr, "/some/stats/dir", "/some/log/dir"
-	script := &bootScript{moduleErr: errors.New("init_standard: [MAIN] python_enable: not a boolean"), fe: forwardingFrontend{}}
-	cfg.open = script.open
-	srv, err := startBound(cfg, logs.logf)
-	if err != nil {
-		t.Fatalf("start = %v, want the gateway to serve without the module", err)
-	}
-	t.Cleanup(srv.shutdown)
-	want := []decider.Options{{StatsDir: "/some/stats/dir", LogDir: "/some/log/dir"}, {StatsDir: "/some/stats/dir", LogDir: "/some/log/dir", NoModule: true}}
-	if got := script.seen(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("boots %+v, want %+v", got, want)
-	}
-	requireForwarded(t, logs, up)
-	rows := requireLost(t, srv, "after the module failed to boot", map[string]string{}, "dnsbl")
-	if rows[0].Reason != "decider: init_standard: [MAIN] python_enable: not a boolean" {
-		t.Errorf("reason %q, want the first boot's error", rows[0].Reason)
-	}
-}
-
-// A5c: with no decider of either kind there is nothing to serve with: the start fails with the second error and nothing stays
-// bound.
-func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAndFreesThePort(t *testing.T) {
-	cfg, logs := lifecycleConfig(t)
-	cfg.port = freeport.Get(t)
-	cfg.open = func(o decider.Options) (frontend, error) {
-		if o.NoModule {
-			return nil, errors.New("the boot with no module refused")
+// A5 (#4986): a decider that cannot boot is never replaced by one that filters nothing: it is booted once, and its error is the start's.
+func TestADeciderThatCannotBootIsNotReplacedByOneThatFiltersNothing(t *testing.T) {
+	for _, noModule := range []bool{false, true} {
+		cfg, logs := lifecycleConfig(t)
+		cfg.noModule = noModule
+		var boots []bool
+		cfg.open = func(o decider.Options) (frontend, error) {
+			if boots = append(boots, o.NoModule); len(boots) > 1 {
+				return echoFrontend{}, nil
+			}
+			return nil, errors.New("the boot refused")
 		}
-		return nil, errors.New("the boot with the module refused")
-	}
-	srv, err := startBound(cfg, logs.logf)
-	if err == nil || err.Error() != "decider: the boot with no module refused" {
-		t.Fatalf("start: got srv=%v err=%v, want the second boot's error", srv, err)
-	}
-	l, err := bindPlain("127.0.0.1", cfg.port)
-	if err != nil {
-		t.Fatalf("the port is still held after a failed start: %v", err)
-	}
-	l.close()
-	if strings.Contains(logs.text(), "listening") {
-		t.Fatalf("no readiness line without a decider:\n%s", logs.text())
-	}
-}
-
-// With no module asked for there is nothing to boot without: a boot error then is the start's, as before, after one boot.
-func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
-	cfg, logs := lifecycleConfig(t)
-	cfg.noModule = true
-	script := &bootScript{}
-	cfg.open = func(o decider.Options) (frontend, error) { script.open(o); return nil, errors.New("no reply log") }
-	srv, err := startBound(cfg, logs.logf)
-	if err == nil || err.Error() != "decider: no reply log" {
-		t.Fatalf("start: got srv=%v err=%v, want the boot error", srv, err)
-	}
-	if n := len(script.seen()); n != 1 {
-		t.Fatalf("the decider was booted %d times, want once", n)
+		srv, err := startBound(cfg, logs.logf)
+		if err == nil {
+			srv.shutdown()
+		}
+		if err == nil || err.Error() != "decider: the boot refused" || !slices.Equal(boots, []bool{noModule}) {
+			t.Errorf("no module %t: start = %v after the boots (no module) %v, want the first boot's error and no other boot", noModule, err, boots)
+		}
 	}
 }
 

@@ -134,6 +134,11 @@ final class ZtaStatusTest extends TestCase
 
 		$this->assertSame(['version' => 1], $ask('zta_notice', ''));
 		$this->assertSame(['pfBlockerNG pfB-DNS'], array_keys($filed()), 'it closes its own alone');
+
+		$this->assertSame(['version' => 1], $ask('dnsbl_notice', 'DNSBL: the previous snapshot is served')); // issue #4986
+		$this->assertStringContainsString('the previous snapshot', $filed()['pfBlockerNG DNSBL snapshot'] ?? '');
+		$this->assertSame(['version' => 1], $ask('dnsbl_notice', ''));
+		$this->assertSame(['pfBlockerNG pfB-DNS'], array_keys($filed()), 'it closes its own alone');
 		$this->assertSame('invalid_argument', $ask('zta_notice', 5)['error']['code'] ?? NULL);
 	}
 

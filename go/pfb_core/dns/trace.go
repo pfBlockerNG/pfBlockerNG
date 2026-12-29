@@ -283,7 +283,6 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 		explain(tr.Clients, client)
 	}
 
-	tr.Unbuilt = cmp.Or(tr.Unbuilt, srv.view.lost["dnsbl"])
 	t.clients(tr, who)
 	t.layers(tr)
 	chainEnd := t.resolution(&res, asked, late)
@@ -343,6 +342,9 @@ func (t *tracer) clients(tr decider.Trace, who *clientpolicy.Explanation) {
 	}
 	status, code, params := Pass, "policies", map[string]string(nil)
 	switch {
+	case tr.Refused: // whoever asks
+		t.add(SegmentClients, Skipped, "no_snapshot", nil, nil)
+		return
 	case tr.Unbuilt != "":
 		t.add(SegmentClients, Unknown, "no_snapshot", nil, nil)
 		return
@@ -372,6 +374,9 @@ func (t *tracer) layers(tr decider.Trace) {
 		said[i] = decider.AliasTrace{Policy: l.Policy, NameTrace: l.NameTrace}
 	}
 	switch {
+	case tr.Refused:
+		t.add(SegmentLayers, Failed, "no_snapshot", map[string]string{"reason": tr.Unbuilt}, nil)
+		return
 	case tr.Unbuilt != "":
 		t.add(SegmentLayers, Unknown, "no_snapshot", map[string]string{"reason": tr.Unbuilt}, nil)
 		return
