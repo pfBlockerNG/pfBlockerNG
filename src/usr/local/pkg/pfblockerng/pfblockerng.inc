@@ -315,6 +315,9 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		}
 	}
 
+	// A refused value with one of these references is a credential: its log line does not show it
+	$credential = in_array($reference, array('maxmind_key', 'asn_token', 'blacklist_password'));
+
 	// Check for control characters
 	if (is_array($input)) {
 		foreach ($input as $vline) {
@@ -326,7 +329,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{C}]+/", $input)) {
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+			pfb_logger("{$header} Control characters found [ " . ($credential ? '[redacted]' : htmlspecialchars(pfb_redact_url($input))) . " ]", 6);
 			return $return_type;
 		}
 	}
@@ -661,7 +664,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			//
 		} else {
 			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
-			pfb_logger("{$header} Failed validation [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+			pfb_logger("{$header} Failed validation [ " . ($credential ? '[redacted]' : htmlspecialchars(pfb_redact_url($input))) . " ]", 6);
 		}
 	}
 
@@ -823,7 +826,7 @@ function pfb_global() {
 	$pfb['asn_token']	= $pfb['ipconfig']['asn_token']		?: '';		// ASN Token (IPinfo)
 
 	$pfb['maxmind_account']	= pfb_filter($pfb['ipconfig']['maxmind_account'], PFB_FILTER_WORD, 'pfb_global')	?: '';		// Maxmind Account ID
-	$pfb['maxmind_key']	= pfb_filter($pfb['ipconfig']['maxmind_key'], PFB_FILTER_WORD, 'pfb_global')		?: '';		// Maxmind License Key
+	$pfb['maxmind_key']	= pfb_filter($pfb['ipconfig']['maxmind_key'], PFB_FILTER_WORD, 'maxmind_key')		?: '';		// Maxmind License Key
 
 	$pfb['dnsbl']		= $pfb['dnsblconfig']['pfb_dnsbl'];									// Enabled state of DNSBL
 	$pfb['dnsbl_vip4'] = get_configured_vip_ipv4($pfb['dnsblconfig']['pfb_dnsvip4']) ?? '';
