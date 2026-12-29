@@ -5,7 +5,6 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
-	"strings"
 )
 
 // Trace is how one hypothetical query is decided (issue #4299): by the code, the snapshot and the settings that answer clients, without
@@ -95,7 +94,7 @@ var featureNames = []struct {
 	bit  Features
 	name string
 }{{FeatureNoAAAA, "noAaaa"}, {FeatureSafeSearch, "safeSearch"}, {FeatureYouTube, "safeSearchYoutube"}, {FeatureDoH, "safeSearchDoh"},
-	{FeatureTLDAllow, "tldAllow"}, {FeatureIDN, "idnMode"}, {FeatureCNAME, "cnameValidation"}, {FeatureTop1m, "top1m"}, {FeatureRegex, "regex"}}
+	{FeatureTLDAllow, "tldAllow"}, {FeatureIDN, "idnMode"}, {FeatureCNAME, "cnameValidation"}, {FeatureTop1m, "top1m"}}
 
 // Trace is Resolve, on the snapshot served now, for a client whose policies are what policiesOf says, and "" for no client, which gets
 // Baseline's alone. With lasting, nothing temporary counts (snapshot.lasting). The reply is that of a TCP client, whole. fwd is asked
@@ -211,11 +210,7 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
 
 // match is the entry of the block that d found.
 func (d *dnsblDecision) match() *Match {
-	entry := d.bEval
-	if d.groupOwner == PolicyDeny && d.groupOrigin == "builtin" && strings.HasPrefix(d.bType, "TLD") {
-		entry = "." + entry
-	}
-	return &Match{entry, d.feed, d.group}
+	return &Match{d.bEval, d.feed, d.group}
 }
 
 // nameTrace is d, what a layer said of a name of q: the one asked, or an alias.
@@ -284,8 +279,5 @@ func (s *snapshot) has() (on Features) {
 	set(FeatureIDN, s.settings.idnMode != IdnModeOff)
 	set(FeatureCNAME, s.settings.pythonCname)
 	set(FeatureTop1m, len(s.top1m)+len(s.top1mSpared) > 0)
-	for _, e := range s.userRegexDB.items() {
-		set(FeatureRegex, e.groupOwner == "DNSBL_Regex" && e.groupOrigin == "builtin")
-	}
 	return on
 }

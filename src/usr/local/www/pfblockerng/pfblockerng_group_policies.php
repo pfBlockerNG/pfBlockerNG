@@ -156,7 +156,7 @@ if ($act === '') {
 	print_info_box('<p>A Group Policy adds rules for the clients of its User Groups to those of the DNSBL settings.</p>'
 		. '<ul>'
 		. '<li>The strongest rule for a domain decides, whichever policy has it:<ol>'
-		. '<li>What you permit or block yourself: the domains and regular expressions of a policy, and <strong>Custom Sources</strong>.</li>'
+		. '<li>What you permit or block yourself: <strong>Custom Sources</strong>.</li>'
 		. '<li>What your settings block: <strong>TLD Allow</strong> and <strong>IDN Blocking</strong>.</li>'
 		. '<li>Feeds and <strong>TOP1M</strong>.</li>'
 		. '</ol></li>'
@@ -241,16 +241,11 @@ $section->addInput($check('bypassAll', gettext('No later policy and not Baseline
 	->setHelp('A policy before this one still decides for these clients. After it, SafeSearch, No AAAA, Zero Trust, every later policy and Baseline do not apply. <strong>DNSBLIP</strong> still applies.');
 $form->add($section);
 
-$section = new Form_Section('DNSBL Groups and Rules');
+$section = new Form_Section('DNSBL Groups');
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
-	->setHelp('The policy blocks by these groups. A group must be enabled to be added.');
-$section->addInput($lines('permit'))->setHelp('One domain per line. A leading dot covers the domain and everything under it: <code>.example.com</code>.');
-$section->addInput($lines('deny'))->setHelp('One domain per line, as above.');
-$section->addInput(new Form_Checkbox('confirm_suffix', gettext('Whole Suffixes'), gettext('Store rules that cover a whole suffix'), isset($posted['confirm_suffix']), 'on'))
-	->setHelp('Confirm a new rule such as <code>.xyz</code> or <code>.co.uk</code> above: it decides for <strong>every</strong> domain of that suffix. Stored rules need no confirmation.');
-$section->addInput($lines('permitRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
+	->setHelp('The policy decides by these groups. A group must be enabled to be added. To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.');
 $form->add($section);
 
 $section = new Form_Section('Features');
@@ -259,8 +254,6 @@ $section->addInput(new Form_StaticText(gettext('Settings'), '<ul><li><strong>Fal
 	. '<li><strong>On</strong>: the feature works as set here, and the later policies and Baseline still add theirs.</li>'
 	. '<li><strong>Off</strong>: the feature is off for these clients, in every later policy and in Baseline too. Wildcard Blocking is the exception: its Off is for the groups of this policy alone.</li></ul>'
 	. 'A list below counts only while its feature is <strong>On</strong>.'));
-$section->addInput($feature('regex'))->setHelp('Block the names that match a regular expression.');
-$section->addInput($lines('denyRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
 $section->addInput($feature('tldWildcard'))
 	->setHelp('Block every subdomain of the domains in the DNSBL groups of this policy. With <strong>Fall through</strong>, they are blocked as Baseline blocks its own. <strong>Off</strong> is for the groups of this policy alone: the later policies and Baseline keep theirs.');
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');

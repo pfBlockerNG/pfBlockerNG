@@ -433,8 +433,6 @@ func diagnoseDNS(t dns.Trace, lockBlocks bool, in simulatedInput) (finding, *sol
 		s = turnOff(by.Feature)
 	case lockBlocks:
 		return f, change("end_lock", map[string]string{"domain": by.Lock})
-	case by.Match != nil && by.Match.Group == decider.PolicyDeny && by.Match.Entry == domain: // the settings refuse a Permit beside the same Deny
-		s = change("remove_deny", map[string]string{"policy": a.Policy, "entry": by.Match.Entry})
 	default: // allowing the name asked covers its CNAME targets
 		if s = change("allow_domain", map[string]string{"policy": a.Policy, "domain": domain}); by.Lock != "" {
 			s.Guardrails = append(s.Guardrails, guardrail{Code: "lock_stays"})

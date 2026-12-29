@@ -33,7 +33,7 @@ final class DnsblGroupInPolicyTest extends TestCase
 	{
 		$groups = static fn(array $names): array => array_map(static fn(string $n): array => ['group' => $n], $names);
 		$policy = ['id' => 'p', 'name' => 'Evening', 'description' => '', 'enabled' => TRUE, 'userGroups' => [['group' => 'g']], 'schedule' => '', 'scheduleLabel' => '',
-			'bypassAll' => FALSE, 'dnsblGroups' => $groups($uses ?? [$used]), 'permit' => [], 'deny' => [], 'permitRegex' => [], 'denyRegex' => [], 'regex' => 'fallthrough', 'tldWildcard' => 'fallthrough',
+			'bypassAll' => FALSE, 'dnsblGroups' => $groups($uses ?? [$used]), 'tldWildcard' => 'fallthrough',
 			'tldExclusions' => [], 'tldAllow' => 'fallthrough', 'tldAllowList' => [], 'top1m' => 'fallthrough', 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnMode' => 'fallthrough', 'idnBlockMalicious' => TRUE,
 			'idnEscalateSuspicious' => FALSE, 'cnameValidation' => 'fallthrough', 'noAaaa' => 'fallthrough', 'noAaaaList' => [], 'safeSearch' => 'fallthrough',
 			'safeSearchYoutube' => 'fallthrough',

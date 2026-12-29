@@ -49,6 +49,8 @@ type Field struct {
 	// Was is the name that the field of a list item had before: a load reads a stored item's value of that name, and the next save stores
 	// it under Name.
 	Was string `json:"-"`
+	// Retired names fields the items of a list had: a load drops them, as Projection.Retired.
+	Retired []string `json:"-"`
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
 	// alias name in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`
@@ -101,10 +103,10 @@ func Production() Schema {
 	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
 }
 
-// checkChange is the schema's check of a change: the typed text of Custom Sources, the regular expressions, and the Group Policies against the other
-// projections.
+// checkChange is the schema's check of a change: the typed text of Custom Sources, the regular expressions, and the Group Policies, against
+// the other projections too.
 func checkChange(before, after map[string]map[string]any) []FieldError {
-	return slices.Concat(checkTypedText(before, after), checkRegexes(before, after), checkGroupReferences(before, after)) // in schema order
+	return slices.Concat(checkTypedText(before, after), checkRegexes(before, after), checkPoliciesDecide(before, after), checkGroupReferences(before, after)) // in schema order
 }
 
 func dnsProjection() Projection {

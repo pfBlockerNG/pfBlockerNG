@@ -65,12 +65,15 @@ func everyMechanism() *layered {
 	b.dns["noAaaa"], b.dns["noAaaaList"], b.dns["cnameValidation"] = true, listOf("domain", "v4.example"), true
 	b.set.Whitelist = []string{".spared.example"}
 	b.set.SafeSearch = search
-	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) { l.Off = FeatureSafeSearch; l.PermitRegex = []string{`^cdn\.example$`} }))
+	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) {
+		l.Off = FeatureSafeSearch
+		l.own("Patterns", "regex", "permit", `000001 ^cdn\.example$`)
+	}))
 	b.with(kid, layer("p.second", []string{"fine.example"}, func(l *Layer) {
 		l.DNS["cnameValidation"], l.DNS["idnMode"], l.DNS["idnBlockMalicious"] = true, "confusable", false
-		l.Set.Whitelist = []string{"fine.example"}
+		l.permits("fine.example")
 	}))
-	b.with(parent, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
+	b.with(parent, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits("tracker.example") }))
 	b.with("192.0.2.13", layer("p.lead", nil, nil)).with("192.0.2.13", Layer{ID: "p.bypass", Bypass: true})
 	return b
 }
@@ -81,7 +84,7 @@ func TestATraceSaysWhatEachLayerDecidesAndEndsInTheClientsAnswer(t *testing.T) {
 	const bypassed, overruled = "192.0.2.13", "192.0.2.14"
 	b := everyMechanism()
 	b.with(overruled, layer("p.top", []string{"ads.example", "tracker.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
-	b.with(overruled, layer("p.permits", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"ads.example"} }))
+	b.with(overruled, layer("p.permits", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits("ads.example") }))
 	f := b.open(t)
 	base := "[ads.example Base DNSBL_Base][blocked]"
 	tracker := "[tracker.example Base DNSBL_Base]"
@@ -94,7 +97,7 @@ func TestATraceSaysWhatEachLayerDecidesAndEndsInTheClientsAnswer(t *testing.T) {
 		{kid, "games.example", RR_TYPE_A, "p.first:block:games.example[games.example Kids DNSBL_Kids][blocked], p.second::, ::" + off + ", = p.first:block:games.example"},
 		{overruled, "ads.example", RR_TYPE_A, "p.top::[ads.example Kids DNSBL_Kids][blocked], p.permits:permit:ads.example[permit ads.example], = p.permits:permit:ads.example"},
 		{overruled, "shop.example", RR_TYPE_A, "p.top::, p.permits::, ::, alias p.top:tracker.example[tracker.example Kids DNSBL_Kids][blocked], alias p.permits:tracker.example, alias :tracker.example" + tracker + "[blocked], = p.top:block:tracker.example"},
-		{kid, "cdn.example", RR_TYPE_A, "p.first:permit:permit_regex_1[permit permit_regex_1], = p.first:permit:permit_regex_1"},
+		{kid, "cdn.example", RR_TYPE_A, "p.first:permit:Patterns#regex_1[permit Patterns#regex_1], = p.first:permit:Patterns#regex_1"},
 		{kid, "fine.example", RR_TYPE_A, "p.first::, p.second:permit:fine.example[fine.example Kids DNSBL_Kids][permit fine.example], = p.second:permit:fine.example"},
 		{kid, "ads.example", RR_TYPE_A, "p.first::, p.second::, :block:ads.example" + base + off + ", = :block:ads.example"},
 		{kid, "a.spared.example", RR_TYPE_A, "p.first::, p.second::, :permit:.spared.example[permit .spared.example]" + off + ", = :permit:.spared.example"},
@@ -185,7 +188,7 @@ func TestTracesLeaveNothingBehind(t *testing.T) {
 func TestATraceNamesATemporaryUnlockOrLock(t *testing.T) {
 	b := baseline("ads.example", "spared.example", "listed.example")
 	b.set.Whitelist = []string{"spared.example"}
-	b.with(kid, layer("p.kid", []string{"ads.example"}, func(l *Layer) { l.Set.Whitelist = []string{"listed.example"} }))
+	b.with(kid, layer("p.kid", []string{"ads.example"}, func(l *Layer) { l.permits("listed.example") }))
 	f := b.open(t)
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "ads.example"}, {Domain: "spared.example", Lock: true}, {Domain: "listed.example", Lock: true}, {Domain: "free.example", Lock: true}})
 	entry := func(name, feed string) string { return "[" + name + " " + feed + " DNSBL_" + feed + "]" }

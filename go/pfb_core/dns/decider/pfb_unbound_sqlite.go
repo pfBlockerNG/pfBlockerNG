@@ -44,7 +44,8 @@ var (
 	dbPragmaJournalMode = "PRAGMA journal_mode=WAL"
 	dbPragmaBusyTimeout = "PRAGMA busy_timeout=100000" // 100 s
 	dbPragmaSynchronous = "PRAGMA synchronous=NORMAL"
-	// dbBuiltinOwners is _DNSBL_BUILTIN_OWNERS: the synthetic groups every dnsbl database owns an epoch for.
+	// dbBuiltinOwners is _DNSBL_BUILTIN_OWNERS: the synthetic groups every dnsbl database owns an epoch for. DNSBL_Policy
+	// blocks nothing since issue #6162: it is here to keep what was counted before.
 	dbBuiltinOwners = []any{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD", "DNSBL_Policy"}
 )
 

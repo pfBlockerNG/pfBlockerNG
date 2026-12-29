@@ -67,7 +67,6 @@ type snapshotHeader struct {
 	Clients  []byte      // Policies.Clients; nil in a layer's own header
 	Layers   []fileLayer // none in a layer's own header, nor in a file written before there were any
 	NoAAAA   []string    // a layer's noAAAA domains, a wildcard with a leading dot
-	Permit   []string    // a layer's permitExact
 }
 
 // fileTLDAllow and fileIDNCname are the settings a query reads that wait for the next Update, as the build had them (issues #4806,
@@ -152,11 +151,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 	}
 	var base *snapshot
 	for i, l := range builds {
-		set := l.Set
-		if i > 0 {
-			set.Whitelist = slices.DeleteFunc(slices.Clone(set.Whitelist), func(rule string) bool { return !strings.HasPrefix(rule, ".") }) // the rest: addRules
-		}
-		s, err := cappedSnapshot(set, l.settings, l.tables.userRegexDB)
+		s, err := cappedSnapshot(l.Set, l.settings, l.tables.userRegexDB)
 		if err != nil {
 			return 0, l.fault(err)
 		}
@@ -165,7 +160,6 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 			continue
 		}
 		s.noAAAADB, s.policyID, s.off = l.tables.noAAAADB, l.ID, l.Off
-		l.addRules(s, l.settings.regexCap)
 		layers[l.ID] = s
 	}
 	base.clients, base.layers = clients, layers
@@ -229,7 +223,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 	// shortcut: a group that several policies use is built, and so charged, once for each; share its tables if that stops fitting
 	entries := 0
 	for _, l := range builds {
-		entries += len(l.Set.Top1m) + len(l.Deny)
+		entries += len(l.Set.Top1m)
 		counted := map[string]bool{}
 		for _, f := range l.Set.Feeds {
 			if !counted[f.Name] { // two feeds of one name share one body
@@ -250,14 +244,10 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 		for _, entry := range l.tables.userRegexDB.items() {
 			userRegex = append(userRegex, strings.TrimPrefix(entry.re.String(), regexrules.REGEX_SERVED_FLAGS))
 		}
-		for _, line := range l.PermitRegex {
-			pattern, _ := regexrules.SplitRegexLine(line)
-			userRegex = append(userRegex, strings.TrimSpace(pattern))
-		}
 		// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
 		l.Set, _ = capRegexFeeds(l.Set, l.settings.regexCap)
 		more, entries := cappedRetainedBytes(l.Set, userRegex, l.settings.regexCap, reloadRAMBudget(total))
-		if retained += more + uint64(len(l.Deny))*RELOAD_BYTES_PER_ENTRY; !fits(retained) {
+		if retained += more; !fits(retained) {
 			return nil, nil, nil, l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) %w",
 				entries, 2*retained>>20, ErrRAM))
 		}
@@ -538,7 +528,6 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 		}
 		hdr.Layers = append(hdr.Layers, layer)
 	}
-	hdr.Permit = slices.Sorted(maps.Keys(s.permitExact))
 	for _, name := range slices.Sorted(maps.Keys(s.noAAAADB)) {
 		if s.noAAAADB[name] {
 			name = "." + name
@@ -803,9 +792,6 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	for _, name := range hdr.NoAAAA {
 		domain, wildcard := strings.CutPrefix(name, ".")
 		s.noAAAADB[domain] = wildcard
-	}
-	for _, name := range hdr.Permit {
-		s.permitExact[name] = true
 	}
 	for index, fg := range hdr.FeedGroups {
 		s.feedGroupIndexDB[index] = feedGroup{fg[0], fg[1]}

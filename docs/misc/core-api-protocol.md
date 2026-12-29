@@ -227,7 +227,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
-| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry, IP group, or permitted or denied domain of a Group Policy, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
+| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
@@ -563,7 +563,7 @@ A dry run of `SaveSettings`: `changes` is validated over the settings Core read 
 and the reply is `{}`. It takes no `requestId`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
-group a write adds, for a permitted or denied domain a write adds to a Group Policy and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
+group a write adds and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
 its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
 which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` succeeds.
 
@@ -587,7 +587,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
-  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy and of a Custom Source), and
+  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Custom Source), and
   no Group Policy may lose a DNSBL group it names, and no feed may take the header of a group's own entries. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
@@ -689,8 +689,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_need_scheme` | | `need a scheme:// url` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
 | `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
-| `domain_not_blockable` | | `is not a domain that DNSBL can block` |
-| `domain_not_permittable` | | `is not a domain that DNSBL can permit` |
 | `duplicate_domain` | | `names the domain of an earlier item` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
@@ -733,13 +731,11 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `not_of_a_feed_entry` | | `only a country and an AS number have one in a group: it belongs to the feed` |
 | `not_of_a_typed_feed` | | `a feed whose content is typed has no such setting: it downloads nothing` |
 | `pattern_mismatch` | `pattern` (string) | `must match {pattern}` |
-| `permitted_too` | | `the policy permits it too` |
 | `platform_refused` | `detail` (string) | `{detail}` |
 | `platform_without_aliases` | | `this platform has no aliases` |
 | `platform_without_schedules` | | `this platform has no Schedules` |
-| `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, a rule, another feature that decides, or Bypass all` |
+| `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass all` |
 | `read_only_projection` | | `is read-only: Core reads it from the platform and does not change it` |
-| `regex_required` | | `the Regex List needs at least one regular expression` |
 | `regex_too_long` | `max` (number) | `is refused: over the {max}-character length cap ("Limit regex length to {max} characters")` |
 | `repeated_header` | `header` (string) | `the header {header} is given twice` |
 | `required` | | `required` |
@@ -1441,9 +1437,6 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | Field | Type, default |
   |---|---|
   | `dnsblGroups` | list of `{group}`: names of groups of `feeds/dnsbl`, or titles of Blacklist category providers of `schedule` |
-  | `permit`, `deny` | lists of `{domain}`, each lower case and with a dot inside, no label empty or over 63 characters: a domain alone, or with a leading dot itself and all its subdomains (`.xyz` is a whole TLD). One a write adds to `deny` is one a query can have |
-  | `permitRegex`, `denyRegex` | lists of `{pattern}`: trimmed, not starting with `#`, no control character, with an optional description after a `#`. One a write adds must be one pfB-DNS serves; an entry is held by its pattern, so a change of the description alone adds none |
-  | `regex` | switches `denyRegex` |
   | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone |
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
   | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted against the feeds of the policy, of every later one and of Baseline. What the user blocks and what a setting blocks (`tldAllow`, `idnMode`) stays blocked, whichever policy has it (#6096) |
@@ -1454,8 +1447,16 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `ztaMode` | enum `fallthrough`, `off`, `tag`, `monitor`, `enforce`; `fallthrough` (#5744): pfB-ZTA's mode for the client, by the first policy that does not fall through, else `ztaMode` of `pfbdns`. `bypassAll` is `off` at its place in the order. The interfaces are `ztaInterfaces` of `pfbdns` for all |
   | `ztaExempt` | string, `""` (#5744): the alias of destinations that are never denied to the client, beside `ztaExempt` of `pfbdns` and of its other policies. While it does not exist the policy exempts nothing, and applies |
 
-  A policy needs something that can decide, also while it is off; `tldWildcard`, and `cnameValidation` on, alone cannot. One that bypasses
-  all holds nothing else that decides. A rule cannot be permitted and denied by one policy.
+  A policy needs something that can decide, also while it is off; `tldWildcard`, and `cnameValidation` on, alone cannot. A change that
+  leaves a policy with nothing is refused (`policy_decides_nothing`), but one that had nothing before the change stays as it is. One that
+  bypasses all holds nothing else that decides.
+- **Removed fields** (issue #6162). A policy had `permit`, `deny`, `permitRegex` and `denyRegex`, lists of rules typed in it, and `regex`, the
+  switch of `denyRegex`. A load drops them without an error, whatever they hold, and does not convert them. A policy that had nothing else
+  stays, and decides nothing. A write that names one of them is refused (`unknown_field`). In their place, a policy uses DNSBL groups
+  (`dnsblGroups`) that have Custom Sources: typed feeds of `feeds/dnsbl`, each with the `content` it needs (`domains`, `regex` or `tlds`),
+  which the entry of the group permits or denies (`action`). Two things differ. A domain on Permit in a
+  Custom Source also permits its `www.` name, where one typed in a policy was that name alone. And no policy turns the regular expressions of
+  later policies and of Baseline off any more.
 - **Baseline** is not listed: it is what `dns` and `policy/dnsbl` say, over every DNSBL group that is on but `policyOnlyGroups`. With no
   policies, that is all there is.
 - **DNSBL groups stay.** A save of `feeds/dnsbl`, `schedule` or `policy/clients` after which a policy names a group that is not on is
@@ -1964,7 +1965,7 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
 | `outcome.error` | Why the latest start failed, as one line: with `failed`, and with `starting` while that start is retried. Absent in every other case, and once newer settings or another configuration are asked for |
 | `status` | The applied status while a server serves (also in the moment between a start's end and its `serving` outcome), `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`), `cache` (`entries`, `max`, omitted when no router) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
-| `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded: Baseline's, block and allow, and those only the Group Policies block by, each pattern of a DNSBL group or of the policies' own lists once, however many policies have it, but none of a Custom Source whose `content` is `regex`: those count in the `entries` of its group in the `dnsbl/manifest` alone), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
+| `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded: Baseline's, block and allow, and those only the Group Policies block by, each pattern of a DNSBL group once, however many policies have it, but none of a Custom Source whose `content` is `regex`: those count in the `entries` of its group in the `dnsbl/manifest` alone), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
 | `snapshot` | Whether pfB-DNS serves the DNSBL snapshot file the latest Update left (#4850): `loading` (an Update ended and the file has not gone to the decider yet: queued, being loaded, or waiting for a start), `served`, `failed` (the latest load, at a start or after an Update, did not succeed: the generation served before stays, or after a start the previous snapshot, and without one that loads clients get SERVFAIL (#4986); the reason is in `dnsbl.ledger`, or only in the log when the file loads but the lists cannot be built from it, and the next load that succeeds ends it: each Update that ends tries the file again, also when it wrote no new one (#4944)) or `null` (pfB-DNS serves without the DNSBL module, or serves nothing and no load is waiting: it is off, or cannot start yet as no platform document was read, and its start then reads the file). It is `loading` from before `GetUpdate` reports that Update finished, so a caller that saw that and then reads `served` has its lists. After an Update that wrote no new file it is as before, with two exceptions: after `failed` it is `served` if the file now loads, and while pfB-DNS is starting it is `loading` until pfB-DNS serves, if there is a file. After a restart of Core it says what the start loaded. A build that fails or that the memory gate refuses writes no file either: the Update's log says so, and `served` is then the earlier file |
 | `zta` | pfB-ZTA's rules in the firewall (issue #5744). `state`: `off` (no interface is protected, or pfB-DNS has no configuration to serve, and the firewall has no rules), `pending` (a change is on its way, or Core does not know yet what to protect or who is exempt), `on` (the firewall has them) or `refused` (the latest request failed; it is tried again). `mode`, with `on` only: the strongest mode that a client has who is not exempt, `enforce`, `monitor` or `tag`, or `off` without one, such as outside the Schedule of the only policy that sets one. `error`: why, with `refused` only. The Outpost's suspension of Enforce is not in it ([architecture-notes.md](architecture-notes.md)) |
 
@@ -2273,8 +2274,7 @@ after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AA
 
 | Layer | Code | Change |
 |---|---|---|
-| `dns` | `allow_domain` (`policy`, `domain`) | permit the domain in this policy: a Group Policy's ID, or `group-policy.dnsbl.baseline` for a Custom Source that a DNSBL group of Baseline uses as Permit. It covers the CNAME targets of the domain. A single label has a leading dot, as the settings want it, and so covers what is under it |
-| `dns` | `remove_deny` (`policy`, `entry`) | take the domain itself out of the policy's Deny, which cannot hold it beside a Permit. For a name in a subtree that is denied, `allow_domain` leaves the rest denied |
+| `dns` | `allow_domain` (`policy`, `domain`) | permit the domain in this policy: a Group Policy's ID, or `group-policy.dnsbl.baseline`. Add it to a Custom Source on Permit in a DNSBL group that the policy, or Baseline, uses. In a Group Policy a Permit beats a Deny of the same policy, so nothing has to be taken out (`remove_deny`, a solution of before issue #6162, is not given any more). It covers the CNAME targets of the domain. A single label has a leading dot, as the settings want it, and so covers what is under it |
 | `dns` | `end_lock` (`domain`) | end the temporary lock of this domain, which can be one above the name, at once |
 | `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `noAaaa`, `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `noAaaa` and `safeSearchDoh` have a list too, which can leave the name out instead |
 | `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |

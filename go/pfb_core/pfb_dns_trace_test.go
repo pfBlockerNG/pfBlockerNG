@@ -13,7 +13,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // tracedClient is the clients' step and the answer of a trace.
@@ -34,9 +33,9 @@ func TestCoreTracesAClientAtATime(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
 	for _, id := range []string{"p.kids", "p.lan"} {
 		dnsValues, policy := r.h.dnsSettings()
-		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Deny: []string{"bad.example"}, Set: dnsbl.Set{BuiltinLogFlag: "1"}})
+		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Set: blockingSet("bad.example")})
 	}
-	if err := r.save(strings.Replace(clientPolicies, `"policies":[`, `"policies":[{"id":"p.off","name":"Off","enabled":false,"userGroups":[{"group":"g.lan"}],"deny":[{"domain":"bad.example"}]},`, 1)); err != nil {
+	if err := r.save(strings.Replace(clientPolicies, `"policies":[`, `"policies":[{"id":"p.off","name":"Off","enabled":false,"userGroups":[{"group":"g.lan"}],"safeSearch":"off"},`, 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.update()
@@ -85,9 +84,9 @@ func TestCoreTracesAClientAtATime(t *testing.T) {
 func TestCoresTraceEndsInTheClientsAnswer(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(nil))
 	dnsValues, policy := r.h.dnsSettings()
-	r.layers = []decider.Layer{{ID: "p.own", DNS: dnsValues, Policy: policy, Deny: []string{"own.example"}, Set: dnsbl.Set{BuiltinLogFlag: "1"}}}
+	r.layers = []decider.Layer{{ID: "p.own", DNS: dnsValues, Policy: policy, Set: blockingSet("own.example")}}
 	if err := r.save(`{"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"127.0.0.1"}]}],
- "policies":[{"id":"p.own","name":"Own","enabled":true,"userGroups":[{"group":"g"}],"deny":[{"domain":"own.example"}]}]}}`); err != nil {
+ "policies":[{"id":"p.own","name":"Own","enabled":true,"userGroups":[{"group":"g"}],"safeSearch":"off"}]}}`); err != nil {
 		t.Fatal(err)
 	}
 	r.update()

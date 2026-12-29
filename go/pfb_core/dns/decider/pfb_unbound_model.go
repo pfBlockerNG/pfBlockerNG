@@ -236,10 +236,8 @@ type snapshot struct {
 	// policyID is the Group Policy whose layer this is, "" for Baseline; off is what it switches off in the layers after it.
 	policyID string
 	off      Features
-	// ownWhiteDB is whiteDB without the temporary unlocks. It and permitExact, the administrator's Permits of one name alone, which do
-	// not cover its www. name, are the layer's Permits.
+	// ownWhiteDB is whiteDB without the temporary unlocks: the layer's Permits.
 	ownWhiteDB  map[string]whiteEntry
-	permitExact map[string]bool
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits
 	top1mSpared map[string]*blockEntry // the exact entries the TOP1M set took out of dataDB
 	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot file was built with, which compose serves; nil: the file does not say.
@@ -302,7 +300,6 @@ func newSnapshot() *snapshot {
 		noAAAADB:             map[string]bool{},
 		safeSearchDB:         map[string]safeSearchEntry{},
 		gpListDB:             map[string]int{},
-		permitExact:          map[string]bool{},
 	}
 }
 
@@ -325,7 +322,6 @@ type matcherContainers struct {
 	pslFeedIcannPolicy   string
 	top1m                map[string]struct{}
 	ownWhiteDB           map[string]whiteEntry
-	permitExact          map[string]bool
 }
 
 func (s *snapshot) containers() matcherContainers {
@@ -347,7 +343,6 @@ func (s *snapshot) containers() matcherContainers {
 		pslFeedIcannPolicy:   s.pslFeedIcannPolicy,
 		top1m:                s.top1m,
 		ownWhiteDB:           s.ownWhiteDB,
-		permitExact:          s.permitExact,
 	}
 }
 

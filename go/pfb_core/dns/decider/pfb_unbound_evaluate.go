@@ -84,7 +84,6 @@ func (r *regexRuntime) warnSlow(name string, elapsedMs, warnMs float64, label st
 type regexScan struct {
 	rt        *regexRuntime
 	label     string
-	listOff   bool // the rules that a Group Policy denies are skipped
 	rules     int
 	totalMs   float64
 	slowest   string
@@ -102,9 +101,6 @@ func newRegexScan(rt *regexRuntime, group string, user bool) regexScan {
 }
 
 func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
-	if s.listOff && rule.groupOwner == "DNSBL_Regex" && rule.groupOrigin == "builtin" {
-		return false
-	}
 	matched, elapsedMs := s.rt.timedSearch(rule.re, qName)
 	s.rt.warnSlow(name, elapsedMs, REGEX_WARN_MS_DEFAULT, s.label)
 	s.rules++
@@ -212,7 +208,6 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 		// same policy as the discovery scan; no rule is removed from the live DBs.
 		if cfg.userRegexDB {
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", true)
-			scan.listOff = cfg.regexListOff
 			best, bestMeta = bestBlockRegex(userRegexDB, regexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
 		}
 		if cfg.regexDB {
@@ -382,9 +377,8 @@ type evaluateConfig struct {
 	policyID                    string // the Group Policy whose layer it is, "" for Baseline: a policy permits too, and its TOP1M list does
 	merged                      bool   // a layer whose verdicts are merged with those of others: any but a Baseline that is alone
 	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
-	top1mOff     bool
-	top1mSpared  map[string]*blockEntry
-	regexListOff bool // the same for the regular expressions that a policy denies; the regex rules of a DNSBL group stay
+	top1mOff    bool
+	top1mSpared map[string]*blockEntry
 }
 
 // turnOff is cfg without the features that the policies before the layer turned off. CNAME Validation, No-AAAA and SafeSearch are
@@ -395,9 +389,6 @@ func (cfg evaluateConfig) turnOff(off Features) evaluateConfig {
 	}
 	if off&FeatureIDN != 0 {
 		cfg.idnMode = IdnModeOff
-	}
-	if off&FeatureRegex != 0 {
-		cfg.regexListOff = true
 	}
 	cfg.top1mOff = off&FeatureTop1m != 0
 	return cfg
@@ -414,9 +405,6 @@ func (cfg evaluateConfig) dataEntry(qName string, dataDB map[string]*blockEntry)
 // layerPermit is what of a layer permits qName, and at which band: its own rules and lists, not the temporary unlocks, and its
 // TOP1M list, which comes after every feed's rule and before the administrator's. The band is 0 and the rule "" when nothing does.
 func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers) (band int, rule string) {
-	if containers.permitExact[qName] {
-		return PRIO_USER_ALLOW, qName
-	}
 	band, rule = whitelistLookupRule(qName, containers.ownWhiteDB)
 	if band > PRIO_SETTING_BLOCK {
 		return band, rule
@@ -558,7 +546,6 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 				continue
 			}
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", l.isUser)
-			scan.listOff = cfg.regexListOff
 			if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
 				isFound = true
 				feed = name

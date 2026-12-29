@@ -3,11 +3,9 @@ package main
 import (
 	"encoding/json"
 	"maps"
-	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -24,11 +22,6 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 			`],"policies":[` + policies + `]}}`
 	}
 	rules := func(members string) string { return clients(user, group, `{`+policy+`,`+members+`}`) }
-	_, unserved := regexrules.Compile("a(b", false) // the decider's words, which hold those of Go's parser
-	if unserved == nil {
-		t.Fatal("the decider serves a(b")
-	}
-	detail, _ := json.Marshal(map[string]string{"detail": unserved.Error()})
 	for _, tc := range []struct{ doc, field, code, params, message string }{
 		{clients(`{"name":"U"}`, ``, ``), "users[0].identifiers", "identifiers_required", "", "needs at least one IP address, network or MAC address"},
 		{clients(`{"name":"U","identifiers":[{"identifier":"phone.lan"}]}`, ``, ``), "users[0].identifiers[0].identifier", "invalid_identifier", "",
@@ -58,23 +51,11 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 			"Bypass all permits every domain: the policy can hold nothing else that decides"},
 		{rules(`"ztaExempt":"pfB_Top_v4"`), "policies[0].ztaExempt", "reserved_alias", "", "must be an alias that pfBlockerNG does not make"},
 		{clients(user, group, `{`+policy+`}`), "policies[0].dnsblGroups", "policy_decides_nothing", "",
-			"the policy decides nothing: it needs a DNSBL group, a rule, another feature that decides, or Bypass all"},
-		{rules(`"regex":"on"`), "policies[0].denyRegex", "regex_required", "", "the Regex List needs at least one regular expression"},
+			"the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass all"},
 		{rules(`"tldAllow":"on"`), "policies[0].tldAllowList", "tld_allow_tld_required", "", "TLD Allow needs at least one TLD"},
 		{rules(`"top1m":"on"`), "policies[0].top1mInclusions", "top_list_tld_required", "", "TOP1M needs at least one TLD"},
 		{rules(`"noAaaa":"on"`), "policies[0].noAaaaList", "no_aaaa_domain_required", "", "No AAAA needs at least one domain"},
 		{rules(`"safeSearchDoh":"on"`), "policies[0].safeSearchDohList", "doh_server_required", "", "blocking DNS over HTTPS needs at least one server"},
-		{rules(`"permit":[{"domain":"a.example"}],"deny":[{"domain":"a.example"}]`), "policies[0].deny[0].domain", "permitted_too", "",
-			"the policy permits it too"},
-		{rules(`"permit":[{"domain":"a..b"}]`), "policies[0].permit[0].domain", "invalid_domain", "",
-			"must be a domain: labels of at most 63 characters joined by dots, none empty"},
-		{rules(`"permit":[{"domain":"-.example"}]`), "policies[0].permit[0].domain", "domain_not_permittable", "", "is not a domain that DNSBL can permit"},
-		{rules(`"deny":[{"domain":"-.example"}]`), "policies[0].deny[0].domain", "domain_not_blockable", "", "is not a domain that DNSBL can block"},
-		{rules(`"regex":"on","denyRegex":[{"pattern":"a(b # why"}]`), "policies[0].denyRegex[0].pattern", "invalid_regex",
-			string(detail), "is refused: " + unserved.Error()},
-		{strings.Replace(rules(`"regex":"on","denyRegex":[{"pattern":"`+strings.Repeat("a", 201)+`"}]`), `{`, `{"dns":{"regexCap":true},`, 1),
-			"policies[0].denyRegex[0].pattern", "regex_too_long", `{"max":200}`,
-			`is refused: over the 200-character length cap ("Limit regex length to 200 characters")`},
 		{rules(`"dnsblGroups":[{"group":"Gone"}]`), "policies[0].dnsblGroups[0].group", "dnsbl_group_in_use", `{"policy":"P","group":"Gone"}`,
 			`the Group Policy "P" uses the DNSBL group "Gone", which would not exist or be disabled`},
 		{`{"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]}}`, "policyOnlyGroups[0].group", "unknown_dnsbl_group", `{"group":"Gone"}`,
@@ -102,7 +83,7 @@ func TestASaveThePlatformCannotHoldAnswersACode(t *testing.T) {
 		aliasField, scheduleField = "userGroups[0].aliases[0].alias", "policies[0].schedule"
 		alias                     = `{"userGroups":[{"id":"g","name":"G","aliases":[{"alias":"Phones"}]}]}`
 		schedule                  = `{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.1"}]}],"policies":[{"id":"p","name":"P",` +
-			`"userGroups":[{"group":"g"}],"deny":[{"domain":"a.example"}],"schedule":"Work"}]}`
+			`"userGroups":[{"group":"g"}],"safeSearch":"off","schedule":"Work"}]}`
 	)
 	for _, tc := range []struct {
 		code, values string

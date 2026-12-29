@@ -101,7 +101,7 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 		})
 	}
 	exempt("no policy")
-	if err := r.save(strings.ReplaceAll(clientPolicies, `"deny":[{"domain":"bad.example"}]`, `"bypassAll":true`)); err != nil {
+	if err := r.save(strings.ReplaceAll(clientPolicies, `"safeSearch":"off"`, `"bypassAll":true`)); err != nil {
 		t.Fatal(err)
 	}
 	r.layers = []decider.Layer{{ID: "p.kids", Bypass: true}, {ID: "p.lan", Bypass: true}}
@@ -343,7 +343,7 @@ func (l *lostListeners) Up(ctx context.Context) (dns.Handed, error) {
 func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 	r := newClientsRigOf(t, loadedAliases(consoles), loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "0:00-24:00"}}}),
 		map[string]any{"ztaMode": "tag", "ztaInterfaces": "lan"})
-	if err := r.save(strings.ReplaceAll(clientPolicies, `"deny":[{"domain":"bad.example"}]`, `"bypassAll":true`)); err != nil {
+	if err := r.save(strings.ReplaceAll(clientPolicies, `"safeSearch":"off"`, `"bypassAll":true`)); err != nil {
 		t.Fatal(err)
 	}
 	r.layers = []decider.Layer{{ID: "p.lan", Bypass: true}, {ID: "p.kids", Bypass: true}}

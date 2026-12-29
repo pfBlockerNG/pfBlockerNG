@@ -454,6 +454,9 @@ func upgradedValue(f Field, path string, raw, stored json.RawMessage, z *sanitiz
 				z.left[path] = append(z.left[path], i)
 				continue
 			}
+			for _, name := range f.Retired {
+				delete(item, name)
+			}
 			for _, sub := range f.Items {
 				if v, ok := item[sub.Was]; ok && sub.Was != "" {
 					delete(item, sub.Was)

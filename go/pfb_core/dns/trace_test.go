@@ -63,8 +63,8 @@ func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
 	r.dns["noAaaa"], r.dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}}
 	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example", "spared.example"}}}, Whitelist: []string{"spared.example"},
 		SafeSearch: []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.80", List: "safesearch"}, {Host: "video.example", A: "cname", AAAA: "strict.example", List: "youtube"}}}
-	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Deny: []string{"games.example"},
-		Set: dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"ads.example"}}}, {ID: "p.all", Bypass: true}}
+	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Set: dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"ads.example"},
+		Feeds: []dnsbl.Feed{{Name: "Own", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Rows: []string{"games.example"}}}}}, {ID: "p.all", Bypass: true}}
 	r.config = &Config{Listen: []string{"127.0.0.1"}, Unbound: r.up.addr, DNSName: "fw.example", DDR: true, NameAnswers: []string{"127.0.0.1=192.0.2.53"}}
 	if edit != nil {
 		edit(r)

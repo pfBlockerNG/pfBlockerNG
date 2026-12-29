@@ -7435,7 +7435,7 @@ function pfb_outpost_list_script_notices(array $issues): void
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
  * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as $regexes, the count of
  * the snapshot this Update wrote, the policies' included (issue #5667), else of the one the decider serves, else the configured
- * list's. Each enabled Group Policy in the snapshot adds its own: its IDN mode, its TLDs and its Deny rules, an entry that several have once
+ * list's. Each enabled Group Policy in the snapshot adds its own: its IDN mode and its TLDs, one that several have once
  * (issue #5821). Core reports each policy that it left out of the snapshot in $issues.
  * Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
@@ -7452,7 +7452,7 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 		$rows['DNSBL_Homoglyph'] = 1;
 		$rows['DNSBL_Homoglyph_Suspect'] = 1;
 	}
-	$tlds = $denied = [];
+	$tlds = [];
 	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
 		$rows['DNSBL_TLD_Allow'] = 0;
 		foreach (['gtld', 'cctld', 'itld', 'bgtld'] as $bucket) {
@@ -7476,10 +7476,9 @@ function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL, array $issues = []
 			default => [],
 		};
 		$tlds = [...$tlds, ...($policy['tldAllow'] === 'on' ? array_column($policy['tldAllowList'], 'tld') : [])];
-		$denied = [...$denied, ...array_column($policy['deny'], 'domain')];
 	}
-	foreach (array_filter(['DNSBL_TLD_Allow' => $tlds, 'DNSBL_Policy' => $denied]) as $group => $entries) {
-		$rows[$group] = count(array_unique($entries));
+	if ($tlds !== []) {
+		$rows['DNSBL_TLD_Allow'] = count(array_unique($tlds));
 	}
 	return $rows;
 }

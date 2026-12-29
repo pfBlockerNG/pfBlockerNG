@@ -974,7 +974,6 @@ function pfb_simulator_solution(array $solution): array {
 	$text = match ($code) {
 		'allow_domain'          => $policy === '' ? pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain])
 			: pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
-		'remove_deny'           => pfb_text('diagnostics.simulator.solution.remove_deny', ['entry' => $entry, 'policy' => $policyName]),
 		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
 		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
 		'allow_client'          => pfb_text('diagnostics.simulator.solution.allow_client', ['client' => $client]),
@@ -993,8 +992,8 @@ function pfb_simulator_solution(array $solution): array {
 		$solution['layer'] === 'ip' => ["/pfblockerng/pfblockerng_category.php?{$family}", $family === 'type=ipv6'
 			? pfb_text('diagnostics.simulator.page.ipv6_groups')
 			: pfb_text('diagnostics.simulator.page.ipv4_groups')],
-		$policy !== '' => [PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_text('diagnostics.simulator.page.group_policy')],
 		$code === 'allow_domain' => ['/pfblockerng/pfblockerng_category.php?type=dnsbl', pfb_text('diagnostics.simulator.page.dnsbl_groups')],
+		$policy !== '' => [PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_text('diagnostics.simulator.page.group_policy')],
 		in_array($feature, ['safeSearch', 'safeSearchYoutube'], TRUE) => ['/pfblockerng/pfblockerng_safesearch.php', pfb_text('diagnostics.simulator.page.safesearch')],
 		default => ['/pfblockerng/pfblockerng_dnsbl.php', pfb_text('diagnostics.simulator.page.dnsbl')],
 	};

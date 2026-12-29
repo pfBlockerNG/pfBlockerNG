@@ -46,7 +46,7 @@ final class PfbDiagExportTest extends TestCase
 				'networks' => [['network' => '192.168.7.0/24']], 'aliases' => [['alias' => 'lan_hosts', 'label' => 'my private note']]]],
 			'policies' => [['id' => 'bed-id', 'name' => 'Bedtime', 'description' => '', 'enabled' => TRUE, 'userGroups' => [['group' => 'kids-id']],
 				'schedule' => 'Alice bedtime',
-				'dnsblGroups' => [['group' => 'ADs_Basic']], 'deny' => [['domain' => 'videos.example.org']], 'idnMode' => 'fallthrough']],
+				'dnsblGroups' => [['group' => 'ADs_Basic']], 'noAaaaList' => [['domain' => 'videos.example.org']], 'idnMode' => 'fallthrough']],
 			'policyOnlyGroups' => []];
 	}
 
@@ -241,7 +241,7 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame($core['userGroups'][0]['id'], $core['policies'][0]['userGroups'][0]['group']);
 		$this->assertSame('02:00:00:00:00:01', $bob['identifiers'][0]['identifier']);
 		$this->assertSame('lan_hosts', $core['userGroups'][0]['aliases'][0]['alias']);
-		$this->assertSame('videos.example.org', $core['policies'][0]['deny'][0]['domain']);
+		$this->assertSame('videos.example.org', $core['policies'][0]['noAaaaList'][0]['domain']);
 		$this->assertSame('ADs_Basic', $core['policies'][0]['dnsblGroups'][0]['group']);
 
 		$ip = $alice['identifiers'][0]['identifier'];
@@ -358,15 +358,12 @@ final class PfbDiagExportTest extends TestCase
 			. self::xml('description', $note, FALSE) . '</config></pfblockernglistsv4></installedpackages></pfsense>'), 'description'));
 	}
 
-	/** Core keeps a description after a regular expression (pfb_core_regex_entry()). */
-	public function testADescriptionInCoresRegularExpressionsIsHidden(): void
+	/** A Custom Source keeps a description after a regular expression. */
+	public function testADescriptionInARegularExpressionOfACustomSourceIsHidden(): void
 	{
-		$policy = ['name' => 'x', 'denyRegex' => [['pattern' => '(^|\.)tiktok\.com$ # my private note']], 'permitRegex' => [['pattern' => 'ok # my private note']]];
 		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['revision' => 1, 'projections' => [
-			['resourceId' => 'settings/policy/clients', 'value' => ['policies' => [$policy]]]]]];
-		$core = $this->coreOf($this->export(TRUE));
-		$this->assertSame('(^|\.)tiktok\.com$ # REDACTED', $core['policy/clients']['policies'][0]['denyRegex'][0]['pattern']);
-		$this->assertSame('ok # REDACTED', $core['policy/clients']['policies'][0]['permitRegex'][0]['pattern']);
+			['resourceId' => 'settings/feeds/dnsbl', 'value' => ['feeds' => [['name' => 'Own', 'typed' => TRUE, 'content' => 'regex', 'text' => "(^|\\.)tiktok\\.com$ # my private note\nads[0-9]+ # my private note"]]]]]]];
+		$this->assertSame("(^|\\.)tiktok\\.com$ # REDACTED\nads[0-9]+ # REDACTED", $this->coreOf($this->export(TRUE))['feeds/dnsbl']['feeds'][0]['text']);
 		$this->assertStringContainsString('my private note', (string) json_encode($this->coreOf($this->export(FALSE))));
 	}
 

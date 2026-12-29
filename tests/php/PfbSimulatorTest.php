@@ -659,7 +659,7 @@ final class PfbSimulatorTest extends TestCase
 		yield from $add('finding', 'ip', $codes($api, $section . '[^\n]*\n\| `ip` \| ([^\n]*)/s'), 5);
 		$text = (string) file_get_contents(self::DOCS . "/{$api}");
 		preg_match_all('/^\| `(dns|ip)` \| `([a-z_]+)` \(/m', $text, $solutions, PREG_SET_ORDER);
-		foreach (['dns' => 5, 'ip' => 4] as $layer => $least) {
+		foreach (['dns' => 4, 'ip' => 4] as $layer => $least) {
 			yield from $add('solution', $layer, array_column(array_filter($solutions, static fn (array $s): bool => $s[1] === $layer), 2), $least);
 		}
 		preg_match('/^\| Guardrail \| Meaning \|\n\|---\|---\|\n((?:\|[^\n]*\n)+)/m', $text, $table);
@@ -750,11 +750,11 @@ final class PfbSimulatorTest extends TestCase
 		    $this->step($sim, 'DNSBL and Group Policies')['details']);
 	}
 
-	/** A policy's own domains have one name for both the group and the feed: it is said once. */
+	/** A built-in group has one name for both the group and the feed: it is said once. */
 	public function testAGroupThatIsItsOwnFeedIsNamedOnce(): void
 	{
-		$own = ['policy' => 'p.kids', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Policy', 'feed' => 'DNSBL_Policy']];
-		$this->assertStringEndsWith('list entry ads.example (DNSBL_Policy)', pfb_simulator_layer($own));
+		$own = ['policy' => 'p.kids', 'action' => 'block', 'match' => ['entry' => 'ads.example', 'group' => 'DNSBL_Regex', 'feed' => 'DNSBL_Regex']];
+		$this->assertStringEndsWith('list entry ads.example (DNSBL_Regex)', pfb_simulator_layer($own));
 	}
 
 	/** A code of a newer Core is shown as it is, so that nothing is hidden. */
@@ -906,15 +906,25 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertStringContainsString(htmlspecialchars($sim['solutions'][0]['guardrails'][0]), $html);
 	}
 
+	/** Scenario (#6162): a policy permits a domain by a Custom Source of a DNSBL group it uses, and Baseline by one of any group: each solution says where. */
+	public function testAllowingADomainSaysWhere(): void
+	{
+		$text = static fn(string $policy): array => pfb_simulator_solution(['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => $policy, 'domain' => 'ads.example'], 'guardrails' => []]);
+		$this->assertSame('Add ads.example to a Custom Source on Permit in a DNSBL group that p.kids uses. Applies on the next Update.', $text('p.kids')['text']);
+		$this->assertSame('DNSBL Groups', $text('p.kids')['page']);
+		$this->assertSame('Add ads.example to a Custom Source on Permit in a DNSBL group. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
+	}
+
 	public static function solutionLinks(): array
 	{
 		return [
-			'a policy' => ['dns', 'allow_domain', ['policy' => 'p.a&b', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.a%26b'],
+			'a policy' => ['dns', 'allow_domain', ['policy' => 'p.a&b', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_category.php?type=dnsbl'],
 			'Baseline' => ['dns', 'allow_domain', ['policy' => 'group-policy.dnsbl.baseline', 'domain' => 'ads.example'], '/pfblockerng/pfblockerng_category.php?type=dnsbl'],
 			'a feature of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'noAaaa'], '/pfblockerng/pfblockerng_dnsbl.php'],
 			'the SafeSearch of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_safesearch.php'],
 			'the DoH block of Baseline' => ['dns', 'turn_off', ['policy' => 'group-policy.dnsbl.baseline', 'feature' => 'safeSearchDoh'], '/pfblockerng/pfblockerng_dnsbl.php'],
 			'the SafeSearch of a policy' => ['dns', 'turn_off', ['policy' => 'p.kids', 'feature' => 'safeSearch'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.kids'],
+			'a setting of a policy whose ID needs escaping' => ['dns', 'turn_off', ['policy' => 'p.a&b', 'feature' => 'noAaaa'], '/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.a%26b'],
 			'a lock' => ['dns', 'end_lock', ['domain' => 'ads.example'], '/pfblockerng/pfblockerng_alerts.php'],
 			'the Resolver ACL' => ['dns', 'allow_client', ['client' => '192.0.2.8'], '/services_unbound_acls.php'],
 			'an Exempt group' => ['ip', 'exempt_address', ['address' => '198.51.100.7'], '/pfblockerng/pfblockerng_category.php?type=ipv4'],
