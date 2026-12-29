@@ -14,8 +14,9 @@ type field struct {
 }
 
 const (
-	alignment  = 4      // everything in a message starts at a multiple of it
+	alignment  = 4      // a message and an attribute start at a multiple of it
 	attrHeader = 4      // the length and the number of an attribute
+	attrIDAt   = 2      // where the number is in it
 	attrIDMask = 0x3fff // the number without its two flag bits
 )
 
@@ -31,7 +32,7 @@ func parse(b []byte) (out attrs, err error) {
 		if n < attrHeader || n > len(b) {
 			return nil, errShort
 		}
-		out = append(out, field{le.Uint16(b[2:]) & attrIDMask, b[attrHeader:n]})
+		out = append(out, field{le.Uint16(b[attrIDAt:]) & attrIDMask, b[attrHeader:n]})
 		b = b[min(align(n), len(b)):]
 	}
 	return out, nil

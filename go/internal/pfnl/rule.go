@@ -147,7 +147,7 @@ var harmless = map[uint16]bool{
 	fieldSourceLimitAction:  true,
 }
 
-// shown are the fields that Rule holds.
+// shown are the fields that Rule holds, and the old ICMP fields, which say the same as the new ones.
 var shown = map[uint16]bool{
 	fieldSrc:           true,
 	fieldDst:           true,
