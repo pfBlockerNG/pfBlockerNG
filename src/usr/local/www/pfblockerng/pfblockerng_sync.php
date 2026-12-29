@@ -111,9 +111,8 @@ if ($_POST) {
 						break;
 					case 'varsyncpassword':
 						$value = pfb_sync_filter_password((string) $value);
-						// pfSense 2.8 writes config.xml with htmlentities(), and cannot read back an entity that is not of XML, such as &nbsp;.
-						if (preg_match('/^\P{C}*$/Du', $value) !== 1 || htmlentities($value) !== htmlspecialchars($value)) {
-							$input_errors[] = sprintf(gettext('Target #%d: the password contains a character that cannot be stored, such as a tab, a no-break space or an accented letter.'), $k_field[1] + 1);
+						if (preg_match('/^\P{C}*$/Du', $value) !== 1) {
+							$input_errors[] = sprintf(gettext('Target #%d: the password contains a character that cannot be stored, such as a tab.'), $k_field[1] + 1);
 						} elseif ($value !== '') {
 							$typed_passwords[$k_field[1]] = $value;
 						}
@@ -126,8 +125,7 @@ if ($_POST) {
 						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
 							break;	// stored blank: the row may hold another target's host, as Delete renumbers the form
 						}
-						$value = pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync');
-						if (empty($value)) {
+						if (empty(pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync'))) {
 							$input_errors[] = gettext('The Target IP Address is invalid.');
 						}
 						break;
@@ -358,7 +356,7 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncipaddress-' . $r_id,
 		NULL,
 		'text',
-		htmlspecialchars($row['varsyncipaddress']),
+		$row['varsyncipaddress'],
 		[ 'placeholder' => 'Target IP/Hostname' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Target IP/Hostname' : NULL)
 	  ->setWidth(2);
