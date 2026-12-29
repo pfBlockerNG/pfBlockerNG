@@ -69,11 +69,17 @@ final class BlacklistLoginSaveTest extends TestCase
 			'blacklist_freq' => 'Never', 'blacklist_logging' => 'default', 'blacklist_login' => ['cars'], 'blacklist_login_username' => 'user',
 			'blacklist_login_password' => DMYPWD, 'blacklist_login_password_confirm' => DMYPWD], static fn(mixed $value): bool => $value !== NULL);
 		$region = pfb_test_page_region(self::PAGE, "\$pfb['bconfig']\t= ", '$pgtitle = array(');
-		$scope = pfb_test_page_eval('$sent = [];' . (string) preg_replace('/\bheader\((.*)\);$/m', '$sent[] = $1;', $region), [
-			'pfb' => $GLOBALS['pfb'],
-			'blacklist_options' => ['login' => 'Login'],
-			'blacklist_types' => ['login' => ['TITLE' => 'Login', 'XML' => 'login', 'FEED' => 'https://192.0.2.1/', 'SIZE' => '1', 'REG' => 'r', 'CATEGORIES' => ['cars', 'games']]],
-		]);
+		// Without a selected category the browser leaves the field out, and the page reads it as it is.
+		set_error_handler(static fn(int $number, string $text): bool => str_starts_with($text, 'Undefined array key'), E_WARNING);
+		try {
+			$scope = pfb_test_page_eval('$sent = [];' . (string) preg_replace('/\bheader\((.*)\);$/m', '$sent[] = $1;', $region), [
+				'pfb' => $GLOBALS['pfb'],
+				'blacklist_options' => ['login' => 'Login'],
+				'blacklist_types' => ['login' => ['TITLE' => 'Login', 'XML' => 'login', 'FEED' => 'https://192.0.2.1/', 'SIZE' => '1', 'REG' => 'r', 'CATEGORIES' => ['cars', 'games']]],
+			]);
+		} finally {
+			restore_error_handler();
+		}
 		return ['errors' => $scope['input_errors'], 'shown' => $scope['pconfig'], 'sent' => $scope['sent']];
 	}
 
@@ -168,6 +174,15 @@ final class BlacklistLoginSaveTest extends TestCase
 		$this->assertSame(['Weekly', ['cars', 'games'], 'new', 'old'], array_map(static fn(string $field): mixed => $result['shown'][$field],
 			['blacklist_freq', 'blacklist_login', 'blacklist_login_username', 'blacklist_login_password']));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
+	}
+
+	public function testARefusedFirstLoginShowsTheTypedUserName(): void
+	{
+		$GLOBALS['config'] = [];	// the provider has no row yet
+		$result = $this->save(['blacklist_login_username' => 'new', 'blacklist_login_password' => 'x', 'blacklist_login_password_confirm' => 'y']);
+
+		$this->assertSame(['[ Login ] The password does not match the confirm password!', self::AGAIN], $result['errors']);
+		$this->assertSame(['new', ''], [$result['shown']['blacklist_login_username'] ?? NULL, $result['shown']['blacklist_login_password'] ?? NULL]);
 	}
 
 	public function testARefusedSaveShowsThatEveryCategoryWasCleared(): void
