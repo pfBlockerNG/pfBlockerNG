@@ -1,4 +1,4 @@
-# Licenses of third-party data
+# Licenses of third-party data and code
 
 ## GeoNames
 
@@ -12,3 +12,18 @@
 
 GeoNames provides the data "as is", without warranty or any representation of accuracy, timeliness
 or completeness.
+
+## Python
+
+- Code: parts of three modules of Python 3.11's standard library, which are built into `pfb-core`
+- Source: <https://github.com/python/cpython/tree/3.11>
+- License: PSF License Version 2, in [`LICENSE-Python.txt`](LICENSE-Python.txt)
+- Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved
+- `Lib/ipaddress.py`: Copyright 2007 Google Inc. Licensed to PSF under a Contributor Agreement.
+
+Changes: translated to Go and reduced to what `pfb-core` uses:
+
+- `Lib/ipaddress.py`: the parsing of an address, its text, and whether it is private, loopback,
+  unspecified or IPv4-mapped; an address is its bytes, not an object
+- `Lib/shlex.py`: `split()` of a text in POSIX mode without comments
+- `Lib/encodings/punycode.py`: strict decoding, with a cap on its numbers

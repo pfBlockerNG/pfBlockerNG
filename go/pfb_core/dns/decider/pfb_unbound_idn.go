@@ -6,6 +6,11 @@
 // Unicode 14.0.0 in Python 3.11. scriptOf reads them from Go's unicode tables and x/text's rune names, which are the toolchain's
 // Unicode version (17.0.0 under Go 1.27): a code point assigned after 14.0.0 is a letter here where Python sees an unassigned one,
 // and the script vocabulary is Python's by construction. pfb_unbound_idn_test.go pins the rows where the two differ.
+//
+// punycodeDecode and the punycode functions after it are from Python 3.11's Lib/encodings/punycode.py.
+// Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved
+// Under the PSF License Version 2: core/share/LICENSE-Python.txt. Changes: translated to Go and reduced to strict decoding; the
+// numbers are capped.
 package decider
 
 import (
