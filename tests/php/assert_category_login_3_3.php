@@ -45,9 +45,11 @@ function write_config(string $why): void
 	global $writes;
 	$writes++;
 }
-function gettext(string $text): string
-{
-	return $text;
+if (!function_exists('gettext')) {
+	function gettext(string $text): string
+	{
+		return $text;
+	}
 }
 function pfb_logger(string $log, int $type): void
 {
