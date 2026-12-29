@@ -39,19 +39,19 @@ func (e Env) Holds(set string, a netip.Addr, iface string) fwsim.Holding {
 		return fwsim.Holding{Why: "anchor_table"}
 	case strings.HasPrefix(set, "("):
 		return e.dynamic(strings.Split(strings.Trim(set, "()"), ":"), a)
-	case (set == "no-route" || set == "urpf-failed") && a.Is6() && (a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
+	case (set == setNoRoute || set == setURPFFailed) && a.Is6() && (a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsInterfaceLocalMulticast()): // pf_routable takes an address with a scope as routable
 		return fwsim.Holding{Is: fwsim.No}
-	case set == "no-route": // pf_routable without an interface takes any route, a reject or blackhole one too
+	case set == setNoRoute: // pf_routable without an interface takes any route, a reject or blackhole one too
 		switch r := e.Lookup(a)[0]; {
-		case r.ID == noRoute[0].ID:
+		case r.ID == idNoRoute:
 			return fwsim.Holding{Is: fwsim.Yes}
 		case r.ID != "" || r.Kind != fwsim.RouteUnknown: // a route, though perhaps one whose interface is not known
 			return fwsim.Holding{Is: fwsim.No}
 		default:
 			return fwsim.Holding{Why: r.Why}
 		}
-	case set == "urpf-failed": // no next hop of the route back to the source is of the interface that the rule is for
+	case set == setURPFFailed: // no next hop of the route back to the source is of the interface that the rule is for
 		if slices.Contains(e.Groups["enc"], iface) { // pf_routable skips the check on IPsec's interfaces
 			return fwsim.Holding{Is: fwsim.No}
 		}
@@ -79,11 +79,13 @@ func (e Env) Holds(set string, a netip.Addr, iface string) fwsim.Holding {
 	return fwsim.Holding{Why: "set_name"}
 }
 
+const idNoRoute, whyUnread = "route/none", "route_socket"
+
 // noRoute is the routing table's answer for an address that no route holds.
-var noRoute = []fwsim.Route{{ID: "route/none", Kind: fwsim.RouteNone}}
+var noRoute = []fwsim.Route{{ID: idNoRoute, Kind: fwsim.RouteNone}}
 
 // routeUnread is for a route that the kernel cannot give.
-var routeUnread = []fwsim.Route{{Why: "route_socket"}}
+var routeUnread = []fwsim.Route{{Why: whyUnread}}
 
 // once is the Env that gives each question of a table or of the routing table the answer it first got, as the simulator wants answers
 // from one moment: two rules asking the same see the same.
@@ -158,31 +160,31 @@ func (e Env) Route(p fwsim.Packet) []fwsim.Route {
 	routes := e.Lookup(p.Dst.Addr)
 	// ip_forward asks for a route first, and drops for a blackhole or reject one, but goes on without any; ip6_forward and ip_output ask IPsec first
 	routeFirst := !p.FromFirewall && p.Dst.Addr.Is4()
-	if routeFirst && routes[0].Kind == fwsim.RouteNone && routes[0].ID != noRoute[0].ID {
+	if routeFirst && routes[0].Kind == fwsim.RouteNone && routes[0].ID != idNoRoute {
 		return routes
 	}
 	// for the firewall's own over IPv6, ip6_output wants a route, if only a blackhole one, before it asks IPsec
-	if p.FromFirewall && p.Dst.Addr.Is6() && (routes[0].ID == noRoute[0].ID || routes[0].Why == routeUnread[0].Why) {
+	if p.FromFirewall && p.Dst.Addr.Is6() && (routes[0].ID == idNoRoute || routes[0].Why == whyUnread) {
 		return routes
 	}
 	if !p.FromFirewall && !slices.Contains(e.Groups["enc"], p.In) && !slices.Contains(e.Groups["ipsec"], p.In) { // so not out of a tunnel
 		switch pol := e.policy(true, p); pol.Action {
-		case "ipsec":
+		case ipsecProtect:
 			return []fwsim.Route{{ID: "ipsec/cleartext", Kind: fwsim.RouteNone}}
-		case "discard":
+		case ipsecDiscard:
 			return ipsecDiscards
-		case "maybe":
+		case ipsecMaybe:
 			return []fwsim.Route{{Why: "ipsec_maybe"}}
 		}
 	}
 	switch pol := e.policy(false, p); {
 	case pol.Action == "":
 		return routes
-	case pol.Action == "discard":
+	case pol.Action == ipsecDiscard:
 		return ipsecDiscards
-	case pol.Action == "maybe":
+	case pol.Action == ipsecMaybe:
 		return []fwsim.Route{{Why: "ipsec_maybe"}}
-	case routeFirst && routes[0].Why == routeUnread[0].Why:
+	case routeFirst && routes[0].Why == whyUnread:
 		return routes
 	case pol.Why != "":
 		return []fwsim.Route{{Why: pol.Why}}
@@ -192,27 +194,27 @@ func (e Env) Route(p fwsim.Packet) []fwsim.Route {
 }
 
 // policy is the first policy of that way that holds the packet: its Action is "" when none does or IPsec leaves the packet alone, and
-// maybe when that depends on a partial one.
+// ipsecMaybe when that depends on a partial one.
 func (e Env) policy(inbound bool, p fwsim.Packet) Policy {
 	in := func(n netip.Prefix, a netip.Addr) bool { return !n.IsValid() || n.Contains(a) }
 	var maybe, bypassed bool // a partial policy that takes it, or leaves it alone, may hold it
 	for _, pol := range e.IPsec {
 		switch {
 		case pol.Iface != "" || pol.In != inbound || !in(pol.Src, p.Src.Addr) || !in(pol.Dst, p.Dst.Addr):
-		case pol.Partial && pol.Action == "none":
+		case pol.Partial && pol.Action == ipsecBypass:
 			bypassed = true
 		case pol.Partial:
 			maybe = true
-		case pol.Action == "none" && !maybe:
+		case pol.Action == ipsecBypass && !maybe:
 			return Policy{}
 		case maybe || bypassed:
-			return Policy{Action: "maybe"}
+			return Policy{Action: ipsecMaybe}
 		default:
 			return pol
 		}
 	}
 	if maybe {
-		return Policy{Action: "maybe"}
+		return Policy{Action: ipsecMaybe}
 	}
 	return Policy{}
 }
@@ -252,10 +254,17 @@ func groupsOf(ifconfig string) map[string][]string {
 	return groups
 }
 
-// Policy is an IPsec policy: what goes from Src to Dst, which IPsec takes (ipsec), drops (discard) or leaves alone (none). One for what
-// comes in takes only what came out of a tunnel, and drops the rest (ipsec_in_reject). Partial: it names a protocol or a port, or an
-// address that cannot be read, so it may not hold what its addresses hold. An invalid prefix is any address. Peer is the far end of a
-// tunnel.
+// What a policy does with its packets: the first three in setkey's words.
+const (
+	ipsecProtect = "ipsec"
+	ipsecDiscard = "discard"
+	ipsecBypass  = "none"
+	ipsecMaybe   = "maybe" // it depends on a policy that is Partial
+)
+
+// Policy is an IPsec policy: what goes from Src to Dst, and what IPsec does with it, its Action. One for what comes in takes only
+// what came out of a tunnel, and drops the rest (ipsec_in_reject). Partial: it names a protocol or a port, or an address that cannot be
+// read, so it may not hold what its addresses hold. An invalid prefix is any address. Peer is the far end of a tunnel.
 type Policy struct {
 	In       bool // for what comes in, else for what goes out
 	Src, Dst netip.Prefix
@@ -273,7 +282,7 @@ const encOut = "enc0"
 var ipsecDiscards = []fwsim.Route{{ID: "ipsec/discard", Kind: fwsim.RouteNone}}
 
 // unreadPolicies stands for policies that setkey could not list: any packet may be IPsec's.
-var unreadPolicies = Policy{Action: "ipsec", Why: "ipsec_unread"}
+var unreadPolicies = Policy{Action: ipsecProtect, Why: "ipsec_unread"}
 
 // required is a transform of an inbound policy that a packet must have come through.
 var required = regexp.MustCompile(`^(esp|ah)/.*/(require|unique)`)
@@ -314,11 +323,11 @@ func policiesOf(setkey, sas string) (out []Policy) {
 		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
 		pol.Partial = !whole
 		switch {
-		case pol.Action != "ipsec":
+		case pol.Action != ipsecProtect:
 		case !pol.In:
 			pol.Peer, pol.Why = tunnelOf(transforms, sas)
 		case !slices.ContainsFunc(transforms, required.MatchString):
-			pol.Action = "none"
+			pol.Action = ipsecBypass
 		}
 		out = append(out, pol)
 	}
@@ -378,15 +387,18 @@ func prefixOf(s string) netip.Prefix {
 	return netip.Prefix{}
 }
 
-// seen is where pf sees IPsec's packets without the tunnel's own addresses: on enc0, by the filter masks of what comes in (2, after the
-// decryption) and goes out (1, before the encryption), and for what comes in, on the interface of its tunnel, by filtertunnel of each family.
+// seen is where pf sees IPsec's packets without the tunnel's own addresses: on enc0, by the filter masks of what comes in and
+// goes out, and for what comes in, on the interface of its tunnel, by filtertunnel of each family.
 type seen struct{ encIn, encOut, tunnel4, tunnel6 uint32 }
+
+// When enc0 shows a packet to pf, as a filter mask.
+const maskBeforeIPsec, maskAfterIPsec = 1, 2
 
 // undersOf is what is under each of ifaces, those of route-based tunnels, in the two modes that pfSense has.
 func undersOf(ifaces []string, policies []Policy, pf seen) map[string]fwsim.Under {
 	var all fwsim.Under
 	switch pf {
-	case seen{encIn: 2, encOut: 1}:
+	case seen{encIn: maskAfterIPsec, encOut: maskBeforeIPsec}:
 		all.In, all.Out = encOut, encOut
 	case seen{tunnel4: 1, tunnel6: 1}:
 	default: // by a tunable of the user

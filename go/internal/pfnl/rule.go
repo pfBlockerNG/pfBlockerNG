@@ -3,6 +3,7 @@ package pfnl
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"math/bits"
 	"net/netip"
 )
@@ -45,12 +46,23 @@ type Endpoint struct {
 	Addr   Addr
 	Not    bool
 	PortOp uint8
-	Ports  [2]uint16
+	Ports  [2]uint16 // the first and the last
 }
+
+// The types of an address, as pf numbers them (PF_ADDR_*).
+const (
+	AddrMask       = 0 // an address with a mask
+	AddrNoRoute    = 1
+	AddrIface      = 2
+	AddrTable      = 3
+	AddrURPFFailed = 4
+	AddrRange      = 5
+	AddrNone       = 6
+)
 
 // Addr is an address as a rule names it.
 type Addr struct {
-	Type       uint8    // pf's number: 0 address with mask, 2 interface, 3 table, 5 range
+	Type       uint8    // AddrMask and so on
 	Addr, Mask [16]byte // IPv4 uses the first 4; for a range they are its ends
 	Name       string   // the interface or the table
 	IfaceFlags uint8    // which of the interface's addresses
@@ -59,7 +71,7 @@ type Addr struct {
 // Pool is what a translation or a route picks from.
 type Pool struct {
 	Targets []Target
-	Ports   [2]uint16
+	Ports   [2]uint16 // the first and the last
 	Opts    uint8
 	MapE    bool
 }
@@ -85,41 +97,126 @@ func (a Addr) Prefix(family uint8) (p netip.Prefix, ok bool) {
 		n += ones
 	}
 	ip, _ := netip.AddrFromSlice(addr)
-	return netip.PrefixFrom(ip, n), a.Type == 0
+	return netip.PrefixFrom(ip, n), a.Type == AddrMask
 }
 
 // harmless is the fields that do not change whether a new connection passes, or where it goes: counters, logging, queues, timeouts, the
 // answer of a refusal, and what applies to the packets of an open connection.
 var harmless = map[uint16]bool{
-	6: true, 7: true, 10: true, 14: true, 20: true, 21: true, 22: true, 25: true, 26: true, 27: true, 28: true, 29: true, 30: true,
-	36: true, 37: true, 49: true, 50: true, 52: true, 54: true, 55: true, 56: true, 57: true, 59: true, 60: true, 63: true, 64: true,
-	65: true, 66: true, 67: true, 68: true, 69: true, 70: true, 71: true, 79: true, 80: true, 81: true, 86: true, 89: true, 90: true,
+	fieldQueue:              true,
+	fieldPriorityQueue:      true,
+	fieldOverloadTable:      true,
+	fieldTimeouts:           true,
+	fieldDummynetPipe:       true,
+	fieldDummynetReturnPipe: true,
+	fieldDummynetFlags:      true,
+	fieldCreatorUID:         true,
+	fieldCreatorPID:         true,
+	fieldReturnICMP:         true,
+	fieldReturnICMP6:        true,
+	fieldMaxMSS:             true,
+	fieldScrubFlags:         true,
+	fieldLog:                true,
+	fieldLogIface:           true,
+	fieldMinTTL:             true,
+	fieldAllowOpts:          true,
+	fieldReturnTTL:          true,
+	fieldSetTOS:             true,
+	fieldAnchorRelative:     true,
+	fieldAnchorWildcard:     true,
+	fieldFlush:              true,
+	fieldSetPriority:        true,
+	fieldSetPriorityReply:   true,
+	fieldPacketsIn:          true,
+	fieldPacketsOut:         true,
+	fieldBytesIn:            true,
+	fieldBytesOut:           true,
+	fieldEvaluations:        true,
+	fieldTimestamp:          true,
+	fieldStatesNow:          true,
+	fieldStatesTotal:        true,
+	fieldSrcNodes:           true,
+	fieldSrcNodesLimit:      true,
+	fieldSrcNodesNAT:        true,
+	fieldSrcNodesRoute:      true,
+	fieldExpires:            true,
+	fieldStateLimitAction:   true,
+	fieldSourceLimitAction:  true,
 }
 
 // shown are the fields that Rule holds.
-var shown = map[uint16]bool{1: true, 2: true, 3: true, 4: true, 5: true, 8: true, 9: true, 11: true, 23: true, 33: true, 34: true, 35: true,
-	38: true, 39: true, 40: true, 41: true, 42: true, 43: true, 44: true, 45: true, 46: true, 47: true, 48: true, 51: true, 72: true,
-	73: true, 75: true, 77: true, 78: true, 84: true, 85: true}
+var shown = map[uint16]bool{
+	fieldSrc:           true,
+	fieldDst:           true,
+	fieldTracker:       true,
+	fieldLabels:        true,
+	fieldIface:         true,
+	fieldTag:           true,
+	fieldTagged:        true,
+	fieldRDR:           true,
+	fieldNr:            true,
+	fieldFlags:         true,
+	fieldAction:        true,
+	fieldDir:           true,
+	fieldQuick:         true,
+	fieldIfaceNot:      true,
+	fieldTaggedNot:     true,
+	fieldNatPass:       true,
+	fieldState:         true,
+	fieldFamily:        true,
+	fieldProto:         true,
+	fieldOldICMPType:   true,
+	fieldOldICMPCode:   true,
+	fieldTCPFlags:      true,
+	fieldTCPFlagOf:     true,
+	fieldRouteKind:     true,
+	fieldAnchorCall:    true,
+	fieldReceivedOn:    true,
+	fieldNAT:           true,
+	fieldRoute:         true,
+	fieldReceivedOnNot: true,
+	fieldICMPType:      true,
+	fieldICMPCode:      true,
+}
 
 func decodeRule(a attrs) (r Rule, err error) {
 	r = Rule{
-		Nr: uint32(a.num(23)), Tracker: uint32(a.num(3)), Action: uint8(a.num(34)), Dir: uint8(a.num(35)), Quick: a.num(38) != 0,
-		Flags: uint32(a.num(33)), Iface: a.text(5), IfaceNot: a.num(39) != 0, ReceivedOn: a.text(73), ReceivedOnNot: a.num(78) != 0,
-		Family: uint8(a.num(43)), Proto: uint8(a.num(44)), ICMPType: uint16(a.num(84)), ICMPCode: uint16(a.num(85)),
-		Tag: a.text(8), Tagged: a.text(9), TaggedNot: a.num(40) != 0, TCPFlags: uint8(a.num(47)), TCPFlagOf: uint8(a.num(48)),
-		NatPass: a.num(41) != 0, RouteKind: uint8(a.num(51)), State: uint8(a.num(42)), AnchorCall: a.text(72),
+		Nr:            uint32(a.num(fieldNr)),
+		Tracker:       uint32(a.num(fieldTracker)),
+		Action:        uint8(a.num(fieldAction)),
+		Dir:           uint8(a.num(fieldDir)),
+		Quick:         a.num(fieldQuick) != 0,
+		Flags:         uint32(a.num(fieldFlags)),
+		Iface:         a.text(fieldIface),
+		IfaceNot:      a.num(fieldIfaceNot) != 0,
+		ReceivedOn:    a.text(fieldReceivedOn),
+		ReceivedOnNot: a.num(fieldReceivedOnNot) != 0,
+		Family:        uint8(a.num(fieldFamily)),
+		Proto:         uint8(a.num(fieldProto)),
+		ICMPType:      uint16(a.num(fieldICMPType)),
+		ICMPCode:      uint16(a.num(fieldICMPCode)),
+		Tag:           a.text(fieldTag),
+		Tagged:        a.text(fieldTagged),
+		TaggedNot:     a.num(fieldTaggedNot) != 0,
+		TCPFlags:      uint8(a.num(fieldTCPFlags)),
+		TCPFlagOf:     uint8(a.num(fieldTCPFlagOf)),
+		NatPass:       a.num(fieldNatPass) != 0,
+		RouteKind:     uint8(a.num(fieldRouteKind)),
+		State:         uint8(a.num(fieldState)),
+		AnchorCall:    a.text(fieldAnchorCall),
 	}
-	labels, err := parse(a.get(4))
+	labels, err := parse(a.get(fieldLabels))
 	if err != nil {
 		return r, err
 	}
+	const label = 1 // as each of them is numbered
 	for i := range labels {
-		r.Labels = append(r.Labels, labels[i:].text(1))
+		r.Labels = append(r.Labels, labels[i:].text(label))
 	}
 	for _, e := range []struct {
 		id uint16
 		to *Endpoint
-	}{{1, &r.Src}, {2, &r.Dst}} {
+	}{{fieldSrc, &r.Src}, {fieldDst, &r.Dst}} {
 		if *e.to, err = decodeEndpoint(a.get(e.id)); err != nil {
 			return r, err
 		}
@@ -127,7 +224,7 @@ func decodeRule(a attrs) (r Rule, err error) {
 	for _, p := range []struct {
 		id uint16
 		to *Pool
-	}{{11, &r.RDR}, {75, &r.NAT}, {77, &r.Route}} {
+	}{{fieldRDR, &r.RDR}, {fieldNAT, &r.NAT}, {fieldRoute, &r.Route}} {
 		if *p.to, err = decodePool(a.get(p.id)); err != nil {
 			return r, err
 		}
@@ -143,67 +240,74 @@ func decodeRule(a attrs) (r Rule, err error) {
 
 // set is whether a field that Rule does not show has a value that changes the rule. A field that this package does not know counts.
 func set(f field) bool {
-	const rtable, uid, gid, rate = 13, 31, 32, 82
 	switch f.id {
-	case rtable: // −1 is the routing table of the packet
-		return attrs{f}.num(f.id) != 0xffffffff
-	case uid, gid: // a range of users and how to compare with it
+	case fieldRoutingTable:
+		const ofPacket = math.MaxUint32 // −1
+		return attrs{f}.num(f.id) != ofPacket
+	case fieldUID, fieldGID: // a range of users and how to compare with it
+		const op = 3
 		in, err := parse(f.value)
-		return err != nil || in.num(3) != 0
-	case rate: // the limit, the seconds and the count so far
+		return err != nil || in.num(op) != 0
+	case fieldPacketRate: // the limit, the seconds and the count so far
+		const limit = 1
 		in, err := parse(f.value)
-		return err != nil || in.num(1) != 0
+		return err != nil || in.num(limit) != 0
 	}
 	return len(bytes.Trim(f.value, "\x00")) > 0
 }
 
 func decodeEndpoint(b []byte) (e Endpoint, err error) {
+	const addr, firstPort, lastPort, not, portOp = 1, 2, 3, 4, 5
 	a, err := parse(b)
 	if err != nil {
 		return e, err
 	}
-	e.Not, e.PortOp = a.num(4) != 0, uint8(a.num(5))
-	for i := range e.Ports {
-		if p := a.get(uint16(2 + i)); len(p) == 2 {
+	e.Not, e.PortOp = a.num(not) != 0, uint8(a.num(portOp))
+	for i, id := range []uint16{firstPort, lastPort} {
+		if p := a.get(id); len(p) == 2 {
 			e.Ports[i] = binary.BigEndian.Uint16(p) // as in a packet, unlike all other numbers
 		}
 	}
-	e.Addr, err = decodeAddr(a.get(1))
+	e.Addr, err = decodeAddr(a.get(addr))
 	return e, err
 }
 
 func decodeAddr(b []byte) (w Addr, err error) {
+	const addr, mask, iface, table, kind, ifaceFlags = 1, 2, 3, 4, 5, 6
 	a, err := parse(b)
 	if err != nil {
 		return w, err
 	}
-	copy(w.Addr[:], a.get(1))
-	copy(w.Mask[:], a.get(2))
-	w.Type, w.IfaceFlags = uint8(a.num(5)), uint8(a.num(6))
-	w.Name = a.text(3)
+	copy(w.Addr[:], a.get(addr))
+	copy(w.Mask[:], a.get(mask))
+	w.Type, w.IfaceFlags = uint8(a.num(kind)), uint8(a.num(ifaceFlags))
+	w.Name = a.text(iface)
 	if w.Name == "" {
-		w.Name = a.text(4)
+		w.Name = a.text(table)
 	}
 	return w, nil
 }
 
 // decodePool leaves the targets out: pf does not send them with the rule.
 func decodePool(b []byte) (p Pool, err error) {
+	const firstPort, lastPort, opts, mapEPorts = 4, 5, 6, 7
+	const mapEOffset = 1 // set for a rule with MAP-E
 	a, err := parse(b)
 	if err != nil {
 		return p, err
 	}
-	mapE, err := parse(a.get(7))
-	p.Ports, p.Opts, p.MapE = [2]uint16{uint16(a.num(4)), uint16(a.num(5))}, uint8(a.num(6)), mapE.num(1) != 0
+	mapE, err := parse(a.get(mapEPorts))
+	p.Ports, p.Opts, p.MapE = [2]uint16{uint16(a.num(firstPort)), uint16(a.num(lastPort))}, uint8(a.num(opts)), mapE.num(mapEOffset) != 0
 	return p, err
 }
 
 func decodeTarget(b []byte) (t Target, err error) {
+	const addr, iface, family = 1, 2, 3
 	a, err := parse(b)
 	if err != nil {
 		return t, err
 	}
-	t.Iface, t.Family = a.text(2), uint8(a.num(3))
-	t.Addr, err = decodeAddr(a.get(1))
+	t.Iface, t.Family = a.text(iface), uint8(a.num(family))
+	t.Addr, err = decodeAddr(a.get(addr))
 	return t, err
 }

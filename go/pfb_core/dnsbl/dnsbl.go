@@ -95,10 +95,12 @@ type Result struct {
 }
 
 // The PSL authority's section markers, as the decider matches them (decider/pfb_unbound_psl.go).
-var pslMarkers = [4]string{
-	"// ===BEGIN ICANN DOMAINS===", "// ===END ICANN DOMAINS===",
-	"// ===BEGIN PRIVATE DOMAINS===", "// ===END PRIVATE DOMAINS===",
-}
+const (
+	pslICANNBegin   = "// ===BEGIN ICANN DOMAINS==="
+	pslICANNEnd     = "// ===END ICANN DOMAINS==="
+	pslPrivateBegin = "// ===BEGIN PRIVATE DOMAINS==="
+	pslPrivateEnd   = "// ===END PRIVATE DOMAINS==="
+)
 
 // ReadStaged reads a feed's staged NDJSON rows and returns their texts, and the content of a Custom Source whose rows are no domains and rules
 // (Feed.Content), which ["regex",line] and ["tlds",name] name (issue #6162). Besides those it takes what PHP's retired pfb_dnsbl_ndjson_parse_row()
@@ -508,25 +510,28 @@ func pslRows(text []byte) ([]string, error) {
 		return nil, errors.New("PSL text is not UTF-8 without NUL")
 	}
 	lines := pslLines(string(text))
-	at := [4]int{-1, -1, -1, -1}
+	const missing = -1
+	at := map[string]int{pslICANNBegin: missing, pslICANNEnd: missing, pslPrivateBegin: missing, pslPrivateEnd: missing}
 	for i, line := range lines {
-		for m, marker := range pslMarkers {
-			if strings.TrimFunc(line, pySpace) == marker {
-				if at[m] >= 0 {
-					return nil, errors.New("PSL text holds a section marker twice")
-				}
-				at[m] = i
-			}
+		marker := strings.TrimFunc(line, pySpace)
+		before, ok := at[marker]
+		if !ok {
+			continue
 		}
+		if before != missing {
+			return nil, errors.New("PSL text holds a section marker twice")
+		}
+		at[marker] = i
 	}
-	if !(at[0] >= 0 && at[0] < at[1] && at[1] < at[2] && at[2] < at[3]) {
+	icannBegin, icannEnd, privateBegin, privateEnd := at[pslICANNBegin], at[pslICANNEnd], at[pslPrivateBegin], at[pslPrivateEnd]
+	if !(icannBegin != missing && icannBegin < icannEnd && icannEnd < privateBegin && privateBegin < privateEnd) {
 		return nil, errors.New("PSL text lacks its section markers, or holds them out of order")
 	}
 	rows := []string{}
 	for _, s := range []struct {
 		name     string
 		from, to int
-	}{{"icann", at[0], at[1]}, {"private", at[2], at[3]}} {
+	}{{"icann", icannBegin, icannEnd}, {"private", privateBegin, privateEnd}} {
 		for _, line := range lines[s.from+1 : s.to] {
 			rule := strings.TrimFunc(line, pySpace)
 			if rule == "" || strings.HasPrefix(rule, "#") || strings.HasPrefix(rule, "//") {

@@ -93,7 +93,7 @@ func IPsec(ctx context.Context, vtis []string) ([]Policy, map[string]fwsim.Under
 		}
 	}
 	for i, pol := range policies {
-		if pf.encOut != 1 && pol.Iface == "" { // pf sees what a policy takes when the mask is 1, before the encryption alone
+		if pf.encOut != maskBeforeIPsec && pol.Iface == "" { // else pf sees what a policy takes
 			policies[i].Why = cmp.Or(pol.Why, "ipsec") // which says nothing of an inbound one
 		}
 	}
