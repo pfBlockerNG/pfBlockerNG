@@ -193,6 +193,12 @@ final class BlacklistLoginSaveTest extends TestCase
 		$this->assertSame([], $result['shown']['blacklist_login']);
 	}
 
+	public function testAnEmptyPasswordThatStaysEmptyNeedsNoReminder(): void
+	{
+		$this->store('user', '');
+		$this->assertCount(1, $this->save(['blacklist_login_username' => "us\ter", 'blacklist_login_password' => '', 'blacklist_login_password_confirm' => ''])['errors']);
+	}
+
 	public function testAWriteThatFailsShowsWhatWasTypedToo(): void
 	{
 		$GLOBALS['pfb_test_write_config_result'] = -1;

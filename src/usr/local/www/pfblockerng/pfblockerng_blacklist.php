@@ -161,7 +161,8 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 
 	// issue #4000: a list where one value is read, or a list inside a list, is refused (the typed calls below throw on it)
 	$pfb_list_fields = array_fill_keys(preg_filter('/^/', 'blacklist_', array_keys($blacklist_types ?: [])), TRUE) + ['blacklist_selected' => TRUE];
-	foreach ($pfb_list_fields + ['blacklist_enable' => FALSE, 'blacklist_lang' => FALSE] as $pfb_field => $pfb_is_list) {
+	$pfb_text_fields = array_fill_keys(preg_filter('/^.*$/D', 'blacklist_$0_username', array_keys($blacklist_types ?: [])), FALSE) + ['blacklist_enable' => FALSE, 'blacklist_lang' => FALSE];
+	foreach ($pfb_list_fields + $pfb_text_fields as $pfb_field => $pfb_is_list) {
 		$pfb_value = $_POST[$pfb_field] ?? '';
 		if (!is_string($pfb_value) && !($pfb_is_list && is_array($pfb_value) && !array_filter($pfb_value, 'is_array'))) {
 			$input_errors[] = "DNSBL Category: the {$pfb_field} selection is invalid!";
