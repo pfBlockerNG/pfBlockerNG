@@ -8937,6 +8937,40 @@ function pfb_text_area_encode(string $raw): string {
 }
 
 
+// #5040: Unbound refuses a regex row with a NUL in its pattern, so the row never blocked: drop it on read and log that once.
+// A NUL in a description or a comment does not stop a row from blocking: only the NUL goes.
+function pfb_regex_list_drop_nul_rows(string $text): string {
+	if (!str_contains($text, "\0")) {
+		return $text;
+	}
+
+	$parts = preg_split('/(\r\n|\n|\r)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+	if ($parts === FALSE) {
+		return $text;
+	}
+
+	$kept = '';
+	$dropped = 0;
+	$last = count($parts) - 1;
+	for ($i = 0; $i <= $last; $i += 2) {
+		$line = $parts[$i];
+		$nl = ($i + 1 <= $last) ? $parts[$i + 1] : '';
+		if (str_contains(pfb_split_regex_line($line)[0], "\0")) {
+			$dropped++;
+			continue;
+		}
+		// The upgrade's check reads rows by line feeds only.
+		$kept .= str_replace("\0", '', $line) . ($nl === "\r" ? "\n" : $nl);
+	}
+	if ($dropped > 0) {
+		$noun = ($dropped === 1) ? 'row' : 'rows';
+		pfb_logger("\n DNSBL Regex List: dropped {$dropped} stored {$noun} holding a NUL", 1);
+	}
+
+	return $kept;
+}
+
+
 // Resolve a stored 'log_max_<type>' config value to the truncation limit pfb_log_mgmt() should
 // apply. UI stores literal 'nolimit' for "No Limit"; PFB_FILTER_NUM accepts digits only, so
 // filtering the raw value directly silently collapses 'nolimit' to the numeric default and the
@@ -10107,16 +10141,26 @@ function pfb_log_mgmt() {
 			'ip_parse_err', 'dnslog', 'dnsbl_parse_err', 'dnsreplylog', 'unilog', 'debuglog',
 			'pyerrlog', 'dns_proxy_log') as $logtype) {
 
-		// py_error.log and the gateway log have no Log Settings row (#5064): the default
-		// line cap, and no age cap. A stored log_max_* or nolimit does not apply to them.
-		$caps = in_array($logtype, array('pyerrlog', 'dns_proxy_log'), TRUE) ? array() : $pfb['config'];
+		// #5064: py_error.log and the gateway log have no row, so a stored cap does not apply.
+		// #5076: a registered cap is read from the store. debuglog has no row, so a
+		// hand-edited log_max_debuglog on the section copy still applies.
+		if (in_array($logtype, array('pyerrlog', 'dns_proxy_log'), TRUE)) {
+			$raw_lines = '';
+			$raw_days = '';
+		} elseif ($logtype === 'debuglog') {
+			$raw_lines = $pfb['config']['log_max_debuglog'] ?? '';
+			$raw_days = $pfb['config']['log_max_days_debuglog'] ?? '';
+		} else {
+			$raw_lines = PfbConfig::read('gen/log_max_' . $logtype);
+			$raw_days = PfbConfig::read('gen/log_max_days_' . $logtype);
+		}
 
 		// Max lines in Log file
-		$logmax = pfb_log_max_lines($caps['log_max_' . $logtype] ?? '');
+		$logmax = pfb_log_max_lines($raw_lines);
 
 		// ADR-60 S2.2/S2.3 item 3: age cap is independent of $logmax/'nolimit' --
 		// 'nolimit' only opts this type out of the LINE-COUNT step below.
-		$agedays = pfb_log_max_days($caps['log_max_days_' . $logtype] ?? '');
+		$agedays = pfb_log_max_days($raw_days);
 
 		// Neither cap active for this type: nothing to do (byte-identical to
 		// pre-ADR-60 behaviour for every operator who has not opted in).
@@ -20223,7 +20267,14 @@ EOF;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On && isset($pfb['dnsbl_regex_list']) && !empty($pfb['dnsbl_regex_list'])) {
 		// A line break in any other text would add ini lines.
 		if (pfb_regex_list_valid($pfb['dnsbl_regex_list'])) {
-			$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
+			// #5040: a row holding a NUL never compiles. Keep the stored blob when none do.
+			$regex_text = pfb_b64_text($pfb['dnsbl_regex_list']);
+			$regex_kept = pfb_regex_list_drop_nul_rows($regex_text);
+			if ($regex_kept === $regex_text) {
+				$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
+			} elseif ($regex_kept !== '') {
+				$pfb_py_conf .= 'regex_list = ' . base64_encode($regex_kept) . "\n";
+			}
 		} else {
 			pfb_logger("\n Regex List: skipped, the stored value is not one line of base64", 2);
 		}

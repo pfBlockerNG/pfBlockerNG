@@ -2959,6 +2959,10 @@ function convert_dnsbl_log($mode, $fields) {
 		}
 	}
 	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL']++;
+	// #4940: an unlimited filtered scan checks the row here and draws it on the next pass.
+	if (!empty($GLOBALS['pfb_filter_probe'])) {
+		return FALSE;
+	}
 
 	// Determine Whitelist type
 	list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain);
@@ -3138,6 +3142,10 @@ function convert_dns_reply_log($mode, $fields) {
 		}
 	}
 	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNS']++;
+	// #4940: an unlimited filtered scan checks the row here and draws it on the next pass.
+	if (!empty($GLOBALS['pfb_filter_probe'])) {
+		return FALSE;
+	}
 
 	$hostname = $local_hosts[$fields[7]] ?: '';
 	$title_hostname = '';
@@ -3465,6 +3473,10 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		}
 	}
 	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : $rtype]++;
+	// #4940: an unlimited filtered scan checks the row here and draws it on the next pass.
+	if (!empty($GLOBALS['pfb_filter_probe'])) {
+		return array(FALSE, $p_query_port);
+	}
 
 	// Cleanup port output
 	if ($fields[6] == 'ICMP' || $fields[6] == 'ICMPV6') {
@@ -4747,13 +4759,25 @@ if (!$alert_summary):
 		// table; the buffer holds only the filtered first draw, about 1.6 KB of HTML per row shown.
 		// See docs/misc/alerts-reports-pipeline.md "Filter give-up redraw".
 		$table_state = array($counter, $dup, $rtype ?? NULL);
+		// #4940: a filter limit of 0 reads the whole log, so the first draw only checks the filter.
+		$filter_unbounded = $pfb['filterlogentries'] && (
+			(($logtype == 'DNSBL Block' || $logtype == 'DNSBL Python') && $dnsblfilterlimitentries == 0)
+			|| ($logtype == 'DNS Reply' && $dnsfilterlimitentries == 0)
+			|| (($logtype == 'Block' || $logtype == 'Permit' || $logtype == 'Match') && $ipfilterlimitentries == 0)
+			|| ($logtype == 'Unified' && ($ipfilterlimitentries == 0 || $dnsblfilterlimitentries == 0 || $dnsfilterlimitentries == 0))
+		);
 		for ($table_draw = 1; $table_draw <= 2; $table_draw++):
 		list($counter, $dup, $rtype) = $table_state;
 		$ipfilterlimit = $dnsblfilterlimit = $dnsfilterlimit = FALSE;
-		$pfb_filter_off = ($table_draw === 2);
-		if ($table_draw === 2) {
+		$GLOBALS['pfb_filter_probe'] = FALSE;
+		$filter_gave_up = ($pfb_filter_ignored ?? 0) > $filter_ignored_before;
+		$pfb_filter_off = ($table_draw === 2 && $filter_gave_up);
+		if ($table_draw === 2 && $filter_gave_up) {
 			print_info_box(gettext('A filter pattern was too costly to evaluate, so the filter is ignored for this table.'), 'warning');
-		} elseif ($pfb['filterlogentries']) {
+		} elseif ($table_draw === 1 && $pfb['filterlogentries']) {
+			if ($filter_unbounded) {
+				$GLOBALS['pfb_filter_probe'] = TRUE;
+			}
 			ob_start();
 		}
 		?>
@@ -5203,11 +5227,16 @@ if (!$alert_summary):
 </div>
 	<?php
 		if ($table_draw === 1 && $pfb['filterlogentries']) {
-			if (($pfb_filter_ignored ?? 0) > $filter_ignored_before) {
+			$GLOBALS['pfb_filter_probe'] = FALSE;
+			if (($pfb_filter_ignored ?? 0) > $filter_ignored_before || $filter_unbounded) {
 				ob_end_clean();
 				continue;
 			}
 			ob_end_flush();
+		}
+		// #4940: a row logged since the first reading can make the matcher give up in the second one.
+		if ($table_draw === 2 && !$pfb_filter_off && ($pfb_filter_ignored ?? 0) > $filter_ignored_before) {
+			print_info_box(gettext('A filter pattern was too costly to evaluate, so the filter is ignored for this table.'), 'warning');
 		}
 		break;
 		endfor;
