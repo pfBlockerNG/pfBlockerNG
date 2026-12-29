@@ -805,6 +805,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$history[] = "Removed [ {$domain} ] from the Custom Sources that allow it";
 			$savemsg .= " Removed [ {$domain} ] from the Custom Source(s) that allow it: " . implode(', ', $allowed) . '.';
 		}
+		$savemsg .= $added === '' ? '' : pfb_whitelist_still($domain);
 
 		// Issue #4706: the Custom Sources are settings; as their page's save does, the next Update applies them.
 		if ($history && pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE))) {
@@ -1022,15 +1023,13 @@ if (isset($_POST) && !empty($_POST)) {
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
 			// user's "stop blocking this" intent, so also strip it (its www. and, when
-			// wildcarded, the entries with all subdomains) from every Custom Source that a DNSBL group
+			// wildcarded, the entries with all subdomains) from every Custom Source that Baseline
 			// blocks with -- the stores then agree at rest, not merely via query-time band
-			// precedence (what the user allows outranks a block).
+			// precedence (what the user allows outranks a block). A group for policies only keeps its own.
 			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", '.' . strtolower($posted_domain)) : array($domain, "www.{$domain}");
 			$cl_changed = array();
-			foreach (pfb_shared_feeds_stored('feeds/dnsbl', 1) as $row => $group) {
-				if (($group['action'] ?? '') === 'unbound') {
-					$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $row, $variants));
-				}
+			foreach (array_keys(pfb_whitelist_groups()) as $row) {
+				$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $row, $variants));
 			}
 			if (!empty($cl_changed)) {
 				$history[] = "Removed [ {$domain} ] from Custom Source [ " . implode(' ], [ ', $cl_changed) . ' ] (whitelisted)';
@@ -1175,7 +1174,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$type	= 'DNSBL Whitelist';
 				$changed = pfb_whitelist_remove($entry, $_POST['entry_delete'] == 'delete_domainwildcard');
 				$pfb_found = $dnsbl_py_changes = $changed !== array();
-				$savemsg = $pfb_found ? "Removed [ {$entry} ] from the Custom Source(s) that allow it: " . implode(', ', $changed) . '.'
+				$savemsg = $pfb_found ? "Removed [ {$entry} ] from the Custom Source(s) that allow it: " . implode(', ', $changed) . '.' . pfb_whitelist_still($entry)
 					: "Domain: [ {$entry} ] was not found in a Custom Source that allows it!";
 				break;
 			case 'delete_exclusion':
@@ -2038,7 +2037,11 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 	// Issue #6162: what the user allows, by the name that was asked for. A DNS Reply row has no evaluated domain: there only its own entry counts.
 	$supp_dom = '';
 	$asked = strtolower($fields[2]);
-	$entry = pfb_whitelist_entry($asked, $clists['dnsblwhitelist']['data'] ?? array(), $fields[7] !== '');
+	$allowed = $clists['dnsblwhitelist']['data'] ?? array();
+	$entry = pfb_whitelist_entry($asked, $allowed, $fields[7] !== '');
+	if ($entry === '' && str_contains($fields[5], '_CNAME')) {	// Core also lets an answer through whose CNAME target is allowed; a row of a zone has the zone, not the target below it
+		$entry = pfb_whitelist_entry($fields[7], $isTLD ? array_filter($allowed, static fn(int|string $of): bool => str_starts_with((string) $of, '.'), ARRAY_FILTER_USE_KEY) : $allowed);
+	}
 	if ($entry !== '') {
 		$isWhitelist_found = TRUE;
 		$h_line = pfb_hsc(rtrim($clists['dnsblwhitelist']['data'][$entry], "\x00..\x1F"));

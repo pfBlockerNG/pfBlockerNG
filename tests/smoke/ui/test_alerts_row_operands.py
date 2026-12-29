@@ -101,6 +101,10 @@ def test_whitelist_post_writes_only_what_a_list_of_adblock_rules_takes(webui: We
         resp = _post_action(webui, {**post, "domain": f"my_{domain}", "dnsbl_wildcard": "false"})
         assert f"Domain [ my_{domain} ] was not added: the Custom Source [ {helpers.WHITELIST_NAME} ]" in resp.text
         assert helpers.whitelist_lines(vm) == want
+        block = {"dnsbl_add": "true", "domain": f"a.{domain}", "dnsbl_customlist": "", "dnsbl_wildcard": "false"}
+        still = f"[ a.{domain} ] is still allowed: a Custom Source on Permit has [ .{domain} ]."
+        assert still in _post_action(webui, block).text
+        assert helpers.whitelist_lines(vm) == want
     finally:
         helpers.set_whitelist(vm, original)
 

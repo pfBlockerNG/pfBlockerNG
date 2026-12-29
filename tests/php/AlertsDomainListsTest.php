@@ -38,7 +38,7 @@ final class AlertsDomainListsTest extends TestCase
 		foreach (['pfb', 'config', '_POST', 'clists', 'pfb_test_write_config_calls'] as $name) {
 			$this->saved[$name] = $GLOBALS[$name] ?? NULL;
 		}
-		$GLOBALS['pfb'] = ['dnsbl_psl' => __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'log' => '/dev/null', 'errlog' => '/dev/null', 'extdns' => '', 'core_settings_failed' => '/nonexistent/pfb', 'core_settings_failed' => '/nonexistent/pfb',
+		$GLOBALS['pfb'] = ['dnsbl_psl' => __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'log' => '/dev/null', 'errlog' => '/dev/null', 'extdns' => '', 'core_settings_failed' => '/nonexistent/pfb',
 			'pending_marker' => (string) tempnam(sys_get_temp_dir(), 'pfb_pending')];
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
@@ -46,7 +46,7 @@ final class AlertsDomainListsTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		@unlink($GLOBALS['pfb']['pending_marker']);
+		array_map(unlink(...), glob($GLOBALS['pfb']['pending_marker'] . '*'));	// and its .pages
 		foreach ($this->saved as $name => $value) {
 			$GLOBALS[$name] = $value;
 		}
@@ -230,17 +230,43 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['User_DNSBL_Whitelist' => ['keep.example'], 'Allow' => ['ads.example.org', 'www.ads.example.org'], 'Stop' => ['keep.example', 'shop.example.com']], self::texts());
 	}
 
-	/** A domain that is allowed leaves the blocks of a group for policies only too, but not those of one that is off. */
-	public function testAnAllowedDomainLeavesTheBlocksOfEveryGroupThatIsOn(): void
+	/** A Permit in Baseline does not weaken a policy: a domain that is allowed leaves the blocks of Baseline, also in a source that a policy shares, but not those of a group for policies only or of one that is off. */
+	public function testAnAllowedDomainLeavesTheBlocksOfBaseline(): void
 	{
-		self::store(['Kids' => ['Stop' => ['Deny', "ads.example.org\r\nkeep.example", '']], 'Off' => ['Old' => ['Deny', 'ads.example.org', '']]]);
-		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/1/action', 'Disabled');
+		$stop = static fn(string $keep): array => ['Deny', "ads.example.org\r\n{$keep}", ''];
+		self::store(['Base' => ['Stop' => $stop('a.example')], 'Kids' => ['Strict' => $stop('b.example')], 'Off' => ['Old' => $stop('c.example')]]);
+		$items = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config');
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/1/item', [...$items[1]['item'], ...$items[0]['item']]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config/2/action', 'Disabled');
 		$clients = pfb_core_policy_clients_settings();
 		pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => 'Kids']]] + $clients);
 
-		$this->allow('ads.example.org', ['dnsbl_wildcard' => 'true']);
+		$this->assertStringContainsString('Also removed from Custom Source(s): Stop (also changes Kids).', $this->allow('ads.example.org', ['dnsbl_wildcard' => 'true']));
 
-		$this->assertSame(['Stop' => ['keep.example'], 'Old' => ['ads.example.org'], 'User_DNSBL_Whitelist' => ['.ads.example.org']], self::texts());
+		$this->assertSame(['Stop' => ['a.example'], 'Strict' => ['ads.example.org', 'b.example'], 'Old' => ['ads.example.org', 'c.example'], 'User_DNSBL_Whitelist' => ['.ads.example.org']], self::texts());
+	}
+
+	/** Core still allows a name that a wider entry covers: the page names the entry, and leaves it as it is. */
+	#[TestWith(['block', 'false', ['.example.com', 'shop.example.com'], '.example.com'])]
+	#[TestWith(['block', 'false', ['.shop.example.com'], '.shop.example.com'])]
+	#[TestWith(['block', 'true', ['.example.com', '.shop.example.com'], '.example.com'])]
+	#[TestWith(['block', 'true', ['.shop.example.com', '.a.shop.example.com'], ''])]
+	#[TestWith(['block', 'false', ['shop.example.com'], ''])]
+	#[TestWith(['trash', 'delete_domain', ['.example.com', 'shop.example.com'], '.example.com'])]
+	#[TestWith(['trash', 'delete_domain', ['shop.example.com', 'other.example.com'], ''])]
+	#[TestWith(['trash', 'delete_domainwildcard', ['.example.com', '.shop.example.com'], '.example.com'])]
+	#[TestWith(['trash', 'delete_domainwildcard', ['.shop.example.com', 'shop.example.com'], ''])]
+	public function testThePageSaysWhatStillAllowsTheName(string $verb, string $how, array $entries, string $still): void
+	{
+		self::store(['Office' => ['Allow' => ['Permit', implode("\r\n", $entries), ''], 'Stop' => ['Deny', 'x.example', '']]]);
+		$says = $verb === 'block' ? $this->block('shop.example.com', ['dnsbl_wildcard' => $how, 'dnsbl_customlist' => 'DNSBL_Office:Stop'])
+			: $this->trash(($how === 'delete_domain' ? '' : '.') . 'shop.example.com', $how);
+		if ($still === '') {
+			$this->assertStringNotContainsString('still allowed', $says);
+		} else {
+			$this->assertStringContainsString("[ shop.example.com ] is still allowed: a Custom Source on Permit has [ {$still} ].", $says);
+			$this->assertContains($still, self::texts()['Allow']);
+		}
 	}
 
 	/** The trash takes the entry that allows the name out of every source, with its `www.` and the CNAME targets that came with it. */
@@ -512,13 +538,17 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['add|shop.example|Mine', 'delete_exclusion|shop.example'], self::icons([2 => 'ads.shop.example', 7 => 'shop.example'])[0]);
 	}
 
-	/** Whether a row is whitelisted depends on the name that was asked for, in any spelling. */
+	/** Whether a row is whitelisted depends on the name that was asked for, in any spelling, or on the CNAME target: a row of a zone has that zone, and not the target below it. */
 	#[TestWith(['Ads.Shop.Example', 'TLD', 'shop.example', "ads.shop.example", 'delete_domain|ads.shop.example'])]
 	#[TestWith(['www.ads.shop.example', 'TLD', 'shop.example', 'ads.shop.example', 'delete_domain|ads.shop.example'])]
 	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'WWW.Ads.shop.example', 'delete_domain|ads.shop.example'])]
 	#[TestWith(['X.Ads.Shop.Example', 'TLD', 'shop.example', '.ads.shop.example', 'delete_domainwildcard|.ads.shop.example'])]
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'tracker.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
-	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'x.tracker.example', '.tracker.example', ''])]
+	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'x.tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'X.Tracker.example', 'x.tracker.example', 'delete_domain|x.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', 'tracker.example', ''])]
+	#[TestWith(['ads.shop.example', 'DNSBL', 'x.tracker.example', 'x.tracker.example', ''])]
 	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'shop.example', ''])]
 	public function testARowIsWhitelistedByTheNameThatWasAskedFor(string $asked, string $mode, string $evaluated, string $entry, string $trash): void
 	{

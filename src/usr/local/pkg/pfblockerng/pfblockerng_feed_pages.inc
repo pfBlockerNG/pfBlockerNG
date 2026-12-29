@@ -1193,6 +1193,13 @@ function pfb_whitelist_remove(string $domain, bool $below): array {
 	return array_values(array_unique($changed));
 }
 
+/** What the page adds when a Custom Source on Permit still allows $domain, as stored now, which can be the entry `.<domain>`; '' when none does. */
+function pfb_whitelist_still(string $domain): string {
+	$name = strtolower(ltrim($domain, '.'));
+	$entry = pfb_whitelist_entry($name, pfb_whitelisted());
+	return $entry === '' ? '' : " [ {$name} ] is still allowed: a Custom Source on Permit has [ {$entry} ].";
+}
+
 /** Whether the DNSBL feed $name blocks what is below a domain by itself, whatever Wildcard Blocking says: a Custom Source. */
 function pfb_feed_blocks_below(string $name): bool {
 	foreach (pfb_shared_feeds_stored('feeds/dnsbl', 0) as $feed) {
