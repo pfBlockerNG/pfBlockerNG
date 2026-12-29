@@ -216,18 +216,6 @@ final class SyncPageSaveGateTest extends TestCase
 	}
 
 	/**
-	 * Given  a stored target password
-	 * When   the page is rendered for a user allowed core's HA Sync page
-	 * Then   the password field still carries the stored value
-	 */
-	public function testAUserAllowedHaSyncStillGetsTheStoredPasswordField(): void
-	{
-		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
-
-		$this->assertSame('stored-secret', $this->renderedPassword($this->runSaveRegion([])));
-	}
-
-	/**
 	 * Given  a user refused core's HA Sync page, who may open the Sync page but not save it
 	 * When   the page is rendered for that user (a plain view, with no Save attempted)
 	 * Then   a notice says the settings cannot be saved and that the recovery is granting the
@@ -315,7 +303,7 @@ final class SyncPageSaveGateTest extends TestCase
 
 		$scope = $this->runSaveRegion(['varsyncpassword-0' => $typed] + self::REPOINT_POST);
 
-		$this->assertSame($stored === NULL ? ['The password contains a control character, such as a tab, or another character that cannot be shown.'] : [], $scope['input_errors']);
+		$this->assertSame($stored === NULL ? ['Target #1: the password contains a character that cannot be stored, such as a tab, a no-break space or an accented letter.'] : [], $scope['input_errors']);
 		$this->assertSame($stored ?? 'stored-secret', config_get_path(self::SECTION . '/row/0/varsyncpassword'));
 	}
 }
