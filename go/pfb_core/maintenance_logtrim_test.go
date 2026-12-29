@@ -15,16 +15,16 @@ import (
 )
 
 // Issue #4519 M2: Core trims its logs only while no Update can be admitted. While an Update holds the admission the trim does
-// not run, and the maintenance run still succeeds; while the trim runs, an Update that asks to start is refused as running, so
-// no Update appends to a log while it is rewritten.
+// not run, and the maintenance run still succeeds; while the trim runs, it holds the admission an Update takes (an Update asked for
+// meanwhile waits for it, issue #6328), so no Update appends to a log while it is rewritten.
 func TestTheLogTrimRunsOnlyWhileNoUpdateCanBeAdmitted(t *testing.T) {
 	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
 	ran, trims := 0, 0
 	run := func(context.Context) error { ran++; return nil }
-	var startDuringTrim error
+	var admissionDuringTrim error
 	trim := func() error {
 		trims++
-		startDuringTrim = gate.Start(update.Request{}, nil)
+		admissionDuringTrim = gate.Hold(func() error { return nil })
 		return nil
 	}
 	lane := withLogTrim(run, gate.Hold, trim, t.Logf)
@@ -57,8 +57,8 @@ func TestTheLogTrimRunsOnlyWhileNoUpdateCanBeAdmitted(t *testing.T) {
 	if trims != 1 {
 		t.Fatalf("the trim ran %d times, want once", trims)
 	}
-	if !errors.Is(startDuringTrim, update.ErrRunning) {
-		t.Errorf("an Update asked to start during the trim got %v, want ErrRunning", startDuringTrim)
+	if !errors.Is(admissionDuringTrim, update.ErrRunning) {
+		t.Errorf("the admission asked for during the trim got %v, want ErrRunning: the trim holds it", admissionDuringTrim)
 	}
 }
 

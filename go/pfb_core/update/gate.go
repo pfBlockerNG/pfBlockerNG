@@ -124,15 +124,18 @@ type Gate struct {
 	gen            int64      // bumped by every Start but the first: a cursor from an earlier Update reads from the start
 	cancel         context.CancelFunc
 	stopped        bool
-	prepublication bool // this process admitted a worker whose initial status is not published yet
-	holding        bool // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
+	prepublication bool       // this process admitted a worker whose initial status is not published yet
+	holding        bool       // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
+	unheld         *sync.Cond // on mu: a Hold ended, or the gate stopped
 }
 
 // New returns a Gate with no local admission. A worker-backed Gate observes any retained worker from its durable receipt. Start
 // creates logPath (0600) if missing; run executes a local Update; done (may be nil) is called after run returns and BEFORE the
 // gate is released, so a scheduler can record outcomes before the next Start. Calling Stop from done deadlocks.
 func New(logPath string, run RunFunc, done func(Request, Result, error)) *Gate {
-	return &Gate{logPath: logPath, run: run, done: done}
+	g := &Gate{logPath: logPath, run: run, done: done}
+	g.unheld = sync.NewCond(&g.mu)
+	return g
 }
 
 // Hold runs fn under the admission an Update takes (issue #4264): what fn writes, the resource store an Update writes too,
@@ -158,14 +161,15 @@ func (g *Gate) Hold(fn func() error) error {
 			g.mu.Unlock()
 			return err
 		}
-		g.holding = true
 	}
+	g.holding = true
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
 		lease.Close()
 		g.holding = false
 		g.admit.Unlock()
+		g.unheld.Broadcast()
 		g.mu.Unlock()
 		if g.Released != nil {
 			g.Released()
@@ -174,11 +178,15 @@ func (g *Gate) Hold(fn func() error) error {
 	return fn()
 }
 
-// Start admits req (TryLock) or returns ErrRunning at once. commit, when set, runs once after the
+// Start admits req, or returns ErrRunning at once while an Update runs. It waits for a Hold, which is no Update (issue #6328): never
+// call it from a Hold's fn. commit, when set, runs once after the
 // admission lease is held and before the worker is released. It also refuses after Stop with ErrStopped.
 func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for g.holding && !g.stopped {
+		g.unheld.Wait()
+	}
 	if g.stopped {
 		return ErrStopped
 	}
@@ -409,6 +417,7 @@ func partialRune(b []byte) int {
 func (g *Gate) Stop() {
 	g.mu.Lock()
 	g.stopped = true
+	g.unheld.Broadcast()
 	cancel := g.cancel
 	g.mu.Unlock()
 	if cancel != nil {
