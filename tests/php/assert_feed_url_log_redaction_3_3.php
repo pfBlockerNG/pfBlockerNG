@@ -185,6 +185,21 @@ foreach (['feed.example::module/K3Y/list.txt' => TRUE, 'feed.example::module/lis
 array_map('unlink', glob("{$folder}/*") ?: []);
 rmdir($folder);
 
+/* A refused credential is not logged at all (#6292). Each call that filters one runs as it is shipped. */
+$pages = $inc;
+foreach (['ip', 'blacklist'] as $page) {
+	$pages .= file_get_contents("{$root}/src/usr/local/www/pfblockerng/pfblockerng_{$page}.php");
+}
+preg_match_all('/pfb_filter\((\$[^,]*(?:maxmind_key|asn_token|_password)\'\]), PFB_FILTER_\w+, \'[^\']*\'\)/', $pages, $calls, PREG_SET_ORDER);
+check(count($calls) === 5, 'the five calls that filter a credential are found');
+foreach ($calls as [$call, $argument]) {
+	foreach (['a space' => 'K3Y x', 'a tab' => "K3Y\t", 'a euro sign' => "K3Y\u{20AC}"] as $what => $value) {
+		$logged = '';
+		eval(str_replace($argument, var_export($value, TRUE), $call) . ';');
+		check(!str_contains($logged, 'K3Y'), "a credential with {$what} is not logged by {$call}");
+	}
+}
+
 /* 4. No other log line holds one of the variables of a feed URL outside pfb_redact_url(). */
 preg_match_all('/^.*(?:pfb_logger\(|\$log\s*=).*$/m', $inc . $php, $log_lines);
 $raw = preg_grep(
