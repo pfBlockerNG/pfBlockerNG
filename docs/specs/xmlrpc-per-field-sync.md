@@ -885,6 +885,8 @@ sync removes them from the receiver's rows, which go back to their own source an
 - The three lists of the DNSBL settings follow the rules of the amendment of 2026-12-28, as `User_DNSBL_Whitelist`, `User_TLD_Blacklist` and
   `User_Regex_Blacklist`. `pfb_sync_incoming_lists()` converts those of an older sender, for the DNSBL lists and the Suppression lists alike.
 - A list that the sender has not (a sender that never stored one) is not one that the sender emptied, so the receiver's group stays then.
+  The conversion takes the settings of an empty list out too, so an upgraded sender does not look like one that emptied it.
 - **Lists and global settings only (legacy)** never carried them either. `pfb_sync_lists_local()`, the new name of `pfb_sync_exempt_local()`, keeps the
   receiver's groups of these names, and leaves out the sender's. Any other DNSBL group comes from the sender, also one with a Custom Source on Permit.
+  A Custom Source here is one with a source of the sender only when their names are equal too.
 - `whitelist`, `tld_wildcard_blacklist`, `pfb_regex` and `pfb_regex_list` left the allowlist of `pfblockerngdnsblsettings`.

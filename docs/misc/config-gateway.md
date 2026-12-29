@@ -624,10 +624,11 @@ issue #1921 renamed it to its true name).
 | `suppression` (DNSBL settings section) | `whitelist` (until issue #6162) |
 
 Issue #6162 made a Custom Source of `whitelist`, `tld_wildcard_blacklist` and `pfb_regex_list`, so these keys and the switch `pfb_regex` are no
-fields any more. `PFB_USER_LISTS` names them for the conversion, which reads the stored section itself, under the old names too.
+fields any more. `PFB_USER_LISTS` names them for the conversion, which reads the stored section itself, under the old names too, and takes every
+one of these keys out, also when the list is empty. With the old and the new name of a list both stored, it converts the newer one and drops the older one.
 
-**Scalar renames are `old_name` slots (issue #1921).** Every retired *scalar* spelling lives
-as `old_name` slot on its registry entry; rename = first branch of registry
+**Scalar renames are `old_name` slots (issue #1921).** Every retired *scalar* spelling of a field that
+is still registered lives as `old_name` slot on its registry entry; rename = first branch of registry
 pass (below), so no later branch can ever observe value still under old name. One
 per-feed **row** rename (`filter_alexa` → `filter_top1m`) stays a migration —
 `PFB_LEGACY_KEY_RENAMES` + `pfb_legacy_key_rename_migrate()`, `issue1898-legacy-key-rename`
