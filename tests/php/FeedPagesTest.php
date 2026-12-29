@@ -975,16 +975,22 @@ final class FeedPagesTest extends TestCase
 			}
 			$this->assertSame([], pfb_category_settings_save($post('n3w')));
 			$GLOBALS['pfb']['errlog'] = "{$this->dir}/refused.log";
+			$again = 'A password change is not kept on this page: enter it again before you save.';
 			foreach (["SEC\tRET", "SEC\u{200B}RET", "SEC\xffRET"] as $password) {
-				$this->assertSame(['The password for Login contains a control character, such as a tab, or another character that cannot be shown.'], pfb_category_settings_save($post($password)));
+				$this->assertSame(['The password for Login contains a control character, such as a tab, or another character that cannot be shown.', $again], pfb_category_settings_save($post($password)));
 				$this->assertSame('n3w', array_column(self::categories()['item'], 'password', 'xml')['login']);
 			}
 			foreach (["us\ter", "us\u{200B}er", "us\xffer"] as $username) {
-				$this->assertSame(['The user name for Login contains a control character, such as a tab, or another character that cannot be shown.'], pfb_category_settings_save($post('other', $username)));
+				$says = 'The user name for Login contains a control character, such as a tab, or another character that cannot be shown.';
+				foreach ([DMYPWD => [$says], 'n3w' => [$says], 'other' => [$says, $again]] as $password => $errors) {	// the form shows the stored password again
+					$this->assertSame($errors, pfb_category_settings_save($post($password, $username)));
+				}
 				$this->assertSame(['u', 'n3w'], array_map(static fn(string $field): string => array_column(self::categories()['item'], $field, 'xml')['login'], ['username', 'password']));
 			}
 			$this->assertFileDoesNotExist("{$this->dir}/refused.log");
 			$this->assertSame(['The two passwords for Login are not the same.'], pfb_category_settings_save(['blacklist_login_password_confirm' => 'other'] + $post('n3w')));
+			$GLOBALS['pfb_test_write_config_result'] = -1;
+			$this->assertSame($again, pfb_category_settings_save($post('other'))[1] ?? NULL);
 		} finally {
 			unlink($file);
 		}
