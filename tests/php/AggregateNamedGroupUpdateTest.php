@@ -145,6 +145,22 @@ final class AggregateNamedGroupUpdateTest extends TestCase
 		$this->assertStringContainsString('Permit_Aggregated (pfblockernglistsv4)', self::notices()[0]);
 	}
 
+	public function testTheNoticeStaysAwayInLaterUpdatesAndAfterTheGroupsWereMoved(): void
+	{
+		self::selected('');
+		$one = self::group('Deny_Aggregated', 'Deny_Both');
+		$two = self::group('Permit_Aggregated', 'Permit_Outbound');
+		$this->updatePass(TRUE, $one, $two);
+		close_notice('pfBlockerNG IP Group');
+
+		foreach ([[$one, $two], [$one, $two], [$two, $one]] as $groups) {
+			$this->updatePass(TRUE, ...$groups);
+			$this->assertSame([], self::notices());
+		}
+		$this->assertSame("Deny_Aggregated (pfblockernglistsv4)\ttype\nPermit_Aggregated (pfblockernglistsv4)\ttype",
+			(string) file_get_contents("{$this->dir}/ip_group_left_out"));
+	}
+
 	public function testTheNoticeReturnsWhenTheReasonChanges(): void
 	{
 		$group = self::group('Deny_Aggregated', 'Permit_Outbound');
