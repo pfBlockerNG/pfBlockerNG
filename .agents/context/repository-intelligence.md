@@ -30,5 +30,6 @@ else. Work in the task's worktree, never the primary checkout, and check edits w
 - PHP includes are named `.inc`, and a tool that infers language from the extension
   silently skips them — indistinguishable from a clean no-match (issue #2807). The
   tracked `sgconfig.yml` fixes ast-grep; semgrep has no configuration equivalent, so
-  always pass `semgrep --scan-unknown-extensions`.
+  always pass `semgrep --scan-unknown-extensions` and name each `.inc` file: a scan of a directory skips
+  them even with the flag.
 - Compiler, static analysis, tests, CI, and live smoke remain final.

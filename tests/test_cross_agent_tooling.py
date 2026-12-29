@@ -293,7 +293,7 @@ def test_copilot_roles_mirror_codex_roles() -> None:
     assert {f"{name}.agent.md" for name in codex_agents} == agents, "Copilot role coverage diverges from Codex"
 
 
-# A real production include, so the probes prove the tools read this package's own PHP.
+# A real production include, so the probe proves ast-grep reads this package's own PHP.
 PHP_INCLUDE_PROBE = "src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
 
 
@@ -324,13 +324,12 @@ def test_ast_grep_parses_a_php_inc_file_as_php() -> None:
 
 @pytest.mark.skipif(shutil.which("semgrep") is None, reason="agent-host tool, absent from CI")
 def test_semgrep_scans_a_php_inc_file_only_with_the_documented_flag(tmp_path: Path) -> None:
-    probe = tmp_path / "probe.inc"  # small: Semgrep gives one file 5 s, which a busy host exceeds on our largest one
+    probe = tmp_path / "probe.inc"  # small: Semgrep gives one file 5 s, which a busy host exceeds on a large one
     probe.write_text("<?php\nfunction probe() {\n\treturn 1;\n}\n", encoding="utf-8")
 
     def findings(*flags: str) -> int:
         scan = subprocess.run(
             ["semgrep", "scan", "--quiet", "--json", "-e", "return $X;", "-l", "php", *flags, str(probe)],
-            cwd=ROOT,
             capture_output=True,
             text=True,
             check=False,
