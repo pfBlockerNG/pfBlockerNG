@@ -85,9 +85,9 @@ func (c *cache) get(key cacheKey, query []byte) []byte {
 // maxCached is the largest reply cached: the cache size counts replies, so this bounds its memory (10000 replies, about 40 MiB).
 const maxCached = 4096
 
-// put stores reply under key when it may be cached: for the least TTL of all its records, and no longer than the MINIMUM of
-// an SOA in its authority section: NODATA may come with an alias as its answer (RFC 2308 2.2). Never SERVFAIL, REFUSED, a truncated
-// reply, one without the question, one with neither an answer nor that SOA, an NXDOMAIN without it, or one over maxCached bytes.
+// put stores reply under key when it may be cached, for the least TTL of all its records and no longer than the MINIMUM of an SOA in
+// its authority section, whatever its answer: NODATA may come with an alias (RFC 2308 2.2). NXDOMAIN and a reply with no answer need
+// that SOA. SERVFAIL, REFUSED, a truncated reply, one without the question and one over maxCached bytes are never cached.
 func (c *cache) put(key cacheKey, reply []byte) {
 	if c.traced || len(reply) > maxCached {
 		return

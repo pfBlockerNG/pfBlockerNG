@@ -8,8 +8,8 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// Scenario (#6316, #6319): a reply is cached no longer than its shortest-lived record, in whichever section that is. The OPT record's TTL field
-// is not a TTL, and does not count.
+// Scenario (#6316, #6319): a reply is cached no longer than its shortest-lived record, in whichever section that is. The OPT record's TTL
+// field is not a TTL, and does not count.
 func TestAReplyIsCachedNoLongerThanAnyOfItsRecords(t *testing.T) {
 	name, mail := dnsmessage.MustNewName("example."), dnsmessage.MustNewName("mail.example.")
 	header := func(n dnsmessage.Name, ttl uint32) dnsmessage.ResourceHeader {
