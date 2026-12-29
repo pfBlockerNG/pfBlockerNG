@@ -48,6 +48,7 @@ multi-select and re-check whatever category boxes the form currently renders):
 
 from __future__ import annotations
 
+import base64
 from typing import TYPE_CHECKING
 
 import pytest
@@ -470,9 +471,12 @@ def test_blacklist_login_survives_an_ordinary_save(webui: WebUI, smoke_vm: helpe
         "XML: smokelogin\nTITLE: Smoke\nDESCR: Smoke\nFEED: https://192.0.2.1/x.tgz\nSIZE: 1\nWEBSITE: https://192.0.2.1/\n"
         "LICENSE: https://192.0.2.1/\nREG: yes\nNAME:\tcars\n"
     )
-    written = helpers.php_eval(vm, f"echo file_put_contents({helpers._php_str(usage)}, {helpers._php_str(provider)});")
-    assert written.stdout.strip() == str(len(provider)), f"the provider file was not written: {written!r}"
+    encoded = base64.b64encode(provider.encode()).decode()
     try:
+        written = helpers._php_read_scalar(
+            vm, "", f"file_put_contents({helpers._php_str(usage)}, base64_decode('{encoded}'))"
+        )
+        assert written == str(len(provider)), f"the provider file was not written: {written!r}"
         page = webui.get(BLACKLIST_PAGE).text
         assert "blacklist_smokelogin_password" in page, "the page does not show the provider's login"
         login = {

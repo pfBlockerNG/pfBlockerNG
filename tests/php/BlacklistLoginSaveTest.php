@@ -27,7 +27,7 @@ final class BlacklistLoginSaveTest extends TestCase
 	public static function setUpBeforeClass(): void
 	{
 		require_once __DIR__ . '/PageStatementLoader.php';
-		defined('DMYPWD') || define('DMYPWD', '********');	// guiconfig.inc's
+		defined('DMYPWD') || define('DMYPWD', '********');	// globals.inc's
 	}
 
 	protected function setUp(): void
@@ -44,7 +44,7 @@ final class BlacklistLoginSaveTest extends TestCase
 	protected function tearDown(): void
 	{
 		$_POST = [];
-		unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_config_read_hook'], $GLOBALS['pfb_test_config_read_calls']);
+		unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_config_read_calls']);
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
 		rmdir_recursive($this->dir);
