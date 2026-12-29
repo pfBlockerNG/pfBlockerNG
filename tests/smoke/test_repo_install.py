@@ -3507,7 +3507,7 @@ def test_channel_installer_fresh_box_resolves_missing_dependency_from_other_repo
 
         # GIVEN: one dependency only another repository can supply, deleted ALONE.
         # The dangling-conf path already chose it, before publishing the catalogue.
-        if not other_repo:
+        if dependency is None:
             dependency = _netgate_leaf_dependency(repo_vm, Path(pkg))
         installed_before_delete = _installed_pkg_names(repo_vm)
         deleted = _pkg_retry(repo_vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "delete", "-y", dependency, timeout=300.0)
