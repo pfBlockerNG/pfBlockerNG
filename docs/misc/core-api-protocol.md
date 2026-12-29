@@ -979,8 +979,10 @@ projections, keyed by `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl`.
 
 Text is a string of valid UTF-8 without a control character or a BOM, the characters the GUI's free-text filter refuses (#1723).
 An item whose title, feed, username or password is not text does not project, and Core then neither schedules nor downloads that provider, where PHP's `bl` verb still would. The Blacklist page
-stores a username or password HTML-escaped and trimmed (`PFB_FILTER_HTML`); the projection reads the stored value as it
-is, and a Core write stores the value as Core sends it.
+stores a username or password as typed, without the whitespace, control and invisible characters around it
+(`pfb_sync_filter_password()`), and refuses one with such a control or invisible character inside. Before #6302 it stored
+them HTML-escaped (`PFB_FILTER_HTML`), and a login saved then stays so until it is entered again. The projection reads the
+stored value as it is, and a Core write stores the value as Core sends it.
 
 A missing or invalid stored slot field reads as its default, independently of the other slot fields.
 A provider with an invalid identity, titled `Shallalist`, with no feed, or
