@@ -380,14 +380,14 @@ function pfb_credential_set_url(string $set): string {
 }
 
 /**
- * The notice for a credential set that feeds wait for.
+ * The notice for a credential set that feeds wait for: in English, as file_notice() also writes it to the system log.
  *
  * @param list<string> $fields the fields without a usable value; none when this firewall has no such set
  */
 function pfb_credential_missing_notice(string $set, array $fields): string {
 	return $fields === []
-		? pfb_text('credentials.notice.missing', ['name' => $set])
-		: pfb_text('credentials.notice.no_value', ['name' => $set, 'fields' => implode(', ', $fields)]);
+		? "The credential set {$set} does not exist on this firewall. Feeds that use it are not downloaded and keep their last list. Add it under Feeds > Credentials."
+		: "The credential set {$set} has no usable value for " . implode(', ', $fields) . '. Feeds that need it are not downloaded and keep their last list. Fill it in under Feeds > Credentials.';
 }
 
 /**

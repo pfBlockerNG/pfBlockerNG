@@ -18500,7 +18500,7 @@ function pfb_feeds_catalog_notice(callable $call): void {
 	if (!is_string($waiting) || $waiting === '' || $waiting === @file_get_contents($told)) {
 		return;
 	}
-	file_notice('pfBlockerNG Feeds', pfb_text('feeds.catalog.notice', ['version' => $waiting]),
+	file_notice('pfBlockerNG Feeds', "pfBlockerNG: the feeds catalog {$waiting} is ready. It is used once you accept it on the Feeds page.",
 		'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
 	@file_put_contents($told, $waiting);
 }
