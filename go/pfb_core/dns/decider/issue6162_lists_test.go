@@ -27,3 +27,20 @@ func TestASourceOnPermitLeavesTheLoggedFeedAlone(t *testing.T) {
 		b.rowsMu.Unlock()
 	}
 }
+
+// GIVEN a Custom Source of domains with a regular expression among its lines, before a source of regular expressions
+// WHEN both match a name THEN the source of regular expressions is the one that is logged, as the Regex List was.
+func TestASourceOfPatternsIsReadBeforeThePatternsOfADomainSource(t *testing.T) {
+	b := baseline()
+	domains := contentOf("", "", "1", `/^ads\./`)
+	domains.Name, domains.Group = "Typed", "DNSBL_Typed"
+	b.set.Feeds = append(b.set.Feeds, domains, contentOf("regex", "", "1", `000001 ^ads\.xyz$`))
+	if got := asks(t, b.open(t), other, "ads.xyz", RR_TYPE_A); got != "block" {
+		t.Errorf("ads.xyz = %s, want block", got)
+	}
+	b.rowsMu.Lock()
+	defer b.rowsMu.Unlock()
+	if rows := strings.Join(b.rows, "\n"); !strings.Contains(rows, "DNSBL_Own") {
+		t.Errorf("rows %q, want DNSBL_Own", rows)
+	}
+}

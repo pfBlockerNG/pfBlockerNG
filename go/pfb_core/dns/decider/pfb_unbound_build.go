@@ -765,7 +765,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		importantRules = importantRules || userRegexDB.len() > 0 || userAllowRegexDB.len() > 0
 	}
 
-	regexDBUpdate(userRegexDB, sourceBlocks)
+	regexDBUpdate(sourceBlocks, userRegexDB) // a source of patterns is read before the patterns of a domain source, as the Regex List was
+	userRegexDB = sourceBlocks
 	regexDBUpdate(userAllowRegexDB, sourceAllows)
 
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
