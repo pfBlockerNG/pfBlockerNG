@@ -9,6 +9,8 @@ them. The pages are converted one after the other: a page that still calls `gett
 - The names of the tabs start with `tab.`. The page titles use them too. `pfb_display_top_tabs()` prints the top row;
   `pfb_display_ip_tabs()` and `pfb_display_dns_tabs()` print it with the row of their pages. The generated GeoIP and Reputation pages
   still have rows of their own, in `pfblockerng_geoip.inc`: a new tab goes there too.
+- pfSense shows the setup wizard from an XML file, which holds the fields. `pfb_wizard_texts()` in `pfblockerng_wizard.inc` adds the texts.
+  pfSense translates the buttons **Back**, **Next**, **Skip** and **Finish**, because it makes the name of a field from their text.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text

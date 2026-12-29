@@ -6,17 +6,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Bootstrap columns in the wizard's CDATA must sit in a row, and a row must fit in 12.
+ * Bootstrap columns in the descriptions of the wizard's steps must sit in a row, and a row must fit in 12.
  *
  * col-sm-* carries gutter padding that a row's negative margins exist to cancel; without
  * a row the columns sit inset against a flush sibling, and their widths are unbounded.
  * Step 1 was fixed for this in issue #2863 and step 2 kept the defect (issue #2890),
- * so the whole file is checked rather than the step that was noticed.
+ * so every step is checked rather than the one that was noticed.
  */
 final class WizardGridUiTest extends TestCase
 {
-	private const WIZARD = __DIR__ . '/../../src/usr/local/www/wizards/pfblockerng_wizard.xml';
-
 	/**
 	 * Columns attributed to the row that actually encloses them.
 	 *
@@ -66,12 +64,9 @@ final class WizardGridUiTest extends TestCase
 	}
 
 	/** @return list<array{block: int, row: int|null, cols: list<string>}> */
-	private static function cdataColumns(): array
+	private static function stepColumns(): array
 	{
-		$body = file_get_contents(self::WIZARD);
-		self::assertIsString($body, 'the wizard must be readable');
-		preg_match_all('/<!\[CDATA\[(.*?)\]\]>/s', $body, $blocks);
-		return self::columnGroups($blocks[1]);
+		return self::columnGroups(array_column(pfb_wizard_texts(array_fill(0, 5, ['fields' => ['field' => []]])), 'description'));
 	}
 
 	/** @return list<string> */
@@ -121,26 +116,26 @@ final class WizardGridUiTest extends TestCase
 
 	public function testEveryColumnSitsInsideARow(): void
 	{
-		$groups = self::cdataColumns();
+		$groups = self::stepColumns();
 		$this->assertNotSame([], $groups, 'the scan found no columns at all -- it is not looking where it should');
 
 		foreach ($groups as $group) {
 			$this->assertNotNull($group['row'],
-				"wizard CDATA block {$group['block']} has col-sm-* outside any row, so those columns "
+				"wizard step {$group['block']} has col-sm-* outside any row, so those columns "
 				. 'carry their gutter padding with no row to cancel it: ' . implode(', ', $group['cols']));
 		}
 	}
 
 	public function testNoSingleRowIsAskedToHoldMoreThanTwelveColumns(): void
 	{
-		foreach (self::cdataColumns() as $group) {
+		foreach (self::stepColumns() as $group) {
 			$width = 0;
 			foreach ($group['cols'] as $class) {
 				$width += self::columnWidth($class);
 			}
 			$where = $group['row'] === NULL ? 'outside any row' : "row {$group['row']}";
 			$this->assertLessThanOrEqual(12, $width,
-				"wizard CDATA block {$group['block']}, {$where}, declares {$width} columns: "
+				"wizard step {$group['block']}, {$where}, declares {$width} columns: "
 				. implode(', ', $group['cols']));
 		}
 	}

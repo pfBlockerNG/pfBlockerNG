@@ -30,6 +30,97 @@ global $pfb_wizard;
 
 $pfb_wizard['interface_list']		= pfb_build_if_list(TRUE, FALSE);
 $pfb_wizard['interface_list_cnt']	= count($pfb_wizard['interface_list']) ?: '1';
+$pkg['step'] = pfb_wizard_texts($pkg['step']);
+
+// pfSense's wizard.php shows the texts it finds in $pkg, the steps it read from the XML file. It loads this file before it shows a step.
+// The buttons have their texts in the XML file: wizard.php makes the name of a button's field from its text, and pfSense translates it.
+function pfb_wizard_texts(array $steps): array {
+	$warning = '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ';
+	$texts = array(
+		array('title' => pfb_text('wizard.start.title'), 'description' => '
+		<div class="row">
+		<div class="col-sm-9">
+			<h4>' . pfb_text_html('wizard.start.welcome') . '</h4>
+			<p>' . pfb_text_html('wizard.start.intro') . '</p>
+			<p>' . pfb_text_html('general.support.authors', array(), array(
+				'creator' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/BBcan177">BBcan177</a>',
+				'maintainer' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/andrebrait">André Brait</a>')) . '</p>
+
+			<ul class="list-inline" style="margin-top: 4px; margin-bottom: -2px; border-style: outset; border-bottom-color: #8B181B; border-right-color: #8B181B; border-width: 2px;">
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://pfblockerng.com">
+					<span style="color: #8B181B;" class="fa-solid fa-globe"></span> ' . pfb_text_html('general.support.homepage') . '</a></li>
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://twitter.com/intent/follow?screen_name=BBcan177">
+					<span style="color: #8B181B;" class="fa-brands fa-twitter"></span> ' . pfb_text_html('general.support.x') . '</a></li>
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://www.reddit.com/r/pfBlockerNG/new/">
+					<span style="color: #8B181B;" class="fa-brands fa-reddit"></span> Reddit</a></li>
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://infosec.exchange/@BBcan177#">
+					<span style="color: #8B181B;" class="fa-solid fa-globe"></span> Mastodon</a></li>
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://github.com/pfBlockerNG/pfBlockerNG">
+					<span style="color: #8B181B;" class="fa-brands fa-github"></span> GitHub</a></li>
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="mailto:bbcan177@gmail.com?Subject=pfBlockerNG%20Support">
+					<span style="color: #8B181B;" class="fa-regular fa-envelope"></span> ' . pfb_text_html('general.support.contact') . '</a></li>
+				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/@LAWRENCESYSTEMS/search?query=pfblockerng">
+					<span style="color: #8B181B;" class="fa-solid fa-globe"></span> ' . pfb_text_html('wizard.start.channel') . '</a></li>
+			</ul>
+		</div>
+		<div class="col-sm-3" style="color-scheme: only light; text-align: center">
+			<a target="_blank" rel="noopener noreferrer" href="https://pfblockerng.com">
+		<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" style="display:block;margin-left:auto;margin-right:auto;width:100%;height:auto;max-width:140pt;" role="img" aria-label="pfBlockerNG">
+			<rect width="256" height="256" rx="46" fill="#2b2b2b"/>
+			<g transform="translate(128 128) scale(1.11) translate(-144.5 -115.5)">
+				<path fill="#58585a" d="M66 43 C85 32 105 24 125 19 C158 20 195 29 223 40 L222 47 C183 29 122 31 66 50 Z"/>
+				<path fill="#8b181a" d="M66 64 L109 107 L110 199 L83 168 C73 157 71 149 70 132 Z"/>
+				<path fill="#8b181a" d="M184 42 C200 43 214 46 222 51 L212 127 C207 166 172 190 126 212 L117 207 L117 171.5 L143 140 L143 89 Z"/>
+				<path fill="#ffffff" d="M67 55 C101 44 138 39 175 41 L135 87 L135 100 L116 122 L116 103 Z"/>
+				<path fill="#58585a" d="M116.8 133.24 L135 112.39 L135 137.53 L116.8 159.51 Z"/>
+			</g>
+		</svg></a>
+		</div>
+		</div>
+		'),
+		array('title' => pfb_text('wizard.components.title'), 'description' => '
+		<div class="row">
+		<div class="col-sm-4 alert alert-warning clearfix" role="alert">' . pfb_text_html('wizard.components.caution') . '</div>
+		</div>
+		<div class="row">
+		<div class="col-sm-11 alert-info" style="border-style: outset; border-bottom-color: #8B181B; border-right-color: #8B181B; border-width: 2px;">
+			<ul>
+				<li>' . pfb_text_html('wizard.components.default_setup') . '</li>
+				<li>' . pfb_text_html('wizard.components.new_installations') . '</li>
+				<li>' . $warning . pfb_text_html('wizard.components.replaces') . '</li>
+				<li>' . pfb_text_html('wizard.components.installed') . '</li>
+			</ul>
+			<dl class="dl-horizontal responsive">
+				<dt><strong>IP</strong>:</dt>
+				<dd>' . pfb_text_html('wizard.components.ip') . '</dd>
+
+				<dt><strong>DNSBL</strong>:</dt>
+				<dd>' . pfb_text_html('wizard.components.dnsbl') . '</dd>
+			</dl>
+		</div>
+		</div>
+		'),
+		array('title' => pfb_text('wizard.ip.title'), 'description' => pfb_text_html('wizard.ip.help')),
+		array('title' => pfb_text('wizard.dnsbl.title'), 'description' => pfb_text_html('wizard.dnsbl.help')),
+		array('title' => pfb_text('wizard.finish.title'), 'description' => pfb_text_html('wizard.finish.collected') . '
+			<p>' . $warning . pfb_text_html('wizard.finish.replaces') . '</p>
+			' . pfb_text_html('wizard.finish.save')),
+	);
+	$fields = array(
+		'pfb_wizard_disable'	=> array('displayname' => pfb_text('wizard.disable.label'), 'description' => pfb_text_html('wizard.disable.help')),
+		'inbound_interface'	=> array('displayname' => pfb_text('wizard.ip.inbound.label'), 'description' => pfb_text_html('wizard.ip.inbound.help')),
+		'outbound_interface'	=> array('displayname' => pfb_text('wizard.ip.outbound.label'), 'description' => pfb_text_html('wizard.ip.outbound.help')),
+		'dnsbl_configuration'	=> array('name' => pfb_text('wizard.dnsbl.section')),
+		'suppression'		=> array('displayname' => pfb_text('wizard.dnsbl.whitelist.label'), 'description' => pfb_text_html('wizard.dnsbl.whitelist.help')),
+	);
+	foreach ($texts as $step => $text) {
+		$steps[$step] = $text + $steps[$step];
+		foreach ($steps[$step]['fields']['field'] as $key => $field) {
+			$steps[$step]['fields']['field'][$key] = ($fields[$field['name']] ?? array()) + $field;
+		}
+	}
+	return $steps;
+}
 
 // Persist the 'Do not show this again' choice ('disable' only; 'skip' is
 // session-only) so the setup wizard never auto-launches again. Stored outside
@@ -100,17 +191,17 @@ function step2_submitphpaction() {
 
 		foreach (array($_POST['inbound_interface'], $_POST['outbound_interface']) as $wizard_interface) {
 			if (empty($wizard_interface)) {
-				$input_errors[] = 'pfBlockerNG IP settings | At least one Inbound interface and one Outbound interface must be selected.';
+				$input_errors[] = pfb_text('wizard.ip.error.missing');
 			}
 			if (is_array($wizard_interface)) {
 				foreach ($wizard_interface as $w_interface) {
 					if (!array_key_exists($w_interface, $pfb_wizard['interface_list'])) {
-						$input_errors[] = 'pfBlockerNG IP settings | Invalid Interface selection';
+						$input_errors[] = pfb_text('wizard.ip.error.invalid');
 					}
 				}
 			}
 			elseif (!array_key_exists($wizard_interface, $pfb_wizard['interface_list'])) {
-				$input_errors[] = 'pfBlockerNG IP settings | Invalid Interface selection';
+				$input_errors[] = pfb_text('wizard.ip.error.invalid');
 			}
 		}
 
@@ -176,7 +267,7 @@ function step4_submitphpaction() {
 	// Load all pfBlockerNG Feeds
 	$feed_info_raw = pfb_feeds_catalog();
 	if (!isset($feed_info_raw['ipv4']['PRI1'], $feed_info_raw['dnsbl']['ADs_Basic'])) {
-		$input_errors[] = 'pfBlockerNG: Feeds database missing. Cannot continue - Reinstall package.';
+		$input_errors[] = pfb_text('wizard.finish.error.feeds');
 		$stepid = 3;
 		return;
 	}
@@ -274,7 +365,7 @@ ZXRnYXRlLmNvbQ0K
 	config_del_path('pfblockerng_wizard');
 
 	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
-		$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
+		$input_errors[] = pfb_text('wizard.finish.error.not_written');
 		$stepid = 3;
 		return;
 	}

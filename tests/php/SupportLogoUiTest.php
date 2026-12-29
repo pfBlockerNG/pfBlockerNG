@@ -17,7 +17,7 @@ final class SupportLogoUiTest extends TestCase
 	{
 		return [
 			'general page' => ['src/usr/local/www/pfblockerng/pfblockerng_general.php'],
-			'setup wizard' => ['src/usr/local/www/wizards/pfblockerng_wizard.xml'],
+			'setup wizard' => ['src/usr/local/www/wizards/pfblockerng_wizard.inc'],
 		];
 	}
 
@@ -41,7 +41,7 @@ final class SupportLogoUiTest extends TestCase
 		// centred the logo also reworded these two links, and only one copy was updated.
 		foreach (['general.support.x' => 'Follow on X formerly Twitter', 'general.support.contact' => 'Contact Us'] as $key => $label) {
 			$this->assertSame($label, pfb_text($key));
-			$this->assertStringContainsString(str_ends_with($page, '.php') ? "pfb_text_html('{$key}')" : $label, $source, "{$page}: Support link copy drifted: {$label}");
+			$this->assertStringContainsString("pfb_text_html('{$key}')", $source, "{$page}: Support link copy drifted: {$label}");
 		}
 
 		foreach ([

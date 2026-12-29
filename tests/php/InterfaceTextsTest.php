@@ -18,7 +18,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'hooks', 'ip', 'log', 'safesearch', 'software', 'threats', 'update', 'widget'];
+	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'hooks', 'ip', 'log', 'safesearch', 'software', 'threats', 'update', 'widget', 'wizard'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -130,7 +130,11 @@ final class InterfaceTextsTest extends TestCase
 	{
 		$found = [];
 		foreach (self::CONVERTED as $page) {
-			$files = $page === 'widget' ? ['widgets/widgets/pfblockerng.widget.php', 'widgets/include/widget-pfblockerng.inc', 'widgets/javascript/pfblockerng.js'] : ["pfblockerng/pfblockerng_{$page}.php"];
+			$files = match ($page) {
+				'widget' => ['widgets/widgets/pfblockerng.widget.php', 'widgets/include/widget-pfblockerng.inc', 'widgets/javascript/pfblockerng.js'],
+				'wizard' => ['wizards/pfblockerng_wizard.inc'],
+				default => ["pfblockerng/pfblockerng_{$page}.php"],
+			};
 			$source = implode("\n?>", array_map(static fn(string $file): string => (string) file_get_contents(self::SRC . "/usr/local/www/{$file}"), $files));
 			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
@@ -139,13 +143,38 @@ final class InterfaceTextsTest extends TestCase
 			array_push($matches[0], ...$quoted[0]);
 			foreach (token_get_all($source) as $token) {
 				if (is_array($token) && in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], TRUE)
-				    && preg_match('/^.(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: Saved )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
+				    && preg_match('/^.(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: (?:Saved|Default Wizard) )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
 					$matches[0][] = $token[1];
 				}
 			}
 			$found = [...$found, ...array_map(static fn(string $text): string => "{$page}: {$text}", $matches[0])];
 		}
 		$this->assertSame([], $found);
+	}
+
+	/** pfSense's wizard.php shows the texts pfb_wizard_texts() adds to the steps of the XML file. The buttons keep pfSense's own words. */
+	public function testTheStepsOfTheWizardGetTheirTexts(): void
+	{
+		$xml = simplexml_load_file(self::SRC . '/usr/local/www/wizards/pfblockerng_wizard.xml');
+		$this->assertSame([], array_map('strval', $xml->xpath('//title | //displayname | //step//description')));
+		$this->assertSame(['Skip', 'Next', 'Back', 'Finish'], array_values(array_unique(array_map('strval', $xml->xpath('//field[type="submit"]/name')))));
+
+		$steps = pfb_wizard_texts(json_decode((string) json_encode(iterator_to_array($xml->step, FALSE)), TRUE));
+		$this->assertSame(['pfBlockerNG Setup', 'pfBlockerNG Components', 'IP settings', 'DNSBL settings', 'pfBlockerNG Finalize'], array_column($steps, 'title'));
+		$labels = [];
+		foreach ($steps as $step) {
+			$this->assertNotSame('', $step['description']);
+			foreach ($step['fields']['field'] as $field) {
+				if ($field['type'] === 'listtopic') {
+					$labels[] = $field['name'];
+				} elseif ($field['type'] !== 'submit') {
+					$labels[] = $field['displayname'];
+					$this->assertNotSame('', $field['description']);
+				}
+			}
+		}
+		$again = 'Do not show this again';
+		$this->assertSame([$again, $again, 'Select Inbound Firewall Interface', 'Select Outbound Firewall Interface', $again, 'DNSBL Configuration', 'DNSBL Whitelist', $again, $again], $labels);
 	}
 
 	public function testACallGivesEveryValueItsTextTakes(): void
