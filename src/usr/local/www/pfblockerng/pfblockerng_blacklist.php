@@ -275,7 +275,7 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 					if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
 						$input_errors[] = "[ {$setting['TITLE']} ] The password contains a control character, such as a tab, or another character that cannot be shown.";
 					} elseif ($password !== DMYPWD) {
-						$list['password'] = pfb_filter($password, PFB_FILTER_HTML, 'Blacklist category');
+						$list['password'] = $password === '0' ? '0' : pfb_filter($password, PFB_FILTER_HTML, 'Blacklist category');	// pfb_filter() returns '' for '0'
 					}
 				} else {
 					$input_errors[] = "[ {$setting['TITLE']} ] The password does not match the confirm password!";
