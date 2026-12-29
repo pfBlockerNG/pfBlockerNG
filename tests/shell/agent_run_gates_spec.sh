@@ -668,11 +668,12 @@ Describe 'run-gates.sh main (fixture repo, stubbed tools)'
     signal_lock="$stubdir/signal-lock"
     signal_scratch="$stubdir/signal-scratch"
     signal_ready="$stubdir/signal-ready"
+    signal_runner="$stubdir/signal-runner"
     cat > "$stubdir/shellspec" <<CHECK
 #!/bin/sh
 # issue #3432: ignore timeout's rebroadcast TERM so cleanup completes; the stall
-# makes a runner that signals without waiting exit before it.
-trap 'trap "" HUP INT TERM; sleep 1; rm -f "$signal_lock" "$signal_scratch"; exit 1' HUP INT TERM
+# makes a runner that signals without waiting exit before it, and the files then stay.
+trap 'trap "" HUP INT TERM; sleep 1; kill -0 "\$(cat "$signal_runner")" && rm -f "$signal_lock" "$signal_scratch"; exit 1' HUP INT TERM
 # Park in wait before signalling ready: a foreground sleep would defer the trap.
 sleep 300 &
 touch "$signal_lock" "$signal_scratch" "$signal_ready"
@@ -680,6 +681,7 @@ wait
 CHECK
     sh "$script" --worktree "$repo" --diff "$base_sha" >/dev/null 2>&1 &
     runner_pid=$!
+    echo "$runner_pid" > "$signal_runner"
     tries=0
     while [ ! -e "$signal_ready" ]; do
       tries=$((tries + 1))
