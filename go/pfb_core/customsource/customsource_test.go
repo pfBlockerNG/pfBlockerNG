@@ -60,6 +60,19 @@ func TestReadDNSBL(t *testing.T) {
 	}
 }
 
+// Under an Adblock header, "+" of the Alerts page writes a name with its subdomains as host^, which the parser takes.
+func TestReadTakesAHostRuleUnderAnAdblockHeader(t *testing.T) {
+	for line, want := range map[string]Kind{"shop.example.com^": Rule, "shop.example.com^ # Bob": Rule, "bücher.example.com^": Rule,
+		"192.0.2.1^": Invalid, "a shop.example.com^": Invalid, "com^": Invalid, "shop.example.com^$third-party": Invalid} {
+		if got := Read("[Adblock Plus 2.0]\n"+line, "dnsbl"); len(got) != 2 || got[1].Kind != want {
+			t.Errorf("Read of %q under an Adblock header = %v, want kind %d", line, got, want)
+		}
+	}
+	if got := Read("shop.example.com^", "dnsbl"); len(got) != 1 || got[0].Kind != Invalid {
+		t.Errorf("a host rule without the header = %v, want it refused: the parser takes none there", got)
+	}
+}
+
 // A range with blanks in it is refused: the parser of the lists would take its first address alone.
 func TestARangeWithBlanksIsRefused(t *testing.T) {
 	for _, text := range []string{"192.0.2.1 - 192.0.2.9", "192.0.2.1 -192.0.2.9", "192.0.2.1- 192.0.2.9"} {

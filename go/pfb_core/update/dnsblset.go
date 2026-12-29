@@ -192,7 +192,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 				locks = append(locks, u.Domain)
 			}
 		}
-		covered := decider.WhitelistCovers(ownPermits(baselineFeeds(in.Settings, set.Feeds)))
+		covered := decider.WhitelistCovers(ownPermits(baselineFeeds(in.Settings, set.Feeds), set.Feeds))
 		locked := decider.LockCovers(locks) // an unlock below a lock stays needed
 		// a Group Policy may deny what Baseline allows
 		policies := slices.ContainsFunc(rows(in.Settings["policy/clients"]["policies"]), func(p map[string]any) bool { return settingBool(p, "enabled") })
@@ -266,17 +266,22 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	return out, err
 }
 
-// ownPermits is the names that the user's Custom Sources among feeds permit, as lines of a source of domains.
-func ownPermits(feeds []dnsbl.Feed) (names []string) {
+// ownPermits is the names that the user's Custom Sources among feeds permit, as lines of a source of domains. The first use of a source has its
+// rows, and that can be in a group of all that feeds leaves out.
+func ownPermits(feeds, all []dnsbl.Feed) (names []string) {
+	body := map[string][]string{}
+	for _, f := range all {
+		body[f.Name] = append(body[f.Name], f.Rows...)
+	}
 	for _, f := range feeds {
 		if f.Provenance != "user" || f.Mode != "permit" {
 			continue
 		}
 		switch f.Content {
 		case "":
-			names = append(names, f.Rows...)
+			names = append(names, body[f.Name]...)
 		case "tlds":
-			for _, tld := range f.Rows {
+			for _, tld := range body[f.Name] {
 				names = append(names, "."+tld)
 			}
 		}

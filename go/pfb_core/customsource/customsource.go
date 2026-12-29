@@ -66,7 +66,7 @@ func Read(text, kind string) []Line {
 		case "tlds":
 			l.Kind, l.Value = tldLine(value)
 		case "dnsbl":
-			if !(adblock.ABPFeed && value[0] == '.') && len(feedparse.NewDNSBLParser(plain).Line(value+"\n").Rows) > 0 || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
+			if adblock.ABPFeed && hostRule(value) || !(adblock.ABPFeed && value[0] == '.') && len(feedparse.NewDNSBLParser(plain).Line(value+"\n").Rows) > 0 || !feedparse.NewDNSBLParser(adblock).Line(value+"\n").Unread {
 				l.Kind = Rule
 			}
 		default:
@@ -75,6 +75,14 @@ func Read(text, kind string) []Line {
 		out = append(out, l)
 	}
 	return out
+}
+
+// hostRule reports whether value is `<host>^`, maybe with a comment: the name with its subdomains in a list of Adblock rules.
+func hostRule(value string) bool {
+	rule, _, _ := strings.Cut(value, " #")
+	host, ok := strings.CutSuffix(strings.TrimSpace(rule), "^")
+	kind, _ := ipLine(host, false)
+	return ok && kind == Name
 }
 
 // HasNames reports whether the text of a source of the type kind has a domain name to look up.
