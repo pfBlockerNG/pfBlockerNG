@@ -137,6 +137,11 @@ $got = save(['user', 'old'], ['blacklist_login' => NULL, 'blacklist_login_userna
 same([], $got['shown']['blacklist_login'], 'a refused save shows that every category was cleared');
 $got = save(['user', ''], ['blacklist_login_username' => "SEC\tRET"] + both(''));
 same(1, count($got['errors']), 'an empty password that stays empty needs no reminder');
+// Otherwise a refused save would tell anyone who can open the page whether a guess is right.
+foreach (['old', 'other'] as $typed) {
+	$got = save(['user', 'old'], ['blacklist_login_username' => "SEC\tRET"] + both($typed));
+	same(AGAIN, $got['errors'][1] ?? NULL, "the reminder does not tell whether '{$typed}' is the stored password");
+}
 
 if ($failures > 0) {
 	echo "{$failures} FAILURE(S)\n";
