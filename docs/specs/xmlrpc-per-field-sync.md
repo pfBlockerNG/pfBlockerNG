@@ -879,3 +879,12 @@ sync removes them from the receiver's rows, which go back to their own source an
   section that the sender has and calls no hook, so there the receiver gets the sender's Exempt groups and loses its own of that type.
   It can also lose the empty key `v4suppression`, and its next installation then converts the entries of an alias `pfBlockerNGSuppress` that is
   left from 2.x.
+
+## Amendment 2026-12-29 — Custom Sources in place of the DNSBL Whitelist, TLD Blacklist and Regex List (#6162)
+
+- The three lists of the DNSBL settings follow the rules of the amendment of 2026-12-28, as `User_DNSBL_Whitelist`, `User_TLD_Blacklist` and
+  `User_Regex_Blacklist`. `pfb_sync_incoming_lists()` converts those of an older sender, for the DNSBL lists and the Suppression lists alike.
+- A list that the sender has not (a sender that never stored one) is not one that the sender emptied, so the receiver's group stays then.
+- **Lists and global settings only (legacy)** never carried them either. `pfb_sync_lists_local()`, the new name of `pfb_sync_exempt_local()`, keeps the
+  receiver's groups of these names, and leaves out the sender's. Any other DNSBL group comes from the sender, also one with a Custom Source on Permit.
+- `whitelist`, `tld_wildcard_blacklist`, `pfb_regex` and `pfb_regex_list` left the allowlist of `pfblockerngdnsblsettings`.

@@ -47,20 +47,20 @@ ABP/EasyList rule shapes are parsed **entirely in the Go decider** — `parseAbp
 ABP parser: it adds `@@` allow exceptions, regex (feed block `regexDB` / feed allow `allowRegexDB`, with
 anchored patterns folded to dicts), and `$important`/`$badfilter` precedence resolved by a
 numeric scale (bands), with a build-emitted `important_rules` flag preserving a byte-identical
-fast path when no ABP precedence feature or user regex is loaded (a loaded Regex List or
-Custom_List regex raises the flag, so a user regex outranks a plain feed block; so does a Custom Source's block of
+fast path when no ABP precedence feature or user regex is loaded (a loaded regex of a Custom Source or
+of a Group Policy raises the flag, so a user regex outranks a plain feed block; so does a Custom Source's block of
 a domain with its subdomains, which outranks a feed's entry for one of them, #6264). (ADR-62 retired PHP's feed-level detection
 that used to route a whole feed here — see below; which lines reach `parseAbp()` is now a
 per-line decision, not a feed-level one.) At load, a feed or user regex rule is served when RE2 (Go's `regexp`) compiles it,
 case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
 the name (a rule's cost still grows with its compiled size, and an unanchored rule costs more than one
 behind `^`; the per-match timer below logs a slow one), and it refuses what it does not support (lookarounds,
-backreferences, atomic groups, conditionals, repeats over 1000). The DNSBL page checks its Regex
-List the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
+backreferences, atomic groups, conditionals, repeats over 1000). The Custom Source page checks a source of
+regular expressions the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
-backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (including the Regex List) writes at most 20 per-rule
-refusal lines plus one summary line. User regex (the Regex List and the
-Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB` /
+backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (a Custom Source of regular expressions included) writes at most 20 per-rule
+refusal lines plus one summary line. User regex (Custom Sources of regular expressions, and the `/re/` and `@@/re/` rows of those of
+domains) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
 "Limit regex length to 200 characters" setting caps pattern length. Since the 2026-12-13 amendment below, a rule's compiled program and a feed's regex count are capped too, so a list scan costs the sum of the rules it serves, and an uncached numeric-precedence query scans the
 block lists twice and the allow lists once, or twice for a blocked CNAME target: for the target and for the name asked. The always-on runtime guard times every match: it
@@ -82,9 +82,9 @@ about twice its bound, so each rule is judged by the copy RE2 builds; a rule who
 unbuilt, even one RE2 would make no copy of), from at most 32 `\p`/`\P` escapes. The range cap is the bound on a rule's memory: `^\pL{40}$` is 44 instructions but keeps about 380 KiB, which no
 instruction count shows; at the cap a rule keeps about what a plain rule at the instruction cap does (about 240 KiB). A rule
 over a cap is logged and dropped at build and at Core's load, and the rest loads; the save-time check
-(`pfb-core --check-regex`) reports it. The package upgrade never comments out a stored Regex List rule for its size: it runs
+(`pfb-core --check-regex`) reports it. The package upgrade never comments out a rule of the former Regex List for its size: it runs
 `--check-regex --syntax-only`, which reports what RE2 refuses and the length cap only. There is no budget per feed or for
-the Regex List: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
+a Custom Source: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
 which charges every served rule its compiled program (`Program.Bytes`, after the build's feed `$badfilter` prune) and keeps
 the live set. Every query walks every regex rule served, which costs CPU the RAM gate does not see, so the per-feed stage
 counts a download's regex rules (a permit feed's are allows, never compiled, and are not counted): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
@@ -210,26 +210,25 @@ the block is logged under. It had been the row written last, so a `Primary` grou
 other one, a feed could replace a Custom Source entry, and an Adblock rule always replaced a plain
 row. A winner that does not block every name of the key (a `.host^`, or a group that TOP1M filters)
 leaves the rest to the next in rank. An exact entry is still looked up before a wildcard one. The
-whole-TLD entries of the TLD Blacklist belong to no row and have a band of their own.
+whole-TLD entries of the former TLD Blacklist belonged to no row and had a band of their own; a Custom Source of TLDs has the row of its group (issue #6162).
 
-**Amended by issue #5943: what the user defines outranks every feed.** The blocks of the settings (TLD
-Blacklist, TLD Allow, IDN Always and IDN Confusable) have a band of their own (`PRIO_SETTING_BLOCK`),
-below the user's Custom Source and Regex List and above every feed rule, `$important` included. Only the
+**Amended by issue #5943: what the user defines outranks every feed.** The blocks of the settings (TLD Allow, IDN Always and IDN Confusable) have a band of their own (`PRIO_SETTING_BLOCK`),
+below the user's Custom Sources and above every feed rule, `$important` included. Only the
 user's own allows lift them; the domains of a Custom Source that a group uses as Permit are among those,
-at the rank of the DNSBL Whitelist (issue #6119). A leading dot in a Custom Source means the domain with all its
-subdomains, as in the DNSBL Whitelist. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, and `.github.io` while Private Domains count) is still that
+at the rank of a temporary unlock (issue #6119). A leading dot in a Custom Source means the domain with all its
+subdomains. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, and `.github.io` while Private Domains count) is still that
 name alone (`pslListed`), while a TLD that it lacks (`.lan`) is blocked whole. As Permit it covers all below it. Without the dot, a line used as Permit is that name and its `www.` name, and one
 used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom Source used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom Source alone
 (`subtreeLine`), and drops it for a downloaded feed. A Custom Source of regular expressions or TLDs (issue #6162, `content` of its manifest row) skips the parser: its patterns
-rank as those of the Regex List, or allow at the rank of the DNSBL Whitelist, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name,
-and the log can then name TLD Allow or IDN Blocking where the TLD Blacklist blocks as well; with
+block or allow at the ranks of the user, in the order of their lines and before the `/re/` rows of other Custom Sources, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name,
+and the log can then name TLD Allow or IDN Blocking where a Custom Source of TLDs blocks as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
-source, a Custom Source's block of a domain with its subdomains, a Regex List, a Group Policy), the first match is still the one logged. As with a Custom Source
+source, a Custom Source's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom Source
 entry, the rule that wins also gives the logging and blocking mode. The TOP1M list of a Group Policy is
 a downloaded list, so it does not open such a name either, as in Baseline. A snapshot file from before
 has the user's rules at 5 and 6. It needs no new version: the user's allows still lift the settings,
 and a user's block ties with them, so the name stays blocked and only the rule logged, and with it the
-blocking mode of the reply, can differ. Its TLD Blacklist entries keep the feed's band until the next
+blocking mode of the reply, can differ. The entries of the former TLD Blacklist in it keep their band until the next
 Update.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
@@ -354,7 +353,7 @@ manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--
 starts Core as `_pfblockerng`) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
 A DNSBL page save marks its settings pending and tells Core; it starts no Update (issue #4706, owner 2026-12-17, as on 3.3
-and 4.0). What the build reads (Regex List, the PSL feed policies and private switches, TLD Wildcard, TLD Allow, the regex cap) reaches
+and 4.0). What the build reads (the PSL feed policies and private switches, TLD Wildcard, TLD Allow, the regex cap) reaches
 pfB-DNS through the next Update's snapshot. TLD Allow with its PSL private switch, IDN Blocking with its two Confusable switches,
 and CNAME Validation are read at query time, so the file carries the values the build used, and those are served, after a Core
 restart too, whatever the settings say meanwhile (issues #4806, #4828). A file an earlier version wrote can lack them: the
@@ -2618,8 +2617,8 @@ alone, or stores a setting for the next Update:
   Resolver addresses switch, the IPv6 VIP and VIP-only mode) or one the apply sends to the HA peers: in manual
   mode, the Resolver VIP settings (`PFB_DNS_POLICY_FIELDS`) with scope `policy` or `all`, and the shared DoT, DoH, DoQ and DDR
   settings (`PFB_DNS_SHARED_FIELDS`) with scope `all`.
-- The DNSBL page's save and the Alerts page's settings edits (Exempt entries, Permit entries, DNSBL Whitelist, TLD Exclusion
-  and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
+- The DNSBL page's save and the Alerts page's settings edits (entries of Exempt groups and Custom Sources, TLD Exclusion
+  entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
   the IP and DNSBL builds read (issue #4706, owner 2026-12-17). Settings the snapshot file leaves to Core's settings take
   effect when Core is told (see "Core hosts pfB-DNS").
 - The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
@@ -2905,10 +2904,30 @@ cases). Per CLAUDE.md "ADR acceptance", ADR-61 moves to Accepted on the green CE
 fan-out of those cases, plus the manual smoke checklist below for the scenarios PHPUnit/pytest
 structurally cannot reach (a real `pfctl` failure, a real Unbound restart, a real reboot).
 
+## The former lists as Custom Sources (issue #6162)
+
+The DNSBL Whitelist, the TLD Blacklist and the Regex List of the DNSBL page, and the two Suppression lists of the IP page, are Custom Sources, each in a
+group of its own. `PFB_USER_LISTS` (`pfblockerng_feeds.inc`) is the one table of them: the settings that held each, the switch that it needed, the content
+of its source and what the group does with it.
+
+| Former list | Source and group | Type of the source | Used as |
+| --- | --- | --- | --- |
+| DNSBL Whitelist | `User_DNSBL_Whitelist` | Domains | Permit |
+| TLD Blacklist | `User_TLD_Blacklist` | TLDs | Deny, off while Wildcard Blocking was off |
+| Regex List | `User_Regex_Blacklist` | Regular expressions | Deny, off while Regex Blocking was off |
+
+`pfb_user_list_convert()` runs at an upgrade, for a restored backup and for a sync from an older node. It takes the list out of the settings, so a second run
+finds nothing. A line that the former list did not use becomes a comment, since the page of a source refuses it. An empty list makes nothing, and a
+name that is taken stays with its owner. An old log row keeps the group `DNSBL_TLD` or `DNSBL_Regex`.
+
+On the Alerts page, "+" for a domain adds to `User_DNSBL_Whitelist`, and a block from a DNS Reply row to `User_DNSBL_Blacklist`. `pfb_own_list_add()`
+makes a list that is missing, and the page asks which one when several fit (`pfb_own_lists()`). See
+[the Alerts pipeline](alerts-reports-pipeline.md).
+
 ## IP Exempt groups: set subtraction (ADR-53, issue #6162)
 
 A group with the action **Exempt** takes its addresses out of the deny lists. Until issue #6162, the two Suppression lists of the IP
-page did this; `pfb_exempt_convert()` makes a Custom Source and an Exempt group of each, at an upgrade, for a restored backup and for a
+page did this; `pfb_user_list_convert()` makes a Custom Source and an Exempt group of each, at an upgrade, for a restored backup and for a
 sync from an older node. A line stays on only if Suppression used it: a network with a prefix length in its range. Which Exempt groups a
 sync brings is in [the sync specification](../specs/xmlrpc-per-field-sync.md). What is left of Suppression is the switch **Private and Reserved Address Filter** and the **CIDR Limit**. The
 groups do not depend on that switch. Core's side is in [Exempt groups](core-api-protocol.md#exempt-groups).

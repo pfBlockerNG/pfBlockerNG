@@ -176,7 +176,7 @@ Authorization = property of **write**, not call site (generalises
     enum itself (never `->value`), so consumers compare `=== PfbToggle::On`.
     The seven `dnsbl/{top1m_enable,pfb_regex,pfb_cname,tld_allow,pfb_py_nolog,`
     `pfb_noaaaa,pfb_gp}` fields also use this adapter pair (issue #3137; issue #4053
-    later removed `pfb_py_nolog`).
+    later removed `pfb_py_nolog`, and issue #6162 `pfb_regex`).
     Since issue #4036, `pfb_noaaaa` and `pfb_gp` and their text areas
     (`dnsbl/pfb_noaaaa_list`, `dnsbl/pfb_gp_bypass_list`) are also Core's `settings/dns`
     fields `noAaaa`, `noAaaaList`, `groupPolicy` and `groupPolicyBypassList`. The settings
@@ -620,8 +620,11 @@ issue #1921 renamed it to its true name).
 | `alexa_enable` · `alexa_type` · `alexa_count` · `alexa_inclusion` | `top1m_enable` · `top1m_source` · `top1m_count` · `top1m_inclusion` |
 | `filter_alexa` (dynamic `pfblockerngdnsbl/config/{row}`) | `filter_top1m` |
 | `pfb_pytld` · `pfb_pytld_sort` · `pfb_pytlds_{gtld,cctld,itld,bgtld}` | `tld_allow` · `tld_allow_sort` · `tld_allow_{gtld,cctld,itld,bgtld}` |
-| `pfb_tld` · `tldblacklist` · `tldexclusion` | `tld_wildcard` · `tld_wildcard_blacklist` · `tld_wildcard_exclusion` |
-| `suppression` (DNSBL settings section) | `whitelist` |
+| `pfb_tld` · `tldblacklist` · `tldexclusion` | `tld_wildcard` · `tld_wildcard_blacklist` (until issue #6162) · `tld_wildcard_exclusion` |
+| `suppression` (DNSBL settings section) | `whitelist` (until issue #6162) |
+
+Issue #6162 made a Custom Source of `whitelist`, `tld_wildcard_blacklist` and `pfb_regex_list`, so these keys and the switch `pfb_regex` are no
+fields any more. `PFB_USER_LISTS` names them for the conversion, which reads the stored section itself, under the old names too.
 
 **Scalar renames are `old_name` slots (issue #1921).** Every retired *scalar* spelling lives
 as `old_name` slot on its registry entry; rename = first branch of registry

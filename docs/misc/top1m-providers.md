@@ -10,7 +10,7 @@ The global switch loads the popularity list; a Group's **TOP1M Whitelist** check
 opts its domain entries into filtering. The listed name and its `www.` form resolve
 unless another, unchecked Group blocks them. Deeper subdomains remain blocked by
 wildcards unless separately listed in TOP1M. The entries of a Custom Source stay blocked in Baseline, whatever the box
-says: what the user lists comes before TOP1M. The user's DNSBL Whitelist and temporary unlocks remain unconditional user allows.
+says: what the user lists comes before TOP1M. The Custom Sources that a group uses as Permit and temporary unlocks remain unconditional user allows.
 
 New Groups default to unchecked. The wizard's advertising Group remains unchecked.
 The existing `filter_alexa` → `filter_top1m` migration preserves 3.3 checkbox states.
