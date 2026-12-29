@@ -268,6 +268,36 @@ ACTIVATION_STEP = "Open activation PR (box-verified matrix update)"
 
 FAKE_GIT_ACT = """#!/bin/sh
 printf 'git %s\\n' "$*" >> "$GIT_LOG"
+# issue #4979: a step that must not run git sometimes sees a stray call.
+# Record parents (pid and comm only) so the next failure names the process.
+_pid=$$
+_n=0
+_chain=''
+_seen=0
+while [ "$_pid" -gt 1 ] && [ "$_n" -lt 32 ]; do
+  _n=$((_n + 1))
+  if [ ! -r "/proc/$_pid/comm" ] && [ ! -r "/proc/$_pid/status" ]; then
+    break
+  fi
+  _seen=1
+  _comm='?'
+  if [ -r "/proc/$_pid/comm" ]; then
+    _comm=$(tr -cd 'A-Za-z0-9._-' < "/proc/$_pid/comm" 2>/dev/null || true)
+  fi
+  [ -n "$_comm" ] || _comm='?'
+  _chain="${_chain}${_pid}:${_comm} "
+  _ppid=''
+  if [ -r "/proc/$_pid/status" ]; then
+    _ppid=$(awk '/^PPid:/ {print $2; exit}' "/proc/$_pid/status" 2>/dev/null || true)
+  fi
+  case "$_ppid" in
+    ''|*[!0-9]*|0|"$_pid") break ;;
+  esac
+  _pid=$_ppid
+done
+if [ "$_seen" -eq 1 ]; then
+  printf '# parents: %s\\n' "$_chain" >> "$GIT_LOG"
+fi
 case "$1" in
   show) cat "$FAKE_MATRIX" ;;
   checkout)
