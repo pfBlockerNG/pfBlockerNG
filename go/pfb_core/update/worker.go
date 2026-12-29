@@ -59,9 +59,9 @@ func init() {
 	}
 }
 
-// operationFile refuses symlinks, devices, FIFOs and shared/foreign files before any IO. A file opened to be read may have
-// lost its name meanwhile, as a worker replaces its status: it still holds all that was written. A lock without a name
-// would exclude nobody.
+// operationFile refuses symlinks, devices, FIFOs and shared/foreign files before any IO. A file opened only to be read may
+// have no name left: a worker replaces its status by a rename, which can come between the open and the check. The open
+// file still holds the complete old status. A lock file without a name is refused: another process would lock the new one.
 func operationFile(path string, flags int) (*os.File, error) {
 	fd, err := syscall.Open(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
