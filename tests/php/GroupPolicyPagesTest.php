@@ -380,6 +380,11 @@ final class GroupPolicyPagesTest extends TestCase
 
 		$this->baseline([]);
 		$this->assertStringContainsString('DNSBL Groups: None<br />', $this->listed());
+		$this->dnsblGroups(['Ads' => 'unbound', '0' => 'unbound']);
+		$this->assertStringContainsString('DNSBL Groups: 0<br />', $this->listed());
+
+		config_set_path(self::KEY, 'bm90IGpzb24=');
+		$this->assertStringNotContainsString('No Group Policy is defined', $this->listed(), 'they cannot be read');
 	}
 
 	/** Baseline's form opened before another save of it stores nothing, as a policy's does. */

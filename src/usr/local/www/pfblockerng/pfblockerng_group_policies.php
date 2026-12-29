@@ -138,11 +138,11 @@ if ($act === '') {
 					<td><strong><?=gettext('Baseline')?></strong></td>
 					<td><?=gettext('All clients')?></td>
 					<td><?=gettext('Always')?></td>
-					<td><?=htmlspecialchars(PFB_POLICY_LABELS['dnsblGroups'] . ': ' . (implode(', ', $baseline['used']) ?: gettext('None')))?><br /><?=gettext('The DNSBL settings')?></td>
+					<td><?=htmlspecialchars(PFB_POLICY_LABELS['dnsblGroups'] . ': ' . ($baseline['used'] === array() ? gettext('None') : implode(', ', $baseline['used'])))?><br /><?=gettext('The DNSBL settings')?></td>
 					<td><a class="btn btn-xs btn-info" href="<?=PFB_GROUP_POLICIES_PAGE?>?act=baseline" aria-label="<?=gettext('Edit Baseline')?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=gettext('Edit')?></a></td>
 				</tr>
 <?php
-	} else {
+	} elseif (pfb_policy_clients_fault() === NULL) {
 ?>
 				<tr><td colspan="7"><?=gettext('No Group Policy is defined. Every enabled DNSBL group applies to all clients.')?></td></tr>
 <?php
