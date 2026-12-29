@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
 // pki is a test certificate: a CA, an intermediate or a leaf valid for localhost, 127.0.0.1 and ::1.
@@ -138,21 +140,12 @@ func ecSEC1PEM(t *testing.T) (leaf *pki, keyPEM []byte) {
 	return leaf, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
 }
 
-// distinctPorts returns n TCP ports that are free and differ from each other: a gateway given one for DoT and port 0
-// for plain DNS could otherwise be handed the same number twice by the kernel.
+// distinctPorts are n loopback ports, each free for UDP and TCP now and none twice.
 func distinctPorts(t *testing.T, n int) []int {
 	t.Helper()
-	held := make([]net.Listener, n)
 	ports := make([]int, n)
-	for i := range held {
-		l, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		held[i], ports[i] = l, l.Addr().(*net.TCPAddr).Port
-	}
-	for _, l := range held {
-		_ = l.Close()
+	for i := range ports {
+		ports[i] = freeport.Get(t)
 	}
 	return ports
 }

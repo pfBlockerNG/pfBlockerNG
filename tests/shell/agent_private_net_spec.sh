@@ -1,100 +1,74 @@
 #!/usr/bin/env shellspec
 # shellcheck shell=sh
-# issue #4779: go test runs the packages that open loopback ports through private-net.sh, each in a network of its own.
+# issue #4779: go test runs the packages that open loopback ports through private-net.sh, each in a network of its own. unshare, ip,
+# setpriv and id are stubs: a CI container allows no namespace.
 Describe 'scripts/agent/private-net.sh'
+  groups='^(TestSocketGroupLetsItsMembersReachTheSocket|TestTheSPOASocketsGroupReachesItAndNotTheAPI)$'
+
+  # shellcheck disable=SC2016 # the stubs expand these
   setup() {
     workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:?}/private-net.XXXXXX")
-    calls=$workdir/calls
     mkdir "$workdir/bin"
-    # shellcheck disable=SC2016 # the stub expands these
-    printf '#!/bin/sh\nprintf "unshare %%s\\n" "$*" >> "%s"\nwhile [ "$1" != sh ]; do shift; done\nexec "$@"\n' "$calls" > "$workdir/bin/unshare"
-    printf '#!/bin/sh\nprintf "ip %%s\\n" "$*" >> "%s"\n' "$calls" > "$workdir/bin/ip"
-    # shellcheck disable=SC2016 # the stub expands these
-    printf '#!/bin/sh\nprintf "setpriv\\n" >> "%s"\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n' "$calls" > "$workdir/bin/setpriv"
-    for package in dns pfb_outpost dnslisten; do
-      printf '#!/bin/sh\necho "ran $*"\nexit 3\n' > "$workdir/$package.test"
+    printf '#!/bin/sh\necho "${USER_ID:-1000}"\n' > "$workdir/bin/id"
+    printf '#!/bin/sh\n[ -z "$NO_NAMESPACE" ] || exit 1\n[ "$1 $2 $3 $4" = "--user --map-current-user --keep-caps --net" ] || exit 9\nshift 4\nPRIVATE=yes exec "$@"\n' > "$workdir/bin/unshare"
+    printf '#!/bin/sh\n[ "$*" = "link set lo up" ]\n' > "$workdir/bin/ip"
+    printf '#!/bin/sh\n[ "$1 $2 $3" = "--inh-caps=-all --ambient-caps=-all --" ] || exit 9\nshift 3\nCAPS=dropped exec "$@"\n' > "$workdir/bin/setpriv"
+    for package in pfb_core dns pfb_outpost dnslisten unboundacl; do
+      printf '#!/bin/sh\nprintf "%%s" "private=${PRIVATE:-no} caps=${CAPS:-kept}"\nprintf " <%%s>" "$@"\necho\ncase "$*" in *"$FAILS"*) exit 3 ;; esac\n' > "$workdir/$package.test"
     done
     chmod +x "$workdir"/bin/* "$workdir"/*.test
   }
   cleanup() { rm -rf "$workdir"; }
   BeforeEach 'setup'
   AfterEach 'cleanup'
-  private_net() { PATH="$workdir/bin:$PATH" sh scripts/agent/private-net.sh "$workdir/$1.test" -test.run 'a b'; }
+  # private_net PACKAGE FAILS: the test binary exits 3 when FAILS is among its arguments.
+  private_net() { FAILS=$2 PATH="$workdir/bin:$PATH" sh scripts/agent/private-net.sh "$workdir/$1.test" 'a  b'; }
+  as_root() { USER_ID=0 private_net "$@"; }
+  without_namespaces() { NO_NAMESPACE=yes private_net "$@"; }
 
-  Parameters
-    dns
-    pfb_outpost
-    dnslisten
+  Describe 'a network of its own'
+    Parameters
+      dns
+      pfb_outpost
+      dnslisten
+    End
+    It "gives $1's tests one, with loopback up and no capabilities, and passes their status on"
+      When call private_net "$1" 'a  b'
+      The status should equal 3
+      The output should equal 'private=yes caps=dropped <a  b>'
+    End
   End
-  It "gives $1's tests a network of their own, with loopback up and no privileges left"
-    When call private_net "$1"
-    The status should equal 3
-    The output should equal 'ran -test.run a b'
-    The contents of file "$calls" should include '--net'
-    The contents of file "$calls" should include 'ip link set lo up'
-    The contents of file "$calls" should include 'setpriv'
-  End
-End
 
-Describe 'scripts/agent/private-net.sh with pfb_core'
-  setup() {
-    workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:?}/private-net.XXXXXX")
-    mkdir "$workdir/bin"
-    # shellcheck disable=SC2016 # the stub expands these
-    printf '#!/bin/sh\nwhile [ "$1" != sh ]; do shift; done\nPRIVATE=yes exec "$@"\n' > "$workdir/bin/unshare"
-    printf '#!/bin/sh\n' > "$workdir/bin/ip"
-    # shellcheck disable=SC2016 # the stub expands these
-    printf '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n' > "$workdir/bin/setpriv"
-    # shellcheck disable=SC2016 # the stub expands these
-    printf '#!/bin/sh\necho "private=${PRIVATE:-no} $1 $2"\n[ "$1" != "$FAILS" ]\n' > "$workdir/pfb_core.test"
-    chmod +x "$workdir"/bin/* "$workdir"/*.test
-  }
-  cleanup() { rm -rf "$workdir"; }
-  BeforeEach 'setup'
-  AfterEach 'cleanup'
-  private_net() { FAILS=$1 PATH="$workdir/bin:$PATH" sh scripts/agent/private-net.sh "$workdir/pfb_core.test"; }
-
-  It 'runs the tests that need another group outside, and all others in a network of their own'
-    When call private_net ''
+  It "runs pfb_core's tests that need another group outside, and all others in a network of their own"
+    When call private_net pfb_core none
     The status should equal 0
-    The line 1 of output should start with 'private=no -test.run ^(TestSocketGroup'
-    The line 2 of output should start with 'private=yes -test.skip ^(TestSocketGroup'
+    The line 1 of output should equal "private=no caps=kept <a  b> <-test.run> <$groups>"
+    The line 2 of output should equal "private=yes caps=dropped <a  b> <-test.skip> <$groups>"
     The lines of output should equal 2
   End
 
-  Parameters
-    outside -test.run
-    inside -test.skip
+  Describe 'a failure of pfb_core'
+    Parameters
+      outside -test.run
+      inside -test.skip
+    End
+    It "passes on that of the tests $1"
+      When call private_net pfb_core "$2"
+      The status should equal 3
+      The output should include "$2"
+    End
   End
-  It "fails when the tests $1 fail"
-    When call private_net "$2"
-    The status should equal 1
-    The output should include "$2"
-  End
-End
 
-Describe 'scripts/agent/private-net.sh in place'
-  setup() {
-    workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:?}/private-net.XXXXXX")
-    mkdir "$workdir/bin"
-    printf '#!/bin/sh\nexit 1\n' > "$workdir/bin/unshare"
-    for package in pfb_core unboundacl; do
-      printf '#!/bin/sh\necho "ran $*"\nexit 3\n' > "$workdir/$package.test"
-    done
-    chmod +x "$workdir"/bin/* "$workdir"/*.test
-  }
-  cleanup() { rm -rf "$workdir"; }
-  BeforeEach 'setup'
-  AfterEach 'cleanup'
-  private_net() { PATH="$workdir/bin:$PATH" sh scripts/agent/private-net.sh "$workdir/$1.test" -test.run 'a b'; }
-
-  Parameters
-    pfb_core   # where no namespace can be made, as in a container
-    unboundacl # its Unbound is on the host's network
-  End
-  It "runs $1's tests as they are"
-    When call private_net "$1"
-    The status should equal 3
-    The output should equal 'ran -test.run a b'
+  Describe 'the tests as they are'
+    Parameters
+      private_net unboundacl # its Unbound is on the host's network
+      as_root pfb_core
+      without_namespaces pfb_core
+    End
+    It "runs them so: $1 $2"
+      When call "$1" "$2" 'a  b'
+      The status should equal 3
+      The output should equal 'private=no caps=kept <a  b>'
+    End
   End
 End

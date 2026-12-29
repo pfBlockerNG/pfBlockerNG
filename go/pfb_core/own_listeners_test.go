@@ -73,11 +73,9 @@ func storeOwnPlatform(t *testing.T, state string, port int, upstream string) {
 // distinctPorts are n loopback ports, each free for UDP and TCP now and none twice.
 func distinctPorts(t *testing.T, n int) []int {
 	t.Helper()
-	var ports []int
-	for len(ports) < n {
-		if p := freeport.Get(t); !slices.Contains(ports, p) {
-			ports = append(ports, p)
-		}
+	ports := make([]int, n)
+	for i := range ports {
+		ports[i] = freeport.Get(t)
 	}
 	return ports
 }
