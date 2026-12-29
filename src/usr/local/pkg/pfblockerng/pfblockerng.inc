@@ -326,7 +326,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{C}]+/", $input)) {
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($input) . " ]", 6);
+			pfb_logger("{$header} Control characters found [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 			return $return_type;
 		}
 	}
@@ -352,17 +352,17 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				} else {
 					$data = parse_url($input);
 					if (!in_array($data['scheme'], array('http', 'https', 'rsync', 'ftp'))) {
-						pfb_logger("{$header} Invalid URL Scheme [ " . htmlspecialchars($input) . " ]", 6);
+						pfb_logger("{$header} Invalid URL Scheme [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 						return FALSE;
 					}
 				}
 
 				$validate_list = '';
 				if (!$data || !is_array($data)) {
-					pfb_logger("{$header} Invalid URL (missing data) [ " . htmlspecialchars($input) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (missing data) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				} elseif (!isset($data['host']) || empty($data['host'])) {
-					pfb_logger("{$header} Invalid URL (missing hostname) [ " . htmlspecialchars($input) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (missing hostname) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				} elseif (is_ipaddr($data['host'])) {
 					$validate_list = array(array('type' => 'IP', 'data' => $data['host']));
@@ -398,7 +398,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				}
 				else {
 					// Cannot resolve host
-					pfb_logger("{$header} Invalid URL (cannot resolve) [ " . htmlspecialchars($input) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (cannot resolve) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
@@ -417,7 +417,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					}
 
 					if ($reference == 'alerts refresh') {
-						pfb_logger("{$header} Invalid URL (alerts tab) [ " . htmlspecialchars($input) . " ]", 6);
+						pfb_logger("{$header} Invalid URL (alerts tab) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 					}
 					return FALSE;
 				}
@@ -431,7 +431,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					if ($path == '/') {
 						return TRUE;
 					}
-					pfb_logger("{$header} Invalid URL (not allowed) [ " . htmlspecialchars($input) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (not allowed) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
@@ -460,7 +460,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					return TRUE;
 				}
 			}
-			pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars($input) . " ]", 6);
+			pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 			return FALSE;
 			break;
 		case PFB_FILTER_WORD:
@@ -660,7 +660,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		if (in_array($reference, array(	'DNSBL_Download'))) {
 			//
 		} else {
-			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($input) . " ]", 6);
+			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
+			pfb_logger("{$header} Failed validation [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
 		}
 	}
 
@@ -4231,6 +4232,71 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 }
 
 
+// Issue #890: redact the query string and userinfo ('user:pass@') from a feed/download URL
+// before it is written to any log — either can carry a credential, and log files ship inside
+// pfSense support bundles. A key can also sit in a path segment (PhishTank, ETPRO), so only the
+// last path segment is kept and the segments before it become one '...'. A well-formed
+// http(s)/ftp/rsync:// URL is rebuilt from parse_url() (userinfo dropped, query replaced with
+// '[redacted]'). A URL whose userinfo cannot be bounded keeps only its scheme and '...'. Input
+// parse_url() finds no host in (the '[user@]host::module' rsync shorthand, other text) falls
+// back to a regex strip. The marker is ASCII, as the Update page's log view cuts the log at any
+// byte, and a cut UTF-8 character would blank it.
+function pfb_redact_url_path(string $path): string {
+	$last = strrpos($path, '/');
+	return ($last === FALSE || $last === 0 || $last === strpos($path, '/')) ? $path : '/...' . substr($path, $last);
+}
+
+function pfb_redact_url($url) {
+	if (!is_string($url) || $url === '') {
+		return (string) $url;
+	}
+
+	// When parse_url() fails, or an '@' follows a '/', '?' or '#' (a password may hold any of them),
+	// the password's end cannot be told, so the URL is logged as its scheme only.
+	$scheme_prefix	= preg_match('#^[a-z][a-z0-9+.-]*://#i', $url, $m) === 1 ? $m[0] : '';
+	$after_scheme	= substr($url, strlen($scheme_prefix));
+	$parts		= parse_url($url);
+	if ($parts === FALSE || str_contains(substr($after_scheme, strcspn($after_scheme, '/?#')), '@')) {
+		return $scheme_prefix . '...';
+	}
+	if (!empty($parts['host'])) {
+		$scheme		= $parts['scheme'] ?? '';
+		$redacted	= ($scheme !== '' ? "{$scheme}://" : '//') . $parts['host'];
+		if (isset($parts['port'])) {
+			$redacted .= ":{$parts['port']}";
+		}
+		$redacted .= pfb_redact_url_path($parts['path'] ?? '');
+		if (isset($parts['query']) || isset($parts['fragment'])) {
+			$redacted .= '?[redacted]';
+		}
+		return $redacted;
+	}
+
+	// Fallback (parse_url found no host): a malformed URL, or pfBlockerNG's bare
+	// rsync '[user@]host::module' shorthand. Strip a '[scheme://]user[:pass]@'
+	// userinfo prefix using the RIGHTMOST '@' in the authority -- an rsync
+	// password may itself contain a literal '@', so a first-'@' split would leak
+	// part of it -- then drop any query AND fragment, either of which can carry a
+	// credential.
+	$prefix		= '';
+	$body		= $url;
+	if (preg_match('#^([a-z][a-z0-9+.-]*://|//)#i', $body, $m)) {
+		$prefix	= $m[0];
+		$body	= substr($body, strlen($prefix));
+	}
+	$auth_end	= strcspn($body, '/?#');		// authority = up to the first /?#
+	$authority	= substr($body, 0, $auth_end);
+	$tail		= substr($body, $auth_end);
+	$at		= strrpos($authority, '@');
+	if ($at !== FALSE) {
+		$authority = substr($authority, $at + 1);
+	}
+	$path_end	= strcspn($tail, '?#');		// a query OR fragment is cut
+	return $prefix . $authority . pfb_redact_url_path(substr($tail, 0, $path_end))
+	    . ($path_end < strlen($tail) ? '?[redacted]' : '');
+}
+
+
 // Function to download feeds
 function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $logtype, $vtype='', $timeout=300, $type='', $username='', $password='', $srcint=FALSE) {
 	global $pfb;
@@ -4283,7 +4349,9 @@ function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $log
 
 	// Download RSYNC format
 	if ($format == 'rsync') {
-		$result	= exec("/usr/local/bin/rsync --timeout=5 {$list_url_esc} {$file_dwn_esc}");
+		// Cron appends rsync's error text, which names the module and path, to the log: keep it only for a URL that hides nothing
+		$no_stderr = (pfb_redact_url($list_url) === $list_url) ? '' : ' 2>/dev/null';
+		$result	= exec("/usr/local/bin/rsync --timeout=5 {$list_url_esc} {$file_dwn_esc}{$no_stderr}");
 		if ($result == 0) {
 			$http_status = '200';
 		} else {
@@ -4308,8 +4376,10 @@ function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $log
 		if ($localfile) {
 			$file_data = @file_get_contents("{$list_download}");
 			if ($file_data === FALSE) {
+				// PHP's message can name the whole URL: log only its reason, beside the redacted URL
 				$error = error_get_last();
-				$log = "\n[ {$header} ] {$error['message']}\n";
+				$reason = preg_match('/failed to open stream: (.*)/is', $error['message'] ?? '', $m) ? $m[1] : 'Failed to open stream';
+				$log = "\n[ {$header} ] " . pfb_redact_url($list_download) . ": {$reason}\n";
 				pfb_logger("{$log}", "{$logtype}");
 				return FALSE;
 			} else {
@@ -4381,7 +4451,7 @@ function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $log
 					}
 					else {
 						if ($retries == 3) {
-							$log = curl_error($ch) . " |{$head_download}|{$list_download}| Retry [{$retries}] in 5 seconds...\n";
+							$log = curl_error($ch) . " |{$head_download}|" . pfb_redact_url($list_download) . "| Retry [{$retries}] in 5 seconds...\n";
 						} else {
 							$log = curl_error($ch) . " Retry [{$retries}] in 5 seconds...\n";
 						}
@@ -4632,16 +4702,16 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 	// Re-evaluate URL
 	if ($format == 'whois') {
 		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download_failure'))) {
-			pfb_logger("\n Invalid WHOIS. Terminating Download! [ {$list_url} ]\n", 1);
+			pfb_logger("\n Invalid WHOIS. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 		}
 	}
 	elseif ($format == 'asn') {
 		if (empty(pfb_filter($list_url, PFB_FILTER_ALNUM, 'pfb_download_failure'))) {
-			pfb_logger("\n Invalid ASN. Terminating Download! [ {$list_url} ]\n", 1);
+			pfb_logger("\n Invalid ASN. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 		}
 	}
 	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure')) {
-		pfb_logger("\n Invalid URL. Terminating Download! [ {$list_url} ]\n", 1);
+		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 	}
 	else {
 		// Determine if URL is a localfile
@@ -8631,7 +8701,7 @@ function sync_package_pfblockerng($cron='') {
 							// Empty header field validation check
 							$header		= pfb_filter($row['header'], PFB_FILTER_WORD, 'DNSBL - Processes');
 							if (empty($header)) {
-								$log = "\n[ {$row['url']} ]{$logtab} Header Field cannot be empty. *Skipping* \n";
+								$log = "\n[ " . pfb_redact_url($row['url']) . " ]{$logtab} Header Field cannot be empty. *Skipping* \n";
 								pfb_logger("{$log}", 2);
 								continue;
 							}
