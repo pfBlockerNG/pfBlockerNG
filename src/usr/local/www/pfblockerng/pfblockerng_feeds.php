@@ -112,7 +112,7 @@ if ($over_http) {
 					<th><?=pfb_text_html('feed.address.label')?></th>
 					<th><?=pfb_text_html('feed.frequency.label')?></th>
 					<th><?=pfb_text_html('feed.groups.label')?></th>
-					<th><?=gettext('Actions')?></th>
+					<th><?=pfb_text_html('common.actions')?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -156,24 +156,24 @@ print ($section);
 
 // After the names of the predefined groups: Enter in a name field presses the form's first button, which must be its save
 pfb_feeds_catalog($catalog_state);
-$section = new Form_Section('Feeds Catalog');
-$section->addInput(new Form_StaticText('Version', pfb_feeds_catalog_status($catalog_state)));
+$section = new Form_Section(pfb_text('feeds.catalog.section'));
+$section->addInput(new Form_StaticText(pfb_text('feeds.catalog.version.label'), pfb_feeds_catalog_status($catalog_state)));
 $section->addInput(new Form_Select(
 	'pfb_feeds_catalog_updates',
-	'Catalog Updates',
+	pfb_text('feeds.catalog.updates.label'),
 	PfbConfig::read('gen/pfb_feeds_catalog_updates'),
 	pfb_feeds_catalog_update_options()
-))->setHelp('What to do with a new list of predefined feeds, which pfBlockerNG looks for once a day. Default: <strong>Notify</strong>.'
+))->setHelp(pfb_text_html('feeds.catalog.updates.help')
 	. '<div class="infoblock"><ul>'
-	. '<li><strong>Notify</strong>: download it, and use it once you accept it here.</li>'
-	. '<li><strong>Automatic</strong>: use it as soon as it is downloaded and verified.</li>'
-	. '<li><strong>Off</strong>: never check, and use the list that came with the package. A feed added from a newer list may need a script that this one does not have: it then keeps its last download.</li>'
-	. '</ul><p>A new list never adds a feed to your groups, or removes one. The predefined feeds that you use follow the new list. The check does not send the ID of this firewall.</p></div>')
+	. '<li>' . pfb_text_html('feeds.catalog.updates.help.notify') . '</li>'
+	. '<li>' . pfb_text_html('feeds.catalog.updates.help.auto') . '</li>'
+	. '<li>' . pfb_text_html('feeds.catalog.updates.help.off') . '</li>'
+	. '</ul><p>' . pfb_text_html('feeds.catalog.updates.help.groups') . '</p></div>')
 ->setWidth(3);
 
 $btn_save = new Form_Button(
 	'save_catalog',
-	'Save Catalog Updates',
+	pfb_text('feeds.catalog.updates.save'),
 	NULL,
 	'fa-solid fa-save'
 );
@@ -200,7 +200,7 @@ print ($section);
 					<th><?=pfb_text_html('feeds.catalog.feed')?></th>
 					<th><?=pfb_text_html('feeds.catalog.download')?></th>
 					<th><?=pfb_text_html('feed.groups.label')?></th>
-					<th><?=gettext('Actions')?></th>
+					<th><?=pfb_text_html('common.actions')?></th>
 				</tr>
 			</thead>
 			<tbody>

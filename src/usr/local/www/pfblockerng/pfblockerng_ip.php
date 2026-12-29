@@ -350,11 +350,11 @@ $form = new Form(pfb_text('ip.save.label'));
 
 $section = new Form_Section(pfb_text('ip.section.general'));
 $section->addInput(new Form_StaticText(
-	pfb_text('ip.links.label'),
+	pfb_text('common.links'),
 	'<small>'
-	. $external_link('/firewall_aliases.php', pfb_text('ip.links.aliases')) . '&emsp;'
-	. $external_link('/firewall_rules.php', pfb_text('ip.links.rules')) . '&emsp;'
-	. $external_link('/status_logs_filter.php', pfb_text('ip.links.logs')) . '</small>'
+	. $external_link('/firewall_aliases.php', pfb_text('common.links.aliases')) . '&emsp;'
+	. $external_link('/firewall_rules.php', pfb_text('common.links.rules')) . '&emsp;'
+	. $external_link('/status_logs_filter.php', pfb_text('common.links.logs')) . '</small>'
 ));
 
 $section->addInput(new Form_Checkbox(
