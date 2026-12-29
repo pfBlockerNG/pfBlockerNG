@@ -547,11 +547,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				rows = append(rows, row)
 			}
 			permits := feedRow.mode == "permit"
-			importantRules = importantRules || permits && len(rows) > 0
 			if feedRow.content == "regex" {
 				db, band := sourceBlocks, PRIO_USER_BLOCK
 				if permits {
 					db, band = sourceAllows, PRIO_USER_ALLOW
+					importantRules = importantRules || len(rows) > 0 // the plain path reads no permit regex
 				}
 				for name, entry := range dnsblCompileUserRegex(sourceRegexEntries(rows), staticCap).items() {
 					if _, taken := db.get(feed + "#" + name); taken { // the first group of a shared source answers: outranks
@@ -626,7 +626,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				newEntry := whiteEntry{wildcard: wildcard, important: user, band: band, hasBand: true, index: idx, hasIndex: true}
 				if existing, found := whiteDB[domain]; !found || whiteEntryBelowBand(existing) < band {
 					whiteAdd(whiteDB, domain, newEntry)
-					importantRules = true // ADR-31 §2.2.3: a higher-band block still wins over a permit feed
+					importantRules = importantRules || !user // ADR-31 §2.2.3: a higher-band block still wins over a permit feed, and none over the user's
 				}
 			}
 			continue
