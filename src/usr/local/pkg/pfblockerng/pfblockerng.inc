@@ -1681,9 +1681,10 @@ function pfb_sync_filter_password(string $value): string {
 function pfb_sync_kept_password(array $row, array $stored, string $origin): string {
 	$login = static fn($target): array => array_map(static fn(string $field): string => (string) ($target[$field] ?? ''),
 		array('varsyncprotocol', 'varsyncipaddress', 'varsyncport', 'varsyncusername'));
+	$wanted = $login($row);
 
 	foreach (array($origin, ...array_keys($stored)) as $idx) {
-		if (isset($stored[$idx]) && $login($stored[$idx]) === $login($row)) {
+		if (isset($stored[$idx]) && $login($stored[$idx]) === $wanted) {
 			return (string) ($stored[$idx]['varsyncpassword'] ?? '');
 		}
 	}
