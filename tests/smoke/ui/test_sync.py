@@ -480,8 +480,8 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
 
     The hostname and username arrive with Unicode boundary whitespace that their
     validators reject unless ingestion sanitization runs first. The password
-    carries a Unicode format control plus HTML-special characters: only the
-    control is removed, while the credential's remaining bytes persist verbatim.
+    ends with a Unicode format control and a tab and holds HTML-special characters:
+    only its end is stripped, while the credential's remaining bytes persist verbatim.
     """
     vm = smoke_vm
     _seed_sync(vm)
@@ -498,7 +498,7 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
                 "varsyncipaddress-0": " example.com ",
                 "varsyncport-0": "443",
                 "varsyncusername-0": "\u3000syncuser\u00a0",
-                "varsyncpassword-0": "P@ss&\u200dword<>'",
+                "varsyncpassword-0": "P@ss&word<>'\u200d\t",
                 "varsyncdestinenable-0": "on",
             },
         )
