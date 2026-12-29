@@ -1686,7 +1686,7 @@ function pfb_sync_kept_password(array $row, array $stored, string $origin): stri
 
 	foreach (array($origin, ...array_keys($stored)) as $idx) {
 		if (isset($stored[$idx]) && $login($stored[$idx]) === $wanted) {
-			return (string) ($stored[$idx]['varsyncpassword'] ?? '');
+			return pfb_sync_filter_password((string) ($stored[$idx]['varsyncpassword'] ?? ''));
 		}
 	}
 	return '';
