@@ -5,6 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
 require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
@@ -44,7 +45,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	{
 		$source = file_get_contents(self::WWW . $name);
 		self::assertIsString($source, "cannot read {$name}");
-		return $source;
+		return pfb_test_with_texts($source);
 	}
 
 	/**
@@ -152,7 +153,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	/** issue #5728: what a limit costs is read without opening the info block. */
 	public function testTheMemoryWarningOfTheLimitsIsVisible(): void
 	{
-		$this->assertSame(1, preg_match("/new Form_StaticText\\(\\s*gettext\\('Limits'\\),(.*?)<div class=\"infoblock\">/s", self::page(), $m));
+		$this->assertSame(1, preg_match("/new Form_StaticText\\(\\s*'Limits',(.*?)<div class=\"infoblock\">/s", self::page(), $m));
 		$this->assertStringContainsString('<strong>Warning:</strong>', $m[1]);
 		$this->assertStringContainsString('memory', $m[1]);
 	}
@@ -190,7 +191,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Given no stored certificate, a select without an empty option shows its first certificate and the whole-form save stores it
 		$page = self::page();
 
-		$this->assertSame(1, preg_match("/new Form_Select\\(\\s*'pfb_dns_sslcertref',[^;]*?\\[\\s*''\\s*=>\\s*gettext\\('None'\\)\\s*\\]\\s*\\+\\s*\\\$options_dns_cert\\s*\\)/s", $page), "the select lists '' (None) before the certificates");
+		$this->assertSame(1, preg_match("/new Form_Select\\(\\s*'pfb_dns_sslcertref',[^;]*?\\[\\s*''\\s*=>\\s*'None'\\s*\\]\\s*\\+\\s*\\\$options_dns_cert\\s*\\)/s", $page), "the select lists '' (None) before the certificates");
 	}
 
 	public function testTheCertificateListStaysTheRealCertificatesSoNoneIsNeitherAValidCertificateNorHidesTheNoCertificatesNotice(): void
@@ -237,7 +238,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	{
 		$page = self::page();
 
-		$this->assertHas("\$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_text('tab.general'));", $page, 'the page is DNS > General');
+		$this->assertHas("\$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', 'DNS', 'General');", $page, 'the page is DNS > General');
 		$this->assertSame(1, preg_match(
 			'/pfb_print_pending_changes_box\(\);\s*foreach \(pfb_dns_proxy_ddr_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\1, \'warning\', FALSE\);\s*\}'
 			. '\s*foreach \(pfb_dns_listen_foreign_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\2, \'warning\', FALSE\);\s*\}\s*\$form = new Form\(\'Save DNS settings\'\);/',

@@ -18,7 +18,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['blacklist', 'diagnostics', 'feed_edit', 'feeds', 'ip'];
+	private const CONVERTED = ['blacklist', 'diagnostics', 'dns_general', 'dns_status', 'feed_edit', 'feeds', 'ip'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -51,6 +51,22 @@ final class InterfaceTextsTest extends TestCase
 		file_put_contents(dirname($this->dir) . '/outside.json', '{"one": "Outside"}');
 		config_set_path('system/language', $language);
 		$this->assertSame($texts, array_map(fn(string $key): ?string => pfb_text_find($this->dir, $key), ['one', 'two', 'three', 'none']));
+	}
+
+	/** What a page prints after such a text follows the language of the UI again, also when $say throws. */
+	public function testALogLineIsEnglishWhateverTheLanguageOfTheUi(): void
+	{
+		file_put_contents("{$this->dir}/en.json", '{"one": "One"}');
+		file_put_contents("{$this->dir}/pt.json", '{"one": "Um"}');
+		config_set_path('system/language', 'pt');
+		$text = fn(): ?string => pfb_text_find($this->dir, 'one');
+		$this->assertSame(['One', 'Um'], [pfb_text_english($text), $text()]);
+		try {
+			pfb_text_english(static fn() => throw new DomainException('no answer'));
+			$this->fail('the exception is lost');
+		} catch (DomainException) {
+			$this->assertSame('Um', $text());
+		}
 	}
 
 	/** Both read the i18n/ beside their own file, so copies of them run beside the files of this test. */

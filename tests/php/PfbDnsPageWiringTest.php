@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * The pfB-DNS settings live on DNS > General (issue #3771): that page is reachable through the package privilege, owns the listener settings,
  * and keeps its enable toggle out of the DNSBL settings page. The old pfB-DNS URL still authenticates (it is a redirect stub).
@@ -36,7 +38,16 @@ final class PfbDnsPageWiringTest extends TestCase
 	{
 		$text = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/' . $relative);
 		self::assertIsString($text, "cannot read {$relative}");
-		return $text;
+		return pfb_test_with_texts($text);
+	}
+
+	/** Every text of the DNS pages, also those with values, which src() leaves out. */
+	private static function dnsTexts(): string
+	{
+		$keys = array_keys(json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n/en.json'), TRUE, 512, JSON_THROW_ON_ERROR));
+		$keys = array_filter($keys, static fn(string $key): bool => str_starts_with($key, 'dns.'));
+		self::assertNotEmpty($keys);
+		return implode("\n", array_map(static fn(string $key): string => pfb_text_html($key), $keys));
 	}
 
 	public function testThePrivilegeReachesThePage(): void
@@ -62,6 +73,7 @@ final class PfbDnsPageWiringTest extends TestCase
 		$this->assertStringContainsString("PfbConfig::read('dns/pfb_dns')", $page, 'read through the gateway');
 		// issues #3846, #3877: pfB-DNS, DoT, DoH, DoQ and DDR are no longer experimental, so no help on the page says so
 		$this->assertStringNotContainsStringIgnoringCase('experimental', $page, 'DNS > General calls no setting experimental');
+		$this->assertStringNotContainsStringIgnoringCase('experimental', self::dnsTexts());
 	}
 
 	public function testTheHelpNamesTheCustomOptionsLinesThatStopTheMove(): void
@@ -76,13 +88,13 @@ final class PfbDnsPageWiringTest extends TestCase
 	{
 		$page = self::src(self::PAGE);
 
-		$this->assertStringContainsString('The Resolver\\\'s saved settings are never changed: whenever <strong>pfB-DNS</strong> does not serve, the Resolver keeps its port.', $page);
+		$this->assertStringContainsString('The Resolver&#039;s saved settings are never changed: whenever <strong>pfB-DNS</strong> does not serve, the Resolver keeps its port.', $page);
 		$this->assertStringContainsString('<strong>pfB-DNS</strong> does not serve, and a notice says why, while the Resolver has one of these.', $page);
 		$this->assertStringContainsString('<li><strong>Listen Port</strong> <code>5353</code> or <code>5354</code>.</li>', $page);
 		$this->assertStringContainsString('While the Resolver is not running in <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.', $page);
 		foreach (['restores the saved Resolver settings', 'with the Resolver still moved', 'running without a backend', 'Saved Resolver settings', '<strong>Resolver changes</strong>',
 			'apply it on the secondary before the primary', 'receives the moved Resolver', 'Network Interfaces</strong> becomes'] as $retired) {
-			$this->assertStringNotContainsString($retired, $page, "the retired sentence is gone: {$retired}");
+			$this->assertStringNotContainsString($retired, $page . self::dnsTexts(), "the retired sentence is gone: {$retired}");
 		}
 		$this->assertStringNotContainsString('Saved Resolver settings', self::src('www/pfblockerng/pfblockerng_sync.php'), 'nothing saves the Resolver\'s settings any more');
 		$this->assertStringNotContainsString('on the secondary before the primary', self::src('www/pfblockerng/pfblockerng_sync.php'));
@@ -133,7 +145,7 @@ final class PfbDnsPageWiringTest extends TestCase
 		// Then nothing but the selector (or its no-certificate notice) stands between them, and the DNS Name is a text input
 		$between = substr($page, $cert, $name - $cert);
 		$this->assertSame(2, substr_count($between, '$section->addInput('), 'the no-certificate notice, then the DNS Name');
-		$this->assertMatchesRegularExpression('/new Form_Input\(\s*\'pfb_dns_name\',\s*gettext\(\'DNS Name\'\),\s*\'text\',/', $page, 'a text input labelled DNS Name');
+		$this->assertMatchesRegularExpression('/new Form_Input\(\s*\'pfb_dns_name\',\s*\'DNS Name\',\s*\'text\',/', $page, 'a text input labelled DNS Name');
 	}
 
 	public function testThePageSanitizesTheDnsNameAtIngestionOnlyWhenItIsText(): void
@@ -190,17 +202,17 @@ final class PfbDnsPageWiringTest extends TestCase
 	/** Does the checkbox of this name carry the aria-label, on its own constructor call and no other control's? */
 	private static function checkboxNamedBy(string $page, string $field, string $label): bool
 	{
-		return preg_match('/new Form_Checkbox\(\s*\'' . preg_quote($field, '/') . '\',(?:(?!new Form_).)*?\)\)->setAttribute\(\'aria-label\', gettext\(\'' . preg_quote($label, '/') . '\'\)\)/s', $page) === 1;
+		return preg_match('/new Form_Checkbox\(\s*\'' . preg_quote($field, '/') . '\',(?:(?!new Form_).)*?\)\)->setAttribute\(\'aria-label\', \'' . preg_quote($label, '/') . '\'\)/s', $page) === 1;
 	}
 
 	public function testTheNamedCheckboxCheckSeesAMissingAWrongAndAMisplacedLabel(): void
 	{
-		$head = "\$s->addInput(new Form_Checkbox('pfb_dns_ddr', gettext('DDR'), 'Enable', TRUE, 'on'))";
-		$label = "->setAttribute('aria-label', gettext('DDR'))";
+		$head = "\$s->addInput(new Form_Checkbox('pfb_dns_ddr', 'DDR', 'Enable', TRUE, 'on'))";
+		$label = "->setAttribute('aria-label', 'DDR')";
 
 		$this->assertTrue(self::checkboxNamedBy("{$head}{$label}->setHelp('x');\n", 'pfb_dns_ddr', 'DDR'), 'named');
 		$this->assertFalse(self::checkboxNamedBy("{$head}->setHelp('x');\n", 'pfb_dns_ddr', 'DDR'), 'no label');
-		$this->assertFalse(self::checkboxNamedBy("{$head}->setAttribute('aria-label', gettext('Enable'))->setHelp('x');\n", 'pfb_dns_ddr', 'DDR'), 'another label');
+		$this->assertFalse(self::checkboxNamedBy("{$head}->setAttribute('aria-label', 'Enable')->setHelp('x');\n", 'pfb_dns_ddr', 'DDR'), 'another label');
 		$this->assertFalse(self::checkboxNamedBy("{$head}->setHelp('x');\n\$s->addInput(new Form_Checkbox('other', 'o', 'o', TRUE, 'on')){$label};\n", 'pfb_dns_ddr', 'DDR'), 'the label on the next control');
 	}
 
@@ -208,7 +220,7 @@ final class PfbDnsPageWiringTest extends TestCase
 	{
 		$page = self::src(self::PAGE);
 
-		$this->assertTrue(self::checkboxNamedBy($page, 'pfb_dns_ddr', 'DDR'), "the pfb_dns_ddr checkbox has aria-label gettext('DDR')");
+		$this->assertTrue(self::checkboxNamedBy($page, 'pfb_dns_ddr', 'DDR'), "the pfb_dns_ddr checkbox has aria-label 'DDR'");
 	}
 
 	public function testTheDohOn443SelectIsAMultipleSelectOfTheOptionsFunctionNamedForAssistiveTechnologyAndFollowsTheDdrCheckbox(): void
@@ -217,8 +229,8 @@ final class PfbDnsPageWiringTest extends TestCase
 
 		// Given the select that replaced the two per-family checkboxes (issue #3694): its options are the options function's, on the DoH list of the form
 		$this->assertSame(1, preg_match('/\$options_ddr_doh_443 = pfb_dns_proxy_ddr_doh_443_options\(\$pconfig\[\'pfb_dns_doh_interface\'\] \?\? array\(\)\);/', $page), 'the options come from the options function, on the DoH list as posted');
-		$this->assertSame(1, preg_match('/new Form_Select\(\s*\'pfb_dns_ddr_doh_443_interfaces\',\s*gettext\(\'Advertise DoH on port 443\'\),\s*\$pconfig\[\'pfb_dns_ddr_doh_443_interfaces\'\] \?\? \[\],\s*\$options_ddr_doh_443,\s*TRUE\s*\)\)([^;]*);/', $page, $select, PREG_OFFSET_CAPTURE), 'a multiple Form_Select of those options');
-		$this->assertStringContainsString("setAttribute('aria-label', gettext('Advertise DoH on port 443'))", $select[1][0] ?? '', 'named for assistive technology, as the interface lists are');
+		$this->assertSame(1, preg_match('/new Form_Select\(\s*\'pfb_dns_ddr_doh_443_interfaces\',\s*\'Advertise DoH on port 443\',\s*\$pconfig\[\'pfb_dns_ddr_doh_443_interfaces\'\] \?\? \[\],\s*\$options_ddr_doh_443,\s*TRUE\s*\)\)([^;]*);/', $page, $select, PREG_OFFSET_CAPTURE), 'a multiple Form_Select of those options');
+		$this->assertStringContainsString("setAttribute('aria-label', 'Advertise DoH on port 443')", $select[1][0] ?? '', 'named for assistive technology, as the interface lists are');
 		$this->assertSame(1, preg_match('/new Form_Checkbox\(\s*\'pfb_dns_ddr\',/', $page, $ddr, PREG_OFFSET_CAPTURE), 'the DDR checkbox');
 		$this->assertGreaterThan($ddr[0][1], $select[0][1] ?? 0, 'the select is below the DDR checkbox');
 

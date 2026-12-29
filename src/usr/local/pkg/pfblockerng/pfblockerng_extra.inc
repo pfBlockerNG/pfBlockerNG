@@ -428,7 +428,7 @@ function pfb_name_select(string $field, ?string $title, string|array $chosen, ar
 function pfb_text_find(string $dir, string $key): ?string
 {
 	static $files = [];
-	$language = (string) config_get_path('system/language', '');
+	$language = isset($GLOBALS['pfb_text_english']) ? 'en' : (string) config_get_path('system/language', '');
 	foreach ([$language, explode('_', $language)[0], 'en'] as $locale) {
 		if (preg_match('/^[A-Za-z_]+$/D', $locale) === 1) {
 			$file = "{$dir}/{$locale}.json";
@@ -440,6 +440,17 @@ function pfb_text_find(string $dir, string $key): ?string
 		}
 	}
 	return NULL;
+}
+
+/** What $say returns, its texts in English whatever the language of the UI: for a log line or a notice that shares them with a page. */
+function pfb_text_english(callable $say): mixed
+{
+	$GLOBALS['pfb_text_english'] = TRUE;
+	try {
+		return $say();
+	} finally {
+		unset($GLOBALS['pfb_text_english']);
+	}
 }
 
 /** $text with each `{name}` replaced by $values['name']. */

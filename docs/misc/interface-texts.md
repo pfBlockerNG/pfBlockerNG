@@ -27,6 +27,11 @@ pfb_text_html('ip.attribution.asn', [], ['link' => '<a href="https://ipinfo.io">
 
 `$html` holds values that are already markup, such as a link the page builds. Never put a value from outside in it.
 
+Logs stay in English. When a log line or a notice shares a text with a page, wrap it in `pfb_text_english(callable $say)`: every text
+that `$say` reads is then the English one.
+
+A script of the page gets its texts with `<?=json_encode(pfb_text('key'), JSON_HEX_TAG | JSON_HEX_AMP)?>`.
+
 A text is looked up in the language of the pfSense interface (`pt_BR`), then in its base language (`pt`), then in English. A key without a
 text is shown itself.
 
