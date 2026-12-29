@@ -19,12 +19,14 @@ final class ForcedDownloadHelpTest extends TestCase
 	{
 		$this->assertStringContainsString('One that has its list and its saved download is left out when it is on <strong>Hold</strong>, or when its <strong>Update Frequency</strong> is <strong>Never</strong>.',
 			pfb_text_html('update.download.scheduled.help'));
+		$this->assertStringContainsString("pfb_text_html('update.download.scheduled') . '</dt><dd>' . pfb_text_html('update.download.scheduled.help')", self::page('pfblockerng_update.php'));
 	}
 
 	public function testTheForceDownloadHelpSaysWhenAnUnchangedFeedIsProcessedAgain(): void
 	{
 		$this->assertStringContainsString('Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again only if it has a <strong>Pre-process Script</strong>'
 			. ' or a <strong>Post-process Script</strong>, or if a setting for its processing changed.', pfb_text_html('update.download.help.fails'));
+		$this->assertStringContainsString("'</dl><p>' . pfb_text_html('update.download.help.fails')", self::page('pfblockerng_update.php'));
 	}
 
 	/** @return array<string, array{array<string, mixed>, bool, string}> */
