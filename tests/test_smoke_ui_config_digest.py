@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -211,8 +212,91 @@ _SNAPSHOT_PATH = "/root/pfb_ui_config_baseline.xml"
 @pytest.fixture(autouse=True)
 def _no_pfb_dns_release(monkeypatch: pytest.MonkeyPatch) -> None:
     """These pins cover the restore's own sequence; the Resolver release it starts with is pinned in
-    ``test_issue3774_smoke_pfb_dns.py``."""
+    ``test_issue3774_smoke_pfb_dns.py``. No group's firewall table is loaded, so the check at its end finds nothing."""
     monkeypatch.setattr(helpers, "release_pfb_dns", lambda _vm, **_kw: None)
+    monkeypatch.setattr(helpers, "pfctl_tables", lambda _vm, **_kw: ["bogons"])
+
+
+def _restore_that_leaves(
+    monkeypatch: pytest.MonkeyPatch,
+    tables: list[str],
+    in_snapshot: str,
+    failing: str = "",
+    error: Exception | None = None,
+) -> list[str]:
+    """Restore while ``tables`` stay loaded and the snapshot names ``in_snapshot``; the commands it ran.
+
+    The command that starts with ``failing`` fails, or raises ``error``.
+    """
+    ran: list[str] = []
+
+    def ssh(*remote: str, timeout: float = 60.0) -> _FakeResult:
+        ran.append(" ".join(remote))
+        if failing and remote[0].startswith(failing):
+            if error:
+                raise error
+            return _FakeResult(returncode=75, stderr="<why it failed>")
+        return _FakeResult(returncode=0, stdout=in_snapshot if remote[0] == "cat" else "<what the guest says>")
+
+    def pfctl_tables(_vm: object, **_kw: object) -> list[str]:
+        ran.append("tables read")
+        return tables
+
+    vm = _FakeVM(result=_FakeResult(returncode=0))
+    vm.ssh = ssh  # type: ignore[method-assign]
+    monkeypatch.setattr(helpers, "php_eval", lambda *_a, **_kw: _FakeResult(returncode=0, stdout="OK"))
+    monkeypatch.setattr(helpers, "pkg_installed", lambda *_a, **_kw: False)
+    monkeypatch.setattr(helpers, "apply_filter_sync", lambda *_a, **_kw: ran.append("filter reload"))
+    monkeypatch.setattr(helpers, "pfctl_tables", pfctl_tables)
+    helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
+    return ran
+
+
+def test_a_restore_that_leaves_a_group_s_table_fails_and_says_what_the_guest_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #6337. Given the old rules are still loaded after the restore's filter reload, which reports no error
+    When the baseline is restored Then the restore fails itself, names the table and shows the guest's evidence, so
+    that the next test does not fail instead, without a cause."""
+    with pytest.raises(RuntimeError, match=r"(?s)pfB_old_v4.*<what the guest says>") as failure:
+        _restore_that_leaves(monkeypatch, ["bogons", "pfB_old_v4", "pfB_kept_v4"], "<name>pfB_kept_v4</name>")
+    assert "pfB_kept_v4" not in str(failure.value), "a table of the snapshot itself was reported"
+
+
+def test_a_restore_names_the_table_when_its_evidence_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #6337. Given a table is left and the guest does not answer the evidence command in time When the baseline
+    is restored Then the restore still fails with the table's name, and says that the evidence is missing."""
+    with pytest.raises(RuntimeError, match=r"(?s)pfB_old_v4.*no evidence.*timed out"):
+        _restore_that_leaves(monkeypatch, ["pfB_old_v4"], "", "date", subprocess.TimeoutExpired("ssh", 60))
+
+
+def test_a_restore_accepts_the_tables_that_its_snapshot_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #6337. Given a snapshot with a group of its own When it is restored Then that group's table is no fault."""
+    ran = _restore_that_leaves(monkeypatch, ["bogons", "pfB_kept_v4"], "<name>pfB_kept_v4</name>")
+    assert "filter reload" in ran
+
+
+def test_a_restore_reads_the_tables_after_a_reload_that_waited_for_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #6337. Given another filter reload may wait for pfSense's filter lock while the restore's own one runs
+    When the baseline is restored Then the restore takes that lock after its reload and reads the tables only then, so
+    that it sees what the other reload loaded."""
+    ran = _restore_that_leaves(monkeypatch, [], "")
+    locked = [i for i, command in enumerate(ran) if "/tmp/filter.lock" in command]
+    assert locked and ran.index("filter reload") < locked[0] < ran.index("tables read"), ran
+
+
+@pytest.mark.parametrize(
+    ("failing", "names"),
+    [("lockf", "filter lock"), ("cat", _SNAPSHOT_PATH)],
+)
+def test_a_restore_that_cannot_check_its_tables_says_so(
+    monkeypatch: pytest.MonkeyPatch, failing: str, names: str
+) -> None:
+    """Issue #6337. Given the filter lock stays taken, or the snapshot cannot be read When the baseline is restored
+    Then the restore fails with that reason, and accuses no table."""
+    with pytest.raises(RuntimeError, match=f"(?s){names}.*<why it failed>") as failure:
+        _restore_that_leaves(monkeypatch, ["pfB_kept_v4"], "<name>pfB_kept_v4</name>", failing)
+    assert "still loaded" not in str(failure.value)
 
 
 def test_restore_cp_failure_raises_before_php_eval(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,7 +320,8 @@ def test_restore_cp_failure_raises_before_php_eval(monkeypatch: pytest.MonkeyPat
 def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     """(l) Happy path, package installed: cp, THEN services_unbound_configure (php_eval), THEN
     clearip/cleardnsbl, THEN a blocking apply_filter_sync -- the exact sequence
-    reset_pfb_baseline uses for its own derived-state teardown, adapted to a byte restore."""
+    reset_pfb_baseline uses for its own derived-state teardown, adapted to a byte restore -- THEN the
+    filter lock, before the tables are checked."""
     trace: list[str] = []
     vm = _FakeVM(
         result=_FakeResult(returncode=0),
@@ -270,7 +355,7 @@ def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: 
 
     helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
 
-    assert len(trace) == 6, f"expected exactly 6 recorded steps, got trace={trace!r}"
+    assert len(trace) == 7, f"expected exactly 7 recorded steps, got trace={trace!r}"
     cp_call = trace[0]
     assert cp_call.startswith("ssh:"), f"first step must be the cp ssh call, got {cp_call!r}"
     assert _SNAPSHOT_PATH in cp_call, f"cp step must reference the snapshot path, got {cp_call!r}"

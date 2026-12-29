@@ -3,7 +3,8 @@
 Marker ``ui_e2e``: both pages are driven through their real forms (CSRF round trip) on the smoke VM, and config.xml is
 read back.
 
-* A set is stored with its values as typed; no page ever renders a value; a blank value is kept, and Clear removes it.
+* A set is stored with its values, without the spaces around them (issue #6298); no page ever renders a value; a blank
+  value is kept, and Clear removes it.
 * A set that a feed names is not deleted; one that no feed names is.
 * The feed editor stores how a feed uses a set with that feed, and no group can have a feed on whose set lacks a value
   it needs.
@@ -109,14 +110,14 @@ def test_a_set_is_stored_kept_cleared_and_deleted_and_its_values_never_shown(
     webui: WebUI, credentials: helpers.SmokeVM
 ) -> None:
     vm = credentials
-    secret = f' p&<">{uuid.uuid4().hex} '
-    marker = secret[6:-1]
+    marker = uuid.uuid4().hex
+    secret = f'p&<">{marker}'
     edit = f"{PAGE}?act=edit&id=smokeset"
 
     page = _save(
         webui,
         f"{PAGE}?act=edit",
-        {"id": "smokeset", "name-0": "token", "value-0": secret, "name-1": "user", "value-1": "me"},
+        {"id": "smokeset", "name-0": "token", "value-0": f" {secret} ", "name-1": "user", "value-1": "me"},
     )
     assert _sets(vm) == {"smokeset": {"token": secret, "user": "me"}}
     assert "smokeset" in page and marker not in page
