@@ -94,6 +94,31 @@ def test_alerts_whitelist_adds_the_cname_target(
             helpers.config_set(vm, CFG_EXTDNS, extdns_before[1] if extdns_before[0] else "8.8.8.8")
 
 
+def test_alerts_whitelist_leaves_out_a_target_that_a_list_of_adblock_rules_does_not_take(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
+) -> None:
+    """Given ``User_DNSBL_Whitelist`` with an Adblock header and a CNAME target with an underscore,
+    When the domain is whitelisted from the Alerts tab,
+    Then the list gets the domain without the target, and the page names the target.
+    """
+    vm = smoke_vm
+    whitelist_before = helpers.whitelist_lines(vm)
+    extdns_before = helpers.config_get_state(vm, CFG_EXTDNS)
+    domain = helpers.unique_domain("uiwlcnamerule")
+    target = f"my_{helpers.unique_domain('uiwlcnameruletarget')}"
+    try:
+        helpers.set_whitelist(vm, ["[Adblock Plus]"])
+        text = _whitelist_with_cname(webui, vm, stub_dns, domain, target, wildcard=True)
+        assert helpers.whitelist_lines(vm) == ["[Adblock Plus]", f"||{domain}^"]
+        assert f"Whitelisted: [ .{domain} ]." in text
+        assert f"Not whitelisted: [ {target} ]" in text
+    finally:
+        try:
+            helpers.set_whitelist(vm, whitelist_before)
+        finally:
+            helpers.config_set(vm, CFG_EXTDNS, extdns_before[1] if extdns_before[0] else "8.8.8.8")
+
+
 def test_alerts_wildcard_whitelist_adds_the_cname_target_as_an_exact_entry(
     webui: WebUI, smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
 ) -> None:

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 )
 
 func TestReadIP(t *testing.T) {
@@ -133,16 +135,32 @@ func TestReadTakesTheLinesOfTheAlertsPage(t *testing.T) {
 	if len(sources) != 2 {
 		t.Fatalf("%d types of a source, want 2", len(sources))
 	}
+	hosts := map[string]string{"exact": "", "www": "www.", "below": "", "below www": "www.", "tld": ""}
+	host := func(line string) string { return strings.ToLower(strings.Trim(line, "|.^")) }
 	for name, source := range sources {
-		lines := source.Written
-		for _, stored := range source.Stored {
-			lines = append(lines, stored[2])
+		want := map[string]string{} // the host of each line
+		for _, line := range source.Written {
+			want[line] = host(line)
 		}
-		for _, line := range lines {
-			for _, l := range Read(source.Header+"\n"+line, "dnsbl") {
-				if l.Kind != Rule {
-					t.Errorf("%s: Read of %q = kind %d, want it taken", name, line, l.Kind)
-				}
+		for _, stored := range source.Stored {
+			prefix, ok := hosts[stored[0]]
+			if !ok {
+				t.Fatalf("no kind %q", stored[0])
+			}
+			if want[stored[2]] = prefix + stored[1]; stored[0] == "tld" {
+				want[stored[2]] = "lan"
+			}
+		}
+		if len(want) < len(source.Written) || len(source.Written) == 0 {
+			t.Fatalf("%s: %d lines", name, len(want))
+		}
+		parser := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD, ABPFeed: name == "adblock"}
+		for line, want := range want {
+			if got := Read(source.Header+"\n"+line, "dnsbl"); len(got) == 0 || got[len(got)-1].Number != 2 || got[len(got)-1].Kind != Rule {
+				t.Errorf("%s: Read of %q = %v, want it taken", name, line, got)
+			}
+			if rows := feedparse.NewDNSBLParser(parser).Line(line + "\n").Rows; len(rows) != 1 || host(rows[0].Text) != want {
+				t.Errorf("%s: the rows of %q = %v, want one for %s", name, line, rows, want)
 			}
 		}
 	}

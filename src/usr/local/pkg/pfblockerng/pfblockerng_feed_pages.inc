@@ -1101,9 +1101,9 @@ function pfb_own_lists(string $gtype, string $use): array {
  * Add $line to the Custom Source that $option names, an option of pfb_own_lists(), or '' for the user's own list, which is made when it is
  * missing. The caller writes the configuration.
  *
- * @return string the source's name, or '' when there is no such source, or several without an option, or for a $refusal of pfb_custom_source_add()
+ * @return string the source's name, or '' when there is no such source, or several without an option, or when that takes no domain of $line
  */
-function pfb_own_list_add(string $gtype, string $use, string $option, string $line, string &$refusal = ''): string {
+function pfb_own_list_add(string $gtype, string $use, string $option, string $line, array &$refused = []): string {
 	$lists = pfb_own_lists($gtype, $use);
 	$name = pfb_own_list_name($gtype, $use);
 	$new = ($gtype === 'dnsbl' ? 'DNSBL_' : 'Exempt_') . $name;
@@ -1112,7 +1112,7 @@ function pfb_own_list_add(string $gtype, string $use, string $option, string $li
 	}
 	[$list, $source] = $option === '' ? [$lists['default'], ''] : pfb_custom_source_posted($option);
 	if (isset($lists[$list]['group'])) {
-		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line, $use, $refusal);
+		return pfb_custom_source_add($gtype, $lists[$list]['group'], $source, $line, $use, $refused);
 	}
 	if ($option !== '') {
 		return '';
@@ -1131,14 +1131,14 @@ function pfb_whitelist_groups(): array {
 
 /** The entry of a line of a Custom Source of domains, in lower case and as punycode: a rule `||<domain>^`, or `<domain>^`, as `.<domain>`, and the first behind an address without that. */
 function pfb_custom_source_domain(string $line): string {
-	$entry = preg_replace(['/(^|\s+)#.*$/', '/^[\da-f.:]*[.:][\da-f.:]*\s+(\S+).*$/i', '/\.$/D', '/^(?:\|\|)?([^|^\/]+)\^$/D'], ['', '$1', '', '.$1'], trim(pfb_sanitize_text_area($line)));
+	$entry = preg_replace(['/(^|[ \t]+)#.*$/', '/^[\da-f.:]*[.:][\da-f.:]*[ \t]+([^ \t]+).*$/i', '/\.$/D', '/^(?:\|\|)?([^|^\/]+)\^$/D'], ['', '$1', '', '.$1'], trim(pfb_sanitize_text_area($line)));
 	return strtolower(ctype_print($entry) ? $entry : pfb_idn_to_ascii_wildcard($entry));
 }
 
 /** @return array<string, string> each line of the stored $text of a Custom Source of domains by its entry, pfb_custom_source_domain() */
 function pfb_custom_source_domains(string $text): array {
 	$data = [];
-	foreach (preg_split('/\R/', (string) base64_decode($text)) as $line) {
+	foreach (preg_split('/\r\n|\r|\n/', (string) base64_decode($text)) as $line) {	// \R also cuts at the byte 0x85, a part of letters such as ą
 		$entry = pfb_custom_source_domain($line);
 		if ($entry !== '') {
 			$data[$entry] ??= trim($line) . "\r\n";
@@ -1229,10 +1229,11 @@ function pfb_custom_source_posted(mixed $option): array {
  * `.<domain>`, with its subdomains, goes into a list of Adblock rules as `||<domain>^`: that has no leading dot, and Core takes `<domain>^` only for some names.
  * The caller writes the configuration.
  *
- * @param string $refusal set when that list does not take a name of $line, as Core refuses the next save of its text: what to tell the user
- * @return string the source's name, or '' when the group has several and $source names none of them, or for a $refusal
+ * @param array<string, string> $refused why, by the name: those of $line that such a list does not take, as Core refuses the next save of its text. A CNAME target
+ *   is left out, and the domain itself stops it all.
+ * @return string the source's name, or '' when the group has several and $source names none of them, or does not take the domain
  */
-function pfb_custom_source_add(string $gtype, int $row, string $source, string $line, string $use = 'Deny', string &$refusal = ''): string {
+function pfb_custom_source_add(string $gtype, int $row, string $source, string $line, string $use = 'Deny', array &$refused = []): string {
 	$feeds = 'installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config';
 	$group = 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . "/config/{$row}";
 	$items = config_get_path("{$group}/item");
@@ -1252,15 +1253,22 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
 	}
 	$text = rtrim((string) base64_decode(config_get_path("{$feeds}/{$at}/text", '')), "\r\n");
 	if ($gtype === 'dnsbl' && pfb_custom_text_is_adblock($text)) {
-		$line = preg_replace('/^\.(\S+)/', '||$1^', $line);
-		foreach (preg_split('/\R/', $line) as $new) {
+		$taken = [];
+		foreach (preg_split('/\r\n|\r|\n/', preg_replace('/^\.([^ \r\n]+)/', '||$1^', $line)) as $new) {
 			$name = strtok($new, ' ');
-			if (!str_starts_with($name, '||') && preg_match('/_|(^|\.)-|-(\.|$)/D', $name) === 1) {
-				$refusal = "Domain [ {$name} ] was not added: the Custom Source [ {$sources[$at]} ] is a list of Adblock rules, which does not take this name without its subdomains. Use "
-					. (str_contains($new, ' # CNAME for (') ? '' : 'Wildcard, or ') . 'another Custom Source.';
+			if (str_starts_with($name, '||') || preg_match('/_|(^|\.)-|-(\.|$)/D', $name) !== 1) {
+				$taken[] = $new;
+				continue;
+			}
+			$refused[$name] = "the Custom Source [ {$sources[$at]} ] is a list of Adblock rules, which does not take this name without its subdomains.";
+			if (!str_contains($new, ' # CNAME for (')) {
 				return '';
 			}
 		}
+		if ($taken === []) {
+			return $sources[$at];
+		}
+		$line = implode("\r\n", $taken);
 	}
 	config_set_path("{$feeds}/{$at}/text", base64_encode(($text === '' ? '' : "{$text}\r\n") . "{$line}\r\n"));
 	return $sources[$at];
@@ -1275,7 +1283,7 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
  */
 function pfb_custom_source_remove(string $gtype, int $row, array $entries, string $use = 'Deny'): array {
 	$changed = [];
-	$target = '/^\s*[^\s#]+\s+#\s*CNAME for \(' . preg_quote($entries[0], '/') . '\)/i';	// the former page stored it in lower case
+	$target = '/^[ \t]*[^ \t#]+[ \t]+#[ \t]*CNAME for \(' . preg_quote($entries[0], '/') . '\)/i';	// the former page stored it in lower case
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	foreach (pfb_custom_sources_of($gtype, $row, $use) as $at => $source) {
 		$lines = preg_split('/(?<=\n)/', (string) base64_decode($source['text']));

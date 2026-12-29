@@ -782,14 +782,14 @@ if (isset($_POST) && !empty($_POST)) {
 		$entry = $subtree ? ".{$domain}" : $domain;
 		$list = $option === '' ? $clists['dnsbl']['default'] : pfb_custom_source_posted($option)[0];
 		$history = array();	// what this changes: one write below stores it all, or nothing
-		$refusal = '';
+		$refused = array();
 		if (array_intersect_key($clists['dnsbl'][$list]['data'] ?? array(), array_flip(array_map('pfb_custom_source_domain', array($entry, ".{$domain}"))))) {
 			$added = $list;
 			$savemsg = "Domain [ {$entry} ] already exists in DNSBL Group [ {$list} ]";
 		} else {
-			$added = pfb_own_list_add('dnsbl', 'Deny', $option, empty($descr) ? $entry : "{$entry} # {$descr}", $refusal);
+			$added = pfb_own_list_add('dnsbl', 'Deny', $option, empty($descr) ? $entry : "{$entry} # {$descr}", $refused);
 			if ($added === '') {
-				$savemsg = $refusal ?: "Domain [ {$entry} ] was not added: select one of the Custom Sources of the DNSBL Groups.";
+				$savemsg = "Domain [ {$entry} ] was not added: " . ($refused ? reset($refused) . ' Use Wildcard, or another Custom Source.' : 'select one of the Custom Sources of the DNSBL Groups.');
 			} else {
 				$savemsg = "Added domain [ {$entry} ] to the DNSBL Custom Source [ {$added} ]. You may need to flush your OS/Browser DNS Cache!";
 				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
@@ -980,6 +980,21 @@ if (isset($_POST) && !empty($_POST)) {
 				}
 			}
 
+			// Save changes. Exact apex already listed must not skip a
+			// leading-dot wildcard write — TLD/zone children stay blocked
+			// until ".{$domain}" exists.
+			$allowed	= '';
+			$wl_untaken	= array();	// CNAME targets that the Custom Source does not take
+			if ($whitelist !== '') {
+				$allowed = pfb_own_list_add('dnsbl', 'Permit', is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '', $whitelist, $wl_untaken);
+				if ($allowed === '') {
+					$savemsg = "Domain [ {$domain} ] was not added: " . ($wl_untaken ? reset($wl_untaken) . ' Use Wildcard, or another Custom Source.' : 'select one of the Custom Sources that allow domains.');
+					header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+					exit;
+				}
+				$wl_added = array_diff($wl_added, array_keys($wl_untaken));
+			}
+
 			$savemsg = '';
 			if (!empty($wl_added)) {
 				$savemsg = gettext('Whitelisted: [ ') . implode(' | ', $wl_added) . ' ].';
@@ -997,22 +1012,11 @@ if (isset($_POST) && !empty($_POST)) {
 			if (!empty($wl_unusable)) {
 				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, not a usable name: [ ') . implode(' | ', $wl_unusable) . ' ].';
 			}
-			if (!empty($wl_added)) {
-				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!');
+			if (!empty($wl_untaken)) {
+				$savemsg .= ' Not whitelisted: [ ' . implode(' | ', array_keys($wl_untaken)) . ' ]: ' . reset($wl_untaken) . " It can still block [ {$domain} ].";
 			}
-
-			// Save changes. Exact apex already listed must not skip a
-			// leading-dot wildcard write — TLD/zone children stay blocked
-			// until ".{$domain}" exists.
-			if ($whitelist !== '') {
-				$refusal = '';
-				$allowed = pfb_own_list_add('dnsbl', 'Permit', is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '', $whitelist, $refusal);
-				if ($allowed === '') {
-					$savemsg = $refusal ?: "Domain [ {$domain} ] was not added: select one of the Custom Sources that allow domains.";
-					header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
-					exit;
-				}
-				$savemsg .= " Custom Source: [ {$allowed} ].";
+			if (!empty($wl_added)) {
+				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!') . " Custom Source: [ {$allowed} ].";
 				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom Source [ {$allowed} ]";
 			}
 

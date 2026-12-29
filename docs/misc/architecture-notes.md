@@ -2922,9 +2922,8 @@ go too. A name that is taken stays with its owner. A list that replaces one of t
 
 On the Alerts page, "+" for a domain adds to `User_DNSBL_Whitelist`, and a block from a DNS Reply row to `User_DNSBL_Blacklist`. `pfb_own_list_add()`
 makes a new list when Baseline uses none, and never replaces one. The page asks which one when several fit (`pfb_own_lists()`). A list with an Adblock header
-gets `||<domain>^` for a domain with its subdomains. It takes no exact name with an underscore, so "+" refuses one there. The page compares every form of
-an entry by `pfb_custom_source_domain()`. See
-[the Alerts pipeline](alerts-reports-pipeline.md).
+gets `||<domain>^` for a domain with its subdomains. It takes no exact name with an underscore, so "+" refuses one there, and leaves out such a CNAME target.
+The page compares every form of an entry by `pfb_custom_source_domain()`. See [the Alerts pipeline](alerts-reports-pipeline.md).
 
 ## IP Exempt groups: set subtraction (ADR-53, issue #6162)
 

@@ -74,7 +74,7 @@ final class AlertsDomainListsTest extends TestCase
 	private static function texts(): array
 	{
 		$typed = array_filter(pfb_shared_feeds_stored('feeds/dnsbl', 0), static fn(array $f): bool => isset($f['text']));
-		return array_map(static fn(string $t): array => array_values(array_filter(preg_split('/\R/', (string) base64_decode($t)))), array_column($typed, 'text', 'name'));
+		return array_map(static fn(string $t): array => array_values(array_filter(preg_split('/\r\n|\r|\n/', (string) base64_decode($t)))), array_column($typed, 'text', 'name'));
 	}
 
 	/** What the page answers to $post: it runs the block that starts with the line $start. */
@@ -343,16 +343,16 @@ final class AlertsDomainListsTest extends TestCase
 		];
 		$base = $kind === 'tld' ? 'lan' : $name;
 		$target = "t.example.net # CNAME for ({$base})";
-		$others = ["printer.example # printer ({$base})", "# devices ({$base})", $target];
+		$others = ["printer.example # printer ({$base})", "# devices ({$base})", "# blokują {$base}", $target];
 		$adblock = $header[0] === '[';
 		$want = $got = [];
 		foreach ($wants as [$holder, $action, $www, $outcomes]) {
 			self::store(['Office' => ['Allow' => ['Permit', $header . ($holder === 'Allow' ? "\r\n{$line}" : '') . "\r\n" . implode("\r\n", $others), ''],
-				'Stop' => ['Deny', $header . ($holder === 'Stop' ? "\r\n{$line}" : '') . "\r\nkeep.example", '']]]);
+				'Stop' => ['Deny', $header . ($holder === 'Stop' ? "\r\n{$line}" : '') . "\r\n# blokują {$name}\r\nkeep.example", '']]]);
 			[$verb, $below] = [strtok($action, ' '), str_contains($action, 'below')];
 			$do = fn(string $domain): string => $this->{$verb}($domain, ['dnsbl_wildcard' => $below ? 'true' : 'false', 'dnsbl_permitlist' => 'DNSBL_Office:Allow', 'dnsbl_customlist' => 'DNSBL_Office:Stop']);
 			$outcome = $outcomes[$kind];
-			if ($adblock && !$below && str_contains($name, '_') && $outcome !== 'has') {
+			if ($adblock && !$below && preg_match('/_|\.-/', $name) === 1 && $outcome !== 'has') {
 				$outcome = 'refused';
 			}
 			$case = "{$action} {$www}{$name}, held by {$holder}";
@@ -360,7 +360,7 @@ final class AlertsDomainListsTest extends TestCase
 			$new = $verb === 'allow' ? $name : "{$www}{$name}";
 			$added = !str_contains($outcome, 'add') ? [] : ($below ? [$adblock ? "||{$new}^" : ".{$new}"] : ($verb === 'allow' ? [$new, "www.{$new}"] : [$new]));
 			$text = static fn(string $source, array $rest): array => [$header, ...($holder === $source && !$out ? [$line] : []), ...$rest, ...(($source === 'Allow') === ($verb === 'allow') ? $added : [])];
-			$want[$case] = [$outcome, ['Allow' => $text('Allow', $out && $holder === 'Allow' ? array_diff($others, [$target]) : $others), 'Stop' => $text('Stop', ['keep.example'])]];
+			$want[$case] = [$outcome, ['Allow' => $text('Allow', $out && $holder === 'Allow' ? array_diff($others, [$target]) : $others), 'Stop' => $text('Stop', ["# blokują {$name}", 'keep.example'])]];
 			$got[$case] = [self::outcome($do("{$www}{$name}")), self::texts()];
 			$want["{$case}, again"] = [$outcome === 'refused' ? 'refused' : 'has', $got[$case][1]];
 			$got["{$case}, again"] = [self::outcome($do(strtoupper("{$www}{$name}"))), self::texts()];
@@ -421,15 +421,43 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
-	/** Wildcard does not change a CNAME target, so it is no way out for one. */
-	public function testATargetThatAListOfAdblockRulesDoesNotTakeIsRefused(): void
+	/** A description is no part of the name, whatever its bytes are. */
+	public function testADescriptionDoesNotRefuseTheDomain(): void
 	{
-		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', '[Adblock Plus]', '']]]);
-		$refusal = '';
-		$this->assertSame('', pfb_own_list_add('dnsbl', 'Permit', '', ".shop.example\r\nmy_cdn.example.net # CNAME for (shop.example)", $refusal));
-		$this->assertStringContainsString('[ my_cdn.example.net ]', $refusal);
-		$this->assertStringNotContainsString('Wildcard', $refusal);
-		$this->assertSame(['[Adblock Plus]'], self::texts()['User_DNSBL_Whitelist']);
+		self::store(['User_DNSBL_Whitelist' => ['Mine' => ['Permit', '[Adblock Plus]', '']]]);
+		$this->assertStringContainsString('Whitelisted: [ shop.example ]', $this->allow('shop.example', ['descr' => 'dla mamą - sklep']));
+		$this->assertSame(['[Adblock Plus]', 'shop.example # dla mamą - sklep', 'www.shop.example # dla mamą - sklep'], self::texts()['Mine']);
+	}
+
+	/** A CNAME target that a list of Adblock rules does not take is left out and named, and the rest is stored, if there is any. */
+	public function testATargetThatAListOfAdblockRulesDoesNotTakeIsLeftOut(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_target_' . bin2hex(random_bytes(6));
+		mkdir($dir);
+		file_put_contents("{$dir}/drill", "#!/bin/sh\nprintf ';; ANSWER SECTION:\\nshop.example.\\t300\\tIN\\tCNAME\\tmy_cdn.example.net.\\nmy_cdn.example.net.\\t300\\tIN\\tCNAME\\tedge.example.net.\\n\\n'\n");
+		file_put_contents("{$dir}/timeout", "#!/bin/sh\nshift 5\n\"\$@\"\n");
+		array_map(static fn(string $f): bool => chmod("{$dir}/{$f}", 0755), ['drill', 'timeout']);
+		$g = $GLOBALS['g'] ?? NULL;
+		$GLOBALS['g'] = ['tmp_path' => $dir];
+		$GLOBALS['pfb'] = ['extdns' => '127.0.0.1', 'drill' => "{$dir}/drill", 'timeout' => "{$dir}/timeout"] + $GLOBALS['pfb'];
+		try {
+			self::store(['User_DNSBL_Whitelist' => ['Mine' => ['Permit', '[Adblock Plus]', '']]]);
+			$want = ['[Adblock Plus]', '||shop.example^', 'edge.example.net # CNAME for (shop.example)'];
+			foreach (['Whitelisted: [ .shop.example | edge.example.net ].', 'Already whitelisted: [ .shop.example | edge.example.net ].'] as $rest) {
+				$says = $this->allow('shop.example', ['dnsbl_wildcard' => 'true']);
+				$this->assertStringContainsString($rest, $says);
+				$this->assertStringContainsString('Not whitelisted: [ my_cdn.example.net ]', $says);
+				$this->assertStringContainsString('[ Mine ]', $says);
+				$this->assertStringContainsString('can still block [ shop.example ]', $says);
+				$this->assertStringNotContainsString('was not added', $says);
+				$this->assertSame($want, self::texts()['Mine']);
+				$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the second time there is nothing to store');
+			}
+		} finally {
+			array_map('unlink', glob("{$dir}/*"));
+			rmdir($dir);
+			$GLOBALS['g'] = $g;
+		}
 	}
 
 	/** Baseline does not use a group for policies only, one that is off, or an entry that is. */
