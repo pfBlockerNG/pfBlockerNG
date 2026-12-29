@@ -62,11 +62,13 @@ final class SuppressionReservedSpanTest extends TestCase
 			'nothing public left'                => ['224.0.0.0/3', []],
 			'ipv6 documentation'                 => ['2001:db9::/31', ['2001:db9::/32']],
 			'ipv6 written with its reserved half' => ['2001:db8::/31', ['2001:db9::/32']],
-			'ipv6 link-local and multicast'      => ['fe00::/7', ['fe00::/9', 'fec0::/10']],
-			'ipv6 unique local'                  => ['fc00::/6', ['fe00::/9', 'fec0::/10']],
+			// fec0::/10 is deprecated site-local, so it is not part of the public remainder (issue #5343).
+			'ipv6 link-local and multicast'      => ['fe00::/7', ['fe00::/9']],
+			'ipv6 unique local'                  => ['fc00::/6', ['fe00::/9']],
 			'ipv6 NAT64'                         => ['64:ff9b::1:0:0/95', ['64:ff9b::1:0:0/96']],
 			'ipv6 IPv4-mapped'                   => ['::fffe:0:0/95', ['::fffe:0:0/96']],
-			'ipv6 unspecified and loopback'      => ['::2/126', ['::2/127']],
+			// ::2/126 is inside deprecated IPv4-compatible ::/96 (issue #5343).
+			'ipv6 unspecified and loopback'      => ['::2/126', []],
 			'ipv6 range'                         => ['2001:db8::-2001:db9:ffff:ffff:ffff:ffff:ffff:ffff', ['2001:db9::/32']],
 			'ipv6 nothing public left'           => ['fc00::/7', []],
 		];

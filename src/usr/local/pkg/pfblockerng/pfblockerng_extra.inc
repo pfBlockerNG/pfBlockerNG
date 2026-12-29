@@ -4723,8 +4723,9 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 
 /**
  * pfb_same_header_errors — the pairs of sources that saving one group would create and that would use the same files
- * (issue #6253): two groups of one type with the same Header and a different source. A download is kept under its Header
- * whatever the List Action is. The same source twice is no error, nor is a pair that is already stored.
+ * (issue #6253): two groups of one type, or two rows of one group (issue #6283), with the same Header
+ * and a different source. A download is kept under its Header whatever the List Action is. The same source twice is no
+ * error, nor is a pair that is already stored.
  *
  * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
  * @param  int|string $rowid                 Key of the group being saved; a new group's is not in $groups.
@@ -4751,10 +4752,17 @@ function pfb_same_header_errors(array $groups, int|string $rowid, array $saved):
 				$source = in_array($format, ['asn', 'geoip'], TRUE) ? explode(' ', $text($row, 'url'), 2)[0] : $text($row, 'url');
 				$name = preg_replace('/\W/', '', $text($group, 'aliasname'));
 				foreach ($uses[$header] ?? [] as [$other, $other_name, $other_source]) {
-					if ($other !== $key && $other_source !== [$source, $format]) {
+					if ($other_source === [$source, $format]) {
+						continue;
+					}
+					if ($other !== $key) {
 						$ids = [(string) $other, (string) $key];
 						sort($ids);
 						$found[implode('|', $ids) . "|{$header}"] = "The Header '{$header}' of the group '{$other_name}' and the group '{$name}' would use the same files. "
+							. 'Change one of those Headers, or give both sources the same URL and Format.';
+					} else {
+						// One message per Header. A pair already stored has the same key on both sides.
+						$found["{$key}|{$header}|rows"] = "The Header '{$header}' of the group '{$name}' is used by more than one source. They would use the same files. "
 							. 'Change one of those Headers, or give both sources the same URL and Format.';
 					}
 				}
