@@ -1214,9 +1214,13 @@ function pfb_category_settings_save(array $post): array {
 	foreach ($providers as $id => $provider) {
 		$item = ['title' => $provider['title'], 'xml' => $id, 'feed' => $provider['feed'], 'size' => $provider['size']];
 		if ($provider['login']) {
-			$password = $text("blacklist_{$id}_password");
-			if ($password !== $text("blacklist_{$id}_password_confirm")) {
+			$password = pfb_sync_filter_password($text("blacklist_{$id}_password"));
+			if ($password !== pfb_sync_filter_password($text("blacklist_{$id}_password_confirm"))) {
 				$errors[] = pfb_text('category.error.password', ['provider' => $provider['title']]);
+			}
+			if (preg_match('/^\P{C}*$/Du', $password) !== 1) {
+				$errors[] = pfb_text('category.error.password_characters', ['provider' => $provider['title']]);
+				$password = '';	// pfb_filter() would log it
 			}
 			$item += ['username' => $text("blacklist_{$id}_username"), 'password' => $password === DMYPWD ? '' : $password];
 		}

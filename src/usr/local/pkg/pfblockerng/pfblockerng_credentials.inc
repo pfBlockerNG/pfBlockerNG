@@ -456,7 +456,7 @@ function pfb_credential_set_save(array $post): array {
 			continue;
 		}
 		$name = trim($name);
-		$value = $post["value-{$m[1]}"] ?? '';
+		$value = pfb_sync_filter_password($post["value-{$m[1]}"] ?? '');
 		if ($name === '' && $value === '') {
 			continue;
 		}
