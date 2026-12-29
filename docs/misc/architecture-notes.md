@@ -20,7 +20,9 @@ index + `whiteDB`, then report the entry count Core's `GetDNSStatus` gives as `d
 `dnsblBuildFromManifest()` / `build()` (`go/pfb_core/dns/decider/`, translated from the removed `pfb_unbound.py`). Core
 downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`). The Update worker
 builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
-state folder (removed while DNSBL is off): a magic and version header, gob tables in sorted chunks that the loader fills the
+state folder (removed while DNSBL is off). When the new lists do not pass that gate, the feeds that grew the most since the last
+publication keep their last list, or are left out when they have none, until the rest passes (`DNSBLSet.fitRAM()`, #6032): the choice is
+made before the publication and once for Baseline and all Group Policies, and a Custom Source never waits. The snapshot file is a magic and version header, gob tables in sorted chunks that the loader fills the
 maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
 verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
