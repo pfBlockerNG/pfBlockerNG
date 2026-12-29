@@ -269,8 +269,8 @@ trait DnsProxyMovedResolverFixtureTrait
 		$this->assertSame(array_merge(self::originalResolver(), $resolver)['active_interface'], config_get_path('unbound/active_interface'),
 		    'before: config.xml keeps the Resolver on its interfaces');
 		$this->assertFalse(config_path_enabled('unbound', 'python'), 'before: Unbound runs no pfBlockerNG python (#4303)');
-		// The unbound.conf the proxy-mode Resolver runs with: no python module
-		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"validator iterator\"\n");
+		// The unbound.conf the proxy-mode Resolver runs with: no python module, and moved off port 53
+		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"validator iterator\"\n" . PFB_DNS_PROXY_MARKER . "\n# takeover {}\n");
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
