@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `605bb99e7`  pfb-dns: keep a cached reply no longer than its shortest-lived record (#6316)  (#6317) — not requested (owner); Leveret triaged, Codex clean on 58dfa7a1b
 - `568264292`  pfb-dns: pad encrypted queries and replies, and key the reply cache by RD and AD  (#6308) — not requested (owner); Leveret triaged, Codex clean on a40d6248f
 - `d633321a3`  pfb-dns: keep a client's EDNS options out of the reply cache (#6223, #6224)  (#6295) — not requested (owner); Leveret triaged, Codex clean on 3361e6629
 - `f98657ebd`  dnsbl (4.0): load DNSBL beside an admin's own Resolver script (#6275)  (#6282) — not requested (owner); Leveret triaged, Codex clean on d393397c8
