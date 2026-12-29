@@ -199,8 +199,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		set.Unlock = slices.DeleteFunc(live, func(u dnsbl.Unlock) bool { return !u.Lock && !policies && covered(u.Domain) && !locked(u.Domain) })
 		var waiting []waitingFeed
 		var tooLarge error
+		dropped := map[string]int{} // before the publication, by resource
 		if s.Snapshot != "" {
-			waiting, tooLarge = s.fitRAM(in.Settings, &set)
+			waiting, tooLarge = s.fitRAM(in.Settings, &set, dropped)
 		}
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
@@ -209,6 +210,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		out.Changed = res.Generation != prev.Generation
 		if out.DNSBL, err = s.groups(res.Generation, feeds, in.Changed); err != nil {
 			return out, err
+		}
+		for id, n := range dropped {
+			res.Dropped[id] += n
 		}
 		for _, name := range res.Refused {
 			refused[name] = true

@@ -236,6 +236,20 @@ type body struct {
 	reply resources.Reply
 }
 
+// Members is rows as a body holds them, sorted and without repeats, and how many the store cannot hold. It spends rows.
+func Members(rows []string) (members []string, dropped int) {
+	kept := rows[:0]
+	for i := range rows {
+		if _, err := resources.Canonical(rows[i : i+1]); err != nil {
+			dropped++
+			continue
+		}
+		kept = append(kept, rows[i])
+	}
+	members, _ = resources.Canonical(kept) // every row is a member
+	return members, dropped
+}
+
 // Publish writes set into store: each body, then dnsbl/manifest naming them, then it removes every other dnsbl/* id the
 // store holds. Publishing the same set again advances no generation. TOP1M on without a list, a PSL text without its
 // markers, or a manifest row longer than a member may be, refuses the whole set before anything is written.
@@ -298,15 +312,10 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 	}
 
 	for _, b := range bodies {
-		kept := b.rows[:0]
-		for i := range b.rows {
-			if _, err := resources.Canonical(b.rows[i : i+1]); err != nil {
-				res.Dropped[b.id]++
-				continue
-			}
-			kept = append(kept, b.rows[i])
+		var dropped int
+		if b.rows, dropped = Members(b.rows); dropped > 0 {
+			res.Dropped[b.id] = dropped
 		}
-		b.rows, _ = resources.Canonical(kept) // every row is a member: it sorts them and drops repeats
 		if b.id == SafeSearchID {
 			res.Set.SafeSearch = make([]SafeSearch, 0, len(b.rows))
 			for _, line := range b.rows {

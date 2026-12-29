@@ -28,8 +28,8 @@ type waitingFeed struct {
 // fitRAM has set hold what fits in the RAM of the box (issue #6032). When the new lists do not fit, the feed that grew the most since the last
 // publication waits, then the next, until the rest fits: it keeps its last list, or is left out when it has none. A Custom Source waits for
 // nothing. When the last lists do not fit either, set still gets them, so that the store never takes a list too large as the last one, and
-// refused is why the snapshot cannot be built.
-func (s DNSBLSet) fitRAM(settings map[string]map[string]any, set *dnsbl.Set) (waiting []waitingFeed, refused error) {
+// refused is why the snapshot cannot be built. dropped gets, by resource, the rows it took out of set as the store cannot hold them.
+func (s DNSBLSet) fitRAM(settings map[string]map[string]any, set *dnsbl.Set, dropped map[string]int) (waiting []waitingFeed, refused error) {
 	lists := map[string][]string{} // what Publish makes of the feeds: one body for each name
 	for _, f := range set.Feeds {
 		if rows, ok := lists[f.Name]; ok {
@@ -56,10 +56,15 @@ func (s DNSBLSet) fitRAM(settings map[string]map[string]any, set *dnsbl.Set) (wa
 	if check(nil) == nil {
 		return nil, nil
 	}
+	members := func(id string, rows []string) []string { // what the publication keeps of them, which the RAM gate then charges
+		kept, n := dnsbl.Members(rows)
+		dropped[id] += n
+		return kept
+	}
+	set.Top1m = members(dnsbl.Top1mID, set.Top1m)
 	var grown []waitingFeed
 	for name, rows := range lists {
-		slices.Sort(rows) // the publication drops repeats
-		lists[name] = slices.Compact(rows)
+		lists[name] = members(dnsbl.FeedPrefix+name, rows)
 		var uses []dnsbl.Feed
 		for _, f := range set.Feeds {
 			if f.Name == name {

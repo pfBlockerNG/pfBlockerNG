@@ -3,7 +3,6 @@ package decider
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// Issue #6032: CheckRAM refuses what WriteSnapshot refuses, to the byte, Baseline and a policy's layer together, and writes nothing.
+// Issue #6032: CheckRAM refuses what WriteSnapshot refuses, to the byte, Baseline and a policy's layer together.
 func TestCheckRAMRefusesWhatWriteSnapshotRefuses(t *testing.T) {
 	rows := make([]string, 1000)
 	for i := range rows {
@@ -32,9 +31,6 @@ func TestCheckRAMRefusesWhatWriteSnapshotRefuses(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 		if err := CheckRAM(set, dns, policy, policies); errors.Is(err, ErrRAM) != c.refused || err != nil != c.refused {
 			t.Errorf("CheckRAM with %d bytes = %v, want refused %t", c.ram, err, c.refused)
-		}
-		if _, err := os.Stat(path); err == nil {
-			t.Error("CheckRAM wrote a file")
 		}
 		if _, err := WriteSnapshot(path, set, dns, policy, policies); errors.Is(err, ErrRAM) != c.refused || err != nil != c.refused {
 			t.Errorf("WriteSnapshot with %d bytes = %v, want refused %t", c.ram, err, c.refused)

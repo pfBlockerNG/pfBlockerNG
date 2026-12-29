@@ -25,6 +25,7 @@ type ramBox struct {
 	room   int
 	checks int
 	groups []any
+	top1m  bool
 	client map[string]any // policy/clients
 	log    bytes.Buffer
 }
@@ -37,7 +38,7 @@ func newRAMBox(t *testing.T, room int, groups ...any) *ramBox {
 	t.Cleanup(func() { checkRAM = real })
 	checkRAM = func(set dnsbl.Set, _, _ map[string]any, policies ...decider.Policies) error {
 		b.checks++
-		sets, entries := []dnsbl.Set{set}, 0
+		sets, entries := []dnsbl.Set{set}, len(set.Top1m)
 		for _, l := range policies[0].Layers {
 			sets = append(sets, l.Set)
 		}
@@ -70,6 +71,7 @@ func (b *ramBox) build() DNSBLOut {
 	b.log.Reset()
 	b.checks = 0
 	settings := snapshotSettings(b.groups)
+	settings["policy/dnsbl"]["top1m"] = b.top1m
 	if b.client != nil {
 		settings["policy/clients"] = b.client
 	}
@@ -95,6 +97,20 @@ func (b *ramBox) wantOut(want map[string]int) {
 	}
 	if len(got) != 0 {
 		b.t.Errorf("also published: %v", got)
+	}
+}
+
+// wantServed checks which names the snapshot, the file that pfB-DNS serves, has and lacks: it holds them as text.
+func (b *ramBox) wantServed(has, lacks []string) {
+	b.t.Helper()
+	file, err := os.ReadFile(b.Snapshot)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	for i, name := range append(slices.Clip(has), lacks...) {
+		if want := i < len(has); bytes.Contains(file, []byte(name)) != want {
+			b.t.Errorf("%s is in the snapshot: %t, want %t", name, !want, want)
+		}
 	}
 }
 
@@ -127,7 +143,6 @@ func TestTheFeedThatOutgrewTheRAMWaitsAndTheOthersGoOut(t *testing.T) {
 		t.Fatalf("before-state: issues %+v after %d checks, want none after one", out.Issues, b.checks)
 	}
 	b.wantOut(map[string]int{"Big": 10, "Other": 10})
-	before, _ := os.ReadFile(b.Snapshot)
 
 	staged(t, b.DNSBLSet, "Big", names("big", 500)...)
 	staged(t, b.DNSBLSet, "Other", names("other", 11)...)
@@ -141,15 +156,14 @@ func TestTheFeedThatOutgrewTheRAMWaitsAndTheOthersGoOut(t *testing.T) {
 			t.Errorf("the log does not name the feed: %q", b.log.String())
 		}
 	}
-	if after, _ := os.ReadFile(b.Snapshot); bytes.Equal(after, before) {
-		t.Error("the other feed's change is not in the snapshot")
-	}
+	b.wantServed([]string{"big0009.example", "other0010.example"}, []string{"big0010.example"})
 
 	b.room = 1000
 	if out := b.build(); len(out.Issues) != 0 {
 		t.Errorf("issues = %+v, want none once all fits", out.Issues)
 	}
 	b.wantOut(map[string]int{"Big": 500, "Other": 11})
+	b.wantServed([]string{"big0499.example"}, nil)
 }
 
 // The feed that grew the most waits first, not the largest one, then the next until the rest fits; a feed that did not grow never waits.
@@ -159,9 +173,9 @@ func TestTheFeedsThatGrewTheMostWait(t *testing.T) {
 		wait       []string
 		most, less int // entries published
 	}{
-		{1120, nil, 400, 300},
-		{1119, []string{"Most"}, 10, 300},
-		{440, []string{"Less", "Most"}, 10, 10},
+		{1220, nil, 400, 300},
+		{1219, []string{"Most"}, 10, 300},
+		{540, []string{"Less", "Most"}, 10, 10},
 	} {
 		t.Run(fmt.Sprint(c.room), func(t *testing.T) {
 			b := newRAMBox(t, 1000, dnsblGroup("G", "unbound", "", on("Large"), on("Shrank"), on("Most"), on("Less"), on("Little")))
@@ -172,12 +186,12 @@ func TestTheFeedsThatGrewTheMostWait(t *testing.T) {
 			}
 			stage(map[string]int{"Large": 300, "Shrank": 200, "Most": 10, "Less": 10, "Little": 10})
 			b.build()
-			stage(map[string]int{"Shrank": 100, "Most": 400, "Less": 300, "Little": 20})
+			stage(map[string]int{"Large": 400, "Shrank": 100, "Most": 400, "Less": 300, "Little": 20})
 			b.room = c.room
 			if got := waiting(b.build()); !slices.Equal(got, c.wait) {
 				t.Errorf("waiting = %v, want %v", got, c.wait)
 			}
-			b.wantOut(map[string]int{"Large": 300, "Shrank": 100, "Most": c.most, "Less": c.less, "Little": 20})
+			b.wantOut(map[string]int{"Large": 400, "Shrank": 100, "Most": c.most, "Less": c.less, "Little": 20})
 		})
 	}
 }
@@ -247,14 +261,31 @@ func TestAFeedWaitsForEveryLayer(t *testing.T) {
 	b.wantOut(map[string]int{"Shared": 10, "Other": 10})
 }
 
-// Repeats in a list do not count: a list is published without them.
-func TestRepeatedRowsDoNotMakeAFeedWait(t *testing.T) {
-	b := newRAMBox(t, 100, dnsblGroup("G", "unbound", "", on("Ads")))
-	staged(t, b.DNSBLSet, "Ads", slices.Repeat(names("ads", 50), 3)...)
-	if out := b.build(); len(out.Issues) != 0 {
-		t.Errorf("issues = %+v, want none", out.Issues)
+// What the publication leaves out does not count: repeats, also in the TOP1M list, and rows that the store cannot hold, which are still reported.
+func TestRowsThatAreNotPublishedDoNotMakeAFeedWait(t *testing.T) {
+	b := newRAMBox(t, 60, dnsblGroup("G", "unbound", "", on("Ads")))
+	b.top1m = true
+	touch(t, b.Top1m, strings.Repeat(strings.Join(names("top", 10), "\n")+"\n", 3))
+	staged(t, b.DNSBLSet, "Ads", append(slices.Repeat(names("ads", 50), 3), "a\tb.example")...)
+	if out := b.build(); len(out.Issues) != 1 || out.Issues[0].Code != "rows_left_out" || !strings.HasPrefix(out.Issues[0].Message, "1 rows") {
+		t.Errorf("issues = %+v, want the one row left out", out.Issues)
 	}
 	b.wantOut(map[string]int{"Ads": 50})
+}
+
+// Two feeds of one name share one list, which has the rows of both and waits as one.
+func TestFeedsOfOneNameWaitTogether(t *testing.T) {
+	set := dnsbl.Set{Feeds: []dnsbl.Feed{{Name: "Ads", Group: "DNSBL_A", Rows: names("a", 30)}, {Name: "Other", Group: "DNSBL_A", Rows: names("o", 10)},
+		{Name: "Ads", Group: "DNSBL_B", Rows: names("b", 30)}}}
+	b := newRAMBox(t, 70)
+	settings := snapshotSettings(nil)
+	if waiting, refused := b.fitRAM(settings, &set, map[string]int{}); len(waiting) != 0 || refused != nil || len(set.Feeds) != 3 {
+		t.Fatalf("room for all: waiting %v, refused %v, %d feeds", waiting, refused, len(set.Feeds))
+	}
+	b.room = 69
+	if waiting, refused := b.fitRAM(settings, &set, map[string]int{}); len(waiting) != 1 || waiting[0].name != "Ads" || refused != nil || len(set.Feeds) != 1 {
+		t.Errorf("room for one less: waiting %v, refused %v, %d feeds; want Ads left out of both groups", waiting, refused, len(set.Feeds))
+	}
 }
 
 // Many feeds that grew take few checks: each reads every list.
