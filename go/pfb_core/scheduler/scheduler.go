@@ -144,7 +144,8 @@ func (s *Scheduler) Tick() error {
 	if s.cfg.Off != nil {
 		if off, pending := s.cfg.Off(); off {
 			if !pending && (s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed()) {
-				return s.Recover() // a retained completion is recorded on every quarter hour, as admit does when it starts one
+				defer s.released()
+				return s.recordReceipt() // a retained completion is recorded on every quarter hour, as admit does when it starts one
 			}
 			return s.startApply()
 		}
@@ -346,14 +347,14 @@ func (s *Scheduler) admit(fn func() error) (err error) {
 			s.released()
 		}
 	}()
-	if err := s.recoverReceipt(); err != nil {
+	if err := s.recordReceipt(); err != nil {
 		return err
 	}
 	err = fn()
 	if !errors.Is(err, update.ErrRecoveryRequired) {
 		return err
 	}
-	if err := s.recoverReceipt(); err != nil {
+	if err := s.recordReceipt(); err != nil {
 		return err
 	}
 	return fn()
@@ -370,6 +371,15 @@ func (s *Scheduler) released() {
 func (s *Scheduler) Recover() error {
 	defer s.released()
 	return s.recoverReceipt()
+}
+
+// recordReceipt is recoverReceipt with a failure logged: nobody reads what a quarter hour returns (Run).
+func (s *Scheduler) recordReceipt() error {
+	err := s.recoverReceipt()
+	if err != nil {
+		s.cfg.Logf("scheduler: the Update result was not recorded: %v", err)
+	}
+	return err
 }
 
 func (s *Scheduler) recoverReceipt() error {
