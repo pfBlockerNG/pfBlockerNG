@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `c6c1a6367`  smoke: read the EDNS size only while Unbound is asked  (#6372) — not requested (owner); Leveret triaged, Codex clean on d2ef9a2b3
 - `3d5ac234f`  core: start an Update asked for during Core's own short work  (#6333) — quota refused twice; Leveret and Codex triaged
 - `6cbd393cf`  dnsbl: never start Unbound unfiltered in the Update after an upgrade  (#6331) — quota refused twice; Leveret and Codex triaged
 - `1a272b1cd`  dnsbl: hold back only the feeds that do not fit in RAM  (#6335) — not requested (owner); Leveret triaged, Codex clean on 6c65fbab2
