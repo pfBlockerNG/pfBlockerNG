@@ -1245,6 +1245,7 @@ def replace_groups_php(groups: dict[str, str]) -> str:
     The groups are written down as an earlier version stored them, each with its feeds as rows, and the package converts
     them (issue #6119), as it does after a restored backup: a feed whose name is there keeps its ID, and one that no
     group uses any more goes. The Custom Sources of the former lists go first, or the next ones would get a number.
+    The notice of the conversion is closed: every later page would have it as a second ``.modal`` beside its own dialog.
     A package of an earlier version, or none, finds them as they are. The caller's
     ``write_config`` follows. No ``pfb_global()`` here: it reads config.xml again, so what the snippet has
     set would be gone. The closure keeps pfblockerng.inc's ``global $g`` away from the snippet's own ``$g``.
@@ -1263,6 +1264,7 @@ def replace_groups_php(groups: dict[str, str]) -> str:
         "    config_set_path($path, array_values($feeds));\n"
         "  }\n"
         "  if (!pfb_feeds_convert_stored()) { throw new RuntimeException('the groups were not converted'); }\n"
+        "  pfb_core_dns_notice('', 'pfBlockerNG Feeds');\n"
         "  foreach (PFB_FEEDS_FORMER_SECTIONS as $type => $section) {\n"
         '    if (!isset($former["installedpackages/{$section}/config"])) { continue; }\n'
         "    $groups = config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS[$type] . '/config', array());\n"

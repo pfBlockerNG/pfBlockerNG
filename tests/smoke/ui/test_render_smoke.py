@@ -3499,6 +3499,9 @@ def test_corrupt_group_actions_render_repairably(
     dnsbl_snap = _snapshot_node(vm, CFG_DNSBL)
     ipv4_snap = _snapshot_node(vm, CFG_IPV4)
     geoip_snap = _snapshot_node(vm, geoip_root)
+    feeds_were_present = node_present(helpers.CFG_DNSBL_FEEDS)
+    feeds_snap = _snapshot_node(vm, helpers.CFG_DNSBL_FEEDS)
+    source_id = "13461346-1346-4346-8346-134613461346"
     dnsbl_rowid = _free_rowid(vm, CFG_DNSBL)
     ipv4_rowid = _free_rowid(vm, CFG_IPV4)
     dnsbl_base = f"{CFG_DNSBL}/{dnsbl_rowid}"
@@ -3548,6 +3551,15 @@ def test_corrupt_group_actions_render_repairably(
     try:
         seed = helpers.php_eval(
             vm,
+            # Both groups have the Custom Source, so that only the action keeps the corrupt one out of the choices.
+            f"$feeds = config_get_path({helpers._php_str(helpers.CFG_DNSBL_FEEDS)}, array());\n"
+            f"$feeds[] = array('id' => '{source_id}', 'name' => 'Repair1346', "
+            "'text' => base64_encode('repair.example'), 'state' => 'Enabled', 'cron' => 'Weekly');\n"
+            f"config_set_path({helpers._php_str(helpers.CFG_DNSBL_FEEDS)}, $feeds);\n"
+            f"$entries = array(array('kind' => 'feed', 'state' => 'Enabled', 'feed' => '{source_id}', "
+            "'action' => 'Deny'));\n"
+            f"config_set_path({helpers._php_str(f'{dnsbl_base}/item')}, $entries);\n"
+            f"config_set_path({helpers._php_str(f'{dnsbl_valid_base}/item')}, $entries);\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_base}/aliasname')}, 'pfbrepairdns');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_base}/description')}, '');\n"
             f"config_set_path({helpers._php_str(f'{dnsbl_base}/action')}, "
@@ -3654,9 +3666,12 @@ def test_corrupt_group_actions_render_repairably(
         alerts_result = evaluate_render(alerts_path, alerts_resp.status_code, alerts_resp.text, ("Alert Settings",))
         assert alerts_result.ok, f"Alerts corrupt-action render failed: {alerts_result.detail}"
         ip_row = row_containing(alerts_resp.text, ip_host)
-        dns_row = row_containing(alerts_resp.text, dns_domain)
+        assert row_containing(alerts_resp.text, dns_domain), "the DNS Reply row is missing"
+        choices = re.search(r"var source_choices = (\{.*\});", alerts_resp.text)
+        assert choices is not None, "the page has no choices of Custom Sources"
         assert "pfB_pfbvalidip1346_v4" in ip_row, "valid Permit IP alias missing from seeded alert row"
-        assert "DNSBL_pfbvaliddns1346" in dns_row, "valid DNSBL alias missing from seeded alert row"
+        offered = json.loads(choices.group(1))["Deny"]
+        assert "DNSBL_pfbvaliddns1346:Repair1346" in offered, f"the valid DNSBL group is not offered: {offered}"
         assert "pfB_pfbrepairip_v4" not in alerts_resp.text, "PermitBogus IP row entered Alerts permit options"
         assert "DNSBL_pfbrepairdns" not in alerts_resp.text, "array DNSBL row entered Alerts custom-list options"
 
@@ -3721,6 +3736,12 @@ def test_corrupt_group_actions_render_repairably(
             if dnsbl_was_present
             else f"config_del_path({helpers._php_str(CFG_DNSBL)});"
         )
+        feeds_restore = (
+            f"config_set_path({helpers._php_str(helpers.CFG_DNSBL_FEEDS)}, "
+            f"unserialize(base64_decode({helpers._php_str(feeds_snap)})));"
+            if feeds_were_present
+            else f"config_del_path({helpers._php_str(helpers.CFG_DNSBL_FEEDS)});"
+        )
         geoip_restore = (
             f"config_set_path({helpers._php_str(geoip_root)}, "
             f"unserialize(base64_decode({helpers._php_str(geoip_snap)})));"
@@ -3731,6 +3752,7 @@ def test_corrupt_group_actions_render_repairably(
         config_fixtures = (
             ("IPv4", CFG_IPV4, ipv4_was_present, ipv4_snap, ipv4_restore),
             ("DNSBL", CFG_DNSBL, dnsbl_was_present, dnsbl_snap, dnsbl_restore),
+            ("DNSBL feeds", helpers.CFG_DNSBL_FEEDS, feeds_were_present, feeds_snap, feeds_restore),
             ("GeoIP", geoip_root, geoip_was_present, geoip_snap, geoip_restore),
         )
         for label, _node, _was_present, _snap, restore in config_fixtures:
