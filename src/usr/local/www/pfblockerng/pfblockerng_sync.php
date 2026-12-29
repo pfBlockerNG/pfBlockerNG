@@ -187,7 +187,7 @@ if ($_POST) {
 			header('Location: /pfblockerng/pfblockerng_sync.php');
 			exit;
 		}
-		if ($typed_passwords) {
+		if ($input_errors && $typed_passwords) {
 			$targets = implode(', ', array_map(static fn($r_idx): string => 'Target #' . ($r_idx + 1), array_keys($typed_passwords)));
 			$input_errors[] = sprintf(gettext('Type the password again for %s. This page never shows a password.'), $targets);
 		}
