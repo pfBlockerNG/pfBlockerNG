@@ -39,7 +39,7 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		if (!preg_match(
 			'/(foreach \(array\(\s*\x27pfb_noaaaa_list\x27\s*=>\s*\x27domain\x27.*?\)'
 			. ' as \$custom_type => \$custom_format\) \{.*?\})'
-			. '\s*if \(pfb_dnsbl_regex_validation_required_page\(/s',
+			. '\s*\$pfb_posted_policy = /s',
 			$src,
 			$m
 		)) {
@@ -71,42 +71,28 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		return $input_errors;
 	}
 
-	public function testWhitelistWildcardRowAccepted(): void
+	public function testNoAaaaWildcardRowAccepted(): void
 	{
-		$this->assertSame([], $this->validateRow('whitelist', '.example.com'));
+		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', '.example.com'));
 	}
 
-	public function testWhitelistPlainRowAccepted(): void
+	public function testNoAaaaPlainRowAccepted(): void
 	{
-		$this->assertSame([], $this->validateRow('whitelist', 'example.com'));
+		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', 'example.com'));
 	}
 
-	public function testWhitelistTrailingDotRowStillAccepted(): void
+	public function testNoAaaaTrailingDotRowStillAccepted(): void
 	{
 		// The trailing-dot (FQDN root) tolerance predates this change.
-		$this->assertSame([], $this->validateRow('whitelist', 'example.com.'));
-	}
-
-	public function testWhitelistDoubleDotRowRejected(): void
-	{
-		$this->assertSame(
-			['Customlist whitelist: Invalid Domain name entry: [ ..example.com ]'],
-			$this->validateRow('whitelist', '..example.com')
-		);
+		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', 'example.com.'));
 	}
 
 	public function testNoAaaaDoubleDotRowRejected(): void
 	{
-		// The No-AAAA list shares the 'domain' arm and the same wildcard form.
 		$this->assertSame(
 			['Customlist pfb_noaaaa_list: Invalid Domain name entry: [ ..example.com ]'],
 			$this->validateRow('pfb_noaaaa_list', '..example.com')
 		);
-	}
-
-	public function testNoAaaaWildcardRowAccepted(): void
-	{
-		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', '.example.com'));
 	}
 
 	public function testACidrIsNoDomain(): void

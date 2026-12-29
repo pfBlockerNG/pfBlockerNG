@@ -39,7 +39,6 @@ final class CfgGatewayTest extends TestCase
 
 	private const ISSUE_3137_TOGGLES = [
 		'dnsbl/top1m_enable' => 'top1m_enable',
-		'dnsbl/pfb_regex'    => 'pfb_regex',
 		'dnsbl/pfb_cname'    => 'pfb_cname',
 		'dnsbl/tld_allow'    => 'tld_allow',
 		'dnsbl/pfb_noaaaa'   => 'pfb_noaaaa',
@@ -840,8 +839,7 @@ final class CfgGatewayTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// issue #1931 — ip/suppression (IP page "Enable Suppression" toggle;
-	// path-addressed so it no longer collides with dnsbl/whitelist)
+	// issue #1931 — ip/suppression (IP page "Enable Suppression" toggle)
 	// -----------------------------------------------------------------------
 
 	/**
@@ -892,32 +890,6 @@ final class CfgGatewayTest extends TestCase
 			"writeSystem('ip/suppression') must store at the ipsettings path");
 		$this->assertNull(config_get_path($dnsbl_path),
 			'dnsbl/whitelist must stay untouched by an ip/suppression write');
-	}
-
-	/**
-	 * 'ip/suppression' and 'dnsbl/whitelist' used to share the same bare key name
-	 * ('suppression', pre-#1921 rename) despite resolving to different config.xml
-	 * sections -- the #1931 path-addressing fix for that pre-step-A collision. The
-	 * #1921 rename removes the shared spelling entirely; this test now just pins
-	 * that the two keys stay independently registered and readable, each at its
-	 * own default, at their own distinct paths.
-	 *
-	 * Scenario:
-	 *   When PFB_SECTIONS resolves each alias's section path.
-	 *   Then the two full paths differ, and writing one leaves the other's
-	 *     value untouched.
-	 */
-	public function testIpSuppressionAndDnsblSuppressionResolveToDifferentPaths(): void
-	{
-		$ip_path    = PFB_SECTIONS['ip'] . '/suppression';
-		$dnsbl_path = PFB_SECTIONS['dnsbl'] . '/whitelist';
-
-		$this->assertNotSame($ip_path, $dnsbl_path,
-			"'ip/suppression' and 'dnsbl/whitelist' must resolve to different config.xml paths");
-
-		PfbConfig::writeSystem('ip/suppression', 'on');
-		$this->assertSame(PfbToggle::On, PfbConfig::read('ip/suppression'));
-		$this->assertSame('', PfbConfig::read('dnsbl/whitelist'), 'dnsbl/whitelist stays at its own default');
 	}
 
 	// -----------------------------------------------------------------------
@@ -1278,8 +1250,7 @@ final class CfgGatewayTest extends TestCase
 	 *   - pfblockerngipsettings sub-keys (all section-level, handled together):
 	 *     maxmind_key, etc. Issue
 	 *     #1931 registers 'suppression' too, as path-addressed 'ip/suppression' --
-	 *     distinct storage from the already-registered 'dnsbl/whitelist' (pre-#1921
-	 *     rename: dnsbl alias, bare key suppression, despite the shared bare name).
+	 *     distinct storage from the 'suppression' of the DNSBL section (issue #6162).
 	 *     It is NOT on this out-of-scope list; only their still-foreign
 	 *     ipsettings siblings are.
 	 *   - pfblockerngreputation sub-keys: et_header
@@ -1464,8 +1435,6 @@ final class CfgGatewayTest extends TestCase
 			// issue #2371: feed-at-suffix PSL policy fields
 			'pfb_psl_feed_private_policy',
 			'pfb_psl_feed_icann_policy',
-			'pfb_regex',
-			'pfb_regex_list',
 			'pfb_regex_cap',
 			'pfb_cname',
 			'tld_allow',
@@ -1479,9 +1448,7 @@ final class CfgGatewayTest extends TestCase
 			'pfb_noaaaa_list',
 			'pfb_gp',
 			'pfb_gp_bypass_list',
-			'tld_wildcard_blacklist',
 			'tld_wildcard_exclusion',
-			'whitelist',
 			'action',
 			'pfb_control',
 			'pfb_control_legacy',
@@ -3054,8 +3021,8 @@ final class CfgGatewayTest extends TestCase
 		$alias_of_section = array_flip(PFB_SECTIONS);
 		$registry         = pfb_cfg_registry();
 		// issue #4272: pfb_dnsbl_lenient was renamed to dnsbl/pfb_dnsbl_parse_mode (registry old_name). #3977 retired pfb_cache_flush
-		// and pfb_reuse.
-		$retired = ['pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse'];
+		// and pfb_reuse, #6162 the lists that are Custom Sources now.
+		$retired = ['whitelist', 'pfb_regex', 'pfb_regex_list', 'tld_wildcard_blacklist', 'pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse'];
 		foreach ($retired as $bare) {
 			$this->assertArrayHasKey($bare, $fixture, "historical fixture must retain retired key '{$bare}'");
 		}

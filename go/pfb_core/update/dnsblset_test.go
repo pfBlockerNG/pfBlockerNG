@@ -60,7 +60,7 @@ func staged(t *testing.T, s DNSBLSet, name string, domains ...string) {
 
 func dnsblPolicy(extra map[string]any) map[string]any {
 	p := map[string]any{"enabled": true, "logging": "disabled_log", "groups": []any{},
-		"whitelist": []any{}, "top1m": false, "tldBlacklist": []any{}, "tldExclusions": []any{}, "safeSearch": false,
+		"top1m": false, "tldExclusions": []any{}, "safeSearch": false,
 		"safeSearchYoutube": "Disable", "safeSearchDoh": false, "safeSearchDohList": []any{}, "dnsblIpAction": "Disabled"}
 	maps.Copy(p, extra)
 	return p
@@ -202,8 +202,8 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 	}
 }
 
-// WHEN DNSBL is configured THEN the manifest's config, whitelist and TLD rows come from the settings: the built-in log flag is
-// the global mechanism's, the TLD lists ride only while dns.tldWildcard is on, and the unlock set is empty (a full build
+// WHEN DNSBL is configured THEN the manifest's config and TLD Exclusion rows come from the settings: the built-in log flag is
+// the global mechanism's, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
 // clears it, as today's writer does).
 func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 	t.Parallel()
@@ -215,8 +215,6 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 		t.Run(c.logging, func(t *testing.T) {
 			s := dnsblTree(t)
 			settings := dnsblSettings([]any{}, dnsblPolicy(map[string]any{"logging": c.logging,
-				"whitelist":     []any{map[string]any{"domain": ".w.example"}, map[string]any{"domain": "v.example"}},
-				"tldBlacklist":  []any{map[string]any{"tld": "zip"}},
 				"tldExclusions": []any{map[string]any{"domain": "ok.zip"}}}))
 			settings["dns"]["tldWildcard"] = c.wildcard
 			if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
@@ -224,12 +222,10 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 			}
 			m := manifest(t, s.Store)
 			want := map[string][]map[string]any{
-				"config":    {{"builtinLogFlag": c.flag, "top1mEnabled": false}},
-				"whitelist": {{"domain": ".w.example"}, {"domain": "v.example"}},
-				"member":    {{"resource": dnsbl.PSLID}},
+				"config": {{"builtinLogFlag": c.flag, "top1mEnabled": false}},
+				"member": {{"resource": dnsbl.PSLID}},
 			}
 			if c.wildcard {
-				want["tld_blacklist"] = []map[string]any{{"tld": "zip"}}
 				want["tld_exclusion"] = []map[string]any{{"domain": "ok.zip"}}
 			}
 			for _, r := range m["member"] {

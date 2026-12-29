@@ -105,9 +105,7 @@ type e2eExpect struct {
 	Sets      map[string][]string
 	DNSBL     *struct {
 		Config struct {
-			TLDWildcardBlacklist []string `json:"tld_wildcard_blacklist"`
 			TLDWildcardExclusion []string `json:"tld_wildcard_exclusion"`
-			UserWhitelist        []string `json:"user_whitelist"`
 			Top1mEnabled         bool     `json:"top1m_enabled"`
 			BuiltinLogFlag       string   `json:"builtin_log_flag"`
 		}
@@ -388,8 +386,6 @@ type e2eFeed struct {
 type e2eDNSBLData struct {
 	BuiltinLogFlag string
 	Top1mEnabled   bool
-	Whitelist      []string
-	TLDBlacklist   []string
 	TLDExclusion   []string
 	Feeds          []e2eFeed
 }
@@ -404,11 +400,11 @@ func e2eDNSBL(t *testing.T, store *resources.Store) *e2eDNSBLData {
 	if !slices.Contains(ids, dnsbl.ManifestID) {
 		return nil
 	}
-	out := &e2eDNSBLData{Whitelist: []string{}, TLDBlacklist: []string{}, TLDExclusion: []string{}, Feeds: []e2eFeed{}}
+	out := &e2eDNSBLData{TLDExclusion: []string{}, Feeds: []e2eFeed{}}
 	type row struct {
-		Kind, Domain, TLD, BuiltinLogFlag, Feed, Group, LogFlag, Provenance, Mode, Resource string
-		Top1mEnabled                                                                        bool
-		Position                                                                            int
+		Kind, Domain, BuiltinLogFlag, Feed, Group, LogFlag, Provenance, Mode, Resource string
+		Top1mEnabled                                                                   bool
+		Position                                                                       int
 	}
 	var feeds []row
 	for _, line := range body(t, store, dnsbl.ManifestID) {
@@ -419,10 +415,6 @@ func e2eDNSBL(t *testing.T, store *resources.Store) *e2eDNSBLData {
 		switch r.Kind {
 		case "config":
 			out.BuiltinLogFlag, out.Top1mEnabled = r.BuiltinLogFlag, r.Top1mEnabled
-		case "whitelist":
-			out.Whitelist = append(out.Whitelist, r.Domain)
-		case "tld_blacklist":
-			out.TLDBlacklist = append(out.TLDBlacklist, r.TLD)
 		case "tld_exclusion":
 			out.TLDExclusion = append(out.TLDExclusion, r.Domain)
 		case "feed":
@@ -433,7 +425,7 @@ func e2eDNSBL(t *testing.T, store *resources.Store) *e2eDNSBLData {
 	for _, r := range feeds {
 		out.Feeds = append(out.Feeds, e2eFeed{r.Feed, r.Group, r.LogFlag, r.Provenance, r.Mode, sortedSet(body(t, store, r.Resource))})
 	}
-	out.Whitelist, out.TLDBlacklist, out.TLDExclusion = sortedSet(out.Whitelist), sortedSet(out.TLDBlacklist), sortedSet(out.TLDExclusion)
+	out.TLDExclusion = sortedSet(out.TLDExclusion)
 	return out
 }
 
@@ -444,8 +436,8 @@ func e2eWantDNSBL(want e2eExpect) *e2eDNSBLData {
 		return nil
 	}
 	c := want.DNSBL.Config
-	out := &e2eDNSBLData{BuiltinLogFlag: c.BuiltinLogFlag, Top1mEnabled: c.Top1mEnabled, Whitelist: sortedSet(c.UserWhitelist),
-		TLDBlacklist: sortedSet(c.TLDWildcardBlacklist), TLDExclusion: sortedSet(c.TLDWildcardExclusion), Feeds: []e2eFeed{}}
+	out := &e2eDNSBLData{BuiltinLogFlag: c.BuiltinLogFlag, Top1mEnabled: c.Top1mEnabled,
+		TLDExclusion: sortedSet(c.TLDWildcardExclusion), Feeds: []e2eFeed{}}
 	text := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 	for _, f := range want.DNSBL.Feeds {
 		mode := text(f, "mode")

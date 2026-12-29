@@ -70,7 +70,7 @@ final class DnsblEvalOrderHelpTest extends TestCase
 			'Feed lists, wildcard/zone',
 			'TLD Allow',
 			'IDN Blocking',
-			'Regex Blocking',
+			'Regular expressions',
 		];
 		$last = -1;
 		foreach ($stages as $stage) {

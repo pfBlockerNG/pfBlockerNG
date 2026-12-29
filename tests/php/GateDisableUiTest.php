@@ -44,7 +44,6 @@ final class GateDisableUiTest extends TestCase
 			$this->assertStringNotContainsString("hideInput('{$id}'", $dnsbl, "{$id} must not hide");
 		}
 		foreach ([
-			'pfb_regex_cap',
 			'pfb_idn_block_malicious',
 			'pfb_idn_escalate_suspicious',
 		] as $id) {
@@ -70,9 +69,7 @@ final class GateDisableUiTest extends TestCase
 		$dnsbl = self::dnsbl();
 		foreach ([
 			'TLD_Exclusion',
-			'TLD_BW_list',
 			'tld_allow_pickers',
-			'Python_regex_list',
 			'Python_noaaaa_list',
 			'advinboundsettings',
 			'advoutboundsettings',

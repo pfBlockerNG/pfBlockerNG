@@ -189,18 +189,18 @@ func TestTheGenerationIsReportedOnlyOnceTheDNSBLSettingsOfItsNoticeAreServed(t *
 
 // Scenario (#4842): given settings the decider refuses, when their notice also moves the listener, then pfB-DNS serves on the new one,
 // but GetDNSStatus does not report the generation applied, until a later notice brings settings the decider takes. The schema here
-// lets through a regex with a line break, which the production schema refuses.
+// lets through a TLD with a line break, which the production schema refuses.
 func TestTheGenerationOfSettingsTheDeciderRefusesIsNotReported(t *testing.T) {
 	schema := settings.Production()
 	for _, p := range schema.Projections {
 		for _, f := range p.Fields {
-			if p.ID == "policy/dnsbl" && f.Name == "regexList" {
+			if p.ID == "policy/dnsbl" && f.Name == "tldAllowGtld" {
 				f.Items[0].Pattern = ""
 			}
 		}
 	}
 	r := newGenerationRig(t, schema)
-	refused, read := r.noticed(map[string]map[string]json.RawMessage{"policy/dnsbl": {"regexList": json.RawMessage(`[{"pattern": "a\nb"}]`)}})
+	refused, read := r.noticed(map[string]map[string]json.RawMessage{"policy/dnsbl": {"tldAllow": json.RawMessage(`true`), "tldAllowGtld": json.RawMessage(`[{"tld": "a\nb"}]`)}})
 	<-read.reached
 	port := freeport.Get(t)
 	storeOwnPlatform(t, r.state, port, fakeResolver(t))
@@ -215,7 +215,7 @@ func TestTheGenerationOfSettingsTheDeciderRefusesIsNotReported(t *testing.T) {
 		t.Errorf("generation %d is reported applied, though the decider refused the settings of generation %d", got, refused)
 	}
 
-	taken, read := r.noticed(map[string]map[string]json.RawMessage{"policy/dnsbl": {"regexList": json.RawMessage(`[]`)}})
+	taken, read := r.noticed(map[string]map[string]json.RawMessage{"policy/dnsbl": {"tldAllow": json.RawMessage(`false`), "tldAllowGtld": json.RawMessage(`[]`)}})
 	close(read.proceed)
 	waitFor(t, func() bool { return r.status().Generation >= taken })
 }

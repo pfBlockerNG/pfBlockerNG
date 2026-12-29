@@ -28,7 +28,7 @@ func clientSettings(t *testing.T, policies string, more ...string) map[string]ma
 	doc := `{"feeds/dnsbl":{"groups":[` + group("Ads", "unbound") + `,` + group("Games", "unbound") + `,` + group("Off", "Disabled") + `]},
 		"schedule":{"categoryUpdates":true,"categoryProviders":[{"id":"ut1","title":"UT1","selected":true,"categories":"adult"}]},
 		"dns":{"tldWildcard":true,"cnameValidation":true,"idnMode":"on","noAaaa":true,"noAaaaList":[{"domain":"base.example"}],"pslAllowPrivate":true},
-		"policy/dnsbl":{"enabled":true,"regex":true,"regexList":[{"pattern":"^base"}],"whitelist":[{"domain":"base.example"}]},
+		"policy/dnsbl":{"enabled":true},
 		"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.0/24"}]}],"policies":[` + policies + `]` + strings.Join(more, "") + `}}`
 	var earlier map[string]map[string]any
 	if err := json.Unmarshal([]byte(doc), &earlier); err != nil {
@@ -68,7 +68,7 @@ const kidsPolicy = `{"id":"p.kids","name":"Kids","enabled":true,"userGroups":[{"
 
 // publishedFeeds is a set the Update published for the groups of clientSettings.
 func publishedFeeds() dnsbl.Set {
-	return dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(testPSL), TLDWildcard: true, TLDExclusions: []string{"base.example"}, Whitelist: []string{"base.example"}, Feeds: []dnsbl.Feed{
+	return dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(testPSL), TLDWildcard: true, TLDExclusions: []string{"base.example"}, Feeds: []dnsbl.Feed{
 		{Name: "UT1_adult", Group: "DNSBL_UT1", LogFlag: "1", Rows: []string{"adult.example"}},
 		{Name: "Ads_feed", Group: "DNSBL_Ads", LogFlag: "1", Rows: []string{"ads.example"}},
 		{Name: "Games_feed", Group: "DNSBL_Games", LogFlag: "2", Rows: []string{"games.example"}},
@@ -116,7 +116,7 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 		{"TOP1M", l.Set.Top1m, []string{"first.com", "second.com"}}, {"TOP1M on", l.Set.Top1mEnabled, true},
 		{"permit", l.Set.Whitelist, []string{"ok.example"}}, {"deny", l.Deny, []string{".bad.example"}}, {"permit regex", l.PermitRegex, []string{"^cdn"}},
 		{"logging", l.Set.BuiltinLogFlag, mechanismFlag("nxdomain_log")}, {"exclusions, as Baseline's", l.Set.TLDExclusions, []string{"base.example"}}, {"Wildcard Blocking, as Baseline's", l.Set.TLDWildcard, true}, {"off", l.Off, decider.Features(0)},
-		{"TLD blacklist", len(l.Set.TLDBlacklist), 0}, {"the PSL", string(l.Set.PSL), testPSL},
+		{"the PSL", string(l.Set.PSL), testPSL},
 		{"regex", l.Policy["regex"], true}, {"regex list", settingItems(l.Policy["regexList"], "pattern"), []string{"^ads"}},
 		{"TLD Allow", l.Policy["tldAllow"], true}, {"TLDs", settingItems(l.Policy["tldAllowGtld"], "tld"), []string{"com"}},
 		{"TLD Wildcard", l.DNS["tldWildcard"], true}, {"IDN", l.DNS["idnMode"], "off"}, {"CNAME", l.DNS["cnameValidation"], false},
@@ -225,7 +225,7 @@ func TestTheDNSBLBuildWritesThePolicies(t *testing.T) {
 	}
 }
 
-// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: Baseline's Regex List, the
+// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: the
 // policies' own, and those of the feeds, each once however many policies have it. pfB-DNS still serves the previous snapshot then,
 // so it cannot be asked. A snapshot without any says 0; one that is not written leaves the previous one served, so there is no count.
 func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
@@ -233,14 +233,13 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 	two := kidsPolicy + `,` + strings.NewReplacer("p.kids", "p.two", "Kids", "Two").Replace(kidsPolicy)
 	for name, c := range map[string]struct {
 		policies, more, folder string
-		off                    bool // Baseline's Regex List
 		feed                   []string
 		want                   any
 	}{
-		"a group only a policy uses":            {policies: kidsPolicy, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 4.0},
-		"a group Baseline and two policies use": {policies: two, want: 4.0},
-		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 4.0},
-		"none":                                  {off: true, feed: []string{}, want: 0.0},
+		"a group only a policy uses":            {policies: kidsPolicy, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 3.0},
+		"a group Baseline and two policies use": {policies: two, want: 3.0},
+		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 3.0},
+		"none":                                  {feed: []string{}, want: 0.0},
 		"a snapshot not written":                {policies: kidsPolicy, folder: "no such folder"},
 	} {
 		s := dnsblTree(t)
@@ -250,7 +249,6 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 		}
 		stagedRegex(t, s, feedID("dnsbl", "Games_feed"), c.feed)
 		in := clientSettings(t, c.policies, c.more)
-		in["policy/dnsbl"]["regex"] = !c.off
 		out, err := s.Build(t.Context(), DNSBLInput{Settings: in})
 		if err != nil {
 			t.Fatal(err)

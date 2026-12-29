@@ -43,8 +43,6 @@ trait SyncPrereqSeedTrait
 		config_set_path("{$dnsbl}/pfb_dnsport_ssl", '8443');
 		config_set_path("{$dnsbl}/top1m_enable",    '');
 		config_set_path("{$dnsbl}/pfb_py_reply",    '');
-		config_set_path("{$dnsbl}/pfb_regex",       '');
-		config_set_path("{$dnsbl}/pfb_regex_list",  '');
 		config_set_path("{$dnsbl}/pfb_cname",       '');
 		config_set_path("{$dnsbl}/tld_allow",       '');
 		config_set_path("{$dnsbl}/pfb_py_nolog",    '');

@@ -101,7 +101,7 @@ func Production() Schema {
 	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), sharedFeeds("ipv4"), sharedFeeds("ipv6"), sharedFeeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
 }
 
-// checkChange is the schema's check of a change: the typed text of Custom Sources, the Regex Lists, and the Group Policies against the other
+// checkChange is the schema's check of a change: the typed text of Custom Sources, the regular expressions, and the Group Policies against the other
 // projections.
 func checkChange(before, after map[string]map[string]any) []FieldError {
 	return slices.Concat(checkTypedText(before, after), checkRegexes(before, after), checkGroupReferences(before, after)) // in schema order
@@ -162,7 +162,7 @@ func checkNoAaaaDomains(list []any) []FieldError {
 }
 
 // admitNoAaaaDomain holds a noAAAA entry a write adds to what the DNSBL page saves (pfb_filter's domain rule once its trailing dots
-// are off, as the whitelist's checkWhitelistDomain), so that a later page save does not refuse the stored line.
+// are off, as checkWhitelistDomain), so that a later page save does not refuse the stored line.
 func admitNoAaaaDomain(item map[string]any) []FieldError {
 	d := strings.TrimRight(item["domain"].(string), ".")
 	if !pattern(`^[a-z0-9_.-]{1,254}$`).MatchString(d) || checkWhitelistDomain(map[string]any{"domain": d}) != nil {

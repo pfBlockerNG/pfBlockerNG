@@ -184,7 +184,7 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 	if (!is_string($lang) || !in_array($lang, ['regex', 'sh', 'py'], TRUE)) {
 		return $reply(400, ['error' => 'lang must be one of regex, sh, py']);
 	}
-	$privilege = $lang === 'regex' ? 'pfblockerng/pfblockerng_dnsbl.php' : 'diag_command.php';
+	$privilege = $lang === 'regex' ? 'pfblockerng/pfblockerng_feed_edit.php' : 'diag_command.php';
 	if (!$allowed($privilege)) {
 		return $reply(403, ['error' => 'insufficient privilege']);
 	}
@@ -3436,8 +3436,6 @@ function pfb_global() {
 	$pfb['dnsbl_idn']	= PfbConfig::read('dnsbl/pfb_idn');				// DNSBL Resolver python IDN mode (PfbIdnMode enum)
 	$pfb['dnsbl_idn_block_malicious']	= PfbConfig::read('dnsbl/pfb_idn_block_malicious');		// Confusable: block malicious homoglyphs (default 'on')
 	$pfb['dnsbl_idn_escalate_suspicious']	= PfbConfig::read('dnsbl/pfb_idn_escalate_suspicious');	// Confusable: escalate suspicious mixed-script to block (opt-in)
-	$pfb['dnsbl_regex']	= PfbConfig::read('dnsbl/pfb_regex');			// DNSBL Resolver python regex
-	$pfb['dnsbl_regex_list']= PfbConfig::read('dnsbl/pfb_regex_list');	// DNSBL Resolver python regex list
 	$pfb['dnsbl_regex_cap']	= PfbConfig::read('dnsbl/pfb_regex_cap');			// DNSBL Resolver Python opt-in regex length cap
 	$pfb['dnsbl_cname']	= PfbConfig::read('dnsbl/pfb_cname');			// DNSBL Resolver python CNAME Validation
 	$pfb['dnsbl_tld_allow']	= PfbConfig::read('dnsbl/tld_allow');			// DNSBL Resolver TLD Allow option
@@ -5181,9 +5179,8 @@ function pfb_core_policy_ip_fields(): array {
 
 /**
  * Core's `policy/dnsbl` fields in the protocol's order (pfb_core_policy_ip_fields() describes the table): the DNSBL settings page, its
- * SafeSearch and Regex lists, and the logging policy the Outpost derives from them and from the groups. A text area is read as its
- * consumer read it: the whitelist lower-cased, IDN punycoded, a domain the filter accepts, the TLD lists as
- * pfb_text_area_decode(TRUE, FALSE, TRUE) gives them, the Regex list as pfB-DNS does (pfb_core_regex_lines()).
+ * SafeSearch lists, and the logging policy the Outpost derives from them and from the groups. The TLD Exclusion List is read as
+ * pfb_text_area_decode(TRUE, FALSE, TRUE) gives it.
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -5192,27 +5189,21 @@ function pfb_core_policy_dnsbl_fields(): array {
 		$read = trim(pfb_text_area_decode(base64_encode($line), TRUE, FALSE, TRUE)[0] ?? '');
 		return $read === '' ? NULL : $read;
 	};
-	$lower = static fn(string $field, callable $also): array => [$field, static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z}A-Z]+$/Du', $v) === 1 && $also($v), $entry];
 	$word = static fn(string $v): bool => preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1;
 	$tld = static fn(bool $trim): array => ['tld', static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z},]+$/Du', $v) === 1, $trim];
 	$mechanisms = array_fill_keys(PFB_DNSBL_CONCRETE_MECHANISMS, '');
 	$group = ['name' => ['', 'string', $word], 'logging' => ['', 'enum', $mechanisms], 'primary' => ['', 'toggle', NULL], 'top1mFilter' => ['', 'toggle', NULL]];
 	return [
 		'enabled'           => ['dnsbl/pfb_dnsbl', 'toggle', NULL],
-		'whitelist'         => ['dnsbl/whitelist', 'text', $lower('domain', static fn(string $v): bool => !empty(pfb_filter($v, PFB_FILTER_DOMAIN, 'pfb_core_settings')))],
 		'top1m'             => ['dnsbl/top1m_enable', 'toggle', NULL],
 		'top1mCount'        => ['dnsbl/top1m_count', 'range', [1, 1000000, 1000]],
 		'top1mInclusions'   => ['dnsbl/top1m_inclusion', 'csv', ['tld', static fn(string $v): bool => preg_match('/^[A-Za-z0-9_-]+$/D', $v) === 1]],
-		'tldBlacklist'      => ['dnsbl/tld_wildcard_blacklist', 'text', $lower('tld', static fn(string $v): bool => TRUE)],
-		'tldExclusions'     => ['dnsbl/tld_wildcard_exclusion', 'text', $lower('domain', static fn(string $v): bool => TRUE)],
+		'tldExclusions'     => ['dnsbl/tld_wildcard_exclusion', 'text', ['domain', static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z}A-Z]+$/Du', $v) === 1, $entry]],
 		'tldAllow'          => ['dnsbl/tld_allow', 'toggle', NULL],
 		'tldAllowGtld'      => ['dnsbl/tld_allow_gtld', 'list', $tld(FALSE)],
 		'tldAllowCctld'     => ['dnsbl/tld_allow_cctld', 'list', $tld(FALSE)],
 		'tldAllowItld'      => ['dnsbl/tld_allow_itld', 'list', $tld(FALSE)],
 		'tldAllowBgtld'     => ['dnsbl/tld_allow_bgtld', 'list', $tld(FALSE)],
-		'regex'             => ['dnsbl/pfb_regex', 'toggle', NULL],
-		'regexList'         => ['dnsbl/pfb_regex_list', 'text', ['pattern', static fn(string $v): bool => preg_match('/\p{C}/u', $v) === 0 && pfb_core_regex_entry($v) === $v,
-			'pfb_core_regex_entry', 'pfb_core_regex_lines']],
 		'safeSearch'        => ['ss/safesearch_enable', 'enable', NULL],
 		'safeSearchYoutube' => ['ss/safesearch_youtube', 'enum', ['Disable' => 'Disable', 'Moderate' => 'Moderate', 'Strict' => 'Strict']],
 		'safeSearchDoh'     => ['ss/safesearch_doh', 'enable', NULL],
@@ -16523,17 +16514,13 @@ function pfb_dnsbl_blacklist_frequency(array $blconfig): string {
  */
 function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $default_tlds): array {
 	$on_off = static fn(string $key): string => pfb_filter($post[$key] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-	$text   = static fn(string $key): string => is_string($post[$key] ?? NULL) ? $post[$key] : '';	// an array-valued field is no text
 	$csv    = static fn(string $key): string => implode(',', (array) ($post[$key] ?? array()));
 	return array(
 		'global_log'		=> $post['global_log'] ?? '',
 		'global_log_mode'	=> $post['global_log_mode'] ?? '',
-		'pfb_regex'		=> $on_off('pfb_regex'),
-		'pfb_regex_list'	=> base64_encode($text('pfb_regex_list')),
 		'pfb_idn'		=> pfb_cfg_idn_mode_write(pfb_filter($post['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl')),
 		'tld_allow'		=> $on_off('tld_allow'),
 		'tld_wildcard'		=> $on_off('tld_wildcard'),
-		'tld_wildcard_blacklist'	=> base64_encode($text('tld_wildcard_blacklist')),
 		'tld_allow_gtld'	=> empty($post['tld_allow_gtld']) ? implode(',', $default_tlds) : "arpa,{$local_tld}," . $csv('tld_allow_gtld'),
 		'tld_allow_cctld'	=> $csv('tld_allow_cctld'),
 		'tld_allow_itld'	=> $csv('tld_allow_itld'),

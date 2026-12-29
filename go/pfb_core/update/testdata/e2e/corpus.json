@@ -114,9 +114,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -377,8 +375,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -388,12 +384,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -471,9 +465,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -729,8 +721,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -740,12 +730,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -820,9 +808,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -1083,8 +1069,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -1094,12 +1078,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -1407,8 +1389,6 @@
         "enabled": false,
         "groups": [],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -1418,12 +1398,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -1540,9 +1518,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -1775,8 +1751,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -1786,12 +1760,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -1849,9 +1821,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -2084,8 +2054,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -2095,12 +2063,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -2224,9 +2190,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -2459,8 +2423,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -2470,12 +2432,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -2534,9 +2494,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -2769,8 +2727,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -2780,12 +2736,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -3078,8 +3032,6 @@
         "enabled": false,
         "groups": [],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -3089,12 +3041,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -3335,8 +3285,6 @@
         "enabled": false,
         "groups": [],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -3346,12 +3294,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -3440,9 +3386,7 @@
      },
      "dnsbl": {
       "config": {
-       "tld_wildcard_blacklist": [],
        "tld_wildcard_exclusion": [],
-       "user_whitelist": [],
        "user_unlock": [],
        "top1m_enabled": false,
        "builtin_log_flag": "0"
@@ -3655,8 +3599,6 @@
          }
         ],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -3666,12 +3608,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,
@@ -3984,8 +3924,6 @@
         "enabled": false,
         "groups": [],
         "logging": "disabled_log",
-        "regex": false,
-        "regexList": [],
         "safeSearch": false,
         "safeSearchDoh": false,
         "safeSearchDohList": [],
@@ -3995,12 +3933,10 @@
         "tldAllowCctld": [],
         "tldAllowGtld": [],
         "tldAllowItld": [],
-        "tldBlacklist": [],
         "tldExclusions": [],
         "top1m": false,
         "top1mCount": 1000,
-        "top1mInclusions": [],
-        "whitelist": []
+        "top1mInclusions": []
        },
        "policy/ip": {
         "aggregate": false,

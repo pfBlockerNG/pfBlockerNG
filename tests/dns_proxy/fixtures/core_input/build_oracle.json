@@ -9574,42 +9574,6 @@
     }
    }
   },
-  "3648-fast-tld-blacklist": {
-   "resources": {
-    "dnsbl/feed-PhishFeed": {
-     "metadata": {},
-     "body": [
-      "popular.zip"
-     ]
-    },
-    "dnsbl/manifest": {
-     "metadata": {
-      "entries": 1,
-      "feeds": 1,
-      "groups": [
-       {
-        "name": "DNSBL_Phish",
-        "entries": 1
-       }
-      ]
-     },
-     "body": [
-      "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"PhishFeed\",\"group\":\"DNSBL_Phish\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-PhishFeed\",\"generation\":\"1\",\"digest\":\"3ea0d03893b097b4a7b234de33d746ec\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
-     ]
-    },
-    "dnsbl/top1m": {
-     "metadata": {},
-     "body": [
-      "cdn.shared.example",
-      "popular.example",
-      "popular.zip"
-     ]
-    }
-   }
-  },
   "3648-fast-whitelist-exact": {
    "resources": {
     "dnsbl/feed-AdsFeed": {
@@ -9632,8 +9596,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"AdsFeed\",\"group\":\"DNSBL_Ads\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AdsFeed\",\"generation\":\"1\",\"digest\":\"5c668c955eeea668f1bd27855498fb5a\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}",
-      "{\"kind\":\"whitelist\",\"domain\":\"popular.example\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}"
      ]
     },
     "dnsbl/top1m": {
@@ -9668,8 +9631,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"AdsFeed\",\"group\":\"DNSBL_Ads\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AdsFeed\",\"generation\":\"1\",\"digest\":\"81cfee35d81b762992ce87395646aaaf\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}",
-      "{\"kind\":\"whitelist\",\"domain\":\"popular.example\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}"
      ]
     },
     "dnsbl/top1m": {
@@ -10550,53 +10512,6 @@
     }
    }
   },
-  "3648-numeric-tld-blacklist": {
-   "resources": {
-    "dnsbl/feed-AllowFeed": {
-     "metadata": {},
-     "body": [
-      "@@||unrelated-allow.example^"
-     ]
-    },
-    "dnsbl/feed-PhishFeed": {
-     "metadata": {},
-     "body": [
-      "popular.zip"
-     ]
-    },
-    "dnsbl/manifest": {
-     "metadata": {
-      "entries": 2,
-      "feeds": 2,
-      "groups": [
-       {
-        "name": "DNSBL_Phish",
-        "entries": 1
-       },
-       {
-        "name": "DNSBL_Allow",
-        "entries": 1
-       }
-      ]
-     },
-     "body": [
-      "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"PhishFeed\",\"group\":\"DNSBL_Phish\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-PhishFeed\",\"generation\":\"1\",\"digest\":\"3ea0d03893b097b4a7b234de33d746ec\",\"entries\":1}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"AllowFeed\",\"group\":\"DNSBL_Allow\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AllowFeed\",\"generation\":\"1\",\"digest\":\"03b962841ab8a0da38876468e6c08a30\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
-     ]
-    },
-    "dnsbl/top1m": {
-     "metadata": {},
-     "body": [
-      "cdn.shared.example",
-      "popular.example",
-      "popular.zip"
-     ]
-    }
-   }
-  },
   "3648-numeric-whitelist-exact": {
    "resources": {
     "dnsbl/feed-AdsFeed": {
@@ -10630,8 +10545,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"AdsFeed\",\"group\":\"DNSBL_Ads\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AdsFeed\",\"generation\":\"1\",\"digest\":\"5c668c955eeea668f1bd27855498fb5a\",\"entries\":1}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"AllowFeed\",\"group\":\"DNSBL_Allow\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AllowFeed\",\"generation\":\"1\",\"digest\":\"03b962841ab8a0da38876468e6c08a30\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}",
-      "{\"kind\":\"whitelist\",\"domain\":\"popular.example\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}"
      ]
     },
     "dnsbl/top1m": {
@@ -10677,8 +10591,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"AdsFeed\",\"group\":\"DNSBL_Ads\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AdsFeed\",\"generation\":\"1\",\"digest\":\"81cfee35d81b762992ce87395646aaaf\",\"entries\":1}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"AllowFeed\",\"group\":\"DNSBL_Allow\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AllowFeed\",\"generation\":\"1\",\"digest\":\"03b962841ab8a0da38876468e6c08a30\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}",
-      "{\"kind\":\"whitelist\",\"domain\":\"popular.example\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"844d13d59cba5bdb936f2d4af205e7fe\",\"entries\":3}"
      ]
     },
     "dnsbl/top1m": {
@@ -10764,9 +10677,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Abp\",\"group\":\"G\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Abp\",\"generation\":\"1\",\"digest\":\"a495d271d544607d2c550693f3b0cad2\",\"entries\":6}",
-      "{\"kind\":\"whitelist\",\"domain\":\"keep.example\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"user.example\"}"
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Abp\",\"group\":\"G\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Abp\",\"generation\":\"1\",\"digest\":\"a495d271d544607d2c550693f3b0cad2\",\"entries\":6}"
      ]
     }
    }
@@ -10928,11 +10839,7 @@
       "{\"kind\":\"feed\",\"position\":8,\"feed\":\"custom_list\",\"group\":\"grp_custom\",\"logFlag\":\"1\",\"provenance\":\"user\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-custom_list\",\"generation\":\"1\",\"digest\":\"23b5788a15764cfd62e581e253d339a9\",\"entries\":1}",
       "{\"kind\":\"feed\",\"position\":9,\"feed\":\"abp_feed\",\"group\":\"�\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-abp_feed\",\"generation\":\"1\",\"digest\":\"3782a9bdffd9ae6ebc13f73ebf3deb72\",\"entries\":9}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"a1cb9c187d82f1ad06d7853ccb571b74\",\"entries\":1}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     },
     "dnsbl/top1m": {
@@ -11839,11 +11746,7 @@
       "{\"kind\":\"feed\",\"position\":8,\"feed\":\"custom_list\",\"group\":\"grp_custom\",\"logFlag\":\"1\",\"provenance\":\"user\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-custom_list\",\"generation\":\"1\",\"digest\":\"23b5788a15764cfd62e581e253d339a9\",\"entries\":1}",
       "{\"kind\":\"feed\",\"position\":9,\"feed\":\"abp_feed\",\"group\":\"�\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-abp_feed\",\"generation\":\"1\",\"digest\":\"3782a9bdffd9ae6ebc13f73ebf3deb72\",\"entries\":9}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"a1cb9c187d82f1ad06d7853ccb571b74\",\"entries\":1}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     },
     "dnsbl/top1m": {
@@ -11877,11 +11780,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"plain_hosts\",\"group\":\"grp_plain\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-plain_hosts\",\"generation\":\"1\",\"digest\":\"53e39e2af4dc7cd922328c0db8746097\",\"entries\":2}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     }
    }
@@ -12044,11 +11943,7 @@
       "{\"kind\":\"feed\",\"position\":9,\"feed\":\"abp_feed\",\"group\":\"�\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-abp_feed\",\"generation\":\"1\",\"digest\":\"3782a9bdffd9ae6ebc13f73ebf3deb72\",\"entries\":9}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/psl\",\"generation\":\"1\",\"digest\":\"21273db684b7beb9f47569356a977b26\",\"entries\":1}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"a1cb9c187d82f1ad06d7853ccb571b74\",\"entries\":1}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     },
     "dnsbl/psl": {
@@ -12102,11 +11997,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"plain_hosts\",\"group\":\"\",\"logFlag\":\"\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-plain_hosts\",\"generation\":\"1\",\"digest\":\"53e39e2af4dc7cd922328c0db8746097\",\"entries\":2}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     }
    }
@@ -12134,8 +12025,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"user_whitelist\",\"group\":\"DNSBL\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-user_whitelist\",\"generation\":\"1\",\"digest\":\"f73aff884b083196ad8570adc4c75702\",\"entries\":2}",
-      "{\"kind\":\"unlock\",\"domain\":\"also-bad\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"bad domain!\"}"
+      "{\"kind\":\"unlock\",\"domain\":\"also-bad\"}"
      ]
     }
    }
@@ -12313,11 +12203,7 @@
       "{\"kind\":\"feed\",\"position\":4,\"feed\":\"ExtraFeed\",\"group\":\"Extra\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-ExtraFeed\",\"generation\":\"1\",\"digest\":\"819c27397ae2e031408dc5ca7586a096\",\"entries\":2}",
       "{\"kind\":\"feed\",\"position\":5,\"feed\":\"NoLogFeed\",\"group\":\"NoLog\",\"logFlag\":\"2\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-NoLogFeed\",\"generation\":\"1\",\"digest\":\"111d11f427d0b32cea179e826dca17d2\",\"entries\":1}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/psl\",\"generation\":\"1\",\"digest\":\"d72a733e8e50e58a66576cbbc128f2e1\",\"entries\":4}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     },
     "dnsbl/psl": {
@@ -12433,11 +12319,7 @@
       "{\"kind\":\"feed\",\"position\":5,\"feed\":\"NoLogFeed\",\"group\":\"NoLog\",\"logFlag\":\"2\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-NoLogFeed\",\"generation\":\"1\",\"digest\":\"111d11f427d0b32cea179e826dca17d2\",\"entries\":1}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/psl\",\"generation\":\"1\",\"digest\":\"d72a733e8e50e58a66576cbbc128f2e1\",\"entries\":4}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"a1cb9c187d82f1ad06d7853ccb571b74\",\"entries\":1}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
-      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wildwhite.org\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"phishing.net\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.adblock.com\"}"
+      "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
     },
     "dnsbl/psl": {
@@ -12857,8 +12739,7 @@
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"CustomList\",\"group\":\"CustomListGroup\",\"logFlag\":\"1\",\"provenance\":\"user\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-CustomList\",\"generation\":\"1\",\"digest\":\"7f20fd966518f59ecf04074d71e17f1a\",\"entries\":4}",
       "{\"kind\":\"feed\",\"position\":3,\"feed\":\"CustomNx\",\"group\":\"CustomNxGroup\",\"logFlag\":\"3\",\"provenance\":\"user\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-CustomNx\",\"generation\":\"1\",\"digest\":\"fe83e2a43cee9538eb236e90e5e3bd72\",\"entries\":1}",
       "{\"kind\":\"feed\",\"position\":4,\"feed\":\"Permit\",\"group\":\"PermitGroup\",\"logFlag\":\"0\",\"provenance\":\"feed\",\"mode\":\"permit\",\"top1m\":false,\"resource\":\"dnsbl/feed-Permit\",\"generation\":\"1\",\"digest\":\"837405333f69d9e7ab833af32e5d01e8\",\"entries\":2}",
-      "{\"kind\":\"unlock\",\"domain\":\"custom-block-vs-unlock.example\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"custom-block-vs-whitelist.example\"}"
+      "{\"kind\":\"unlock\",\"domain\":\"custom-block-vs-unlock.example\"}"
      ]
     }
    }
@@ -12888,9 +12769,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Feed\",\"group\":\"Group\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Feed\",\"generation\":\"1\",\"digest\":\"5c485b5eb778666b752670b12f8b502b\",\"entries\":5}",
-      "{\"kind\":\"whitelist\",\"domain\":\".wild-ok.example\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"exact-ok.example\"}"
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Feed\",\"group\":\"Group\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Feed\",\"generation\":\"1\",\"digest\":\"5c485b5eb778666b752670b12f8b502b\",\"entries\":5}"
      ]
     }
    }
@@ -12916,8 +12795,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"VipFeed\",\"group\":\"VipGroup\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-VipFeed\",\"generation\":\"1\",\"digest\":\"d4b61b82743ad322916a3116bec8d262\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\"trusted.example\"}"
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"VipFeed\",\"group\":\"VipGroup\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-VipFeed\",\"generation\":\"1\",\"digest\":\"d4b61b82743ad322916a3116bec8d262\",\"entries\":1}"
      ]
     }
    }
@@ -12954,8 +12832,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"VipFeed\",\"group\":\"VipGroup\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-VipFeed\",\"generation\":\"1\",\"digest\":\"d4b61b82743ad322916a3116bec8d262\",\"entries\":1}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"AbpFeed\",\"group\":\"AbpFeedGroup\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AbpFeed\",\"generation\":\"1\",\"digest\":\"37701e14703cd366719a9ef2fd3aeff1\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\"trusted.example\"}"
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"AbpFeed\",\"group\":\"AbpFeedGroup\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-AbpFeed\",\"generation\":\"1\",\"digest\":\"37701e14703cd366719a9ef2fd3aeff1\",\"entries\":1}"
      ]
     }
    }
@@ -13020,8 +12897,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"VipFeed\",\"group\":\"VipGroup\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-VipFeed\",\"generation\":\"1\",\"digest\":\"2970847708fb510654210e5c48ee2bea\",\"entries\":2}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"Nx3Feed\",\"group\":\"Nx3Group\",\"logFlag\":\"3\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Nx3Feed\",\"generation\":\"1\",\"digest\":\"9130b06f23295b5aebdff4b60141e923\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\"trusted.example\"}"
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"Nx3Feed\",\"group\":\"Nx3Group\",\"logFlag\":\"3\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Nx3Feed\",\"generation\":\"1\",\"digest\":\"9130b06f23295b5aebdff4b60141e923\",\"entries\":1}"
      ]
     }
    }
@@ -14464,36 +14340,6 @@
     }
    }
   },
-  "parity-tld-block-null": {
-   "resources": {
-    "dnsbl/manifest": {
-     "metadata": {
-      "entries": 0,
-      "feeds": 0,
-      "groups": []
-     },
-     "body": [
-      "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\".xyz\"}"
-     ]
-    }
-   }
-  },
-  "parity-tld-block-vip": {
-   "resources": {
-    "dnsbl/manifest": {
-     "metadata": {
-      "entries": 0,
-      "feeds": 0,
-      "groups": []
-     },
-     "body": [
-      "{\"kind\":\"config\",\"builtinLogFlag\":\"1\",\"top1mEnabled\":false}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\".xyz\"}"
-     ]
-    }
-   }
-  },
   "parity-top1m-disabled": {
    "resources": {
     "dnsbl/feed-MarkedFeed": {
@@ -14777,9 +14623,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Plain\",\"group\":\"G1\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Plain\",\"generation\":\"1\",\"digest\":\"fc26ac5a143c4a47491431575ea37bab\",\"entries\":3}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"Permit\",\"group\":\"G2\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"permit\",\"top1m\":false,\"resource\":\"dnsbl/feed-Permit\",\"generation\":\"1\",\"digest\":\"562081dc80b5ee55de3680094fcb88ee\",\"entries\":10}",
-      "{\"kind\":\"feed\",\"position\":3,\"feed\":\"Permit2\",\"group\":\"G3\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Permit2\",\"generation\":\"1\",\"digest\":\"562081dc80b5ee55de3680094fcb88ee\",\"entries\":10}",
-      "{\"kind\":\"whitelist\",\"domain\":\"kept.example\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"mixed.example\"}"
+      "{\"kind\":\"feed\",\"position\":3,\"feed\":\"Permit2\",\"group\":\"G3\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Permit2\",\"generation\":\"1\",\"digest\":\"562081dc80b5ee55de3680094fcb88ee\",\"entries\":10}"
      ]
     }
    },
@@ -14810,8 +14654,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Permit\",\"group\":\"G2\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"permit\",\"top1m\":false,\"resource\":\"dnsbl/feed-Permit\",\"generation\":\"1\",\"digest\":\"1f5c19f195b664d1c14556e1dbc8e697\",\"entries\":2}",
-      "{\"kind\":\"whitelist\",\"domain\":\"userowned.example\"}"
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"Permit\",\"group\":\"G2\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"permit\",\"top1m\":false,\"resource\":\"dnsbl/feed-Permit\",\"generation\":\"1\",\"digest\":\"1f5c19f195b664d1c14556e1dbc8e697\",\"entries\":2}"
      ]
     }
    }
@@ -15563,7 +15406,7 @@
     }
    }
   },
-  "tld-blacklist-and-exclusion": {
+  "tld-exclusion": {
    "resources": {
     "dnsbl/feed-F": {
      "metadata": {},
@@ -15595,10 +15438,6 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"3\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"F\",\"group\":\"G\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-F\",\"generation\":\"1\",\"digest\":\"3c2bf37ddb051e88d497d6f5942dd52d\",\"entries\":10}",
       "{\"kind\":\"member\",\"resource\":\"dnsbl/psl\",\"generation\":\"1\",\"digest\":\"7387bc8de569c6e252fefd9032b4ec6f\",\"entries\":6}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"\"}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\".\"}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\".xyz.\"}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}",
       "{\"kind\":\"tld_exclusion\",\"domain\":\".co.uk.\"}",
       "{\"kind\":\"tld_exclusion\",\"domain\":\"excluded.com\"}"
      ]
@@ -15705,8 +15544,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}"
      ]
     }
    }
@@ -15741,8 +15579,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}"
      ]
     },
     "dnsbl/top1m": {
@@ -15805,8 +15642,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}"
      ]
     }
    }
@@ -15854,8 +15690,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}"
      ]
     },
     "dnsbl/top1m": {
@@ -15905,8 +15740,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}"
      ]
     }
    }
@@ -15941,8 +15775,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}"
      ]
     },
     "dnsbl/top1m": {
@@ -16005,8 +15838,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}"
      ]
     }
    }
@@ -16054,8 +15886,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}"
      ]
     },
     "dnsbl/top1m": {
@@ -16114,8 +15945,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}"
      ]
     }
    }
@@ -16159,8 +15989,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}"
      ]
     },
     "dnsbl/top1m": {
@@ -16223,8 +16052,7 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"user\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}"
      ]
     }
    }
@@ -16272,8 +16100,7 @@
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"T\",\"group\":\"GT\",\"logFlag\":\"1\",\"provenance\":\"user\",\"mode\":\"deny\",\"top1m\":true,\"resource\":\"dnsbl/feed-T\",\"generation\":\"1\",\"digest\":\"b650611e0ae8ad7335893a6d176d70ac\",\"entries\":9}",
       "{\"kind\":\"feed\",\"position\":2,\"feed\":\"U\",\"group\":\"GU\",\"logFlag\":\"1\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-U\",\"generation\":\"1\",\"digest\":\"a54c36bc174a7e4c4af01c52867096b1\",\"entries\":3}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}",
-      "{\"kind\":\"tld_blacklist\",\"tld\":\"zip\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"59f579d6c3f475914a9553c296320b01\",\"entries\":8}"
      ]
     },
     "dnsbl/top1m": {
@@ -16307,10 +16134,7 @@
       "{\"kind\":\"unlock\",\"domain\":\".y.com\"}",
       "{\"kind\":\"unlock\",\"domain\":\"w.com\"}",
       "{\"kind\":\"unlock\",\"domain\":\"x.com\"}",
-      "{\"kind\":\"unlock\",\"domain\":\"z.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".x.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.z.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"y.com\"}"
+      "{\"kind\":\"unlock\",\"domain\":\"z.com\"}"
      ]
     }
    }
@@ -16328,11 +16152,7 @@
       "{\"kind\":\"unlock\",\"domain\":\"-bad.com\"}",
       "{\"kind\":\"unlock\",\"domain\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com\"}",
       "{\"kind\":\"unlock\",\"domain\":\"also-bad\"}",
-      "{\"kind\":\"unlock\",\"domain\":\"ok2.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"bad domain!\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"ok.com\"}"
+      "{\"kind\":\"unlock\",\"domain\":\"ok2.com\"}"
      ]
     }
    }
@@ -16347,9 +16167,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\".collapex.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"mail.collapex.com\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}"
      ]
     },
     "dnsbl/top1m": {
@@ -16370,9 +16188,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\".collapex.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"collapex.com\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}"
      ]
     },
     "dnsbl/top1m": {
@@ -16393,9 +16209,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\".collapex.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.collapex.com\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}"
      ]
     },
     "dnsbl/top1m": {
@@ -16416,12 +16230,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\".a_b\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".internal\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\".lan\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"lan\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.com\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}"
      ]
     },
     "dnsbl/top1m": {
@@ -16442,9 +16251,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\"collapex.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.collapex.com\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}"
      ]
     },
     "dnsbl/top1m": {
@@ -16465,9 +16272,7 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":true}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}",
-      "{\"kind\":\"whitelist\",\"domain\":\".collapex.com\"}",
-      "{\"kind\":\"whitelist\",\"domain\":\"www.collapex.com\"}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/top1m\",\"generation\":\"1\",\"digest\":\"1c5d218d730157f433088259e1e165e6\",\"entries\":1}"
      ]
     },
     "dnsbl/top1m": {

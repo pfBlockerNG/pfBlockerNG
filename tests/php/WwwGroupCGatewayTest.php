@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
  * ADR-29 Phase 8 — www/ group C gateway routing tests.
  *
  * Covers the pages routed in Phase 8:
- *   - pfblockerng_alerts.php   (pfblockerngglobal: foreign section; whitelist/tld_wildcard_exclusion/global_log: registered)
+ *   - pfblockerng_alerts.php   (pfblockerngglobal: foreign section; tld_wildcard_exclusion/global_log: registered)
  *   - pfblockerng_sync.php     (pfblockerngsync/config/0: foreign section)
  *   - pfblockerng_software.php (pfb_software_check: registered)
  *   - pfblockerng_log.php      (no pfblockerng* config access — no routing work)
@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
  * Test groups:
  *
  * A — LOAD DEFAULT PARITY
- *   Registered keys (pfb_software_check, whitelist, tld_wildcard_exclusion):
+ *   Registered keys (pfb_software_check, tld_wildcard_exclusion):
  *     Assert PfbConfig::read($key) on an absent section returns the correct default
  *     (parity with prior page behaviour before routing).
  *
@@ -117,40 +117,6 @@ final class WwwGroupCGatewayTest extends TestCase
 
 		// Then: read back 'disabled_log'.
 		$this->assertSame('disabled_log', PfbConfig::read('dnsbl/global_log'), 'after write "disabled_log" -> "disabled_log"');
-	}
-
-	/**
-	 * whitelist: absent → '' (registry default; prior page did `config_get_path(...) ?: ''`).
-	 */
-	public function testWhitelistAbsentDefaultIsEmptyString(): void
-	{
-		$path = 'installedpackages/pfblockerngdnsblsettings/config/0/whitelist';
-
-		// Before: key absent.
-		$this->assertNull(config_get_path($path), 'whitelist must be absent before read');
-
-		// When: gateway read.
-		$result = PfbConfig::read('dnsbl/whitelist');
-
-		// Then: '' — parity with prior page coalesce `?: ''`.
-		$this->assertSame('', $result, 'whitelist absent -> "" (parity with prior page fallback)');
-	}
-
-	/**
-	 * whitelist round-trip: write a base64 blob, read it back byte-identically.
-	 */
-	public function testWhitelistRoundTrips(): void
-	{
-		$blob = base64_encode("example.com\r\n.blocked.net\r\n");
-
-		// Before: absent → ''.
-		$this->assertSame('', PfbConfig::read('dnsbl/whitelist'), 'initial absent -> ""');
-
-		// When: write a base64 blob.
-		PfbConfig::write('dnsbl/whitelist', $blob);
-
-		// Then: read back byte-identically.
-		$this->assertSame($blob, PfbConfig::read('dnsbl/whitelist'), 'whitelist after write round-trips byte-identically');
 	}
 
 	/**
@@ -358,23 +324,5 @@ final class WwwGroupCGatewayTest extends TestCase
 
 		// Then: read back byte-identically.
 		$this->assertSame($data, PfbConfig::readSection($section), 'widget section round-trips byte-identically');
-	}
-
-	/**
-	 * whitelist + tld_wildcard_exclusion together in their section: both registered keys.
-	 * Write both via PfbConfig::write(), then read both via PfbConfig::read().
-	 */
-	public function testWhitelistAndTldExclusionCoexistInSection(): void
-	{
-		$whiteblob = base64_encode("example.com\r\n");
-		$tldblob   = base64_encode(".test.org\r\n");
-
-		// When: write both registered keys.
-		PfbConfig::write('dnsbl/whitelist', $whiteblob);
-		PfbConfig::write('dnsbl/tld_wildcard_exclusion', $tldblob);
-
-		// Then: each reads back independently and byte-identically.
-		$this->assertSame($whiteblob, PfbConfig::read('dnsbl/whitelist'), 'whitelist after write');
-		$this->assertSame($tldblob, PfbConfig::read('dnsbl/tld_wildcard_exclusion'), 'tld_wildcard_exclusion after write');
 	}
 }

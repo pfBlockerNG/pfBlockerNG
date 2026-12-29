@@ -35,10 +35,4 @@ final class DnsblBuildSettingsSaveTest extends TestCase
 	{
 		$this->assertStringContainsString('pfb_core_settings_changed(NULL, TRUE);', self::savedBranch());
 	}
-
-	public function testTheWhitelistHelpSaysTheAlertsAddWaitsForTheNextUpdate(): void
-	{
-		$this->assertSame(0, substr_count(self::$source, 'from DNSBL immediately'), 'the Alerts whitelist add no longer acts at once');
-		$this->assertSame(1, substr_count(self::$source, 'from DNSBL at the next Update'), 'the help says when it acts');
-	}
 }

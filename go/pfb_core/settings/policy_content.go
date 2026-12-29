@@ -165,7 +165,7 @@ func DNSBLGroups(feeds map[string]any) map[string]bool {
 	return on
 }
 
-// checkRegexes refuses a pattern that a policy, or Baseline's Regex List, gains and that the 200-character limit of `dns` leaves out of
+// checkRegexes refuses a pattern that a policy gains and that the 200-character limit of `dns` leaves out of
 // the build.
 func checkRegexes(before, after map[string]map[string]any) []FieldError {
 	if after["dns"]["regexCap"] != true {
@@ -175,7 +175,7 @@ func checkRegexes(before, after map[string]map[string]any) []FieldError {
 	for _, p := range items(before["policy/clients"], "policies") {
 		was[p["id"]] = p
 	}
-	errs := refusedRegexes(before["policy/dnsbl"], after["policy/dnsbl"], "regexList", "policy/dnsbl.")
+	var errs []FieldError
 	for i, p := range items(after["policy/clients"], "policies") {
 		for _, list := range []string{"permitRegex", "denyRegex"} {
 			errs = append(errs, refusedRegexes(was[p["id"]], p, list, fmt.Sprintf("policy/clients.policies[%d].", i))...)

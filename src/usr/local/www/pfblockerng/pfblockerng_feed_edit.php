@@ -111,7 +111,7 @@ if ($typed) {
 		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
 		'dnsbl' => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', array(),
 			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a>'))
-			. '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
+			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
 	};
 	$section->addInput(new Form_Textarea('text', pfb_text('feed.text.label'), $input_errors ? $shown['text'] : (string) base64_decode($shown['text'])))
 		->setHelp($help . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn') . '<br />' . pfb_text_html('feed.text.help.reserved')))
@@ -219,7 +219,8 @@ $editor = pfb_editor_enabled();
 <script type="text/javascript">
 //<![CDATA[
 events.push(function() {
-	<?=$typed ? pfb_editor_mount_lists(['text'], $editor) : ''?>
+	<?=!$typed ? '' : ($gtype === 'dnsbl' && $shown['contentkind'] === 'regex'
+		? pfb_editor_mount_regex($editor, PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On) : pfb_editor_mount_lists(['text'], $editor))?>
 
 	function syncSchedule() {
 		const own = $('#schedule_override').is(':checked');

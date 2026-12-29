@@ -536,7 +536,7 @@ function pfBlockerNG_get_header($mode='') {
 				array (	'DNSBL'		=> '',
 					'Queries'	=> '',
 					'Percent'	=> '',
-					'Whitelist'	=> "{$pfb['dnsblconfig']['whitelist']}"));
+					'Whitelist'	=> ''));
 
 	// The Resolver's queries and the clear stamps, from Core (GetResolverStats, issue #4449); none while Core does not answer
 	$answer = pfb_core_call('GetResolverStats', [], NULL, PFB_CORE_PAGE_TIMEOUT);
@@ -561,19 +561,7 @@ function pfBlockerNG_get_header($mode='') {
 			}
 
 			elseif ($type == 'Whitelist') {
-
-				$gcount = 0;
-				foreach (pfb_text_area_decode($config_path, TRUE, FALSE, TRUE) as $cline) {
-					if (!str_starts_with(trim($cline), '#') && !empty($cline)) {
-						$gcount++;
-					}
-				}
-
-				if (is_numeric($gcount)) {
-					$stats[$key][$type] = number_format( $gcount, 0, '', ',' ) ?: 0;
-				} else {
-					$stats[$key][$type] = htmlspecialchars($gcount) ?: 0;
-				}
+				$stats[$key][$type] = number_format(count(pfb_whitelisted()));
 			}
 
 			elseif ($type == 'Queries') {
@@ -708,7 +696,7 @@ function pfBlockerNG_get_header($mode='') {
 						'Queries'	=> 'Number of Unbound Resolver Queries since last clearing'
 									. "\nLast clear: {$dnsbl_last_clear}",
 						'Percent'	=> 'Percentage of Domains Blocked vs Unbound Resolver Queries',
-						'Whitelist'	=> 'Number of Domain entries in the DNSBL Whitelist'));
+						'Whitelist'	=> 'Number of domains in the Custom Sources on Permit of the DNSBL groups'));
 
 		// pfB-DNS status row, above the IP and DNSBL rows (issue #3588)
 		if ($pfb_dns_cells !== []) {
@@ -734,7 +722,7 @@ function pfBlockerNG_get_header($mode='') {
 			foreach ($line as $data => $value) {
 
 				if ($data == 'Exempt' || $data == 'Whitelist') {
-					$d_link = $data == 'Exempt' ? 'category.php?type=ipv4' : 'dnsbl.php#' . pfb_dnsbl_anchor_layout_render()['whitelist'];
+					$d_link = $data == 'Exempt' ? 'category.php?type=ipv4' : 'category.php?type=dnsbl';
 					print("{$tab5}<td {$tdl} title=\"{$titles[$key][$data]}\"><i class=\"{$faicon[$key][$col]}\"></i>&nbsp;&nbsp;"
 						. "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/pfblockerng_{$d_link}\" title=\"Link to {$data}\">"
 						. "<small><span class=\"pfb_{$data}\">{$value}</span></small></a></td>\n");

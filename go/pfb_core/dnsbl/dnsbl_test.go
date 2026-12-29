@@ -64,7 +64,6 @@ func sampleSet() dnsbl.Set {
 		Whitelist:      []string{".example.com", "a.example"},
 		Unlock:         []dnsbl.Unlock{{Domain: "u.example"}},
 		TLDWildcard:    true,
-		TLDBlacklist:   []string{"zip"},
 		TLDExclusions:  []string{"ok.zip"},
 		Feeds: []dnsbl.Feed{
 			{Name: "Ads_2", Group: "Ads", LogFlag: "1", Rows: []string{"z.example", "||ad.example^", "a.example", "z.example"}},
@@ -121,11 +120,8 @@ func TestPublishWritesEveryBodyAndAManifestNamingThem(t *testing.T) {
 		`{"kind":"member",` + row(dnsbl.PSLID),
 		`{"kind":"member",` + row(dnsbl.SafeSearchID),
 		`{"kind":"member",` + row(dnsbl.Top1mID),
-		`{"kind":"tld_blacklist","tld":"zip"}`,
 		`{"kind":"tld_exclusion","domain":"ok.zip"}`,
 		`{"kind":"unlock","domain":"u.example"}`,
-		`{"kind":"whitelist","domain":".example.com"}`,
-		`{"kind":"whitelist","domain":"a.example"}`,
 	}
 	slices.Sort(wantManifest)
 	if got := body(t, store, dnsbl.ManifestID); !slices.Equal(got, wantManifest) {
@@ -402,22 +398,22 @@ func TestPSLLinesAreSplitAsTheDeciderSplitsThem(t *testing.T) {
 func TestManifestRowsEscapeEveryControlCharacter(t *testing.T) {
 	store := resources.Open(t.TempDir())
 	entry := "a\x7fb\u0085c\x01d"
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{entry}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{TLDWildcard: true, TLDExclusions: []string{entry}}); err != nil {
 		t.Fatal(err)
 	}
 	var row struct{ Kind, Domain string }
 	for _, line := range body(t, store, dnsbl.ManifestID) {
-		if strings.Contains(line, "whitelist") {
+		if strings.Contains(line, "tld_exclusion") {
 			if err := json.Unmarshal([]byte(line), &row); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	if row.Domain != entry {
-		t.Errorf("whitelist row reads back %q, want %q", row.Domain, entry)
+		t.Errorf("tld_exclusion row reads back %q, want %q", row.Domain, entry)
 	}
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{strings.Repeat("w", resources.MaxMemberLength)}}); err == nil {
-		t.Error("a whitelist entry over 1 MiB as a row was accepted")
+	if _, err := dnsbl.Publish(store, dnsbl.Set{TLDWildcard: true, TLDExclusions: []string{strings.Repeat("w", resources.MaxMemberLength)}}); err == nil {
+		t.Error("a TLD exclusion over 1 MiB as a row was accepted")
 	}
 }
 
@@ -488,7 +484,7 @@ type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errBroken }
 
-// Scenario: a set that cannot be published whole (a whitelist entry too long for a manifest row) is refused before any
+// Scenario: a set that cannot be published whole (a TLD exclusion too long for a manifest row) is refused before any
 // body is written, so the live manifest keeps naming bodies the store holds.
 func TestAFailedPublishWritesNothing(t *testing.T) {
 	store := resources.Open(t.TempDir())
@@ -497,7 +493,7 @@ func TestAFailedPublishWritesNothing(t *testing.T) {
 	}
 	ids := []string{dnsbl.ManifestID, "dnsbl/feed-A"}
 	before := generations(t, store, ids)
-	_, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{strings.Repeat("w", resources.MaxMemberLength)}, Feeds: []dnsbl.Feed{{Name: "A", Rows: []string{"changed.example"}}}})
+	_, err := dnsbl.Publish(store, dnsbl.Set{TLDWildcard: true, TLDExclusions: []string{strings.Repeat("w", resources.MaxMemberLength)}, Feeds: []dnsbl.Feed{{Name: "A", Rows: []string{"changed.example"}}}})
 	if err == nil {
 		t.Fatal("a manifest row over 1 MiB was accepted")
 	}
@@ -527,11 +523,11 @@ func TestTop1mFollowsItsSwitch(t *testing.T) {
 	}
 }
 
-// Both TLD lists are published only while dns.tldWildcard is on, as today's writer empties both when it is off.
-func TestTLDListsFollowTheWildcardSwitch(t *testing.T) {
+// The TLD Exclusion List is published only while dns.tldWildcard is on.
+func TestTheTLDExclusionsFollowTheWildcardSwitch(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		store := resources.Open(t.TempDir())
-		if _, err := dnsbl.Publish(store, dnsbl.Set{TLDWildcard: on, TLDBlacklist: []string{"zip"}, TLDExclusions: []string{"ok.zip"}}); err != nil {
+		if _, err := dnsbl.Publish(store, dnsbl.Set{TLDWildcard: on, TLDExclusions: []string{"ok.zip"}}); err != nil {
 			t.Fatal(err)
 		}
 		var tld []string
@@ -542,7 +538,7 @@ func TestTLDListsFollowTheWildcardSwitch(t *testing.T) {
 		}
 		want := []string(nil)
 		if on {
-			want = []string{`{"kind":"tld_blacklist","tld":"zip"}`, `{"kind":"tld_exclusion","domain":"ok.zip"}`}
+			want = []string{`{"kind":"tld_exclusion","domain":"ok.zip"}`}
 		}
 		if !slices.Equal(tld, want) {
 			t.Errorf("tldWildcard %v: TLD rows = %q, want %q", on, tld, want)

@@ -39,7 +39,6 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 			// Every built-in feature is off unless a test turns it on.
 			'dnsbl_idn' => PfbIdnMode::Off,
 			'dnsbl_tld_allow' => PfbToggle::Off,
-			'dnsbl_regex' => PfbToggle::Off,
 		]);
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			if ($method === 'SaveDNSBLStats') {

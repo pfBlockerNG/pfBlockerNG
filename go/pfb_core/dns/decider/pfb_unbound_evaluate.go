@@ -84,7 +84,7 @@ func (r *regexRuntime) warnSlow(name string, elapsedMs, warnMs float64, label st
 type regexScan struct {
 	rt        *regexRuntime
 	label     string
-	listOff   bool // the rules of the Regex List are skipped
+	listOff   bool // the rules that a Group Policy denies are skipped
 	rules     int
 	totalMs   float64
 	slowest   string
@@ -384,7 +384,7 @@ type evaluateConfig struct {
 	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
 	top1mOff     bool
 	top1mSpared  map[string]*blockEntry
-	regexListOff bool // the same for the Regex List; the regex rules of a DNSBL group stay
+	regexListOff bool // the same for the regular expressions that a policy denies; the regex rules of a DNSBL group stay
 }
 
 // turnOff is cfg without the features that the policies before the layer turned off. CNAME Validation, No-AAAA and SafeSearch are

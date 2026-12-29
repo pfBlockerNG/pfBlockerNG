@@ -101,22 +101,22 @@ final class Issue1792SweepSitesTest extends TestCase
 
 	// --- family 2: base64 text field eats a stored "0" ---------------------
 
-	public function testStoredZeroWhitelistSurvivesToTheForm(): void
+	public function testStoredZeroTextAreaSurvivesToTheForm(): void
 	{
-		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode('0'));
-		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['whitelist']", [
+		PfbConfig::writeSystem('dnsbl/pfb_noaaaa_list', base64_encode('0'));
+		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['pfb_noaaaa_list']", [
 			'pconfig' => [],
 		]);
-		$this->assertSame('0', $out['pconfig']['whitelist'],
-			'a whitelist textarea holding exactly "0" must re-render as "0", not empty');
+		$this->assertSame('0', $out['pconfig']['pfb_noaaaa_list'],
+			'a textarea holding exactly "0" must re-render as "0", not empty');
 	}
 
-	public function testAbsentWhitelistStillRendersEmpty(): void
+	public function testAbsentTextAreaStillRendersEmpty(): void
 	{
-		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['whitelist']", [
+		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['pfb_noaaaa_list']", [
 			'pconfig' => [],
 		]);
-		$this->assertSame('', $out['pconfig']['whitelist']);
+		$this->assertSame('', $out['pconfig']['pfb_noaaaa_list']);
 	}
 
 	// --- family 3: alerts stat label '0' reads as "Unknown" ----------------

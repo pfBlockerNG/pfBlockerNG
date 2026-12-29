@@ -214,7 +214,7 @@
 			<name>suppression</name>
 			<displayname>DNSBL Whitelist</displayname>
 			<bindstofield>pfblockerng_wizard-&gt;step3-&gt;suppression</bindstofield>
-			<description><![CDATA[Enable the default <strong>DNSBL Whitelist</strong>. You can change or remove it after the wizard finishes.]]></description>
+			<description><![CDATA[Enable the default <strong>DNSBL Whitelist</strong>, the DNSBL group and Custom Source <strong>User_DNSBL_Whitelist</strong>. You can change or remove it after the wizard finishes.]]></description>
 			<type>checkbox</type>
 			<value>enabled</value>
 		</field>

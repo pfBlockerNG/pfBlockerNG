@@ -393,7 +393,7 @@ if ($gtype === 'dnsbl') {
 		$pconfig['filter_top1m'] === 'on',
 		'on'
 	))->setHelp('When <strong>TOP1M</strong> is enabled on <strong>DNS</strong> &gt; <strong>DNSBL</strong>, this group no longer blocks a name in the TOP1M list or its <code>www.</code> form; deeper subdomains stay blocked. '
-			. 'Groups without this box still block those names. The names in a <strong>Custom Source</strong> stay blocked, and the <strong>DNSBL Whitelist</strong> always takes precedence. '
+			. 'Groups without this box still block those names. The names in a <strong>Custom Source</strong> set to <strong>Deny</strong> stay blocked, and one set to <strong>Permit</strong> always takes precedence. '
 			. 'Settings saved before a package upgrade apply after the next DNSBL update.');
 
 	$form->add($section);

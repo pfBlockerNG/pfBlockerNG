@@ -6,7 +6,7 @@
 //
 // A settings change applies what lives outside the snapshot (the decision cache's size, the client
 // metrics authority, the GeoIP reader) as a restart would, and, like a restart, keeps what control commands hold (Held).
-// A setting the build reads or records (Regex List, the PSL policies and private switches, TLD Wildcard, TLD Allow, IDN Blocking,
+// A setting the build reads or records (the PSL policies and private switches, TLD Wildcard, TLD Allow, IDN Blocking,
 // CNAME Validation, regexCap) takes effect only through the next Update's snapshot; the page that saves one marks it pending and
 // starts no Update (issues #4706, #4806, #4828). What the snapshot file leaves to the settings (noAAAA, the Group Policy bypass) is
 // composed from them at each settings change; Core hands them in as the last Update had them, so a saved one waits too (issue #6100).

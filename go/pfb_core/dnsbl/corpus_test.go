@@ -224,7 +224,6 @@ func publishModule(t *testing.T, name string, m module) goldenScenario {
 		Whitelist:      list("user_whitelist"),
 		Unlock:         unlocksOf(list("user_unlock")),
 		TLDWildcard:    true, // the manifest holds the lists today's writer let through
-		TLDBlacklist:   list("tld_wildcard_blacklist"),
 		TLDExclusions:  list("tld_wildcard_exclusion"),
 	}
 	if flag, ok := config["builtin_log_flag"].(string); ok {
@@ -241,7 +240,7 @@ func publishModule(t *testing.T, name string, m module) goldenScenario {
 		}
 		top1m, _ := row["top1m"].(bool)
 		set.Feeds = append(set.Feeds, dnsbl.Feed{Name: str("feed"), Group: str("group"), LogFlag: str("log_flag"),
-			Provenance: str("provenance"), Mode: str("mode"), Top1m: top1m, Rows: rawLines(data)})
+			Provenance: str("provenance"), Mode: str("mode"), Content: str("content"), Top1m: top1m, Rows: rawLines(data)})
 	}
 	if set.Top1mEnabled {
 		if _, inline := config["top1m_list"]; inline {

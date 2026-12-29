@@ -4,7 +4,7 @@
     "relay": "operate: MODULE_EVENT_NEW -> MODULE_WAIT_MODULE, then MODULE_EVENT_MODDONE finishes (nothing listed: Unbound's reply is the answer)",
     "zone_exact": "evaluate_domain: dataDB exact lookup, fed by build/tld_wildcard_classify (plain feed lines are exact without Wildcard Blocking)",
     "zone_wildcard": "evaluate_domain: find_zone_match suffix walk over zoneDB (ABP ||host^ lines)",
-    "tld_block": "build: tld_wildcard_blacklist roots become DNSBL_TLD zoneDB entries",
+    "tld_block": "build: the TLDs of a Custom Source become zoneDB entries of its group",
     "tld_allow": "evaluate_domain: _tld_allow_blocks (names outside the allowed TLD roots are blocked)",
     "psl": "tld_wildcard_classify: public-suffix-aware zone/exact classification of plain feed lines",
     "idn": "evaluate_domain: idn_mode_decision and idn_confusable_action (All-IDN and Confusable modes)",

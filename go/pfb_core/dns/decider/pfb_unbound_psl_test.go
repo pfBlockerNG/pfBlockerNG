@@ -447,7 +447,7 @@ func TestZeroPslRulesIsPythonsEmptyPslRules(t *testing.T) { // oracle: PslRules(
 	if want := (pslResolution{"com", "com", "example.com", false}); err != nil || got != want {
 		t.Errorf("resolvePublicSuffix on the zero pslRules = %+v, %v; want %+v", got, err, want)
 	}
-	if class, key := tldWildcardClassify("example.com", pslRules{}, nil, true, nil); class != DNSBL_CLASS_DATA || key != "example.com" {
+	if class, key := tldWildcardClassify("example.com", pslRules{}, nil, true); class != DNSBL_CLASS_DATA || key != "example.com" {
 		t.Errorf("tldWildcardClassify on the zero pslRules = %q, %q; want data, example.com (no rules: wildcard classification off)", class, key)
 	}
 	hand := pslRules{icannExact: []string{"com"}, privateExact: []string{"github.io"}} // no cached index: rebuilt per use, still correct
@@ -694,7 +694,7 @@ func TestTldWildcardClassifyUsesArbitraryDepthAndPrivatePolicy(t *testing.T) { /
 		{"foo.ck", true, DNSBL_CLASS_DATA},
 		{"www.ck", true, DNSBL_CLASS_ZONE},
 	} {
-		class, key := tldWildcardClassify(c.domain, rules, map[string]struct{}{}, c.includePrivate, nil)
+		class, key := tldWildcardClassify(c.domain, rules, map[string]struct{}{}, c.includePrivate)
 		if class != c.class || key != c.domain {
 			t.Errorf("tldWildcardClassify(%q, includePrivate=%v) = %q, %q; want %q, %q", c.domain, c.includePrivate, class, key, c.class, c.domain)
 		}
@@ -711,37 +711,33 @@ func TestTldWildcardClassifyBlacklistExclusionAndShapes(t *testing.T) { // oracl
 		return out
 	}
 	for _, c := range []struct {
-		domain               string
-		exclusion, blacklist map[string]struct{}
-		includePrivate       bool
-		class                string
+		domain         string
+		exclusion      map[string]struct{}
+		includePrivate bool
+		class          string
 	}{
-		{"example.com", nil, set("com"), true, DNSBL_CLASS_DATA},             // root blacklisted
-		{"example.github.io", nil, set("github.io"), true, DNSBL_CLASS_DATA}, // suffix blacklisted
-		{"example.github.io", nil, set("io"), true, DNSBL_CLASS_DATA},        // root of a PRIVATE suffix blacklisted
-		{"example.github.io", nil, set("github.io"), false, DNSBL_CLASS_DATA},
-		{"example.com", set("com"), nil, true, DNSBL_CLASS_DATA},             // root excluded
-		{"example.com", set("example.com"), nil, true, DNSBL_CLASS_DATA},     // the domain itself excluded
-		{"example.github.io", set("github.io"), nil, true, DNSBL_CLASS_DATA}, // suffix excluded
-		{"example.github.io", set("io"), nil, true, DNSBL_CLASS_DATA},
-		{"example.github.io", set("example.github.io"), nil, true, DNSBL_CLASS_DATA},
-		{"example.com", set("net"), set("org"), true, DNSBL_CLASS_ZONE}, // unrelated entries change nothing
-		{"github.io", nil, nil, true, DNSBL_CLASS_DATA},                 // a name that is its own suffix
-		{"github.io", nil, nil, false, DNSBL_CLASS_ZONE},                // ICANN-only view: github.io is registrable under io
-		{"EXAMPLE.com", nil, nil, true, DNSBL_CLASS_ZONE},               // not lowercased here: the caller normalise()s first
-		{"foo.ck", nil, nil, true, DNSBL_CLASS_DATA},
-		{"a.foo.ck", nil, nil, true, DNSBL_CLASS_ZONE},
-		{"x.www.ck", nil, nil, true, DNSBL_CLASS_DATA},
-		{"münchen.de", nil, nil, true, DNSBL_CLASS_ZONE}, // returned as given, never as the punycode form
-		{"example.unknown", nil, nil, true, DNSBL_CLASS_ZONE},
-		{"a.b.unknown", nil, nil, true, DNSBL_CLASS_DATA},
-		{"foo_bar.com", nil, nil, true, DNSBL_CLASS_ZONE}, // a build-accepted name the strict PSL normaliser refuses: still a zone
-		{"a..com", nil, nil, true, DNSBL_CLASS_DATA},
+		{"example.com", set("com"), true, DNSBL_CLASS_DATA},             // root excluded
+		{"example.com", set("example.com"), true, DNSBL_CLASS_DATA},     // the domain itself excluded
+		{"example.github.io", set("github.io"), true, DNSBL_CLASS_DATA}, // suffix excluded
+		{"example.github.io", set("io"), true, DNSBL_CLASS_DATA},
+		{"example.github.io", set("example.github.io"), true, DNSBL_CLASS_DATA},
+		{"example.com", set("net"), true, DNSBL_CLASS_ZONE}, // unrelated entries change nothing
+		{"github.io", nil, true, DNSBL_CLASS_DATA},          // a name that is its own suffix
+		{"github.io", nil, false, DNSBL_CLASS_ZONE},         // ICANN-only view: github.io is registrable under io
+		{"EXAMPLE.com", nil, true, DNSBL_CLASS_ZONE},        // not lowercased here: the caller normalise()s first
+		{"foo.ck", nil, true, DNSBL_CLASS_DATA},
+		{"a.foo.ck", nil, true, DNSBL_CLASS_ZONE},
+		{"x.www.ck", nil, true, DNSBL_CLASS_DATA},
+		{"münchen.de", nil, true, DNSBL_CLASS_ZONE}, // returned as given, never as the punycode form
+		{"example.unknown", nil, true, DNSBL_CLASS_ZONE},
+		{"a.b.unknown", nil, true, DNSBL_CLASS_DATA},
+		{"foo_bar.com", nil, true, DNSBL_CLASS_ZONE}, // a build-accepted name the strict PSL normaliser refuses: still a zone
+		{"a..com", nil, true, DNSBL_CLASS_DATA},
 	} {
-		class, key := tldWildcardClassify(c.domain, rules, c.exclusion, c.includePrivate, c.blacklist)
+		class, key := tldWildcardClassify(c.domain, rules, c.exclusion, c.includePrivate)
 		if class != c.class || key != c.domain {
-			t.Errorf("tldWildcardClassify(%q, exclusion=%v, includePrivate=%v, blacklist=%v) = %q, %q; want %q, %q",
-				c.domain, c.exclusion, c.includePrivate, c.blacklist, class, key, c.class, c.domain)
+			t.Errorf("tldWildcardClassify(%q, exclusion=%v, includePrivate=%v) = %q, %q; want %q, %q",
+				c.domain, c.exclusion, c.includePrivate, class, key, c.class, c.domain)
 		}
 	}
 }

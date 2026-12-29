@@ -6,14 +6,6 @@ use PHPUnit\Framework\TestCase;
 
 final class AnchorRowRelocationWiringTest extends TestCase
 {
-	public function testDnsblLayoutUsesWhitelistSectionAndNoLegacyRows(): void
-	{
-		$layout = pfb_dnsbl_anchor_layout_render();
-
-		$this->assertSame([], $layout['legacy_rows']);
-		$this->assertSame('DNSBL_Whitelist_customlist', $layout['whitelist']);
-	}
-
 	public function testLogLayoutRendersEndAnchorOutsideTheForm(): void
 	{
 		$layout = pfb_log_anchor_layout_render();

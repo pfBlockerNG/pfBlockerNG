@@ -109,8 +109,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	invalid, refused := map[string]int{}, map[string]bool{}
 	if enabled {
 		set = dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(policy, "logging")), Top1mEnabled: settingBool(policy, "top1m"),
-			Whitelist: settingItems(policy["whitelist"], "domain"), TLDWildcard: settingBool(in.Settings["dns"], "tldWildcard"),
-			TLDBlacklist: settingItems(policy["tldBlacklist"], "tld"), TLDExclusions: settingItems(policy["tldExclusions"], "domain")}
+			TLDWildcard: settingBool(in.Settings["dns"], "tldWildcard"), TLDExclusions: settingItems(policy["tldExclusions"], "domain")}
 		if set.Top1mEnabled {
 			b, err := os.ReadFile(s.Top1m)
 			switch {
@@ -193,9 +192,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 				locks = append(locks, u.Domain)
 			}
 		}
-		covered := decider.WhitelistCovers(slices.Concat(set.Whitelist, ownPermits(baselineFeeds(in.Settings, set.Feeds))))
+		covered := decider.WhitelistCovers(ownPermits(baselineFeeds(in.Settings, set.Feeds)))
 		locked := decider.LockCovers(locks) // an unlock below a lock stays needed
-		// a Group Policy may deny what Baseline's whitelist allows
+		// a Group Policy may deny what Baseline allows
 		policies := slices.ContainsFunc(rows(in.Settings["policy/clients"]["policies"]), func(p map[string]any) bool { return settingBool(p, "enabled") })
 		set.Unlock = slices.DeleteFunc(live, func(u dnsbl.Unlock) bool { return !u.Lock && !policies && covered(u.Domain) && !locked(u.Domain) })
 		var waiting []waitingFeed
@@ -354,7 +353,7 @@ func checkDNSBLSettings(settings map[string]map[string]any) error {
 		fields []field
 	}{
 		{"feeds/dnsbl", []field{{"feeds", "list"}, {"groups", "list"}}},
-		{"policy/dnsbl", []field{{"enabled", "bool"}, {"groups", "list"}, {"whitelist", "list"}, {"tldBlacklist", "list"},
+		{"policy/dnsbl", []field{{"enabled", "bool"}, {"groups", "list"},
 			{"tldExclusions", "list"}, {"top1m", "bool"}, {"safeSearchDohList", "list"}, {"dnsblIpAction", "text"}}},
 		{"dns", []field{{"tldWildcard", "bool"}, {"pfbDnsEnabled", "bool"}}},
 		{"schedule", []field{{"categoryUpdates", "bool"}, {"categoryProviders", "list"}}},

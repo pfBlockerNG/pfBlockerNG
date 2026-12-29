@@ -10,30 +10,29 @@ final class DnsblRegexHighlightWiringTest extends TestCase
 	{
 		$rendered = pfb_dnsbl_editor_render(FALSE);
 		$this->assertSame('', $rendered['asset']);
-		$this->assertSame('', $rendered['regex']);
+		$this->assertSame('', pfb_editor_mount_regex(FALSE, FALSE));
 		$this->assertSame('', $rendered['lists']);
 	}
 
 	public function testEnabledEditorRendersAssetAndRegexInitialization(): void
 	{
-		$rendered = pfb_dnsbl_editor_render(TRUE);
-		$asset = $rendered['asset'];
-		$init  = $rendered['regex'];
+		$asset = pfb_dnsbl_editor_render(TRUE)['asset'];
+		$init  = pfb_editor_mount_regex(TRUE, FALSE);
 
 		$this->assertStringContainsString('cm-regex.min.js?v=', $asset);
-		$this->assertStringContainsString("getElementById('pfb_regex_list')", $init);
+		$this->assertStringContainsString("getElementById('text')", $init);
 		$this->assertStringContainsString('window.pfbCM', $init);
 		$this->assertStringContainsString('pfbCM.fromTextarea(', $init);
 		$this->assertStringContainsString("lintUrl: '/pfblockerng/pfblockerng_lint.php'", $init);
-		$this->assertStringContainsString("getElementById('pfb_regex_cap')", $init);
 	}
 
-	public function testRegexInitializationHasOneReachableMountAndLiveCapMapping(): void
+	public function testTheCheckKnowsTheStoredLengthLimit(): void
 	{
-		$init = pfb_dnsbl_editor_render(TRUE)['regex'];
+		$init = pfb_editor_mount_regex(TRUE, TRUE);
 
 		$this->assertSame(1, substr_count($init, 'pfbCM.fromTextarea('));
 		$this->assertSame(1, substr_count($init, "lintUrl: '/pfblockerng/pfblockerng_lint.php'"));
-		$this->assertStringContainsString("(capEl && capEl.checked) ? '1' : '0'", $init);
+		$this->assertStringContainsString("return { cap: '1' };", $init);
+		$this->assertStringContainsString("return { cap: '0' };", pfb_editor_mount_regex(TRUE, FALSE));
 	}
 }

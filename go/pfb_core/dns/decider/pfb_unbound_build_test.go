@@ -132,7 +132,6 @@ type bldGoldenManifest struct {
 }
 
 type bldGoldenConfig struct {
-	TldWildcardBlacklist []string `json:"tld_wildcard_blacklist"`
 	TldWildcardExclusion []string `json:"tld_wildcard_exclusion"`
 	UserWhitelist        []string `json:"user_whitelist"`
 	Top1mList            []string `json:"top1m_list"`
@@ -165,10 +164,9 @@ func bldGoldenBuild(t *testing.T, top1mEnabled bool) *buildResult {
 	manifest, config, tld := bldGoldenFixture(t)
 	cfg := newBuildConfig()
 	cfg.pslRules = bldRules(t, bldAuthority(strings.Fields(tld)))
-	cfg.tldWildcardBlacklist = config.TldWildcardBlacklist
 	cfg.tldWildcardExclusion = config.TldWildcardExclusion
 	cfg.userWhitelist = config.UserWhitelist
-	cfg.builtinLogFlag = "1" // issue #3539: the golden contract pins VIP for TLD-blacklist zones
+	cfg.builtinLogFlag = "1"
 	var feeds []manifestFeed
 	for _, row := range manifest.Feeds {
 		feeds = append(feeds, manifestFeed{raw: row.Raw, feed: row.Feed, group: row.Group, logFlag: row.LogFlag, top1m: row.Top1m})
@@ -204,7 +202,6 @@ func bldStageGolden(t *testing.T, top1mEnabled bool) (dir, manifestPath string) 
 	bldWriteManifest(t, manifestPath, map[string]any{
 		"version": 1,
 		"config": map[string]any{
-			"tld_wildcard_blacklist": orEmpty(config.TldWildcardBlacklist),
 			"tld_wildcard_exclusion": orEmpty(config.TldWildcardExclusion),
 			"user_whitelist":         orEmpty(config.UserWhitelist),
 			"builtin_log_flag":       "1",
@@ -248,13 +245,6 @@ func TestBuildStructureSanity(t *testing.T) {
 	if _, ok := result.zoneDB["excluded.com"]; ok {
 		t.Error("a TLD-excluded name is a zone")
 	}
-	zip, ok := result.zoneDB["zip"]
-	if !ok {
-		t.Fatal("zoneDB lacks the TLD-blacklist zone \"zip\"")
-	}
-	if got := result.feedGroupIndexDB[zip.index]; got != (feedGroup{"DNSBL_TLD", "DNSBL_TLD"}) {
-		t.Errorf("zip is attributed to %+v, want DNSBL_TLD", got)
-	}
 	// tracker.org is in BOTH the hosts feed (Ads) and the plain feed (Malware); the build keeps the first (issue #4294).
 	if got := result.feedGroupIndexDB[result.zoneDB["tracker.org"].index]; got != (feedGroup{"HostsFeed", "Ads"}) {
 		t.Errorf("tracker.org is attributed to %+v, want the first row's HostsFeed/Ads", got)
@@ -297,7 +287,6 @@ func TestBuildIsReentrant(t *testing.T) {
 	manifest, config, tld := bldGoldenFixture(t)
 	cfg := newBuildConfig()
 	cfg.pslRules = bldRules(t, bldAuthority(strings.Fields(tld)))
-	cfg.tldWildcardBlacklist = config.TldWildcardBlacklist
 	cfg.userWhitelist = config.UserWhitelist
 	var feeds []manifestFeed
 	for _, row := range manifest.Feeds {
@@ -477,14 +466,6 @@ func TestDnsblTop1mNamesStopsAtTheSourceError(t *testing.T) {
 
 // ---------------------------------------------------------------------------------------------------------------
 // test_branch_coverage_gaps.py: TestBuildBranches
-
-func TestBuildBlankBlacklistTldIsSkipped(t *testing.T) {
-	cfg := newBuildConfig()
-	cfg.tldWildcardBlacklist = []string{"."}
-	if result := bldMustBuild(t, nil, cfg, bldReader()); len(result.zoneDB) != 0 {
-		t.Errorf("zoneDB = %v, want empty: a \".\" blacklist entry strips to \"\"", result.zoneDB)
-	}
-}
 
 func TestBuildPlainFeedLineFailingNormaliseDropped(t *testing.T) {
 	result := bldMustBuild(t, []manifestFeed{bldFeed("r", "F", "G")}, newBuildConfig(), bldReader("singlelabelnodot", "good.com"))
@@ -666,21 +647,6 @@ func TestTop1mBoxHasNoEffectWhileGlobalTop1mIsOff(t *testing.T) {
 	}
 	if zone := result.zoneDB["cdn.shared.example"]; zone == nil || zone.hasTop1m {
 		t.Errorf("zoneDB[cdn.shared.example] = %+v, want an unfiltered zone", zone)
-	}
-}
-
-func TestTldBlacklistIsNeverFilteredByTop1m(t *testing.T) {
-	cfg := newBuildConfig()
-	cfg.tldWildcardBlacklist = []string{"zip"}
-	row := bldFeed("r", "PhishFeed", "DNSBL_Phish")
-	row.top1m = true
-	result, err := build(buildManifest{feeds: []manifestFeed{row}}, cfg, bldReader("popular.zip"), true, lineSeq([]string{"popular.zip"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	zone := result.zoneDB["zip"]
-	if zone == nil || zone.hasTop1m || zone.groupOwner != "DNSBL_TLD" || zone.groupOrigin != "builtin" {
-		t.Errorf("zoneDB[zip] = %+v, want the unfiltered DNSBL_TLD built-in", zone)
 	}
 }
 
@@ -985,7 +951,7 @@ func TestSuffixPolicyIsAThirdAuthorityLoadGate(t *testing.T) {
 		bldWriteManifest(t, manifestPath, map[string]any{
 			"version": 1,
 			"feeds":   []map[string]any{{"raw": "feed.raw", "feed": "feed", "group": "group", "log_flag": "1"}},
-			"config":  map[string]any{"tld_wildcard_blacklist": []string{}, "tld_wildcard_exclusion": []string{}},
+			"config":  map[string]any{"tld_wildcard_exclusion": []string{}},
 		})
 		return bldModuleIn(dir), manifestPath
 	}
@@ -1054,9 +1020,6 @@ func TestFixtureManifestV1BuildsAndConfigAffectsResult(t *testing.T) {
 	result := bldModuleIn(dir).dnsblBuildFromManifest(manifestPath)
 	if result == nil {
 		t.Fatal("the fixture manifest did not build")
-	}
-	if zip := result.zoneDB["zip"]; zip == nil || zip.index < 0 {
-		t.Errorf("zoneDB[zip] = %+v", zip)
 	}
 	if _, ok := result.whiteDB["popularcdn.com"]; ok {
 		t.Error("popularcdn.com is whitelisted: no Group in this vintage opts into TOP1M")

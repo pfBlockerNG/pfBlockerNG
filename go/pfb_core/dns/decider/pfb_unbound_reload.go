@@ -141,7 +141,7 @@ func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 	})
 }
 
-// composeSnapshot is a new snapshot of build's tables, with the user regex of the settings (the Regex List) put
+// composeSnapshot is a new snapshot of build's tables, with the regular expressions that a Group Policy denies put
 // before the build's Custom_List rows.
 func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
 	next := newSnapshot()
@@ -150,7 +150,6 @@ func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
 	next.top1m, next.top1mSpared = build.top1m, build.top1mSpared
 	regexDBUpdate(next.regexDB, build.regexDB)
 	regexDBUpdate(next.allowRegexDB, build.allowRegexDB)
-	// The user regex of the settings come first; the Custom_List rows of the manifest follow them.
 	regexDBUpdate(next.userRegexDB, userRegex)
 	regexDBUpdate(next.userRegexDB, build.userRegexDB)
 	regexDBUpdate(next.userAllowRegexDB, build.userAllowRegexDB)

@@ -402,9 +402,9 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqConnections":128,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
 		`"idleTimeout":30,"interfaces":"all","mode":"unbound","servers":"system","tcpConnections":128,"tcpQueries":512,"transport":"normal","udpQueries":512,"vipOnly":false,"ztaExempt":"","ztaInterfaces":"","ztaMode":"off"},` +
 		`"policy/clients":{"policies":[],"policyOnlyGroups":[],"userGroups":[],"users":[]},` +
-		`"policy/dnsbl":{"dnsblIpAction":"Disabled","enabled":false,"groups":[],"logging":"disabled_log","regex":false,"regexList":[],` +
+		`"policy/dnsbl":{"dnsblIpAction":"Disabled","enabled":false,"groups":[],"logging":"disabled_log",` +
 		`"safeSearch":false,"safeSearchDoh":false,"safeSearchDohList":[],"safeSearchYoutube":"Disable","tldAllow":false,"tldAllowBgtld":[],"tldAllowCctld":[],"tldAllowGtld":[],` +
-		`"tldAllowItld":[],"tldBlacklist":[],"tldExclusions":[],"top1m":false,"top1mCount":1000,"top1mInclusions":[],"whitelist":[]},` +
+		`"tldAllowItld":[],"tldExclusions":[],"top1m":false,"top1mCount":1000,"top1mInclusions":[]},` +
 		`"policy/ip":{"aggregate":false,"aggregates":[],"countryBlacklistAction":"none","countryWhitelist":[],"countryWhitelistAction":"ignore","dMax":false,"dMaxLimit":0,` +
 		`"dedup":false,"etBlock":[],"etMatch":[],"max":false,"maxLimit":0,"pMax":false,"pMaxLimit":0},"schedule":{"categoryFrequency":"Never",` +
 		`"categoryProviders":[],"categoryUpdates":false,"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false}}}`; f.lastWrite() != want {

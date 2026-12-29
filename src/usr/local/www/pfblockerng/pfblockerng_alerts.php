@@ -251,8 +251,8 @@ if (!$alert_summary) {
 		$clists[$type]['base64']	= PfbConfig::read($field);
 		$clists[$type]['data']		= array();
 		if (isset($clists[$type]['base64']) && !empty($clists[$type]['base64'])) {
-			// issue #1782: $idn=TRUE -- 'whitelist'/'tld_wildcard_exclusion' are decoded with
-			// $idn=TRUE by their runtime consumers (pfblockerng.inc); a Unicode key
+			// issue #1782: $idn=TRUE -- 'tld_wildcard_exclusion' is decoded with
+			// $idn=TRUE by its runtime consumer (pfblockerng.inc); a Unicode key
 			// here would never match a $domain derived from a punycode log field.
 			$decoded = pfb_text_area_decode($clists[$type]['base64'], TRUE, TRUE, TRUE);
 			if (!empty($decoded)) {
@@ -3491,7 +3491,7 @@ if ($pfb['dnsbl'] === PfbToggle::On) {
 		'DNS lookup',
 		$pfb['extdns'],
 		$options_pfbextdns
-	))->setHelp('Select the DNS server for the DNSBL Whitelist CNAME lookup')
+	))->setHelp('Select the DNS server that looks up the CNAMEs of a domain that you whitelist')
 	  ->setAttribute('style', 'width: auto');
 }
 $section->add($group);
@@ -4678,8 +4678,6 @@ if (!$alert_summary):
 			<dd><?=gettext('Whitelist an IP/Domain');?></dd>
 		<dt><i class="fa-solid fa-plus-circle"></i></dt>
 			<dd><?=gettext('Whitelist a GeoIP-blocked IP in a Permit list, or a domain blocked by <strong>Wildcard Blocking</strong>');?></dd>
-		<dt><i class="fa-regular fa-hand"></i></dt>
-			<dd><?=gettext('Domain is blocked by a <strong>TLD Blacklist</strong> entry');?></dd>
 		<dt><i class="fa-solid fa-trash-can"></i></dt>
 			<dd><?=gettext('IP/Domain is already Whitelisted');?></dd>
 		<dt><i class="fa-regular fa-trash-can"></i></dt>

@@ -25,7 +25,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_cfg_registry')]
 final class DnsblRegexAdvisoryOnlyTest extends TestCase
 {
-	private const PAGE     = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
 	private const CM_REGEX = __DIR__ . '/../../tools/webassets/cm-regex.js';
 
 	private static function source(string $path): string
@@ -36,17 +35,6 @@ final class DnsblRegexAdvisoryOnlyTest extends TestCase
 	}
 
 	// ---- the config key is gone, and gone THROUGH the gateway ------------------
-
-	public function testRegexExceptionsConfigKeyIsAbsentFromTheRegistry(): void
-	{
-		$registry = pfb_cfg_registry();
-		$this->assertArrayHasKey(
-			'dnsbl/pfb_regex_list',
-			$registry,
-			'positive control: the one surviving Regex List key stays registered'
-		);
-		$this->assertArrayNotHasKey('dnsbl/pfb_regex_exception_list', $registry);
-	}
 
 	public function testTheRetiredExceptionKeyIsUnreadableThroughTheGateway(): void
 	{
@@ -59,23 +47,6 @@ final class DnsblRegexAdvisoryOnlyTest extends TestCase
 
 	// ---- the editor's verdict has no path to a save gate -----------------------
 
-	public function testTheSavePathHasNoEditorFlagReader(): void
-	{
-		$page = self::source(self::PAGE);
-		$this->assertStringContainsString(
-			'pfb_dnsbl_regex_validation_errors(',
-			$page,
-			'positive control: the save-time check still validates the Regex List'
-		);
-		$this->assertStringNotContainsString(
-			'editor_flags',
-			$page,
-			'no editor-supplied flag may be read on the save path'
-		);
-		$this->assertStringNotContainsString('pfb_dnsbl_regex_editor_save_errors', $page);
-		$this->assertStringNotContainsString('pfb_dnsbl_regex_parse_flagged_lines', $page);
-	}
-
 	public function testTheEditorNeverEmitsAnEditorFlagsInput(): void
 	{
 		$src = self::source(self::CM_REGEX);
@@ -87,17 +58,5 @@ final class DnsblRegexAdvisoryOnlyTest extends TestCase
 		$this->assertStringNotContainsString('_editor_flags', $src);
 		$this->assertStringNotContainsString('flaggedLineNumbers', $src);
 		$this->assertStringNotContainsString('getExceptionsView', $src);
-	}
-
-	public function testTheRegexExceptionsFieldIsGoneFromTheForm(): void
-	{
-		$page = self::source(self::PAGE);
-		$this->assertStringContainsString(
-			"new Form_Textarea(\n\t'pfb_regex_list',\n\t'Regex List'",
-			$page,
-			'positive control: the Regex List textarea still renders'
-		);
-		$this->assertStringNotContainsString('pfb_regex_exception_list', $page);
-		$this->assertStringNotContainsString('Regex Exceptions', $page);
 	}
 }

@@ -29,10 +29,9 @@ final class ListSectionHelpNoteTest extends TestCase
 		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
 		$this->assertNotFalse($source);
 		$pairs = [
-			'pfb_regex' => "pfb_list_section_help_note(['Regex List'])",
 			'pfb_noaaaa' => "pfb_list_section_help_note(['no-AAAA List'])",
 			'tld_allow' => "pfb_list_section_help_note(['TLD Allow list'])",
-			'tld_wildcard' => "pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'])",
+			'tld_wildcard' => "pfb_list_section_help_note(['TLD Exclusion List'])",
 		];
 		foreach ($pairs as $id => $call) {
 			$this->assertStringContainsString($call, $source, "{$id} must point at its list section(s)");
@@ -71,6 +70,6 @@ final class ListSectionHelpNoteTest extends TestCase
 			}
 		}
 		$flat = array_merge(...array_values($titles));
-		$this->assertCount(5, $flat, 'four toggles name five sections');
+		$this->assertCount(3, $flat, 'three toggles name three sections');
 	}
 }

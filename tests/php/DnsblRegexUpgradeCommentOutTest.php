@@ -121,7 +121,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	private function assertPersistedAndAnnounced(array $result, string $decoded): void
 	{
 		$this->assertCount(1, $result['written'], 'rewrite must persist exactly once');
-		$this->assertSame('dnsbl/pfb_regex_list', $result['written'][0][0]);
+		$this->assertSame('installedpackages/pfblockerngdnsblsettings/config/0/pfb_regex_list', $result['written'][0][0]);
 		$this->assertSame(base64_encode($decoded), $result['written'][0][1], 'persisted value must stay base64 like a GUI save');
 		$this->assertSame($decoded, $result['decoded']);
 		$this->assertCount(1, $result['flushes'], 'write_config must run after the rewrite');
@@ -130,7 +130,8 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$notice = $result['notices'][0];
 		$this->assertSame('pfBlockerNG', $notice[0]);
 		$this->assertSame('pfBlockerNG', $notice[2]);
-		$this->assertSame('/pfblockerng/pfblockerng_dnsbl.php', $notice[3]);
+		$this->assertSame('/pfblockerng/pfblockerng_category.php?type=dnsbl', $notice[3]);
+		$this->assertStringContainsString('User_Regex_Blacklist', $notice[1]);
 		$this->assertSame(2, $notice[4]);
 		$this->assertSame($notice[1], $result['statuses'][0], 'install-log stream and file_notice must carry the same text');
 	}
@@ -415,23 +416,6 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 			$body,
 			'the upgrade probe must ask pfb-core for the syntax-only check'
 		);
-	}
-
-	public function testTheDnsblPageHasNoGetBannerAndDoesNotProbeOnPageLoad(): void
-	{
-		$page = self::source(self::PAGE);
-		$this->assertStringContainsString(
-			"new Form_Textarea(\n\t'pfb_regex_list',\n\t'Regex List'",
-			$page,
-			'positive control: the Regex List textarea still renders'
-		);
-		$this->assertSame(
-			1,
-			substr_count($page, 'pfb_dnsbl_regex_validation_errors('),
-			'the check must run on save only — never a second page-load launch'
-		);
-		$this->assertStringNotContainsString('blocked at package upgrade', $page);
-		$this->assertStringNotContainsString('pfb_dnsbl_regex_upgrade_comment_out', $page);
 	}
 
 	public function testTheDeciderStillLogsARegexPatternItDrops(): void
