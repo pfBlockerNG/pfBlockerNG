@@ -124,7 +124,7 @@ if ($_POST) {
 					case 'varsyncipaddress':
 						// Validate IP Address/Hostname
 						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
-							continue 2;
+							break;	// stored blank: the row may hold another target's host, as Delete renumbers the form
 						}
 						$value = pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync');
 						if (empty($value)) {
@@ -158,6 +158,7 @@ if ($_POST) {
 		foreach (array_keys($rowhelper_exist) as $r_idx) {
 			$enabled = ((($_POST["varsyncdestinenable-{$r_idx}"] ?? '') == 'on') ? 'on' : '');
 			$pfb['sconfig']['row'][$r_idx]['varsyncdestinenable'] = $enabled;
+			// Also after the loop: a blank password is kept by the row's posted protocol, host, port and user name.
 			$pfb['sconfig']['row'][$r_idx]['varsyncpassword'] = $typed_passwords[$r_idx]
 				?? pfb_sync_kept_password($pfb['sconfig']['row'][$r_idx], $stored_rows, $pfb_sync_row_origin[$r_idx] ?? (string) $r_idx);
 		}
@@ -186,8 +187,7 @@ if ($_POST) {
 			pfb_sync_receive_accepted_clear($pfb['outpostdir']);
 			header('Location: /pfblockerng/pfblockerng_sync.php');
 			exit;
-		}
-		if ($input_errors && $typed_passwords) {
+		} elseif ($typed_passwords) {
 			$targets = implode(', ', array_map(static fn($r_idx): string => 'Target #' . ($r_idx + 1), array_keys($typed_passwords)));
 			$input_errors[] = sprintf(gettext('Type the password again for %s. This page never shows a password.'), $targets);
 		}
@@ -390,12 +390,13 @@ foreach ($rowdata as $r_id => $row) {
 	))->setHelp(($numrows == $rowcounter) ? 'Target Password' : NULL)
 	  ->setWidth(2);
 
-	// Form_Input::setWidth() refuses 0, and without a width a hidden field takes a column of the row.
+	// Form_Input::setWidth() refuses 0, and without a width a hidden field takes a column of the row. In a <div> of its own, as Delete
+	// looks for a field's help text in the <div> around it.
 	$group->add(new class('varsyncstoredrow-' . $r_id, NULL, 'hidden', $pfb_sync_row_origin[$r_id] ?? (string) $r_id) extends Form_Input {
 		public function getWidth() {
 			return 0;
 		}
-	});
+	})->column->addClass('hidden');
 
 	$group->add(new Form_Button(
 		'deleterow' . $rowcounter,
