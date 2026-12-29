@@ -50,6 +50,37 @@
 // a real property, and it is a different claim from "every gate is individually
 // load-bearing" -- which mutation testing disproves.
 
+// #5041: lines that hold a NUL. A Save from this editor would replace that byte.
+function pfb_hook_script_nul_lines(string $body): array
+{
+	$lines = [];
+	$number = 0;
+	foreach (preg_split('/\r\n|\n|\r/', $body) ?: [] as $line) {
+		$number++;
+		if (str_contains($line, "\0")) {
+			$lines[] = $number;
+		}
+	}
+	return $lines;
+}
+
+// #5041: the same refusal on load and on Save, naming those lines.
+function pfb_hook_script_nul_message(array $lines): string
+{
+	$shown = array_slice($lines, 0, 20);
+	$list = implode(', ', array_map('strval', $shown));
+	$more = count($lines) - count($shown);
+	if ($more > 0) {
+		$list .= " and {$more} more";
+	}
+	$where = count($lines) === 1 ? "line {$list}" : "lines {$list}";
+
+	return sprintf(
+		gettext('The selected hook script holds a NUL byte on %s -- fix it on disk before editing it here (saving it from this editor would replace that byte).'),
+		$where
+	);
+}
+
 /** Check access before invoking the request callbacks or touching request data. */
 function pfb_edit_hooks_controller(bool $allowed, callable $post, callable $get, ?string $dir = null): array
 {
@@ -119,24 +150,38 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 		} elseif (isset($post['pfb_eh_save'])) {
 			$post_when = (string) ($post['pfb_eh_cur_when'] ?? '');
 			$post_script = (string) ($post['pfb_eh_cur_script'] ?? '');
-			$post_content = pfb_sanitize_text_area((string) ($post['pfb_eh_content'] ?? ''));
+			$raw_post = (string) ($post['pfb_eh_content'] ?? '');
+			$post_content = '';
 			if (!pfb_hook_script_valid($post_script, $post_when, $dir)) {
 				$state['errors'][] = gettext('Select a valid, existing hook script for this Pre/Post before saving (load it from the picker above first).');
+				$post_content = pfb_sanitize_text_area($raw_post);
 			} else {
 				$path = pfb_hook_editor_path($post_script, $dir);
-				if ($path === NULL || !is_file($path)) {
+				$disk = ($path !== NULL && is_file($path)) ? @file_get_contents($path) : FALSE;
+				if ($path === NULL || !is_file($path) || $disk === FALSE) {
 					$state['errors'][] = gettext('The selected hook script could not be resolved on disk.');
+					$post_content = pfb_sanitize_text_area($raw_post);
 				} else {
-					$tmp = @tempnam(dirname($path), '.pfbeh_');
-					$written = $tmp !== FALSE ? @file_put_contents($tmp, $post_content) : FALSE;
-					if ($tmp === FALSE || $written !== strlen($post_content) || !@chmod($tmp, 0700) || !@rename($tmp, $path)) {
-						if ($tmp !== FALSE) {
-							@unlink($tmp);
-						}
-						$state['errors'][] = gettext('Failed to save the hook script file -- check that the hook-script directory is writable.');
+					// #5041: do not replace a NUL already in the file, and do not write a posted one.
+					$nul_lines = pfb_hook_script_nul_lines($disk);
+					if ($nul_lines === []) {
+						$nul_lines = pfb_hook_script_nul_lines($raw_post);
+					}
+					if ($nul_lines !== []) {
+						$state['errors'][] = pfb_hook_script_nul_message($nul_lines);
 					} else {
-						$state['redirect'] = '/pfblockerng/pfblockerng_edit_hooks.php?' . http_build_query(['when' => $post_when, 'script' => $post_script, 'saved' => '1']);
-						return $state;
+						$post_content = pfb_sanitize_text_area($raw_post);
+						$tmp = @tempnam(dirname($path), '.pfbeh_');
+						$written = $tmp !== FALSE ? @file_put_contents($tmp, $post_content) : FALSE;
+						if ($tmp === FALSE || $written !== strlen($post_content) || !@chmod($tmp, 0700) || !@rename($tmp, $path)) {
+							if ($tmp !== FALSE) {
+								@unlink($tmp);
+							}
+							$state['errors'][] = gettext('Failed to save the hook script file -- check that the hook-script directory is writable.');
+						} else {
+							$state['redirect'] = '/pfblockerng/pfblockerng_edit_hooks.php?' . http_build_query(['when' => $post_when, 'script' => $post_script, 'saved' => '1']);
+							return $state;
+						}
 					}
 				}
 			}
@@ -155,9 +200,15 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			} elseif (!mb_check_encoding($body, 'UTF-8')) {
 				$state['errors'][] = gettext('The selected hook script file is not valid UTF-8 -- fix it on disk before editing it here (loading it into this editor would corrupt invalid byte sequences on display).');
 			} else {
-				$state['sel_when'] = $get_when;
-				$state['sel_script'] = $get_script;
-				$state['content'] = $body;
+				$nul_lines = pfb_hook_script_nul_lines($body);
+				if ($nul_lines !== []) {
+					// #5041: show the Save refusal on load, and do not put the body in the editor.
+					$state['errors'][] = pfb_hook_script_nul_message($nul_lines);
+				} else {
+					$state['sel_when'] = $get_when;
+					$state['sel_script'] = $get_script;
+					$state['content'] = $body;
+				}
 			}
 		} else {
 			$state['errors'][] = gettext('That script is not a valid hook file for the selected Pre/Post.');
