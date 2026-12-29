@@ -315,6 +315,9 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		}
 	}
 
+	// A refused value with one of these references is a credential: it is never logged
+	$credentials = array('maxmind_key', 'asn_token', 'blacklist_password');
+
 	// Check for control characters
 	if (is_array($input)) {
 		foreach ($input as $vline) {
@@ -326,7 +329,9 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{C}]+/", $input)) {
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+			if (!in_array($reference, $credentials)) {
+				pfb_logger("{$header} Control characters found [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+			}
 			return $return_type;
 		}
 	}
@@ -657,7 +662,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	    !in_array($type, array(PFB_FILTER_URL, PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
 
 		// Exceptions
-		if (in_array($reference, array(	'DNSBL_Download'))) {
+		if (in_array($reference, array(	'DNSBL_Download', ...$credentials))) {
 			//
 		} else {
 			// A feed URL gets here when its format is set to WHOIS, ASN or GeoIP
@@ -823,7 +828,7 @@ function pfb_global() {
 	$pfb['asn_token']	= $pfb['ipconfig']['asn_token']		?: '';		// ASN Token (IPinfo)
 
 	$pfb['maxmind_account']	= pfb_filter($pfb['ipconfig']['maxmind_account'], PFB_FILTER_WORD, 'pfb_global')	?: '';		// Maxmind Account ID
-	$pfb['maxmind_key']	= pfb_filter($pfb['ipconfig']['maxmind_key'], PFB_FILTER_WORD, 'pfb_global')		?: '';		// Maxmind License Key
+	$pfb['maxmind_key']	= pfb_filter($pfb['ipconfig']['maxmind_key'], PFB_FILTER_WORD, 'maxmind_key')		?: '';		// Maxmind License Key
 
 	$pfb['dnsbl']		= $pfb['dnsblconfig']['pfb_dnsbl'];									// Enabled state of DNSBL
 	$pfb['dnsbl_vip4'] = get_configured_vip_ipv4($pfb['dnsblconfig']['pfb_dnsvip4']) ?? '';
