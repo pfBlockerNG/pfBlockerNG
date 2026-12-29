@@ -2443,8 +2443,6 @@ if ($input_errors) {
 	print_input_errors($input_errors);
 }
 
-pfb_display_top_tabs('dns');
-
 pfb_display_dns_tabs('dnsbl');
 pfb_print_pending_changes_box();
 

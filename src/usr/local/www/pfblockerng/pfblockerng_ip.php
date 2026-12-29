@@ -332,8 +332,6 @@ if ($input_errors) {
 	print_input_errors($input_errors);
 }
 
-pfb_display_top_tabs('ip');
-
 pfb_display_ip_tabs('general');
 pfb_print_pending_changes_box();
 

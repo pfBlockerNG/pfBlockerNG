@@ -77,7 +77,7 @@ if (!isset($choices['action'][$pconfig['action']])) {
 }
 
 $type = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL')[$gtype];
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : $type);
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : pfb_list_type_name($gtype));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', $gtype === 'dnsbl' ? '/pfblockerng/pfblockerng_dns_general.php' : '/pfblockerng/pfblockerng_ip.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -87,10 +87,8 @@ if ($input_errors) {
 }
 
 if ($gtype === 'dnsbl') {
-	pfb_display_top_tabs('dns');
 	pfb_display_dns_tabs('groups');
 } else {
-	pfb_display_top_tabs('ip');
 	pfb_display_ip_tabs($gtype);
 }
 pfb_print_pending_changes_box();

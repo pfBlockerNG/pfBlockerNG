@@ -672,7 +672,6 @@ function pfb_policy_missing(array $policy, array $clients, array $aliases, array
 
 /** The tab rows of DNS > User Groups and DNS > Group Policies, with $active (`user_groups` or `policies`) selected. */
 function pfb_policy_display_tabs(string $active): void {
-	pfb_display_top_tabs('dns');
 	pfb_display_dns_tabs($active);
 	pfb_print_pending_changes_box();
 }

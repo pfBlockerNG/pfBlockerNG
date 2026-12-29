@@ -104,16 +104,12 @@ final class WizardTabGateTest extends TestCase
 	/**
 	 * General's first-run redirect is taken only when the wizard is allowed; otherwise
 	 * the page renders its settings, so a scoped operator on a fresh install is not
-	 * bounced to a refused page. Both pages with a Wizard tab add it through the gate.
+	 * bounced to a refused page. PageTabsTest covers the pages with a Wizard tab.
 	 */
-	public function testTheRedirectAndBothWizardTabsGoThroughTheGate(): void
+	public function testTheRedirectGoesThroughTheGate(): void
 	{
 		$general = php_strip_whitespace(self::WWW . '/pfblockerng_general.php');
 		$this->assertSame(1, preg_match('~if \(\$pfb_wizard && pfb_wizard_allowed\(\)\) \{ header\(\'Location: \' \. PFB_WIZARD_URL\);~', $general),
 			'General redirects to the wizard only when pfb_wizard_allowed()');
-		foreach (['pfblockerng_general.php' => 'general', 'pfblockerng_dns_general.php' => 'dns'] as $page => $tab) {
-			$code = php_strip_whitespace(self::WWW . "/{$page}");
-			$this->assertSame(1, substr_count($code, "pfb_display_top_tabs('{$tab}', TRUE);"), "{$page} adds its Wizard tab through the gate");
-		}
 	}
 }

@@ -77,7 +77,6 @@ $pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_te
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
-pfb_display_top_tabs('dns');
 pfb_display_dns_tabs('status');
 if ($input_errors) {
 	print_input_errors($input_errors);

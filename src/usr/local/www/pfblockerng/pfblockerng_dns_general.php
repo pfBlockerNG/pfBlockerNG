@@ -254,7 +254,6 @@ include_once('head.inc');
 if ($input_errors) {
 	print_input_errors($input_errors);
 }
-pfb_display_top_tabs('dns', TRUE);
 pfb_display_dns_tabs('general');
 if (($_GET['checkservers'] ?? '') === '1') {
 	print_info_box(gettext('The DNS settings are saved.') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . gettext('See DNS &gt; Status to check the servers')

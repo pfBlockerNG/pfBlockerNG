@@ -107,6 +107,23 @@ final class PageTabsTest extends TestCase
 		}
 	}
 
+	/** With a package of this project's repository, the Software tab stands before the Wizard tab, and its own page selects it. */
+	public function testTheSoftwareTabIsInTheTopRow(): void
+	{
+		$pkg = (string) tempnam(sys_get_temp_dir(), 'pfb_pkg_');
+		file_put_contents($pkg, "#!/bin/sh\ncase \"$*\" in *%n*) echo pfSense-pkg-pfBlockerNG ;; *) echo pfblockerng ;; esac\n");
+		chmod($pkg, 0700);
+		$code = 'define("PFB_PKG_BIN", ' . var_export($pkg, TRUE) . '); require ' . var_export(__DIR__ . '/bootstrap.php', TRUE) . ';
+			$GLOBALS["pfb"]["config_global"] = []; $GLOBALS["pfb_test_top_tabs"] = $GLOBALS["pfb_test_allowed_pages"] = [];
+			foreach (["software" => FALSE, "general" => TRUE] as $active => $wizard) { pfb_display_top_tabs($active, $wizard); }
+			echo json_encode(array_map(fn($row) => array_slice($row[0], 9), $GLOBALS["pfb_test_top_tabs"]));';
+		exec(PHP_BINARY . ' -r ' . escapeshellarg($code), $out, $status);
+		unlink($pkg);
+		$this->assertSame(0, $status);
+		$software = ['Software', TRUE, '/pfblockerng/pfblockerng_software.php'];
+		$this->assertSame([[$software], [array_replace($software, [1 => FALSE]), ['Wizard', FALSE, '/wizard.php?xml=pfblockerng_wizard.xml']]], json_decode((string) end($out), TRUE));
+	}
+
 	/** Every page of the folder has a title and is listed above, so a new page cannot miss the row. */
 	public function testEveryPageWithATitleIsCovered(): void
 	{
