@@ -199,6 +199,14 @@ final class BlacklistLoginSaveTest extends TestCase
 		$this->assertCount(1, $this->save(['blacklist_login_username' => "us\ter", 'blacklist_login_password' => '', 'blacklist_login_password_confirm' => ''])['errors']);
 	}
 
+	/** Otherwise a refused save would tell anyone who can open the page whether a guess is right. */
+	public function testTheReminderDoesNotTellWhetherAPasswordIsTheStoredOne(): void
+	{
+		foreach (['old', 'other'] as $typed) {
+			$this->assertSame(self::AGAIN, $this->save(['blacklist_login_username' => "us\ter", 'blacklist_login_password' => $typed, 'blacklist_login_password_confirm' => $typed])['errors'][1] ?? NULL);
+		}
+	}
+
 	public function testAWriteThatFailsShowsWhatWasTypedToo(): void
 	{
 		$GLOBALS['pfb_test_write_config_result'] = -1;

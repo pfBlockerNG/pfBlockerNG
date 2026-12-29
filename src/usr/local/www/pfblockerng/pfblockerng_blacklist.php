@@ -324,7 +324,8 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 		$pfb_password_changed = FALSE;
 		foreach ($pconfig as $pfb_field => $pfb_stored_value) {	// show what was typed, except a password
 			if (str_ends_with($pfb_field, '_password')) {
-				$pfb_password_changed = $pfb_password_changed || !in_array($_POST[$pfb_field] ?? DMYPWD, [DMYPWD, $pfb_stored_value], TRUE);
+				$pfb_shown = $pfb_stored_value === '' ? '' : DMYPWD;	// a typed password is not compared with the stored one: the answer would tell
+				$pfb_password_changed = $pfb_password_changed || ($_POST[$pfb_field] ?? $pfb_shown) !== $pfb_shown;
 			} elseif (isset($_POST[$pfb_field])) {
 				$pconfig[$pfb_field] = is_array($pfb_stored_value) ? (array) $_POST[$pfb_field] : $_POST[$pfb_field];
 			} elseif (is_array($pfb_stored_value) && isset($_POST['save'])) {
