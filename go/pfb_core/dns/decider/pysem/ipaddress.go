@@ -4,7 +4,7 @@
 // Copyright 2007 Google Inc. Licensed to PSF under a Contributor Agreement.
 // Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved
 // Under the PSF License Version 2: core/share/LICENSE-Python.txt. Changes: translated to Go and reduced to the parts named
-// above; an address is its bytes, not an object, and net/netip does the classification and the text.
+// above; an address is its bytes, not an object, and net/netip matches the networks and writes the text.
 package pysem
 
 import (
