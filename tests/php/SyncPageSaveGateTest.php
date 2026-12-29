@@ -269,7 +269,7 @@ final class SyncPageSaveGateTest extends TestCase
 
 		$scope = $this->runSaveRegion(['varsyncpassword-0' => $typed] + self::REPOINT_POST);
 
-		$this->assertSame($stored === NULL ? ['Target #1: the password contains a character that cannot be stored, such as a tab, a no-break space or an accented letter.'] : [], $scope['input_errors']);
+		$this->assertSame($stored === NULL ? ['Target #1: the password contains a character that cannot be stored, such as a tab.'] : [], $scope['input_errors']);
 		$this->assertSame($stored ?? 'stored-secret', config_get_path(self::SECTION . '/row/0/varsyncpassword'));
 	}
 }

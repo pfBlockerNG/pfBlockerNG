@@ -75,9 +75,10 @@ def test_sync_page_keeps_the_stored_password_out_of_the_page(webui: WebUI, smoke
 def test_sync_refused_save_shows_what_was_posted_but_no_password(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Given a target stored with a password,
     When a Save types a new password for it and changes the timeout and the scope, but is refused for a
-      username typo, and the refused page is then submitted again with the username fixed and the password typed again,
-    Then the refused Save stores nothing, the refused page carries the posted timeout and scope and neither password,
-      and asks for the password of that target again, and the second Save stores all of it.
+      username and a host typo, and the refused page is then submitted again with both fixed and the
+      password typed again,
+    Then the refused Save stores nothing, the refused page carries the posted timeout, scope and host and
+      neither password, and asks for the password of that target again, and the second Save stores all of it.
     """
     vm = smoke_vm
     secret = f"pfbsmoke-{uuid.uuid4().hex[:12]}"
@@ -88,8 +89,9 @@ def test_sync_refused_save_shows_what_was_posted_but_no_password(webui: WebUI, s
         assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == secret, "precondition: password not stored"
 
         base = {"varsynconchanges": "manual", "varsynctimeout": "300", "syncscope": "all"}
-        refused_page = _post_sync(webui, base | _row_post(_row(typed) | {"varsyncusername": "sync er"}))
+        refused_page = _post_sync(webui, base | _row_post(_row(typed, host="peer a") | {"varsyncusername": "sync er"}))
         assert "The username contains invalid characters." in refused_page, "the typo Save was not refused"
+        assert "The Target IP Address is invalid." in refused_page, "the host typo was not refused"
         assert "Type the password again for Target #1." in refused_page, "the page does not ask for the password again"
         assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == secret, "a refused Save changed the password"
         assert secret not in refused_page, "the refused page carries the stored target password"
@@ -97,9 +99,11 @@ def test_sync_refused_save_shows_what_was_posted_but_no_password(webui: WebUI, s
         fields = scrape_form_fields(refused_page)
         shown = {name: fields.get(name) for name in base}
         assert shown == base, f"the refused page does not show what was posted: {shown!r}"
+        assert fields.get("varsyncipaddress-0") == "peer a", "the refused page does not show the posted host"
 
         resubmit = {name: str(value) for name, value in fields.items() if name != "__csrf_magic"}
-        _post_sync(webui, resubmit | {"varsyncusername-0": "syncer", "varsyncpassword-0": typed})
+        fixed = {"varsyncipaddress-0": "peer.example", "varsyncusername-0": "syncer", "varsyncpassword-0": typed}
+        _post_sync(webui, resubmit | fixed)
         stored = helpers.config_get(vm, _row_path(0, "varsyncpassword"))
         assert stored == typed, (
             f"the resubmitted Save did not store the typed password: {'<old stored>' if stored == secret else stored!r}"
@@ -123,35 +127,23 @@ def _parsed_password(vm: helpers.SmokeVM) -> str:
     return out[start + len("<<<PWVAL>>>") : end]
 
 
-def test_sync_password_survives_a_config_xml_parse_or_is_refused(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+def test_sync_password_survives_a_config_xml_parse(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Given a target stored with a password,
-    When a Save types a password with a no-break space inside it, and then one outside ASCII that
-      config.xml can hold, with HTML-special characters and a leading space and trailing no-break space,
-    Then the first is refused and config.xml keeps the stored password, and the second is stored with
-      its ends stripped and reads back byte-identical when pfSense parses config.xml from disk.
+    When a Save types one with HTML-special characters, characters that HTML has a name for (a no-break
+      space, an accented letter, a euro sign) and others outside ASCII, with a space at each end,
+    Then it is stored with its ends stripped and reads back byte-identical when pfSense parses
+      config.xml from disk.
     """
     vm = smoke_vm
     secret = f"pfbsmoke-{uuid.uuid4().hex[:12]}"
-    # The page strips the end whitespace that pfSense's parser would drop (a leading space before
-    # a non-ASCII character) or reject (a no-break space on CE 2.8).
-    typed = " пароль-\U0001f511&<>'\u00a0"
-    storable = "пароль-\U0001f511&<>'"
+    storable = "п\u00a0é€-\U0001f511&<>'"
     _seed_sync(vm)
     try:
         _seed_row(vm, 0, _row(secret))
         assert _parsed_password(vm) == secret, "precondition: the seeded password does not parse back"
 
         base = {"varsynconchanges": "manual", "varsynctimeout": "150", "syncscope": SYNC_POLICY}
-        refused_page = _post_sync(webui, base | _row_post(_row("p\u00a0w")))
-        assert "Target #1: the password contains a character that cannot be stored" in refused_page, (
-            "a password with a no-break space inside it was not refused"
-        )
-        kept = _parsed_password(vm)
-        assert kept == secret, (
-            f"a refused Save changed config.xml: {'parse failed' if kept == 'PARSE-FAILED' else 'changed'}"
-        )
-
-        _post_sync(webui, base | _row_post(_row(typed)))
+        _post_sync(webui, base | _row_post(_row(f" {storable}\u00a0")))
         parsed = _parsed_password(vm)
         assert parsed == storable, f"the stored password did not survive a config.xml parse: {parsed!r}"
     finally:
