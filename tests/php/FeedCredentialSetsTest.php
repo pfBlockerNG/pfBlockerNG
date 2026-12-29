@@ -68,7 +68,9 @@ final class FeedCredentialSetsTest extends TestCase
 			'clear removes'            => [['name-0' => 'token', 'value-0' => '', 'clear-0' => 'on', 'name-1' => 'user', 'value-1' => ''], ['token' => '', 'user' => 'me']],
 			'a deleted row goes'       => [['name-0' => 'user', 'value-0' => ''], ['user' => 'me']],
 			'a new field'              => [['name-0' => 'token', 'value-0' => '', 'name-4' => 'key', 'value-4' => 'k'], ['token' => 's3cret', 'key' => 'k']],
-			'a value is kept verbatim' => [['name-0' => 'token', 'value-0' => ' a&b<"> '], ['token' => ' a&b<"> ']],
+			'a value is kept verbatim' => [['name-0' => 'token', 'value-0' => 'a&b <">'], ['token' => 'a&b <">']],
+			'the ends of a value are stripped' => [['name-0' => 'token', 'value-0' => "\u{A0} a b\t\r\n"], ['token' => 'a b']],
+			'a value of whitespace is blank' => [['name-0' => 'token', 'value-0' => " \t"], ['token' => 's3cret']],
 			'a row left empty'         => [['name-0' => 'token', 'value-0' => '', 'name-1' => '', 'value-1' => ''], ['token' => 's3cret']],
 		];
 	}

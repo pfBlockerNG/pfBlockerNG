@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_sync_filter_password() — stores an XMLRPC sync password verbatim.
+ * pfb_sync_filter_password() — normalises a password for storage: whitespace, control and invisible characters at its two
+ * ends are stripped, and everything else is kept verbatim.
  *
  * Bug pinned (issue #339): pfblockerng_sync.php ran varsyncpassword through
  * htmlspecialchars() on save, so a password containing & " ' < > was stored
@@ -14,8 +16,7 @@ use PHPUnit\Framework\TestCase;
  * escaped form to the XMLRPC client, so authentication to the peer failed and
  * repeated attempts tripped sshguard.
  *
- * Fix: the helper is the named, unit-tested storage contract — return the value
- * unchanged. The Sync form's Form_Input escapes the value attribute for display
+ * Fix: the helper is the named, unit-tested storage contract: no escaping. The Sync form's Form_Input escapes the value attribute for display
  * via Form_Element::__toString(), so escaping at the storage boundary is wrong.
  *
  * Contracts pinned:
@@ -24,6 +25,9 @@ use PHPUnit\Framework\TestCase;
  *   3. A plain alphanumeric password round-trips unchanged.
  *   4. An empty password returns empty.
  *   5. Before/after contrast: htmlspecialchars() corrupts; the helper does not.
+ *   6. Whitespace, control and invisible characters at the ends are stripped (#6298); those inside stay, for the page to
+ *      refuse; a password of nothing else becomes empty.
+ *   7. Bytes that are not UTF-8 are returned unchanged, so the page's check refuses them.
  */
 #[CoversFunction('pfb_sync_filter_password')]
 final class PfbSyncPasswordTest extends TestCase
@@ -95,5 +99,28 @@ final class PfbSyncPasswordTest extends TestCase
 		// After state: the helper preserves the literal secret.
 		$this->assertSame($password, pfb_sync_filter_password($password),
 			'pfb_sync_filter_password() must return the password unchanged');
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function ends(): array
+	{
+		return [
+			'spaces at both ends'        => [' p@ss ', 'p@ss'],
+			'no-break and em spaces'     => ["\u{A0}\u{2003}p@ss\u{A0}", 'p@ss'],
+			'tab and line break'         => ["\tp@ss\r\n", 'p@ss'],
+			'control characters at the ends' => ["\0\x1B\tp@ss\x7F\u{85}", 'p@ss'],
+			'invisible characters at the ends' => ["\u{FEFF}p@ss\u{200B}", 'p@ss'],
+			'control characters and spaces mixed' => [" \x01 p@ss \x02 ", 'p@ss'],
+			'inner tab kept, for the page to refuse' => ["p@\tss", "p@\tss"],
+			'inner space kept'           => [' n3w pass ', 'n3w pass'],
+			'nothing else'               => [" \u{A0}\t\u{3000} ", ''],
+			'not UTF-8'                  => [" pa\xffss ", " pa\xffss "],
+		];
+	}
+
+	#[DataProvider('ends')]
+	public function testTheEndsAreStripped(string $typed, string $stored): void
+	{
+		$this->assertSame($stored, pfb_sync_filter_password($typed));
 	}
 }

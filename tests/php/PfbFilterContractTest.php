@@ -645,6 +645,25 @@ final class PfbFilterContractTest extends TestCase
 		}
 	}
 
+	/** @return array<string, array{string}> */
+	public static function credentialReferences(): array
+	{
+		return ['maxmind_key' => ['maxmind_key'], 'asn_token' => ['asn_token'], 'ip2location_token' => ['ip2location_token'], 'top1m_token' => ['top1m_token']];
+	}
+
+	/** A stored key, from an imported configuration, is refused for a control character without being logged (#6298). */
+	#[DataProvider('credentialReferences')]
+	public function testARefusedCredentialWithAControlCharacterIsNotLogged(string $reference): void
+	{
+		$log = $this->errLogAfter(static function () use ($reference): void {
+			pfb_filter("SEC\tRET", PFB_FILTER_TOKEN, $reference);
+		});
+
+		$this->assertStringContainsString("{$reference} Control characters found [ [redacted] ]", $log);
+		$this->assertStringNotContainsString('SEC', $log);
+		$this->assertStringNotContainsString('RET', $log);
+	}
+
 	public function testArrayInputAcceptsValidMultibyteUtf8Element(): void
 	{
 		// Given an array element containing valid multibyte UTF-8 (the euro sign),
