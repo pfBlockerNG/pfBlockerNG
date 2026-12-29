@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `44222e628`  core: name fixed values in Go instead of numbers and positions, part 1  (#6324) — out of free reviews twice; Leveret triaged, Codex clean on 3caa0bff3
 - `de5e12ed9`  tests: keep other sockets off the loopback ports that Go tests pick  (#6322) — not requested (owner); Leveret triaged, Codex clean on 882cc41cb
 - `5e37addaa`  pfb-dns: count an alias when timing a cached reply and a server's address  (#6320) — not requested (owner); Leveret triaged, Codex clean on 4af2d7f54
 - `605bb99e7`  pfb-dns: keep a cached reply no longer than its shortest-lived record (#6316)  (#6317) — not requested (owner); Leveret triaged, Codex clean on 58dfa7a1b
