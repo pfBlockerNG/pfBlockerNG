@@ -149,6 +149,10 @@ $lines = [
 		pfb_download('https://127.0.0.1/hostfile.txt?token=K3Y', "{$folder}/feed", FALSE, 'Local', '', 2)],
 	'a URL as a WHOIS source' => ['Failed validation', 'feed.example', fn() =>
 		pfb_download_failure('Alias', 'ThreatFox', $folder, "https://feed.example{$path}", 'whois', '')],
+	'a WHOIS source without a scheme' => ['Failed validation', 'feed.example', fn() =>
+		pfb_filter("feed.example{$path}", PFB_FILTER_DOMAIN)],
+	'an rsync login as a WHOIS source' => ['Failed validation', 'feed.example', fn() =>
+		pfb_filter('user:K3Y@feed.example::module', PFB_FILTER_DOMAIN)],
 	'a URL as an ASN source' => ['Invalid ASN. Terminating Download!', 'feed.example', fn() =>
 		pfb_download_failure('Alias', 'ThreatFox', $folder, "https://feed.example{$path}", 'asn', '')],
 	'the update check, WHOIS' => ['Invalid WHOIS. Terminating Download!', 'feed.example', fn() =>
