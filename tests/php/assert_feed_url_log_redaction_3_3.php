@@ -97,7 +97,7 @@ eval(preg_replace('/\b(curl_exec|curl_errno|curl_error|sleep|exec|file_get_conte
 
 /* 1. What is kept of a URL. */
 if (function_exists('pfb_redact_url')) {
-	$e = "\u{2026}";
+	$e = '...';	// ASCII: the log views cut at any byte and do not decode UTF-8
 	foreach ([
 		'https://threatfox-api.abuse.ch/v2/files/exports/K3Y/hostfile.txt' => "https://threatfox-api.abuse.ch/{$e}/hostfile.txt",
 		'https://feed.example:8443/list.txt'            => 'https://feed.example:8443/list.txt',
@@ -120,7 +120,7 @@ if (function_exists('pfb_redact_url')) {
 	check(FALSE, 'pfb_redact_url() exists');
 }
 
-/* 2. The lines the shipped functions log. Each must name the feed's host, and hold no secret. */
+/* 2. The lines the shipped functions log. Each must name the feed's host or file, and hold no secret. */
 $pfb = ['log' => '/dev/null', 'script' => '/usr/bin/true', 'curl_defaults' => [], 'rfc7231' => [], 'skipfeed' => 0];
 $folder = sys_get_temp_dir() . '/pfb_redact_' . getmypid();
 mkdir($folder);
