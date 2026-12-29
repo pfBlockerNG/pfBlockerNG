@@ -170,6 +170,7 @@ LAN_V6_ROW = f"access-control: {h.IPV6_LOCAL_SUBNET} allow"
 DNS_PORTS = (53, 853, 5353, 5354)
 CERT_NAME = "pfsense-3515.pfb.localdomain"
 FEED_HEADER = "smoke3515"
+POLICY_GROUP = "smoke3515kids"
 FEED_FILE = "smoke_3515_dns_proxy.txt"
 BYPASSED_ALIAS_IP = "192.168.1.12"  # a second LAN address on the client; on the bypass list
 POLICY_ALIAS_IP = "192.168.1.13"  # a third one, with a Group Policy of its own
@@ -264,7 +265,7 @@ class Names:
     whitelisted: str  # listed; the whitelist-reload test
     group_policy: tuple[str, ...]  # listed; one per Group Policy round
     permitted: str  # listed; the Group Policy of 192.168.1.13 permits it
-    denied: str  # not listed; the same policy denies it
+    denied: str  # listed only in a group of that policy
     opened: str  # listed, also for the policy; the user's Custom Source on Permit has it
     policy_listed: str  # listed; only the client of the policy asks for it
     firewall: str  # listed; only the firewall's own lookups ask for it
@@ -398,7 +399,11 @@ def _configure_resolver(vm: SmokeVM, refid: str) -> None:
 
 
 def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
-    """The client's alias address as the one bypassed address, and a Group Policy for its third one."""
+    """The client's alias address as the one bypassed address, and a Group Policy for its third one, which permits and
+    denies a name with the Custom Sources of a DNSBL group that only it uses."""
+    own = h.policy_group_php(
+        POLICY_GROUP, [("Permit", "domains", [names.permitted]), ("Deny", "domains", [names.denied])]
+    )
     bypass = h._b64_textarea([BYPASSED_ALIAS_IP])
     _php_ok(
         vm,
@@ -411,10 +416,11 @@ def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
         # As the page's administrator: PfbConfig::write() refuses a caller without a web session
         "if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }\n"
         f"$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '{POLICY_ALIAS_IP}']);\n"
+        f"{own}"
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
         "    'logging' => 'disabled_log'] + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
-        f"$post += ['permit' => '{names.permitted}', 'deny' => '{names.denied}', 'dnsblGroups' => ['{FEED_HEADER}']];\n"
+        f"$post += ['dnsblGroups' => ['{FEED_HEADER}', '{POLICY_GROUP}']];\n"
         "$no = array_merge($no, pfb_policy_save($post));\n"
         "if ($no) { throw new Exception(implode('; ', $no)); }",
         "Group Policy settings",
@@ -1067,7 +1073,7 @@ def test_group_policy_bypassed_and_filtered_clients_asking_at_once_each_get_thei
 
 
 def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: State) -> None:
-    """Issue #1617: a listed name, and one no list has, asked by a client under a Group Policy and by one that is not.
+    """Issue #1617: a listed name, and one that only a policy's group has, asked by a client under it and by another.
 
     Given a Group Policy for 192.168.1.13 that permits the listed name and denies the other,
     Then that client gets the upstream's address for the first and a block for the second, the other the reverse;

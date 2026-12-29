@@ -356,17 +356,18 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
     assert n_on < n_off, f"cap must shrink the admitted count: off={n_off} on={n_on}"
 
 
-def _store_policy_regexes(vm: SmokeVM, patterns: list[str]) -> None:
-    """Store one Group Policy that is on and blocks by ``patterns`` alone, through its page's own save."""
+def _store_policy_of_group(vm: SmokeVM, group: str) -> None:
+    """Store one Group Policy that is on and blocks by the DNSBL group ``group``, which only it uses."""
     result = h.php_eval(
         vm,
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         # As the page's administrator: PfbConfig::write() refuses a caller without a web session
         "if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }\n"
         "$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '192.0.2.0/24']);\n"
+        f"$no = array_merge($no, pfb_policy_only_groups_save(['policyOnlyGroups' => ['{group}']]));\n"
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
-        f"    'logging' => 'disabled_log', 'regex' => 'on', 'denyRegex' => {h._php_str(chr(10).join(patterns))}]\n"
+        f"    'logging' => 'disabled_log', 'dnsblGroups' => ['{group}']]\n"
         "    + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
         "$no = array_merge($no, pfb_policy_save($post));\n"
         "echo $no ? 'REFUSED ' . implode('; ', $no) : 'STORED';",
@@ -377,20 +378,25 @@ def _store_policy_regexes(vm: SmokeVM, patterns: list[str]) -> None:
 def test_a_group_policys_regexes_are_in_the_first_updates_count(
     deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """The DNSBL_Regex row counts the regexes a Group Policy blocks by, from the Update that builds them (#5667).
+    """The DNSBL_Regex row counts the regexes of a Group Policy's own group from the Update that builds them (#5667).
 
-    Baseline's feed has one regex and a policy two. The statistics are saved before pfB-DNS loads the new snapshot, so
-    the row written by this Update shows that Core counted the snapshot it built, not the one pfB-DNS still served.
+    Baseline's feed has one regex and the policy's two. The statistics are saved before pfB-DNS loads the new snapshot,
+    so the row written by this Update shows that Core counted the snapshot it built, not the one pfB-DNS still served.
     """
     feed_url = h.write_local_feed(
         deployed_vm, "smoke_abp_policy.txt", f"||{h.unique_domain('abppolicy')}^\n/^base[0-9]+\\./\n"
     )
     spec = h.DnsblCase(aliasname="smokeabppolicy", feed_url=feed_url, header="smokeabppolicy")
+    kids_url = h.write_local_feed(
+        deployed_vm, "smoke_abp_kids.txt", f"||{h.unique_domain('abpkids')}^\n/^kids[0-9]+\\./\n/^games[0-9]+\\./\n"
+    )
+    kids = h.DnsblCase(aliasname="smokeabpkids", feed_url=kids_url, header="smokeabpkids")
     h.clear_dnsbl_settings(deployed_vm)
     h.unblock_egress()
     try:
-        h.inject(deployed_vm, spec)  # it replaces the DNSBL settings, so the policy is stored after it
-        _store_policy_regexes(deployed_vm, [r"^kids[0-9]+\.", r"^games[0-9]+\."])
+        # It replaces the DNSBL settings, so the policy is stored after it
+        h.inject_dnsbl_lists(deployed_vm, [(spec, "Deny"), (kids, "Deny")])
+        _store_policy_of_group(deployed_vm, "smokeabpkids")
         before = h.regex_admitted_count(deployed_vm)
         assert before != 3, "pfB-DNS serves 3 regexes before the Update, so the count after it would prove nothing"
         h.reload(deployed_vm, "updatednsbl", data_path=True)
