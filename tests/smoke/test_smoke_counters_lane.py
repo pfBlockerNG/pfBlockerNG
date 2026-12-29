@@ -58,11 +58,13 @@ def _stamps(vm: SmokeVM) -> tuple[str, str]:
 
 def _seed_stamps(vm: SmokeVM) -> None:
     # Core makes the database and its row: a file that this root shell made first would be closed to Core's own user.
-    made = h.core_call(vm, "ClearDNSCounters", {"requestId": uuid.uuid4().hex, "ip": True, "dnsbl": True})
+    # The IP clear does that and leaves the DNS statistics alone.
+    made = h.core_call(vm, "ClearDNSCounters", {"requestId": uuid.uuid4().hex, "ip": True})
     assert made["status"] == 200, f"Core did not make the clear stamps: {made}"
     result = h.php_eval(
         vm,
         _SQLITE
+        + "$db->busyTimeout(30000);"  # Core or the decider can hold the write lock
         + f"$db->exec(\"UPDATE lastclear SET lastipclear = '{_OLD}', lastdnsblclear = '{_OLD}' WHERE row = 0\");"
         "echo 'OK';",
     )

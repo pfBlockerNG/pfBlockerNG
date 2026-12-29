@@ -542,7 +542,8 @@ next Update. Any other parameter is `invalid_argument`.
 
 A failed notice never blocks or undoes the Outpost's change: it is reported. The next maintenance run sends
 `SettingsChanged`, without `pendingApply`, only when the revisions differ; a change that waits for an apply is found by
-Core's next quarter hour, which reads the pending marker again.
+Core's next quarter hour, which reads the pending marker again. While `scheduledWorkDisabled` is true, neither happens
+(issue #6327).
 
 When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303), the pfB-DNS reconfigure generation this notice started,
 and `dnsInstance` (#4459), the Core instance it belongs to ([GetDNSStatus](#getdnsstatus)'s `instance`). Core answers before
@@ -2643,7 +2644,7 @@ The worker receives this request on stdin and reports progress and results as fo
   recovered as failed from its complete result lines, never relaunched.
 
 - **Scheduled maintenance.** With `--maintenance-cmd PATH`, each quarter-hour boundary admits a separate maintenance worker; a busy lane skips rather than queues.
-  Core reads [`maintenance`](#projection-maintenance) again before each decision and runs the worker only while `enabled` is true and `scheduledWorkDisabled` is false (while it is true, that read takes in nothing else: a change waits for its `SettingsChanged`, issue #6327);
+  Core reads [`maintenance`](#projection-maintenance) again before each decision and runs the worker only while `enabled` is true and `scheduledWorkDisabled` is false (while it is true, that read takes in nothing else: a change waits for the next full read, such as that of `SettingsChanged` or of an Update that was asked for, issue #6327);
   it logs one line when the lane flips between running and skipping, and a failed read keeps the values read last (logged once per outage). The program is run with no arguments.
   It uses `maintenance.log` and its own `maintenance.log.lock`, `.request`, `.result` and `.status` receipts, never the Update lease or `Scheduler.Done`.
   Core shutdown ends observation but the worker keeps its lock and can finish; a restarted Core cannot start a duplicate. Update and maintenance use different locks and can overlap.

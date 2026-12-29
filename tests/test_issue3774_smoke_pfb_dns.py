@@ -158,7 +158,7 @@ def _arrange_release(
     return events
 
 
-RELEASED = ["store pfb_dns ''", "no Update runs", "apply", "Unbound answers"]
+RELEASED = ["no Update runs", "store pfb_dns ''", "apply", "Unbound answers"]
 
 
 def test_release_pfb_dns_does_nothing_when_pfb_dns_is_off_and_the_resolver_is_not_moved(

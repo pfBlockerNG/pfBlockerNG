@@ -3532,7 +3532,8 @@ _SCOPE_TO_PFBTRIGGER: dict[str, tuple[str, str, str]] = {
     "updatednsbl": ("dnsbl", "true", "force"),
 }
 
-# Gap between re-runs of a deferred pass (reload(retry_deferred=...)): the lock has no readiness signal to wait on.
+# Gap between re-runs of a deferred pass (reload's retry_deferred, core_update's retry_skipped).
+# The lock has no readiness signal to wait on.
 RELOAD_RETRY_INTERVAL = 5.0
 
 
@@ -3828,6 +3829,8 @@ def release_pfb_dns(vm: SmokeVM) -> None:
     stored, moved = _pfb_dns_state(vm)
     if not moved and stored != "on":
         return
+    if moved:
+        settled_core_update(vm)  # Core refuses an Update while one runs, and the store never changes under one
     snippet = (
         f"config_set_path({_php_str(dns_config_path('pfb_dns'))}, '');\n"
         "write_config('pfBlockerNG smoke: release pfB-DNS');\n"
@@ -3840,7 +3843,6 @@ def release_pfb_dns(vm: SmokeVM) -> None:
         )
     if not moved:
         return
-    settled_core_update(vm)  # Core refuses an Update while one runs
     # skipped while core's own package restart holds the lock: ha_policy's CORE_RESTART_TIMEOUT for the same deferral
     apply_update(vm, retry_skipped=300.0)
     try:  # Core gives Unbound back in a process of its own, which can end after the apply

@@ -137,6 +137,7 @@ func Open(dir string, schema Schema) (*Store, error) { return Load(NewFileBacken
 // fetch replaces the state with what the backend holds now; on any error the state is as it was. A value the load sanitised
 // (Field.Sanitize) is written back once, and the state is what the backend then holds; a write-back the backend refuses
 // leaves the sanitised values at the stored revision, and the next load writes them again. The notifier is told what it left out.
+// With quarterHour it can take in less: see load.
 func (s *Store) fetch(ctx context.Context, quarterHour bool) error {
 	if err := s.load(ctx, true, quarterHour); err != nil {
 		return err
@@ -160,15 +161,16 @@ func (s *Store) load(ctx context.Context, writeBack, quarterHour bool) error {
 			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", r.unknown[0])
 		}
 	}
-	if quarterHour && s.initialized && scheduledWorkOff(r.values) { // the caller holds wmu
-		if !scheduledWorkOff(s.values) {
-			held := maps.Clone(s.values)
-			for _, id := range []string{"ingest", "maintenance"} {
-				held[id] = cloneValues(held[id])
-				held[id]["scheduledWorkDisabled"] = true
-			}
-			s.set(s.initialized, s.revision, held)
+	if quarterHour && s.initialized && r.values["ingest"]["scheduledWorkDisabled"] == true { // the caller holds wmu
+		held := maps.Clone(s.values)
+		for _, id := range []string{"ingest", "maintenance"} {
+			held[id] = cloneValues(held[id])
+			held[id]["scheduledWorkDisabled"] = r.values[id]["scheduledWorkDisabled"]
 		}
+		// Not set, which tells the watchers: one that reads the configuration itself would take in the rest of the change.
+		s.mu.Lock()
+		s.values = held
+		s.mu.Unlock()
 		return nil
 	}
 	if writeBack && renamesAny(r.renamed) {
@@ -551,7 +553,7 @@ func (s *Store) set(initialized bool, revision uint64, values map[string]map[str
 // Watch has fn called each time the settings Core holds change (revision or values), whatever changed them: a save, its read
 // back of what the backend normalized, or a read that finds the configuration changed behind Core's back (issue #4623). fn
 // is told beside the ones set before (issue #4454). Each runs on the caller's goroutine with wmu held (mu is not), so it must
-// not block nor call Initialize, Save or Reload; Get and GetClear are safe.
+// not block nor call Initialize, Save, Reload or ReloadScheduled; Get and GetClear are safe.
 func (s *Store) Watch(fn func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -861,16 +863,11 @@ func (s *Store) save(ctx context.Context, changes map[string]map[string]json.Raw
 }
 
 // ReloadScheduled is Reload for the quarter hour's checks: while the platform's scheduled-work off switch is on, the store takes that
-// in and nothing else, so that the quarter hour changes nothing (issue #6327). A notice still owed is told.
+// in and nothing else, and tells no watcher, so that the quarter hour changes nothing (issue #6327). A notice still owed is told.
 func (s *Store) ReloadScheduled(ctx context.Context) error {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	return readError(s.fetch(ctx, true))
-}
-
-// scheduledWorkOff is ingest.scheduledWorkDisabled, the platform's off switch, in values.
-func scheduledWorkOff(values map[string]map[string]any) bool {
-	return values["ingest"]["scheduledWorkDisabled"] == true
 }
 
 // Reload reads the backend again, as when the configuration was changed behind Core's back, and answers what Get(nil)
