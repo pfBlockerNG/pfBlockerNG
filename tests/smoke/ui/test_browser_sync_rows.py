@@ -57,7 +57,7 @@ def test_sync_rows_keep_their_passwords_through_delete_and_add(
     Then the surviving row keeps its own password, not the deleted row's;
     And when a row is then added with the Add button, the new row's password field carries the
       same neutral placeholder and its stored-row field is empty;
-    And when that last row is deleted, its help texts move to the row above, each of them once.
+    And when that last row is deleted, the password's help text moves to the row above once.
     """
     page = browser_page
     page.on("dialog", lambda dialog: dialog.accept())
