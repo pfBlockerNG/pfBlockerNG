@@ -18,7 +18,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'hooks', 'ip', 'log', 'safesearch', 'software', 'threats', 'update'];
+	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'hooks', 'ip', 'log', 'safesearch', 'software', 'threats', 'update', 'widget'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -130,7 +130,7 @@ final class InterfaceTextsTest extends TestCase
 	{
 		$found = [];
 		foreach (self::CONVERTED as $page) {
-			$source = (string) file_get_contents(self::SRC . "/usr/local/www/pfblockerng/pfblockerng_{$page}.php");
+			$source = (string) file_get_contents(self::SRC . '/usr/local/www/' . ($page === 'widget' ? 'widgets/widgets/pfblockerng.widget.php' : "pfblockerng/pfblockerng_{$page}.php"));
 			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
 			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));
@@ -138,7 +138,7 @@ final class InterfaceTextsTest extends TestCase
 			array_push($matches[0], ...$quoted[0]);
 			foreach (token_get_all($source) as $token) {
 				if (is_array($token) && in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], TRUE)
-				    && preg_match('/^.\[ ?pfBlockerNG ?\] /', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
+				    && preg_match('/^.(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: Saved )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
 					$matches[0][] = $token[1];
 				}
 			}

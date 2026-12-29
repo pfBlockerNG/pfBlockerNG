@@ -14896,21 +14896,21 @@ function pfb_dns_widget_status(array $status): array {
 		$transport = $status['transports'][$key] ?? NULL;
 		if ($transport === NULL) {
 			$on = $key === 'plain' || pfb_dns_proxy_setting("pfb_dns_{$key}") === PfbToggle::On;
-			[$icon, $title] = $on ? [$yellow, "{$label} is on, but pfB-DNS is not active"] : [$red, "{$label} is off"];
+			[$icon, $title] = $on ? [$yellow, pfb_text('widget.dns.inactive', ['name' => $label])] : [$red, pfb_text('widget.dns.off', ['name' => $label])];
 		} elseif ($transport['state'] === 'off') {
-			[$icon, $title] = [$red, "{$label} is off"];
+			[$icon, $title] = [$red, pfb_text('widget.dns.off', ['name' => $label])];
 		} elseif ($transport['state'] === 'no_listener') {
 			[$icon, $title] = [$yellow, "{$label}: {$transport['notice']}"];
 		} else {
 			$rows = $transport['rows'];
 			$faulty = count(array_filter($rows, static fn (array $row): bool => $row['state'] !== 'listening'));
 			[$icon, $title] = $faulty === 0
-			    ? [$green, "{$label} is listening on " . implode(', ', array_unique(array_column($rows, 'interface')))]
-			    : [$yellow, "{$label}: {$faulty} of " . count($rows) . ' listener rows are not confirmed listening; see the DNS General tab'];
+			    ? [$green, pfb_text('widget.dns.listening', ['name' => $label, 'interfaces' => implode(', ', array_unique(array_column($rows, 'interface')))])]
+			    : [$yellow, pfb_text('widget.dns.unconfirmed', ['name' => $label, 'count' => (string) $faulty, 'total' => (string) count($rows)])];
 		}
 		// pfBlockerNG disabled is off whatever a proxy still listening for the pending Resolver restore says; the title says why first
 		if (!$enabled) {
-			[$icon, $title] = [$red, "pfBlockerNG is disabled; {$title}"];
+			[$icon, $title] = [$red, pfb_text('widget.dns.disabled', ['title' => $title])];
 		}
 		$cells[] = ['anchor' => "PFBDNSSTATUS_{$key}", 'label' => $label, 'icon' => $icon, 'title' => $line($title)];
 	}
@@ -14929,7 +14929,7 @@ function pfb_dns_widget_row(array $cells): string {
 		$label = $i === 0 ? "<strong>{$cell['label']}</strong>" : "<small>{$cell['label']}</small>";
 		$html .= '<td style="text-align: left;" title="' . htmlspecialchars($cell['title']) . "\"><i class=\"{$cell['anchor']} {$cell['icon']}\"></i>&nbsp;&nbsp;{$label}</td>\n";
 	}
-	return $html . "<td><a target='_blank' rel='noopener noreferrer' href='pfblockerng/pfblockerng_dns_general.php' title='Click to open the DNS General tab'>"
+	return $html . "<td><a target='_blank' rel='noopener noreferrer' href='pfblockerng/pfblockerng_dns_general.php' title='" . pfb_text_html('widget.dns.open') . "'>"
 	    . "<i class='fa-regular fa-rectangle-list'></i></a></td>\n</tr>\n";
 }
 
