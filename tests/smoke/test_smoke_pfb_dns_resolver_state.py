@@ -105,6 +105,13 @@ class _UpstreamEdns:
 
 def _advertised_size(rig: Rig, stub: _StubDnsServer) -> int | None:
     """The EDNS buffer Unbound advertises to its upstream, read on the wire for a name nobody asked before."""
+
+    def unbound_is_asked() -> bool:
+        """While pfB-DNS uses its fallback servers, the upstream sees the query of pfB-DNS (issue #6352)."""
+        body = h.core_call(rig.vm, "GetUpstreamState")["body"]
+        return body is not None and body.get("fallbackActive") is False
+
+    h.wait_until(unbound_is_asked, timeout=60.0, what="the end of pfB-DNS's fallback")
     name = h.unique_domain("edns")
     with _UpstreamEdns(stub) as seen:
         answer, raw = _query(rig.client, name)
