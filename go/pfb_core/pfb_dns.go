@@ -96,6 +96,7 @@ type pfbDNS struct {
 	warned   string                         // the warnings logged last
 	unread   string                         // the sections pfB-DNS waits for, as logged last
 	failed   string                         // the failed sections, as logged last
+	noDoc    string                         // why the platform document cannot be read, as logged last; "" after a read that worked
 	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
 	expiry   *time.Timer                    // serves the leases again at the next expiry, at most a minute away; the worker's alone
 	endWait  context.CancelFunc             // stops the wait for the first expiry of the unlocks read last (rereadAtFirstExpiry)
@@ -308,13 +309,17 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	doc, err := h.readPlatform(ctx)
 	cancel()
 	if err != nil {
-		h.log.Printf("pfB-DNS: the platform document cannot be read, it is read again in %v: %v", dnsPlatformRetry, err)
+		if why := err.Error(); why != h.noDoc { // it may stay so, as on a box without a DNS service (#6559)
+			h.noDoc = why
+			h.log.Printf("pfB-DNS: the platform document cannot be read, it is read again every %v: %v", dnsPlatformRetry, err)
+		}
 		if h.retry == nil {
 			h.retry = time.AfterFunc(dnsPlatformRetry, func() { h.tell(func(w *wants) { w.config = true }) })
 		} else {
 			h.retry.Reset(dnsPlatformRetry)
 		}
 	} else {
+		h.noDoc = ""
 		h.doc = h.merged(doc.DNS)
 		if doc.Firewall.Good() {
 			h.names = doc.Firewall
