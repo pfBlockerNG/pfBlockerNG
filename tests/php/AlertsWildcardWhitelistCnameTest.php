@@ -70,7 +70,7 @@ final class AlertsWildcardWhitelistCnameTest extends TestCase
 		$this->assertNotFalse($end, 'whitelist save anchor');
 		$function = 'pfb_alerts_test_wl_cname_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$wildcard): string { global \$pfb, \$g; "
-			. '$dnsbl_exclude = FALSE; $descr = \'\'; $clists = [\'dnsblwhitelist\' => [\'data\' => []]]; '
+			. '$dnsbl_exclude = FALSE; $descr = \'\'; $row_policy = $policy = \'\'; $clists = [\'dnsblwhitelist\' => [\'data\' => []]]; '
 			. substr($source, $start, $end - $start) . ' } return $whitelist; }');
 
 		$GLOBALS['pfb'] = [

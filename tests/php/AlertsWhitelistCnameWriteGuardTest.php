@@ -70,7 +70,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$block = str_replace(['header(', 'exit;'], ['strlen(', 'return [$savemsg, $dnsbl_changed];'], substr($source, $start, $end - $start));
 		$function = 'pfb_alerts_test_wl_guard_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
-			. '$dnsbl_exclude = FALSE; $descr = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
+			. '$dnsbl_exclude = FALSE; $descr = \'\'; $row_policy = $policy = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
 			. $block . ' return [$savemsg, $dnsbl_changed]; }');
 
 		$GLOBALS['pfb'] = [

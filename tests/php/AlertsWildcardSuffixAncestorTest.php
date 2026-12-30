@@ -174,7 +174,7 @@ final class AlertsWildcardSuffixAncestorTest extends TestCase
 		$block = str_replace(['header(', 'exit;'], ['strlen(', 'return $savemsg;'], $block);
 		$function = 'pfb_alerts_test_wc_anc_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, array \$clists): string { global \$pfb, \$g; "
-			. '$wildcard = TRUE; $dnsbl_exclude = FALSE; $descr = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
+			. '$wildcard = TRUE; $dnsbl_exclude = FALSE; $descr = \'\'; $row_policy = $policy = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
 			. $block . ' return $savemsg; }');
 
 		$GLOBALS['pfb'] = [

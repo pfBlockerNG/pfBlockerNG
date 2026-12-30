@@ -102,7 +102,7 @@ final class AlertsExactWhitelistNameTest extends TestCase
 		$block = str_replace(['header(', 'exit;'], ['strlen(', 'return $savemsg;'], $block);
 		$function = 'pfb_alerts_test_exact_wl_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$dnsbl_exclude, array \$clists): string { global \$pfb, \$g; "
-			. '$wildcard = FALSE; $descr = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
+			. '$wildcard = FALSE; $descr = \'\'; $row_policy = $policy = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
 			. $block . ' return $savemsg; }');
 
 		$GLOBALS['pfb'] = [
