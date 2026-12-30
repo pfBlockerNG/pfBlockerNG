@@ -5,8 +5,8 @@ import (
 	"context"
 )
 
-// Hop is where one exchange of a trace went (issue #4299). Route is "unbound", "default" (Standalone), "fallback" or "domain:" and the
-// domain, "" when none was reached.
+// Hop is where one exchange of a trace went (issue #4299). Route is "unbound", "default" (Standalone), "fallback", "domain:" and the
+// domain, or "local" for a name that pfB-DNS answered itself (#4357); "" when none was reached.
 type Hop struct {
 	Route   string  `json:"route"`
 	Cached  bool    `json:"cached,omitempty"` // the reply is of the router's cache: no server was asked

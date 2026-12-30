@@ -28,14 +28,17 @@ type DomainRoute struct {
 // Config is what pfB-DNS forwards to, as Core derives it from the settings and the platform. The zero value forwards nothing
 // itself: every query goes to Unbound.
 type Config struct {
-	Unbound   bool     // the default route is Unbound (Unbound mode): Fallback, if any, serves while it does not answer
-	Servers   []Server // Standalone: the default route's servers, tried in order
-	Fallback  []Server // Unbound mode: what serves while Unbound does not answer, in order
-	Domains   []DomainRoute
-	Bootstrap []netip.AddrPort // plain DNS servers that resolve a server named by host only (its A and AAAA)
-	CacheMax  time.Duration    // a cached reply's longest lifetime; 0 caches nothing
-	CacheSize int              // the most replies cached; 0 caches nothing
-	Timeout   time.Duration    // per upstream exchange; 0 is 5 s
+	Unbound  bool     // the default route is Unbound (Unbound mode): Fallback, if any, serves while it does not answer
+	Servers  []Server // Standalone: the default route's servers, tried in order
+	Fallback []Server // Unbound mode: what serves while Unbound does not answer, in order
+	Domains  []DomainRoute
+	// LocalDomain is the system's domain when the platform keeps it to its network: a name of it that nobody has is not forwarded (#4357).
+	// Lower case, no trailing dot; "": none
+	LocalDomain string
+	Bootstrap   []netip.AddrPort // plain DNS servers that resolve a server named by host only (its A and AAAA)
+	CacheMax    time.Duration    // a cached reply's longest lifetime; 0 caches nothing
+	CacheSize   int              // the most replies cached; 0 caches nothing
+	Timeout     time.Duration    // per upstream exchange; 0 is 5 s
 }
 
 // Seams are a test's: the clock of the cache and the health, and the TLS roots. The zero value is production.
@@ -258,10 +261,18 @@ func probeQuery() []byte {
 }
 
 // ask answers wire on rt: from the cache, else from its servers (and cached), without the client's EDNS options. A query that only
-// Unbound may be sent is refused.
+// Unbound may be sent is refused, and a name that no server may see gets its own answer, unless a domain override has it.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	if reply, refused := refuse(wire); refused {
 		return reply
+	}
+	if rt.domain == "" {
+		if own := r.ownAnswer(wire); own != nil {
+			if r.hop != nil {
+				r.hop.Route = "local"
+			}
+			return own
+		}
 	}
 	wire = hopEDNS(wire)
 	key, keyed := keyOf(wire, rt.id)
@@ -298,6 +309,12 @@ func refuse(wire []byte) (reply []byte, refused bool) {
 	default:
 		return nil, false
 	}
+	reply, _ = dnswire.Encode(replyTo(q, rcode)) // what was parsed encodes; no reply would be a SERVFAIL
+	return reply, true
+}
+
+// replyTo is the reply to q with rcode and no record, but an OPT when q has one.
+func replyTo(q *dnswire.Message, rcode int) *dnswire.Message {
 	m := &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | q.Flags&(dnswire.RD|dnswire.CD|dnswire.OPCODE_MASK) | uint16(rcode&0xF), Questions: q.Questions}
 	for _, rr := range q.Additional {
 		if rr.Rtype == dnswire.TYPE_OPT {
@@ -306,8 +323,7 @@ func refuse(wire []byte) (reply []byte, refused bool) {
 			m.Additional = []dnswire.RR{opt}
 		}
 	}
-	reply, _ = dnswire.Encode(m) // what was parsed encodes; no reply would be a SERVFAIL
-	return reply, true
+	return m
 }
 
 // optionsWhole is whether the EDNS options of q, if any, end where their record does.

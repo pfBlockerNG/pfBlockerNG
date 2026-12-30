@@ -72,9 +72,10 @@ type Resolver struct {
 type System struct {
 	Hostname       string      `json:"hostname"`
 	Domain         string      `json:"domain"`
-	Servers        []DNSServer `json:"servers"`        // System > General Setup
-	DynamicServers []string    `json:"dynamicServers"` // learned from DHCP, PPP or a remote OpenVPN server
-	AllowOverride  bool        `json:"allowOverride"`  // "Allow DNS server list to be overridden by DHCP/PPP on WAN or remote OpenVPN server"
+	DomainLocal    bool        `json:"domainLocal,omitempty"` // no server outside knows Domain: pfB-DNS forwards no name of it (#4357)
+	Servers        []DNSServer `json:"servers"`               // System > General Setup
+	DynamicServers []string    `json:"dynamicServers"`        // learned from DHCP, PPP or a remote OpenVPN server
+	AllowOverride  bool        `json:"allowOverride"`         // "Allow DNS server list to be overridden by DHCP/PPP on WAN or remote OpenVPN server"
 }
 
 // DNSServer is one System DNS server: its address, and the TLS host name the platform holds for it.

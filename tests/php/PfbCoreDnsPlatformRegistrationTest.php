@@ -70,4 +70,17 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 		$facts = array_map(static fn(array $i): array => [$i['internal'], $i['bridged']], array_filter(pfb_core_dns_platform()['interfaces'], static fn(array $i): bool => isset($i['device'])));
 		$this->assertSame(['wan' => [FALSE, FALSE], 'wan6' => [FALSE, FALSE], 'lan' => [TRUE, FALSE], 'opt1' => [TRUE, TRUE], 'opt2' => [TRUE, TRUE]], $facts);
 	}
+
+	public function testTheSystemsDomainIsLocalByTheResolversZoneType(): void
+	{
+		// #4357: Unbound resolves an unknown name of the system's domain as any other with these types, and a stored type that is none of
+		// pfSense's is Transparent there; with every other type the name goes nowhere
+		$local = [];
+		foreach ([NULL, 'transparent', 'typetransparent', 'inform', 'nodefault', 'bogus', 'static', 'deny', 'refuse', 'redirect', 'inform_deny'] as $type) {
+			config_set_path('unbound/system_domain_local_zone_type', $type);
+			$local[$type ?? 'not stored'] = pfb_core_dns_platform()['system']['domainLocal'];
+		}
+		$this->assertSame(['not stored' => FALSE, 'transparent' => FALSE, 'typetransparent' => FALSE, 'inform' => FALSE, 'nodefault' => FALSE, 'bogus' => FALSE,
+			'static' => TRUE, 'deny' => TRUE, 'refuse' => TRUE, 'redirect' => TRUE, 'inform_deny' => TRUE], $local);
+	}
 }

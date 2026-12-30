@@ -422,6 +422,11 @@ no applied status the panel claims no transport.*
 forwards itself (the System > General Setup servers, then the DHCP/PPP/OpenVPN ones only when the server list may be overridden, then
 Quad9, Cloudflare and Google) and files its own notice through the adapter's `dns_notice` op, closed when Unbound answers again or pfB-DNS stops (a dismissal outlives the stop by 2 s at most, #4441).
 A platform that answers `unboundFallback` `false` (never pfSense) has neither: Unbound alone is asked (#6528).
+Names that mean nothing outside the network are never forwarded (#4357, `go/pfb_core/dns/forward/own_names.go`): pfB-DNS answers the
+zones that Unbound has built in (`localhost`, `.invalid`, `.onion`, `home.arpa`, the reverse zones of private addresses and the like),
+and an A or AAAA query for a name without a dot. A local record goes first, then a domain override. An unknown name of the system's
+domain is answered with "no such name" only when the platform document says `system.domainLocal`, which pfSense takes from the
+Resolver's **System Domain Local Zone Type**. Unbound mode leaves all of this to Unbound, but for the fallback.
 **Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and the Outpost stops Unbound through the adapter's `unbound`
 op; Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The
 forwarder (`go/pfb_core/dns/forward`) speaks UDP/TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, keeps per-route health with failover,
