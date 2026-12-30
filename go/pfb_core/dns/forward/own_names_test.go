@@ -212,20 +212,23 @@ func TestAnOwnNameWithoutAReplyIsNotForwarded(t *testing.T) {
 }
 
 // Scenario (#4357): Unbound mode leaves these names to Unbound, which has its own settings for them; its fallback servers, which are
-// public, are not sent them while Unbound does not answer. A trace says that pfB-DNS answered.
+// public, are not sent them while Unbound counts as down (#6532). A trace says that pfB-DNS answered.
 func TestTheFallbackServersDoNotGetTheseNamesEither(t *testing.T) {
 	server := newPlainServer(t, aRecord("192.0.2.10", 60))
 	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: server.addr}}, Timeout: 2 * time.Second}, nil, nil, t.Logf,
 		Seams{Clock: newClock(), ProbeEvery: time.Hour})
 	t.Cleanup(r.Close)
+	r.down.Store(true)
 	checkOwnNames(t, r, server, []ownCase{{"5.1.168.192.in-addr.arpa.", dnsmessage.TypePTR, noName, "", false}})
 
 	wire := query(t, "nas.home.arpa.", dnsmessage.TypeA, false, false)
 	unbound := func(_ context.Context, w []byte) []byte { return reply(aRecord("192.0.2.53", 60), w) }
 	var m dnsmessage.Message
+	r.down.Store(false)
 	if err := m.Unpack(r.Exchange(t.Context(), wire, unbound)); err != nil || len(m.Answers) != 1 {
 		t.Errorf("Unbound answers: %v %+v, want Unbound's reply", err, m)
 	}
+	r.down.Store(true)
 	tr := r.Tracer()
 	defer tr.Close()
 	if _, hop := tr.Exchange(t.Context(), wire, func(context.Context, []byte) []byte { return nil }); hop.Route != "local" {
