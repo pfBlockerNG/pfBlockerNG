@@ -410,6 +410,82 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->assertSame([$before, pfb_sync_policy_current_digest()], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'digest'));
 	}
 
+	// ---- a receive that pfSense has not written yet (issue #6555) ---------------------------
+
+	/** A changed policy receive as it stands between its record and pfSense's write of the returned paths. */
+	private function receiveNotWrittenYet(): array
+	{
+		$sections = ['pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]], 'pfblockerngsync' => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]]];
+		$paths = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $sections]);
+		unset($paths['xmlrpc_recv_result'], $GLOBALS['pfb_test_xmlrpc_connection']);
+		$this->assertNotSame([], $paths, 'before-state: the receive changes this node');
+		return $paths;
+	}
+
+	/** pfSense writes the paths, reloads the filter and calls the hook that ends the receive. */
+	private function write(array $paths): void
+	{
+		foreach ($paths as $path => $value) {
+			config_set_path($path, $value);
+		}
+		pfblockerng_plugin_xmlrpc_recv_done(NULL);
+	}
+
+	public function testAnUpdateSendsNothingForAReceiveThatIsNotWrittenYet(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$this->receiveNotWrittenYet();
+		$this->assertFalse(pfb_sync_receive_suppressed(), 'before-state: the record is of the received policy, the configuration of the one before');
+
+		pfb_sync_on_update();
+		$this->assertFalse(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'the policy of before the receive is not sent');
+
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Both');
+		pfb_sync_on_update();
+		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'a write that never came does not hold an edit of this node back');
+	}
+
+	#[TestWith(['all'])]
+	#[TestWith(['lists'])]
+	public function testAnUpdateKeepsTheLegacyDigestsOfAReceiveThatIsNotWrittenYet(string $scope): void
+	{
+		$this->seedNode($scope, 'manual');
+		$paths = $this->receiveNotWrittenYet();
+		$recorded = $this->state()['legacy_digests'];
+
+		pfb_sync_receive_legacy_absorb($this->dir);
+		$this->assertSame($recorded, $this->state()['legacy_digests']);
+
+		$this->write($paths);
+		$this->assertTrue(pfb_sync_receive_suppressed(), 'so the node does not send the received policy on');
+	}
+
+	public function testAnUpdateStoresNoFindingsForAReceiveThatIsNotWrittenYet(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$paths = $this->receiveNotWrittenYet();
+
+		pfb_apply_findings_refresh();
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_sync_findings.json");
+
+		$this->write($paths);
+		pfb_apply_findings_refresh();
+		$this->assertFileExists("{$this->dir}/pfb_sync_findings.json");
+	}
+
+	/** The mark of a receive ends with the receive: a node that is set back by hand to the policy of before sends that edit. */
+	public function testAnEditBackToThePolicyOfBeforeTheReceiveIsSent(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$this->write($this->receiveNotWrittenYet());
+		unset($GLOBALS['pfb_test_xmlrpc_connection']);
+
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Inbound');
+		pfb_sync_on_update();
+
+		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']));
+	}
+
 	// ---- Sync page save ----------------------------------------------------------------
 
 	/**

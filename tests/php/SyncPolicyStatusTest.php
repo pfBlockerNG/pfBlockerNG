@@ -414,8 +414,9 @@ final class SyncPolicyStatusTest extends TestCase
 		sort($keys);
 		$this->assertSame(['accepted_digest', 'last', 'legacy_digests'], $keys, 'no prior apply or value may be synthesized; the legacy digests are this receive\'s');
 		$this->assertSame(
-			['time', 'outcome', 'incoming_digest', 'accepted_digest', 'ignored', 'ignored_count'],
-			array_keys($this->last())
+			['time', 'outcome', 'incoming_digest', 'accepted_digest', 'ignored', 'ignored_count', 'from_digest'],
+			array_keys($this->last()),
+			'from_digest: pfSense has not written the paths of this receive yet (issue #6555)'
 		);
 		$this->assertNotNull($state['accepted_digest']);
 	}
