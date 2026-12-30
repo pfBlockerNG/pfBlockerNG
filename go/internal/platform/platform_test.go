@@ -107,6 +107,7 @@ func TestAnOpenListenerCoreCannotUseRefusesTheDocument(t *testing.T) {
 		`{"openListeners":["192.0.2.1"]}`:                            "acls section has rows but no state",
 		`{"state":"loaded","openListeners":["0.0.0.0"]}`:             "open listener",
 		`{"state":"loaded","openListeners":["::"]}`:                  "open listener",
+		`{"state":"loaded","openListeners":["::ffff:0.0.0.0"]}`:      "open listener",
 		`{"state":"loaded","openListeners":[""]}`:                    "open listener",
 		`{"state":"loaded","openListeners":["192.0.2.1", "::1%lo"]}`: "open listener",
 	} {

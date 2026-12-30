@@ -120,7 +120,7 @@ type Overrides struct {
 type ACLs struct {
 	Section
 	Rows          []ACLRow     `json:"rows,omitempty"`
-	OpenListeners []netip.Addr `json:"openListeners,omitempty"` // the addresses on which a client that no row names is allowed (#6569)
+	OpenListeners []netip.Addr `json:"openListeners,omitempty"` // the addresses on which a client that no row names is allowed, none a wildcard (#6569)
 }
 
 // ACLRow is one netblock and its action.
@@ -261,7 +261,7 @@ func Decode(raw []byte) (Document, error) {
 		}
 	}
 	for _, a := range d.DNS.ACLs.OpenListeners {
-		if !a.IsValid() || a.IsUnspecified() || a.Zone() != "" {
+		if !a.IsValid() || a.Unmap().IsUnspecified() || a.Zone() != "" {
 			return Document{}, fmt.Errorf("the platform document's acls section has the open listener %q, which is no address that a client asks", a)
 		}
 	}

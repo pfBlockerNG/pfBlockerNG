@@ -106,6 +106,18 @@ func (a *ACL) LookupAt(client, listener netip.Addr) ACLAction {
 	return rules.lookup(client.Unmap(), listener.Unmap()) // Addr.Prefix drops any zone
 }
 
+// listenerDecides reports whether client is refused on some listeners and allowed on others.
+func (a *ACL) listenerDecides(client netip.Addr) bool {
+	rules := a.rules.Load()
+	if !client.IsValid() || rules == nil {
+		return false
+	}
+	for open := range rules.open { // all of them do the same for one client
+		return rules.lookup(client.Unmap(), open) != rules.lookup(client.Unmap(), netip.Addr{})
+	}
+	return false
+}
+
 func (r *aclRules) lookup(client, listener netip.Addr) ACLAction {
 	bits := r.bits6
 	if client.Is4() {

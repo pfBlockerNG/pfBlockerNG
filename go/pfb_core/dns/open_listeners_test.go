@@ -8,6 +8,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 )
 
 // documentACLs is the acls section of a platform document whose loaded acls hold rest.
@@ -76,11 +77,11 @@ func TestAClientThatNoRowNamesIsAnsweredOnAnOpenListenerAlone(t *testing.T) {
 	}
 }
 
-// Scenario (#6569): openListeners by address family, one of them not in its shortest form, and a deny row on an open listener.
+// Scenario (#6569): openListeners by address family, some of them not in their shortest form, and a deny row on an open listener.
 func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
 	g := &gateway{acl: &ACL{}}
 	g.acl.Set(documentACLs(t, `"rows":[{"netblock":"192.0.2.0/24","action":"deny"},{"netblock":"2001:db8:1::/48","action":"allow"}],
-		"openListeners":["198.51.100.7","2001:0DB8:0:0::0001"]`))
+		"openListeners":["198.51.100.7","::ffff:198.51.100.9","2001:0DB8:0:0::0001"]`))
 	query := buildQuery(t, 7, "name.example.", true)
 	for _, c := range []struct {
 		client, listener string
@@ -88,6 +89,7 @@ func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
 	}{
 		{"203.0.113.5", "198.51.100.7", toDecider},
 		{"203.0.113.5", "::ffff:198.51.100.7", toDecider},
+		{"203.0.113.5", "198.51.100.9", toDecider},
 		{"203.0.113.5", "198.51.100.8", replyNow},
 		{"203.0.113.5", "0.0.0.0", replyNow},
 		{"192.0.2.5", "198.51.100.7", hangUp},
@@ -97,6 +99,42 @@ func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
 	} {
 		if got, _ := g.screen(netip.MustParseAddr(c.client), netip.MustParseAddr(c.listener), true, true, query); got != c.want {
 			t.Errorf("%s asks %s: disposition %v, want %v", c.client, c.listener, got, c.want)
+		}
+	}
+}
+
+// Scenario (#6569): a platform may name open listeners and no row at all, as one that has only per-address rules.
+func TestOpenListenersNeedNoRows(t *testing.T) {
+	acl := &ACL{}
+	acl.Set(documentACLs(t, `"openListeners":["198.51.100.7"]`))
+	client := netip.MustParseAddr("203.0.113.5")
+	for listener, want := range map[string]ACLAction{"198.51.100.7": ACLForward, "198.51.100.8": ACLRefuse} {
+		if got := acl.LookupAt(client, netip.MustParseAddr(listener)); got != want {
+			t.Errorf("%s asks %s: %v, want %v", client, listener, got, want)
+		}
+	}
+}
+
+// Scenario (#6569): a trace that is not told the listener cannot know whether a client that no row names is allowed. It says so, goes on
+// with the other steps, and leaves the answer unknown.
+func TestATraceSaysThatAnOpenListenerDecides(t *testing.T) {
+	r := newTraceRig(t, nil)
+	r.g.SetACL(documentACLs(t, `"rows":[{"netblock":"192.0.2.0/24","action":"allow"},{"netblock":"198.51.100.2/32","action":"refuse"}],
+		"openListeners":["203.0.113.1"]`))
+	unnamed, block := netip.MustParseAddr("203.0.113.5"), "layers blocked block policy="+clientpolicy.Baseline+" rule=ads.example; cname skipped not_resolved; "
+	for _, c := range []struct {
+		q    TraceQuery
+		want string
+	}{
+		{TraceQuery{Name: "ads.example", Client: unnamed, NoUpstream: true}, "access unknown listener_needed; " + block + "answer unknown unknown because=access"},
+		{TraceQuery{Name: "nas.example", Client: unnamed}, "access unknown listener_needed; own_answer pass answered by=local_record; answer unknown unknown because=access"},
+		{TraceQuery{Name: "ads.example", Client: unnamed, Listener: netip.MustParseAddr("203.0.113.1"), NoUpstream: true}, block + "answer blocked blocked"},
+		{TraceQuery{Name: "ads.example", Client: unnamed, Listener: netip.MustParseAddr("203.0.113.2")}, "access blocked refused; answer blocked refused"},
+		{TraceQuery{Name: "ads.example", Client: netip.MustParseAddr("198.51.100.2")}, "access blocked refused; answer blocked refused"},
+		{TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther), NoUpstream: true}, block + "answer blocked blocked"},
+	} {
+		if got := steps(r.trace(c.q), "allowed", "none", "policies", "not_needed"); got != c.want {
+			t.Errorf("%+v:\n got %s\nwant %s", c.q, got, c.want)
 		}
 	}
 }

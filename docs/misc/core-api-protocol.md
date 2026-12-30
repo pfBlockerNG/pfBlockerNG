@@ -151,8 +151,8 @@ It asks no Outpost for the platform document.
   good document, keeps the last good one after that, and reads again every 30 seconds. Core logs the reason once, and again when it
   changes or comes back after a good read (issue #6559). A platform that has nothing to say writes
   `{"version": 1}`.
-- **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners. Its `openListeners` allow every client
-  on some addresses only ([PlatformChanged](#platformchanged)).
+- **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners. Its `openListeners` allow, on
+  some addresses only, every client that no row names ([PlatformChanged](#platformchanged)).
 - **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
 - **A refused listener** is listed with its reason while the others serve. Core tries it again whenever pfB-DNS is configured again: at
   `SettingsChanged`, at `PlatformChanged`, when the settings Core holds change (as `SaveSettings` does), after an Update and after a
@@ -1921,10 +1921,10 @@ nothing, and Unbound keeps its port, until every section but the DHCP lease fami
 included. The Outpost reads the facts (the settings job's `dns` op) every 5 minutes and Kea's leases, each address family on
 its own, every minute, and at once when the facts name other Kea paths. It walks the Resolver's ACL every second, reading again
 only when a file the walk read changed; `acls` rows are distinct netblocks with an action of `allow`, `refuse` or `deny`. A
-loaded section with no rows refuses every client but localhost; an absent one allows every client. The section may name
+loaded section with neither rows nor `openListeners` refuses every client but localhost; an absent one allows every client. The section may name
 `openListeners` (issue #6569), addresses that pfB-DNS listens on: a client that no row names is allowed there, and refused on every other
-address. A row wins on every address, as Unbound's `access-control` wins over its `interface-action`. An address needs a listener of its
-own, as a wildcard listener matches none, and one that the box does not have yet does no harm. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
+address. A row wins on every address, as Unbound's `access-control` wins over its `interface-action`. Give each address a listener of
+its own: plain UDP on a wildcard listener does not see which address the client asked, and refuses the client. An address that the box does not have yet does no harm. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
 path: the Outpost logs the details.
 
 The `firewall` section (issue #4724), beside `dns`, is what the platform calls the things a [firewall event](#firewallevents) names:
