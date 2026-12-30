@@ -30,6 +30,7 @@ final class ConfigRevertUpgradeTest extends TestCase
 			$GLOBALS['pfb'][$key] = rtrim("{$this->dir}/{$name}", '/');
 		}
 		$GLOBALS['pfb']['runlog'] = '';
+		$GLOBALS['pfb']['pkg_parent'] = getmypid();	// issue #6414: a pkg that another process on this machine runs is not this test's
 		$GLOBALS['pfb_test_mwexec'] = $GLOBALS['pfb_test_install_package_xml_calls'] = [];
 		$this->box('4.0.0', '4.1.0');
 	}
@@ -117,8 +118,11 @@ final class ConfigRevertUpgradeTest extends TestCase
 			$this->assertSame($name, trim((string) @file_get_contents('/proc/' . proc_get_status($pkg)['pid'] . '/comm')), 'before-state: it runs');
 			$this->assertSame([], $this->started(), 'nothing that could take the feed-pass lock from the Update after the upgrade');
 			$this->assertFalse(pfb_config_revert_upgrade());
+			unset($GLOBALS['pfb']['pkg_parent']);
+			$this->assertFalse(pfb_config_revert_upgrade(), 'a firewall looks at every process');
 			$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
 		} finally {
+			$GLOBALS['pfb']['pkg_parent'] = getmypid();
 			proc_terminate($pkg, SIGKILL);
 			proc_close($pkg);
 		}
