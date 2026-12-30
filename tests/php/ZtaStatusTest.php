@@ -142,6 +142,20 @@ final class ZtaStatusTest extends TestCase
 		$this->assertSame('invalid_argument', $ask('zta_notice', 5)['error']['code'] ?? NULL);
 	}
 
+	/** issue #4986: what Core tells of one thing changes, and the text before is no longer true; the same text again files nothing. */
+	public function testAnotherTextOfCoreReplacesTheOneBefore(): void
+	{
+		$GLOBALS['pfb_test_file_notices'] = [];
+		foreach (['the previous snapshot is served', 'clients get SERVFAIL', 'clients get SERVFAIL'] as $text) {
+			pfb_core_dns_notice('another notice', 'another id');
+			pfb_core_dns_notice($text, PFB_DNSBL_SNAPSHOT_NOTICE);
+		}
+		$this->assertSame(
+			[['another id', 'another notice'], [PFB_DNSBL_SNAPSHOT_NOTICE, 'clients get SERVFAIL']],
+			array_values(array_map(static fn(array $row): array => [$row['id'], $row['notice']], $GLOBALS['pfb_test_file_notices']))
+		);
+	}
+
 	/** Issue #6100: a saved Mode of Baseline waits for an Update, and the status says so instead of naming only what is missing. */
 	public function testAModeThatWaitsForAnUpdateIsNamed(): void
 	{

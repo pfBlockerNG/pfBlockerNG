@@ -6238,16 +6238,15 @@ function pfb_core_stopped(): void {
 	}
 }
 
-/** pfB-DNS's own notice $id (issue #4298: the forwarding fallback): filed with $text, closed by ''. */
+/** pfB-DNS's own notice $id (issue #4298: the forwarding fallback): filed with $text in place of another text, closed by ''. */
 function pfb_core_dns_notice(string $text, string $id = 'pfBlockerNG pfB-DNS', string $url = '/pfblockerng/pfblockerng_dns_general.php'): void {
-	if ($text !== '') {
-		pfb_dns_proxy_notify($id, $text, $url);
-		return;
-	}
 	foreach (get_notices() ?: [] as $key => $row) {
-		if (($row['id'] ?? NULL) === htmlentities($id)) {
+		if (($row['id'] ?? NULL) === htmlentities($id) && ($text === '' || ($row['notice'] ?? NULL) !== htmlentities($text))) {
 			close_notice($key);
 		}
+	}
+	if ($text !== '') {
+		pfb_dns_proxy_notify($id, $text, $url);
 	}
 }
 
