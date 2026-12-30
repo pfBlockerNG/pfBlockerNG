@@ -1,5 +1,7 @@
 """The notices of the third-party data in pfb-core ship in core/share, which the package and other images copy whole."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 _NOTICE = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng/core/share/LICENSES.md"

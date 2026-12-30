@@ -3,7 +3,8 @@
 ## GeoNames
 
 - Data: the table of countries `countries.json`, which is built into `pfb-core`
-- Source: GeoNames, <https://www.geonames.org/>
+- Source: GeoNames, <https://www.geonames.org/>, its table
+  <https://download.geonames.org/export/dump/countryInfo.txt>
 - License: Creative Commons Attribution 4.0 International (CC BY 4.0),
   <https://creativecommons.org/licenses/by/4.0/>
 - Changes: reduced to the ID, code, name and continent of each country, with the continent's name
