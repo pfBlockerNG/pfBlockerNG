@@ -10,6 +10,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 )
 
 // issue #3583: with --ddr the gateway answers every query at or under resolver.arpa. itself (RFC 9462), after the ACL and
@@ -28,7 +29,6 @@ const (
 var (
 	ddrZoneName  = dnsmessage.MustNewName(ddrZone)
 	ddrLocalhost = dnsmessage.MustNewName("localhost.")
-	ddrNobody    = dnsmessage.MustNewName("nobody.invalid.")
 )
 
 // ddr is what answers DDR queries; built once at start.
@@ -203,11 +203,7 @@ func asciiEqualFold(a []byte, lower string) bool {
 // soaRecord is the SOA of Unbound's resolver.arpa. zone, with a TTL of 300 so a negative answer is not cached for hours
 // after a transport is switched on.
 func soaRecord(owner dnsmessage.Name) dnsmessage.Resource {
-	return dnsmessage.Resource{
-		Header: dnsmessage.ResourceHeader{Name: owner, Class: dnsmessage.ClassINET, TTL: ddrTTL},
-		Body: &dnsmessage.SOAResource{NS: ddrLocalhost, MBox: ddrNobody, Serial: 1, Refresh: 3600, Retry: 1200, Expire: 604800,
-			MinTTL: ddrTTL},
-	}
+	return local.SOA(owner, ddrTTL)
 }
 
 // dohAdvertised is the port DDR advertises DoH on at local, and whether DoH listens there. It is 443 when a listener on local is
