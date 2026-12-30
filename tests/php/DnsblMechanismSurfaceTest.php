@@ -23,8 +23,8 @@ final class DnsblMechanismSurfaceTest extends TestCase
 
 	/** The six labels. */
 	private const UNCHANGED_LABELS = [
-		'disabled_log' => 'Null Blocking (logging)',
-		'disabled'     => 'Null Blocking (no logging)',
+		'disabled_log' => 'Null address (logging)',
+		'disabled'     => 'Null address (no logging)',
 		'nxdomain_log' => 'NXDOMAIN (logging)',
 		'nxdomain'     => 'NXDOMAIN (no logging)',
 		'nodata_log'   => 'NODATA (logging)',
@@ -84,9 +84,9 @@ final class DnsblMechanismSurfaceTest extends TestCase
 		$labels = pfb_dnsbl_mechanism_labels();
 		$base   = ['default' => 'Default'] + $labels;
 		return [
-			'Default policy, Null Blocking global' => [
+			'Default policy, Null address global' => [
 				PfbDnsblGlobalMode::Default, 'disabled_log',
-				array_replace($base, ['default' => 'Default (Null Blocking (logging))']),
+				array_replace($base, ['default' => 'Default (Null address (logging))']),
 			],
 			'Override policy, NODATA enforced' => [
 				PfbDnsblGlobalMode::Override, 'nodata',

@@ -75,15 +75,15 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		$cases = [];
 		foreach (array_keys(self::PAGES) as $page) {
 			foreach (self::FIELDS as $field) {
-				[$right, $wrong, $type] = str_starts_with($field, 'aliasports') ? ['Ports', 'Nets', 'Port-type'] : ['Nets', 'Ports', 'URL-Table-type'];
+				[$right, $wrong, $type] = str_starts_with($field, 'aliasports') ? ['Ports', 'Nets', 'of the type Port.'] : ['Nets', 'Ports', 'of the type Host, Network, URL or URL Table.'];
 				$name = basename($page) . ", {$field}: ";
 				$cases += [
 					"{$name}an alias"               => [$page, $field, $right, NULL],
 					"{$name}none"                   => [$page, $field, '', NULL],
-					"{$name}one that is gone"       => [$page, $field, 'Gone', 'Must use an existing Alias'],
-					"{$name}0, which PHP calls empty" => [$page, $field, '0', 'Must use an existing Alias'],
+					"{$name}one that is gone"       => [$page, $field, 'Gone', 'pfSense has no alias with this name.'],
+					"{$name}0, which PHP calls empty" => [$page, $field, '0', 'pfSense has no alias with this name.'],
 					"{$name}one of another type"    => [$page, $field, $wrong, $type],
-					"{$name}one that pfB_ made"     => [$page, $field, "pfB_{$right}", 'Must not use a pfB_ alias'],
+					"{$name}one that pfB_ made"     => [$page, $field, "pfB_{$right}", 'the name of the alias must not start with pfB_.'],
 				];
 			}
 		}

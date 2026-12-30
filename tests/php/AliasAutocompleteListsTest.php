@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  *   Bug A — the old per-page loops collected ONLY 'network'-type aliases for
  *   the address list, excluding 'host' (single-IP), 'url', and 'urltable'
  *   aliases. A Host alias — the common case — never appeared in the "Custom
- *   Source"/"Custom Destination" autocomplete dropdown on any of the three
+ *   Source"/"Custom Destination Address" autocomplete dropdown on any of the three
  *   pages.
  *
  *   Bug B — the DNSBL page built its address/port option arrays as

@@ -866,7 +866,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`, and in `feeds/ipv4` and `feeds/ipv6` alone `Exempt` ([below](#exempt-groups)); DNSBL `Disabled` `unbound`; `Disabled` |
 | `cidrLimit` (IPv4) | int 0 to 32 (0: off), `0`; the group's own CIDR limit, over `cidrLimitV4` of [`ingest`](#projection-ingest), for its downloaded feeds. Countries, AS numbers and Custom Sources are not cut (issue #5861). Another group of the same feed has its own limit |
 | `listClass` (IP, derived) | enum `none` `deny` `permit` `match` `native`, `none` |
-| `statesRemoval` (IP) | bool, `true`: States Removal, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
+| `statesRemoval` (IP) | bool, `true`: Kill States of the group, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
 | `entries` | list keyed by `ref`, `[]`: what the group is made of |
 
 An entry is a feed of the type, or data that Core has already:

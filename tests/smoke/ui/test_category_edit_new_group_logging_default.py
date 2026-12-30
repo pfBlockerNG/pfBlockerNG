@@ -366,7 +366,7 @@ def test_existing_dnsbl_alias_legacy_spelling_renders_and_resaves_as_null_loggin
             # This reads ONE field's effective value; it is never used to build a POST.
             effective = scrape_form_fields(reload.text).get("logging")
             assert effective == "disabled_log", (
-                f"legacy spelling {spelling!r} must resolve to Null Blocking (logging), got {effective!r}"
+                f"legacy spelling {spelling!r} must resolve to Null address (logging), got {effective!r}"
             )
 
             _post_form(webui, _dnsbl_payload(rowid, f"smoke3288legacy{_alias_suffix_for(spelling)}", logging=effective))

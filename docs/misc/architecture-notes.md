@@ -1289,7 +1289,7 @@ lighttpd log daemons and the read-only query channel they used (ADR-65). Every b
 NODATA.
 
 - **Upgrade.** The `issue4053-remove-vip-mechanism` migration turns every stored VIP marker (a global or group `enabled`,
-  an absent or empty group logging after #3288's fold, an explicit Blacklist `enabled` or `''`) into Null Blocking
+  an absent or empty group logging after #3288's fold, an explicit Blacklist `enabled` or `''`) into Null address
   (logging), `disabled_log`. The resolver reads a VIP marker the migration never saw (a restored old backup) the same way.
 - **Cleanup.** `pfb_dnsbl_webserver_retire()` runs on install and on every apply: it removes the exact pfB DNSBL NAT rows,
   the lighttpd conf, the certificate, the retired generation marker and the service, and `pfb_dnsbl_vip_retire()` deletes

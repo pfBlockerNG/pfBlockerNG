@@ -4337,12 +4337,12 @@ function pfb_migration_registry(): array
 			'since'    => '4.0.0',
 		],
 		// 0b. issue #4053: the WebServer/VIP response is removed; every stored VIP marker becomes
-		// Null Blocking (logging). After #3288's fold, so legacy markers are already Default/Override.
+		// Null address (logging). After #3288's fold, so legacy markers are already Default/Override.
 		[
 			'id'       => 'issue4053-remove-vip-mechanism',
 			'sections' => [$dnsbl, 'installedpackages/pfblockerngdnsbl/config', 'installedpackages/pfblockerngblacklist'],
 			'apply'    => 'pfb_dnsbl_vip_mechanism_migrate',
-			'message'  => 'pfBlockerNG: moved DNSBL WebServer/VIP blocking to Null Blocking (logging) (issue #4053)',
+			'message'  => 'pfBlockerNG: moved DNSBL WebServer/VIP blocking to Null address (logging) (issue #4053)',
 			'since'    => '4.0.0',
 		],
 		// 1. issue #1898: retire the compatibility-only stored per-row key name. The

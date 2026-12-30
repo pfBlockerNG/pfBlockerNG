@@ -291,7 +291,7 @@ func (s *supervisor) suspendEnforce(announced bool) bool {
 	defer cancel()
 	err := pf.suspendEnforce(ctx, announced)
 	if err != nil {
-		s.logf("pfB-ZTA: Enforce could not be suspended: %v", err)
+		s.logf("pfB-ZTA: the mode Reject could not be suspended: %v", err)
 	}
 	return err == nil
 }

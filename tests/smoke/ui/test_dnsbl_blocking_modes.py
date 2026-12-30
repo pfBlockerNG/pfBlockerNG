@@ -316,8 +316,8 @@ def test_dnsbl_page_legacy_prefill_get_and_unchanged_save_migrates_groups(
 # --------------------------------------------------------------------------- #
 
 _MECHANISM_LABELS = {
-    "disabled_log": "Null Blocking (logging)",
-    "disabled": "Null Blocking (no logging)",
+    "disabled_log": "Null address (logging)",
+    "disabled": "Null address (no logging)",
     "nxdomain_log": "NXDOMAIN (logging)",
     "nxdomain": "NXDOMAIN (no logging)",
     "nodata_log": "NODATA (logging)",

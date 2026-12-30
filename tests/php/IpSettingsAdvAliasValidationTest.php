@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The #676 bug was in step 2: it used is_alias(), which reads the in-memory
  * $aliastable cache — never populated on this page — so every existing alias was
- * rejected with "Must use an existing Alias". pfb_alias_type() resolves existence
+ * rejected with "pfSense has no alias with this name.". pfb_alias_type() resolves existence
  * from the configuration and, unlike pfSense's alias_get_type(), refuses reserved
  * system table names. Until #5979, step 1 cleared a name that the rules cannot use
  * before step 2 saw it; now the save is refused. The generated per-continent pages
@@ -145,7 +145,7 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$result = $this->runSavePath(['aliasaddr_out' => 'GoodNet']);
 
 		// Then it is accepted and kept (the outbound address field renders as
-		// "Custom Source"; the value is preserved regardless of the label).
+		// "Custom Source Address"; the value is preserved regardless of the label).
 		$this->assertSame([], $result['errors']);
 		$this->assertSame('GoodNet', $result['post']['aliasaddr_out']);
 	}
@@ -172,6 +172,6 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$result = $this->runSavePath(['aliasaddr_in' => 'AnyValue']);
 
 		$this->assertCount(1, $result['errors']);
-		$this->assertStringContainsString('Must use an existing Alias', $result['errors'][0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $result['errors'][0]);
 	}
 }

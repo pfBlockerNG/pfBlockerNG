@@ -3238,8 +3238,7 @@ foreach (array('in', 'out') as $advmode) {
 		'text',
 		$pconfig['aliasaddr_' . $advmode]
 	))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a><br />'
-		. pfb_text_html('dnsbl.ips.advanced.address.help') . '<br />'
-		. pfb_text_html('dnsbl.ips.advanced.address.help.name') . '<br />'
+		. pfb_text_html('rules.advanced.address.help') . '<br />'
 		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.address.help.invert') : pfb_text_html('dnsbl.ips.advanced.out.address.help.invert'))
 	)->setWidth(8)
 	 ->addClass('dnsbl_ip');
@@ -3251,7 +3250,7 @@ foreach (array('in', 'out') as $advmode) {
 		NULL,
 		$pconfig['autoproto_' . $advmode],
 		$options_autoproto_in
-	))->setHelp(pfb_text_html('dnsbl.default', ['value' => 'any']) . '<br />'
+	))->setHelp(pfb_text_html('rules.advanced.protocol.help.default') . '<br />'
 		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.protocol.help') : pfb_text_html('dnsbl.ips.advanced.out.protocol.help')) . '<br />'
 		. '<span class="text-danger">' . pfb_text_html('common.warning') . '</span>&nbsp;'
 		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.protocol.help.warning') : pfb_text_html('dnsbl.ips.advanced.out.protocol.help.warning')))

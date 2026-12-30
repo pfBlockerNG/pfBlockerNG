@@ -86,7 +86,7 @@ final class DnsblEvalOrderHelpTest extends TestCase
 		$this->assertStringNotContainsStringIgnoringCase('python blocking order', $block);
 		$this->assertStringNotContainsString('Blocked events (#2-4)', $block);
 		$this->assertStringNotContainsString('will be Null Blocked', $block);
-		$this->assertStringContainsString('not a property of which stage matched', $block);
+		$this->assertStringContainsString('Which stage matched does not decide the reply.', $block);
 	}
 
 	public function testCnameAndNoAaaaAreNamedAsSeparateFeaturesNotOlStages(): void

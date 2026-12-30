@@ -420,7 +420,7 @@ $options_pfbdnsblstat	= [	'dnsblchart'	=> pfb_text('reports.panel.dnsbl_timeline
 				'dnsblevald'	=> pfb_text('reports.hide.blocked_evaluated'),
 				'dnsblgptotal'	=> pfb_text('reports.panel.group_count'),
 				'dnsblgpblock'	=> pfb_text('reports.panel.blocked_group'),
-				'dnsblfeed'	=> pfb_text('reports.hide.blocked_feed'),
+				'dnsblfeed'	=> pfb_text('reports.panel.feed'),
 				'dnsblip'	=> pfb_text('reports.panel.source_ip'),
 				'dnsblagent'	=> pfb_text('reports.hide.blocking_mode'),
 				'dnsbltld'	=> pfb_text('reports.panel.tld'),
@@ -1610,7 +1610,7 @@ if ($alert_summary) {
 		if ($stats_data) {
 			$visible_stats = array_diff_key($stat_info, $stat_hidden);
 			$unknown_msg = 'Unknown';
-			// #3773: "Top Blocked Group" is a SQLite counter (cumulative, see the widget statistics below). In a bounded
+			// #3773: "Top Groups by Blocks" is a SQLite counter (cumulative, see the widget statistics below). In a bounded
 			// window it counts the window's own events instead: the group is column 7 of dnsbl.log (keyed with the
 			// b_type, column 6, so the widget statistics can leave IDN alerts out). A hidden panel is not scanned for,
 			// and does not make the total computed.

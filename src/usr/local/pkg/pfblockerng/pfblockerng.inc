@@ -3849,7 +3849,7 @@ EOF;
 	tries=1
 	until /usr/bin/timeout -s TERM -k 2 10 {$pfctl} -q -a userrules/pfb_zta_enforce -f /dev/null 2>/dev/null; do
 		if [ "\${tries}" -ge 3 ]; then
-			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] pfB-ZTA: Enforce could not be suspended, so it may go on blocking new connections"
+			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] pfB-ZTA: the mode Reject could not be suspended, so it may go on rejecting new connections"
 			break
 		fi
 		/bin/sleep 1
@@ -16409,12 +16409,12 @@ function pfb_control_legacy_seed($dconfig) {
 	return $dconfig;
 }
 
-/** Normalize a concrete mechanism without admitting recursive inheritance; issue #3539: junk fails safe to Null Blocking, never VIP. */
+/** Normalize a concrete mechanism without admitting recursive inheritance; issue #3539: junk fails safe to a null address, never VIP. */
 function pfb_dnsbl_mechanism_normalize(mixed $stored): string {
 	return (is_string($stored) && in_array($stored, PFB_DNSBL_CONCRETE_MECHANISMS, TRUE)) ? $stored : 'disabled_log';
 }
 
-/** Project legacy VIP markers (absent, '', 'enabled' in any case) without touching explicit choices; issue #4053: the VIP response is gone, so a marker answers Null Blocking (logging), as junk does. */
+/** Project legacy VIP markers (absent, '', 'enabled' in any case) without touching explicit choices; issue #4053: the VIP response is gone, so a marker answers Null address (logging), as junk does. */
 function pfb_dnsbl_group_logging(mixed $stored, bool $legacy = FALSE): string {
 
 	if ($stored === 'default') {
@@ -16590,7 +16590,7 @@ function pfb_dnsbl_policy_migrate(array $sections): ?array {
 }
 
 /**
- * Issue #4053: the WebServer/VIP response is removed. Every stored VIP marker becomes Null Blocking (logging): the global
+ * Issue #4053: the WebServer/VIP response is removed. Every stored VIP marker becomes Null address (logging): the global
  * mechanism, a group's logging (absent, '' or 'enabled' in any case: after #3288's migration those mean the VIP), and an
  * explicit Blacklist logging ('' or 'enabled'). An absent Blacklist logging follows the policy and stays absent.
  * Returns the sections to write back, or NULL when nothing is stored as the VIP.

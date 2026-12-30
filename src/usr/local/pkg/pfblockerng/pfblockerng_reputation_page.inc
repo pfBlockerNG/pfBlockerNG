@@ -264,7 +264,7 @@ $section->addInput(new Form_Select(
 	pfb_text('reputation.pmax_setting.label'),
 	$pconfig['p24_pmax_var'],
 	$options_p24_pmax_var
-))->setHelp(pfb_text_html('common.default', array('value' => '50')) . '<br />' . pfb_text_html('reputation.collective_setting.help'));
+))->setHelp(pfb_text_html('common.default', array('value' => '50')) . '<br />' . pfb_text_html('reputation.max_setting.help'));
 
 $section->addInput(new Form_Checkbox(
 	'enable_dedup',
@@ -279,7 +279,7 @@ $section->addInput(new Form_Select(
 	pfb_text('reputation.dmax_setting.label'),
 	$pconfig['p24_dmax_var'],
 	$options_p24_dmax_var
-))->setHelp(pfb_text_html('common.default', array('value' => '5')) . '<br />' . pfb_text_html('reputation.collective_setting.help'));
+))->setHelp(pfb_text_html('common.default', array('value' => '5')) . '<br />' . pfb_text_html('reputation.max_setting.help'));
 $form->add($section);
 
 $section = new Form_Section(pfb_text('reputation.country.section'));

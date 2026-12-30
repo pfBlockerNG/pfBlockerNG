@@ -570,7 +570,7 @@ def test_enforce_rejects_until_core_cannot_run_or_the_service_stops(net: Net) ->
         assert "does not answer" in net.status(), net.status()
     finally:
         net.box.ssh(f"{h.PFB_CORE_RC} start")  # it stops first, and finds no Enforce rules: no failure either
-    said = net.box.ssh("grep -c 'Enforce could not be suspended' /var/log/system.log || true").stdout.strip()
+    said = net.box.ssh("grep -c 'the mode Reject could not be suspended' /var/log/system.log || true").stdout.strip()
     assert said == "0", f"{said} stops say that they could not suspend Enforce"
     h.wait_core_api(net.box)
     h.wait_until(net.enforced, timeout=60, interval=1, what="the start did not bring Enforce back")

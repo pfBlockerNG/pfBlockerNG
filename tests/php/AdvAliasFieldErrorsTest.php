@@ -143,7 +143,7 @@ final class AdvAliasFieldErrorsTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// Non-existent alias — rejected with "Must use an existing Alias".
+	// Non-existent alias — rejected with "pfSense has no alias with this name.".
 	// -----------------------------------------------------------------------
 
 	public function testNonExistentAliasIsRejectedAsMissing(): void
@@ -159,8 +159,8 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		// Then it is rejected as non-existent
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[0]);
-		$this->assertStringContainsString('Port Inbound', $errors[0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
+		$this->assertStringContainsString('Inbound Firewall Rule Settings, Custom Port:', $errors[0]);
 	}
 
 	// -----------------------------------------------------------------------
@@ -176,10 +176,10 @@ final class AdvAliasFieldErrorsTest extends TestCase
 		// When supplied to a port field
 		$errors = pfb_adv_alias_field_errors(['aliasports_in' => 'NetInPort']);
 
-		// Then it is rejected as the wrong type (NOT "Must use an existing Alias")
+		// Then it is rejected as the wrong type (NOT "pfSense has no alias with this name.")
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use a Port-type alias', $errors[0]);
-		$this->assertStringNotContainsString('existing Alias', $errors[0]);
+		$this->assertStringContainsString('enter the name of an alias of the type Port.', $errors[0]);
+		$this->assertStringNotContainsString('has no alias', $errors[0]);
 	}
 
 	public function testPortAliasInAddressFieldIsRejectedAsWrongType(): void
@@ -191,7 +191,7 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		// Then rejected as the wrong type
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use a Host, Network, URL or URL-Table-type alias', $errors[0]);
+		$this->assertStringContainsString('enter the name of an alias of the type Host, Network, URL or URL Table.', $errors[0]);
 	}
 
 	// -----------------------------------------------------------------------
@@ -236,7 +236,7 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		// Then it is rejected as non-existent — not silently accepted and dropped
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
 	}
 
 	public function testReservedUrltableNameInAddressFieldIsRejectedAsMissing(): void
@@ -247,8 +247,8 @@ final class AdvAliasFieldErrorsTest extends TestCase
 		$errors = pfb_adv_alias_field_errors(['aliasaddr_out' => 'bogons']);
 
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[0]);
-		$this->assertStringContainsString('Source Outbound', $errors[0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
+		$this->assertStringContainsString('Outbound Firewall Rule Settings, Custom Source Address:', $errors[0]);
 	}
 
 	public function testReservedTableNameInPortFieldIsRejectedAsMissing(): void
@@ -258,8 +258,8 @@ final class AdvAliasFieldErrorsTest extends TestCase
 		$errors = pfb_adv_alias_field_errors(['aliasports_in' => 'virusprot']);
 
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[0]);
-		$this->assertStringNotContainsString('Port-type', $errors[0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
+		$this->assertStringNotContainsString('of the type Port', $errors[0]);
 	}
 
 	public function testReservedNetworkTableNameInPortOutFieldIsRejectedAsMissing(): void
@@ -270,8 +270,8 @@ final class AdvAliasFieldErrorsTest extends TestCase
 		$errors = pfb_adv_alias_field_errors(['aliasports_out' => 'vpn_networks']);
 
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[0]);
-		$this->assertStringContainsString('Port Outbound', $errors[0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
+		$this->assertStringContainsString('Outbound Firewall Rule Settings, Custom Port:', $errors[0]);
 	}
 
 	// -----------------------------------------------------------------------
@@ -292,8 +292,8 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		// Then each is rejected with the existence message — no TypeError thrown
 		$this->assertCount(2, $errors);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[0]);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[1]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[1]);
 	}
 
 	// -----------------------------------------------------------------------
@@ -319,9 +319,9 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		// Then exactly the two invalid fields report, each with its own direction label
 		$this->assertCount(2, $errors);
-		$this->assertStringContainsString('Port Outbound', $errors[0]);
-		$this->assertStringContainsString('Must use a Port-type alias', $errors[0]);
-		$this->assertStringContainsString('Source Outbound', $errors[1]);
-		$this->assertStringContainsString('Must use an existing Alias', $errors[1]);
+		$this->assertStringContainsString('Outbound Firewall Rule Settings, Custom Port:', $errors[0]);
+		$this->assertStringContainsString('enter the name of an alias of the type Port.', $errors[0]);
+		$this->assertStringContainsString('Outbound Firewall Rule Settings, Custom Source Address:', $errors[1]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[1]);
 	}
 }

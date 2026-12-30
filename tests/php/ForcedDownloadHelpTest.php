@@ -17,7 +17,7 @@ final class ForcedDownloadHelpTest extends TestCase
 
 	public function testTheScheduledFeedsHelpSaysWhichFeedsAreLeftOut(): void
 	{
-		$this->assertStringContainsString('One that has its list and its saved download is left out when it is on <strong>Hold</strong>, or when its <strong>Update Frequency</strong> is <strong>Never</strong>.',
+		$this->assertStringContainsString('One with a saved download is left out when it is on <strong>Download once</strong>, or when its <strong>Update Frequency</strong> is <strong>Never</strong>.',
 			pfb_text_html('update.download.scheduled.help'));
 		$this->assertStringContainsString("pfb_text_html('update.download.scheduled') . '</dt><dd>' . pfb_text_html('update.download.scheduled.help')", self::page('pfblockerng_update.php'));
 	}

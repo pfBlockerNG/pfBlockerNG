@@ -423,7 +423,7 @@ Two controls sit in the main **DNSBL** section of the DNSBL tab, just below
 
 **Global Logging/Blocking Mechanism** — how a blocked name is answered:
 
-- **Null Blocking (logging)** / **(no logging)** — answer `0.0.0.0`
+- **Null address (logging)** / **(no logging)** — answer `0.0.0.0`
 - **NXDOMAIN (logging)** / **(no logging)** — answer “this name does not
   exist”
 - **NODATA (logging)** / **(no logging)** — answer “the name exists but has
@@ -438,9 +438,9 @@ Two controls sit in the main **DNSBL** section of the DNSBL tab, just below
 
 The **Blacklist** category has its own **Default** choice on the **Blacklist** tab. Default follows the global mechanism, as a DNSBL group does.
 
-New installs start on Default with Null Blocking (logging). An upgraded box
+New installs start on Default with Null address (logging). An upgraded box
 keeps what it had, except that the removed DNSBL WebServer/VIP response becomes
-Null Blocking (logging) wherever it was used (globally, on a group or on the
+Null address (logging) wherever it was used (globally, on a group or on the
 Blacklist category); an active override stays as Override.
 After changing either control, save and run a DNSBL update (**Update → Run
 Now**, Scope **DNSBL** or **Both**).

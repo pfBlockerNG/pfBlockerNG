@@ -44,14 +44,14 @@ final class ZtaStatusTest extends TestCase
 			'on their way'    => ['enforce', ['zta' => ['state' => 'pending']], 'being set up'],
 			'refused'         => ['enforce', ['zta' => ['state' => 'refused', 'error' => 'exit status 1: <b>syntax error']], 'refuses the rules: exit status 1: &lt;b&gt;syntax error'],
 			'nothing to do'   => ['enforce', ['zta' => ['state' => 'off']], 'Not active'],
-			'Core is silent'  => ['enforce', NULL, 'does not answer. Enforce blocks nothing while the service is stopped, and keeps blocking while it restarts after a crash.'],
+			'Core is silent'  => ['enforce', NULL, 'does not answer. The mode Reject rejects no connection while the service is stopped, but keeps rejecting while the service restarts after a crash.'],
 			'and Monitor is on' => ['monitor', NULL, 'does not answer.'],
 			'an older Core'   => ['enforce', ['instance' => 'x'], 'does not answer'],
 			'a broken answer' => ['enforce', ['zta' => 'on'], 'does not answer'],
 		] as $case => [$mode, $status, $want]) {
 			$got = pfb_zta_status($mode, $status === $on ? ['zta' => ['state' => 'on', 'mode' => $mode]] : $status);
 			$this->assertStringNotContainsString('safe mode is on', $got, $case);
-			$this->assertSame($mode === 'enforce' && str_contains($got, 'does not answer'), str_contains($got, 'Enforce blocks nothing'), $case);
+			$this->assertSame($mode === 'enforce' && str_contains($got, 'does not answer'), str_contains($got, 'The mode Reject rejects no connection'), $case);
 			$want === '' ? $this->assertSame('', $got, $case) : $this->assertStringContainsString($want, $got, $case);
 		}
 	}
@@ -101,20 +101,20 @@ final class ZtaStatusTest extends TestCase
 			'the mode of the page'       => ['enforce', $on('enforce'), [], 'Active: rejects', ''],
 			'a mode of the page that nobody knows' => ['block', $on('monitor'), $policies('monitor'), 'Active: logs', $only],
 			'that of a policy'           => ['tag', $on('enforce'), $policies('enforce'), 'Active: rejects', $only],
-			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', $none('Enforce')],
-			'a second policy that waits' => ['tag', $on('monitor'), $policies('monitor', 'enforce'), 'Active: logs', $only . ' ' . $none('Enforce')],
-			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', $none('Monitor')],
+			'a policy that waits'        => ['tag', $on('tag'), $policies('enforce'), 'Active: tags', $none('Reject')],
+			'a second policy that waits' => ['tag', $on('monitor'), $policies('monitor', 'enforce'), 'Active: logs', $only . ' ' . $none('Reject')],
+			'one alone that waits'       => ['off', ['zta' => ['state' => 'off']], $policies('monitor'), 'Not active', $none('Log')],
 			'one turned off that waits'  => ['off', $on('enforce'), $policies('off'), 'Active: rejects', $ends],
-			'one outside its Schedule'   => ['off', $on('off'), $policies('enforce'), 'Active for no client at the moment.', $none('Enforce')],
+			'one outside its Schedule'   => ['off', $on('off'), $policies('enforce'), 'Active for no client at the moment.', $none('Reject')],
 			'one that is off for all'    => ['enforce', $on('off'), $policies('off'), 'Active for no client at the moment.', ''],
 			'a weaker mode of the page, which Core does not have yet'   => ['monitor', $on('enforce'), [], 'Active: rejects', $ends],
 			'a stronger mode of the page, which Core does not have yet' => ['enforce', $on('monitor'), [], 'Active: logs', ''],
 			'no policy is left, and the firewall refuses' => ['off', ['zta' => ['state' => 'refused', 'error' => 'busy']], [], 'refuses the rules: busy', ''],
-			'Core is silent'             => ['off', NULL, $policies('enforce'), 'Enforce blocks nothing while', ''],
+			'Core is silent'             => ['off', NULL, $policies('enforce'), 'The mode Reject rejects no connection while', ''],
 		] as $case => [$mode, $status, $all, $want, $why]) {
 			$got = pfb_zta_status($mode, $status, $all);
 			$this->assertStringContainsString($want, $got, $case);
-			foreach ([$only, $none('Enforce'), $none('Monitor'), $ends] as $says) {
+			foreach ([$only, $none('Reject'), $none('Log'), $ends] as $says) {
 				$this->assertSame(str_contains($why, $says), str_contains($got, $says), "{$case}: {$got}");
 			}
 		}

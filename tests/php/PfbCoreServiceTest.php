@@ -749,7 +749,7 @@ final class PfbCoreServiceTest extends TestCase
 			$this->assertSame(0, $status, $out);
 			$this->assertSame([], $this->livePids());
 			$this->assertSame(array_fill(0, $runs, $flush), $this->lines('pfctl.args'), "{$fails} failures");
-			$this->assertSame($fails === 9 ? 1 : 0, count(preg_grep('/Enforce could not be suspended/', $this->lines('logger'))), "{$fails} failures");
+			$this->assertSame($fails === 9 ? 1 : 0, count(preg_grep('/the mode Reject could not be suspended/', $this->lines('logger'))), "{$fails} failures");
 			if ($running) {
 				$this->assertNotSame([], preg_grep('/^TERM /', $this->lines('pfctl.events')));
 				$this->assertSame($this->lines('events'), $this->lines('pfctl.events'), 'it is flushed after the last signal');

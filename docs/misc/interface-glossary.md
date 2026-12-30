@@ -16,7 +16,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Predefined feed | A feed that pfBlockerNG offers. Its address follows the feeds catalog. | A feed that is already in use. | `feed.kind.catalog` |
 | Own version | A copy of a predefined feed that the user changed. It no longer follows the catalog. | A version number. | `feed.kind.variant` |
 | Feeds catalog | The list of all predefined feeds. pfBlockerNG looks for a new one each day. | The feeds of this firewall. | `feeds.catalog.help` |
-| Custom Source | A feed whose content the user types. Nothing is downloaded. | A web address that the user typed: that is an own feed. | `feeds.help.source` |
+| Custom Source | A feed whose content the user types. Nothing is downloaded. | A web address that the user typed: that is an own feed. **Custom Source Address**: that is the source of a firewall rule. | `feeds.help.source` |
 | Group | Feeds and other entries that are used together, with one action or one name. There are IP groups and DNSBL groups. | A User Group, which holds clients. | `group.help.entries` |
 | Entry | In a group: one feed, country, AS number or category. In a list: one line. | The act of entering. | `group.add.label` |
 | Category | A ready-made set of domains about one subject from a category provider, on **DNSBL Category**. | A group. | `category.providers.help` |
@@ -40,14 +40,13 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end that early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
 | Lock | Block a domain again for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
-| Reputation | Blocks a whole `/24` range if the lists have many addresses in it. | A score of one address. | `reputation.help` |
+| Reputation | Blocks a whole `/24` range if the lists have more entries in it than the limit. | A score of one address. | `reputation.help` |
 | Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists with an action of its own for the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |
-| Repeat offenders | Several listed addresses in the same range. | One address that attacks again. | `reputation.max.help` |
 | Placeholder IP | An address that nobody uses, written into a list that would be empty. | The grey example text in a field. | `ip.placeholder.help.purpose` |
 | CIDR Limit | The largest range that a downloaded list may block. A broader one is reduced to one address. | A limit on the number of addresses. | `ip.cidr_limit.ipv4.help` |
 | Alias | A named list of addresses in pfSense that firewall rules use. | A second name for a person or host. | `group.help.alias` |
 | Automatic rule, auto rule | A firewall rule that pfBlockerNG writes itself. | The rules of the user. | `rules.action.help.automatic.label` |
-| State | An open connection that the firewall remembers. **Kill States** closes it. | The condition of something, as in `dns.status.state`. | `ip.kill_states.help` |
+| State | An open connection that the firewall remembers. **Kill States** closes it: on **IP** for all IP groups, in a group for that group. | The condition of something, as in `dns.status.state`. | `ip.kill_states.help` |
 
 ## DNS
 
@@ -61,7 +60,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Upstream block | Another DNS server already blocked the name. | A block by pfBlockerNG. | `dns.mode.help.unbound` |
 | Standalone | pfB-DNS answers without the DNS Resolver, which is stopped. | A firewall without a second one. | `dns.mode.help.standalone` |
 | Resolver VIP | A virtual IP address only for the DNS service. | An important person. | `dns.listen_vip.help.uses` |
-| Null Blocking | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No blocking". | `dnsbl.mechanism.disabled` |
+| Null address | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No address". | `dnsbl.mechanism.disabled` |
 | DNS reply | The answer of a DNS server. | An answer of a person, or of a web server. | `dns.reply_log.help` |
 | Wildcard Blocking | Blocks a domain together with all its subdomains. | The character `*`: it is not typed here. | `dnsbl.tld_exclusions.help` |
 | TLD Allow | Allows only the domains whose last part is selected, and those of an allowed shared-hosting suffix such as `github.io`. | A list to block. | `dnsbl.tld_allow.help` |
@@ -81,11 +80,11 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | User Group | Users, addresses and networks for which the same policy applies. | An IP group or a DNSBL group. | `policy.user_groups.intro.group` |
 | Group Policy | DNS rules for the clients of its User Groups. | The Group Policy of Windows. | `policy.intro` |
 | Baseline | The last policy, which applies to every client. | A measurement to compare with. | `policy.order.baseline` |
-| Fall through | This policy decides nothing here; the next policy does. | An error, or "failed". | `policy.features.help.fallthrough` |
+| Next policy decides | A choice: this policy says nothing about the feature, and the next policy of the client does. | An order to the next policy. | `policy.features.help.fallthrough` |
 | Bypass All | No later policy and not Baseline blocks anything for these clients. | **Exempt**. | `dnsbl.bypass_clients.help` |
 | Schedule | The times at which a policy applies. | **Default Schedule**, the times of the Updates. | `policy.schedule.help` |
 | Zero Trust | A device may connect only to addresses that pfB-DNS gave it. | A lack of trust in a person. | `policy.zta_mode.help.off` |
-| Tag only, Monitor, Enforce | The steps of Zero Trust: mark the connections, also log them, also reject them. | Watching a person or a screen. | `dnsbl.zta_mode.help.enforce` |
+| Tag only, Log, Reject | The modes of Zero Trust: mark the connections, also log them, also reject them. | **Block**, which drops without an answer. | `dnsbl.zta_mode.help.enforce` |
 
 ## Updates, reports and other services
 
@@ -93,7 +92,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | --- | --- | --- | --- |
 | Update | The run that downloads the feeds, builds the lists and applies saved changes. | A new version of the package, which is on **Software**. | `general.apply` |
 | Force download, Force parse | Download again, or process again, although nothing seems to have changed. | Using force against an error. | `update.download.help.fails` |
-| Hold | A feed that is downloaded once and then kept. | A pause of the blocking. | `feed.state.help.hold` |
+| Download once | A feed that is downloaded once and then kept. | A download that is started by hand. | `feed.state.help.hold` |
 | Flex | A feed that is also downloaded if its certificate is not valid. | A flexible schedule. | `feed.state.help.flex` |
 | Event | One entry of a report: a block, a permit, a match or a DNS reply. | An appointment. | `reports.event.ip_block` |
 | Alerts | The report of the latest events. | A warning that is sent. | `dnsbl.global_logging.help.reports` |

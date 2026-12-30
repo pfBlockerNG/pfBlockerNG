@@ -313,8 +313,8 @@ if ($gtype !== 'dnsbl') {
 			'text',
 			$pconfig['aliasaddr_' . $advmode]
 		))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
-			. pfb_text_html('rules.advanced.address.help') . '<br />' . pfb_text_html('rules.advanced.address.help.name') . '<br />'
-			. $texts['address_help'] . '<br />' . pfb_text_html('group.advanced.address.help.type'))
+			. pfb_text_html('rules.advanced.address.help') . '<br />'
+			. $texts['address_help'])
 		  ->setWidth(8);
 		$section->add($group);
 

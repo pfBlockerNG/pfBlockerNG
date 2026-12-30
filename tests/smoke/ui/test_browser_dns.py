@@ -931,7 +931,7 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         )
         with page.expect_response("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
             page.locator("#pfb_dns_server_host-0").fill("not a name")
-        check.filter(has_text="is not a DNS hostname").wait_for(timeout=JS_TIMEOUT_MS)
+        check.filter(has_text="is not valid. Enter a full DNS name").wait_for(timeout=JS_TIMEOUT_MS)
 
         try:
             held[0].fulfill(
@@ -942,7 +942,7 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         # jQuery counts a request done only after its handlers ran; an aborted one was counted done when aborted
         page.wait_for_function("() => window.jQuery.active === 0", timeout=JS_TIMEOUT_MS)
         shown = check.inner_text()
-        assert "is not a DNS hostname" in shown and "stale" not in shown, (
+        assert "is not valid. Enter a full DNS name" in shown and "stale" not in shown, (
             f"the row shows {shown!r}; want the newer answer"
         )
         check.evaluate("el => el.innerHTML = '<div class=\"table-responsive\"><table></table></div>'")

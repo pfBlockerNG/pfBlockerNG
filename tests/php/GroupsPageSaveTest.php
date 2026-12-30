@@ -469,7 +469,7 @@ final class GroupsPageSaveTest extends TestCase
 
 		// Then the AJAX error channel names the row, and the order is not written
 		$errors = $this->ajaxErrors($result);
-		$this->assertStringContainsString('IDS Failed Rowid', implode("\n", $errors), 'the update says which part of ids it refused');
+		$this->assertStringContainsString('The new order was not saved, because ', implode("\n", $errors), 'the update says which part of ids it refused');
 		$this->assertSame([], $result['writes']);
 		$this->assertSame($result['before'], $result['disk'], 'nothing is saved');
 		$this->assertFalse($result['pendingMarked']);

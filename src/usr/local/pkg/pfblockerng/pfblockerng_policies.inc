@@ -644,6 +644,7 @@ function pfb_policy_features(): array {
 		}
 	}
 	$features['idnMode']['on'] = pfb_text('policy.idn_mode.all');
+	$features['tldWildcard']['fallthrough'] = pfb_text('policy.tld_wildcard.baseline');	// Core takes Baseline's, not the next policy's
 	return $features;
 }
 
