@@ -325,6 +325,7 @@ function pfb_policy_lines(string $text): array {
 function pfb_policy_list_parse(string $list, string $text): array {
 	[$key, [$key => [, , $valid]]] = pfb_core_policy_content_fields()[$list][2];
 	$values = $errors = [];
+	$label = pfb_policy_labels()[$list];
 	foreach (pfb_policy_lines($text) as $n => $line) {
 		if ($list === 'noAaaaList') {
 			$value = str_contains($line, '#') ? '' : strtolower(pfb_core_noaaaa_entry($line) ?? '');
@@ -334,7 +335,7 @@ function pfb_policy_list_parse(string $list, string $text): array {
 			$name = preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
 		}
 		if (!$name || !$valid($value)) {
-			$errors[] = pfb_text('policy.error.line.entry', ['field' => pfb_policy_labels()[$list], 'line' => $n, 'value' => $line]);
+			$errors[] = pfb_text('policy.error.line.entry', ['field' => $label, 'line' => $n, 'value' => $line]);
 		} else {
 			$values[$value] = [$key => $value];
 		}
