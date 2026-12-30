@@ -4,7 +4,8 @@ What the terms of the interface mean **in pfBlockerNG**. Many of them have an ev
 translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a language.
 
 - **Key** is one text of `en.json` that uses the term in this meaning.
-- Use one word for one term on every page. The glossary gives no translations: each language chooses its own words.
+- Use one word for one term on every page. The glossary gives no translations, except for
+  [what a firewall does with a connection](#what-a-firewall-does-with-a-connection): each language chooses its own words.
 - A bold name in a help text is the label of a page, field or button. Translate it exactly as you translate that label.
 
 ## Lists
@@ -104,6 +105,23 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Decision (CrowdSec) | What CrowdSec orders for an address: a ban or a captcha. | The **decision cache** of DNSBL, which keeps results for domains. | `crowdsec.lookup.help` |
 | Engine, bouncer, LAPI | Parts of CrowdSec: it detects, it blocks, and the interface between them. Use CrowdSec's own words. | An engine of a car, or a door keeper. | `crowdsec.api_key.help` |
 | Fail-open, fail-closed | What happens when a check gives no answer: the request passes, or it is refused. | A failure that is open or solved. | `crowdsec.appsec_failure_action.help` |
+
+## What a firewall does with a connection
+
+French and Brazilian Portuguese, from a survey of pfSense, OPNsense, Debian and other technical texts in both languages. A native Brazilian
+confirmed "rejeitar" and "bloquear". For another language, look the verbs up in the same way and add them here.
+
+| Verb | What happens | French | Brazilian Portuguese |
+| --- | --- | --- | --- |
+| Reject | The connection is discarded, and the sender gets an answer. | rejeter, never "refuser" | rejeitar, the opposite of "aceitar" |
+| Block, drop | The connection is discarded, and the sender gets no answer. | Label: Bloquer. Explanation: "supprimé silencieusement" or "ignoré silencieusement", never "rejeté" | Label: Bloquear. Explanation: "descartado silenciosamente" |
+| Deny | Blocked or rejected, as **Rule Action** says. | refuser | negar |
+| Permit, pass, accept | The connection goes through. | autoriser, or "accepter" | permitir, or "aceitar" for a connection |
+
+- Never use one word for both block and reject on one page.
+- Where a text names an action of pfSense itself, use the label of pfSense in that language. For Pass, that is "Autoriser" and "Liberar".
+- "Refuser" and "recusar" are right for what is not a firewall rule, for example what HAProxy does with a web request
+  (`crowdsec.appsec_failure_action.deny`).
 
 ## One word with two meanings
 
