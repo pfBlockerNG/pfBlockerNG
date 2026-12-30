@@ -138,6 +138,29 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 	}
 }
 
+// Scenario (#6528): with unboundFallback off, Unbound mode has no fallback server and asks no public server for a server's address, DNS >
+// Status has no server to check, and a domain override keeps its own servers. Standalone does not read the setting.
+func TestUnboundModeWithoutItsFallbackHasNoServerButTheDomainOverrides(t *testing.T) {
+	f := factsOf(t, lanFacts)
+	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "unboundFallback": false}), pfbDNS: true, enabled: true}
+	c, _ := dnsConfigOf(in, f)
+	if !c.Forward.Unbound || len(c.Forward.Fallback) != 0 || len(c.Forward.Domains) != 1 {
+		t.Errorf("Unbound mode: Unbound %t, fallback %v, domains %v; want Unbound, no fallback and the one override", c.Forward.Unbound, c.Forward.Fallback, c.Forward.Domains)
+	}
+	system := netip.MustParseAddrPort("192.0.2.53:53")
+	if !slices.Equal(c.Forward.Bootstrap, []netip.AddrPort{system}) {
+		t.Errorf("Unbound mode: bootstrap %v, want the System server alone", c.Forward.Bootstrap)
+	}
+	if servers, _ := f.serversToCheck(in); len(servers) != 0 {
+		t.Errorf("DNS > Status checks %v, want nothing", servers)
+	}
+	in.pfbdns["mode"] = "standalone"
+	c, _ = dnsConfigOf(in, f)
+	if len(c.Forward.Servers) != 1 || len(c.Forward.Bootstrap) != 4 {
+		t.Errorf("Standalone: servers %v, bootstrap %v; want the System server, and three public ones after it to ask for an address", c.Forward.Servers, c.Forward.Bootstrap)
+	}
+}
+
 // Scenario (#4298 section 2): the local records are the host overrides and their aliases, the static mappings, the router's own
 // name on the addresses plain DNS listens on, and the leases, a bare lease name under the system's domain.
 func TestTheLocalRecordsComeFromTheOverridesMappingsRouterAndLeases(t *testing.T) {

@@ -1531,6 +1531,7 @@ platform whose settings Core reads from a file (`--settings-file`) gets those tw
 | `servers` | enum `system`, `custom`; `system` | `dns/pfb_dns_servers`; anything else is `system` |
 | `customServers` | string, `""` | `dns/pfb_dns_custom_servers` (base64): one server per line, comments and blank lines dropped |
 | `transport` | enum `normal`, `dot`, `doh`, `doq`; `normal` | `dns/pfb_dns_transport`; anything else is `normal` |
+| `unboundFallback` | bool, `true` | always `true`. `false` (issue #6528) is for a platform that promises recursive resolution only: in Unbound mode pfB-DNS then asks neither the System servers nor the public ones while Unbound does not answer. The query gets `SERVFAIL`, no notice is filed, and Unbound is asked again for the next one. Domain overrides keep their own servers |
 | `cacheMaxTime` | int 0..604800, `3600` | `dns/pfb_dns_cache_max`, clamped |
 | `cacheSize` | int 0..1000000, `10000` | `dns/pfb_dns_cache_size`, clamped |
 | `udpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_udp_queries`, clamped: UDP queries in flight |

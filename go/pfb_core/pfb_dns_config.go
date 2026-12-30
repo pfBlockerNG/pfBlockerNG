@@ -326,12 +326,13 @@ func forwardServer(s dnslisten.Server) forward.Server {
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
 // override) or the custom list, each server over its row's transport, the System ones over the System transport (#4410); Unbound
-// mode, Unbound, with the fallback chain System servers, learned servers when allowed, Quad9, Cloudflare, Google. Every mode routes
+// mode, Unbound, with the fallback chain System servers, learned servers when allowed, Quad9, Cloudflare, Google, or none with
+// unboundFallback off (#6528), which leaves the public servers out of the bootstrap too. Every mode routes
 // the domain overrides to their own servers, and caches what it forwards itself. A System or learned server that is pfB-DNS itself
 // (loopback, or one of own, the addresses it listens on) is left out, with a warning.
 func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Config {
 	t := forward.Transport(dnslisten.Settings(s).SystemTransport())
-	servers := p.System
+	servers, public := p.System, publicFallback
 	system := func() []forward.Server {
 		var out []forward.Server
 		for _, srv := range servers {
@@ -354,8 +355,12 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 		}
 	} else {
 		c.Unbound = true
-		c.Fallback = system()
-		for _, pf := range publicFallback {
+		if s.bool("unboundFallback") {
+			c.Fallback = system()
+		} else {
+			public = nil
+		}
+		for _, pf := range public {
 			for _, a := range pf.addrs {
 				host := pf.host
 				if t == forward.UDP {
@@ -391,7 +396,7 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 			c.Bootstrap = append(c.Bootstrap, netip.AddrPortFrom(a.Unmap(), 53))
 		}
 	}
-	for _, p := range publicFallback {
+	for _, p := range public {
 		a := netip.MustParseAddr(p.addrs[0])
 		c.Bootstrap = append(c.Bootstrap, netip.AddrPortFrom(a, 53))
 	}
@@ -470,7 +475,7 @@ func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrP
 	}
 	c := f.forwardConfig(s, p)
 	servers := c.Servers
-	if !p.Standalone {
+	if len(c.Fallback) > 0 {
 		public := 0
 		for _, pf := range publicFallback {
 			public += len(pf.addrs)

@@ -28,7 +28,7 @@ type DomainRoute struct {
 // Config is what pfB-DNS forwards to, as Core derives it from the settings and the platform. The zero value forwards nothing
 // itself: every query goes to Unbound.
 type Config struct {
-	Unbound   bool     // the default route is Unbound (Unbound mode): Fallback serves while it does not answer
+	Unbound   bool     // the default route is Unbound (Unbound mode): Fallback, if any, serves while it does not answer
 	Servers   []Server // Standalone: the default route's servers, tried in order
 	Fallback  []Server // Unbound mode: what serves while Unbound does not answer, in order
 	Domains   []DomainRoute
@@ -180,7 +180,7 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 			r.unboundMisses.Store(0)
 			return reply
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || len(r.cfg.Fallback) == 0 {
 			return nil
 		}
 		if r.unboundMisses.Add(1) >= unboundDownAfter && !r.probeAnswers(ctx) && ctx.Err() == nil {
