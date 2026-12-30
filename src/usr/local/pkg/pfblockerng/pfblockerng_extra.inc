@@ -4960,12 +4960,13 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
 		// A second '#' ends the description, matching what the resolver keeps
 		// as the Alerts name.
 		$description = trim(pfb_split_regex_line($description)[0]);
-		if ($description === '' || strlen($description) <= PFB_REGEX_DESCRIPTION_MAX) {
+		$length = mb_strlen($description, 'UTF-8');	// characters, as the text says
+		if ($length <= PFB_REGEX_DESCRIPTION_MAX) {
 			continue;
 		}
 		$warnings[] = [
 			'line' => $offset + 1,
-			'message' => pfb_text('lint.description', ['length' => (string) strlen($description), 'max' => (string) PFB_REGEX_DESCRIPTION_MAX]),
+			'message' => pfb_text('lint.description', ['length' => (string) $length, 'max' => (string) PFB_REGEX_DESCRIPTION_MAX]),
 			'severity' => 'warning',
 		];
 	}

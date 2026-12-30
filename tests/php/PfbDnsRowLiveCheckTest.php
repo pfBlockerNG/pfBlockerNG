@@ -102,6 +102,17 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$this->assertStringNotContainsString('did not answer', $check['html']);
 	}
 
+	/** Issue #6424: a Core that runs and could not check says why; the row is not marked in error, and nothing was checked. */
+	public function testCoreAnsweringWithAnErrorOfItsOwnSaysWhy(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 503, 'body' => ['error' => ['code' => 'unavailable',
+			'message' => 'interfaces, resolver cannot be read']], 'error' => NULL];
+
+		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
+
+		$this->assertSame(['ok' => FALSE, 'errors' => [], 'html' => '<div class="alert alert-warning">The server was not checked: unavailable: interfaces, resolver cannot be read.</div>'], $check);
+	}
+
 	public function testCoreNotAnsweringSaysSo(): void
 	{
 		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'down'];

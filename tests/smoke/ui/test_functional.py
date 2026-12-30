@@ -1474,7 +1474,9 @@ def test_safesearch_doh_list_multiselect_valid_stores_and_bogus_is_refused(
             timeout=SAVE_TIMEOUT,
         )
         assert not looks_like_login_page(resp.text), "bogus safesearch_doh_list save lost the session"
-        assert "safesearch_doh_list selection is invalid" in resp.text, "a bogus List key must be an input error"
+        assert "the DoH/DoT/DoQ Blocking List selection is invalid" in resp.text, (
+            "a bogus List key must be an input error that names the control by its label (issue #6446)"
+        )
         got = helpers.config_get(vm, cfg)
         assert got == "dns.google", f"a refused save must keep the stored List 'dns.google', got {got!r}"
     finally:
@@ -1482,16 +1484,17 @@ def test_safesearch_doh_list_multiselect_valid_stores_and_bogus_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("field", "before", "unknown"),
+    ("field", "label", "before", "unknown"),
     [
-        ("top1m_inclusion", "ae", "nope"),
-        ("tld_allow_cctld", "uk", "not-a-tld"),
+        ("top1m_inclusion", "TLD Inclusion", "ae", "nope"),
+        ("tld_allow_cctld", "List of Country code Top-Level-Domains (ccTLD)", "uk", "not-a-tld"),
     ],
 )
 def test_dnsbl_multiselect_unknown_entry_is_refused_and_stored_value_kept(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     field: str,
+    label: str,
     before: str,
     unknown: str,
 ) -> None:
@@ -1499,7 +1502,8 @@ def test_dnsbl_multiselect_unknown_entry_is_refused_and_stored_value_kept(
 
     Given a stored value that differs from the field's default,
     when a save posts that value plus an unknown entry, then the page shows the
-    "<field> selection is invalid" input error and the stored value is unchanged.
+    "<label> selection is invalid" input error, which names the control as the page does
+    (issue #6446), and the stored value is unchanged.
     And when the refused form is saved again as re-rendered, the stored value is still
     unchanged: the refused field re-renders the stored value, never its default.
     The exact prior stored state is restored in ``finally``.
@@ -1518,7 +1522,7 @@ def test_dnsbl_multiselect_unknown_entry_is_refused_and_stored_value_kept(
         resp = webui.session.post(webui.url(DNSBL_PAGE), data=data, verify=webui._verify, timeout=SAVE_TIMEOUT)
         assert resp.status_code == 200, f"DNSBL save returned HTTP {resp.status_code}"
         assert not looks_like_login_page(resp.text), "DNSBL save lost the session"
-        assert f"{field} selection is invalid" in resp.text, f"an unknown {field} entry must be an input error"
+        assert f"the {label} selection is invalid" in resp.text, f"an unknown {field} entry must be an input error"
         got = helpers.config_get(vm, cfg)
         assert got == before, f"a refused save must keep the stored {field} {before!r}, got {got!r}"
         # Save the re-rendered form again, untouched: it must not store the field's default.

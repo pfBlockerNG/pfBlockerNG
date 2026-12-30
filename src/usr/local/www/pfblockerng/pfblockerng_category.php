@@ -405,7 +405,7 @@ if (isset($savemsg)) {
 		<?php if ($gtype != 'geoip'):
 			$pageid = 'pfb_table'; ?>
 
-			<h2 class="panel-title"><?=pfb_text_html('groups.summary', array('type' => $type_name))?> &emsp;&emsp;<?=pfb_text_html('groups.summary.drag')?></h2>
+			<h2 class="panel-title"><?=pfb_text_html('groups.summary', array('type' => $type_name))?><?php if (!config_path_enabled('system/webgui', 'roworderdragging')): ?> &emsp;&emsp;<?=pfb_text_html('groups.summary.drag')?><?php endif; ?></h2>
 		<?php else:
 			$pageid = 'pfb_table_geoip'; ?>
 

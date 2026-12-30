@@ -1394,6 +1394,17 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
+	/** Issue #6465: the heading of the groups tells the user to drag only while pfSense lets rows be dragged. */
+	public function testTheHeadingOfTheGroupsSaysToDragOnlyWhileRowsCanBeDragged(): void
+	{
+		$heading = static fn(): string => (string) self::page('category', ['type' => 'ipv4'])->querySelector('h2.panel-title')?->textContent;
+
+		$this->assertStringContainsString('(Drag to change order)', $heading());
+		config_set_path('system/webgui/roworderdragging', '');
+		$this->assertStringNotContainsString('Drag', $heading());
+		$this->assertStringContainsString('Summary', $heading());
+	}
+
 	/** Issue #5692: a link of a page drawn from another catalog says that its feed is gone, and its form replaces no group. */
 	#[TestWith(['add', self::OPEN, TRUE])]
 	#[TestWith(['addgroup', 'G', TRUE])]

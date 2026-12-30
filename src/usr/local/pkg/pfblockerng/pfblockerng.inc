@@ -14821,13 +14821,19 @@ function pfb_dns_server_check_style(): string {
 }
 
 /**
- * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none. A
+ * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none, with
+ * Core's reason when Core answered with an error (issue #6424). A
  * custom server row's ($row) speaks of its one server and carries no page id, since a page has several rows.
  *
  * @param array{status: int, body: mixed, error: ?string} $reply
  */
 function pfb_dns_server_check(array $reply, bool $row = FALSE): string {
 	$servers = $reply['status'] === 200 ? ($reply['body']['servers'] ?? NULL) : NULL;
+	if (!is_array($servers) && $reply['error'] === NULL && is_array($reply['body']['error'] ?? NULL)) {	// Core answered, with an error
+		$why = (string) pfb_core_failure_text($reply);
+		return $row ? '<div class="alert alert-warning">' . pfb_text_html('dns.check.row.error', ['reason' => $why]) . '</div>'
+		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . pfb_text_html('dns.check.error', ['reason' => $why]) . '</div>';
+	}
 	if (!is_array($servers)) {
 		return $row ? '<div class="alert alert-warning">' . pfb_text_html('dns.check.row.unavailable') . '</div>'
 		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . pfb_text_html('dns.check.unavailable') . '</div>';

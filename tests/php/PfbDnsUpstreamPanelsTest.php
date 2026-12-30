@@ -84,6 +84,11 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 				'<p id="pfb-dns-servercheck-none">Nothing to check: pfB-DNS sends no queries to upstream servers itself at the moment.</p>'],
 			'Core not answering' => [['status' => 0, 'body' => NULL, 'error' => 'timeout'],
 				'<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">The servers were not checked: the pfBlockerNG service did not answer.</div>'],
+			// Issue #6424: Core runs and says why it checked nothing
+			'Core answering with an error' => [['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'interfaces, <resolver> cannot be read']], 'error' => NULL],
+				'<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">The servers were not checked: unavailable: interfaces, &lt;resolver&gt; cannot be read.</div>'],
+			'Core answering 200 without the servers' => [['status' => 200, 'body' => ['other' => 1], 'error' => NULL],
+				'<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">The servers were not checked: the pfBlockerNG service did not answer.</div>'],
 		];
 	}
 

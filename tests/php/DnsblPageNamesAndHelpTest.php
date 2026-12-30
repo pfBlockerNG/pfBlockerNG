@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
+
+/**
+ * Issues #6446 and #6465: the DNSBL page names each server and TLD of its lists rightly, and its help says what the code does.
+ */
+final class DnsblPageNamesAndHelpTest extends TestCase
+{
+	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
+
+	/** A user who picks a server reads the host that is stored: the Japanese DoT server showed the host of the Finnish one. */
+	public function testEachDohServerNamesTheHostThatIsStored(): void
+	{
+		$this->assertSame(1, preg_match('/^\$options_safesearch_doh_list\s*= \[$.*?^\s*\];$/ms', (string) file_get_contents(__DIR__ . '/../../' . self::PAGE), $list));
+		eval($list[0]);
+
+		$this->assertGreaterThan(100, count($options_safesearch_doh_list));
+		$other = [];
+		foreach ($options_safesearch_doh_list as $host => $name) {
+			if (preg_match('/\[([^\]]+)\]$/', $name, $shown) && $shown[1] !== $host) {
+				$other[$host] = $name;
+			}
+		}
+		$this->assertSame([], $other);
+		$this->assertSame('AhaDNS Blitz Los Angeles DoH [doh.la.ahadns.net]', $options_safesearch_doh_list['doh.la.ahadns.net']);
+		$this->assertSame('AhaDNS Blitz Los Angeles DoT [dot.la.ahadns.net]', $options_safesearch_doh_list['dot.la.ahadns.net']);
+	}
+
+	public function testTheTldListsSpellAbuDhabiAndAscensionIsland(): void
+	{
+		$lists = pfb_test_page_eval(pfb_test_page_region(self::PAGE, '$tld_list = array();', '// $input_errors and $savemsg are read unconditionally'), [])['tld_list'];
+
+		$this->assertSame('(asia) ABUDHABI', $lists['gTLD']['abudhabi']);
+		$this->assertSame('AC (Ascension Island)', $lists['ccTLD']['ac']);
+	}
+
+	/** Each help says what the code does; the second text is what it said before, which the code does not do. */
+	#[TestWith(['dnsbl.checks.scope', 'still run for a client with a Group Policy. Without one they do not run either, for example during a pause by **DNSBL Control**.', '(3–5) still run.'])]
+	#[TestWith(['dnsbl.checks.exact', 'A DS or DNSKEY query for a name that only an exact entry lists goes to the resolver.', NULL])]
+	#[TestWith(['dnsbl.regex_cap.help.limits', 'A feed also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', NULL])]
+	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. A **Deny** action adds a firewall rule that blocks them; an **Alias** action adds no rule.', 'and a firewall rule will be added'])]
+	#[TestWith(['dnsbl.idn.help.confusable', 'With **Block suspicious or malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
+	#[TestWith(['group.order.help', 'With several **Primary** groups, the last one in the list is processed first.', NULL])]
+	#[TestWith(['dnsbl.ips.advanced.address.help', 'Do not manually enter Address(es).', 'Addresses(es)'])]
+	#[TestWith(['dnsbl.note.false_positives', "To debug issues with 'False Positives', the following tools can be used:", 'tools below'])]
+	public function testTheHelpSaysWhatTheCodeDoes(string $key, string $says, ?string $said): void
+	{
+		$help = pfb_text($key);
+
+		$this->assertStringContainsString($says, $help);
+		if ($said !== NULL) {
+			$this->assertStringNotContainsString($said, $help);
+		}
+	}
+
+	/** The option that the help of Confusable names keeps that label. */
+	public function testTheOptionForSuspiciousIdnsHasTheNameThatTheHelpGives(): void
+	{
+		$this->assertSame('Block suspicious or malformed IDNs', pfb_text('dnsbl.idn_escalate_suspicious.label'));
+	}
+}
