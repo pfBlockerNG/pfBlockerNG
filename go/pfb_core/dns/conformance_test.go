@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -66,7 +65,6 @@ func newConformRig(t *testing.T) *conformRig {
 			Servers: []forward.Server{{Transport: forward.UDP, Addr: server.LocalAddr().(*net.UDPAddr).AddrPort()}}}
 	})
 	tr.g.SetACL(aclRows(t, aclMixed))
-	tr.g.SetLocal(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{netip.MustParseAddr("192.0.2.77")}}}))
 
 	l, err := bindPlain("127.0.0.1", 0)
 	if err != nil {
@@ -117,8 +115,8 @@ func newConformRig(t *testing.T) *conformRig {
 	return r
 }
 
-// conformAnswer is the server's reply: 1200 bytes of text for big.example, NXDOMAIN with an SOA record for gone.example, SERVFAIL for
-// broken.example, and one address for any other name. It has the OPT record of the query, with an option of the server's own.
+// conformAnswer is the server's reply: 1000 bytes of text below big.example and 1250 below huge.example, NXDOMAIN with an SOA record below
+// gone.example, SERVFAIL below broken.example, and one address for any other name. It has the OPT record of the query, with an option of the server's own.
 func conformAnswer(t *testing.T, wire []byte) []byte {
 	var m dnsmessage.Message
 	if err := m.Unpack(wire); err != nil {
@@ -128,10 +126,12 @@ func conformAnswer(t *testing.T, wire []byte) []byte {
 	m.Response, m.RecursionAvailable = true, true
 	q := m.Questions[0]
 	head := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 300}
-	switch strings.ToLower(q.Name.String()) {
+	_, below, _ := strings.Cut(strings.ToLower(q.Name.String()), ".")
+	switch below {
 	case "big.example.":
-		text := strings.Repeat("x", 250)
-		m.Answers = []dnsmessage.Resource{{Header: head, Body: &dnsmessage.TXTResource{TXT: []string{text, text, text, text}}}}
+		m.Answers = []dnsmessage.Resource{{Header: head, Body: &dnsmessage.TXTResource{TXT: slices.Repeat([]string{strings.Repeat("x", 250)}, 4)}}}
+	case "huge.example.":
+		m.Answers = []dnsmessage.Resource{{Header: head, Body: &dnsmessage.TXTResource{TXT: slices.Repeat([]string{strings.Repeat("x", 250)}, 5)}}}
 	case "gone.example.":
 		m.RCode = dnsmessage.RCodeNameError
 		m.Authorities = []dnsmessage.Resource{local.SOA(dnsmessage.MustNewName("example."), 60)}
@@ -152,24 +152,25 @@ func conformAnswer(t *testing.T, wire []byte) []byte {
 
 // conformShape is how a query is put, whatever it asks.
 type conformShape struct {
-	name       string
-	rd, cd, do bool
-	size       uint16 // of the OPT record; 0: none
-	options    []dnsmessage.Option
+	name           string
+	rd, cd, ad, do bool
+	size           uint16 // of the OPT record; 0: none
+	options        []dnsmessage.Option
 }
 
 var conformShapes = []conformShape{
 	{name: "no EDNS", rd: true},
-	{name: "no EDNS, no RD, CD", cd: true},
+	{name: "no EDNS, no RD"},
+	{name: "no EDNS, AD", rd: true, ad: true},
 	{name: "EDNS with 100 bytes", rd: true, size: 100}, // below 512 counts as 512 (RFC 6891 6.2.3)
 	{name: "EDNS with 4096 bytes, DO", rd: true, do: true, size: 4096},
-	{name: "EDNS with 1232 bytes, CD, options", rd: true, cd: true, size: 1232,
+	{name: "EDNS with 900 bytes, CD, options", rd: true, cd: true, size: 900,
 		options: []dnsmessage.Option{{Code: ednsCookie, Data: []byte("12345678")}, {Code: 8, Data: []byte{0, 1, 24, 0, 198, 51, 100}}}},
 }
 
 func (s conformShape) query(t *testing.T, id uint16, name string, typ dnsmessage.Type) []byte {
 	t.Helper()
-	m := dnsmessage.Message{Header: dnsmessage.Header{ID: id, RecursionDesired: s.rd, CheckingDisabled: s.cd},
+	m := dnsmessage.Message{Header: dnsmessage.Header{ID: id, RecursionDesired: s.rd, CheckingDisabled: s.cd, AuthenticData: s.ad},
 		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: typ, Class: dnsmessage.ClassINET}}}
 	if s.size != 0 {
 		var h dnsmessage.ResourceHeader
@@ -191,37 +192,44 @@ var conformPaths = []struct {
 	typ                dnsmessage.Type
 	rcode              dnsmessage.RCode
 	empty              bool // no answer, so an SOA record (RFC 2308 3)
-	upstream           bool // a server is asked
+	upstream           bool // a server is asked, for a name of each transport's own below this one
+	size               int  // of the text in the answer
 }{
-	{"a client that the ACL refuses", clientRefused, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeRefused, false, false},
-	{"discovery", clientAllowed, "_dns.Resolver.arpa.", dnsmessage.TypeSVCB, dnsmessage.RCodeSuccess, true, false},
-	{"the DNS name", clientAllowed, "Fw.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false},
-	{"the DNS name, no data", clientAllowed, "Fw.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false},
-	{"a local record", clientAllowed, "Nas.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false},
-	{"a local record, no data", clientAllowed, "Nas.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false},
-	{"a name that means nothing outside", clientAllowed, "Printer.home.arpa.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false},
-	{"an unknown name of the system's domain", clientAllowed, "Printer.lan.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false},
-	{"the reverse of a private address", clientAllowed, "1.2.168.192.In-addr.arpa.", dnsmessage.TypePTR, dnsmessage.RCodeNameError, true, false},
-	{"localhost", clientAllowed, "Localhost.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false},
-	{"a blocked name", clientAllowed, "Ads.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false},
-	{"a blocked name, no data", clientAllowed, "Ads.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false},
-	{"a relayed answer", clientAllowed, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true},
-	{"a relayed answer of 1000 bytes", clientAllowed, "Big.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true},
-	{"a relayed NXDOMAIN", clientAllowed, "Gone.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, true},
-	{"a relayed SERVFAIL", clientAllowed, "Broken.example.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, false, true},
-	{"a zone transfer", clientAllowed, "Www.example.", 252, dnsmessage.RCodeRefused, false, false},
+	{"a client that the ACL refuses", clientRefused, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeRefused, false, false, 0},
+	{"discovery", clientAllowed, "_dns.Resolver.arpa.", dnsmessage.TypeSVCB, dnsmessage.RCodeSuccess, true, false, 0},
+	{"the DNS name", clientAllowed, "Fw.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
+	{"the DNS name, no data", clientAllowed, "Fw.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false, 0},
+	{"a local record", clientAllowed, "Nas.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
+	{"a local record, no data", clientAllowed, "Nas.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0},
+	{"a name that means nothing outside", clientAllowed, "Printer.home.arpa.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0},
+	{"an unknown name of the system's domain", clientAllowed, "Printer.lan.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0},
+	{"the reverse of a private address", clientAllowed, "1.2.168.192.In-addr.arpa.", dnsmessage.TypePTR, dnsmessage.RCodeNameError, true, false, 0},
+	{"localhost", clientAllowed, "Localhost.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
+	{"a blocked name", clientAllowed, "Ads.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
+	{"a blocked name, no data", clientAllowed, "Ads.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0},
+	{"a relayed answer", clientAllowed, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0},
+	{"a relayed answer of 1000 bytes", clientAllowed, "Big.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true, 1000},
+	{"a relayed answer above 1232 bytes", clientAllowed, "Huge.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true, 1250},
+	{"a relayed NXDOMAIN", clientAllowed, "Gone.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, true, 0},
+	{"a relayed SERVFAIL", clientAllowed, "Broken.example.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, false, true, 0},
+	{"a zone transfer", clientAllowed, "Www.example.", 252, dnsmessage.RCodeRefused, false, false, 0},
 }
 
 // Scenario (#4401): each query shape, over each transport, to each way that a query can be answered. Every reply keeps the same rules: its
 // header and question, its EDNS (RFC 6891, RFC 3225), its SOA record (RFC 2308), its size (RFC 6891, RFC 9715) and its padding (RFC 7830,
-// RFC 8467, RFC 9250). A name that stays here is asked of no server.
+// RFC 8467, RFC 9250). A name that stays here is asked of no server, and a relayed answer comes from the cache the second time. The unit tests
+// of forward have the rest of #4401: the TTL that counts down, the lifetime of a negative answer, and the padding towards a server.
 func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 	r := newConformRig(t)
 	for _, transport := range conformTransports {
 		for _, p := range conformPaths {
 			for _, s := range conformShapes {
-				for name, again := range map[string]string{p.name: "", strings.ToUpper(p.name): ", in capitals"} { // the second one from the cache, where the path has one
-					what := transport + ", " + p.what + ", " + s.name + again
+				first := p.name
+				if p.upstream {
+					first = transport + "." + p.name
+				}
+				for i, name := range []string{first, strings.ToUpper(first)} {
+					what := transport + ", " + p.what + ", " + s.name + ", " + name
 					id := uint16(0x4401)
 					if transport == "DoQ" {
 						id = 0 // RFC 9250 4.2.1
@@ -229,8 +237,12 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 					query := s.query(t, id, name, p.typ)
 					r.asked()
 					wire := r.ask[transport](p.source, query)
-					if n := len(r.asked()); !p.upstream && n != 0 {
-						t.Errorf("%s: a server was asked %d times", what, n)
+					want := 0
+					if p.upstream && (i == 0 || p.rcode == dnsmessage.RCodeServerFailure) {
+						want = 1
+					}
+					if n := len(r.asked()); n != want {
+						t.Errorf("%s: a server was asked %d times, want %d", what, n, want)
 					}
 					var m dnsmessage.Message
 					if err := m.Unpack(wire); err != nil {
@@ -240,7 +252,7 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 					if m.ID != id || !m.Response || m.OpCode != 0 || !m.RecursionAvailable || m.RecursionDesired != s.rd || m.CheckingDisabled != s.cd || m.RCode != p.rcode {
 						t.Errorf("%s: header %+v", what, m.Header)
 					}
-					if !bytes.Equal(wire[12:12+len(p.name)+5], query[12:12+len(p.name)+5]) {
+					if !bytes.Equal(wire[12:12+len(name)+5], query[12:12+len(name)+5]) {
 						t.Errorf("%s: questions %+v", what, m.Questions)
 					}
 					if p.empty && (len(m.Answers) != 0 || len(m.Authorities) != 1 || m.Authorities[0].Header.Type != dnsmessage.TypeSOA) {
@@ -251,7 +263,7 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 					if transport == "UDP" {
 						limit = min(max(int(s.size), 512), 1232)
 					}
-					cut := p.name == "Big.example." && limit < 1000
+					cut := limit < p.size
 					if len(wire) > limit || m.Truncated != cut || !p.empty && p.rcode == dnsmessage.RCodeSuccess && (len(m.Answers) == 0) != cut {
 						t.Errorf("%s: %d bytes of at most %d, TC %t, %d answers", what, len(wire), limit, m.Truncated, len(m.Answers))
 					}
@@ -284,11 +296,13 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 
 // Scenario (#4401): a query that pfB-DNS refuses gets the same error for a name that it answers itself as for any other name, on every
 // transport: BADVERS for another EDNS version (RFC 6891 6.1.3), FORMERR for two OPT records (RFC 6891 6.1.1) and for an option cut short,
-// REFUSED for a zone transfer.
+// REFUSED for a zone transfer. A name that DNSBL decides is not here: a query that it can read gets the blocked answer, whatever its type. In Unbound mode
+// Unbound answers such a query.
 func TestAQueryThatIsRefusedIsRefusedForEveryName(t *testing.T) {
 	r := newConformRig(t)
 	for _, name := range []string{"www.example.", "nas.example.", "fw.example.", "resolver.arpa.", "printer.home.arpa.", "localhost."} {
-		plain, edns := conformShapes[0], conformShapes[3]
+
+		plain, edns := conformShapes[0], conformShape{rd: true, do: true, size: 4096}
 		version := edns.query(t, 0, name, dnsmessage.TypeA)
 		version[len(version)-5] = 1
 		two := edns.query(t, 0, name, dnsmessage.TypeA)
@@ -331,7 +345,7 @@ func TestAQueryThatIsRefusedIsRefusedForEveryName(t *testing.T) {
 }
 
 // Scenario (#4401): what a server sees of a client's query, whatever transport the client uses: an id of its own (RFC 5452 9.2), pfB-DNS's
-// UDP size (RFC 6891 6.2.3), no option of the client (RFC 7871, RFC 7873), and RD, CD and DO as the client set them. A client whose bits differ is not
+// UDP size (RFC 6891 6.2.3), no option of the client (RFC 7871, RFC 7873), and RD, CD, AD and DO as the client set them. A client whose bits differ is not
 // answered by the cached reply of another.
 func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 	r := newConformRig(t)
@@ -347,7 +361,9 @@ func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 				t.Errorf("%s, %s: the server was asked %d times, want once", transport, s.name, len(seen))
 				continue
 			}
-			ids[binary.BigEndian.Uint16(seen[0])] = true
+			if transport != "DoQ" { // whose client has no id, so that the gateway makes one up
+				ids[binary.BigEndian.Uint16(seen[0])] = true
+			}
 			want := s
 			want.options = nil
 			if want.size != 0 {

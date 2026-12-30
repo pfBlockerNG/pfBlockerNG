@@ -1931,7 +1931,7 @@ its own: plain UDP on a wildcard listener does not see which address the client 
 link-local address (`fe80::/10`, written without its interface) is open on every interface that has it, and for DoH through a front end the
 address asked is the one that the front end connects to. An `absent` section with rows or `openListeners` refuses the document. In Unbound mode
 pfB-DNS gives Unbound the client's own address, so Unbound's PROXY listener has to allow these clients as well. Without an `access-control` row for them, it
-needs `interface-action: <address>@<port> allow` for that listener, with the port: without it, Unbound 1.26.2 still answers REFUSED. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
+needs `interface-action: <address>@<port> allow` for that listener, with the port: without the port, Unbound 1.26.2 still answers REFUSED. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
 path: the Outpost logs the details.
 
 The `firewall` section (issue #4724), beside `dns`, is what the platform calls the things a [firewall event](#firewallevents) names:
