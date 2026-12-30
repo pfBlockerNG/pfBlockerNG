@@ -35,6 +35,8 @@ func FuzzUDPReplyFor(f *testing.F) {
 	f.Add(query, asResponse(ddrQuery(f, 7, "WWW.example.com.", dnsmessage.TypeA, 0)))
 	f.Add(query, asResponse(ddrQuery(f, 7, "www.example.org.", dnsmessage.TypeA, 0)))
 	f.Add([]byte("\x00\x07\x01\x00\x00\x02\x00\x00\x00\x00\x00\x00\x01a\x00\x00\x01\x00\x01\xc0\x0c\x00\x01\x00\x01"), []byte("\x00\x07\x81\x01\x00\x00\x00\x00\x00\x00\x00\x00"))
+	f.Add([]byte("\x42\x98\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\xc0\x05\x00\x01\x00\x01"), []byte("\x42\x98\x81\x00\x00\x01\x00\x00\x00\x00\x00\x00\xc0\x05\x00\x01\x00\x01"))
+	got := func(reply []byte) bool { return new(upstreamQuestion).read(reply) }
 	f.Fuzz(func(t *testing.T, query, reply []byte) {
 		var q upstreamQuestion
 		readable := q.read(query)
@@ -46,7 +48,8 @@ func FuzzUDPReplyFor(f *testing.F) {
 		}
 		m, err := dnswire.Parse(query)
 		if err == nil && len(m.Questions) > 0 {
-			if first := m.Questions[0]; !readable || q.typ != first.Qtype || q.class != first.Qclass {
+			// a pointer into the header is not read as a name (RFC 1035 4.1.4), and dnswire takes one
+			if first := m.Questions[0]; !readable && !bytes.Contains(query, []byte{0xc0}) || readable && (q.typ != first.Qtype || q.class != first.Qclass) {
 				t.Fatalf("%x: the question reads as type %d class %d (%t), and dnswire reads %+v", query, q.typ, q.class, readable, first)
 			}
 		}
@@ -58,8 +61,12 @@ func FuzzUDPReplyFor(f *testing.F) {
 		if taken && !response {
 			t.Fatalf("%x was taken for a reply to %x", reply, query)
 		}
+		// a reply without a question is an error, or cut short
+		if response && binary.BigEndian.Uint16(reply[4:]) == 0 && taken != (reply[3]&0x0f != 0 || reply[2]&0x02 != 0) {
+			t.Fatalf("%x, without a question, taken for a reply to %x: %t", reply, query, taken)
+		}
 		r, errR := dnswire.Parse(reply)
-		if response && err == nil && errR == nil && len(m.Questions) > 0 && len(r.Questions) > 0 {
+		if response && readable && got(reply) && err == nil && errR == nil && len(m.Questions) > 0 && len(r.Questions) > 0 {
 			a, b := m.Questions[0], r.Questions[0]
 			if same := local.ASCIILower(a.Name) == local.ASCIILower(b.Name) && a.Qtype == b.Qtype && a.Qclass == b.Qclass; taken != same {
 				t.Fatalf("%x, about %+v, taken for a reply to %x, about %+v: %t", reply, b, query, a, taken)
@@ -88,10 +95,14 @@ func FuzzOwnAnswers(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, query []byte) {
-		for who, reply := range map[string][]byte{
-			"the DNS name": names.answer(query, addr, true), "discovery": discovery.answer(query, addr, true), "the local records": records.Answer(query),
-			"a refusal": buildRefused(query), "a failure": buildServfail(query),
+		for who, answer := range map[string]struct {
+			reply []byte
+			rcode uint16
+		}{
+			"the DNS name": {names.answer(query, addr, true), 0}, "discovery": {discovery.answer(query, addr, true), 0}, "the local records": {records.Answer(query), 0},
+			"a refusal": {buildRefused(query), 5}, "a failure": {buildServfail(query), 2},
 		} {
+			reply := answer.reply
 			if reply == nil {
 				if len(query) >= dnsHeaderLen && strings.HasPrefix(who, "a ") {
 					t.Fatalf("%s: no reply to %x", who, query)
@@ -103,7 +114,7 @@ func FuzzOwnAnswers(f *testing.F) {
 			if err != nil || other.Unpack(reply) != nil {
 				t.Fatalf("%s answers %x with %x, which does not parse (%v)", who, query, reply, err)
 			}
-			if !bytes.Equal(reply[:2], query[:2]) || m.Flags&dnswire.QR == 0 || len(m.Questions) > 1 {
+			if !bytes.Equal(reply[:2], query[:2]) || m.Flags&dnswire.QR == 0 || m.Flags&0xF != answer.rcode || len(m.Questions) > 1 {
 				t.Fatalf("%s answers %x with %x", who, query, reply)
 			}
 			q, err := dnswire.Parse(query)

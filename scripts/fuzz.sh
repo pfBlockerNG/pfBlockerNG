@@ -9,7 +9,8 @@ targets=$(grep -rno --include='*_test.go' '^func Fuzz[A-Za-z0-9_]*' . | sed 's/^
 while read -r package target; do
     echo "== $package $target"
     # -run '^$': the tests of the package, and the seeds of its other targets, have run in the Go gate
-    go test -run '^$' -fuzz "^$target\$" -fuzztime "${1:-60s}" "$package" || status=1
+    # 10x: at Go's own limit of 60 s for making one input smaller, that takes most of the time
+    go test -run '^$' -fuzz "^$target\$" -fuzztime "${1:-60s}" -fuzzminimizetime 10x "$package" || status=1
 done <<LIST
 $targets
 LIST

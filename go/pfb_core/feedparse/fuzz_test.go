@@ -14,6 +14,7 @@ import (
 func fuzzIP(t *testing.T, input, entry string, v6 bool) {
 	t.Helper()
 	addr, length, network := strings.Cut(entry, "/")
+	addr, _, _ = strings.Cut(addr, "%")
 	a, err := netip.ParseAddr(addr)
 	if err != nil || a.Is6() != v6 {
 		t.Fatalf("%q gave the entry %q, which is no address of its list's family", input, entry)
@@ -28,7 +29,7 @@ func fuzzIP(t *testing.T, input, entry string, v6 bool) {
 func FuzzDNSBLFeed(f *testing.F) {
 	for _, feed := range []string{
 		"0.0.0.0 ads.example\n# a comment\n192.0.2.1\n2001:db8::1\nhttps://a.example/x?y\n", "||ads.example^$important\n@@||ok.example^\n/ads[0-9]/\n",
-		"local-zone: \"ads.example\" static\naddress=/ads.example/0.0.0.0\n", "b\xfccher.example\nb\u00fccher.example\r\n\x00\n", "http://3221225985/\n192.0.2.0/24\n", "8.8.8.8\n8.8.8.8\n",
+		"local-zone: \"ads.example\" static\naddress=/ads.example/0.0.0.0\n", "b\xfccher.example\nb\u00fccher.example\r\n\x00\n", "http://3221225985/\n192.0.2.0/24\n", "8.8.8.8\n8.8.8.8\n", "::%\n2001:db8::1%\n",
 	} {
 		for flags := range byte(16) {
 			f.Add([]byte(feed), flags)

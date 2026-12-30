@@ -21,8 +21,41 @@ func foldedRecords(m *Message) []RR {
 	return out
 }
 
-// A message that parses encodes, and the result parses to the same message. Where dnsmessage, which nothing here is made from, reads
-// the message too, both read the same header, questions and records.
+// walk reads wire with dnsmessage as far as the frames of its records, not what is in them. named: a record is of a type whose data
+// holds a name, which Parse reads as well.
+func walk(wire []byte) (named bool, err error) {
+	var p dnsmessage.Parser
+	if _, err := p.Start(wire); err != nil {
+		return false, err
+	}
+	if _, err := p.AllQuestions(); err != nil {
+		return false, err
+	}
+	for _, section := range []struct {
+		header func() (dnsmessage.ResourceHeader, error)
+		skip   func() error
+	}{{p.AnswerHeader, p.SkipAnswer}, {p.AuthorityHeader, p.SkipAuthority}, {p.AdditionalHeader, p.SkipAdditional}} {
+		for {
+			h, err := section.header()
+			if err == dnsmessage.ErrSectionDone {
+				break
+			}
+			if err != nil {
+				return named, err
+			}
+			named = named || _NAME_LAYOUTS[uint16(h.Type)] != nil
+			if err := section.skip(); err != nil {
+				return named, err
+			}
+		}
+	}
+	return named, nil
+}
+
+// dnsmessage, which nothing here is made from, accepts the same messages, and reads the same header, questions and record headers. The known
+// differences: Parse refuses a pointer that does not point backwards, and a record whose data does not hold the name it should;
+// dnsmessage refuses a label with a dot in it, and a name with more than 10 pointers.
+// A message that parses encodes, and the result parses to the same message.
 func FuzzParse(f *testing.F) {
 	name := dnsmessage.MustNewName("www.example.com.")
 	head := func(typ dnsmessage.Type) dnsmessage.ResourceHeader {
@@ -48,8 +81,15 @@ func FuzzParse(f *testing.F) {
 			return // no transport carries it
 		}
 		m, err := Parse(wire)
+		named, errWalk := walk(wire)
 		if err != nil {
+			if errWalk == nil && !named && !strings.Contains(err.Error(), "does not point backwards") {
+				t.Fatalf("dnsmessage reads %x, and dnswire does not: %v", wire, err)
+			}
 			return
+		}
+		if errWalk != nil && !strings.Contains(errWalk.Error(), "invalid dns name") && !strings.Contains(errWalk.Error(), "too many compression pointers") {
+			t.Fatalf("dnswire reads %x, and dnsmessage does not: %v", wire, errWalk)
 		}
 		out, err := Encode(m)
 		if err != nil {

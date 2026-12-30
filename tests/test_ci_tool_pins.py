@@ -378,6 +378,13 @@ def test_the_contributing_go_row_names_the_pinned_govulncheck() -> None:
     assert named == [_image_pin("GOVULNCHECK_VERSION")], f"CONTRIBUTING.md's Go row names govulncheck {named}"
 
 
+def test_the_ci_image_has_the_staticcheck_that_the_gate_pins() -> None:
+    """scripts/staticcheck.sh runs the installed staticcheck only when it is its own version: with another one in the
+    image, every CI run would fetch the tool."""
+    script = (_WORKFLOWS.parents[1] / "scripts" / "staticcheck.sh").read_text(encoding="utf-8")
+    assert re.findall(r"^version=(\S+)$", script, re.M) == [_image_pin("STATICCHECK_VERSION")]
+
+
 def _version(text: str) -> tuple[int, ...]:
     return tuple(int(part) for part in text.split("."))
 

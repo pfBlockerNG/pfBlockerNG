@@ -22,7 +22,7 @@ func FuzzABPRegexRule(f *testing.F) {
 			return
 		}
 		rule := map[string]string{DNSBL_KIND_ALLOW: "@@", DNSBL_KIND_BLOCK: ""}[kind] + "/" + inner + "/"
-		if inner == "" || line != rule+"$"+opts && (line != rule || opts != "") {
+		if inner == "" || strings.Contains(opts, "/$") || line != rule+"$"+opts && (line != rule || opts != "") {
 			t.Fatalf("%q reads as %s of %q with the options %q", line, kind, inner, opts)
 		}
 		kept, important, badfilter, ok := dnsblClassifyOptions(opts)
@@ -58,14 +58,18 @@ func FuzzFitUDP(f *testing.F) {
 		copy(reply, query[:2])
 		binary.BigEndian.PutUint16(reply[2:], flags|dnswire.QR)
 		out := FitUDP(query, reply)
-		if limit := udpLimit(q); len(out) > limit || limit < 512 || limit > int(dnswire.EDNS_UDP_SIZE) {
+		limit := 512 // what every client takes (RFC 1035 4.2.1)
+		if i := slices.IndexFunc(q.Additional, func(rr dnswire.RR) bool { return rr.Rtype == dnswire.TYPE_OPT }); i >= 0 {
+			limit = min(max(int(q.Additional[i].Rclass), 512), 1232) // RFC 6891 6.2.3, and no more than pfB-DNS's own size
+		}
+		if len(out) > limit {
 			t.Fatalf("a client of %x that takes %d bytes gets %d", query, limit, len(out))
 		}
 		if bytes.Equal(out, reply) {
 			return
 		}
 		m, err := dnswire.Parse(out)
-		if err != nil || int(size) <= udpLimit(q) || m.ID != q.ID || m.Flags != flags|dnswire.QR|dnswire.TC || !slices.Equal(m.Questions, q.Questions) || len(m.Answers)+len(m.Authority) != 0 {
+		if err != nil || int(size) <= limit || m.ID != q.ID || m.Flags != flags|dnswire.QR|dnswire.TC || !slices.Equal(m.Questions, q.Questions) || len(m.Answers)+len(m.Authority) != 0 {
 			t.Fatalf("a reply of %d bytes to %x was cut to %x (%v)", size, query, out, err)
 		}
 	})

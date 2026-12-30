@@ -22,9 +22,9 @@ Describe 'fuzz.sh'
     When call fuzz none 5s
     The status should be success
     The output should include 'FuzzTwo'
-    The contents of file "$workdir/calls" should equal 'test -run ^$ -fuzz ^FuzzOne$ -fuzztime 5s ./a
-test -run ^$ -fuzz ^FuzzOneMore$ -fuzztime 5s ./a
-test -run ^$ -fuzz ^FuzzTwo$ -fuzztime 5s ./b/deep'
+    The contents of file "$workdir/calls" should equal 'test -run ^$ -fuzz ^FuzzOne$ -fuzztime 5s -fuzzminimizetime 10x ./a
+test -run ^$ -fuzz ^FuzzOneMore$ -fuzztime 5s -fuzzminimizetime 10x ./a
+test -run ^$ -fuzz ^FuzzTwo$ -fuzztime 5s -fuzzminimizetime 10x ./b/deep'
   End
 
   It 'fails when one target fails, after running the others'

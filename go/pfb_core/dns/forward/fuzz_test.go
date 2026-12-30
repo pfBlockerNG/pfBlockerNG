@@ -103,10 +103,6 @@ func FuzzForwardQuery(f *testing.F) {
 	})
 }
 
-type fuzzClock struct{ now int64 }
-
-func (c *fuzzClock) NowNano() int64 { return c.now }
-
 // A reply that answers the query still answers it, with the same records, after the padding on the way in, from the cache, and with
 // the padding on the way out. The cache raises no TTL, and never serves one past the time left.
 func FuzzForwardReply(f *testing.F) {
@@ -118,17 +114,29 @@ func FuzzForwardReply(f *testing.F) {
 		query := fuzzMessage(f, h, "a.example.", options)
 		f.Add(query, fuzzMessage(f, r, "A.example.", nil, a))
 		f.Add(query, fuzzMessage(f, r, "a.example.", padding, a))
+		f.Add(query, fuzzMessage(f, r, "b.example.", nil, a))
 	}
-	clock := &fuzzClock{now: 1}
+	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"), []byte("\x00\x07\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"))
+	clock := newClock()
 	c := newCache(16, time.Hour, clock)
 	f.Fuzz(func(t *testing.T, query, reply []byte) {
 		if len(query) < 12 || len(query) > maxMessage || len(reply) > maxMessage {
 			return
 		}
-		if _, refused := refuse(query); refused || !matches(query, reply) {
+		if _, refused := refuse(query); refused {
 			return
 		}
 		whole, err := dnswire.Parse(reply)
+		if q, errQ := dnswire.Parse(query); errQ == nil && err == nil && len(whole.Questions) == 1 { // udpReplyFor has the same check in its target
+			a, b := q.Questions[0], whole.Questions[0]
+			same := bytes.Equal(query[:2], reply[:2]) && whole.Flags&dnswire.QR != 0 && foldASCII([]byte(a.Name)) == foldASCII([]byte(b.Name)) && a.Qtype == b.Qtype && a.Qclass == b.Qclass
+			if n := questionEnd(reply); n != 0 && matches(query, reply) != same {
+				t.Fatalf("%x, about %+v, answers %x, about %+v: %t", reply, b, query, a, !same)
+			}
+		}
+		if !matches(query, reply) {
+			return
+		}
 		bare := unpadded(query, bytes.Clone(reply))
 		if len(bare) > len(reply) || !matches(query, bare) {
 			t.Fatalf("without its padding, the reply %x to %x is %x", reply, query, bare)
@@ -144,25 +152,27 @@ func FuzzForwardReply(f *testing.F) {
 		}
 
 		c.clear()
-		key, ok := keyOf(query, "")
-		if !ok {
-			t.Fatalf("%x is not refused and has no cache key", query)
+		key, ok := keyOf(query, "") // none for a label with a dot in it: such a query is never cached
+		if ok {
+			c.put(key, reply)
 		}
-		c.put(key, reply)
-		clock.now += int64(10 * time.Second)
-		if hit := c.get(key, query); hit != nil {
+		clock.advance(10 * time.Second)
+		if hit := c.get(key, query); ok && hit != nil {
 			if len(hit) != len(reply) || !matches(query, hit) || !bytes.Equal(hit[12:questionEnd(query)], query[12:questionEnd(query)]) {
 				t.Fatalf("the cached reply %x answers %x with %x", reply, query, hit)
 			}
-			var before, after []uint32
-			eachTTL(reply, func(ttl []byte) { before = append(before, binary.BigEndian.Uint32(ttl)) })
-			eachTTL(hit, func(ttl []byte) { after = append(after, binary.BigEndian.Uint32(ttl)) })
-			if len(before) != len(after) {
-				t.Fatalf("the cached reply %x has other records: %x", reply, hit)
-			}
-			for i := range after {
-				if after[i] > slices.Min(before)-10 {
-					t.Fatalf("10 s after it was stored, the reply %x with the TTLs %d has %d", reply, before, after)
+			if served, errHit := dnswire.Parse(hit); err == nil {
+				if errHit != nil || !sameRecords(whole, served, false) {
+					t.Fatalf("the cached reply %x has other records: %x (%v)", reply, hit, errHit)
+				}
+				least := ^uint32(0)
+				for _, rr := range fuzzRecords(whole) {
+					least = min(least, rr.TTL)
+				}
+				for _, rr := range fuzzRecords(served) {
+					if rr.TTL > least-10 {
+						t.Fatalf("10 s after it was stored, the reply %x, whose least TTL is %d, has the record %+v", reply, least, rr)
+					}
 				}
 			}
 			if x, _ := findOPT(reply); x.start != 0 && !bytes.Equal(hit[x.start:x.end], reply[x.start:x.end]) {
