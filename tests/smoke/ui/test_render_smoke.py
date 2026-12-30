@@ -4095,7 +4095,7 @@ def test_threats_lookup_has_its_title_and_breadcrumb(query: str, title: str, web
     breadcrumb = re.search(r'<ol class="breadcrumb">(.*?)</ol>', resp.text, re.DOTALL)
     assert breadcrumb is not None and title in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
     assert ">Reports<" in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
-    assert query.split("=")[1] in resp.text, "the page does not show what was looked up"
+    assert f"&emsp;{query.split('=')[1]}</h4>" in resp.text, "the heading does not show what was looked up"
     assert "/pfblockerng/pfblockerng_alerts.php" in breadcrumb.group(1), "the breadcrumb does not lead back to Reports"
 
 

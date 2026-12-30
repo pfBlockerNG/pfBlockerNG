@@ -26,7 +26,7 @@ final class GeneralPageDefectsTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->saved = ['post' => $_POST, 'request' => $_REQUEST, 'config' => $GLOBALS['config'] ?? [], 'pfb_wizard' => $GLOBALS['pfb_wizard'] ?? NULL, 'stepid' => $GLOBALS['stepid'] ?? NULL,
-			'input_errors' => $GLOBALS['input_errors'] ?? NULL];
+			'input_errors' => $GLOBALS['input_errors'] ?? NULL, 'pfb' => $GLOBALS['pfb'] ?? NULL, 'g' => $GLOBALS['g'] ?? NULL];
 	}
 
 	protected function tearDown(): void
@@ -37,6 +37,8 @@ final class GeneralPageDefectsTest extends TestCase
 		$GLOBALS['stepid'] = $this->saved['stepid'];
 		$GLOBALS['pfb_wizard'] = $this->saved['pfb_wizard'];
 		$GLOBALS['input_errors'] = $this->saved['input_errors'];
+		$GLOBALS['pfb'] = $this->saved['pfb'];
+		$GLOBALS['g'] = $this->saved['g'];
 		unset($GLOBALS['pfb_test_info_boxes'], $GLOBALS['pfb_test_top_tabs']);
 	}
 
