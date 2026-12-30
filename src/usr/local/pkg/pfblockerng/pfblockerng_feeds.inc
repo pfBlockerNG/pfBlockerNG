@@ -905,7 +905,7 @@ const PFB_FEED_CONTENTS = ['regex', 'tlds'];
 
 /**
  * One stored feed of $gtype as Core's native feed, whatever is wrong with it (pfb_shared_feed_faults()). An interface without an address, or
- * that is gone, gives PFB_CORE_BIND_NONE: Core fails the download and keeps the feed's list (issue #5937).
+ * that is gone, gives PFB_CORE_BIND_NONE: Core fails a download from another host and keeps the feed's list (issue #5937).
  *
  * @param callable(): array<string, array{string, string}> $interfaces
  */
@@ -927,8 +927,8 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 	$format = strtolower($cell('format'));
 	$format = in_array($format, pfb_shared_feed_formats($gtype), TRUE) ? $format : 'auto';
 	[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
-	$bind = match ($cell('srcint')) { '' => ['', ''], 'lo0' => PFB_CORE_LOOPBACK, default => $interfaces()[$cell('srcint')] ?? ['', ''] };
-	$bind = $cell('srcint') !== '' && $bind === ['', ''] ? PFB_CORE_BIND_NONE : $bind;
+	$bind = match ($cell('srcint')) { '' => ['', ''], 'lo0' => PFB_CORE_LOOPBACK,
+		default => ($found = $interfaces()[$cell('srcint')] ?? ['', '']) === ['', ''] ? PFB_CORE_BIND_NONE : $found };
 	$headers = [];
 	foreach (is_array($stored['headers']['item'] ?? NULL) ? $stored['headers']['item'] : [] as $header) {
 		$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
