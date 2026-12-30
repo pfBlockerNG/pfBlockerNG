@@ -84,6 +84,7 @@ func TestOnlyATypedRuleLosesItsComment(t *testing.T) {
 	for _, c := range []struct{ line, typed string }{
 		{"||shop.example.com^ # Bob", "||shop.example.com^"},
 		{"@@||shop.example.com^$important # Bob", "@@||shop.example.com^$important"},
+		{"@@|shop.example.com^| # Bob", "@@|shop.example.com^|"}, // issue #6586
 		{"||shop.example.com^#Bob", "||shop.example.com^#Bob"},
 		{"/^ads #[0-9]+/", "/^ads #[0-9]+/"},
 		{"shop.example.com## .ad #top", "shop.example.com## .ad #top"},
@@ -95,6 +96,15 @@ func TestOnlyATypedRuleLosesItsComment(t *testing.T) {
 					t.Errorf("%q, typed %t, Adblock header %t: rows %q, want %q", c.line, custom, header, got, want)
 				}
 			}
+		}
+	}
+}
+
+// issue #6586: the Unicode name of an exact exception is staged as punycode, as that of any other Adblock rule.
+func TestExactExceptionWithAUnicodeName(t *testing.T) {
+	for _, custom := range []bool{true, false} {
+		if got := rowsOf("@@|bücher.example^|", feedparse.DNSBLConfig{Custom: custom, ParseMode: feedparse.ParseStrict}); !reflect.DeepEqual(got, []string{"@@|xn--bcher-kva.example^|"}) {
+			t.Errorf("typed %t: rows %q", custom, got)
 		}
 	}
 }

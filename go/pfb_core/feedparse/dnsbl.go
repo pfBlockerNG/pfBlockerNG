@@ -114,7 +114,7 @@ func UnspecifiedIPv6(s string) bool {
 func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	var out DNSBLLine
 	line := scrubLine(stripBOM(raw))
-	if p.cfg.Custom && (strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@||")) { // the decider takes no text behind a rule
+	if p.cfg.Custom && (strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|")) { // the decider takes no text behind a rule
 		line = phpTrim(abpCommentRE.ReplaceAllString(line, ""))
 	}
 

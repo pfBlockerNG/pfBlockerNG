@@ -97,9 +97,9 @@ func isABPRuleLine(line string) bool {
 	return false
 }
 
-// abpHostRE cuts a '||host', '@@||host' or '.host^' rule into its marker, its host and the rest. The host ends at
+// abpHostRE cuts a '||host', '@@||host', '@@|host^|' or '.host^' rule into its marker, its host and the rest. The host ends at
 // the first '^' or '$', as in the decider's parseAbp().
-var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||\.)([^^$]+)(.*)$`)
+var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||@@\||\.)([^^$]+)(.*)$`)
 
 // abpHostToASCII is the rule with its Unicode host as punycode, the only form the decider takes (issue #4089). Any other
 // line, and a rule whose host is not valid UTF-8 or does not convert to a domain, is returned as it is.
