@@ -42,9 +42,8 @@ Churn guard: the header's VERSION timestamp moves on every upstream commit even
 when no suffix actually changed, so a plain run compares the GENERATED BODY
 (non-'#', non-blank lines) against the existing file's body -- an identical
 body leaves the file untouched (no weekly header-only diff); a real body
-change rewrites the whole file (header + body). After a change of
-HEADER_TEMPLATE, delete the file before the run, and get it back with
-`git restore` if the run fails.
+change rewrites the whole file (header + body). Make a change of
+HEADER_TEMPLATE in the file too, by hand; a test compares the two.
 
 Usage
 -----

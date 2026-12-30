@@ -16,8 +16,8 @@ DNSBL Wildcard Blocking. This note record how to keep current. Sibling of
   ICANN section (between `// ===BEGIN ICANN DOMAINS===` / `// ===END ICANN DOMAINS===`
   markers) and PRIVATE section (matching PRIVATE markers).
 - **License:** MPL 2.0 — <https://mozilla.org/MPL/2.0/>. The generated header carries the notice of the
-  upstream list. The churn guard compares only the rules, so after a change of the header, delete
-  `dnsbl_psl` and run the script; if the run fails, get the file back with `git restore`.
+  upstream list. The churn guard compares only the rules, so make a change of the header in
+  `dnsbl_psl` too, by hand; a test compares the two.
 
 ## What is automated vs manual
 
