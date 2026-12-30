@@ -525,8 +525,7 @@ def test_a_refused_save_shows_the_rows_as_they_were_posted(webui: WebUI, smoke_v
     """A save that the page refuses over one field keeps the other edits in the form (issue #6422).
 
     Given a stored hook with the description "stored", a save changes the description and gives a timeout that is no
-    number. The page refuses the save. The form then shows the new description, so a corrected save stores it; the
-    stored row is unchanged.
+    number. The page refuses the save. The form then shows the new description, and the stored row is unchanged.
     """
     vm = smoke_vm
     helpers.clear_update_hooks(vm)

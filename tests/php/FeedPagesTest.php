@@ -1350,8 +1350,8 @@ final class FeedPagesTest extends TestCase
 		$help = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
 
 		$this->assertStringContainsString('so it cannot add or remove entries.', $help);
-		$this->assertStringContainsString('One exception, for an IPv4 or IPv6 feed whose download has no usable entry: such a download fails, unless the script leaves its copy without content. '
-			. 'An empty copy keeps the last list without a failure; a copy with only comments publishes an empty list.', $help);
+		$this->assertStringContainsString('One exception, for an IPv4 or IPv6 feed: a download that would fail because it has no entry that can be read counts as empty, without a failure, '
+			. 'when the script leaves its copy without content.', $help);
 	}
 
 	/** What the user must know before choosing: when a kept feed is downloaded again (issue #5857), what Permit does not open, what the filter for private and reserved addresses drops (issue #5516). */
