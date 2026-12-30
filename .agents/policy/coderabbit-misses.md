@@ -13,6 +13,10 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `284ff9979`  sync: keep target passwords off the Sync page, and each with its own target  (#6348) — not asked, limit in use; Leveret and Codex triaged
+- `9ffebef8d`  www (4.0): keep a category provider's password, and store its login as typed  (#6346) — quota refused; Leveret and Codex triaged
+- `2f2bca6dd`  www: store a category provider's login as typed, and refuse a bad one  (#6342) — quota refused; Leveret and Codex triaged
+- `427ff9336`  www (3.3): keep a category provider's password, and store its login as typed  (#6339) — quota refused twice; Leveret and Codex triaged
 - `66d6a3451`  core, www: DNSBL lists as Custom Sources  (#6318) — 186 files, over its limit of 100; Leveret triaged, Codex clean
 - `64377f9ba`  tests: a restore that leaves a table fails  (#6338) — quota; Leveret triaged, Codex clean
 - `c6c1a6367`  smoke: read the EDNS size only while Unbound is asked  (#6372) — not requested (owner); Leveret triaged, Codex clean on d2ef9a2b3
