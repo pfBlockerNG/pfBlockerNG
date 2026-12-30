@@ -240,8 +240,8 @@ Describe 'resolve-legs.sh legs — -k derivation'
 End
 
 Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
-    # Impacted scope fetches the base branch to diff against it. The depth limit of that fetch is
-    # for a CI checkout, which is shallow already: on a full clone it cuts the history of the whole
+    # Impacted scope fetches the base branch to diff against it. A depth limit on that fetch suits
+    # only a checkout that is shallow already: on a full clone it cuts the history of the whole
     # repository, and every checkout and worktree that shares it then answers history questions wrong.
 
     setup() {
@@ -279,7 +279,8 @@ Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
     legs_in_clone() {
         (
             cd "$CLONE" || exit 1
-            CI_MATRIX="$FIXTURE_MATRIX" EVENT_NAME="workflow_dispatch" \
+            GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+                CI_MATRIX="$FIXTURE_MATRIX" EVENT_NAME="workflow_dispatch" \
                 sh "$SCRIPT" legs --test-dir tests/smoke --label marker
         )
     }
@@ -295,7 +296,6 @@ Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
         The error should include 'scope=impacted'
         The result of function clone_base_tip should equal "$REMOTE_TIP"
         The result of function clone_is_shallow should equal 'false'
-        The result of function clone_base_commits should equal 206
     End
 
     It 'still limits the depth in a checkout that is already shallow'

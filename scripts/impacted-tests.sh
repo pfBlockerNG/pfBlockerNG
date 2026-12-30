@@ -20,6 +20,7 @@
 #
 # Test seam: PFB_IMPACTED_CHANGED_FILES (newline-separated paths) overrides the
 # git diff, so the pure filtering is exercisable without a git fixture.
+# resolve-legs.sh then has no use for BASE_REF and does not fetch it.
 
 set -eu
 
