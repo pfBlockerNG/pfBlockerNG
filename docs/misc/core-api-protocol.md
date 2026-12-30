@@ -236,7 +236,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
-| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
+| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added IP group, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
@@ -571,7 +571,7 @@ Validation: before the Outpost persists a change, it calls [`ValidateSettings`](
 A dry run of `SaveSettings`: `changes` is validated over the settings Core read last (the defaults while Core is uninitialized)
 and the reply is `{}`. It takes no `requestId`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
-`changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
+`changes` (`changes.dns.decisionCacheMax`), except the rules for an IP
 group a write adds and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
 its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
 which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` succeeds.
@@ -592,11 +592,11 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   projections included. A projection or field it leaves out, or gives as `null`, is its default, as at a load.
 - **Check.** The one Core runs when it reads its backend (`settings.Check`, which the store's load shares): every value
   validated as stored, a retired field dropped, a legacy token read as its current value. As at a load, an entry is not held
-  to the rules for an entry a write adds to `noAaaaList` or for an IP group a write adds. It checks the settings, not the transport: the adapter's 32 MiB cap
+  to the rules for an IP group a write adds. It checks the settings, not the transport: the adapter's 32 MiB cap
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
-  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Custom Source), and
+  the rules of a write. An added list entry must pass the rules for one (IP groups, the regexes of a Custom Source), and
   no Group Policy may lose a DNSBL group it names, and no feed may take the header of a group's own entries. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
@@ -672,7 +672,6 @@ unknown, mistyped or missing one) is a client's mistake, not a setting's: its fi
   from Core when there is none). Any other error of the adapter makes the call fail with
   `unavailable`, without a field error.
 - The `detail` of `typed_regex` is the English reason the decider does not serve the pattern, which may quote the pattern.
-- `invalid_no_aaaa_domain` is also the refusal of a name over 254 characters, its trailing dots not counted.
 
 In the text below, `{name}` is where `message` shows the param; a list reads `[a b]` there. Where the text has `"{name}"`, `message`
 escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the param is the value as it is.
@@ -698,7 +697,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_need_scheme` | | `need a scheme:// url` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
 | `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
-| `duplicate_domain` | | `names the domain of an earlier item` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
 | `entry_reference` | `kind` (string) | `does not name a {kind}` |
@@ -714,7 +712,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
-| `invalid_no_aaaa_domain` | | `must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
@@ -724,7 +721,8 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
 | `name_taken` | | `is used already` |
-| `no_aaaa_domain_required` | | `No AAAA needs at least one domain` |
+| `no_aaaa_line` | `line` (number), `value` (string) | `line {line} is not one domain, which is all that a source with the action No AAAA takes: "{value}"` |
+| `no_aaaa_source` | | `only a Custom Source of domains or TLDs can have the action No AAAA` |
 | `not_a_boolean` | | `must be true or false` |
 | `not_a_box_address` | | `must be an address of the box: not unspecified, link-local or IPv4-mapped` |
 | `not_a_list` | | `must be a list` |
@@ -780,7 +778,7 @@ The DNSBL resolver settings pfB-DNS serves. Issue #4303: pfB-DNS runs in Core's 
 generation over the DNSBL snapshot it serves, except that what the snapshot is built with or records (`tldWildcard`, `regexCap`,
 the `psl*` and `idn*` fields, `cnameValidation`, and from `policy/dnsbl` TLD Allow
 (`tldAllow` and its four lists)) takes effect with the next Update's snapshot, and a snapshot of an earlier version serves the saved
-settings for what it lacks until then. `noAaaa`, `noAaaaList`, `groupPolicy` and `groupPolicyBypassList`, and `enabled` of `policy/dnsbl`,
+settings for what it lacks until then. `groupPolicy` and `groupPolicyBypassList`, and `enabled` of `policy/dnsbl`,
 wait for the next Update too: Core serves them as the last Update that applied them had them, on every platform, a `--settings-file` one
 included, and as saved while no Update has (a first start, an upgrade; issue #6100), so pfB-DNS serves from a first start without an Update.
 At `SettingsChanged` take effect `replyLogging`, `metricsClientIp`, `decisionCacheMax`, `control` and `controlLegacy`, which say how the service runs
@@ -795,8 +793,7 @@ keep what DNSBL control commands changed at runtime); nothing writes `pfb_unboun
 | `pslFeedPrivatePolicy`, `pslFeedIcannPolicy` | enum `ignore` / `apex` / `honor`, `honor` |
 | `idnMode` | enum `off` / `confusable` / `on`, `off` |
 | `decisionCacheMax` | int 1000 to 5000000, `10000`; a stored signed 64-bit integer outside the range loads as `10000` |
-| `noAaaa`, `groupPolicy` | bool, `false` |
-| `noAaaaList` | list keyed by `domain`, `[]`: a domain, with a leading `.` for a wildcard entry |
+| `groupPolicy` | bool, `false` |
 | `groupPolicyBypassList` | list keyed by `cidr`, `[]`: an IP address or a CIDR |
 | `pfbDnsEnabled` (derived) | bool, `false`: the pfB-DNS switch `dns/pfb_dns` is on, as `pfb_dnsbl_active()` reads it |
 
@@ -808,36 +805,30 @@ Updater publishes no `dnsbl/*` and no DNSBLIP while it is off. Parity fixture:
 `tests/core/fixtures/settings_pfb_dns_parity.json`, frozen by `CoreSettingsPfbDnsParityTest`;
 `go/pfb_core/settings/pfb_dns_parity_test.go` runs Core against it.
 
-The noAAAA and Group Policy fields (issue #4036) are the noAAAA and Group Policy bypass tables of pfB-DNS's decider, which
-loads a list only while its switch is on. Core holds the switch and the stored list separately, so a list survives while
+*Amendment 2026-12-30 (issue #6168): `noAaaa` and `noAaaaList` are removed. A stored one is dropped as the settings load, and a save that sends one is
+refused (`unknown_field`). The list is a [Custom Source](#projections-feedsipv4-feedsipv6-feedsdnsbl) of domains whose entry has the `action` `noaaaa`. An Outpost
+that stores the list converts it itself, before Core reads its settings, by the rules of #6162 ([lists of `policy/dnsbl`](#projection-policydnsbl)): the feed and its
+group are named `User_No_AAAA`, and the entry is `enabled` as `noAaaa` was. Of two lines for one domain, only the last one counted, so the others become comments.*
+
+The Group Policy fields (issue #4036) are the Group Policy bypass table of pfB-DNS's decider, which
+loads the list only while its switch is on. Core holds the switch and the stored list separately, so a list survives while
 its switch is off.
 
-- A `noAaaaList` entry is a domain as pfB-DNS's decider keys its noAAAA table: printable ASCII except `,`, `%`, `#` and upper
-  case, and no second leading dot. A leading dot is the wildcard flag (the stored row's `domain,1`). The table keeps one flag
-  per domain, the last row's, so the list names each domain once, plain or as a wildcard, never both.
-- A write may add only a noAAAA entry the DNSBL page saves: `pfb_filter()`'s domain rule once its trailing dots are off
-  (letters, digits, `_` and `-` in labels of at most 63 characters joined by dots, none empty, 254 characters in all). A stored entry outside
-  that rule would make every later save of the page fail. An entry the list already holds stays writable whatever it is,
-  so a client can write back what it read: Core's load takes the list the Outpost reads, and only an item a write adds is
-  held to the page's rule. The rule applies to a write (`SaveSettings`, and the adapter's write), not to the
-  `ValidateSettings` dry run.
 - A `groupPolicyBypassList` entry is an IP address without a zone, or an address with a prefix length of digits within
   its family. Host bits under the prefix and a prefix length with leading zeros are allowed, as pfB-DNS's decider reads them. The
   entry is lower case, as the Outpost stores it. Each entry is listed once. Entries are compared as written, so one network
   under two spellings (`10.0.0.1`, `10.0.0.1/32`, `10.0.0.1/032`) is two entries.
-- The Outpost does not project an entry of a row that names no domain or address (a row of three fields, for one). Three more kinds of entry
-  are not held. A noAAAA row holding `%`: no domain the DNSBL page saves has one. A noAAAA name with white space: it matches
-  no query. A bypass entry in netmask form (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`): the DNSBL page
-  never saves either.
-- On a write, the Outpost merges each list into its text area: a line whose entry stays is kept, a line holding no entry
+- The Outpost does not project an entry of a row that names no address (a row of three fields, for one). An entry in netmask
+  form (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`) is not held either: the DNSBL page never saves one.
+- On a write, the Outpost merges the list into its text area: a line whose entry stays is kept, a line holding no entry
   Core can hold (a comment, an entry of a kind above) is kept, a line whose entry went is dropped, and a new entry is appended.
-  A list is compared as a set, so a write that only reorders it changes nothing.
+  The list is compared as a set, so a write that only reorders it changes nothing.
 
 Parity fixture: `tests/core/fixtures/settings_dns_parity.json`. `CoreSettingsDnsParityTest` (PHPUnit) freezes it against
 today's PHP. `go/pfb_core/settings/parity_test.go` runs Core against it: a posted case is saved, and a stored case is loaded
-as the adapter's read brings it in, then written back. Its `refused` rows are values of the noAAAA and Group Policy fields
+as the adapter's read brings it in, then written back. Its `refused` rows are values of the Group Policy fields
 that both the Outpost's write and Core refuse, naming the field. A case of those fields also holds, under `ini`, the raw
-text of the `[noAAAA]` and `[GP_Bypass_List]` sections for its stored values (null: no section), as
+text of the `[GP_Bypass_List]` section for its stored values (null: no section), as
 the retired ini writer gave it; pfB-DNS no longer reads that form (issue #4356).
 
 ### Projections `feeds/ipv4`, `feeds/ipv6`, `feeds/dnsbl`
@@ -887,7 +878,9 @@ An entry is a feed of the type, or data that Core has already:
 | `asn` | IP types | `AS64500` | `name`, `preScript`, `postScript` |
 | `category` | DNSBL | `<provider id>/<category>`, such as `ut1/adult` (issue #6102) | |
 
-Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny` or `permit`; `deny`). Two entries of a group cannot have one
+Every entry has `enabled` (bool, `true`), and one of a DNSBL group `action` (`deny`, `permit` or `noaaaa`; `deny`). `noaaaa`, for a Custom Source with the
+`content` `domains` or `tlds` alone (`no_aaaa_source`), gives the names no IPv6 address: an AAAA query gets an empty answer. It blocks and permits nothing. Each line is one domain
+(`no_aaaa_line`): `example.com` is that name alone, `.example.com` takes in all below it, and so does each line of `tlds`. Two entries of a group cannot have one
 name in the logs; the same country, AS number or category can be in several groups. A feed that a group names cannot be left out of `feeds`. A
 feed that no group has on stays in the settings and is not downloaded. The next Update removes its files, unless it is on Hold or set to Never.
 
@@ -1455,7 +1448,8 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
   | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted against the feeds of the policy, of every later one and of Baseline. What the user blocks and what a setting blocks (`tldAllow`, `idnMode`) stays blocked, whichever policy has it (#6096) |
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
-  | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
+  | `cnameValidation` | a switch |
+  | `noAaaa` | enum `fallthrough` (the default) or `off`: `off` turns off No AAAA of the later policies and of Baseline. The names themselves are in the policy's DNSBL groups, in the entries with the action `noaaaa` (issue #6168) |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
   | `logging` | how the policy's features answer and log, as in `policy/dnsbl`; a group keeps its own |
   | `ztaMode` | enum `fallthrough`, `off`, `tag`, `monitor`, `enforce`; `fallthrough` (#5744): pfB-ZTA's mode for the client, by the first policy that does not fall through, else `ztaMode` of `pfbdns`. `bypassAll` is `off` at its place in the order. The interfaces are `ztaInterfaces` of `pfbdns` for all |
@@ -1464,6 +1458,8 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   A policy needs something that can decide, also while it is off; `tldWildcard`, and `cnameValidation` on, alone cannot. A change that
   leaves a policy with nothing is refused (`policy_decides_nothing`), but one that had nothing before the change stays as it is. One that
   bypasses all holds nothing else that decides.
+- **Removed field** (issue #6168). A policy had `noAaaaList`, and `noAaaa` could be `on`. A load drops the list and reads `on` as `fallthrough`. A write that
+  names the list is refused (`unknown_field`).
 - **Removed fields** (issue #6162). A policy had `permit`, `deny`, `permitRegex` and `denyRegex`, lists of rules typed in it, and `regex`, the
   switch of `denyRegex`. A load drops them without an error, whatever they hold, and does not convert them. A policy that had nothing else
   stays, and decides nothing. A write that names one of them is refused (`unknown_field`). In their place, a policy uses DNSBL groups
@@ -2291,13 +2287,14 @@ firewall's own rules, the route and the server.
 
 **Solutions.** Each names its `layer`, the kind of change, what to change, and its `guardrails`. Those of one layer do nothing for the other. An address in several lists can need several, each named once, but a
 Permit rule that comes first is enough. A change to a policy or a list counts from the next Update on: until then a simulation says the same. It can uncover a block behind it, so simulate again
-after that Update. The end of a lock, the Resolver ACL and the DNSBL's own No AAAA count at once. What Core cannot tell has no solution, such as an address whose lists cannot all be read, or that no list has any more while its set still does: the last Update is not in force yet.
+after that Update. The end of a lock and the Resolver ACL count at once. What Core cannot tell has no solution, such as an address whose lists cannot all be read, or that no list has any more while its set still does: the last Update is not in force yet.
 
 | Layer | Code | Change |
 |---|---|---|
 | `dns` | `allow_domain` (`policy`, `domain`) | permit the domain in this policy: a Group Policy's ID, or `group-policy.dnsbl.baseline`. Add it to a Custom Source of domains (`content` `domains`) on Permit in a DNSBL group that the policy, or Baseline, uses; a policy without one has to take one in. In a Group Policy a Permit beats a Deny of the same policy, so nothing has to be taken out. Baseline and every other policy that use the group then permit the domain too. An entry with a leading `www.` counts as the domain without it, so it permits both. It covers the CNAME targets of the domain. A single label has a leading dot, as the settings want it, and so covers what is under it |
 | `dns` | `end_lock` (`domain`) | end the temporary lock of this domain, which can be one above the name, at once |
-| `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `noAaaa`, `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `noAaaa` and `safeSearchDoh` have a list too, which can leave the name out instead |
+| `dns` | `turn_off` (`policy`, `feature`) | the setting that hides the addresses: `safeSearch`, `safeSearchYoutube` or `safeSearchDoh`. `safeSearchDoh` has a list too, which can leave the name out instead |
+| `dns` | `remove_no_aaaa_entry` (`policy`, `entry`) | take `entry` out of the Custom Source with the action `noaaaa` in a DNSBL group of this policy, or of Baseline. Every other policy that uses the group then gives the IPv6 addresses too |
 | `dns` | `allow_client` (`client`) | let the client ask, in the Resolver ACL |
 | `ip` | `exempt_address` (`address`) | add it to an Exempt group |
 | `ip` | `remove_custom_entry` (`table`, `feed`, `entry`, `address`) | take the entry out of the Custom Source `feed`, which no Exempt group opens. Where Aggregation merged what was typed, `entry` can be the wider network that covers it. For a Custom Source of domain names the change is `exempt_address` |
@@ -3067,7 +3064,7 @@ The manifest's rows, one per line:
   lock, [SetTemporaryUnlocks](#settemporaryunlocks)) and
   `{"kind": "tld_exclusion", "domain"}`, one per entry, the exclusions only while `dns.tldWildcard` is on (the kinds `whitelist` and
   `tld_blacklist` are gone with their settings, issue #6162);
-- `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit",
+- `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit" | "noaaaa",
   "top1m", "content", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
   feeds in, and the last four describe the feed's body. `content` is there only for a Custom Source of another content than
   domains (issue #6162): `tlds`, whose rows are suffixes, or `regex`, whose rows are `<number> <line>`: the

@@ -310,6 +310,30 @@ def test_a_dnsbl_group_blocks_by_its_source_and_a_category(webui: WebUI, smoke_v
         _drop_feeds(vm, "dnsbl", "smkdnsbl_typed")
 
 
+def test_no_aaaa_is_an_action_of_a_custom_source_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Custom Source of domains takes No AAAA, and Core reads it; a category and other lines do not."""
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    category = {"entry-1": "category|ut1/adult", "state-1": "Disabled", "action-1": "NoAAAA"}
+    source = new_source(".smk-noaaaa.example", "smknoaaaa_typed") | {"action-0": "NoAAAA"}
+    rule = new_source("||smk-noaaaa.example^", "smknoaaaa_typed") | {"action-0": "NoAAAA"}
+    payload = _dnsbl_payload(rowid, "smknoaaaa")
+    try:
+        _post_form(webui, payload | source | category, expect_rejection="Only a Custom Source")
+        _post_form(webui, payload | rule, expect_rejection="is not a single domain")
+        assert _stored(vm, f"{CFG_DNSBL}/{rowid}") is None
+
+        _post_form(webui, payload | source)
+        assert [e["action"] for e in _stored(vm, f"{CFG_DNSBL}/{rowid}/item")] == ["NoAAAA"]
+        reply = helpers.core_calls(vm, [("GetSettings", {"projectionIds": ["feeds/dnsbl"]})])[0]
+        assert reply["status"] == 200, reply
+        held = {g["name"]: g for g in reply["body"]["projections"][0]["value"]["groups"]}
+        assert held["smknoaaaa"]["entries"][0]["action"] == "noaaaa", held
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+        _drop_feeds(vm, "dnsbl", "smknoaaaa_typed")
+
+
 def test_a_refused_group_is_shown_as_it_was_posted(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """A name that no group can have stops the save: nothing is stored, neither the group nor its new source."""
     vm = smoke_vm

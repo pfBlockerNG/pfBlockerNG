@@ -119,7 +119,7 @@ per-feed state (the reverse format, the hpHosts end marker) carried between them
   an Adblock feed (which skips a line that does not convert), a parse failure. The old path picked UTF-8,
   ASCII or ISO-8859-1 by `mb_detect_encoding()`'s scoring, which also read valid UTF-8 as Latin-1 and so named another domain.
 - Owner sign-off (2026-12-07, #4468): a line led by `#` is never staged as an ABP row (the old path's row is its
-  `old_expect`), so a non-Adblock feed's `### Append critical updates below` now stops the feed.
+  `old_expect`), so a non-Adblock feed's `### Append critical updates below` now stops the feed. In a Custom Source it is a comment (#6168).
 - Owner sign-off (2026-12-07, #4469): Core collects no unspecified IPv6 address (`::`, `[::]`, `0:0:0:0:0:0:0:0`), as it
   collects no `0.0.0.0`; the old path collected it (`old_expect`). Loopback (`::1`, `127.0.0.0/8`) is still collected.
 - Owner sign-off (2026-12-19, #4089): the Unicode host of a `||host`, `@@||host` or `.host^` rule is staged as punycode, as the

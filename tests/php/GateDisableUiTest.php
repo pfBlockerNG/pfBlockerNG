@@ -70,7 +70,6 @@ final class GateDisableUiTest extends TestCase
 		foreach ([
 			'TLD_Exclusion',
 			'tld_allow_pickers',
-			'Python_noaaaa_list',
 			'advinboundsettings',
 			'advoutboundsettings',
 		] as $id) {

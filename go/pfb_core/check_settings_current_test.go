@@ -62,11 +62,7 @@ func saveOver(t *testing.T, current, change string) (fields, saved []string) {
 // #4752: with the settings in force, the check gives the verdict SaveSettings gives for the same change over them: an item
 // the candidate adds is held to the rules for an added item, one that was there is not. Without them the check stays a load's.
 func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) {
-	const (
-		oldDomain = `{"domain":"*.old.example"}` // a load takes it, a save does not add it
-		oldGroup  = `{"name":"DNSBLIP"}`
-	)
-	domains := func(items string) string { return `{"dns":{"noAaaaList":[` + items + `]}}` }
+	const oldGroup = `{"name":"DNSBLIP"}` // a load takes it, a save does not add it
 	groups := func(items string) string { return `{"feeds/ipv4":{"groups":[` + items + `]}}` }
 	dnsblGroups := func(items string) string { return `{"policy/dnsbl":{"groups":[` + items + `]}}` }
 	for _, tc := range []struct {
@@ -74,13 +70,8 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 		want                     []string // the fields at fault
 		loads                    bool     // whether the check without the current settings passes it
 	}{
-		{"a good domain added", domains(``), domains(`{"domain":"a.example"}`), nil, true},
-		{"a bad domain added", domains(``), domains(`{"domain":"*.a.example"}`), []string{"dns.noAaaaList[0].domain"}, true},
-		{"a bad domain added to settings that hold none", `{}`, domains(`{"domain":"*.a.example"}`), []string{"dns.noAaaaList[0].domain"}, true},
-		{"a bad domain that was there", domains(oldDomain), domains(oldDomain), nil, true},
-		{"a bad domain added beside one that was there", domains(oldDomain), domains(oldDomain + `,{"domain":"*.a.example"}`),
-			[]string{"dns.noAaaaList[1].domain"}, true},
 		{"a good group added", groups(``), groups(`{"name":"mine"}`), nil, true},
+		{"a reserved group added to settings that hold none", `{}`, groups(`{"name":"Top"}`), []string{"feeds/ipv4.groups[0].name"}, true},
 		{"a reserved group added", groups(``), groups(`{"name":"Top"}`), []string{"feeds/ipv4.groups[0].name"}, true},
 		{"a reserved group that was there, edited", groups(oldGroup), groups(`{"name":"DNSBLIP","action":"Deny_Both"}`), nil, true},
 		{"a reserved group added beside one that was there", groups(oldGroup), groups(oldGroup + `,{"name":"Top"}`),
@@ -104,7 +95,7 @@ func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) 
 		{"a group changed to a legacy token another one holds", dnsblGroups(`{"name":"g","logging":"nxdomain"},{"name":"h","logging":"enabled"}`),
 			dnsblGroups(`{"name":"g","logging":"enabled"},{"name":"h"}`), []string{"policy/dnsbl.groups[0].logging"}, true},
 		{"the retired MaxMind CSV switch", `{"extras":{"maxmindCsvDisabled":true}}`, `{"extras":{"maxmindLocale":"de"}}`, nil, true},
-		{"a value no load takes", domains(``), `{"dns":{"decisionCacheMax":1.5}}`, []string{"dns.decisionCacheMax"}, false},
+		{"a value no load takes", `{}`, `{"dns":{"decisionCacheMax":1.5}}`, []string{"dns.decisionCacheMax"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, tc.candidate); (code == 0) != tc.loads {

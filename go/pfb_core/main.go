@@ -105,7 +105,7 @@
 //	                    none when a setting is at fault
 //	--current-settings PATH
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
-//	                    candidate adds or changes is then held to a save's rules: those for an added item (noAaaaList entries, IP
+//	                    candidate adds or changes is then held to a save's rules: those for an added item (IP
 //	                    groups), and a value a load would clean or convert passes only where they hold it too
 //	--list-scripts PATH
 //	                    with --check-settings: the names of the administrator's list scripts, a JSON list of strings (#4549). A

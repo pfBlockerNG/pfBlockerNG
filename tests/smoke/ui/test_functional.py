@@ -200,12 +200,6 @@ FLOWS: tuple[ToggleFlow, ...] = (
         field="tld_wildcard",
         config_path="installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard",
     ),
-    ToggleFlow(
-        name="dnsbl_noaaaa",
-        page="/pfblockerng/pfblockerng_dnsbl.php",
-        field="pfb_noaaaa",
-        config_path="installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa",
-    ),
     # issue #3515: pfB-DNS, the DNS proxy (default '' = off). Since issue #3856 it saves with the rest of DNS General,
     # on the page's one Save button.
     ToggleFlow(

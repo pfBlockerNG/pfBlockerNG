@@ -362,15 +362,12 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un2","unlocks":[]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.blocked("locked.example") })
 
-	// Scenario: a saved noAAAA list applies at the settings notice
-	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
-		t.Fatalf("before the settings change the AAAA of v6.example = %v, want the forwarded [%v]", got, upstreamAAAA)
-	}
-	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": "v6.example"}}}, nil))
+	// Scenario: a saved bypass list applies at the settings notice
+	h.adapter.reply(dnsReadReply(t, 2, bypassOf("127.0.0.1"), nil))
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 }) // noAAAA
+	waitFor(t, func() bool { return h.forwarded("locked.example") })
 	if loaded, _ := h.loads(); loaded != 1 {
 		t.Errorf("Core loaded the snapshot %d times, want once (at start): the unlock and the settings swap without a load", loaded)
 	}
@@ -378,7 +375,7 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 
 // issue #4303: Core reads its settings again before each Update, whatever changed config.xml (a page that tells it, a restore, an HA
 // sync, a script): pfB-DNS serves them once that Update is done, as pfb-dns did from the ini each Update wrote, not only on a
-// SettingsChanged. noAAAA stands for them: pfB-DNS takes it from the settings, not from the snapshot, which the fake Update does
+// SettingsChanged. The bypass list stands for them: pfB-DNS takes it from the settings, not from the snapshot, which the fake Update does
 // not write.
 func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testing.T) {
 	holdQuarters(t)
@@ -386,19 +383,16 @@ func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testin
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	h := startDNSCore(t, dir, nil, "--update-cmd", f.path)
-	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
-		t.Fatalf("with noAAAA off the AAAA of v6.example = %v, want the forwarded [%v]", got, upstreamAAAA)
+	if !h.blocked("blocked-a.example") {
+		t.Fatal("without a bypass blocked-a.example is not blocked")
 	}
 
-	// Given a noAAAA list in the settings backend, told to nobody, when an Update runs and is done
-	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": "v6.example"}}}, nil))
+	// Given a bypass list in the settings backend, told to nobody, when an Update runs and is done
+	h.adapter.reply(dnsReadReply(t, 2, bypassOf("127.0.0.1"), nil))
 	f.release()
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
 
-	// Then pfB-DNS serves it: the name has no AAAA, and that is no failure
-	waitFor(t, func() bool {
-		rcode, addrs := h.askRCode("v6.example", dnsmessage.TypeAAAA)
-		return rcode == dnsmessage.RCodeSuccess && len(addrs) == 0
-	})
+	// Then pfB-DNS serves it
+	waitFor(t, func() bool { return h.forwarded("blocked-a.example") })
 }

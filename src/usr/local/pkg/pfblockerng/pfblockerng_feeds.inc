@@ -648,6 +648,7 @@ const PFB_USER_LISTS = [
 	'User_TLD_Blacklist'     => ['gtype' => 'dnsbl', 'section' => 'dnsbl', 'keys' => ['tld_wildcard_blacklist', 'tldblacklist'], 'switch' => ['tld_wildcard', 'pfb_tld'], 'absent' => '',
 		'use' => 'Deny', 'content' => 'tlds'],
 	'User_Regex_Blacklist'   => ['gtype' => 'dnsbl', 'section' => 'dnsbl', 'keys' => ['pfb_regex_list'], 'switch' => ['pfb_regex'], 'absent' => '', 'use' => 'Deny', 'content' => 'regex'],
+	'User_No_AAAA'           => ['gtype' => 'dnsbl', 'section' => 'dnsbl', 'keys' => ['pfb_noaaaa_list'], 'switch' => ['pfb_noaaaa'], 'absent' => '', 'use' => 'NoAAAA'],
 ];
 
 /** The domains that the user blocks from the Alerts page: no list of an earlier version, so nothing converts it. */
@@ -714,14 +715,22 @@ function pfb_user_list_text(string $stored, string $name): array {
 	} else {
 		$lines = explode("\n", pfb_sanitize_text_area($text));
 		$used = match ($name) {
-			'User_DNSBL_Whitelist' => pfb_whitelist_former_line(...),
+			'User_DNSBL_Whitelist', 'User_No_AAAA' => pfb_whitelist_former_line(...),
 			'User_TLD_Blacklist'   => pfb_tld_former_line(...),
 			default                => static fn(string $line): bool => pfb_exempt_former_line($line, PFB_USER_LISTS[$name]['gtype']),
 		};
 	}
 	$off = array_filter($lines, static fn(string $line): bool => !$used($line));
+	$last = [];
+	foreach ($name === 'User_No_AAAA' ? array_diff_key($lines, $off) : [] as $n => $line) {	// of two lines for one domain, only the last one counted
+		$domain = trim(pfb_domain_former_entry($line), '.');
+		if ($domain !== '' && isset($last[$domain])) {
+			$off[$last[$domain]] = $lines[$last[$domain]];
+		}
+		$last[$domain] = $n;
+	}
 	$lines = array_replace($lines, array_map(static fn(string $line): string => "# {$line}", $off));
-	if ($name === 'User_DNSBL_Whitelist') {	// a source of domains takes a # for a comment only behind a blank, and only a space or a tab is one
+	if (in_array($name, ['User_DNSBL_Whitelist', 'User_No_AAAA'], TRUE)) {	// a source of domains takes a # for a comment only behind a blank, and only a space or a tab is one
 		$lines = preg_replace(['/\p{Zs}/u', '/^[ \t]*([^ \t#]+)#/'], [' ', '$1 #'], $lines);
 	}
 	return [pfb_sanitize_text_area(implode("\n", $lines)), $off !== []];
@@ -734,7 +743,7 @@ function pfb_exempt_former_line(string $line, string $gtype): bool {
 		&& ($gtype === 'ipv4' ? is_subnetv4($entry) : is_subnetv6($entry));
 }
 
-/** The entry of a line of the former DNSBL Whitelist or TLD Blacklist: without its comment, in lower case and as punycode; '' for none. */
+/** The entry of a line of the former DNSBL Whitelist, TLD Blacklist or No AAAA List: without its comment, in lower case and as punycode; '' for none. */
 function pfb_domain_former_entry(string $line): string {
 	return trim(pfb_text_area_decode(base64_encode($line), TRUE, FALSE, TRUE)[0] ?? '');
 }
@@ -744,7 +753,7 @@ function pfb_domain_former_name(string $name): bool {
 	return $name !== '' && !empty(pfb_filter("x.{$name}", PFB_FILTER_DOMAIN, 'pfb_domain_former_name')) && preg_match('/(^|\.)(\d+|0x[0-9a-f]*)$/D', $name) === 0;
 }
 
-/** Whether the DNSBL Whitelist used $line, a domain or, with a dot before it, also a TLD, or says nothing. */
+/** Whether the DNSBL Whitelist or the No AAAA List used $line, a domain or, with a dot before it, also a TLD, or says nothing. */
 function pfb_whitelist_former_line(string $line): bool {
 	$entry = pfb_domain_former_entry($line);
 	$name = trim($entry, '.');
@@ -1015,11 +1024,25 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 	};
 }
 
+/** What an entry of a DNSBL group does with its domains: Core's `action`, and the stored one (No AAAA: issue #6168). */
+const PFB_ENTRY_ACTIONS = ['deny' => 'Deny', 'permit' => 'Permit', 'noaaaa' => 'NoAAAA'];
+
+/** The action of an entry of a DNSBL group, one of PFB_ENTRY_ACTIONS: it blocks when it has none of them. */
+function pfb_entry_action(mixed $entry): string {
+	$action = is_array($entry) ? $entry['action'] ?? NULL : NULL;
+	return in_array($action, PFB_ENTRY_ACTIONS, TRUE) ? $action : 'Deny';
+}
+
+/** Whether an entry of the feed $feed, stored or native, can have the action No AAAA: a Custom Source of domains or of TLDs, as Core has it. */
+function pfb_feed_takes_no_aaaa(array $feed): bool {
+	return ($feed['typed'] ?? isset($feed['text'])) && ($feed['content'] ?? '') !== 'regex';
+}
+
 /** One stored entry of a $gtype group as Core's native entry, whatever is wrong with it (pfb_shared_entry_faults()). */
 function pfb_shared_entry_native(mixed $stored, string $gtype): array {
 	$cell = static fn(string $key): string => is_array($stored) && is_string($stored[$key] ?? NULL) ? $stored[$key] : '';
 	$native = ['kind' => $cell('kind'), 'ref' => pfb_entry_ref($stored), 'enabled' => $cell('state') !== 'Disabled'];
-	return $native + ($gtype === 'dnsbl' ? ['action' => $cell('action') === 'Permit' ? 'permit' : 'deny']
+	return $native + ($gtype === 'dnsbl' ? ['action' => strtolower(pfb_entry_action($stored))]
 		: ($cell('kind') === 'feed' ? ['name' => '', 'preScript' => '', 'postScript' => '']
 			: ['name' => $cell('name'), 'preScript' => pfb_core_script_name($cell('script_pre')), 'postScript' => pfb_core_script_name($cell('script_post'))]));
 }
@@ -1028,9 +1051,10 @@ function pfb_shared_entry_native(mixed $stored, string $gtype): array {
  * The faults of one native entry of a $gtype group, but for what it shares with the entries before it.
  *
  * @param array<string, string> $names the names of the type's feeds, by ID
+ * @param array<string, bool> $noaaaa by ID, whether the feed can have the action No AAAA
  * @return list<array{field: string, message: string}>
  */
-function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, array $names): array {
+function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, array $names, array $noaaaa): array {
 	$kind = is_array($entry) && in_array($entry['kind'] ?? NULL, $gtype === 'dnsbl' ? ['feed', 'category'] : ['feed', 'country', 'asn'], TRUE) ? $entry['kind'] : '';
 	$ref = static fn(mixed $v): ?string => match (TRUE) {
 		!is_string($v) || $kind !== '' && preg_match(PFB_ENTRY_REFS[$kind], $v) !== 1 => 'not what an entry of this kind refers to',
@@ -1041,7 +1065,11 @@ function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, ar
 		'enabled' => static fn(mixed $v): ?string => is_bool($v) ? NULL : 'not a bool'];
 	$named = in_array($kind, ['country', 'asn'], TRUE);
 	$none = static fn(mixed $v): ?string => $v === '' ? NULL : 'only a country and an AS number have it: a feed has its own';
-	$fields += $gtype === 'dnsbl' ? ['action' => static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value']
+	$fields += $gtype === 'dnsbl' ? ['action' => static fn(mixed $v): ?string => match (TRUE) {
+		!is_string($v) || !isset(PFB_ENTRY_ACTIONS[$v])                      => 'not a valid value',
+		$v === 'noaaaa' && !($noaaaa[is_array($entry) && is_string($entry['ref'] ?? NULL) ? $entry['ref'] : ''] ?? FALSE) => 'only for a Custom Source of domains or TLDs',
+		default                                                              => NULL,
+	}]
 		: ($named ? ['name' => pfb_shared_name_check()] + pfb_shared_script_checks() : ['name' => $none, 'preScript' => $none, 'postScript' => $none]);
 	return pfb_core_object_faults($entry, $fields, $prefix);
 }
@@ -1058,10 +1086,11 @@ function pfb_shared_feeds_stored(string $projection, int $what): array {
  * entry whose feed is left out.
  *
  * @param callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address
+ * @param bool $asked whether it is Core that is asked about a save: an entry on No AAAA that cannot have it then stays, for Core to refuse
  * @return array{feeds: array<int, array<string, mixed>>, groups: array<int, array<string, mixed>>} keyed by the place in the stored section,
  *   and so are a group's `entries`
  */
-function pfb_core_shared_feeds(string $projection, callable $interfaces): array {
+function pfb_core_shared_feeds(string $projection, callable $interfaces, bool $asked = FALSE): array {
 	$gtype = substr($projection, 6);
 	$feeds = $names = $groups = $taken = $entries = [];
 	foreach (pfb_shared_feeds_stored($projection, 1) as $stored) {
@@ -1070,11 +1099,13 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 		}
 	}
 	$on = pfb_shared_feeds_on($entries);
+	$noaaaa = [];
 	foreach (pfb_shared_feeds_stored($projection, 0) as $n => $stored) {
 		$feed = pfb_shared_feed_native(is_array($stored) ? $stored : [], $gtype, $interfaces);
 		if (pfb_shared_feed_faults($feed, $gtype, '', $interfaces, $on) === [] && !isset($names[$feed['id']]) && !in_array($feed['name'], $names, TRUE)) {
 			$feeds[$n] = $feed;
 			$names[$feed['id']] = $feed['name'];
+			$noaaaa[$feed['id']] = pfb_feed_takes_no_aaaa($feed);
 		}
 	}
 	foreach (pfb_shared_feeds_stored($projection, 1) as $n => $stored) {
@@ -1095,7 +1126,8 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 		foreach (is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $i => $item) {
 			$entry = pfb_shared_entry_native($item, $gtype);
 			$shows = $names[$entry['ref']] ?? $entry['name'] ?? $entry['ref'];
-			if (pfb_shared_entry_faults($entry, $gtype, '', $names) === [] && !in_array($entry['ref'], array_column($group['entries'], 'ref'), TRUE) && !isset($shown[$shows])) {
+			$noaaaa = $asked ? [$entry['ref'] => TRUE] : $noaaaa;
+			if (pfb_shared_entry_faults($entry, $gtype, '', $names, $noaaaa) === [] && !in_array($entry['ref'], array_column($group['entries'], 'ref'), TRUE) && !isset($shown[$shows])) {
 				$group['entries'][$i] = $entry;
 				$shown[$shows] = TRUE;
 			}
@@ -1208,7 +1240,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 	$hidden = array_filter(array_diff_key(pfb_shared_feeds_stored($projection, 0), $now), 'is_array');
 	$unbound = array_column(array_filter($now, static fn(array $feed): bool => $feed['bindAddress'] === PFB_CORE_BIND_NONE[0]), 'id');
 	$on = pfb_shared_feeds_on(array_merge([], ...array_map(static fn(mixed $g): array => is_array($g) && is_array($g['entries'] ?? NULL) ? array_values($g['entries']) : [], $value['groups'])));
-	$names = $taken = [];
+	$names = $taken = $noaaaa = [];
 	foreach ($value['feeds'] as $i => $feed) {
 		$prefix = "{$projection}.feeds[{$i}]";
 		$own = pfb_shared_feed_faults($feed, $gtype, $prefix, $interfaces, $on);
@@ -1225,6 +1257,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 			}
 		}
 		$names[$feed['id']] = $feed['name'];
+		$noaaaa[$feed['id']] = pfb_feed_takes_no_aaaa($feed);
 	}
 	$fields = [
 		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
@@ -1246,7 +1279,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 		$taken[$group['name']] = TRUE;
 		$refs = [];
 		foreach ($group['entries'] as $j => $entry) {
-			$own = pfb_shared_entry_faults($entry, $gtype, "{$prefix}.entries[{$j}]", $names);
+			$own = pfb_shared_entry_faults($entry, $gtype, "{$prefix}.entries[{$j}]", $names, $noaaaa);
 			if ($own === [] && isset($refs[$entry['ref']])) {
 				$own[] = ['field' => "{$prefix}.entries[{$j}].ref", 'message' => 'not unique in its group'];
 			}
@@ -1316,7 +1349,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 			};
 			return ($i === NULL ? ['kind' => $entry['kind']] + $ref : []) + pfb_shared_cells_patch($i === NULL ? [] : $items[$i],
 				$i === NULL ? ['name' => '', 'preScript' => '', 'postScript' => ''] : $was['entries'][$i], $entry, [
-				'name' => ['name', $entry['name'] ?? ''], 'enabled' => ['state', $entry['enabled'] ? 'Enabled' : 'Disabled'], 'action' => ['action', ucfirst($entry['action'] ?? '')],
+				'name' => ['name', $entry['name'] ?? ''], 'enabled' => ['state', $entry['enabled'] ? 'Enabled' : 'Disabled'], 'action' => ['action', PFB_ENTRY_ACTIONS[$entry['action'] ?? ''] ?? ''],
 				'preScript' => ['script_pre', $entry['preScript'] ?? ''], 'postScript' => ['script_post', $entry['postScript'] ?? '']]);
 		});
 		$merged = array_map(static fn(mixed $item): mixed => is_array($item) ? array_diff_key($item, ['ref' => '']) : $item, $merged);

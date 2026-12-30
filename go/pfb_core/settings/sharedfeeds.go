@@ -13,6 +13,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
@@ -72,7 +73,7 @@ func sharedFeeds(kind string) Projection {
 		group = append(group, listClass(), statesRemoval())
 	} else {
 		feed = append(feed, Field{Name: "content", Type: TypeEnum, Default: "domains", Enum: []string{"domains", "regex", "tlds"}}) // of a typed feed (issue #6162)
-		entry = append(entry, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
+		entry = append(entry, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit", dnsbl.NoAAAA}})
 	}
 	if kind == "ipv4" {
 		group = append(group, Field{Name: "cidrLimit", Was: "suppressionCidr", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(32))}) // 0: Disabled
@@ -154,8 +155,9 @@ func checkEntry(item map[string]any) []FieldError {
 // a downloaded feed that a group has on without an address, or with the placeholder of an API key the user has not filled in.
 func checkSharedFeeds(values map[string]any) []FieldError {
 	var errs []FieldError
-	names, taken, on := map[string]string{}, map[string]bool{}, map[string]bool{}
+	names, taken, on, named := map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for i, f := range items(values, "feeds") {
+		named[f["id"].(string)] = f["typed"] == true && f["content"] != "regex"
 		name := f["name"].(string)
 		if taken[name] {
 			errs = append(errs, at(fmt.Sprintf("feeds[%d].name", i), duplicateKey.With()))
@@ -174,6 +176,9 @@ func checkSharedFeeds(values map[string]any) []FieldError {
 					continue
 				}
 				on[ref] = on[ref] || e["enabled"] == true
+			}
+			if e["action"] == dnsbl.NoAAAA && !named[ref] {
+				errs = append(errs, at(place+"action", noAaaaSource.With()))
 			}
 			if name != "" && used[name] {
 				errs = append(errs, at(place+"name", duplicateKey.With()))
@@ -196,12 +201,12 @@ func checkSharedFeeds(values map[string]any) []FieldError {
 // maxTypedErrors is how many lines of one text a save refuses by name: a pasted file of another kind has thousands.
 const maxTypedErrors = 20
 
-// exemptFeeds are the ids of the feeds that an Exempt group of values names.
-func exemptFeeds(values map[string]any) map[any]bool {
+// strictFeeds are the ids of the feeds of values that have a use which does not take every line: in an Exempt group, or with the action No AAAA.
+func strictFeeds(values map[string]any) map[any]bool {
 	ids := map[any]bool{}
 	for _, g := range items(values, "groups") {
 		for _, e := range items(g, "entries") {
-			if g["action"] == "Exempt" && e["kind"] == "feed" {
+			if e["kind"] == "feed" && (g["action"] == "Exempt" || e["action"] == dnsbl.NoAAAA) {
 				ids[e["ref"]] = true
 			}
 		}
@@ -227,12 +232,12 @@ func exemptSize(value, kind string) bool {
 	return err != nil || p.Bits() >= lowest // the rest is an address
 }
 
-// checkTypedText refuses the lines that a typed feed cannot use, in a text that the change brings, and those that an Exempt group cannot take,
-// also when the feed is new in one. A stored text is left alone, so that a line of before keeps no other setting from being saved.
+// checkTypedText refuses the lines that a typed feed cannot use, in a text that the change brings, and those that a use of the feed cannot take
+// (strictFeeds), also when that use is new. A stored text is left alone, so that a line of before keeps no other setting from being saved.
 func checkTypedText(before, after map[string]map[string]any) []FieldError {
 	var errs []FieldError
 	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
-		stored, wasExempt, exempt := map[any]map[string]any{}, exemptFeeds(before["feeds/"+kind]), exemptFeeds(after["feeds/"+kind])
+		stored, wasStrict, strict := map[any]map[string]any{}, strictFeeds(before["feeds/"+kind]), strictFeeds(after["feeds/"+kind])
 		lowest, highest := ExemptBits(kind)
 		for _, f := range items(before["feeds/"+kind], "feeds") {
 			stored[f["id"]] = f
@@ -241,7 +246,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 			was, content := stored[f["id"]], contentOf(kind, f)
 			same := contentOf(kind, was) == content
 			unchanged := same && f["text"] == was["text"]
-			if f["text"] == "" || unchanged && (wasExempt[f["id"]] || !exempt[f["id"]]) {
+			if f["text"] == "" || unchanged && (wasStrict[f["id"]] || !strict[f["id"]]) {
 				continue
 			}
 			held := map[string]bool{} // the patterns of before: one stands in no save's way, also with another description
@@ -268,8 +273,11 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 				if unchanged {
 					why = nil
 				}
-				if l.Kind == customsource.Address && exempt[f["id"]] && !exemptSize(l.Value, kind) {
+				if l.Kind == customsource.Address && strict[f["id"]] && !exemptSize(l.Value, kind) {
 					why = typedExemptSize.With(l.Number, lowest, highest, l.Value)
+				}
+				if content == "dnsbl" && strict[f["id"]] && l.Kind == customsource.Rule && !l.OneDomain() {
+					why = noAaaaLine.With(l.Number, l.Value)
 				}
 				if why == nil {
 					continue

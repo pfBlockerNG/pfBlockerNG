@@ -407,8 +407,7 @@ def test_widening_the_scan_set_keeps_every_page_the_old_root_held() -> None:
 def test_the_pkg_sources_read_registered_fields_through_the_gateway() -> None:
     """RULE 2's subject is the registered field, not the page it is read on.
 
-    `dnsbl/pfb_regex_list`, `dnsbl/pfb_noaaaa_list`, `dnsbl/pfb_gp_bypass_list` and
-    `gen/pfb_log_trim_margin_pct` are all in `pfb_cfg_registry()`, and pfb_global() /
+    `dnsbl/pfb_gp_bypass_list` and `gen/pfb_log_trim_margin_pct` are in `pfb_cfg_registry()`, and pfb_global() /
     pfb_log_mgmt() read them off the section mirror with their own `?? ''` fallback --
     a page-level default on a registered field, in a file the old root excluded.
     """

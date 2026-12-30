@@ -176,14 +176,12 @@ Authorization = property of **write**, not call site (generalises
     enum itself (never `->value`), so consumers compare `=== PfbToggle::On`.
     The seven `dnsbl/{top1m_enable,pfb_regex,pfb_cname,tld_allow,pfb_py_nolog,`
     `pfb_noaaaa,pfb_gp}` fields also use this adapter pair (issue #3137; issue #4053
-    later removed `pfb_py_nolog`, and issue #6162 `pfb_regex`).
-    Since issue #4036, `pfb_noaaaa` and `pfb_gp` and their text areas
-    (`dnsbl/pfb_noaaaa_list`, `dnsbl/pfb_gp_bypass_list`) are also Core's `settings/dns`
-    fields `noAaaa`, `noAaaaList`, `groupPolicy` and `groupPolicyBypassList`. The settings
+    later removed `pfb_py_nolog`, issue #6162 `pfb_regex`, and issue #6168 `pfb_noaaaa`).
+    Since issue #4036, `pfb_gp` and its text area `dnsbl/pfb_gp_bypass_list` are also Core's
+    `settings/dns` fields `groupPolicy` and `groupPolicyBypassList`. The settings
     adapter reads them through the gateway (`pfb_core_dns_settings()`) and writes them with
-    `PfbConfig::writeSystem()`; a list is merged into its text area, so comment lines and
-    lines Core does not hold stay as they are. A write adds only a noAAAA entry the DNSBL
-    page would save.
+    `PfbConfig::writeSystem()`; the list is merged into its text area, so comment lines and
+    lines Core does not hold stay as they are.
     `dnsbl/pfb_client_policies` (issue #1621) is one JSON document in base64: Core's
     `settings/policy/clients`. The adapter compares and stores it whole.
     Page checkbox rendering accepts either the enum from GET or raw POST redisplay
@@ -628,6 +626,7 @@ issue #1921 renamed it to its true name).
 Issue #6162 made a Custom Source of `whitelist`, `tld_wildcard_blacklist` and `pfb_regex_list`, so these keys and the switch `pfb_regex` are no
 fields any more. `PFB_USER_LISTS` names them for the conversion, which reads the stored section itself, under the old names too, and takes every
 one of these keys out, also when the list is empty. With the old and the new name of a list both stored, it converts the newer one and drops the older one.
+Issue #6168 did the same with `pfb_noaaaa_list` and its switch `pfb_noaaaa`.
 
 **Scalar renames are `old_name` slots (issue #1921).** Every retired *scalar* spelling of a field that
 is still registered lives as `old_name` slot on its registry entry; rename = first branch of registry

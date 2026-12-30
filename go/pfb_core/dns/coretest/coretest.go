@@ -8,7 +8,7 @@ func Settings() (dns, policy map[string]any) {
 		"replyLogging": true, "pslIncludePrivate": true, "idnBlockMalicious": true, "tldWildcard": false, "pslAllowPrivate": false,
 		"idnEscalateSuspicious": false, "cnameValidation": false, "control": false, "controlLegacy": false, "regexCap": false,
 		"metricsClientIp": false, "pslFeedPrivatePolicy": "honor", "pslFeedIcannPolicy": "honor", "idnMode": "off",
-		"decisionCacheMax": int64(10000), "noAaaa": false, "noAaaaList": []any{}, "groupPolicy": false, "groupPolicyBypassList": []any{},
+		"decisionCacheMax": int64(10000), "groupPolicy": false, "groupPolicyBypassList": []any{},
 		"pfbDnsEnabled": true,
 	}
 	policy = map[string]any{

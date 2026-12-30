@@ -744,7 +744,7 @@ func intOf(value int64) int {
 // A swap that newly satisfies _dnsbl_stats_wanted (python_blacklist just flipped on) opens the DNSBL database init left
 // closed (issues #862, #870).
 //
-// A snapshot built with carryRuntime (a reload) takes noAAAADB, safeSearchDB, gpListDB and gpNetDB from the live snapshot
+// A snapshot built with carryRuntime (a reload) takes safeSearchDB, gpListDB and gpNetDB from the live snapshot
 // at the same moment, under publishMu: Python keeps them as module globals a swap never touches, so a runtime addbypass
 // survives it and one that lands while the reload builds is carried. What control commands hold goes on top of any swap
 // (Held.putOn), so that neither new lists nor new settings undo a command. A published table is never written (a control
@@ -786,7 +786,7 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) boo
 	if next.carryRuntime {
 		if live := m.snapshot.Load(); live != nil {
 			safeSearch := next.safeSearchDB
-			next.noAAAADB, next.safeSearchDB, next.gpListDB, next.gpNetDB = live.noAAAADB, live.safeSearchDB, live.gpListDB, live.gpNetDB
+			next.safeSearchDB, next.gpListDB, next.gpNetDB = live.safeSearchDB, live.gpListDB, live.gpNetDB
 			if next.freshSafeSearch {
 				next.safeSearchDB = safeSearch
 			}

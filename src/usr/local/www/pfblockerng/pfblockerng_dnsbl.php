@@ -79,14 +79,12 @@ $pconfig['pfb_regex_cap']	= PfbConfig::read('dnsbl/pfb_regex_cap');
 $pconfig['pfb_cname']		= PfbConfig::read('dnsbl/pfb_cname');
 // issue #4272: feed-line parsing mode (Strict / Allow Ports / Lenient), the ADR-22 checkbox widened.
 $pconfig['pfb_dnsbl_parse_mode']	= PfbConfig::read('dnsbl/pfb_dnsbl_parse_mode')->value;
-$pconfig['pfb_noaaaa']		= PfbConfig::read('dnsbl/pfb_noaaaa');
 $pconfig['tld_allow']		= PfbConfig::read('dnsbl/tld_allow');
 $pconfig['tld_allow_sort']	= PfbConfig::read('dnsbl/tld_allow_sort');
 $pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'));
 $pconfig['tld_allow_cctld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_cctld'));
 $pconfig['tld_allow_itld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_itld'));
 $pconfig['tld_allow_bgtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_bgtld'));
-$pconfig['pfb_noaaaa_list']	= pfb_b64_text(PfbConfig::read('dnsbl/pfb_noaaaa_list'));
 $pconfig['action']		= PfbConfig::read('dnsbl/action');
 $pconfig['aliaslog']		= PfbConfig::read('dnsbl/aliaslog');
 
@@ -2098,9 +2096,7 @@ if ($_POST) {
 				'pfb_zta_mode', 'pfb_zta_exempt', 'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
-		foreach (array('pfb_noaaaa_list', 'tld_wildcard_exclusion') as $pfb_text_area_field) {
-			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
-		}
+		$_POST['tld_wildcard_exclusion'] = pfb_sanitize_text_area((string) ($_POST['tld_wildcard_exclusion'] ?? ''));
 
 		// Validate Select field options
 		$select_options = array(	'global_log'		=> $pconfig['global_log'],
@@ -2200,50 +2196,15 @@ if ($_POST) {
 			$input_errors[] = pfb_text('dnsbl.top1m_token.error');
 		}
 
-		// Validate customlists
-		foreach (array(
-				'pfb_noaaaa_list'	=> 'domain',
-				'tld_wildcard_exclusion'		=> 'hostname' ) as $custom_type => $custom_format) {
-
-				// An error names the list by its label on the page
-				$custom_label = $custom_type == 'pfb_noaaaa_list' ? pfb_text('dnsbl.noaaaa_list.label') : pfb_text('dnsbl.tld_exclusions.label');
-
-				if (!empty($_POST[$custom_type])) {
-					// issue #1723: the ingestion prologue already normalized CRLF/CR to LF,
-					// so per-line validation now splits on "\n" (the pre-#1723 "\r\n" split
-					// matched a browser's raw CRLF submission; that separator no longer
-					// survives ingestion).
-					$customlist = explode("\n", $_POST[$custom_type]);
-					if (!empty($customlist)) {
-						foreach ($customlist as $line) {
-
-							if (str_starts_with($line, '#') || empty($line)) {
-								continue;
-							}
-							$value = array_map('trim', preg_split('/(?=#)/', $line));
-
-							switch ($custom_format) {
-								case 'hostname':
-									$value[0] = trim($value[0], '.');
-									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
-										$input_errors[] = pfb_text('dnsbl.error.hostname', ['field' => $custom_label, 'line' => $line]);
-									}
-									break;
-								case 'domain':
-									// issue #1741: only the trailing dot(s) come off -- pfb_filter()
-									// takes the leading-dot wildcard form itself, and stripping that
-									// here would validate an invalid '..host' row as a legal one.
-									$value[0] = rtrim($value[0], '.');
-									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
-										$input_errors[] = pfb_text('dnsbl.error.domain', ['field' => $custom_label, 'line' => $line]);
-									}
-									break;
-								default:
-									break;
-							}
-						}
-					}
-				}
+		// issue #1723: the ingestion prologue already normalized CRLF/CR to LF
+		foreach (explode("\n", $_POST['tld_wildcard_exclusion']) as $line) {
+			if (empty($line) || str_starts_with($line, '#')) {
+				continue;
+			}
+			$host = trim(array_map('trim', preg_split('/(?=#)/', $line))[0], '.');
+			if (empty(pfb_filter($host, PFB_FILTER_HOSTNAME, 'dnsbl'))) {
+				$input_errors[] = pfb_text('dnsbl.error.hostname', ['field' => pfb_text('dnsbl.tld_exclusions.label'), 'line' => $line]);
+			}
 		}
 		$pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);
 
@@ -2350,7 +2311,6 @@ if ($_POST) {
 			$pfb['dconfig']['pfb_regex_cap']	= pfb_filter($_POST['pfb_regex_cap'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
 			$pfb['dconfig']['pfb_cname']		= pfb_filter($_POST['pfb_cname'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
 			$pfb['dconfig']['pfb_dnsbl_parse_mode']	= $_POST['pfb_dnsbl_parse_mode'];
-			$pfb['dconfig']['pfb_noaaaa']		= pfb_filter($_POST['pfb_noaaaa'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
 
 			$pfb['dconfig']['tld_allow_sort']	= pfb_filter($_POST['tld_allow_sort'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
 
@@ -2380,7 +2340,6 @@ if ($_POST) {
 			$pfb['dconfig']['top1m_enable']		= pfb_filter($_POST['top1m_enable'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
 
 			// issue #1723: already sanitized by the ingestion prologue above -- plain encode.
-			$pfb['dconfig']['pfb_noaaaa_list']	= base64_encode($_POST['pfb_noaaaa_list'] ?? '');
 			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
 
 			$pfb['dconfig']['top1m_source'] = $_POST['top1m_source'] ?: 'tranco';
@@ -2616,15 +2575,6 @@ $section->addInput(new Form_Checkbox(
 		. pfb_text_html('dnsbl.cname.help.targets') . '<br />'
 		. pfb_text_html('dnsbl.cname.help.log')
 		. '</div>');
-
-$section->addInput(new Form_Checkbox(
-	'pfb_noaaaa',
-	pfb_text('dnsbl.noaaaa.label'),
-	pfb_text('common.enable'),
-	pfb_cfg_toggle_read($pconfig['pfb_noaaaa']) === PfbToggle::On,
-	'on'
-))->setHelp(pfb_text_html('dnsbl.noaaaa.help') . ' '
-		. pfb_text_html('dnsbl.list_section.help', ['section' => pfb_text('dnsbl.noaaaa_list.label')]));
 
 $section->addInput(new Form_StaticText(
 	pfb_text('dnsbl.bypass_clients.label'),
@@ -3069,26 +3019,6 @@ $section->addInput(new Form_Select(
   ->setHelp(pfb_text_html('dnsbl.zta_exempt.help'));
 $form->add($section);
 
-$noaaaa_text = pfb_text_html('dnsbl.noaaaa_list.help') . '<br /><br />'
-		. pfb_text_html('dnsbl.noaaaa_list.help.one_per_line') . '<br />'
-		. pfb_text_html('dnsbl.noaaaa_list.help.subdomains') . '<br /><br />'
-		. pfb_text_html('dnsbl.noaaaa_list.help.answer');
-
-$section = new Form_Section(pfb_text('dnsbl.noaaaa_list.label'), 'Python_noaaaa_list', COLLAPSIBLE|SEC_CLOSED);
-$section->addInput(new Form_Textarea(
-	'pfb_noaaaa_list',
-	pfb_text('dnsbl.noaaaa_list.label'),
-	$pconfig['pfb_noaaaa_list']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp($noaaaa_text);
-
-$form->add($section);
-
 $section = new Form_Section(pfb_text('group.top1m.label'), 'TOP1M_Whitelist', COLLAPSIBLE|SEC_CLOSED);
 $top1m_text = '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('dnsbl.top1m.help.warning') . '</p>'
 		. '<p>' . pfb_text_html('dnsbl.top1m.help') . '</p>'
@@ -3434,14 +3364,6 @@ function enable_top1m_token() {
 	hideInput('top1m_token', pfb_top1m_no_token);
 }
 
-function enable_python_noaaaa() {
-	if ($('#pfb_noaaaa').prop('checked')) {
-		$('#Python_noaaaa_list').show();
-	} else {
-		$('#Python_noaaaa_list').hide();
-	}
-}
-
 function enable_dnsblip() {
 	if ($('#action').val() != 'Disabled') {
 		disableInput('aliaslog', false);
@@ -3476,11 +3398,6 @@ events.push(function(){
 		enable_top1m_token();
 	});
 	enable_top1m_token();
-
-	$('#pfb_noaaaa').click(function() {
-		enable_python_noaaaa();
-	});
-	enable_python_noaaaa();
 
 	$('#action').click(function() {
 		enable_dnsblip();

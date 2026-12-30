@@ -4,7 +4,6 @@
 package settings
 
 import (
-	"fmt"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -124,52 +123,16 @@ func dnsProjection() Projection {
 		{Name: "controlLegacy", Type: TypeBool, Default: false, Requires: "control"},
 		{Name: "regexCap", Type: TypeBool, Default: false},
 		{Name: "metricsClientIp", Type: TypeBool, Default: false},
-		{Name: "noAaaa", Type: TypeBool, Default: false},
-		noAaaaList(),
 		{Name: "groupPolicy", Type: TypeBool, Default: false},
 		{Name: "groupPolicyBypassList", Type: TypeList, Default: []any{}, Key: "cidr", Check: checkBypassEntry,
 			Items: []Field{{Name: "cidr", Type: TypeString, Default: ""}}},
 		// The pfB-DNS switch dns/pfb_dns, answered by the Outpost and refused on a write: DNSBL is active only while it is on
 		// (pfb_dnsbl_active()). tests/core/fixtures/settings_pfb_dns_parity.json is its parity fixture.
 		{Name: "pfbDnsEnabled", Type: TypeBool, Default: false},
-	}, Retired: []string{"logViaWebserver", "hstsNullBlocking"}} // #4054, #4056
+	}, Retired: []string{"logViaWebserver", "hstsNullBlocking", "noAaaa", "noAaaaList"}} // #4054, #4056, #6168
 }
 
 var idnModes = []string{"off", "confusable", "on"}
-
-// noAaaaList is the noAAAA list. An entry is a domain as pfB-DNS keys it, a leading dot for its wildcard flag: printable ASCII but for
-// , % # and upper case (the stored row is split at the comma, and the Outpost cuts a line at # and lowers it; no domain the DNSBL page
-// saves has a %), no second leading dot.
-func noAaaaList() Field {
-	return Field{Name: "noAaaaList", Type: TypeList, Default: []any{}, Key: "domain", CheckList: checkNoAaaaDomains, Admit: admitNoAaaaDomain, Items: []Field{
-		{Name: "domain", Type: TypeString, Default: "", Pattern: `^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$`}}}
-}
-
-// checkNoAaaaDomains refuses each item of a noAAAA list that names the domain of an earlier one, plain and as a wildcard: pfB-DNS
-// keeps one flag per domain.
-func checkNoAaaaDomains(list []any) []FieldError {
-	var errs []FieldError
-	seen := map[string]bool{}
-	for i, item := range list {
-		d := strings.TrimPrefix(item.(map[string]any)["domain"].(string), ".")
-		if seen[d] {
-			errs = append(errs, at(fmt.Sprintf("[%d].domain", i), duplicateDomain.With()))
-		}
-		seen[d] = true
-	}
-	return errs
-}
-
-// admitNoAaaaDomain holds a noAAAA entry a write adds to what the DNSBL page saves (pfb_filter's domain rule once its trailing dots
-// are off: a dot inside, no label empty or over 63 characters), so that a later page save does not refuse the stored line.
-func admitNoAaaaDomain(item map[string]any) []FieldError {
-	d := strings.TrimRight(item["domain"].(string), ".")
-	long := func(label string) bool { return len(label) > 63 }
-	if !pattern(`^[a-z0-9_.-]{1,254}$`).MatchString(d) || !strings.Contains(d, ".") || strings.Contains(d, "..") || slices.ContainsFunc(strings.Split(d, "."), long) {
-		return []FieldError{at("domain", invalidNoAaaaDomain.With())}
-	}
-	return nil
-}
 
 // checkBypassEntry holds a Group Policy bypass entry to what pfB-DNS takes and the Outpost lists: an IP address, or one with a prefix
 // length of digits (leading zeros included, as pfB-DNS reads them) within its family; no zone, no netmask, lower case as the Outpost stores it.

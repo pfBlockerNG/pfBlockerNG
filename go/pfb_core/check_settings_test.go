@@ -94,8 +94,7 @@ func report(t *testing.T, stdout string) checkSettingsReport {
 }
 
 // #4548: a candidate settings document Core would load passes: exit 0 and an empty report. That includes what a load takes
-// and a write would not: read-only projections, legacy tokens, retired fields, null for a default, a name the load cleans,
-// and a noAaaaList entry only a write's add rule refuses.
+// and a write would not: read-only projections, legacy tokens, retired fields, null for a default, and a name the load cleans.
 func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 	for _, doc := range []string{
 		`{}`,
@@ -108,7 +107,7 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 		`{"feeds/ipv4":{"feeds":[` + feedJSON("a_b", `"state":"hold","url":"https://a.example/l"`) + `],"groups":[{"name":"a","entries":[` +
 			entryJSON("a_b") + `]}]}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a-b"}]}}`, // a group without an action needs no set
-		`{"dns":{"noAaaaList":[{"domain":"*.example.com"}]}}`,
+		`{"dns":{"noAaaa":true,"noAaaaList":[{"domain":"*.example.com"}]}}`,
 	} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
 		if code != 0 || stdout != `{"fieldErrors":[],"faults":[],"faultCodes":[],"sets":[]}`+"\n" {

@@ -85,7 +85,7 @@ func TestTheRowOfABypassAfterAnAliasPermitNamesTheBypass(t *testing.T) {
 // Scenario (#1617): a policy's No AAAA entry covers a subtree. The reply row names the entry, as a Permit's row does.
 func TestTheNoAAAARowNamesTheEntry(t *testing.T) {
 	b := baseline()
-	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", ".v4all.example") }))
+	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.noAAAA(".v4all.example") }))
 	f := b.open(t)
 	if rows := rowsOf(t, b, f, kid, "sub.v4all.example", RR_TYPE_AAAA); len(rows) != 1 || !strings.HasSuffix(rows[0], ",p.kid,noaaaa,.v4all.example") {
 		t.Errorf("reply rows %q, want one that ends in p.kid,noaaaa,.v4all.example", rows)

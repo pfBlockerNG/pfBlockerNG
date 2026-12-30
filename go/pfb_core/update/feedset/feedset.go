@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 )
 
@@ -86,9 +87,9 @@ type Group struct {
 
 // Use is one list in a group.
 type Use struct {
-	List   *List
-	Name   string // what logs and reports call it in this group
-	Permit bool   // of a DNSBL group: its rows are allows
+	List *List
+	Name string // what logs and reports call it in this group
+	Mode string // of a DNSBL group: dnsbl.Feed's
 }
 
 var stem = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
@@ -129,14 +130,14 @@ func Read(settings map[string]map[string]any, blacklistDir string) Set {
 				if l == nil {
 					continue
 				}
-				use := Use{Name: l.Name, Permit: text(e, "action") == "permit"}
+				use := Use{Name: l.Name, Mode: text(e, "action")}
 				if known := byID[l.ID()]; known != nil {
 					l = known
 				} else {
 					byID[l.ID()] = l
 					set.Lists = append(set.Lists, l)
 				}
-				l.Denies = l.Denies || !use.Permit
+				l.Denies = l.Denies || use.Mode != "permit" && use.Mode != dnsbl.NoAAAA
 				use.List = l
 				group.Uses = append(group.Uses, use)
 			}

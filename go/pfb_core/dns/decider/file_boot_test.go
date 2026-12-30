@@ -40,6 +40,7 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 		regexDBUpdate(tables.userRegexDB, build.userRegexDB) // the list's rules were read before the feeds'
 		build.userRegexDB = tables.userRegexDB
 		s := composeSnapshot(build)
+		s.noAAAADB = tables.noAAAADB
 		s.safeSearchDB = map[string]safeSearchEntry{}
 		if !m.readSafesearch(s.safeSearchDB) {
 			s.safeSearchDB = nil
@@ -74,7 +75,8 @@ var iniSwitches = map[string]string{
 func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snapshot, error) {
 	dns, policy := coretest.Settings()
 	dns["replyLogging"] = false
-	var noAAAA, bypass []any
+	var bypass []any
+	noAAAA := map[string]bool{}
 	enabled, section, regexList := false, "", ""
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
@@ -92,14 +94,10 @@ func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snap
 		switch {
 		case section == "noAAAA":
 			domain, flag, _ := strings.Cut(value, ",")
-			switch flag {
-			case "0":
-			case "1":
-				domain = "." + domain
-			default:
+			if flag != "0" && flag != "1" {
 				return nil, nil, fmt.Errorf("the fixture's ini has a noAAAA row %q", value)
 			}
-			noAAAA = append(noAAAA, map[string]any{"domain": domain})
+			noAAAA[domain] = flag == "1"
 		case section == "GP_Bypass_List":
 			bypass = append(bypass, map[string]any{"cidr": value})
 		case section != "MAIN":
@@ -135,10 +133,10 @@ func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snap
 			return nil, nil, fmt.Errorf("the fixture's ini has an option %q", option)
 		}
 	}
-	dns["noAaaa"], dns["noAaaaList"] = len(noAAAA) > 0, append([]any{}, noAAAA...)
 	dns["groupPolicy"], dns["groupPolicyBypassList"] = len(bypass) > 0, append([]any{}, bypass...)
 	set, tables, err := m.settingsFromProjections(dns, policy, statsDir)
 	if err == nil {
+		tables.noAAAADB, set.noAAAADB = noAAAA, len(noAAAA) > 0
 		tables.userRegexDB = pythonRegexList(loadUserRegexEntries(regexList), set.regexCap)
 		set.pythonBlacklist = set.pythonBlacklist || tables.userRegexDB.len() > 0
 	}

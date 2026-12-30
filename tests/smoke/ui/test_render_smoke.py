@@ -112,8 +112,7 @@ PAGE_TABLE: tuple[Page, ...] = (
     # "Permit Firewall Rules" + "Interface(s)" are the two field labels of the #478
     # stacked layout (the toggle and the interface selector now render as separate
     # rows) -- the markers prove both fields render; the *visual* stacking is the
-    # ui_browser/maintainer tier. "No AAAA" is the label and section text,
-    # the same as on Group Policies (#6467).
+    # ui_browser/maintainer tier.
     Page(
         "dnsbl",
         "/pfblockerng/pfblockerng_dnsbl.php",
@@ -127,7 +126,6 @@ PAGE_TABLE: tuple[Page, ...] = (
             "DoT/DoQ Block",
             "Permit Firewall Rules",
             "Interface(s)",
-            "No AAAA",
             "pfB_DNSBLIP_v4",  # DNSBL IPs help text names the real alias (was stale 'pfB_DNSBL_IP')
             # issue #1669 slice C: the vendored CodeMirror 6 bundle include -- proves the
             # editor of the plain lists is wired on the page. Present because

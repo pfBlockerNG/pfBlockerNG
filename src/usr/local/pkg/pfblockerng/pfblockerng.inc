@@ -3423,8 +3423,6 @@ function pfb_global() {
 	$pfb['dnsbl_psl_allow_private'] = PfbConfig::read('dnsbl/pfb_psl_allow_private');			// PSL PRIVATE TLD-Allow precision (default Off)
 	$pfb['dnsbl_psl_feed_private_policy'] = PfbConfig::read('dnsbl/pfb_psl_feed_private_policy');	// issue #2371: feed-at-suffix PSL PRIVATE policy (PfbFeedSuffixPolicy enum; absent -> Honor)
 	$pfb['dnsbl_psl_feed_icann_policy'] = PfbConfig::read('dnsbl/pfb_psl_feed_icann_policy');		// issue #2371: feed-at-suffix PSL ICANN policy (PfbFeedSuffixPolicy enum; absent -> Honor)
-	$pfb['dnsbl_noaaaa']	= PfbConfig::read('dnsbl/pfb_noaaaa');			// DNSBL Resolver python no AAAA
-	$pfb['dnsbl_noaaaa_list']=PfbConfig::read('dnsbl/pfb_noaaaa_list');	// DNSBL Resolver python no AAAA list
 
 	$pfb['dnsbl_gp']		= PfbConfig::read('dnsbl/pfb_gp');		// DNSBL Resolver python - DNSBL Bypass
 	$pfb['dnsbl_gp_bypass_list']	= PfbConfig::read('dnsbl/pfb_gp_bypass_list');	// DNSBL Resolver python - List of Local IPs to bypass DNSBL
@@ -4731,16 +4729,14 @@ function pfb_outpost_cursor_drop(string $id, ?string $path = NULL): ?string {
 
 /**
  * Core's native `settings/dns` fields (docs/misc/core-api-protocol.md, issue #3913), from config.xml: each value is what
- * the retired PHP ini writer wrote for it (#3977), so the in-memory config of a page that has not saved yet answers too. The noAAAA and
- * Group Policy switches and lists (issue #4036) are those of pfB-DNS's noAAAA and Group Policy bypass tables:
- * pfb_core_dns_list_fields() describes them.
+ * the retired PHP ini writer wrote for it (#3977), so the in-memory config of a page that has not saved yet answers too. The
+ * Group Policy switch and list (issue #4036) are those of pfB-DNS's Group Policy bypass table: pfb_core_dns_list_fields() describes them.
  *
  * The pfB-DNS switch (issue #4038) is today's reader as pfb_dnsbl_active() compares it; the adapter's write refuses a change to it.
  *
- * @return array<string, mixed> the 20 fields, in the protocol's order
+ * @return array<string, mixed> the 18 fields, in the protocol's order
  */
 function pfb_core_dns_settings(): array {
-	$lists = pfb_core_dns_list_fields();
 	$on = static fn(string $key): bool => pfb_cfg_toggle_read(PfbConfig::read($key)) === PfbToggle::On;
 	$cap = (string) PfbConfig::read('dnsbl/pfb_py_cache_max');
 	$cap = pfb_decision_cache_max_in_range(['pfb_py_cache_max' => $cap]) ? (int) $cap : 10000;	// issue #4607: out of range is the default
@@ -4761,56 +4757,21 @@ function pfb_core_dns_settings(): array {
 		'controlLegacy'         => $control && $on('dnsbl/pfb_control_legacy'),
 		'regexCap'              => $on('dnsbl/pfb_regex_cap'),
 		'metricsClientIp'       => $on('gen/pfb_metrics_client_ip'),
-	] + array_replace($lists, pfb_core_table_read(array_diff_key($lists, ['noAaaaList' => TRUE])),
-		['noAaaaList' => pfb_core_noaaaa_list(pfb_core_table_text($lists['noAaaaList'][0]))])
+	] + pfb_core_table_read(pfb_core_dns_list_fields())
 		+ ['pfbDnsEnabled' => PfbConfig::read('dns/pfb_dns') === PfbToggle::On];
 }
 
 /**
- * The `settings/dns` fields of the noAAAA and Group Policy settings (issue #4036), a table as pfb_core_policy_ip_fields() describes one.
- * A noAAAA entry is a domain as pfB-DNS keys its table, with a leading dot for the wildcard flag (pfb_core_noaaaa_entry()); a bypass
- * entry is an address or CIDR (pfb_core_gp_entry()). The noAAAA list holds one entry per domain (pfb_core_noaaaa_list()).
+ * The `settings/dns` fields of the Group Policy settings (issue #4036), a table as pfb_core_policy_ip_fields() describes one. A bypass
+ * entry is an address or CIDR (pfb_core_gp_entry()).
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
 function pfb_core_dns_list_fields(): array {
 	return [
-		'noAaaa'                => ['dnsbl/pfb_noaaaa', 'toggle', NULL],
-		'noAaaaList'            => ['dnsbl/pfb_noaaaa_list', 'text', ['domain', static fn(string $v): bool => pfb_core_noaaaa_entry($v) === $v, 'pfb_core_noaaaa_entry']],
 		'groupPolicy'           => ['dnsbl/pfb_gp', 'toggle', NULL],
 		'groupPolicyBypassList' => ['dnsbl/pfb_gp_bypass_list', 'text', ['cidr', 'pfb_core_gp_entry_valid', 'pfb_core_gp_entry']],
 	];
-}
-
-/**
- * The noAAAA entry of one text area line as pfB-DNS takes it: the row the retired PHP ini writer wrote (lower-cased, comment
- * cut, IDN punycoded), its one leading dot kept as the wildcard flag. NULL for no entry, and for a row pfB-DNS skips or can never match:
- * a second leading dot (the writer skips it), a comma (the row splits in three), a `%`, white space.
- */
-function pfb_core_noaaaa_entry(string $line): ?string {
-	$row = (string) (pfb_text_area_decode(base64_encode($line), TRUE, TRUE, TRUE)[0][0] ?? '');
-	$wildcard = str_starts_with($row, '.') ? '.' : '';
-	$domain = substr($row, strlen($wildcard));
-	return preg_match('/^[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$/D', $domain) === 1 ? $wildcard . $domain : NULL;
-}
-
-/**
- * The noAAAA list of the text area $stored64 (base64): one entry per domain, the form of its last line, as pfB-DNS keeps the last row's
- * flag; listed in the order of those last lines.
- *
- * @return list<array{domain: string}>
- */
-function pfb_core_noaaaa_list(string $stored64): array {
-	$entries = [];
-	foreach (pfb_core_table_text_lines($stored64) as $line) {
-		$entry = pfb_core_noaaaa_entry($line);
-		if ($entry !== NULL) {
-			$domain = ltrim($entry, '.');
-			unset($entries[$domain]);
-			$entries[$domain] = ['domain' => $entry];
-		}
-	}
-	return array_values($entries);
 }
 
 /**
@@ -6365,8 +6326,7 @@ function pfb_core_policy_content_fields(): array {
 		'idnBlockMalicious'     => $toggle,
 		'idnEscalateSuspicious' => $toggle,
 		'cnameValidation'       => $feature,
-		'noAaaa'                => $feature,
-		'noAaaaList'            => $list('domain', '/^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$/D'),
+		'noAaaa'                => $enum('fallthrough', 'off'),	// the Custom Sources with that action switch it on (issue #6168)
 		'safeSearch'            => $feature,
 		'safeSearchYoutube'     => $enum('fallthrough', 'Disable', 'Moderate', 'Strict'),
 		'safeSearchDoh'         => $feature,
@@ -6389,9 +6349,9 @@ function pfb_core_policy_clients_settings(?string $stored = NULL): array {
 	$stored ??= pfb_core_table_text('dnsbl/pfb_client_policies');
 	if ($stored !== '') {
 		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
-		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744), or while it had typed rules (issue #6162)
-			$typed = array_flip(['permit', 'deny', 'permitRegex', 'denyRegex', 'regex']);
-			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? array_diff_key($p, $typed) + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
+		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744), or while it had typed rules (issue #6162) or a list for No AAAA (issue #6168)
+			$typed = array_flip(['permit', 'deny', 'permitRegex', 'denyRegex', 'regex', 'noAaaaList']);
+			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? (($p['noAaaa'] ?? '') === 'on' ? ['noAaaa' => 'fallthrough'] : []) + array_diff_key($p, $typed) + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
 		}
 		if (pfb_core_table_faults($value, $fields, 'policy/clients') === []) {
 			return pfb_core_table_ordered($value, $fields);
@@ -6926,8 +6886,8 @@ function pfb_core_settings_refusal(string $code, string $message, array $fieldEr
 
 /**
  * The refusal for a malformed settings adapter request, NULL for a well-formed one: nothing is locked or written before it passes.
- * A request holds exactly the keys of its op, and a write's `settings` exactly `dns` (the 20 fields, each of its native type and
- * range, the lists as pfb_core_table_faults() holds them, no noAAAA domain listed twice), the feed projections
+ * A request holds exactly the keys of its op, and a write's `settings` exactly `dns` (the 18 fields, each of its native type and
+ * range, the lists as pfb_core_table_faults() holds them), the feed projections
  * (pfb_core_shared_feeds_faults()), `schedule` (pfb_core_schedule_faults(), issue #3941) and `ingest` (an object
  * here; pfb_core_settings_backend() holds it to what config.xml and the platform project, issue #3975) and the table-driven
  * projections (pfb_core_table_faults(), issue #4031), `feeds/geoip` (pfb_core_geoip_faults()) and `policy/clients` (its shape).
@@ -7022,18 +6982,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	if (($dns['controlLegacy'] ?? NULL) === TRUE && ($dns['control'] ?? NULL) !== TRUE) {
 		$faults[] = ['field' => 'dns.controlLegacy', 'message' => 'requires control'];
 	}
-	$listFaults = pfb_core_table_faults(array_intersect_key($dns, $lists), $lists, 'dns');
-	if ($listFaults === []) {
-		$domains = [];
-		foreach ($dns['noAaaaList'] as $i => $item) {
-			$domain = ltrim($item['domain'], '.');
-			if (isset($domains[$domain])) {
-				$listFaults[] = ['field' => "dns.noAaaaList[{$i}].domain", 'message' => 'names the domain of an earlier item'];
-			}
-			$domains[$domain] = TRUE;
-		}
-	}
-	$faults = array_merge($faults, $listFaults);
+	$faults = array_merge($faults, pfb_core_table_faults(array_intersect_key($dns, $lists), $lists, 'dns'));
 	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
 		$faults = array_merge($faults, pfb_core_shared_feeds_faults($settings[$projection], $projection, $interfaces ?? 'pfb_core_interface_addresses'));
 	}
@@ -7178,14 +7127,6 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return pfb_core_settings_refusal('invalid_argument', "a Blacklist provider's title and feed are the package's", $fixed);
 	}
 	$current = pfb_core_dns_settings();
-	// issue #4036: an entry a write adds to the noAAAA list passes the DNSBL page's rule, or the page's next save fails; a held one round-trips
-	$held = array_column($current['noAaaaList'], 'domain');
-	$added = array_filter(array_column($wanted['noAaaaList'], 'domain'), static fn(string $domain): bool => !in_array($domain, $held, TRUE)
-		&& empty(pfb_filter(rtrim($domain, '.'), PFB_FILTER_DOMAIN, 'pfb_core_settings')));
-	if ($added !== []) {
-		return pfb_core_settings_refusal('invalid_argument', 'a noAAAA entry the DNSBL page would refuse', array_map(static fn(int $i): array =>
-			['field' => "dns.noAaaaList[{$i}].domain", 'message' => 'must be a domain the DNSBL page accepts'], array_keys($added)));
-	}
 	$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 	$sections = [];
 	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {

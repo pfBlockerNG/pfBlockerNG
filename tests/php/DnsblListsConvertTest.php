@@ -8,8 +8,8 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #6162 -- the DNSBL Whitelist, the TLD Blacklist and the Regex List of an earlier version as Custom Sources, each in a group of its
- * own: at an upgrade, after a restored backup and in a sync from such a version.
+ * Issues #6162 and #6168 -- the DNSBL Whitelist, the TLD Blacklist, the Regex List and the no-AAAA List of an earlier version as Custom Sources,
+ * each in a group of its own: at an upgrade, after a restored backup and in a sync from such a version.
  */
 #[CoversFunction('pfb_user_list_convert')]
 #[CoversFunction('pfb_feeds_convert')]
@@ -24,10 +24,12 @@ final class DnsblListsConvertTest extends TestCase
 	private const WHITE = 'User_DNSBL_Whitelist';
 	private const TLDS = 'User_TLD_Blacklist';
 	private const REGEX = 'User_Regex_Blacklist';
+	private const V4 = 'User_No_AAAA';
 	private const TEXTS = [
 		self::WHITE => "# shops\r\n.shop.example # all of it\r\n\r\ncdn.example\r\n",
 		self::TLDS  => "xyz # spam\r\nco.uk\r\nlan\r\n",
 		self::REGEX => "# ads\r\n^zz\\. # Last letters\r\n^ads[0-9]+\\.\r\n",
+		self::V4    => "# no IPv6 there\r\nvideo.example # the player\r\n.tv.example\r\n",
 	];
 	private const ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 	private const POLICY = ['installedpackages/pfblockerngsync/config/0/syncscope' => 'policy'];
@@ -58,12 +60,13 @@ final class DnsblListsConvertTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** The DNSBL settings of release 4.0 with the three lists, $texts by their new name. */
+	/** The DNSBL settings of release 4.0 with the four lists, $texts by their new name. */
 	private static function dnsbl(array $texts = self::TEXTS, array $more = []): array
 	{
 		$b64 = static fn(string $list): string => base64_encode($texts[$list] ?? '');
 		return $more + ['pfb_dnsbl' => 'on', 'whitelist' => $b64(self::WHITE), 'tld_wildcard' => 'on', 'tld_wildcard_blacklist' => $b64(self::TLDS),
-			'pfb_regex' => 'on', 'pfb_regex_list' => $b64(self::REGEX), 'pfb_regex_cap' => 'on'];
+			'pfb_regex' => 'on', 'pfb_regex_list' => $b64(self::REGEX), 'pfb_regex_cap' => 'on',
+			'pfb_noaaaa' => 'on', 'pfb_noaaaa_list' => $b64(self::V4)];
 	}
 
 	private static function typed(string $name, string $id = self::ID, string $text = 'mine.example', array $more = []): array
@@ -90,11 +93,11 @@ final class DnsblListsConvertTest extends TestCase
 		return array_map(static fn(array $entries): array => count($entries) === 1 ? $entries[0] : $entries, $found);
 	}
 
-	/** What stored() has for the three converted lists. */
+	/** What stored() has for the four converted lists. */
 	private static function converted(array $texts = self::TEXTS, array $states = []): array
 	{
 		$made = [];
-		foreach ([self::WHITE => ['', 'Permit'], self::TLDS => ['tlds', 'Deny'], self::REGEX => ['regex', 'Deny']] as $name => [$content, $action]) {
+		foreach ([self::WHITE => ['', 'Permit'], self::TLDS => ['tlds', 'Deny'], self::REGEX => ['regex', 'Deny'], self::V4 => ['', 'NoAAAA']] as $name => [$content, $action]) {
 			if (isset($texts[$name])) {
 				$made[$name] = [$name, str_replace("\r", '', $texts[$name]), $content, $action, $states[$name] ?? 'Enabled'];
 			}
@@ -112,7 +115,7 @@ final class DnsblListsConvertTest extends TestCase
 			$this->assertSame(['unbound', 'default'], [$group['action'], $group['logging']], 'on, with Global Logging/Blocking Mode');
 		}
 		$notice = implode("\n", array_column($GLOBALS['pfb_test_file_notices'], 'notice'));
-		$this->assertStringContainsString(implode(', ', [self::WHITE, self::TLDS, self::REGEX]) . '.', $notice, 'the user is told where the lists are');
+		$this->assertStringContainsString(implode(', ', [self::WHITE, self::TLDS, self::REGEX, self::V4]) . '.', $notice, 'the user is told where the lists are');
 		$core = pfb_core_shared_feeds('feeds/dnsbl', static fn(): array => []);
 		$this->assertSame([], pfb_core_shared_feeds_faults(['feeds' => array_values($core['feeds']), 'groups' => array_values($core['groups'])], 'feeds/dnsbl',
 			static fn(): array => []), 'Core takes them');
@@ -142,7 +145,7 @@ final class DnsblListsConvertTest extends TestCase
 		config_set_path(self::DNSBL, array_diff_key($old, ['pfb_tld' => 0]) + $now);
 		$this->assertTrue(pfb_feeds_convert_stored());
 		$this->assertSame(['new.example', 'new'], [self::stored()[self::WHITE][1], self::stored()[self::TLDS][1]]);
-		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), array_flip(['suppression', 'whitelist', 'tldblacklist', 'tld_wildcard_blacklist', 'pfb_regex_list', 'pfb_regex'])));
+		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), array_flip(['suppression', 'whitelist', 'tldblacklist', 'tld_wildcard_blacklist', 'pfb_regex_list', 'pfb_regex', 'pfb_noaaaa', 'pfb_noaaaa_list'])));
 	}
 
 	/** A list that is made again goes to the group of the one before, and works there: the state of its entry is all that its switch decides. */
@@ -152,25 +155,25 @@ final class DnsblListsConvertTest extends TestCase
 	{
 		config_set_path(self::DNSBL, self::dnsbl());
 		$this->assertTrue(pfb_feeds_convert_stored());
-		foreach ([0, 1, 2] as $n) {
+		foreach ([0, 1, 2, 3] as $n) {
 			config_set_path(self::GROUPS . "/{$n}/action", 'Disabled');
 		}
-		$texts = [self::WHITE => 'new.example', self::TLDS => 'top', self::REGEX => '^new'];
-		config_set_path(self::DNSBL, self::dnsbl($texts, ['pfb_regex' => $switch]));
+		$texts = [self::WHITE => 'new.example', self::TLDS => 'top', self::REGEX => '^new', self::V4 => 'new.example'];
+		config_set_path(self::DNSBL, self::dnsbl($texts, ['pfb_regex' => $switch, 'pfb_noaaaa' => $switch]));
 		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertSame(self::converted($texts, [self::REGEX => $state]), self::stored());
+		$this->assertSame(self::converted($texts, [self::REGEX => $state, self::V4 => $state]), self::stored());
 		$this->assertSame(['unbound'], array_values(array_unique(array_column(config_get_path(self::GROUPS), 'action'))));
 	}
 
-	/** Neither switch was on without its key. */
-	#[TestWith([['tld_wildcard' => '', 'pfb_regex' => '']])]
+	/** No switch was on without its key. */
+	#[TestWith([['tld_wildcard' => '', 'pfb_regex' => '', 'pfb_noaaaa' => '']])]
 	#[TestWith([[]])]
 	public function testAListOfASwitchThatIsOffIsOff(array $switches): void
 	{
-		config_set_path(self::DNSBL, $switches + array_diff_key(self::dnsbl(), ['tld_wildcard' => '', 'pfb_regex' => '']));
+		config_set_path(self::DNSBL, $switches + array_diff_key(self::dnsbl(), ['tld_wildcard' => '', 'pfb_regex' => '', 'pfb_noaaaa' => '']));
 		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertSame(self::converted(self::TEXTS, [self::TLDS => 'Disabled', self::REGEX => 'Disabled']), self::stored());
-		$this->assertStringContainsString(self::WHITE . ', ' . self::TLDS . ' (off), ' . self::REGEX . ' (off).', $GLOBALS['pfb_test_file_notices'][0]['notice']);
+		$this->assertSame(self::converted(self::TEXTS, [self::TLDS => 'Disabled', self::REGEX => 'Disabled', self::V4 => 'Disabled']), self::stored());
+		$this->assertStringContainsString(self::WHITE . ', ' . self::TLDS . ' (off), ' . self::REGEX . ' (off), ' . self::V4 . ' (off).', $GLOBALS['pfb_test_file_notices'][0]['notice']);
 	}
 
 	/** 3.2 has other names for the keys, and groups of rows. */
@@ -180,7 +183,7 @@ final class DnsblListsConvertTest extends TestCase
 		config_set_path(self::DNSBL, self::of32());
 		$this->assertTrue(pfb_feeds_convert_stored());
 		$lists = self::converted();
-		$this->assertSame([self::WHITE, self::WHITE . '_2', self::TLDS, self::REGEX], array_keys(self::stored()));
+		$this->assertSame([self::WHITE, self::WHITE . '_2', self::TLDS, self::REGEX, self::V4], array_keys(self::stored()));
 		$this->assertSame([self::WHITE . '_2', ...array_slice($lists[self::WHITE], 1)], self::stored()[self::WHITE . '_2']);
 		$this->assertSame(array_slice($lists, 1), array_slice(self::stored(), 2));
 		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), self::of32() + self::dnsbl(), array_flip(['suppression', 'whitelist', 'tldblacklist', 'tld_wildcard_blacklist', 'pfb_regex_list'])));
@@ -190,7 +193,8 @@ final class DnsblListsConvertTest extends TestCase
 	private static function of32(): array
 	{
 		$now = self::dnsbl();
-		return ['pfb_dnsbl' => 'on', 'suppression' => $now['whitelist'], 'pfb_tld' => 'on', 'tldblacklist' => $now['tld_wildcard_blacklist'], 'pfb_regex' => 'on', 'pfb_regex_list' => $now['pfb_regex_list']];
+		return ['pfb_dnsbl' => 'on', 'suppression' => $now['whitelist'], 'pfb_tld' => 'on', 'tldblacklist' => $now['tld_wildcard_blacklist'], 'pfb_regex' => 'on', 'pfb_regex_list' => $now['pfb_regex_list'],
+			'pfb_noaaaa' => 'on', 'pfb_noaaaa_list' => $now['pfb_noaaaa_list']];
 	}
 
 	private static function former(string $name = 'G'): array
@@ -263,6 +267,13 @@ final class DnsblListsConvertTest extends TestCase
 			'two dots'                              => $off(self::WHITE, '..'),
 			'two dots before a domain'              => $off(self::WHITE, '..cdn.example'),
 			'two dots behind a domain'              => $off(self::WHITE, 'cdn.example..'),
+			'a domain without IPv6'                 => $same(self::V4, 'cdn.example'),
+			'one with its subdomains'               => $same(self::V4, '.cdn.example # x'),
+			'one with a comment without a blank'    => [self::V4, 'cdn.example#x', 'cdn.example #x'],
+			'one that is not ASCII'                 => $same(self::V4, 'münchen.example'),
+			'a whole TLD without IPv6'              => $same(self::V4, '.lan'),
+			'a rule for no IPv6'                    => $off(self::V4, '||cdn.example^'),
+			'an address without IPv6'               => $off(self::V4, '192.0.2.1'),
 			'a TLD of the TLD Blacklist'            => $same(self::TLDS, 'xyz'),
 			'a TLD with a dot and a comment'        => $same(self::TLDS, '.xyz#x'),
 			'a TLD that is on no list'              => $same(self::TLDS, 'lan'),
@@ -301,6 +312,14 @@ final class DnsblListsConvertTest extends TestCase
 		config_set_path(self::DNSBL, self::dnsbl([self::REGEX => "^a\\.\n^b\\. # b\n  ^a\\.\n^b\\.\n"]));
 		$this->assertTrue(pfb_feeds_convert_stored());
 		$this->assertSame("^a\\.\n^b\\. # b\n#   ^a\\.\n^b\\.\n", self::stored()[self::REGEX][1]);
+	}
+
+	/** Of two lines for one domain, the last one said whether what is below it counts; in a source both would count. */
+	public function testOnlyTheLastNoAaaaLineOfADomainStaysOn(): void
+	{
+		config_set_path(self::DNSBL, self::dnsbl([self::V4 => ".A.example\nb.example # b\na.example\n.b.example\n.c.example\n.c.example # c\n.d.example.\nd.example\n"]));
+		$this->assertTrue(pfb_feeds_convert_stored());
+		$this->assertSame("# .A.example\n# b.example # b\na.example\n.b.example\n# .c.example\n.c.example # c\n# .d.example.\nd.example\n", self::stored()[self::V4][1], '4.0 read a domain with and without a dot behind it as one');
 	}
 
 	/** A backup of before the upgrade, restored: the same names and the same IDs. */
@@ -362,9 +381,9 @@ final class DnsblListsConvertTest extends TestCase
 		$this->assertSame($stored, $GLOBALS['config'], 'sent again');
 
 		$ids = array_column(config_get_path(self::FEEDS), 'id', 'name');
-		$texts = [self::WHITE => 'new.example', self::TLDS => 'top', self::REGEX => '^new'];
-		$this->receive($sections + self::settings(self::dnsbl($texts, ['pfb_regex' => ''])), $gate);
-		$this->assertSame(self::converted($texts, [self::REGEX => 'Disabled']), array_diff_key(self::stored(), ['G' => 0]));
+		$texts = [self::WHITE => 'new.example', self::TLDS => 'top', self::REGEX => '^new', self::V4 => 'new.example'];
+		$this->receive($sections + self::settings(self::dnsbl($texts, ['pfb_regex' => '', 'pfb_noaaaa' => ''])), $gate);
+		$this->assertSame(self::converted($texts, [self::REGEX => 'Disabled', self::V4 => 'Disabled']), array_diff_key(self::stored(), ['G' => 0]));
 		$this->assertEquals($ids, array_column(config_get_path(self::FEEDS), 'id', 'name'), 'each source keeps its ID');
 	}
 
@@ -372,7 +391,7 @@ final class DnsblListsConvertTest extends TestCase
 	#[DataProvider('senders')]
 	public function testTheListsOfAnEarlierSenderMeetThoseThatThisNodeConverted(array $sections, array $gate, array $dnsbl): void
 	{
-		config_set_path(self::DNSBL, self::dnsbl([self::WHITE => 'old.example', self::TLDS => 'old', self::REGEX => '^old']));
+		config_set_path(self::DNSBL, self::dnsbl([self::WHITE => 'old.example', self::TLDS => 'old', self::REGEX => '^old', self::V4 => 'old.example']));
 		$this->assertTrue(pfb_feeds_convert_stored());
 		$ids = array_column(config_get_path(self::FEEDS), 'id', 'name');
 		$this->receive($sections + self::settings($dnsbl), $gate);
@@ -394,12 +413,12 @@ final class DnsblListsConvertTest extends TestCase
 
 		$one = array_diff_key(self::TEXTS, [self::TLDS => 0]);
 		$this->receive(self::settings(self::dnsbl($one)), self::LEGACY);
-		$this->assertSame($before + self::converted($one), self::stored(), 'one of the three');
+		$this->assertSame($before + self::converted($one), self::stored(), 'one of the four');
 		$empty = $sections + self::settings(self::dnsbl([]));
 		$this->receive($empty, self::LEGACY);
 		$this->assertSame($before, self::stored(), 'the other group stays');
 		$this->assertSame(['Mine'], array_column(config_get_path(self::FEEDS), 'name'));
-		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), array_flip(['whitelist', 'tld_wildcard_blacklist', 'pfb_regex', 'pfb_regex_list'])), 'their settings');
+		$this->assertSame([], array_intersect_key(config_get_path(self::DNSBL), array_flip(['whitelist', 'tld_wildcard_blacklist', 'pfb_regex', 'pfb_regex_list', 'pfb_noaaaa', 'pfb_noaaaa_list'])), 'their settings');
 		$stored = $GLOBALS['config'];
 		$this->receive($empty, self::LEGACY);
 		$this->assertSame($stored, $GLOBALS['config'], 'sent again');
@@ -452,7 +471,7 @@ final class DnsblListsConvertTest extends TestCase
 		];
 	}
 
-	/** The scope of the lists never carried these three, which were DNSBL settings: those here stay, and those of the sender stay with it. */
+	/** The scope of the lists never carried these four, which were DNSBL settings: those here stay, and those of the sender stay with it. */
 	#[DataProvider('sendersOfTheLists')]
 	public function testTheListsStayLocalInTheScopeOfTheLists(array $sent, string $typed): void
 	{

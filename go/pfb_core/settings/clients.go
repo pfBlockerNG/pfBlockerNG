@@ -23,11 +23,11 @@ func policyClientsProjection() Projection {
 			text("id", id), text("name", name), text("description", printable),
 			refs("users", "user"), refs("networks", "network"),
 			{Name: "aliases", Type: TypeList, Default: []any{}, Key: "alias", Items: []Field{text("alias", name), text("label", nameOrNone)}}}},
-		{Name: "policies", Type: TypeList, Default: []any{}, Key: "id", Check: checkPolicyContent, Retired: []string{"permit", "deny", "permitRegex", "denyRegex", "regex"}, Items: append([]Field{
+		{Name: "policies", Type: TypeList, Default: []any{}, Key: "id", Check: checkPolicyContent, Retired: []string{"permit", "deny", "permitRegex", "denyRegex", "regex", "noAaaaList"}, Items: append([]Field{
 			text("id", id), text("name", name), text("description", printable),
 			{Name: "enabled", Type: TypeBool, Default: false}, refs("userGroups", "group"),
 			text("schedule", nameOrNone), text("scheduleLabel", nameOrNone),
-			{Name: "bypassAll", Type: TypeBool, Default: false}}, policyContentFields()...)}, // Retired: #6162
+			{Name: "bypassAll", Type: TypeBool, Default: false}}, policyContentFields()...)}, // Retired: #6162, #6168
 		refs("policyOnlyGroups", "group"), // the DNSBL groups that serve only the policies that name them: Baseline, which has every other one, leaves them out
 	}, Check: func(values map[string]any) []FieldError {
 		return ClientErrors(clientpolicy.Validate(ClientPolicies(values)))

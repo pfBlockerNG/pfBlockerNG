@@ -898,3 +898,10 @@ sync removes them from the receiver's rows, which go back to their own source an
   is any other DNSBL group, also one with a Custom Source on Permit.
   A Custom Source here is one with a source of the sender only when their names are equal too.
 - `whitelist`, `tld_wildcard_blacklist`, `pfb_regex` and `pfb_regex_list` left the allowlist of `pfblockerngdnsblsettings`.
+
+## Amendment 2026-12-30 — a Custom Source in place of the no-AAAA List (#6168)
+
+- The no-AAAA List of the DNSBL settings follows the rules of the amendments of 2026-12-28 and 2026-12-29, as `User_No_AAAA`: a Custom Source whose entry has the
+  action `NoAAAA`. The entry is on as the switch `pfb_noaaaa` was.
+- `pfb_noaaaa` and `pfb_noaaaa_list` left the allowlist of `pfblockerngdnsblsettings`.
+- An older receiver does not know the action `NoAAAA`, and blocks the domains of such an entry. **Upgrade the receiving firewall first.**

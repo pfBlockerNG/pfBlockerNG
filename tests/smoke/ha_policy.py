@@ -819,7 +819,7 @@ BLACKLIST_XML = ("bl_alpha", "bl_beta", "bl_gamma")
 BASELINE_POLICY_LEAVES = {
     f"{DNSBL}/tld_wildcard_exclusion": "cGZiaGEtYmFzZS1leGNsdWRlZC5jb20K",  # base64 "pfbha-base-excluded.com\n"
     f"{DNSBL}/top1m_inclusion": "pfbha-incl",
-    f"{DNSBL}/pfb_noaaaa_list": "cGZiaGEtbm9hYWFhLmNvbQo=",  # base64 "pfbha-noaaaa.com\n"
+    f"{DNSBL}/tld_allow_gtld": "com,net",
 }
 
 

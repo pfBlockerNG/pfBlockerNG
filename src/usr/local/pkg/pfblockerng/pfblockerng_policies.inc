@@ -55,7 +55,6 @@ function pfb_policy_labels(): array {
 		'idnEscalateSuspicious' => pfb_text('policy.idn_escalate_suspicious.label'),
 		'cnameValidation'       => pfb_text('policy.cname_validation.label'),
 		'noAaaa'                => pfb_text('policy.no_aaaa.label'),
-		'noAaaaList'            => pfb_text('policy.no_aaaa_list.label'),
 		'safeSearch'            => pfb_text('policy.safe_search.label'),
 		'safeSearchYoutube'     => pfb_text('policy.safe_search_youtube.label'),
 		'safeSearchDoh'         => pfb_text('policy.safe_search_doh.label'),
@@ -67,7 +66,7 @@ function pfb_policy_labels(): array {
 }
 
 /** The lists of a policy that are typed one entry per line. */
-const PFB_POLICY_TEXT_LISTS = ['tldExclusions', 'tldAllowList', 'top1mInclusions', 'noAaaaList'];
+const PFB_POLICY_TEXT_LISTS = ['tldExclusions', 'tldAllowList', 'top1mInclusions'];
 
 /** What to tell the administrator when the stored Users, User Groups and Group Policies cannot be read; NULL when they can, or none are stored. */
 function pfb_policy_clients_fault(): ?string {
@@ -333,14 +332,8 @@ function pfb_policy_list_parse(string $list, string $text): array {
 	$values = $errors = [];
 	$label = pfb_policy_labels()[$list];
 	foreach (pfb_policy_lines($text) as $n => $line) {
-		if ($list === 'noAaaaList') {
-			$value = str_contains($line, '#') ? '' : strtolower(pfb_core_noaaaa_entry($line) ?? '');
-			$name = TRUE;
-		} else {
-			$value = strtolower(pfb_idn_to_ascii_wildcard(trim($line, '.')));
-			$name = preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
-		}
-		if (!$name || !$valid($value)) {
+		$value = strtolower(pfb_idn_to_ascii_wildcard(trim($line, '.')));
+		if (preg_match('/^[a-z0-9_.-]+$/D', $value) !== 1 || !$valid($value)) {
 			$errors[] = pfb_text('policy.error.line.entry', ['field' => $label, 'line' => $n, 'value' => $line]);
 		} else {
 			$values[$value] = [$key => $value];

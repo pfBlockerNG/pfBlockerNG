@@ -103,8 +103,6 @@ final class LogMgmtAgeCutoffTest extends TestCase
 		config_set_path("{$dnsbl}/pfb_cname",       '');
 		config_set_path("{$dnsbl}/tld_allow",       '');
 		config_set_path("{$dnsbl}/pfb_py_nolog",    '');
-		config_set_path("{$dnsbl}/pfb_noaaaa",      '');
-		config_set_path("{$dnsbl}/pfb_noaaaa_list", '');
 		config_set_path("{$dnsbl}/pfb_gp",          '');
 		config_set_path("{$dnsbl}/pfb_gp_bypass_list", '');
 

@@ -31,11 +31,13 @@ function row(n, value, named) {
 	const name = named ? element({ name: `name-${n}`, id: `name-${n}`, value: '' }, tr) : element({}, tr);
 	const kind = element({}, tr);
 	const fields = [entry, state, ...(named ? [name] : [])];
+	const actions = ['Deny', 'Permit', 'NoAAAA'];
+	const option = { remove: () => actions.splice(actions.indexOf('NoAAAA'), 1) };
 	return Object.assign(tr, {
-		entry, state, name, kind,
+		entry, state, name, kind, actions,
 		cloneNode: () => row(n, value, named),
 		querySelectorAll: () => fields,
-		querySelector: (selector) => ({ '[name^="entry-"]': entry, '[name^="name-"]': name, '.pfb-entry-name': name, '.pfb-entry-kind': kind })[selector],
+		querySelector: (selector) => ({ '[name^="entry-"]': entry, '[name^="name-"]': name, '.pfb-entry-name': name, '.pfb-entry-kind': kind, 'option[value="NoAAAA"]': option })[selector],
 	});
 }
 
@@ -66,4 +68,12 @@ test('an entry that is there already is not added again', () => {
 	const document = page(row(0, 'feed|a', false));
 	assert.equal(context.pfb_group_entry_add(document, { value: 'feed|a', name: 'A', label: 'A' }), document.rows[0]);
 	assert.equal(document.rows.length, 1);
+});
+
+test('only an entry that can have the action No AAAA keeps it as a choice', () => {
+	const document = page();
+	const actions = (item) => context.pfb_group_entry_add(document, { name: 'A', label: 'A', ...item }).actions;
+	assert.deepEqual(actions({ value: 'feed|a', noaaaa: true }), ['Deny', 'Permit', 'NoAAAA']);
+	assert.deepEqual(actions({ value: 'feed|b', noaaaa: false }), ['Deny', 'Permit']);
+	assert.deepEqual(actions({ value: 'category|ut1/adult' }), ['Deny', 'Permit']);
 });

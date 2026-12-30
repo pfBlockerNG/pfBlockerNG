@@ -28,7 +28,7 @@ func clientSettings(t *testing.T, policies string, more ...string) map[string]ma
 	}
 	doc := `{"feeds/dnsbl":{"groups":[` + group("Ads", "unbound") + `,` + group("Games", "unbound") + `,` + group("Off", "Disabled") + `]},
 		"schedule":{"categoryUpdates":true,"categoryProviders":[{"id":"ut1","title":"UT1","selected":true,"categories":"adult"}]},
-		"dns":{"tldWildcard":true,"cnameValidation":true,"idnMode":"on","noAaaa":true,"noAaaaList":[{"domain":"base.example"}],"pslAllowPrivate":true},
+		"dns":{"tldWildcard":true,"cnameValidation":true,"idnMode":"on","pslAllowPrivate":true},
 		"policy/dnsbl":{"enabled":true},
 		"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.0/24"}]}],"policies":[` + policies + `]` + strings.Join(more, "") + `}}`
 	var earlier map[string]map[string]any
@@ -64,7 +64,7 @@ func stored(t *testing.T, earlier map[string]map[string]any) map[string]map[stri
 
 const kidsPolicy = `{"id":"p.kids","name":"Kids","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Games"},{"group":"UT1"}],
 	"tldAllow":"on","tldAllowList":[{"tld":"com"}],"tldExclusions":[{"domain":"co.example"}],"top1m":"on","top1mCount":2,"top1mInclusions":[{"tld":"com"}],
-	"noAaaa":"on","noAaaaList":[{"domain":".v4.example"}],"safeSearch":"on","logging":"nxdomain_log"}`
+	"safeSearch":"on","logging":"nxdomain_log"}`
 
 // publishedFeeds is a set the Update published for the groups of clientSettings.
 func publishedFeeds() dnsbl.Set {
@@ -118,7 +118,6 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 		{"the PSL", string(l.Set.PSL), testPSL},
 		{"TLD Allow", l.Policy["tldAllow"], true}, {"TLDs", settingItems(l.Policy["tldAllowGtld"], "tld"), []string{"com"}},
 		{"TLD Wildcard", l.DNS["tldWildcard"], true}, {"IDN", l.DNS["idnMode"], "off"}, {"CNAME", l.DNS["cnameValidation"], false},
-		{"noAAAA", l.DNS["noAaaa"], true}, {"noAAAA list", settingItems(l.DNS["noAaaaList"], "domain"), []string{".v4.example"}},
 		{"private suffixes", l.DNS["pslAllowPrivate"], true},
 	} {
 		if !reflect.DeepEqual(c.got, c.want) {
@@ -147,13 +146,13 @@ func TestAPolicySaysWhichFeaturesItTurnsOff(t *testing.T) {
 		`"safeSearchYoutube":"Disable"`: decider.FeatureYouTube, `"safeSearchDoh":"off"`: decider.FeatureDoH, `"tldAllow":"off"`: decider.FeatureTLDAllow,
 		`"idnMode":"off"`: decider.FeatureIDN, `"cnameValidation":"off"`: decider.FeatureCNAME, `"top1m":"off"`: decider.FeatureTop1m,
 		`"noAaaa":"off","top1m":"off"`: decider.FeatureNoAAAA | decider.FeatureTop1m, `"tldWildcard":"off"`: 0} {
-		lists := `"noAaaaList":[{"domain":"a.example"}],"tldAllowList":[{"tld":"com"}],"top1mInclusions":[{"tld":"com"}],"tldExclusions":[{"domain":"own.example"}]`
+		lists := `"tldAllowList":[{"tld":"com"}],"top1mInclusions":[{"tld":"com"}],"tldExclusions":[{"domain":"own.example"}]`
 		_, policies, issues := s.policyLayers(clientSettings(t, `{"id":"p","name":"P","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Ads"}],`+lists+`,`+setting+`}`), publishedFeeds())
 		l := policies.Layers[0]
 		if l.Off != want || len(issues) > 0 {
 			t.Errorf("%s: off %b, want %b; issues %v", setting, l.Off, want, issues)
 		}
-		if l.DNS["noAaaa"] != false || l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
+		if l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
 			l.Set.Top1mEnabled || len(l.Set.SafeSearch) > 0 {
 			t.Errorf("%s: the policy's own layer has a feature on: %v %v", setting, l.DNS, l.Policy)
 		}

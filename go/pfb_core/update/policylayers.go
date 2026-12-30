@@ -80,13 +80,13 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			}
 		}
 		l.Set.SafeSearch, _ = s.safeSearch(on("safeSearch"), on("safeSearchDoh"), p) // a host it refuses is one of the package's lists, reported for Baseline
-		for _, name := range []string{"idnMode", "idnBlockMalicious", "idnEscalateSuspicious", "noAaaaList"} {
+		for _, name := range []string{"idnMode", "idnBlockMalicious", "idnEscalateSuspicious"} {
 			l.DNS[name] = p[name]
 		}
 		if p["idnMode"] == settings.FallThrough {
 			l.DNS["idnMode"] = "off"
 		}
-		l.DNS["tldWildcard"], l.DNS["cnameValidation"], l.DNS["noAaaa"], l.DNS["groupPolicy"] = l.Set.TLDWildcard, on("cnameValidation"), on("noAaaa"), false
+		l.DNS["tldWildcard"], l.DNS["cnameValidation"], l.DNS["groupPolicy"] = l.Set.TLDWildcard, on("cnameValidation"), false
 		l.Policy["tldAllow"], l.Policy["tldAllowGtld"] = on("tldAllow"), p["tldAllowList"]
 		for _, bucket := range []string{"tldAllowCctld", "tldAllowItld", "tldAllowBgtld"} {
 			l.Policy[bucket] = []any{}

@@ -7,7 +7,6 @@ use PHPUnit\Framework\TestCase;
 final class DnsblListEditorWiringTest extends TestCase
 {
 	private const FIELDS = [
-		'pfb_noaaaa_list',
 		'tld_wildcard_exclusion',
 	];
 

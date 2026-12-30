@@ -11,7 +11,7 @@
 // After Baseline's tables come those of each Group Policy's layer in the same form, a snapshotHeader of its own first (snapshot_layers.go).
 //
 // The file holds the DNSBL tables, SafeSearch and the TLD Allow, IDN Blocking and CNAME Validation settings the build used
-// (fileTLDAllow, fileIDNCname), and of Baseline not what the settings decide at query time (noAAAA, the Group Policy bypass, statistics), which
+// (fileTLDAllow, fileIDNCname), and of Baseline not what the settings decide at query time (the Group Policy bypass, statistics), which
 // the loader leaves at newSnapshot's defaults and the module composes from Core's settings (snapshot_host.go).
 package decider
 
@@ -66,7 +66,7 @@ type snapshotHeader struct {
 	IDNCname *fileIDNCname
 	Clients  []byte      // Policies.Clients; nil in a layer's own header
 	Layers   []fileLayer // none in a layer's own header, nor in a file written before there were any
-	NoAAAA   []string    // a layer's noAAAA domains, a wildcard with a leading dot
+	NoAAAA   []string    // the names of the sources on No AAAA, with a leading dot for all below one too
 }
 
 // fileTLDAllow and fileIDNCname are the settings a query reads that wait for the next Update, as the build had them (issues #4806,
@@ -159,7 +159,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 			base, s.top1m = s, nil // it permits only in a policy
 			continue
 		}
-		s.noAAAADB, s.policyID, s.off = l.tables.noAAAADB, l.ID, l.Off
+		s.policyID, s.off = l.ID, l.Off
 		layers[l.ID] = s
 	}
 	base.clients, base.layers = clients, layers
@@ -197,7 +197,6 @@ func caught(err *error) {
 type gatedBuild struct {
 	Layer
 	settings *pfbSettings
-	tables   *snapshot
 }
 
 // gatedBuilds are the builds of a snapshot, Baseline's first, once the RAM gate passes them all together; layers has a nil for each policy
@@ -237,7 +236,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 	var retained uint64
 	for i := range builds {
 		l := &builds[i]
-		if l.settings, l.tables, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
+		if l.settings, _, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
 			return nil, nil, nil, l.fault(err)
 		}
 		// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
@@ -301,11 +300,14 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings) (*snapshot, error) {
 
 // cappedSnapshot is snapshotFromSet of a set capRegexFeeds has capped.
 func cappedSnapshot(set dnsbl.Set, settings *pfbSettings) (*snapshot, error) {
+	noAAAA := noAAAANames(set.Feeds)
+	set.Feeds = slices.DeleteFunc(slices.Clone(set.Feeds), func(f dnsbl.Feed) bool { return f.Mode == dnsbl.NoAAAA })
 	build, err := buildFromSet(set, settings)
 	if err != nil {
 		return nil, err
 	}
 	s := composeSnapshot(build)
+	s.noAAAADB = noAAAA
 	s.recordSettings(settings)
 	s.safeSearchDB, s.freshSafeSearch = nil, true
 	if set.SafeSearch != nil {
@@ -315,6 +317,21 @@ func cappedSnapshot(set dnsbl.Set, settings *pfbSettings) (*snapshot, error) {
 		}
 	}
 	return s, nil
+}
+
+// noAAAANames is the names of the feeds that have no IPv6 address, each with whether every name below it has none either (issue #6168).
+func noAAAANames(feeds []dnsbl.Feed) map[string]bool {
+	names := map[string]bool{}
+	for _, f := range feeds {
+		if f.Mode != dnsbl.NoAAAA {
+			continue
+		}
+		for _, row := range f.Rows {
+			name, below := strings.CutPrefix(row, ".")
+			names[name] = names[name] || below || f.Content == "tlds"
+		}
+	}
+	return names
 }
 
 // buildFromSet is build() over set, a set capRegexFeeds has capped: each feed a manifest row, its rows its raw lines,

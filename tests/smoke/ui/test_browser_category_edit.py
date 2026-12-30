@@ -168,6 +168,40 @@ def test_entries_are_found_added_moved_and_removed(
         _drop_feeds(vm, "ipv4", "smkone", "smktwo", "smkthree")
 
 
+def test_only_a_custom_source_offers_no_aaaa(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """An added Custom Source of domains has the action No AAAA to choose, one of regular expressions has not, and what
+    was chosen is stored and shown again."""
+    page, vm = browser_page, smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    typed = {"new": "typed"}
+    try:
+        _save_feed(webui, "dnsbl", query=typed, name="smkv4only", text=".smk-v4only.example", contentkind="domains")
+        _save_feed(webui, "dnsbl", query=typed, name="smkpattern", text="^smk-ads", contentkind="regex")
+        _post_form(webui, _dnsbl_payload(rowid, "smknoaaaa", sort="no-sort"))
+
+        _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid={rowid}")
+        rows = page.locator("#pfb_entries tr.pfb-entry")
+        for count, name in enumerate(("smkv4only", "smkpattern"), start=1):
+            page.locator("#addentry").click()
+            page.locator("#addentry").press_sequentially(name)
+            page.locator(".ui-autocomplete .ui-menu-item", has_text=name).first.click()
+            expect(rows).to_have_count(count, timeout=JS_TIMEOUT_MS)
+        actions = page.locator("#pfb_entries [name^=action-]")
+        expect(actions.nth(0).locator("option")).to_have_text(["Deny", "Permit", "No AAAA"])
+        expect(actions.nth(1).locator("option")).to_have_text(["Deny", "Permit"])
+        actions.nth(0).select_option("NoAAAA")
+        _save(page)
+
+        expect(actions.nth(0)).to_have_value("NoAAAA")
+        assert [e["action"] for e in _stored(vm, f"{CFG_DNSBL}/{rowid}/item")] == ["NoAAAA", "Deny"]
+        _shot(page, screenshot_dir, "group_editor_no_aaaa")
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+        _drop_feeds(vm, "dnsbl", "smkv4only", "smkpattern")
+
+
 def test_enter_in_the_search_field_does_not_save(browser_page: Page, webui: WebUI) -> None:
     page = browser_page
     _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid=9999")

@@ -62,7 +62,8 @@ func said(tr Trace) string {
 // everyMechanism is a Baseline and three clients' policies that end the evaluation, or go on, in each way there is.
 func everyMechanism() *layered {
 	b := baseline("ads.example", "spared.example", "tracker.example")
-	b.dns["noAaaa"], b.dns["noAaaaList"], b.dns["cnameValidation"] = true, listOf("domain", "v4.example"), true
+	b.dns["cnameValidation"] = true
+	b.noAAAA("v4.example")
 	b.permits(".spared.example")
 	b.set.SafeSearch = search
 	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) {

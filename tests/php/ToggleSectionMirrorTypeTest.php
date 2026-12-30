@@ -26,7 +26,6 @@ final class ToggleSectionMirrorTypeTest extends TestCase
 		'dnsbl_regex_cap' => 'pfb_regex_cap',
 		'dnsbl_cname'     => 'pfb_cname',
 		'dnsbl_tld_allow' => 'tld_allow',
-		'dnsbl_noaaaa'    => 'pfb_noaaaa',
 		'dnsbl_gp'        => 'pfb_gp',
 	];
 
@@ -66,7 +65,6 @@ final class ToggleSectionMirrorTypeTest extends TestCase
 		config_set_path("{$dnsbl}/pfb_dnsport",     '8081');
 		config_set_path("{$dnsbl}/pfb_dnsport_ssl", '8443');
 		config_set_path("{$dnsbl}/pfb_gp_bypass_list", '');
-		config_set_path("{$dnsbl}/pfb_noaaaa_list", '');
 		config_set_path("{$dnsbl}/pfb_regex_list",  '');
 
 		if (!isset($GLOBALS['g']['unbound_chroot_path'])) {

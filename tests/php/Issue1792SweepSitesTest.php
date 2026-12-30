@@ -130,20 +130,20 @@ final class Issue1792SweepSitesTest extends TestCase
 
 	public function testStoredZeroTextAreaSurvivesToTheForm(): void
 	{
-		PfbConfig::writeSystem('dnsbl/pfb_noaaaa_list', base64_encode('0'));
-		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['pfb_noaaaa_list']", [
+		PfbConfig::writeSystem('dnsbl/tld_wildcard_exclusion', base64_encode('0'));
+		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['tld_wildcard_exclusion']", [
 			'pconfig' => [],
 		]);
-		$this->assertSame('0', $out['pconfig']['pfb_noaaaa_list'],
+		$this->assertSame('0', $out['pconfig']['tld_wildcard_exclusion'],
 			'a textarea holding exactly "0" must re-render as "0", not empty');
 	}
 
 	public function testAbsentTextAreaStillRendersEmpty(): void
 	{
-		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['pfb_noaaaa_list']", [
+		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['tld_wildcard_exclusion']", [
 			'pconfig' => [],
 		]);
-		$this->assertSame('', $out['pconfig']['pfb_noaaaa_list']);
+		$this->assertSame('', $out['pconfig']['tld_wildcard_exclusion']);
 	}
 
 	// --- family 3: alerts stat label '0' reads as "Unknown" ----------------

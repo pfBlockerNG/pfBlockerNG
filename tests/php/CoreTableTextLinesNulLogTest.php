@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Core's settings projection reads its text-area lists (the DNSBL whitelist, the TLD lists, the IP
- * suppression lists, noAAAA, the group policy bypass list) through pfb_core_table_text_lines(), not through
+ * suppression lists, the group policy bypass list) through pfb_core_table_text_lines(), not through
  * pfb_text_area_decode(). A stored row holding a NUL is dropped there too, and that read logs the drop the same way:
  * one line to the pfBlockerNG log and the error log, with the count only.
  */

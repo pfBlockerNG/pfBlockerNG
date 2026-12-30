@@ -235,6 +235,7 @@ class DnsblCase:
                        ``replace_groups_php`` has the package convert (issue #6162)
       tld_blacklist -> the Custom Source User_TLD_Blacklist (TLDs) on Deny, written
                        the same way; it is off unless ``tld_enabled``
+      no_aaaa       -> the Custom Source User_No_AAAA on No AAAA, written the same way (issue #6168)
       dnsbl_ip_action -> CFG_DNSBL_SETTINGS/action (the "DNSBL IP" firewall
                        feature): "" (Disabled) or e.g. "Deny_Both". When set,
                        IP literals embedded in the DNSBL feed populate the
@@ -322,6 +323,7 @@ class DnsblCase:
     # (default) emits nothing.
     tld_enabled: bool = False
     tld_blacklist: list[str] = field(default_factory=list)
+    no_aaaa: list[str] = field(default_factory=list)
 
     @property
     def alias(self) -> str:
@@ -3592,6 +3594,9 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
         settings["tld_wildcard"] = "on"
     if spec.tld_blacklist:
         settings["tld_wildcard_blacklist"] = _b64_textarea(spec.tld_blacklist)
+    if spec.no_aaaa:
+        settings["pfb_noaaaa"] = "on"
+        settings["pfb_noaaaa_list"] = _b64_textarea(spec.no_aaaa)
     ip_iface_line = _dnsbl_ip_iface_php(spec.dnsbl_ip_action)
     return (
         # pfBlockerNG must be globally enabled for the DNSBL (and DNSBL-IP)

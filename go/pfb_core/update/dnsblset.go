@@ -416,8 +416,8 @@ func dnsblFeeds(settings map[string]map[string]any) []dnsblSource {
 		for _, u := range g.Uses {
 			f := dnsblSource{dnsbl.Feed{Name: u.Name, Group: "DNSBL_" + g.Name, LogFlag: mechanismFlag(settingText(gp, "logging")), Mode: "deny",
 				Top1m: settingBool(gp, "top1mFilter")}, u.List.Stem}
-			if u.Permit {
-				f.Mode = "permit"
+			if u.Mode != "" {
+				f.Mode = u.Mode
 			}
 			if u.List.Origin == feedset.Typed {
 				f.Provenance = "user"
@@ -483,7 +483,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsblSource, sets []GeoSet) ([]dnsblipLis
 		var files []ipset.Feed
 		read := map[string]bool{}
 		for _, f := range feeds {
-			if !dnsbl.ValidName(f.Name) || !feedset.ValidStem(f.stem) || read[f.stem] { // what DNSBL leaves out, DNSBLIP does too
+			if f.Mode == dnsbl.NoAAAA || !dnsbl.ValidName(f.Name) || !feedset.ValidStem(f.stem) || read[f.stem] { // what DNSBL leaves out, DNSBLIP does too
 				continue
 			}
 			read[f.stem] = true

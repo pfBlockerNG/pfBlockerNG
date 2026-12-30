@@ -54,7 +54,6 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 			"the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass All"},
 		{rules(`"tldAllow":"on"`), "policies[0].tldAllowList", "tld_allow_tld_required", "", "TLD Allow needs at least one TLD"},
 		{rules(`"top1m":"on"`), "policies[0].top1mInclusions", "top_list_tld_required", "", "TOP1M needs at least one TLD"},
-		{rules(`"noAaaa":"on"`), "policies[0].noAaaaList", "no_aaaa_domain_required", "", "No AAAA needs at least one domain"},
 		{rules(`"safeSearchDoh":"on"`), "policies[0].safeSearchDohList", "doh_server_required", "", "blocking DNS over HTTPS needs at least one server"},
 		{rules(`"dnsblGroups":[{"group":"Gone"}]`), "policies[0].dnsblGroups[0].group", "dnsbl_group_in_use", `{"policy":"P","group":"Gone"}`,
 			`the Group Policy "P" uses the DNSBL group "Gone", which would not exist or be disabled`},

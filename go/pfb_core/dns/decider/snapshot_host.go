@@ -8,7 +8,7 @@
 // metrics authority, the GeoIP reader) as a restart would, and, like a restart, keeps what control commands hold (Held).
 // A setting the build reads or records (the PSL policies and private switches, TLD Wildcard, TLD Allow, IDN Blocking,
 // CNAME Validation, regexCap) takes effect only through the next Update's snapshot; the page that saves one marks it pending and
-// starts no Update (issues #4706, #4806, #4828). What the snapshot file leaves to the settings (noAAAA, the Group Policy bypass) is
+// starts no Update (issues #4706, #4806, #4828). What the snapshot file leaves to the settings (the Group Policy bypass) is
 // composed from them at each settings change; Core hands them in as the last Update had them, so a saved one waits too (issue #6100).
 package decider
 
@@ -38,7 +38,7 @@ type overlay struct {
 	path    string    // the snapshot file
 	base    *snapshot // the last file that loaded; an empty one, its dnsblUnbuilt set, until one does
 	set     *pfbSettings
-	tables  *snapshot      // the settings' noAAAA and Group Policy tables
+	tables  *snapshot      // the settings' Group Policy tables
 	unlocks []dnsbl.Unlock // the temporary unlocks and locks Core holds; the domain and the kind alone are read
 	logf    func(format string, args ...any)
 }
@@ -47,7 +47,7 @@ type overlay struct {
 // widen it with the unlocks, keyed as whitelist entries are (ADR-06); the locks go to lockDB. The settings base records
 // (recordSettings) are served as it was built with them, and those it lacks as the overlay has them. With
 // carry (a load or an unlock, not a settings change) the generation keeps what control commands changed at runtime: the live
-// settings, and the noAAAA and Group Policy tables rebuildAndSwap carries, as a reload did.
+// settings, and the Group Policy tables rebuildAndSwap carries, as a reload did.
 func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next := *o.base
 	next.gen = snapshotGen.Add(1)
@@ -86,7 +86,8 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 		set.pythonBlacklist = true // neither needs a blocklist, TLD Allow only a TLD selection; a held "disable" still wins (Held.putOn)
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
-	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
+	next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
+	set.noAAAADB = len(next.noAAAADB) > 0
 	// rebuildAndSwap turns blocking on for the first rules, which is too late for their groups' epochs.
 	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set) || next.hasRules() || len(next.layers) > 0)
 	if len(next.layers) > 0 {

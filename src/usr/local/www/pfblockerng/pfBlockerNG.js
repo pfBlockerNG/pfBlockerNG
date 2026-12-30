@@ -66,6 +66,10 @@ function pfb_group_entry_add(document, item) {
 	} else {
 		row.querySelector('.pfb-entry-name').textContent = item.name;
 	}
+	var noaaaa = item.noaaaa ? null : row.querySelector('option[value="NoAAAA"]');
+	if (noaaaa) {
+		noaaaa.remove();
+	}
 	body.appendChild(row);
 	return row;
 }

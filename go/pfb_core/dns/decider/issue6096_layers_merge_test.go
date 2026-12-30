@@ -124,15 +124,15 @@ func TestTheAnswerChangingFeaturesBetweenTheLayers(t *testing.T) {
 		{"a feed's block after", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { feedRow(&b.set, "search.example") }, "search.example", RR_TYPE_A, safe, "block"},
 		{"a user's block after", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { custom(&b.set, "search.example") }, "search.example", RR_TYPE_A, "block", "block"},
 		{"a user's block after a redirect", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { custom(&b.set, "redirect.example") }, "redirect.example", RR_TYPE_A, "block", "block"},
-		{"No AAAA after a feed's exception", func(l *Layer) { feedRow(&l.Set, "@@||v4.example^") }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
+		{"No AAAA after a feed's exception", func(l *Layer) { feedRow(&l.Set, "@@||v4.example^") }, func(b *layered) { b.noAAAA("v4.example") },
 			"v4.example", RR_TYPE_AAAA, "nodata", "nodata"},
-		{"No AAAA after a user's permit", func(l *Layer) { l.permits("v4.example") }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
+		{"No AAAA after a user's permit", func(l *Layer) { l.permits("v4.example") }, func(b *layered) { b.noAAAA("v4.example") },
 			"v4.example", RR_TYPE_AAAA, real6, "nodata"},
 		{"No AAAA after a feed's block that Baseline lifts", func(l *Layer) { feedRow(&l.Set, "v4.example") }, func(b *layered) {
 			b.permits("v4.example")
-			b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
+			b.noAAAA("v4.example")
 		}, "v4.example", RR_TYPE_AAAA, "nodata", "nodata"},
-		{"No AAAA after a feed's block", func(l *Layer) { feedRow(&l.Set, "v4.example") }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
+		{"No AAAA after a feed's block", func(l *Layer) { feedRow(&l.Set, "v4.example") }, func(b *layered) { b.noAAAA("v4.example") },
 			"v4.example", RR_TYPE_AAAA, "block", "nodata"},
 	} {
 		b := baseline()
@@ -232,7 +232,7 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 	otherSearch := func(l *Layer) {
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.99", List: "safesearch"}}
 	}
-	noAAAA := func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "v4.example") }
+	noAAAA := func(l *Layer) { l.noAAAA("v4.example") }
 	tldAllow := func(b *layered) { b.policy["tldAllow"], b.policy["tldAllowGtld"] = true, listOf("tld", "com") }
 	nothing := func(*layered) {}
 	through := "tracker.example " + real
@@ -256,7 +256,7 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 		{"SafeSearch after a feed's block that did not decide", []func(l *Layer){rows("@@||search.example^"), rows("search.example"), searches}, tldAllow, "", "search.example", RR_TYPE_A, safe},
 		{"SafeSearch after a feed's block that Baseline lifts", []func(l *Layer){rows("search.example"), searches}, func(b *layered) { b.permits("search.example") }, "", "search.example", RR_TYPE_A, safe},
 		{"SafeSearch in two layers", []func(l *Layer){searches, otherSearch}, nothing, "", "search.example", RR_TYPE_A, safe},
-		{"SafeSearch before No AAAA", []func(l *Layer){searches, func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "search.example") }}, nothing, "", "search.example", RR_TYPE_AAAA, "2001:db8::80"},
+		{"SafeSearch before No AAAA", []func(l *Layer){searches, func(l *Layer) { l.noAAAA("search.example") }}, nothing, "", "search.example", RR_TYPE_AAAA, "2001:db8::80"},
 		{"a redirect whose target a later feed lists", []func(l *Layer){searches}, func(b *layered) { feedRow(&b.set, "strict.example") }, "", "redirect.example", RR_TYPE_A, redirect},
 		{"No AAAA after a feed's block, before a setting's", []func(l *Layer){rows("v4.example"), noAAAA}, tldAllow, "", "v4.example", RR_TYPE_AAAA, "block"},
 		{"No AAAA after a feed's block that did not decide", []func(l *Layer){rows("@@||v4.example^"), rows("v4.example"), noAAAA}, tldAllow, "", "v4.example", RR_TYPE_AAAA, "nodata"},

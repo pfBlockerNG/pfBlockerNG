@@ -142,8 +142,7 @@ def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, poli
             "userGroups[]": [group],
             "schedule": "smoke1621",
             "dnsblGroups[]": ["Smoke1621"],
-            "noAaaa": "on",
-            "noAaaaList": ".example.com",
+            "noAaaa": "off",
             "safeSearch": "off",
             "safeSearchDoh": "on",
             "safeSearchDohList[]": ["dns.google"],
@@ -155,12 +154,12 @@ def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, poli
     policy = stored(vm)["policies"][0]
     assert [
         policy[k]
-        for k in ("enabled", "schedule", "dnsblGroups", "noAaaaList", "safeSearch", "tldAllow", "safeSearchDohList")
+        for k in ("enabled", "schedule", "dnsblGroups", "noAaaa", "safeSearch", "tldAllow", "safeSearchDohList")
     ] == [
         True,
         "smoke1621",
         [{"group": "Smoke1621"}],
-        [{"domain": ".example.com"}],
+        "off",
         "off",
         "fallthrough",
         [{"host": "dns.google"}],
@@ -229,7 +228,7 @@ def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, polici
     base = {"name": "Evening", "userGroups[]": [group]}
 
     _post(webui, POLICY, base, "decides nothing")
-    _post(webui, POLICY, base | {"noAaaa": "on"}, "No AAAA", "at least one domain")
+    _post(webui, POLICY, base | {"safeSearchDoh": "on"}, "at least one server")
     page = _post(webui, POLICY, base | {"tldAllow": "on", "tldAllowList": "com\na/b"}, "TLD Allow List, line 2", "a/b")
     assert scrape_form_fields(page)["tldAllowList"] == "com\na/b", "the form keeps what was typed"
     assert _names(vm) == []
@@ -265,7 +264,7 @@ def test_a_refused_save_keeps_the_confirmation(webui: WebUI, policies_vm: helper
 
     _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "safeSearch": "on"})
     policy = stored(vm)["policies"][0]
-    page = _post(webui, f"{POLICY}&id={policy['id']}", {"noAaaaList": "a # b"}, "No AAAA List, line 1")
+    page = _post(webui, f"{POLICY}&id={policy['id']}", {"tldAllowList": "a/b"}, "TLD Allow List, line 1")
     assert scrape_form_fields(page)["loaded"] == policy["id"], "the form stays on its policy"
 
 
@@ -276,7 +275,7 @@ def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     group = stored(vm)["userGroups"][0]["id"]
-    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "noAaaa": "on", "noAaaaList": "example.com"})
+    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "tldAllow": "on", "tldAllowList": "com"})
     policy = stored(vm)["policies"][0]["id"]
     opened = scrape_form_fields(webui.get(f"{POLICY}&id={policy}").text)
     _post(webui, POLICIES, {"id": policy}, submit=("delete", "policies"))
@@ -285,7 +284,7 @@ def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies
     page = _post(webui, POLICY, typed, "removed by another save", "Save again")
     assert _names(vm) == []
     fields = scrape_form_fields(page)
-    assert (fields["loaded"], fields["description"], fields["noAaaaList"]) == ("", "Typed", "example.com")
+    assert (fields["loaded"], fields["description"], fields["tldAllowList"]) == ("", "Typed", "com")
     _post(webui, POLICY, fields)
     again = stored(vm)["policies"]
     assert [(p["name"], p["description"]) for p in again] == [("Evening", "Typed")] and again[0]["id"] != policy
