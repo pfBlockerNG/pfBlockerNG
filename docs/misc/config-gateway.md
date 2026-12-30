@@ -498,7 +498,7 @@ pages. Wired into `.github/workflows/test.yml`, `.githooks/pre-commit` and
 - **Scan set** (issue #3087): every tracked `.php`/`.inc`/`.xml` under `src/usr/local/www`
   and `src/usr/local/pkg` — the same roots `check_noopener.py` took after issue #3075. A
   mirror is declared wherever the contract applies (the dashboard widget, `pfblockerng.inc`,
-  `pfblockerng_geoip.inc`).
+  `pfblockerng_reputation_page.inc`).
 - **Hyphenated keys** (issue #3136): the key group now includes `-`, so the widget's
   `global/widget-*` saves reach the rules; they are classified foreign via
   `FOREIGN_KEY_PREFIXES` (the `rep` arrangement above), not registered.
@@ -740,7 +740,7 @@ registered path set). Each annotation committed in relevant source file.
 | `pfblockerngdnsbl` / `pfblockernglistsv4/v6` (section-level reads) | Groups with their feeds as rows, read by the conversion of issue #6119, and by the installer to tell an existing DNSBL setup |
 | `aliases/alias`, `filter/rule`, `system/*`, `hasync/*`, `interfaces`, `unbound/*` | pfSense core sections |
 | `pfblockernggroupsv4/v6/config/{row}/auto{addrnot,ports,addr,not}_{in,out}` | Dynamic per-row keys (issue #2123: same bare names as the registered `dnsbl/auto*` scalars; `pfblockerng_category_edit.php` writes them at `installedpackages/{$conf_type}/config/{$rowid}/…`, a path no exact-path registry entry can address). Runtime reads stay direct and normalize through `pfb_dnsbl_toggle_enabled()` (#2817). |
-| `pfblockerng{continent}/config/0/auto*` | Dynamic per-continent structure (issue #2123: `pfblockerng_geoip.inc` writes the same bare names per continent). Runtime reads stay direct and normalize through `pfb_dnsbl_toggle_enabled()` (#2817). |
+| `pfblockerng{continent}/config/0/auto*` | Dynamic per-continent structure (issue #2123: `pfblockerng_geoip_page.inc` writes the same bare names per continent). Runtime reads stay direct and normalize through `pfb_dnsbl_toggle_enabled()` (#2817). |
 | `pfblockerngsync/config/0/{varsynconchanges,varsynctimeout}` | Foreign siblings of the registered `sync/syncscope` |
 | `pfblockerngglobal/*` except `alertrefresh` | Foreign siblings of the registered `global/alertrefresh` (display prefs, `pfbextdns`, and the dynamic `feed_*`/`widget-*` keys) |
 

@@ -374,17 +374,6 @@ final class PfbDnsPageWiringTest extends TestCase
 		}
 	}
 
-	/** The generated pages; PageTabsTest has the rows of the others. */
-	public function testEveryGeneratedDnsTopTabOpensGeneral(): void
-	{
-		$templates = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc');
-		preg_match_all("/^\\\$tab_array\[\].*array\(gettext\('DNS'\),.*$/m", $templates, $rows);
-		$this->assertCount(2, $rows[0]);
-		foreach ($rows[0] as $row) {
-			$this->assertStringContainsString('/pfblockerng/pfblockerng_dns_general.php', $row);
-		}
-	}
-
 	public function testNoSourceStillNamesAnOldDohOrDoqSettingKey(): void
 	{
 		// The feature never shipped: the old names are gone from every reader, with no alias and no migration (the DoH port 443 test, issue #3694, is a function)

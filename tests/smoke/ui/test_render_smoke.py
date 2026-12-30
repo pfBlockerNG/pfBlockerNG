@@ -601,8 +601,7 @@ _PFB_JS_PAGES: tuple[str, ...] = (
     "/pfblockerng/pfblockerng_category.php?type=ipv4",
     "/pfblockerng/pfblockerng_ip.php",
     "/pfblockerng/pfblockerng_dnsbl.php",
-    # A generated GeoIP continent page: same include, written out from the nowdoc
-    # template in pfblockerng_geoip.inc rather than shipped as a page of its own.
+    # A generated GeoIP continent page: same include, from pfblockerng_geoip_page.inc.
     "/pfblockerng/pfblockerng_Europe.php",
 )
 
@@ -4711,7 +4710,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     """
     covered_paths = {p.path.split("?", 1)[0] for p in PAGE_TABLE}
     # 15 distinct main .php files are render-smoked here (pfblockerng.php is never
-    # served directly -- it is the CLI dispatcher; pfblockerng_geoip.inc is the template for
+    # served directly -- it is the CLI dispatcher; pfblockerng_geoip.inc writes
     # the GeoIP pages
     # below), plus the widget = 16 distinct paths.
     expected_main = {

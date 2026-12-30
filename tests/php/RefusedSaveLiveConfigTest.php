@@ -395,7 +395,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	 */
 	public static function settingsPages(): array
 	{
-		$geoip = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc';
+		$pkg = 'src/usr/local/pkg/pfblockerng';
 		$countries = ['ZA' => 'South Africa', 'EG' => 'Egypt'];
 		$geoip_vars = ['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'continent_en' => 'Africa', 'options_countries4' => $countries,
 			'options_countries6' => $countries, 'options_action' => ['Disabled' => '', 'Deny_Both' => ''], 'options_aliaslog' => ['enabled' => '', 'disabled' => '']]
@@ -411,8 +411,8 @@ final class RefusedSaveLiveConfigTest extends TestCase
 			'SafeSearch' => [self::WWW . '/pfblockerng_safesearch.php', '$pconfig = array();', [],
 				['safesearch_enable' => 'Enable', 'safesearch_youtube' => 'Strict'], ['safesearch_enable' => 'Enable', 'safesearch_youtube' => 'Strict']],
 			'IP' => [self::WWW . '/pfblockerng_ip.php', '$pconfig = array();', [], $ip, $ip + ['outbound_interface' => []]],
-			'GeoIP continent' => [$geoip, "\$pconfig = array();\n\$pconfig['countries4']", $geoip_vars, $continent, $continent],
-			'Reputation' => [$geoip, '$options_et_categories', $reputation_vars, $reputation, $reputation],
+			'GeoIP continent' => ["{$pkg}/pfblockerng_geoip_page.inc", '$pconfig = $input_errors = array();', $geoip_vars, $continent, $continent],
+			'Reputation' => ["{$pkg}/pfblockerng_reputation_page.inc", '$options_et_categories', $reputation_vars, $reputation, $reputation],
 			'Update Hooks' => [self::WWW . '/pfblockerng_hooks.php', "\$options_when = [", [],
 				['hook_enabled-3' => 'on', 'hook_when-3' => 'post', 'hook_timeout-3' => '45', 'hook_description-3' => 'posted'], []],
 		];
@@ -501,7 +501,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	public function testTheReputationPageDefinesItsErrorsOnAPlainLoad(): void
 	{
 		$_POST = [];
-		$region = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', '$options_et_categories', '$pgtitle = array(');
+		$region = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_reputation_page.inc', '$options_et_categories', '$pgtitle = array(');
 
 		$this->assertSame([], pfb_test_page_eval($region, [])['input_errors'] ?? NULL);
 	}

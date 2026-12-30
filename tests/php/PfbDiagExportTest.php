@@ -520,7 +520,9 @@ final class PfbDiagExportTest extends TestCase
 	public static function pages(): array
 	{
 		$www = 'src/usr/local/www/pfblockerng/pfblockerng_';
-		return ['GeoIP and Reputation' => ['src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', "~config'\\]\\['(\\w+)'\\]~", 30, ['config']],
+		$pkg = 'src/usr/local/pkg/pfblockerng/pfblockerng_';
+		return ['GeoIP' => ["{$pkg}geoip_page.inc", "~config'\\]\\['(\\w+)'\\]~", 18, ['config']],
+			'Reputation' => ["{$pkg}reputation_page.inc", "~config'\\]\\['(\\w+)'\\]~", 12, ['config']],
 			'Reports' => ["{$www}alerts.php", "~aglobal'\\]\\['(\\w+)'\\]~", 20, []],
 			'Reports, colours' => ["{$www}alerts.php", "~\\\$pfb\\['(uni(?:block|match|permit|dnsbl|reply|upstream)2?)'\\]~", 10, []],
 			'widget' => ['src/usr/local/www/widgets/widgets/pfblockerng.widget.php', "~wglobal'\\]\\['([\\w-]+)'\\]~", 8, ['widget-']]];

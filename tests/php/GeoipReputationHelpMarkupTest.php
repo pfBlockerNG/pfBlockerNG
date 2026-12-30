@@ -5,7 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * Reputation (and sibling List-Action) help in pfblockerng_geoip.inc once used a bare
+ * Reputation (and sibling List-Action) help in pfblockerng_reputation_page.inc once used a bare
  * `<ul>` as a plain indentation wrapper — no `<li>` child — which is malformed list
  * markup, and gave its long path/URL examples no wrapping affordance (issue #2897: the
  * exempt-list path overflowed a 414px viewport). Every `<ul>` carries `<li>` content,
@@ -24,9 +24,9 @@ final class GeoipReputationHelpMarkupTest extends TestCase
 
 	private static function source(): string
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc');
+		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_reputation_page.inc');
 		if ($source === FALSE) {
-			throw new RuntimeException('failed to read pfblockerng_geoip.inc');
+			throw new RuntimeException('failed to read pfblockerng_reputation_page.inc');
 		}
 		return $source;
 	}
@@ -37,7 +37,7 @@ final class GeoipReputationHelpMarkupTest extends TestCase
 		self::assertGreaterThan(
 			0,
 			preg_match_all('/<ul\b([^>]*)>(.*?)<\/ul>/s', $source, $m, PREG_SET_ORDER),
-			'pfblockerng_geoip.inc must still contain <ul> lists to validate'
+			'pfblockerng_reputation_page.inc must still contain <ul> lists to validate'
 		);
 		$spans = [];
 		foreach ($m as $ul) {

@@ -31,6 +31,8 @@
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_feed_pages.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_feeds.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc</file>
+            <file>src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc</file>
+            <file>src/usr/local/pkg/pfblockerng/pfblockerng_reputation_page.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_hook_edit.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_list_script_edit.inc</file>
             <file>src/usr/local/pkg/pfblockerng/pfblockerng_policies.inc</file>

@@ -43,7 +43,7 @@ final class ThemeSafetyUiTest extends TestCase
 		'src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc' => [
 			'background-color: #424242',
 		],
-		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc' => [
+		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc' => [
 			'background-color: #d6d6d6',
 		],
 	];

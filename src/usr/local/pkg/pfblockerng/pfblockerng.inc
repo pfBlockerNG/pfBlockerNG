@@ -883,7 +883,7 @@ function pfb_widget_post_guard(array $post, array $server, string $field): bool 
 
 function pfb_geoip_doc_link(): string {
 	return '<a target="_blank" rel="noopener noreferrer" href="https://dev.maxmind.com/geoip/whats-new-in-geoip2/">'
-		. '<span class="text-danger"><strong>What\'s new in GeoIP2</strong></span></a>';
+		. '<span class="text-danger"><strong>' . pfb_text_html('geoip.whats_new') . '</strong></span></a>';
 }
 
 // Folders
@@ -3039,13 +3039,9 @@ function pfb_maxmind_credential_notice(string $maxmind_key, string $maxmind_acco
 		return '';
 	}
 	if ($key_missing && $account_missing) {
-		$need = 'an Account ID and License Key';
-	} elseif ($account_missing) {
-		$need = 'an Account ID';
-	} else {
-		$need = 'a License Key';
+		return pfb_text('geoip.credentials.maxmind');
 	}
-	return "MaxMind now requires {$need}! Review the IP tab for more information.";
+	return $account_missing ? pfb_text('geoip.credentials.maxmind.account_id') : pfb_text('geoip.credentials.maxmind.license_key');
 }
 
 /** The sources of country and ASN data that ask for a token (issue #291), by the value of the two settings that choose one: the name, and the setting that holds the token. */
@@ -3062,7 +3058,7 @@ function pfb_country_credential_notice(?array $ip = NULL): string {
 	if ($source === NULL) {
 		return pfb_maxmind_credential_notice((string) ($ip['maxmind_key'] ?? ''), (string) ($ip['maxmind_account'] ?? ''));
 	}
-	return empty($ip[$source[1]]) ? "{$source[0]} requires a token! Review the IP tab for more information." : '';
+	return empty($ip[$source[1]]) ? pfb_text('geoip.credentials.token', ['source' => $source[0]]) : '';
 }
 
 /** The credits that the licenses of the country data ask for, as HTML: of every source, as lists of the former one stay in use after a change. */
@@ -11241,7 +11237,7 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 
 /**
  * Print the top row of tabs, with the tab $active selected: its key below, or `software`. $wizard adds the Wizard tab for a user who may
- * open it. The generated GeoIP and Reputation pages have rows of their own (pfblockerng_geoip.inc).
+ * open it.
  */
 function pfb_display_top_tabs(string $active, bool $wizard = FALSE): void {
 	$tab_array = [

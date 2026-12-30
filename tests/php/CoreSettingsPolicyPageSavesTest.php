@@ -13,14 +13,15 @@ use PHPUnit\Framework\TestCase;
  * through its settings adapter, so every page save of them tells Core (SettingsChanged, forced: no GetSettings first, no
  * parameters) after a successful write_config() only, and Core's revision moves at once. A failed write tells Core nothing; a Core
  * that does not answer never undoes the save and leaves the failure for DNS General to show. The writers: the IP page, the
- * generated GeoIP continent pages and Reputation page (their templates in pfblockerng_geoip.inc), the SafeSearch page and the
+ * GeoIP continent pages and Reputation page, the SafeSearch page and the
  * Hooks page. Each case runs the page's own statements, from its last in-memory write through the notice, over the doubles, against
  * a Core stand-in (support/CoreSettingsStandIn.php) that records every request it gets.
  */
 final class CoreSettingsPolicyPageSavesTest extends TestCase
 {
 	private const IP = 'src/usr/local/www/pfblockerng/pfblockerng_ip.php';
-	private const GEOIP = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc';
+	private const GEOIP = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc';
+	private const REPUTATION = 'src/usr/local/pkg/pfblockerng/pfblockerng_reputation_page.inc';
 	private const SAFESEARCH = 'src/usr/local/www/pfblockerng/pfblockerng_safesearch.php';
 	private const HOOKS = 'src/usr/local/www/pfblockerng/pfblockerng_hooks.php';
 	private const ROW = ['script' => 'hook_pre_a.sh', 'when' => 'pre', 'enabled' => 'on', 'description' => '', 'timeout' => ''];
@@ -102,7 +103,7 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 				'config_set_path("installedpackages/{$conf_type}/config/0", $pfb[\'geoipconfig\']);',
 				['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'continent_en' => 'Africa', 'pfb.geoipconfig' => ['action' => 'Deny_Both', 'countries4' => 'ZA']],
 				'[pfBlockerNG] save GeoIP [ Africa ] settings'],
-			'the Reputation page saves' => [self::GEOIP,
+			'the Reputation page saves' => [self::REPUTATION,
 				"PfbConfig::writeSection('installedpackages/pfblockerngreputation/config/0', \$pfb['repconfig']);",
 				['pfb.repconfig' => ['enable_rep' => 'on', 'p24_max_var' => '5']], '[pfBlockerNG] save Reputation settings'],
 			'the SafeSearch page saves' => [self::SAFESEARCH,

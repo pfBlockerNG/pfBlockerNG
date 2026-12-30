@@ -359,12 +359,13 @@ def test_widget_sentinel_after_a_gateway_read_is_not_a_page_default() -> None:
 # Issue #3087 -- the scan set reaches every tree the contract applies to
 # --------------------------------------------------------------------------- #
 
-# The two files the review leg on PR #3084 named, plus the pkg source that turned out
-# to carry the residue: each declares a PfbConfig::readSection() mirror, and none of
+# The files the review leg on PR #3084 named (the GeoIP pages are two files now), plus the pkg source
+# that turned out to carry the residue: each declares a PfbConfig::readSection() mirror, and none of
 # them sat under the old `src/usr/local/www/pfblockerng` root.
 OUTSIDE_THE_OLD_ROOT = (
     "src/usr/local/www/widgets/widgets/pfblockerng.widget.php",
-    "src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc",
+    "src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc",
+    "src/usr/local/pkg/pfblockerng/pfblockerng_reputation_page.inc",
     "src/usr/local/pkg/pfblockerng/pfblockerng.inc",
 )
 

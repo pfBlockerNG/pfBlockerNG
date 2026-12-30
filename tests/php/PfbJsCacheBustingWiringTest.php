@@ -13,7 +13,7 @@ final class PfbJsCacheBustingWiringTest extends TestCase
 		'pfblockerng_category_edit.php' => 'pfb_category_edit_js_asset_render',
 		'pfblockerng_dnsbl.php' => 'pfb_dnsbl_js_asset_render',
 		'pfblockerng_ip.php' => 'pfb_ip_js_asset_render',
-		'pfblockerng_geoip.inc' => 'pfb_geoip_js_asset_render',
+		'pfblockerng_geoip_page.inc' => 'pfb_geoip_js_asset_render',
 	];
 
 	private function renderScript(string $name): string

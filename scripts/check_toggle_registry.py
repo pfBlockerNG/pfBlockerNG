@@ -51,7 +51,7 @@ them -- while a hyphenated key ANYWHERE ELSE still fires normally.
 One matcher ceiling remains, not load-bearing on today's tree but real: comments are
 skipped by LEADING token only, so a read quoted after code on the same line, or inside
 a `/* */` block whose line lacks a `*`, is a false positive. A heredoc body is matched
-as code, which is correct for the generated-page nowdocs in `pfblockerng_geoip.inc`
+as code, which is correct for the page templates in `pfblockerng_geoip.inc`
 and wrong only for a heredoc carrying prose.
 
 `--self-test` is the red canary the testing policy requires for a newly wired blocking

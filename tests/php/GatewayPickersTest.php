@@ -16,7 +16,7 @@ final class GatewayPickersTest extends TestCase
 	private const NAMES = ['default', 'WAN_DHCP', '1e1', '10e0'];
 	/** Not configured, and the same number as 1e1 and 10e0. */
 	private const GONE = '010e0';
-	private const GEOIP = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc';
+	private const GEOIP = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc';
 	/** The pages, and what follows the loop that checks the posted select fields. */
 	private const PAGES = [
 		'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php' => '// Validate Select field (array) options',

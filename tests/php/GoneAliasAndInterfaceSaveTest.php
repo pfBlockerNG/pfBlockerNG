@@ -15,7 +15,7 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 	/** The pages, and what follows the loop that checks the posted select fields. */
 	private const PAGES = [
 		'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php' => '// Validate Select field (array) options',
-		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc' => '// Validate Select field (array) options',
+		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc' => '// Validate Select field (array) options',
 	];
 	private const FIELDS = ['aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out'];
 
@@ -105,13 +105,13 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 
 	public function testOnlyThePrefixMakesAPfbAlias(): void
 	{
-		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', ['aliasports_in' => 'my_pfB_Ports']));
+		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc', ['aliasports_in' => 'my_pfB_Ports']));
 	}
 
 	/** A crafted array is not a text for the form that shows it again. The DNSBL page makes each alias a text first. */
 	public function testAnArrayIsNoAliasOnAGeoipPage(): void
 	{
-		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', ['aliasaddr_in' => ['Nets']]));
+		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc', ['aliasaddr_in' => ['Nets']]));
 		$this->assertSame('', $_POST['aliasaddr_in']);
 	}
 }

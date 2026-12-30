@@ -9,10 +9,11 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
- * Issue #3593: navigation-only upgrade of GeoIP pages generated before the DNS cutover.
+ * Issue #3593: navigation-only upgrade of the GeoIP pages that a version before issue #6364 wrote, with rows of tabs of their own. The
+ * pages that this version writes take their rows from the package.
  *
- * Pages come from the former package generator (tests/php/support/GeoipCountriesOracle.php). The pre-cutover pair is literal input data and every
- * expectation is a literal byte string or the generator's own current output, never source text.
+ * The pages are the options and the rows of the last such version (tests/php/fixtures/geoip_pages). The pre-cutover pair is literal input
+ * data and every expectation is a literal byte string, never source text.
  */
 final class GeoipNavigationUpgradeTest extends TestCase
 {
@@ -25,7 +26,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		. "\$tab_array[]\t= array(gettext('pfB-DNS'),\tFALSE,\t'/pfblockerng/pfblockerng_dns.php');";
 	private const REPUTATION_OLD = "\$tab_array[]\t= array(gettext('DNSBL'),\tFALSE,\t'/pfblockerng/pfblockerng_dnsbl.php');\n"
 		. "\$tab_array[]\t= array(gettext('pfB-DNS'),\tFALSE,\t'/pfblockerng/pfblockerng_dns.php');";
-	// The single row the current generator emits; the migrated pair must become exactly this row.
+	// The single row of the last such version; the migrated pair must become exactly this row.
 	private const CONTINENT_NEW = "\$tab_array[]\t= array(gettext('DNS'),\t\t\tFALSE,\t'/pfblockerng/pfblockerng_dns_general.php');";
 	private const REPUTATION_NEW = "\$tab_array[]\t= array(gettext('DNS'),\t\tFALSE,\t'/pfblockerng/pfblockerng_dns_general.php');";
 	// Rows used only to build malformed fixtures.
@@ -34,7 +35,6 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	private const IP_ROW = "\$tab_array[]\t= array(gettext('IP'),\t\t\tTRUE,\t'/pfblockerng/pfblockerng_ip.php');";
 
 	private string $tmp;
-	private string $ccdir;
 	private string $output;
 	private mixed $originalPfb;
 	private bool $hadPfb = FALSE;
@@ -45,13 +45,9 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		$this->originalPfb = $GLOBALS['pfb'] ?? NULL;
 
 		$this->tmp = sys_get_temp_dir() . '/pfb_geoip_nav_' . getmypid() . '_' . bin2hex(random_bytes(8));
-		$this->ccdir = "{$this->tmp}/cc";
 		$this->output = "{$this->tmp}/www";
-		$this->assertTrue(mkdir($this->ccdir, 0777, TRUE), "navigation upgrade cc directory creation failed: {$this->ccdir}");
 		$this->assertTrue(mkdir($this->output, 0777, TRUE), "navigation upgrade www directory creation failed: {$this->output}");
 
-		$GLOBALS['pfb']['ccdir'] = $this->ccdir;
-		$GLOBALS['pfb']['ccdir_tmp'] = "{$this->tmp}/cc-tmp";
 		$GLOBALS['pfb']['log'] = "{$this->tmp}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->tmp}/error.log";
 		$GLOBALS['pfb']['extraslog'] = "{$this->tmp}/extras.log";
@@ -71,7 +67,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testMigratesEveryKnownPageFromThePreCutoverPairAndLeavesTheRestByteForByte(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$before = [];
 		foreach ($this->pages() as $page) {
@@ -92,20 +88,15 @@ final class GeoipNavigationUpgradeTest extends TestCase
 			'populated continent options must survive the migration');
 		$this->assertDoesNotMatchRegularExpression('/\$options_ccexclude\s*=\s*array\(\);/',
 			$this->read("{$this->output}/pfblockerng_reputation.php"), 'populated Reputation options must survive the migration');
-
-		$fresh = "{$this->tmp}/fresh";
-		$this->assertTrue(mkdir($fresh, 0777, TRUE));
-		$this->assertTrue(pfblockerng_get_countries($fresh), 'the generator must rebuild the same fixture');
 		foreach ($this->pages() as $page) {
-			$this->assertSame($this->read("{$fresh}/" . basename($page)), $this->read($page),
-				basename($page) . ': a migrated page must equal the current generator output');
+			$this->assertSame(self::fixture($page), $this->read($page), basename($page) . ': a migrated page must equal the page of the last version with rows');
 		}
 		$this->assertSame($names, $this->listing($this->output), 'migration must not add or remove files');
 	}
 
 	public function testExistingConsolidatedDnsTopTabsMoveToGeneral(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		foreach ($this->pages() as $page) {
 			$current = $this->read($page);
 			$old = str_replace('pfblockerng_dns_general.php', 'pfblockerng_dns.php', $this->currentRow($page));
@@ -122,14 +113,14 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	#[TestWith(['true'])] // Stable 3.3.x
 	public function testTheReputationPageOnDiskGetsTheCrowdsecSubtab(string $selected): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$page = "{$this->output}/pfblockerng_reputation.php";
 		$current = $this->read($page);
 		$row = "\$tab_array[]\t= array(gettext('CrowdSec'),\tFALSE,\t'/pfblockerng/pfblockerng_crowdsec.php');\n";
-		$this->assertSame(1, substr_count($current, $row), 'the generator writes the subtab');
+		$this->assertSame(1, substr_count($current, $row), 'the page has the subtab');
 		$reputation = "\$tab_array[]\t= array(gettext('Reputation'),  %s,\t'/pfblockerng/pfblockerng_reputation.php');\n";
 		$expected = str_replace(sprintf($reputation, 'TRUE'), sprintf($reputation, $selected), $current, $matches);
-		$this->assertSame(1, $matches, 'the generator writes the Reputation row');
+		$this->assertSame(1, $matches, 'the page has the Reputation row');
 		$this->assertNotFalse(file_put_contents($page, str_replace($row, '', $expected)));
 
 		$this->assertTrue($this->refresh($this->output));
@@ -144,12 +135,12 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	#[TestWith(['false'])] // Stable 3.3.x
 	public function testTheReputationPageOnDiskGetsTheGeneralSubtab(string $unselected): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$page = "{$this->output}/pfblockerng_reputation.php";
 		$row = "\$tab_array[]\t= array(gettext('General'),\tFALSE,\t'/pfblockerng/pfblockerng_ip.php');\n";
 		$ipv4 = "\$tab_array[]\t= array(gettext('IPv4'),\t%s,\t'/pfblockerng/pfblockerng_category.php?type=ipv4');\n";
 		$expected = str_replace($row . sprintf($ipv4, 'FALSE'), $row . sprintf($ipv4, $unselected), $this->read($page), $matches);
-		$this->assertSame(1, $matches, 'the generator writes General before IPv4');
+		$this->assertSame(1, $matches, 'the page has General before IPv4');
 		$this->assertNotFalse(file_put_contents($page, str_replace($row, '', $expected)));
 
 		$this->assertTrue($this->refresh($this->output));
@@ -164,12 +155,12 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	#[TestWith(['false'])] // Stable 3.3.x
 	public function testAPageOnDiskGetsTheDiagnosticsTab(string $unselected): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$expected = [];
 		foreach ($this->pages() as $page) {
 			$expected[$page] = preg_replace("/('(?:Logs|Sync)'\\),\\t+)FALSE/", "\${1}{$unselected}", $this->read($page));
 			$old = preg_replace('/^.*pfblockerng_diagnostics\.php.*\n/m', '', $expected[$page], -1, $matches);
-			$this->assertSame(1, $matches, 'the generator writes the tab');
+			$this->assertSame(1, $matches, 'the page has the tab');
 			$this->assertNotFalse(file_put_contents($page, $old));
 		}
 		foreach (['the first run adds the tab', 'a second run adds no second tab'] as $run) {
@@ -182,7 +173,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testAtomicPublicationKeepsExistingReadersOnTheCompleteOriginalPage(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$page = "{$this->output}/pfblockerng_reputation.php";
 		$before = $this->read($page);
@@ -202,7 +193,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testMigratedPagesKeepTheirOriginalOwnerGroupAndMode(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$euid = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
 		$egid = function_exists('posix_getegid') ? posix_getegid() : getmygid();
@@ -226,7 +217,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testCurrentNavigationNavlessAndMissingPagesAreNeverRewritten(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$navless = "{$this->output}/pfblockerng_Oceania.php";
 		$this->assertNotFalse(file_put_contents($navless, "<?php\n// navigation rows absent\n"));
 		$missing = "{$this->output}/pfblockerng_Asia.php";
@@ -246,7 +237,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testASecondRunOverMigratedPagesRewritesNothing(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$this->assertTrue($this->refresh($this->output));
 		$pages = $this->pages();
@@ -259,7 +250,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testUnlistedNeighbouringPhpPagesAreNeverTouched(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$neighbours = [
 			"{$this->output}/pfblockerng_dnsbl.php" => self::CONTINENT_OLD,
@@ -293,7 +284,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	#[DataProvider('singleRowLayouts')]
 	public function testSupportedSingleDnsblRowsKeepUpdateAndEveryOtherByte(string $slug, bool $lowercase): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$page = "{$this->output}/pfblockerng_{$slug}.php";
 		$current = $this->read($page);
 		$old = explode("\n", $this->oldPair($page))[0];
@@ -305,7 +296,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 			$oldUpdate = str_replace('FALSE', 'false', $update);
 		}
 		$before = str_replace($this->currentRow($page) . "\n" . $update, $old . "\n" . $oldUpdate, $current, $matches);
-		$this->assertSame(1, $matches, 'the fixture must replace the one generated DNS/Update row pair');
+		$this->assertSame(1, $matches, 'the fixture must replace the one DNS/Update row pair');
 		$this->assertNotFalse(file_put_contents($page, $before));
 
 		$this->assertTrue($this->refresh($this->output));
@@ -330,7 +321,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	#[DataProvider('nonNavigationPairs')]
 	public function testLegacyTextOutsideCompleteNavigationRowsIsNeverRewritten(string $slug, string $kind): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$page = "{$this->output}/pfblockerng_{$slug}.php";
 		$current = $this->read($page);
 		$old = $this->oldPair($page);
@@ -373,7 +364,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testReadOnlyStagingFailureReturnsFalseKeepsOriginalBytesAndLeavesNoTempFiles(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$pages = $this->pages();
 		$before = $this->snapshots($pages);
@@ -394,7 +385,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testASymlinkedGeneratedPageIsNeverFollowedOrReplaced(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$africa = "{$this->output}/pfblockerng_Africa.php";
 		$outside = "{$this->tmp}/outside/pfblockerng_Africa.php";
@@ -423,7 +414,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testInstallerDispatchReportsDoneAfterAMigration(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$code = $this->installerDispatchCode();
 
@@ -438,7 +429,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 	public function testInstallerDispatchReportsFailedWhenAPublicationIsRefused(): void
 	{
-		$this->generateCurrentPages();
+		$this->writePages();
 		$this->downgradeToPreCutoverNavigation();
 		$pages = $this->pages();
 		$before = $this->snapshots($pages);
@@ -503,39 +494,17 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		);
 	}
 
-	/** Production generator output: current navigation rows and populated continent/Reputation options. */
-	private function generateCurrentPages(): void
+	/** Each page as the last version with rows of its own wrote it. */
+	private function writePages(): void
 	{
-		$continents = ['Africa', 'Antarctica', 'Asia', 'Europe', 'North America', 'Oceania', 'South America', 'Proxy and Satellite', 'Top Spammers'];
-		foreach ($continents as $continent) {
-			$slug = str_replace(' ', '_', $continent);
-			foreach (['4', '6'] as $type) {
-				$countries = $continent === 'Africa' && $type === '4'
-					? [['Alpha', 'AA', ['1.1.1.1', '1.1.1.2']], ['Beta', 'BB', ['2.2.2.2']]]
-					: [];
-				$this->writeContinent($continent, $slug, $type, $countries);
-			}
+		foreach ($this->pages() as $page) {
+			$this->assertNotFalse(file_put_contents($page, self::fixture($page)));
 		}
-		foreach (['AA', 'BB'] as $iso) {
-			foreach (['4', '6'] as $type) {
-				touch("{$this->ccdir}/{$iso}_v{$type}.txt");
-			}
-		}
-		$this->assertTrue(pfblockerng_get_countries($this->output), 'the generator must build the fixture pages');
 	}
 
-	/** @param list<array{0: string, 1: string, 2: list<string>}> $countries */
-	private function writeContinent(string $continent, string $slug, string $type, array $countries): void
+	private static function fixture(string $page): string
 	{
-		$filename = $continent === 'Top Spammers' ? "{$slug}_v{$type}.info" : "{$slug}_v{$type}.txt";
-		$lines = ["# Continent IPv{$type}: {$continent}", "# Continent en: {$slug}"];
-		foreach ($countries as [$country, $iso, $addresses]) {
-			$lines[] = "# Country: {$country}";
-			$lines[] = "# ISO Code: {$iso}";
-			$lines[] = $addresses === [] ? '# Total Networks: NA' : '# Total Networks: ' . count($addresses);
-			array_push($lines, ...$addresses);
-		}
-		$this->assertNotFalse(file_put_contents("{$this->ccdir}/{$filename}", implode("\n", $lines) . "\n"));
+		return (string) file_get_contents(__DIR__ . '/fixtures/geoip_pages/' . (self::isReputation($page) ? 'reputation' : 'continent') . '.txt');
 	}
 
 	/** Turns each generated page's current DNS row into the literal pre-cutover pair. */
@@ -557,19 +526,19 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		return $pages;
 	}
 
-	private function isReputation(string $page): bool
+	private static function isReputation(string $page): bool
 	{
 		return str_ends_with($page, '/pfblockerng_reputation.php');
 	}
 
 	private function oldPair(string $page): string
 	{
-		return $this->isReputation($page) ? self::REPUTATION_OLD : self::CONTINENT_OLD;
+		return self::isReputation($page) ? self::REPUTATION_OLD : self::CONTINENT_OLD;
 	}
 
 	private function currentRow(string $page): string
 	{
-		return $this->isReputation($page) ? self::REPUTATION_NEW : self::CONTINENT_NEW;
+		return self::isReputation($page) ? self::REPUTATION_NEW : self::CONTINENT_NEW;
 	}
 
 	private function read(string $path): string
