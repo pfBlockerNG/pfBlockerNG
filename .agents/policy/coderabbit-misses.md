@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `117f60f5b`  scripts: keep a full clone full when resolve-legs fetches the base branch  (#6457) — quota refused; Leveret triaged, Codex clean on 1bcabcb2a
 - `21efcfc1c`  www: read the texts of the group lists, Group Policies and DNSBL pages from en.json  (#6456) — quota refused twice; Leveret triaged, Codex clean
 - `79207393c`  tests: Core's crashes and a damaged DNSBL in Standalone mode  (#6453) — not requested (owner); Leveret triaged, Codex clean on 5c96b5aee
 - `555bb2289`  www: choose the DNSBL groups of Baseline like those of a policy  (#6438) — quota refused; Leveret triaged, Codex clean
