@@ -1308,6 +1308,7 @@
 	"feed.frequency.section": "Atualizações",
 	"feed.frequency.section.typed": "Consultas de nomes de domínio",
 	"feed.frequency.week": "Semanalmente",
+	"feed.groups.help.action": "Em cada grupo, o feed recebe a ação que todos os itens do grupo têm em comum. Se o grupo estiver vazio ou os itens tiverem ações diferentes, o feed recebe **Negar**. O mesmo vale se todos os itens usarem **Sem AAAA** e o feed for incompatível com essa ação.",
 	"feed.groups.help.new": "Os grupos que recebem este feed. Você também pode adicioná-lo depois, no editor de um grupo.",
 	"feed.groups.help.variant": "Os grupos que, a partir de agora, usam a sua versão no lugar do feed predefinido. Os outros mantêm o predefinido.",
 	"feed.groups.label": "Usado pelos grupos",
