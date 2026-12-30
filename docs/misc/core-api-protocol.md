@@ -148,7 +148,8 @@ It asks no Outpost for the platform document.
   Without the flag it is `dns_platform.json` in the state directory. A platform replaces the file by a rename, so that Core never
   reads half of it, and then sends `PlatformChanged`.
 - **A missing platform document** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
-  good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
+  good document, keeps the last good one after that, and reads again every 30 seconds. Core logs the reason once, and again when it
+  changes or comes back after a good read (issue #6559). A platform that has nothing to say writes
   `{"version": 1}`.
 - **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners.
 - **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
@@ -1905,7 +1906,7 @@ writes the store, and it is written at once.
 ### PlatformChanged
 
 Privileged; not mutating. Issue #4448: the platform document changed. Core asks its driver for it again (the `platform` request on the
-Outpost's job link) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
+Outpost's job link; without `--jobs-fd` Core reads the document's file itself, and the platform sends this call) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
 not wait for the apply. The Outpost sends it once a changed document is in place. After each quarter-hour maintenance run Core
 wakes pfB-DNS to read the platform again itself (issue #4599), while it hosts pfB-DNS. For this call and for `SettingsChanged`, the Outpost reads the platform's facts again before it forwards the call (at most
 4 s), so that Core reads a document that holds what PHP just changed.
