@@ -7136,6 +7136,13 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return pfb_core_settings_refusal('invalid_argument', "a Blacklist provider's title and feed are the package's", $fixed);
 	}
 	$current = pfb_core_dns_settings();
+	$open = [];
+	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
+		$open = [...$open, ...pfb_core_shared_feeds_permit_faults($projection, $request['settings'][$projection], $interfaces, $request['renamed'][$projection]['name'] ?? [])];
+	}
+	if ($open !== []) {
+		return pfb_core_settings_refusal('invalid_argument', 'an inbound permit the pages would refuse', $open);
+	}
 	$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 	$sections = [];
 	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {

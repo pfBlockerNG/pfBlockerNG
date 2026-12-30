@@ -3691,9 +3691,8 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 	}
 	// The rule takes an alias only while its box is on
 	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
-	// Issue #6547: pfSense writes a port only for these protocols, as a list or by key. No protocol is said above.
-	$ports = get_ipprotocols('portsonly');
-	$ported = $open !== [] || in_array($group['autoproto_in'], $ports, TRUE) || isset($ports[$group['autoproto_in']]);
+	// Issue #6547: pfSense writes a port only for the protocols that are keys of this list. No protocol is said above.
+	$ported = $open !== [] || array_key_exists($group['autoproto_in'], get_ipprotocols('portsonly'));
 	if (!($used('ports') && $ported) && !$used('addr')) {
 		$open[] = pfb_text('group.error.permit_target');
 	}

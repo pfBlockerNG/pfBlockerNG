@@ -277,6 +277,34 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'an open inbound permit');
 	}
 
+	/** A continent that already holds an open permit keeps it when Core changes another of its fields, and an IP group does too. */
+	public function testAStoredOpenPermitStaysWhenCoreChangesAnotherField(): void
+	{
+		config_set_path(self::OCEANIA, ['action' => 'Permit_Both', 'countries4' => 'AU']);
+		$this->configXmlOnDisk();
+		$before = $GLOBALS['config'];
+		$revision = $this->read()['revision'];
+
+		$reply = $this->writeGroup('pfB_Oceania', static fn(array $group): array => ['countriesV4' => [['code' => 'AU'], ['code' => 'NZ']]] + $group);
+
+		$this->assertWrittenOnly([self::OCEANIA . '/countries4' => ['AU', 'AU,NZ']], $before, $reply, $revision);
+	}
+
+	public function testAChangeOfAnIpGroupToAnOpenInboundPermitIsRefusedNamingTheActionAndWritesNothing(): void
+	{
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Both');
+		$this->configXmlOnDisk();
+		$before = $GLOBALS['config'];
+		$settings = $this->read()['settings'];
+		$settings['feeds/ipv4']['groups'][0] = ['action' => 'Permit_Inbound', 'listClass' => 'permit'] + $settings['feeds/ipv4']['groups'][0];
+
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $this->read()['revision'], 'settings' => $settings]);
+
+		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
+		$this->assertContains('feeds/ipv4.groups[0].action', array_column($reply['error']['fieldErrors'] ?? [], 'field'), json_encode($reply));
+		$this->assertNothingWritten($before, 'an open inbound permit of an IP group');
+	}
+
 	public function testAListClassOffItsTokensOnAnIpGroupIsRefusedNamingItAndWritesNothing(): void
 	{
 		$before = $GLOBALS['config'];

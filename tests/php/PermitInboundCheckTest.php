@@ -27,6 +27,7 @@ final class PermitInboundCheckTest extends TestCase
 		return [
 			'TCP with a port alias' => ['tcp', $port, FALSE],
 			'TCP/UDP with a port alias' => ['tcp/udp', $port, FALSE],
+			'SCTP with a port alias' => ['sctp', $port, FALSE],
 			'ICMP with a port alias: pfSense writes no port for it' => ['icmp', $port, TRUE],
 			'ICMP with a destination alias' => ['icmp', $host, FALSE],
 			'ICMP with both' => ['icmp', $port + $host, FALSE],
