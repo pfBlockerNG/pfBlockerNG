@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `179aacc8d`  core, www: No AAAA as an action of a Custom Source  (#6562) — skipped, 124 files over its limit of 100; Leveret triaged, Codex clean on bd762fbc5
+- `e792c9c8b`  www: whole sentences for why a Group Policy does not apply  (#6565) — quota notice; Leveret triaged, Codex clean on dfdd17a77
 - `ee29b0879`  core: bound each database download pass by its timeout  (#6585) — not requested (owner); Leveret triaged, Codex clean on 1c416318e
 - `241ffd69a`  pfb-dns: names that mean nothing outside stay here  (#6574) — not requested (owner); Leveret triaged, Codex clean on fe87b1677
 - `617505abd`  sync: Update skips an unwritten received policy  (#6587) — not requested (owner); Leveret triaged, Codex clean on 9ecee450f
