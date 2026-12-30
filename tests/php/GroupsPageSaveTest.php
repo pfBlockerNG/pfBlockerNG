@@ -256,6 +256,8 @@ final class GroupsPageSaveTest extends TestCase
 			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$protocol]],
 			'an IPv4 group with a port and no protocol' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => '', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$protocol]],
 			'an IPv4 group with a port alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasports_in' => 'Ports']], 'Bravo', [$target]],
+			'an IPv4 group with a destination alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasaddr_in' => 'Hosts']], 'Bravo', [$target]],
+			'an IPv4 group with both boxes on and no alias' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'autoaddr_in' => 'on']], 'Bravo', [$target]],
 			'an IPv4 group with a protocol alone' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp']], 'Bravo', [$target]],
 			'a continent' => ['geoip', ['africa' => ['action' => 'Deny_Inbound']], 'Africa', [$protocol, $target]],
 		];
