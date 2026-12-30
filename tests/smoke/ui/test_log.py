@@ -213,8 +213,8 @@ def test_load_shows_the_last_ten_thousand_lines_of_a_longer_log(webui: WebUI, sm
     """Issue #6433: a log over the cap is shown from the line that leaves exactly 10,000, as the status says."""
     vm = smoke_vm
     target = _scratch_log(vm)
-    _seed_file(vm, target, "".join(f"line {number}\n" for number in range(1, 10002)))
     try:
+        _seed_file(vm, target, "".join(f"line {number}\n" for number in range(1, 10002)))
         resp = _post_load(webui, _csrf(webui), target)
         assert not looks_like_login_page(resp.text), "load POST returned the login form (session lost)"
         code, decoded = _decode_load_body(resp.text)

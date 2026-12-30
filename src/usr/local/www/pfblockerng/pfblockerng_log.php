@@ -609,6 +609,8 @@ function loadFile() {
 	$("#fileStatusBox").show(250);
 	$("#filePathBox").show(250);
 	$("#fbTarget").html("");
+	// Download and Clear act on the file of the list, so the text of the file before it is not left on the page
+	$("#fileContent").val("");
 
 	// An answer is shown only while its request is the last one: the list still names its file then
 	var request = lastLoad = $.ajax({

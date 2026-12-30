@@ -4664,12 +4664,12 @@ def test_log_settings_section_redesign_render(webui: WebUI, php_error_log_guard:
     assert result.ok, f"General page render oracle failed: {result.detail}"
     body = resp.text
 
-    # PRESENT: new 2-item intro wording (emitted by the intro Form_StaticText).
+    # PRESENT: the intro wording (emitted by the intro Form_StaticText).
     for needle in (
         "rolling cap",
         "trims lines older than",
         "whichever cap is more restrictive",
-        "have no time on their lines",
+        "are not dated line by line",
     ):
         assert needle in body, f"Log Settings intro wording {needle!r} missing — redesign intro not rendered"
 

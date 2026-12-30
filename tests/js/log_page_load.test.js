@@ -1,8 +1,8 @@
 // Logs: the page shows a file under its own name, whatever the order in which the answers come (issue #6432).
 // Run: node --test tests/js/  (from repo root) — no browser / jQuery needed.
 //
-// Each test loads the page's inline script into a fresh vm context against a recording jQuery double, selects two
-// files one after the other and answers the two requests in a chosen order.
+// Each test loads the page's inline script into a fresh vm context against a recording jQuery double, selects files
+// one after the other and answers the requests in a chosen order.
 
 'use strict';
 
@@ -80,10 +80,18 @@ test('the answer for an earlier selection comes first: it is not shown under the
 	page.select('/var/log/pfblockerng/b.log');
 
 	page.answer(0, 'text of a');
-	assert.deepEqual(page.shown(), { name: '', text: undefined }, 'the page still waits for b.log');
+	assert.deepEqual(page.shown(), { name: '', text: '' }, 'the page still waits for b.log');
 
 	page.answer(1, 'text of b');
 	assert.deepEqual(page.shown(), { name: '/var/log/pfblockerng/b.log', text: 'text of b' });
+});
+
+test('a new selection takes the text of the earlier file away while its own loads', () => {
+	const page = loadPage();
+	page.select('/var/log/pfblockerng/a.log');
+	page.answer(0, 'text of a');
+	page.select('/var/log/pfblockerng/b.log');
+	assert.deepEqual(page.shown(), { name: '', text: '' }, 'Download and Clear act on b.log, so the text of a.log is not shown');
 });
 
 test('the answer for an earlier selection comes last: the later file stays', () => {
