@@ -40,7 +40,7 @@ window.onload = function() {
 	}
 }
 
-// Issue #6119: put what the search field of the group editor found ({value, name, label}) in its table, and give its row. An entry that
+// Issue #6119: put what the search field of the group editor found ({value, name, label, action}) in its table, and give its row. An entry that
 // is there already stays the only one of its kind.
 function pfb_group_entry_add(document, item) {
 	var body = document.querySelector('#pfb_entries tbody');
@@ -69,6 +69,10 @@ function pfb_group_entry_add(document, item) {
 	var noaaaa = item.noaaaa ? null : row.querySelector('option[value="NoAAAA"]');
 	if (noaaaa) {
 		noaaaa.remove();
+	}
+	var action = row.querySelector('[name^="action-"]');
+	if (action && item.action) {
+		action.value = item.action;
 	}
 	body.appendChild(row);
 	return row;

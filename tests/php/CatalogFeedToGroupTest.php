@@ -122,6 +122,26 @@ final class CatalogFeedToGroupTest extends TestCase
 		$this->assertSame(['Permit', 'Deny'], array_map(static fn(string $id): string => pfb_group_prefill('dnsbl', 'add', $id, [])[2][0]['action'], [self::ALLOWED, self::DOMAINS]));
 	}
 
+	/** Issue #6558 */
+	public function testTheSearchOfTheEditorSaysToAllowSuchAList(): void
+	{
+		$actions = static fn(): array => array_column(pfb_group_entry_search('dnsbl', '.example'), 'action', 'name');
+		$this->assertEquals(['Allowed' => 'Permit', 'Domains' => 'Deny'], $actions());
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['dnsbl'] . '/config', [['id' => self::ALLOWED, 'name' => 'Stored', 'url' => 'https://allowed.example/'],
+			['id' => '88888888-8888-4888-8888-888888888888', 'name' => 'Own', 'url' => 'https://own.example/'],
+			['id' => '99999999-9999-4999-8999-999999999999', 'catalog_feed' => self::ALLOWED, 'name' => 'Version', 'url' => 'https://version.example/']]);
+		$this->assertEquals(['Stored' => 'Permit', 'Own' => 'Deny', 'Version' => 'Permit', 'Domains' => 'Deny'], $actions(), 'also once it is stored, and the own version of it');
+	}
+
+	/** As pfb_feed_kind() and Core have it: a stored feed of the catalog is that feed, whatever its catalog_feed says. */
+	public function testAStoredFeedOfTheCatalogStartsAsThatFeed(): void
+	{
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['dnsbl'] . '/config', [
+			['id' => self::DOMAINS, 'catalog_feed' => self::ALLOWED, 'name' => 'Blocks', 'url' => 'https://domains.example/'],
+			['id' => self::ALLOWED, 'catalog_feed' => '', 'name' => 'Allows', 'url' => 'https://allowed.example/']]);
+		$this->assertEquals(['Blocks' => 'Deny', 'Allows' => 'Permit'], array_column(pfb_group_entry_search('dnsbl', '.example'), 'action', 'name'));
+	}
+
 	public function testAFeedWhoseAccountThisFirewallHasStartsOn(): void
 	{
 		config_set_path(PFB_SECTIONS['credentials'], [['id' => 'paid', 'item' => [['name' => 'token', 'value' => 'v']]]]);

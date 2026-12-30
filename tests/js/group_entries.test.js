@@ -24,29 +24,34 @@ function element(attributes, tr) {
 	};
 }
 
-function row(n, value, named) {
+function row(n, value, named, dnsbl) {
 	const tr = {};
 	const entry = element({ name: `entry-${n}`, value }, tr);
 	const state = element({ name: `state-${n}`, id: `state-${n}`, value: 'Enabled' }, tr);
 	const name = named ? element({ name: `name-${n}`, id: `name-${n}`, value: '' }, tr) : element({}, tr);
 	const kind = element({}, tr);
-	const fields = [entry, state, ...(named ? [name] : [])];
+	const action = dnsbl ? element({ name: `action-${n}`, id: `action-${n}`, value: 'Deny' }, tr) : null;
+	const fields = [entry, state, ...(named ? [name] : []), ...(dnsbl ? [action] : [])];
 	const actions = ['Deny', 'Permit', 'NoAAAA'];
 	const option = { remove: () => actions.splice(actions.indexOf('NoAAAA'), 1) };
 	return Object.assign(tr, {
-		entry, state, name, kind, actions,
-		cloneNode: () => row(n, value, named),
+		entry, state, name, kind, action, actions,
+		cloneNode: () => row(n, value, named, dnsbl),
 		querySelectorAll: () => fields,
-		querySelector: (selector) => ({ '[name^="entry-"]': entry, '[name^="name-"]': name, '.pfb-entry-name': name, '.pfb-entry-kind': kind, 'option[value="NoAAAA"]': option })[selector],
+		querySelector: (selector) => ({ '[name^="entry-"]': entry, '[name^="name-"]': name, '.pfb-entry-name': name, '.pfb-entry-kind': kind, '[name^="action-"]': action, 'option[value="NoAAAA"]': option })[selector],
 	});
 }
 
 function page(...rows) {
+	return pageOf(false, ...rows);
+}
+
+function pageOf(dnsbl, ...rows) {
 	const body = { rows, appendChild: (tr) => rows.push(tr), querySelectorAll: () => rows.map((tr) => tr.entry) };
 	return {
 		rows,
 		querySelector: () => body,
-		getElementById: (id) => ({ content: { querySelector: () => row('N', '', id === 'pfb_entry_named') } }),
+		getElementById: (id) => ({ content: { querySelector: () => row('N', '', id === 'pfb_entry_named', dnsbl) } }),
 	};
 }
 
@@ -68,6 +73,16 @@ test('an entry that is there already is not added again', () => {
 	const document = page(row(0, 'feed|a', false));
 	assert.equal(context.pfb_group_entry_add(document, { value: 'feed|a', name: 'A', label: 'A' }), document.rows[0]);
 	assert.equal(document.rows.length, 1);
+});
+
+test('a found feed starts with its action, where the table has one (#6558)', () => {
+	const document = pageOf(true);
+	const add = (value, action) => context.pfb_group_entry_add(document, { value, name: 'A', label: 'A', action });
+	const allowed = add('feed|a', 'Permit');
+	assert.deepEqual([allowed.action.name, allowed.action.value], ['action-0', 'Permit']);
+	assert.equal(add('feed|b', 'Deny').action.value, 'Deny');
+	assert.equal(add('category|ut1/adult').action.value, 'Deny', 'a category has none of its own');
+	assert.equal(context.pfb_group_entry_add(page(), { value: 'feed|a', name: 'A', label: 'A', action: 'Permit' }).entry.value, 'feed|a', 'the table of an IP group has no actions');
 });
 
 test('only an entry that can have the action No AAAA keeps it as a choice', () => {
