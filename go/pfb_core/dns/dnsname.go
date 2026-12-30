@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 )
 
 // issue #3694: the DNS name (--dns-name) is DDR's target and the one name the gateway answers itself: A and AAAA, from the
@@ -56,20 +58,9 @@ func newNameAnswers(name string, values []string) (*nameAnswers, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--dns-name-answer %w", err)
 	}
-	n := &nameAnswers{key: asciiLower(abs.String())}
+	n := &nameAnswers{key: local.ASCIILower(abs.String())}
 	n.table.Store(&table)
 	return n, nil
-}
-
-// asciiLower folds ASCII only: strings.ToLower would fold the Kelvin sign into a "k", which a query's name never does.
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if 'A' <= c && c <= 'Z' {
-			b[i] = c + 'a' - 'A'
-		}
-	}
-	return string(b)
 }
 
 // nameTable is the table the values make; a value is `LOCAL=ADDR[,ADDR]`, as a flag takes it.

@@ -52,7 +52,27 @@ func New(records []Record) *Table {
 func (t *Table) Len() int { return len(t.names) }
 
 func normal(name string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	return ASCIILower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+}
+
+// ASCIILower folds ASCII only: strings.ToLower would fold the Kelvin sign into a "k", which a query's name never does.
+func ASCIILower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// SOA is the SOA record of a reply without data that pfB-DNS makes itself. A client may keep that reply for ttl seconds (RFC 2308).
+func SOA(owner dnsmessage.Name, ttl uint32) dnsmessage.Resource {
+	return dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{Name: owner, Class: dnsmessage.ClassINET, TTL: ttl},
+		Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("localhost."), MBox: dnsmessage.MustNewName("nobody.invalid."),
+			Serial: 1, Refresh: 3600, Retry: 1200, Expire: 604800, MinTTL: ttl},
+	}
 }
 
 // reverse is a's PTR owner name, without the trailing dot.
@@ -80,14 +100,14 @@ func reverse(a netip.Addr) string {
 }
 
 // Answer is the reply to wire when it asks a local name or the PTR of a local address: its A, AAAA or PTR records, or NOERROR with
-// none for another type of a local name. nil when wire is not about one.
+// an SOA record alone for another type of a local name. nil when wire is not a query about one.
 func (t *Table) Answer(wire []byte) []byte {
 	if t == nil || len(t.names) == 0 {
 		return nil
 	}
 	var p dnsmessage.Parser
 	h, err := p.Start(wire)
-	if err != nil || h.Response {
+	if err != nil || h.Response || h.OpCode != 0 {
 		return nil
 	}
 	qs, err := p.AllQuestions()
@@ -97,7 +117,7 @@ func (t *Table) Answer(wire []byte) []byte {
 	q := qs[0]
 	name := normal(q.Name.String())
 	reply := dnsmessage.Message{Header: dnsmessage.Header{ID: h.ID, Response: true, Authoritative: true, RecursionDesired: h.RecursionDesired,
-		RecursionAvailable: true}, Questions: qs}
+		RecursionAvailable: true, CheckingDisabled: h.CheckingDisabled}, Questions: qs}
 	rh := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: TTL}
 	if owner, ok := t.ptrs[name]; ok {
 		if q.Type == dnsmessage.TypePTR || q.Type == dnsmessage.TypeALL {
@@ -127,7 +147,11 @@ func (t *Table) Answer(wire []byte) []byte {
 	return pack(reply)
 }
 
+// pack is m on the wire, with an SOA record when it has no answer.
 func pack(m dnsmessage.Message) []byte {
+	if len(m.Answers) == 0 {
+		m.Authorities = []dnsmessage.Resource{SOA(m.Questions[0].Name, TTL)}
+	}
 	wire, err := m.Pack()
 	if err != nil {
 		return nil
