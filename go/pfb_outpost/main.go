@@ -477,6 +477,9 @@ func (s *supervisor) proxy() http.Handler {
 			}
 			s.platform.ask() // an alias or a Schedule may have changed (#1621); Core is told once the facts are read
 		}
+		// Without it, net/http closes the caller's body once the reply starts. Core can answer before the transport has read that body to
+		// its end, and the read that then fails makes the transport drop Core's connection with the rest of the reply on it (#5818).
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		rp.ServeHTTP(w, r)
 	})
 }
