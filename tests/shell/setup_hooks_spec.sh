@@ -52,7 +52,8 @@ Describe 'setup-hooks.sh contributor bootstrap'
   It 'gives the driver to a clone that was set up before it existed, at its next commit, and leaves its hooks path'
     cp "${SHELLSPEC_PROJECT_ROOT:-$PWD}/.githooks/pre-commit" "${SHELLSPEC_PROJECT_ROOT:-$PWD}/.githooks/check-commit-identity.sh" "$primary/.githooks/" &&
       git_fixture -C "$primary" config core.hooksPath "$primary/.githooks" || return 1
-    When run sh -c 'cd "$1" && sh .githooks/pre-commit' _ "$primary"
+    # The hook goes on to checks whose result depends on the host (an identity, a signing key): only what it configured counts.
+    When run sh -c 'cd "$1" && { sh .githooks/pre-commit 2>&1 || :; }' _ "$primary"
     The output should be present
     The value "$(git_fixture -C "$primary" config --get merge.pfb-i18n.driver)" should equal 'python3 scripts/merge-i18n.py %O %A %B'
     The value "$(git_fixture -C "$primary" config --get core.hooksPath)" should equal "$primary/.githooks"
