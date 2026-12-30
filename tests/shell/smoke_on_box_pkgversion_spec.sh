@@ -37,7 +37,7 @@ STUBEOF
 
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","php_version":"8.3","py_flavor":"py311","extra_pkgs":[]}]'
+printf '%s\n' '[{"freebsd_major":"16","php_version":"8.5","py_flavor":"py311","extra_pkgs":[]}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
 
@@ -65,7 +65,7 @@ case "$*" in
     *manifest\ fetch*)
         case "$*" in
             *--descriptor*) printf '{"digest":"sha256:manifest"}\n' ;;
-            *) printf '%s\n' '{"annotations":{"org.opencontainers.image.version":"2.8"}}' ;;
+            *) printf '%s\n' '{"annotations":{"org.opencontainers.image.version":"2.9"}}' ;;
         esac
         exit 0
         ;;

@@ -102,6 +102,24 @@ FAKEEOF
     End
   End
 
+  # ── issue #6591: the default ABI belongs to the ref under test ────────────── #
+  # smoke-on-box.sh of the checked-out ref knows which pfSense that ref supports and has the
+  # default image, ABI and runtime tuple together. A default forwarded from here would give
+  # an older ref (a 4.0 branch, on pfSense 2.8) the ABI of another image.
+  It 'forwards no ABI when no --abi is given'
+    When call run_and_diag --ref dummy --shards 1
+    The line 1 of output should equal 'exit=0'
+    The output should include "--ref 'dummy'"
+    The output should not include '--abi'
+  End
+
+  It 'forwards an explicit --abi unchanged'
+    When call run_and_diag --ref dummy --shards 1 --abi FreeBSD:15:amd64
+    The line 1 of output should equal 'exit=0'
+    The output should include "--abi 'FreeBSD:15:amd64'"
+    The output should not include 'FreeBSD:16'
+  End
+
   # ── issue #4558: a full run shards by default ─────────────────────────────── #
   # An unsharded full run outlived the 2-hour background-task limit (#4450). A run
   # with no --filter, no non-default --marker and no --shards now leases four boxes;
