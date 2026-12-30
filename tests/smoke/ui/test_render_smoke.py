@@ -43,7 +43,7 @@ import pytest
 from .. import helpers, pkg_identity
 from .feeds_catalog import catalog_feed, registration_page
 from .render_oracle import PhpErrorLogGuard, evaluate_render
-from .test_category import _snapshot_node
+from .test_category import _restore_node, _snapshot_node
 from .test_category_edit import CFG_DNSBL, CFG_IPV4, _del_rowid, _free_rowid
 from .webui import _has_flag, row_containing, scrape_form_fields
 
@@ -1274,6 +1274,57 @@ def test_log_page_lists_ip_parsed_error_log(webui: WebUI, php_error_log_guard: P
     result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser selections",))
     assert result.ok, f"Log page render oracle failed: {result.detail}"
     assert "ip_parsed_error.log" in body, "Log page's Core file list is missing ip_parsed_error.log"
+
+
+def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
+    smoke_vm: SmokeVM,
+    webui: WebUI,
+    php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
+) -> None:
+    """Issue #6518: the files of a feed are named after its ID, so Logs lists them under the feed's name.
+
+    Given a stored DNSBL feed whose name has HTML-special characters, and two files in the DNSBL folder: one of
+      that feed and one whose ID is of no stored feed,
+    When the 'DNSBL Files' type is selected,
+    Then the feed's file is listed as ``Name (txt)``, escaped once, with the path of the file as the option's
+      value, and the other file is listed under its own name.
+    """
+    vm = smoke_vm
+    feed_id, stray_id = str(uuid.uuid4()), str(uuid.uuid4())
+    name = "Smoke <b> & feed"
+    folder = "/var/db/pfblockerng/core/dnsbl"
+    feed_file, stray_file = f"{folder}/{feed_id}.txt", f"{folder}/{stray_id}.txt"
+    section = helpers.CFG_DNSBL_FEEDS.rsplit("/", 1)[0]
+    snap = _snapshot_node(vm, section) if _config_path_exists(vm, section) else None
+    try:
+        seeded = helpers.php_eval(
+            vm,
+            f"$feeds = config_get_path({helpers._php_str(helpers.CFG_DNSBL_FEEDS)}, array());\n"  # noqa: SLF001
+            f"$feeds[] = array('id' => {helpers._php_str(feed_id)}, 'name' => {helpers._php_str(name)});\n"  # noqa: SLF001
+            f"config_set_path({helpers._php_str(helpers.CFG_DNSBL_FEEDS)}, $feeds);\n"  # noqa: SLF001
+            "write_config('pfBlockerNG smoke #6518: a feed for the Logs file list');\n"
+            "echo 'OK';",
+        )
+        assert seeded.returncode == 0 and "OK" in seeded.stdout, f"could not store the feed: {seeded.stderr!r}"
+        made = vm.ssh(f"true > {feed_file} && true > {stray_file}", timeout=15)
+        assert made.returncode == 0, f"could not write the files: {made.stderr!r}"
+
+        resp = webui.post(_LOG_PAGE, {"logtype": "dnsbl"}, timeout=60.0)
+        body = resp.text
+        result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser selections",))
+        assert result.ok, f"Log page render oracle failed: {result.detail}"
+        shown = dict(re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', body))
+        assert shown.get(feed_file) == f"{html.escape(name, quote=False)} (txt)", shown
+        assert shown.get(stray_file) == f"{stray_id}.txt", shown
+    finally:
+        try:
+            removed = vm.ssh(f"rm -f {feed_file} {stray_file}", timeout=15)
+        finally:
+            if snap is None:
+                _set_scalar_or_absent(vm, section, None)
+            else:
+                _restore_node(vm, section, snap)
+        assert removed.returncode == 0, f"could not remove the files: {removed.stderr!r}"
 
 
 def test_update_ajax_update_returns_wellformed_json(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:

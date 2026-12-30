@@ -344,6 +344,35 @@ function pfb_log_download_headers($path, $length) {
 	}
 }
 
+/**
+ * What Logs shows for each of $files (key => file name), issue #6518. The files of a feed are named after its ID, with `-v6` after it for an
+ * IPv6 feed, so such a file is shown under the name of its feed, and two entries that would look alike also show their file names. Any other
+ * file keeps its name. Each type has its own IDs: the DNSBL feeds name the files of the DNSBL folder ($dnsbl), the IP feeds those of the others.
+ */
+function pfb_log_file_labels($files, $dnsbl) {
+	$names = array();
+	foreach ($dnsbl ? array('dnsbl' => '') : array('ipv4' => '', 'ipv6' => '-v6') as $type => $suffix) {
+		foreach (pfb_shared_feeds_stored("feeds/{$type}", 0) as $feed) {
+			if (is_array($feed) && is_string($feed['id'] ?? NULL) && preg_match(PFB_FEED_ID, $feed['id']) && is_string($feed['name'] ?? NULL) && $feed['name'] !== '') {
+				$names[$feed['id'] . $suffix] = $feed['name'];
+			}
+		}
+	}
+
+	$labels = array();
+	foreach ($files as $key => $file) {
+		list($stem, $kind) = explode('.', $file, 2) + array(1 => '');
+		$labels[$key] = isset($names[$stem]) && $kind !== '' ? pfb_text('logs.file.feed', array('name' => $names[$stem], 'kind' => $kind)) : $file;
+	}
+	$shown = array_count_values($labels);
+	foreach ($labels as $key => $label) {
+		if ($shown[$label] > 1) {
+			$labels[$key] = pfb_text('logs.file.feed_file', array('label' => $label, 'file' => $files[$key]));
+		}
+	}
+	return $labels;
+}
+
 $pconfig = array();
 if ($_POST) {
 	$pconfig = $_POST;
@@ -547,6 +576,15 @@ foreach ($logs as $id => $log) {
 	}
 }
 
+// issue #6518: a feed's file is listed under the name of the feed. A list read from a folder is sorted by what it shows, and a fixed list
+// keeps its order.
+$files = array_slice($options, 1, NULL, TRUE);
+if (!isset($pfb_sel['logs'])) {
+	$files = pfb_log_file_labels($files, $logdir === "{$pfb['dnsdir']}/");
+	natcasesort($files);
+}
+$options = array('' => $options['']) + $files;
+
 $section->addInput(new Form_Select(
 	'logFile',
 	pfb_text('logs.file.label'),
@@ -668,6 +706,13 @@ events.push(function() {
 	});
 	$('#logtype').on('change', function() {
 		$('form').submit();
+	});
+
+	// issue #6518: a file listed under the name of its feed still says its file name
+	$('#logFile option').each(function() {
+		if (this.value) {
+			this.title = this.value.slice(this.value.lastIndexOf('/') + 1);
+		}
 	});
 
 	$('#logFile').on('change', function() {
