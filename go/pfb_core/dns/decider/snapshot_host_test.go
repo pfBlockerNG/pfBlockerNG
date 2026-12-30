@@ -65,7 +65,7 @@ func answers(t *testing.T, f *Frontend, name string) []netip.Addr {
 		return b
 	}
 	var reply dnsmessage.Message
-	if err := reply.Unpack(f.Resolve(wire, "127.0.0.1", fwd, "udp", "127.0.0.1", "")); err != nil {
+	if err := reply.Unpack(f.Resolve(wire, "127.0.0.1", fwd, "UDP", "127.0.0.1", "")); err != nil {
 		t.Fatalf("the answer for %s is not DNS: %v", name, err)
 	}
 	var out []netip.Addr

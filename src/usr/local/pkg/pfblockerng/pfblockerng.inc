@@ -8697,7 +8697,7 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *      gateway that gives no list (no socket, no answer in time, a reply that is not the list) cannot be judged: it gives no problem and
  *      closes nothing;
  *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text()), except a
- *      DNSBL snapshot not loaded, which is the Update's to bring (issue #4798);
+ *      DNSBL snapshot not loaded, which the next Update brings and Core has its own notice for (issues #4798 and #4986);
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
  *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -78,4 +79,30 @@ func TestTurningPfbDNSOffClosesTheSnapshotNotice(t *testing.T) {
 	}
 	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "stopped: pfB-DNS serves nothing") })
 	waitFor(t, func() bool { return strings.Contains(h.snapshotNotice(), `"text":""`) })
+}
+
+// Scenario (#4986): a load that a stop of Core cuts short says nothing about the snapshot.
+// Given Core loading a snapshot, When Core is stopped, Then the load does not count as one that ended Core.
+func TestAStopWhileTheSnapshotLoadsIsNotCountedAsACrash(t *testing.T) {
+	holdQuarters(t)
+	dir := scratchDir(t)
+	path := filepath.Join(dir, "state", "dnsbl.snapshot")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil { // its load waits for a writer
+		t.Fatal(err)
+	}
+	h := startDNSCoreOff(t, dir, nil, nil)
+	mark := path + ".loading"
+	waitFor(t, func() bool { _, err := os.Stat(mark); return err == nil })
+	h.stop()
+	if b, err := os.ReadFile(mark); !os.IsNotExist(err) {
+		t.Errorf("after a stop the load still counts as one that never ended: %q, %v", b, err)
+	}
+	w, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0) // ends the load
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
 }

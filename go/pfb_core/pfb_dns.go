@@ -947,6 +947,7 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 // it (#5933); then it waits for the notices filed, the gateway's last among them.
 func (h *pfbDNS) stop() {
 	h.cancel()
+	decider.StopLoading()
 	<-h.done
 	if h.retry != nil {
 		h.retry.Stop()

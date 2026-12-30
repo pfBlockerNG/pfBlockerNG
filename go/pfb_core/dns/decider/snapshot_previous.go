@@ -19,7 +19,7 @@ import (
 const (
 	previousSuffix = ".previous"
 	loadingSuffix  = ".loading" // counts the loads of the file beside it that never ended
-	maxUnended     = 2          // one can be a stop of Core or a power cut
+	maxUnended     = 2          // one can be a power cut
 )
 
 // keepPrevious gives the file at path the previous one's name too, unless it does not verify or ended Core: it never replaces a good one.
@@ -119,6 +119,14 @@ func loadCounted(path string) (*snapshot, error) {
 	s, err := loadSnapshot(path)
 	_ = os.Remove(path + loadingSuffix)
 	return s, err
+}
+
+// StopLoading is called as Core stops: a load that the stop cuts short is no load that ended Core.
+func StopLoading() {
+	loading.Range(func(path, _ any) bool {
+		_ = os.Remove(path.(string) + loadingSuffix)
+		return true
+	})
 }
 
 // openBase loads what a decider that has loaded nothing yet serves: the current snapshot, else the previous one. The error, nil once either

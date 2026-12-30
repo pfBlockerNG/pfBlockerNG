@@ -103,7 +103,7 @@ var featureNames = []struct {
 func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []byte, policiesOf func(clients []byte, client netip.Addr) []string, lasting bool) Trace {
 	silent := newFrontend(nil)
 	silent.silent = true
-	t := Trace{NoModule: f.module == nil, Refused: f.refuses(clientIP)}
+	t := Trace{NoModule: f.module == nil, Refused: f.refuses(clientIP, "TCP")}
 	if m := f.module; m != nil {
 		silent.module = &pfbUnbound{decisionDB: newLruCache[*decision](0), regexRuntime: &regexRuntime{timedSearch: m.regexRuntime.timedSearch},
 			rcodeDB: m.rcodeDB, held: &Held{}, policiesOf: policiesOf, trace: &t}

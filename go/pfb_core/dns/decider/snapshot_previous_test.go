@@ -36,6 +36,12 @@ func damage(t *testing.T, path string) {
 // rcodeFor is the RCODE client gets for name, whose upstream answers NOERROR, and whether the upstream was asked.
 func rcodeFor(t *testing.T, f *Frontend, client, name string) (rcode dnsmessage.RCode, asked bool) {
 	t.Helper()
+	return rcodeOver(t, f, "UDP", client, name)
+}
+
+// rcodeOver is rcodeFor of a query over transport.
+func rcodeOver(t *testing.T, f *Frontend, transport, client, name string) (rcode dnsmessage.RCode, asked bool) {
+	t.Helper()
 	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
 		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name + "."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
 	wire, err := q.Pack()
@@ -47,7 +53,7 @@ func rcodeFor(t *testing.T, f *Frontend, client, name string) (rcode dnsmessage.
 		r := append([]byte(nil), query...)
 		r[2] |= 0x80
 		return r
-	}, "UDP", "192.0.2.53", "")
+	}, transport, "192.0.2.53", "")
 	var m dnsmessage.Message
 	if err := m.Unpack(reply); err != nil {
 		t.Fatalf("the reply for %s is not DNS: %v", name, err)
@@ -101,6 +107,11 @@ func TestWithNoSnapshotThatLoadsClientsGetSERVFAILAndTheFirewallResolves(t *test
 	for _, self := range []string{"127.0.0.1", "::1"} { // the next Update downloads the feeds through pfB-DNS
 		if rcode, asked := rcodeFor(t, f, self, "feeds.example"); rcode != dnsmessage.RCodeSuccess || !asked {
 			t.Errorf("the firewall itself (%s) gets %v, upstream asked %t; want its query forwarded", self, rcode, asked)
+		}
+	}
+	for _, transport := range []string{"DoT", "DoH", "DoQ"} { // a proxy on the firewall passes on what clients ask
+		if rcode, asked := rcodeOver(t, f, transport, "127.0.0.1", "other.example"); rcode != dnsmessage.RCodeServerFailure || asked {
+			t.Errorf("%s over loopback gets %v, upstream asked %t; want SERVFAIL and no upstream query", transport, rcode, asked)
 		}
 	}
 	writeBlocking(t, path, "third.example")

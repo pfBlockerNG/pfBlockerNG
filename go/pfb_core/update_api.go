@@ -111,7 +111,7 @@ func manifestMissing(stateDir string, loop *update.Loop, st *settings.Store) fun
 	if loop == nil || loop.ResourceDir == "" {
 		return nil
 	}
-	unbuilt := dnsblUnbuilt(resources.Open(loop.ResourceDir), filepath.Join(stateDir, "dnsbl.snapshot"), time.Now)
+	unbuilt := dnsblUnbuilt(resources.Open(loop.ResourceDir), filepath.Join(stateDir, snapshotFile), time.Now)
 	return func() bool {
 		snap, err := st.Get([]string{"policy/dnsbl", "dns"})
 		if err != nil || !snap.Initialized {

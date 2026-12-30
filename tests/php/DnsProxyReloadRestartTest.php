@@ -406,7 +406,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		return [
 			'DNSBL is not blocking: the module booted before an Update wrote a snapshot, which this one ends (#4303)' =>
 				['dnsbl', 'No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: open: no such file or directory'],
-			'DNSBL is not blocking: the module read no settings, which the settings notice ends (#4303)' =>
+			'DNSBL is not blocking: the module read no settings, which the next Update ends (#4303)' =>
 				['dnsbl', 'No DNSBL settings from Core -- clients get SERVFAIL until the next Update: x'],
 			'another part is degraded: the module is there' => ['ddr', '--ddr needs --dns-name'],
 		];
