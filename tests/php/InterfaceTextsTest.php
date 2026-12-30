@@ -75,7 +75,7 @@ final class InterfaceTextsTest extends TestCase
 	/** Only a translation says so, and only while its file holds the sentence: the reader who checks a file takes it out. */
 	#[TestWith(['fr_FR', 'fr'])]
 	#[TestWith(['en_US', NULL])]
-	#[TestWith(['de_DE', NULL])]
+	#[TestWith(['xx_XX', NULL])]
 	#[TestWith(['', NULL])]
 	public function testTheGeneralPageSaysThatNobodyHasCheckedATranslation(string $language, ?string $file): void
 	{
