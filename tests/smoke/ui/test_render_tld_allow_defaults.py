@@ -38,5 +38,11 @@ def test_the_stored_defaults_are_shown_in_the_generic_and_the_country_list(
         assert sorted(selected_options(html, "tld_allow_gtld[]")) == ["arpa", "com", "edu", "net", "org"]
         assert sorted(selected_options(html, "tld_allow_cctld[]")) == ["ca", "co", "io"]
     finally:
+        failed = []
         for name, state in prior.items():
-            helpers.config_restore_state(smoke_vm, f"{_SETTINGS}/{name}", state)
+            try:
+                helpers.config_restore_state(smoke_vm, f"{_SETTINGS}/{name}", state)
+            except RuntimeError as exc:  # restore the other lists before the failure is reported
+                failed.append(exc)
+        if failed:
+            raise failed[0]

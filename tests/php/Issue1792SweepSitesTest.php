@@ -68,13 +68,16 @@ final class Issue1792SweepSitesTest extends TestCase
 		$this->assertSame($default_tlds, self::shownByThePage($out['pconfig'], $default_tlds)['tld_allow_gtld']);
 	}
 
-	/** Issue #6533: a refused save gives the page '' for a list that was posted with no selection. */
-	public function testThePageShowsTheListsOfARefusedSave(): void
+	/** Issue #6533: a refused list is shown again as the page showed it, so the lists are distributed before the save is handled. */
+	public function testTheListsAreDistributedBeforeTheSaveIsHandled(): void
 	{
-		$posted = ['tld_allow_gtld' => ['com'], 'tld_allow_cctld' => ['ca'], 'tld_allow_itld' => '', 'tld_allow_bgtld' => '', 'other' => 'kept'];
+		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::DNSBL_PAGE);
+		$shown = strpos($page, '$pconfig = pfb_dnsbl_tld_allow_shown(');
+		$restore = strpos($page, '$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));');
 
-		$this->assertSame(['tld_allow_gtld' => ['com'], 'tld_allow_cctld' => ['ca'], 'tld_allow_itld' => [], 'tld_allow_bgtld' => [], 'other' => 'kept'],
-			self::shownByThePage($posted, ['com', 'net', 'org']));
+		$this->assertNotFalse($shown);
+		$this->assertNotFalse($restore);
+		$this->assertLessThan($restore, $shown);
 	}
 
 	/**
@@ -84,8 +87,8 @@ final class Issue1792SweepSitesTest extends TestCase
 	 */
 	private static function shownByThePage(array $pconfig, array $default_tlds): array
 	{
-		$tld_list = ['gTLD' => array_fill_keys($default_tlds, ''), 'ccTLD' => ['ca' => ''], 'iTLD' => [], 'bgTLD' => []];
-		$vars = pfb_test_1792_eval_site(self::DNSBL_PAGE, '$pfb_tld_options = ', ['tld_list' => $tld_list, 'pconfig' => $pconfig, 'default_tlds' => $default_tlds]);
+		$vars = pfb_test_1792_eval_site(self::DNSBL_PAGE, '$pfb_tld_options = ', ['options_tld_allow_gtld' => array_fill_keys($default_tlds, ''),
+			'options_tld_allow_cctld' => ['ca' => ''], 'options_tld_allow_itld' => [], 'options_tld_allow_bgtld' => [], 'pconfig' => $pconfig, 'default_tlds' => $default_tlds]);
 
 		return pfb_test_1792_eval_site(self::DNSBL_PAGE, '$pconfig = pfb_dnsbl_tld_allow_shown(', $vars)['pconfig'];
 	}

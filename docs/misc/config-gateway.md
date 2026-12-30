@@ -513,8 +513,9 @@ pages. Wired into `.github/workflows/test.yml`, `.githooks/pre-commit` and
 
 `tld_allow_sort` and `tld_allow_{gtld,cctld,itld,bgtld}` remain plain registered scalars
 (`NULL`/`NULL` adapters) since issue #1921. The DNSBL page reads each through the
-gateway, then converts the CSV buckets to display lists, retaining the local-domain
-TLD suggestions for an empty generic-TLD bucket. Section saves still preserve the
+gateway, then converts the CSV buckets to display lists: it reads the four buckets as
+one set and shows each suffix in the list that offers it, and shows the default
+suffixes only when all four are empty (issue #6533). Section saves still preserve the
 stored CSV representation.
 
 ## Forward-upgrade contract

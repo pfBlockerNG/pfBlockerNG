@@ -19,8 +19,8 @@ use PHPUnit\Framework\TestCase;
  * fields move to the gateway. Other pre-existing diagnostics remain outside this class.
  *
  * Extraction is anchored on the unique `$pconfig = array();` line through the trailing
- * `tld_wildcard_exclusion` assignment and runs as a function of the raw section mirror,
- * registered config state, and local-domain-derived default TLD list.
+ * `tld_wildcard_exclusion` assignment and runs as a function of the raw section mirror
+ * and registered config state. The default TLD list is no input of that block since issue #6533.
  */
 final class DnsblFreshPconfigTest extends TestCase
 {

@@ -2085,6 +2085,10 @@ $input_errors = array();
 $savemsg = '';
 $refused_select = array();	// multi-selects whose posted value was refused; they re-render their stored value
 
+// Issue #6533: each stored suffix in the list that has it as an option. Before the save is handled: a refused list is shown like this again.
+$pfb_tld_options = array('tld_allow_gtld' => $options_tld_allow_gtld, 'tld_allow_cctld' => $options_tld_allow_cctld, 'tld_allow_itld' => $options_tld_allow_itld, 'tld_allow_bgtld' => $options_tld_allow_bgtld);
+$pconfig = pfb_dnsbl_tld_allow_shown(array_intersect_key($pconfig, $pfb_tld_options), $pfb_tld_options, $default_tlds) + $pconfig;
+
 // Validate input fields and save
 if ($_POST) {
 	if (isset($_POST['save'])) {
@@ -2762,9 +2766,6 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp(pfb_text_html('dnsbl.tld_allow_sort.help'));
 
-// Issue #6533: each stored suffix in the list that has it as an option
-$pfb_tld_options = array('tld_allow_gtld' => $tld_list['gTLD'], 'tld_allow_cctld' => $tld_list['ccTLD'], 'tld_allow_itld' => $tld_list['iTLD'], 'tld_allow_bgtld' => $tld_list['bgTLD']);
-$pconfig = pfb_dnsbl_tld_allow_shown(array_intersect_key($pconfig, $pfb_tld_options), $pfb_tld_options, $default_tlds) + $pconfig;
 $group = new Form_Group(pfb_text('dnsbl.tld_allow.group', ['number' => 1]));
 foreach (array('gTLD', 'ccTLD', 'iTLD', 'bgTLD') as $key => $tld_type) {
 	if ($key == 2) {
