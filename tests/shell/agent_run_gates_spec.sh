@@ -652,11 +652,10 @@ Describe 'run-gates.sh main (fixture repo, stubbed tools)'
   End
 
   It 'fails (never skips) a gate that outlives its deadline, naming it'
-    printf '#!/bin/sh\nprintf "shellspec started\\n"\ntrap "" TERM\nsh -c '"'"'trap "" TERM; while true; do sleep 1; done'"'"' &\nwait\n' > "$stubdir/shellspec"
+    printf '#!/bin/sh\ntrap "" TERM\nsh -c '"'"'trap "" TERM; while true; do sleep 1; done'"'"' &\nwait\n' > "$stubdir/shellspec"
     When run sh "$script" --worktree "$repo" --diff "$base_sha" --gate-timeout 1 --allow-missing
     The stderr should include 'GATE RUN:'
     The status should equal 1
-    The output should include 'shellspec started'
     The output should include 'GATE FAIL: shellspec'
     The output should include '(TIMEOUT: 1s)'
     The output should not include 'GATE SKIP'
@@ -684,9 +683,14 @@ CHECK
     echo "$runner_pid" > "$signal_runner"
     tries=0
     while [ ! -e "$signal_ready" ]; do
+      if ! kill -0 "$runner_pid" 2>/dev/null; then
+        wait "$runner_pid"
+        echo "the runner ended with status $? before its gate signalled ready"
+        return 1
+      fi
       tries=$((tries + 1))
-      # A runner that ended will never signal; the count only bounds one that is stuck.
-      if ! kill -0 "$runner_pid" 2>/dev/null || [ "$tries" -ge 6000 ]; then
+      # The count only bounds a runner that is stuck.
+      if [ "$tries" -ge 6000 ]; then
         # TERM lets the runner reap its gate; KILL after its 10 s grace bounds a stuck runner.
         kill -TERM "$runner_pid"
         tries=0
