@@ -189,7 +189,7 @@ print ($section);
 	<div class="panel-body">
 		<p><?=pfb_text_html('feeds.catalog.help', array('count' => (string) count(pfb_catalog_offers($gtype))))?></p>
 		<p><?=pfb_text_html('common.warning')?> <?=pfb_text_html('feeds.catalog.warning')?></p>
-		<div id="pfb_catalog">
+		<div id="pfb_catalog" data-locale="<?=htmlspecialchars(strtr((string) config_get_path('system/language', '') ?: 'en', '_', '-'))?>">
 <?=pfb_feeds_finder_html()?>
 <?=pfb_feeds_by_category_html($gtype)?>
 		</div>

@@ -18416,11 +18416,13 @@ function pfb_runlog_begin() {
 
 /**
  * The feeds catalog (docs/misc/feeds-catalog.md) with its texts in the language of the interface, as plain text: the one Core uses, or
- * while Core does not answer, and during an installation, when a Core of the former package may still run, the one of the package.
+ * while Core does not answer or its catalog is from before the categories (issue #6106), and during an installation, when a Core of the
+ * former package may still run, the one of the package.
  * [] when there is none. A request asks Core once.
  *
- * @param ?array{version: string, waiting: string, core: bool} $state set to the catalog's version, the version Core downloaded that waits
- *   for the administrator, or '', and whether Core serves it
+ * @param ?array{version: string, waiting: string, core: bool, categories: array<string, list<array{id: string, label: string, description: string}>>} $state
+ *   set to the catalog's version, the version Core downloaded that waits for the administrator, or '', whether Core serves it, and what its
+ *   feeds block, by `ip` and `dnsbl`
  * @param bool $package the catalog of the package, without asking Core
  * @return array<string, mixed>
  */
@@ -18436,7 +18438,7 @@ function pfb_feeds_catalog(?array &$state = NULL, bool $package = FALSE): array 
 	}
 	$answer = $core ? pfb_core_call('GetFeedCatalog', ['locale' => $language], NULL, PFB_CORE_PAGE_TIMEOUT)['body'] : NULL;
 	$texts = $answer['texts'] ?? NULL;
-	$served = is_array($answer['catalog'] ?? NULL) && is_array($texts);
+	$served = is_array($answer['catalog'] ?? NULL) && is_array($answer['categories'] ?? NULL) && is_array($texts);
 	if (!$served) {
 		// line 1 is the signature: Core checks it, and this copy came with the package
 		$answer = json_decode(explode("\n", (string) @file_get_contents($pfb['feeds']), 2)[1] ?? '', TRUE);
@@ -18605,7 +18607,7 @@ function pfb_feeds_catalog_texts(array $value, array $texts): array {
 		if (isset($item['i18n'])) {
 			$value[$name] = (string) ($texts[$item['i18n']] ?? '');
 		} elseif ($name === 'info' && array_is_list($item)) {
-			$value[$name] = implode("\n\u{2003}\u{25CF}\u{2003}", pfb_feeds_catalog_texts($item, $texts));
+			$value[$name] = implode("\n", pfb_feeds_catalog_texts($item, $texts));
 		} else {
 			$value[$name] = pfb_feeds_catalog_texts($item, $texts);
 		}
@@ -18664,12 +18666,10 @@ function convert_feeds_json() {
 
 				if (!isset($feed_info[$type][$alt_feed])) {
 
-					// Modify 'info' and 'description' fields to reference user-defined aliasname
-					foreach (array('info', 'description') as $atype) {
-						$match = strpos($data[$atype] ?? '', $aliasname);
-						if ($match !== FALSE) {
-							$data[$atype] = substr_replace($data[$atype], $aconfig['feed_' . $l_aliasname], $match, strlen($aliasname));
-						}
+					// Modify the 'description' field to reference user-defined aliasname
+					$match = strpos($data['description'] ?? '', $aliasname);
+					if ($match !== FALSE) {
+						$data['description'] = substr_replace($data['description'], $aconfig['feed_' . $l_aliasname], $match, strlen($aliasname));
 					}
 					$feed_info[$type][$aconfig['feed_' . $l_aliasname]] = $data;
 				}

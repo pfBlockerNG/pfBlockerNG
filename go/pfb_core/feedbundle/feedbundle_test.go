@@ -50,6 +50,22 @@ func content(t *testing.T) map[string]any {
 	return c
 }
 
+// categorize gives the bundle c categories (#6106), and its first feed the facts that Core checks.
+func categorize(c map[string]any) {
+	category := func(id string) map[string]any {
+		return map[string]any{"id": id, "label": map[string]any{"i18n": "note"}, "description": map[string]any{"i18n": "g"}}
+	}
+	c["categories"] = map[string]any{"ip": []any{category("cat.ip.spam")}, "dnsbl": []any{category("cat.dnsbl.ads")}}
+	groups := c["catalog"].(map[string]any)
+	for section, name := range map[string]string{"ipv4": "G4", "ipv6": "G6", "dnsbl": "D"} {
+		id := map[bool]string{true: "cat.dnsbl.ads", false: "cat.ip.spam"}[section == "dnsbl"]
+		groups[section].(map[string]any)[name].(map[string]any)["feeds"].([]any)[0].(map[string]any)["categories"] = []any{id}
+	}
+	maps.Copy(groups["ipv4"].(map[string]any)["G4"].(map[string]any)["feeds"].([]any)[0].(map[string]any), map[string]any{
+		"license": "MIT", "license_url": "https://a.example/terms", "first_published": "2010", "first_published_url": "https://a.example/since",
+		"method": "honeypot", "update_frequency": "P1D", "commercial_use": "yes", "languages": []any{"de"}, "included_in": []any{}})
+}
+
 func text(t *testing.T, c any) string {
 	t.Helper()
 	raw, err := json.Marshal(c)
@@ -85,8 +101,8 @@ func TestOnlyTheSignedBytesAreTaken(t *testing.T) {
 		t.Fatalf("Open of a good bundle = %+v, %v", b, err)
 	}
 	with := content(t)
-	with["categories"] = map[string]any{"ip": []any{map[string]any{"id": "cat.ip.spam"}}}
-	if b, err := Open(sign(text(t, with))); err != nil || string(b.Categories) != `{"ip":[{"id":"cat.ip.spam"}]}` {
+	categorize(with)
+	if b, err := Open(sign(text(t, with))); err != nil || string(b.Categories) != text(t, with["categories"]) {
 		t.Errorf("Open of a bundle with categories = %+v, %v; want them as they are (#6106)", b, err)
 	}
 	line, payload, _ := strings.Cut(string(good), "\n")
@@ -160,6 +176,33 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 	for name, payload := range map[string]string{"no JSON": "x", "an array": "[]", "a repeated key": strings.Replace(text(t, content(t)), "{", `{"format":1,`, 1)} {
 		if b, err := Open(sign(payload)); err == nil || b != nil {
 			t.Errorf("%s: Open = %+v, %v; want an error", name, b, err)
+		}
+	}
+	category := func(c tree) tree { return c["categories"].(tree)["ip"].([]any)[0].(tree) }
+	for want, change := range map[string]func(c tree){ // of a release with categories and facts (#6106)
+		`within "/dnsbl"`:                            func(c tree) { c["categories"].(tree)["dnsbl"] = "x" },
+		`within "/ip/0/id"`:                          func(c tree) { category(c)["id"] = 1 },
+		`no English text for "l"`:                    func(c tree) { category(c)["label"] = tree{"i18n": "l"} },
+		`no English text for ""`:                     func(c tree) { delete(category(c), "description") },
+		`C: "cat.dnsbl.ads" is not a category`:       func(c tree) { group(c, "ipv6", "G6")["feeds"].([]any)[0].(tree)["categories"] = []any{"cat.dnsbl.ads"} },
+		`A: no category`:                             func(c tree) { feed(c)["categories"] = []any{} },
+		`within "/ipv4/G4/feeds/0/languages"`:        func(c tree) { feed(c)["languages"] = "de" },
+		`"no_NO!" is not a language`:                 func(c tree) { feed(c)["languages"] = []any{"no_NO!"} },
+		`within "/ipv4/G4/feeds/0/categories"`:       func(c tree) { feed(c)["categories"] = "x" },
+		`within "/ipv4/G4/feeds/0/included_in"`:      func(c tree) { feed(c)["included_in"] = "x" },
+		`within "/ipv4/G4/feeds/0/license"`:          func(c tree) { feed(c)["license"] = []any{} },
+		`within "/ipv4/G4/feeds/0/method"`:           func(c tree) { feed(c)["method"] = 1 },
+		`within "/ipv4/G4/feeds/0/first_published"`:  func(c tree) { feed(c)["first_published"] = 2010 },
+		`within "/ipv4/G4/feeds/0/update_frequency"`: func(c tree) { feed(c)["update_frequency"] = 1 },
+		`within "/ipv4/G4/feeds/0/commercial_use"`:   func(c tree) { feed(c)["commercial_use"] = true },
+		`"javascript:6" is not`:                      func(c tree) { feed(c)["license_url"] = "javascript:6" },
+		`"javascript:7" is not`:                      func(c tree) { feed(c)["first_published_url"] = "javascript:7" },
+	} {
+		c := content(t)
+		categorize(c)
+		change(c)
+		if b, err := Open(sign(text(t, c))); err == nil || !strings.Contains(err.Error(), want) || b != nil {
+			t.Errorf("Open = %+v, %v; want an error with %s", b, err, want)
 		}
 	}
 	c := content(t) // a key that a later release adds, which changes nothing for this Core

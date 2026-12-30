@@ -742,8 +742,8 @@ function pfb_feeds_add_html(string $gtype, string $id, string $label): string {
 		. "\" aria-label=\"{$label}\" title=\"{$label}\"><i class=\"fa-solid fa-plus\" aria-hidden=\"true\"></i></a>";
 }
 
-/** What an alternate of the catalog has from its feed. */
-const PFB_FEED_FACTS = ['feed', 'website', 'categories', 'method', 'first_published', 'first_published_url', 'update_frequency', 'license', 'license_url', 'commercial_use', 'languages'];
+/** What an alternate of the catalog has from its feed, unless it has its own. */
+const PFB_FEED_FACTS = ['feed', 'website', 'info', 'categories', 'method', 'first_published', 'first_published_url', 'update_frequency', 'license', 'license_url', 'commercial_use', 'languages'];
 
 /**
  * The feeds and alternates that the catalog offers for $gtype, in its order (issue #6106): each with the facts of its feed, with `alternative`,
@@ -824,7 +824,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 	$language = (string) config_get_path('system/language', '') ?: 'en';
 	$languages = array_map(static fn(string $code): string => (string) Locale::getDisplayLanguage($code, $language), $feed['languages'] ?? []);
 	$included = array_intersect_key($names, array_flip($feed['included_in'] ?? []));
-	$notes = array_filter([str_replace("\u{2003}\u{25CF}\u{2003}", '', $feed['info'] ?? ''), ($feed['script'] ?? '') === '' ? '' : pfb_text('feeds.catalog.script', ['name' => $feed['script']]),
+	$notes = array_filter([$feed['info'] ?? '', ($feed['script'] ?? '') === '' ? '' : pfb_text('feeds.catalog.script', ['name' => $feed['script']]),
 		$included === [] ? '' : pfb_text('feeds.included_in', ['names' => implode(', ', $included)])]);
 	$first = htmlspecialchars($feed['first_published'] ?? '');
 	$commercial = match ($feed['commercial_use'] ?? '') {
@@ -865,7 +865,7 @@ function pfb_feeds_finder_html(): string {
 		. $select('data-filter="license"', pfb_text_html('feeds.license.label'), $any + ['custom' => pfb_text_html('feeds.license.custom'), 'unknown' => pfb_text_html('feeds.unknown')])
 		. $select('data-filter="commercial"', pfb_text_html('feeds.filter.commercial'), $any + ['yes' => pfb_text_html('feeds.filter.commercial.yes'), 'no' => pfb_text_html('feeds.filter.commercial.no'), 'unknown' => pfb_text_html('feeds.unknown')])
 		. $select('data-filter="account"', pfb_text_html('feeds.filter.account'), $any + ['no' => pfb_text_html('feeds.filter.account.no'), 'yes' => pfb_text_html('feeds.filter.account.yes')])
-		. '<p role="status"><span data-similar hidden>' . pfb_text_html('feeds.find.similar') . '</span><span data-none hidden>' . pfb_text_html('feeds.find.none') . '</span></p></div>';
+		. '<p role="status"><span data-similar hidden>' . pfb_text_html('feeds.find.similar') . ' </span><span data-found hidden>' . pfb_text_html('feeds.find.found') . ' <b></b></span><span data-none hidden>' . pfb_text_html('feeds.find.none') . '</span></p></div>';
 }
 
 /** The feeds that the catalog offers for $gtype, by what they block: a feed is in each of its categories (issue #6106). */

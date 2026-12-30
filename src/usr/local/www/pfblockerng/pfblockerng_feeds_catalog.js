@@ -39,11 +39,15 @@ function pfbHoldsSimilar(text, word) {
 	return false;
 }
 
+/** The words of text in lower case, with one space between them and without punctuation. */
+function pfbPlain(text) {
+	return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
 /** Which of names the search query finds, and whether these are only similar to it. */
 function pfbFeedSearch(query, names) {
-	const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-	const words = plain(query).split(' ');
-	const texts = names.map((name) => plain(name).replaceAll(' ', ''));
+	const words = pfbPlain(query).split(' ');
+	const texts = names.map((name) => pfbPlain(name).replaceAll(' ', ''));
 	const hits = texts.map((text) => words.every((word) => text.includes(word)));
 	if (hits.includes(true)) {
 		return { hits, similar: false };
@@ -62,7 +66,7 @@ function pfbFeedDate(written) {
 function pfbFeedSort(feeds, by) {
 	const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 	const date = (feed) => (by === 'first' ? pfbFeedDate(feed.first) : 0);
-	return [...feeds].sort((a, b) => (date(a) === date(b) ? 0 : date(a) - date(b)) || names.compare(a.name, b.name));
+	return [...feeds].sort((a, b) => date(a) - date(b) || names.compare(a.name, b.name));
 }
 
 /** Whether feed has each value of wanted that is not ''. A feed can have several languages. */
@@ -72,42 +76,49 @@ function pfbFeedMatches(feed, wanted) {
 
 /**
  * Have the search box, the sorting and the filters in root work on its categories: each is a <details> with a table, whose rows name their feed's
- * facts as data attributes.
+ * facts as data attributes. The names of languages are in that of its data-locale. The first choice of a filter is the one that the page starts with.
  */
 function pfbFeedCatalog(root) {
 	const one = (selector) => root.querySelector(selector);
 	const [find, sort, filters] = [one('[data-find]'), one('[data-sort]'), [...root.querySelectorAll('[data-filter]')]];
 	const categories = [...root.querySelectorAll('details')].map((box) => ({ box, body: box.querySelector('tbody'), rows: [...box.querySelectorAll('tbody tr')] }));
 	const rows = categories.flatMap((category) => category.rows);
-	const languages = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'language' });
+	if (rows.length === 0) {
+		return;
+	}
+	const languages = new Intl.DisplayNames([root.dataset.locale], { type: 'language' });
 	for (const filter of filters) {	// the values of the page's feeds that the select does not have yet
 		const [fact, known] = [filter.dataset.filter, [...filter.options].map((option) => option.value)];
 		const values = new Set(rows.flatMap((row) => row.dataset[fact].split(' ')).filter((value) => value !== 'OR' && !known.includes(value)));
 		const choices = [...values].map((value) => new Option(fact === 'languages' ? languages.of(value) : value, value));
 		filter.append(...choices.sort((a, b) => a.text.localeCompare(b.text)));
 	}
+	let narrow = false;	// whether the search or a filter is in use
 	const show = (event) => {
 		const wanted = Object.fromEntries(filters.map((filter) => [filter.dataset.filter, filter.value]));
 		const { hits, similar } = pfbFeedSearch(find.value, rows.map((row) => row.dataset.name));
 		const shown = new Set(rows.filter((row, n) => hits[n] && pfbFeedMatches(row.dataset, wanted)));
-		const narrowed = find.value.trim() !== '' || filters.some((filter) => filter.value !== '');
+		const was = narrow;
+		narrow = pfbPlain(find.value) !== '' || filters.some((filter) => filter.selectedIndex > 0);
 		for (const { box, body, rows: all } of categories) {
 			const count = all.filter((row) => shown.has(row)).length;
 			all.forEach((row) => { row.hidden = !shown.has(row); });
 			body.append(...pfbFeedSort(all.map((row) => ({ row, name: row.dataset.name, first: row.dataset.first })), sort.value).map((feed) => feed.row));
 			box.querySelector('.pfb-count').textContent = count;
 			box.hidden = count === 0;
-			if (narrowed || (event && event.target !== sort)) {
-				box.open = narrowed;
+			if ((narrow || was) && event.target !== sort) {
+				box.open = narrow;
 			}
 		}
 		one('[data-similar]').hidden = !similar || shown.size === 0;
 		one('[data-none]').hidden = shown.size > 0;
+		one('[data-found]').hidden = !narrow || shown.size === 0;
+		one('[data-found] b').textContent = new Set([...shown].map((row) => row.dataset.name)).size;	// a feed has a row in each of its categories
 	};
 	root.addEventListener('input', show);
-	addEventListener('pageshow', () => show());	// after Back, the browser fills the search and the filters again
+	addEventListener('pageshow', show);	// after Back, the browser fills the search and the filters again
 	one('.pfb-finder').hidden = false;
-	show();
+	show({});
 }
 
 if (typeof module !== 'undefined') {

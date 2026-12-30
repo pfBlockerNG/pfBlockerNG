@@ -58,7 +58,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 
 	private function catalog(?string $waiting): callable
 	{
-		return $this->core(['version' => self::OLD, 'catalog' => ['ipv4' => []], 'texts' => []] + ($waiting === NULL ? [] : ['waiting' => $waiting]));
+		return $this->core(['version' => self::OLD, 'catalog' => ['ipv4' => []], 'texts' => [], 'categories' => []] + ($waiting === NULL ? [] : ['waiting' => $waiting]));
 	}
 
 	/** @return array<string, array{0: mixed, 1: string}> */

@@ -84,7 +84,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 	public function testARenameOfTheCatalogThatCoreServesIsApplied(): void
 	{
 		$this->store(['api_key' => 'k']);
-		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['texts' => [],
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['texts' => [], 'categories' => [],
 			'catalog' => ['credentials' => ['paid' => ['fields' => ['secret' => ['was' => ['api_key']]]]]]]];
 		try {
 			$this->assertSame(['api_key' => 'k', 'secret' => 'k'], pfb_credential_sets()['paid']);

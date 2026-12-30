@@ -14,6 +14,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_feed_method_html')]
 #[CoversFunction('pfb_feed_updates_html')]
 #[CoversFunction('pfb_feed_license_html')]
+#[CoversFunction('pfb_feeds_finder_html')]
 #[CoversFunction('pfb_feeds_by_category_html')]
 #[CoversFunction('pfb_feeds_add_html')]
 final class FeedsByCategoryTest extends TestCase
@@ -89,7 +90,7 @@ final class FeedsByCategoryTest extends TestCase
 		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
 		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishNot proven yet. D This feed uses the Pre-process Script ip_pre_pfB_Full.star. Already included in: Bare', 'Full', 'Honeypots',
 			'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($full));
-		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, Danish', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($other));
+		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, DanishNot proven yet. D', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
 		foreach ([[$full, 'no'], [$other, 'yes']] as [$row, $account]) {
 			foreach ($facts + ['data-account' => $account] as $name => $value) {
@@ -138,7 +139,57 @@ final class FeedsByCategoryTest extends TestCase
 		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['version' => 'v2027-01-01.1.aaaaaaa', 'catalog' => ['ipv4' => []], 'texts' => ['l' => 'New'],
 			'categories' => ['ip' => [['id' => 'cat.ip.new', 'label' => ['i18n' => 'l']]]]]];
 		pfb_feeds_catalog($state);
+		$this->assertTrue($state['core']);
 		$this->assertSame(['ip' => [['id' => 'cat.ip.new', 'label' => 'New']]], $state['categories']);
+	}
+
+	/** A Core from before the categories answers while the package is upgraded, and a page of its catalog would show no feed. */
+	public function testACatalogOfCoreWithoutCategoriesIsNotUsed(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['version' => 'v2026-12-01.1.aaaaaaa', 'catalog' => ['ipv4' => []], 'texts' => []]];
+		$this->assertCount(2, self::page()->querySelectorAll('details'), 'those of the package');
+		pfb_feeds_catalog($state);
+		$this->assertSame([FALSE, 'v2026-12-23.1.aaaaaaa'], [$state['core'], $state['version']]);
+	}
+
+	public function testNothingOfTheCatalogBecomesMarkup(): void
+	{
+		$evil = '"><b>x</b>';
+		$i18n = ['i18n' => 'evil'];
+		$feed = ['id' => self::BARE, 'header' => 'Bare', 'feed' => $evil, 'info' => [$i18n], 'categories' => ['c'], 'donate' => 'https://bare.example/give?a&b'];
+		foreach (['url', 'website', 'license_url', 'first_published', 'first_published_url', 'license', 'commercial_use', 'method', 'update_frequency', 'status', 'script'] as $key) {
+			$feed[$key] = $evil;
+		}
+		file_put_contents($this->bundle, pfb_test_feeds_bundle(['ipv4' => ['G' => ['description' => $i18n, 'feeds' => [$feed, ['id' => self::FULL, 'first_published_url' => NULL, 'license_url' => NULL] + $feed]]],
+			'ipv6' => [], 'dnsbl' => []], ['en' => ['evil' => $evil]], ['ip' => [['id' => 'c', 'label' => $i18n, 'description' => $i18n]]]));
+		$page = self::page();
+		$this->assertCount(0, $page->querySelectorAll('b'));
+		$this->assertSame($evil, $page->querySelector('summary strong')->textContent);
+		$this->assertSame($evil, $page->querySelector('details > p')->textContent);
+		foreach ($page->querySelectorAll('tbody tr') as $row) {
+			$this->assertSame(["{$evil} Bare", $evil, $evil, $evil], array_map(static fn(string $n): ?string => $row->getAttribute("data-{$n}"), ['name', 'first', 'license', 'commercial']));
+			$this->assertStringStartsWith("{$evil}\n", $row->querySelector('.pfb-notes')->textContent);
+			$this->assertStringStartsWith($evil, $row->querySelector('.pfb-first')->textContent);
+		}
+		$this->assertNotNull($page->querySelector('a[href="https://bare.example/give?a&b"] i[aria-label="Open the donation page"]'));
+	}
+
+	/** What pfblockerng_feeds_catalog.js looks for: it filters by the data attributes of the rows, and a filter's first choice changes nothing. */
+	public function testTheFindersFieldsFitTheRows(): void
+	{
+		$finder = Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_finder_html(), LIBXML_NOERROR);
+		$row = self::page()->querySelector('tbody tr');
+		$options = [];
+		foreach ($finder->querySelectorAll('select[data-filter]') as $filter) {
+			$fact = $filter->getAttribute('data-filter');
+			$this->assertTrue($row->hasAttribute("data-{$fact}"), $fact);
+			$options[$fact] = array_map(static fn($o): string => $o->getAttribute('value'), iterator_to_array($filter->querySelectorAll('option')));
+		}
+		$this->assertSame(['languages' => [''], 'license' => ['', 'custom', 'unknown'], 'commercial' => ['', 'yes', 'no', 'unknown'], 'account' => ['', 'no', 'yes']], $options);
+		$this->assertSame(['name', 'first'], array_map(static fn($o): string => $o->getAttribute('value'), iterator_to_array($finder->querySelectorAll('select[data-sort] option'))));
+		foreach (['.pfb-finder[hidden]', 'input[data-find]', '[role=status] [data-similar][hidden]', '[role=status] [data-none][hidden]', '[role=status] [data-found][hidden] b'] as $part) {
+			$this->assertNotNull($finder->querySelector($part), $part);
+		}
 	}
 
 	/** Every feed that the package's own catalog offers is in a category, with a word for each fact. */

@@ -1125,6 +1125,7 @@
 	"feeds.filter.commercial.no": "Not allowed",
 	"feeds.filter.commercial.yes": "Allowed",
 	"feeds.filter.language": "Language",
+	"feeds.find.found": "Feeds found:",
 	"feeds.find.label": "Find a feed by name",
 	"feeds.find.none": "No feed fits the search and the filters.",
 	"feeds.find.similar": "Nothing has this name. These are similar names.",

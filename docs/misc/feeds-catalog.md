@@ -34,7 +34,9 @@ IPv6) and of DNSBL feeds (`dnsbl`), each with an `id`, a `label` and a `descript
 it in every one of them. A feed also has the facts that the
 [README of pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds#facts-about-a-feed) describes. The page shows a missing one as unknown.
 
-- `pfb_catalog_offers()` returns the feeds on offer, without the discontinued ones. An alternate has the categories and facts of its feed.
+- `pfb_catalog_offers()` returns the feeds on offer, without the discontinued ones. An alternate has the categories and facts of its feed, and its
+  notes unless it has its own.
+- The page uses the package's own copy of the catalog while the one that Core serves has no `categories`, as that of an earlier version.
 - `pfblockerng_feeds_catalog.js` searches, sorts and filters them in the browser. The web page of pfBlockerNG/feeds has a copy of that file:
   change both.
 - The catalog's groups, such as `PRI1`, are not shown. They stay in the catalog, because older versions of pfBlockerNG need them. For now, the group editor still

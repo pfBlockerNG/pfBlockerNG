@@ -190,13 +190,31 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     expect(catalog.locator("[data-similar]")).to_be_visible()
     assert all("Firebog" in name for name in rows.evaluate_all("rows => rows.map(r => r.dataset.name)"))
     _shot(page, screenshot_dir, "feeds_catalog_similar")
+    found = "rows => String(new Set(rows.map(r => r.dataset.name)).size)"
+    expect(catalog.locator("[data-found] b")).to_have_text(rows.evaluate_all(found))
     find.fill("no such feed at all")
     expect(rows).to_have_count(0)
     expect(catalog.locator("[data-none]")).to_be_visible()
 
-    find.fill("")
+    find.fill("-")  # searches for nothing, so it closes the categories, and sorting does not touch them
+    expect(rows).to_have_count(0)
+    expect(categories).to_have_count(len(offered))
+    categories.first.locator("summary").click()
+    catalog.locator("[data-sort]").select_option("first")
+    expect(rows.first).to_be_visible()
+    dates = [
+        int(re.search(r"\d{4}", date)[0])
+        for date in rows.evaluate_all("rows => rows.map(r => r.dataset.first)")
+        if date
+    ]
+    assert len(set(dates)) > 1
+    assert dates == sorted(dates)
+    catalog.locator("[data-sort]").select_option("name")
+    names = rows.evaluate_all("rows => rows.map(r => r.dataset.name)")
+    assert names[0].lower() < names[-1].lower()
+
     catalog.locator('[data-filter="commercial"]').select_option("yes")
-    catalog.locator('[data-filter="languages"]').select_option("de")
+    catalog.locator('[data-filter="languages"]').select_option(label="German")
     catalog.locator("[data-sort]").select_option("first")
     expect(rows.first).to_be_visible()
     for fact, value in (("commercial", "yes"), ("languages", "de")):
