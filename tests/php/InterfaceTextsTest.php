@@ -210,6 +210,17 @@ final class InterfaceTextsTest extends TestCase
 		}
 	}
 
+	/** The merge by key (#6442) writes a file in this form, so a file in another one would change as a whole at its first merge. */
+	public function testEveryLanguageFileIsSortedAndIndentedLikeTheEnglish(): void
+	{
+		foreach (glob(self::TEXTS . '/*.json') ?: [] as $file) {
+			$texts = self::read($file);
+			ksort($texts, SORT_STRING);
+			$json = json_encode($texts, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+			$this->assertSame(str_replace("\n    ", "\n\t", $json) . "\n", (string) file_get_contents($file), basename($file));
+		}
+	}
+
 	/** Issue #6467: a translator cannot see that two names mean one thing. */
 	public function testARetiredNameDoesNotComeBack(): void
 	{
