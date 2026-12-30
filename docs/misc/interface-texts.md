@@ -80,8 +80,8 @@ driver resolves it.
 2. Read the [glossary](interface-glossary.md): it says what the terms mean here, and which words stay in English.
 3. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order,
    and one may be used again.
-4. Leave out what is not translated yet: it is shown in English. Every page needs at least one translated sentence or longer label,
-   or the browser test reports it as not translated.
+4. Leave out what is not translated yet: it is shown in English. Every page needs at least one translated text of more than 12
+   characters without bold, code or a placeholder, not counting the tabs, or the browser test reports the page as not translated.
 5. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
 6. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
 7. Use pfSense's own word for a choice, button or field title that pfSense also has. pfSense translates these again, so a translation

@@ -94,9 +94,11 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
         page.set_viewport_size({"width": size["width"], "height": 20_000})
         page.wait_for_function(
             """() => !document.querySelector('[aria-busy="true"]')
-                && ![...document.querySelectorAll('#iform_stats .panel-body')].some(body => body.style.minHeight)""",
+                && (document.querySelector('#Alert_Stats_Retry:not([hidden])')
+                    || ![...document.querySelectorAll('#iform_stats .panel-body')].some(box => box.style.minHeight))""",
             timeout=60_000,
         )
+        assert page.locator("#Alert_Stats_Retry:visible").count() == 0, f"{entry.path} got no statistics"
         page.set_viewport_size(size)
         seen[entry.name] = (page.locator("body").inner_text(), dict(page.evaluate(_CUT_OFF)))
         mask_page_identity(page)
@@ -154,7 +156,7 @@ def test_delete_lines_up_with_the_fields_of_its_row_on_a_phone(path: str, browse
     browser_page.set_viewport_size({"width": 400, "height": 900})
     browser_page.goto(webui.url(path), wait_until="load", timeout=30_000)
     delete = browser_page.locator('button[name^="deleterow"]').first
-    field = browser_page.locator(".form-group").filter(has=delete).locator("input:visible, select:visible").first
+    field = browser_page.locator(".form-group").filter(has=delete).locator("input.form-control:visible").first
     boxes = delete.bounding_box(), field.bounding_box()
     assert boxes[0] is not None and boxes[1] is not None
     assert boxes[0]["y"] > boxes[1]["y"] + boxes[1]["height"], "the columns do not stand below each other"

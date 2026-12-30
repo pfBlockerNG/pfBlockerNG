@@ -842,7 +842,7 @@
 	"dns.status.interface": "Interface",
 	"dns.status.mode.disabled": "Ativado, mas não ativo: o pfBlockerNG está desabilitado",
 	"dns.status.mode.dnsbl": "Ativado, com DNSBL: o pfB-DNS responde aos nomes bloqueados e encaminha todo o resto",
-	"dns.status.mode.dnsbl_degraded": "Ativado, com DNSBL: {problem}. O pfB-DNS encaminha todas as consultas.",
+	"dns.status.mode.dnsbl_degraded": "Ativado, com DNSBL: {problem}. O pfB-DNS encaminha todas as consultas",
 	"dns.status.mode.dnsbl_filtered": "Ativado, com DNSBL: {reason}",
 	"dns.status.mode.no_dnsbl": "Ativado, sem DNSBL: o pfB-DNS encaminha todas as consultas",
 	"dns.status.mode.no_resolver": "Ativado, mas não ativo: o DNS Resolver está desabilitado",
