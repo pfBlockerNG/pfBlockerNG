@@ -84,17 +84,19 @@ def test_widget_settings_browser_has_no_obsolete_control(browser_page: Page, web
 def test_widget_clear_icon_gets_the_question_of_pfsense_by_mouse_and_keyboard(browser_page: Page, webui: WebUI) -> None:
     """Issue #6434: pfSense asks before a click on a trash can and names its title; the button gets that by both ways.
 
-    Given: the widget with the scripts of a pfSense page, which the dashboard loads around it
+    Given: the widget with the stylesheets and scripts of a pfSense page, which the dashboard loads around it
     When:  the icon that clears the packet counters is clicked, then pressed with Enter, and each question declined
     Then:  both questions name "clear packets"
     """
-    scripts = re.findall(
-        r'<script[^>]*\bsrc="([^"]*(?:jquery-[0-9][^"/]*|/pfSense)\.js[^"]*)"', webui.get("/index.php").text
-    )
-    assert any("jquery" in src for src in scripts) and any("pfSense.js" in src for src in scripts), (
-        f"scripts: {scripts}"
+    dashboard = webui.get("/index.php").text
+    styles = re.findall(r'<link[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"', dashboard)
+    scripts = re.findall(r'<script[^>]*\bsrc="([^"]*(?:jquery-[0-9][^"/]*|/pfSense)\.js[^"]*)"', dashboard)
+    assert styles and any("jquery" in src for src in scripts) and any("pfSense.js" in src for src in scripts), (
+        f"stylesheets: {styles}, scripts: {scripts}"
     )
     browser_page.goto(webui.url(WIDGET_PAGE), wait_until="domcontentloaded", timeout=30000)
+    for href in styles:
+        browser_page.add_style_tag(url=webui.url(href))
     for src in scripts:
         browser_page.add_script_tag(url=webui.url(src))
     asked: list[str] = []
