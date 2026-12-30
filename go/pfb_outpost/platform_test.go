@@ -28,6 +28,14 @@ func factsReply(kea4 string) string {
  "firewall":{"interfaces":{"em0":"WAN"},"clients":{"192.168.1.10":"nas"}}}`
 }
 
+// runPlatform runs src until the test ends and waits for its end: a poll after that would log in a test that is over, which panics.
+func runPlatform(t *testing.T, src *platformSource) {
+	t.Helper()
+	var wg sync.WaitGroup
+	wg.Go(func() { src.run(t.Context()) })
+	t.Cleanup(wg.Wait)
+}
+
 // askPlatform serves src's platform requests on a link as the Outpost does and asks for the document from Core's end.
 func askPlatform(t *testing.T, src *platformSource) (platform.Document, error) {
 	t.Helper()

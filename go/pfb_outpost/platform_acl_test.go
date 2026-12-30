@@ -42,9 +42,7 @@ func TestTheDocumentCarriesTheResolversACLAndItsRewrites(t *testing.T) {
 	src := newPlatformSource(func() ([]byte, error) { return []byte(factsReply("")), nil },
 		func() bool { told.Do(func() { close(toldCh) }); return true }, t.Logf)
 	src.unboundConf, src.aclEvery = conf, 10*time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go src.run(ctx)
+	runPlatform(t, src)
 
 	d, err := askPlatform(t, src)
 	if err != nil {
@@ -178,8 +176,11 @@ func TestADisabledResolverHasNoACL(t *testing.T) {
 // rewritten config has the facts read at once, not at their five-minute clock, so that Core is told and Unbound is moved.
 func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "unbound.conf")
-	write := func(s string) {
-		if err := os.WriteFile(conf, []byte(s), 0o600); err != nil {
+	write := func(s string) { // in one step: a poll between the truncation and the write would tell Core before the row is there
+		if err := os.WriteFile(conf+".new", []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(conf+".new", conf); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -194,9 +195,7 @@ func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
 		return []byte(reply), nil
 	}, func() bool { told <- struct{}{}; return true }, t.Logf)
 	src.unboundConf, src.aclEvery = conf, 5*time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go src.run(ctx)
+	runPlatform(t, src)
 	if d, err := askPlatform(t, src); err != nil || d.DNS.Resolver.Enabled {
 		t.Fatalf("premise: the Resolver is disabled (%v)", err)
 	}
@@ -229,9 +228,7 @@ func TestNewKeaPathsFoundWithADisabledResolversConfigAreReadAtOnce(t *testing.T)
 	reply.Store(off(factsReply("")))
 	src := newPlatformSource(func() ([]byte, error) { return []byte(reply.Load().(string)), nil }, func() bool { return true }, t.Logf)
 	src.unboundConf, src.aclEvery, src.leasesEvery = conf, 5*time.Millisecond, time.Hour
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go src.run(ctx)
+	runPlatform(t, src)
 	<-src.ready
 
 	reply.Store(off(factsReply(filepath.Join(t.TempDir(), "kea4.sock")))) // nothing listens: the IPv4 family fails
