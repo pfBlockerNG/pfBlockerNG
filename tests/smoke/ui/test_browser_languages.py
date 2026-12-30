@@ -38,8 +38,8 @@ _GEOIP = [page for page in PAGE_TABLE if re.search(r"/pfblockerng_[A-Z]", page.p
 PAGES = [page for page in PAGE_TABLE if page not in _GEOIP[1:]]
 
 # The index and the text of each control or heading that is cut off, and the page when it scrolls sideways. A text is
-# cut off when it is wider than its box, when its box leaves the panel, when it is a hint wider than its field, and when
-# another button covers it.
+# cut off when it is wider than its box, when its box leaves the panel, when another button covers it, and when it is a
+# hint wider than its empty field.
 _CUT_OFF = """() => {
     const names = 'button, .btn, label, .control-label, .panel-title, .nav > li > a, th, input[placeholder]';
     const boxes = [...document.querySelectorAll(names)];
@@ -61,7 +61,7 @@ _CUT_OFF = """() => {
         return a.left < b.left - 1 || a.right > b.right + 1;
     };
     const isCut = box => box.scrollWidth > box.clientWidth + 1 || leavesPanel(box)
-        || (box.matches('input') ? hintIsWider(box) : box.matches('button, .btn') && isCovered(box));
+        || (box.matches('input') ? !box.value && hintIsWider(box) : box.matches('button, .btn') && isCovered(box));
     const cut = boxes.map((box, index) => [index, box.placeholder || box.innerText.trim()])
         .filter(([index]) => boxes[index].clientWidth > 0 && isCut(boxes[index]));
     const root = document.documentElement;
@@ -77,7 +77,10 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
         assert page.locator("#usernamefld").count() == 0, f"{entry.path} shows the login form"
         wait_for_document_ready(page, require_jquery=False)  # the widget and the Threat Source page load none
         page.evaluate(
-            "document.querySelectorAll('.collapse').forEach(box => box.classList.add('in'))"
+            """() => {
+                document.querySelectorAll('.collapse').forEach(box => box.classList.add('in'));
+                document.querySelectorAll('details').forEach(box => { box.open = true; });
+            }"""
         )  # folded sections
         seen[entry.name] = (page.locator("body").inner_text(), dict(page.evaluate(_CUT_OFF)))
         mask_page_identity(page)
