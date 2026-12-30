@@ -58,12 +58,14 @@ def settings(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
         assert result.returncode == 0 and "OK" in result.stdout, result.stderr
 
 
-def _direct_post(webui: WebUI, data: dict[str, str], *, timeout: float = SAVE_TIMEOUT) -> requests.Response:
-    """POST exactly ``data`` with the token of a fresh GET."""
-    page = webui.get(BLACKLIST_PAGE)
+def _direct_post(
+    webui: WebUI, data: dict[str, str], *, path: str = BLACKLIST_PAGE, timeout: float = SAVE_TIMEOUT
+) -> requests.Response:
+    """POST exactly ``data`` to ``path`` with the token of a fresh GET."""
+    page = webui.get(path)
     assert not looks_like_login_page(page.text), "GET of the category page returned the login form (session lost)"
     resp = webui.session.post(
-        webui.url(BLACKLIST_PAGE),
+        webui.url(path),
         data={"__csrf_magic": extract_csrf_token(page.text), **data},
         verify=webui._verify,
         timeout=timeout,
@@ -169,8 +171,11 @@ def test_a_provider_that_a_policy_needs_stays_on(
     kids = stored(vm)["userGroups"][0]["id"]
     save(POLICY, {"name": "Bedtime", "userGroups[]": [kids], "dnsblGroups[]": ["Smoke1621"]})
 
-    errors = input_errors_block(_direct_post(webui, _save_payload()).text) or ""
+    # the page that a save opens, whose form posts back to its own address (issue #6349)
+    refused = _direct_post(webui, _save_payload(), path=f"{BLACKLIST_PAGE}?saved=1").text
+    errors = input_errors_block(refused) or ""
     assert "Smoke1621" in errors and "Bedtime" in errors, errors
+    assert "The settings are saved." not in refused, "a refused save also shows the success message"
     assert _stored_settings(vm)[0] == "Enable"
 
     policy = stored(vm)["policies"][0]["id"]
