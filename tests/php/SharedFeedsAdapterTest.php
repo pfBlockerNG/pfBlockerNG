@@ -219,9 +219,41 @@ final class SharedFeedsAdapterTest extends TestCase
 			'a key to fill in'            => [['url' => 'https://a.example/?k=_API_KEY_']],
 			'a control character'         => [['url' => "https://a.example/\x01"]],
 			'headers without a set'       => [['headers' => ['item' => [['name' => 'X-B', 'value' => 'b']]]]],
-			'an interface without address' => [['srcint' => 'em2']],
-			'an interface that is gone'   => [['srcint' => 'em9']],
 		];
+	}
+
+	/**
+	 * Issue #5937: Core fails its download and keeps its list, as 4.0 did. Left out, its group lost the list, or its alias.
+	 */
+	#[TestWith(['ipv4', 'em2'])]
+	#[TestWith(['ipv4', 'em9'])]
+	#[TestWith(['ipv6', 'em2'])]
+	#[TestWith(['dnsbl', 'em2'])]
+	public function testAFeedWhoseInterfaceHasNoAddressStaysInItsGroup(string $gtype, string $srcint): void
+	{
+		self::store($gtype, [self::feed(self::A, 'A', ['srcint' => $srcint])], [self::group('G', [self::ref(self::A)])]);
+		$read = self::read($gtype);
+		$this->assertSame([['0.0.0.0', '']], array_map(static fn(array $f): array => [$f['bindAddress'], $f['bindAddressV6']], $read['feeds']), 'an address that binds nothing');
+		$this->assertSame([self::A], array_column($read['groups'][0]['entries'], 'ref'));
+		if ($gtype !== 'dnsbl') {
+			$this->assertSame(['G'], array_column(pfb_ip_alias_groups($gtype, self::interfaces()), 'aliasname'), 'its alias stays');
+		}
+
+		$wanted = self::wire($read);
+		$wanted['feeds'][0]['name'] = 'Renamed';
+		$this->save($gtype, $wanted);
+		$stored = config_get_path('installedpackages/' . self::SECTIONS[$gtype][0] . '/config/0');
+		$this->assertSame(['Renamed', $srcint], [$stored['name'], $stored['srcint']], 'a save of Core keeps the interface');
+	}
+
+	/** Core read the feed while its interface had no address, and saves after it got one. */
+	public function testASaveWithoutTheAddressThatTheInterfaceHasIsRefused(): void
+	{
+		self::store('ipv4', [self::feed(self::A, 'A', ['srcint' => 'em0'])], []);
+		$wanted = self::wire(self::read('ipv4'));
+		$this->assertSame([], pfb_core_shared_feeds_faults($wanted, 'feeds/ipv4', self::interfaces()));
+		$wanted['feeds'][0] = ['bindAddress' => '0.0.0.0', 'bindAddressV6' => ''] + $wanted['feeds'][0];
+		$this->assertSame(['feeds/ipv4.feeds[0].bindAddress'], array_column(pfb_core_shared_feeds_faults($wanted, 'feeds/ipv4', self::interfaces()), 'field'));
 	}
 
 	/** Its group stays, with its other entries. */
@@ -422,6 +454,7 @@ final class SharedFeedsAdapterTest extends TestCase
 			'a state of a group\'s entry'    => ['feeds[0].state', $feed(['state' => 'disabled'])],
 			'a format that is gone'          => ['feeds[0].format', $feed(['format' => 'whois'])],
 			'an address no interface has'    => ['feeds[0].bindAddress', $feed(['bindAddress' => '198.51.100.1'])],
+			'no address for a feed without an interface' => ['feeds[0].bindAddress', $feed(['bindAddress' => '0.0.0.0', 'bindAddressV6' => ''])],
 			'an address with a key to fill in' => ['feeds[0].url', $feed(['url' => 'https://a.example/_API_KEY_'])],
 			'turned on without an address'   => ['feeds[1].url', static function (array $w): array {
 				$w['groups'][0]['entries'][1]['enabled'] = TRUE;
@@ -447,7 +480,7 @@ final class SharedFeedsAdapterTest extends TestCase
 	#[DataProvider('refusals')]
 	public function testASaveThatIsRefused(string $field, Closure $change): void
 	{
-		self::store('ipv4', [self::feed(self::A, 'A'), self::feed(self::D, 'Draft', ['url' => '']), self::feed(self::B, 'Hidden', ['srcint' => 'em9'])],
+		self::store('ipv4', [self::feed(self::A, 'A'), self::feed(self::D, 'Draft', ['url' => '']), self::feed(self::B, 'Hidden', ['url' => "https://b.example/\x01"])],
 			[self::group('G', [self::ref(self::A), self::ref(self::D, ['state' => 'Disabled'])])]);
 		$wanted = self::wire(self::read('ipv4'));
 		$this->assertSame([], pfb_core_shared_feeds_faults($wanted, 'feeds/ipv4', self::interfaces()));

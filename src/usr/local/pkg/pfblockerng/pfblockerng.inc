@@ -6465,7 +6465,7 @@ function pfb_core_events_settings(): array {
  * realif => its IPv4 and its IPv6 address ('' for one it does not have; the IPv6 one is never link-local), for every interface the Groups
  * editor offers as a Source Interface (issues #3937, #5902). `::` counts as none, and so does what is no plain IP address (one with a
  * zone): Core would refuse all the settings for it. `0.0.0.0` counts as none beside an IPv6 address and is given to Core without one:
- * Core then fails the group's feeds and keeps their lists, where a group without an address does not project and loses them.
+ * Core then fails the feeds that use it and keeps their lists.
  *
  * @return array<string, array{string, string}>
  */
@@ -6485,6 +6485,9 @@ function pfb_core_interface_addresses(): array {
 
 /** The IPv4 and IPv6 address of loopback, which the Groups editor offers beside the interfaces as `lo0`. */
 const PFB_CORE_LOOPBACK = ['127.0.0.1', '::1'];
+
+/** What Core gets for an interface without an address: it binds nothing, so Core fails the download and never takes the default route. */
+const PFB_CORE_BIND_NONE = ['0.0.0.0', ''];
 
 /**
  * The stored Source Interface whose IPv4 and IPv6 address are $addresses ('' for the default route), or NULL when no interface has just these.

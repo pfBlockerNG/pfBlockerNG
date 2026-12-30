@@ -858,7 +858,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `credential` | string `[A-Za-z0-9_-]{0,64}`, `""` | of a downloaded feed only: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the format `rsync` |
 | `basicUser`, `basicPassword` | string, `""` | of a downloaded feed only: the set's fields sent as Basic credentials |
 | `headers` | list keyed by `name` of `{name, value}`, `[]` | of a downloaded feed only: the request headers |
-| `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for none; `""` | of a downloaded feed only. Core takes an IPv6 address here too, from a platform that sends one address |
+| `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, `0.0.0.0` for an interface without an address (below), or `""` for none; `""` | of a downloaded feed only. Core takes an IPv6 address here too, from a platform that sends one address |
 | `bindAddressV6` | string, that interface's IPv6 address, `::1` for `lo0`, or `""` for none; `""` | of a downloaded feed only. With both fields `""` the system chooses the source address |
 | `preScript`, `postScript` | string, a file name in Core's script directory or `""`; not `.` or `..`, no leading `-`, `/` or control character; `""` | |
 
@@ -946,8 +946,10 @@ its addresses first. With the filter on, no other address is tried when that one
 the next address that the feed has a source address for, and rsync to the next one of the same family. A host without an address of
 such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a proxy, HTTP and FTP connect
 to the proxy: its addresses count, not the feed host's, and with the filter on or off they go on to its next one. With
-`0.0.0.0` or `::`, which bind nothing, in either field every such feed fails (`bind_address_unspecified`) instead of leaving by the
-default route. A feed that the firewall itself serves over HTTP ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
+`0.0.0.0` or `::`, which bind nothing, in either field no such feed is downloaded, so none leaves by the default route: it fails
+(`bind_address_unspecified`, or an earlier failure such as a host that does not resolve) and keeps its last download. pfSense sends
+`0.0.0.0` for a feed whose interface has no address or is gone (issue #5937), and takes it back only for a feed whose interface has none
+at that time. A `file://` feed, and one over HTTP whose host has only addresses of the firewall itself, ignore both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
 
 Parity fixture: `tests/core/fixtures/settings_feeds_parity.json`. `CoreSettingsFeedsParityTest` (PHPUnit) freezes the adapter's read.
 `go/pfb_core/settings/feeds_parity_test.go` runs Core against it.
