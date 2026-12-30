@@ -151,7 +151,7 @@ final class InterfaceTextsTest extends TestCase
 			array_push($matches[0], ...$quoted[0]);
 			foreach (token_get_all($source) as $token) {
 				if (is_array($token) && in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], TRUE)
-				    && preg_match('/^.?(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: (?:Saved|Removed|Default Wizard) )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
+				    && preg_match('/^.?(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: (?:Saved|Removed empty|Default Wizard) )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
 					$matches[0][] = $token[1];
 				}
 			}

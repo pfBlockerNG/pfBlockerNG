@@ -354,6 +354,17 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertSame($result['before'], $result['disk']);
 	}
 
+	/** The page puts these answers into the document as HTML. */
+	public function testARefusedValueIsEscapedInTheAnswer(): void
+	{
+		foreach (['action', 'logging'] as $field) {
+			$result = $this->worker('plain', ['post' => ['act' => 'update', 'type' => 'dnsbl', 'rowid' => '1', 'postdata' => "aliasname-1=Bravo&{$field}-1=" . rawurlencode('<b>x</b>')]]);
+			$errors = implode("\n", json_decode($result['output'], TRUE));
+			$this->assertStringContainsString('&lt;b&gt;x&lt;/b&gt;', $errors);
+			$this->assertStringNotContainsString('<b>', $errors);
+		}
+	}
+
 	public function testAnUpdateLeavesTheStoredNameOfAGroupWithMarkupCharactersAsItIs(): void
 	{
 		// Given a group stored under a name with quote and markup characters (an imported or restored name), named as it is stored

@@ -700,7 +700,7 @@ events.push(function() {
 
 	// Move line (User mouse drag) + anchor-click (issue #1147); drag stays
 	// gated by pfb_drag_enabled (system/webgui/roworderdragging).
-	pfb_reorder_init('#pfb_table table tbody', 'tr.sortable', null, pfb_drag_enabled, <?=json_encode(pfb_reorder_texts(), JSON_HEX_TAG)?>);
+	pfb_reorder_init('#pfb_table table tbody', 'tr.sortable', null, pfb_drag_enabled, <?=json_encode(pfb_reorder_texts(), JSON_HEX_TAG | JSON_HEX_AMP)?>);
 
 	$('#savemsg_json').hide();
 	$('#btnsave').click(function() {

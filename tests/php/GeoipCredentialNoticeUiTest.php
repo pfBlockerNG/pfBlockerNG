@@ -45,6 +45,7 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 		$callout = substr($source, $geoipCallout, 1800);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $callout);
 		$this->assertStringContainsString("pfb_text_html('geoip.notes.source'", $callout);
+		$this->assertStringContainsString('source of the country data and its credentials', pfb_text('geoip.notes.source', array('link' => '')));
 	}
 
 	public function testGeoipSummaryMissingKeyCalloutLinksToIpTab(): void

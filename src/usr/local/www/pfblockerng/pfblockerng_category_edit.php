@@ -233,8 +233,7 @@ if ($gtype !== 'dnsbl') {
 	foreach (array(
 		'in' => array(
 			'title' => pfb_text('rules.advanced.in.title'),
-			'default' => pfb_text_html('group.advanced.in.default'),
-			'customize' => pfb_text_html('group.advanced.in.customize'),
+			'help' => pfb_text_html('group.advanced.in.help'),
 			'invert' => pfb_text('rules.advanced.in.invert.label'),
 			'invert_help' => pfb_text_html('rules.advanced.in.invert.help'),
 			'address' => pfb_text('rules.advanced.in.address.label'),
@@ -244,8 +243,7 @@ if ($gtype !== 'dnsbl') {
 		),
 		'out' => array(
 			'title' => pfb_text('rules.advanced.out.title'),
-			'default' => pfb_text_html('group.advanced.out.default'),
-			'customize' => pfb_text_html('group.advanced.out.customize'),
+			'help' => pfb_text_html('group.advanced.out.help'),
 			'invert' => pfb_text('rules.advanced.out.invert.label'),
 			'invert_help' => pfb_text_html('rules.advanced.out.invert.help'),
 			'address' => pfb_text('rules.advanced.out.address.label'),
@@ -258,7 +256,7 @@ if ($gtype !== 'dnsbl') {
 		$section = new Form_Section($texts['title'], "adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
 		$section->addInput(new Form_StaticText(
 			NULL,
-			$texts['default'] . ' ' . $texts['customize']));
+			$texts['help']));
 
 		$section->addInput(new Form_Checkbox(
 			'autoaddrnot_' . $advmode,
@@ -350,8 +348,7 @@ if ($gtype === 'dnsbl') {
 			. pfb_text_html('group.order.help'))
 	  ->setAttribute('style', 'width: auto');
 
-	$log_text = '<p>' . pfb_text_html('group.logging.dnsbl.help.default') . ' '
-			. pfb_text_html('group.logging.dnsbl.help.override') . '</p>'
+	$log_text = '<p>' . pfb_text_html('group.logging.dnsbl.help') . '</p>'
 			. pfb_dnsbl_mechanism_help()
 			. '<p>' . pfb_text_html('group.logging.dnsbl.help.alerts') . '</p>';
 
@@ -369,9 +366,7 @@ if ($gtype === 'dnsbl') {
 		pfb_text('common.enable'),
 		$pconfig['filter_top1m'] === 'on',
 		'on'
-	))->setHelp(pfb_text_html('group.top1m.help') . ' '
-			. pfb_text_html('group.top1m.help.other_groups') . ' '
-			. pfb_text_html('group.top1m.help.upgrade'));
+	))->setHelp(pfb_text_html('group.top1m.help'));
 
 	$form->add($section);
 }
