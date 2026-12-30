@@ -2087,6 +2087,8 @@
 	"logs.error.missing": "Le fichier journal n'existe pas",
 	"logs.error.path": "Nom de fichier ou chemin non valide",
 	"logs.error.read": "Impossible de lire le fichier journal",
+	"logs.file.feed": "{name} ({kind})",
+	"logs.file.feed_file": "{label} : {file}",
 	"logs.file.help": "Choisissez le journal ou le fichier à afficher.",
 	"logs.file.label": "Choix du journal ou du fichier :",
 	"logs.file.select": "Sélectionnez le journal ou le fichier à charger",
