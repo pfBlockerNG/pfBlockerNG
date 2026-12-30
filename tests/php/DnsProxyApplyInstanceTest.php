@@ -20,13 +20,13 @@ final class DnsProxyApplyInstanceTest extends TestCase
 	public function testAStatusThatDidNotAnswerBeforeCoreWasToldDoesNotEndTheWait(): void
 	{
 		// Given a gateway serving generation 1, a Core whose GetDNSStatus does not answer until it is told, and whose
-		// SettingsChanged answers generation 2 of its instance; the gateway that serves generation 2 reports a degraded DNSBL
+		// SettingsChanged answers generation 2 of its instance; the gateway that serves generation 2 reports degraded statistics
 		$this->activate(TRUE);
 		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		pfb_test_dns_set(['generation' => 1, 'instance' => str_repeat('a', 32)]);
-		$degraded = ['part' => 'dnsbl', 'reason' => 'the restarted gateway reports this'];
+		$degraded = ['part' => 'statistics', 'reason' => 'the restarted gateway reports this'];
 		$told = FALSE;
 		$polls = 0;
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$told, &$polls, $degraded): array {
@@ -48,7 +48,7 @@ final class DnsProxyApplyInstanceTest extends TestCase
 		// When the apply tells Core and judges what serves
 		pfb_dns_proxy_ensure_running();
 
-		// Then it waited for generation 2 and judged its gateway: the degraded DNSBL is reported
+		// Then it waited for generation 2 and judged its gateway: the degraded statistics are reported
 		$texts = array_column($this->notices(), 'notice');
 		$this->assertNotEmpty(array_filter($texts, static fn(string $t): bool => str_contains($t, 'the restarted gateway reports this')),
 			'notices: ' . json_encode($texts));

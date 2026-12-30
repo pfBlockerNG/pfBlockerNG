@@ -172,7 +172,7 @@ func (m *pfbUnbound) swap(o *overlay, carry bool) bool {
 // loadBase reads o.path into o.base. A file that does not load leaves o.base as it is, and the log and the status ledger say
 // why.
 func (m *pfbUnbound) loadBase(o *overlay) error {
-	s, err := loadSnapshot(o.path)
+	s, err := loadCounted(o.path)
 	if err != nil {
 		m.pfbPyStatusOpen("dnsbl", o.path, "parse", err.Error())
 		o.logf("DNSBL snapshot not loaded, keeping the generation served: %v", err)
@@ -186,7 +186,8 @@ func (m *pfbUnbound) loadBase(o *overlay) error {
 
 // Reload loads the snapshot file again (Core calls it when an Update is done) and serves it with unlocks, the temporary
 // unlocks and locks Core holds now. A file that is missing, damaged or of another version keeps the base served, with unlocks
-// all the same (an ended lock does not outlive a failed load, issue #1508): the error says why. A decider without the module
+// all the same (an ended lock does not outlive a failed load, issue #1508): the error says why. With no base served yet it does what a start does
+// (openBase). A decider without the module
 // has nothing to load.
 func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	m := f.module
@@ -197,10 +198,14 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
-	err := m.loadBase(o)
+	load := m.loadBase
+	if o.base.dnsblUnbuilt != "" {
+		load = m.openBase // there is no base to keep (issue #4986)
+	}
+	err := load(o)
 	o.unlocks = unlocks
 	swapped := m.swap(o, true)
-	m.snapshotServed.Store(err == nil && swapped)
+	m.snapshotServed.Store(err == nil && swapped && o.base.stale == "")
 	if !swapped {
 		return errors.New("the decider is closing")
 	}
@@ -297,6 +302,8 @@ type DNSBLStatus struct {
 	Ledger  []LedgerEntry `json:"ledger"`
 	// SnapshotServed is whether the latest load of the snapshot file, at Open or by Reload, is served (GetDNSStatus's snapshot, #4850).
 	SnapshotServed bool `json:"-"`
+	// Problem is why what is served is not what the last Update built: the previous snapshot, or SERVFAIL for clients (#4986); "" when it is.
+	Problem string `json:"-"`
 	// Clients is who the Group Policies of the snapshot served apply to (Policies.Clients); nil without any.
 	Clients []byte `json:"-"`
 }
@@ -343,5 +350,5 @@ func (f *Frontend) DNSBL() *DNSBLStatus {
 	}
 	s := m.snapshot.Load()
 	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries(),
-		SnapshotServed: m.snapshotServed.Load(), Clients: s.clients}
+		SnapshotServed: m.snapshotServed.Load(), Problem: s.problem(), Clients: s.clients}
 }

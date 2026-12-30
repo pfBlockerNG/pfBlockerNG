@@ -266,7 +266,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 		failure := "Failed to read the DNSBL settings: " + err.Error()
 		pyStderr("[pfBlockerNG]: " + failure)
 		m.settingsFailure.set(failure)
-		o.base.dnsblUnbuilt = "No DNSBL settings from Core -- DNSBL not loaded"
+		o.base.refuse, o.base.dnsblUnbuilt = true, "No DNSBL settings from Core -- "+refused+err.Error()
 		set = pfb
 	} else {
 		o.tables = tables
@@ -279,10 +279,9 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	defaults := newModuleSettings("")
 	o.base.recordSettings(&defaults)
 	if pfb.pythonEnable {
-		lerr := m.loadBase(o)
-		m.snapshotServed.Store(lerr == nil)
+		lerr := m.openBase(o)
+		m.snapshotServed.Store(lerr == nil && o.base.stale == "")
 		if lerr != nil {
-			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
 			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
 		}
 		if o.base.hasRules() {

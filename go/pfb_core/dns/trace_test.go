@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -361,18 +362,29 @@ func TestATraceWithoutDNSBL(t *testing.T) {
 	if got := steps(off.trace(alias)); !strings.Contains(got, "cname skipped dnsbl_off") {
 		t.Errorf("DNSBL off, and a CNAME: %s", got)
 	}
-	off.g.srv.view.lost["dnsbl"] = "it did not boot" // as when DNSBL is on, and the gateway serves without it
-	if got, want := steps(off.trace(free), "allowed", "none", "no_cname"), "clients unknown no_snapshot; layers unknown no_snapshot reason=it did not boot; "+
-		"resolution pass answered rcode=NOERROR route=unbound; answer unknown unknown because=clients,layers"; got != want {
-		t.Errorf("DNSBL did not boot: %s, want %s", got, want)
-	}
-	if got := steps(off.trace(alias)); !strings.Contains(got, "cname unknown no_snapshot reason=it did not boot; answer unknown unknown because=clients,layers,cname") {
-		t.Errorf("DNSBL did not boot, and a CNAME: %s", got)
-	}
 	none := newTraceRig(t, func(r *traceRig) { r.path = "" })
 	got := steps(none.trace(free), "allowed", "none", "no_cname")
 	if !strings.HasPrefix(got, "clients unknown no_snapshot; layers unknown no_snapshot reason=") || !strings.HasSuffix(got, "answer unknown unknown because=clients,layers") {
 		t.Errorf("no snapshot: %s", got)
+	}
+}
+
+// Scenario (#4986): when no snapshot that was written loads, a trace shows the SERVFAIL that the client gets.
+func TestATraceWhileNoSnapshotLoads(t *testing.T) {
+	path := t.TempDir() + "/dnsbl.snapshot"
+	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	damaged := newTraceRig(t, func(r *traceRig) { r.path = "" })
+	damaged.g.Apply(nil)
+	within(t, "stopped", func() bool { return !damaged.g.Serving() })
+	damaged.path = path
+	damaged.g.Apply(damaged.config)
+	within(t, "serving again", damaged.g.Serving)
+	trace := damaged.trace(TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther)})
+	got := steps(trace, "allowed", "none", "no_cname")
+	if !strings.HasPrefix(got, "clients skipped no_snapshot; layers error no_snapshot reason=") || !strings.HasSuffix(got, "answer error rcode rcode=SERVFAIL") {
+		t.Errorf("no snapshot loads: %s, want the client's SERVFAIL", got)
 	}
 }
 

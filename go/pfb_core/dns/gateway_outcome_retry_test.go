@@ -21,7 +21,7 @@ func outcomeOf(t *testing.T, g *Gateway) Outcome {
 func failedRig(t *testing.T) *applyRig {
 	t.Helper()
 	r := newApplyRig(t)
-	r.fail = 2
+	r.fail = 1
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5305"), 1)
 	within(t, "the retry timer", func() bool { return slices.Contains(r.seen(), "timer "+testRetryDelay.String()) })
 	if o := outcomeOf(t, r.g); o.State != "failed" || o.Generation != 1 || !strings.Contains(o.Error, "no snapshot") {
@@ -110,14 +110,13 @@ func TestAskingAgainForTheFailedConfigKeepsItsError(t *testing.T) {
 func TestARetryThatFailsAfterNewerSettingsCameLeavesThemNoError(t *testing.T) {
 	r := failedRig(t)
 	r.mu.Lock()
-	r.fail = 2
+	r.fail = 1
 	r.mu.Unlock()
 	r.fires[testRetryDelay] <- time.Time{}
 	retry := r.held(t, "the retry's boot")
 
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5305"), 2)
 	close(retry)
-	close(r.held(t, "the retry's boot without the DNSBL"))
 	gate := r.held(t, "generation 2's boot")
 	defer close(gate)
 

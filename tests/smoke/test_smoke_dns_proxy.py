@@ -1479,6 +1479,63 @@ def test_in_crash_loop_safe_mode_pfb_dns_keeps_serving_and_filtering(rig: Rig, p
     assert _startup_notices(vm, SAFE_MODE_NOTICE_ID) == [], "the reset left the safe-mode notice"
 
 
+DNSBL_SNAPSHOT_NOTICE_ID = "pfBlockerNG DNSBL snapshot"
+DNSBL_SNAPSHOT = f"{h.CORE_STATE_DIR}/dnsbl.snapshot"
+
+
+@pytest.mark.timeout(900)
+def test_a_damaged_dnsbl_gives_way_to_the_previous_one_and_then_to_servfail(rig: Rig, proxy_on: State) -> None:
+    """A DNSBL that does not load is never an unfiltered answer (#4986).
+
+    Given pfB-DNS serving, and a second Update, which keeps the DNSBL snapshot before its own,
+    When the current snapshot is damaged and Core starts again,
+    Then the listed name is still blocked, an allowed one resolves, and one notice names the previous snapshot;
+    When the previous one is damaged too and Core starts again,
+    Then a client gets SERVFAIL, the firewall itself still resolves, and the notice says so;
+    When an Update runs,
+    Then pfB-DNS serves and filters again, and the notice is gone.
+    """
+    vm = rig.vm
+    assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
+    h.apply_update(vm)
+    _wait_proxy_serves(rig)
+    kept = _sh(vm, f"ls {DNSBL_SNAPSHOT} {DNSBL_SNAPSHOT}.previous")
+    assert kept.returncode == 0, f"before: no snapshot, or none before it: {kept.stderr}"
+    assert _startup_notices(vm, DNSBL_SNAPSHOT_NOTICE_ID) == [], "before: a notice about the snapshot"
+
+    def restart_with_damaged(path: str, says: str) -> None:
+        restarted = _sh(vm, f"{PROXY_RC} stop && echo damaged > {path} && {PROXY_RC} start", timeout=240.0)
+        assert restarted.returncode == 0, f"restart: {restarted.stdout!r} {restarted.stderr!r}"
+        h.wait_core_api(vm)
+
+        def told() -> bool:
+            notices = _startup_notices(vm, DNSBL_SNAPSHOT_NOTICE_ID)
+            return len(notices) == 1 and says in str(notices[0])
+
+        h.wait_until(told, timeout=90.0, interval=2.0, what=f"a notice that says {says!r}")
+
+    try:
+        restart_with_damaged(DNSBL_SNAPSHOT, "previous DNSBL snapshot")
+        _wait_proxy_serves(rig)
+        allowed, raw = _query(rig.client, h.unique_domain("previous"))
+        assert h.resolves_to(allowed, STUB_DNS_A), f"an allowed name with the previous snapshot: {allowed}\n{raw}"
+
+        restart_with_damaged(f"{DNSBL_SNAPSHOT}.previous", "SERVFAIL")
+        for name in (rig.names.blocked, h.unique_domain("refused")):
+            refused, raw = _query(rig.client, name)
+            assert refused.rcode == "SERVFAIL", f"{name} with no snapshot that loads: {refused}\n{raw}"
+        own = _firewall_lookup(vm, h.unique_domain("firewall-refused"))
+        assert own == STUB_DNS_A, f"the firewall's own lookup with no snapshot that loads: {own}"
+    finally:
+        h.apply_update(vm)
+        _wait_proxy_serves(rig)
+    h.wait_until(
+        lambda: _startup_notices(vm, DNSBL_SNAPSHOT_NOTICE_ID) == [],
+        timeout=60.0,
+        what="the notice to close after the Update",
+    )
+
+
 def _assert_the_refused_resolver_answers(rig: Rig, custom_options: str) -> None:
     """One notice names the refused `port:` line, and Unbound answers on 53 as config.xml has it."""
     vm = rig.vm

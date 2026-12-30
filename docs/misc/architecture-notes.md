@@ -338,8 +338,7 @@ retries. The decision cache is cleared on a swap; blocks are never cached, so bl
 On the Outpost, a data-only apply while pfB-DNS hosts the module and runs, with no new `unbound.conf` made live, does
 nothing but record the apply: `pfb_reload_unbound()` logs `pfB-DNS takes the data from Core` and returns (issue #3977).
 There is no reload sentinel, no applied-generation marker and no wait. Still restarted: an `unbound.conf`, mode or
-Resolver change, a host that is down, and a degraded `dnsbl` that a swap cannot end (`pfb_dns_proxy_dnsbl_restart_wanted()`,
-issues #3848 and #3895; `DnsProxyReloadRestartTest`).
+Resolver change and a host that is down (`DnsProxyReloadRestartTest`).
 
 **Core hosts pfB-DNS** (issue #4303 slice B-c): `pfb-core` runs the gateway in its own
 process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
@@ -349,8 +348,13 @@ Update is done, with the settings Core read again for that Update
 (a change no page announced, such as a restore or an HA sync, is served then). That load is queued before `GetUpdate` stops
 reporting the Update running and can end after it; `GetDNSStatus`'s `snapshot` says when it is over (issue #4850). `SettingsChanged` and `SetTemporaryUnlocks`
 swap a new generation with no load, and so does any other read that moves the settings to a new revision, such as the
-quarter-hour maintenance's (issue #4623). A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
-degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no
+quarter-hour maintenance's (issue #4623). A missing, damaged or other-version file keeps the generation served,
+and a swap that panics keeps the last good one. **At start, and at a reload while none is served** (issue #4986, `decider/snapshot_previous.go`), such a file, or one whose last two loads
+never ended (Core ran out of memory, say; `dnsbl.snapshot.loading` counts them, and `dnsbl.snapshot.previous.loading` those of the previous one), gives way to `dnsbl.snapshot.previous`, the snapshot
+before it, which the worker keeps when it writes a new one unless that one is damaged or ended Core. With neither, or with settings that do not read, clients get SERVFAIL rather than
+an unfiltered answer, until the next Update; the firewall's own queries (plain DNS over loopback) are still answered, as that Update needs them. A box
+that has no snapshot at all has not had its first Update, and forwards. All but the last are reported as a degraded `dnsbl` and in the notice
+`pfBlockerNG DNSBL snapshot`, which the next good snapshot closes, or pfB-DNS turned off. A quarter hour starts a `retry` Update for a snapshot that is missing or damaged (`manifestMissing`), once a day while it stays so, but not for one that ended Core, as building it again would have it end Core again. A stop of Core during a load does not count. A load has no time limit: at a start nothing is answered while it lasts. There is no poll, no cache folder, no `pfb_unbound.ini`, no
 manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (the Outpost
 starts Core as `_pfblockerng`) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
@@ -806,8 +810,8 @@ disabled, the gateway still forwards to a pair the clause no longer names (`the 
 `Not serving: <error>` (the gateway lives, and Core's outcome is `failed` with this error, issue #4707); `Starting`; `Stopped`. A ready gateway that gives no status is `Starting`: there is no upstream to name. The
 status's `degraded` list (absent is none; a list that breaks the contract makes the whole status unavailable) is a row
 `pfb-dns-status-degraded-<part>` under Service, a line of the widget's service title (which stays yellow) and a problem of the startup
-notice, all worded by `pfb_dns_proxy_degraded_text()`. `dnsbl` also turns the mode into `On, with DNSBL: DNSBL is not blocking:
-<reason>; pfB-DNS forwards every query`, and `tls_certificate` turns each listening DoT, DoH and DoQ row into `not_served`. Pinned by
+notice (but `dnsbl`, which Core tells of itself: `dnsbl_notice`), all worded by `pfb_dns_proxy_degraded_text()`. `dnsbl` also turns the mode into `On, with DNSBL: DNSBL is not blocking:
+<reason>; pfB-DNS forwards every query`, or `On, with DNSBL: <reason>` when the previous snapshot or SERVFAIL is served (issue #4986), and `tls_certificate` turns each listening DoT, DoH and DoQ row into `not_served`. Pinned by
 `PfbDnsStatusDegradedTest`, `PfbDnsAppliedStatusDegradedTest`, `PfbDnsStatusPanelTest`, `PfbDnsWidgetStatusTest` and
 `DnsProxyStartupCheckDegradedTest`.
 

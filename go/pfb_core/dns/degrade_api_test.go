@@ -1,143 +1,43 @@
 package dns
 
 import (
-	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
-// issue #3848: what the gateway's tests need of the API the change adds: the decider's list of what it lost (Degraded) and the
-// boot's own timer (config.bootTimer), which a test replaces so that no boot timeout waits for a clock.
+// issue #3848: what the gateway's tests need of the API the change adds: the decider's list of what it lost (Degraded).
 
 // The test deciders lose nothing.
-func (echoFrontend) Degraded() []decider.DegradedPart       { return nil }
-func (forwardingFrontend) Degraded() []decider.DegradedPart { return nil }
-func (*drainFrontend) Degraded() []decider.DegradedPart     { return nil }
-func (*heldFrontend) Degraded() []decider.DegradedPart      { return nil }
+func (echoFrontend) Degraded() []decider.DegradedPart   { return nil }
+func (*drainFrontend) Degraded() []decider.DegradedPart { return nil }
+func (*heldFrontend) Degraded() []decider.DegradedPart  { return nil }
 
-// lossyFrontend is a decider that forwards every query and reports what a test says it lost.
+// lossyFrontend is a decider that echoes every query and reports what a test says it lost.
 type lossyFrontend struct {
-	forwardingFrontend
+	echoFrontend
 	lost []decider.DegradedPart
 }
 
 func (f lossyFrontend) Degraded() []decider.DegradedPart { return f.lost }
 
-// firesAtOnce is a boot timer that has run out when it is made.
-func firesAtOnce(time.Duration) (<-chan time.Time, func() bool) {
-	fired := make(chan time.Time)
-	close(fired)
-	return fired, func() bool { return false }
-}
-
-// A5b: a boot that outlasts readyTimeout is given up on like one that failed; the decider that finishes afterwards is Closed.
-// The timeout is the test's channel, so nothing waits for a clock.
-func TestADeciderThatDoesNotBootInTimeIsReplacedByOneWithNoModuleAndTheLateOneIsClosed(t *testing.T) {
-	up := newFakeUpstream(t)
-	cfg, logs := lifecycleConfig(t)
-	cfg.upstream = up.addr
-	release, late := make(chan struct{}), closingFrontend{closed: make(chan struct{})}
-	cfg.open = func(o decider.Options) (frontend, error) {
-		if o.NoModule {
-			return forwardingFrontend{}, nil
-		}
-		<-release
-		return late, nil
-	}
-	var timers atomic.Int32
-	cfg.bootTimer = func(d time.Duration) (<-chan time.Time, func() bool) {
-		if timers.Add(1) == 1 { // the boot with the module runs out of time at once
-			return firesAtOnce(d)
-		}
-		return make(chan time.Time), func() bool { return true }
-	}
-	srv, err := startBound(cfg, logs.logf)
-	if err != nil {
-		t.Fatalf("start = %v, want the gateway to serve without the module", err)
-	}
-	t.Cleanup(srv.shutdown)
-	requireForwarded(t, logs, up)
-	requireLost(t, srv, "after the module's boot timed out", map[string]string{"dnsbl": "did not boot within"}, "dnsbl")
-	close(release)
-	waitClosed(t, late.closed, "the late module decider to be closed")
-}
-
-// A5c: neither boot finishes in time (the test's channels say so): the start fails, and both late deciders are Closed.
-func TestStartupFailsWhenNeitherDeciderBootsInTimeAndBothLateOnesAreClosed(t *testing.T) {
-	cfg, logs := lifecycleConfig(t)
-	release, started := make(chan struct{}), make(chan closingFrontend, 2)
-	cfg.open = func(decider.Options) (frontend, error) {
-		late := closingFrontend{closed: make(chan struct{})}
-		started <- late
-		<-release
-		return late, nil
-	}
-	cfg.bootTimer = firesAtOnce
-	srv, err := startBound(cfg, logs.logf)
-	if err == nil || !strings.Contains(err.Error(), "did not boot") {
-		t.Fatalf("start: got srv=%v err=%v, want a did-not-boot error", srv, err)
-	}
-	if strings.Contains(logs.text(), "listening") {
-		t.Fatalf("no readiness line without a decider:\n%s", logs.text())
-	}
-	var lates []closingFrontend
-	for len(lates) < 2 {
-		select {
-		case late := <-started:
-			lates = append(lates, late)
-		case <-time.After(watchdog):
-			t.Fatalf("only %d of 2 boots started within the watchdog (the second is the boot with no module)", len(lates))
-		}
-	}
-	first, second := lates[0], lates[1]
-	close(release)
-	waitClosed(t, first.closed, "the late decider with the module to be closed")
-	waitClosed(t, second.closed, "the late decider with no module to be closed")
-}
-
-// A5d: a signal while the module boots ends the start as it always did; it is no boot error to degrade from.
-func TestAnInterruptWhileTheModuleBootsEndsTheStartWithoutBootingAgainWithNoModule(t *testing.T) {
-	cfg, logs := lifecycleConfig(t)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	cfg.open = func(decider.Options) (frontend, error) { <-release; return echoFrontend{}, nil }
-	interrupt := make(chan struct{})
-	close(interrupt)
-	cfg.interrupt = interrupt
-	var timers atomic.Int32
-	cfg.bootTimer = func(time.Duration) (<-chan time.Time, func() bool) {
-		timers.Add(1)
-		return make(chan time.Time), func() bool { return true }
-	}
-	srv, err := startBound(cfg, logs.logf)
-	if !errors.Is(err, errInterrupted) {
-		t.Fatalf("start: got srv=%v err=%v, want errInterrupted", srv, err)
-	}
-	if n := timers.Load(); n != 1 {
-		t.Fatalf("the decider was booted %d times, want once", n)
-	}
-}
-
 // S3: the gateway's parts and the decider's are one list, in contract order, each part once. The decider's own rows come in any
-// order here, with a part twice; the part both sides report (dnsbl) is the gateway's row, whose reason is the first error.
+// order here, with a part twice: its first reason is the one listed.
 func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
 	absentPEM := t.TempDir() + "/absent.pem"
-	script := &bootScript{moduleErr: errors.New("boom"), fe: lossyFrontend{lost: []decider.DegradedPart{
+	fe := lossyFrontend{lost: []decider.DegradedPart{
 		{Part: "statistics", Reason: "first stats"}, {Part: "dnsbl", Reason: "the decider's dnsbl"},
 		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "statistics", Reason: "second stats"},
-	}}}
-	srv, _ := startHealthy(t, script.open, func(c *config) {
+	}}
+	srv, _ := startHealthy(t, func(decider.Options) (frontend, error) { return fe, nil }, func(c *config) {
 		c.dnsName, c.ddr, c.dotListen, c.binder = "fw..lan", true, []string{"127.0.0.1"}, cfgBinder{pem: absentPEM}
 	})
-	rows := requireLost(t, srv, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats"},
+	rows := requireLost(t, srv, "everything lost", map[string]string{"dnsbl": "the decider's dnsbl", "dnsbl_settings": "settings", "statistics": "first stats"},
 		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "statistics")
 	for _, row := range rows {
-		if row.Part == "dnsbl" && row.Reason != "decider: boom" || row.Part == "statistics" && row.Reason != "first stats" {
-			t.Errorf("row %+v: want the gateway's first error for dnsbl and the decider's first row for statistics", row)
+		if row.Part == "statistics" && row.Reason != "first stats" {
+			t.Errorf("row %+v: want the decider's first row for statistics", row)
 		}
 	}
 }

@@ -167,11 +167,10 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	// degraded rows
 	// -----------------------------------------------------------------------
 
-	/** @return array<string,array{string,string}> every part the gateway can report, and the one sentence the panel and the notice say of it */
+	/** @return array<string,array{string,string}> every part the gateway can report but the DNSBL, which Core tells of itself, and the one sentence the panel and the notice say of it */
 	public static function degradedParts(): array
 	{
 		return [
-			'dnsbl' => ['dnsbl', 'DNSBL is not blocking: boot timeout.'],
 			'dnsbl_settings' => ['dnsbl_settings', 'DNSBL settings are only partly read: boot timeout.'],
 			'dns_name' => ['dns_name', 'DNS Name answers are not served: boot timeout.'],
 			'ddr' => ['ddr', 'DDR is off: boot timeout.'],
@@ -200,80 +199,46 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	public function testSeveralDegradedPartsAreOneNoticeInTheOrderTheGatewayGaveThem(): void
 	{
 		$this->box();
-		$this->degrade([['part' => 'tls_certificate', 'reason' => 'expired'], ['part' => 'dnsbl', 'reason' => 'no build']]);
+		$this->degrade([['part' => 'tls_certificate', 'reason' => 'expired'], ['part' => 'statistics', 'reason' => 'no file']]);
 
 		pfb_dns_proxy_startup_check(TRUE);
 
 		$this->assertSame(
-			[$this->problemText('DoT, DoH and DoQ are not served: no usable certificate: expired.', 'DNSBL is not blocking: no build.')],
+			[$this->problemText('DoT, DoH and DoQ are not served: no usable certificate: expired.', 'DNSBL statistics are not recorded: no file.')],
 			$this->startupTexts()
 		);
 	}
 
-	/**
-	 * issue #4798: a DNS > General save that turns pfB-DNS on checks it before the Update it starts builds the DNSBL snapshot, and no later
-	 * pass checks again: the missing snapshot is the Update's to bring and to report, not a problem of the start.
-	 */
-	public function testADnsblSnapshotTheUpdateHasYetToBuildIsNoProblemOfTheStart(): void
+	/** @return array<string, array{string}> why the DNSBL served is not that of the last Update, as the decider says it */
+	public static function dnsblReasons(): array
 	{
-		$missing = ['part' => 'dnsbl', 'reason' => 'No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: ' .
-		    'open /usr/local/etc/pfb_core/dnsbl.snapshot: no such file or directory'];
+		$snapshot = 'DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot';
+		return [
+			'before the first Update'       => ["No DNSBL snapshot -- DNSBL not loaded: {$snapshot}: no such file or directory"],
+			'the previous one is served'    => ["The previous DNSBL snapshot is served until the next Update: {$snapshot}: truncated"],
+			'none loads'                    => ["No DNSBL snapshot -- clients get SERVFAIL until the next Update: {$snapshot}: truncated; the previous one: digest mismatch"],
+			'the settings could not be read' => ['No DNSBL settings from Core -- clients get SERVFAIL until the next Update: dns.pfbDnsEnabled is not a bool'],
+		];
+	}
+
+	/**
+	 * issue #4986: Core files a notice of its own while the DNSBL served is not that of the last Update, and closes it once an Update built one.
+	 * This check runs around a start only, so its notice would outlive that Update. issue #4798: before the first Update nothing is wrong.
+	 */
+	#[DataProvider('dnsblReasons')]
+	public function testTheDnsblIsNoProblemOfTheStart(string $reason): void
+	{
+		$row = ['part' => 'dnsbl', 'reason' => $reason];
 		$this->box();
 		file_notice(self::ID, 'pfB-DNS started with problems: an earlier problem.', 'pfBlockerNG', '/pfblockerng/pfblockerng_dns_general.php', 2);
 
-		$this->degrade([$missing]);
+		$this->degrade([$row]);
 		pfb_dns_proxy_startup_check(TRUE);
 		$this->assertSame([], $this->startupTexts(), 'nothing else is wrong: the standing notice closes and none is filed');
 
-		$this->degrade([$missing, ['part' => 'statistics', 'reason' => 'boot timeout']]);
+		$this->degrade([$row, ['part' => 'statistics', 'reason' => 'boot timeout']]);
 		pfb_dns_proxy_startup_check(TRUE);
 		$this->assertSame([$this->problemText('DNSBL statistics are not recorded: boot timeout.')], $this->startupTexts(), 'another problem is still named');
-	}
-
-	/** @return array<string, array{string}> why Core could not load a snapshot that exists, as loadSnapshotFile() says it */
-	public static function unloadableSnapshots(): array
-	{
-		return [
-			'damaged'          => ['not a DNSBL snapshot'],
-			'another version'  => ['version 3, want 4'],
-			'cut short'        => ['truncated'],
-			'unreadable'       => ['open /usr/local/etc/pfb_core/dnsbl.snapshot: permission denied'],
-		];
-	}
-
-	/** issue #4798: only a snapshot not built yet is the Update's to report; one that exists and does not load is a problem now. */
-	#[DataProvider('unloadableSnapshots')]
-	public function testADnsblSnapshotThatExistsButDoesNotLoadIsStillAProblemOfTheStart(string $why): void
-	{
-		$reason = "No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: {$why}";
-		$this->box();
-		$this->degrade([['part' => 'dnsbl', 'reason' => $reason]]);
-
-		pfb_dns_proxy_startup_check(TRUE);
-
-		$this->assertSame([$this->problemText("DNSBL is not blocking: {$reason}.")], $this->startupTexts());
-	}
-
-	/** @return array<string, array{array{part: string, reason: string}, string}> a missing file named by another row, and what the notice says */
-	public static function otherMissingFiles(): array
-	{
-		$enoent = 'open /var/db/pfblockerng/dnsbl_stats.sqlite: no such file or directory';
-		return [
-			'another part'   => [['part' => 'statistics', 'reason' => "No DNSBL snapshot -- {$enoent}"], "DNSBL statistics are not recorded: No DNSBL snapshot -- {$enoent}."],
-			'another reason' => [['part' => 'dnsbl', 'reason' => "No DNSBL settings from Core -- {$enoent}"], "DNSBL is not blocking: No DNSBL settings from Core -- {$enoent}."],
-		];
-	}
-
-	/** issue #4798: only the dnsbl row of a snapshot not built yet is left to the Update; any other missing file is a problem now. */
-	#[DataProvider('otherMissingFiles')]
-	public function testAMissingFileThatIsNotTheUnbuiltSnapshotIsStillAProblemOfTheStart(array $row, string $text): void
-	{
-		$this->box();
-		$this->degrade([$row]);
-
-		pfb_dns_proxy_startup_check(TRUE);
-
-		$this->assertSame([$this->problemText($text)], $this->startupTexts());
 	}
 
 	public function testAGatewayThatReportsNoDegradedFieldAddsNoProblem(): void
@@ -340,10 +305,10 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 	public function testProblemsAreNamedBackendThenListenersThenDegradedPartsThenWarnings(): void
 	{
-		// Given DoT refused on lan, a selected interface with no address, a degraded DNSBL, and a dead backend
+		// Given DoT refused on lan, a selected interface with no address, degraded statistics, and a dead backend
 		$this->box(self::DOT_ON + ['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
 		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'no build']]);
+		$this->degrade([['part' => 'statistics', 'reason' => 'no file']]);
 		$this->loseTheBackend('dead');
 
 		pfb_dns_proxy_startup_check(TRUE);
@@ -352,7 +317,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		$this->assertSame([$this->problemText(
 			'the DNS Resolver backend does not answer: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers.',
 			'DoT is not served on 192.0.2.1:853: bind: address already in use.',
-			'DNSBL is not blocking: no build.',
+			'DNSBL statistics are not recorded: no file.',
 			'plain DNS interface opt1 has no usable address; it adds no listener.'
 		)], $this->startupTexts());
 	}

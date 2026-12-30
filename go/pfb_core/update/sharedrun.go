@@ -155,11 +155,11 @@ func (u *updater) listStage(fetcher *feedfetch.Fetcher) *feedrun.Stage {
 
 // planLists decides what this Update does. An Update that builds owes its apply from here on: one that is cut off, or whose apply
 // is deferred or fails, is finished by the next Update that the quarter hours start.
-func (u *updater) planLists(manifestMissing bool) error {
+func (u *updater) planLists(rebuild bool) error {
 	s := &u.shared
 	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Due: u.req.Feeds, Set: s.set, Stage: s.stage, Follow: u.state.ApplyOwed || PendingApply(u.stateDir, u.settings),
-		Needed: u.extrasOut.Changed || manifestMissing, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
+		Needed: u.extrasOut.Changed || rebuild, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
 	var err error
 	if s.plan, err = feedplan.Build(in); err != nil {
 		return err

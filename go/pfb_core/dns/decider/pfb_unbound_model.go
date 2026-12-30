@@ -276,6 +276,8 @@ type snapshot struct {
 	// dnsblUnbuilt is why init's snapshot has no DNSBL build (no settings, or no snapshot file that loads): "" for a
 	// built one. A reload builds a fresh snapshot, so only a swap that builds ends it; a control edit copies it.
 	dnsblUnbuilt string
+	stale        string // why this is the snapshot before the current file (openBase); "" for the current one
+	refuse       bool   // dnsblUnbuilt though there were snapshots, or for want of settings: clients get SERVFAIL, not an unfiltered answer
 }
 
 // newSnapshot returns a snapshot with Python's dataclass defaults and fresh writable dicts; the builder fills it in

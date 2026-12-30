@@ -52,7 +52,7 @@ type Config struct {
 	Now         func() time.Time
 	Logf        func(format string, args ...any)
 	Maintenance func(context.Context) error
-	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest (nil: never). It is called
+	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest, or that the snapshot does not load (nil: never). It is called
 	// without the scheduler's lock, as Model is.
 	ManifestMissing func() bool
 	// DownloadMissing reports that a feed's saved download is missing or its last download failed (issue #4599), and that an Update downloads
@@ -249,7 +249,7 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 			cfg.Logf("scheduler: an apply is owed or a change waits for one: asking for an apply Update")
 		case manifest:
 			trigger, req.Trigger = "retry", "retry"
-			cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
+			cfg.Logf("scheduler: the DNSBL manifest or snapshot is missing or damaged: asking for a retry Update that rebuilds it")
 		case missing:
 			trigger, req.Trigger = "retry", "retry"
 			cfg.Logf("scheduler: the saved download of a feed is missing, or its last download failed: asking for a retry Update that downloads it")

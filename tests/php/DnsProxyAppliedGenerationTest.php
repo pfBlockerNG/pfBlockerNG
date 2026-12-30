@@ -42,13 +42,13 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 	private function judgesTheNewGateway(callable $apply): void
 	{
 		// Given a gateway that serves generation 1, and a Core whose SettingsChanged answers generation 2: until Core applies it,
-		// the gateway that answers is the old one; the one that serves generation 2 reports a degraded DNSBL
+		// the gateway that answers is the old one; the one that serves generation 2 reports degraded statistics
 		$this->activate(TRUE);
 		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		pfb_test_dns_set(['generation' => 1]);
-		$degraded = ['part' => 'dnsbl', 'reason' => 'the restarted gateway reports this'];
+		$degraded = ['part' => 'statistics', 'reason' => 'the restarted gateway reports this'];
 		$polls = 0;
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$polls, $degraded): array {
 			if ($method === 'SettingsChanged') {
@@ -66,7 +66,7 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 		// When the apply tells Core and judges what serves
 		$apply();
 
-		// Then it judged generation 2's gateway: its degraded DNSBL is reported
+		// Then it judged generation 2's gateway: its degraded statistics are reported
 		$texts = array_column($this->notices(), 'notice');
 		$this->assertNotEmpty(array_filter($texts, static fn(string $t): bool => str_contains($t, 'the restarted gateway reports this')),
 			'notices: ' . json_encode($texts));

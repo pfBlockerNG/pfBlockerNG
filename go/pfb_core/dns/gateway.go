@@ -150,7 +150,7 @@ func NewGateway(paths Paths, source func() decider.Options, settings func() (dns
 func newGatewayWith(paths Paths, source func() decider.Options, settings func() (dns, policy map[string]any), booted func(decider.Options), binder Binder, notify func(string),
 	logf func(format string, args ...any), s seams) *Gateway {
 	g := &Gateway{paths: paths, source: source, settings: settings, booted: booted, binder: binder, notify: notify, logf: logf, seams: s,
-		timer: s.bootTimer, kick: make(chan struct{}, 1), done: make(chan struct{})}
+		timer: s.timer, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if g.timer == nil {
 		g.timer = wallTimer
 	}

@@ -30,9 +30,8 @@ import (
 )
 
 const (
-	defaultReadyTimeout   = 300 * time.Second // the decider boots the whole DNSBL database before the gateway serves
-	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the Outpost sends KILL 4 s after TERM
-	upstreamTimeout       = 5 * time.Second   // the wait for Unbound per exchange
+	defaultShutdownBudget = 4 * time.Second // all of shutdown: the Outpost sends KILL 4 s after TERM
+	upstreamTimeout       = 5 * time.Second // the wait for Unbound per exchange
 )
 
 type config struct {
@@ -81,10 +80,9 @@ type config struct {
 
 // seams are a test's hooks into the gateway's start and stop; the zero value is production.
 type seams struct {
-	trace          func(step string)                       // called after bind and when the decider has booted
-	open           func(decider.Options) (frontend, error) // boots the decider; nil is the real one (openDecider)
-	readyTimeout   time.Duration
-	bootTimer      func(d time.Duration) (expired <-chan time.Time, stop func() bool) // the deadline of a decider's boot; nil is a time.Timer of d
+	trace          func(step string)                                                  // called after bind and when the decider has booted
+	open           func(decider.Options) (frontend, error)                            // boots the decider; nil is the real one (openDecider)
+	timer          func(d time.Duration) (expired <-chan time.Time, stop func() bool) // the Gateway's waits; nil is a time.Timer of d
 	shutdownBudget time.Duration
 	retryDelay     time.Duration // the Gateway's wait before it starts a failed start again; zero is defaultRetryDelay
 	closeBudget    time.Duration // the Gateway's wait for the previous decider's Close; zero is defaultCloseBudget
@@ -138,9 +136,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	trace := cfg.trace
 	if trace == nil {
 		trace = func(string) {}
-	}
-	if cfg.readyTimeout == 0 {
-		cfg.readyTimeout = defaultReadyTimeout
 	}
 	if cfg.shutdownBudget == 0 {
 		cfg.shutdownBudget = defaultShutdownBudget
@@ -249,16 +244,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		}
 	}
 
-	var dnsblLost string
 	fe, err := bootDecider(cfg)
-	if err != nil && !errors.Is(err, errInterrupted) && !cfg.noModule {
-		// The DNSBL is not worth the gateway: boot again with no module, so that every query is forwarded.
-		logf("%v; booting the decider again with no module: the DNSBL does not block", err)
-		dnsblLost = err.Error()
-		withoutModule := cfg
-		withoutModule.noModule, withoutModule.replyLog = true, false
-		fe, err = bootDecider(withoutModule)
-	}
 	if err == nil && cfg.standalone {
 		if err = bind(); err != nil {
 			fe.Close()
@@ -267,9 +253,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	if err != nil {
 		closeListeners()
 		return nil, err
-	}
-	if dnsblLost != "" {
-		lost["dnsbl"] = dnsblLost
 	}
 	trace("ready")
 
@@ -305,7 +288,8 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	return s, nil
 }
 
-// bootDecider boots the decider, giving up after readyTimeout (cfg.bootTimer) or when cfg.interrupt closes (errInterrupted).
+// bootDecider boots the decider, however long it loads (#4986: no answer rather than an unfiltered one), or until cfg.interrupt closes
+// (errInterrupted).
 // Open runs on its own goroutine so that neither waits for it; a result that arrives after the wait ended is Closed.
 func bootDecider(cfg config) (frontend, error) {
 	type booted struct {
@@ -324,13 +308,6 @@ func bootDecider(cfg config) (frontend, error) {
 		f, err := open(opts)
 		done <- booted{f, err}
 	}()
-	timer := cfg.bootTimer
-	if timer == nil {
-		timer = wallTimer
-	}
-	expired, stopBound := timer(cfg.readyTimeout)
-	defer stopBound()
-	var err error
 	select {
 	case b := <-done:
 		if b.err != nil {
@@ -338,16 +315,13 @@ func bootDecider(cfg config) (frontend, error) {
 		}
 		return b.f, nil
 	case <-cfg.interrupt:
-		err = errInterrupted
-	case <-expired:
-		err = fmt.Errorf("decider did not boot within %s", cfg.readyTimeout)
 	}
 	go func() {
 		if b := <-done; b.f != nil {
 			b.f.Close()
 		}
 	}()
-	return nil, err
+	return nil, errInterrupted
 }
 
 // wallTimer is a time.Timer of d: the channel it fires on, and its stop.

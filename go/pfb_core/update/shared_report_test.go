@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -149,6 +150,23 @@ func TestALostManifestOfSharedFeedsIsMadeAgain(t *testing.T) {
 	fx.mustRun(t, scheduled())
 	if _, err := fx.storeOf().Get(dnsbl.ManifestID, nil); err != nil {
 		t.Errorf("the manifest = %v, want it made again", err)
+	}
+}
+
+// Scenario (#4986): a DNSBL snapshot that pfB-DNS cannot load is built again by the next scheduled Update, with no feed due.
+func TestADamagedSnapshotIsMadeAgain(t *testing.T) {
+	fx := sharedFixture(t)
+	path := filepath.Join(fx.state, "dnsbl.snapshot")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, good[:len(good)/2], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fx.mustRun(t, scheduled())
+	if err := decider.CheckSnapshot(path); err != nil {
+		t.Errorf("the damaged snapshot is still there: %v", err)
 	}
 }
 

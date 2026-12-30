@@ -122,7 +122,6 @@ func TestProductionDefaults(t *testing.T) {
 		{"defaultTCPIdle", defaultTCPIdle, 30 * time.Second},
 		{"defaultGrace", defaultGrace, time.Second},
 		{"defaultHandshake", defaultHandshake, 10 * time.Second},
-		{"defaultReadyTimeout", defaultReadyTimeout, 300 * time.Second},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s = %s, want %s", c.name, c.got, c.want)
@@ -141,7 +140,7 @@ func TestProductionDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	if srv.cfg.readyTimeout != defaultReadyTimeout || srv.cfg.shutdownBudget != defaultShutdownBudget {
-		t.Errorf("start() ran with readyTimeout=%s shutdownBudget=%s, want %s and %s", srv.cfg.readyTimeout, srv.cfg.shutdownBudget, defaultReadyTimeout, defaultShutdownBudget)
+	if srv.cfg.shutdownBudget != defaultShutdownBudget {
+		t.Errorf("start() ran with shutdownBudget=%s, want %s", srv.cfg.shutdownBudget, defaultShutdownBudget)
 	}
 }

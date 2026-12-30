@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -190,6 +191,17 @@ func (f *Frontend) unchanged(wire []byte, query *dnswire.Message, fwd forward) [
 	return reply
 }
 
+// refuses is whether the client gets SERVFAIL because no DNSBL snapshot loads. The firewall itself is answered: the next Update, which
+// repairs this, downloads the feeds through pfB-DNS. It asks over plain DNS; an encrypted query from loopback is a client's, through a proxy
+// on the firewall.
+func (f *Frontend) refuses(clientIP, transport string) bool {
+	if f.module == nil || !f.module.snapshot.Load().refuse {
+		return false
+	}
+	client, err := netip.ParseAddr(clientIP)
+	return err != nil || !client.Unmap().IsLoopback() || transport != "UDP" && transport != "TCP"
+}
+
 // Resolve answers one client query: parse it, let the module decide, forward to Unbound when it defers. fwd sends the
 // client's wire to Unbound as that client and returns its reply, nil for none; transport is one of "TCP", "UDP", "DoT",
 // "DoH", "DoQ" (the names decision_service.py, removed in #3791, sent), which the module logs and counts. Safe for concurrent use.
@@ -207,6 +219,9 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	query, refusal, err := dnswire.ParseQuery(wire)
 	if err != nil {
 		return errorReply(&dnswire.Message{ID: query.ID, Flags: query.Flags}, RCODE_FORMERR)
+	}
+	if f.refuses(clientIP, transport) {
+		return errorReply(query, RCODE_SERVFAIL)
 	}
 	if refusal != 0 {
 		return f.unchanged(wire, query, fwd)

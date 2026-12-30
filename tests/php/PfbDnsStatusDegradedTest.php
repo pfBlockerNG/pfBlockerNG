@@ -332,11 +332,33 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->assertSame(self::MODE_WITH_DNSBL, pfb_dns_status()['mode']);
 
 		// When DNSBL is degraded, the mode says it does not block, and why, and that the proxy only forwards
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'the module did not boot in time']]);
+		$this->degrade([['part' => 'dnsbl', 'reason' => 'No DNSBL snapshot -- DNSBL not loaded: open /usr/local/etc/pfb_core/dnsbl.snapshot: no such file or directory']]);
 		$this->assertSame(
-			'On, with DNSBL: DNSBL is not blocking: the module did not boot in time; pfB-DNS forwards every query',
+			'On, with DNSBL: DNSBL is not blocking: No DNSBL snapshot -- DNSBL not loaded: open /usr/local/etc/pfb_core/dnsbl.snapshot: no such file or directory; pfB-DNS forwards every query',
 			pfb_dns_status()['mode']
 		);
+	}
+
+	/** @return array<string, array{string}> why the DNSBL served is not what the last Update built, while clients are not answered unfiltered */
+	public static function filteredReasons(): array
+	{
+		return [
+			'the previous snapshot' => ['The previous DNSBL snapshot is served until the next Update: truncated'],
+			'none that loads'       => ['No DNSBL snapshot -- clients get SERVFAIL until the next Update: truncated'],
+			'no settings'           => ['No DNSBL settings from Core -- clients get SERVFAIL until the next Update: no text field'],
+		];
+	}
+
+	/** issue #4986: neither the row nor the mode says that clients are answered unfiltered when they are not. */
+	#[DataProvider('filteredReasons')]
+	public function testADnsblThatIsNotServedAsBuiltIsNotSaidToForwardEveryQuery(string $reason): void
+	{
+		$this->box();
+		$this->degrade([['part' => 'dnsbl', 'reason' => $reason]]);
+
+		$status = pfb_dns_status();
+		$this->assertSame("On, with DNSBL: {$reason}", $status['mode']);
+		$this->assertSame("DNSBL: {$reason}", $this->panel($status)->evaluate("string(//tr[@id='pfb-dns-status-degraded-dnsbl']/td)"));
 	}
 
 	public function testNoUsableCertificateMakesEveryListeningEncryptedRowNotServedAndPlainDnsStaysListening(): void

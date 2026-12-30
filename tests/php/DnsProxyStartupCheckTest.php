@@ -289,12 +289,12 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([self::stillStartingText()], $this->startupTexts());
 
 		// When a later check finds that start failed
-		$this->startFailed('decider did not boot within 5m0s');
+		$this->startFailed('cannot bind 192.0.2.1:53');
 		pfb_dns_proxy_startup_check(FALSE);
 
 		// Then the failure stands alone: no row still says the start is in progress
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: decider did not boot within 5m0s).')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: cannot bind 192.0.2.1:53).')],
 			$this->startupTexts()
 		);
 	}

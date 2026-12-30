@@ -37,6 +37,8 @@ func (f *Frontend) Degraded() []DegradedPart {
 	if m := f.module; m != nil {
 		if snap := m.snapshot.Load(); snap != nil && snap.dnsblUnbuilt != "" {
 			parts = append(parts, DegradedPart{partDNSBL, snap.dnsblUnbuilt})
+		} else if snap != nil && snap.stale != "" {
+			parts = append(parts, DegradedPart{partDNSBL, snap.stale})
 		}
 		if why := m.settingsFailure.reason(); why != "" {
 			parts = append(parts, DegradedPart{partDNSBLSettings, why})

@@ -74,14 +74,19 @@ func TestTheDNSBLBuildWritesTheSnapshotFile(t *testing.T) {
 		t.Error("the snapshot file was not rewritten after the feed changed")
 	}
 
-	off := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	s.Snapshot = off
+	if entries, _ := os.ReadDir(filepath.Dir(s.Snapshot)); len(entries) != 2 {
+		t.Errorf("the state folder holds %d files, want the snapshot and the one before it (#4986)", len(entries))
+	}
+
+	if err := os.WriteFile(s.Snapshot+".loading", []byte("1 1 1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	settings["policy/dnsbl"]["enabled"] = false
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(off); !os.IsNotExist(err) {
-		t.Errorf("DNSBL is off, yet the build wrote a snapshot file: %v", err)
+	if entries, _ := os.ReadDir(filepath.Dir(s.Snapshot)); len(entries) != 0 {
+		t.Errorf("DNSBL is off, yet the state folder holds %v: turned on again, it would serve the old lists", entries)
 	}
 }
 

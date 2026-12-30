@@ -51,7 +51,7 @@ type request struct {
 	Settings         map[string]map[string]any `json:"settings,omitempty"`
 	Renamed          Renamed                   `json:"renamed,omitempty"`
 	Faults           *[]string                 `json:"faults,omitempty"` // notify only: present, an empty list included
-	Text             *string                   `json:"text,omitempty"`   // dns_notice and zta_notice only: "" closes the notice
+	Text             *string                   `json:"text,omitempty"`   // dns_notice, zta_notice and dnsbl_notice only: "" closes the notice
 }
 
 type replyError struct {
@@ -165,10 +165,11 @@ func (n *AdapterNotifier) Notify(ctx context.Context, faults []string) error {
 // "" closes it).
 type AdapterDNS struct{ Path string }
 
-// The notices of pfB-DNS: its own, and pfB-ZTA's (#5744)
+// The notices of pfB-DNS: its own, pfB-ZTA's (#5744), and that the DNSBL served is not what the last Update built (#4986)
 const (
-	NoticeDNS = "dns_notice"
-	NoticeZTA = "zta_notice"
+	NoticeDNS   = "dns_notice"
+	NoticeZTA   = "zta_notice"
+	NoticeDNSBL = "dnsbl_notice"
 )
 
 // Notice files text as the notice which, or closes it when text is "".
