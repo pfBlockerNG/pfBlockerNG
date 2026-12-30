@@ -305,6 +305,55 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertSame(['outcome' => 'waiting'], $this->settled(), 'opened the second after the pass started');
 	}
 
+	/** Issue #6450: Core starts the Update in the second of the receive, so the settle tells by the fraction which of the two was first. */
+	public function testAPassSettlesOnlyAReceiveThatOpenedItsRecordBeforeThePassStarted(): void
+	{
+		$second = time() - 10;
+		$seed = fn (float $openedAt) => $this->seedState([
+			'accepted_digest' => NULL,
+			'last'            => NULL,
+			'apply'           => ['time' => $second, 'opened' => $second, 'opened_at' => $openedAt, 'outcome' => 'waiting'],
+		]);
+
+		$seed($second + 0.2);
+		pfb_sync_apply_record('applied', '', $this->dir, FALSE, $second + 0.5);
+		$this->assertSame(['outcome' => 'applied'], $this->settled(), 'opened before the pass started, in the same second');
+
+		$seed($second + 0.7);
+		pfb_sync_apply_record('applied', '', $this->dir, FALSE, $second + 0.5);
+		$this->assertSame(['outcome' => 'waiting'], $this->settled(), 'opened after the pass started, in the same second: its own apply settles it');
+	}
+
+	public function testAnOpenedRecordHoldsTheMomentWithItsFraction(): void
+	{
+		$before = microtime(TRUE);
+		pfb_sync_apply_record('waiting', '', $this->dir, TRUE);
+
+		$apply = $this->apply() ?? [];
+		$this->assertIsInt($apply['opened'] ?? NULL, 'the panel shows this one');
+		$this->assertEqualsWithDelta($before, $apply['opened_at'] ?? 0.0, 5.0);
+		$this->assertGreaterThanOrEqual($before, $apply['opened_at'] ?? 0.0);
+
+		pfb_sync_apply_record('failed', self::REASON_FAILED, $this->dir);
+		$this->assertSame($apply['opened_at'], $this->apply()['opened_at'] ?? NULL, 'a move keeps the moment');
+	}
+
+	/** Issue #6450: findings belong to the accepted policy they were computed for. */
+	public function testAnAcceptedReceiveOfAnotherPolicyDropsTheFindingsOfTheEarlierOne(): void
+	{
+		$digest = 'cd' . str_repeat('0', 62);
+		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir);	// written by an Update after a Sync save cleared the digest
+		$this->assertFileExists($this->dir . '/pfb_sync_findings.json', 'before-state check: the late write landed');
+
+		pfb_sync_receive_record('changed', $digest, '', $this->dir);
+		$this->assertSame([], pfb_sync_findings_read($this->dir)['findings']);
+
+		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir);
+		pfb_sync_receive_record('unchanged', $digest, '', $this->dir);
+		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $this->dir);
+		$this->assertSame(['TOP1M: provider token missing'], pfb_sync_findings_read($this->dir)['findings'], 'the same policy again, or a refusal, keeps its findings');
+	}
+
 	public function testLaterMovesKeepTheOpenTimeAndReopeningResetsIt(): void
 	{
 		$opened = time() - 100;

@@ -255,6 +255,45 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->assertSame([], pfblockerng_plugin_xmlrpc_send(), 'a refused receive changes nothing this node holds, so it still does not echo');
 	}
 
+	/**
+	 * Issue #6428: a Sync save during the last steps of an Update stores the mode, then drops the received policy. The Update
+	 * holds the settings it read before the save, so it reads the record first and the settings again after it.
+	 */
+	public function testAnUpdateSendsNothingAfterASyncSaveThatTurnedSyncOffDuringIt(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$this->acceptPolicyReceive();
+		$GLOBALS['pfb_test_config_read_hook'] = static fn () => config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'disabled');
+		pfb_sync_receive_accepted_clear($this->dir);	// the save, whose stored mode the hook holds
+		unset($GLOBALS['pfb_test_xmlrpc_connection']);
+
+		try {
+			pfb_sync_on_update();
+			$sent = isset($GLOBALS['pfb_test_xmlrpc_connection']);
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'manual');
+		pfblockerng_sync_on_changes();
+		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'before-state: with the settings the Update held, the cleared record sends');
+		$this->assertFalse($sent, 'sync is off, so nothing is sent');
+	}
+
+	public function testAnUpdateStillSendsAnEditOfThisNodeAndStillSendsNoReceivedPolicyBack(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$this->acceptPolicyReceive();
+		unset($GLOBALS['pfb_test_xmlrpc_connection']);
+
+		pfb_sync_on_update();
+		$this->assertFalse(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'the received policy is not sent back');
+
+		config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Both');
+		pfb_sync_on_update();
+		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'an edit of this node is sent');
+	}
+
 	// ---- Sync page save ----------------------------------------------------------------
 
 	/**

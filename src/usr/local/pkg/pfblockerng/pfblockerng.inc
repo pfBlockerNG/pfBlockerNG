@@ -19736,6 +19736,17 @@ function pfb_remove_config_settings() {
 }
 
 
+/*
+ * Issue #6428: the send of an Update. A Sync save during the Update stores the mode, then drops the received policy;
+ * the record is read first and the settings again after it, so that no send follows a save that turned sync off.
+ */
+function pfb_sync_on_update(): void {
+	if (!pfb_sync_receive_suppressed()) {
+		config_read_file(FALSE, TRUE);
+		pfblockerng_sync_on_changes();
+	}
+}
+
 /* Uses XMLRPC to synchronize the changes to a remote node */
 function pfblockerng_sync_on_changes() {
 	global $pfb;
@@ -21004,9 +21015,13 @@ function pfb_sync_receive_state_update(string $dbdir, callable $mutate, array $i
  * $legacy_digests (none given, none kept). An accepted receive
  * that could not be recorded fails closed, so only the unpublished-state line is logged for it.
  * $detail (digests, ignored paths) joins the last record; it is never logged and never overrides time/outcome/reason.
+ * An accepted receive of another policy drops the stored findings, which belong to the earlier one (issue #6450).
  */
 function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, string $reason, string $dbdir, array $io = [], array $detail = [], ?array $legacy_digests = NULL): bool {
-	$published = pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $accepted_digest, $reason, $detail, $legacy_digests): array {
+	$published = pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $accepted_digest, $reason, $detail, $legacy_digests, $dbdir): array {
+		if ($outcome !== 'refused' && $accepted_digest !== $state['accepted_digest'] && is_file("{$dbdir}/pfb_sync_findings.json")) {
+			unlink("{$dbdir}/pfb_sync_findings.json");
+		}
 		$last = array('time' => time(), 'outcome' => $outcome);
 		if ($reason !== '') {
 			$last['reason'] = $reason;
@@ -21040,17 +21055,22 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * reason). Only a changed receive opens one ($open); every other caller moves an OPEN record
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
- * opened after that time stays as it is (a pass settles only what it could have applied).
+ * opened after that time stays as it is (a pass settles only what it could have applied). Core starts the Update in
+ * the second of the receive, so 'opened_at' holds the moment with its fraction (issue #6450); a record without one
+ * settles in the second it was opened in.
  */
-function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
+function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?float $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
-		$opened = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
-		if (!$open && (!in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE)
-		    || ($moved_by !== NULL && $opened > $moved_by))) {
+		$opened    = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
+		$opened_at = $state['apply']['opened_at'] ?? NULL;
+		$later     = $moved_by !== NULL && ($opened_at === NULL ? $opened > floor($moved_by) : $opened_at > $moved_by);
+		if (!$open && ($later || !in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE))) {
 			return NULL;
 		}
-		$now = time();
-		$state['apply'] = array('time' => $now, 'opened' => $open ? $now : $opened, 'outcome' => $outcome) + ($reason === '' ? array() : array('reason' => $reason));
+		$now       = microtime(TRUE);
+		$opened_at = $open ? $now : $opened_at;
+		$state['apply'] = array('time' => (int) $now, 'opened' => $open ? (int) $now : $opened, 'outcome' => $outcome)
+		    + ($opened_at === NULL ? array() : array('opened_at' => $opened_at)) + ($reason === '' ? array() : array('reason' => $reason));
 		return $state;
 	}, $io);
 }
