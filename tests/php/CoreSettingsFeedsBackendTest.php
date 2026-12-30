@@ -209,8 +209,8 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		}
 		$this->arrange([self::FEEDS => $feeds]);
 		$this->assertSame(['Plain' => ['', ''], 'Local' => ['127.0.0.1', '::1'], 'Dual' => ['192.0.2.1', '2001:db8::1'], 'Four' => ['10.0.0.1', ''], 'Six' => ['', '2001:db8::3'],
-			'Later' => ['0.0.0.0', '']], array_map(static fn(array $f): array => [$f['bindAddress'], $f['bindAddressV6']],
-			array_column($this->read()['settings']['feeds/ipv4']['feeds'], NULL, 'name')), 'and one on an interface without an address is left out');
+			'Later' => ['0.0.0.0', ''], 'None' => ['0.0.0.0', '']], array_map(static fn(array $f): array => [$f['bindAddress'], $f['bindAddressV6']],
+			array_column($this->read()['settings']['feeds/ipv4']['feeds'], NULL, 'name')), 'one on an interface without an address binds nothing');
 	}
 
 	/**

@@ -905,7 +905,7 @@ const PFB_FEED_CONTENTS = ['regex', 'tlds'];
 
 /**
  * One stored feed of $gtype as Core's native feed, whatever is wrong with it (pfb_shared_feed_faults()). An interface without an address, or
- * that is gone, gives bind addresses that no interface has.
+ * that is gone, gives PFB_CORE_BIND_NONE: Core fails the download and keeps the feed's list (issue #5937).
  *
  * @param callable(): array<string, array{string, string}> $interfaces
  */
@@ -928,6 +928,7 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 	$format = in_array($format, pfb_shared_feed_formats($gtype), TRUE) ? $format : 'auto';
 	[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
 	$bind = match ($cell('srcint')) { '' => ['', ''], 'lo0' => PFB_CORE_LOOPBACK, default => $interfaces()[$cell('srcint')] ?? ['', ''] };
+	$bind = $cell('srcint') !== '' && $bind === ['', ''] ? PFB_CORE_BIND_NONE : $bind;
 	$headers = [];
 	foreach (is_array($stored['headers']['item'] ?? NULL) ? $stored['headers']['item'] : [] as $header) {
 		$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
@@ -935,7 +936,7 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 	}
 	return $native + ['catalogFeed' => $cell('catalog_feed'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format, 'url' => $url,
 		'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'), 'basicPassword' => $cell('basic_password'), 'headers' => $headers,
-		'bindAddress' => $cell('srcint') !== '' && $bind === ['', ''] ? $cell('srcint') : $bind[0], 'bindAddressV6' => $bind[1]];
+		'bindAddress' => $bind[0], 'bindAddressV6' => $bind[1]];
 }
 
 /** The formats of a feed that is downloaded. @return list<string> */
@@ -1008,7 +1009,7 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 			=> $fault('url', 'needs an address without the _API_KEY_ placeholder while a group has it on'),
 		pfb_core_feed_url_read(pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']), $feed['format']) !== [$feed['url'], $feed['credentials']]
 			=> $fault('url', 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url, and &amp; is &'),
-		pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces) === NULL
+		[$feed['bindAddress'], $feed['bindAddressV6']] !== PFB_CORE_BIND_NONE && pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces) === NULL
 			=> $fault('bindAddress', 'no interface has this IPv4 address and the IPv6 address of bindAddressV6'),
 		default                             => [],
 	};
@@ -1205,11 +1206,15 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 	}
 	$now = pfb_core_shared_feeds($projection, $interfaces)['feeds'];
 	$hidden = array_filter(array_diff_key(pfb_shared_feeds_stored($projection, 0), $now), 'is_array');
+	$unbound = array_column(array_filter($now, static fn(array $feed): bool => $feed['bindAddress'] === PFB_CORE_BIND_NONE[0]), 'id');
 	$on = pfb_shared_feeds_on(array_merge([], ...array_map(static fn(mixed $g): array => is_array($g) && is_array($g['entries'] ?? NULL) ? array_values($g['entries']) : [], $value['groups'])));
 	$names = $taken = [];
 	foreach ($value['feeds'] as $i => $feed) {
 		$prefix = "{$projection}.feeds[{$i}]";
 		$own = pfb_shared_feed_faults($feed, $gtype, $prefix, $interfaces, $on);
+		if ($own === [] && $feed['bindAddress'] === PFB_CORE_BIND_NONE[0] && !in_array($feed['id'], $unbound, TRUE)) {
+			$own = [['field' => "{$prefix}.bindAddress", 'message' => 'only for a stored feed whose interface has no address']];
+		}
 		if ($own !== []) {
 			$faults = [...$faults, ...$own];
 			continue;

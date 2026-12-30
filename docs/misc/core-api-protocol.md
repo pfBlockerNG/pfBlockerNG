@@ -946,8 +946,8 @@ its addresses first. With the filter on, no other address is tried when that one
 the next address that the feed has a source address for, and rsync to the next one of the same family. A host without an address of
 such a family fails the feed (`bind_address_family_missing`), and no connection is made to it. Through a proxy, HTTP and FTP connect
 to the proxy: its addresses count, not the feed host's, and with the filter on or off they go on to its next one. With
-`0.0.0.0` or `::`, which bind nothing, in either field every such feed fails (`bind_address_unspecified`) instead of leaving by the
-default route. A feed that the firewall itself serves over HTTP ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
+`0.0.0.0` or `::`, which bind nothing, in either field every such feed fails (`bind_address_unspecified`) and keeps its list instead of leaving by the
+default route. pfSense sends `0.0.0.0` for a feed whose interface has no address or is gone (issue #5937). A feed that the firewall itself serves over HTTP ignores both. A platform may send one address of either family in `bindAddress` and leave `bindAddressV6` out.
 
 Parity fixture: `tests/core/fixtures/settings_feeds_parity.json`. `CoreSettingsFeedsParityTest` (PHPUnit) freezes the adapter's read.
 `go/pfb_core/settings/feeds_parity_test.go` runs Core against it.
