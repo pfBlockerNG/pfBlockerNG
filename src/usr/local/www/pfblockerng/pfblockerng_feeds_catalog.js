@@ -113,7 +113,7 @@ function pfbFeedCatalog(root) {
 		one('[data-similar]').hidden = !similar || shown.size === 0;
 		one('[data-none]').hidden = shown.size > 0;
 		one('[data-found]').hidden = !narrow || shown.size === 0;
-		one('[data-found] b').textContent = new Set([...shown].map((row) => row.dataset.name)).size;	// a feed has a row in each of its categories
+		one('[data-found] b').textContent = new Set([...shown].map((row) => row.dataset.id)).size;	// a feed has a row in each of its categories
 	};
 	root.addEventListener('input', show);
 	addEventListener('pageshow', show);	// after Back, the browser fills the search and the filters again

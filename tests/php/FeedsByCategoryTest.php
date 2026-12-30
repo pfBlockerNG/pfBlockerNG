@@ -92,8 +92,8 @@ final class FeedsByCategoryTest extends TestCase
 			'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($full));
 		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, DanishNot proven yet. D', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
-		foreach ([[$full, 'no'], [$other, 'yes']] as [$row, $account]) {
-			foreach ($facts + ['data-account' => $account] as $name => $value) {
+		foreach ([[$full, 'no', self::FULL], [$other, 'yes', self::OTHER_CUT]] as [$row, $account, $id]) {
+			foreach ($facts + ['data-account' => $account, 'data-id' => $id] as $name => $value) {
 				$this->assertSame($value, $row->getAttribute($name), $name);
 			}
 		}

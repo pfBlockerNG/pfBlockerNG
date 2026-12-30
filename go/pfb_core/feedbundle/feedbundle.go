@@ -105,7 +105,7 @@ func Open(file []byte) (*Bundle, error) {
 	if err := json.Unmarshal(b.Catalog, &c); err != nil {
 		return nil, err
 	}
-	var categories map[string][]category
+	var categories categories
 	if b.Categories != nil {
 		if err := json.Unmarshal(b.Categories, &categories); err != nil {
 			return nil, err
@@ -232,7 +232,12 @@ type feed struct {
 	IncludedIn        []string `json:"included_in"`
 }
 
-// category is something that feeds block.
+// categories is what the feeds of each kind block.
+type categories struct {
+	IP    []category `json:"ip"`
+	DNSBL []category `json:"dnsbl"`
+}
+
 type category struct {
 	ID          string `json:"id"`
 	Label       label  `json:"label"`
@@ -258,7 +263,7 @@ var (
 
 // check is the first reason not to use the bundle: something that would be a wrong file name, table name or link, or a name
 // for nothing. The feeds repository checks more before it signs, and must refuse whatever is refused here.
-func (b *Bundle) check(c catalog, categories map[string][]category) error {
+func (b *Bundle) check(c catalog, categories categories) error {
 	for name := range b.Scripts {
 		if !scriptName.MatchString(name) || adminName.MatchString(name) && !shippedName.MatchString(name) {
 			return fmt.Errorf("%q is not a name for a shipped script", name)
@@ -274,15 +279,13 @@ func (b *Bundle) check(c catalog, categories map[string][]category) error {
 			keys = append(keys, field.Label)
 		}
 	}
-	for _, list := range categories {
-		for _, each := range list {
-			keys = append(keys, each.Label, each.Description)
-		}
+	for _, each := range slices.Concat(categories.IP, categories.DNSBL) {
+		keys = append(keys, each.Label, each.Description)
 	}
 	for section, groups := range c.kinds() {
-		known := categories["ip"]
+		known := categories.IP
 		if section == "dnsbl" {
-			known = categories["dnsbl"]
+			known = categories.DNSBL
 		}
 		if len(groups) == 0 {
 			return fmt.Errorf("%s: no group", section)
@@ -296,11 +299,11 @@ func (b *Bundle) check(c catalog, categories map[string][]category) error {
 			}
 			keys = append(append(keys, g.Description), g.Info...)
 			for _, f := range g.Feeds {
-				if categories != nil && len(f.Categories) == 0 {
+				if b.Categories != nil && len(f.Categories) == 0 {
 					return fmt.Errorf("%s/%s: %s: no category", section, name, f.Header)
 				}
 				for _, id := range f.Categories {
-					if categories != nil && !slices.ContainsFunc(known, func(c category) bool { return c.ID == id }) {
+					if !slices.ContainsFunc(known, func(c category) bool { return c.ID == id }) {
 						return fmt.Errorf("%s/%s: %s: %q is not a category", section, name, f.Header, id)
 					}
 				}

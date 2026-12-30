@@ -102,6 +102,7 @@ func TestOnlyTheSignedBytesAreTaken(t *testing.T) {
 	}
 	with := content(t)
 	categorize(with)
+	with["categories"].(map[string]any)["later"] = "x" // a key that a later release adds
 	if b, err := Open(sign(text(t, with))); err != nil || string(b.Categories) != text(t, with["categories"]) {
 		t.Errorf("Open of a bundle with categories = %+v, %v; want them as they are (#6106)", b, err)
 	}

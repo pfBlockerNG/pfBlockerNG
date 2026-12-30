@@ -832,7 +832,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		'no'    => pfb_text_html('feeds.commercial.no'),
 		default => pfb_text_html('feeds.commercial.unknown'),
 	};
-	$data = ['name' => ($feed['feed'] ?? '') . " {$feed['header']}", 'first' => $feed['first_published'] ?? '', 'license' => $feed['license'] ?? 'unknown', 'commercial' => $feed['commercial_use'] ?? 'unknown',
+	$data = ['id' => $feed['id'], 'name' => ($feed['feed'] ?? '') . " {$feed['header']}", 'first' => $feed['first_published'] ?? '', 'license' => $feed['license'] ?? 'unknown', 'commercial' => $feed['commercial_use'] ?? 'unknown',
 		'account' => $feed['register'] === '' ? 'no' : 'yes', 'languages' => implode(' ', $feed['languages'] ?? [])];
 	$attributes = implode(array_map(static fn(string $key, string $value): string => " data-{$key}=\"" . htmlspecialchars($value) . '"', array_keys($data), $data));
 	return "<tr{$attributes}><td>" . (isset($feed['website']) ? pfb_feed_link_html($feed['website'], $name) : $name)
