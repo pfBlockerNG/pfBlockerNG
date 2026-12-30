@@ -10,7 +10,7 @@ asserts, per type:
   anchors, pointing at ``pfblockerng_feeds.php?type=...``), and
 * the requested type's sub-tab is the ACTIVE one (its ``<li>`` carries pfSense's
   ``active`` class — emitted by ``display_top_tabs`` for the highlighted tab), and
-* the page lists ONLY that type's catalog: the number of its feeds, and a name field for each of its groups, and
+* the page lists ONLY that type's catalog: a name field for each of its groups, and
 
 a per-tab full-page screenshot is written to the ``screenshot_dir`` artifact tree
 (the visual record for review — an artifact, not an asserted baseline).
@@ -160,6 +160,51 @@ def test_feeds_subtab_row_active_and_type_scoped(
     assert sorted(fields) == sorted(f"feed_{name.lower()}" for name in BUNDLE["catalog"][gtype])
 
     _shot(page, screenshot_dir, f"feeds_subtab_{gtype}")
+
+
+def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: WebUI, screenshot_dir: Path) -> None:
+    """Issue #6106: the predefined feeds are in categories, which a search, the filters and the sorting work on."""
+    page = browser_page
+    _open(page, webui, f"{FEEDS_BASE}?type=dnsbl")
+    catalog = page.locator("#pfb_catalog")
+    categories = catalog.locator("details:visible")
+    rows = catalog.locator("tbody tr:visible")
+    find = catalog.locator("[data-find]")
+    offered = {
+        category
+        for g in BUNDLE["catalog"]["dnsbl"].values()
+        for f in g["feeds"]
+        if f.get("status") != "discontinued"
+        for category in f["categories"]
+    }
+    expect(categories).to_have_count(len(offered), timeout=JS_TIMEOUT_MS)
+    expect(rows).to_have_count(0)
+    categories.first.locator("summary").click()
+    expect(rows.first).to_be_visible()
+    _shot(page, screenshot_dir, "feeds_catalog_category")
+
+    find.fill("black STEVEN")
+    expect(rows.first).to_have_attribute("data-name", re.compile("Steven", re.IGNORECASE))
+    expect(catalog.locator("[data-similar]")).to_be_hidden()
+    find.fill("firebgo")
+    expect(catalog.locator("[data-similar]")).to_be_visible()
+    assert all("Firebog" in name for name in rows.evaluate_all("rows => rows.map(r => r.dataset.name)"))
+    _shot(page, screenshot_dir, "feeds_catalog_similar")
+    find.fill("no such feed at all")
+    expect(rows).to_have_count(0)
+    expect(catalog.locator("[data-none]")).to_be_visible()
+
+    find.fill("")
+    catalog.locator('[data-filter="commercial"]').select_option("yes")
+    catalog.locator('[data-filter="languages"]').select_option("de")
+    catalog.locator("[data-sort]").select_option("first")
+    expect(rows.first).to_be_visible()
+    for fact, value in (("commercial", "yes"), ("languages", "de")):
+        assert all(
+            value in facts.split()
+            for facts in rows.evaluate_all("(rows, fact) => rows.map(r => r.dataset[fact])", fact)
+        )
+    _shot(page, screenshot_dir, "feeds_catalog_filtered")
 
 
 def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, webui: WebUI) -> None:

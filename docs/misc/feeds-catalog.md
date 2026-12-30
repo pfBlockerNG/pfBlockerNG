@@ -27,6 +27,19 @@ To ship a newer release, replace the file with <https://feeds.pfblockerng.com/fe
 former file. A pull request that only does this has no new test: give it the `no-test-needed` label, and write
 `no-test-needed: a signed release, tested in pfBlockerNG/feeds` on a line of its body.
 
+## Categories and facts
+
+The Feeds page shows the feeds by what they block (issue #6106). The bundle's `categories` lists the categories of IP feeds (`ip`, for IPv4 and
+IPv6) and of DNSBL feeds (`dnsbl`), each with an `id`, a `label` and a `description`. Each feed names the IDs of its `categories`, and the page shows
+it in every one of them. A feed also has the facts that the
+[README of pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds#facts-about-a-feed) describes. The page shows a missing one as unknown.
+
+- `pfb_catalog_offers()` returns the feeds on offer, without the discontinued ones. An alternate has the categories and facts of its feed.
+- `pfblockerng_feeds_catalog.js` searches, sorts and filters them in the browser. The web page of pfBlockerNG/feeds has a copy of that file:
+  change both.
+- The catalog's groups, such as `PRI1`, are not shown. They stay in the catalog, because older versions of pfBlockerNG need them. For now, the group editor still
+  takes the name, action and description of a new group from the group of the feed that is added.
+
 ## What a feed serves
 
 A feed should be plain text, the same list in text where the provider offers it: the Internet Storm Center's `api/threatlist` answers in

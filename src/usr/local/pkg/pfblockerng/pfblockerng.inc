@@ -18449,7 +18449,8 @@ function pfb_feeds_catalog(?array &$state = NULL, bool $package = FALSE): array 
 		}
 	}
 	$catalog = pfb_feeds_catalog_texts($answer['catalog'] ?? [], $texts);
-	$state = ['version' => (string) ($answer['version'] ?? ''), 'waiting' => (string) ($answer['waiting'] ?? ''), 'core' => $served];
+	$state = ['version' => (string) ($answer['version'] ?? ''), 'waiting' => (string) ($answer['waiting'] ?? ''), 'core' => $served,
+		'categories' => pfb_feeds_catalog_texts($answer['categories'] ?? [], $texts)];
 	if ($core) {
 		$known = [$catalog, $state];
 	}
@@ -18624,39 +18625,22 @@ function convert_feeds_json() {
 		return array('blank' => '');
 	}
 
-	// Issue #4983: the credential sets are no feed category; a feed of one registers where its set does
-	$credentials = $feed_info_raw['credentials'] ?? array();
-	unset($feed_info_raw['credentials']);
+	unset($feed_info_raw['credentials']);	// no type of feeds
 
-	$feed_count = array();
 	foreach ($feed_info_raw as $type => $info) {
 
 		if (!is_array($info) || (isset($info[0]) && $info[0] == '*')) {
 			continue;
 		}
 
-		$feed_count[$type] = 0;
 		foreach ($info as $aliasname => $data) {
 			$l_aliasname = strtolower($aliasname);
 
-			$feed_count[$type] = $feed_count[$type] + count($data['feeds']);
 			foreach ($data['feeds'] as $key => $feed) {
 
 				// Remove discontinued Feeds
 				if (isset($feed['status']) && $feed['status'] == 'discontinued') {
 					unset($data['feeds'][$key]);
-					$feed_count[$type]--;
-					continue;
-				}
-
-				if (isset($credentials[$feed['credential'] ?? '']['register'])) {
-					$data['feeds'][$key]['register'] = $credentials[$feed['credential']]['register'];
-				}
-				foreach ($feed['alternate'] ?? array() as $a_key => $alternate) {
-					$feed_count[$type]++;
-					if (isset($credentials[$alternate['credential'] ?? '']['register'])) {
-						$data['feeds'][$key]['alternate'][$a_key]['register'] = $credentials[$alternate['credential']]['register'];
-					}
 				}
 			}
 
@@ -18697,7 +18681,6 @@ function convert_feeds_json() {
 			}
 		}
 	}
-	$feed_info['count'] = $feed_count;
 	return $feed_info;
 }
 

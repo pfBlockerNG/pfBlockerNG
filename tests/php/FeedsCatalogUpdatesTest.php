@@ -154,7 +154,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$this->catalog(self::NEW);
 		$state = [];
 		pfb_feeds_catalog($state);
-		$this->assertSame(['version' => self::OLD, 'waiting' => self::NEW, 'core' => TRUE], $state);
+		$this->assertSame(['version' => self::OLD, 'waiting' => self::NEW, 'core' => TRUE, 'categories' => []], $state);
 		$again = [];
 		pfb_feeds_catalog($again);
 		$this->assertSame($state, $again, 'the second read of a request, which asks Core nothing');

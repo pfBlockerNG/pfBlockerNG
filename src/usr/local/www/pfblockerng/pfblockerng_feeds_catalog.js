@@ -70,6 +70,46 @@ function pfbFeedMatches(feed, wanted) {
 	return Object.entries(wanted).every(([fact, value]) => value === '' || feed[fact].split(' ').includes(value));
 }
 
+/**
+ * Have the search box, the sorting and the filters in root work on its categories: each is a <details> with a table, whose rows name their feed's
+ * facts as data attributes.
+ */
+function pfbFeedCatalog(root) {
+	const one = (selector) => root.querySelector(selector);
+	const [find, sort, filters] = [one('[data-find]'), one('[data-sort]'), [...root.querySelectorAll('[data-filter]')]];
+	const categories = [...root.querySelectorAll('details')].map((box) => ({ box, body: box.querySelector('tbody'), rows: [...box.querySelectorAll('tbody tr')] }));
+	const rows = categories.flatMap((category) => category.rows);
+	const languages = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'language' });
+	for (const filter of filters) {	// the values of the page's feeds that the select does not have yet
+		const [fact, known] = [filter.dataset.filter, [...filter.options].map((option) => option.value)];
+		const values = new Set(rows.flatMap((row) => row.dataset[fact].split(' ')).filter((value) => value !== 'OR' && !known.includes(value)));
+		const choices = [...values].map((value) => new Option(fact === 'languages' ? languages.of(value) : value, value));
+		filter.append(...choices.sort((a, b) => a.text.localeCompare(b.text)));
+	}
+	const show = (event) => {
+		const wanted = Object.fromEntries(filters.map((filter) => [filter.dataset.filter, filter.value]));
+		const { hits, similar } = pfbFeedSearch(find.value, rows.map((row) => row.dataset.name));
+		const shown = new Set(rows.filter((row, n) => hits[n] && pfbFeedMatches(row.dataset, wanted)));
+		const narrowed = find.value.trim() !== '' || filters.some((filter) => filter.value !== '');
+		for (const { box, body, rows: all } of categories) {
+			const count = all.filter((row) => shown.has(row)).length;
+			all.forEach((row) => { row.hidden = !shown.has(row); });
+			body.append(...pfbFeedSort(all.map((row) => ({ row, name: row.dataset.name, first: row.dataset.first })), sort.value).map((feed) => feed.row));
+			box.querySelector('.pfb-count').textContent = count;
+			box.hidden = count === 0;
+			if (narrowed || (event && event.target !== sort)) {
+				box.open = narrowed;
+			}
+		}
+		one('[data-similar]').hidden = !similar || shown.size === 0;
+		one('[data-none]').hidden = shown.size > 0;
+	};
+	root.addEventListener('input', show);
+	addEventListener('pageshow', () => show());	// after Back, the browser fills the search and the filters again
+	one('.pfb-finder').hidden = false;
+	show();
+}
+
 if (typeof module !== 'undefined') {
 	module.exports = { pfbFeedSearch, pfbFeedDate, pfbFeedSort, pfbFeedMatches };
 }

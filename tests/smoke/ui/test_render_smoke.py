@@ -2263,7 +2263,7 @@ def test_feeds_page_shows_the_own_feeds_apart_from_the_catalog(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    assert resp.text.index("Your Feeds") < resp.text.index('id="pfb_feeds"') < resp.text.index('id="pfb_table"')
+    assert resp.text.index("Your Feeds") < resp.text.index('id="pfb_feeds"') < resp.text.index('id="pfb_catalog"')
     assert "CCT_IP" not in resp.text, "Feeds page still offers the discontinued CCT_IP feed"
 
 
@@ -2278,17 +2278,17 @@ def test_feed_that_needs_a_script_names_it(webui: WebUI, php_error_log_guard: Ph
 
 
 @pytest.mark.parametrize(
-    ("ftype", "group", "feed_id", "header"),
+    ("ftype", "category", "feed_id", "header"),
     [
-        ("ipv4", "PRI1", "qfeeds_malware_ip", "QFeeds_Malware_IP"),
-        ("ipv6", "PRI1_6", "qfeeds_malware_ip6", "QFeeds_Malware_IP6"),
-        ("dnsbl", "Malicious", "qfeeds_malware_domains", "QFeeds_Malware_Domains"),
+        ("ipv4", "Malware and criminal networks", "qfeeds_malware_ip", "QFeeds_Malware_IP"),
+        ("ipv6", "Malware and criminal networks", "qfeeds_malware_ip6", "QFeeds_Malware_IP6"),
+        ("dnsbl", "Malware", "qfeeds_malware_domains", "QFeeds_Malware_Domains"),
     ],
 )
-def test_feeds_tab_lists_qfeeds_under_its_group(
-    ftype: str, group: str, feed_id: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+def test_feeds_tab_lists_qfeeds_under_its_category(
+    ftype: str, category: str, feed_id: str, header: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """Each Feeds sub-tab offers its Q-Feeds row under the matrix group (issue #3595).
+    """Each Feeds sub-tab offers its Q-Feeds row under what the feed blocks (issues #3595, #6106).
 
     One row carries the provider link, the registration link that issues the API
     token, and the feed link with the catalog header.
@@ -2299,8 +2299,8 @@ def test_feeds_tab_lists_qfeeds_under_its_group(
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     row = row_containing(resp.text, f'href="{html.escape(feed["url"])}"')
-    under = resp.text[: resp.text.index(row)].rpartition('<th colspan="2">')[2]
-    assert re.match(rf"{re.escape(group)}(&emsp;)?<", under), f"{header} row is not under {group}: {under[:200]}"
+    under = resp.text[: resp.text.index(row)].rpartition("<summary><strong>")[2]
+    assert under.startswith(f"{category}</strong>"), f"{header} row is not under {category}: {under[:200]}"
     assert f'href="{html.escape(feed["website"])}">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
     assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
         f"{header} row lacks the registration link: {row}"
@@ -2321,7 +2321,7 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     # By its header: a new release of the feeds catalog can change an address
-    assert "Abuse_ThreatFox" in resp.text, "Malicious2 group did not render"
+    assert "Abuse_ThreatFox" in resp.text, "the feeds of threats did not render"
     assert "AntiSocial_UK_BD" not in resp.text, "DNSBL Feeds tab still offers the decommissioned AntiSocial_UK_BD feed"
 
 

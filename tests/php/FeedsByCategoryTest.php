@@ -1,0 +1,159 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
+
+/** Issue #6106 -- the Feeds page shows the feeds of the catalog by what they block, with what is known of each. */
+#[CoversFunction('pfb_feeds_catalog')]
+#[CoversFunction('pfb_catalog_offers')]
+#[CoversFunction('pfb_feed_offer_html')]
+#[CoversFunction('pfb_feed_method_html')]
+#[CoversFunction('pfb_feed_updates_html')]
+#[CoversFunction('pfb_feed_license_html')]
+#[CoversFunction('pfb_feeds_by_category_html')]
+#[CoversFunction('pfb_feeds_add_html')]
+final class FeedsByCategoryTest extends TestCase
+{
+	private const FULL = '11111111-1111-4111-8111-111111111111';
+	private const OTHER_CUT = '22222222-2222-4222-8222-222222222222';
+	private const BARE = '33333333-3333-4333-8333-333333333333';
+	private const FACTS = ['categories' => ['cat.ip.attackers', 'cat.ip.spam'], 'method' => 'honeypot', 'first_published' => 'ca. 2010', 'first_published_url' => 'https://full.example/since',
+		'update_frequency' => 'PT30M', 'license' => 'custom', 'license_url' => 'https://full.example/terms?a&b', 'commercial_use' => 'yes', 'languages' => ['nb', 'da']];
+
+	private array $prior;
+	private string $bundle;
+
+	protected function setUp(): void
+	{
+		$this->prior = [$GLOBALS['config'] ?? [], $GLOBALS['pfb']];
+		$this->bundle = (string) tempnam(sys_get_temp_dir(), 'pfb_bundle');
+		$text = static fn(string $key): array => ['i18n' => $key];
+		$category = static fn(string $id): array => ['id' => $id, 'label' => $text("{$id}.l"), 'description' => $text("{$id}.d")];
+		file_put_contents($this->bundle, pfb_test_feeds_bundle([
+			'credentials' => ['paid' => ['label' => $text('d'), 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => $text('d'), 'secret' => TRUE]]]],
+			'ipv4' => [
+				'PRI9' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'EveryDay', 'feeds' => [
+					['id' => self::FULL, 'header' => 'Full', 'url' => 'https://full.example/l', 'feed' => 'Full <list>', 'website' => 'https://full.example/', 'status' => 'experimental', 'info' => [$text('try'), $text('d')],
+						'script' => 'ip_pre_pfB_Full.star', 'included_in' => [self::BARE], 'alternate' => [
+							['id' => self::OTHER_CUT, 'header' => 'Full_30d', 'url' => 'https://full.example/30', 'credential' => 'paid'],
+							['id' => '55555555-5555-4555-8555-555555555555', 'header' => 'Full_dead', 'url' => 'https://full.example/dead', 'status' => 'discontinued']]] + self::FACTS,
+					['id' => '66666666-6666-4666-8666-666666666666', 'header' => 'Dead', 'url' => 'https://dead.example/', 'feed' => 'Dead', 'status' => 'discontinued', 'categories' => ['cat.ip.spam']]]],
+				'SPAM' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'EveryDay', 'feeds' => [
+					['id' => self::BARE, 'header' => 'Bare', 'url' => 'https://bare.example/', 'feed' => 'A bare list', 'website' => 'https://bare.example/', 'categories' => ['cat.ip.spam']]]]],
+			'ipv6' => [], 'dnsbl' => []],
+			['en' => ['d' => 'D', 'try' => 'Not proven yet.', 'cat.ip.attackers.l' => 'Attackers', 'cat.ip.attackers.d' => 'They attack.', 'cat.ip.spam.l' => 'Spam & co', 'cat.ip.spam.d' => 'They send.',
+				'cat.ip.empty.l' => 'Empty', 'cat.ip.empty.d' => 'None.'], 'fr' => ['cat.ip.attackers.l' => 'Attaquants']],
+			['ip' => [$category('cat.ip.attackers'), $category('cat.ip.empty'), $category('cat.ip.spam')], 'dnsbl' => []]));
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb'] = ['feeds' => $this->bundle] + $this->prior[1];
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 0, 'body' => NULL, 'error' => 'no service'];
+	}
+
+	protected function tearDown(): void
+	{
+		[$GLOBALS['config'], $GLOBALS['pfb']] = $this->prior;
+		unset($GLOBALS['pfb_test_core_call']);
+		unlink($this->bundle);
+	}
+
+	private static function page(string $gtype = 'ipv4'): Dom\HTMLDocument
+	{
+		return Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_by_category_html($gtype), LIBXML_NOERROR);
+	}
+
+	/** @return list<string> the text of each cell of $row */
+	private static function cells(Dom\Element $row): array
+	{
+		return array_map(static fn($c): string => trim((string) preg_replace('/\s+/u', ' ', $c->textContent)), iterator_to_array($row->querySelectorAll('td')));
+	}
+
+	public function testAFeedIsInEachOfItsCategoriesAndNoGroupIsShown(): void
+	{
+		$found = [];
+		$page = self::page();
+		foreach ($page->querySelectorAll('details') as $category) {
+			$found[$category->querySelector('summary strong')->textContent] = [$category->querySelector('.pfb-count')->textContent, $category->querySelector('p')->textContent,
+				array_map(static fn($r): string => $r->getAttribute('data-name'), iterator_to_array($category->querySelectorAll('tbody tr')))];
+		}
+		$this->assertSame(['Attackers' => ['2', 'They attack.', ['Full <list> Full', 'Full <list> Full_30d']],
+			'Spam & co' => ['3', 'They send.', ['Full <list> Full', 'Full <list> Full_30d', 'A bare list Bare']]], $found, 'in the order of the catalog, without an empty category or a discontinued feed');
+		$this->assertStringNotContainsString('PRI9', $page->body->textContent);
+	}
+
+	public function testAFeedShowsItsFactsAndAnAlternativeHasThoseOfItsFeed(): void
+	{
+		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
+		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishNot proven yet. D This feed uses the Pre-process Script ip_pre_pfB_Full.star. Already included in: Bare', 'Full', 'Honeypots',
+			'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($full));
+		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, Danish', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($other));
+		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
+		foreach ([[$full, 'no'], [$other, 'yes']] as [$row, $account]) {
+			foreach ($facts + ['data-account' => $account] as $name => $value) {
+				$this->assertSame($value, $row->getAttribute($name), $name);
+			}
+		}
+		$links = static fn(Dom\Element $row): array => array_map(static fn($a): string => $a->getAttribute('href'), iterator_to_array($row->querySelectorAll('a')));
+		$this->assertSame(['https://full.example/', 'https://full.example/l', 'https://full.example/since', 'https://full.example/terms?a&b', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::FULL],
+			$links($full));
+		$this->assertContains('https://paid.example/', $links($other), 'where to get the account');
+	}
+
+	public function testAFactThatIsNotKnownSaysSo(): void
+	{
+		$bare = self::page()->querySelector('[data-name="A bare list Bare"]');
+		$this->assertSame(['A bare list', 'Bare', 'Unknown', 'Unknown', 'Unknown', 'UnknownCommercial use: unknown', '', ''], self::cells($bare));
+		$this->assertSame(['', 'unknown', 'unknown', 'no', ''], array_map(static fn(string $n): ?string => $bare->getAttribute("data-{$n}"), ['first', 'license', 'commercial', 'account', 'languages']));
+	}
+
+	/** By its ID alone, whatever the group is called. */
+	public function testAFeedOfAGroupIsShownAsPresent(): void
+	{
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [['aliasname' => 'Mine', 'action' => 'Deny_Both', 'item' => [['kind' => 'feed', 'feed' => self::OTHER_CUT, 'state' => 'Enabled']]]]);
+		$uses = array_map(static fn($r): string => self::cells($r)[6], iterator_to_array(self::page()->querySelectorAll('tbody tr')));
+		$this->assertSame(['', 'Mine', '', 'Mine', ''], $uses);
+	}
+
+	public function testTheWordsOfAMethodAFrequencyAndALicense(): void
+	{
+		$this->assertSame(['Honeypots', 'Curated by hand', 'Automatic', 'Compiled from other lists', 'Unknown', 'Unknown'], array_map('pfb_feed_method_html', ['honeypot', 'curated', 'automatic', 'compiled', '', 'new']));
+		$this->assertSame(['Every 5 minutes', 'Every hour', 'Every 12 hours', 'Every day', 'Every 2 days', 'Every week', 'Every 2 weeks', 'Every month', 'Every 3 months', 'Irregular', 'Unknown', 'Unknown'],
+			array_map('pfb_feed_updates_html', ['PT5M', 'PT1H', 'PT12H', 'P1D', 'P2D', 'P1W', 'P2W', 'P1M', 'P3M', 'irregular', '', 'P1Y']));
+		$this->assertSame('<a target="_blank" rel="noopener noreferrer" href="https://a.example/&quot;">MIT OR Apache-2.0</a>', pfb_feed_license_html(['license' => 'MIT OR Apache-2.0', 'license_url' => 'https://a.example/"']));
+		$this->assertSame(['MIT', 'Unknown', 'Unknown'], array_map('pfb_feed_license_html', [['license' => 'MIT'], ['license' => 'unknown'], []]));
+	}
+
+	public function testTheCategoriesAreInTheLanguageOfTheInterface(): void
+	{
+		config_set_path('system/language', 'fr');
+		$this->assertSame('Attaquants', self::page()->querySelector('summary strong')->textContent);
+		$this->assertStringContainsString('no feeds of this type', pfb_feeds_by_category_html('dnsbl'));
+	}
+
+	public function testCoreServesTheCategories(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['version' => 'v2027-01-01.1.aaaaaaa', 'catalog' => ['ipv4' => []], 'texts' => ['l' => 'New'],
+			'categories' => ['ip' => [['id' => 'cat.ip.new', 'label' => ['i18n' => 'l']]]]]];
+		pfb_feeds_catalog($state);
+		$this->assertSame(['ip' => [['id' => 'cat.ip.new', 'label' => 'New']]], $state['categories']);
+	}
+
+	/** Every feed that the package's own catalog offers is in a category, with a word for each fact. */
+	public function testTheShippedCatalog(): void
+	{
+		$GLOBALS['pfb'] = ['feeds' => dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/core/share/feeds.bundle'] + $GLOBALS['pfb'];
+		foreach (['ipv4', 'ipv6', 'dnsbl'] as $gtype) {
+			$page = self::page($gtype);
+			$shown = array_unique(array_map(static fn($r): string => self::cells($r)[1], iterator_to_array($page->querySelectorAll('tbody tr'))));
+			$offers = array_column(pfb_catalog_offers($gtype), 'header');
+			sort($shown);
+			sort($offers);
+			$this->assertNotSame([], $offers);
+			$this->assertSame($offers, $shown, $gtype);
+			$this->assertStringNotContainsString('i18n', $page->body->textContent);
+		}
+	}
+}

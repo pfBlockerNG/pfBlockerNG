@@ -167,18 +167,12 @@ final class FeedCatalogCredentialsTest extends TestCase
 				static fn(string $name): array => ['name' => $name, 'value' => 'v'], array_keys($set['fields']))]);
 		}
 		$checked = 0;
-		foreach (array_diff_key(convert_feeds_json(), ['count' => 0]) as $groups) {
-			foreach ($groups as $group) {
-				foreach ($group['feeds'] as $feed) {
-					foreach ([$feed, ...$feed['alternate'] ?? []] as $one) {
-						if (isset($one['credential'])) {
-							$row = ['state' => 'Enabled'] + pfb_catalog_feed_row($one) + ['format' => 'auto', 'basic_user' => '', 'basic_password' => '', 'headers' => ''];
-							$this->assertSame([], pfb_feed_credential_errors($row), $one['header']);
-							$this->assertNotSame('', $one['register'], $one['header']);
-							$checked++;
-						}
-					}
-				}
+		foreach ([...pfb_catalog_offers('ipv4'), ...pfb_catalog_offers('ipv6'), ...pfb_catalog_offers('dnsbl')] as $feed) {
+			if (isset($feed['credential'])) {
+				$row = ['state' => 'Enabled'] + pfb_catalog_feed_row($feed) + ['format' => 'auto', 'basic_user' => '', 'basic_password' => '', 'headers' => ''];
+				$this->assertSame([], pfb_feed_credential_errors($row), $feed['header']);
+				$this->assertNotSame('', $feed['register'], $feed['header']);
+				$checked++;
 			}
 		}
 		$this->assertGreaterThan(0, $checked);
@@ -188,11 +182,9 @@ final class FeedCatalogCredentialsTest extends TestCase
 	public function testTheCatalogsFeedsCarryTheRegistrationPageOfTheirSet(): void
 	{
 		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
-		$info = convert_feeds_json();
-		$this->assertSame(['ipv4', 'ipv6', 'dnsbl', 'count'], array_keys($info));
-		$phish = array_column($info['dnsbl']['Phishing']['feeds'], NULL, 'header')['PhishTank'];
-		$this->assertArrayNotHasKey('register', $phish);
-		$this->assertSame('https://www.phishtank.com/register.php', $phish['alternate'][0]['register']);
+		$this->assertSame(['ipv4', 'ipv6', 'dnsbl'], array_keys(convert_feeds_json()));
+		$register = array_column(pfb_catalog_offers('dnsbl'), 'register', 'header');
+		$this->assertSame(['', 'https://www.phishtank.com/register.php'], [$register['PhishTank'], $register['PhishTank_R']]);
 	}
 
 	/** The setup wizard enables what it installs, so it leaves out each feed that waits for credentials. */
