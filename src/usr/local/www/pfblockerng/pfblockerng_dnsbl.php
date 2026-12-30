@@ -3260,7 +3260,7 @@ foreach (array('in', 'out') as $advmode) {
 		pfb_text('rules.advanced.port.label'),
 		'text',
 		$pconfig["aliasports_{$advmode}"]
-	))->setHelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=port">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a>' . '<br />'
+	))->setHelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=port">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a><br />'
 		. pfb_text_html('dnsbl.ips.advanced.port.help') . '<br />'
 		. pfb_text_html('dnsbl.ips.advanced.port.help.name')
 	)->setWidth(8)
@@ -3292,7 +3292,7 @@ foreach (array('in', 'out') as $advmode) {
 		$custom_address,
 		'text',
 		$pconfig['aliasaddr_' . $advmode]
-	))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a>' . '<br />'
+	))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a><br />'
 		. pfb_text_html('dnsbl.ips.advanced.address.help') . '<br />'
 		. pfb_text_html('dnsbl.ips.advanced.address.help.name') . '<br />'
 		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.address.help.invert') : pfb_text_html('dnsbl.ips.advanced.out.address.help.invert'))
