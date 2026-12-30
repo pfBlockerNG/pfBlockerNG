@@ -1305,7 +1305,7 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
             "echo 'OK';",
         )
         assert seeded.returncode == 0 and "OK" in seeded.stdout, f"could not store the feed: {seeded.stderr!r}"
-        made = vm.ssh(f"echo smoke.example > {feed_file} && : > {stray_file}", timeout=15)
+        made = vm.ssh(f"echo smoke.example > {feed_file} && true > {stray_file}", timeout=15)
         assert made.returncode == 0, f"could not write the files: {made.stderr!r}"
 
         resp = webui.post(_LOG_PAGE, {"logtype": "dnsbl"}, timeout=60.0)
