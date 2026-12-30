@@ -268,7 +268,6 @@ PHP;
 			$this->assertNotSame('', $run['stdout'], "before-state: {$what} is answered");
 			$this->assertStringNotContainsString('getNew', $run['diagnostics'], $what);
 			$this->assertStringNotContainsString('widget-', $run['diagnostics'], "{$what}, with no setting of the widget saved yet");
-			restore_error_handler();
 		}
 	}
 

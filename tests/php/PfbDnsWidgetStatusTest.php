@@ -181,8 +181,8 @@ final class PfbDnsWidgetStatusTest extends TestCase
 			'off' => [['state' => 'off'], self::RED, 'DoT is off'],
 			'no listener' => [['state' => 'no_listener', 'notice' => self::NOTICE], self::YELLOW, 'DoT: ' . self::NOTICE],
 			'every row listening' => [self::rows('listening', 'listening'), self::GREEN, 'DoT is listening on LAN'],
-			'one row not listening' => [self::rows('listening', 'not_listening'), self::YELLOW, 'DoT: 1 of 2 listener rows are not confirmed listening; see the DNS General tab'],
-			'every row not listening' => [self::rows('not_listening'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
+			'one row not listening' => [self::rows('listening', 'not_listening'), self::YELLOW, 'DoT: 1 of 2 listener rows are not confirmed listening; see the DNS Status tab'],
+			'every row not listening' => [self::rows('not_listening'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS Status tab'],
 		];
 	}
 

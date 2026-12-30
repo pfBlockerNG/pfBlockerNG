@@ -624,9 +624,9 @@ def test_pfb_dns_row_shows_only_while_pfb_dns_is_on(
         assert link, f"the pfB-DNS row has no link: {row}"
         attrs = dict(re.findall(r"""(\w+)=['"]([^'"]*)['"]""", link.group()))
         assert (attrs.get("href"), attrs.get("title")) == (
-            "pfblockerng/pfblockerng_dns_general.php",
-            "Click to open the DNS General tab",
-        ), f"the pfB-DNS row links {attrs}, expected DNS General (issue #3771)"
+            "pfblockerng/pfblockerng_dns_status.php",
+            "Click to open the DNS Status tab",
+        ), f"the pfB-DNS row links {attrs}, expected DNS Status, which shows the listeners (issue #6396)"
         assert first < body.index("PFBSTATUS"), "the pfB-DNS row is not above the IP row"
 
         expected = [ICON_YELLOW, ICON_YELLOW, ICON_RED, ICON_RED, ICON_RED]

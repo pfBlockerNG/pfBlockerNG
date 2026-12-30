@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -43,6 +44,24 @@ def test_widget_settings_render_only_effective_controls(webui: WebUI, smoke_vm: 
         assert f"pfb_{key}" in fields, f"widget lost its {key} control: {fields.keys()}"
     assert "pfb_dnsblquery" not in fields, f"obsolete control remains: {fields.keys()}"
     guard.assert_no_growth()
+
+
+@pytest.mark.ui_render
+def test_widget_labels_name_their_controls_and_the_clear_icon_is_a_button(webui: WebUI) -> None:
+    """Issue #6434: each setting has a name for a screen reader, and the keyboard reaches the clear icon."""
+    response = webui.get(WIDGET_PAGE)
+    assert response.status_code == 200, f"widget GET returned {response.status_code}"
+    assert not looks_like_login_page(response.text), "widget GET returned the login form"
+    targets = re.findall(r'<label for="([^"]+)"', response.text)
+    assert {"pfb_clearip", "pfb_cleardnsbl", "pfb_maxfails", "pfb_sortcolumn", "pfb_maxheight"} <= set(targets), (
+        f"a setting lost its label: {targets}"
+    )
+    for target in targets:
+        controls = re.findall(rf'<(?:input|select)\b[^>]*\bid="{re.escape(target)}"', response.text)
+        assert len(controls) == 1, f"the label for {target} names {len(controls)} controls, expected 1"
+    assert re.search(r'<button type="button"[^>]*\bid="pfblockerngclearicon"[^>]*\baria-label="', response.text), (
+        "the icon that clears the packet counters is not a button with a name"
+    )
 
 
 @pytest.mark.ui_browser
