@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
@@ -119,8 +120,8 @@ type Gateway struct {
 	asked  uint64             // the latest reconfigure generation Core asked for (ApplyGeneration)
 	cancel context.CancelFunc // ends the boot running; nil when none runs
 	srv    *server
-	served *Config // what srv serves
-	local  *local.Table
+	served *Config                     // what srv serves
+	local  atomic.Pointer[local.Table] // what every server answers by (SetLocal)
 	quit   bool
 	holes  Pinholes // what opens the addresses of every reply (SetPinholes)
 	acl    ACL      // who every server answers: the platform's ACL (SetACL)
@@ -327,9 +328,6 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 	stale := g.gen != gen
 	if err == nil && !stale {
 		g.srv, g.served = srv, want
-		if g.local != nil {
-			srv.g.records.Store(g.local)
-		}
 	}
 	g.mu.Unlock()
 	if err != nil {
@@ -427,7 +425,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
 	cfg.noModule, cfg.replyLog, cfg.limits = c.NoModule, c.ReplyLog, c.Limits
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
-	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
+	cfg.acl, cfg.records, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, &g.local, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	g.mu.Lock()
 	cfg.pinholes = g.holes
 	g.mu.Unlock()
@@ -546,14 +544,7 @@ func (g *Gateway) Failed() bool {
 }
 
 // SetLocal serves t as the local records (#4298): the gateway serving now and every later one; nil serves none.
-func (g *Gateway) SetLocal(t *local.Table) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.local = t
-	if g.srv != nil {
-		g.srv.g.records.Store(t)
-	}
-}
+func (g *Gateway) SetLocal(t *local.Table) { g.local.Store(t) }
 
 // UpstreamState is the forwarder's upstreams (#4410), and whether pfB-DNS serves; a zero State when it forwards nothing itself.
 func (g *Gateway) UpstreamState() (forward.State, bool) {
