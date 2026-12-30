@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/PageStatementLoader.php';
 require_once __DIR__ . '/PidShimHarnessTrait.php';
 require_once __DIR__ . '/support/CoreLogStandIn.php';
 require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
@@ -21,6 +22,7 @@ final class CoreStatisticsApiTest extends TestCase
 
 	private const ROOT = __DIR__ . '/../..';
 	private const WIDGET = self::ROOT . '/src/usr/local/www/widgets/widgets/pfblockerng.widget.php';
+	private const WIDGET_PAGE = 'src/usr/local/www/widgets/widgets/pfblockerng.widget.php';
 	private const EPOCH = '0123456789abcdef0123456789abcdef';
 
 	private string $dir;
@@ -190,7 +192,8 @@ PHP;
 		$this->assertStringContainsString("\nQueries||42||-\n", $run['stdout']);
 		$this->assertStringContainsString("\nDNSBL||12||-\n", $run['stdout'], 'the blocks of every group Core counts');
 		$this->assertStringContainsString('_BR_Last clear: 2026-12-01 00:00:00||title', $run['stdout'], 'the IP clear stamp');
-		$this->assertStringContainsString('Number of Unbound Resolver Queries since last clearing_BR_Last clear: 2026-12-02 00:00:00', $run['stdout'], 'the DNSBL clear stamp');
+		$this->assertStringContainsString("\nQueries||Number of Unbound Resolver Queries since last clearing_BR_Last clear: 2026-12-02 00:00:00||title\n", $run['stdout'],
+			'the DNSBL clear stamp, in a line that the script takes as a tooltip (issue #6397)');
 		$this->assertMatchesRegularExpression('/DNSBL_Ads/', $run['stdout']);
 		$this->assertStringContainsString("DNSBL_Off||disabled||", $run['stdout'], 'a group that is off');
 		foreach (['Pass||Number of PERMIT ' => '2026-12-01', 'Match||Number of MATCH ' => '2026-12-01', 'DNSBL||DNSBL blocks: 12_BR_' => '2026-12-02'] as $title => $day) {
@@ -205,6 +208,108 @@ PHP;
 		$this->assertMatchesRegularExpression('~DNSBL_Off</small></td>\s*<td><small>disabled</small></td>~', $page);
 		$this->assertSame(1, preg_match('/pfBlockerNG_clearTexts\s*=\s*(\{.*?\});/s', $page, $m));
 		$this->assertSame(['title', 'help', 'all', 'cancel'], array_keys(json_decode($m[1], TRUE, 512, JSON_THROW_ON_ERROR)));
+	}
+
+	/**
+	 * Issue #6436: Core holds the DNS counters, so a clear that Core did not do is said on the dashboard, not only in the log.
+	 *
+	 * @param array<string, string> $post
+	 * @param array<string, bool> $cleared
+	 * @param list<string> $pfctl
+	 */
+	#[DataProvider('widgetClears')]
+	public function testAClearThatCoreDidNotDoGoesBackToTheDashboardWithItsError(array $post, array $cleared, array $pfctl): void
+	{
+		$this->assertSame('Location: /', $this->clearRedirect($post, ['status' => 200, 'body' => [], 'error' => NULL]), 'before-state: a clear that Core did reports nothing');
+		$this->assertSame('Location: /index.php?pfb_widget_not_cleared=1', $this->clearRedirect($post, ['status' => 0, 'body' => NULL, 'error' => 'down']));
+	}
+
+	public function testTheWidgetSaysThatCoreDidNotClearItsCounters(): void
+	{
+		$region = pfb_test_page_region(self::WIDGET_PAGE, "if (isset(\$_GET['pfb_widget_not_saved']))", '?>');
+		$saved = $_GET;
+		try {
+			foreach ([[], ['pfb_widget_not_cleared' => '1']] as $get) {
+				$_GET = $get;
+				$GLOBALS['pfb_test_info_boxes'] = [];
+				pfb_test_page_eval($region, []);
+				$boxes[] = $GLOBALS['pfb_test_info_boxes'];
+			}
+		} finally {
+			$_GET = $saved;
+		}
+		$this->assertSame([], $boxes[0]);
+		$this->assertCount(1, $boxes[1]);
+		$this->assertStringContainsString('did not clear its counters', $boxes[1][0][0]);
+		$this->assertSame('danger', $boxes[1][0][1]);
+	}
+
+	/** Issue #6395: the tooltip of the DNSBL counter is text. The reason why the count is unknown stays on the count itself. */
+	public function testAnUnknownDnsblCountLeavesNoMarkupInTheTooltipOfItsCell(): void
+	{
+		$coreGivesNoDnsblStatistics = ['GetResolverStats' => self::resolverStats()];
+
+		$page = $this->runWidget([], [], $coreGivesNoDnsblStatistics)['stdout'];
+		$this->assertSame(1, preg_match('/<td [^>]*class="pfb_title_DNSBL" title="([^"]*)">(.*)$/m', $page, $cell), $page);
+		$this->assertStringStartsWith("DNSBL blocks: Unknown\n", $cell[1] . "\n");
+		$this->assertStringContainsString('<span title="The pfBlockerNG service did not give the DNSBL statistics', $cell[2]);
+		$this->assertStringContainsString('<span class="pfb_DNSBL"><span title=', $cell[2], 'the reason is the tooltip of the count');
+
+		$refresh = $this->runWidget(['getNewWidget' => '1'], [], $coreGivesNoDnsblStatistics)['stdout'];
+		$this->assertMatchesRegularExpression('/^DNSBL\|\|DNSBL blocks: Unknown_BR_.*\|\|title$/m', $refresh);
+		$this->assertMatchesRegularExpression('/^DNSBL\|\|<span title="[^"]+">Unknown<\/span>\|\|-$/m', $refresh);
+	}
+
+	/** Issue #6435: the dashboard asks for a refresh every few seconds, and each one names only its own parameter. */
+	public function testARequestOfTheWidgetReadsOnlyTheParametersItWasGiven(): void
+	{
+		foreach (['the refresh of the table' => ['getNewWidget' => '1'], 'the dashboard after a refused save' => ['pfb_widget_not_saved' => '1']] as $what => $get) {
+			$run = $this->runWidget($get, []);
+			$this->assertNotSame('', $run['stdout'], "before-state: {$what} is answered");
+			$this->assertStringNotContainsString('getNew', $run['diagnostics'], $what);
+			$this->assertStringNotContainsString('widget-', $run['diagnostics'], "{$what}, with no setting of the widget saved yet");
+			restore_error_handler();
+		}
+	}
+
+	/**
+	 * Issue #6434: a label names its control, so that a screen reader reads it and a click on it reaches the control; the two icons
+	 * that clear something are buttons, which the keyboard reaches.
+	 */
+	public function testEachSettingOfTheWidgetHasALabelAndTheClearIconIsAButton(): void
+	{
+		$page = $this->runWidget([], [])['stdout'];
+
+		$this->assertGreaterThanOrEqual(8, preg_match_all('/<label for="([^"]+)"/', $page, $labels));
+		foreach ($labels[1] as $id) {
+			$this->assertSame(1, preg_match_all('/<(?:input|select)\b[^>]*\bid="' . preg_quote($id, '/') . '"/', $page), "one control has the id {$id}");
+		}
+		foreach (['pfb_popup', 'pfb_show_agg', 'pfb_clearip', 'pfb_cleardnsbl', 'pfb_maxfails', 'pfb_sortcolumn', 'pfb_sortmix', 'pfb_maxheight'] as $id) {
+			$this->assertContains($id, $labels[1]);
+			$this->assertMatchesRegularExpression('/<(?:input|select)\b[^>]*\bname="' . $id . '"[^>]*\bid="' . $id . '"/', $page);
+		}
+		$this->assertMatchesRegularExpression('/<button type="button"[^>]*\bid="pfblockerngclearicon"[^>]*\btitle="Clear Packets"[^>]*\baria-label="Clear Packets"/', $page);
+	}
+
+	/** The address a clear button of the widget sends the browser to, with $answer as Core's answer to the clear. */
+	private function clearRedirect(array $post, array $answer): string
+	{
+		$code = 'if (FALSE) {}' . pfb_test_page_region(self::WIDGET_PAGE, "\t// Clear widget IP/DNSBL Packet Counts", "\n}\n\n\n// Collect all pfBlockerNG statistics");
+		$code = preg_replace(['~header\((.+)\);~', '~\bexit\(0\);~'], ['$redirect = $1;', 'return $redirect;'], $code, -1, $count);
+		$this->assertSame(6, $count, 'each of the three clears redirects and ends the request');
+		require_once self::ROOT . '/src/usr/local/www/widgets/include/widget-pfblockerng.inc';
+		$GLOBALS['pfb'] = array_replace($GLOBALS['pfb'], ['pfctl' => 'true', 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err", 'runlog' => '']);
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method, array $params): array => $answer;
+		$savedPost = $_POST;
+		$savedServer = $_SERVER;
+		try {
+			$_POST = $post;
+			$_SERVER['HTTP_SEC_FETCH_SITE'] = 'same-origin';
+			return (string) eval($code);
+		} finally {
+			$_POST = $savedPost;
+			$_SERVER = $savedServer;
+		}
 	}
 
 	public function testAWidgetWithoutADnsblCountLogsNoPhpWarning(): void

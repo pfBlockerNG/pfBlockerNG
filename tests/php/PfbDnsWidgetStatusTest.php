@@ -253,10 +253,11 @@ final class PfbDnsWidgetStatusTest extends TestCase
 		foreach ([2 => 'DNS', 3 => 'DoT', 4 => 'DoH', 5 => 'DoQ'] as $position => $label) {
 			$this->assertSame($label, $row->evaluate("string(//tr/td[{$position}]/small)"), "cell {$position}");
 		}
-		$this->assertSame('pfblockerng/pfblockerng_dns_general.php', $row->evaluate('string(//tr/td[6]/a/@href)'));
+		$this->assertSame('pfblockerng/pfblockerng_dns_status.php', $row->evaluate('string(//tr/td[6]/a/@href)'), 'the page that shows the listeners (issue #6396)');
+		$this->assertStringEndsWith('; see the DNS Status tab', $row->evaluate('string(//tr/td[3]/@title)'), 'a row that is not listening names the same page');
 		$this->assertSame('_blank', $row->evaluate('string(//tr/td[6]/a/@target)'));
 		$this->assertSame('noopener noreferrer', $row->evaluate('string(//tr/td[6]/a/@rel)'));
-		$this->assertSame('Click to open the DNS General tab', $row->evaluate('string(//tr/td[6]/a/@title)'));
+		$this->assertSame('Click to open the DNS Status tab', $row->evaluate('string(//tr/td[6]/a/@title)'));
 		$this->assertSame(1, $row->query('//tr/td[6]/a/i[@class="fa-regular fa-rectangle-list"]')->length);
 	}
 
