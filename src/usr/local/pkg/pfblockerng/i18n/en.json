@@ -2116,7 +2116,6 @@
 	"policy.description.error": "Description must not hold <, > or \".",
 	"policy.description.label": "Description",
 	"policy.dnsbl_groups.label": "DNSBL Groups",
-	"policy.dnsbl_groups.missing": "{name} (does not exist)",
 	"policy.edit.aria": "Edit {name}",
 	"policy.enabled.help": "After the policies of a client comes **Baseline**: the DNSBL settings and the DNSBL groups for every client.",
 	"policy.enabled.label": "Enabled",

@@ -196,7 +196,7 @@ $group_options = static function (array $selected, bool $all = FALSE) use ($dnsb
 	$options = array();
 	foreach ($dnsbl_groups + array_fill_keys($selected, FALSE) as $name => $on) {
 		if ($on || $all || in_array((string) $name, $selected, TRUE)) {
-			$options[$name] = $on ? (string) $name : (isset($dnsbl_groups[$name]) ? pfb_text('policy.groups.option.disabled', array('group' => (string) $name)) : pfb_text('policy.dnsbl_groups.missing', ['name' => $name]));
+			$options[$name] = $on ? (string) $name : (isset($dnsbl_groups[$name]) ? pfb_text('policy.groups.option.disabled', array('group' => (string) $name)) : pfb_text('policy.choice.missing', ['name' => $name]));
 		}
 	}
 	return $options;
