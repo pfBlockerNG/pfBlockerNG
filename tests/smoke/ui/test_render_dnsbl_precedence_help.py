@@ -30,7 +30,7 @@ _LEVELS = (
 )
 _FIELDS = (
     "An allow of a feed does not open a name blocked here; a Custom Source set to Permit does.",
-    "An allow of a feed does not open them; a Custom Source set to Permit does.",
+    "An allow of a feed does not open a blocked TLD; a Custom Source set to Permit does.",
 )
 _PERMIT = (
     "A Custom Source on Permit opens every block: example.com allows that name and "
