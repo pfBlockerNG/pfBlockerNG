@@ -86,7 +86,7 @@ final class FeedPagesTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_pages_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb'] = ['feeds' => "{$this->dir}/feeds.bundle", 'core_settings_failed' => "{$this->dir}/failed", 'geoip_provider' => 'maxmind', 'maxmind_key' => 'k', 'maxmind_account' => '1', 'asn_token' => '', 'dnsbl_policy_legacy' => FALSE, 'dnsbl_global_mode' => PfbDnsblGlobalMode::Default,
+		$GLOBALS['pfb'] = ['feeds' => "{$this->dir}/feeds.bundle", 'core_settings_failed' => "{$this->dir}/failed", 'pending_marker' => "{$this->dir}/pending", 'geoip_provider' => 'maxmind', 'maxmind_key' => 'k', 'maxmind_account' => '1', 'asn_token' => '', 'dnsbl_policy_legacy' => FALSE, 'dnsbl_global_mode' => PfbDnsblGlobalMode::Default,
 			'dnsbl_global_log' => 'disabled_log'] + $GLOBALS['pfb'];
 		$feed = static fn(string $id, string $header, string $url, array $more = []): array => ['id' => $id, 'header' => $header, 'url' => $url, 'feed' => "The {$header} list"] + $more;
 		$group = static fn(string $cron, array ...$feeds): array => ['description' => ['i18n' => 'd'], 'cron' => $cron, 'feeds' => $feeds];
@@ -996,7 +996,7 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
-	/** Issue #6349: Core requests the stored URL, so a "&" in it stays one. A URL that Core would refuse is still not stored. */
+	/** Issue #6349: Core requests the stored URL, so a "&" in it stays one. A URL with a control character is still not stored. */
 	public function testTheFeedUrlOfAProviderIsStoredAsItsFileNamesIt(): void
 	{
 		$file = 'src/usr/local/pkg/pfblockerng/test_query_global_usage';
@@ -1012,7 +1012,7 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
-	/** Issue #6349: the page that a save opens has ?saved=1 in its address, and its form posts back to that address. The group editor and DNS > General do the same. */
+	/** Issue #6349: the page that a save opens has ?saved=1 in its address, and its form posts back to that address. The group editor does the same, and DNS > General with ?checkservers=1. */
 	#[TestWith(['blacklist', []])]
 	#[TestWith(['category_edit', ['type' => 'ipv4', 'rowid' => '0']])]
 	#[TestWith(['dns_general', ['checkservers' => '1']])]
