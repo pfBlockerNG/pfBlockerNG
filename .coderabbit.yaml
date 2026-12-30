@@ -1,6 +1,6 @@
 # CodeRabbit configuration.
 #
-# Reviews are beneficial and stay advisory (they never gate merge).
+# The check never gates a merge; a PR lands once CodeRabbit or Leveret has reviewed it.
 # Automatic review is OFF: a PR is reviewed only when we ask for it
 # with an `@coderabbitai review` comment, once the change is finished,
 # self-reviewed and green. Fair Usage slots are scarce enough that
