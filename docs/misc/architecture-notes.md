@@ -1621,7 +1621,8 @@ Both category pages reorder rows with **one shared client-side component**
 (jQuery-UI `.sortable()`) **plus** anchor-click (a per-row checkbox + a
 `type="button"` anchor; click = move checked rows before it, shift-click = after —
 mirroring core `firewall_rules.php`'s UX). Staging is client-side; nothing persists
-until the page's normal Save. `system/webgui/roworderdragging` is reused **read-only**
+until the page's normal Save. The page gives the component its texts (`pfb_reorder_texts()`).
+`system/webgui/roworderdragging` is reused **read-only**
 (`config_path_enabled()`) — set ⇒ anchor-click only, no `.sortable()` init. The
 component injects a one-time `<style>` lifting `.pfb-reorder-ctl` into its own paint
 layer (`position:relative; z-index`) so the injected control stays clickable inside

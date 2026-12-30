@@ -3754,9 +3754,9 @@ function pfb_category_update_identity_errors(array $post_data, array $post_ids, 
 	foreach (array_keys($rows) as $row) {
 		$posted = $post_data["aliasname-{$row}"] ?? NULL;
 		if (!is_string($posted)) {
-			$errors[] = "Groups: row {$row} was posted without its group name, so nothing was saved. Reload the Groups page.";
+			$errors[] = pfb_text_html('groups.error.row_unnamed', array('row' => $row));
 		} elseif (($rowdata[$row]['aliasname'] ?? NULL) !== $posted) {
-			$errors[] = "Groups: row {$row} was changed by another save, so nothing was saved. Reload the Groups page.";
+			$errors[] = pfb_text_html('groups.error.row_changed', array('row' => $row));
 		}
 	}
 	return $errors;
@@ -4830,6 +4830,35 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
 		return in_array($alias_type, pfb_exclude_alias_types(), TRUE);
 	}
 	return FALSE;
+}
+
+/** The actions of an IP list that make rules or aliases, with their names. A group can have the action Exempt too. */
+function pfb_rule_action_choices(): array {
+	return [
+		'Disabled' => pfb_text('common.disabled'),
+		'Deny_Inbound' => pfb_text('rules.action.deny_inbound'),
+		'Deny_Outbound' => pfb_text('rules.action.deny_outbound'),
+		'Deny_Both' => pfb_text('rules.action.deny_both'),
+		'Permit_Inbound' => pfb_text('rules.action.permit_inbound'),
+		'Permit_Outbound' => pfb_text('rules.action.permit_outbound'),
+		'Permit_Both' => pfb_text('rules.action.permit_both'),
+		'Match_Inbound' => pfb_text('rules.action.match_inbound'),
+		'Match_Outbound' => pfb_text('rules.action.match_outbound'),
+		'Match_Both' => pfb_text('rules.action.match_both'),
+		'Alias_Deny' => pfb_text('rules.action.alias_deny'),
+		'Alias_Permit' => pfb_text('rules.action.alias_permit'),
+		'Alias_Match' => pfb_text('rules.action.alias_match'),
+		'Alias_Native' => pfb_text('rules.action.alias_native'),
+	];
+}
+
+/** The texts that pfb_reorder_init() in pfBlockerNG.js shows. */
+function pfb_reorder_texts(): array {
+	return [
+		'select' => pfb_text('groups.order.select'),
+		'move' => pfb_text('groups.order.move'),
+		'title' => pfb_text('groups.order.title'),
+	];
 }
 
 /**

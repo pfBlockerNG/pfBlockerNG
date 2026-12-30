@@ -54,7 +54,7 @@ final class CategoryPostdataInvalidPrefixGuardTest extends TestCase
 		)) {
 			throw new RuntimeException('oracle extraction failed: postdata foreach executable boundary not found');
 		}
-		if (strpos($m[1], 'Failed Variable:') === FALSE || strpos($m[1], 'switch ($variable)') === FALSE) {
+		if (strpos($m[1], 'groups.error.variable') === FALSE || strpos($m[1], 'switch ($variable)') === FALSE) {
 			throw new RuntimeException('oracle extraction failed: postdata validation body incomplete');
 		}
 

@@ -569,8 +569,8 @@ function pfb_policy_move(string $id, int $by, string $coreDir = PFB_CORE_DIR): ?
 /** Why the DNSBL group or Blacklist category $group cannot be deleted or disabled: the policies that use it. NULL when none does. */
 function pfb_policy_dnsbl_group_refusal(string $group): ?string {
 	$uses = array_filter(pfb_core_policy_clients_settings()['policies'], static fn(array $p): bool => in_array($group, array_column($p['dnsblGroups'], 'group'), TRUE));
-	return $uses === [] ? NULL : sprintf(gettext('The DNSBL group "%1$s" cannot be deleted or disabled while these Group Policies use it: "%2$s".'),
-		$group, implode('", "', array_column($uses, 'name')));
+	return $uses === [] ? NULL : pfb_text('group.error.in_policy',
+		['group' => $group, 'policies' => implode('", "', array_column($uses, 'name'))]);
 }
 
 /** Give the DNSBL group $from its new name where policies name it, in this copy of config.xml: the caller, which renames the group, writes it. */

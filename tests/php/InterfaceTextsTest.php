@@ -20,7 +20,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['alerts', 'blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'widget', 'wizard'];
+	private const CONVERTED = ['alerts', 'blacklist', 'category', 'category_edit', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'widget', 'wizard'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -151,7 +151,7 @@ final class InterfaceTextsTest extends TestCase
 			array_push($matches[0], ...$quoted[0]);
 			foreach (token_get_all($source) as $token) {
 				if (is_array($token) && in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], TRUE)
-				    && preg_match('/^.(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: (?:Saved|Default Wizard) )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
+				    && preg_match('/^.?(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: (?:Saved|Removed|Default Wizard) )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
 					$matches[0][] = $token[1];
 				}
 			}

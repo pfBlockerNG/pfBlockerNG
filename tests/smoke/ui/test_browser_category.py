@@ -443,12 +443,12 @@ def test_reorder_anchor_click_single_row_then_save_persists_dom_order(
             f"reorder control must be a <td> per row on {gtype}: "
             f"found {page.locator('tr.sortable td.pfb-reorder-ctl').count()}, expected {len(names)}"
         )
-        assert page.locator("tr.sortable td.pfb-reorder-ctl .pfb-reorder-chk[aria-label]").count() == len(names), (
-            "each injected reorder checkbox must carry an aria-label"
-        )
-        assert page.locator("tr.sortable td.pfb-reorder-ctl .pfb-reorder-anchor[aria-label]").count() == len(names), (
-            "each injected reorder anchor must carry an aria-label"
-        )
+        assert page.locator(
+            "tr.sortable td.pfb-reorder-ctl .pfb-reorder-chk[aria-label='Select this entry to move']"
+        ).count() == len(names), "each injected reorder checkbox must carry an aria-label"
+        assert page.locator(
+            "tr.sortable td.pfb-reorder-ctl .pfb-reorder-anchor[aria-label^='Move checked entries before this entry']"
+        ).count() == len(names), "each injected reorder anchor must carry an aria-label"
 
         # Check row 2 (c), plain-anchor-click row 0 (a) -> c moves before a: [c, a, b].
         _check_row(page, 2)
