@@ -79,7 +79,7 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
     seen = {}
     for entry in PAGES:
         response = page.goto(webui.url(entry.path.format(domain="example.com")), wait_until="load", timeout=30_000)
-        assert response is not None and response.ok, f"{entry.path} is not served"
+        assert response is not None and response.ok, f"{entry.path} is not served: {response and response.status}"
         assert page.locator("#usernamefld").count() == 0, f"{entry.path} shows the login form"
         wait_for_document_ready(page, require_jquery=False)  # the widget and the Threat Source page load none
         page.evaluate(
@@ -96,7 +96,7 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
             """() => !document.querySelector('[aria-busy="true"]')
                 && (document.querySelector('#Alert_Stats_Retry:not([hidden])')
                     || ![...document.querySelectorAll('#iform_stats .panel-body')].some(box => box.style.minHeight))""",
-            timeout=60_000,
+            timeout=40_000,  # Reports loads itself again after 60 s
         )
         assert page.locator("#Alert_Stats_Retry:visible").count() == 0, f"{entry.path} got no statistics"
         page.set_viewport_size(size)
