@@ -89,8 +89,44 @@ def test_a_side_that_is_no_catalog_gets_the_line_merge(tmp_path: Path, ours: str
     assert "<<<<<<< ours\n" in merged and '"a": "B"' in merged
 
 
+def test_a_side_that_is_an_empty_file_is_no_catalog(tmp_path: Path) -> None:
+    """Only the base may be empty; an emptied side must not read as a removal of every key."""
+    base = {"a": "A", "b": "B", "c": "C"}
+    status, merged = _merge(tmp_path, _catalog(base), "", _catalog(base | {"bb": "N"}))
+
+    assert status == 1
+    assert "<<<<<<< ours\n" in merged and '"bb": "N"' in merged
+
+
+LONG = {f"k{n:02}": "T" for n in range(12)}
+
+
+@pytest.mark.parametrize(
+    ("ours", "theirs"),
+    [
+        (_catalog(LONG).replace('"k00": "T",', '"k00": "T"'), _catalog(LONG | {"k11": "changed"})),
+        ('{\n\t"k": "ours",' + _catalog(LONG)[1:], _catalog(LONG)[:-3] + ',\n\t"k": "theirs"\n}\n'),
+        (
+            _catalog(LONG).replace('"k00": "T"', '"k00": ' + "[" * 3000 + "]" * 3000),
+            _catalog(LONG | {"k11": "changed"}),
+        ),
+    ],
+    ids=[
+        "a lost comma far from the other change",
+        "one key added twice at two places",
+        "a value nested too deep to parse",
+    ],
+)
+def test_a_line_merge_that_gives_no_catalog_is_a_conflict(tmp_path: Path, ours: str, theirs: str) -> None:
+    """Git joins changes that are far apart without a marker; a result that is no catalog still stops the merge."""
+    status, merged = _merge(tmp_path, _catalog(LONG), ours, theirs)
+
+    assert status == 1
+    assert '"k11": "changed"' in merged or '"k": "theirs"' in merged, "the line merge wrote its result"
+
+
 def _run(repo: Path, *argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    env = scrubbed_git_env(drop_git_vars=True)
+    env = scrubbed_git_env(drop_git_vars=True) | {"LC_ALL": "C"}  # the control below reads a message of Git
     return subprocess.run(argv, cwd=cwd or repo, env=env, capture_output=True, text=True, check=False)
 
 
