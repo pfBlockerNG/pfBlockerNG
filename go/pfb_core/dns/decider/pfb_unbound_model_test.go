@@ -675,8 +675,8 @@ func TestPureMatcherProperties(t *testing.T) {
 			q := mwRandDomain(rng)
 			_, want := db[q] // the exact branch is a presence check, the wildcard flag is irrelevant
 			parts := strings.Split(q, ".")
-			// The wildcard branch starts at the parent and stops before the bare TLD; a wildcard-False value is falsy.
-			for i := 1; !want && i < len(parts)-1; i++ {
+			// The wildcard branch starts at the parent and reaches the last label; a wildcard-False value is falsy.
+			for i := 1; !want && i < len(parts); i++ {
 				want = db[strings.Join(parts[i:], ".")]
 			}
 			if got := evaluateNoaaaa(q, db); got != want {
