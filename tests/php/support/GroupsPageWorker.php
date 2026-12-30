@@ -121,11 +121,12 @@ $pfb['log'] = "{$tmp}/pfblockerng.log";
 $pfb['errlog'] = "{$tmp}/error.log";
 $pfb['runlog'] = '';
 
+config_set_path('aliases/alias', [['name' => 'Ports', 'type' => 'port', 'address' => '443'], ['name' => 'Hosts', 'type' => 'host', 'address' => '192.0.2.1']]);
 if ($type === 'geoip') {
 	// GeoIP groups are the continents' own sections: Top Spammers is row 0, Africa row 1, Europe row 4
 	$continents = ['topspammers', 'africa', 'europe'];
 	foreach ($continents as $continent) {
-		config_set_path("installedpackages/pfblockerng{$continent}/config", [($continent === 'africa' ? $case['africa'] ?? [] : []) + ['action' => 'Disabled', 'cron' => 'Never', 'aliaslog' => 'enabled']]);
+		config_set_path("installedpackages/pfblockerng{$continent}/config", [($continent === 'africa' ? $case['africa'] ?? [] : []) + ['action' => 'Disabled', 'cron' => 'Never', 'aliaslog' => 'enabled', 'countries4' => 'DZ']]);
 	}
 	$before = $GLOBALS['config'];
 } else {

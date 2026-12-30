@@ -1241,6 +1241,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 	$unbound = array_column(array_filter($now, static fn(array $feed): bool => $feed['bindAddress'] === PFB_CORE_BIND_NONE[0]), 'id');
 	$on = pfb_shared_feeds_on(array_merge([], ...array_map(static fn(mixed $g): array => is_array($g) && is_array($g['entries'] ?? NULL) ? array_values($g['entries']) : [], $value['groups'])));
 	$names = $taken = $noaaaa = [];
+	$stored_groups = array_column(array_filter(pfb_shared_feeds_stored($projection, 1), 'is_array'), NULL, 'aliasname');
 	foreach ($value['feeds'] as $i => $feed) {
 		$prefix = "{$projection}.feeds[{$i}]";
 		$own = pfb_shared_feed_faults($feed, $gtype, $prefix, $interfaces, $on);
@@ -1277,6 +1278,12 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 			$faults[] = ['field' => "{$prefix}.name", 'message' => 'not unique'];
 		}
 		$taken[$group['name']] = TRUE;
+		$stored = $stored_groups[$group['name']] ?? [];
+		if ($gtype !== 'dnsbl' && $group['action'] !== ($stored['action'] ?? NULL)) {	// issue #6548: a stored permit stays
+			foreach (pfb_permit_inbound_errors($group['action'], $stored) as $open) {
+				$faults[] = ['field' => "{$prefix}.action", 'message' => $open];
+			}
+		}
 		$refs = [];
 		foreach ($group['entries'] as $j => $entry) {
 			$own = pfb_shared_entry_faults($entry, $gtype, "{$prefix}.entries[{$j}]", $names, $noaaaa);

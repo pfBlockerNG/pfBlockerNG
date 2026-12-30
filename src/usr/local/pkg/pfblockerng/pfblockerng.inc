@@ -5455,6 +5455,7 @@ function pfb_core_geoip_faults(mixed $value): array {
 		return $faults;
 	}
 	$fields = pfb_core_geoip_fields();
+	$sections = pfb_core_geoip_sections();
 	$seen = [];
 	foreach ($value['groups'] as $i => $group) {
 		$faults = array_merge($faults, pfb_core_table_faults($group, $fields, "feeds/geoip.groups[{$i}]"));
@@ -5463,6 +5464,14 @@ function pfb_core_geoip_faults(mixed $value): array {
 			$faults[] = ['field' => "feeds/geoip.groups[{$i}].name", 'message' => 'not unique'];
 		}
 		$seen[$name] = TRUE;
+		$stored = config_get_path('installedpackages/' . ($sections[$name] ?? '') . '/config/0', []);
+		$stored = is_array($stored) ? $stored : [];
+		$action = is_array($group) && is_string($group['action'] ?? NULL) ? $group['action'] : '';
+		if ($action !== ($stored['action'] ?? 'Disabled')) {	// issue #6548: a stored permit stays
+			foreach (pfb_permit_inbound_errors($action, $stored) as $open) {
+				$faults[] = ['field' => "feeds/geoip.groups[{$i}].action", 'message' => $open];
+			}
+		}
 	}
 	if (array_diff(array_keys($fields['name'][2]), array_keys($seen)) !== []) {
 		$faults[] = ['field' => 'feeds/geoip.groups', 'message' => 'must hold each of the ' . count($fields['name'][2]) . ' continents'];

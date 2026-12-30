@@ -143,7 +143,7 @@ def _restore_lists(vm: helpers.SmokeVM, blob: str) -> None:
     _restore_node(vm, IPV4_LISTS, blob)
 
 
-def _seed_single_ipv4_row(vm: helpers.SmokeVM, aliasname: str, action: str) -> None:
+def _seed_single_ipv4_row(vm: helpers.SmokeVM, aliasname: str, action: str, **more: str) -> None:
     """Replace the IPv4-lists node with exactly ONE known row (index 0).
 
     A single deterministic row makes ``rowid=0`` address THIS row for both
@@ -156,6 +156,7 @@ def _seed_single_ipv4_row(vm: helpers.SmokeVM, aliasname: str, action: str) -> N
         "action": action,
         "aliaslog": "enabled",
         "description": "pfBlockerNG smoke category row",
+        **more,
     }
     snippet = (
         f"$list = {helpers._php_kv_array(row)};\n"
@@ -428,6 +429,35 @@ def test_category_update_refuses_a_permit_inbound_that_the_editor_refuses(
 
         _update_action(webui, 0, "Permit_Outbound", alias)
         assert helpers.config_get(vm, cfg) == "Permit_Outbound"
+    finally:
+        _restore_lists(vm, snap)
+
+
+def test_category_update_refuses_an_action_that_the_editor_refuses_for_invert_source(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """The Action list makes the editor's check of Invert Source (issue #6549).
+
+    Given a group with the action Alias Native and Invert Source on, the summary posts the action Deny Both. The answer
+    says that Invert Source needs Alias Native, and the stored action stays. Disabled is saved: a row can always be
+    turned off.
+    """
+    vm = smoke_vm
+    alias = "pfbcatinvert"
+    cfg = f"{IPV4_LISTS}/0/action"
+    snap = _snapshot_lists(vm)
+    try:
+        _seed_single_ipv4_row(vm, alias, "Alias_Native", autoaddrnot_in="on")
+        assert helpers.config_get(vm, cfg) == "Alias_Native", "seed did not land the action"
+
+        body = _update_action(webui, 0, "Deny_Both", alias)
+
+        assert "Invert Source" in body, f"the answer must name Invert Source, got {body[:300]!r}"
+        assert helpers.config_get(vm, cfg) == "Alias_Native", "a refused action must not be stored"
+
+        _update_action(webui, 0, "Disabled", alias)
+        assert helpers.config_get(vm, cfg) == "Disabled"
     finally:
         _restore_lists(vm, snap)
 

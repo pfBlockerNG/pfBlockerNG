@@ -61,8 +61,9 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 	/** config.xml: Africa Deny_Both with countries and a key no field maps to, Europe Deny_Both inverted, Oceania never saved, and one IPv4 group. */
 	private function arrange(): void
 	{
-		config_set_path(self::AFRICA, ['action' => 'Deny_Both', 'countries4' => 'US,DE', 'countries6' => 'GB', 'description' => 'kept']);
-		config_set_path(self::EUROPE, ['action' => 'Deny_Both', 'countries4' => 'FR', 'autoaddrnot_in' => 'on']);
+		$closed = ['autoproto_in' => 'tcp', 'autoaddr_in' => 'on', 'aliasaddr_in' => 'Hosts'];	// what an inbound permit needs
+		config_set_path(self::AFRICA, ['action' => 'Deny_Both', 'countries4' => 'US,DE', 'countries6' => 'GB', 'description' => 'kept'] + $closed);
+		config_set_path(self::EUROPE, ['action' => 'Deny_Both', 'countries4' => 'FR', 'autoaddrnot_in' => 'on'] + $closed);
 		config_set_path('installedpackages/pfblockernggroupsv4/config/0', ['aliasname' => 'G', 'action' => 'Permit_Both', 'autoaddrnot_out' => 'on', 'cron' => 'Never']);
 		$this->configXmlOnDisk();
 	}
@@ -261,6 +262,19 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertSame('on', config_get_path(self::EUROPE . '/autoaddrnot_in'), 'the inversion is as it was');
 		$this->assertSame('native', $this->group('pfB_Europe')['listClass'], 'the read derives the class again from the stored keys');
 		$this->assertArrayNotHasKey('listClass', config_get_path(self::EUROPE), 'no key is stored for it');
+	}
+
+	/** Issue #6548: Oceania has no protocol and no port or destination, so its change to an inbound permit is refused as the pages refuse it. */
+	public function testAChangeOfAContinentToAnOpenInboundPermitIsRefusedNamingTheActionAndWritesNothing(): void
+	{
+		$before = $GLOBALS['config'];
+		$at = array_search('pfB_Oceania', array_column($this->read()['settings']['feeds/geoip']['groups'], 'name'), TRUE);
+
+		$reply = $this->writeGroup('pfB_Oceania', static fn(array $group): array => ['action' => 'Permit_Both', 'listClass' => 'permit'] + $group);
+
+		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
+		$this->assertContains(['field' => "feeds/geoip.groups[{$at}].action", 'message' => pfb_text('group.error.permit_target')], $reply['error']['fieldErrors'] ?? [], json_encode($reply));
+		$this->assertNothingWritten($before, 'an open inbound permit');
 	}
 
 	public function testAListClassOffItsTokensOnAnIpGroupIsRefusedNamingItAndWritesNothing(): void

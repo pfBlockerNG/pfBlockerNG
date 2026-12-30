@@ -1002,16 +1002,17 @@ function pfb_group_settings_shown(string $gtype, array $group): array {
 	return $shown;
 }
 
-/** What is wrong with the firewall rules that the IP group's posted settings $new ask for. @return list<string> plain texts */
+/** What is wrong with the firewall rules that the IP group's settings $new ask for: the posted editor, or a stored group. @return list<string> plain texts */
 function pfb_group_rule_errors(array $new): array {
 	$errors = pfb_adv_alias_field_errors($new);
 	$action = $new['action'];
+	$on = static fn(string $key): bool => pfb_dnsbl_toggle_enabled($new[$key] ?? '');
 	foreach (['in' => [pfb_text('group.error.protocol.in'), pfb_text('group.error.invert.in')],
 		'out' => [pfb_text('group.error.protocol.out'), pfb_text('group.error.invert.out')]] as $dir => [$protocol, $invert]) {
-		if (($new["autoports_{$dir}"] !== '' || $new["autoaddr_{$dir}"] !== '') && $new["autoproto_{$dir}"] === 'any') {
+		if (($on("autoports_{$dir}") || $on("autoaddr_{$dir}")) && in_array($new["autoproto_{$dir}"] ?? '', ['', 'any'], TRUE)) {
 			$errors[] = $protocol;
 		}
-		if (!in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) && $new["autoaddrnot_{$dir}"] === 'on') {	// deduplication and reputation would change what the inverted list means
+		if (!in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) && $on("autoaddrnot_{$dir}")) {	// deduplication and reputation would change what the inverted list means
 			$errors[] = $invert;
 		}
 	}

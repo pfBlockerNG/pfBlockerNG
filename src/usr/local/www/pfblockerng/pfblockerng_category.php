@@ -269,10 +269,10 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 									} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
 									    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
 										$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
-									} elseif ($gtype !== 'dnsbl') {	// issue #6448: a change to such a permit gets the check of the editors; a stored one stays
+									} elseif ($gtype !== 'dnsbl') {	// issues #6448, #6549: a change of action gets the checks of the row's editor; a stored one stays
 										$pfb_stored = (array) $rowdata[$rowid];
 										if ($value !== ($pfb_stored['action'] ?? '')) {
-											foreach (pfb_permit_inbound_errors($value, $pfb_stored) as $pfb_open) {
+											foreach (pfb_group_action_errors($gtype, $value, $pfb_stored) as $pfb_open) {
 												$input_errors[] = htmlspecialchars($pfb_open, ENT_NOQUOTES);
 											}
 										}

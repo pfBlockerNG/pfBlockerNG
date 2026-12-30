@@ -138,43 +138,8 @@ if ($_POST) {
 		// Existence + type are resolved from the configuration (pfb_alias_type), NOT is_alias()
 		// (empty $aliastable cache here) nor alias_get_type() (reserved system tables would
 		// wrongly pass) — see pfb_adv_alias_field_errors().
-		foreach (pfb_adv_alias_field_errors($_POST) as $pfb_alias_error) {
-			$input_errors[] = $pfb_alias_error;
-		}
-
-		// Validate Adv. firewall rule 'Protocol' setting
-		if (!empty($_POST['autoports_in']) || !empty($_POST['autoaddr_in'])) {
-			if (empty($_POST['autoproto_in']) || $_POST['autoproto_in'] == 'any') {
-				$input_errors[] = pfb_text('rules.advanced.in.error.protocol');
-			}
-		}
-		if (!empty($_POST['autoports_out']) || !empty($_POST['autoaddr_out'])) {
-			if (empty($_POST['autoproto_out']) || $_POST['autoproto_out'] == 'any') {
-				$input_errors[] = pfb_text('rules.advanced.out.error.protocol');
-			}
-		}
-
-		// Validate if any Countries (v4/v6) are defined when Action is enabled.
-		if ($_POST['action'] != 'Disabled' && !isset($_POST['countries4']) && !isset($_POST['countries6'])) {
-			$input_errors[] = pfb_text('geoip.error.no_countries');
-		}
-
-		// Avoid creating a permit rule on WAN with 'any'
-		if ($_POST['action'] == 'Permit_Inbound' || $_POST['action'] == 'Permit_Both') {
-			$pfb_warning = FALSE;
-			if ($_POST['autoproto_in'] == '' || $_POST['autoproto_in'] == 'any') {
-				$pfb_warning = TRUE;
-				$input_errors[] = pfb_text('rules.permit_wan.error.protocol');
-			}
-			if ($_POST['aliasports_in'] == '' && $_POST['aliasaddr_in'] == '') {
-				$pfb_warning = TRUE;
-				$input_errors[] = pfb_text('rules.permit_wan.error.destination');
-			}
-			if ($pfb_warning) {
-				$input_errors[] = '';
-				$input_errors[] = pfb_text('rules.permit_wan.error.warning');
-				$input_errors[] = pfb_text('rules.permit_wan.error.impact');
-			}
+		foreach (pfb_geoip_rule_errors($_POST) as $pfb_rule_error) {
+			$input_errors[] = $pfb_rule_error;
 		}
 
 		if (!$input_errors) {

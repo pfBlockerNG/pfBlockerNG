@@ -415,6 +415,26 @@ final class SharedFeedsAdapterTest extends TestCase
 		$this->assertSame($second, array_intersect_key(config_get_path('installedpackages/pfblockerngfeedsv4/config/1'), $second), 'the second one stays');
 	}
 
+	/** Issue #6548: a write that changes a group's action to an inbound permit gets the check of the pages, on the stored advanced settings. */
+	public function testAChangeToAnInboundPermitThatThePagesRefuseIsAFaultOfTheAction(): void
+	{
+		$closed = ['autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
+		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('Open', [self::ref(self::A)]), self::group('Closed', [self::ref(self::A)], $closed),
+			self::group('Stored', [self::ref(self::A)], ['action' => 'Permit_Both'])]);
+		$wanted = self::wire(self::read('ipv4'));
+		$fields = static fn(array $w): array => array_values(array_unique(array_column(pfb_core_shared_feeds_faults($w, 'feeds/ipv4', self::interfaces()), 'field')));
+		$this->assertSame([], $fields($wanted), 'a stored permit that is not changed stays');
+
+		foreach (['Permit_Inbound', 'Permit_Both'] as $action) {
+			$this->assertSame(['feeds/ipv4.groups[0].action'], $fields(['groups' => [['action' => $action] + $wanted['groups'][0], ...array_slice($wanted['groups'], 1)]] + $wanted), $action);
+		}
+		$this->assertContains(['field' => 'feeds/ipv4.groups[0].action', 'message' => pfb_text('group.error.permit_protocol')],
+			pfb_core_shared_feeds_faults(['groups' => [['action' => 'Permit_Inbound'] + $wanted['groups'][0], ...array_slice($wanted['groups'], 1)]] + $wanted, 'feeds/ipv4', self::interfaces()));
+		$this->assertSame([], $fields(['groups' => [$wanted['groups'][0], ['action' => 'Permit_Inbound'] + $wanted['groups'][1], $wanted['groups'][2]]] + $wanted), 'a protocol and a port in use');
+		$this->assertSame([], $fields(['groups' => [['action' => 'Permit_Outbound'] + $wanted['groups'][0], ...array_slice($wanted['groups'], 1)]] + $wanted), 'no inbound rule');
+		$this->assertSame(['feeds/ipv4.groups[3].action'], $fields(['groups' => [...$wanted['groups'], ['name' => 'New', 'action' => 'Permit_Inbound'] + $wanted['groups'][0]]] + $wanted), 'a new group has no advanced settings');
+	}
+
 	/** Core names each group whose name it cleaned, with '' for one it left out: that one stays as it is, and so do its cells. */
 	public function testGroupsThatCoreCleaned(): void
 	{

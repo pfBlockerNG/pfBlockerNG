@@ -253,12 +253,13 @@ final class GroupsPageSaveTest extends TestCase
 		[$protocol, $target] = ['group.error.permit_protocol', 'group.error.permit_target'];
 		return [
 			'an IPv4 group' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound']], 'Bravo', [$protocol, $target]],
-			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$protocol]],
-			'an IPv4 group with a port and no protocol' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => '', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$protocol]],
+			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', ['group.error.protocol.in', $protocol]],
+			'an IPv4 group with a port and no protocol' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => '', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', ['group.error.protocol.in', $protocol]],
 			'an IPv4 group with a port alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasports_in' => 'Ports']], 'Bravo', [$target]],
 			'an IPv4 group with a destination alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasaddr_in' => 'Hosts']], 'Bravo', [$target]],
 			'an IPv4 group with both boxes on and no alias' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'autoaddr_in' => 'on']], 'Bravo', [$target]],
 			'an IPv4 group with a protocol alone' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp']], 'Bravo', [$target]],
+			'an IPv4 group with a port alias and a protocol without ports' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'icmp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$target]],
 			'a continent' => ['geoip', ['africa' => ['action' => 'Deny_Inbound']], 'Africa', [$protocol, $target]],
 		];
 	}
@@ -308,6 +309,41 @@ final class GroupsPageSaveTest extends TestCase
 
 		$this->assertSame('Deny_Both', self::group($result['disk'], 'Alpha', 'pfblockernggroupsv4')['action']);
 		$this->assertSame('Permit_Both', self::group($result['disk'], 'Bravo', 'pfblockernggroupsv4')['action']);
+	}
+
+	/** @return array<string, array{string, array<string, mixed>, string, list<string>, list<string>}> the type, the stored row, its name, the refused actions, the texts */
+	public static function rowsThatTheirEditorRefuses(): array
+	{
+		$closed = ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'autoaddr_in' => 'on', 'aliasaddr_in' => 'Hosts'];
+		return [
+			'Invert Source' => ['ipv4', ['bravo' => ['autoaddrnot_in' => 'on'] + $closed], 'Bravo', ['Deny_Both', 'Permit_Inbound'], [pfb_text('group.error.invert.in')]],
+			'Invert Destination' => ['ipv4', ['bravo' => ['autoaddrnot_out' => 'on'] + $closed], 'Bravo', ['Permit_Outbound'], [pfb_text('group.error.invert.out')]],
+			'a destination alias that pfSense no longer has' => ['ipv4', ['bravo' => ['aliasaddr_in' => 'Gone'] + $closed], 'Bravo', ['Permit_Inbound'],
+				[pfb_text('rules.alias.error.missing', ['field' => pfb_text('rules.alias.destination_in')])]],
+			'a continent without a country' => ['geoip', ['africa' => ['countries4' => ''] + $closed], 'Africa', ['Deny_Both', 'Permit_Inbound'], [pfb_text('geoip.error.no_countries')]],
+		];
+	}
+
+	/** Issue #6549: a change of action in the summary gets the checks that the editor of the row makes on its stored settings. */
+	#[DataProvider('rowsThatTheirEditorRefuses')]
+	public function testTheSummaryRefusesAChangeOfActionThatTheEditorOfTheRowRefuses(string $type, array $case, string $name, array $actions, array $texts): void
+	{
+		foreach ($actions as $action) {
+			$result = $this->worker('plain', $case + ['type' => $type, 'post' => ['act' => 'update', 'type' => $type, 'postdata' => "aliasname-1={$name}&action-1={$action}"]]);
+
+			$this->assertSame($texts, $this->ajaxErrors($result), $action);
+			$this->assertSame('Deny_Inbound', self::rowOne($result['disk'], $type)['action'], 'the stored action stays');
+			$this->assertSame([], $result['writes']);
+		}
+	}
+
+	/** Turning a row off is never refused. */
+	#[DataProvider('rowsThatTheirEditorRefuses')]
+	public function testTheSummaryTurnsOffARowThatItsEditorRefuses(string $type, array $case, string $name, array $actions, array $texts): void
+	{
+		$result = $this->worker('plain', $case + ['type' => $type, 'post' => ['act' => 'update', 'type' => $type, 'postdata' => "aliasname-1={$name}&action-1=Disabled"]]);
+
+		$this->assertSame('Disabled', self::rowOne($result['disk'], $type)['action']);
 	}
 
 	/** A Permit Outbound has no inbound rule, so the summary saves it. */

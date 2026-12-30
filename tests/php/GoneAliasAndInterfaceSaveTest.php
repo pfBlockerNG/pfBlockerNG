@@ -17,6 +17,11 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php' => '// Validate Select field (array) options',
 		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc' => '// Validate Select field (array) options',
 	];
+	/** The loop of each page that checks its aliases. */
+	private const CHECKS = [
+		'src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php' => 'foreach (pfb_adv_alias_field_errors($_POST',
+		'src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc' => 'foreach (pfb_geoip_rule_errors($_POST',
+	];
 	private const FIELDS = ['aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out'];
 
 	private array $priorConfig;
@@ -49,7 +54,8 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 	{
 		$select = pfb_test_page_statement($page, '/\$select_options\s*=\s*array\(\s*\'(action|global_log)\'/');
 		preg_match_all("/'(\w+)'\s*=>/", $select, $fields);
-		$_POST = $post + array_fill_keys($fields[1], 'listed');
+		$off = str_ends_with($page, 'geoip_page.inc') ? ['action' => 'Disabled'] : [];	// a continent that is off needs no country
+		$_POST = $post + $off + array_fill_keys($fields[1], 'listed');
 		$vars  = ['pconfig' => ['global_log' => '', 'global_log_mode' => '', 'pfb_dnsbl_parse_mode' => ''], 'pfb_logging_default' => '', 'input_errors' => []];
 		foreach ($fields[1] as $field) {
 			$vars["options_{$field}"] = $options[$field] ?? ['listed' => 'listed'];
@@ -60,7 +66,7 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		}
 		$aliases = pfb_test_page_region($page, '$pfb_ac_lists', '$options_autoproto_in');
 		return pfb_test_page_eval($aliases . $select . pfb_test_page_region($page, 'foreach ($select_options as $s_option => $s_default) {', self::PAGES[$page])
-			. pfb_test_page_region($page, 'foreach (pfb_adv_alias_field_errors($_POST', "\n\n"), $vars)['input_errors'];
+			. pfb_test_page_region($page, self::CHECKS[$page], "\n\n"), $vars)['input_errors'];
 	}
 
 	/** @return array<string, array{string, string, string, ?string}> the page, the field, what is posted, and what the save says, NULL when it is taken */

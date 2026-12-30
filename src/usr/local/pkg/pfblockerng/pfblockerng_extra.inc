@@ -3691,10 +3691,48 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 	}
 	// The rule takes an alias only while its box is on
 	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
-	if (!$used('ports') && !$used('addr')) {
+	// Issue #6547: pfSense writes a port only for these protocols, as a list or by key. No protocol is said above.
+	$ports = get_ipprotocols('portsonly');
+	$ported = $open !== [] || in_array($group['autoproto_in'], $ports, TRUE) || isset($ports[$group['autoproto_in']]);
+	if (!($used('ports') && $ported) && !$used('addr')) {
 		$open[] = pfb_text('group.error.permit_target');
 	}
 	return $open === [] ? [] : [...$open, pfb_text('rules.permit_wan.error.impact')];
+}
+
+/**
+ * What is wrong with the firewall rules that a continent's settings $new ask for: the posted editor, or the stored settings with another action.
+ *
+ * @param array<string, mixed> $new
+ * @return list<string> plain texts
+ */
+function pfb_geoip_rule_errors(array $new): array {
+	$errors = pfb_adv_alias_field_errors($new);
+	foreach (['in' => pfb_text('rules.advanced.in.error.protocol'), 'out' => pfb_text('rules.advanced.out.error.protocol')] as $dir => $protocol) {
+		$custom = pfb_dnsbl_toggle_enabled($new["autoports_{$dir}"] ?? '') || pfb_dnsbl_toggle_enabled($new["autoaddr_{$dir}"] ?? '');
+		if ($custom && in_array($new["autoproto_{$dir}"] ?? '', ['', 'any'], TRUE)) {
+			$errors[] = $protocol;
+		}
+	}
+	$action = $new['action'] ?? '';
+	if ($action !== 'Disabled' && in_array($new['countries4'] ?? '', ['', []], TRUE) && in_array($new['countries6'] ?? '', ['', []], TRUE)) {
+		$errors[] = pfb_text('geoip.error.no_countries');
+	}
+	return [...$errors, ...pfb_permit_inbound_errors($action, $new)];
+}
+
+/**
+ * Issue #6549: why the stored IP group or continent $stored cannot change to $action: the checks of its editor.
+ * Disabled is always taken, as turning a row off must not be refused.
+ *
+ * @param array<string, mixed> $stored
+ * @return list<string> plain texts
+ */
+function pfb_group_action_errors(string $gtype, string $action, array $stored): array {
+	if ($action === 'Disabled') {
+		return [];
+	}
+	return $gtype === 'geoip' ? pfb_geoip_rule_errors(['action' => $action] + $stored) : pfb_group_rule_errors(['action' => $action] + $stored);
 }
 
 /**
