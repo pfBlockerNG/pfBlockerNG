@@ -27,7 +27,7 @@ What the save handler does (read END TO END from
   and ``hook_description-N`` (text). The empty render shows ONE placeholder row
   keyed ``0``.
 * On ``isset($_POST['save'])`` it collects every ``field-rowid`` key, validates
-  each, and -- only if there are NO input errors -- rebuilds the list and writes
+  each and rebuilds the list, and -- only if there are NO input errors -- writes
   it to ``installedpackages/pfblockerng/config/0/hooks/row`` (the ``row`` listtag,
   so 1..N rows round-trip through config.xml). The per-entry shape is
   ``{script, when, enabled, description, timeout}``.
