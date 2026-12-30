@@ -82,7 +82,7 @@ $pconfig['pfb_dnsbl_parse_mode']	= PfbConfig::read('dnsbl/pfb_dnsbl_parse_mode')
 $pconfig['pfb_noaaaa']		= PfbConfig::read('dnsbl/pfb_noaaaa');
 $pconfig['tld_allow']		= PfbConfig::read('dnsbl/tld_allow');
 $pconfig['tld_allow_sort']	= PfbConfig::read('dnsbl/tld_allow_sort');
-$pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'), $default_tlds);
+$pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'));
 $pconfig['tld_allow_cctld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_cctld'));
 $pconfig['tld_allow_itld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_itld'));
 $pconfig['tld_allow_bgtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_bgtld'));
@@ -2083,7 +2083,11 @@ $options_tld_allow_bgtld	= $tld_list['bgTLD'];
 // so they must be defined on every request path. Initialise them once.
 $input_errors = array();
 $savemsg = '';
-$refused_select = array();	// multi-selects whose posted value was refused; they re-render their stored value
+$refused_select = array();	// multi-selects whose posted value was refused; they are shown as they were before the save
+
+// Issue #6533: each stored suffix in the list that has it as an option. Before the save is handled: a refused list is shown like this again.
+$pfb_tld_options = array('tld_allow_gtld' => $options_tld_allow_gtld, 'tld_allow_cctld' => $options_tld_allow_cctld, 'tld_allow_itld' => $options_tld_allow_itld, 'tld_allow_bgtld' => $options_tld_allow_bgtld);
+$pconfig = pfb_dnsbl_tld_allow_shown(array_intersect_key($pconfig, $pfb_tld_options), $pfb_tld_options, $default_tlds) + $pconfig;
 
 // Validate input fields and save
 if ($_POST) {
@@ -2445,7 +2449,7 @@ if ($_POST) {
 			}
 		}
 		if ($input_errors) {
-			// Restore $_POST data on input errors; a refused multi-select re-renders its stored value, never its default.
+			// Restore $_POST data on input errors; a refused multi-select is shown as it was before the save, never as its default.
 			$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));
 		}
 	}

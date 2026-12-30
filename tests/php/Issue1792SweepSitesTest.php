@@ -56,15 +56,42 @@ final class Issue1792SweepSitesTest extends TestCase
 
 	// --- family 1: csv list with an intended (but dead) non-empty default --
 
-	public function testEmptyGtldConfigYieldsTheIntendedDefaultTlds(): void
+	/** Issue #6533: the defaults come from pfb_dnsbl_tld_allow_shown(), which reads the four lists as one. */
+	public function testEmptyGtldConfigYieldsAnEmptyListThatShowsTheDefaultTlds(): void
 	{
 		$default_tlds = ['com', 'net', 'org'];
 		$out = pfb_test_1792_eval_site(self::DNSBL_PAGE, "\$pconfig['tld_allow_gtld']", [
 			'pconfig'      => [],
 			'default_tlds' => $default_tlds,
 		]);
-		$this->assertSame($default_tlds, $out['pconfig']['tld_allow_gtld'],
-			'an absent tld_allow_gtld scalar must yield the intended default TLD set, never [\'\']');
+		$this->assertSame([], $out['pconfig']['tld_allow_gtld'], 'an absent tld_allow_gtld scalar must yield no suffix, never [\'\']');
+		$this->assertSame($default_tlds, self::shownByThePage($out['pconfig'], $default_tlds)['tld_allow_gtld']);
+	}
+
+	/** Issue #6533: a refused list is shown again as the page showed it, so the lists are distributed before the save is handled. */
+	public function testTheListsAreDistributedBeforeTheSaveIsHandled(): void
+	{
+		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::DNSBL_PAGE);
+		// at the start of a line: outside every branch, so it runs on each request
+		$shown = strpos($page, "\n\$pconfig = pfb_dnsbl_tld_allow_shown(");
+		$restore = strpos($page, '$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));');
+
+		$this->assertNotFalse($shown);
+		$this->assertNotFalse($restore);
+		$this->assertLessThan($restore, $shown);
+	}
+
+	/**
+	 * @param array<string, mixed> $pconfig
+	 * @param list<string> $default_tlds
+	 * @return array<string, mixed> $pconfig after the two statements of the page that give each list what it shows
+	 */
+	private static function shownByThePage(array $pconfig, array $default_tlds): array
+	{
+		$vars = pfb_test_1792_eval_site(self::DNSBL_PAGE, '$pfb_tld_options = ', ['options_tld_allow_gtld' => array_fill_keys($default_tlds, ''),
+			'options_tld_allow_cctld' => ['ca' => ''], 'options_tld_allow_itld' => [], 'options_tld_allow_bgtld' => [], 'pconfig' => $pconfig, 'default_tlds' => $default_tlds]);
+
+		return pfb_test_1792_eval_site(self::DNSBL_PAGE, '$pconfig = pfb_dnsbl_tld_allow_shown(', $vars)['pconfig'];
 	}
 
 	public function testEmptyAlexaInclusionYieldsItsInlineDefault(): void

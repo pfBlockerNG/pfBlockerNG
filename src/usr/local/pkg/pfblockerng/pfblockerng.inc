@@ -16549,6 +16549,21 @@ function pfb_dnsbl_blacklist_frequency(array $blconfig): string {
 }
 
 /**
+ * Issue #6533: the four stored TLD lists as the page's pickers show them. A suffix is shown in the list that has it as an option, so the
+ * stored defaults (CA, CO and IO stand in the generic list) are posted again by a save of the untouched page. Nothing stored shows $default_tlds.
+ *
+ * The resolver takes a suffix in any case and with a dot before or after it; Core takes none with a space, so none is shown.
+ *
+ * @param array<string, list<string>> $stored by the key of the list
+ * @param array<string, array<string, string>> $options the options of each list, by the same keys
+ * @return array<string, list<string>>
+ */
+function pfb_dnsbl_tld_allow_shown(array $stored, array $options, array $default_tlds): array {
+	$all = array_map(static fn(string $suffix): string => strtolower(trim($suffix, '.')), array_merge(...array_values($stored)) ?: $default_tlds);
+	return array_map(static fn(array $choices): array => array_values(array_intersect($all, array_keys($choices))), $options);
+}
+
+/**
  * issue #3539: the DNSBL policy fields of a settings POST in their STORED form -- the one mapping the save
  * persists with and its VIP-demand check judges. global_log/global_log_mode are already select-validated.
  * No selection in any of the four TLD lists stores $default_tlds (issue #6463); otherwise the gTLD selection follows ARPA and the local TLD.
