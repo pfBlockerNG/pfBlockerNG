@@ -37,5 +37,5 @@ def test_active_repository_checks_exclude_legacy() -> None:
     assert "--default-path tests/shell" in shellspec
     assert "<directory>tests/php</directory>" in phpunit
     assert "legacy/*) continue" in workflow
-    assert workflow.count("- 'legacy/**'") == 2
+    assert workflow.count("- 'legacy/**'") == 1 and workflow.count("':(top,exclude,glob)legacy/**'") == 1
     assert "python legacy/benchmarks/" in workflow

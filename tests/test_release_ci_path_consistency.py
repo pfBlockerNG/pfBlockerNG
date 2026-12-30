@@ -75,16 +75,19 @@ def _release_gate_paths() -> list[str]:
     return re.findall(r"':\(top,exclude,(?:glob|literal)\)([^']+)'", source)
 
 
-def test_release_fallback_exclusions_match_both_workflow_triggers() -> None:
+def _docs_only_paths() -> list[str]:
+    """The paths that the `changes` job of test.yml does not count as code."""
+    step = extract_step((ROOT / ".github/workflows/test.yml").read_text(), "Look for a change that is no documentation")
+    return re.findall(r"':\(top,exclude,(?:glob|literal)\)([^']+)'", step)
+
+
+def test_release_fallback_exclusions_match_the_push_trigger_and_the_docs_only_rule() -> None:
     push = _workflow_paths("push")
-    pull_request = _workflow_paths("pull_request")
     release_gate = _release_gate_paths()
 
     assert push, "push paths-ignore must not be empty"
-    assert pull_request, "pull_request paths-ignore must not be empty"
-    assert release_gate, "release fallback exclusions must not be empty"
-    assert pull_request == push, f"pull_request paths-ignore differs from push: {pull_request!r} != {push!r}"
     assert release_gate == push, f"release fallback exclusions differ from workflow: {release_gate!r} != {push!r}"
+    assert _docs_only_paths() == push, f"the docs-only rule differs from push: {_docs_only_paths()!r} != {push!r}"
 
 
 def test_issue_2388_ports_sync_runs_only_after_published_release_resolution() -> None:
