@@ -101,6 +101,7 @@ func TestAnIPUnlockThatPanicsFailsAndTheNextIsCarriedOut(t *testing.T) {
 	tables := &fakeTables{}
 	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
 	step := panicsOnce(func() {})
+	h.answerWait = watchdog
 	h.job = func(op, table, address string) error {
 		step()
 		return tables.job(op, table, address)
@@ -187,6 +188,7 @@ func updatesOver(t *testing.T, logf func(string, ...any)) (*pendingBackend, *fak
 		t.Fatal(err)
 	}
 	f := newFakeUpdate(t)
+	t.Cleanup(f.release) // a test that failed early leaves no program behind
 	sched, gate := newUpdates(f.path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), logf, nil)
 	t.Cleanup(gate.Stop)
 	return b, f, sched, gate, stateDir
@@ -202,7 +204,7 @@ func ended(t *testing.T, gate *update.Gate) {
 
 func TestAnUpdateWhoseStartPanicsSaysSoInCoresLog(t *testing.T) {
 	rec := &logRecorder{}
-	b, _, sched, _, _ := updatesOver(t, rec.logf)
+	b, f, sched, _, _ := updatesOver(t, rec.logf)
 	b.bad.Store(true)
 	if err := sched.Start("manual", "both", "none"); err != nil {
 		t.Fatal(err)
@@ -212,6 +214,9 @@ func TestAnUpdateWhoseStartPanicsSaysSoInCoresLog(t *testing.T) {
 		defer rec.mu.Unlock()
 		return strings.Contains(strings.Join(rec.lines, "\n"), "panic: boom")
 	})
+	b.bad.Store(false)
+	waitFor(t, func() bool { return sched.Start("manual", "both", "none") == nil }) // the operation lock is free again
+	waitFor(t, func() bool { return f.runs() == 1 })
 }
 
 func TestAnUpdateWhoseRecordingPanicsIsRecordedLater(t *testing.T) {
@@ -309,7 +314,8 @@ func TestTheSPOAListsThatPanicLeaveCoreRunning(t *testing.T) {
 }
 
 func TestTheSPOAListenerIsAskedForAgainAfterAPanic(t *testing.T) {
-	process.SetSocket(filepath.Join(t.TempDir(), "outpost.sock")) // nothing listens on it
+	socket := filepath.Join(t.TempDir(), "outpost.sock") // nothing is there
+	process.SetSocket(socket)
 	t.Cleanup(func() { process.SetSocket("") })
 	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	defer eng.close()
@@ -331,7 +337,9 @@ func TestTheSPOAListenerIsAskedForAgainAfterAPanic(t *testing.T) {
 	mu.Lock()
 	lines, started = nil, true
 	mu.Unlock()
-	process.SetSocket(filepath.Join(t.TempDir(), "other.sock")) // another reason, which is logged
+	if err := os.WriteFile(socket, nil, 0o600); err != nil { // another reason, which is logged
+		t.Fatal(err)
+	}
 	o.follow()
 	waitFor(t, func() bool {
 		o.follow()

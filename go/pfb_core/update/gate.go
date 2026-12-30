@@ -171,8 +171,8 @@ func (g *Gate) Hold(fn func() error) error {
 	// The lease is taken and given back under mu, as Start takes it: a View sees the lock and the Hold together.
 	var lease *Admission
 	if g.Admit != nil {
-		var err error
-		if lease, err = g.Admit(g.logPath); err != nil {
+		err := contain.Err(func() (err error) { lease, err = g.Admit(g.logPath); return err }) // a panic would leave both locked
+		if err != nil {
 			g.admit.Unlock()
 			g.mu.Unlock()
 			return err
