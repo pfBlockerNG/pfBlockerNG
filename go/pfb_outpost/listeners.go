@@ -28,10 +28,11 @@ import (
 // reconcile binds only what it lacks and closes what is no longer wanted, so unchanged listeners keep their sockets. One
 // reconcile runs at a time; every request that comes meanwhile waits for one shared run after it, so a burst costs at most two.
 //
-// DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown or Core's exit), and only an Up decides
-// them: the gateway restarts for a change it serves, and its Up comes after. At that Up, once it bound plain DNS, the Outpost stops
-// Unbound (Standalone) or has it run on loopback (Unbound mode, at runtime: config.xml keeps it on its port). A Resolver that cannot be
-// moved keeps its port: the DNS listeners are refused with the reason. Once Core no longer serves, the Outpost asks for Unbound's
+// DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown), and only an Up decides
+// them. A Core that exits while it serves leaves them open for the next one (kept, #4986): queries wait on them, as many as their buffers hold, and only a
+// ListenersDown, or settings that ask for no DNS listener, closes them. The gateway restarts for a change it serves, and its Up comes
+// after. At that Up, once it bound plain DNS, the Outpost stops Unbound (Standalone) or has it run on loopback (Unbound mode, at
+// runtime: config.xml keeps it on its port). A Resolver that cannot be moved keeps its port: the DNS listeners are refused with the reason. Once pfB-DNS no longer serves, the Outpost asks for Unbound's
 // return, which needs no settings: the settings job gives it port 53 back once pfB-DNS is off, and until then keeps it aside (#4672), so
 // that no client gets an unfiltered answer; the Outpost then still has Unbound, and asks again at every reconcile. What moves Unbound is
 // the package's Resolver hook (pfb_core_include.inc), at every regeneration from boot on; pfSense runs it once per PHP process, so the
@@ -52,7 +53,7 @@ type listeners struct {
 	certWhy  string     // the last reason the file could not be handed over, logged once
 	serving  bool       // Core's gateway serves: DNS listeners are wanted
 	up       bool       // an Up waits for its run, which decides the DNS listeners
-	gen      uint64     // counts Up and Down
+	kept     bool       // Core exited while it served: its DNS sockets wait for the next Core
 	held     map[string]*os.File
 	refused  map[string]string
 	err      string      // the last reconcile that could not read its inputs
@@ -209,7 +210,7 @@ func (l *listeners) recheck() {
 		}
 	}
 	if again {
-		l.retry, l.up = time.Time{}, l.serving
+		l.retry, l.up = time.Time{}, l.serving || l.kept
 	}
 	l.mu.Unlock()
 	if again {
@@ -218,36 +219,16 @@ func (l *listeners) recheck() {
 }
 
 // ask is a listener request from Core (link.Listeners, ListenersUp, ListenersDown): the reconcile it asks for, then every
-// socket held, and for an Up that starts the gateway serving, the count of Ups and Downs it makes (0 otherwise: undoUp's).
-func (l *listeners) ask(name string) (link.Bound, []*os.File, uint64) {
+// socket held. An Up whose answer Core never received stands: Core says Down when its start fails, and coreGone follows its exit.
+func (l *listeners) ask(name string) (link.Bound, []*os.File) {
 	l.mu.Lock()
-	var gen uint64
 	if name == link.ListenersUp || name == link.ListenersDown {
-		l.gen++
-		if name == link.ListenersUp && !l.serving {
-			gen = l.gen
-		}
 		l.serving = name == link.ListenersUp
-		l.up = l.serving
+		l.up, l.kept = l.serving, false
 	}
 	l.mu.Unlock()
 	l.reconcile()
-	b, files := l.bound()
-	return b, files, gen
-}
-
-// undoUp is an Up that started the gateway serving whose answer Core never received (it exited, or gave up waiting), unless an
-// Up or Down came since. An Up while the gateway already serves (its rebound check) is never undone: it serves on its sockets.
-func (l *listeners) undoUp(gen uint64) {
-	l.mu.Lock()
-	undo := gen != 0 && l.gen == gen && l.serving
-	if undo {
-		l.serving, l.up = false, false
-	}
-	l.mu.Unlock()
-	if undo {
-		l.reconcile()
-	}
+	return l.bound()
 }
 
 // safeMode is crash-loop safe mode from now on: the SPOA socket goes, so that HAProxy is refused at once, and only the jobs pfB-DNS
@@ -260,11 +241,12 @@ func (l *listeners) safeMode() {
 // inSafeMode takes no lock: a job is judged by it while Unbound is being moved.
 func (l *listeners) inSafeMode() bool { return l.safe.Load() }
 
-// coreGone is Core's exit: its gateway serves no more.
+// coreGone is Core's exit: its gateway serves no more. The DNS sockets it served stay open for the next Core.
 func (l *listeners) coreGone() {
 	l.mu.Lock()
-	release := l.serving || l.tookOver
-	l.serving, l.up = false, false
+	l.kept = l.kept || l.serving
+	release := !l.kept && l.tookOver
+	l.serving = false
 	l.mu.Unlock()
 	if release {
 		l.reconcile()
@@ -307,13 +289,14 @@ func (l *listeners) loop() {
 	}
 }
 
-// run is one reconcile. With Core's gateway stopped, the DNS listeners go and Unbound's return is asked first: that needs no settings.
-// An Up decides the DNS listeners; any other run keeps them as they are and follows the SPOA address.
+// run is one reconcile. With Core's gateway stopped and no socket kept, the DNS listeners go and Unbound's return is asked first: that needs no settings.
+// An Up decides the DNS listeners; any other run keeps them as they are and follows the SPOA address. Sockets kept for the next Core go
+// once the settings ask for none.
 func (l *listeners) run() {
 	l.mu.Lock()
-	serving, dns := l.serving, l.serving && l.up
+	dns := l.up
 	l.up = false
-	if !serving {
+	if !l.serving && !l.kept {
 		l.release()
 	}
 	l.mu.Unlock()
@@ -333,9 +316,13 @@ func (l *listeners) run() {
 	}
 	l.err = ""
 	var plan *dnslisten.Plan
-	if dns {
+	if dns || l.kept {
 		plan, _ = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts) // Core logs the warnings: it derives the same plan
-		if plan != nil {
+		if plan == nil {
+			l.release()
+		} else if !dns {
+			plan = nil // the kept sockets stay as they are
+		} else {
 			// recorded before Unbound is touched; asked again at each Up, as pfSense may have started Unbound since
 			l.tookOver = true
 			if err := os.WriteFile(l.taken, nil, 0o644); err != nil {
@@ -357,8 +344,6 @@ func (l *listeners) run() {
 			} else if _, l.unmoved = l.unbound("move"); l.unmoved != nil {
 				l.release() // every DNS listener is refused with the reason, below
 			}
-		} else {
-			l.release()
 		}
 	}
 	if l.safe.Load() {
@@ -409,6 +394,7 @@ func isSPOA(key string) bool { return strings.HasPrefix(key, "spoa ") }
 // release closes the DNS listeners and asks for Unbound's return; a start that fails, or that keeps Unbound aside while pfB-DNS is on,
 // is asked again at the next run.
 func (l *listeners) release() {
+	l.kept = false
 	for key, f := range l.held {
 		if !isSPOA(key) {
 			l.drop(key, f)

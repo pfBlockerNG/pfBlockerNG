@@ -27,7 +27,7 @@ func TestTheSPOAListenerIsRefusedOffLoopback(t *testing.T) {
 // The Outpost starts programs while it hands sockets over: each copy it hands over is close-on-exec, so no program inherits it.
 func TestTheSocketsHandedOverAreCloseOnExec(t *testing.T) {
 	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t)})
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	if len(files) == 0 {
 		t.Fatalf("the Outpost handed over nothing: %+v", b)
 	}

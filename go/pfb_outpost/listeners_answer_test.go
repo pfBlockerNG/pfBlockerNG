@@ -19,13 +19,13 @@ func TestAnAnswerKeepsItsRefusalsWhenALaterDownDropsThem(t *testing.T) {
 	}
 	defer taken.Close()
 	l := newTestListeners(t, p)
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	closeAll(files)
 	before := maps.Clone(b.Refused)
 	if len(before) == 0 {
 		t.Fatalf("the Up's answer %+v refuses nothing, want plain DNS refused as in use", b)
 	}
-	_, files, _ = l.ask(link.ListenersDown)
+	_, files = l.ask(link.ListenersDown)
 	closeAll(files)
 	if !maps.Equal(b.Refused, before) {
 		t.Errorf("the Up's answer refuses %v after the Down, want %v as it was answered", b.Refused, before)

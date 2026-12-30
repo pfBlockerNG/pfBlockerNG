@@ -563,7 +563,11 @@ the Update page (issue #6181). In Unbound mode the Outpost then binds no DNS lis
 status lists them) and asks `start`; DNSBL does not block until the cause is corrected. In Standalone pfB-DNS serves all the same, and
 the notice says that Unbound answers at each boot until pfB-DNS starts.
 
-When the gateway stops serving (`ListenersDown`, Core's exit, the Outpost's stop) the Outpost closes the DNS sockets, then asks `start`.
+A Core that exits while it serves leaves the DNS sockets open in the Outpost (#4986): queries wait on them, and the next Core's Up gets
+the same sockets. They close when that Core says that it does not serve, or when the settings turn pfB-DNS off meanwhile; a page that
+saves with no Core running has the Outpost close them before it gives Unbound back itself.
+
+When the gateway stops serving (`ListenersDown`, the Outpost's stop) the Outpost closes the DNS sockets, then asks `start`.
 While pfB-DNS is on and the Resolver can be moved, `pfb_core_unbound('start')` keeps Unbound as it is, moved or stopped, and answers
 `held`: port 53 is silent until pfB-DNS serves again, a gateway restart for changed settings included, rather than unfiltered. An
 Unbound that runs unmoved is moved. Otherwise (pfB-DNS or pfBlockerNG off, the package removed, a Resolver the move refuses) Unbound is
@@ -585,10 +589,11 @@ migration `issue4303-resolver-runtime-takeover` puts such a Resolver back (`docs
 `DnsProxyRuntimeMoveTest`, `PfbCoreIncludeHookTest`, `DnsProxyUnboundModeServesTest`, `DnsResolverUnmoveMigrationTest` and the Outpost's
 `listeners_*_test.go`.
 
-**Crash-loop safe mode** (#4451). The Outpost starts Core again 5 s after it exits, until Core has exited 5 times within 10 minutes;
+**Crash-loop safe mode** (#4451). The Outpost starts Core again at once after its only exit within 10 minutes and 5 s after a
+further one, until Core has exited 5 times within that time;
 the Outpost's own stop of Core is no exit. It counts them in its crash file (`--crash-file`, `$pfb['core_crash_file']`), so daemon(8)
 restarting the Outpost keeps the count; a reboot clears it. Then safe mode: the Outpost runs Core with `--dns-only`
-(#4986), started again 5 s after every exit without a limit, since nothing else filters DNS. That Core is pfB-DNS alone, with the snapshot
+(#4986), started again the same way without a limit, since nothing else filters DNS. That Core is pfB-DNS alone, with the snapshot
 on disk: no Update, maintenance, metrics or counters, no CrowdSec, SPOA or firewall event log, and every mutating API method but pfB-DNS's own is `unavailable`;
 `SettingsChanged` works, so turning pfB-DNS off still gives Unbound port 53 back. The Outpost closes the earlier Cores' job links and the SPOA socket, and
 refuses every job but the settings job, the DNS listeners and the platform document, so no apply, settings write or hook runs and existing pf

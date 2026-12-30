@@ -12,7 +12,7 @@ import (
 // Scenario (#4459): with Core down, as after a crash or in safe mode, the DNS status page still gets an answer: the Outpost says
 // Core is not connected (503, unavailable), where any other method gets no answer at all.
 func TestGetDNSStatusWhileCoreIsDownIsAnsweredCoreNotConnected(t *testing.T) {
-	o := startDelayed(t, time.Hour)
+	o := startWith(t, time.Hour, exitedBefore(t))
 	if status, _ := o.post(t, "GetDNSStatus"); status != 200 {
 		t.Fatalf("GetDNSStatus with Core running = %d, want Core's own answer (200)", status)
 	}

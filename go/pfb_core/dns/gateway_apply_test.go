@@ -246,6 +246,18 @@ func TestAFailedStartIsTriedAgainAfterTheRetryDelay(t *testing.T) {
 	}
 }
 
+// Scenario (#4986): the Outpost keeps what an Up bound until a Down, also for a start that fails after it, so the gateway says Down then.
+func TestAStartThatFailsAfterItsUpSaysDown(t *testing.T) {
+	r := newApplyRig(t)
+	r.binder.wants = func() []dnslisten.Want { return nil } // no socket to serve
+	r.g.Apply(testConfig("127.0.0.1:5307"))
+	within(t, "the retry timer", func() bool { return slices.Contains(r.seen(), "timer "+testRetryDelay.String()) })
+	got := r.seen()
+	if up, down := slices.Index(got, "up"), slices.Index(got, "down"); up < 0 || down < up || down > slices.Index(got, "timer "+testRetryDelay.String()) {
+		t.Errorf("events %v: want down after up, before the wait for the next start", got)
+	}
+}
+
 // Scenario (#4303 round 2, finding 7): what a boot read is reported only once it serves; a Config that only changes the forwarding
 // is served in place, with no second boot.
 func TestAForwardingChangeIsServedInPlaceWithoutABoot(t *testing.T) {

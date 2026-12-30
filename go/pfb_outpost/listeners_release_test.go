@@ -37,24 +37,16 @@ func portFree(t *testing.T, port int) bool {
 // Scenario (#4303): Core's gateway stops while the settings cannot be read (config.xml locked). Giving port 53 back needs no
 // settings: the Outpost closes pfB-DNS's sockets and starts Unbound again all the same.
 func TestPort53GoesBackToUnboundWhileTheSettingsCannotBeRead(t *testing.T) {
-	for _, end := range []string{"down", "core exit"} {
-		t.Run(end, func(t *testing.T) {
-			p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
-			l := newTestListeners(t, p)
-			askHeld(t, l, link.ListenersUp)
-			p.set(func(p *fakePlatform) { p.fail = true })
-			if end == "down" {
-				askHeld(t, l, link.ListenersDown)
-			} else {
-				l.coreGone()
-			}
-			if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
-				t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", got)
-			}
-			if !portFree(t, p.port) {
-				t.Errorf("plain DNS port %d is still held after Core stopped serving", p.port)
-			}
-		})
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
+	l := newTestListeners(t, p)
+	askHeld(t, l, link.ListenersUp)
+	p.set(func(p *fakePlatform) { p.fail = true })
+	askHeld(t, l, link.ListenersDown)
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
+		t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", got)
+	}
+	if !portFree(t, p.port) {
+		t.Errorf("plain DNS port %d is still held after Core stopped serving", p.port)
 	}
 }
 
@@ -106,24 +98,5 @@ func TestAnUnboundThatDidNotStartIsStartedAtTheNextReconcile(t *testing.T) {
 	askHeld(t, l, link.Listeners)
 	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free", "start:free"}) {
 		t.Errorf("Unbound calls %v, want the failed start tried again", got)
-	}
-}
-
-// Scenario (#4303): Core asks for its listeners and exits before the answer reaches it. The Up it never received is undone: the
-// Outpost holds no DNS socket and Unbound has port 53 back.
-func TestAnUpCoreNeverReceivedIsUndone(t *testing.T) {
-	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
-	l := newTestListeners(t, p)
-	ctrl, core, err := link.Pair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = core.Close()
-	answerListeners(link.Job{Name: link.ListenersUp}, ctrl, nil, l, t.Logf)
-	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
-		t.Errorf("Unbound calls %v, want it started again", got)
-	}
-	if !portFree(t, p.port) {
-		t.Errorf("plain DNS port %d is still held for a Core that never received it", p.port)
 	}
 }

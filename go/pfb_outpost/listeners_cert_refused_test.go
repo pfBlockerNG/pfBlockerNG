@@ -32,7 +32,7 @@ func TestARefusedTLSSocketStillGetsTheCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	held(t, b, files)
 	for _, addr := range []string{fmt.Sprintf("127.0.0.1:%d", port), fmt.Sprintf("[::1]:%d", port)} {
 		if _, ok := b.Refused["dot "+addr]; !ok {
