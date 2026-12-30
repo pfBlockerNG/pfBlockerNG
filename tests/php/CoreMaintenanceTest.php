@@ -107,8 +107,8 @@ final class CoreMaintenanceTest extends TestCase
 				$steps[] = 'version check';
 			}
 		);
-		$this->assertSame(['version check'], array_keys($steps, 'version check') === [count($steps) - 1] ? ['version check'] : $steps,
-			'once, and after every call to Core: a repository that does not answer holds the check for minutes');
+		$this->assertSame([count($steps) - 1], array_keys($steps, 'version check'),
+			'once, and after every call to Core: a repository that does not answer can hold the check for minutes');
 	}
 
 	/** Its text goes to the log too, and is filed again when it changes, so a change of the UI's language must not change it. */

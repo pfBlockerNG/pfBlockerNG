@@ -6149,7 +6149,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 		pfb_syslog_emit(localize_text('Maintenance: log maintenance deferred (an update pass is running).'));
 	}
 
-	// issue #6430: the check that the New version check setting promises. Last: a repository that does not answer holds it for minutes.
+	// issue #6430: the check that the New version check setting promises. Last: a repository that does not answer can hold it for minutes.
 	($software_check ?? 'pfb_software_update_background')();
 }
 

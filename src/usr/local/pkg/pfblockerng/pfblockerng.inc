@@ -10419,7 +10419,7 @@ function pfb_should_notify(?string $installed, ?string $latest, ?string $last_no
 }
 
 /*
- * ADR-19 — pkg IO wrapper + cron-driven update check (consumes the pure core).
+ * ADR-19 — pkg IO wrapper + background update check (consumes the pure core).
  *
  * The pfb_pkg_*() functions below are the ONLY new code that shells to `pkg`; isolating
  * the shellout in thin wrappers keeps pfb_software_update_check() unit-testable (the
@@ -10623,7 +10623,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 	}
 	$bin = escapeshellarg(PFB_PKG_BIN);
 	// Bound both networked pkg calls with timeout(1) (same idiom as the hook runner) so a
-	// hung mirror can never stall the cron pass or the page's forced "Check now".
+	// hung mirror can never stall the maintenance or the page's forced "Check now".
 	$tmo = '/usr/bin/timeout -s TERM -k 5 60 ';
 	// Forced catalog refresh of the pfBlockerNG repo only. A failure is NOT fatal -- the
 	// stale DB still reads, which is #2379's fallback -- but its return value is CAPTURED
@@ -10663,7 +10663,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 }
 
 /*
- * Absolute path of the software-update cache (the page reads it; the cron writes it).
+ * Absolute path of the software-update cache (the page reads it; the check writes it).
  */
 function pfb_software_cache_file(): string {
 	global $pfb;
@@ -10704,7 +10704,7 @@ function pfb_software_read_cache(): array {
 
 /*
  * Persist the cache atomically (encode -> write). Best-effort; a write failure is
- * swallowed (the next tick retries) so it can never throw into the cron pass.
+ * swallowed (the next tick retries) so it can never throw into the maintenance.
  */
 function pfb_software_write_cache(array $cache): void {
 	$json = json_encode($cache, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
@@ -10861,7 +10861,7 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
 }
 
 /*
- * The cron-driven software-update check (ADR-19 §2 "Background check").
+ * The software-update check (ADR-19 §2 "Background check").
  *
  * Order is deliberate:
  *   1. Resolve installed name + version. These can be injected for unit tests via
@@ -10892,8 +10892,8 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
  * deferral — reading it there made an identical deferral report "failed" or "fine" depending
  * only on what an earlier tick had recorded (issue #2674).
  *
- * Best-effort throughout: it returns the cache array and never throws, so wiring it into
- * the cron pass can never break a feed update. $force (the page's "Check now" button) bypasses
+ * Best-effort throughout: it returns the cache array and never throws, so the
+ * quarter-hour maintenance that asks for it always goes on. $force (the page's "Check now" button) bypasses
  * the "Check for new versions" enable-gate so a manual check always runs; it never bypasses the
  * provenance gate, and notifications still require the setting enabled.
  */
@@ -11043,10 +11043,9 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 }
 
 /**
- * The version check of the quarter-hour maintenance (issue #6430). Until issue #4327 the scheduled Update pass of PHP made the check; Core
- * schedules the Updates now, so the maintenance asks for it. A read refreshes the catalogue over the network, so the repository is read at
- * most once an hour, whether the last read succeeded or failed. A check that read nothing (the package manager was busy, no DNS, the
- * setting is off) leaves no time, and the next run asks again. So does a time after now, which a clock that was set back leaves.
+ * The version check of the quarter-hour maintenance (issue #6430). A read refreshes the catalogue over the network, so the repository is
+ * read at most once an hour, whether the last read succeeded or failed. A check that read nothing (the package manager was busy, no DNS,
+ * the setting is off) leaves no time, and the next run asks again; so does a time after now (the clock was set back).
  *
  * $check and $now are the test seams (NULL: pfb_software_update_check() and time()).
  */

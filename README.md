@@ -133,9 +133,9 @@ builds may not understand configuration state a newer build wrote.
 The **Software** tab shows your channel and installed version against the
 repository's latest, and can check for and install updates for you. Upgrades
 stay **within the channel you are subscribed to**; to move to a different one,
-see [Switching channels](#switching-channels). A daily background check also
-raises a pfSense notification — once per new version — when a newer build is
-available; a checkbox on the tab turns it off.
+see [Switching channels](#switching-channels). A background check, at most once
+an hour, also raises a pfSense notification — once per new version — when a
+newer build is available; a checkbox on the tab turns it off.
 
 Upgrading from the command line works too:
 

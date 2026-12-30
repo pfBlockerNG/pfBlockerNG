@@ -770,11 +770,11 @@ apply at the next schedule check, normally within 15 minutes, or when you
 - [ ] **Software** — channel, installed version, latest, status, last
       checked, **Check now**, **Update now**, Uninstall. A **Last check
       failed** line means the box could not reach the repo (not “you are up
-      to date”). Version checks run with the update cron; a notice is raised
+      to date”). The version is checked in the background at most once an
+      hour, also with **Scheduled Feed Updates** off; a notice is raised
       at most once per new version (**New version check** in the Updates
-      section turns the whole background check off, not just the notice).
-      Turning **Scheduled Feed Updates** off also stops these automatic
-      checks; **Check now** still works
+      section turns the whole background check off, not just the notice;
+      **Check now** still works)
 - [ ] **Update → Hooks** — run your own script before (`pre`) or after
       (`post`) each update. A hook can be a shell script or a Python
       script: name it `hook_pre_<name>.sh` / `hook_post_<name>.sh` or
