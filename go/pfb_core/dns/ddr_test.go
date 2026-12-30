@@ -496,11 +496,12 @@ func TestDDRApexSOAAndNSAnswersEchoTheCaseOfTheQuestion(t *testing.T) {
 	}
 }
 
-// Only class IN is designated: any other class gets NODATA and the SOA, for the designation name and the apex alike.
-func TestDDRNonINClassGetsNODATAWithTheSOA(t *testing.T) {
+// Only class IN is designated: class ANY gets NODATA and the SOA, for the designation name and the apex alike. A query of another class
+// never comes here (gateway.own).
+func TestDDRClassANYGetsNODATAWithTheSOA(t *testing.T) {
 	d := mustDDR(t, ddrTarget, ddrLoaded(t), ddrAt(ddrL4, 853), ddrAt(ddrL4, 4443), ddrAt(ddrL4, 853))
 	local := netip.MustParseAddr(ddrL4)
-	for _, class := range []dnsmessage.Class{dnsmessage.ClassCHAOS, dnsmessage.ClassANY} {
+	for _, class := range []dnsmessage.Class{dnsmessage.ClassANY} {
 		for _, q := range []struct {
 			name string
 			typ  dnsmessage.Type

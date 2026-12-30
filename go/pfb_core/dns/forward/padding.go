@@ -76,14 +76,14 @@ func PadReply(query, reply []byte) []byte {
 }
 
 // WithOPT is reply with an OPT record when query has one and reply does not (RFC 6891 6.1.1): pfB-DNS's UDP size and the DO bit of query
-// (RFC 3225 3).
+// (RFC 3225 3). A reply without room for the record's 11 bytes stays as it is.
 func WithOPT(query, reply []byte) []byte {
 	q, ok := findOPT(query)
 	if !ok || q.start == 0 {
 		return reply
 	}
 	r, ok := findOPT(reply)
-	if !ok || r.start != 0 {
+	if !ok || r.start != 0 || r.last > maxMessage-11 {
 		return reply
 	}
 	do := query[q.data-4] & 0x80
