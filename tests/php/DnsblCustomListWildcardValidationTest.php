@@ -95,7 +95,7 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 	public function testNoAaaaDoubleDotRowRejected(): void
 	{
 		$this->assertSame(
-			['no-AAAA List: Invalid Domain name entry: [ ..example.com ]'],
+			['No AAAA List: Invalid Domain name entry: [ ..example.com ]'],
 			$this->validateRow('pfb_noaaaa_list', '..example.com')
 		);
 	}
@@ -103,7 +103,7 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 	public function testACidrIsNoDomain(): void
 	{
 		$this->assertSame(
-			['no-AAAA List: Invalid Domain name entry: [ 10.0.0.0/24 ]'],
+			['No AAAA List: Invalid Domain name entry: [ 10.0.0.0/24 ]'],
 			$this->validateRow('pfb_noaaaa_list', '10.0.0.0/24')
 		);
 	}
@@ -111,7 +111,7 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 	/** Issue #6385: pfSense escapes each error when it prints it, so a refused line is in the error as it was posted. */
 	public function testARefusedLineIsInTheErrorAsItWasPosted(): void
 	{
-		$this->assertSame(['no-AAAA List: Invalid Domain name entry: [ bad..<b> ]'], $this->validateRow('pfb_noaaaa_list', 'bad..<b>'));
+		$this->assertSame(['No AAAA List: Invalid Domain name entry: [ bad..<b> ]'], $this->validateRow('pfb_noaaaa_list', 'bad..<b>'));
 		$this->assertSame(['TLD Exclusion List: Invalid Hostname entry: [ bad..<b> ]'], $this->validateRow('tld_wildcard_exclusion', 'bad..<b>'));
 	}
 }
