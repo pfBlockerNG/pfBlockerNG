@@ -362,18 +362,20 @@ class LogWindow:
         try:
             h.wait_until(lambda: tag in self._log(), timeout=60.0, interval=0.5)
         except RuntimeError as exc:
-            raise RuntimeError(f"{exc}: {tag} is not in the node's log\n{self._evidence()}") from exc
+            raise RuntimeError(f"{exc}: {tag} was not seen in the node's log\n{self._evidence(tag)}") from exc
         return tag
 
-    def _evidence(self) -> str:
+    def _evidence(self, tag: str) -> str:
         """What tells apart a syslogd that stopped, one that read its configuration again and a log that cannot be read
         (issue #6399)."""
         try:
             ran = self.vm.ssh(
-                "date; echo '--- syslogd:'; ps -axwwo pid,ppid,lstart,command | grep '[s]yslogd'; "
+                # The headers do not name the daemon: ps lists the shell that runs this, with its arguments.
+                "date; echo '--- the daemon:'; ps -axwwo pid,ppid,lstart,command | grep '[s]yslogd'; "
                 "ls -lT /var/run/syslog.pid; ls -lT /etc/syslog.conf /var/etc/syslog.d; "
                 f"echo '--- the logs:'; ls -lT {SYSLOG}*; "
-                f"echo '--- the end of the log:'; grep -v sshd {SYSLOG} | tail -n 60"
+                f"echo '--- lines with the marker now:'; grep -ac {tag} {SYSLOG}.0 {SYSLOG}; "
+                f"echo '--- the end of the log:'; grep -av sshd {SYSLOG} | tail -n 60"
             )
             return f"{ran.stdout}\n{ran.stderr}"
         except (subprocess.TimeoutExpired, UnicodeDecodeError) as exc:

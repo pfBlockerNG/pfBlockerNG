@@ -252,10 +252,13 @@ def test_a_log_window_whose_marker_never_comes_shows_the_node_s_syslogd_and_log(
 ) -> None:
     """Given a node whose log never holds the marker that ``logger`` wrote When the window opens Then it fails with the
     node's answer about its ``syslogd`` and its log, for that marker, and keeps the reason."""
+    asked: list[str] = []
 
     def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
-        asked = "" if command.startswith(("cat", "/usr/bin/logger")) else command
-        return SimpleNamespace(returncode=0, stdout=f"<asked: {asked}>" if asked else "no marker", stderr="")
+        if command.startswith(("cat", "/usr/bin/logger")):
+            return SimpleNamespace(returncode=0, stdout="no marker", stderr="")
+        asked.append(command)
+        return SimpleNamespace(returncode=0, stdout="the node's answer", stderr="its errors")
 
     def expire(predicate: Callable[[], bool], **_kw: object) -> None:
         assert not predicate()
@@ -263,9 +266,15 @@ def test_a_log_window_whose_marker_never_comes_shows_the_node_s_syslogd_and_log(
 
     monkeypatch.setattr(hv.h, "wait_until", expire)
     window = hv.LogWindow(SimpleNamespace(ssh=ssh))
-    with pytest.raises(RuntimeError, match="(?s)salvage cap.*<asked: .*syslogd.*system.log.*>") as failure, window:
+    with pytest.raises(RuntimeError, match="(?s)salvage cap.*the node's answer.*its errors") as failure, window:
         pass
-    assert f"PFBHAVERSIONS-BEGIN-{window.token}" in str(failure.value)
+    tag = f"PFBHAVERSIONS-BEGIN-{window.token}"
+    assert tag in str(failure.value)
+    (command,) = asked
+    assert "ps -ax" in command
+    assert "syslogd" not in command, "the shell that runs the command would pass for a syslogd in its own ps"
+    assert f"grep -ac {tag} {hv.SYSLOG}.0 {hv.SYSLOG};" in command
+    assert f"grep -av sshd {hv.SYSLOG} | tail" in command
 
 
 def test_a_log_window_keeps_the_reason_when_the_node_does_not_answer(
