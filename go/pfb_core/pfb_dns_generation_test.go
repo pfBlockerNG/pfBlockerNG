@@ -231,8 +231,14 @@ func TestTheGenerationOfANoticeBeforeTheFirstPlatformDocumentIsReportedOncePfbDN
 	h := &dnsHost{dir: dir, runningCore: startCore(t, dir, dnsPaths(t, dir)...)}
 	generation := h.told()
 	reads := func() int { return strings.Count(h.stderr.String(), noPlatformLog) }
-	for range 2 { // the first failed read may belong to work taken before the notice; the second comes after the notice was taken
+	document := filepath.Join(state, "dns_platform.json")
+	// the first failed read may belong to work taken before the notice; the second comes after the notice was taken. Each fails for a
+	// reason of its own, unlike the missing file's at the start, because Core logs a reason once
+	for _, unreadable := range []string{"no JSON", "{}"} {
 		before := reads()
+		if err := os.WriteFile(document, []byte(unreadable), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 		waitFor(t, func() bool { return reads() > before })
 	}

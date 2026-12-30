@@ -120,6 +120,48 @@ func TestAFailedPlatformReadIsTriedAgain(t *testing.T) {
 	waitFor(t, func() bool { return p.reads.Load() >= 3 })
 }
 
+// sayingPlatform is a platform whose document cannot be read, for the reason why, or has failed interfaces while why is ""; it counts the reads.
+type sayingPlatform struct {
+	fileDNS
+	why   atomic.Value
+	reads atomic.Int32
+}
+
+func (p *sayingPlatform) Platform(context.Context) (json.RawMessage, error) {
+	defer p.reads.Add(1)
+	if why := p.why.Load().(string); why != "" {
+		return nil, errors.New(why)
+	}
+	return json.RawMessage(`{"version":1,"dns":{"interfaces":{"state":"failed","reason":"not yet"}}}`), nil
+}
+
+// Scenario (#6559): a platform document that cannot be read may stay so, as on a box without a DNS service, and must not fill the log.
+//
+// Given a document that cannot be read, when Core reads it again and again, then the log has one line for each run of the same reason,
+// however many reads failed for it, and one more when a read fails after one that worked.
+func TestAnUnreadablePlatformDocumentIsLoggedOncePerReason(t *testing.T) {
+	defer func(d time.Duration) { dnsPlatformRetry = d }(dnsPlatformRetry)
+	dnsPlatformRetry = time.Millisecond
+	p, out := &sayingPlatform{}, &syncBuffer{}
+	p.why.Store("no such file")
+	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(out, "", 0))
+	defer h.stop()
+	want := 0
+	for _, why := range []string{"no such file", "permission denied", "", "permission denied"} {
+		p.why.Store(why)
+		before := p.reads.Load()
+		h.tell(func(w *wants) { w.config = true }) // after a read that worked, nothing else has the document read
+		if why == "" {
+			waitFor(t, func() bool { return strings.Contains(out.String(), "pfB-DNS serves nothing until") })
+			continue
+		}
+		waitFor(t, func() bool { return p.reads.Load() >= before+5 }) // the fourth of them, and its line, are done
+		if want++; strings.Count(out.String(), noPlatformLog) != want {
+			t.Fatalf("after 5 failed reads, the last for %q, the log is\n%s\nwant %d lines of the document", why, out.String(), want)
+		}
+	}
+}
+
 // Scenario (#4448, owner 2026-12-07): a DHCP server that cannot be read never holds DNS back. Given a platform whose first
 // document gives every section but Kea's IPv4 leases, pfB-DNS takes over and serves.
 func TestAFailingDHCPServerNeverHoldsDNSBack(t *testing.T) {
