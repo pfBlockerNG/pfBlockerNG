@@ -572,7 +572,7 @@ A dry run of `SaveSettings`: `changes` is validated over the settings Core read 
 and the reply is `{}`. It takes no `requestId`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an IP
-group a write adds and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
+group a write adds and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`) and for a change of the action of a group or a continent (the checks of its editor, such as an open inbound permit or a continent without a country, issue #6549), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
 its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
 which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` succeeds.
 

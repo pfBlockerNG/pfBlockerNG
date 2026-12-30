@@ -761,6 +761,23 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertArrayHasKey('aliases', $reply, $run['stderr']);
 	}
 
+	/** Issue #6549: the verb ends before the last includes of pfblockerng.inc, and a write that changes a group's action needs the check of the group editor. */
+	public function testTheVerbChecksAChangeOfAGroupsAction(): void
+	{
+		$config = ['installedpackages/pfblockernglistsv4/config' => [['aliasname' => 'G', 'action' => 'Disabled', 'cron' => 'EveryDay',
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://a.example/l', 'header' => 'Own']]]]];
+		$read = json_decode($this->verb('{"version":1,"op":"read"}', $config)['stdout'], TRUE);
+		$this->assertSame('Disabled', $read['settings']['feeds/ipv4']['groups'][0]['action'] ?? NULL, 'before-state: the stored group');
+		$read['settings']['feeds/ipv4']['groups'][0]['action'] = 'Permit_Inbound';
+		$read['settings']['ingest']['skipFeedLimit'] = 0;	// the sandbox of a write has no stored retry cap, and the field is read-only
+
+		$run = $this->verb((string) json_encode(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $read['settings']]), $config);
+
+		$reply = json_decode($run['stdout'], TRUE);
+		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, $run['stdout'] . $run['stderr']);
+		$this->assertSame(['feeds/ipv4.groups[0].action'], array_values(array_unique(array_column($reply['error']['fieldErrors'], 'field'))), 'an open inbound permit is refused, by the check itself');
+	}
+
 	/** @return array<string, array{0: string}> what stdin can hold that is no request */
 	public static function hostileInputs(): array
 	{

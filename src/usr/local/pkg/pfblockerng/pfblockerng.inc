@@ -7142,7 +7142,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$open = [...$open, ...pfb_core_shared_feeds_permit_faults($projection, $request['settings'][$projection], $interfaces, $request['renamed'][$projection]['name'] ?? [])];
 	}
 	if ($open !== []) {
-		return pfb_core_settings_refusal('invalid_argument', 'an inbound permit the pages would refuse', $open);
+		return pfb_core_settings_refusal('invalid_argument', 'a change of action the pages would refuse', $open);
 	}
 	$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 	$sections = [];
@@ -8990,6 +8990,7 @@ if (isset($argv[1])) {
 			require_once __DIR__ . '/pfblockerng_policies.inc';	// the aliases of the dns op (issue #1621)
 			require_once __DIR__ . '/pfblockerng_credentials.inc';
 			require_once __DIR__ . '/pfblockerng_feeds.inc';
+			require_once __DIR__ . '/pfblockerng_feed_pages.inc';	// the group editor's check of a change of action (issue #6549)
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
 			exit(0);
 	}

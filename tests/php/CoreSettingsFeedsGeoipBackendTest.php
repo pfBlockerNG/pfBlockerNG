@@ -294,7 +294,7 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertSame('Deny_Both', config_get_path(self::OCEANIA . '/action'));
 	}
 
-	/** A continent that already holds an open permit keeps it when Core changes another of its fields, and an IP group does too. */
+	/** A continent that already holds an open permit keeps it when Core changes another of its fields. SharedFeedsAdapterTest has the same for an IP group. */
 	public function testAStoredOpenPermitStaysWhenCoreChangesAnotherField(): void
 	{
 		config_set_path(self::OCEANIA, ['action' => 'Permit_Both', 'countries4' => 'AU']);

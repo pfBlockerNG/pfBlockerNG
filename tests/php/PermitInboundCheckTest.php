@@ -34,7 +34,7 @@ final class PermitInboundCheckTest extends TestCase
 			// Issue #6588: "not in the alias" is every address of a family the alias has no entry of, and every address when it is empty
 			'TCP with an inverted destination alias' => ['tcp', $host + ['autonot_in' => 'on'], TRUE],
 			'TCP with a port alias and an inverted destination alias' => ['tcp', $port + $host + ['autonot_in' => 'on'], FALSE],
-			'TCP with a destination alias, Invert stored and its box off' => ['tcp', $host + ['autonot_in' => ''], FALSE],
+			'TCP with a destination alias, Invert off' => ['tcp', $host + ['autonot_in' => ''], FALSE],
 		];
 	}
 
@@ -65,6 +65,8 @@ final class PermitInboundCheckTest extends TestCase
 		$this->assertSame($open, pfb_geoip_rule_errors($post));
 		$this->assertSame($open, pfb_geoip_rule_errors(['aliasports_in' => 'Ports'] + $post), 'an alias whose box is off');
 		$this->assertSame([], pfb_geoip_rule_errors(['autoports_in' => 'on', 'aliasports_in' => 'Ports'] + $post));
+		$this->assertSame([], pfb_geoip_rule_errors(['autoaddr_in' => 'on', 'aliasaddr_in' => 'Hosts'] + $post));
+		$this->assertSame($open, pfb_geoip_rule_errors(['autoaddr_in' => 'on', 'aliasaddr_in' => 'Hosts', 'autonot_in' => 'on'] + $post), 'issue #6588: an inverted destination');
 		$this->assertSame([pfb_text('group.error.permit_protocol'), ...$open], pfb_geoip_rule_errors(['autoproto_in' => 'any'] + $post));
 	}
 
