@@ -93,18 +93,22 @@ final class CoreMaintenanceTest extends TestCase
 	}
 
 	/** Issue #6430: the setting New version check promises a check in the background, and the maintenance is what runs in the background. */
-	public function testTheMaintenanceAsksForTheVersionCheckOnce(): void
+	public function testTheMaintenanceAsksForTheVersionCheckOnceAndLast(): void
 	{
-		$asked = 0;
+		$steps = [];
 		pfblockerng_maintenance(
 			ps_lines: [],
 			core_settings: static fn (): ?string => NULL,
-			core_call: static fn (string $method, array $params = []): array => ['status' => 200, 'body' => [], 'error' => NULL],
-			software_check: static function () use (&$asked): void {
-				$asked++;
+			core_call: static function (string $method, array $params = []) use (&$steps): array {
+				$steps[] = $method;
+				return ['status' => 200, 'body' => [], 'error' => NULL];
+			},
+			software_check: static function () use (&$steps): void {
+				$steps[] = 'version check';
 			}
 		);
-		$this->assertSame(1, $asked);
+		$this->assertSame(['version check'], array_keys($steps, 'version check') === [count($steps) - 1] ? ['version check'] : $steps,
+			'once, and after every call to Core: a repository that does not answer holds the check for minutes');
 	}
 
 	/** Its text goes to the log too, and is filed again when it changes, so a change of the UI's language must not change it. */

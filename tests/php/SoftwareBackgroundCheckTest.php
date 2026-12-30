@@ -36,6 +36,7 @@ final class SoftwareBackgroundCheckTest extends TestCase
 		return [
 			'never checked' => [NULL, TRUE],
 			'a check without a read (the package manager was busy, no DNS)' => [['latest' => '1.0'], TRUE],
+			'read in this very second' => [['last_checked' => self::NOW], FALSE],
 			'read less than an hour ago' => [['last_checked' => self::NOW - 3599], FALSE],
 			'read an hour ago' => [['last_checked' => self::NOW - 3600], TRUE],
 			'failed less than an hour ago, after an older read' => [['last_checked' => self::NOW - 90000, 'last_failed' => self::NOW - 60], FALSE],
