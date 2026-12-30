@@ -45,8 +45,8 @@ func buildRefused(query []byte) []byte { return buildError(query, dnsmessage.RCo
 func buildServfail(query []byte) []byte { return buildError(query, dnsmessage.RCodeServerFailure) }
 
 // buildError keeps the id, opcode, RD and CD of the query, sets QR and RA, and echoes the first question; a
-// question that does not parse leaves the reply header-only. A reply with the question has an OPT record when the query
-// has one. A packet without a header gets no reply (nil).
+// question that does not parse leaves the reply header-only. The reply to a query with one question that parses has an
+// OPT record when the query has one. A packet without a header gets no reply (nil).
 func buildError(query []byte, rcode dnsmessage.RCode) []byte {
 	var p dnsmessage.Parser
 	h, err := p.Start(query)
