@@ -119,9 +119,9 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 	{
 		return [
 			'whitelist'   => ['addwhitelistdom', 'entry_delete',
-				"\$savemsg = pfb_alerts_domain_error('Whitelist', \$_POST['domain'] ?? '', (string) \$domain, gettext('Cannot Whitelist - Domain name or DNSBL Table value missing'));"],
+				"\$savemsg = pfb_alerts_domain_error('Whitelist', \$_POST['domain'] ?? '', (string) \$domain, pfb_text('reports.error.whitelist_operands'));"],
 			'lock/unlock' => ['dnsbl_remove', 'ip_remove',
-				"\$savemsg = pfb_alerts_domain_error('Lock/Unlock', \$_POST['domain'] ?? '', (string) \$domain, gettext('Cannot Lock/Unlock - Domain name or DNSBL Type value missing'));"],
+				"\$savemsg = pfb_alerts_domain_error('Lock/Unlock', \$_POST['domain'] ?? '', (string) \$domain, pfb_text('reports.error.lock_domain_operands'));"],
 		];
 	}
 

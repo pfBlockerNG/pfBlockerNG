@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { pageTexts } = require('./page_texts.js');
 
 const SOURCE = fs.readFileSync(
 	path.join(__dirname, '../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php'),
@@ -73,6 +74,7 @@ function loadPage() {
 		$, domain: {}, table: {},
 		confirm: () => true,
 		prompt: () => '',
+		texts: pageTexts(SOURCE),
 		source_choices: { Permit: [], Deny: { ListA: '', ListB: '' } },
 		select_whitelist: (mode, list) => selectWhitelist.push({ mode, list: Array.from(list) }),
 	});

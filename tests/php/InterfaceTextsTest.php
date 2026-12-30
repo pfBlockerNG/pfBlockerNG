@@ -20,7 +20,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'widget', 'wizard'];
+	private const CONVERTED = ['alerts', 'blacklist', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'widget', 'wizard'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -133,6 +133,7 @@ final class InterfaceTextsTest extends TestCase
 		$found = [];
 		foreach (self::CONVERTED as $page) {
 			$files = match ($page) {
+				'alerts' => ['pfblockerng/pfblockerng_alerts.php', '../pkg/pfblockerng/pfblockerng_stats.inc', 'pfblockerng/pfblockerng_stats.js'],
 				'widget' => ['widgets/widgets/pfblockerng.widget.php', 'widgets/include/widget-pfblockerng.inc', 'widgets/javascript/pfblockerng.js'],
 				'wizard' => ['wizards/pfblockerng_wizard.inc'],
 				'geoip', 'reputation' => ["../pkg/pfblockerng/pfblockerng_{$page}_page.inc"],
@@ -140,7 +141,7 @@ final class InterfaceTextsTest extends TestCase
 			};
 			$source = implode("\n?>", array_map(static fn(string $file): string => (string) file_get_contents(self::SRC . "/usr/local/www/{$file}"), $files));
 			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
-			$source = (string) preg_replace("/=== '[^']*'/", '', $source);	// what a page compares with is not shown
+			$source = (string) preg_replace("/[!=]==? '[^']*'|'message' => '[^']*'|(?:pfb_logger|write_config)\(.*|\\\$(?:history\[\]|why|type)\s*=.*|# CNAME for/", '', $source);	// a page does not show what it compares with, logs or stores
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Proofpoint IQRisk|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
 			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));
 			preg_match_all('/(?<!Error\()([\'"`])[A-Z][A-Za-z0-9]* [a-z]{2,}.*?\1/', $script, $quoted);

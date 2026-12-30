@@ -22,6 +22,7 @@
 	const configElement = document.getElementById('Alert_Stats_Config');
 	if (!configElement) { return; }
 	const config = JSON.parse(configElement.textContent);
+	const texts = config.texts;
 	const picker = document.getElementById('Alert_Stats_Range');
 	const shown = picker.value;
 	const loading = document.getElementById('Alert_Stats_Loading');
@@ -72,8 +73,8 @@
 			.x(function (point) { return point.edate; })
 			.y(function (point) { return point.ecount; })
 			.showYAxis(true).showXAxis(true);
-		chart.xAxis.tickPadding(10).axisLabel('Date (Hr) [ Found: ' + count + ' hours ]');
-		chart.yAxis.tickFormat(d3.format('.0f')).tickPadding(10).axisLabel('Event(s)');
+		chart.xAxis.tickPadding(10).axisLabel(texts.timeline_x.split('{count}').join(count));
+		chart.yAxis.tickFormat(d3.format('.0f')).tickPadding(10).axisLabel(texts.timeline_y);
 		const colors = config.style === 'multi' ? [
 			'#9BB7D4', '#C74375', '#BF1932', '#7BC4C4', '#E2583E', '#53B0AE',
 			'#DECDBE', '#9B1B30', '#5A5B9F', '#F0C05A', '#45B5AA', '#D94F70',
@@ -142,8 +143,9 @@
 		if (document.querySelector('.pfb-pie-zoom-dialog')) { return; }
 		const title = button.getAttribute('aria-label');
 		const modal = $('<div class="modal fade" tabindex="-1" role="dialog"><div class="modal-dialog modal-lg pfb-pie-zoom-dialog" role="document"><div class="modal-content">'
-			+ '<div class="modal-header"><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>'
+			+ '<div class="modal-header"><button type="button" class="close" data-dismiss="modal" ><span aria-hidden="true">&times;</span></button>'
 			+ '<h4 class="modal-title"></h4></div><div class="modal-body"><div class="pfb-pie-zoomed"></div></div></div></div></div>');
+		modal.find('.close').attr('aria-label', texts.close);
 		modal.attr('aria-labelledby', data.id + '_zoom_title');
 		modal.find('.modal-title').attr('id', data.id + '_zoom_title').text(title);
 		modal.find('.pfb-pie-zoomed').attr('id', data.id + '_zoom');
@@ -179,7 +181,7 @@
 		const button = document.createElement('button');
 		button.type = 'button';
 		button.className = 'btn btn-default btn-xs pfb-pie-zoom';
-		button.setAttribute('aria-label', 'Zoom ' + (heading ? heading.textContent.trim() : 'chart'));
+		button.setAttribute('aria-label', heading ? texts.zoom.split('{name}').join(heading.textContent.trim()) : texts.zoom_chart);
 		button.innerHTML = '<i class="fa-solid fa-magnifying-glass-plus" aria-hidden="true"></i>';
 		button.addEventListener('click', function () { zoomPie(panel.data.pie, button); });
 		panel.zoom = button;
@@ -237,8 +239,8 @@
 		});
 		if (status) {
 			loading.setAttribute('aria-busy', 'false');
-			status.textContent = data.total === null ? 'No log statistics selected.' :
-				(data.total === 0 ? 'No events found.' : 'Statistics loaded.');
+			status.textContent = data.total === null ? texts.no_log :
+				(data.total === 0 ? texts.no_events : texts.loaded);
 			retry.hidden = true;
 		}
 	}
@@ -249,7 +251,7 @@
 		const controller = new AbortController();
 		request = controller;
 		loading.setAttribute('aria-busy', 'true');
-		status.textContent = 'Loading statistics…';
+		status.textContent = texts.loading;
 		retry.hidden = true;
 		try {
 			const response = await fetch(config.url, {credentials: 'same-origin', cache: 'no-store',
@@ -268,7 +270,7 @@
 			if (current !== generation || error.name === 'AbortError') { return; }
 			loading.setAttribute('aria-busy', 'false');
 			status.textContent = error.message === 'session' ?
-				'Your session has expired. Sign in again, then click Retry.' : 'Statistics could not be loaded. Click Retry to try again.';
+				texts.expired : texts.failed;
 			retry.hidden = false;
 		} finally {
 			if (current === generation) { request = null; }

@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { TEXTS, pageTexts } = require('./page_texts.js');
 
 const SOURCE = fs.readFileSync(
 	path.join(__dirname, '../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php'),
@@ -29,7 +30,7 @@ assert.match(PAGE_SCRIPT, NOTES);
 // The Custom Sources that the page asks about: none for IPv4 and for a domain, two to Exempt an IPv6 address, and for a domain two of each when asked.
 const CHOICES = /<\?=json_encode\(\$pfb_source_choices,.*?\?>/;
 assert.match(PAGE_SCRIPT, CHOICES);
-const script = (domains) => PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
+const script = (domains) => PAGE_SCRIPT.replace(TEXTS, () => 'var texts = ' + JSON.stringify(pageTexts(SOURCE)) + ';').replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
 	.replace(CHOICES, () => '{"4": [], "6": {"Mine:Typed": "(also changes Other)", "Mine:+": "(new Custom Source)"}, ' + (domains
 		? '"Permit": {"DNSBL_W:W": "", "DNSBL_W:+": "(new Custom Source)"}, "Deny": {"DNSBL_B:+": "(new Custom Source)", "DNSBL_G:G": "(also changes Other)"}}'
 		: '"Permit": [], "Deny": []}'));

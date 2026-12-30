@@ -172,7 +172,7 @@ def test_reply_stats_cut_table_shows_its_distinct_count(
             payload = _stats_data(webui, "dnsbl_reply_stat")
             assert payload["total"] == names
             panel = next(panel for panel in payload["panels"] if panel["id"] == "replydomain")
-            assert f"&emsp;[ {names} ]&emsp;" in panel["html"]
+            assert f"Found [ {names} ] Reply Domain(s)" in panel["html"]
             assert notice in panel["html"]
             assert panel["pie"]["content"][-1] == {"label": "Other", "value": names - 9, "color": "#6ada6a"}
             guard.assert_no_growth()

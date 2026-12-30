@@ -45,7 +45,7 @@ final class WhitelistTrashIconTest extends TestCase
 	 */
 	public function testOptionsOnlyArrayReturnsNull(): void
 	{
-		$wlists = ['options' => ['Create new pfB_Whitelist_v4']];
+		$wlists = ['options' => ['NEW_pfB_Whitelist_v4']];
 
 		$this->assertNull(pfb_whitelist_trash_icon($wlists, '10.0.0.1', 4, '10.0.0.0/24'));
 	}

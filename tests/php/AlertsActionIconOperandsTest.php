@@ -169,7 +169,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$row = array_replace(self::dnsblRow('AdS.Shop.Example'), [5 => $mode, 7 => $evaluated]);
 		$locked = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($locked, 'DNSBL_ULCK'), $locked);
-		$this->assertStringContainsString("title=\"Unlock Domain: [ {$asked}] from DNSBL?", $locked);
+		$this->assertStringContainsString("title=\"Unlock Domain: [ {$asked} ] from DNSBL?", $locked);
 		$this->assertSame($evaluated, self::iconOperands($locked, 'DNSBLWT')[0][1], 'the "+" keeps its domain');
 		$this->assertStringContainsString("pfblockerng_threats.php?domain={$evaluated}\"", $locked, 'the threat lookup keeps its domain');
 
@@ -180,7 +180,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_LCK'), $html);
-		$this->assertStringContainsString("title=\"Re-Lock Domain: [{$asked} ]", $html);
+		$this->assertStringContainsString("title=\"Re-Lock Domain: [ {$asked} ]", $html);
 		$this->assertSame([], self::iconOperands($html, 'DNSBL_ULCK'), $html);
 
 		$GLOBALS['clists']['dnsblwhitelist']['data'] = [$asked => "{$asked}\r\n"];

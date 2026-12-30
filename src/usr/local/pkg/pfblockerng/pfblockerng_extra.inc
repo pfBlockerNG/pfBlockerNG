@@ -9168,11 +9168,10 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 {
 	$covers = pfb_alerts_wildcard_covers_suffix($name, $psl_file, $include_private);
 	if ($covers === TRUE) {
-		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.'), $posted);
+		return pfb_text('reports.error.wildcard_suffix', ['domain' => $posted]);
 	}
 	if ($covers === NULL) {
-		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'),
-			$posted);
+		return pfb_text('reports.error.wildcard_unchecked', ['domain' => $posted]);
 	}
 	return '';
 }
@@ -9186,10 +9185,10 @@ function pfb_alerts_exact_refusal(string $posted, string $name, ?string $psl_fil
 {
 	$suffix = str_contains(rtrim($name, '.'), '.') ? pfb_psl_is_public_suffix($name, $psl_file, $include_private) : TRUE;
 	if ($suffix === TRUE) {
-		return sprintf(gettext('Cannot Whitelist [ %s ]: it is a whole public suffix.'), $posted);
+		return pfb_text('reports.error.whitelist_suffix', ['domain' => $posted]);
 	}
 	if ($suffix === NULL) {
-		return sprintf(gettext('Cannot Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'), $posted);
+		return pfb_text('reports.error.whitelist_unchecked', ['domain' => $posted]);
 	}
 	return '';
 }
@@ -9205,11 +9204,10 @@ function pfb_alerts_exclude_refusal(string $posted, string $name, ?string $psl_f
 {
 	$suffix = pfb_alerts_exact_is_suffix($name, $psl_file, $include_private);
 	if ($suffix === TRUE) {
-		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.'), $posted);
+		return pfb_text('reports.error.exclusion_suffix', ['domain' => $posted]);
 	}
 	if ($suffix === NULL) {
-		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: the Public Suffix List cannot be read, '
-			. 'so it cannot be checked.'), $posted);
+		return pfb_text('reports.error.exclusion_unchecked', ['domain' => $posted]);
 	}
 	return '';
 }
@@ -9286,14 +9284,8 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 	}
 	$end = pfb_ip_unlock_toggle($call, 'exempt', $ip, $table);
 	// only an unlock Core named (sent) is one the page knows of: a Core that gave no set may hold none
-	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: it could not be ended now ({$end['error']}).";
+	return $end['error'] === NULL || !$end['sent'] ? '' : ' ' . pfb_text('reports.unlock.ip.stays', ['reason' => $end['error']]);
 }
-
-/** What the Alerts page says after storing a settings change: an Exempt entry, a Permit entry or a DNSBL entry (issue #4706, #4770). */
-const PFB_ALERTS_NEXT_UPDATE = ' It takes effect at the next Update.';
-
-/** What the Alerts page says when config.xml did not take a change (a "Deny Config Write" user, or a failed write): none of it is kept. */
-const PFB_ALERTS_NOT_SAVED = ' The configuration could not be written, so nothing was saved.';
 
 /**
  * The end of an Alerts change to a setting (issue #4706, #4770): an Exempt entry, a Permit entry, or a TLD Exclusion
@@ -9323,9 +9315,6 @@ function pfb_alerts_user_config_readonly(): bool
 	return is_array($user) && userHasPrivilege($user, 'user-config-readonly');
 }
 
-/** What the Alerts page says when it refuses an Unlock or a Lock to a user with "Deny Config Write". */
-const PFB_ALERTS_CONFIG_READONLY = "Your account has 'Deny Config Write', so it cannot change a temporary unlock.";
-
 /**
  * Apply an Alerts IP mutation after the page has filtered its inputs. Issue #1508: Core holds the temporary IP unlocks and is
  * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
@@ -9344,20 +9333,20 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		$vtype = strpos($ip, ':') !== FALSE ? '6' : '4';
 		$entry = pfb_exempt_entry($ip, $clists['ipexempt' . $vtype] ?? []);
 		if ($entry !== NULL) {
-			$result['savemsg'] = "The IP [ {$ip} ] is exempt already: [ {$entry[1]} ].";
+			$result['savemsg'] = pfb_text('reports.exempt.exists', ['ip' => $ip, 'entry' => $entry[1]]);
 		} else {
 			$added = pfb_own_list_add("ipv{$vtype}", 'Exempt', $source, empty($descr) ? $ip : "{$ip} # {$descr}");
 			if ($added === '') {
-				$result['savemsg'] = "The IP [ {$ip} ] was not added: select one of the Exempt Custom Sources.";
+				$result['savemsg'] = pfb_text('reports.exempt.no_source', ['ip' => $ip]);
 				return $result;
 			}
 			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to the Exempt Custom Source [ {$added} ]", FALSE))) {
 				// not stored: nothing is pending and the address's temporary unlock stays
-				$result['savemsg'] = "The IP [ {$ip} ] was not added to the Exempt Custom Source [ {$added} ]." . PFB_ALERTS_NOT_SAVED;
+				$result['savemsg'] = pfb_text('reports.exempt.not_added', ['ip' => $ip, 'source' => $added]) . ' ' . pfb_text('reports.error.not_saved');
 				return $result;
 			}
 			pfb_alerts_setting_saved($call);
-			$result['savemsg'] = "The IP [ {$ip} ] has been added to the Exempt Custom Source [ {$added} ], for every group that uses it." . PFB_ALERTS_NEXT_UPDATE;
+			$result['savemsg'] = pfb_text('reports.exempt.added', ['ip' => $ip, 'source' => $added]) . ' ' . pfb_text('reports.message.next_update');
 		}
 		// issue #2670: the entry replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
@@ -9365,18 +9354,18 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	}
 
 	if (($action === 'unlock' || $action === 'lock') && pfb_alerts_user_config_readonly()) {
-		$result['savemsg'] = "The IP [ {$ip} ] was not changed: " . PFB_ALERTS_CONFIG_READONLY;
+		$result['savemsg'] = pfb_text('reports.unlock.ip.not_changed', ['ip' => $ip, 'reason' => pfb_text('reports.unlock.readonly')]);
 		return $result;
 	}
 
 	if ($action === 'unlock') {
 		$r = pfb_ip_unlock_toggle($call, 'unlock', $ip, $table, $expires);
 		if ($r['error'] !== NULL) {
-			$result['savemsg'] = "The IP [ {$ip} ] was not unlocked from every feed that blocks it: {$r['error']}.";
+			$result['savemsg'] = pfb_text('reports.unlock.ip.not_unlocked', ['ip' => $ip, 'reason' => $r['error']]);
 		} elseif ($r['queued']) {
-			$result['savemsg'] = "The Unlock of IP [ {$ip} ] is queued. It takes effect once the running Update or change has ended.";
+			$result['savemsg'] = pfb_text('reports.unlock.ip.queued', ['ip' => $ip]);
 		} else {
-			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from the feeds of table [ {$table} ] and of every Deny table until " . date('Y-m-d H:i', $expires) . '!';
+			$result['savemsg'] = pfb_text('reports.unlock.ip.unlocked', ['ip' => $ip, 'table' => $table, 'time' => date('Y-m-d H:i', $expires)]);
 		}
 		return $result;
 	}
@@ -9384,13 +9373,13 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	if ($action === 'lock') {
 		$r = pfb_ip_unlock_toggle($call, 'lock', $ip, $table);
 		if ($r['error'] !== NULL) {
-			$result['savemsg'] = "The IP [ {$ip} ] was not re-locked into every table that lists it: {$r['error']}.";
+			$result['savemsg'] = pfb_text('reports.lock.ip.not_locked', ['ip' => $ip, 'reason' => $r['error']]);
 		} elseif (!$r['sent']) {
-			$result['savemsg'] = "The IP [ {$ip} ] is not temporarily unlocked from table [ {$table} ].";
+			$result['savemsg'] = pfb_text('reports.lock.ip.not_unlocked', ['ip' => $ip, 'table' => $table]);
 		} elseif ($r['queued']) {
-			$result['savemsg'] = "The re-lock of IP [ {$ip} ] is queued. It takes effect once the running Update or change has ended.";
+			$result['savemsg'] = pfb_text('reports.lock.ip.queued', ['ip' => $ip]);
 		} else {
-			$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into every table that lists it!";
+			$result['savemsg'] = pfb_text('reports.lock.ip.locked', ['ip' => $ip]);
 		}
 		return $result;
 	}
@@ -9399,7 +9388,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		$vtype = strpos($table, '_v4') !== FALSE ? '4' : '6';
 		$metadata = $clists['ipwhitelist' . $vtype][$table] ?? NULL;
 		if (!is_array($metadata) || !isset($metadata['group'])) {
-			$result['savemsg'] = "Cannot Whitelist - Permit alias [ {$table} ] metadata missing.";
+			$result['savemsg'] = pfb_text('reports.permit.no_metadata', ['alias' => $table]);
 			return $result;
 		}
 		$data = isset($metadata['data']) && is_array($metadata['data']) ? $metadata['data'] : [];
@@ -9407,7 +9396,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			// issue #2670: already permitted — still end the temporary unlock, and say when Core did not
 			$result['savemsg'] = pfb_alerts_ip_exempt($call, $ip, $table);
 			if ($result['savemsg'] !== '') {
-				$result['savemsg'] = "The IP [ {$ip} ] is already in the Permit alias [ {$table} ]." . $result['savemsg'];
+				$result['savemsg'] = pfb_text('reports.permit.exists', ['ip' => $ip, 'alias' => $table]) . $result['savemsg'];
 			} else {
 				$result['redirect'] = FALSE;
 			}
@@ -9416,22 +9405,22 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 
 		$added = pfb_custom_source_add("ipv{$vtype}", $metadata['group'], $source, empty($descr) ? $ip : "{$ip} # {$descr}");
 		if ($added === '') {
-			$result['savemsg'] = "The IP [ {$ip} ] was not added: the [ {$table} ] Permit Alias has several Custom Sources, and none of them was selected.";
+			$result['savemsg'] = pfb_text('reports.permit.no_source', ['ip' => $ip, 'alias' => $table]);
 			return $result;
 		}
 		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE))) {
 			// not stored: nothing is pending and the address's temporary unlock stays
-			$result['savemsg'] = "The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias." . PFB_ALERTS_NOT_SAVED;
+			$result['savemsg'] = pfb_text('reports.permit.not_added', ['ip' => $ip, 'alias' => $table]) . ' ' . pfb_text('reports.error.not_saved');
 			return $result;
 		}
 		pfb_alerts_setting_saved($call);
-		$result['savemsg'] = "The IP [ {$ip} ] has been added to the Custom Source [ {$added} ] of the [ {$table} ] Permit Alias." . PFB_ALERTS_NEXT_UPDATE;
+		$result['savemsg'] = pfb_text('reports.permit.added', ['ip' => $ip, 'source' => $added, 'alias' => $table]) . ' ' . pfb_text('reports.message.next_update');
 		// issue #2670: durable permit replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
 		return $result;
 	}
 
-	$result['savemsg'] = gettext('Cannot Lock/Unlock - Invalid action.');
+	$result['savemsg'] = pfb_text('reports.error.lock_action');
 	return $result;
 }
 

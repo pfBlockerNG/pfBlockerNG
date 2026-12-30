@@ -272,8 +272,8 @@ final class RefusedSaveLiveConfigTest extends TestCase
 			$message = $this->alertsMessage($start, $post, $vars);
 
 			$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'one write for all it changes, so that is stored as a whole or not at all');
-			$this->assertStringEndsWith(PFB_ALERTS_NOT_SAVED, $message);
-			$this->assertStringNotContainsString(trim(PFB_ALERTS_NEXT_UPDATE), $message);
+			$this->assertStringEndsWith(' ' . pfb_text('reports.error.not_saved'), $message);
+			$this->assertStringNotContainsString(pfb_text('reports.message.next_update'), $message);
 			$this->assertDoesNotMatchRegularExpression('~Added|Removed|has been deleted~', $message, 'nothing was');
 			$this->assertSame($before, $GLOBALS['config']);
 			$this->assertFileDoesNotExist("{$this->dir}/pending");
@@ -320,7 +320,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 		$message = $this->alertsMessage($start, $post, $vars);
 
-		$this->assertStringEndsWith(PFB_ALERTS_NEXT_UPDATE, $message);
+		$this->assertStringEndsWith(' ' . pfb_text('reports.message.next_update'), $message);
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertNotSame($before, $this->disk);
 		$this->assertSame($this->disk, $GLOBALS['config']);
@@ -334,7 +334,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 		$message = $this->alertsMessage("PfbConfig::writeSection('installedpackages/pfblockerngglobal', \$pfb['aglobal']);", [], ['pageview' => 'unified', 'pfb' => ['aglobal' => ['pfbpageload' => 'unified']]]);
 
-		$this->assertSame(trim(PFB_ALERTS_NOT_SAVED), trim($message));
+		$this->assertSame(pfb_text('reports.error.not_saved'), trim($message));
 	}
 
 	/** @return array<string, mixed> the configuration, stored: a Custom Source on Permit, an exclusion list and two DNSBL groups with a Custom Source each */
