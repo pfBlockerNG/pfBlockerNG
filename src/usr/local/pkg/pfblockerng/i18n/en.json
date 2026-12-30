@@ -1287,7 +1287,6 @@
 	"group.error.no_country_data": "There is no GeoIP data yet, so {country} cannot be used. Download it with Run Now on the Update page first.",
 	"group.error.permit_protocol": "The Actions Permit Inbound and Permit Both need a protocol other than any in the Advanced Inbound Firewall Rule Settings.",
 	"group.error.permit_target": "The Actions Permit Inbound and Permit Both need a port or a destination in the Advanced Inbound Firewall Rule Settings.",
-	"group.error.permit_warning": "Improper Permit rules on the WAN can catastrophically impact the security of your network!",
 	"group.error.protocol": "The Protocol in the Advanced {rules} Firewall Rule Settings cannot be any when a custom port or address is used.",
 	"group.help.alias": "All entries that are on are combined into the IP alias of this group.",
 	"group.help.alias.both": "Actions for both directions create both rules. Alias-only actions create no automatic rule; you choose the role of the alias in your own rules.",

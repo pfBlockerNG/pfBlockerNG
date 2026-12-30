@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
  * Tests for the Advanced Inbound/Outbound alias handling on the IP settings page
  * (issue #676, sibling of #636).
  *
- * pfblockerng_geoip_page.inc is the TEMPLATE: it generates the per-continent settings pages
- * (pfblockerng_<Continent>.php) via file_put_contents. On a POST save those pages
- * process the four Advanced alias fields (aliasports_in / aliasaddr_in /
+ * pfblockerng_geoip_page.inc is the body of the per-continent settings pages
+ * (pfblockerng_<Continent>.php). On a POST save it
+ * processes the four Advanced alias fields (aliasports_in / aliasaddr_in /
  * aliasports_out / aliasaddr_out) in TWO steps that this suite exercises together,
- * both extracted from executable boundaries in the shipped template source so
+ * both extracted from executable boundaries in the shipped source so
  * the real page code runs — not a copy:
  *
  *   1. Select-option normalization: an array posted for one of them becomes ''.

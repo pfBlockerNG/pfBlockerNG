@@ -192,7 +192,7 @@ $php_data = "<?php\n" . <<<EOF
  * limitations under the License.
  */
 
-// Written with the country data: the next one replaces it. The page itself is pfblockerng_geoip_page.inc.
+// pfBlockerNG writes this file from the country data, so a change here is lost. The page itself is pfblockerng_geoip_page.inc.
 \$continent			= "{$continent}";	// Continent name (Locale specific)
 \$continent_en			= "{$continent_en}";	// Continent name (English)
 \$options_countries4		= array({$options4});
@@ -246,7 +246,7 @@ function pfb_geoip_reputation_page(string $et_options): string {
  * limitations under the License.
  */
 
-// Written with the country data: the next one replaces it. The page itself is pfblockerng_reputation_page.inc.
+// pfBlockerNG writes this file from the country data, so a change here is lost. The page itself is pfblockerng_reputation_page.inc.
 \$options_ccexclude	= array({$et_options});
 
 require('/usr/local/pkg/pfblockerng/pfblockerng_reputation_page.inc');
