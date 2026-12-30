@@ -20,7 +20,7 @@ final class InterfaceTextsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['alerts', 'blacklist', 'category', 'category_edit', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'group_policies', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'user_groups', 'widget', 'wizard'];
+	private const CONVERTED = ['alerts', 'blacklist', 'category', 'category_edit', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'dnsbl', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'group_policies', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'user_groups', 'widget', 'wizard'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -127,7 +127,7 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertSame($used, array_keys(self::english()));
 	}
 
-	/** No gettext() but that of the menu Firewall, no literal title of a form or section, no word with a capital after a tag except the names in the Support links, and no literal, of PHP or a script, of two words of which the first has a capital. */
+	/** No gettext() but that of the menu Firewall, no literal title of a form or section, no word with a capital after a tag except names in links, and no literal, of PHP or a script, of two words of which the first has a capital. */
 	public function testAConvertedPageHasNoLiteralTexts(): void
 	{
 		$found = [];
@@ -145,7 +145,10 @@ final class InterfaceTextsTest extends TestCase
 			if ($page === 'alerts') {
 				$source = (string) preg_replace("/'message' => '[^']*'|\\\$(?:history\[\]|why|type)\s*=(?![=>]).*|# CNAME for/", '', $source);	// parts of its log lines, stored lines and JSON errors
 			}
-			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Proofpoint IQRisk|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
+			if ($page === 'dnsbl') {
+				$source = (string) preg_replace('/^\$(?:tld_list\[\'\w+\'\]|options_safesearch_doh_list)\s*= (?:array\(|\[)$.*?^\s*[)\]];$/ms', '', $source);	// the names of TLDs and DNS servers
+			}
+			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|Cloudflare|GitHub|Majestic|Mastodon|Proofpoint IQRisk|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
 			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));
 			preg_match_all('/(?<!Error\()([\'"`])[A-Z][A-Za-z0-9]* [a-z]{2,}.*?\1/', $script, $quoted);
 			array_push($matches[0], ...$quoted[0]);

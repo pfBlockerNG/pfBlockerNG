@@ -159,38 +159,42 @@ $pconfig['pfb_zta_mode']		= (string) PfbConfig::read('dns/pfb_zta_mode');
 $pfb_zta_stored_mode = $pconfig['pfb_zta_mode'];	// a refused save leaves the posted one in memory
 $pconfig['pfb_zta_exempt']		= (string) PfbConfig::read('dns/pfb_zta_exempt');
 $pfb_zta_aliases = pfb_policy_alias_names();
-$options_zta_exempt = ['' => gettext('None')] + array_combine($pfb_zta_aliases, $pfb_zta_aliases);
-$options_zta_exempt[$pconfig['pfb_zta_exempt']] ??= "{$pconfig['pfb_zta_exempt']} (not currently available)";
+$options_zta_exempt = ['' => pfb_text('dnsbl.zta_exempt.none')] + array_combine($pfb_zta_aliases, $pfb_zta_aliases);
+$options_zta_exempt[$pconfig['pfb_zta_exempt']] ??= pfb_text('dnsbl.zta_exempt.unavailable', ['name' => $pconfig['pfb_zta_exempt']]);
 
 // [ ADR-37 ] DoT/DoQ Block: rule action selector (mirrors the IP-settings Rule Action).
-$options_dnsbl_dot_block_action	= [ 'block' => 'Block', 'reject' => 'Reject' ];
+$options_dnsbl_dot_block_action	= [ 'block' => pfb_text('ip.rule_action.block'), 'reject' => pfb_text('ip.rule_action.reject') ];
 
-$options_global_log_txt = 'The <strong>Global Logging/Blocking Mode</strong> applies to every DNSBL group, as selected by <strong>Global Application Mode</strong> below.'
+$options_global_log_txt = pfb_text_html('dnsbl.global_logging.help')
 			. '<div class="infoblock">'
 			. pfb_dnsbl_mechanism_help()
-			. '<p>Logged blocks appear on <strong>Reports</strong> &gt; <strong>Alerts</strong>; no-logging modes only count them.</p>'
+			. '<p>' . pfb_text_html('dnsbl.global_logging.help.reports') . '</p>'
 			. '</div>';
 
 $options_global_log	= pfb_dnsbl_mechanism_labels();
 
-$options_global_log_mode_txt = 'Choose how <strong>Global Logging/Blocking Mode</strong> applies to DNSBL groups.'
+$options_global_log_mode_txt = pfb_text_html('dnsbl.application_mode.help')
 			. '<div class="infoblock"><ul>'
-			. '<li><strong>Default</strong>: each group uses its own setting. Groups set to <strong>Default</strong> inherit <strong>Global Logging/Blocking Mode</strong> without being edited individually.</li>'
-			. '<li><strong>Override</strong>: every group uses <strong>Global Logging/Blocking Mode</strong>; its saved choice is kept for when you return to <strong>Default</strong>.</li>'
+			. '<li>' . pfb_text_html('dnsbl.application_mode.help.default') . '</li>'
+			. '<li>' . pfb_text_html('dnsbl.application_mode.help.override') . '</li>'
 			. '</ul>'
-			. '<p>Saved changes take effect with the next Update, or when you use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
+			. '<p>' . pfb_text_html('dnsbl.application_mode.help.update') . '</p>'
 			. '</div>';
 
-$options_global_log_mode	= [	'default'	=> 'Default',
-					'override'	=> 'Override'];
+$options_global_log_mode	= [	'default'	=> pfb_text('common.default_choice'),
+					'override'	=> pfb_text('dnsbl.application_mode.override')];
 
-$options_pfb_dnsbl_parse_mode	= [	'strict'	=> 'Strict',
-					'ports'		=> 'Allow Ports',
-					'lenient'	=> 'Lenient'];
+$options_pfb_dnsbl_parse_mode	= [	'strict'	=> pfb_text('dnsbl.parse_mode.strict'),
+					'ports'		=> pfb_text('dnsbl.parse_mode.ports'),
+					'lenient'	=> pfb_text('dnsbl.parse_mode.lenient')];
 
-$options_top1m_source		= [ 'tranco' => 'Tranco TOP1M', 'cisco' => 'Cisco Umbrella TOP1M',
-					    'openpagerank' => 'OpenPageRank TOP1M', 'majestic' => 'Majestic Million TOP1M',
-					    'cloudflare' => 'Cloudflare Radar' ];
+$options_top1m_source		= [
+	'tranco' => pfb_text('dnsbl.top1m_source.tranco'),
+	'cisco' => pfb_text('dnsbl.top1m_source.cisco'),
+	'openpagerank' => pfb_text('dnsbl.top1m_source.openpagerank'),
+	'majestic' => pfb_text('dnsbl.top1m_source.majestic'),
+	'cloudflare' => pfb_text('dnsbl.top1m_source.cloudflare'),
+];
 
 // ADR-59: providers whose 'auth' needs the top1m_token field, derived from the
 // descriptor table so a future token provider needs no JS edit -- the JS toggle
@@ -203,9 +207,10 @@ foreach (pfb_top1m_providers() as $pfb_top1m_id => $pfb_top1m_provider_row) {
 }
 $pfb_top1m_token_providers_json = json_encode($pfb_top1m_token_providers);
 
-$options_top1m_count		= [	'500' => 'Top 500', '1000' => 'Top 1k', '2000' => 'Top 2k', '5000' => 'Top 5k', '10000' => 'Top 10k',
-					'25000' => 'Top 25k', '50000' => 'Top 50k', '75000' => 'Top 75k', '100000' => 'Top 100k', '250000' => 'Top 250k',
-					'500000' => 'Top 500k', '750000' => 'Top 750k', '1000000' => 'Top 1M' ];
+$options_top1m_count		= array_map(static fn(string $count): string => pfb_text('dnsbl.top1m_count.option', ['count' => $count]), [
+	'500' => '500', '1000' => '1k', '2000' => '2k', '5000' => '5k', '10000' => '10k', '25000' => '25k', '50000' => '50k', '75000' => '75k',
+	'100000' => '100k', '250000' => '250k', '500000' => '500k', '750000' => '750k', '1000000' => '1M',
+]);
 
 $options_top1m_inclusion	= [	'ae' => 'AE',
 					'aero' => 'AERO',
@@ -359,12 +364,13 @@ $options_top1m_inclusion	= [	'ae' => 'AE',
 					'za' => 'ZA'
 				];
 
-$options_action			= [ 'Disabled' => 'Disabled', 'Deny_Inbound' => 'Deny Inbound', 'Deny_Outbound' => 'Deny Outbound', 'Deny_Both' => 'Deny Both', 'Alias_Deny' => 'Alias Deny', 'Alias_Native' => 'Alias Native' ];
+$options_action			= [ 'Disabled' => pfb_text('common.disabled'), 'Deny_Inbound' => pfb_text('rules.action.deny_inbound'), 'Deny_Outbound' => pfb_text('rules.action.deny_outbound'),
+					'Deny_Both' => pfb_text('rules.action.deny_both'), 'Alias_Deny' => pfb_text('rules.action.alias_deny'), 'Alias_Native' => pfb_text('rules.action.alias_native') ];
 
-$options_aliaslog		= [ 'enabled' => 'Enable', 'disabled' => 'Disable' ];
+$options_aliaslog		= [ 'enabled' => pfb_text('common.enable'), 'disabled' => pfb_text('common.disable') ];
 
 // DoH/DoT/DoQ blocking options — stored in pfblockerngsafesearch (foreign section; see ADR-29 foreign-key exclusion list)
-$options_safesearch_doh		= ['Disable' => 'Disable', 'Enable' => 'Enable'];
+$options_safesearch_doh		= ['Disable' => pfb_text('common.disable'), 'Enable' => pfb_text('common.enable')];
 $options_safesearch_doh_list	= [
 					'use-application-dns.net' => 'Firefox [use-application-dns.net]',
 					'cloudflare-dns.com' => 'CloudFlare DoH/DoT [cloudflare-dns.com]',
@@ -2062,10 +2068,10 @@ $tld_list['bgTLD'] = array(
 );
 
 $tld_info = array();
-$tld_info['gTLD']	= 'List of Generic Top-Level-Domains (gTLD)';
-$tld_info['ccTLD']	= 'List of Country code Top-Level-Domains (ccTLD)';
-$tld_info['iTLD']	= 'List of Internationalized (IDN) Top-Level-Domains (iTLD)';
-$tld_info['bgTLD']	= 'List of Branded Generic Top-Level-Domains (bgTLD)';
+$tld_info['gTLD']	= pfb_text_html('dnsbl.tld_allow.gtld');
+$tld_info['ccTLD']	= pfb_text_html('dnsbl.tld_allow.cctld');
+$tld_info['iTLD']	= pfb_text_html('dnsbl.tld_allow.itld');
+$tld_info['bgTLD']	= pfb_text_html('dnsbl.tld_allow.bgtld');
 
 $tld_total = array_sum(array_map('count', $tld_list));
 $options_tld_allow_gtld		= $tld_list['gTLD'];
@@ -2128,7 +2134,7 @@ if ($_POST) {
 			// issue #3947: a crafted nested value, anywhere in the list, is not an option key (array_key_exists() throws on it)
 			$unknown_entry = FALSE;
 			if (is_array($_POST[$s_option] ?? NULL) && array_filter($_POST[$s_option], 'is_array')) {
-				$input_errors[] = "DNSBL: the {$s_option} selection is invalid!";
+				$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => $s_option]);
 				$refused_select[] = $s_option;
 				$_POST[$s_option] = $s_default;
 			}
@@ -2147,7 +2153,7 @@ if ($_POST) {
 			}
 			// An unknown entry (e.g. a value posted from a stale form) refuses the save, never a silent reset.
 			if ($unknown_entry) {
-				$input_errors[] = "DNSBL: the {$s_option} selection is invalid!";
+				$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => $s_option]);
 				$refused_select[] = $s_option;
 			}
 		}
@@ -2159,7 +2165,7 @@ if ($_POST) {
 
 		if (isset($_POST['pfb_py_cache_max']) && $_POST['pfb_py_cache_max'] !== '' &&
 			(!ctype_digit((string) $_POST['pfb_py_cache_max']) || (int) $_POST['pfb_py_cache_max'] < 1000 || (int) $_POST['pfb_py_cache_max'] > 5000000)) {
-			$input_errors[] = 'DNSBL Decision cache max entries must be a whole number between 1000 and 5000000.';
+			$input_errors[] = pfb_text('dnsbl.decision_cache.error');
 		}
 
 		// ADR-08: IDN Blocking mode must be one of the <select> options. PFB_FILTER_WORD
@@ -2167,7 +2173,7 @@ if ($_POST) {
 		// POST) would canonicalise to Off and silently disable IDN blocking.
 		if (!in_array(pfb_filter($_POST['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl'),
 			array('off', 'confusable', 'on'), TRUE)) {
-			$input_errors[] = 'DNSBL IDN Blocking mode is invalid!';
+			$input_errors[] = pfb_text('dnsbl.idn.error');
 		}
 
 		// ADR-59: top1m_token is a masked, write-only field -- a blank POST means
@@ -2179,7 +2185,7 @@ if ($_POST) {
 		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
 		$pfb_top1m_token_post = (string) ($_POST['top1m_token'] ?? '');
 		if ($pfb_top1m_token_post !== '' && empty(pfb_filter($pfb_top1m_token_post, PFB_FILTER_TOKEN, 'top1m_token'))) {
-			$input_errors[] = 'DNSBL TOP1M Token is invalid!';
+			$input_errors[] = pfb_text('dnsbl.top1m_token.error');
 		}
 
 		// Validate customlists
@@ -2205,7 +2211,7 @@ if ($_POST) {
 								case 'hostname':
 									$value[0] = trim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid  Hostname entry: [ " . htmlspecialchars($line) . " ]";
+										$input_errors[] = pfb_text_html('dnsbl.error.hostname', ['field' => $custom_type, 'line' => $line]);
 									}
 									break;
 								case 'domain':
@@ -2214,7 +2220,7 @@ if ($_POST) {
 									// here would validate an invalid '..host' row as a legal one.
 									$value[0] = rtrim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid Domain name entry: [ " . htmlspecialchars($line) . " ]";
+										$input_errors[] = pfb_text_html('dnsbl.error.domain', ['field' => $custom_type, 'line' => $line]);
 									}
 									break;
 								default:
@@ -2229,12 +2235,12 @@ if ($_POST) {
 		// Validate Adv. firewall rule 'Protocol' setting
 		if (!empty($_POST['autoports_in']) || !empty($_POST['autoaddr_in'])) {
 			if (empty($_POST['autoproto_in']) || $_POST['autoproto_in'] == 'any') {
-				$input_errors[] = "Settings: Protocol setting cannot be set to 'Any' with Advanced Inbound firewall rule settings.";
+				$input_errors[] = pfb_text('rules.advanced.in.error.protocol');
 			}
 		}
 		if (!empty($_POST['autoports_out']) || !empty($_POST['autoaddr_out'])) {
 			if (empty($_POST['autoproto_out']) || $_POST['autoproto_out'] == 'any') {
-				$input_errors[] = "Settings: Protocol setting cannot be set to 'Any' with Advanced Outbound firewall rule settings.";
+				$input_errors[] = pfb_text('rules.advanced.out.error.protocol');
 			}
 		}
 
@@ -2246,7 +2252,7 @@ if ($_POST) {
 		// issue #3947: a crafted nested value, anywhere in the list, is not an option key (array_key_exists() throws on it)
 		$doh_list_unknown = FALSE;
 		if (is_array($_POST['safesearch_doh_list'] ?? '') && array_filter($_POST['safesearch_doh_list'], 'is_array')) {
-			$input_errors[] = 'DNSBL: the safesearch_doh_list selection is invalid!';
+			$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => 'safesearch_doh_list']);
 			$refused_select[] = 'safesearch_doh_list';
 			$_POST['safesearch_doh_list'] = '';
 		}
@@ -2264,15 +2270,15 @@ if ($_POST) {
 			$_POST['safesearch_doh_list'] = '';
 		}
 		if ($doh_list_unknown) {
-			$input_errors[] = 'DNSBL: the safesearch_doh_list selection is invalid!';
+			$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => 'safesearch_doh_list']);
 			$refused_select[] = 'safesearch_doh_list';
 		}
 
 		// After the cleanup: an unknown List entry clears the List, so DoH enabled must still have one left
 		if ($_POST['safesearch_doh'] == 'Enable' && $_POST['safesearch_doh_list'] === '') {
 			$input_errors[] = $doh_list_unknown
-				? 'Warning: With DoH/DoT/DoQ Blocking enabled, the List held an unknown entry; select at least one valid List'
-				: 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
+				? pfb_text('dnsbl.doh_list.error.unknown')
+				: pfb_text('dnsbl.doh_list.error.none');
 		}
 
 		// Validate DNS Redirect fields.
@@ -2424,7 +2430,7 @@ if ($_POST) {
 			}
 			if (!$input_errors) {
 				pfb_dns_config_write_failed($pfb_written);
-				$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+				$input_errors[] = pfb_text('dnsbl.error.not_written');
 			}
 		}
 		if ($input_errors) {
@@ -2451,202 +2457,188 @@ if (isset($_REQUEST['savemsg'])) {
 	print_info_box($savemsg);
 }
 
-$form = new Form('Save DNSBL settings');
+$form = new Form(pfb_text('dnsbl.save'));
 
-$section = new Form_Section('DNSBL');
+$section = new Form_Section(pfb_text('tab.dnsbl'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
 $dnsbl_text = '<div class="infoblock">'
 		. '<div id="dnsbl_eval_order">'
-		. '<strong>DNSBL checks, in order:</strong>'
+		. pfb_text_html('dnsbl.checks')
 		. '<ol>'
-		. '<li><strong>Feed lists, exact name</strong> — a listed domain is blocked (logged as DNSBL).</li>'
-		. '<li><strong>Feed lists, wildcard/zone</strong> — Wildcard Blocking classifies registrable domains (logged as TLD).</li>'
-		. '<li><strong>TLD Allow</strong> — when enabled, a name whose suffix is not selected is blocked here (logged as TLD_Allow).</li>'
-		. '<li><strong>IDN Blocking</strong> — Off / Confusable / Always. Confusable can raise a non-blocking alert instead of a block.</li>'
-		. '<li><strong>Regular expressions</strong> — those of <strong>Custom Sources</strong> and of feeds.</li>'
+		. '<li>' . pfb_text_html('dnsbl.checks.exact') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.checks.wildcard') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.checks.tld_allow') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.checks.idn') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.checks.regex') . '</li>'
 		. '</ol>'
-		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and regular expressions (3–5) still run.<br /><br />'
-		. 'If several rules match, the strongest one decides:'
+		. pfb_text_html('dnsbl.checks.scope') . '<br /><br />'
+		. pfb_text_html('dnsbl.precedence')
 		. '<ol id="dnsbl_precedence">'
-		. '<li>Your allows: a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.</li>'
-		. '<li>Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>.</li>'
-		. '<li>Blocks from your settings: <strong>Allow Only Selected Domain Suffixes</strong> and <strong>IDN Blocking</strong>.</li>'
-		. '<li>Allows of a feed: <code>@@</code> lines, and the domains of a feed set to <strong>Permit</strong>.</li>'
-		. '<li>Blocks of a feed.</li>'
+		. '<li>' . pfb_text_html('dnsbl.precedence.own_allows') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.precedence.own_blocks') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.precedence.settings') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.precedence.feed_allows') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.precedence.feed_blocks') . '</li>'
 		. '</ol>'
-		. 'Between feeds, rules marked <code>$important</code> outrank those without. A temporary lock on the <strong>Alerts</strong> tab blocks a name over all of these until it ends.<br /><br />'
-		. 'If the name is still blocked, the reply is shaped last: NXDOMAIN and NODATA replies (logged or silent) replace a null answer; a hit via a CNAME chain is tagged <code>_CNAME</code>. Null-blocking is not a property of which stage matched.<br /><br />'
-		. '<strong>CNAME Validation</strong> and <strong>no-AAAA</strong> are separate features, not steps in this order. Feed-at-suffix (PSL) policies, <strong>Limit regex length to 200 characters</strong> and <strong>Feed Line Parsing</strong> shape what is loaded, not the per-query order.'
+		. pfb_text_html('dnsbl.precedence.important') . '<br /><br />'
+		. pfb_text_html('dnsbl.checks.reply') . '<br /><br />'
+		. pfb_text_html('dnsbl.checks.separate')
 		. '</div><br /><br />'
-		. '<strong>Note:</strong> '
-		. 'DNSBL runs only while <strong>pfB-DNS</strong> serves DNS (<strong>DNS &gt; General</strong>). In <strong>Unbound</strong> mode, the DNS Resolver must be enabled too.<br /><br />'
-		. '<strong>Note:</strong> '
-		. 'To debug issues with \'False Positives\', the following tools below can be used:<br />'
+		. pfb_text_html('dnsbl.note.pfb_dns') . '<br /><br />'
+		. pfb_text_html('dnsbl.note.false_positives') . '<br />'
 		. '<ol>'
-		. '<li>Browser Developer tools, Console tab, for error messages.</li>'
-		. '<li>Execute the following from the pfSense Shell, substituting your LAN interface for <code>re1</code>:<br />'
+		. '<li>' . pfb_text_html('dnsbl.note.false_positives.browser') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.note.false_positives.shell') . '<br />'
 		. '<code>tcpdump -nnvli re1 port 53 | grep -B1 \'A 0.0.0.0\'</code></li>'
-		. '<li>Packet capture software such as Wireshark.</li>'
+		. '<li>' . pfb_text_html('dnsbl.note.false_positives.capture') . '</li>'
 		. '</ol>'
 		. '</div>';
 
 $section->addInput(new Form_Checkbox(
 	'pfb_dnsbl',
-	gettext('DNSBL'),
-	'Enable DNSBL',
+	pfb_text('tab.dnsbl'),
+	pfb_text('dnsbl.enable.option'),
 	pfb_cfg_toggle_read($pconfig['pfb_dnsbl']) === PfbToggle::On,
 	'on'
-))->setHelp('Block the domains in your DNSBL groups. Requires <strong>pfB-DNS</strong> (turned on in <strong>DNS &gt; General</strong>) and pfBlockerNG enabled on the <strong>General</strong> tab.'
-		. "{$dnsbl_text}"
+))->setHelp(pfb_text_html('dnsbl.enable.help')
+		. $dnsbl_text
 );
 
-$tld_wildcard_text = 'Block the domains of downloaded feeds and DNSBL categories with their subdomains. In a <strong>Custom Source</strong>, only a leading dot (<code>.example.com</code>) does that. '
-		. pfb_list_section_help_note(['TLD Exclusion List'])
-		. '<div id="dnsbl_tld_info" class="infoblock">
-
-		<strong>Definition: Public suffix</strong> -
-		a domain suffix under which the public may register names, per the
-		<a href="https://publicsuffix.org/" target="_blank" rel="noopener noreferrer">Public Suffix List</a>. IE: <code>com</code>,
-		<code>co.uk</code>, <code>github.io</code><br /><br />
-
-		<strong>Definition: Registrable domain</strong> -
-		a public suffix plus exactly one additional label. IE: <code>example.com</code> (suffix = <code>com</code>), <code>example.co.uk</code> (suffix = <code>co.uk</code>)<br /><br />
-
-		When enabled and after all downloads for DNSBL Feeds have completed; this process will classify the listed Domains.<br />
-		A Domain listed at its <strong>registrable domain</strong> is wildcard blocked (Block all sub-Domains).<br />
-		A Domain that is itself a <strong>public suffix</strong> is <strong>never</strong> wildcard blocked (blocking it would block every registrant under it).<br />
-		A Domain listed <strong>deeper</strong> than its registrable domain stays an exact block (only that specific name).<br />
-		The Public Suffix List authority can be found in <code>/usr/local/pkg/pfblockerng/core/share/dnsbl_psl</code><br /><br />
-
-		To exclude a suffix or domain from wildcard expansion, add it to the <strong>TLD Exclusion List</strong>; explicitly listed names stay blocked.<br /><br />
-		<strong>Note:</strong>
-		A specific subdomain in a <strong>Custom Source</strong> set to <strong>Permit</strong> is allowed even when its parent is wildcard blocked.<br />
-		To allow a domain and its subdomains, add <code>.example.com</code> to such a <strong>Custom Source</strong>.<br /><br />
-
-		To block whole TLDs, for example <code>xyz</code>, add a <strong>Custom Source</strong> of the type <strong>TLDs</strong> to a DNSBL group.<br />
-
-
-
-	</div>';
+$tld_wildcard_text = pfb_text_html('dnsbl.wildcard.help') . ' '
+		. pfb_text_html('dnsbl.list_section.help', ['section' => pfb_text('dnsbl.tld_exclusions.label')])
+		. '<div id="dnsbl_tld_info" class="infoblock">'
+		. pfb_text_html('dnsbl.wildcard.help.public_suffix', [], [
+			'link' => '<a href="https://publicsuffix.org/" target="_blank" rel="noopener noreferrer">' . pfb_text_html('dnsbl.wildcard.help.public_suffix.link') . '</a>'
+		]) . '<br /><br />'
+		. pfb_text_html('dnsbl.wildcard.help.registrable') . '<br /><br />'
+		. pfb_text_html('dnsbl.wildcard.help.classify') . '<br />'
+		. pfb_text_html('dnsbl.wildcard.help.at_registrable') . '<br />'
+		. pfb_text_html('dnsbl.wildcard.help.at_suffix') . '<br />'
+		. pfb_text_html('dnsbl.wildcard.help.deeper') . '<br />'
+		. pfb_text_html('dnsbl.wildcard.help.authority', ['file' => '/usr/local/pkg/pfblockerng/core/share/dnsbl_psl']) . '<br /><br />'
+		. pfb_text_html('dnsbl.wildcard.help.exclude') . '<br /><br />'
+		. pfb_text_html('dnsbl.wildcard.help.permit') . '<br />'
+		. pfb_text_html('dnsbl.wildcard.help.permit_all') . '<br /><br />'
+		. pfb_text_html('dnsbl.wildcard.help.tlds') . '<br />'
+		. '</div>';
 
 $section->addInput(new Form_Checkbox(
 	'tld_wildcard',
-	gettext('Wildcard Blocking'),
-	'Enable',
+	pfb_text('dnsbl.wildcard.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['tld_wildcard']) === PfbToggle::On,
 	'on'
 ))->setHelp($tld_wildcard_text);
 
 $section->addInput(new Form_StaticText(
-	gettext('DNS Reply Logging'),
-	'Moved to the <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a> tab: one setting for the DNSBL module and for pfB-DNS without DNSBL.'
+	pfb_text('dnsbl.reply_logging.label'),
+	pfb_text_html('dnsbl.reply_logging.help', [], ['dns_general' => '<a href="/pfblockerng/pfblockerng_dns_general.php">' . pfb_text_html('pending.page.dns_general') . '</a>'])
 ));
 
 $section->addInput(new Form_Select(
 	'pfb_idn',
-	gettext('IDN Blocking'),
+	pfb_text('dnsbl.idn.label'),
 	$pconfig['pfb_idn'],
 	array(
-		'off'		=> 'Off',
-		'confusable'	=> 'Confusable',
-		'on'		=> 'Always',
+		'off'		=> pfb_text('common.off'),
+		'confusable'	=> pfb_text('dnsbl.idn.confusable'),
+		'on'		=> pfb_text('dnsbl.idn.always'),
 	)
-))->setHelp('How IDN / xn-- names are handled (Off, Confusable, or Always). Not regex-based.'
+))->setHelp(pfb_text_html('dnsbl.idn.help')
 		. '<div class="infoblock">'
-		. 'IDN handling (not Regex based).<ul>'
-		. '<li><strong>Off</strong> - no IDN action.</li>'
-		. '<li><strong>Confusable</strong> - block only cross-script homoglyphs (Latin/Cyrillic/Greek mixes, '
-		. 'including Cyrillic+Greek).<br />Does not catch whole-script confusables or pure-ASCII typosquats.</li>'
-		. '<li><strong>Always</strong> - block every IDN/\'xn--\' domain (blunt).</li></ul>'
-		. 'An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.'
+		. pfb_text_html('dnsbl.idn.help.modes') . '<ul>'
+		. '<li>' . pfb_text_html('dnsbl.idn.help.off') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.idn.help.confusable') . '<br />'
+		. pfb_text_html('dnsbl.idn.help.confusable.limits') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.idn.help.always') . '</li></ul>'
+		. pfb_text_html('dnsbl.idn.help.permit')
 		. '</div>');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_idn_block_malicious',
-	gettext('Block clearly-malicious homoglyphs'),
-	'Enable',
+	pfb_text('dnsbl.idn_block_malicious.label'),
+	pfb_text('common.enable'),
 	pfb_dnsbl_toggle_enabled($pconfig['pfb_idn_block_malicious'] ?? NULL),
 	'on'
-))->setHelp('In <strong>Confusable</strong> mode, block names that mix confusable scripts in one label (clearly malicious). Disable to alert only. '
-		. 'Applies in <strong>Confusable</strong> mode.');
+))->setHelp(pfb_text_html('dnsbl.idn_block_malicious.help'));
 
 $section->addInput(new Form_Checkbox(
 	'pfb_idn_escalate_suspicious',
-	gettext('Block suspicious or malformed IDNs'),
-	'Enable',
+	pfb_text('dnsbl.idn_escalate_suspicious.label'),
+	pfb_text('common.enable'),
 	pfb_dnsbl_toggle_enabled($pconfig['pfb_idn_escalate_suspicious'] ?? NULL),
 	'on'
-))->setHelp('In <strong>Confusable</strong> mode, block suspicious mixed-script names and IDNs that cannot be decoded instead of only raising an alert. By default it only alerts.');
+))->setHelp(pfb_text_html('dnsbl.idn_escalate_suspicious.help'));
 
 $section->addInput(new Form_Checkbox(
 	'pfb_regex_cap',
-	gettext('Limit regex length to 200 characters'),
-	'Enable',
+	pfb_text('dnsbl.regex_cap.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_regex_cap']) === PfbToggle::On,
 	'on'
-))->setHelp('Drop regular expressions longer than 200 characters from feeds and from <strong>Custom Sources</strong>. Default: <strong>Disabled</strong>.'
+))->setHelp(pfb_text_html('dnsbl.regex_cap.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>When this is disabled, a valid pattern of up to 1,024 bytes is used, within the other limits on each rule such as 5,000 instructions; the page of a <strong>Custom Source</strong> names them.</li>'
-		. '<li>The patterns of <strong>Custom Sources</strong> are checked before feed rules.</li>'
-		. '<li>Slow rules are reported in the resolver log, never removed.</li>'
+		. '<li>' . pfb_text_html('dnsbl.regex_cap.help.limits') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.regex_cap.help.order') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.regex_cap.help.slow') . '</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_cname',
-	gettext('CNAME Validation'),
-	'Enable',
+	pfb_text('dnsbl.cname.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_cname']) === PfbToggle::On,
 	'on'
-))->setHelp('Also check CNAME targets against DNSBL.'
+))->setHelp(pfb_text_html('dnsbl.cname.help')
 		. '<div class="infoblock">'
-		. 'Check each CNAME target in a reply against DNSBL; the query is blocked if a target is listed and not whitelisted.<br />'
-		. 'Events use a <code>_CNAME</code> suffix in the DNSBL log.'
+		. pfb_text_html('dnsbl.cname.help.targets') . '<br />'
+		. pfb_text_html('dnsbl.cname.help.log')
 		. '</div>');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_noaaaa',
-	gettext('no-AAAA'),
-	'Enable',
+	pfb_text('dnsbl.noaaaa.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_noaaaa']) === PfbToggle::On,
 	'on'
-))->setHelp('Enable the no-AAAA feature. This will block all (IPv6) AAAA DNS requests for the defined domains. '
-		. pfb_list_section_help_note(['no-AAAA List']));
+))->setHelp(pfb_text_html('dnsbl.noaaaa.help') . ' '
+		. pfb_text_html('dnsbl.list_section.help', ['section' => pfb_text('dnsbl.noaaaa_list.label')]));
 
 $section->addInput(new Form_StaticText(
-	gettext('Clients That Bypass DNSBL'),
-	'Put them in a User Group and give it a policy with <strong>Bypass All</strong>, under <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policies</a>.'
+	pfb_text('dnsbl.bypass_clients.label'),
+	pfb_text_html('dnsbl.bypass_clients.help', [], ['group_policies' => '<a href="/pfblockerng/pfblockerng_group_policies.php">' . pfb_text_html('tab.group_policies') . '</a>'])
 ));
 
 $section->addInput(new Form_Select(
 	'pfb_dnsbl_parse_mode',
-	gettext('Feed Line Parsing'),
+	pfb_text('dnsbl.parse_mode.label'),
 	$pconfig['pfb_dnsbl_parse_mode'],
 	$options_pfb_dnsbl_parse_mode
-))->setHelp('Which feed lines that are not a plain domain are accepted. Default: <strong>Allow Ports</strong>.'
+))->setHelp(pfb_text_html('dnsbl.parse_mode.help')
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>Strict</strong>: keep only <code>domain</code>, <code>domain/</code> or <code>scheme://domain/</code>, optionally followed by a space and a <code>#</code> comment.</li>'
-		. '<li><strong>Allow Ports</strong>: as <strong>Strict</strong>, and also <code>domain:port</code>.</li>'
-		. '<li><strong>Lenient</strong>: remove any <code>scheme://</code>, port, path, query or fragment and keep the domain.</li>'
+		. '<li>' . pfb_text_html('dnsbl.parse_mode.help.strict') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.parse_mode.help.ports') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.parse_mode.help.lenient') . '</li>'
 		. '</ul>'
-		. '<p><strong>Strict</strong> and <strong>Allow Ports</strong> skip and log every other line.</p>'
-		. '<p>Adblock-format feeds use their own rules instead. A feed is Adblock-format when it starts with an Adblock header or holds an Adblock rule (a line starting with <code>#</code> never counts); a <strong>Custom Source</strong> only with the header. These lines block domains, and every other line is dropped:</p>'
+		. '<p>' . pfb_text_html('dnsbl.parse_mode.help.skipped') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.parse_mode.help.adblock') . '</p>'
 		. '<ul>'
-		. '<li><code>||domain^</code>-style rules.</li>'
-		. '<li>Plain hostnames and hosts lines.</li>'
-		. '<li>AdGuard DNS hostname masks.</li>'
+		. '<li>' . pfb_text_html('dnsbl.parse_mode.help.adblock.rules') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.parse_mode.help.adblock.hosts') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.parse_mode.help.adblock.masks') . '</li>'
 		. '</ul>'
-		. '<p>An upgraded install that had Lenient parsing on stays <strong>Lenient</strong>; one that had it off becomes <strong>Allow Ports</strong>.</p></div>');
+		. '<p>' . pfb_text_html('dnsbl.parse_mode.help.upgrade') . '</p></div>');
 
 $section->addInput(new Form_Select(
 	'global_log',
-	'Global Logging/Blocking Mode',
+	pfb_text('dnsbl.global_logging.label'),
 	$pconfig['global_log'],
 	$options_global_log
 ))->setHelp($options_global_log_txt)
@@ -2654,7 +2646,7 @@ $section->addInput(new Form_Select(
 
 $section->addInput(new Form_Select(
 	'global_log_mode',
-	'Global Application Mode',
+	pfb_text('dnsbl.application_mode.label'),
 	$pconfig['global_log_mode'],
 	$options_global_log_mode
 ))->setHelp($options_global_log_mode_txt)
@@ -2662,29 +2654,27 @@ $section->addInput(new Form_Select(
 
 $section->addInput(new Form_Checkbox(
 	'tld_allow',
-	gettext('Allow Only Selected Domain Suffixes'),
-	'Enable',
+	pfb_text('dnsbl.tld_allow.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['tld_allow']) === PfbToggle::On,
 	'on'
-))->setHelp('Enable <strong>Allow Only Selected Domain Suffixes</strong> (' . number_format($tld_total) . ' TLDs available). '
-		. 'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; a <strong>Custom Source</strong> set to <strong>Permit</strong> does. '
-		. pfb_list_section_help_note(['TLD Allow list'])
-		. '<div class="infoblock">A name is judged by its TLD even when another label of it is not valid UTF-8, so such a name is blocked too when its TLD is not selected.</div>');
+))->setHelp(pfb_text_html('dnsbl.tld_allow.help', ['count' => number_format($tld_total)]) . ' '
+		. pfb_text_html('dnsbl.list_section.help', ['section' => pfb_text('dnsbl.tld_allow.section')])
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.tld_allow.help.utf8') . '</div>');
 
 $section->addInput(new Form_Input(
 	'pfb_py_cache_max',
-	gettext('Decision cache max entries'),
+	pfb_text('dnsbl.decision_cache.label'),
 	'number',
 	$pconfig['pfb_py_cache_max'],
 	['min' => 1000, 'max' => 5000000, 'placeholder' => '10000']
-))->setHelp('Default: <strong>10000</strong><br />Maximum number of domains kept in the DNSBL per-domain decision cache.'
-	. '<div class="infoblock">It is an <strong>LRU</strong> cache: frequently-queried domains stay resident and the least-recently-used entries are evicted at the cap. '
-	. 'Roughly under 1 KB of RAM per entry. Allowed: a whole number between 1000 and 5000000. '
-	. '</div>');
+))->setHelp(pfb_text_html('common.default', ['value' => '10000']) . '<br />'
+	. pfb_text_html('dnsbl.decision_cache.help')
+	. '<div class="infoblock">' . pfb_text_html('dnsbl.decision_cache.help.size') . '</div>');
 
 $form->add($section);
 
-$section = new Form_Section('Public-suffix handling', 'dnsbl_suffix', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dnsbl.suffixes.section'), 'dnsbl_suffix', COLLAPSIBLE|SEC_CLOSED);
 
 // issue #2371: feed-at-suffix policy selects. Feed-wide and independent of Wildcard
 // Blocking (and of each other) -- deliberately NOT behind a hideCheckbox() show/hide,
@@ -2692,79 +2682,79 @@ $section = new Form_Section('Public-suffix handling', 'dnsbl_suffix', COLLAPSIBL
 // dependency on it. Applies only to Feed-provenance rows; a Custom Source or a sovereign
 // ABP list entry is never affected by either select.
 $psl_feed_policy_options = array(
-	'ignore'	=> 'Ignore entirely',
-	'apex'		=> 'Block the suffix apex only',
-	'honor'		=> 'Honor list rules',
+	'ignore'	=> pfb_text('dnsbl.suffix_policy.ignore'),
+	'apex'		=> pfb_text('dnsbl.suffix_policy.apex'),
+	'honor'		=> pfb_text('dnsbl.suffix_policy.honor'),
 );
 $psl_feed_policy_help = '<div class="infoblock"><ul>'
-	. '<li><strong>Ignore entirely</strong> - the block or allow is dropped (counted in the reject stats).</li>'
-	. '<li><strong>Block the suffix apex only</strong> - only the exact suffix name is blocked or allowed; this entry no longer affects names under the suffix (other list entries still apply). An allow also covers the name with <code>www.</code> in front.</li>'
-	. '<li><strong>Honor list rules</strong> - the list is honored as written, including an explicit ABP wildcard rule that may still blanket the suffix.</li>'
+	. '<li>' . pfb_text_html('dnsbl.suffix_policy.help.ignore') . '</li>'
+	. '<li>' . pfb_text_html('dnsbl.suffix_policy.help.apex') . '</li>'
+	. '<li>' . pfb_text_html('dnsbl.suffix_policy.help.honor') . '</li>'
 	. '</ul>'
-	. 'Applies only to the entries of feeds, blocks and allows alike; <strong>Custom Source</strong> entries are not affected. To block a whole suffix, use a '
-	. '<strong>Custom Source</strong> of the type <strong>TLDs</strong> (dotted entries supported).</div>';
+	. pfb_text_html('dnsbl.suffix_policy.help.scope') . '</div>';
 
 $section->addInput(new Form_Select(
 	'pfb_psl_feed_private_policy',
-	gettext('Feed entries at shared-hosting suffixes (PSL PRIVATE)'),
+	pfb_text('dnsbl.suffix_policy.private.label'),
 	$pconfig['pfb_psl_feed_private_policy'],
 	$psl_feed_policy_options
-))->setHelp('Applies only to a Feed entry named exactly at a PSL PRIVATE suffix (shared domains such as github.io -- not private DNS).'
+))->setHelp(pfb_text_html('dnsbl.suffix_policy.private.help')
 	. $psl_feed_policy_help);
 
 $section->addInput(new Form_Select(
 	'pfb_psl_feed_icann_policy',
-	gettext('Feed entries at public suffixes (ICANN)'),
+	pfb_text('dnsbl.suffix_policy.icann.label'),
 	$pconfig['pfb_psl_feed_icann_policy'],
 	$psl_feed_policy_options
-))->setHelp('Applies only to a Feed entry named exactly at an ICANN (public) suffix.'
+))->setHelp(pfb_text_html('dnsbl.suffix_policy.icann.help')
 	. $psl_feed_policy_help);
 
 $section->addInput(new Form_Checkbox(
 	'pfb_psl_include_private',
-	gettext('Recognize Shared-Hosting Suffixes (PSL PRIVATE)'),
-	'Enable',
+	pfb_text('dnsbl.psl_private.include.label'),
+	pfb_text('common.enable'),
 	$pconfig['pfb_psl_include_private'] === PfbToggle::On,
 	'on'
-))->setHelp('Recognize the PSL PRIVATE section when determining the registrable boundary. '
-		. 'Applies when <strong>Wildcard Blocking</strong> is enabled.'
-		. '<div class="infoblock">A suffix apex is never wildcarded. PSL PRIVATE describes shared domains such as github.io; it does not mean private DNS.</div>');
+))->setHelp(pfb_text_html('dnsbl.psl_private.include.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.psl_private.include.help.apex') . '</div>');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_psl_allow_private',
-	gettext('Allow Shared-Hosting Suffixes (PSL PRIVATE)'),
-	'Enable',
+	pfb_text('dnsbl.psl_private.allow.label'),
+	pfb_text('common.enable'),
 	$pconfig['pfb_psl_allow_private'] === PfbToggle::On,
 	'on'
-))->setHelp('With <strong>Allow Only Selected Domain Suffixes</strong> enabled, also allow names under shared-hosting suffixes such as <code>github.io</code> when their parent TLD is not selected.'
-		. '<div class="infoblock">The suffix apex itself is never wildcarded.</div>');
+))->setHelp(pfb_text_html('dnsbl.psl_private.allow.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.psl_private.allow.help.apex') . '</div>');
 
 $form->add($section);
 
-$section = new Form_Section('TLD Allow list', 'tld_allow_pickers', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dnsbl.tld_allow.section'), 'tld_allow_pickers', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_StaticText(
 	NULL,
 	'<div id="dnsbl_python_tld_allow_text">'
-	. '<strong>By default</strong> \'ARPA\' and the pfSense TLD \'' . strtoupper($local_tld) . '\' are allowed.<br />'
-	. 'If no TLDs are selected, the following are added by default [ COM, NET, ORG, EDU, CA, CO, IO ]<br /><br />'
-	. 'Picker: <strong>IANA root TLDs</strong>. Detailed TLD listings : <a target=_blank rel="noopener noreferrer" href="http://www.iana.org/domains/root/db">Root Zone Top-Level Domains.</a><br />'
-	. '<strong>Legend</strong>:<br />'
-	. '(*) TLD is used by at least one DNSBL feed on the <strong>Feeds</strong> tab. Confirm the TLDs used by the selected feeds.<br />'
-	. '(!) TLD is listed by <a target=_blank rel="noopener noreferrer" href="https://www.spamhaus.org/statistics/tlds/">Spamhaus (Most Abused TLDs)</a><br /></div>'
+	. pfb_text_html('dnsbl.tld_allow.note.always', ['tld' => strtoupper($local_tld)]) . '<br />'
+	. pfb_text_html('dnsbl.tld_allow.note.defaults') . '<br /><br />'
+	. pfb_text_html('dnsbl.tld_allow.note.root_zone', [], ['link' => '<a target=_blank rel="noopener noreferrer" href="http://www.iana.org/domains/root/db">' . pfb_text_html('dnsbl.root_zone.link') . '</a>']) . '<br />'
+	. pfb_text_html('dnsbl.tld_allow.legend') . '<br />'
+	. pfb_text_html('dnsbl.tld_allow.legend.used') . '<br />'
+	. pfb_text_html('dnsbl.tld_allow.legend.abused', [], [
+		'link' => '<a target=_blank rel="noopener noreferrer" href="https://www.spamhaus.org/statistics/tlds/">' . pfb_text_html('dnsbl.tld_allow.legend.abused.link') . '</a>'
+	]) . '<br /></div>'
 ));
 
 $section->addInput(new Form_Checkbox(
 	'tld_allow_sort',
 	'',
-	'Enable',
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['tld_allow_sort']) === PfbToggle::On,
 	'on'
-))->setHelp('Enable to sort TLDs alphabetically');
+))->setHelp(pfb_text_html('dnsbl.tld_allow_sort.help'));
 
-$group = new Form_Group('TLD Group 1');
+$group = new Form_Group(pfb_text('dnsbl.tld_allow.group', ['number' => 1]));
 foreach (array('gTLD', 'ccTLD', 'iTLD', 'bgTLD') as $key => $tld_type) {
 	if ($key == 2) {
-		$group = new Form_Group('TLD Group 2');
+		$group = new Form_Group(pfb_text('dnsbl.tld_allow.group', ['number' => 2]));
 	}
 	$count = count($tld_list[$tld_type]);
 
@@ -2778,7 +2768,7 @@ foreach (array('gTLD', 'ccTLD', 'iTLD', 'bgTLD') as $key => $tld_type) {
 		$pconfig['tld_allow_' . strtolower($tld_type)],
 		$tld_list[$tld_type],
 		TRUE
-	))->setHelp("{$tld_info[$tld_type]}<br />Total TLD Count: [{$count}]")
+	))->setHelp("{$tld_info[$tld_type]}<br />" . pfb_text_html('dnsbl.tld_allow.count', ['count' => $count]))
 	  ->setAttribute('size', '20')
 	  ->setWidth(4);
 
@@ -2789,55 +2779,57 @@ foreach (array('gTLD', 'ccTLD', 'iTLD', 'bgTLD') as $key => $tld_type) {
 
 $form->add($section);
 
-$section = new Form_Section('DNSBL Control', 'dnsbl_control', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dnsbl.control.label'), 'dnsbl_control', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_Checkbox(
 	'pfb_control',
-	gettext('DNSBL Control'),
-	'Enable',
+	pfb_text('dnsbl.control.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_control']) === PfbToggle::On,
 	'on'
-))->setHelp('Enabling this option will allow sending DNSBL control commands via the local CLI.'
+))->setHelp(pfb_text_html('dnsbl.control.help')
 	. '<div class="infoblock" style="width: 90%;">'
-	. 'Commands are run on pfSense as root via the <code>pfblockerng dnsbl-control</code> CLI<br />'
-	. 'What these commands change is not saved. It stays in effect until one of these happens:'
+	. pfb_text_html('dnsbl.control.help.root') . '<br />'
+	. pfb_text_html('dnsbl.control.help.duration')
 	. '<ul>'
-	. '<li>A newer command replaces it, or its duration ends.</li>'
-	. '<li>This option is turned off.</li>'
-	. '<li>The <strong>pfb_core</strong> service restarts.</li>'
+	. '<li>' . pfb_text_html('dnsbl.control.help.duration.replaced') . '</li>'
+	. '<li>' . pfb_text_html('dnsbl.control.help.duration.off') . '</li>'
+	. '<li>' . pfb_text_html('dnsbl.control.help.duration.restart') . '</li>'
 	. '</ul>'
-	. 'These commands can be incorporated in CRON/Scheduler tasks or run manually as required<br />'
-	. 'All events are logged to <strong>Reports</strong> &gt; <strong>Alerts</strong><br /><br />'
-	. '<strong>Command Syntax:</strong><br />'
+	. pfb_text_html('dnsbl.control.help.scheduler') . '<br />'
+	. pfb_text_html('dnsbl.control.help.log') . '<br /><br />'
+	. pfb_text_html('dnsbl.control.commands') . '<br />'
 	. '<table class="table table-bordered table-striped table-hover table-compact">'
 	. '	<thead>'
 	. '		<tr>'
-	. '			<th style="max-width: 10%">Description</th>'
-	. '			<th style="max-width: 85%">Command</th>'
-	. '			<th style="max-width: 5%">Notes</th>'
+	. '			<th style="max-width: 10%">' . pfb_text_html('dnsbl.control.column.description') . '</th>'
+	. '			<th style="max-width: 85%">' . pfb_text_html('dnsbl.control.column.command') . '</th>'
+	. '			<th style="max-width: 5%">' . pfb_text_html('dnsbl.control.column.notes') . '</th>'
 	. '		</tr>'
 	. '	</thead>'
 	. '	<tbody>'
-	. '		<tr><td>Enable DNSBL</td><td><code>pfblockerng dnsbl-control enable</code></td><td></td></tr>'
-	. '		<tr><td>Disable DNSBL</td><td><code>pfblockerng dnsbl-control disable</code></td><td></td></tr>'
-	. '		<tr><td>Disable DNSBL for duration</td><td><code>pfblockerng dnsbl-control disable seconds</code></td><td>Seconds: 1-3600</td></tr>'
-	. '		<tr><td>Add a Global bypass IP</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4</code></td><td></td></tr>'
-	. '		<tr><td>Add a Global bypass IP for duration</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4 seconds</code></td><td>Seconds: 1-3600</td></tr>'
-	. '		<tr><td>Remove a Global bypass IP</td><td><code>pfblockerng dnsbl-control removebypass 1.2.3.4</code></td><td>An IP added by a command, or an address (not a network) of the old bypass list until an Update makes that list a Group Policy. The clients of a Group Policy keep its Bypass All</td></tr>'
+	. '		<tr><td>' . pfb_text_html('dnsbl.control.command.enable') . '</td><td><code>pfblockerng dnsbl-control enable</code></td><td></td></tr>'
+	. '		<tr><td>' . pfb_text_html('dnsbl.control.command.disable') . '</td><td><code>pfblockerng dnsbl-control disable</code></td><td></td></tr>'
+	. '		<tr><td>' . pfb_text_html('dnsbl.control.command.disable_for') . '</td><td><code>pfblockerng dnsbl-control disable seconds</code></td><td>' . pfb_text_html('dnsbl.control.command.seconds') . '</td></tr>'
+	. '		<tr><td>' . pfb_text_html('dnsbl.control.command.add') . '</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4</code></td><td></td></tr>'
+	. '		<tr><td>' . pfb_text_html('dnsbl.control.command.add_for') . '</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4 seconds</code></td><td>' . pfb_text_html('dnsbl.control.command.seconds') . '</td></tr>'
+	. '		<tr><td>' . pfb_text_html('dnsbl.control.command.remove') . '</td><td><code>pfblockerng dnsbl-control removebypass 1.2.3.4</code></td><td>' . pfb_text_html('dnsbl.control.command.remove.notes') . '</td></tr>'
 	. '	</tbody>'
 	. '</table>'
 	. '</div>');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_control_legacy',
-	gettext('DNSBL Control (legacy DNS TXT)'),
-	'Enable',
+	pfb_text('dnsbl.control_legacy.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_control_legacy']) === PfbToggle::On,
 	'on'
-))->setHelp('<span class="text-danger">Deprecated</span> - re-enable the legacy DNS TXT control transport (drill TXT python_control.*).'
+))->setHelp(pfb_text_html('dnsbl.control_legacy.help', [], [
+		'deprecated' => '<span class="text-danger">' . pfb_text_html('dnsbl.control_legacy.help.deprecated') . '</span>'
+	])
 	. '<div class="infoblock" style="width: 90%;">'
-	. 'This option is <strong>deprecated</strong>, <strong>less secure</strong>, and will be <strong>removed in a future release</strong>.<br />'
-	. 'It only takes effect when <strong>DNSBL Control</strong> above is enabled. Leave it off and use the CLI instead.<br />'
-	. 'Migrate any CRON/Scheduler tasks from drill TXT python_control.* to the pfblockerng dnsbl-control CLI shown above.'
+	. pfb_text_html('dnsbl.control_legacy.help.removal') . '<br />'
+	. pfb_text_html('dnsbl.control_legacy.help.needs_control') . '<br />'
+	. pfb_text_html('dnsbl.control_legacy.help.migrate')
 	. '</div>');
 $form->add($section);
 
@@ -2846,24 +2838,24 @@ $form->add($section);
 // [ ADR-36 ] DNS Redirect section — placed above the DoH/DoT/DoQ Blocking section.
 // Redirects outbound port-53 DNS traffic on the selected interfaces to the
 // firewall's own resolver. DoH/DoT bypass is NOT covered.
-$section = new Form_Section('DNS Bypass Prevention', 'dnsbl_bypass', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dnsbl.bypass_prevention.section'), 'dnsbl_bypass', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_StaticText(
 	'',
 	'<style>' . pfb_form_subhdr_css_rules() . '</style>'
 ));
-$section->add(pfb_form_subhdr('DNS Redirect'));
+$section->add(pfb_form_subhdr(pfb_text('dnsbl.redirect.label')));
 
-$group = new Form_Group('DNS Redirect');
+$group = new Form_Group(pfb_text('dnsbl.redirect.label'));
 $group->add(new Form_Checkbox(
 	'dnsbl_redir',
 	NULL,
-	gettext('Enable'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['dnsbl_redir']) === PfbToggle::On,
 	'on'
 ))->setWidth(7)
-  ->setHelp('Redirects outbound port-53 DNS traffic on the selected interface(s) to the firewall\'s own resolver.'
-		. '<div class="infoblock">Keeps clients on the local DNS resolver so DNSBL stays effective.<br />'
-		. 'The firewall itself is always exempt. Does not cover DoH/DoT/DoQ traffic (use the DoH/DoT/DoQ Blocking section below for that).</div>');
+  ->setHelp(pfb_text_html('dnsbl.redirect.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.redirect.help.purpose') . '<br />'
+		. pfb_text_html('dnsbl.redirect.help.scope') . '</div>');
 
 // [ ADR-36/37 ] Build the quick-fill interface union (inbound + outbound from IP settings).
 // These are the pfBlockerNG firewall-rule interfaces; the quick-fill populates the DNS
@@ -2905,39 +2897,38 @@ $group->add(new Form_Select(
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', $options_dnsbl_interface_cnt);
-$group->setHelp('<a href="#" id="pfb_redir_fill" onclick="pfb_fill_interfaces(\'dnsbl_redir_int\', pfb_redir_fill_ifaces); return false;">'
-	. 'Fill from IP Interfaces</a>. Selects interfaces from <strong>Inbound Firewall Rules</strong> and <strong>Outbound Firewall Rules</strong> on <strong>IP</strong>.');
+$group->setHelp(pfb_text_html('dnsbl.bypass_prevention.fill.help', [], [
+	'fill' => '<a href="#" id="pfb_redir_fill" onclick="pfb_fill_interfaces(\'dnsbl_redir_int\', pfb_redir_fill_ifaces); return false;">'
+		. pfb_text_html('dnsbl.bypass_prevention.fill.link') . '</a>'
+]));
 $section->add($group);
 
 $section->addInput(new Form_Input(
 	'dnsbl_redir_exclude',
-	gettext('DNS Redirect Exception Alias'),
+	pfb_text('dnsbl.redirect_exception.label'),
 	'text',
 	$pconfig['dnsbl_redir_exclude'],
-	['placeholder' => 'Firewall alias name (optional)']
-))->setHelp('Optional. Name of an existing Firewall Alias. Hosts/subnets in this alias bypass the DNS redirect.<br />'
-		. 'The alias must be created separately at <a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall &gt; Aliases</a>.');
+	['placeholder' => pfb_text('dnsbl.bypass_prevention.alias.placeholder')]
+))->setHelp(pfb_text_html('dnsbl.redirect_exception.help') . '<br />'
+		. pfb_text_html('dnsbl.bypass_prevention.alias.help', [], ['aliases' => '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('dnsbl.bypass_prevention.alias.link') . '</a>']));
 
 
 // [ ADR-37 ] DoT/DoQ Block section — placed adjacent to DNS Redirect.
 // Blocks port-853 DoT (TCP) and DoQ (UDP) traffic on the selected interfaces.
 // DoH (port 443) is not covered here; it is addressed by the DoH-IP feed and DNSBL domain blocking.
-$section->add(pfb_form_subhdr('DoT/DoQ Block'));
+$section->add(pfb_form_subhdr(pfb_text('dnsbl.dot_block.label')));
 
-$group = new Form_Group('DoT/DoQ Block');
+$group = new Form_Group(pfb_text('dnsbl.dot_block.label'));
 $group->add(new Form_Checkbox(
 	'dnsbl_dot_block',
 	NULL,
-	gettext('Enable'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['dnsbl_dot_block']) === PfbToggle::On,
 	'on'
 ))->setWidth(7)
-  ->setHelp('Blocks DNS-over-TLS (TCP 853) and DNS-over-QUIC (UDP 853) on the selected interface(s).'
-		. '<div class="infoblock">DoH (port 443) is <strong>not</strong> blocked here — blocking 443 would break all HTTPS. '
-		. 'DoH is addressed by the DoH-IP feed and DNSBL domain blocking.<br />'
-		. 'The firewall itself is always exempt. Hosts in the exception alias are also exempt. '
-		. 'The exception alias must exist at '
-		. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall &gt; Aliases</a> before use.</div>');
+  ->setHelp(pfb_text_html('dnsbl.dot_block.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.dot_block.help.doh') . '<br />'
+		. pfb_text_html('dnsbl.dot_block.help.exempt', [], ['aliases' => '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('dnsbl.bypass_prevention.alias.link') . '</a>']) . '</div>');
 
 // [ ADR-37 ] Quick-fill interface union -- identical to the ADR-36 DNS Redirect fill above
 // ($options_dnsbl_dot_block_int is the same interface list as $options_dnsbl_redir_int), so
@@ -2950,132 +2941,128 @@ $group->add(new Form_Select(
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', $options_dnsbl_interface_cnt);
-$group->setHelp('<a href="#" id="pfb_dot_block_fill" onclick="pfb_fill_interfaces(\'dnsbl_dot_block_int\', pfb_dot_block_fill_ifaces); return false;">'
-	. 'Fill from IP Interfaces</a>. Selects interfaces from <strong>Inbound Firewall Rules</strong> and <strong>Outbound Firewall Rules</strong> on <strong>IP</strong>.');
+$group->setHelp(pfb_text_html('dnsbl.bypass_prevention.fill.help', [], [
+	'fill' => '<a href="#" id="pfb_dot_block_fill" onclick="pfb_fill_interfaces(\'dnsbl_dot_block_int\', pfb_dot_block_fill_ifaces); return false;">'
+		. pfb_text_html('dnsbl.bypass_prevention.fill.link') . '</a>'
+]));
 $section->add($group);
 
 $section->addInput(new Form_Input(
 	'dnsbl_dot_block_exclude',
-	gettext('DoT/DoQ Exception Alias'),
+	pfb_text('dnsbl.dot_block_exception.label'),
 	'text',
 	$pconfig['dnsbl_dot_block_exclude'],
-	['placeholder' => 'Firewall alias name (optional)']
-))->setHelp('Optional. Name of an existing Firewall Alias. Hosts/subnets in this alias bypass the DoT/DoQ block.<br />'
-		. 'The alias must be created separately at <a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall &gt; Aliases</a>.');
+	['placeholder' => pfb_text('dnsbl.bypass_prevention.alias.placeholder')]
+))->setHelp(pfb_text_html('dnsbl.dot_block_exception.help') . '<br />'
+		. pfb_text_html('dnsbl.bypass_prevention.alias.help', [], ['aliases' => '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('dnsbl.bypass_prevention.alias.link') . '</a>']));
 
 $section->addInput(new Form_Select(
 	'dnsbl_dot_block_action',
-	gettext('Rule Action'),
+	pfb_text('ip.rule_action.label'),
 	pfb_dot_block_action($pconfig['dnsbl_dot_block_action']),
 	$options_dnsbl_dot_block_action
-))->setHelp('Default: <strong>Reject</strong><br />'
-		. 'Select the action for the DoT/DoQ block rules. <strong>Reject</strong> refuses the connection at once (clients may fall back to plain DNS), while <strong>Block</strong> silently drops it.')
+))->setHelp(pfb_text_html('common.default', ['value' => pfb_text('ip.rule_action.reject')]) . '<br />'
+		. pfb_text_html('dnsbl.dot_block_action.help'))
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Checkbox(
 	'dnsbl_dot_block_floating',
-	gettext('Floating Rule'),
-	gettext('Use a single floating rule instead of one rule per interface'),
+	pfb_text('dnsbl.dot_block_floating.label'),
+	pfb_text('dnsbl.dot_block_floating.option'),
 	pfb_cfg_toggle_read($pconfig['dnsbl_dot_block_floating']) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>off</strong> (one rule per selected interface). When enabled, one floating rule covers all selected interfaces instead of one rule each.'
-		. '<div class="infoblock">A single floating rule (direction <strong>in</strong>, quick) is created over all selected interfaces. '
-		. 'The action, interface selection, and exception alias all apply unchanged.</div>'
-		. '<div class="infoblock">Rule order matters: rules are first-match. Per-interface rules follow the IP setting '
-		. '<strong>Firewall \'Auto\' Rule Order</strong> (IP tab). With IP <strong>Floating Rules</strong> off, the two orders that list '
-		. 'pfSense Pass/Match before pfB_Block/Reject (the second and third formats) leave pfSense pass rules above the DoT/DoQ block; '
-		. 'the other three orders, and any order with IP <strong>Floating Rules</strong> on, put the DoT/DoQ block above the pfSense '
-		. 'user pass rules on that interface '
-		. '(a pfBlockerNG Permit rule there still comes first). '
-		. 'Floating and interface-group pass rules are evaluated before interface-tab rules. '
-		. 'To exempt hosts, use the exception alias; manual reordering is reset on Update. '
-		. 'A floating rule is not affected by interface rule order.</div>');
+))->setHelp(pfb_text_html('dnsbl.dot_block_floating.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.dot_block_floating.help.rule') . '</div>'
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.dot_block_floating.help.order') . '</div>');
 
 
-$section->add(pfb_form_subhdr('DNS over HTTPS/TLS/QUIC'));
+$section->add(pfb_form_subhdr(pfb_text('dnsbl.doh.subheading')));
 
 $section->addInput(new Form_Select(
 	'safesearch_doh',
-	gettext('DoH/DoT/DoQ Blocking'),
+	pfb_text('dnsbl.doh.label'),
 	$pconfig['safesearch_doh'],
 	$options_safesearch_doh
-))->setHelp('Block well-known DNS over HTTPS/TLS/QUIC (DoH/DoT/DoQ) providers.'
-		. '<div class="infoblock">Modern browsers and devices often use encrypted DNS that bypasses DNSBL; blocking these providers keeps clients on the local resolver so DNSBL stays effective. '
-		. 'DNS requests to these domains will return NXDOMAIN. '
-		. 'A DoH/DoT/DoQ <a href="/pfblockerng/pfblockerng_feeds.php" target="_blank" rel="noopener noreferrer">Feed</a> may cover more providers and update more often than this built-in list.</div>')
+))->setHelp(pfb_text_html('dnsbl.doh.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.doh.help.purpose', [], [
+			'feed' => '<a href="/pfblockerng/pfblockerng_feeds.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('dnsbl.doh.help.purpose.feed') . '</a>'
+		]) . '</div>')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(
 	'safesearch_doh_list',
-	gettext('DoH/DoT/DoQ Blocking List'),
+	pfb_text('dnsbl.doh_list.label'),
 	$pconfig['safesearch_doh_list'],
 	$options_safesearch_doh_list,
 	TRUE
-))->setHelp('Select the DoH/DoT/DoQ providers to block.')
+))->setHelp(pfb_text_html('dnsbl.doh_list.help'))
   ->setAttribute('style', 'width: auto')
   ->setAttribute('size', '20');
 
 $form->add($section);
 
-$section = new Form_Section('Zero Trust (pfB-ZTA)', 'dnsbl_zta', COLLAPSIBLE | ($pfb_zta_stored_mode === 'off' ? SEC_CLOSED : SEC_OPEN));	// open shows its Status
+$section = new Form_Section(pfb_text('dnsbl.zta.section'), 'dnsbl_zta', COLLAPSIBLE | ($pfb_zta_stored_mode === 'off' ? SEC_CLOSED : SEC_OPEN));	// open shows its Status
 $section->addInput(new Form_Select(
 	'pfb_zta_mode',
-	gettext('Mode'),
+	pfb_text('dnsbl.zta_mode.label'),
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
-))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('The mode for every client without a <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policy</a> that sets one. Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Works while <strong>DNSBL</strong> is off too, on the <strong>Protected interfaces</strong> of <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>. Default: <strong>Disabled</strong>.')
+))->setAttribute('aria-label', pfb_text('dnsbl.zta_mode.aria'))
+  ->setHelp(pfb_text_html('dnsbl.zta_mode.help', [], [
+			'group_policy' => '<a href="/pfblockerng/pfblockerng_group_policies.php">' . pfb_text_html('dnsbl.zta_mode.help.group_policy') . '</a>',
+			'dns_general' => '<a href="/pfblockerng/pfblockerng_dns_general.php">' . pfb_text_html('pending.page.dns_general') . '</a>'
+		])
 		. '<div class="infoblock"><ul>'
-		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
-		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>. Blocks nothing.') . '</li>'
-		. '<li>' . gettext('<strong>Enforce</strong>: also rejects them. They are <strong>Block</strong> entries there. Before that, exempt what <strong>Monitor</strong> shows that your devices need.') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.tag') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.monitor') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.enforce') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Your own firewall rules can match the tags. Enter one in <strong>Tagged</strong>, under the rule\'s <strong>Advanced Options</strong>:') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.zta_mode.help.tags') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('<code>pfb_zta_allowed</code>: <strong>pfB-DNS</strong> gave this device this address, or the connection is exempt.') . '</li>'
-		. '<li>' . gettext('<code>pfb_zta_denied</code>: all other addresses.') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.tags.allowed') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.tags.denied') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Exempt are connections:') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.zta_mode.help.exempt') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('To the firewall itself and to the networks of interfaces without a gateway, also through a port forward, 1:1 NAT or NAT reflection.') . '</li>'
-		. '<li>' . gettext('To the addresses in <strong>Exempt destinations</strong>, here or in a Group Policy of the client. Use it for networks behind another router or a VPN, and for addresses that a device connects to without a DNS lookup.') . '</li>'
-		. '<li>' . gettext('From clients whose Group Policy sets the mode <strong>Off</strong>.') . '</li>'
-		. '<li>' . gettext('From clients that a Group Policy with <strong>Bypass all</strong> applies to, unless a policy before it sets a mode, and from clients that have a temporary bypass.') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.exempt.firewall') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.exempt.destinations') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.exempt.off') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.exempt.bypass') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Group Policies and temporary bypasses need <strong>DNSBL</strong> to be enabled.') . '</p>'
-		. '<p>' . gettext('These connections count as denied too:') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.zta_mode.help.needs_dnsbl') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.zta_mode.help.denied') . '</p>'
 		. '<ul>'
-		. '<li>' . gettext('A device connects from a new address, for example a temporary IPv6 address, before its next DNS lookup. With <strong>Monitor</strong> or <strong>Enforce</strong>, usually only its first connections count as denied.') . '</li>'
-		. '<li>' . gettext('A device behind another router asks from one address and connects from another.') . '</li>'
-		. '<li>' . gettext('A device changed its MAC address since its last DNS lookup. To avoid that, turn off <strong>rotating MAC addresses</strong> for this network on the device.') . '</li>'
-		. '<li>' . gettext('A device still uses a DNS reply from before pfB-ZTA was turned on or the firewall restarted.') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.denied.new_address') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.denied.router') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.denied.mac') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.zta_mode.help.denied.old_reply') . '</li>'
 		. '</ul>'
-		. '<p>' . gettext('Works only while <strong>pfB-DNS</strong> is enabled. Until it has started after a boot, connections have neither tag, and <strong>Enforce</strong> blocks nothing. If <strong>pfB-DNS</strong> cannot start, every connection counts as denied that is not exempt. If the pfBlockerNG Core service was restarted too, no Group Policy applies until <strong>pfB-DNS</strong> starts.') . '</p>'
-		. '<p>' . gettext('<strong>Enforce</strong> keeps blocking while the pfBlockerNG Core service restarts after a crash. It is suspended, and blocks nothing, while the service is stopped, also for a restart by hand, or cannot run in safe mode. Connections that are already open stay open.') . '</p></div>');
+		. '<p>' . pfb_text_html('dnsbl.zta_mode.help.needs_pfb_dns') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.zta_mode.help.core') . '</p></div>');
 // The stored Mode, not a refused save's: the rules follow what is stored. Group Policies apply while DNSBL is on
 $pfb_zta_status = pfb_zta_status($pfb_zta_stored_mode, pfb_dns_core_status(),
     PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? pfb_core_policy_clients_settings()['policies'] : []);
 if ($pfb_zta_status !== '') {
-	$section->addInput(new Form_StaticText(gettext('Status'), "<span id=\"pfb_zta_status\">{$pfb_zta_status}</span>"));
+	$section->addInput(new Form_StaticText(pfb_text('common.status'), "<span id=\"pfb_zta_status\">{$pfb_zta_status}</span>"));
 }
 $section->addInput(new Form_Select(
 	'pfb_zta_exempt',
-	gettext('Exempt destinations'),
+	pfb_text('dnsbl.zta_exempt.label'),
 	$pconfig['pfb_zta_exempt'],
 	$options_zta_exempt
-))->setAttribute('aria-label', gettext('Exempt destinations'))
-  ->setHelp(gettext('For every client: connections to the addresses in this Host or Network alias never count as denied. Default: <strong>None</strong>.'));
+))->setAttribute('aria-label', pfb_text('dnsbl.zta_exempt.label'))
+  ->setHelp(pfb_text_html('dnsbl.zta_exempt.help'));
 $form->add($section);
 
-$noaaaa_text = 'List of no-AAAA domains to block the (IPv6) AAAA DNS Resolution.<br /><br />
-		Enter a single domain per line.<br />
-		Prefix a domain with "." to apply the no-AAAA entry to all its subdomains, for example <code>.example.com</code>.<br /><br />
-		AAAA queries for domains in <strong>no-AAAA List</strong> get an empty answer (no IPv6 address). Other query types remain subject to DNSBL; use a <strong>Custom Source</strong> set to <strong>Permit</strong> to allow a domain.';
+$noaaaa_text = pfb_text_html('dnsbl.noaaaa_list.help') . '<br /><br />'
+		. pfb_text_html('dnsbl.noaaaa_list.help.one_per_line') . '<br />'
+		. pfb_text_html('dnsbl.noaaaa_list.help.subdomains') . '<br /><br />'
+		. pfb_text_html('dnsbl.noaaaa_list.help.answer');
 
-$section = new Form_Section('no-AAAA List', 'Python_noaaaa_list', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dnsbl.noaaaa_list.label'), 'Python_noaaaa_list', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_Textarea(
 	'pfb_noaaaa_list',
-	'no-AAAA List',
+	pfb_text('dnsbl.noaaaa_list.label'),
 	$pconfig['pfb_noaaaa_list']
 ))->removeClass('form-control')
   ->addClass('row-fluid col-sm-12')
@@ -3087,44 +3074,51 @@ $section->addInput(new Form_Textarea(
 
 $form->add($section);
 
-$section = new Form_Section('TOP1M Whitelist', 'TOP1M_Whitelist', COLLAPSIBLE|SEC_CLOSED);
-$top1m_text = '<p><span class="text-danger"><strong>Warning:</strong></span> Popular-domain lists can include advertising or malicious domains.</p>'
-		. '<p>TOP1M lists the most popular domain names. Only DNSBL groups with <strong>TOP1M Whitelist</strong> ticked allow them. To use this feature:</p>'
+$section = new Form_Section(pfb_text('group.top1m.label'), 'TOP1M_Whitelist', COLLAPSIBLE|SEC_CLOSED);
+$top1m_text = '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('dnsbl.top1m.help.warning') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.top1m.help') . '</p>'
 		. '<ul>'
-		. '<li>Select <strong>Enable</strong> on <strong>TOP1M</strong>.</li>'
-		. '<li>Choose the provider under <strong>Type</strong>.</li>'
-		. '<li>Choose the number of allowed domains under <strong>Domain count</strong>.</li>'
-		. '<li>Limit eligible suffixes under <strong>TLD Inclusion</strong>.</li>'
+		. '<li>' . pfb_text_html('dnsbl.top1m.help.enable') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.top1m.help.type') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.top1m.help.count') . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.top1m.help.inclusion') . '</li>'
 		. '</ul>'
-		. '<p>Providers:</p>'
+		. '<p>' . pfb_text_html('dnsbl.top1m.help.providers') . '</p>'
 		. '<ul>'
-		. '<li><a target="_blank" rel="noopener noreferrer" href="https://tranco-list.eu/">Tranco TOP1M</a></li>'
-		. '<li><a target="_blank" rel="noopener noreferrer" href="https://s3-us-west-1.amazonaws.com/umbrella-static/index.html">Cisco Umbrella TOP1M</a></li>'
-		. '<li><a target="_blank" rel="noopener noreferrer" href="https://openpagerank.keywordseverywhere.com/top-10-million-domains">OpenPageRank TOP1M</a></li>'
-		. '<li><a target="_blank" rel="noopener noreferrer" href="https://majestic.com/reports/majestic-million">Majestic Million TOP1M</a> -- distributed under the <strong>Creative Commons Attribution (CC BY) 3.0</strong> License by: <a target="_blank" rel="noopener noreferrer" href="https://majestic.com">Majestic</a>, attribution required.</li>'
-		. '<li><a target="_blank" rel="noopener noreferrer" href="https://radar.cloudflare.com/domains">Cloudflare Radar</a> -- distributed under the <strong>Creative Commons Attribution-NonCommercial (CC BY-NC) 4.0</strong> License by: <a target="_blank" rel="noopener noreferrer" href="https://www.cloudflare.com">Cloudflare</a>, non-commercial use, attribution required. Requires a free <a target="_blank" rel="noopener noreferrer" href="https://developers.cloudflare.com/fundamentals/api/get-started/create-token/">Cloudflare API Token</a> entered below.</li>'
+		. '<li><a target="_blank" rel="noopener noreferrer" href="https://tranco-list.eu/">' . pfb_text_html('dnsbl.top1m_source.tranco') . '</a></li>'
+		. '<li><a target="_blank" rel="noopener noreferrer" href="https://s3-us-west-1.amazonaws.com/umbrella-static/index.html">' . pfb_text_html('dnsbl.top1m_source.cisco') . '</a></li>'
+		. '<li><a target="_blank" rel="noopener noreferrer" href="https://openpagerank.keywordseverywhere.com/top-10-million-domains">' . pfb_text_html('dnsbl.top1m_source.openpagerank') . '</a></li>'
+		. '<li>' . pfb_text_html('dnsbl.top1m.help.majestic', [], [
+			'provider' => '<a target="_blank" rel="noopener noreferrer" href="https://majestic.com/reports/majestic-million">' . pfb_text_html('dnsbl.top1m_source.majestic') . '</a>',
+			'owner' => '<a target="_blank" rel="noopener noreferrer" href="https://majestic.com">Majestic</a>'
+		]) . '</li>'
+		. '<li>' . pfb_text_html('dnsbl.top1m.help.cloudflare', [], [
+			'provider' => '<a target="_blank" rel="noopener noreferrer" href="https://radar.cloudflare.com/domains">' . pfb_text_html('dnsbl.top1m_source.cloudflare') . '</a>',
+			'owner' => '<a target="_blank" rel="noopener noreferrer" href="https://www.cloudflare.com">Cloudflare</a>',
+			'token' => '<a target="_blank" rel="noopener noreferrer" href="https://developers.cloudflare.com/fundamentals/api/get-started/create-token/">' . pfb_text_html('dnsbl.top1m.help.cloudflare.token') . '</a>'
+		]) . '</li>'
 		. '</ul>'
 		. '<div class="infoblock">'
-		. '<p><strong>Group scope:</strong> TOP1M is checked only for groups with <strong>TOP1M Whitelist</strong> ticked. Clear the box on groups that carry advertising feeds, such as yoyo or Adaway. Other groups and Category feeds still block TOP1M domains.</p>'
-		. '<p>To block a TOP1M domain, add it to a <strong>Custom Source</strong> of a group and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. A <strong>Custom Source</strong> set to <strong>Permit</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group of an earlier policy. It does not count for a client if its group applies neither to every client nor by one of the client\'s policies.</p>'
-		. '<p>For a name in the TOP1M list, a ticked group no longer blocks the name or its <code>www.</code> form as a domain entry; deeper subdomains stay blocked. Regex rules are not filtered, so a regex from a ticked group can still block a listed name.</p>'
-		. '<p>When enabled, the list is checked for updates daily at the <strong>Default Schedule</strong> time. After an upgrade, run a DNSBL update to apply saved group settings.</p>'
+		. '<p>' . pfb_text_html('dnsbl.top1m.help.scope') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.top1m.help.block') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.top1m.help.names') . '</p>'
+		. '<p>' . pfb_text_html('dnsbl.top1m.help.updates') . '</p>'
 		. '</div>';
 
 $section->addInput(new Form_Checkbox(
 	'top1m_enable',
-	gettext('TOP1M'),
-	'Enable',
+	pfb_text('dnsbl.top1m.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['top1m_enable']) === PfbToggle::On,
 	'on'
 ))->setHelp($top1m_text);
 
 $section->addInput(new Form_Select(
 	'top1m_source',
-	gettext('Type'),
+	pfb_text('dnsbl.top1m_source.label'),
 	$pconfig['top1m_source'],
 	$options_top1m_source
-))->setHelp('Default: <strong>Tranco TOP1M</strong>. To change the TOP1M type, select the type and Save, then run an Update -- this marks the source for reprocessing.');
+))->setHelp(pfb_text_html('dnsbl.top1m_source.help', ['source' => pfb_text('dnsbl.top1m_source.tranco')]));
 
 // ADR-59: masked, write-only token for a token-authenticated provider (currently only
 // Cloudflare Radar). Never populated from the stored value -- $pconfig['top1m_token'] is
@@ -3133,49 +3127,48 @@ $section->addInput(new Form_Select(
 // The JS toggle below (enable_top1m_token) shows it only for a provider whose 'auth' needs it.
 $section->addInput(new Form_Input(
 	'top1m_token',
-	gettext('API Token'),
+	pfb_text('dnsbl.top1m_token.label'),
 	'password',
 	$pconfig['top1m_token'] ?? '',
-	['placeholder' => 'Enter your Cloudflare Radar API Token -- leave blank to keep the current token']
-))->setHelp('Required for <strong>Cloudflare Radar</strong>. Leave blank on Save to keep the existing token. '
-		. 'Applies when the selected Type requires an API token.'
-		. '<div class="infoblock">The stored token is never displayed here.</div>')
+	['placeholder' => pfb_text('dnsbl.top1m_token.placeholder')]
+))->setHelp(pfb_text_html('dnsbl.top1m_token.help')
+		. '<div class="infoblock">' . pfb_text_html('dnsbl.top1m_token.help.stored') . '</div>')
   ->setAttribute('autocomplete', 'off');
 
 $section->addInput(new Form_Select(
 	'top1m_count',
-	gettext('Domain count'),
+	pfb_text('dnsbl.top1m_count.label'),
 	$pconfig['top1m_count'],
 	$options_top1m_count
-))->sethelp('<strong>Default: Top 1k</strong><br />Select the <strong>number</strong> of TOP1M \'Top Domain global ranking\' to whitelist.');
+))->sethelp(pfb_text_html('dnsbl.default', ['value' => $options_top1m_count['1000']]) . '<br />' . pfb_text_html('dnsbl.top1m_count.help'));
 
 $section->addInput(new Form_Select(
 	'top1m_inclusion',
-	gettext('TLD Inclusion'),
+	pfb_text('dnsbl.top1m_inclusion.label'),
 	$pconfig['top1m_inclusion'],
 	$options_top1m_inclusion,
 	TRUE
-))->setHelp('Select the TLDs for Whitelist. (Only showing the Top 150 TLDs)<br />'
-		. '<strong>Default: COM, NET, ORG, CA, CO, IO</strong><br /><br />'
-		. 'Detailed listing : <a target=_blank rel="noopener noreferrer" href="http://www.iana.org/domains/root/db">Root Zone Top-Level Domains.</a>'
+))->setHelp(pfb_text_html('dnsbl.top1m_inclusion.help') . '<br />'
+		. pfb_text_html('dnsbl.default', ['value' => 'COM, NET, ORG, CA, CO, IO']) . '<br /><br />'
+		. pfb_text_html('dnsbl.top1m_inclusion.help.root_zone', [], ['link' => '<a target=_blank rel="noopener noreferrer" href="http://www.iana.org/domains/root/db">' . pfb_text_html('dnsbl.root_zone.link') . '</a>'])
 )->setAttribute('size', '20')
  ->setWidth(3);
 
 $form->add($section);
 
-$section = new Form_Section('TLD Exclusion List', 'TLD_Exclusion', COLLAPSIBLE|SEC_CLOSED);
-$tld_exclusion_text = 'Domains or suffixes to exclude from <strong>Wildcard Blocking</strong>; they are blocked only as listed.
-			<div class="infoblock">
-				Enter one <strong>domain name or TLD</strong> per line.<br />
-				No Regex Entries and no leading/trailing \'dot\' allowed!<br />
-				You may use "<strong>#</strong>" after any domain or TLD to add comments.<br />
-				For example: <code>example.com # Exclude example.com</code><br />
-				For example: <code>co.uk # Exclude CO.UK</code><br />
-			</div>';
+$section = new Form_Section(pfb_text('dnsbl.tld_exclusions.label'), 'TLD_Exclusion', COLLAPSIBLE|SEC_CLOSED);
+$tld_exclusion_text = pfb_text_html('dnsbl.tld_exclusions.help')
+		. '<div class="infoblock">'
+		. pfb_text_html('dnsbl.tld_exclusions.help.one_per_line') . '<br />'
+		. pfb_text_html('dnsbl.tld_exclusions.help.no_regex') . '<br />'
+		. pfb_text_html('dnsbl.tld_exclusions.help.comments') . '<br />'
+		. pfb_text_html('dnsbl.tld_exclusions.help.example.domain') . '<br />'
+		. pfb_text_html('dnsbl.tld_exclusions.help.example.tld') . '<br />'
+		. '</div>';
 
 $section->addInput(new Form_Textarea(
 	'tld_wildcard_exclusion',
-	'TLD Exclusion List',
+	pfb_text('dnsbl.tld_exclusions.label'),
 	$pconfig['tld_wildcard_exclusion']
 ))->removeClass('form-control')
   ->addClass('row-fluid col-sm-12')
@@ -3187,104 +3180,102 @@ $section->addInput(new Form_Textarea(
 
 $form->add($section);
 
-$section = new Form_Section('DNSBL IPs', 'dnsbl_ips', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dnsbl.ips.section'), 'dnsbl_ips', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_StaticText(
 	NULL,
-	'When literal IP addresses are found in any Domain based Feed, those IPs are added to the <code>pfB_DNSBLIP_v4</code> / <code>pfB_DNSBLIP_v6</code> IP alias tables and<br />'
-	. ' a firewall rule will be added to block those IPs.<br /><br />'
-	. 'IPv6 entries appear only when a Feed lists literal IPv6 addresses (uncommon); an empty <code>pfB_DNSBLIP_v6</code> does not mean the blocked Domains have no IPv6 &#8212; the Domain itself is sinkholed at the DNS layer for both A and AAAA queries.<br /><br />'
-	. '<strong>Note:</strong> To utilize this feature, select the appropriate <strong>List Action</strong> and define the Inbound/Outbound Interfaces in the <strong>IP</strong> tab.'
-	. '<br /><br />The <strong>CIDR Limit</strong> on the <strong>IP</strong> tab, when set and <strong>Private and Reserved Address Filter</strong> is on, reduces a Feed IP range broader than the limit (for example 1.2.3.0/1) to a single address.'
-	. '<br /><br />In a High Availability pair where pfSense synchronizes Firewall rules and the <strong>Sync</strong> tab\'s <strong>Lists and global settings only (legacy)</strong> scope is selected, configure DNSBL IP identically on both nodes (see the <strong>Sync</strong> tab).'
+	pfb_text_html('dnsbl.ips.help') . '<br /><br />'
+	. pfb_text_html('dnsbl.ips.help.ipv6') . '<br /><br />'
+	. pfb_text_html('dnsbl.ips.help.interfaces') . '<br /><br />'
+	. pfb_text_html('dnsbl.ips.help.cidr_limit') . '<br /><br />'
+	. pfb_text_html('dnsbl.ips.help.high_availability')
 ));
 
-$list_action_text = 'Default: <strong>Disabled</strong>
-			<div class="infoblock">
-				Select the <strong>Action</strong> for firewall rules when any DNSBL feed contains IP addresses.
-				<dl>
-				<dt><strong>Disabled</strong></dt><dd>This list is not used.</dd>
-				<dt>Automatic rules</dt><dd><strong>Deny Both</strong> blocks traffic in both directions when the source or destination address is listed. <strong>Deny Inbound</strong> and <strong>Deny Outbound</strong> block traffic in one direction, unless it belongs to a session started in the other direction. These are high-priority block or reject rules on the selected interfaces.</dd>
-				<dt>Aliases only</dt><dd><strong>Alias Deny</strong> adds the addresses to an <a href="/firewall_aliases.php">alias</a>, which can use De-Duplication and Reputation. <strong>Alias Native</strong> keeps them in their native format; De-Duplication and Reputation are bypassed. No firewall rule is created.</dd>
-				</dl>
-			</div>';
+$list_action_text = pfb_text_html('common.default', ['value' => pfb_text('common.disabled')])
+		. '<div class="infoblock">'
+		. pfb_text_html('dnsbl.ips.action.help')
+		. '<dl>'
+		. '<dt><strong>' . pfb_text_html('common.disabled') . '</strong></dt><dd>' . pfb_text_html('rules.action.help.disabled') . '</dd>'
+		. '<dt>' . pfb_text_html('rules.action.help.automatic.label') . '</dt><dd>' . pfb_text_html('dnsbl.ips.action.help.deny') . '</dd>'
+		. '<dt>' . pfb_text_html('rules.action.help.alias.label') . '</dt><dd>' . pfb_text_html('dnsbl.ips.action.help.alias', [], [
+			'link' => '<a href="/firewall_aliases.php">' . pfb_text_html('group.action.help.alias.link') . '</a>'
+		]) . '</dd>'
+		. '</dl>'
+		. '</div>';
 
 $section->addInput(new Form_Select(
 	'action',
-	gettext('List Action'),
+	pfb_text('rules.action.label'),
 	$pconfig['action'],
 	$options_action
 ))->setHelp($list_action_text);
 
 $section->addInput(new Form_Select(
 	'aliaslog',
-	gettext('Enable Logging'),
+	pfb_text('rules.logging.label'),
 	$pconfig['aliaslog'],
 	$options_aliaslog
-))->sethelp('Default: <strong>Enable</strong><br />Select - Logging to Status: System Logs: FIREWALL ( Log )<br />'
-		. 'This can be overridden by the <strong>Force Global IP Logging</strong> option on the <strong>IP</strong> tab. '
-		. 'Applies when <strong>List Action</strong> is not <strong>Disabled</strong>.'
+))->sethelp(pfb_text_html('common.default', ['value' => pfb_text('common.enable')]) . '<br />'
+		. pfb_text_html('group.logging.help') . '<br />'
+		. pfb_text_html('dnsbl.ips.logging.help')
 );
 $form->add($section);
 
 // Print Advanced Firewall Rule Settings (Inbound and Outbound) section
-foreach (array( 'In' => 'Source', 'Out' => 'Destination') as $adv_mode => $adv_type) {
-	$advmode = strtolower($adv_mode);
+foreach (array('in', 'out') as $advmode) {
+	$inbound = $advmode === 'in';
 
-	$section = new Form_Section("DNSBL IPs - Advanced {$adv_mode}bound Firewall Rule Settings", "adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
+	$section = new Form_Section(pfb_text('dnsbl.ips.advanced.section', ['title' => $inbound ? pfb_text('rules.advanced.in.title') : pfb_text('rules.advanced.out.title')]),
+		"adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
 	$section->addInput(new Form_StaticText(
 		null,
-		"<strong>Note:</strong>&nbsp; In general, Auto-Rules are created as follows:<br />
-			<dl class=\"dl-horizontal\">
-				<dt>{$adv_mode}bound</dt><dd>'any' port, 'any' protocol, 'any' destination and 'any' gateway</dd>
-			</dl>
-			Configuring the <strong>Advanced {$adv_mode}bound Firewall Rule Settings</strong> will allow for more customization of the {$adv_mode}bound Auto-Rules.")
+		pfb_text_html('dnsbl.ips.advanced.help') . '<br />'
+			. '<dl class="dl-horizontal">'
+			. '<dt>' . ($inbound ? pfb_text_html('rules.advanced.in.name') : pfb_text_html('rules.advanced.out.name')) . '</dt><dd>' . pfb_text_html('rules.advanced.help.any') . '</dd>'
+			. '</dl>'
+			. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.customize') : pfb_text_html('dnsbl.ips.advanced.out.customize')))
 		)->addClass('dnsbl_ip');
 
 	$section->addInput(new Form_Checkbox(
 		'autoaddrnot_' . $advmode,
-		"Invert {$adv_type}",
+		$inbound ? pfb_text('rules.advanced.in.invert.label') : pfb_text('rules.advanced.out.invert.label'),
 		NULL,
 		pfb_cfg_toggle_read($pconfig['autoaddrnot_' . $advmode] ?? NULL) === PfbToggle::On,
 		'on'
-	))->setHelp("Option to invert the sense of the match. ie - Not (!) {$adv_type} Address(es)")
+	))->setHelp($inbound ? pfb_text_html('rules.advanced.in.invert.help') : pfb_text_html('rules.advanced.out.invert.help'))
 	  ->addClass('dnsbl_ip');
 
-	$group = new Form_Group("Custom DST Port");
+	$group = new Form_Group(pfb_text('rules.advanced.port.group'));
 	$group->add(new Form_Checkbox(
 		'autoports_' . $advmode,
-		'Custom DST Port',
+		pfb_text('rules.advanced.port.group'),
 		NULL,
 		pfb_cfg_toggle_read($pconfig['autoports_' . $advmode] ?? NULL) === PfbToggle::On,
 		'on'
-	))->setHelp('Enable')
+	))->setHelp(pfb_text_html('common.enable'))
 	  ->setWidth(2)
 	  ->addClass('dnsbl_ip');
 
 	$group->add(new Form_Input(
 		'aliasports_' . $advmode,
-		'Custom Port',
+		pfb_text('rules.advanced.port.label'),
 		'text',
 		$pconfig["aliasports_{$advmode}"]
-	))->setHelp("<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/firewall_aliases.php?tab=port\">Click Here to add/edit Aliases</a><br />
-		Do not manually enter port numbers.<br />Do not use <code>pfB_</code> in the Port Alias name."
+	))->setHelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=port">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a>' . '<br />'
+		. pfb_text_html('dnsbl.ips.advanced.port.help') . '<br />'
+		. pfb_text_html('dnsbl.ips.advanced.port.help.name')
 	)->setWidth(8)
 	 ->addClass('dnsbl_ip');
 	$section->add($group);
 
-	if ($adv_type == 'Source') {
-		$custom_location = 'Destination';
-	} else {
-		$custom_location = 'Source';
-	}
-
-	$group = new Form_Group("Custom {$custom_location}");
+	$custom_address = $inbound ? pfb_text('rules.advanced.in.address.label') : pfb_text('rules.advanced.out.address.label');
+	$group = new Form_Group($custom_address);
 	$group->add(new Form_Checkbox(
 		'autoaddr_' . $advmode,
-		"Custom {$custom_location}",
+		$custom_address,
 		NULL,
 		pfb_cfg_toggle_read($pconfig["autoaddr_{$advmode}"] ?? NULL) === PfbToggle::On,
 		'on'
-	))->setHelp('Enable')->setWidth(1)
+	))->setHelp(pfb_text_html('common.enable'))->setWidth(1)
 	  ->addClass('dnsbl_ip');
 
 	$group->add(new Form_Checkbox(
@@ -3293,39 +3284,42 @@ foreach (array( 'In' => 'Source', 'Out' => 'Destination') as $adv_mode => $adv_t
 		NULL,
 		pfb_cfg_toggle_read($pconfig["autonot_{$advmode}"] ?? NULL) === PfbToggle::On,
 		'on'
-	))->setHelp('Invert')->setWidth(1)
+	))->setHelp(pfb_text_html('rules.advanced.invert'))->setWidth(1)
 	  ->addClass('dnsbl_ip');
 
 	$group->add(new Form_Input(
 		'aliasaddr_' . $advmode,
-		"Custom {$custom_location}",
+		$custom_address,
 		'text',
 		$pconfig['aliasaddr_' . $advmode]
-	))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">Click Here to add/edit Aliases</a><br />'
-		. 'Do not manually enter Addresses(es).<br />Do not use <code>pfB_</code> in the address-type (Host/Network/URL/URL Table) Alias name.<br />'
-		. "Select 'invert' to invert the sense of the match. ie - Not (!) {$custom_location} Address(es)"
+	))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('dnsbl.ips.advanced.aliases') . '</a>' . '<br />'
+		. pfb_text_html('dnsbl.ips.advanced.address.help') . '<br />'
+		. pfb_text_html('dnsbl.ips.advanced.address.help.name') . '<br />'
+		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.address.help.invert') : pfb_text_html('dnsbl.ips.advanced.out.address.help.invert'))
 	)->setWidth(8)
 	 ->addClass('dnsbl_ip');
 	$section->add($group);
 
-	$group = new Form_Group('Custom Protocol');
+	$group = new Form_Group(pfb_text('rules.advanced.protocol.label'));
 	$group->add(new Form_Select(
 		'autoproto_' . $advmode,
 		NULL,
 		$pconfig['autoproto_' . $advmode],
 		$options_autoproto_in
-	))->setHelp("<strong>Default: any</strong><br />Choose <strong>Custom Protocol</strong> for the {$adv_mode}bound Firewall Rule(s).<br />
-		<span class=\"text-danger\"><strong>Warning:</strong></span>&nbsp;Do not use 'Any' with the <strong>Advanced {$adv_mode}bound Firewall Rule Settings</strong> as it will bypass these settings!")
+	))->setHelp(pfb_text_html('dnsbl.default', ['value' => 'any']) . '<br />'
+		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.protocol.help') : pfb_text_html('dnsbl.ips.advanced.out.protocol.help')) . '<br />'
+		. '<span class="text-danger">' . pfb_text_html('common.warning') . '</span>&nbsp;'
+		. ($inbound ? pfb_text_html('dnsbl.ips.advanced.in.protocol.help.warning') : pfb_text_html('dnsbl.ips.advanced.out.protocol.help.warning')))
 	  ->addClass('dnsbl_ip');
 	$section->add($group);
 
-	$group = new Form_Group('Custom Gateway');
+	$group = new Form_Group(pfb_text('rules.advanced.gateway.label'));
 	$group->add(pfb_name_select(
 		'agateway_' . $advmode,
 		NULL,
 		$pconfig['agateway_' . $advmode],
 		$options_agateway_in
-	))->setHelp("Choose <strong>Custom Gateway</strong> or keep 'default' setting.")
+	))->setHelp(pfb_text_html('dnsbl.ips.advanced.gateway.help'))
 	  ->addClass('dnsbl_ip');
 
 	$section->add($group);
@@ -3333,7 +3327,7 @@ foreach (array( 'In' => 'Source', 'Out' => 'Destination') as $adv_mode => $adv_t
 }
 
 print ($form);
-print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong>. Set <strong>Run Scope</strong> to <strong>DNSBL</strong> or <strong>Both</strong>, then use <strong>Run Now</strong>.</p>');
+print_callout('<p>' . pfb_text_html('safesearch.changes_applied') . '</p>');
 
 ?>
 <?=$pfb_dnsbl_editor['asset']?>
@@ -3493,8 +3487,10 @@ events.push(function(){
 		if (!$title.length) {
 			return;
 		}
-		var $btn = $('<button type="button" id="pfb_expand_all" class="btn btn-xs btn-default pull-right">Expand all</button>');
+		var $btn = $('<button type="button" id="pfb_expand_all" class="btn btn-xs btn-default pull-right"></button>');
 		$title.append($btn);
+		const expand = <?=json_encode(pfb_text('dnsbl.expand_all'), JSON_HEX_TAG | JSON_HEX_AMP)?>;
+		const collapse = <?=json_encode(pfb_text('dnsbl.collapse_all'), JSON_HEX_TAG | JSON_HEX_AMP)?>;
 		function collapses() {
 			return $('form .panel-body.collapse');
 		}
@@ -3502,7 +3498,7 @@ events.push(function(){
 			return collapses().filter(':not(.in)').length > 0;
 		}
 		function syncLabel() {
-			$btn.text(anyClosed() ? 'Expand all' : 'Collapse all');
+			$btn.text(anyClosed() ? expand : collapse);
 		}
 		$btn.on('click', function(e) {
 			e.preventDefault();

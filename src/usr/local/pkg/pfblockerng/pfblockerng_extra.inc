@@ -482,31 +482,6 @@ function pfb_text_html(string $key, array $values = [], array $html = []): strin
 	return pfb_text_fill($text, array_map('htmlspecialchars', $values) + $html);
 }
 
-/** Pointer from a toggle to the list section(s) it owns, which the page's script shows with the toggle on. */
-function pfb_list_section_help_note(array $sectionTitles): string
-{
-	$names = [];
-	foreach ($sectionTitles as $title) {
-		$title = (string) $title;
-		if ($title === '') {
-			continue;
-		}
-		$names[] = '<strong>' . htmlspecialchars($title, ENT_QUOTES) . '</strong>';
-	}
-	if ($names === []) {
-		return '';
-	}
-	if (count($names) === 1) {
-		$list = $names[0] . ' section';
-		$verb = 'appears';
-	} else {
-		$last = array_pop($names);
-		$list = implode(', ', $names) . ' and ' . $last . ' sections';
-		$verb = 'appear';
-	}
-	return "Entries are managed in the {$list} below, which {$verb} when this is enabled.";
-}
-
 /**
  * Theme file head.inc will actually load. User value first (customsettings),
  * then pfSense.css. Missing files do not count: head.inc falls back to the

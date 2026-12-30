@@ -5859,34 +5859,37 @@ function pfb_zta_status(string $mode, ?array $status, array $policies = []): str
 	}
 	$safe = pfb_core_safe_mode();
 	if ($used === 'enforce' && ($safe['suspended'] ?? 0) > 0) {
-		return sprintf(gettext('Suspended since %s, and blocks nothing: the pfBlockerNG Core service keeps stopping. Reset safe mode in <strong>General</strong> to start again.'),
-		    date('Y-m-d H:i:s', $safe['suspended']));
+		return pfb_text_html('zta.status.suspended', ['time' => date('Y-m-d H:i:s', $safe['suspended'])]);
 	}
 	$modes = pfb_zta_modes();
 	$says = [match ($state) {
-		'on' => ['off' => gettext('Active for no client at the moment.'), 'tag' => gettext('Active: tags new connections.'), 'monitor' => gettext('Active: logs the connections that count as denied.'),
-			'enforce' => gettext('Active: rejects and logs the connections that count as denied.')][$used],
-		'pending' => gettext('The rules are being set up.'),
-		'refused' => sprintf(gettext('The firewall refuses the rules: %s'), htmlspecialchars((string) ($zta['error'] ?? ''), ENT_QUOTES)),
-		'off' => gettext('Not active. It needs <strong>pfB-DNS</strong> to be enabled and a protected interface that exists.'),
-		default => gettext('The pfBlockerNG Core service does not answer.') . ($used !== 'enforce' ? ''
-		    : ' ' . gettext('Enforce blocks nothing while the service is stopped, and keeps blocking while it restarts after a crash.')),
+		'on' => match ($used) {
+			'off' => pfb_text_html('zta.status.none'),
+			'tag' => pfb_text_html('zta.status.tag'),
+			'monitor' => pfb_text_html('zta.status.monitor'),
+			'enforce' => pfb_text_html('zta.status.enforce'),
+		},
+		'pending' => pfb_text_html('zta.status.pending'),
+		'refused' => pfb_text_html('zta.status.refused', ['reason' => (string) ($zta['error'] ?? '')]),
+		'off' => pfb_text_html('zta.status.off'),
+		default => pfb_text_html('zta.status.no_answer') . ($used !== 'enforce' ? ''
+		    : ' ' . pfb_text_html('zta.status.no_answer.enforce')),
 	}];
 	if ($state === 'on' && $safe !== NULL && in_array($used, ['monitor', 'enforce'], TRUE)) {
-		$says[] = gettext('While safe mode is on, it logs nothing.');
+		$says[] = pfb_text_html('zta.status.safe_mode');
 	}
 	$rank = array_flip(array_keys($modes));
 	$general = $rank[$mode] ?? 0;
 	if ($state === 'on' && $rank[$used] > $rank[$stored]) {
-		$says[] = gettext('The stored settings no longer set this mode. It ends with the next Update.');
+		$says[] = pfb_text_html('zta.status.ends');
 	} elseif ($state === 'on' && $rank[$used] > $general) {
-		$says[] = gettext('Only clients of a Group Policy have this mode.');
+		$says[] = pfb_text_html('zta.status.policy');
 	}
 	if ($state === 'off' || $state === 'on' && $rank[$stored] > $rank[$used]) {
 		if ($rank[$stored] > $general) {
-			$says[] = sprintf(gettext('A Group Policy sets %s, which no client has at the moment. A change of a Group Policy applies with the next Update.'), $modes[$stored]);
+			$says[] = pfb_text_html('zta.status.policy_waits', ['mode' => $modes[$stored]]);
 		} elseif (array_intersect(['DNSBL', 'DNS General'], pfb_pending_changes_pages()) !== []) {
-			$says[] = gettext('The saved <strong>Mode</strong> applies with the next Update.');
+			$says[] = pfb_text_html('zta.status.waits');
 		}
 	}
 	return implode(' ', $says);
@@ -5904,12 +5907,12 @@ function pfb_validate_zta_baseline_post(array $post, array $valid_aliases): arra
 	$errors = [];
 	$mode = $post['pfb_zta_mode'] ?? '';
 	if (!is_string($mode) || !isset(pfb_zta_modes()[$mode])) {
-		$errors[] = gettext('Zero Trust: select a Mode from the list.');
+		$errors[] = pfb_text('zta.error.mode');
 	} elseif ($mode !== 'off' && pfb_dns_proxy_tokens((string) PfbConfig::read('dns/pfb_zta_interfaces')) === []) {
-		$errors[] = gettext('Zero Trust: select Protected interfaces in DNS > General first, or set the Mode to Disabled.');
+		$errors[] = pfb_text('zta.error.interfaces');
 	}
 	if (!in_array($post['pfb_zta_exempt'] ?? '', $valid_aliases, TRUE)) {
-		$errors[] = gettext('Zero Trust: select an alias from the list.');
+		$errors[] = pfb_text('zta.error.exempt');
 	}
 	return $errors;
 }
