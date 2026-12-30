@@ -245,19 +245,27 @@ PHP;
 	}
 
 	/** Issue #6395: the tooltip of the DNSBL counter is text. The reason why the count is unknown stays on the count itself. */
-	public function testAnUnknownDnsblCountLeavesNoMarkupInTheTooltipOfItsCell(): void
+	#[DataProvider('unknownDnsblCounts')]
+	public function testAnUnknownDnsblCountLeavesNoMarkupInTheTooltipOfItsCell(array $coreGivesNoDnsblStatistics, string $reason): void
 	{
-		$coreGivesNoDnsblStatistics = ['GetResolverStats' => self::resolverStats()];
-
 		$page = $this->runWidget([], [], $coreGivesNoDnsblStatistics)['stdout'];
 		$this->assertSame(1, preg_match('/<td [^>]*class="pfb_title_DNSBL" title="([^"]*)">(.*)$/m', $page, $cell), $page);
 		$this->assertStringStartsWith("DNSBL blocks: Unknown\n", $cell[1] . "\n");
-		$this->assertStringContainsString('<span title="The pfBlockerNG service did not give the DNSBL statistics', $cell[2]);
+		$this->assertStringContainsString('<span title="' . $reason, $cell[2]);
 		$this->assertStringContainsString('<span class="pfb_DNSBL"><span title=', $cell[2], 'the reason is the tooltip of the count');
 
 		$refresh = $this->runWidget(['getNewWidget' => '1'], [], $coreGivesNoDnsblStatistics)['stdout'];
 		$this->assertMatchesRegularExpression('/^DNSBL\|\|DNSBL blocks: Unknown_BR_.*\|\|title$/m', $refresh);
 		$this->assertMatchesRegularExpression('/^DNSBL\|\|<span title="[^"]+">Unknown<\/span>\|\|-$/m', $refresh);
+	}
+
+	/** @return array<string, array{array<string, mixed>, string}> what Core answers, and how the reason starts */
+	public static function unknownDnsblCounts(): array
+	{
+		return [
+			'Core gives no DNSBL statistics' => [['GetResolverStats' => self::resolverStats()], 'The pfBlockerNG service did not give the DNSBL statistics'],
+			'the statistics database is missing' => [['GetResolverStats' => self::resolverStats(), 'GetDNSBLStats' => ['groups' => []]], '*** The DNSBL statistics database is missing'],
+		];
 	}
 
 	/** Issue #6435: the dashboard asks for a refresh every few seconds, and each one names only its own parameter. */
@@ -287,7 +295,11 @@ PHP;
 			$this->assertContains($id, $labels[1]);
 			$this->assertMatchesRegularExpression('/<(?:input|select)\b[^>]*\bname="' . $id . '"[^>]*\bid="' . $id . '"/', $page);
 		}
-		$this->assertMatchesRegularExpression('/<button type="button"[^>]*\bid="pfblockerngclearicon"[^>]*\btitle="Clear Packets"[^>]*\baria-label="Clear Packets"/', $page);
+		// pfSense asks before a click on an element with the trash can, and names the title of that element in its question
+		$this->assertMatchesRegularExpression('/<button type="button" class="fa-regular fa-trash-can[^"]*"[^>]*\bid="pfblockerngclearicon"[^>]*\btitle="Clear Packets"[^>]*\baria-label="Clear Packets"/', $page);
+		$this->assertStringNotContainsString('<i class="fa-regular fa-trash-can"', $page);
+		$this->assertMatchesRegularExpression('/<label id="pfb_sortdir_label"[^>]*>Select sort direction</', $page);
+		$this->assertStringContainsString('role="radiogroup" aria-labelledby="pfb_sortdir_label"', $page);
 	}
 
 	/** The address a clear button of the widget sends the browser to, with $answer as Core's answer to the clear. */

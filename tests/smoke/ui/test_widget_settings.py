@@ -12,7 +12,7 @@ from .render_oracle import PhpErrorLogGuard
 from .webui import looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Dialog, Page
 
     from .webui import WebUI
 
@@ -78,6 +78,36 @@ def test_widget_settings_browser_has_no_obsolete_control(browser_page: Page, web
         assert form.locator(f'[name="pfb_{key}"]').count() >= 1, f"widget lost its {key} control"
     assert form.locator('[name="pfb_dnsblquery"]').count() == 0, "obsolete query-frequency control remains"
     assert form.get_by_text("Enter DNSBL Resolver Query frequency", exact=False).count() == 0
+
+
+@pytest.mark.ui_browser
+def test_widget_clear_icon_gets_the_question_of_pfsense_by_mouse_and_keyboard(browser_page: Page, webui: WebUI) -> None:
+    """Issue #6434: pfSense asks before a click on a trash can and names its title; the button gets that by both ways.
+
+    Given: the widget with the scripts of a pfSense page, which the dashboard loads around it
+    When:  the icon that clears the packet counters is clicked, then pressed with Enter, and each question declined
+    Then:  both questions name "clear packets"
+    """
+    scripts = re.findall(
+        r'<script[^>]*\bsrc="([^"]*(?:jquery-[0-9][^"/]*|/pfSense)\.js[^"]*)"', webui.get("/index.php").text
+    )
+    assert any("jquery" in src for src in scripts) and any("pfSense.js" in src for src in scripts), (
+        f"scripts: {scripts}"
+    )
+    browser_page.goto(webui.url(WIDGET_PAGE), wait_until="domcontentloaded", timeout=30000)
+    for src in scripts:
+        browser_page.add_script_tag(url=webui.url(src))
+    asked: list[str] = []
+
+    def decline(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    browser_page.on("dialog", decline)
+    icon = browser_page.locator("#pfblockerngclearicon")
+    icon.click()
+    icon.press("Enter")
+    assert asked == ["Are you sure you wish to clear packets?"] * 2, f"the questions were {asked}"
 
 
 @pytest.mark.ui_e2e

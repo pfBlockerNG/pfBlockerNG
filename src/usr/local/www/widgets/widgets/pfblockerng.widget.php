@@ -395,8 +395,8 @@ function pfBlockerNG_get_failed() {
 			}
 
 			if ($counter == 1 && $dismissable) {
-				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<button type=\"button\" class=\"btn btn-link\" style=\"padding: 0;\" id=\"pfblockerngackicon\"
-						title=\"" . pfb_text_html('widget.failed.clear') . "\" aria-label=\"" . pfb_text_html('widget.failed.clear') . "\"><i class=\"fa-regular fa-trash-can\"></i></button></li>\n";
+				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<button type=\"button\" class=\"fa-regular fa-trash-can\" style=\"background: none; border: 0; padding: 0;\" id=\"pfblockerngackicon\"
+						title=\"" . pfb_text_html('widget.failed.clear') . "\" aria-label=\"" . pfb_text_html('widget.failed.clear') . "\"></button></li>\n";
 			} else {
 				$response .= "{$tab6}<li>{$final}</li>\n";
 			}
@@ -663,7 +663,7 @@ function pfBlockerNG_get_header($mode='') {
 		print('Match||' . implode('_BR_', array(pfb_text('widget.match.title', array('count' => $stats[0]['Match'])),
 			pfb_text('widget.total', array('count' => $counts['Match'])), $ip_cleared)) . "||title\n");
 
-		print('DNSBL||' . implode('_BR_', array(pfb_text('widget.dnsbl.title', array('count' => $stats[1]['DNSBL'])),
+		print('DNSBL||' . implode('_BR_', array(pfb_text('widget.dnsbl.title', array('count' => isset($dnsbl_unknown) ? pfb_text('widget.unknown') : $stats[1]['DNSBL'])),
 			pfb_text('widget.total', array('count' => $counts['DNSBL'])), $dnsbl_cleared)) . "||title\n");
 		print('Queries||' . pfb_text('widget.queries.title') . "_BR_{$dnsbl_cleared}||title\n");
 	}
@@ -899,7 +899,7 @@ if (isset($_GET['pfb_widget_not_cleared'])) {
 					<th id="pfB_col1" ><?=pfb_text_html('widget.column.alias')?></th>
 					<th id="pfB_col2" title="<?=pfb_text_html('widget.column.count.title')?>"><?=pfb_text_html('widget.column.count')?></th>
 					<th id="pfB_col3" title="<?=pfb_text_html('widget.column.packets.title')?>"><?=pfb_text_html('widget.column.packets')?>
-						<button type="button" class="btn btn-link" style="padding: 0;" id="pfblockerngclearicon" title="<?=pfb_text_html('widget.packets.clear')?>" aria-label="<?=pfb_text_html('widget.packets.clear')?>"><i class="fa-regular fa-trash-can"></i></button>
+						<button type="button" class="fa-regular fa-trash-can" style="background: none; border: 0; padding: 0;" id="pfblockerngclearicon" title="<?=pfb_text_html('widget.packets.clear')?>" aria-label="<?=pfb_text_html('widget.packets.clear')?>"></button>
 					</th>
 					<th id="pfB_col4" title="<?=pfb_text_html('widget.column.updated.title')?>"><?=pfb_text_html('widget.column.updated')?></th>
 					<th><?=$pfb['down']?>&nbsp;<?=$pfb['up']?></th>
@@ -985,8 +985,8 @@ if (isset($_GET['pfb_widget_not_cleared'])) {
 		</div>
 	</div>
 	<div class="form-group">
-		<label class="col-sm-8 control-label"><?=pfb_text_html('widget.sort_direction.label')?></label>
-		<div class="col-sm-4">
+		<label id="pfb_sortdir_label" class="col-sm-8 control-label"><?=pfb_text_html('widget.sort_direction.label')?></label>
+		<div class="col-sm-4" role="radiogroup" aria-labelledby="pfb_sortdir_label">
 			<label><input type="radio" name="pfb_sortdir" id="pfb_sortdir_asc" value="asc"
 				<?=($pfb['sortdir'] == "asc" ? 'checked' : '')?> /> <?=pfb_text_html('widget.sort_direction.ascending')?></label>
 			<label><input type="radio" name="pfb_sortdir" id="pfb_sortdir_des" value="des"
