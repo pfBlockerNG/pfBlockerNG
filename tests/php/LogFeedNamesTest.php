@@ -97,6 +97,7 @@ final class LogFeedNamesTest extends TestCase
 
 	public function testAFeedOfAnotherTypeWithTheSameIdNamesNoFile(): void
 	{
+		$this->assertSame([self::IPV4 . '.orig'], pfb_log_file_labels([self::IPV4 . '.orig'], TRUE), 'an IP feed names no file of the DNSBL folder');
 		$this->feeds('dnsbl', [['id' => self::IPV4, 'name' => 'Ads']]);
 		$this->assertSame(['Abuse (orig)'], pfb_log_file_labels([self::IPV4 . '.orig'], FALSE), 'each type has its own IDs and its own folder');
 		$this->assertSame(['Ads (orig)'], pfb_log_file_labels([self::IPV4 . '.orig'], TRUE));
@@ -126,6 +127,16 @@ final class LogFeedNamesTest extends TestCase
 			],
 			$options,
 			'the name is given to Form_Select as it is, which escapes it'
+		);
+	}
+
+	public function testAnotherFolderThanTheDnsblOneIsNamedByTheIpFeeds(): void
+	{
+		$this->feeds('dnsbl', [['id' => self::IPV4, 'name' => 'Ads']]);
+		$dir = '/var/db/pfblockerng/original/';
+		$this->assertSame(
+			['' => pfb_text('logs.file.select'), $dir . self::IPV4 . '.orig' => 'Abuse (orig)'],
+			$this->options(['logdir' => $dir, 'core' => 'originallogs', 'ext' => ['orig', 'raw'], 'clear' => TRUE, 'download' => TRUE], [self::IPV4 . '.orig'])
 		);
 	}
 
