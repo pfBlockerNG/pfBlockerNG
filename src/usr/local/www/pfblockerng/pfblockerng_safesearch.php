@@ -34,8 +34,8 @@ $pconfig['safesearch_enable']		= PfbConfig::read('ss/safesearch_enable');
 $pconfig['safesearch_youtube']		= PfbConfig::read('ss/safesearch_youtube');
 
 // Select field options
-$options_safesearch_enable	= ['Disable' => 'Disable', 'Enable' => 'Enable'];
-$options_safesearch_youtube	= ['Disable' => 'Disable', 'Strict' => 'Strict', 'Moderate' => 'Moderate'];
+$options_safesearch_enable	= ['Disable' => pfb_text('common.disable'), 'Enable' => pfb_text('common.enable')];
+$options_safesearch_youtube	= ['Disable' => pfb_text('common.disable'), 'Strict' => pfb_text('safesearch.youtube.strict'), 'Moderate' => pfb_text('safesearch.youtube.moderate')];
 
 // $input_errors is read unconditionally in the render section below, so it must be
 // defined on every request path. Initialise it once.
@@ -60,15 +60,13 @@ if (isset($_POST['save'])) {
 		$pfb['bconfig']['safesearch_youtube']	= $_POST['safesearch_youtube']				?: 'Disable';
 
 		PfbConfig::writeSection('installedpackages/pfblockerngsafesearch', $pfb['bconfig']);
-		$msg = 'Saved SafeSearch configuration';
-		if (!pfb_dns_config_write_failed(write_config("[ pfBlockerNG ] {$msg}"))) {
+		if (!pfb_dns_config_write_failed(write_config('[ pfBlockerNG ] Saved SafeSearch configuration'))) {
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
-			$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next Update.';
-			header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg=" . urlencode(pfb_text('safesearch.saved')));
 			exit;
 		}
-		$input_errors[] = 'SafeSearch: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+		$input_errors[] = pfb_text('safesearch.error.not_written');
 		$pconfig = array_intersect_key($pfb['bconfig'], $pconfig);	// the form as it was posted
 	}
 }
@@ -91,43 +89,43 @@ if (!$input_errors && isset($_REQUEST['savemsg'])) {	// the form posts to its ow
 }
 
 // Create Form
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 
-$section = new Form_Section('SafeSearch settings');
+$section = new Form_Section(pfb_text('safesearch.section'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
 $section->addInput(new Form_StaticText(
-	'Note:',
-	'Redirect the supported search sites (listed under <strong>SafeSearch Redirection</strong>) to their SafeSearch addresses.<br />'
-	. 'All enabled SafeSearch sites will be wildcard whitelisted to ensure that DNSBL is not blocking these SafeSearch sites.'
+	pfb_text('safesearch.note.label'),
+	pfb_text_html('safesearch.note') . '<br />'
+	. pfb_text_html('safesearch.note.whitelist')
 ));
 
 $section->addInput(new Form_Select(
 	'safesearch_enable',
-	gettext('SafeSearch Redirection'),
+	pfb_text('safesearch.enable.label'),
 	$pconfig['safesearch_enable'],
 	$options_safesearch_enable
-))->setHelp("Select to enable <strong>SafeSearch Redirection</strong>. At the moment it is supported by Google, Yandex, DuckDuckGo, Bing and Pixabay. <br />
-Only Google, YouTube, and Pixabay support both IPv4/IPv6 SafeSearch redirection. Other search engines support IPv4 SafeSearch only.")
+))->setHelp(pfb_text_html('safesearch.enable.help') . '<br />'
+	. pfb_text_html('safesearch.enable.help.ip'))
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(
 	'safesearch_youtube',
-	gettext('YouTube Restrictions'),
+	pfb_text('safesearch.youtube.label'),
 	$pconfig['safesearch_youtube'],
 	$options_safesearch_youtube
-))->setHelp('Select <strong>YouTube Restrictions</strong>. You can check it by visiting: '
-		. '<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/check_content_restrictions">Check Youtube Content Restrictions</a>.')
+))->setHelp(pfb_text_html('safesearch.youtube.help', array(), array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/check_content_restrictions">'
+		. pfb_text_html('safesearch.youtube.help.link') . '</a>')))
   ->setAttribute('style', 'width: auto');
 $form->add($section);
 print($form);
-print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong>. Set <strong>Run Scope</strong> to <strong>DNSBL</strong> or <strong>Both</strong>, then use <strong>Run Now</strong>.</p>');
+print_callout('<p>' . pfb_text_html('safesearch.changes_applied') . '</p>');
 ?>
 
 <?php include('foot.inc');?>

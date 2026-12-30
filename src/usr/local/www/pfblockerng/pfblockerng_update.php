@@ -125,35 +125,35 @@ if ($pfb['enable'] === PfbToggle::On) {
 // issue #1204: the suppression sentinel outranks the enabled check below, so a
 // stray .pfb_cron_disable file is always visible even on an otherwise-healthy schedule.
 if (pfb_cron_disabled()) {
-	$cronreal = ' [ Disabled by ' . pfb_cron_disable_path() . ' ]';
+	$cronreal = ' ' . pfb_text_html('update.next.disabled_by', array('file' => pfb_cron_disable_path()));
 	$nextcron = '--';
 } elseif ($pfb['enable'] !== PfbToggle::On) {
-	$cronreal = ' [ Disabled ]';
+	$cronreal = ' ' . pfb_text_html('update.next.disabled');
 	$nextcron = '--';
 }
 
-$status = 'Next schedule check:'
-	. "&emsp;<strong>{$cronreal}</strong>&emsp;(in <strong><span style=\"color: red;\">{$nextcron}</span></strong>). "
-	. 'Each feed updates at its own <strong>Update Frequency</strong>.';
+$status = pfb_text_html('update.next.label') . "&emsp;<strong>{$cronreal}</strong>&emsp;"
+	. pfb_text_html('update.next.wait', array(), array('time' => "<strong><span style=\"color: red;\">{$nextcron}</span></strong>"))
+	. ' ' . pfb_text_html('update.next.feeds');
 
 // Ask Core whether an Update runs (captured once: reused by the status line AND the auto-tail decision below).
 $pfb_task_running = pfb_update_running('pfb_core_call');
 if ($pfb_task_running) {
 	$status = '<span style="color: red;">&emsp;&emsp;'
-		. 'An update is running.'
+		. pfb_text_html('update.status.running')
 		. '</span>&emsp;<i class="fa-solid fa-spinner fa-pulse fa-lg"></i>';
 }
 
 // Auto-tail an IN-PROGRESS update on a plain page load (no Run Now / wizard dispatch, no View
 // button click) — stream it live like the View button instead of showing a stale last-run tail.
 $pfb_auto_tail = pfb_update_autotail($pfb_task_running, isset($pconfig['run']), isset($_POST['log_view']));
-$status .= '<br />&emsp;<small><span style="color: red;">Refresh to update current status and time remaining.</span></small>';
+$status .= '<br />&emsp;<small><span style="color: red;">' . pfb_text_html('update.status.refresh') . '</span></small>';
 
 // Whether the client should poll the Update view (?ajax=update) once the page has rendered. TRUE
 // when an update is already in progress (auto-tail); also set TRUE by the View button and the Run
 // Now dispatch below. A plain visit with no active run leaves it FALSE (empty box, per #666).
 $pfb_poll        = $pfb_auto_tail;
-$pfb_poll_status = $pfb_auto_tail ? gettext('Update in progress — tailing the live log...') : '';
+$pfb_poll_status = $pfb_auto_tail ? pfb_text('update.view.running') : '';
 
 // The Schedule view is Core's (issue #3941): the scheduler and its state live there.
 $pfb_schedule = pfb_update_schedule_view('pfb_core_call');
@@ -166,7 +166,7 @@ $pfb_schedule = pfb_update_schedule_view('pfb_core_call');
 function pfb_ledger_entry_html(array $entry): string {
 	$last = isset($entry['last_run']) ? date('Y-m-d H:i:s', (int)$entry['last_run']) : '—';
 	$next = isset($entry['next_due']) ? date('Y-m-d H:i:s', (int)$entry['next_due']) : '—';
-	return "Last: <strong>{$last}</strong>&emsp;Next: <strong>{$next}</strong>";
+	return pfb_text_html('update.schedule.last', array('time' => $last)) . '&emsp;' . pfb_text_html('update.schedule.next', array('time' => $next));
 }
 
 /**
@@ -176,10 +176,11 @@ function pfb_ledger_entry_html(array $entry): string {
  */
 function pfb_schedule_entry_html(?string $error, ?array $entry, bool $unreachable = FALSE): string {
 	if ($error !== NULL) {
-		$text = htmlspecialchars($error, ENT_QUOTES);
-		return $unreachable ? "<em title=\"{$text}\">The pfBlockerNG service is not answering</em>" : "<em>The schedule is not available: {$text}</em>";
+		return $unreachable
+			? '<em title="' . htmlspecialchars($error, ENT_QUOTES) . '">' . pfb_text_html('update.schedule.down') . '</em>'
+			: '<em>' . pfb_text_html('update.schedule.error', array('reason' => $error)) . '</em>';
 	}
-	return $entry === NULL ? '<em>Not scheduled</em>' : pfb_ledger_entry_html($entry);
+	return $entry === NULL ? '<em>' . pfb_text_html('update.schedule.none') . '</em>' : pfb_ledger_entry_html($entry);
 }
 
 /**
@@ -193,39 +194,39 @@ function pfb_dnsbl_category_schedule_html(array $pfb, ?array $entry, ?string $er
 	$bl = $pfb['blconfig'] ?? array();
 	if (($pfb['enable'] ?? PfbToggle::Off) !== PfbToggle::On ||
 	    empty($bl['blacklist_enable']) || $bl['blacklist_enable'] === 'Disable') {
-		return '<em>Disabled</em>';
+		return '<em>' . pfb_text_html('common.disabled') . '</em>';
 	}
 	foreach (pfb_category_providers_on($bl) as $provider) {
 		if (pfb_category_provider_uses($provider) !== []) {
 			return pfb_schedule_entry_html($error, $entry, $unreachable);	// active — show Core's schedule
 		}
 	}
-	return '<em>None selected</em>';
+	return '<em>' . pfb_text_html('update.schedule.unselected') . '</em>';
 }
 
 // Create Form
 $form = new Form(FALSE);
 
 // ---- Update Settings section ----
-$section = new Form_Section('Update Settings');
+$section = new Form_Section(pfb_text('update.section.settings'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
 // Run Scope selector (ip / dnsbl / both)
 $pfb_scope_val = $pconfig['pfb_scope'] ?? 'both';
-$group = new Form_Group('Run Scope');
+$group = new Form_Group(pfb_text('update.scope.label'));
 $group->add(new Form_Checkbox(
 	'pfb_scope',
 	NULL,
-	'Both',
+	pfb_text('update.scope.both'),
 	$pfb_scope_val === 'both',
 	'both'
-))->displayAsRadio('pfb_scope_both')->setAttribute('title', 'Update IP and DNSBL lists.')->setWidth(2);
+))->displayAsRadio('pfb_scope_both')->setAttribute('title', pfb_text('update.scope.both.title'))->setWidth(2);
 
 $group->add(new Form_Checkbox(
 	'pfb_scope',
@@ -233,7 +234,7 @@ $group->add(new Form_Checkbox(
 	'IP',
 	$pfb_scope_val === 'ip',
 	'ip'
-))->displayAsRadio('pfb_scope_ip')->setAttribute('title', 'Update IP lists only.')->setWidth(2);
+))->displayAsRadio('pfb_scope_ip')->setAttribute('title', pfb_text('update.scope.ip.title'))->setWidth(2);
 
 $group->add(new Form_Checkbox(
 	'pfb_scope',
@@ -241,42 +242,40 @@ $group->add(new Form_Checkbox(
 	'DNSBL',
 	$pfb_scope_val === 'dnsbl',
 	'dnsbl'
-))->displayAsRadio('pfb_scope_dnsbl')->setAttribute('title', 'Update DNSBL lists only.')->setWidth(2);
+))->displayAsRadio('pfb_scope_dnsbl')->setAttribute('title', pfb_text('update.scope.dnsbl.title'))->setWidth(2);
 
-$group->setHelp('Which lists to update.');
+$group->setHelp(pfb_text_html('update.scope.help'));
 $section->add($group);
 
 $section->addInput(new Form_Checkbox(
 	'pfb_force_parse',
-	'Force parse',
-	'Enable',
+	pfb_text('update.parse.label'),
+	pfb_text('common.enable'),
 	$pfb_force_parse,
 	'on'
-))->setHelp('Process all lists again, also when nothing changed. Default: <strong>Disabled</strong>.');
+))->setHelp(pfb_text_html('update.parse.help'));
 
-$group = new Form_Group('Force download');
+$group = new Form_Group(pfb_text('update.download.label'));
 foreach (PfbForceDownload::cases() as $pfb_choice) {
 	$group->add(new Form_Checkbox('pfb_force_download', NULL, $pfb_choice->label(), $pfb_force_download === $pfb_choice->value, $pfb_choice->value))
 		->displayAsRadio("pfb_force_download_{$pfb_choice->value}")->setWidth(2);
 }
-$group->setHelp('What to download again. Default: <strong>None</strong>.'
+$group->setHelp(pfb_text_html('update.download.help')
 	. '<div class="infoblock"><dl>'
-	. '<dt>None</dt><dd>Nothing. The update downloads what it would by itself.</dd>'
-	. '<dt>Scheduled feeds</dt><dd>Every enabled feed. One that has its list and its saved download is left out when it is on <strong>Hold</strong>, '
-	. 'or when its <strong>Update Frequency</strong> is <strong>Never</strong>.</dd>'
-	. '<dt>All feeds</dt><dd>Every enabled feed, those set to <strong>Hold</strong> or <strong>Never</strong> included. The settings do not change.</dd>'
-	. '<dt>All downloadable data</dt><dd>All feeds, and what is set up and in use of the following:'
-	. '<ul><li>GeoIP and ASN, with <strong>Run Scope</strong> set to <strong>IP</strong> or <strong>Both</strong></li>'
-	. '<li>TOP1M and DNSBL Category, with <strong>DNSBL</strong> or <strong>Both</strong></li></ul>'
-	. 'Data that is missing is downloaded whatever the <strong>Run Scope</strong>. A provider can limit the downloads of an account, as MaxMind does per day, and each run counts.</dd>'
-	. '</dl><p>A download that fails keeps the data it would replace. Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again '
-	. 'only if it has a <strong>Pre-process Script</strong> or a <strong>Post-process Script</strong>, or if a setting for its processing changed.</p></div>');
+	. '<dt>' . pfb_text_html('update.download.none') . '</dt><dd>' . pfb_text_html('update.download.none.help') . '</dd>'
+	. '<dt>' . pfb_text_html('update.download.scheduled') . '</dt><dd>' . pfb_text_html('update.download.scheduled.help') . '</dd>'
+	. '<dt>' . pfb_text_html('update.download.feeds') . '</dt><dd>' . pfb_text_html('update.download.feeds.help') . '</dd>'
+	. '<dt>' . pfb_text_html('update.download.all') . '</dt><dd>' . pfb_text_html('update.download.all.help')
+	. '<ul><li>' . pfb_text_html('update.download.all.help.ip') . '</li>'
+	. '<li>' . pfb_text_html('update.download.all.help.dnsbl') . '</li></ul>'
+	. pfb_text_html('update.download.all.help.limits') . '</dd>'
+	. '</dl><p>' . pfb_text_html('update.download.help.fails') . '</p></div>');
 $section->add($group);
 
 $group = new Form_Group(NULL);
 $btn_run = new Form_Button(
 	'run',
-	'Run Now',
+	pfb_text('update.run.label'),
 	NULL,
 	'fa-solid fa-play-circle'
 );
@@ -285,29 +284,17 @@ $btn_run = new Form_Button(
 // space them with a margin on Run instead.
 $btn_run->removeClass('btn-primary')->addClass('btn-primary btn-xs')->setAttribute('style', 'margin-right: 0.5em;');
 
-// Alternate view/end view button text
-if (!isset($pconfig['log_view'])) {
-	$pconfig['log_view'] = 'View';
-} elseif($pconfig['log_view'] == 'View') {
-	$pconfig['log_view'] = 'End View' ;
-} else {
-	$pconfig['log_view'] = 'View';
-}
-
-// Alternate view/end view title text
-$btn_logview_title = 'Click to End Log View';
-if ($pconfig['log_view'] == 'View') {
-	$btn_logview_title = 'View the log of the running update.';
-}
+// The button toggles the log view: it posts its label, so 'View' was pressed when that label comes back
+$pfb_view_start = ($pconfig['log_view'] ?? '') === pfb_text('update.view.start');
 
 $btn_logview = new Form_Button(
 	'log_view',
-	$pconfig['log_view'],
+	$pfb_view_start ? pfb_text('update.view.end') : pfb_text('update.view.start'),
 	NULL,
 	'fa-regular fa-circle-play'
 );
 $btn_logview->removeClass('btn-primary')->addClass('btn-primary btn-xs')
-	    ->setAttribute('title', $btn_logview_title);
+	    ->setAttribute('title', $pfb_view_start ? pfb_text('update.view.end.title') : pfb_text('update.view.start.title'));
 $group->add(new Form_StaticText(
 		NULL,
 		$btn_run . $btn_logview
@@ -317,21 +304,21 @@ $section->add($group);
 $form->add($section);
 
 // ---- Schedule section ----
-$section = new Form_Section('Schedule');
+$section = new Form_Section(pfb_text('update.section.schedule'));
 $section->addInput(new Form_StaticText(
-	'Status',
+	pfb_text('common.status'),
 	$status
 ));
 $section->addInput(new Form_StaticText(
-	'Feed groups',
+	pfb_text('update.schedule.feeds'),
 	pfb_schedule_entry_html($pfb_schedule['error'], $pfb_schedule['feeds'], $pfb_schedule['unreachable'])
 ));
 $section->addInput(new Form_StaticText(
-	'Extras (GeoIP, ASN, TOP1M)',
+	pfb_text('update.schedule.extras'),
 	pfb_schedule_entry_html($pfb_schedule['error'], $pfb_schedule['dcc'], $pfb_schedule['unreachable'])
 ));
 $section->addInput(new Form_StaticText(
-	'DNSBL Category',
+	pfb_text('tab.dnsbl_category'),
 	pfb_dnsbl_category_schedule_html($pfb, $pfb_schedule['bl'], $pfb_schedule['error'], $pfb_schedule['unreachable'])
 ));
 $form->add($section);
@@ -340,11 +327,11 @@ $form->add($section);
 // The output textarea always starts EMPTY on load — no prefill of the last log tail. The
 // live paths fill it dynamically: Run Now / View / an in-progress update stream into it (and
 // scroll as they write); use the View button to inspect the last log.
-$section = new Form_Section('Log');
+$section = new Form_Section(pfb_text('common.log'));
 $section->addInput(new Form_Textarea(
 	'pfb_status',
 	NULL,
-	'Log Viewer Standby'
+	pfb_text('update.view.standby')
 ))->removeClass('form-control')->addClass('row-fluid col-sm-12')->setAttribute('rows', '1')->setAttribute('wrap', 'off')
   ->setAttribute('readonly', 'readonly')->setAttribute('style', 'width: 100%; background-color: #fafafa; color: #212121;');
 
@@ -358,12 +345,11 @@ $section->addInput(new Form_Textarea(
 $form->add($section);
 print($form);
 
-// View / End-View button: start (or stop) the client-side live-log poll. 'End View' text means
-// the viewer is now active (the toggle flipped it above); 'View' means it was just ended, and an
-// in-progress update still auto-tails.
-if (isset($pconfig['log_view']) && $pconfig['log_view'] !== 'View') {
+// View / End-View button: start (or stop) the client-side live-log poll. After 'End View' the next
+// visit of the page still auto-tails an in-progress update.
+if ($pfb_view_start) {
 	$pfb_poll        = TRUE;
-	$pfb_poll_status = gettext("Log Viewing in progress.    ** Press 'END VIEW' to Exit ** ");
+	$pfb_poll_status = pfb_text('update.view.on') . '    ** ' . pfb_text('update.view.on.exit') . ' ** ';
 }
 
 // Run Now handler (and the Wizard reload): ask Core for a manual Update of the scope with the forced parts.
@@ -375,27 +361,28 @@ if ($pfb['enable'] === PfbToggle::On && isset($pconfig['run']) &&
 
 	if ($pfb_wizard) {
 
-		$wizard_log =
+		$pfb_wizard_box = static fn(): string =>
 '<div class="pull-left alert alert-info clearfix" style="width: 100%;" role="alert">
-	<p>Wizard settings have been saved. Check the update log above to confirm that the lists loaded successfully.</p>
+	<p>' . pfb_text_html('update.wizard.saved') . '</p>
 	<ul>
-		<li>IP: the PRI1 feeds block listed addresses on the selected outbound interfaces.</li>
-		<li>DNSBL: the ADs Basic group uses the Steven Black hosts feed.</li>
+		<li>' . pfb_text_html('update.wizard.ip') . '</li>
+		<li>' . pfb_text_html('update.wizard.dnsbl') . '</li>
 	</ul>
-	<p>Add other feeds from <strong>Feeds</strong> as needed.</p>
+	<p>' . pfb_text_html('update.wizard.feeds') . '</p>
 	<ul>
-		<li>Point LAN devices at this firewall for DNS.</li>
-		<li>Open <strong>Reports</strong> > <strong>Alerts</strong> to review logged blocks and add exceptions.</li>
-		<li>Open <strong>Reports</strong> > <strong>IP Block Stats</strong> or <strong>DNSBL Block Stats</strong> for totals.</li>
+		<li>' . pfb_text_html('update.wizard.clients') . '</li>
+		<li>' . pfb_text_html('update.wizard.alerts') . '</li>
+		<li>' . pfb_text_html('update.wizard.stats') . '</li>
 	</ul>
-	<p><small>A copy of this message has been saved to the wizard.log file.</small></p>
+	<p><small>' . pfb_text_html('update.wizard.copy') . '</small></p>
 </div>';
-		print ("{$wizard_log}");
+		print($pfb_wizard_box());
 
+		$wizard_log = pfb_text_english($pfb_wizard_box);	// a log stays in English
 		$wizard_log = str_replace(array("\x09", '</p><br />'), array('', '<br />'), $wizard_log);
 		$wizard_log = str_replace(array('</p>', '<br />'), "\n", $wizard_log);
 		$wizard_log = str_replace('<li>', ' - ', $wizard_log);
-		$wizard_log = strip_tags($wizard_log);
+		$wizard_log = html_entity_decode(strip_tags($wizard_log), ENT_QUOTES);
 		@file_put_contents('/var/log/pfblockerng/wizard.log', "{$wizard_log}", LOCK_EX);
 	}
 }
@@ -438,8 +425,8 @@ events.push(function(){
 		var pending = false;    // at most one poll in flight -- guards against overlapping requests
 		var done    = false;    // (mobile resume / catch-up ticks) both reading the same cursor
 		var initStatus = <?=pfb_js_string($pfb_poll_status);?>;
-		var doneStatus = <?=pfb_js_string(gettext('Log viewer idle.'));?>;
-		var errorStatus = <?=pfb_js_string(gettext('The Update view stopped: '));?>;
+		var doneStatus = <?=pfb_js_string(pfb_text('update.view.idle'));?>;
+		var errorStatus = <?=pfb_js_string(pfb_text('update.view.stopped', array('reason' => '{reason}')));?>;
 		if (initStatus) { stat.value = initStatus; }
 		function stop(text) {
 			done = true;
@@ -456,7 +443,7 @@ events.push(function(){
 			// single blocked poll would freeze the view until a manual reload.
 			$.ajax({ url: url, type: 'GET', dataType: 'json', cache: false, timeout: 5000 }).done(function(r) {
 				if (!r) { return; }
-				if (r.error) { stop(errorStatus + r.error); return; }
+				if (r.error) { stop(errorStatus.replaceAll('{reason}', () => r.error)); return; }
 				var at = r.update ? r.update.startedAt : null;
 				if (at !== null && startedAt !== null && at !== startedAt) {
 					// Another Update, or a restarted Core whose cursor may match this one's: start a clean log and

@@ -521,6 +521,7 @@ _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_credentials.php?act=edit", {"id": ""}, "Enter any new value again"),
     ("/pfblockerng/pfblockerng_crowdsec.php", {"lapi_url": "nowhere"}, "LAPI URL must"),
     ("/pfblockerng/pfblockerng_hooks.php", {"hook_timeout-0": "soon"}, "must be a positive number of seconds."),
+    ("/pfblockerng/pfblockerng_general.php", {"pfb_schedule_hour": "25"}, "Schedule hour is invalid."),
 )
 
 
@@ -4166,6 +4167,13 @@ def test_software_page_renders_when_override_forces_on(
         assert "pfb_pkg_ca_consent" not in resp.text, (
             "the retired CA-consent checkbox must not render on the Software page (issue #2691)"
         )
+        # what the page says after a Check now that could not read the catalogue
+        failed_path = f"{_SOFTWARE_PAGE}?check=failed"
+        failed = webui.get(failed_path)
+        result = evaluate_render(failed_path, failed.status_code, failed.text, ("could not read the pfBlockerNG",))
+        assert result.ok, f"Software page render after a failed check failed: {result.detail}"
+        for path, page in ((_SOFTWARE_PAGE, resp), (failed_path, failed)):
+            _assert_texts_are_shown(path, page.text)
         # The tab is injected everywhere on an enabled build — the positive of the tab-absent test.
         general = webui.get(_GENERAL_PAGE)
         assert _SOFTWARE_TAB_HREF in general.text, "the Software tab must be PRESENT when the gate is forced on"

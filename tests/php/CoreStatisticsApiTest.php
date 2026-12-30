@@ -117,6 +117,7 @@ require {$root} . '/tests/php/bootstrap.php';
 	\$GLOBALS['pfb']['pfctl'] = \$sandbox . '/pfctl';
 	\$GLOBALS['pfb']['errlog'] = \$sandbox . '/error.log';
 };
+set_error_handler(static fn(int \$no, string \$text): bool => (bool) file_put_contents(\$sandbox . '/diagnostics.log', \$text . "\\n", FILE_APPEND));
 require {$widget};
 PHP;
 		$process = proc_open([PHP_BINARY, '-r', $script], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -128,7 +129,8 @@ PHP;
 		fclose($pipes[2]);
 		$status = proc_close($process);
 		$this->assertSame(0, $status, $stdout . $stderr);
-		return ['stdout' => $stdout, 'calls' => $this->calls(), 'pfctl' => is_file("{$this->dir}/pfctl.log") ? file("{$this->dir}/pfctl.log", FILE_IGNORE_NEW_LINES) : []];
+		return ['stdout' => $stdout, 'calls' => $this->calls(), 'pfctl' => is_file("{$this->dir}/pfctl.log") ? file("{$this->dir}/pfctl.log", FILE_IGNORE_NEW_LINES) : [],
+			'diagnostics' => (string) @file_get_contents("{$this->dir}/diagnostics.log")];
 	}
 
 	/** @return list<array{0: string, 1: array<string, mixed>}> the Core calls made, requestIds left out */
@@ -190,6 +192,39 @@ PHP;
 		$this->assertStringContainsString('_BR_Last clear: 2026-12-01 00:00:00||title', $run['stdout'], 'the IP clear stamp');
 		$this->assertStringContainsString('Number of Unbound Resolver Queries since last clearing_BR_Last clear: 2026-12-02 00:00:00', $run['stdout'], 'the DNSBL clear stamp');
 		$this->assertMatchesRegularExpression('/DNSBL_Ads/', $run['stdout']);
+		$this->assertStringContainsString("DNSBL_Off||disabled||", $run['stdout'], 'a group that is off');
+		foreach (['Pass||Number of PERMIT ' => '2026-12-01', 'Match||Number of MATCH ' => '2026-12-01', 'DNSBL||DNSBL blocks: 12_BR_' => '2026-12-02'] as $title => $day) {
+			$this->assertMatchesRegularExpression('/^' . preg_quote($title, '/') . ".*_BR_Last clear: {$day} 00:00:00\\|\\|title$/m", $run['stdout']);
+		}
+	}
+
+	public function testThePageShowsAGroupThatIsOffAndHandsTheTextsOfTheClearDialogToItsScript(): void
+	{
+		$page = $this->runWidget([], [])['stdout'];
+
+		$this->assertMatchesRegularExpression('~DNSBL_Off</small></td>\s*<td><small>disabled</small></td>~', $page);
+		$this->assertSame(1, preg_match('/pfBlockerNG_clearTexts\s*=\s*(\{.*?\});/s', $page, $m));
+		$this->assertSame(['title', 'help', 'all', 'cancel'], array_keys(json_decode($m[1], TRUE, 512, JSON_THROW_ON_ERROR)));
+	}
+
+	public function testAWidgetWithoutADnsblCountLogsNoPhpWarning(): void
+	{
+		foreach (['the page' => [], 'its refresh' => ['getNewWidget' => '1']] as $what => $get) {
+			$run = $this->runWidget($get, [], []);
+			$this->assertStringContainsString('Last clear: Unknown', $run['stdout'], "{$what} is shown");
+			$this->assertStringNotContainsString('"DNSBL"', $run['diagnostics'], $what);
+			$this->assertStringNotContainsString('Passing null', $run['diagnostics'], $what);
+		}
+	}
+
+	public function testTheClearStampIsEscapedOnceOnThePageAndPlainInTheRefresh(): void
+	{
+		$answers = ['GetResolverStats' => ['lastClear' => ['ip' => 'a & b', 'dnsbl' => 'c & d']] + self::resolverStats()];
+
+		$page = $this->runWidget([], [], $answers)['stdout'];
+		$this->assertStringContainsString("\nLast clear: a &amp; b\"", $page);
+		$this->assertStringContainsString("\nLast clear: c &amp; d\"", $page);
+		$this->assertStringContainsString('_BR_Last clear: a & b||title', $this->runWidget(['getNewWidget' => '1'], [], $answers)['stdout']);
 	}
 
 	/**

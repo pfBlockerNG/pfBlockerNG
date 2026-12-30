@@ -26,10 +26,8 @@ final class WidgetUpstreamRowUiTest extends TestCase
 		$this->assertNotFalse($upstream);
 		$window = substr($source, $upstream, 700);
 		$this->assertStringContainsString('class="pfb-widget-upstream"', $window);
-		$this->assertStringContainsString(
-			'Domains blocked by your upstream DNS resolver rather than by a pfBlockerNG feed',
-			$window
-		);
+		$this->assertStringContainsString("title=\"'\n\t\t\t\t\t. pfb_text_html('widget.upstream.title')", $window);
+		$this->assertStringStartsWith('Domains blocked by your upstream DNS resolver rather than by a pfBlockerNG feed', pfb_text('widget.upstream.title'));
 	}
 
 	public function testWidgetCssItalicDimsTheUpstreamName(): void

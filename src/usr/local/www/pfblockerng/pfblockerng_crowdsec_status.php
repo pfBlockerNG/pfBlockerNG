@@ -149,7 +149,7 @@ $panel(pfb_text_html('crowdsec.lookup.title'), '<form method="get" class="form-i
 
 // Log
 $log = pfb_crowdsec_log_tail();
-$panel(pfb_text_html('crowdsec.log.title'), '<pre id="cs-log">' . ($log === array() ? pfb_text_html('crowdsec.log.none') : $h(implode("\n", $log))) . '</pre>');
+$panel(pfb_text_html('common.log'), '<pre id="cs-log">' . ($log === array() ? pfb_text_html('crowdsec.log.none') : $h(implode("\n", $log))) . '</pre>');
 
 include('foot.inc');
 ?>

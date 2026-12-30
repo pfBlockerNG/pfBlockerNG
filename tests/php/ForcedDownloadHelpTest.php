@@ -18,13 +18,15 @@ final class ForcedDownloadHelpTest extends TestCase
 	public function testTheScheduledFeedsHelpSaysWhichFeedsAreLeftOut(): void
 	{
 		$this->assertStringContainsString('One that has its list and its saved download is left out when it is on <strong>Hold</strong>, or when its <strong>Update Frequency</strong> is <strong>Never</strong>.',
-			preg_replace("~'\s*\. '~", '', self::page('pfblockerng_update.php')));
+			pfb_text_html('update.download.scheduled.help'));
+		$this->assertStringContainsString("pfb_text_html('update.download.scheduled') . '</dt><dd>' . pfb_text_html('update.download.scheduled.help')", self::page('pfblockerng_update.php'));
 	}
 
 	public function testTheForceDownloadHelpSaysWhenAnUnchangedFeedIsProcessedAgain(): void
 	{
 		$this->assertStringContainsString('Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again only if it has a <strong>Pre-process Script</strong>'
-			. ' or a <strong>Post-process Script</strong>, or if a setting for its processing changed.', preg_replace("~'\s*\. '~", '', self::page('pfblockerng_update.php')));
+			. ' or a <strong>Post-process Script</strong>, or if a setting for its processing changed.', pfb_text_html('update.download.help.fails'));
+		$this->assertStringContainsString("'</dl><p>' . pfb_text_html('update.download.help.fails')", self::page('pfblockerng_update.php'));
 	}
 
 	/** @return array<string, array{array<string, mixed>, bool, string}> */
@@ -51,6 +53,21 @@ final class ForcedDownloadHelpTest extends TestCase
 		$this->assertNotFalse($end);
 		$scope = pfb_test_page_eval(substr($source, $start, $end - $start), ['pconfig' => $post]);
 		$this->assertSame([$parse, $download], [$scope['pfb_force_parse'], $scope['pfb_force_download']]);
+	}
+
+	/** Issue #6359: the button posts its label. Only a press of View starts the log view and offers End View. */
+	#[DataProvider('logViewPosts')]
+	public function testOnlyAPressOfViewStartsTheLogView(array $post, bool $started): void
+	{
+		$source = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_update.php', '$pfb_view_start = ', "\n");
+		$this->assertSame($started, pfb_test_page_eval($source, ['pconfig' => $post])['pfb_view_start']);
+		$this->assertStringContainsString("\t\$pfb_view_start ? pfb_text('update.view.end') : pfb_text('update.view.start'),", self::page('pfblockerng_update.php'));
+	}
+
+	/** @return array<string, array{array<string, string>, bool}> */
+	public static function logViewPosts(): array
+	{
+		return ['no button' => [[], FALSE], 'View' => [['log_view' => 'View'], TRUE], 'End View' => [['log_view' => 'End View'], FALSE]];
 	}
 
 	/** @return array<string, array{array<string, string>, array<string, string>, list<mixed>}> */

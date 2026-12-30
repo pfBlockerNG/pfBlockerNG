@@ -45,19 +45,19 @@ final class LogSettingsLayoutUiTest extends TestCase
 
 		$loop = self::logTypesLoop($source);
 		$this->assertStringNotContainsString(
-			'form-control-static hidden-xs"><strong>Max lines</strong>',
+			'form-control-static hidden-xs"><strong>\' . pfb_text_html(\'general.logs.max_lines\')',
 			$loop
 		);
 		$this->assertStringNotContainsString(
-			'form-control-static hidden-xs"><strong>Max days</strong>',
+			'form-control-static hidden-xs"><strong>\' . pfb_text_html(\'general.logs.max_days\')',
 			$loop
 		);
 		$this->assertStringContainsString(
-			'form-control-static hidden-xs"><strong>Max lines</strong>',
+			'form-control-static hidden-xs"><strong>\' . pfb_text_html(\'general.logs.max_lines\')',
 			$source
 		);
 		$this->assertStringContainsString(
-			'form-control-static hidden-xs"><strong>Max days</strong>',
+			'form-control-static hidden-xs"><strong>\' . pfb_text_html(\'general.logs.max_days\')',
 			$source
 		);
 	}
@@ -112,10 +112,11 @@ final class LogSettingsLayoutUiTest extends TestCase
 			'Log Settings intro Form_StaticText must exist'
 		);
 		$intro = $m[1];
-		$this->assertStringContainsString('<li><strong>Max lines</strong>', $intro);
-		$this->assertStringContainsString('<li><strong>Max days</strong>', $intro);
-		$this->assertStringNotContainsString('<li><strong>Trim Margin</strong>', $intro);
-		$this->assertStringContainsString('less flash/SSD wear', $source);
+		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.lines')", $intro);
+		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.days')", $intro);
+		$this->assertStringNotContainsString('general.trim_margin.', $intro);
+		$this->assertStringContainsString("\$trim->setHelp(pfb_text_html('general.trim_margin.help'))", $source);
+		$this->assertStringContainsString('less flash/SSD wear', pfb_text('general.trim_margin.help'));
 		$this->assertStringContainsString("'pfb_log_trim_margin_pct'", $source);
 	}
 

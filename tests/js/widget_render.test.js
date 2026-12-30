@@ -10,6 +10,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
+	pfBlockerNG_clearDialog,
 	pfBlockerNG_escapeHtml,
 	pfBlockerNG_buildWidgetRow,
 	pfBlockerNG_fetch_new_widget_callback,
@@ -247,6 +248,30 @@ test('pfBlockerNG_buildWidgetRow: rows join into well-formed markup with no stra
 	assert.ok(!assembled.includes(','), 'no stray comma between rows');
 	assert.equal(assembled.split('<tr').length - 1, 2, 'one opening <tr> per row');
 	assert.equal(assembled.split('</tr>').length - 1, 2, 'one closing </tr> per row');
+});
+
+// ── pfBlockerNG_clearDialog: the texts come from the widget, the buttons set the hidden inputs ──
+
+test('pfBlockerNG_clearDialog: shows the texts of the widget, and a button clears its counters', () => {
+	var texts = { title: 'Limpar', help: '<p>Escolha</p>', all: 'Todos', cancel: 'Cancelar' };
+	var dialog = pfBlockerNG_clearDialog(texts);
+
+	assert.equal(dialog.title, 'Limpar');
+	assert.deepEqual(dialog.buttons.map((button) => button.text), ['Todos', 'IP', 'DNSBL', 'Cancelar']);
+
+	var calls = [];
+	global.$ = (sel) => ({ val: (v) => calls.push([sel, v]), dialog: (v) => calls.push(['dialog', v]), submit: () => calls.push([sel, 'submit']) });
+	try {
+		dialog.buttons.forEach((button) => button.click());
+	} finally {
+		delete global.$;
+	}
+	assert.deepEqual(calls, [
+		['#pfblockerngclearall', true], ['dialog', 'close'], ['#formicons', 'submit'],
+		['#pfblockerngclearip', true], ['dialog', 'close'], ['#formicons', 'submit'],
+		['#pfblockerngcleardnsbl', true], ['dialog', 'close'], ['#formicons', 'submit'],
+		['dialog', 'close'],
+	]);
 });
 
 // ── pfBlockerNG_fetch_new_widget_callback: status-icon anchor class ───────────

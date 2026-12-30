@@ -150,7 +150,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			$answer = $known ? $call('ReadListScript', ['name' => $script], NULL, PFB_CORE_PAGE_TIMEOUT) : NULL;
 			if ($answer === NULL) {
 				$state['errors'][] = pfb_text('hooks.lists.error.invalid');
-			} elseif (($failure = pfb_update_core_failure($answer)) !== NULL) {
+			} elseif (($failure = pfb_core_failure_text($answer)) !== NULL) {
 				$state['errors'][] = pfb_text('hooks.lists.error.read', array('reason' => $failure));
 			} else {
 				$state['sel_group'] = $group;
@@ -177,7 +177,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			$state['errors'][] = pfb_text('hooks.lists.error.reserved');
 		} elseif (array_key_exists($name, $scripts)) {
 			$state['errors'][] = pfb_text('hooks.lists.error.exists');
-		} elseif (($failure = pfb_update_core_failure($answer = pfb_list_script_save($call, $name, pfb_list_script_template($group, $lang), TRUE))) !== NULL) {
+		} elseif (($failure = pfb_core_failure_text($answer = pfb_list_script_save($call, $name, pfb_list_script_template($group, $lang), TRUE))) !== NULL) {
 			$state['errors'][] = ($answer['body']['error']['code'] ?? NULL) === 'conflict'
 				? pfb_text('hooks.lists.error.exists')
 				: pfb_text('hooks.lists.error.create', array('reason' => $failure));
@@ -198,7 +198,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 	} elseif (isset($post['pfb_els_save']) && $nul_error === NULL) {
 		if (!pfb_list_script_valid($state['sel_script'], $state['sel_group'], $scripts)) {
 			$state['errors'][] = pfb_text('hooks.lists.error.select');
-		} elseif (($failure = pfb_update_core_failure(pfb_list_script_save($call, $state['sel_script'], $state['content'], FALSE))) !== NULL) {
+		} elseif (($failure = pfb_core_failure_text(pfb_list_script_save($call, $state['sel_script'], $state['content'], FALSE))) !== NULL) {
 			$state['errors'][] = pfb_text('hooks.lists.error.save', array('reason' => $failure));
 		} else {
 			$state['redirect'] = $page . http_build_query(['group' => $state['sel_group'], 'script' => $state['sel_script'], 'saved' => '1']);

@@ -200,23 +200,32 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 }
 
 /**
- * Why a call to Core gave no usable answer, as one line: the transport's error, else Core's own `code: message`; NULL when it
- * answered 200 with a reply object. For the Update page (issue #3941), which relays Core's answers to a person, and the maintenance.
+ * Why a call to Core gave no usable answer, as one line in English, as the logs need it: the transport's error, else Core's own
+ * `code: message`; NULL when it answered 200 with a reply object. A page shows pfb_core_failure_text() instead.
  * Whether Core was reached at all is `status === 0` (no HTTP reply came): a Core that answered with an error is up.
  *
- * @param array{status: int, body: ?array, error: ?string} $answer pfb_core_call()'s answer
+ * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
  */
 function pfb_update_core_failure(array $answer): ?string {
+	return pfb_text_english(static fn(): ?string => pfb_core_failure_text($answer));
+}
+
+/**
+ * pfb_update_core_failure() in the language of the UI, for a page. What Core itself says stays as it is.
+ *
+ * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
+ */
+function pfb_core_failure_text(array $answer): ?string {
 	if ($answer['status'] === 200 && $answer['body'] !== NULL) {
 		return NULL;
 	}
 	if ($answer['error'] !== NULL) {
-		return $answer['error'];
+		return isset($answer['say']) ? $answer['say']() : $answer['error'];
 	}
 	$error = (array) ($answer['body']['error'] ?? []);
 	$code = is_scalar($error['code'] ?? NULL) ? (string) $error['code'] : '';
 	$message = is_scalar($error['message'] ?? NULL) ? (string) $error['message'] : '';
-	return $code === '' && $message === '' ? "the pfBlockerNG service answered {$answer['status']}" : trim("{$code}: {$message}", ': ');
+	return $code === '' && $message === '' ? pfb_text('core.error.status', ['status' => (string) $answer['status']]) : trim("{$code}: {$message}", ': ');
 }
 
 /**
@@ -259,7 +268,7 @@ function pfb_update_view_response(array $query, callable $call): array {
 		$params['after'] = $after;
 	}
 	$answer = $call('GetUpdate', $params, NULL, PFB_CORE_PAGE_TIMEOUT);
-	$failure = pfb_update_core_failure($answer);
+	$failure = pfb_core_failure_text($answer);
 	if ($failure !== NULL) {
 		$payload = ['error' => $failure, 'running' => FALSE, 'done' => TRUE, 'log' => '', 'next' => '0', 'update' => NULL];
 	} else {
@@ -291,10 +300,10 @@ enum PfbForceDownload: string
 	public function label(): string
 	{
 		return match ($this) {
-			self::None      => 'None',
-			self::Scheduled => 'Scheduled feeds',
-			self::Feeds     => 'All feeds',
-			self::All       => 'All downloadable data',
+			self::None      => pfb_text('update.download.none'),
+			self::Scheduled => pfb_text('update.download.scheduled'),
+			self::Feeds     => pfb_text('update.download.feeds'),
+			self::All       => pfb_text('update.download.all'),
 		};
 	}
 }
@@ -316,7 +325,7 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 	$download = (PfbForceDownload::tryFrom($download) ?? PfbForceDownload::None)->value;
 	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'manual', 'scope' => $scope,
 		'forceParse' => $parse, 'forceDownload' => $download], NULL, PFB_CORE_PAGE_TIMEOUT);
-	$failure = pfb_update_core_failure($answer);
+	$failure = pfb_core_failure_text($answer);
 	if ($failure === NULL) {
 		return pfb_text('update.started', ['scope' => $scope, 'parse' => $parse ? 'yes' : 'no', 'download' => $download]);
 	}
@@ -338,7 +347,7 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 function pfb_apply_update_start(callable $call): ?string {
 	pfb_mark_pending_changes();
 	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'apply'], NULL, PFB_CORE_PAGE_TIMEOUT);
-	$failure = pfb_update_core_failure($answer);
+	$failure = pfb_core_failure_text($answer);
 	if ($failure === NULL) {
 		return NULL;
 	}
@@ -844,7 +853,7 @@ function pfb_cli_update_run(array $request, callable $call, ?callable $out, call
  */
 function pfb_update_schedule_view(callable $call): array {
 	$answer = $call('GetSchedule', [], NULL, PFB_CORE_PAGE_TIMEOUT);
-	$view = ['error' => pfb_update_core_failure($answer), 'unreachable' => $answer['status'] === 0, 'feeds' => NULL, 'dcc' => NULL, 'bl' => NULL];
+	$view = ['error' => pfb_core_failure_text($answer), 'unreachable' => $answer['status'] === 0, 'feeds' => NULL, 'dcc' => NULL, 'bl' => NULL];
 	if ($view['error'] !== NULL) {
 		return $view;
 	}
@@ -1565,14 +1574,14 @@ function pfb_general_schedule_validate(array $post): array
 {
 	$errors = [];
 	$values = [];
-	$scalar_set = static function (string $key, array $allowed, string $label) use (&$errors, &$values, $post): void {
+	$scalar_set = static function (string $key, array $allowed, string $required, string $invalid) use (&$errors, &$values, $post): void {
 		$value = $post[$key] ?? NULL;
 		if ($value === NULL) {
-			$errors[] = "{$label} is required.";
+			$errors[] = $required;
 			return;
 		}
 		if (!is_string($value) || !in_array($value, $allowed, TRUE)) {
-			$errors[] = "{$label} is invalid.";
+			$errors[] = $invalid;
 			return;
 		}
 		$values[$key] = $value;
@@ -1580,13 +1589,13 @@ function pfb_general_schedule_validate(array $post): array
 
 	$scheduled = $post['pfb_scheduled_feed_updates'] ?? '';
 	if (is_array($scheduled) || !in_array($scheduled, ['', 'on'], TRUE)) {
-		$errors[] = 'Scheduled Feed Updates is invalid.';
+		$errors[] = pfb_text('general.schedule.error.updates');
 	} else {
 		$values['pfb_scheduled_feed_updates'] = $scheduled;
 	}
-	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], 'Schedule weekday');
-	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), 'Schedule hour');
-	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], 'Schedule minute');
+	$scalar_set('pfb_schedule_weekday', ['1', '2', '3', '4', '5', '6', '7'], pfb_text('general.schedule.error.weekday_required'), pfb_text('feed.schedule.error.weekday'));
+	$scalar_set('pfb_schedule_hour', array_map('strval', range(0, 23)), pfb_text('general.schedule.error.hour_required'), pfb_text('feed.schedule.error.hour'));
+	$scalar_set('pfb_schedule_minute', ['0', '15', '30', '45'], pfb_text('general.schedule.error.minute_required'), pfb_text('feed.schedule.error.minute'));
 
 	return ['errors' => $errors, 'values' => $errors === [] ? $values : []];
 }
@@ -3886,13 +3895,14 @@ EOF;
  * A curl handle that posts $params as one JSON object to /v1/<Method> on the Core's Unix socket.
  *
  * @param array<string, mixed> $params
- * @return CurlHandle|string the handle, or why the parameters cannot be sent
+ * @return CurlHandle|Closure(): string the handle, or what says why the parameters cannot be sent
  */
-function pfb_core_request(string $method, array $params, ?string $socket, int $timeout): CurlHandle|string {
+function pfb_core_request(string $method, array $params, ?string $socket, int $timeout): CurlHandle|Closure {
 	global $pfb;
 	$payload = json_encode((object) $params);
 	if ($payload === FALSE) {
-		return 'the parameters cannot be encoded as JSON: ' . json_last_error_msg();
+		$reason = json_last_error_msg();
+		return static fn(): string => pfb_text('core.error.params', ['reason' => $reason]);
 	}
 	$ch = curl_init('http://localhost/' . PFB_CORE_API_VERSION . '/' . rawurlencode($method));
 	curl_setopt_array($ch, [
@@ -3911,17 +3921,19 @@ function pfb_core_request(string $method, array $params, ?string $socket, int $t
  *
  * @param array<string, mixed> $params the method's parameters (a mutating method's include its requestId)
  * @param int $timeout seconds the whole call may take
- * @return array{status: int, body: ?array, error: ?string} the HTTP status and the decoded reply object, the error envelope included;
- *   status 0 when no HTTP reply came, and error set (with body NULL) whenever there is no reply object to hand back
+ * @return array{status: int, body: ?array, error: ?string, say?: Closure(): string} the HTTP status and the decoded reply object, the
+ *   error envelope included; status 0 when no HTTP reply came, and error set (with body NULL) whenever there is no reply object to hand
+ *   back: in English, for the logs, while say() gives it in the language of the UI (pfb_core_failure_text())
  */
 function pfb_core_call(string $method, array $params = [], ?string $socket = NULL, int $timeout = 30): array {
 	// TEST SEAM: a unit test answers Core in its own process (method, params, timeout => the reply)
 	if (isset($GLOBALS['pfb_test_core_call'])) {
 		return $GLOBALS['pfb_test_core_call']($method, $params, $timeout);
 	}
+	$fail = static fn(int $status, Closure $say): array => ['status' => $status, 'body' => NULL, 'error' => pfb_text_english($say), 'say' => $say];
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
-	if (is_string($ch)) {
-		return ['status' => 0, 'body' => NULL, 'error' => $ch];
+	if ($ch instanceof Closure) {
+		return $fail(0, $ch);
 	}
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
 	$reply = curl_exec($ch);
@@ -3929,11 +3941,11 @@ function pfb_core_call(string $method, array $params = [], ?string $socket = NUL
 	// Pages show this reason: curl_error() would name the socket
 	$curlError = curl_strerror(curl_errno($ch));
 	if (!is_string($reply)) {
-		return ['status' => 0, 'body' => NULL, 'error' => "the pfBlockerNG service did not answer: {$curlError}"];
+		return $fail(0, static fn(): string => pfb_text('core.error.no_answer', ['reason' => (string) $curlError]));
 	}
 	$body = json_decode($reply, TRUE);
 	if (!is_array($body) || ($body !== [] && array_is_list($body))) {
-		return ['status' => $status, 'body' => NULL, 'error' => 'the reply of the pfBlockerNG service is not a JSON object'];
+		return $fail($status, static fn(): string => pfb_text('core.error.reply'));
 	}
 	return ['status' => $status, 'body' => $body, 'error' => NULL];
 }
@@ -4069,8 +4081,8 @@ const PFB_OUTPOST_CURSOR_MAX = 1048576;
  */
 function pfb_core_fetch_body(array $params, $file, int $max, ?string $socket = NULL, int $timeout = 30): array {
 	$ch = pfb_core_request('GetResourceBody', $params, $socket, $timeout);
-	if (is_string($ch)) {
-		return ['status' => 0, 'code' => NULL, 'error' => $ch];
+	if ($ch instanceof Closure) {
+		return ['status' => 0, 'code' => NULL, 'error' => pfb_text_english($ch)];
 	}
 	$body = static function ($ch): bool {
 		$type = strtolower((string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE));
@@ -4147,7 +4159,7 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 		return $GLOBALS['pfb_test_core_body']($method, $params, $start, $to);
 	}
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
-	if (is_string($ch)) {
+	if ($ch instanceof Closure) {
 		return 'unreachable';
 	}
 	$status = 0;
@@ -7221,8 +7233,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	} else {
 		// The General page's order (pfb_metrics_client_save()): off purges client identities before the configuration says so; on
 		// writes the configuration before Core grants
-		$error = pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
-		    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS);
+		$error = pfb_text_english(static fn(): ?string => pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
+		    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS));
 		if ($error !== NULL) {
 			pfb_dns_config_write_failed($written);	// a refused write leaves its change in this process's copy of the configuration: read it again
 			return pfb_core_settings_refusal('unavailable', $error);
@@ -7344,9 +7356,9 @@ function pfb_core_settings_validate(?callable $call = NULL, array $dns = []): ar
 	$text = static fn(mixed $value): string => is_scalar($value) ? (string) $value : '';
 	foreach ((array) ($error['fieldErrors'] ?? []) as $fault) {
 		$fault = (array) $fault;
-		$messages[] = 'DNS settings: ' . preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '');
+		$messages[] = pfb_text('dns.error.settings', ['reason' => preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '')]);
 	}
-	return $messages ?: ['DNS settings: ' . $text($error['message'] ?? '')];
+	return $messages ?: [pfb_text('dns.error.settings', ['reason' => $text($error['message'] ?? '')])];
 }
 
 
@@ -9923,7 +9935,7 @@ function pfb_reentry_timeout($raw): int {
 // 'on' is let through: the enabled box re-posts it with every General save, and refusing it would block them all.
 function pfb_metrics_export_allowed(?string $posted, bool $pkg_present, bool $stored_on): ?string {
 	if ($posted === 'on' && !$pkg_present && !$stored_on) {
-		return 'Metrics export requires the node_exporter package.';
+		return pfb_text('general.metrics.error.package');
 	}
 	return NULL;
 }
@@ -12331,10 +12343,10 @@ function pfb_metrics_lock(float $wait_s) {
 
 // Core's half of the client-IP setting (MetricsClientReconcile, issue #4449): on, every statistics database grants client
 // addresses (one that already grants keeps its epoch); off, each purges them and revokes. Each database commits on its own, so a
-// failed call may leave one reconciled. NULL once Core acknowledged it; otherwise why not. $busy_ms caps each database's wait, and
+// failed call may leave one reconciled. NULL once Core acknowledged it; otherwise why not, in the language of the UI. $busy_ms caps each database's wait, and
 // both waits bound the call: the settings adapter's path fits Core's write deadline (CoreSettingsAdapterDeadlineTest).
 function pfb_metrics_client_reconcile(bool $enabled, int $busy_ms = 5000): ?string {
-	return pfb_update_core_failure(pfb_core_call('MetricsClientReconcile', ['requestId' => bin2hex(random_bytes(16)), 'on' => $enabled,
+	return pfb_core_failure_text(pfb_core_call('MetricsClientReconcile', ['requestId' => bin2hex(random_bytes(16)), 'on' => $enabled,
 	    'waitMs' => $busy_ms], NULL, max(1, (int) ceil(2 * $busy_ms / 1000))));
 }
 
@@ -12353,7 +12365,7 @@ function pfb_metrics_client_apply(): void {
 		if (config_read_file(FALSE, pfb_config_own_copy()) !== TRUE || PfbConfig::read('gen/pfb_metrics_client_ip') !== PfbToggle::On) {
 			return;
 		}
-		$error = pfb_metrics_client_reconcile(TRUE);
+		$error = pfb_text_english(static fn(): ?string => pfb_metrics_client_reconcile(TRUE));
 		if ($error !== NULL) {
 			pfb_logger("\nClient IP metrics permission could not be applied: {$error}", 2);
 		}
@@ -12367,7 +12379,7 @@ function pfb_metrics_client_apply(): void {
 // report is unknown, so collection is not ruled out there. $busy_ms bounds each read.
 function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 	$on = $unknown = array();
-	foreach (array('GetDNSBLStats' => 'the DNSBL statistics', 'GetResolverStats' => 'the Resolver statistics') as $method => $name) {
+	foreach (array('GetDNSBLStats' => pfb_text('general.metrics_client.dnsbl'), 'GetResolverStats' => pfb_text('general.metrics_client.resolver')) as $method => $name) {
 		$answer = pfb_core_call($method, array(), NULL, max(1, (int) ceil($busy_ms / 1000)));
 		$epoch = pfb_update_core_failure($answer) === NULL ? ($answer['body']['clientEpoch'] ?? NULL) : NULL;
 		if (!is_string($epoch)) {
@@ -12378,10 +12390,10 @@ function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 	}
 	$unread = implode(', ', $unknown);
 	if (!$on) {
-		return $unknown ? "client-IP collection could not be ruled out in: {$unread} (policy unreadable)" : 'no metrics database permits client-IP collection';
+		return $unknown ? pfb_text('general.metrics_client.state.unknown', array('unread' => $unread)) : pfb_text('general.metrics_client.state.off');
 	}
-	$state = 'client-IP collection is permitted in: ' . implode(', ', $on);
-	return $unknown ? "{$state}; unknown (policy unreadable) in: {$unread}" : $state;
+	return $unknown ? pfb_text('general.metrics_client.state.partly', array('databases' => implode(', ', $on), 'unread' => $unread))
+		: pfb_text('general.metrics_client.state.on', array('databases' => implode(', ', $on)));
 }
 
 // Save-time privacy is serialized with publication and config persistence, not with DNS service availability. $persist writes
@@ -12390,39 +12402,40 @@ function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $dir = '/var/tmp/node_exporter', float $lock_wait_s = 10.0, int $busy_ms = 5000): ?string {
 	$previous = PfbConfig::read('gen/pfb_metrics_client_ip');
 	if ($previous === $desired) {
-		return $persist() ? NULL : 'pfSense refused the configuration write.';
+		return $persist() ? NULL : pfb_text('general.error.refused');
 	}
 	$lock = pfb_metrics_lock($lock_wait_s);
 	if ($lock === FALSE) {
-		return "Client IP metrics could not be changed: metrics publication stayed busy for {$lock_wait_s} s. " . ($previous === PfbToggle::On ? 'Client IP metrics are still enabled.' : 'Client IP metrics remain disabled.');
+		return pfb_text('general.metrics_client.error.busy', array('seconds' => (string) $lock_wait_s)) . ' '
+			. ($previous === PfbToggle::On ? pfb_text('general.metrics_client.still_on') : pfb_text('general.metrics_client.still_off'));
 	}
 	try {
 		if ($desired === PfbToggle::On) {
 			// config.xml says on before any database collects client IPs: a refused write leaves the databases as they were
 			if (!$persist()) {
-				return 'Client IP metrics could not be changed: pfSense refused the configuration write. Client IP metrics remain disabled; retry Save.';
+				return pfb_text('general.metrics_client.error.refused_on');
 			}
-			$error = pfb_metrics_client_reconcile(TRUE, $busy_ms);
-			if ($error !== NULL) {
-				pfb_logger("\nClient IP metrics are saved as enabled, but {$error}: " . pfb_metrics_client_collecting($busy_ms) . '; the next Update applies the rest.', 2);
-			}
+			pfb_text_english(static function () use ($busy_ms): void {
+				$error = pfb_metrics_client_reconcile(TRUE, $busy_ms);
+				if ($error !== NULL) {
+					pfb_logger("\nClient IP metrics are saved as enabled, but {$error}: " . pfb_metrics_client_collecting($busy_ms) . '; the next Update applies the rest.', 2);
+				}
+			});
 			return NULL;
 		}
 		// Off purges before config.xml says so: client identities never outlive the request to drop them. A failed purge may have
 		// reconciled a database already, or Core may finish it after this stopped waiting (a mutating call runs to its end)
 		$error = pfb_metrics_client_reconcile(FALSE, $busy_ms);
 		if ($error !== NULL) {
-			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled in the configuration, but pfBlockerNG '
-			    . 'may already have dropped client addresses from its statistics; retry Save.';
+			return pfb_text('general.metrics_client.error.core', array('reason' => $error));
 		}
 		if (!is_link($dir)) {
 			unlink_if_exists("{$dir}/pfblockerng.prom");
 		}
 		if (!$persist()) {
 			$undo = pfb_metrics_client_reconcile(TRUE, $busy_ms);
-			return 'Client IP metrics could not be changed: pfSense refused the configuration write. '
-			    . ($undo === NULL ? 'Client IP metrics are still enabled; retry Save.'
-			        : "Turning client IP collection back on failed too ({$undo}), so " . pfb_metrics_client_collecting($busy_ms) . ' until the next Update applies the stored setting; retry Save.');
+			return $undo === NULL ? pfb_text('general.metrics_client.error.refused_off')
+				: pfb_text('general.metrics_client.error.undo', array('reason' => $undo, 'state' => pfb_metrics_client_collecting($busy_ms)));
 		}
 		return NULL;
 	} finally {
@@ -14883,21 +14896,21 @@ function pfb_dns_widget_status(array $status): array {
 		$transport = $status['transports'][$key] ?? NULL;
 		if ($transport === NULL) {
 			$on = $key === 'plain' || pfb_dns_proxy_setting("pfb_dns_{$key}") === PfbToggle::On;
-			[$icon, $title] = $on ? [$yellow, "{$label} is on, but pfB-DNS is not active"] : [$red, "{$label} is off"];
+			[$icon, $title] = $on ? [$yellow, pfb_text('widget.dns.inactive', ['name' => $label])] : [$red, pfb_text('widget.dns.off', ['name' => $label])];
 		} elseif ($transport['state'] === 'off') {
-			[$icon, $title] = [$red, "{$label} is off"];
+			[$icon, $title] = [$red, pfb_text('widget.dns.off', ['name' => $label])];
 		} elseif ($transport['state'] === 'no_listener') {
 			[$icon, $title] = [$yellow, "{$label}: {$transport['notice']}"];
 		} else {
 			$rows = $transport['rows'];
 			$faulty = count(array_filter($rows, static fn (array $row): bool => $row['state'] !== 'listening'));
 			[$icon, $title] = $faulty === 0
-			    ? [$green, "{$label} is listening on " . implode(', ', array_unique(array_column($rows, 'interface')))]
-			    : [$yellow, "{$label}: {$faulty} of " . count($rows) . ' listener rows are not confirmed listening; see the DNS General tab'];
+			    ? [$green, pfb_text('widget.dns.listening', ['name' => $label, 'interfaces' => implode(', ', array_unique(array_column($rows, 'interface')))])]
+			    : [$yellow, pfb_text('widget.dns.unconfirmed', ['name' => $label, 'count' => (string) $faulty, 'total' => (string) count($rows)])];
 		}
 		// pfBlockerNG disabled is off whatever a proxy still listening for the pending Resolver restore says; the title says why first
 		if (!$enabled) {
-			[$icon, $title] = [$red, "pfBlockerNG is disabled; {$title}"];
+			[$icon, $title] = [$red, pfb_text('widget.dns.disabled', ['title' => $title])];
 		}
 		$cells[] = ['anchor' => "PFBDNSSTATUS_{$key}", 'label' => $label, 'icon' => $icon, 'title' => $line($title)];
 	}
@@ -14916,7 +14929,7 @@ function pfb_dns_widget_row(array $cells): string {
 		$label = $i === 0 ? "<strong>{$cell['label']}</strong>" : "<small>{$cell['label']}</small>";
 		$html .= '<td style="text-align: left;" title="' . htmlspecialchars($cell['title']) . "\"><i class=\"{$cell['anchor']} {$cell['icon']}\"></i>&nbsp;&nbsp;{$label}</td>\n";
 	}
-	return $html . "<td><a target='_blank' rel='noopener noreferrer' href='pfblockerng/pfblockerng_dns_general.php' title='Click to open the DNS General tab'>"
+	return $html . "<td><a target='_blank' rel='noopener noreferrer' href='pfblockerng/pfblockerng_dns_general.php' title='" . pfb_text_html('widget.dns.open') . "'>"
 	    . "<i class='fa-regular fa-rectangle-list'></i></a></td>\n</tr>\n";
 }
 
@@ -18463,7 +18476,7 @@ function pfb_feeds_catalog_accept(mixed $version): ?string {
 	if (pfb_alerts_user_config_readonly()) {
 		return pfb_text('feeds.catalog.error.read_only');
 	}
-	$failed = pfb_update_core_failure(pfb_core_call('AcceptFeedCatalog',
+	$failed = pfb_core_failure_text(pfb_core_call('AcceptFeedCatalog',
 		['requestId' => bin2hex(random_bytes(16)), 'version' => is_string($version) ? $version : ''], NULL, PFB_CORE_PAGE_TIMEOUT));
 	return $failed === NULL ? NULL : pfb_text('feeds.catalog.error.accept', ['reason' => $failed]);
 }

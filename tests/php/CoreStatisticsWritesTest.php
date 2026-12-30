@@ -191,6 +191,22 @@ final class CoreStatisticsWritesTest extends TestCase
 		$this->assertStringContainsString('next Update', $log);
 	}
 
+	/** Issue #6360: the refused save is shown on the General page, in the language of the UI; what is logged is English. */
+	public function testOnlyThePageGetsTheReasonInTheLanguageOfTheUi(): void
+	{
+		$this->answers['MetricsClientReconcile'] = ['status' => 0, 'body' => NULL, 'error' => 'no answer',
+			'say' => static fn(): string => isset($GLOBALS['pfb_text_english']) ? 'no answer' : 'keine Antwort'];
+		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
+		$this->assertStringContainsString('changed: keine Antwort.', (string) pfb_metrics_client_save(PfbToggle::Off, $this->persist(PfbToggle::Off), "{$this->root}/node"));
+
+		pfb_metrics_client_apply();
+		$this->assertStringContainsString('could not be applied: no answer', (string) file_get_contents($GLOBALS['pfb']['log']));
+
+		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
+		$this->assertNull(pfb_metrics_client_save(PfbToggle::On, $this->persist(PfbToggle::On), "{$this->root}/node"));
+		$this->assertStringContainsString('saved as enabled, but no answer: ', (string) file_get_contents($GLOBALS['pfb']['log']));
+	}
+
 	/** The apply grants through Core. */
 	public function testTheApplyGrantsThroughCore(): void
 	{

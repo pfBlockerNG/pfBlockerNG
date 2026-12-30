@@ -39,8 +39,9 @@ final class SupportLogoUiTest extends TestCase
 
 		// The Support block drifts as a whole, not just its logo: the reorganisation that
 		// centred the logo also reworded these two links, and only one copy was updated.
-		foreach (['Follow on X formerly Twitter', 'Contact Us'] as $label) {
-			$this->assertStringContainsString($label, $source, "{$page}: Support link copy drifted: {$label}");
+		foreach (['general.support.x' => 'Follow on X formerly Twitter', 'general.support.contact' => 'Contact Us'] as $key => $label) {
+			$this->assertSame($label, pfb_text($key));
+			$this->assertStringContainsString(str_ends_with($page, '.php') ? "pfb_text_html('{$key}')" : $label, $source, "{$page}: Support link copy drifted: {$label}");
 		}
 
 		foreach ([

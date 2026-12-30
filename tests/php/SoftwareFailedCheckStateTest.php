@@ -878,7 +878,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		$this->assertNotFalse($feedback_at, 'the failure token must gate the feedback box');
 		$feedback = substr($page, $feedback_at, (int) strpos($page, "\n}\n", $feedback_at) - $feedback_at);
 		$this->assertMatchesRegularExpression(
-			'/print_info_box\(\s*gettext\(/',
+			'/print_info_box\(\s*pfb_text_html\(/',
 			$feedback,
 			'the Check now feedback renders through the house warning box'
 		);

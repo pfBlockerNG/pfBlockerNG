@@ -76,6 +76,37 @@ function pfBlockerNG_onWidgetSorted(event) {
 	});
 }
 
+/**
+ * The dialog of the trash icon: which packet counters to clear.
+ *
+ * @param {{title: string, all: string, cancel: string}} texts - from the widget, in the language of the interface.
+ * @returns {Object} the options of the jQuery UI dialog.
+ */
+function pfBlockerNG_clearDialog(texts) {
+	function clear(input) {
+		return function() {
+			$(input).val(true);
+			$(this).dialog("close");
+			$('#formicons').submit();
+		};
+	}
+	return {
+		modal: true,
+		autoOpen: true,
+		resizable: false,
+		closeOnEscape: true,
+		width: 'auto',
+		title: texts.title,
+		position: { my: 'top+50px', at: 'top' },
+		buttons: [
+			{ text: texts.all, click: clear('#pfblockerngclearall') },
+			{ text: 'IP', click: clear('#pfblockerngclearip') },
+			{ text: 'DNSBL', click: clear('#pfblockerngcleardnsbl') },
+			{ text: texts.cancel, click: function() { $(this).dialog("close"); } }
+		]
+	};
+}
+
 /* update timers (10000 ms = 10 seconds, 60000 ms = 1 minute, 300000 ms = 5 mins) */
 var pfBlockerNGupdateFailedDelay	= 300000;
 var pfBlockerNGupdateWidgetDelay	= 15000;
@@ -216,36 +247,9 @@ if (typeof window !== 'undefined') {
 
 		$('[id^=pfblockerngclearicon]').click(function(event) {
 			$('<div></div>').appendTo('body')
-			.html('<div><p>Select the packet counters to clear.</p><p><span class="text-danger"><strong>Warning:</strong></span> Selecting <strong>IP</strong> clears all pfSense counters.</p></div>')
-			.dialog({
-				modal: true,
-				autoOpen: true,
-				resizable: false,
-				closeOnEscape: true,
-				width: 'auto',
-				title: 'Clear Packet Counts:',
-				position: { my: 'top+50px', at: 'top' },
-				buttons: {
-					All: function () {
-						$('#pfblockerngclearall').val(true);
-						$(this).dialog("close");
-						$('#formicons').submit();
-					},
-					IP: function () {
-						$('#pfblockerngclearip').val(true);
-						$(this).dialog("close");
-						$('#formicons').submit();
-					},
-					DNSBL: function () {
-						$('#pfblockerngcleardnsbl').val(true);
-						$(this).dialog("close");
-						$('#formicons').submit();
-					},
-					Cancel: function (event, ui) {
-						$(this).dialog("close");
-					}
-				}
-			}).css({'background-color': '#ffd700', 'color': '#000000'});
+			.html(pfBlockerNG_clearTexts.help)
+			.dialog(pfBlockerNG_clearDialog(pfBlockerNG_clearTexts))
+			.css({'background-color': '#ffd700', 'color': '#000000'});
 			$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 		});
 	});
@@ -253,6 +257,7 @@ if (typeof window !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		pfBlockerNG_clearDialog: pfBlockerNG_clearDialog,
 		pfBlockerNG_escapeHtml: pfBlockerNG_escapeHtml,
 		pfBlockerNG_buildWidgetRow: pfBlockerNG_buildWidgetRow,
 		pfBlockerNG_fetch_new_widget_callback: pfBlockerNG_fetch_new_widget_callback,

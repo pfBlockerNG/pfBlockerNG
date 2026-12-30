@@ -118,18 +118,23 @@ $pfb_general_editor = pfb_general_editor_render($pfb_syntaxhl_on);
 
 // Select field options
 $options_schedule_weekday = [
-	'7' => 'Sunday', '1' => 'Monday', '2' => 'Tuesday', '3' => 'Wednesday',
-	'4' => 'Thursday', '5' => 'Friday', '6' => 'Saturday',
+	'7' => pfb_text('common.weekday.sunday'),
+	'1' => pfb_text('common.weekday.monday'),
+	'2' => pfb_text('common.weekday.tuesday'),
+	'3' => pfb_text('common.weekday.wednesday'),
+	'4' => pfb_text('common.weekday.thursday'),
+	'5' => pfb_text('common.weekday.friday'),
+	'6' => pfb_text('common.weekday.saturday'),
 ];
 $options_schedule_hour = array_combine(array_map('strval', range(0, 23)), range(0, 23));
 $options_schedule_minute = [ '0' => '00', '15' => '15', '30' => '30', '45' => '45' ];
-$options_skipfeed	= [ '0' => 'No Limit', '1' => '1', '2' => '2', '3' => '3', '4' => '4', '5' => '5', '6' => '6' ];
+$options_skipfeed	= [ '0' => pfb_text('general.skipfeed.no_limit'), '1' => '1', '2' => '2', '3' => '3', '4' => '4', '5' => '5', '6' => '6' ];
 $options_log_types	= [	'100' => '100', '1000' => '1,000', '2000' => '2,000', '4000' => '4,000', '6000' => '6,000',
 				'8000' => '8,000', '10000' => '10,000', '20000' => '20,000', '40000' => '40,000', '60000' => '60,000',
-				'80000' => '80,000', '100000' => '100,000', '200000' => '200,000 - Memory intensive...', '400000' => '400,000',
+				'80000' => '80,000', '100000' => '100,000', '200000' => pfb_text('general.logs.memory_intensive'), '400000' => '400,000',
 				'600000' => '600,000', '800000' => '800,000', '1000000' => '1,000,000', '1500000' => '1,500,000',
 				'2000000' => '2,000,000', '2500000' => '2,500,000', '3000000' => '3,000,000',
-				'nolimit' => 'No Limit - Not recommended' ];
+				'nolimit' => pfb_text('general.logs.no_limit') ];
 
 // $input_errors is read unconditionally in the render section below, so it must be
 // defined on every request path (incl. a POST without 'save'). Initialise it once.
@@ -290,7 +295,7 @@ if ($_POST) {
 			}
 			$input_errors = array_merge($input_errors, $pfb_core_errors);
 			if ($privacy_error !== NULL) {
-				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
+				$input_errors[] = $privacy_error . ' ' . pfb_text('general.error.not_saved');
 			} elseif (!$pfb_core_errors) {
 				// issue #6100: the master enable starts the apply Update now (#3977); any other setting the apply reads or sends to the HA
 				// peers (#4800) waits for one. The settings notice above already gave Core the rest
@@ -329,7 +334,8 @@ if (!empty($savemsg)) {
 // issue #4451: Core exited too often and the Outpost now runs it for DNS only
 $pfb_safe_mode = pfb_core_safe_mode();
 if ($pfb_safe_mode !== NULL) {
-	print_info_box(sprintf(gettext('The pfBlockerNG service is in safe mode since %s: it stopped unexpectedly too often and now runs for DNS only (last exit: %s). pfB-DNS keeps filtering DNS. Updates, hooks, CrowdSec and HAProxy checks do not run until you reset safe mode.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
+	print_info_box(pfb_text_html('general.safe_mode', array('since' => date('Y-m-d H:i:s', $pfb_safe_mode['since']), 'reason' => $pfb_safe_mode['last'])),
+		'danger', 'core_safe_mode_reset', pfb_text_html('general.safe_mode.reset'), 'fa-solid fa-rotate', 'warning');
 }
 
 // Load Wizard on new installations only, and only for a user who may open it (else General renders)
@@ -342,81 +348,74 @@ else {
 	pfb_print_pending_changes_box();
 }
 
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 
-$section = new Form_Section('General Settings');
+$section = new Form_Section(pfb_text('general.section.general'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
 $section->addInput(new Form_Checkbox(
 	'enable_cb',
 	'pfBlockerNG',
-	gettext('Enable'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['enable_cb']) === PfbToggle::On,
 	'on'
-))->setHelp('Turn pfBlockerNG on. A change starts an <strong>Update</strong> when saved, which also applies your other saved changes that wait. Blue (i) icons open more help.');
+))->setHelp(pfb_text_html('general.enable.help'));
 
 $section->addInput(new Form_Checkbox(
 	'pfb_keep',
-	'Keep Settings',
-	gettext('Enable'),
+	pfb_text('general.keep.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_keep']) === PfbToggle::On,
 	'on'
-))->setHelp('<p><strong>Keep Settings</strong> preserves settings and downloaded lists during package removal and while pfBlockerNG is disabled. A normal package update keeps them regardless.</p>'
-		. '<p><span class="text-danger"><strong>Warning:</strong></span> With <strong>Keep Settings</strong> off, removing the package, including removal during a major pfSense upgrade, deletes its settings, logs and lists.</p>'
-		. '<p>To clear downloaded lists:</p>'
+))->setHelp('<p>' . pfb_text_html('general.keep.help') . '</p>'
+		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('general.keep.help.removal') . '</p>'
+		. '<p>' . pfb_text_html('general.keep.help.clear') . '</p>'
 		. '<ol>'
-		. '<li>Turn off <strong>pfBlockerNG</strong> and <strong>Keep Settings</strong>, then save.</li>'
-		. '<li>Turn both settings back on and save again.</li>'
-		. '<li>Open <strong>Update</strong> and use <strong>Run Now</strong>.</li>'
+		. '<li>' . pfb_text_html('general.keep.help.clear.off') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.clear.on') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.clear.run') . '</li>'
 		. '</ol>'
 );
 
 $section->addInput(new Form_Checkbox(
 	'pfb_feed_internal_filter',
-	'Block Private-Address',
-	gettext('Enable'),
+	pfb_text('general.internal_filter.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_feed_internal_filter']) === PfbToggle::On,
 	'on'
-))->setHelp('Restrict feeds from being fetched from non-public/internal addresses. '
-		. 'Use <strong>Block Private-Address Exceptions</strong> to allow additional internal feed hosts.'
-);
+))->setHelp(pfb_text_html('general.internal_filter.help'));
 
 $section->addInput(new Form_Textarea(
 	'pfb_feed_internal_allowlist',
-	'Block Private-Address Exceptions',
+	pfb_text('general.internal_allowlist.label'),
 	$pconfig['pfb_feed_internal_allowlist']
 ))->setAttribute('rows', '1')
   ->setAttribute('data-pfb-autogrow-max', '5')
   ->setWidth(8)
-  ->setHelp('IP addresses or CIDR ranges (one per line) that are exempt from the '
-		. 'internal-address check &mdash; e.g. an internal mirror. '
-		. 'Leave empty to block every internal/private feed host except this firewall itself.'
-);
+  ->setHelp(pfb_text_html('general.internal_allowlist.help'));
 
 $section->addInput(new Form_Checkbox(
 	'pfb_require_converter_scripts',
-	'Require Converter Scripts',
-	gettext('Enable'),
+	pfb_text('general.converter_scripts.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_require_converter_scripts']) === PfbToggle::On,
 	'on'
-))->setHelp('A feed that is a web page, or JSON or XML that pfBlockerNG cannot read, fails without a script that takes the list out of it. '
-		. 'Default: <strong>Enabled</strong> on a new install; an upgrade without a saved value uses <strong>Disabled</strong>.'
-		. '<div class="infoblock"><p>A feed that fails keeps its last good list. When disabled, pfBlockerNG takes any address or domain it finds in such a feed. A DNSBL feed in a CSV format that pfBlockerNG has a script for always needs a script.</p>'
-		. '<p>Select the script that pfBlockerNG has, or create one on <strong>Update</strong> &gt; <strong>Edit List Scripts</strong> and select it, as the feed\'s <strong>Pre-process Script</strong> in its group. '
-		. 'Or change the feed to an address where its provider has the list in plain text: the <strong>Feeds</strong> page has the current addresses of the feeds that pfBlockerNG offers.</p></div>');
+))->setHelp(pfb_text_html('general.converter_scripts.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('general.converter_scripts.help.fails') . '</p>'
+		. '<p>' . pfb_text_html('general.converter_scripts.help.select') . '</p></div>');
 
 // issue #1669 slice C: the client-side editor for the list and script fields. Label and
 // help cover the whole editor (issue #1888) -- the config key stays pfb_syntax_highlight.
 $section->addInput(new Form_Checkbox(
 	'pfb_syntax_highlight',
 	pfb_general_toggle_label(),
-	gettext('Enable'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_syntax_highlight']) === PfbToggle::On,
 	'on'
 ))->setHelp(pfb_general_toggle_help());
@@ -424,8 +423,8 @@ $section->addInput(new Form_Checkbox(
 // Disabled without node_exporter unless the option is stored on: then it stays enabled so it can be turned off.
 $metrics_export_box = new Form_Checkbox(
 	'pfb_metrics_export',
-	'Metrics export',
-	gettext('Enable'),
+	pfb_text('general.metrics.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_metrics_export']) === PfbToggle::On,
 	'on'
 );
@@ -433,61 +432,61 @@ if (pfb_metrics_export_box_disabled($metrics_export_pkg, $metrics_export_stored_
 	$metrics_export_box->setAttribute('disabled', 'disabled');
 }
 $section->addInput($metrics_export_box)->setHelp(
-	'Publish Prometheus metrics through the node_exporter package\'s textfile collector (<code>/var/tmp/node_exporter/pfblockerng.prom</code>).'
-	. ($metrics_export_pkg ? '' : '<br /><span class="text-danger">Requires the <a href="/pkg_mgr_install.php?pkg=pfSense-pkg-node_exporter">node_exporter package</a>.</span>')
+	pfb_text_html('general.metrics.help')
+	. ($metrics_export_pkg ? '' : '<br /><span class="text-danger">' . pfb_text_html('general.metrics.help.package', array(),
+		array('link' => '<a href="/pkg_mgr_install.php?pkg=pfSense-pkg-node_exporter">' . pfb_text_html('general.metrics.help.package.link') . '</a>')) . '</span>')
 );
 
 $section->addInput(new Form_Checkbox(
 	'pfb_metrics_client_ip',
-	'Client IP metrics',
-	gettext('Enable'),
+	pfb_text('general.metrics_client.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_metrics_client_ip']) === PfbToggle::On,
 	'on'
-))->setHelp('Include client IP addresses in the exported metrics. Default: <strong>Disabled</strong>.'
-		. '<div class="infoblock"><p>Anyone who can read the metrics sees the client addresses. Each address adds its own series, so their number can grow large, especially with changing IPv6 privacy addresses.</p>'
-		. '<p>Saving applies the change. Disabling also deletes the client addresses already stored for metrics; existing logs keep their normal retention.</p></div>');
+))->setHelp(pfb_text_html('general.metrics_client.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('general.metrics_client.help.privacy') . '</p>'
+		. '<p>' . pfb_text_html('general.metrics_client.help.save') . '</p></div>');
 
 $section->addInput(new Form_Select(
 	'skipfeed',
-	'Download Failure Threshold',
+	pfb_text('general.skipfeed.label'),
 	$pconfig['skipfeed'],
 	$options_skipfeed
-))->setHelp('<p>Default: <strong>3</strong> on a new install; an upgrade without a saved value uses <strong>No Limit</strong>.</p>'
-		. '<p>Failed downloads per feed per day after which retries stop until the next day. <strong>No Limit</strong>: always retry. The last good copy stays in use. Use <strong>Clear Failed Downloads</strong> in the widget to reset the count.</p>')
+))->setHelp('<p>' . pfb_text_html('general.skipfeed.default') . '</p>'
+		. '<p>' . pfb_text_html('general.skipfeed.help') . '</p>')
   ->setAttribute('style', 'width: auto');
 
 $form->add($section);
 
-$section = new Form_Section('Scheduling');
+$section = new Form_Section(pfb_text('general.section.scheduling'));
 $section->addInput(new Form_Checkbox(
 	'pfb_scheduled_feed_updates',
-	'Scheduled Feed Updates',
-	gettext('Enable'),
+	pfb_text('general.schedule.label'),
+	pfb_text('common.enable'),
 	$pconfig['pfb_scheduled_feed_updates'] === 'on',
 	'on'
-))->setHelp('Run enabled feed groups on their configured schedules. This does not affect manual updates, Extras refreshes, or pending applies.'
-	);
+))->setHelp(pfb_text_html('general.schedule.help'));
 
-$group = new Form_Group('Default Schedule');
-$group->setHelp('Default local-time schedule for feed groups and calendar-scheduled Extras. Hourly schedules use <strong>Minute</strong>; daily schedules use <strong>Hour</strong> and <strong>Minute</strong>; weekly schedules also use <strong>Weekday</strong>.');
+$group = new Form_Group(pfb_text('general.schedule.default.label'));
+$group->setHelp(pfb_text_html('general.schedule.default.help'));
 $group->add(new Form_Select(
 	'pfb_schedule_weekday',
-	'Weekday',
+	pfb_text('feed.schedule.weekday'),
 	$pconfig['pfb_schedule_weekday'],
 	$options_schedule_weekday
-))->setHelp('Sunday first.');
+))->setHelp(pfb_text_html('general.schedule.weekday.help'));
 $group->add(new Form_Select(
 	'pfb_schedule_hour',
-	'Hour',
+	pfb_text('feed.schedule.hour'),
 	$pconfig['pfb_schedule_hour'],
 	$options_schedule_hour
-))->setHelp('Local hour (00–23).');
+))->setHelp(pfb_text_html('general.schedule.hour.help'));
 $group->add(new Form_Select(
 	'pfb_schedule_minute',
-	'Minute',
+	pfb_text('feed.schedule.minute'),
 	$pconfig['pfb_schedule_minute'],
 	$options_schedule_minute
-))->setHelp('Quarter-hour minute.');
+))->setHelp(pfb_text_html('general.schedule.minute.help'));
 $section->add($group);
 
 $form->add($section);
@@ -496,11 +495,14 @@ $form->add($section);
 // (Max lines / Max days) are labelled once at the top on desktop; each category is a
 // full-width centred divider. On xs the column-title row is hidden and per-control
 // label-start labels name the stacked fields.
-$section = new Form_Section('Log Settings');
+$section = new Form_Section(pfb_text('general.section.logs'));
 $log_types = array(
-	'General'	=> array('pfBlockerNG' => 'log', 'Unified' => 'unilog', 'Error' => 'errlog', 'Extras' => 'extraslog'),
-	'IP'		=> array('Block' => 'ip_blocklog', 'Permit' => 'ip_permitlog', 'Match' => 'ip_matchlog', 'Parse Error' => 'ip_parse_err'),
-	'DNS'		=> array('Block' => 'dnslog', 'Reply' => 'dnsreplylog', 'Parse Error' => 'dnsbl_parse_err'),
+	'general' => array('log' => 'pfBlockerNG', 'unilog' => pfb_text('general.logs.unified'),
+		'errlog' => pfb_text('general.logs.error'), 'extraslog' => pfb_text('general.logs.extras')),
+	'IP' => array('ip_blocklog' => pfb_text('general.logs.block'), 'ip_permitlog' => pfb_text('general.logs.permit'),
+		'ip_matchlog' => pfb_text('general.logs.match'), 'ip_parse_err' => pfb_text('general.logs.parse_error')),
+	'DNS' => array('dnslog' => pfb_text('general.logs.block'), 'dnsreplylog' => pfb_text('general.logs.reply'),
+		'dnsbl_parse_err' => pfb_text('general.logs.parse_error')),
 );
 
 // Intro explains the two columns. Trim Margin help stays on that field (not repeated here).
@@ -515,24 +517,26 @@ $section->addInput(new Form_StaticText(
 	. '.pfb-logtrim { margin-top: 14px; padding-top: 10px; }'
 	. '</style>'
 	. '<ul style="margin-bottom:0">'
-	. '<li><strong>Max lines</strong> &mdash; rolling cap; the log keeps only its most recent N lines.</li>'
-	. '<li><strong>Max days</strong> &mdash; trims lines older than this many days (0 = disabled); '
-	. 'independent of Max lines &mdash; whichever cap is more restrictive wins.</li>'
+	. '<li>' . pfb_text_html('general.logs.help.lines') . '</li>'
+	. '<li>' . pfb_text_html('general.logs.help.days') . '</li>'
 	. '</ul>'
 ));
 
 $colhdr = new Form_Group('');
 $colhdr->addClass('pfb-logcolhdr');
-$colhdr->add(new Form_StaticText('', '<p class="form-control-static hidden-xs"><strong>Max lines</strong></p>'))->setWidth(4);
-$colhdr->add(new Form_StaticText('', '<p class="form-control-static hidden-xs"><strong>Max days</strong></p>'))->setWidth(4);
+$colhdr->add(new Form_StaticText('', '<p class="form-control-static hidden-xs"><strong>' . pfb_text_html('general.logs.max_lines') . '</strong></p>'))->setWidth(4);
+$colhdr->add(new Form_StaticText('', '<p class="form-control-static hidden-xs"><strong>' . pfb_text_html('general.logs.max_days') . '</strong></p>'))->setWidth(4);
 $section->add($colhdr);
 
 foreach ($log_types as $logdescr => $logtype) {
+	if ($logdescr === 'general') {
+		$logdescr = pfb_text('general.logs.general');
+	}
 	$section->add(pfb_form_subhdr($logdescr, 'pfb-loghdr'));
 
 	// One row per log in this category. Each control carries a label-start so the column is
 	// named on mobile (hidden on desktop via the scoped media query above).
-	foreach ($logtype as $descr => $type) {
+	foreach ($logtype as $type => $descr) {
 		$group = new Form_Group($descr);
 		$group->addClass('pfb-logrow');
 		$group->add(new Form_Select(
@@ -540,20 +544,20 @@ foreach ($log_types as $logdescr => $logtype) {
 			'',
 			$pconfig['log_max_' . $type],
 			$options_log_types
-		))->setWidth(4)->setAttribute('label-start', 'Max lines');
+		))->setWidth(4)->setAttribute('label-start', pfb_text_html('general.logs.max_lines'));
 		$group->add((new Form_Input(
 			'log_max_days_' . $type,
 			'',
 			'number',
 			$pconfig['log_max_days_' . $type]
-		))->setAttribute('min', '0'))->setWidth(4)->setAttribute('label-start', 'Max days');
+		))->setAttribute('min', '0'))->setWidth(4)->setAttribute('label-start', pfb_text_html('general.logs.max_days'));
 		$section->add($group);
 	}
 }
 
 // issue #1109: log-trim hysteresis margin -- a single global percentage applying to both
 // the line and age caps. Sits with syslog, after the table it describes.
-$trim = new Form_Group('Trim Margin');
+$trim = new Form_Group(pfb_text('general.trim_margin.label'));
 $trim->addClass('pfb-logtrim');
 $trim->add((new Form_Input(
 	'pfb_log_trim_margin_pct',
@@ -561,66 +565,51 @@ $trim->add((new Form_Input(
 	'number',
 	$pconfig['pfb_log_trim_margin_pct']
 ))->setAttribute('min', '0')->setAttribute('max', '1000'));
-$trim->setHelp(
-	'Percent tolerance above whichever cap (<strong>Max lines</strong> or <strong>Max days</strong>) is active. The log is '
-	. 'rewritten only once it drifts past cap + margin%, then trimmed back to the exact cap. '
-	. '<strong>0</strong> (default) trims as soon as the cap is exceeded. A larger margin means '
-	. 'fewer, larger rewrites &mdash; less flash/SSD wear.'
-);
+$trim->setHelp(pfb_text_html('general.trim_margin.help'));
 $section->add($trim);
 
 // ADR-38: syslog export controls — appended at the end of the Log Settings section.
 $section->addInput(new Form_Checkbox(
 	'log_syslog',
-	'Send Security Events to System Log',
-	gettext('Enable'),
+	pfb_text('general.syslog.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['log_syslog']) === PfbToggle::On,
 	'on'
-))->setHelp('When enabled, every IP Block/Permit/Match and DNSBL block event is also '
-		. 'emitted to syslog (tagged <code>pfblockerng</code>, in <code>key=value</code> form) '
-		. 'at facility <strong>local6</strong> and severity <strong>info</strong>. '
-		. 'Remote delivery: pfSense '
-		. '<strong>Status &gt; System Logs &gt; Settings &gt; Remote Logging &rarr; Everything</strong>. '
-		. 'View events locally under <strong>Status &gt; System Logs &gt; Packages &gt; pfBlockerNG</strong>.'
-);
+))->setHelp(pfb_text_html('general.syslog.help'));
 
 $form->add($section);
 
 // issue #2851: the operator surface for issue #2016's nested-pass budget. Advanced and
 // collapsed by default, the same shape the IP tab's 'ip_advanced' panel uses.
-$section = new Form_Section('Advanced Settings', 'general_advanced', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('general.section.advanced'), 'general_advanced', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_Input(
 	'pfb_reentry_timeout',
-	'Database download timeout',
+	pfb_text('general.reentry_timeout.label'),
 	'number',
 	$pconfig['pfb_reentry_timeout'],
 	[ 'min' => (string) PFB_REENTRY_TIMEOUT_MIN, 'max' => (string) PFB_REENTRY_TIMEOUT_MAX,
 	  'placeholder' => (string) PFB_REENTRY_TIMEOUT ]
-))->setHelp('Default: <strong>' . PFB_REENTRY_TIMEOUT . '</strong> seconds (range '
-		. PFB_REENTRY_TIMEOUT_MIN . '&ndash;' . PFB_REENTRY_TIMEOUT_MAX . ').<br />'
-		. 'Maximum time for each nested download pass (GeoIP, ASN, TOP1M and DNSBL Category) during an update, not for each download. '
-		. 'A pass that runs longer is stopped with all its downloads, logged, and retried at the next update. '
-		. 'Raise it on slow links or hardware. A blank, non-numeric or out-of-range value falls back to '
-		. PFB_REENTRY_TIMEOUT . ' seconds.');
+))->setHelp(pfb_text_html('general.reentry_timeout.range', array('default' => (string) PFB_REENTRY_TIMEOUT,
+		'min' => (string) PFB_REENTRY_TIMEOUT_MIN, 'max' => (string) PFB_REENTRY_TIMEOUT_MAX)) . '<br />'
+		. pfb_text_html('general.reentry_timeout.help', array('default' => (string) PFB_REENTRY_TIMEOUT)));
 
 $form->add($section);
 
-$section = new Form_Section('Support');
+$section = new Form_Section(pfb_text('general.section.support'));
 $section->addInput(new Form_StaticText(
 	null,
 	'
 <div class="row">
 <div class="col-sm-9">
-	<strong>pfBlockerNG</strong> is created by
-	<a target="_blank" rel="noopener noreferrer" href="https://github.com/BBcan177">BBcan177</a>,
-	who designs, supports and maintains it with
-	<a target="_blank" rel="noopener noreferrer" href="https://github.com/andrebrait">André Brait</a>.<br />
+	' . pfb_text_html('general.support.authors', array(), array(
+		'creator' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/BBcan177">BBcan177</a>',
+		'maintainer' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/andrebrait">André Brait</a>')) . '<br />
 
 	<ul class="list-inline" style="margin-top: 4px; margin-bottom: -2px; border-style: outset; border-bottom-color: #8B181B; border-right-color: #8B181B; border-width: 2px;">
 		<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://pfblockerng.com">
-			<span style="color: #8B181B;" class="fa-solid fa-globe"></span> HomePage</a></li>
+			<span style="color: #8B181B;" class="fa-solid fa-globe"></span> ' . pfb_text_html('general.support.homepage') . '</a></li>
 		<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://twitter.com/intent/follow?screen_name=BBcan177">
-			<span style="color: #8B181B;" class="fa-brands fa-twitter"></span> Follow on X formerly Twitter</a></li>
+			<span style="color: #8B181B;" class="fa-brands fa-twitter"></span> ' . pfb_text_html('general.support.x') . '</a></li>
 		<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://www.reddit.com/r/pfBlockerNG/new/">
 			<span style="color: #8B181B;" class="fa-brands fa-reddit"></span> Reddit</a></li>
 		<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://infosec.exchange/@BBcan177#">
@@ -628,9 +617,9 @@ $section->addInput(new Form_StaticText(
 		<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://github.com/pfBlockerNG/pfBlockerNG">
 			<span style="color: #8B181B;" class="fa-brands fa-github"></span> GitHub</a></li>
 		<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="mailto:bbcan177@gmail.com?Subject=pfBlockerNG%20Support">
-			<span style="color: #8B181B;" class="fa-regular fa-envelope"></span> Contact Us</a></li>
+			<span style="color: #8B181B;" class="fa-regular fa-envelope"></span> ' . pfb_text_html('general.support.contact') . '</a></li>
 	</ul>
-	<span class="pull-right"><small>Based upon pfBlocker by Marcello Coutinho and Tom Schaefer.</small></span>
+	<span class="pull-right"><small>' . pfb_text_html('general.support.origin') . '</small></span>
 </div>
 
 <div class="col-sm-3" style="color-scheme: only light; text-align: center">
@@ -651,14 +640,14 @@ $section->addInput(new Form_StaticText(
 
 $form->add($section);
 print($form);
-print_callout('<p>A saved change waits for an <strong>Update</strong>. While any wait, a message on the settings pages names the pages they are from. To apply them at once, use <strong>Run Now</strong> on <strong>Update</strong>.</p>'
-	. '<p>These take effect when saved:</p>'
+print_callout('<p>' . pfb_text_html('general.apply') . '</p>'
+	. '<p>' . pfb_text_html('general.apply.now') . '</p>'
 	. '<ul>'
-	. '<li>Turning <strong>pfBlockerNG</strong> or <strong>pfB-DNS</strong> on or off. It starts an Update, which applies the waiting changes too.</li>'
-	. '<li>How a service runs: the ports, certificate, addresses, DNS servers, limits and cache sizes of <strong>pfB-DNS</strong>, <strong>DNS Reply Logging</strong>, <strong>DNSBL Control</strong>, and <strong>SPOA</strong>.</li>'
-	. '<li><strong>CrowdSec</strong>.</li>'
-	. '<li>The other settings on this page, except <strong>Keep Settings</strong> and turning on <strong>Metrics export</strong>. With a manual XMLRPC sync, the peers get them with the next Update.</li>'
-	. '<li>Temporary unlocks and locks.</li>'
+	. '<li>' . pfb_text_html('general.apply.now.enable') . '</li>'
+	. '<li>' . pfb_text_html('general.apply.now.services') . '</li>'
+	. '<li><strong>' . pfb_text_html('tab.crowdsec') . '</strong>.</li>'
+	. '<li>' . pfb_text_html('general.apply.now.page') . '</li>'
+	. '<li>' . pfb_text_html('general.apply.now.unlocks') . '</li>'
 	. '</ul>');
 ?>
 <?=$pfb_general_editor['asset']?>

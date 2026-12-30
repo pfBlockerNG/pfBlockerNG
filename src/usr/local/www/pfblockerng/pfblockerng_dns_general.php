@@ -256,8 +256,7 @@ if ($input_errors) {
 }
 pfb_display_dns_tabs('general');
 if (!$input_errors && ($_GET['checkservers'] ?? '') === '1') {
-	print_info_box(pfb_text_html('dns.saved') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . pfb_text_html('dns.saved.link')
-	    . '</a>.', 'success', FALSE);
+	print_info_box(pfb_text_html('dns.saved', array(), array('link' => '<a href="/pfblockerng/pfblockerng_dns_status.php">' . pfb_text_html('dns.saved.link') . '</a>')), 'success', FALSE);
 }
 if (is_file($pfb['core_settings_failed'])) {
 	print_info_box(pfb_text_html('dns.not_in_use', array('reason' => (string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);

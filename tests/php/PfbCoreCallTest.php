@@ -133,5 +133,6 @@ final class PfbCoreCallTest extends TestCase
 		// #4855: pages show the reason, so it names no socket path and no URL
 		$this->assertStringContainsString('did not answer: ', (string) $result['error']);
 		$this->assertDoesNotMatchRegularExpression('~/|unix|localhost~i', (string) $result['error']);
+		$this->assertSame($result['error'], isset($result['say']) ? $result['say']() : NULL, 'what a page shows (issue #6359)');
 	}
 }

@@ -31,7 +31,8 @@ final class WidgetIncludeConventionTest extends TestCase
 		$src = file_get_contents(self::WIDGET_INC);
 		$this->assertNotFalse($src, 'failed to read widget-pfblockerng.inc');
 
-		if (!preg_match('/<\?php\n(.*?)\nfunction pfb_widget_post_allowed/s', $src, $m)) {
+		// not its require_once: the bootstrap has loaded that file, from another tree when SourceScanningWiringPolicyTest runs this test in a copy
+		if (!preg_match('/pfblockerng_extra\.inc\x27\);\n(.*?)\nfunction pfb_widget_post_allowed/s', $src, $m)) {
 			$this->fail('could not locate the variable-assignment prologue before pfb_widget_post_allowed()');
 		}
 		eval($m[1]);
@@ -42,6 +43,15 @@ final class WidgetIncludeConventionTest extends TestCase
 		// Control: the pre-existing sibling convention variables must still be
 		// defined too (this fix must not disturb them).
 		$this->assertTrue(isset($pfblockerng_title), '$pfblockerng_title must still be defined');
+		$this->assertSame('<span title="Open &quot;Reports&quot; &gt; &quot;Unified&quot;">pfBlockerNG</span>', $pfblockerng_title);
 		$this->assertTrue(isset($pfblockerng_title_link), '$pfblockerng_title_link must still be defined');
+	}
+
+	/** The refresh of the widget opens its page directly: the include file reads a text, which needs the functions that pfSense's files bring. */
+	public function testTheWidgetLoadsPfSenseBeforeItsIncludeFile(): void
+	{
+		$src = (string) file_get_contents(__DIR__ . '/../../src/usr/local/www/widgets/widgets/pfblockerng.widget.php');
+		preg_match_all('/^@require_once\((.*?)\);$/m', $src, $m);
+		$this->assertSame(["\$pfb_widget_pkg_include", "'guiconfig.inc'", "\$pfb_widget_include"], $m[1]);
 	}
 }
