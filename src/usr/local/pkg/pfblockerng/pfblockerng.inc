@@ -19736,7 +19736,8 @@ function pfblockerng_sync_on_changes() {
 					// A send ends when the stored Sync settings are no longer the ones it started with (off, another scope, other
 					// targets), and when this node took a policy from a peer in that time, which it must not send on.
 					config_read_file(FALSE, TRUE);
-					if (config_get_path('installedpackages/pfblockerngsync/config/0') !== $pfb_sync || pfb_sync_receive_suppressed()) {
+					// != : two reads of one stored section can differ in key order and in the type of a number
+					if (config_get_path('installedpackages/pfblockerngsync/config/0') != $pfb_sync || pfb_sync_receive_suppressed()) {
 						pfb_logger("\n Sync stopped: the Sync settings changed, or a policy was received.\n", 1);
 						break;
 					}
