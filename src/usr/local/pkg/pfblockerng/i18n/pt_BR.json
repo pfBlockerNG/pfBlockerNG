@@ -538,6 +538,7 @@
 	"diagnostics.simulator.step.own_answer.none": "Sem resposta local do pfB-DNS.",
 	"diagnostics.simulator.step.own_answer.title": "Respostas DNS locais",
 	"diagnostics.simulator.step.resolution.answered": "Nome resolvido pelo servidor upstream.",
+	"diagnostics.simulator.step.resolution.local": "O próprio pfB-DNS respondeu à consulta sobre esse nome.",
 	"diagnostics.simulator.step.resolution.no_answer": "Nenhum servidor upstream respondeu.",
 	"diagnostics.simulator.step.resolution.not_needed": "Consulta desnecessária. O resultado foi decidido antes da consulta ao servidor upstream.",
 	"diagnostics.simulator.step.resolution.rcode": "O servidor upstream retornou {rcode}.",
