@@ -240,7 +240,10 @@ PHP;
 		}
 		$this->assertSame([], $boxes[0]);
 		$this->assertCount(1, $boxes[1]);
-		$this->assertStringContainsString('did not clear its counters', $boxes[1][0][0]);
+		// A clear has parts, and a lost answer says nothing about them: the text claims no outcome and asks for no second clear
+		$this->assertStringContainsString('did not confirm that it cleared its counters', $boxes[1][0][0]);
+		$this->assertStringContainsString('<strong>Log Files</strong>', $boxes[1][0][0]);
+		$this->assertStringNotContainsString('try again', $boxes[1][0][0]);
 		$this->assertSame('danger', $boxes[1][0][1]);
 	}
 

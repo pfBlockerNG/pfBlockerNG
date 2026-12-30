@@ -3343,7 +3343,7 @@
 	"widget.dnsbl.status.disabled.errors": "DNSBL is Disabled with errors! See the Failed Downloads list below.",
 	"widget.dnsbl.status.issues": "DNSBL has {count} open issue(s). See the Failed Downloads list below.",
 	"widget.dnsbl.title": "DNSBL blocks: {count}",
-	"widget.error.not_cleared": "pfBlockerNG widget: the pfBlockerNG service did not clear its counters. See `pfblockerng.log` on **Logs** for the reason, then try again.",
+	"widget.error.not_cleared": "pfBlockerNG widget: the pfBlockerNG service did not confirm that it cleared its counters, so some of them may not be cleared. See `pfblockerng.log` under **Log Files** on **Logs** for the reason.",
 	"widget.error.not_written": "pfBlockerNG widget: the configuration could not be written, so these settings were not saved. Enter them again in a moment.",
 	"widget.exempt.link": "Link to Exempt",
 	"widget.exempt.title": "Number of entries in the Custom Sources of the Exempt groups",
