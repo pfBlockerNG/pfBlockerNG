@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -34,37 +35,41 @@ func rereadOwn(r *clientsRig, revision int, own map[string]any) {
 	r.changed()
 }
 
-func noAAAA(domain string) map[string]any {
-	return map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": domain}}}
+// bypassOf is the dns settings in which DNSBL does not apply to one client address: pfB-DNS takes them from the settings, not from the snapshot.
+func bypassOf(client string) map[string]any {
+	return map[string]any{"groupPolicy": true, "groupPolicyBypassList": []any{map[string]any{"cidr": client}}}
 }
 
-// Scenario (#6100): a saved No AAAA list waits for an Update.
+// Scenario (#6100): a saved list of clients without DNSBL waits for an Update.
 //
 // GIVEN pfB-DNS serves the list that the last Update applied
 // WHEN another list is saved and Core reads the settings
 // THEN pfB-DNS goes on with the first one
 // AND WHEN an Update has applied the new list
 // THEN pfB-DNS serves that one.
-func TestASavedNoAAAAListWaitsForAnUpdate(t *testing.T) {
+func TestASavedBypassListWaitsForAnUpdate(t *testing.T) {
 	holdQuarters(t)
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	recordApplied(t, filepath.Join(dir, "state"), map[string]map[string]any{"dns": noAAAA("old.example")})
-	h := startDNSCore(t, dir, noAAAA("old.example"), "--update-cmd", f.path)
-	none := func(domain string) bool { return len(h.ask(domain, dnsmessage.TypeAAAA)) == 0 }
-
-	h.adapter.reply(dnsReadReply(t, 2, noAAAA("new.example"), nil))
-	h.reconfigure()
-	if !none("old.example") || none("new.example") {
-		t.Errorf("before the Update: no AAAA for old.example %v, for new.example %v; want the list of the last Update", none("old.example"), none("new.example"))
+	recordApplied(t, filepath.Join(dir, "state"), map[string]map[string]any{"dns": bypassOf("127.0.0.2")})
+	h := startDNSCore(t, dir, bypassOf("127.0.0.2"), "--update-cmd", f.path)
+	bypassed := func(last byte) bool {
+		h.from = &net.UDPAddr{IP: net.IPv4(127, 0, 0, last)}
+		return h.forwarded("blocked-a.example")
 	}
 
-	recordApplied(t, h.state, map[string]map[string]any{"dns": noAAAA("new.example")}) // as the Update writes it
+	h.adapter.reply(dnsReadReply(t, 2, bypassOf("127.0.0.3"), nil))
+	h.reconfigure()
+	if !bypassed(2) || bypassed(3) {
+		t.Errorf("before the Update: 127.0.0.2 bypasses %v, 127.0.0.3 %v; want the list of the last Update", bypassed(2), bypassed(3))
+	}
+
+	recordApplied(t, h.state, map[string]map[string]any{"dns": bypassOf("127.0.0.3")}) // as the Update writes it
 	f.release()
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
-	waitFor(t, func() bool { return !none("old.example") && none("new.example") })
+	waitFor(t, func() bool { return !bypassed(2) && bypassed(3) })
 }
 
 // Scenario (#6100): turning DNSBL off waits for an Update too: what was blocked stays blocked until then.

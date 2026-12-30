@@ -427,7 +427,7 @@ func diagnoseDNS(t dns.Trace, lockBlocks bool, in simulatedInput) (finding, *sol
 	switch {
 	case a.Action == "noaaaa":
 		f.Code = "no_aaaa"
-		s = turnOff("noAaaa")
+		s = change("remove_no_aaaa_entry", map[string]string{"policy": a.Policy, "entry": a.Rule})
 	case a.Action == "safesearch":
 		f.Code = "safesearch"
 		s = turnOff(by.Feature)

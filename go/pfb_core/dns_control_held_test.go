@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/net/dns/dnsmessage"
-
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
@@ -102,11 +100,11 @@ func TestAControlChangeOutlivesARestartASettingsChangeAndAnUpdate(t *testing.T) 
 		"restart": func(_ *testing.T, h *dnsHost, _ map[string]any) { h.moved() },
 		"settings change": func(t *testing.T, h *dnsHost, dns map[string]any) {
 			changed := controlOn(dns)
-			changed["noAaaa"], changed["noAaaaList"] = true, []any{map[string]any{"domain": "v6.example"}}
+			maps.Copy(changed, bypassOf("127.0.0.2"))
 			h.adapter.reply(dnsReadReply(t, 2, changed, nil))
 			h.reconfigure()
-			h.from = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)}                                     // a client without a bypass: one that has it gets its IPv6 addresses
-			waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 }) // the decider serves the new settings
+			h.from = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)}
+			waitFor(t, func() bool { return h.forwarded("blocked-a.example") }) // the decider serves the new settings
 			h.from = nil
 		},
 		"update": func(t *testing.T, h *dnsHost, _ map[string]any) {

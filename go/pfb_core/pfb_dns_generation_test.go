@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"golang.org/x/net/dns/dnsmessage"
-
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -163,27 +161,26 @@ func (r *generationRig) holdDecider() (release func()) {
 	return sync.OnceFunc(func() { close(load.proceed); <-loaded })
 }
 
-var noAAAAForV6 = map[string]map[string]json.RawMessage{
-	"dns": {"noAaaa": json.RawMessage(`true`), "noAaaaList": json.RawMessage(`[{"domain": "v6.example"}]`)}}
+var bypassOfThisClient = map[string]map[string]json.RawMessage{
+	"dns": {"groupPolicy": json.RawMessage(`true`), "groupPolicyBypassList": json.RawMessage(`[{"cidr": "127.0.0.1"}]`)}}
 
 // Scenario (#4842): given a settings notice whose listeners are the ones served, when GetDNSStatus reports its generation applied,
 // then pfB-DNS serves the DNSBL settings of that notice. The decider is busy from the moment the worker reads the platform for the
 // notice, so settings handed to it only after that cannot be served when the generation is reported.
 func TestTheGenerationIsReportedOnlyOnceTheDNSBLSettingsOfItsNoticeAreServed(t *testing.T) {
 	r := newGenerationRig(t, settings.Production())
-	if got := r.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
-		t.Fatalf("before the notice the AAAA of v6.example = %v, want the forwarded [%v]", got, upstreamAAAA)
+	if !r.blocked("blocked.example") {
+		t.Fatal("before the notice blocked.example is not blocked")
 	}
-	generation, read := r.noticed(noAAAAForV6)
+	generation, read := r.noticed(bypassOfThisClient)
 	<-read.reached
 	release := r.holdDecider()
 	defer release()
 	close(read.proceed)
 
 	waitFor(t, func() bool { return r.status().Generation >= generation })
-	if got := r.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 0 {
-		t.Errorf("generation %d is reported applied while the AAAA of v6.example = %v, want none: its noAAAA list is not served yet",
-			generation, got)
+	if !r.forwarded("blocked.example") {
+		t.Errorf("generation %d is reported applied while blocked.example is blocked: its bypass list is not served yet", generation)
 	}
 }
 

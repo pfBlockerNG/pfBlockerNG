@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/net/dns/dnsmessage"
-
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten/freeport"
 )
 
@@ -68,11 +66,11 @@ func TestAQuarterHourServesAPolicyChangeCoreWasNotToldAbout(t *testing.T) {
 	maint := maintenanceTestProgram(t, program, "touch '"+ran+"'")
 	h := startDNSCore(t, dir, nil, "--update-cmd", f.path, "--maintenance-cmd", maint)
 	waitFor(t, func() bool { return q.armed.Load() == 1 })
-	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
-		t.Fatalf("before the change the AAAA of v6.example = %v, want the forwarded [%v]", got, upstreamAAAA)
+	if !h.blocked("blocked-a.example") {
+		t.Fatal("before the change blocked-a.example is not blocked")
 	}
-	// Given config.xml now holds noAAAA for v6.example at revision 2, and nothing told Core
-	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": "v6.example"}}}, nil))
+	// Given config.xml now has this client bypass DNSBL at revision 2, and nothing told Core
+	h.adapter.reply(dnsReadReply(t, 2, bypassOf("127.0.0.1"), nil))
 
 	// When the quarter-hour maintenance runs
 	select {
@@ -82,8 +80,8 @@ func TestAQuarterHourServesAPolicyChangeCoreWasNotToldAbout(t *testing.T) {
 	}
 	waitFor(t, func() bool { _, err := os.Stat(ran); return err == nil })
 
-	// Then pfB-DNS serves the noAAAA list the store now holds
-	waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 })
+	// Then pfB-DNS serves the bypass list the store now holds
+	waitFor(t, func() bool { return h.forwarded("blocked-a.example") })
 }
 
 // Issue #4623: an untold change to what pfB-DNS listens with (here Standalone mode on a new port) is served after any read that

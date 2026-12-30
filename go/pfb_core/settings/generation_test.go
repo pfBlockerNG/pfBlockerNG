@@ -10,8 +10,8 @@ import (
 // The generations of Production's dns values: sha256 of their JSON with sorted keys, the first 8 bytes big-endian, shifted
 // right by 11 (53 bits). Computed outside Go, so that the formula cannot drift unseen.
 const (
-	defaultsGeneration  uint64 = 5523039073568787
-	controlOnGeneration uint64 = 1319274549407198
+	defaultsGeneration  uint64 = 3473285595483428
+	controlOnGeneration uint64 = 5067879287441003
 )
 
 // A generation comes from a projection's values alone: equal values give it in any store (a restarted Core, another

@@ -51,11 +51,14 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 	typedRegex := func(line string) string {
 		return `{"dns":{"regexCap":true},"feeds/dnsbl":{"feeds":[{"id":"00000000-0000-4000-8000-000000000001","name":"Own","typed":true,"content":"regex","text":"` + line + `"}]}}`
 	}
+	source := func(more string) string {
+		return `{"feeds/dnsbl":{"feeds":[{"id":"00000000-0000-4000-8000-000000000001","name":"Own",` + more + `}],"groups":[{"name":"g","entries":[{"ref":"00000000-0000-4000-8000-000000000001","action":"noaaaa"}]}]}}`
+	}
 	for _, tc := range []struct{ current, doc, field, code, params, message string }{
 		{"", `{"nosuch":{}}`, "nosuch", "unknown_projection", "", "no such projection"},
 		{"", `{"dns":{"nosuch":1}}`, "dns.nosuch", "unknown_field", "", "no such field"},
-		{"", `{"dns":{"noAaaaList":1}}`, "dns.noAaaaList", "not_a_list", "", "must be a list"},
-		{"", `{"dns":{"noAaaaList":[1]}}`, "dns.noAaaaList[0]", "not_an_object", "", "must be an object"},
+		{"", `{"dns":{"groupPolicyBypassList":1}}`, "dns.groupPolicyBypassList", "not_a_list", "", "must be a list"},
+		{"", `{"dns":{"groupPolicyBypassList":[1]}}`, "dns.groupPolicyBypassList[0]", "not_an_object", "", "must be an object"},
 		{"", `{"feeds/ipv4":{"groups":[{"action":"Disabled"}]}}`, "feeds/ipv4.groups[0].name", "required", "", "required"},
 		{"", `{"feeds/ipv4":{"groups":[{"name":"a"},{"name":"a"}]}}`, "feeds/ipv4.groups[1].name", "duplicate_key", "",
 			"repeats an earlier item's"},
@@ -70,10 +73,10 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 			"must match ^(?:0|[1-9][0-9]*)$"},
 		{"", `{"schedule":{"categoryProviders":[{"id":"0"}]}}`, "schedule.categoryProviders[0].id", "reserved_value", `{"value":"0"}`,
 			`"0" is reserved`},
-		{"", `{"dns":{"noAaaaList":[{"domain":"a.example"},{"domain":".a.example"}]}}`, "dns.noAaaaList[1].domain", "duplicate_domain", "",
-			"names the domain of an earlier item"},
-		{`{}`, `{"dns":{"noAaaaList":[{"domain":"*.a.example"}]}}`, "dns.noAaaaList[0].domain", "invalid_no_aaaa_domain", "",
-			"must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty"},
+		{"", source(`"url":"https://a.example/l"`), "feeds/dnsbl.groups[0].entries[0].action", "no_aaaa_source", "",
+			"only a Custom Source of domains or TLDs can have the action No AAAA"},
+		{"{}", source(`"typed":true,"text":"||a.example^"`), "feeds/dnsbl.feeds[0].text", "no_aaaa_line", `{"line":1,"value":"||a.example^"}`,
+			`line 1 is not one domain, which is all that a source with the action No AAAA takes: "||a.example^"`},
 		{"", `{"dns":{"groupPolicyBypassList":[{"cidr":"x"}]}}`, "dns.groupPolicyBypassList[0].cidr", "invalid_address_or_cidr", "",
 			"must be an IP address or a CIDR"},
 		{"", `{"ingest":{"feedHostAllowlist":[{"cidr":"x"}]}}`, "ingest.feedHostAllowlist[0].cidr", "invalid_address_or_cidr", "",

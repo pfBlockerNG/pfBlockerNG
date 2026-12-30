@@ -58,9 +58,6 @@ func newSimulatorRig(t *testing.T) *simulatorRig {
 	r.document(loadedAliases(consoles), loadedSchedules(workRanges))
 	r.changed()
 	r.lists.dns = r.h
-	if err := r.save(`{"dns": {"noAaaa": true, "noAaaaList": [{"domain": "v4.example"}, {"domain": "dual.example"}]}}`); err != nil {
-		t.Fatal(err)
-	}
 	r.build(nil, nil, "typed.example")
 	if err := r.save(clientPolicies); err != nil {
 		t.Fatal(err)
@@ -84,7 +81,7 @@ func (r *simulatorRig) build(base, kids []string, deny ...string) {
 	set.Feeds = append(set.Feeds, ownRules("permit", kids...), ownRules("", deny...))
 	r.layers = []decider.Layer{{ID: "p.kids", DNS: dnsValues, Policy: policy, Set: set}}
 	r.set = blockingSet("blocked.example", "both.example", "tracker.example", "kids.example", "vanished.example")
-	r.set.Feeds = append(r.set.Feeds, ownRules("permit", base...))
+	r.set.Feeds = append(r.set.Feeds, ownRules("permit", base...), ownRules(dnsbl.NoAAAA, "v4.example", "dual.example"))
 	r.set.SafeSearch = []dnsbl.SafeSearch{{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}, {Host: "bing.example", A: "203.0.113.210", List: "safesearch"}, {Host: "duck.example", A: "cname", AAAA: "safe.duck.example", List: "safesearch"}}
 }
 
@@ -252,7 +249,7 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 		{`{"target": "free.example", "qtype": "AAAA"}`, "dns no_record rcode=NOERROR > "},
 		{plain("broken.example"), "dns resolution_failed rcode=SERVFAIL; ip not_resolved > "},
 		{plain("doh.example"), "dns safesearch policy=" + base + " rule=doh.example > dns turn_off feature=safeSearchDoh policy=" + base},
-		{`{"target": "dual.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=dual.example > dns turn_off feature=noAaaa policy=" + base},
+		{`{"target": "dual.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=dual.example > dns remove_no_aaaa_entry entry=dual.example policy=" + base},
 		{`{"target": "v4.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=v4.example; dns no_record > "}, // it has no IPv6 to turn anything off for
 		{plain("vanished.example"), "dns blocked policy=" + base + " rule=vanished.example; dns no_record > "},
 		{`{"target": "blocked.example", "qtype": "TXT"}`, "dns blocked policy=" + base + " rule=blocked.example > dns allow_domain domain=blocked.example policy=" + base},

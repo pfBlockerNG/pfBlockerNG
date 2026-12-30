@@ -51,3 +51,38 @@ func TestATextOfBeforeIsCheckedWhenItBecomesNoAAAA(t *testing.T) {
 		t.Errorf("expected %v, actual %v", want, got)
 	}
 }
+
+// Scenario: a store from before the Custom Sources on No AAAA
+// GIVEN a store that holds the list of the DNSBL page, and policies with No AAAA on, with a list, and off
+// WHEN it opens
+// THEN the lists are gone, a policy that had it on leaves it to its groups, and one that had it off still ignores the sources of the layers after it.
+func TestOpenDropsTheNoAAAALists(t *testing.T) {
+	const list = `"noAaaaList":[{"domain":"v4.example"}]`
+	st, err := Open(writeStore(t, `{"format":1,"revision":2,"projections":{"dns":{"values":{"noAaaa":true,`+list+`}},"policy/clients":{"values":{"users":[{"name":"Kid","identifiers":[{"identifier":"192.0.2.10"}]}],"userGroups":[{"id":"g1","name":"Kids","users":[{"user":"Kid"}]}],"policies":[`+
+		`{"id":"p1","name":"On","userGroups":[{"group":"g1"}],"cnameValidation":"off","noAaaa":"on",`+list+`},{"id":"p2","name":"Off","userGroups":[{"group":"g1"}],"noAaaa":"off",`+list+`}]}}}}`), Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns, err := st.GetClear("dns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"noAaaa", "noAaaaList"} {
+		if _, there := dns[name]; there {
+			t.Errorf("dns.%s is still there", name)
+		}
+	}
+	clients, err := st.GetClear("policy/clients")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{FallThrough, "off"} {
+		p := items(clients, "policies")[i]
+		if _, there := p["noAaaaList"]; there || p["noAaaa"] != want {
+			t.Errorf("the policy %s has noAaaa %v, and a list %v; want %s and none", p["name"], p["noAaaa"], there, want)
+		}
+	}
+	if got, want := saveShared(t, st, "policy/clients", `{"policies": [{"id": "p2", "noAaaa": "on"}]}`), []string{"policies[0].noAaaa not_allowed"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("a policy that turns it on: expected %v, actual %v", want, got)
+	}
+}

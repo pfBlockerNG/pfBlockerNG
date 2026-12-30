@@ -32,8 +32,7 @@ func policyContentFields() []Field {
 		{Name: "idnBlockMalicious", Type: TypeBool, Default: true},
 		{Name: "idnEscalateSuspicious", Type: TypeBool, Default: false},
 		feature("cnameValidation"),
-		feature("noAaaa"),
-		noAaaaList(),
+		{Name: "noAaaa", Type: TypeEnum, Default: FallThrough, Enum: []string{FallThrough, "off"}, Legacy: map[string]string{"on": FallThrough}}, // a group has the names (issue #6168)
 		feature("safeSearch"),
 		{Name: "safeSearchYoutube", Type: TypeEnum, Default: FallThrough, Enum: append([]string{FallThrough}, safeSearchYoutube().Enum...)},
 		feature("safeSearchDoh"),
@@ -70,7 +69,7 @@ func checkPolicyContent(p map[string]any) []FieldError {
 		feature, list string
 		required      reason.Kind
 	}{{"tldAllow", "tldAllowList", tldAllowTLDRequired}, {"top1m", "top1mInclusions", topListTLDRequired},
-		{"noAaaa", "noAaaaList", noAaaaDomainRequired}, {"safeSearchDoh", "safeSearchDohList", dohServerRequired}} {
+		{"safeSearchDoh", "safeSearchDohList", dohServerRequired}} {
 		if p[f.feature] == "on" && len(p[f.list].([]any)) == 0 {
 			errs = append(errs, at(f.list, f.required.With()))
 		}

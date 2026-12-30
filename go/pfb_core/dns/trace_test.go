@@ -60,8 +60,8 @@ func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
 	r.dns, r.policy = coretest.Settings()
 	r.dns["cnameValidation"], r.dns["groupPolicy"], r.dns["groupPolicyBypassList"] = true, true, []any{map[string]any{"cidr": tracedListed}}
 	r.dns["idnMode"], r.dns["idnBlockMalicious"], r.dns["control"] = "confusable", false, true
-	r.dns["noAaaa"], r.dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}}
-	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example", "spared.example"}}, {Name: "Permits", Group: "DNSBL_Permits", LogFlag: "1", Provenance: "user", Mode: "permit", Rows: []string{"spared.example"}}},
+	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example", "spared.example"}}, {Name: "Permits", Group: "DNSBL_Permits", LogFlag: "1", Provenance: "user", Mode: "permit", Rows: []string{"spared.example"}},
+		{Name: "V4", Group: "DNSBL_V4", LogFlag: "1", Provenance: "user", Mode: dnsbl.NoAAAA, Rows: []string{"v4.example"}}},
 		SafeSearch: []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.80", List: "safesearch"}, {Host: "video.example", A: "cname", AAAA: "strict.example", List: "youtube"}}}
 	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Set: dnsbl.Set{BuiltinLogFlag: "1",
 		Feeds: []dnsbl.Feed{{Name: "Own", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Rows: []string{"games.example"}},

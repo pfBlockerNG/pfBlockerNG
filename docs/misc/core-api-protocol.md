@@ -698,7 +698,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_need_scheme` | | `need a scheme:// url` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
 | `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
-| `duplicate_domain` | | `names the domain of an earlier item` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
 | `entry_reference` | `kind` (string) | `does not name a {kind}` |
@@ -714,7 +713,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
-| `invalid_no_aaaa_domain` | | `must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
@@ -724,7 +722,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
 | `name_taken` | | `is used already` |
-| `no_aaaa_domain_required` | | `No AAAA needs at least one domain` |
 | `no_aaaa_line` | `line` (number), `value` (string) | `line {line} is not one domain, which is all that a source with the action No AAAA takes: "{value}"` |
 | `no_aaaa_source` | | `only a Custom Source of domains or TLDs can have the action No AAAA` |
 | `not_a_boolean` | | `must be true or false` |

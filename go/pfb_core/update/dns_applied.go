@@ -13,7 +13,7 @@ const dnsAppliedName = "dns.applied.json"
 // snapshot file holds: a saved one waits for an Update as the others do. Every other setting of these projections that pfB-DNS reads
 // itself says how the service runs, and takes effect once Core has read it.
 var dnsWaits = map[string][]string{
-	"dns":          {"noAaaa", "noAaaaList", "groupPolicy", "groupPolicyBypassList"},
+	"dns":          {"groupPolicy", "groupPolicyBypassList"},
 	"policy/dnsbl": {"enabled"},
 	"pfbdns":       {"ztaMode", "ztaInterfaces", "ztaExempt"},
 }
