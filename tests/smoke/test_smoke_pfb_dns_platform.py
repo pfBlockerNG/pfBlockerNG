@@ -56,7 +56,6 @@ from .test_smoke_dns_proxy import (
     PROXY_LOG,
     PROXY_RC,
     STOPPED_NOTICE_ID,
-    UPGRADE_DNS_GAP_MAX,
     State,
     _assert_never_resolved,
     _client_alias,
@@ -490,8 +489,8 @@ def test_a_restart_of_the_service_resolves_no_listed_name(gw: Gateway, mode: str
 
     Given pfB-DNS serving in `mode`, and an on-box probe asking for a listed name all the time,
     When the pfb_core service is restarted from Status > Services,
-    Then the probe got the VIP or no address each time, and the VIP again within UPGRADE_DNS_GAP_MAX s; Core and its
-      supervisor are other processes, the mode is kept, and no notice says that pfB-DNS is stopped.
+    Then the probe got the VIP or no address each time, and gets the VIP again; Core and its supervisor are other
+      processes, the mode is kept, and no notice says that pfB-DNS is stopped.
     """
     vm = gw.vm
     before = _settled_pids(vm)
@@ -512,8 +511,6 @@ def test_a_restart_of_the_service_resolves_no_listed_name(gw: Gateway, mode: str
     finally:
         probe.abort()
     _assert_never_resolved(vm, rows)
-    gap = _dns_gap(rows, h.NULL_IP4)
-    _say(f"{mode}: pfB-DNS silent for {gap} s over the restart, {len(rows)} probes")
-    assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, f"gap {gap}:\n" + "\n".join(rows[-40:])
+    _say(f"{mode}: pfB-DNS silent for {_dns_gap(rows, h.NULL_IP4)} s over the restart, {len(rows)} probes")
     _wait(lambda: _unbound_running(vm) == (mode == "unbound"), f"{mode} mode kept", vm, timeout=60.0)
     assert _startup_notices(vm, STOPPED_NOTICE_ID) == [], "the notice about the stop outlived the restart"

@@ -1,7 +1,7 @@
 """Off-appliance tests of the on-box probe window in pfB-DNS's restart and upgrade tests (issues #3566, #4986).
 
-The live tests ask the proxy for a listed name all the time while Core restarts, then judge every answer and the
-longest silence. That means something only when the log covers the restart to its end: these cases pin that
+The live tests ask the proxy for a listed name all the time while Core restarts, then judge every answer.
+That means something only when the log covers the restart to its end: these cases pin that
 `_Probe.stop()` waits for an answer newer than the call; cleanup via `abort()` never waits.
 """
 
@@ -87,6 +87,20 @@ def test_the_stop_waits_for_an_answer_newer_than_the_call(guest: tuple[_Clock, _
     rows = probe.stop()
     assert len(rows) > before, rows
     assert clock.now < 3.0, "the stop waited on after the new answer"
+
+
+def test_a_failed_read_does_not_let_an_old_answer_end_the_stop(
+    guest: tuple[_Clock, _Guest, dns._Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first read of the log fails: the answers already in it are still old ones."""
+    clock, guest_, probe = guest
+    guest_.silent_until = 6.0
+    clock.now += 4.0
+    reads = iter([None])
+    monkeypatch.setattr(dns, "_cat", lambda _vm, _path: next(reads, guest_.log()))
+    rows = probe.stop()
+    assert clock.now >= 6.0, f"stopped at {clock.now} s, before the VIP was back"
+    assert dns._answered(rows[-1].partition(" ")[2], h.NULL_IP4), rows
 
 
 def test_the_cleanup_stop_kills_at_once(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
