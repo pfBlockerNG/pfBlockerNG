@@ -445,7 +445,7 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group->add(new Form_Button("deleterow{$pfb_dns_i}", pfb_text('common.delete'), NULL, 'fa-solid fa-trash-can'))
 	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
 	    ->setAttribute('aria-label', pfb_text('dns.server.delete.aria', array('number' => $pfb_dns_n)))
-	    ->setAttribute('style', 'margin-left: -15px');	// over the padding of the last column, which has room for "Delete" but not for a longer word
+	    ->setAttribute('style', PFB_LAST_COLUMN_BUTTON_CSS);
 	$section->add($group);
 }
 $pfb_dns_add = new Form_Button('addrow', pfb_text('dns.server.add'), NULL, 'fa-solid fa-plus');

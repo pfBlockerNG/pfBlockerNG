@@ -74,13 +74,14 @@ driver resolves it.
 
 ## Add a language
 
-1. Copy `en.json` to `<locale>.json` in the same folder, named for the language alone: `fr.json`, or `pt_BR.json` for one country's
-   variant. For a file named for the language alone, add pfSense's own code, such as `fr_FR`, to `PFSENSE_LANGUAGE`
+1. Copy `en.json` to `<locale>.json` in the same folder: `fr.json` for a language, or `pt_BR.json` for the variant of one country.
+   For a file named for the language alone, add pfSense's own code, such as `fr_FR`, to `PFSENSE_LANGUAGE`
    in `tests/smoke/ui/test_browser_languages.py`.
 2. Read the [glossary](interface-glossary.md): it says what the terms mean here, and which words stay in English.
 3. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order,
    and one may be used again.
-4. Leave out what is not translated yet: it is shown in English.
+4. Leave out what is not translated yet: it is shown in English. Every page needs at least one translated text of more than 12
+   characters without an asterisk, code or a placeholder, not counting the tabs, or the browser test reports the page as not translated.
 5. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
 6. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
 7. Use pfSense's own word for a choice, button or field title that pfSense also has. pfSense translates these again, so a translation
@@ -95,6 +96,7 @@ driver resolves it.
 11. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
     `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
     entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
-    browser test `tests/smoke/ui/test_browser_languages.py` opens the pages in every language of the folder: it fails on a page
+    browser test `tests/smoke/ui/test_browser_languages.py` opens the pages of `PAGE_TABLE` in `test_render_smoke.py`, and one GeoIP page
+    for all of them, in every language of the folder: it fails on a page
     that shows no text of the file besides its tabs and on a button, label or heading that no longer fits. The file needs no
     other test.

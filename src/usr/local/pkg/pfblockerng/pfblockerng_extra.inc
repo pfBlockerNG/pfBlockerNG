@@ -509,6 +509,12 @@ function pfb_effective_webguicss($user_settings, ?callable $exists = null): stri
 	return 'pfSense.css';
 }
 
+/**
+ * Style of a row's Delete button: it starts in the padding of the last column, which has room for "Delete" but not for a longer word. Below
+ * 768 px, where Bootstrap puts the columns under each other, it lines up with the fields.
+ */
+const PFB_LAST_COLUMN_BUTTON_CSS = 'margin-left: clamp(-15px, (767.98px - 100vw) * 999, 0px)';
+
 /** Shared CSS for pfb_form_subhdr(); callers wrap it in a page <style> block. */
 function pfb_form_subhdr_css_rules(): string
 {

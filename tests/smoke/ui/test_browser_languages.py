@@ -78,7 +78,8 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
     """The visible text of each page, and what is cut off on it."""
     seen = {}
     for entry in PAGES:
-        page.goto(webui.url(entry.path.format(domain="example.com")), wait_until="load", timeout=30_000)
+        response = page.goto(webui.url(entry.path.format(domain="example.com")), wait_until="load", timeout=30_000)
+        assert response is not None and response.ok, f"{entry.path} is not served: {response and response.status}"
         assert page.locator("#usernamefld").count() == 0, f"{entry.path} shows the login form"
         wait_for_document_ready(page, require_jquery=False)  # the widget and the Threat Source page load none
         page.evaluate(
@@ -87,6 +88,18 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
                 document.querySelectorAll('details').forEach(box => { box.open = true; });
             }"""
         )  # folded sections
+        # What a page fetches after it has loaded. A panel of the statistics is filled when it comes into view.
+        size = page.viewport_size
+        assert size is not None
+        page.set_viewport_size({"width": size["width"], "height": 20_000})
+        page.wait_for_function(
+            """() => !document.querySelector('[aria-busy="true"]')
+                && (document.querySelector('#Alert_Stats_Retry:not([hidden])')
+                    || ![...document.querySelectorAll('#iform_stats .panel-body')].some(box => box.style.minHeight))""",
+            timeout=40_000,  # Reports loads itself again after 60 s
+        )
+        assert page.locator("#Alert_Stats_Retry:visible").count() == 0, f"{entry.path} got no statistics"
+        page.set_viewport_size(size)
         seen[entry.name] = (page.locator("body").inner_text(), dict(page.evaluate(_CUT_OFF)))
         mask_page_identity(page)
         page.screenshot(path=str(shots / f"language-{language}-{entry.name}.png"), full_page=True)
@@ -135,3 +148,24 @@ def test_every_page_shows_the_language_and_fits(
             faults.append(f"{name}: no text of {language}.json")
         faults += [f"{name}: cut off: {text}" for index, text in cut.items() if index not in in_english[name][1]]
     assert faults == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/pfblockerng/pfblockerng_sync.php",
+        "/pfblockerng/pfblockerng_hooks.php",
+        "/pfblockerng/pfblockerng_dns_general.php",
+    ],
+)
+def test_delete_lines_up_with_the_fields_of_its_row_on_a_phone(path: str, browser_page: Page, webui: WebUI) -> None:
+    """The Delete button starts further left only beside the fields, not where it stands below them."""
+    browser_page.set_viewport_size({"width": 400, "height": 900})
+    browser_page.goto(webui.url(path), wait_until="load", timeout=30_000)
+    browser_page.locator("#addrow").click()  # pfSense may hide the button of a row that is alone
+    delete = browser_page.locator('button[name^="deleterow"]:visible').first
+    field = browser_page.locator(".form-group").filter(has=delete).locator("input.form-control:visible").first
+    boxes = delete.bounding_box(), field.bounding_box()
+    assert boxes[0] is not None and boxes[1] is not None
+    assert boxes[0]["y"] > boxes[1]["y"] + boxes[1]["height"], "the columns do not stand below each other"
+    assert abs(boxes[0]["x"] - boxes[1]["x"]) <= 1
