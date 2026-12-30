@@ -41,8 +41,6 @@ if TYPE_CHECKING:
 
     from .webui import WebUI
 
-pytestmark = pytest.mark.ui_e2e
-
 GROUPS = "/pfblockerng/pfblockerng_user_groups.php"
 POLICIES = "/pfblockerng/pfblockerng_group_policies.php"
 POLICY = f"{POLICIES}?act=policy"
@@ -119,6 +117,7 @@ def _names(vm: helpers.SmokeVM) -> list[str]:
     return [policy["name"] for policy in stored(vm)["policies"]]
 
 
+@pytest.mark.ui_e2e
 def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=user", {"name": "Alice & Bob", "identifiers": " 192.0.2.7 \n00:11:22:AA:BB:CC"})
@@ -180,6 +179,7 @@ def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, poli
     assert not any(stored(vm).values()), stored(vm)
 
 
+@pytest.mark.ui_e2e
 def test_a_form_opened_before_another_save_is_refused(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     """Given the editor of a User is open while another save changes it, its own save stores nothing and says why. The
     refused form stays on that User, so that a later save does not add a second one (issue #6460)."""
@@ -193,6 +193,7 @@ def test_a_form_opened_before_another_save_is_refused(webui: WebUI, policies_vm:
     assert stored(vm)["users"][0]["identifiers"] == [{"identifier": "198.51.100.8"}]
 
 
+@pytest.mark.ui_e2e
 def test_policies_keep_their_order_and_baseline_is_last(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
@@ -211,6 +212,7 @@ def test_policies_keep_their_order_and_baseline_is_last(webui: WebUI, policies_v
     assert "act=baseline" in baseline and "delete" not in baseline and "move" not in baseline
 
 
+@pytest.mark.ui_e2e
 def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
     assert "Add a User Group first" in webui.get(POLICIES).text
@@ -229,6 +231,7 @@ def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, polici
     assert _names(vm) == []
 
 
+@pytest.mark.ui_e2e
 def test_an_alias_without_members_needs_a_confirmation(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
     kids = {"name": "Kids", "aliases[]": ["smoke1621"]}
@@ -243,6 +246,7 @@ def test_an_alias_without_members_needs_a_confirmation(webui: WebUI, policies_vm
     _post(webui, f"{GROUPS}?act=group&id={group['id']}", {"description": "No tablets yet"})
 
 
+@pytest.mark.ui_e2e
 def test_a_refused_save_keeps_the_confirmation(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     """Given a confirmed alias and a typo elsewhere, the refused form still has the box ticked, so that the save
     after the typo is fixed goes through (issue #5193). A refused form of a stored policy stays on it."""
@@ -261,6 +265,7 @@ def test_a_refused_save_keeps_the_confirmation(webui: WebUI, policies_vm: helper
     assert scrape_form_fields(page)["loaded"] == policy["id"], "the form stays on its policy"
 
 
+@pytest.mark.ui_e2e
 def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     """Given an editor is open while another session deletes its entry, the first save is refused and says what the next
     one does, and that one stores the entered values as a new entry (issue #5194)."""
@@ -298,6 +303,7 @@ def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies
     assert [u["name"] for u in stored(vm)["users"]] == ["Alice"]
 
 
+@pytest.mark.ui_e2e
 def test_a_user_group_that_is_gone_stays_selected(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     """Given an editor is open while another session deletes its policy and then one of its User Groups, the refused
     form still has that group selected, and saving again is refused: the policy is not stored for fewer clients."""
@@ -319,6 +325,7 @@ def test_a_user_group_that_is_gone_stays_selected(webui: WebUI, policies_vm: hel
     assert _names(vm) == []
 
 
+@pytest.mark.ui_e2e
 def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
@@ -329,6 +336,7 @@ def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI,
     assert "Does not apply:" in row and "the Schedule &quot;smoke1621&quot; does not exist" in row, row
 
 
+@pytest.mark.ui_e2e
 def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     """Issue #5744."""
     vm = policies_vm
@@ -357,6 +365,7 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
             helpers.config_restore_state(vm, path, state)
 
 
+@pytest.mark.ui_e2e
 def test_baseline_chooses_its_dnsbl_groups_and_exists_only_with_policies(
     webui: WebUI, policies_vm: helpers.SmokeVM
 ) -> None:
@@ -396,12 +405,14 @@ def test_baseline_chooses_its_dnsbl_groups_and_exists_only_with_policies(
     assert "Not in use" not in webui.get(groups).text
 
 
+@pytest.mark.ui_e2e
 def test_the_pages_say_that_the_stored_policies_cannot_be_read(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     _php(policies_vm, f"config_set_path('{KEY}', 'bm90IGpzb24=');")
     for page in (GROUPS, POLICIES, f"{POLICIES}?act=baseline"):
         assert "cannot be read" in (input_errors_block(webui.get(page).text) or ""), page
 
 
+@pytest.mark.ui_e2e
 def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numbers(
     webui: WebUI, policies_vm: helpers.SmokeVM
 ) -> None:
@@ -458,6 +469,7 @@ def blocked_by_a_policy(webui: WebUI, policies_vm: helpers.SmokeVM) -> Iterator[
         helpers.config_set(vm, DNSBL_ENABLE, was_on)
 
 
+@pytest.mark.ui_e2e
 def test_the_alerts_page_allows_a_domain_for_the_policy_that_blocked_it(
     webui: WebUI, policies_vm: helpers.SmokeVM, blocked_by_a_policy: tuple[str, str]
 ) -> None:

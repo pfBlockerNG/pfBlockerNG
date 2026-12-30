@@ -1290,8 +1290,8 @@ function pfb_policy_own_groups(string $policy): array {
 
 /** pfb_permit_audience() of the Custom Sources that lose a line when the trash can takes $entry, one of pfb_whitelisted($policy), out of the policy's. */
 function pfb_policy_entry_audience(string $policy, string $entry): string {
-	$forms = array_flip(pfb_whitelist_forms($entry, $entry[0] === '.'));
-	$sources = array_filter(pfb_permit_sources($policy), static fn(array $s): bool => array_intersect_key($forms, pfb_custom_source_domains($s['text'])) !== []);
+	$forms = pfb_whitelist_forms($entry, $entry[0] === '.');
+	$sources = array_filter(pfb_permit_sources($policy), static fn(array $s): bool => pfb_custom_source_without('dnsbl', $s['text'], $forms, 'Permit') !== $s['text']);
 	return pfb_permit_audience(array_column($sources, 'id'), pfb_permit_users($policy));
 }
 
@@ -1488,22 +1488,32 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
 }
 
 /**
- * Take the lines of $entries, as pfb_custom_sources() has them, out of every Custom Source of the group at $row. One of DNSBL to Permit also loses the
- * CNAME targets that "+" added for the first of $entries. The caller writes the configuration.
+ * The stored $text of a Custom Source without the lines of $entries, as pfb_custom_sources() has them. One of DNSBL to Permit also loses the CNAME targets
+ * that "+" added for the first of $entries.
+ *
+ * @param list<string> $entries
+ */
+function pfb_custom_source_without(string $gtype, string $text, array $entries, string $use): string {
+	$target = '/^[ \t]*[^ \t#]+[ \t]+#[ \t]*CNAME for \(' . preg_quote($entries[0], '/') . '\)/i';	// the former page stored it in lower case
+	$lines = preg_split('/(?<=\n)/', (string) base64_decode($text));
+	$kept = array_filter($lines, static fn(string $l): bool => !in_array($gtype === 'dnsbl' ? pfb_custom_source_domain($l) : trim(pfb_text_area_decode(base64_encode($l), TRUE, TRUE, TRUE)[0][0] ?? ''), $entries, TRUE)
+		&& ($use !== 'Permit' || preg_match($target, $l) !== 1));
+	return $kept === $lines ? $text : base64_encode(implode('', $kept));
+}
+
+/**
+ * Take the lines of $entries out of every Custom Source of the group at $row, as pfb_custom_source_without() does. The caller writes the configuration.
  *
  * @param list<string> $entries
  * @return list<string> the sources that had one: the name of each, and which other groups it changes too
  */
 function pfb_custom_source_remove(string $gtype, int $row, array $entries, string $use = 'Deny'): array {
 	$changed = [];
-	$target = '/^[ \t]*[^ \t#]+[ \t]+#[ \t]*CNAME for \(' . preg_quote($entries[0], '/') . '\)/i';	// the former page stored it in lower case
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	foreach (pfb_custom_sources_of($gtype, $row, $use) as $at => $source) {
-		$lines = preg_split('/(?<=\n)/', (string) base64_decode($source['text']));
-		$kept = array_filter($lines, static fn(string $l): bool => !in_array($gtype === 'dnsbl' ? pfb_custom_source_domain($l) : trim(pfb_text_area_decode(base64_encode($l), TRUE, TRUE, TRUE)[0][0] ?? ''), $entries, TRUE)
-			&& ($use !== 'Permit' || preg_match($target, $l) !== 1));
-		if ($kept !== $lines) {
-			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . "/config/{$at}/text", base64_encode(implode('', $kept)));
+		$text = pfb_custom_source_without($gtype, $source['text'], $entries, $use);
+		if ($text !== $source['text']) {
+			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . "/config/{$at}/text", $text);
 			$others = array_column(array_diff_key(pfb_feed_uses($source['id'], $groups), [$row => 0]), 'name');
 			$changed[] = $source['name'] . ($others === [] ? '' : ' ' . pfb_text('feed.text.shared', ['groups' => implode(', ', $others)]));
 		}

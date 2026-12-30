@@ -630,7 +630,7 @@ final class AlertsDomainListsTest extends TestCase
 			$this->assertSame($before, self::texts(), $option);
 		}
 		$this->assertStringContainsString('Kids & Co. (also allows it for: Guests)', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Both:Shared', 'dnsbl_wildcard' => 'true']));
-		$this->allow('y.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Mine:+', 'dnsbl_wildcard' => 'true']);
+		$this->assertStringContainsString('For the clients of the Group Policy Kids & Co. It takes effect', $this->allow('y.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Mine:+', 'dnsbl_wildcard' => 'true']));
 		$this->assertSame(array_replace($before, ['Shared' => ['b.example', '.x.example.com'], 'Mine_custom' => ['.y.example.com']]), self::texts());
 	}
 
@@ -732,13 +732,23 @@ final class AlertsDomainListsTest extends TestCase
 	/** Issue #6111: trash also takes out the other forms of the name, so its title names who had one of those, and the answer says what the policy still allows. */
 	public function testTheTrashOfAPolicyNamesEveryoneWhoLosesAForm(): void
 	{
-		self::store(['Mine' => ['Own' => ['Permit', '.shop.example', '']], 'Both' => ['Shared' => ['Permit', "www.shop.example\r\n.example", '']], 'Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		self::store(['Mine' => ['Own' => ['Permit', '.mart.example', '']], 'Both' => ['Shared' => ['Permit', "www.mart.example\r\n.example", '']], 'Ads' => ['EasyList' => ['Deny', NULL, '']]]);
 		self::policies(['Mine', 'Both', 'Ads'], ['Both'], ['Mine', 'Both']);
-		[$ids, , $title] = self::icons([2 => 'ads.shop.example', 6 => 'Ads', 7 => 'shop.example', 8 => 'EasyList', 14 => self::KIDS]);
-		$this->assertSame(['delete_domainwildcard|.shop.example||' . self::KIDS], $ids);
+		[$ids, , $title] = self::icons([2 => 'ads.mart.example', 6 => 'Ads', 7 => 'mart.example', 8 => 'EasyList', 14 => self::KIDS]);
+		$this->assertSame(['delete_domainwildcard|.mart.example||' . self::KIDS], $ids);
 		$this->assertStringContainsString('(also allows it for: Guests)', $title);
 
-		$this->assertStringContainsString('still allowed: a Custom Source on Permit has [ .example ]', $this->trash('.shop.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
+		$this->assertStringContainsString('still allowed: a Custom Source on Permit has [ .example ]', $this->trash('.mart.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
 		$this->assertSame(['Own' => [], 'Shared' => ['.example']], self::texts());
+	}
+
+	/** Issue #6111: trash also takes out the CNAME targets that "+" added for the name, so its title names who had one of those. */
+	public function testTheTrashOfAPolicyNamesEveryoneWhoLosesACnameTarget(): void
+	{
+		self::store(['Mine' => ['Own' => ['Permit', 'mart.example', '']], 'Both' => ['Shared' => ['Permit', 'edge.example.net # CNAME for (mart.example)', '']]]);
+		self::policies(['Mine', 'Both'], ['Both'], ['Mine', 'Both']);
+		$this->assertSame('(also allows it for: Guests)', pfb_policy_entry_audience(self::KIDS, 'mart.example'));
+		$this->trash('mart.example', 'delete_domain', ['dnsbl_policy' => self::KIDS]);
+		$this->assertSame(['Own' => [], 'Shared' => []], self::texts());
 	}
 }

@@ -1041,7 +1041,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$said[] = pfb_text('reports.message.flush');
 				$said[] = pfb_text('reports.whitelist.source', ['source' => $allowed]);
 				if ($policy !== '') {
-					$said[] = trim(pfb_text('reports.whitelist.for_policy', ['policy' => $policy_name]) . ' ' . (pfb_policy_permit_choices($policy)[$option] ?? ''));
+					$said[] = trim(pfb_text('reports.whitelist.for_policy', ['policy' => $policy_name]) . ' ' . (str_ends_with($option, ':+') ? '' : pfb_policy_permit_choices($policy)[$option] ?? ''));
 				}
 				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom Source [ {$allowed} ]";
 			}
