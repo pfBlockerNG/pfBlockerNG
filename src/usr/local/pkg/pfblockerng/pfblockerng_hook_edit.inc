@@ -80,9 +80,9 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 	$state = pfb_edit_hooks_default_state();
 	if (!$post) {
 		if (isset($get['saved'])) {
-			$state['notice'] = gettext('Hook script saved.');
+			$state['notice'] = pfb_text_html('hooks.edit.saved');
 		} elseif (!empty($get['deleted'])) {
-			$state['notice'] = gettext('Hook script deleted.');
+			$state['notice'] = pfb_text_html('hooks.edit.deleted');
 		}
 	}
 
@@ -96,18 +96,18 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			$filename = pfb_hook_editor_compose_filename($post_when, $post_core, $post_lang);
 			$path = ($filename !== NULL) ? pfb_hook_editor_path($filename, $dir) : NULL;
 			if ($filename === NULL || $path === NULL) {
-				$state['errors'][] = gettext('Invalid new-hook fields: When must be Pre/Post, Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
+				$state['errors'][] = pfb_text('hooks.edit.error.fields');
 			} else {
 				$handle = @fopen($path, 'x');
 				if ($handle === FALSE) {
-					$state['errors'][] = gettext('A hook script with that composed name already exists, or the hook-script directory is not writable -- pick a different Name.');
+					$state['errors'][] = pfb_text('hooks.edit.error.exists');
 				} else {
 					$template = pfb_hook_editor_template($post_when, $post_lang);
 					$written = @fwrite($handle, $template);
 					@fclose($handle);
 					if ($written !== strlen($template) || !pfb_hook_editor_permit($path, $filename)) {
 						@unlink($path);
-						$state['errors'][] = gettext('Failed to write the hook script file -- check that the hook-script directory is writable.');
+						$state['errors'][] = pfb_text('hooks.edit.error.write');
 					} else {
 						$state['redirect'] = '/pfblockerng/pfblockerng_edit_hooks.php?' . http_build_query(['when' => $post_when, 'script' => $filename]);
 						return $state;
@@ -130,7 +130,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 				$state['redirect'] = '/pfblockerng/pfblockerng_edit_hooks.php?' . http_build_query(['deleted' => $post_script]);
 				return $state;
 			}
-			$state['errors'][] = gettext('That hook script could not be deleted -- reload the page and try again (it may already be gone, or the hook-script directory may not be writable).');
+			$state['errors'][] = pfb_text('hooks.edit.error.delete');
 			$state['sel_when'] = (string) ($post['pfb_eh_cur_when'] ?? '');
 			$state['sel_script'] = (string) ($post['pfb_eh_cur_script'] ?? '');
 			$state['content'] = pfb_sanitize_text_area($post_raw);
@@ -145,11 +145,11 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			if ($nul_error !== NULL) {
 				$state['errors'][] = $nul_error;
 			} elseif (!pfb_hook_script_valid($post_script, $post_when, $dir)) {
-				$state['errors'][] = gettext('Select a valid, existing hook script for this Pre/Post before saving (load it from the picker above first).');
+				$state['errors'][] = pfb_text('hooks.edit.error.select');
 			} else {
 				$path = pfb_hook_editor_path($post_script, $dir);
 				if ($path === NULL || !is_file($path)) {
-					$state['errors'][] = gettext('The selected hook script could not be resolved on disk.');
+					$state['errors'][] = pfb_text('hooks.edit.error.resolve');
 				} else {
 					$tmp = @tempnam(dirname($path), '.pfbeh_');
 					$written = $tmp !== FALSE ? @file_put_contents($tmp, $post_content) : FALSE;
@@ -157,7 +157,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 						if ($tmp !== FALSE) {
 							@unlink($tmp);
 						}
-						$state['errors'][] = gettext('Failed to save the hook script file -- check that the hook-script directory is writable.');
+						$state['errors'][] = pfb_text('hooks.edit.error.save');
 					} else {
 						$state['redirect'] = '/pfblockerng/pfblockerng_edit_hooks.php?' . http_build_query(['when' => $post_when, 'script' => $post_script, 'saved' => '1']);
 						return $state;
@@ -175,16 +175,16 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			$path = pfb_hook_editor_path($get_script, $dir);
 			$body = ($path !== NULL && is_file($path)) ? @file_get_contents($path) : FALSE;
 			if ($body === FALSE) {
-				$state['errors'][] = gettext('Failed to read the selected hook script.');
+				$state['errors'][] = pfb_text('hooks.edit.error.read');
 			} elseif (!mb_check_encoding($body, 'UTF-8')) {
-				$state['errors'][] = gettext('The selected hook script file is not valid UTF-8 -- fix it on disk before editing it here (loading it into this editor would corrupt invalid byte sequences on display).');
+				$state['errors'][] = pfb_text('hooks.edit.error.utf8');
 			} else {
 				$state['sel_when'] = $get_when;
 				$state['sel_script'] = $get_script;
 				$state['content'] = $body;
 			}
 		} else {
-			$state['errors'][] = gettext('That script is not a valid hook file for the selected Pre/Post.');
+			$state['errors'][] = pfb_text('hooks.edit.error.invalid');
 		}
 	}
 

@@ -43,7 +43,7 @@ pfb_global();
 $pfb['gconfig'] = config_get_path('installedpackages/pfblockerng/config/0', []);
 
 // Select field options
-$options_when = [ 'pre' => 'Pre', 'post' => 'Post' ];
+$options_when = [ 'pre' => pfb_text('hooks.when.pre'), 'post' => pfb_text('hooks.when.post') ];
 
 // Hook scripts are admin-authored files in the hook-script dir, named
 // hook_pre_*/hook_post_* (.sh/.py/.star). The picker offers ONLY these (ADR-12 security
@@ -51,8 +51,8 @@ $options_when = [ 'pre' => 'Pre', 'post' => 'Post' ];
 // save handler / runner accept ONLY these. Build the per-'when' option maps (with a
 // leading 'None'); the runner re-validates against the same list at run time.
 $options_script = [
-	'pre'  => array_merge([ '' => gettext('None') ], pfb_hook_scripts('pre')),
-	'post' => array_merge([ '' => gettext('None') ], pfb_hook_scripts('post')),
+	'pre'  => array_merge([ '' => pfb_text('feed.script.none') ], pfb_hook_scripts('pre')),
+	'post' => array_merge([ '' => pfb_text('feed.script.none') ], pfb_hook_scripts('post')),
 ];
 
 // $input_errors is read unconditionally in the render section below, so it must be
@@ -85,7 +85,7 @@ if ($_POST) {
 			// scalar validators below (array_key_exists/preg_match) would throw a
 			// PHP 8 TypeError and break the save. Reject non-scalars up front.
 			if (!is_scalar($value) && $field !== 'hook_credentials') {	// a list of credential set names
-				$input_errors[] = gettext('Invalid hook field value.');
+				$input_errors[] = pfb_text('hooks.error.field');
 				continue;
 			}
 
@@ -101,12 +101,12 @@ if ($_POST) {
 			switch ($field) {
 				case 'hook_enabled':
 					if ($value !== 'on' && $value !== '') {
-						$input_errors[] = gettext('Invalid hook enabled value.');
+						$input_errors[] = pfb_text('hooks.enabled.error');
 					}
 					break;
 				case 'hook_when':
 					if (!array_key_exists($value, $options_when)) {
-						$input_errors[] = gettext('The hook \'When\' value must be Pre or Post.');
+						$input_errors[] = pfb_text('hooks.when.error');
 					}
 					break;
 				case 'hook_script':
@@ -122,16 +122,15 @@ if ($_POST) {
 					// unvetted script past this gate.
 					$row_when = (string) ($_POST["hook_when-{$rowid}"] ?? '');
 					if (!array_key_exists($row_when, $options_when)) {
-						$input_errors[] = gettext('The hook row is missing a valid Pre/Post selection.');
+						$input_errors[] = pfb_text('hooks.when.error.missing');
 					} elseif (!pfb_hook_script_valid($value, $row_when)) {
-						$input_errors[] = gettext('Select a valid hook script for this row\'s Pre/Post. ' .
-							'Author it in the scripts folder first (see the help above).');
+						$input_errors[] = pfb_text('hooks.script.error');
 					}
 					break;
 				case 'hook_timeout':
 					// Optional; blank => default. Otherwise digits only.
 					if ($value !== '' && pfb_filter($value, PFB_FILTER_NUM, 'Hooks', '') === '') {
-						$input_errors[] = gettext('The hook timeout must be a positive number of seconds.');
+						$input_errors[] = pfb_text('hooks.timeout.error');
 					}
 					break;
 				case 'hook_description':
@@ -139,7 +138,7 @@ if ($_POST) {
 					// FALSE (not 0) rather than a real no-match, and a bare truthiness
 					// check would silently let a malformed value through.
 					if (preg_match('/[\p{C}]+/u', $value) !== 0) {
-						$input_errors[] = gettext('The hook description contains invalid control characters.');
+						$input_errors[] = pfb_text('hooks.description.error');
 					}
 					break;
 				case 'hook_credentials':
@@ -187,7 +186,7 @@ if ($_POST) {
 				header('Location: /pfblockerng/pfblockerng_hooks.php');
 				exit;
 			}
-			$input_errors[] = 'Hooks: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+			$input_errors[] = pfb_text('hooks.error.not_written');
 			$pfb['gconfig']['hooks'] = ['row' => $hooks];	// the form as it was posted
 		}
 	}
@@ -211,114 +210,81 @@ $tab_array_sub = pfb_edit_hooks_tabs('hooks');
 display_top_tabs($tab_array_sub, TRUE);
 pfb_print_pending_changes_box();
 
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 
-$section = new Form_Section('Update Hooks (Pre/Post Update Scripts)');
+$section = new Form_Section(pfb_text('hooks.section.about'));
 $section->addInput(new Form_StaticText(
-	'About',
+	pfb_text('hooks.about.label'),
 	'<small>'
-	. gettext('Update Hooks run a script once per update: a <strong>Pre</strong> hook at the start, before any feed '
-		. 'is processed, and a <strong>Post</strong> hook at the end, after all IP and DNSBL reloads. They are not the '
-		. 'per-feed <code>ip_pre_*.star</code> list scripts, which transform one downloaded feed. Intended for follow-up '
-		. 'actions such as reloading another service.')
+	. pfb_text_html('hooks.about')
 	. '</small>'
 ));
 
 $section->addInput(new Form_StaticText(
-	'Script source',
+	pfb_text('hooks.source.label'),
 	'<div class="small">'
-	. '<p>' . sprintf(gettext('A hook runs a script file from <code>%1$s</code>, never a command typed here. Create it on the '
-		. '<strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The <strong>Script</strong> list shows '
-		. 'only files that match the selected <strong>When</strong>.'), PFB_HOOK_SCRIPT_DIR) . '</p>'
+	. '<p>' . pfb_text_html('hooks.source', array('folder' => PFB_HOOK_SCRIPT_DIR)) . '</p>'
 	. '<ul>'
-	. '<li>' . gettext('<strong>Starlark</strong>: name it <code>hook_pre_NAME.star</code> or <code>hook_post_NAME.star</code>. Its '
-		. '<code>hook(ctx)</code> gets the values below as <code>ctx</code>, in lower case without <code>PFB_</code>.') . '</li>'
+	. '<li>' . pfb_text_html('hooks.source.starlark') . '</li>'
 	. '</ul>'
-	. '<p>' . gettext('A Starlark hook can use credential sets from <strong>Feeds &gt; Credentials</strong>: select them in its '
-		. '<strong>Credential sets</strong> column. The hook reads a value as <code>ctx["secrets"]["SET"]["FIELD"]</code>, a string; '
-		. '<code>ctx["secrets"]</code> holds the selected sets alone, and is empty without one. pfBlockerNG writes these values as '
-		. '<code>[redacted]</code> wherever the hook\'s output goes, also in a failed request\'s URL, as typed, without the spaces '
-		. 'around them, and URL-encoded; a value of under six bytes, or one the script changes in another way, it cannot recognize. A hook whose set does not exist '
-		. 'or has a field without a value does not run, and the log names the set, and the field without a value. For example, a post hook that '
-		. 'sends a message with the token of the set <code>telegram</code>:') . '</p>'
+	. '<p>' . pfb_text_html('hooks.source.credentials') . '</p>'
 	. '<pre>' . htmlspecialchars(implode("\n", [
 		'def hook(ctx):',
 		'    telegram = ctx["secrets"]["telegram"]',
 		'    http.post("https://api.telegram.org/bot" + telegram["token"] + "/sendMessage",',
-		'              json.encode({"chat_id": telegram["chat"], "text": "pfBlockerNG updated"}),',
+		'              json.encode({"chat_id": telegram["chat"], "text": ' . json_encode(pfb_text('hooks.source.message'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . '}),',
 		'              headers = {"Content-Type": "application/json"})',
 	])) . '</pre>'
-	. '<p>' . gettext('A secret written into the script itself is the administrator\'s own responsibility: pfBlockerNG does not '
-		. 'know it, and it can reach the logs.') . '</p>'
+	. '<p>' . pfb_text_html('hooks.source.secret') . '</p>'
 	. '<ul>'
-	. '<li>' . gettext('<strong>Shell</strong> and <strong>Python</strong> (<code>.sh</code>, <code>.py</code>), deprecated: the file '
-		. 'needs a <code>#!</code> line and the execute bit, and runs through the interpreter that line names. pfBlockerNG does '
-		. 'not provide a Python for hooks.') . '</li>'
+	. '<li>' . pfb_text_html('hooks.source.deprecated') . '</li>'
 	. '</ul>'
 	. '</div>'
 ));
 
 $section->addInput(new Form_StaticText(
-	'Account and timeout',
-	'<span class="text-danger"><strong>' . gettext('Warning:') . '</strong></span> '
+	pfb_text('hooks.account.label'),
+	'<span class="text-danger">' . pfb_text_html('common.warning') . '</span> '
 	. '<small>'
-	. gettext('A shell or Python script runs <strong>as root</strong>. Anyone who can use <strong>Edit Hooks</strong> or a '
-		. 'root shell can create such a script. A Starlark script starts no program and runs as the '
-		. '<code>_pfblockerng</code> account, which must be able to read the file. Each hook is stopped at its '
-		. 'timeout (SIGTERM, then SIGKILL after a short grace period). A non-zero exit or a timeout is logged to the '
-		. 'pfBlockerNG log and the update continues: a hook cannot abort or stall an update. Hooks run in the listed '
-		. 'order: all Pre hooks before processing, all Post hooks after everything else.')
+	. pfb_text_html('hooks.account')
 	. '</small>'
 ));
 
 $section->addInput(new Form_StaticText(
-	'Environment',
+	pfb_text('hooks.env.label'),
 	'<small>'
-	. '<p><strong>' . gettext('All hooks') . '</strong></p>'
+	. '<p>' . pfb_text_html('hooks.env.all') . '</p>'
 	. '<dl>'
-	. '<dt><code>PFB_WHEN</code></dt><dd>' . gettext('<code>pre</code> or <code>post</code>.') . '</dd>'
+	. '<dt><code>PFB_WHEN</code></dt><dd>' . pfb_text_html('hooks.env.when') . '</dd>'
 	. '<dt><code>PFB_TRIGGER</code></dt><dd><ul>'
-	. '<li>' . gettext('<code>cron</code>: scheduled update, which also applies saved settings that wait, or <strong>Run Now</strong> with <strong>Force download</strong> '
-		. 'set to anything but <strong>None</strong>.') . '</li>'
-	. '<li>' . gettext('<code>update</code>: automatic update that only applies saved settings, or <strong>Run Now</strong> with '
-		. 'neither <strong>Force parse</strong> nor <strong>Force download</strong>.') . '</li>'
-	. '<li>' . gettext('<code>force-reload</code>: <strong>Run Now</strong> with only '
-		. '<strong>Force parse</strong>.') . '</li>'
+	. '<li>' . pfb_text_html('hooks.env.trigger.cron') . '</li>'
+	. '<li>' . pfb_text_html('hooks.env.trigger.update') . '</li>'
+	. '<li>' . pfb_text_html('hooks.env.trigger.force_reload') . '</li>'
 	. '</ul></dd>'
-	. '<dt><code>PFB_POST_INSTALL</code></dt><dd>' . gettext('<code>1</code> for reconfiguration after installation or '
-		. 'upgrade; otherwise <code>0</code>.') . '</dd>'
-	. '<dt><code>PFB_PRE_UNINSTALL</code></dt><dd>' . gettext('<code>1</code> during package removal, including a major '
-		. 'pfSense upgrade; otherwise <code>0</code>. Normal package updates do not remove the package.') . '</dd>'
-	. '<dt><code>PFB_PKG_OP</code></dt><dd>' . gettext('<code>install</code>, <code>upgrade</code>, <code>reinstall</code> '
-		. 'or <code>delete</code>; empty outside package operations.') . '</dd>'
+	. '<dt><code>PFB_POST_INSTALL</code></dt><dd>' . pfb_text_html('hooks.env.post_install') . '</dd>'
+	. '<dt><code>PFB_PRE_UNINSTALL</code></dt><dd>' . pfb_text_html('hooks.env.pre_uninstall') . '</dd>'
+	. '<dt><code>PFB_PKG_OP</code></dt><dd>' . pfb_text_html('hooks.env.pkg_op') . '</dd>'
 	. '</dl>'
-	. '<p><strong>' . gettext('Post hooks only') . '</strong></p>'
+	. '<p>' . pfb_text_html('hooks.env.post') . '</p>'
 	. '<dl>'
-	. '<dt><code>PFB_IP_CHANGED</code></dt><dd>' . gettext('<code>1</code> when a filter reload was applied; otherwise '
-		. '<code>0</code>.') . '</dd>'
-	. '<dt><code>PFB_DNSBL_CHANGED</code></dt><dd>' . gettext('<code>1</code> when the DNSBL side changed; otherwise '
-		. '<code>0</code>.') . '</dd>'
-	. '<dt><code>PFB_STATUS</code></dt><dd>' . gettext('Pass status; currently always <code>ok</code>.') . '</dd>'
-	. '<dt><code>PFB_CHANGED_IP_ALIASES</code></dt><dd>' . gettext('Space-separated updated IP aliases; empty when none '
-		. 'changed.') . '</dd>'
-	. '<dt><code>PFB_CHANGED_DNSBL_GROUPS</code></dt><dd>' . gettext('Space-separated updated DNSBL groups; empty when '
-		. 'none changed.') . '</dd>'
+	. '<dt><code>PFB_IP_CHANGED</code></dt><dd>' . pfb_text_html('hooks.env.ip_changed') . '</dd>'
+	. '<dt><code>PFB_DNSBL_CHANGED</code></dt><dd>' . pfb_text_html('hooks.env.dnsbl_changed') . '</dd>'
+	. '<dt><code>PFB_STATUS</code></dt><dd>' . pfb_text_html('hooks.env.status') . '</dd>'
+	. '<dt><code>PFB_CHANGED_IP_ALIASES</code></dt><dd>' . pfb_text_html('hooks.env.changed_ip_aliases') . '</dd>'
+	. '<dt><code>PFB_CHANGED_DNSBL_GROUPS</code></dt><dd>' . pfb_text_html('hooks.env.changed_dnsbl_groups') . '</dd>'
 	. '</dl>'
 	. '</small>'
 ));
 
 $section->addInput(new Form_StaticText(
-	'HA / sync',
+	pfb_text('hooks.sync.label'),
 	'<small>'
-	. gettext('Hook entries are copied to other firewalls only when <strong>Sync Scope</strong> on <strong>Sync</strong> '
-		. 'is <strong>All settings (legacy)</strong>. Sync never copies hook script files: install them on each node. '
-		. 'Hooks run on whichever node performs the update. Sync never copies credential sets either: a hook whose set is '
-		. 'missing on the other firewall does not run there until the same set is added under <strong>Feeds &gt; Credentials</strong>.')
+	. pfb_text_html('hooks.sync')
 	. '</small>'
 ));
 $form->add($section);
 
-$section = new Form_Section('Hook Entries');
+$section = new Form_Section(pfb_text('hooks.section.entries'));
 
 // Entries live under the 'row' listtag (config/0/hooks/row); fall back to a bare
 // list under 'hooks' for tolerance. See the save block / pfb_get_hooks().
@@ -343,14 +309,14 @@ foreach (array_keys(pfb_credential_sets()) as $pfb_credential_id) {
 }
 foreach ($rowdata as $row) {
 	foreach (pfb_hook_credential_sets(is_array($row) ? $row['credential_sets'] ?? NULL : NULL) as $pfb_credential_id) {
-		$pfb_credential_options[$pfb_credential_id] ??= sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
+		$pfb_credential_options[$pfb_credential_id] ??= pfb_text('hooks.credentials.missing', array('set' => $pfb_credential_id));
 	}
 }
 $pfb_show_credentials = $pfb_credential_options !== array();
 
 foreach ($rowdata as $r_id => $row) {
 
-	$group = new Form_Group('Hook #' . ($rowcounter + 1));
+	$group = new Form_Group(pfb_text('hooks.entry', array('number' => (string) ($rowcounter + 1))));
 	$group->addClass('repeatable');
 
 	$group->add(new Form_Checkbox(
@@ -359,7 +325,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		isset($row['enabled']) && pfb_cfg_toggle_read($row['enabled']) === PfbToggle::On,
 		'on'
-	))->setHelp(($numrows == $rowcounter) ? 'Enabled' : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('common.enabled') : NULL)
 	  ->setWidth(1);
 
 	$group->add(new Form_Select(
@@ -367,7 +333,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		($row['when'] ?? 'post'),
 		$options_when
-	))->setHelp(($numrows == $rowcounter) ? 'When' : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.when.label') : NULL)
 	  ->setAttribute('size', 1)
 	  ->setAttribute('style', 'width: auto')
 	  ->setWidth(1);
@@ -381,7 +347,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		($row['script'] ?? ''),
 		$options_script[$row_when]
-	))->setHelp(($numrows == $rowcounter) ? 'Script' : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.script.label') : NULL)
 	  ->setWidth($pfb_show_credentials ? 2 : 4);	// pfSense throws when no column of its 10 is left for the Delete button
 
 	if ($pfb_show_credentials) {
@@ -392,8 +358,8 @@ foreach ($rowdata as $r_id => $row) {
 			pfb_hook_credential_sets($row['credential_sets'] ?? NULL),
 			$pfb_credential_options
 		);
-		$credentials->setHelp(($numrows == $rowcounter) ? 'Credential sets' : NULL)
-		  ->setAttribute('aria-label', gettext('Credential sets'))
+		$credentials->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.credentials.label') : NULL)
+		  ->setAttribute('aria-label', pfb_text('hooks.credentials.label'))
 		  ->setAttribute('size', 2)
 		  ->setWidth(2);
 		if (!str_ends_with((string) ($row['script'] ?? ''), '.star')) {
@@ -408,7 +374,7 @@ foreach ($rowdata as $r_id => $row) {
 		'number',
 		$row['timeout'] ?? '',
 		[ 'min' => 1, 'placeholder' => '60' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Timeout (s)' : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.timeout.label') : NULL)
 	  ->setWidth(1);
 
 	$group->add(new Form_Input(
@@ -416,13 +382,13 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		'text',
 		$row['description'] ?? '',
-		[ 'placeholder' => 'Description (log label)' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Description' : NULL)
+		[ 'placeholder' => pfb_text('hooks.description.placeholder') ]
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.description.label') : NULL)
 	  ->setWidth(2);
 
 	$group->add(new Form_Button(
 		'deleterow' . $rowcounter,
-		'Delete',
+		pfb_text('common.delete'),
 		null,
 		'fa-solid fa-trash-can'
 	))->removeClass('btn-primary')->addClass('btn-warning btn-xs');
@@ -433,13 +399,13 @@ foreach ($rowdata as $r_id => $row) {
 
 $btnadd = new Form_Button(
 	'addrow',
-	'Add',
+	pfb_text('common.add'),
 	NULL,
 	'fa-solid fa-plus'
 );
 $btnadd->removeClass('btn-primary')
 	->addClass('btn-success btn-xs')
-	->setAttribute('title', 'Click to add a hook');
+	->setAttribute('title', pfb_text('hooks.add.title'));
 
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(
@@ -450,8 +416,7 @@ $section->add($group);
 
 $form->add($section);
 print($form);
-print_callout(gettext('Hooks run during every update, including <strong>Run Now</strong> and the automatic apply of saved '
-	. 'changes. Saving this page does not run them immediately.'));
+print_callout(pfb_text_html('hooks.callout'));
 
 // Client-side convenience: keep each row's Script picker in sync with its Pre/Post
 // selection (the file prefix decides which scripts apply). Pure progressive

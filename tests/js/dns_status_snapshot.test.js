@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const page = fs.readFileSync(require('node:path').join(__dirname,
 	'../../src/usr/local/www/pfblockerng/pfblockerng_dns_status.php'), 'utf8');
-const script = page.match(/<script>\s*(events\.push\([\s\S]*?)<\/script>/)[1];
+const texts = JSON.parse(fs.readFileSync(require('node:path').join(__dirname, '../../src/usr/local/pkg/pfblockerng/i18n/en.json'), 'utf8'));
+const script = page.match(/<script>\s*(events\.push\([\s\S]*?)<\/script>/)[1]
+	.replace(/<\?=json_encode\(pfb_text\('([^']+)'\), [^?]*\?>/g, (call, key) => JSON.stringify(texts[key]));
 
 // Only the DOM operations used by the shipped polling script; parsing and HTTP remain platform boundaries.
 class Element {

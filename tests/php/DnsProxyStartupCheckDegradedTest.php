@@ -288,6 +288,33 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		$this->assertSame([$this->problemText("the DNS Resolver backend does not answer: {$cause}.")], $this->startupTexts());
 	}
 
+	/** The log holds the text too, and a text that differs is filed again: it does not follow the language of the UI (issue #6355). */
+	public function testNoTextOfTheStartupNoticeIsReadInTheLanguageOfTheUi(): void
+	{
+		// Given a problem of each kind, and a language that counts how often a text asks for it
+		$this->box(self::DOT_ON + ['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
+		$this->degrade([['part' => 'statistics', 'reason' => 'no file']]);
+		$this->loseTheBackend('dead');
+		$language = new class {
+			public int $asked = 0;
+
+			public function __toString(): string
+			{
+				$this->asked++;
+				return '';
+			}
+		};
+		config_set_path('system/language', $language);
+		pfb_text('common.save');
+		$this->assertSame(1, $language->asked, 'before: a text of a page asks for the language');
+
+		pfb_dns_proxy_startup_check(TRUE);
+
+		$this->assertStringContainsString('the DNS Resolver backend does not answer', $this->startupTexts()[0] ?? '');
+		$this->assertStringContainsString('DNSBL statistics are not recorded', $this->startupTexts()[0]);
+		$this->assertSame(1, $language->asked, 'no text of the notice does');
+	}
+
 	public function testAGatewayThatGivesNoStatusIsNotBlamedForABackendItCannotNameAndNothingIsClosed(): void
 	{
 		// Given a ready gateway whose Core no longer answers, Unbound dead, and a standing notice

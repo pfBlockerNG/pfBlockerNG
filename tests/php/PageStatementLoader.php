@@ -18,6 +18,14 @@ function pfb_test_page_source(string $relpath): string
 	return $src;
 }
 
+/** $source with the English text in place of each pfb_text() and pfb_text_html() call of a key alone, so that a test can search a page for its texts. */
+function pfb_test_with_texts(string $source): string
+{
+	$source = (string) preg_replace_callback('/\bpfb_text(_html)?\(\'([^\']+)\'\)/', static fn(array $m): string =>
+		var_export($m[1] === '' ? pfb_text($m[2]) : pfb_text_html($m[2]), TRUE), $source);
+	return str_replace("' . '", '', $source);
+}
+
 /** The first statement of $relpath that starts at a match of $pattern, through its closing ';'. */
 function pfb_test_page_statement(string $relpath, string $pattern): string
 {

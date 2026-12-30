@@ -2772,7 +2772,7 @@ function pfb_validate_dns_listen_vip_only_post(array $post): array {
 	}
 	// The caller writes the posted pfB-DNS enable first. VIP-only is active only with pfB-DNS on: while it is off, an already stored
 	// VIP-only mode is kept unchecked and only one newly turned on is refused, so turning pfB-DNS off is never refused.
-	$error = gettext('VIP-only mode requires pfB-DNS and Resolver addresses enabled. Enable both first, or disable VIP-only mode.');
+	$error = pfb_text('dns.vip_only.error.requires');
 	if (PfbConfig::read('dns/pfb_dns') !== PfbToggle::On) {
 		return PfbConfig::read('gen/pfb_dns_listen_vip_only') === PfbToggle::On ? [] : [$error];
 	}
@@ -2788,7 +2788,7 @@ function pfb_validate_dns_listen_vip_only_post(array $post): array {
 			return [];
 		}
 	}
-	return [gettext('VIP-only mode requires at least one available Resolver VIP family. Select a VIP or Create VIP automatically, or disable VIP-only mode.')];
+	return [pfb_text('dns.vip_only.error.no_vip')];
 }
 
 /**
@@ -2804,13 +2804,8 @@ function pfb_dns_listen_foreign_warnings(): array {
 	foreach ($foreign as $scope) {
 		$description = $descriptions[$scope['interface']] ?? '';
 		$name = $description === '' ? $scope['interface'] : "{$description} ({$scope['interface']})";
-		$warnings[] = sprintf(
-			gettext('Resolver addresses: the %1$s DNS servers of %2$s include %3$s, which pfBlockerNG did not add, so the Resolver VIP %4$s is not added there. Add %4$s to that list by hand if clients should use it.'),
-			$scope['type'],
-			htmlspecialchars($name),
-			htmlspecialchars(implode(', ', $scope['servers'])),
-			$scope['vip']
-		);
+		$warnings[] = pfb_text_html('dns.listen_vip.foreign',
+		    ['type' => $scope['type'], 'interface' => $name, 'servers' => implode(', ', $scope['servers']), 'vip' => $scope['vip']]);
 	}
 	return $warnings;
 }
@@ -3271,16 +3266,9 @@ const PFB_DNS_STOPPED_NOTICE = 'pfBlockerNG pfB-DNS stopped';
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
 // The country database DNS Reply Logging reads (the gateway's --maxmind-db): the one the country lists were made from (geoip.Lookup)
 const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/pfb_core/geoip/cc/.country.mmdb';
-// issue #3848: the parts the gateway's applied status reports `degraded` (the closed set of its ctl_status.go, in its order), each with
-// what is lost; the status panel, the widget and the startup notice say it as "<label>: <reason>"
-const PFB_DNS_PROXY_DEGRADED = [
-	'dnsbl'           => 'DNSBL is not blocking',
-	'dnsbl_settings'  => 'DNSBL settings are only partly read',
-	'dns_name'        => 'DNS Name answers are not served',
-	'ddr'             => 'DDR is off',
-	'tls_certificate' => 'DoT, DoH and DoQ are not served: no usable certificate',
-	'statistics'      => 'DNSBL statistics are not recorded',
-];
+// issue #3848: the parts the gateway's applied status reports `degraded` (the closed set of its ctl_status.go, in its order);
+// pfb_dns_proxy_degraded_text() says what is lost
+const PFB_DNS_PROXY_DEGRADED = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'statistics'];
 // The Core dry run of a settings save (pfb_core_settings_validate()): the page's request waits on it.
 const PFB_CORE_VALIDATE_TIMEOUT = 3;
 // The Update page's calls to Core (the poll, Run Now, the status line, the Schedule section): a request holds a php-fpm worker while it
@@ -5637,22 +5625,22 @@ function pfb_core_pfbdns_settings(): array {
  */
 function pfb_dns_limits(): array {
 	return [
-		'pfb_dns_max_udp_queries'     => ['field' => 'udpQueries', 'label' => gettext('UDP queries at once'), 'min' => 16, 'max' => 4096,
-		    'help' => gettext('Over this limit, new UDP queries are dropped, and clients ask again.')],
-		'pfb_dns_max_tcp_queries'     => ['field' => 'tcpQueries', 'label' => gettext('TCP and DoT queries at once'), 'min' => 16, 'max' => 4096,
-		    'help' => gettext('Over this limit, new queries wait, and fail if the wait is too long.')],
-		'pfb_dns_max_doh_doq_queries' => ['field' => 'dohDoqQueries', 'label' => gettext('DoH and DoQ queries at once'), 'min' => 16, 'max' => 4096,
-		    'help' => gettext('Over this limit, new queries wait, and fail if the wait is too long.')],
-		'pfb_dns_max_tcp_conns'       => ['field' => 'tcpConnections', 'label' => gettext('TCP and DoT connections'), 'min' => 8, 'max' => 1024,
-		    'help' => gettext('Over this limit, new connections are refused.')],
-		'pfb_dns_max_doh_conns'       => ['field' => 'dohConnections', 'label' => gettext('DoH connections'), 'min' => 8, 'max' => 1024,
-		    'help' => gettext('Over this limit, new connections are refused.')],
-		'pfb_dns_max_doq_conns'       => ['field' => 'doqConnections', 'label' => gettext('DoQ connections'), 'min' => 8, 'max' => 1024,
-		    'help' => gettext('Over this limit, new connections are refused.')],
-		'pfb_dns_max_conn_queries'    => ['field' => 'connectionQueries', 'label' => gettext('Queries at once per connection'), 'min' => 1, 'max' => 100,
-		    'help' => gettext('Over this limit, new queries of that connection wait.')],
-		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => gettext('Idle connection timeout'), 'min' => 15, 'max' => 300,
-		    'help' => gettext('Seconds before a connection without queries is closed. A reply its client does not take is dropped after about as long.')],
+		'pfb_dns_max_udp_queries'     => ['field' => 'udpQueries', 'label' => pfb_text('dns.limits.udp_queries.label'), 'min' => 16, 'max' => 4096,
+		    'help' => pfb_text('dns.limits.udp_queries.help')],
+		'pfb_dns_max_tcp_queries'     => ['field' => 'tcpQueries', 'label' => pfb_text('dns.limits.tcp_queries.label'), 'min' => 16, 'max' => 4096,
+		    'help' => pfb_text('dns.limits.help.over.queries')],
+		'pfb_dns_max_doh_doq_queries' => ['field' => 'dohDoqQueries', 'label' => pfb_text('dns.limits.doh_doq_queries.label'), 'min' => 16, 'max' => 4096,
+		    'help' => pfb_text('dns.limits.help.over.queries')],
+		'pfb_dns_max_tcp_conns'       => ['field' => 'tcpConnections', 'label' => pfb_text('dns.limits.tcp_connections.label'), 'min' => 8, 'max' => 1024,
+		    'help' => pfb_text('dns.limits.help.over.connections')],
+		'pfb_dns_max_doh_conns'       => ['field' => 'dohConnections', 'label' => pfb_text('dns.limits.doh_connections.label'), 'min' => 8, 'max' => 1024,
+		    'help' => pfb_text('dns.limits.help.over.connections')],
+		'pfb_dns_max_doq_conns'       => ['field' => 'doqConnections', 'label' => pfb_text('dns.limits.doq_connections.label'), 'min' => 8, 'max' => 1024,
+		    'help' => pfb_text('dns.limits.help.over.connections')],
+		'pfb_dns_max_conn_queries'    => ['field' => 'connectionQueries', 'label' => pfb_text('dns.limits.connection_queries.label'), 'min' => 1, 'max' => 100,
+		    'help' => pfb_text('dns.limits.connection_queries.help')],
+		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => pfb_text('dns.limits.idle_timeout.label'), 'min' => 15, 'max' => 300,
+		    'help' => pfb_text('dns.limits.idle_timeout.help')],
 	];
 }
 
@@ -5724,19 +5712,19 @@ function pfb_dns_custom_rows_post(array $post): array {
 function pfb_dns_custom_row_errors(array $row): array {
 	$errors = [];
 	if (!array_key_exists($row['transport'], pfb_dns_transport_options())) {
-		$errors[] = gettext('Select a transport from the list.');
+		$errors[] = pfb_text('dns.server.error.transport');
 	}
 	if ($row['address'] !== '' && (!is_ipaddr($row['address']) || str_contains($row['address'], '%'))) {	// Core forwards to no zone
-		$errors[] = sprintf(gettext('IP Address "%s" is not one IPv4 or IPv6 address.'), htmlspecialchars($row['address']));
+		$errors[] = pfb_text('dns.server.error.address', ['address' => htmlspecialchars($row['address'])]);
 	} elseif ($row['address'] === '' && $row['transport'] === 'normal') {
-		$errors[] = gettext('IP Address is required for a Normal server.');
+		$errors[] = pfb_text('dns.server.error.address_required');
 	}
 	$doh = in_array($row['transport'], ['auto', 'doh'], TRUE);
 	[$name, $port] = explode(':', $row['host'], 2) + [1 => NULL];
 	if ($row['host'] !== '' && !(is_hostname($name) && str_contains($name, '.') && !is_ipaddr($name)
 	    && ($port === NULL || ($doh && pfb_dns_proxy_listener_port($port) !== NULL)))) {
-		$errors[] = sprintf($doh ? gettext('Hostname "%s" is not a DNS hostname, optionally with :port.')
-		    : gettext('Hostname "%s" is not a DNS hostname.'), htmlspecialchars($row['host']));
+		$errors[] = $doh ? pfb_text('dns.server.error.host_port', ['host' => htmlspecialchars($row['host'])])
+		    : pfb_text('dns.server.error.host', ['host' => htmlspecialchars($row['host'])]);
 	}
 	return $errors;
 }
@@ -5767,7 +5755,7 @@ function pfb_dns_custom_row_check(array $post): array {
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
 		    static fn(string $s): bool => $s !== ''));
-		$why = htmlspecialchars(sprintf(gettext('This server is not valid: %s'), $why));
+		$why = pfb_text_html('dns.server.error.core', ['reason' => $why]);
 		return ['ok' => TRUE, 'errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
 	}
 	return ['ok' => $reply['status'] === 200 && is_array($reply['body']['servers'] ?? NULL), 'errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
@@ -5784,27 +5772,27 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	$errors = [];
 	if (!in_array($post['pfb_dns_mode'] ?? '', ['unbound', 'standalone'], TRUE) || !in_array($post['pfb_dns_servers'] ?? '', ['system', 'custom'], TRUE)
 	    || !array_key_exists((string) ($post['pfb_dns_transport'] ?? ''), pfb_dns_transport_options())) {
-		$errors[] = gettext('Forwarding: select a Mode, DNS servers and Transport from the lists.');
+		$errors[] = pfb_text('dns.forwarding.error.selection');
 	}
-	foreach (['pfb_dns_cache_max' => [gettext('Maximum cache time'), 604800], 'pfb_dns_cache_size' => [gettext('Cache size'), 1000000]] as $field => [$label, $max]) {
+	foreach (['pfb_dns_cache_max' => [pfb_text('dns.cache_max.label'), 604800], 'pfb_dns_cache_size' => [pfb_text('dns.cache_size.label'), 1000000]] as $field => [$label, $max]) {
 		$value = (string) ($post[$field] ?? '');
 		if (!ctype_digit($value) || strlen($value) > 7 || (int) $value > $max) {
-			$errors[] = sprintf(gettext('Forwarding: %1$s must be a whole number from 0 to %2$d.'), $label, $max);
+			$errors[] = pfb_text('dns.forwarding.error.number', ['label' => $label, 'max' => $max]);
 		}
 	}
 	$rows = pfb_dns_custom_rows_post($post);
 	foreach ($rows as $i => $row) {
 		foreach (pfb_dns_custom_row_errors($row) as $error) {
-			$errors[] = sprintf(gettext('Forwarding: custom server %1$d: %2$s'), $i + 1, $error);
+			$errors[] = pfb_text('dns.forwarding.error.server', ['number' => $i + 1, 'error' => $error]);
 		}
 	}
 	// Core does not take Standalone over from the Resolver with no server to forward to; turning pfB-DNS off needs none
 	$standalone = ($post['pfb_dns_mode'] ?? '') === 'standalone' && pfb_cfg_toggle_read($post['pfb_dns'] ?? '') === PfbToggle::On;
 	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'custom' && $rows === []) {
-		$errors[] = gettext('Forwarding: Standalone mode with Custom DNS servers needs at least one server.');
+		$errors[] = pfb_text('dns.forwarding.error.no_custom');
 	}
 	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable((string) ($post['pfb_dns_transport'] ?? ''))) {
-		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
+		$errors[] = pfb_text('dns.forwarding.error.no_system');
 	}
 	return $errors;
 }
@@ -5833,7 +5821,7 @@ function pfb_validate_dns_limits_post(array $post): array {
 	foreach (pfb_dns_limits() as $key => $limit) {
 		$value = $post[$key] ?? '';
 		if (!is_string($value) || !ctype_digit($value) || strlen($value) > 7 || (int) $value < $limit['min'] || (int) $value > $limit['max']) {
-			$errors[] = sprintf(gettext('Advanced Settings: %1$s must be a whole number from %2$d to %3$d.'), $limit['label'], $limit['min'], $limit['max']);
+			$errors[] = pfb_text('dns.limits.error', ['label' => $limit['label'], 'min' => $limit['min'], 'max' => $limit['max']]);
 		}
 	}
 	return $errors;
@@ -5933,10 +5921,10 @@ function pfb_validate_zta_baseline_post(array $post, array $valid_aliases): arra
 function pfb_validate_zta_interfaces_post(array $post, array $valid_interfaces): array {
 	$interfaces = $post['pfb_zta_interfaces'] ?? [];
 	if (!is_array($interfaces) || array_filter($interfaces, static fn(mixed $i): bool => !is_string($i) || !in_array($i, $valid_interfaces, TRUE)) !== []) {
-		return [gettext('Zero Trust: select interfaces from the list.')];
+		return [pfb_text('dns.zta_interfaces.error.selection')];
 	}
 	return $interfaces === [] && PfbConfig::read('dns/pfb_zta_mode') !== 'off'
-	    ? [gettext("Zero Trust: select at least one protected interface, or set Baseline's Mode to Disabled in DNS > DNSBL first.")] : [];
+	    ? [pfb_text('dns.zta_interfaces.error.none')] : [];
 }
 
 /**
@@ -7505,7 +7493,7 @@ function pfb_dns_proxy_listen(?array &$skipped = NULL): array {
 function pfb_dns_proxy_address_interfaces(): array {
 	$labels = [];
 	foreach (PFB_DNS_PROXY_LOOPBACK as $address) {
-		$labels[$address] = 'Localhost';
+		$labels[$address] = pfb_text('common.localhost');
 	}
 	$interfaces = (array) get_configured_interface_with_descr();
 	foreach ($interfaces as $interface => $description) {
@@ -7520,7 +7508,7 @@ function pfb_dns_proxy_address_interfaces(): array {
 	}
 	foreach (config_get_path('virtualip/vip', []) as $vip) {
 		$interface = pfb_vip_interface($vip);
-		$description = $interface === 'lo0' ? 'Localhost' : ($interfaces[$interface] ?? NULL);
+		$description = $interface === 'lo0' ? pfb_text('common.localhost') : ($interfaces[$interface] ?? NULL);
 		if (pfb_dns_listener_label_valid($description) && ($canonical = pfb_dns_canonical_ip($vip['subnet'] ?? '')) !== NULL) {
 			$labels[pfb_ipv4_from_mapped($canonical) ?? $canonical] ??= $description;
 		}
@@ -7683,7 +7671,7 @@ function pfb_dns_proxy_name_normalized(mixed $value): ?string {
  * @return array<string,string>
  */
 function pfb_dns_proxy_interface_options(): array {
-	$options = ['all' => gettext('All'), 'lo0' => gettext('Localhost')] + get_possible_listen_ips();
+	$options = ['all' => pfb_text('dns.interface.all'), 'lo0' => pfb_text('common.localhost')] + get_possible_listen_ips();
 	$owned = [];
 	foreach (config_get_path('virtualip/vip', []) as $vip) {
 		if (pfb_is_managed_obj($vip['descr'] ?? '')) {
@@ -7694,7 +7682,7 @@ function pfb_dns_proxy_interface_options(): array {
 	foreach (['pfb_dns_interface', 'pfb_dns_dot_interface', 'pfb_dns_doh_interface', 'pfb_dns_doq_interface'] as $key) {
 		foreach (pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting($key)) as $token) {
 			if (!isset($owned[$token])) {
-				$options[$token] ??= "{$token} (not currently available)";
+				$options[$token] ??= pfb_text('dns.interface.unavailable', ['interface' => $token]);
 			}
 		}
 	}
@@ -7717,41 +7705,41 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 	$errors = [];
 	foreach (['dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'] as $kind => $label) {
 		if (pfb_dns_proxy_listener_port($post["pfb_dns_{$kind}_port"] ?? '') === NULL) {
-			$errors[] = "{$label} Port must be a whole number from 1 to 65535.";
+			$errors[] = pfb_text('dns.port.error', ['transport' => $label]);
 		}
 		$port6 = $post["pfb_dns_{$kind}_port6"] ?? '';
 		if ($port6 !== '' && pfb_dns_proxy_listener_port($port6) === NULL) {
-			$errors[] = "{$label} IPv6 Port must be a whole number from 1 to 65535.";
+			$errors[] = pfb_text('dns.port6.error', ['transport' => $label]);
 		}
 	}
 
 	foreach (['pfb_dns_interface' => 'DNS', 'pfb_dns_dot_interface' => 'DoT', 'pfb_dns_doh_interface' => 'DoH', 'pfb_dns_doq_interface' => 'DoQ'] as $field => $label) {
 		$interfaces = $post[$field] ?? NULL;
 		if (!is_array($interfaces) || $interfaces === []) {
-			$errors[] = "{$label}: select at least one interface.";
+			$errors[] = pfb_text('dns.interface.error.none', ['service' => $label]);
 			continue;
 		}
 		foreach ($interfaces as $interface) {
 			if (!is_string($interface) || !in_array($interface, $valid_iface_list, TRUE)) {
-				$errors[] = "{$label}: Invalid interface selection: " . htmlspecialchars(is_string($interface) ? $interface : '', ENT_QUOTES);
+				$errors[] = pfb_text('dns.interface.error.selection', ['service' => $label, 'interface' => htmlspecialchars(is_string($interface) ? $interface : '', ENT_QUOTES)]);
 			}
 		}
 	}
 
 	$certref = $post['pfb_dns_sslcertref'] ?? '';
 	if ($certref !== '' && !(is_string($certref) && in_array($certref, $valid_cert_refs, TRUE))) {
-		$errors[] = 'SSL/TLS Certificate: the selected certificate does not exist.';
+		$errors[] = pfb_text('dns.certificate.error.unknown');
 	} elseif ($certref === '' && (($post['pfb_dns_dot'] ?? '') === 'on' || ($post['pfb_dns_doh'] ?? '') === 'on' || ($post['pfb_dns_doq'] ?? '') === 'on')) {
-		$errors[] = 'DoT, DoH and DoQ need a certificate: select one in SSL/TLS Certificate.';
+		$errors[] = pfb_text('dns.certificate.error.none');
 	}
 
 	$name = pfb_dns_proxy_name_normalized($post['pfb_dns_name'] ?? '');
 	if ($name === NULL) {
-		$errors[] = 'DNS Name must be a fully qualified domain name of ASCII letters, digits and hyphens, such as fw.example.lan. An IP address, a wildcard and a name under resolver.arpa are not accepted.';
+		$errors[] = pfb_text('dns.name.error');
 	} elseif ($name === '' && ($post['pfb_dns'] ?? '') === 'on'
 	    && (($post['pfb_dns_dot'] ?? '') === 'on' || ($post['pfb_dns_doh'] ?? '') === 'on'
 	    || ($post['pfb_dns_doq'] ?? '') === 'on' || ($post['pfb_dns_ddr'] ?? '') === 'on')) {
-		$errors[] = 'DNS Name is required for DoT, DoH, DoQ or DDR: enter the name the certificate covers, or disable these services.';
+		$errors[] = pfb_text('dns.name.error.required');
 	}
 
 	// issue #3694: "Advertise DoH on port 443" chooses among the DoH interfaces of this very post and the Resolver VIPs the operator chose
@@ -7760,7 +7748,7 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 		$offered = pfb_dns_proxy_ddr_doh_443_options(array_values(array_filter((array) ($post['pfb_dns_doh_interface'] ?? []), 'is_string')));
 		foreach ($doh_443 as $token) {
 			if (!is_string($token) || !array_key_exists($token, $offered)) {
-				$errors[] = 'Advertise DoH on port 443: Invalid selection: ' . htmlspecialchars(is_string($token) ? $token : '', ENT_QUOTES);
+				$errors[] = pfb_text('dns.ddr_doh_443.error', ['selection' => htmlspecialchars(is_string($token) ? $token : '', ENT_QUOTES)]);
 			}
 		}
 	}
@@ -7768,8 +7756,7 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 	$trusted = $post['pfb_dns_doh_trusted'] ?? '';
 	$bad = is_string($trusted) ? array_filter(pfb_dns_proxy_tokens($trusted), static fn (string $entry): bool => !pfb_dns_proxy_trusted_entry($entry)) : ['(not text)'];
 	if ($bad !== []) {
-		$errors[] = 'DoH: Trusted front ends must be IP addresses or CIDR prefixes separated by spaces or commas: ' .
-		    htmlspecialchars(implode(' ', $bad), ENT_QUOTES);
+		$errors[] = pfb_text('dns.doh_trusted.error', ['entries' => htmlspecialchars(implode(' ', $bad), ENT_QUOTES)]);
 	}
 	return $errors;
 }
@@ -7802,7 +7789,7 @@ function pfb_dns_proxy_ddr_doh_443_options(?array $doh_tokens = NULL): array {
 		$id = (string) PfbConfig::read("gen/pfb_dns_listen_vip{$family}");
 		if (!in_array($id, ['', 'none', 'auto'], TRUE)) {
 			$address = ($family === 4) ? get_configured_vip_ipv4($id) : get_configured_vip_ipv6($id);
-			$options[$id] ??= $address ?? "{$id} (not currently available)";
+			$options[$id] ??= $address ?? pfb_text('dns.interface.unavailable', ['interface' => $id]);
 		}
 	}
 	return $options;
@@ -7991,10 +7978,7 @@ function pfb_dns_proxy_ddr_warnings(): array {
 		$sans = pfb_dns_proxy_certificate_sans($certificate);
 		$lower = strtolower($name);
 		if (!in_array($lower, $sans['dns'], TRUE) && !in_array('*.' . substr($lower, (int) strpos($lower, '.') + 1), $sans['dns'], TRUE)) {
-			$warnings[] = sprintf(
-				'DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for %s; clients that connect by that name will not accept it.',
-				htmlspecialchars($name)
-			);
+			$warnings[] = pfb_text_html('dns.name.warning.certificate', ['name' => $name]);
 		}
 	}
 	if (!$ddr) {
@@ -8031,11 +8015,8 @@ function pfb_dns_proxy_ddr_warnings(): array {
 		if (!isset($sans['ip'][$packed])) {
 			$names = array_keys($listener['labels']);
 			$last = array_pop($names);
-			$warnings[] = sprintf(
-				'DDR: %s on %s will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address SAN for it.',
-				($names === []) ? $last : implode(', ', $names) . " and {$last}",
-				htmlspecialchars($listener['address'])
-			);
+			$warnings[] = pfb_text_html('dns.ddr.warning.certificate', ['address' => $listener['address'],
+			    'transports' => ($names === []) ? $last : pfb_text('dns.ddr.warning.certificate.and', ['first' => implode(', ', $names), 'last' => $last])]);
 		}
 	}
 	return $warnings;
@@ -8394,7 +8375,7 @@ function pfb_dns_proxy_applied_status(): ?array {
 		}
 		foreach ($data->degraded as $row) {
 			if (!$row instanceof stdClass || !isset($row->part, $row->reason) || !is_string($row->part) || !is_string($row->reason) ||
-			    !isset(PFB_DNS_PROXY_DEGRADED[$row->part]) || isset($degraded[$row->part]) || $row->reason === '' ||
+			    !in_array($row->part, PFB_DNS_PROXY_DEGRADED, TRUE) || isset($degraded[$row->part]) || $row->reason === '' ||
 			    strlen($row->reason) > 300 || preg_match('/\p{C}/u', $row->reason) !== 0) {
 				return NULL;
 			}
@@ -8510,7 +8491,15 @@ function pfb_dns_proxy_applied_listeners(?array $status): ?array {
  */
 function pfb_dns_proxy_degraded_text(array $row): string {
 	$filtered = $row['part'] === 'dnsbl' && pfb_dns_proxy_dnsbl_filtered($row['reason']);
-	return ($filtered ? 'DNSBL' : PFB_DNS_PROXY_DEGRADED[$row['part']]) . ": {$row['reason']}";
+	return match ($filtered ? 'dnsbl_filtered' : $row['part']) {
+		'dnsbl_filtered'  => pfb_text('dns.degraded.dnsbl_filtered', ['reason' => $row['reason']]),
+		'dnsbl'           => pfb_text('dns.degraded.dnsbl', ['reason' => $row['reason']]),
+		'dnsbl_settings'  => pfb_text('dns.degraded.dnsbl_settings', ['reason' => $row['reason']]),
+		'dns_name'        => pfb_text('dns.degraded.dns_name', ['reason' => $row['reason']]),
+		'ddr'             => pfb_text('dns.degraded.ddr', ['reason' => $row['reason']]),
+		'tls_certificate' => pfb_text('dns.degraded.tls_certificate', ['reason' => $row['reason']]),
+		'statistics'      => pfb_text('dns.degraded.statistics', ['reason' => $row['reason']]),
+	};
 }
 
 /** A degraded DNSBL that answers no client unfiltered (issue #4986): the previous snapshot is served, or clients get SERVFAIL, as the decider's $reason says. */
@@ -8555,12 +8544,12 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
 	}
 	$running = pfb_dns_proxy_upstream_ready();
 	if (!$running && !config_path_enabled('unbound')) {
-		return 'the DNS Resolver is disabled';
+		return pfb_text('dns.backend.disabled');
 	}
 	if (pfb_dns_proxy_upstream_stale($applied)) {
-		return 'the DNS Resolver moved to another local address; pfB-DNS follows it within five minutes';
+		return pfb_text('dns.backend.moved');
 	}
-	return $running ? NULL : 'the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers';
+	return $running ? NULL : pfb_text('dns.backend.not_running');
 }
 
 /**
@@ -8753,7 +8742,7 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 		$listeners = pfb_dns_proxy_applied_listeners($applied);
 		$judged = ($listeners !== NULL);
 		if ($listeners !== NULL) {
-			if (($backend = pfb_dns_proxy_backend_problem($applied)) !== NULL) {
+			if (($backend = pfb_text_english(static fn(): ?string => pfb_dns_proxy_backend_problem($applied))) !== NULL) {
 				$problems[] = "the DNS Resolver backend does not answer: {$backend}";
 			}
 			$labels = ['udp+tcp' => 'Plain DNS', 'dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'];
@@ -8765,7 +8754,7 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 			foreach ($applied['degraded'] ?? [] as $row) {
 				// issue #4986: Core tells of the DNSBL itself (dnsbl_notice) until an Update built it; this check runs around a start only
 				if ($row['part'] !== 'dnsbl') {
-					$problems[] = pfb_dns_proxy_degraded_text($row);
+					$problems[] = pfb_text_english(static fn(): string => pfb_dns_proxy_degraded_text($row));
 				}
 			}
 		}
@@ -14415,14 +14404,14 @@ function pfb_dns_proxy_port(): string {
 function pfb_dns_status_service(?array $applied, bool $ready): string {
 	if ($applied !== NULL) {
 		$backend = pfb_dns_proxy_backend_problem($applied);
-		return ($backend === NULL) ? 'Running' : "Resolver backend not answering: {$backend}";
+		return ($backend === NULL) ? pfb_text('dns.status.service.running') : pfb_text('dns.status.service.no_backend', ['reason' => $backend]);
 	}
 	if (!pfb_dns_proxy_launched()) {
-		return 'Stopped';
+		return pfb_text('dns.status.service.stopped');
 	}
 	$outcome = $ready ? [] : (pfb_dns_core_status()['outcome'] ?? []);
 	$error = (($outcome['state'] ?? NULL) === 'failed') ? ($outcome['error'] ?? '') : '';
-	return ($error === '') ? 'Starting' : "Not serving: {$error}";
+	return ($error === '') ? pfb_text('dns.status.service.starting') : pfb_text('dns.status.service.not_serving', ['reason' => $error]);
 }
 
 /**
@@ -14449,14 +14438,14 @@ function pfb_dns_status(): array {
 	$off = ['active' => FALSE, 'dnsbl' => $dnsbl, 'name' => '', 'cache' => NULL];
 	if (!pfb_dns_proxy_unbound_serves() && !pfb_dns_proxy_standalone_serves()) {
 		if (($pfb['pfb_dns'] ?? NULL) !== PfbToggle::On) {
-			$mode = 'Off: the DNS Resolver serves clients itself';
+			$mode = pfb_text('dns.status.mode.off');
 		} elseif (($pfb['enable'] ?? NULL) !== PfbToggle::On) {
-			$mode = 'On, but not active: pfBlockerNG is disabled';
+			$mode = pfb_text('dns.status.mode.disabled');
 		} else {
-			$mode = 'On, but not active: the DNS Resolver is disabled';
+			$mode = pfb_text('dns.status.mode.no_resolver');
 		}
 		return [
-			'service'    => 'Not in use',
+			'service'    => pfb_text('dns.status.not_in_use'),
 			'mode'       => $mode,
 			'transports' => NULL,
 		] + $off;
@@ -14465,20 +14454,20 @@ function pfb_dns_status(): array {
 	$degraded = $applied['degraded'] ?? [];
 	$reasons = array_column($degraded, 'reason', 'part');
 	if ($dnsbl) {
-		$mode = 'On, with DNSBL: ' . match (TRUE) {
-			!isset($reasons['dnsbl'])                          => 'pfB-DNS answers blocked names and forwards everything else',
-			pfb_dns_proxy_dnsbl_filtered($reasons['dnsbl'])    => $reasons['dnsbl'],
-			default => pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; pfB-DNS forwards every query',
+		$mode = match (TRUE) {
+			!isset($reasons['dnsbl'])                       => pfb_text('dns.status.mode.dnsbl'),
+			pfb_dns_proxy_dnsbl_filtered($reasons['dnsbl']) => pfb_text('dns.status.mode.dnsbl_filtered', ['reason' => $reasons['dnsbl']]),
+			default => pfb_text('dns.status.mode.dnsbl_degraded', ['problem' => pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']])]),
 		};
 	} else {
-		$mode = 'On, without DNSBL: pfB-DNS forwards every query';
+		$mode = pfb_text('dns.status.mode.no_dnsbl');
 	}
 	if (pfb_dns_standalone() && pfb_dns_proxy_unbound_serves()) {
-		$mode .= '. Standalone mode has no usable DNS server, so the DNS Resolver resolves until there is one';
+		$mode = pfb_text('dns.status.mode.no_server', ['mode' => $mode]);
 	}
 
 	$listeners = pfb_dns_proxy_applied_listeners($applied);
-	$certificate = isset($reasons['tls_certificate']) ? "no usable certificate: {$reasons['tls_certificate']}" : NULL;
+	$certificate = isset($reasons['tls_certificate']) ? pfb_text('dns.status.no_certificate', ['reason' => $reasons['tls_certificate']]) : NULL;
 	$labels = pfb_dns_proxy_address_interfaces();
 	$entry = static fn (string $at, string $state, string $reason = ''): array => ['address' => $at, 'state' => $state, 'reason' => $reason];
 	// Core derives the listeners from its settings (issue #4303): only its applied state says what they are, so without it none is claimed
@@ -14488,7 +14477,7 @@ function pfb_dns_status(): array {
 		$refused = $listeners['refused'][$kind] ?? [];
 		if ($bound === [] && $refused === []) {
 			$transports[$row] = ($kind !== 'udp+tcp' && pfb_dns_proxy_setting("pfb_dns_{$kind}") !== PfbToggle::On) ? ['state' => 'off']
-			    : ['state' => 'no_listener', 'notice' => 'On, but the service has no listener for it: see the notices, or run an Update'];
+			    : ['state' => 'no_listener', 'notice' => pfb_text('dns.status.no_listener')];
 			continue;
 		}
 		$entries = [
@@ -14543,7 +14532,7 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
 	}
 	$status = ['notice' => '', 'queried' => NULL, 'rows' => []];
 	if ($applied === NULL) {
-		$status['notice'] = 'The pfB-DNS status is not available.';
+		$status['notice'] = pfb_text('dns.status.ddr.unavailable');
 		return $status;
 	}
 	$status['queried'] = gmdate('Y-m-d H:i:s') . ' UTC';
@@ -14560,7 +14549,7 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
 		$interface = pfb_vip_interface($vip);
 		$vips[(string) inet_ntop($packed)] = [
 			'interface' => (string) ($interfaces[$interface] ?? $interface),
-			'identity' => $managed ? 'Managed Resolver VIP' : 'Manual VIP: ' . (string) ($vip['descr'] ?? $vip['uniqid'] ?? ''),
+			'identity' => $managed ? pfb_text('dns.status.ddr.vip.managed') : pfb_text('dns.status.ddr.vip.manual', ['name' => (string) ($vip['descr'] ?? $vip['uniqid'] ?? '')]),
 		];
 	}
 	foreach ($applied['listeners'] as $listener) {
@@ -14569,17 +14558,17 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
 		}
 		$address = $listener['address'];
 		$host = trim(substr($address, 0, (int) strrpos($address, ':')), '[]');
-		$row = $vips[$host] ?? ['interface' => $labels[$host] ?? $host, 'identity' => 'Interface'];
+		$row = $vips[$host] ?? ['interface' => $labels[$host] ?? $host, 'identity' => pfb_text('dns.status.interface')];
 		$row['address'] = $address;
 		$owned = $applied['name_answers'][$host] ?? NULL;
-		$name = $owned === NULL ? 'DNS Name queries are forwarded'
-		    : ($owned['a'] === [] && $owned['aaaa'] === [] ? 'DNS Name: answered without an address'
-		        : 'DNS Name: ' . implode(', ', [...$owned['a'], ...$owned['aaaa']]));
+		$name = $owned === NULL ? pfb_text('dns.status.ddr.name.forwarded')
+		    : ($owned['a'] === [] && $owned['aaaa'] === [] ? pfb_text('dns.status.ddr.name.empty')
+		        : pfb_text('dns.status.ddr.name', ['addresses' => implode(', ', [...$owned['a'], ...$owned['aaaa']])]));
 		$records = $applied['advertisements'][$host]['records'];
 		if (!$applied['ddr']) {
-			$result = ['state' => 'off', 'reason' => "DDR is disabled; {$name}"];
+			$result = ['state' => 'off', 'reason' => pfb_text('dns.status.ddr.reason.off', ['name' => $name])];
 		} elseif ($records === []) {
-			$result = ['state' => 'no_transport', 'reason' => "Not advertised (no encrypted listener or certificate that qualifies); {$name}"];
+			$result = ['state' => 'no_transport', 'reason' => pfb_text('dns.status.ddr.reason.no_transport', ['name' => $name])];
 		} else {
 			$description = array_map(static fn (array $record): string => $record['alpn'] . ' ' . $record['target'] . ':' . $record['port']
 			    . ' (' . $record['hint'] . ')' . ($record['path'] === '' ? '' : ' ' . $record['path']), $records);
@@ -14588,7 +14577,7 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
 		$status['rows'][] = array_merge($row, $result);
 	}
 	if ($status['rows'] === []) {
-		$status['notice'] = 'pfB-DNS reports no bound plain DNS listeners.';
+		$status['notice'] = pfb_text('dns.status.ddr.no_listeners');
 	}
 	return $status;
 }
@@ -14599,10 +14588,9 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
  * @param array{notice:string,queried:?string,rows:list<array<string,string>>} $status
  */
 function pfb_dns_ddr_status_panel(array $status): string {
-	$body = '<p>DDR advertisements and DNS Name answers applied by pfB-DNS. '
-	    . 'This does not check certificates or encrypted endpoint connectivity.</p>';
+	$body = '<p>' . pfb_text_html('dns.status.ddr.help') . '</p>';
 	if ($status['queried'] !== NULL) {
-		$body .= '<p>Snapshot: ' . htmlspecialchars($status['queried']) . '</p>';
+		$body .= '<p>' . pfb_text_html('dns.status.ddr.snapshot', ['time' => $status['queried']]) . '</p>';
 	}
 	if ($status['notice'] !== '') {
 		$body .= '<p>' . htmlspecialchars($status['notice']) . '</p>';
@@ -14613,28 +14601,31 @@ function pfb_dns_ddr_status_panel(array $status): string {
 		$cells = '<td>' . htmlspecialchars($row['interface']) . '</td><td>' . $address . '</td>';
 		$matched = $row['state'] === 'matched';
 		$meaning = match ($row['state']) {
-			'matched' => 'Advertised',
-			'mismatch' => 'Mismatch',
-			'error' => 'Query error',
-			'timeout' => 'Query timed out',
-			'budget' => 'Request deadline reached',
-			'off' => 'DDR disabled',
-			'no_transport' => 'No advertisement',
-			default => 'Not verified',
+			'matched' => pfb_text('dns.status.ddr.state.matched'),
+			'mismatch' => pfb_text('dns.status.ddr.state.mismatch'),
+			'error' => pfb_text('dns.status.ddr.state.error'),
+			'timeout' => pfb_text('dns.status.ddr.state.timeout'),
+			'budget' => pfb_text('dns.status.ddr.state.budget'),
+			'off' => pfb_text('dns.status.ddr.state.off'),
+			'no_transport' => pfb_text('dns.status.ddr.state.no_transport'),
+			default => pfb_text('dns.status.ddr.state.unknown'),
 		};
 		$icon = $matched ? 'fa-check-circle text-success' : 'fa-times-circle text-danger';
-		$details = htmlspecialchars($meaning . ($row['reason'] === '' ? '' : ': ' . $row['reason']));
+		$details = $row['reason'] === '' ? htmlspecialchars($meaning) : pfb_text_html('dns.status.state.why_title', ['state' => $meaning, 'reason' => $row['reason']]);
 		$rows .= '<tr data-address="' . $address . '" data-state="' . htmlspecialchars($row['state']) . '">' . $cells
 		    . '<td><i class="fa-solid ' . $icon . '" title="' . $details . '" aria-hidden="true"></i><span class="sr-only">' . $details . '</span>'
 		    . ($matched || $row['reason'] === '' ? '' : ' ' . htmlspecialchars($row['reason'])) . '</td></tr>';
 	}
 	if ($rows !== '') {
 		$body .= '<div class="table-responsive"><table class="table table-striped table-hover table-condensed">'
-		    . '<thead><tr><th>Interface</th><th>Address</th><th>State</th></tr></thead><tbody>'
+		    . '<thead><tr><th>' . pfb_text_html('dns.status.interface') . '</th><th>' . pfb_text_html('dns.column.address') . '</th><th>'
+		    . pfb_text_html('dns.status.state') . '</th></tr></thead><tbody>'
 		    . $rows . '</tbody></table></div>';
 	}
-	return '<div class="panel panel-default" id="pfb-dns-status-ddr"><div class="panel-heading"><h2 class="panel-title">DDR Advertisements'
-	    . '<span class="widget-heading-icon"><a data-toggle="collapse" href="#pfb-dns-status-ddr_panel-body" aria-label="Toggle DDR Advertisements">'
+	$title = pfb_text('dns.status.ddr.title');
+	return '<div class="panel panel-default" id="pfb-dns-status-ddr"><div class="panel-heading"><h2 class="panel-title">' . htmlspecialchars($title)
+	    . '<span class="widget-heading-icon"><a data-toggle="collapse" href="#pfb-dns-status-ddr_panel-body" aria-label="'
+	    . pfb_text_html('dns.status.toggle', ['section' => $title]) . '">'
 	    . '<i class="fa-solid fa-plus-circle"></i></a></span></h2></div><div id="pfb-dns-status-ddr_panel-body" class="panel-body collapse in">'
 	    . $body . '</div></div>';
 }
@@ -14653,51 +14644,56 @@ function pfb_dns_ddr_status_panel(array $status): string {
  */
 function pfb_dns_status_panel(array $status, string $cache_action = ''): string {
 	$section = static fn (string $id, string $title, string $body): string => "<div class=\"panel panel-default\" id=\"{$id}\"><div class=\"panel-heading\">"
-	    . "<h2 class=\"panel-title\">{$title}<span class=\"widget-heading-icon\"><a data-toggle=\"collapse\" href=\"#{$id}_panel-body\" aria-label=\"Toggle {$title}\"><i class=\"fa-solid fa-plus-circle\"></i></a></span></h2>"
+	    . '<h2 class="panel-title">' . htmlspecialchars($title) . "<span class=\"widget-heading-icon\"><a data-toggle=\"collapse\" href=\"#{$id}_panel-body\" aria-label=\""
+	    . pfb_text_html('dns.status.toggle', ['section' => $title]) . "\"><i class=\"fa-solid fa-plus-circle\"></i></a></span></h2>"
 	    . "</div><div id=\"{$id}_panel-body\" class=\"panel-body collapse in\">{$body}</div></div>";
 	$serving = $status['serving'] ?? TRUE;
+	$icon = static fn (string $class, string $text): string => "<i class=\"fa-solid {$class}\" title=\"" . htmlspecialchars($text)
+	    . '" aria-hidden="true"></i><span class="sr-only">' . htmlspecialchars($text) . '</span>';
 	$toggle = static fn (string $id, string $label, bool $on): string => "<tr id=\"pfb-dns-status-{$id}\"><th>{$label}</th><td>"
-	    . (!$on ? '<i class="fa-solid fa-times-circle text-danger" title="Off" aria-hidden="true"></i><span class="sr-only">Off</span>'
-	        : ($serving ? '<i class="fa-solid fa-check-circle text-success" title="On" aria-hidden="true"></i><span class="sr-only">On</span>'
-	            : '<i class="fa-solid fa-exclamation-circle text-warning" title="On, but not serving" aria-hidden="true"></i><span class="sr-only">On, but not serving</span>')) . '</td></tr>';
+	    . (!$on ? $icon('fa-times-circle text-danger', pfb_text('common.off')) : ($serving ? $icon('fa-check-circle text-success', pfb_text('common.on'))
+	        : $icon('fa-exclamation-circle text-warning', pfb_text('dns.status.on_not_serving')))) . '</td></tr>';
 	$degraded = '';
 	foreach ($status['degraded'] ?? [] as $row) {
-		$degraded .= '<tr id="pfb-dns-status-degraded-' . htmlspecialchars($row['part']) . '"><th>Degraded</th><td>' . htmlspecialchars(pfb_dns_proxy_degraded_text($row)) . '</td></tr>';
+		$degraded .= '<tr id="pfb-dns-status-degraded-' . htmlspecialchars($row['part']) . '"><th>' . pfb_text_html('dns.status.degraded') . '</th><td>' . htmlspecialchars(pfb_dns_proxy_degraded_text($row)) . '</td></tr>';
 	}
 	$cache = $status['cache'] ?? NULL;
 	if (is_array($cache)) {
-		$cache_text = $cache['max'] > 0 ? number_format($cache['entries']) . ' / ' . number_format($cache['max']) : 'Disabled';
+		$cache_text = $cache['max'] > 0 ? number_format($cache['entries']) . ' / ' . number_format($cache['max']) : pfb_text('common.disabled');
 	} else {
-		$cache_text = !empty($status['active']) ? 'Unavailable' : 'Not in use';
+		$cache_text = !empty($status['active']) ? pfb_text('dns.status.unavailable') : pfb_text('dns.status.not_in_use');
 	}
-	$html = $section('pfb-dns-status-overview', 'pfB-DNS Status', '<table class="table table-condensed"><tr id="pfb-dns-status-service"><th>Service</th><td>'
+	$html = $section('pfb-dns-status-overview', pfb_text('dns.status.title'), '<table class="table table-condensed"><tr id="pfb-dns-status-service"><th>' . pfb_text_html('dns.status.service') . '</th><td>'
 	    . htmlspecialchars($status['service']) . '</td></tr>' . $degraded . $toggle('pfbdns', 'pfB-DNS', $status['active']) . $toggle('dnsbl', 'DNSBL', $status['dnsbl'])
-	    . '<tr id="pfb-dns-status-name"><th>DNS Name</th><td>' . htmlspecialchars($status['name'] === NULL ? 'Unavailable' : ($status['name'] === '' ? 'None' : $status['name'])) . '</td></tr>'
-	    . '<tr id="pfb-dns-status-cache"><th>Cache</th><td>' . htmlspecialchars($cache_text) . ($cache_action !== '' ? ' ' . $cache_action : '') . '</td></tr></table>');
-	foreach (['plain' => 'Plain DNS', 'dot' => 'DNS over TLS', 'doh' => 'DNS over HTTPS', 'doq' => 'DNS over QUIC'] as $key => $title) {
+	    . '<tr id="pfb-dns-status-name"><th>' . pfb_text_html('dns.name.label') . '</th><td>' . htmlspecialchars($status['name'] === NULL ? pfb_text('dns.status.unavailable')
+	        : ($status['name'] === '' ? pfb_text('dns.status.name.none') : $status['name'])) . '</td></tr>'
+	    . '<tr id="pfb-dns-status-cache"><th>' . pfb_text_html('dns.status.cache') . '</th><td>' . htmlspecialchars($cache_text) . ($cache_action !== '' ? ' ' . $cache_action : '') . '</td></tr></table>');
+	foreach (['plain' => pfb_text('dns.status.plain.title'), 'dot' => pfb_text('dns.status.dot.title'), 'doh' => pfb_text('dns.status.doh.title'),
+	    'doq' => pfb_text('dns.status.doq.title')] as $key => $title) {
 		$transport = $status['transports'][$key] ?? NULL;
 		if ($transport === NULL) {
 			continue;
 		}
 		if ($transport['state'] === 'no_listener') {
-			$html .= $section("pfb-dns-status-{$key}", "{$title} Listeners", '<p>' . htmlspecialchars($transport['notice']) . '</p>');
+			$html .= $section("pfb-dns-status-{$key}", $title, '<p>' . htmlspecialchars($transport['notice']) . '</p>');
 			continue;
 		}
 		$rows = '';
 		foreach ($transport['rows'] ?? [] as $row) {
-			[$icon, $meaning] = match ($row['state']) {
-				'listening'              => ['fa-check-circle text-success', 'Listening'],
-				'not_listening'          => ['fa-times-circle text-danger', 'Not listening'],
-				'not_served'             => ['fa-times-circle text-danger', 'Not served'],
+			[$class, $meaning] = match ($row['state']) {
+				'listening'              => ['fa-check-circle text-success', pfb_text('dns.status.state.listening')],
+				'not_listening'          => ['fa-times-circle text-danger', pfb_text('dns.status.state.not_listening')],
+				'not_served'             => ['fa-times-circle text-danger', pfb_text('dns.status.state.not_served')],
 			};
 			// a reason follows the state's visible label; a state alone is said to a screen reader
 			$rows .= '<tr><td>' . htmlspecialchars($row['interface']) . '</td><td>' . implode('<br />', array_map('htmlspecialchars', $row['addresses'])) . '</td><td>'
-			    . "<i class=\"fa-solid {$icon}\" title=\"{$meaning}\" aria-hidden=\"true\"></i>"
-			    . ($row['reason'] === '' ? "<span class=\"sr-only\">{$meaning}</span>" : " <strong>{$meaning}:</strong> " . htmlspecialchars($row['reason'])) . '</td></tr>';
+			    . ($row['reason'] === '' ? $icon($class, $meaning) : "<i class=\"fa-solid {$class}\" title=\"" . htmlspecialchars($meaning) . '" aria-hidden="true"></i> '
+			        . pfb_text_html('dns.status.state.why', ['state' => $meaning, 'reason' => $row['reason']])) . '</td></tr>';
 		}
 		// No <tbody> without a row: pfSenseHelpers.js fills every empty one with a blank row
-		$html .= $section("pfb-dns-status-{$key}", "{$title} Listeners", '<div class="table-responsive"><table class="table table-striped table-hover table-condensed">'
-		    . '<thead><tr><th>Interface</th><th>Address</th><th>State</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>');
+		$html .= $section("pfb-dns-status-{$key}", $title, '<div class="table-responsive"><table class="table table-striped table-hover table-condensed">'
+		    . '<thead><tr><th>' . pfb_text_html('dns.status.interface') . '</th><th>' . pfb_text_html('dns.column.address') . '</th><th>'
+		    . pfb_text_html('dns.status.state') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>');
 	}
 	if (isset($status['ddr'])) {
 		$html .= pfb_dns_ddr_status_panel($status['ddr']);
@@ -14707,8 +14703,8 @@ function pfb_dns_status_panel(array $status, string $cache_action = ''): string 
 
 /** A transport's name as DNS General shows it (issue #4410): DoH names its HTTP version, or both for a forced DoH that failed. */
 function pfb_dns_transport_label(string $transport): string {
-	return ['udp' => 'Plain DNS', 'tcp' => 'Plain DNS (TCP)', 'auto' => 'Encrypted (Auto)', 'doq' => 'DoQ', 'doh3' => 'DoH3 (HTTP/3)', 'doh2' => 'DoH2 (HTTP/2)',
-		'doh' => 'DoH (HTTP/3 and HTTP/2)', 'dot' => 'DoT'][$transport] ?? $transport;
+	return ['udp' => pfb_text('dns.transport.used.udp'), 'tcp' => pfb_text('dns.transport.used.tcp'), 'auto' => pfb_text('dns.transport.auto'), 'doq' => 'DoQ',
+		'doh3' => 'DoH3 (HTTP/3)', 'doh2' => 'DoH2 (HTTP/2)', 'doh' => pfb_text('dns.transport.used.doh'), 'dot' => 'DoT'][$transport] ?? $transport;
 }
 
 /**
@@ -14722,30 +14718,30 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	$body = '';
 	if ($state === NULL) {
-		$body = '<div class="alert alert-warning" id="pfb-dns-upstreams-unavailable">' . gettext('The state of the upstream servers is unknown: the pfBlockerNG service did not answer.') . '</div>';
+		$body = '<div class="alert alert-warning" id="pfb-dns-upstreams-unavailable">' . pfb_text_html('dns.upstreams.unavailable') . '</div>';
 	} elseif (($state['serving'] ?? FALSE) !== TRUE || ($state['routes'] ?? []) === []) {
-		$body = '<p id="pfb-dns-upstreams-none">' . gettext('pfB-DNS sends no queries to upstream servers itself at the moment.') . '</p>';
+		$body = '<p id="pfb-dns-upstreams-none">' . pfb_text_html('dns.upstreams.none') . '</p>';
 	}
 	foreach ($body === '' ? $state['routes'] : [] as $route) {
 		$name = (string) ($route['route'] ?? '');
 		$title = match (TRUE) {
-			$name === 'default'               => gettext('DNS servers'),
-			$name === 'fallback'              => ($state['fallbackActive'] ?? FALSE) === TRUE ? gettext('Fallback (in use)') : gettext('Fallback (standing by)'),
-			str_starts_with($name, 'domain:') => sprintf(gettext('Domain override %s'), substr($name, 7)),
+			$name === 'default'               => pfb_text('dns.servers.label'),
+			$name === 'fallback'              => ($state['fallbackActive'] ?? FALSE) === TRUE ? pfb_text('dns.upstreams.fallback.active') : pfb_text('dns.upstreams.fallback.standby'),
+			str_starts_with($name, 'domain:') => pfb_text('dns.upstreams.override', ['domain' => substr($name, 7)]),
 			default                           => $name,
 		};
 		$rows = '';
 		foreach ($route['servers'] ?? [] as $server) {
 			$up = ($server['up'] ?? FALSE) === TRUE;
 			if ($up) {
-				$health = '<i class="fa-solid fa-check-circle text-success" title="Up" aria-hidden="true"></i><span class="sr-only">Up</span>';
+				$health = '<i class="fa-solid fa-check-circle text-success" title="' . pfb_text_html('dns.upstreams.up') . '" aria-hidden="true"></i><span class="sr-only">' . pfb_text_html('dns.upstreams.up') . '</span>';
 			} else {
 				$downUntil = (string) ($server['downUntil'] ?? '');
 				$t = strtotime($downUntil);
 				$left = $t === FALSE ? 0 : $t - $now;
-				$health = '<i class="fa-solid fa-times-circle text-danger" title="Down" aria-hidden="true"></i> <time datetime="'
+				$health = '<i class="fa-solid fa-times-circle text-danger" title="' . pfb_text_html('dns.upstreams.down') . '" aria-hidden="true"></i> <time datetime="'
 				    . $h($downUntil) . '" title="' . $h($t === FALSE ? $downUntil : date('Y-m-d H:i:s T', $t)) . '">' . $h($left > 0
-				    ? sprintf(gettext('Down (%1$ds left, until %2$s)'), $left, date('H:i:s', (int) $t)) : gettext('Down (retrying soon)')) . '</time>';
+				    ? pfb_text('dns.upstreams.down_until', ['seconds' => $left, 'time' => date('H:i:s', (int) $t)]) : pfb_text('dns.upstreams.down_retry')) . '</time>';
 			}
 			$error = $h($server['lastError'] ?? '');
 			$errorAt = (string) ($server['lastErrorAt'] ?? '');
@@ -14758,15 +14754,15 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 			$transport = (string) ($server['transport'] ?? '');
 			$addresses = implode(', ', $server['addresses'] ?? []);
 			$rows .= '<tr><td>' . $h($server['server'] ?? '') . ($addresses === '' ? '' : '<br /><small>' . $h($addresses) . '</small>') . '</td><td>'
-			    . ($transport === '' ? '<span aria-hidden="true" title="Not yet used">—</span><span class="sr-only">Not yet used</span>'
+			    . ($transport === '' ? '<span aria-hidden="true" title="' . pfb_text_html('dns.upstreams.unused') . '">—</span><span class="sr-only">' . pfb_text_html('dns.upstreams.unused') . '</span>'
 			        : $h(pfb_dns_transport_label($transport))) . "</td><td>{$health}</td><td>{$error}</td></tr>";
 		}
 		$body .= '<h3>' . $h($title) . '</h3><div class="table-responsive pfb-dns-upstreams-table"><table class="table table-striped table-hover table-condensed">'
 		    . '<thead><tr><th scope="col">'
-		    . gettext('Server') . '</th><th scope="col">' . gettext('Transport') . '</th><th scope="col">' . gettext('Health') . '</th><th scope="col">'
-		    . gettext('Last error') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
+		    . pfb_text_html('dns.column.server') . '</th><th scope="col">' . pfb_text_html('dns.server.transport') . '</th><th scope="col">' . pfb_text_html('dns.upstreams.health') . '</th><th scope="col">'
+		    . pfb_text_html('dns.upstreams.last_error') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
 	}
-	return '<div class="panel panel-default" id="pfb-dns-upstreams"><div class="panel-heading"><h2 class="panel-title">' . gettext('Upstream Servers')
+	return '<div class="panel panel-default" id="pfb-dns-upstreams"><div class="panel-heading"><h2 class="panel-title">' . pfb_text_html('dns.upstreams.title')
 	    . "</h2></div><div class=\"panel-body\">{$body}</div></div>";
 }
 
@@ -14780,8 +14776,8 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
  */
 function pfb_dns_server_check_table(array $servers): string {
 	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-	$works = '<i class="fa-solid fa-check-circle text-success" title="Works" aria-hidden="true"></i><span class="sr-only">Works</span>';
-	$fails = '<i class="fa-solid fa-times-circle text-danger" title="Does not work" aria-hidden="true"></i><span class="sr-only">Does not work</span>';
+	$works = '<i class="fa-solid fa-check-circle text-success" title="' . pfb_text_html('dns.check.works') . '" aria-hidden="true"></i><span class="sr-only">' . pfb_text_html('dns.check.works') . '</span>';
+	$fails = '<i class="fa-solid fa-times-circle text-danger" title="' . pfb_text_html('dns.check.fails') . '" aria-hidden="true"></i><span class="sr-only">' . pfb_text_html('dns.check.fails') . '</span>';
 	$reason = static fn (mixed $text): string => str_replace("\n", '<br>', $h($text));	// a line per transport
 	$rows = '';
 	foreach ($servers as $s) {
@@ -14798,9 +14794,9 @@ function pfb_dns_server_check_table(array $servers): string {
 		}
 	}
 	return '<div class="table-responsive pfb-dns-check"><table class="table table-striped table-hover table-condensed"><caption class="sr-only">'
-	    . gettext('Server check') . '</caption><thead><tr><th scope="col">' . gettext('Server') . '</th><th scope="col">' . gettext('Address')
-	    . '</th><th scope="col">' . gettext('Transport') . '</th><th scope="col" class="text-center">' . gettext('Works') . '</th><th scope="col">'
-	    . gettext('Reason') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
+	    . pfb_text_html('dns.check.caption') . '</caption><thead><tr><th scope="col">' . pfb_text_html('dns.column.server') . '</th><th scope="col">' . pfb_text_html('dns.column.address')
+	    . '</th><th scope="col">' . pfb_text_html('dns.server.transport') . '</th><th scope="col" class="text-center">' . pfb_text_html('dns.check.works') . '</th><th scope="col">'
+	    . pfb_text_html('dns.check.reason') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
 }
 
 /**
@@ -14823,20 +14819,19 @@ function pfb_dns_server_check_style(): string {
 function pfb_dns_server_check(array $reply, bool $row = FALSE): string {
 	$servers = $reply['status'] === 200 ? ($reply['body']['servers'] ?? NULL) : NULL;
 	if (!is_array($servers)) {
-		return $row ? '<div class="alert alert-warning">' . gettext('The server was not checked: the pfBlockerNG service did not answer.') . '</div>'
-		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . gettext('The servers were not checked: the pfBlockerNG service did not answer.') . '</div>';
+		return $row ? '<div class="alert alert-warning">' . pfb_text_html('dns.check.row.unavailable') . '</div>'
+		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . pfb_text_html('dns.check.unavailable') . '</div>';
 	}
 	if ($servers === []) {
-		return $row ? '<p>' . gettext('Not checked: pfB-DNS does not send queries to this server itself.') . '</p>'
-		    : '<p id="pfb-dns-servercheck-none">' . gettext('Nothing to check: pfB-DNS sends no queries to upstream servers itself at the moment.') . '</p>';
+		return $row ? '<p>' . pfb_text_html('dns.check.row.none') . '</p>'
+		    : '<p id="pfb-dns-servercheck-none">' . pfb_text_html('dns.check.none') . '</p>';
 	}
 	return pfb_dns_server_check_table($servers);
 }
 
 /** What DNS > Status's server check shows while pfB-DNS is off (issue #4410): nothing is checked. */
 function pfb_dns_server_check_off(): string {
-	return '<p id="pfb-dns-servercheck-off">' . sprintf(gettext('pfB-DNS is off, so no server is checked. Turn it on in %1$sDNS &gt; General%2$s.'),
-	    '<a href="/pfblockerng/pfblockerng_dns_general.php">', '</a>') . '</p>';
+	return '<p id="pfb-dns-servercheck-off">' . pfb_text_html('dns.check.off', [], ['link' => '<a href="/pfblockerng/pfblockerng_dns_general.php">' . pfb_text_html('dns.check.off.link') . '</a>']) . '</p>';
 }
 
 /**
@@ -14888,7 +14883,7 @@ function pfb_dns_widget_status(array $status): array {
 	$cells = [[
 	    'anchor' => 'PFBDNSSTATUS_service',
 	    'label'  => 'pfB-DNS',
-	    'icon'   => !$enabled ? $red : (($status['service'] === 'Running' && $status['transports'] !== NULL && ($status['degraded'] ?? []) === []) ? $green : $yellow),
+	    'icon'   => !$enabled ? $red : (($status['service'] === pfb_text('dns.status.service.running') && $status['transports'] !== NULL && ($status['degraded'] ?? []) === []) ? $green : $yellow),
 	    'title'  => $line($serviceTitle),
 	]];
 	foreach (['plain' => 'DNS', 'dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'] as $key => $label) {
@@ -18505,7 +18500,7 @@ function pfb_feeds_catalog_notice(callable $call): void {
 	if (!is_string($waiting) || $waiting === '' || $waiting === @file_get_contents($told)) {
 		return;
 	}
-	file_notice('pfBlockerNG Feeds', pfb_text('feeds.catalog.notice', ['version' => $waiting]),
+	file_notice('pfBlockerNG Feeds', "pfBlockerNG: the feeds catalog {$waiting} is ready. It is used once you accept it on the Feeds page.",
 		'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
 	@file_put_contents($told, $waiting);
 }

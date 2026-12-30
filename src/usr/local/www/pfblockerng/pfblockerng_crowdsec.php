@@ -43,7 +43,7 @@ if ($_POST && isset($_POST['save'])) {
 		$pconfig = array_diff_key($checked['values'], array('api_key' => '', 'captcha_secret' => ''));
 		$pconfig['rules_interfaces'] = implode(',', array_filter((array) ($_POST['rules_interfaces'] ?? array()), 'is_string'));
 	} elseif (!pfb_crowdsec_save($checked['values'])) {
-		$input_errors[] = gettext('CrowdSec: the configuration could not be written, so these settings were not saved.');
+		$input_errors[] = pfb_text('crowdsec.error.not_written');
 	} else {
 		header('Location: ' . PFB_CROWDSEC_PAGE);
 		exit;
@@ -70,164 +70,166 @@ if ($input_errors) {
 
 pfb_crowdsec_display_tabs(PFB_CROWDSEC_PAGE);
 
-$form = new Form('Save');
+// The page that holds the HAProxy SPOA section
+$spoa = '<a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">' . pfb_text_html('crowdsec.spoa.link') . '</a>';
 
-$section = new Form_Section('CrowdSec Bouncer');
+$form = new Form(pfb_text('common.save'));
+
+$section = new Form_Section(pfb_text('crowdsec.section.bouncer'));
 $section->addInput(new Form_Checkbox(
 	'enable',
 	'CrowdSec',
-	gettext('Enable'),
+	pfb_text('common.enable'),
 	$pconfig['enable'] === 'on',
 	'on'
-))->setHelp('Block the addresses a remote CrowdSec Security Engine bans, on the selected interfaces, in both directions. Default: <strong>Disabled</strong>.'
-		. '<div class="infoblock">Runs only while pfBlockerNG is enabled and this firewall has its own <strong>Bouncer API key</strong>.</div>');
+))->setHelp(pfb_text_html('crowdsec.enable.help')
+		. '<div class="infoblock">' . pfb_text_html('crowdsec.enable.help.requires') . '</div>');
 
 $section->addInput(new Form_Input(
 	'lapi_url',
-	gettext('Remote LAPI URL'),
+	pfb_text('crowdsec.lapi_url.label'),
 	'text',
 	$pconfig['lapi_url'],
 	['placeholder' => 'http://192.0.2.10:8080']
-))->setHelp('The engine\'s Local API, <code>http://</code> or <code>https://</code>.');
+))->setHelp(pfb_text_html('crowdsec.lapi_url.help'));
 
 $section->addInput(new Form_Input(
 	'api_key',
-	gettext('Bouncer API key'),
+	pfb_text('crowdsec.api_key.label'),
 	'password',
 	'',
-	['placeholder' => $key_stored ? gettext('A key is stored: leave blank to keep it') : '', 'autocomplete' => 'new-password']
-))->setHelp('On the engine, register this firewall with <code>cscli bouncers add &lt;name&gt;</code> and paste the key it prints. '
-	. 'Each firewall needs its own key, which never leaves it. '
-	. ($key_stored ? '<strong>A key is stored.</strong> Leave blank on Save to keep it.' : 'No key is stored.'));
+	['placeholder' => $key_stored ? pfb_text('crowdsec.api_key.placeholder') : '', 'autocomplete' => 'new-password']
+))->setHelp(pfb_text_html('crowdsec.api_key.help') . ' '
+	. ($key_stored ? pfb_text_html('crowdsec.api_key.stored') : pfb_text_html('crowdsec.api_key.none')));
 
 $section->addInput(new Form_Select(
 	'log_level',
-	gettext('Log level'),
+	pfb_text('crowdsec.log_level.label'),
 	$pconfig['log_level'],
 	array_combine(PFB_CROWDSEC_LOG_LEVELS, PFB_CROWDSEC_LOG_LEVELS)
-))->setHelp('Lowest severity of the CrowdSec messages in the system log, tagged <code>pfb_crowdsec</code>. Default: <code>info</code>.'
-		. '<div class="infoblock"><p>pfSense keeps only lines at or above the log level in <strong>Status &gt; System Logs &gt; Settings</strong>, <code>notice</code> by default on CE 2.9 and Plus. To see <code>info</code> or <code>debug</code> lines, choose that level there too.</p>'
-		. '<p>To send the pfSense logs to the engine, set up <strong>Status &gt; System Logs &gt; Settings &gt; Remote Logging</strong>. pfBlockerNG does not configure it.</p></div>')
+))->setHelp(pfb_text_html('crowdsec.log_level.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('crowdsec.log_level.help.pfsense') . '</p>'
+		. '<p>' . pfb_text_html('crowdsec.log_level.help.remote') . '</p></div>')
   ->setAttribute('style', 'width: auto');
 $form->add($section);
 
-$section = new Form_Section('Firewall Rules');
+$section = new Form_Section(pfb_text('crowdsec.section.rules'));
 $section->addInput(new Form_Checkbox(
 	'rules_all_interfaces',
-	gettext('All interfaces'),
-	gettext('Enable'),
+	pfb_text('crowdsec.rules_all_interfaces.label'),
+	pfb_text('common.enable'),
 	$pconfig['rules_all_interfaces'] === 'on',
 	'on'
-))->setHelp('Apply the rules on every interface. Default: <strong>Enabled</strong>; uncheck to select the interfaces below.');
+))->setHelp(pfb_text_html('crowdsec.rules_all_interfaces.help'));
 
 $section->addInput(new Form_Select(
 	'rules_interfaces',
-	gettext('Interface(s)'),
+	pfb_text('crowdsec.rules_interfaces.label'),
 	pfb_csv_list($pconfig['rules_interfaces']),
 	$interfaces,
 	TRUE
-))->setHelp('The interfaces the rules apply on when <strong>All interfaces</strong> is unchecked.')
+))->setHelp(pfb_text_html('crowdsec.rules_interfaces.help'))
   ->setAttribute('size', (string) max(1, min(10, count($interfaces))));
 
 $section->addInput(new Form_Checkbox(
 	'rules_log',
-	gettext('Log blocked packets'),
-	gettext('Enable'),
+	pfb_text('crowdsec.rules_log.label'),
+	pfb_text('common.enable'),
 	$pconfig['rules_log'] === 'on',
 	'on'
 ));
 
 $section->addInput(new Form_Input(
 	'rules_tag',
-	gettext('Tag'),
+	pfb_text('crowdsec.rules_tag.label'),
 	'text',
 	$pconfig['rules_tag']
-))->setHelp('Optional pf tag on the rules: up to 63 letters, digits, <code>_</code> or <code>-</code>.');
+))->setHelp(pfb_text_html('crowdsec.rules_tag.help'));
 
 $section->addInput(new Form_Checkbox(
 	'rule_v4',
-	gettext('IPv4 rules'),
-	gettext('Enable'),
+	pfb_text('crowdsec.rule_v4.label'),
+	pfb_text('common.enable'),
 	$pconfig['rule_v4'] === 'on',
 	'on'
 ));
 
 $section->addInput(new Form_Checkbox(
 	'rule_v6',
-	gettext('IPv6 rules'),
-	gettext('Enable'),
+	pfb_text('crowdsec.rule_v6.label'),
+	pfb_text('common.enable'),
 	$pconfig['rule_v6'] === 'on',
 	'on'
 ));
 $form->add($section);
 
-$section = new Form_Section('HAProxy AppSec');
+$section = new Form_Section(pfb_text('crowdsec.section.appsec'));
 $section->addInput(new Form_Input(
 	'appsec_url',
-	gettext('AppSec Engine URL (optional)'),
+	pfb_text('crowdsec.appsec_url.label'),
 	'text',
 	$pconfig['appsec_url'] ?? '',
 	['placeholder' => 'http://192.0.2.10:7422']
-))->setHelp('CrowdSec AppSec endpoint that inspects the HTTP requests not already blocked by IP address. Blank: check IP addresses only.'
-		. '<div class="infoblock"><p>Used while CrowdSec and the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> are enabled. The engine gets, for each request:</p>'
+))->setHelp(pfb_text_html('crowdsec.appsec_url.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('crowdsec.appsec_url.help.used', array(), array('link' => $spoa)) . '</p>'
 		. '<ul>'
-		. '<li>Its method, URL and HTTP version.</li>'
-		. '<li>Its headers.</li>'
-		. '<li>Its body, up to 50 KiB.</li>'
+		. '<li>' . pfb_text_html('crowdsec.appsec_url.help.request') . '</li>'
+		. '<li>' . pfb_text_html('crowdsec.appsec_url.help.headers') . '</li>'
+		. '<li>' . pfb_text_html('crowdsec.appsec_url.help.body') . '</li>'
 		. '</ul>'
-		. '<p>After you enable or disable CrowdSec, or change a setting in this section, copy the snippets of the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> into HAProxy again.</p></div>');
+		. '<p>' . pfb_text_html('crowdsec.appsec_url.help.after', array(), array('link' => $spoa)) . '</p></div>');
 
 $section->addInput(new Form_Input(
 	'appsec_timeout',
-	gettext('AppSec Timeout'),
+	pfb_text('crowdsec.appsec_timeout.label'),
 	'text',
 	$pconfig['appsec_timeout'] ?? PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	['placeholder' => PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT]
-))->setHelp('Longest wait for one AppSec check, from <code>50ms</code> to <code>30s</code>. Default: <code>500ms</code>.');
+))->setHelp(pfb_text_html('crowdsec.appsec_timeout.help'));
 
 $section->addInput(new Form_Select(
 	'appsec_failure_action',
-	gettext('AppSec Failure Action'),
+	pfb_text('crowdsec.appsec_failure_action.label'),
 	$pconfig['appsec_failure_action'] ?? 'passthrough',
-	['passthrough' => gettext('Passthrough (fail-open, recommended)'), 'deny' => gettext('Deny (fail-closed)')]
-))->setHelp('What HAProxy does with a request when AppSec does not answer. Default: <strong>Passthrough (fail-open, recommended)</strong>; <strong>Deny (fail-closed)</strong> answers <code>403</code> while the engine restarts.')
+	['passthrough' => pfb_text('crowdsec.appsec_failure_action.passthrough'), 'deny' => pfb_text('crowdsec.appsec_failure_action.deny')]
+))->setHelp(pfb_text_html('crowdsec.appsec_failure_action.help'))
   ->setAttribute('style', 'width: auto');
 
 $form->add($section);
 
 // #4767: CrowdSec's captcha decisions, served through Core's SPOA as CrowdSec's own HAProxy bouncer serves them
-$section = new Form_Section('HAProxy Captcha');
+$section = new Form_Section(pfb_text('crowdsec.section.captcha'));
 $section->addInput(new Form_Select(
 	'captcha_provider',
-	gettext('Captcha provider'),
+	pfb_text('crowdsec.captcha_provider.label'),
 	$pconfig['captcha_provider'] ?? '',
-	['' => gettext('None (answer a captcha decision with a ban)')] + PFB_CROWDSEC_CAPTCHA_PROVIDERS
-))->setHelp('Service whose challenge a client must solve under a CrowdSec captcha decision. Default: <strong>None (answer a captcha decision with a ban)</strong>.'
-		. '<div class="infoblock"><p>Used while the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> is enabled. A solved challenge lets the client through for 24 hours; a ban always wins. Addresses under a captcha decision are not blocked by the firewall, so that they reach HAProxy.</p>'
-		. '<p>After you set or clear the provider, HAProxy serves the change only once you:</p>'
+	['' => pfb_text('crowdsec.captcha_provider.none')] + PFB_CROWDSEC_CAPTCHA_PROVIDERS
+))->setHelp(pfb_text_html('crowdsec.captcha_provider.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('crowdsec.captcha_provider.help.used', array(), array('link' => $spoa)) . '</p>'
+		. '<p>' . pfb_text_html('crowdsec.captcha_provider.help.after') . '</p>'
 		. '<ol>'
-		. '<li>Copy the three snippets of the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> again.</li>'
-		. '<li>Replace the SPOE file, the backend and the frontend text in HAProxy with them.</li>'
-		. '<li>Apply the HAProxy configuration.</li>'
+		. '<li>' . pfb_text_html('crowdsec.captcha_provider.help.copy', array(), array('link' => $spoa)) . '</li>'
+		. '<li>' . pfb_text_html('crowdsec.captcha_provider.help.replace') . '</li>'
+		. '<li>' . pfb_text_html('crowdsec.captcha_provider.help.apply') . '</li>'
 		. '</ol></div>')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Input(
 	'captcha_site_key',
-	gettext('Captcha site key'),
+	pfb_text('crowdsec.captcha_site_key.label'),
 	'text',
 	$pconfig['captcha_site_key'] ?? ''
-))->setHelp('The public site key from the provider\'s dashboard.');
+))->setHelp(pfb_text_html('crowdsec.captcha_site_key.help'));
 
 $section->addInput(new Form_Input(
 	'captcha_secret',
-	gettext('Captcha secret'),
+	pfb_text('crowdsec.captcha_secret.label'),
 	'password',
 	'',
-	['placeholder' => $captcha_secret_stored ? gettext('A secret is stored: leave blank to keep it for the same provider') : '', 'autocomplete' => 'new-password']
-))->setHelp('The provider\'s secret key, used to check each answer. '
-	. ($captcha_secret_stored ? '<strong>A secret is stored.</strong> Leave blank on Save to keep it.' : 'No secret is stored.')
-	. '<div class="infoblock">The secret is sent only to the provider. HA sync does not copy it, and changing the provider, here or by HA sync, clears it.</div>');
+	['placeholder' => $captcha_secret_stored ? pfb_text('crowdsec.captcha_secret.placeholder') : '', 'autocomplete' => 'new-password']
+))->setHelp(pfb_text_html('crowdsec.captcha_secret.help') . ' '
+	. ($captcha_secret_stored ? pfb_text_html('crowdsec.captcha_secret.stored') : pfb_text_html('crowdsec.captcha_secret.none'))
+	. '<div class="infoblock">' . pfb_text_html('crowdsec.captcha_secret.help.sync') . '</div>');
 
 $form->add($section);
 

@@ -88,7 +88,7 @@ $pconfig = array_merge($pconfig, pfb_dns_limits_read());	// issue #5728
 $pconfig['pfb_zta_interfaces']		= pfb_dns_proxy_tokens((string) PfbConfig::read('dns/pfb_zta_interfaces'));
 $options_zta_interfaces = array_diff_key(get_configured_interface_with_descr(), ['wan' => TRUE]);
 foreach ($pconfig['pfb_zta_interfaces'] as $pfb_zta_interface) {
-	$options_zta_interfaces[$pfb_zta_interface] ??= "{$pfb_zta_interface} (not currently available)";
+	$options_zta_interfaces[$pfb_zta_interface] ??= pfb_text('dns.interface.unavailable', array('interface' => $pfb_zta_interface));
 }
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
@@ -97,9 +97,9 @@ $pconfig['pfb_dns_listen_vip_only'] = PfbConfig::read('gen/pfb_dns_listen_vip_on
 $pconfig['pfb_dns_listen_vip4'] = PfbConfig::read('gen/pfb_dns_listen_vip4') ?: 'none';
 $pconfig['pfb_dns_listen_vip6'] = PfbConfig::read('gen/pfb_dns_listen_vip6') ?: 'none';
 $pconfig['pfb_dns_listen_interface'] = PfbConfig::read('gen/pfb_dns_listen_interface');
-$options_dns_listen_interface = array_merge(array('lo0' => 'Localhost'), pfb_build_if_list(FALSE, FALSE));
-$options_dns_listen_vip4 = array_merge(pfb_get_vip_options(AF_INET), array('auto' => gettext('Create VIP automatically')));
-$options_dns_listen_vip6 = array_merge(pfb_get_vip_options(AF_INET6), array('auto' => gettext('Create VIP automatically')));
+$options_dns_listen_interface = array_merge(array('lo0' => pfb_text('common.localhost')), pfb_build_if_list(FALSE, FALSE));
+$options_dns_listen_vip4 = array_merge(pfb_get_vip_options(AF_INET), array('auto' => pfb_text('dns.listen_vip.auto')));
+$options_dns_listen_vip6 = array_merge(pfb_get_vip_options(AF_INET6), array('auto' => pfb_text('dns.listen_vip.auto')));
 $input_errors = array();
 
 if ($_POST && isset($_POST['save'])) {
@@ -130,7 +130,7 @@ if ($_POST && isset($_POST['save'])) {
 	foreach (array('pfb_dns_listen_vip4', 'pfb_dns_listen_vip6', 'pfb_dns_listen_interface') as $field) {
 		$value = $_POST[$field] ?? '';
 		if (!is_string($value)) {
-			$input_errors[] = gettext('DNS General: invalid selection.');
+			$input_errors[] = pfb_text('dns.error.selection');
 			$value = '';
 		}
 		$pconfig[$field] = pfb_sanitize_text($value);
@@ -143,7 +143,7 @@ if ($_POST && isset($_POST['save'])) {
 	foreach (array('pfb_dns_listen_vip4' => $options_dns_listen_vip4, 'pfb_dns_listen_vip6' => $options_dns_listen_vip6,
 		'pfb_dns_listen_interface' => $options_dns_listen_interface) as $field => $options) {
 		if (!array_key_exists($pconfig[$field], $options)) {
-			$input_errors[] = gettext('DNS General: select an available VIP and interface.');
+			$input_errors[] = pfb_text('dns.error.vip');
 		}
 	}
 
@@ -222,12 +222,12 @@ if ($_POST && isset($_POST['save'])) {
 				exit;
 			}
 			if (!$pfb_applied) {
-				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.');
+				$input_errors[] = pfb_text('dns.error.vip_not_written');
 			}
 		} elseif (!$input_errors) {
 			pfb_dns_config_write_failed($pfb_written);
 			pfb_dns_hold($pfb_dns_serves);
-			$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+			$input_errors[] = pfb_text('dns.error.not_written');
 		}
 	}
 
@@ -256,11 +256,11 @@ if ($input_errors) {
 }
 pfb_display_dns_tabs('general');
 if (($_GET['checkservers'] ?? '') === '1') {
-	print_info_box(gettext('The DNS settings are saved.') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . gettext('See DNS &gt; Status to check the servers')
+	print_info_box(pfb_text_html('dns.saved') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . pfb_text_html('dns.saved.link')
 	    . '</a>.', 'success', FALSE);
 }
 if (is_file($pfb['core_settings_failed'])) {
-	print_info_box(sprintf(gettext('The saved settings are not in use yet: %s. pfBlockerNG tries again within 15 minutes. If this message stays, check <strong>pfb_core</strong> in <strong>Status &gt; Services</strong>.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
+	print_info_box(pfb_text_html('dns.not_in_use', array('reason' => (string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
 // #3977: a save whose apply Update Core did not start says why (the change stays pending)
 if (!empty($savemsg)) {
@@ -275,482 +275,481 @@ foreach (pfb_dns_listen_foreign_warnings() as $pfb_foreign_warning) {
 	print_info_box($pfb_foreign_warning, 'warning', FALSE);
 }
 
-$form = new Form('Save DNS settings');
+$form = new Form(pfb_text('dns.save'));
 
-$section = new Form_Section('pfB-DNS Settings');
+$section = new Form_Section(pfb_text('dns.section.settings'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns',
-	gettext('pfB-DNS'),
-	'Enable',
+	'pfB-DNS',
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns']) === PfbToggle::On,
 	'on'
-))->setHelp('Answer client DNS queries with <strong>pfB-DNS</strong>, which <strong>DNSBL</strong> and encrypted DNS need. Default: <strong>Disabled</strong>.'
-		. '<div class="infoblock"><p>With <strong>DNSBL</strong> enabled, <strong>pfB-DNS</strong> answers blocked names itself. It forwards other queries as <strong>Mode</strong> says. Turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong> and keeps its setting.</p>'
-		. '<p><strong>When changes apply</strong></p>'
-		. '<p>Turning <strong>pfB-DNS</strong> on or off starts an <strong>Update</strong> when saved. It also applies your other saved changes that wait. While any wait, a message on the settings pages names the pages they are from.</p>'
-		. '<p>A change of one of these waits for an Update:</p>'
+))->setHelp(pfb_text_html('dns.pfb_dns.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('dns.pfb_dns.help.dnsbl') . '</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.when') . '</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.when.switch') . '</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.when.waits') . '</p>'
 		. '<ul>'
-		. '<li><strong>Mode</strong>, <strong>DNS Interface(s)</strong> and <strong>Protected interfaces</strong>.</li>'
-		. '<li><strong>Resolver addresses</strong>, only for the DNS redirect rules. <strong>pfB-DNS</strong> serves on them when saved.</li>'
-		. '<li>With a manual XMLRPC sync, only to reach the peers: the <strong>Resolver addresses</strong> settings (scope <strong>Policy and lists</strong> or <strong>All settings</strong>), and the DoT, DoH, DoQ and DDR settings (scope <strong>All settings</strong>).</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.when.waits.mode') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.when.waits.vips') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.when.waits.sync') . '</li>'
 		. '</ul>'
-		. '<p>The other settings on this page take effect when saved.</p>'
-		. '<p><strong>DNS Resolver</strong></p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.when.saved') . '</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.resolver') . '</p>'
 		. '<ul>'
-		. '<li>In <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> serves only while the DNS Resolver is enabled. It takes the Resolver\'s <strong>Listen Port</strong>, also for the firewall\'s own lookups.</li>'
-		. '<li>Meanwhile the Resolver runs on the loopback ports <code>5353</code> and <code>5354</code> with its <strong>SSL/TLS Service</strong> off. Set up encrypted listeners with <strong>DoT</strong>, <strong>DoH</strong> and <strong>DoQ</strong> below.</li>'
-		. '<li>In <strong>Standalone</strong> mode, the Resolver is stopped while <strong>pfB-DNS</strong> serves.</li>'
-		. '<li>The Resolver\'s saved settings are never changed: whenever <strong>pfB-DNS</strong> does not serve, the Resolver keeps its port.</li>'
-		. '<li>While the Resolver is not running in <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.resolver.unbound') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.resolver.ports') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.resolver.standalone') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.resolver.settings') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.resolver.fallback') . '</li>'
 		. '</ul>'
-		. '<p><strong>pfB-DNS</strong> does not serve, and a notice says why, while the Resolver has one of these. Turning <strong>pfB-DNS</strong> off is never refused.</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.refused') . '</p>'
 		. '<ul>'
-		. '<li><strong>Listen Port</strong> <code>5353</code> or <code>5354</code>.</li>'
-		. '<li>An <code>interface:</code>, <code>port:</code> or <code>include:</code> line in its <strong>Custom options</strong>.</li>'
-		. '<li>An unclosed quote in its <strong>Custom options</strong>.</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.refused.port') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.refused.options') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.refused.quote') . '</li>'
 		. '</ul>'
-		. '<p>When this page first loads or <strong>pfB-DNS</strong> is turned on, these settings are copied once from the DNS Resolver if they are unset:</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.copied') . '</p>'
 		. '<ul>'
-		. '<li>The DNS, DoT, DoH and DoQ interfaces.</li>'
-		. '<li>The DoT setting and port. Choices already received through <strong>Sync</strong> are kept.</li>'
-		. '<li>The certificate.</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.copied.interfaces') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.copied.dot') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.copied.certificate') . '</li>'
 		. '</ul>'
-		. '<p>Later Resolver changes do not change them.</p>'
-		. '<p><strong>High availability</strong></p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.copied.once') . '</p>'
+		. '<p>' . pfb_text_html('dns.pfb_dns.help.ha') . '</p>'
 		. '<ul>'
-		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
-		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
-		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and the interface selections stay local.</li>'
-		. '<li><strong>Forwarding</strong>, <strong>Zero Trust</strong> and <strong>Advanced Settings</strong> stay local.</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.ha.both') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.ha.scope') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.ha.local') . '</li>'
+		. '<li>' . pfb_text_html('dns.pfb_dns.help.ha.local_sections') . '</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Select(
 	'pfb_dns_interface',
-	gettext('DNS Interface(s)'),
+	pfb_text('dns.interface.label'),
 	$pconfig['pfb_dns_interface'] ?? [],
 	$options_dns_interface,
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
-  ->setAttribute('aria-label', gettext('DNS Interface(s)'))
-  ->setHelp('Interfaces and VIPs that serve plain DNS, on the DNS Resolver\'s <strong>Listen Port</strong>; at least one is required.'
+  ->setAttribute('aria-label', pfb_text('dns.interface.label'))
+  ->setHelp(pfb_text_html('dns.interface.help')
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>Localhost</strong>: loopback only.</li>'
-		. '<li><strong>All</strong>: every firewall address except link-local ones.</li>'
-		. '<li>Automatically created <strong>Resolver VIPs</strong> always serve plain DNS on port <code>53</code> and need no selection here.</li>'
+		. '<li>' . pfb_text_html('dns.interface.help.localhost') . '</li>'
+		. '<li>' . pfb_text_html('dns.interface.help.all') . '</li>'
+		. '<li>' . pfb_text_html('dns.interface.help.vips') . '</li>'
 		. '</ul></div>');
 
 // None first: with no stored certificate the select must not preselect (and a whole-form save then store) the first certificate.
 if ($options_dns_cert) {
 	$section->addInput(new Form_Select(
 		'pfb_dns_sslcertref',
-		gettext('SSL/TLS Certificate'),
+		pfb_text('dns.certificate.label'),
 		$pconfig['pfb_dns_sslcertref'] ?? '',
-		['' => gettext('None')] + $options_dns_cert
-	))->setHelp('Server certificate for DoT, DoH and DoQ. The CA chain is determined automatically.');
+		['' => pfb_text('dns.certificate.none')] + $options_dns_cert
+	))->setHelp(pfb_text_html('dns.certificate.help'));
 } else {
 	$section->addInput(new Form_StaticText(
-		gettext('SSL/TLS Certificate'),
-		sprintf(
-			gettext('No Certificates have been defined. A certificate is required before SSL/TLS can be enabled. %1$s Create or Import %2$s a Certificate.'),
-			'<a href="system_certmanager.php">',
-			'</a>'
-		)
+		pfb_text('dns.certificate.label'),
+		pfb_text_html('dns.certificate.missing', array(), array('link' => '<a href="system_certmanager.php">' . pfb_text_html('dns.certificate.missing.link') . '</a>'))
 	));
 }
 
 $section->addInput(new Form_Input(
 	'pfb_dns_name',
-	gettext('DNS Name'),
+	pfb_text('dns.name.label'),
 	'text',
 	$pconfig['pfb_dns_name'],
 	[ 'placeholder' => 'fw.example.lan' ]
-))->setAttribute('aria-label', gettext('DNS Name'))
-  ->setHelp('Host name of this firewall for encrypted DNS, for example <code>fw.example.lan</code>. <strong>DoT</strong>, <strong>DoH</strong>, <strong>DoQ</strong> and <strong>DDR</strong> require it.'
+))->setAttribute('aria-label', pfb_text('dns.name.label'))
+  ->setHelp(pfb_text_html('dns.name.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>The <strong>SSL/TLS Certificate</strong> must include this name as a DNS name (SAN).</li>'
-		. '<li><strong>DDR</strong> gives clients this name for the encrypted services.</li>'
-		. '<li><strong>pfB-DNS</strong> answers <code>A</code> and <code>AAAA</code> queries for it with the addresses of the interface or VIP the query arrived on.</li>'
-		. '<li>In <strong>VIP-only mode</strong>, the name always resolves to the selected <strong>Resolver VIPs</strong>.</li>'
-		. '<li>It may stay blank for plain DNS only, or when you turn <strong>pfB-DNS</strong> off.</li>'
+		. '<li>' . pfb_text_html('dns.name.help.san') . '</li>'
+		. '<li>' . pfb_text_html('dns.name.help.ddr') . '</li>'
+		. '<li>' . pfb_text_html('dns.name.help.answers') . '</li>'
+		. '<li>' . pfb_text_html('dns.name.help.vip_only') . '</li>'
+		. '<li>' . pfb_text_html('dns.name.help.blank') . '</li>'
 		. '</ul></div>');
 $form->add($section);
 
 // issue #4298: where pfB-DNS sends what it does not answer itself
-$section = new Form_Section('Forwarding');
+$section = new Form_Section(pfb_text('dns.section.forwarding'));
 $section->addInput(new Form_Select(
 	'pfb_dns_mode',
-	gettext('Mode'),
+	pfb_text('dns.mode.label'),
 	$pconfig['pfb_dns_mode'] ?: 'unbound',
-	['unbound' => gettext('Unbound'), 'standalone' => gettext('Standalone')]
-))->setHelp('Where <strong>pfB-DNS</strong> sends the queries it does not answer itself. Default: <strong>Unbound</strong>.'
+	['unbound' => pfb_text('dns.mode.unbound'), 'standalone' => pfb_text('dns.mode.standalone')]
+))->setHelp(pfb_text_html('dns.mode.help')
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>Unbound</strong>: to the DNS Resolver, which resolves them with its own settings. Upstream blocks are not reported in this mode.</li>'
-		. '<li><strong>Standalone</strong>: to the servers below. The DNS Resolver is stopped while <strong>pfB-DNS</strong> serves, and comes back as configured when <strong>pfB-DNS</strong> stops or is turned off.</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.unbound') . '</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.standalone') . '</li>'
 		. '</ul>'
-		. '<p>In <strong>Unbound</strong> mode, while the Resolver does not answer, a notice is raised and <strong>pfB-DNS</strong> tries these servers in order:</p>'
+		. '<p>' . pfb_text_html('dns.mode.help.fallback') . '</p>'
 		. '<ol>'
-		. '<li>The <strong>System &gt; General Setup</strong> servers.</li>'
-		. '<li>The servers learned from DHCP, PPP or OpenVPN, when the DNS server list may be overridden.</li>'
-		. '<li>Quad9, Cloudflare and Google.</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.fallback.system') . '</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.fallback.learned') . '</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.fallback.public') . '</li>'
 		. '</ol>'
-		. '<p>In both modes, domain overrides go to their own servers, and <strong>pfB-DNS</strong> answers these local names and their reverse (PTR) records itself:</p>'
+		. '<p>' . pfb_text_html('dns.mode.help.local') . '</p>'
 		. '<ul>'
-		. '<li>Host overrides.</li>'
-		. '<li>Static DHCP mappings and Kea leases.</li>'
-		. '<li>The firewall\'s own name.</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.local.hosts') . '</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.local.leases') . '</li>'
+		. '<li>' . pfb_text_html('dns.mode.help.local.firewall') . '</li>'
 		. '</ul></div>');
 $section->addInput(new Form_Select(
 	'pfb_dns_servers',
-	gettext('DNS servers'),
+	pfb_text('dns.servers.label'),
 	$pconfig['pfb_dns_servers'] ?: 'system',
-	['system' => gettext('System defaults'), 'custom' => gettext('Custom')]
-))->setHelp('Servers <strong>pfB-DNS</strong> uses in <strong>Standalone</strong> mode. Default: <strong>System defaults</strong>.'
+	['system' => pfb_text('dns.servers.system'), 'custom' => pfb_text('dns.servers.custom')]
+))->setHelp(pfb_text_html('dns.servers.help')
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>System defaults</strong>: the DNS servers and their hostnames in <strong>System &gt; General Setup</strong>. Servers learned from DHCP, PPP or OpenVPN are added when the DNS server list may be overridden and <strong>System transport</strong> is <strong>Normal</strong>.</li>'
-		. '<li><strong>Custom</strong>: the custom servers below.</li>'
+		. '<li>' . pfb_text_html('dns.servers.help.system') . '</li>'
+		. '<li>' . pfb_text_html('dns.servers.help.custom') . '</li>'
 		. '</ul></div>');
 // issue #4410: the System servers share one transport; each custom server row has its own
 $pfb_dns_transports = pfb_dns_transport_options();
 $section->addInput(new Form_Select(
 	'pfb_dns_transport',
-	gettext('System transport'),
+	pfb_text('dns.transport.label'),
 	$pconfig['pfb_dns_transport'] ?: 'normal',
 	$pfb_dns_transports
-))->setHelp('How <strong>pfB-DNS</strong> connects to the <strong>System &gt; General Setup</strong> servers and, in <strong>Unbound</strong> mode, to all fallback servers. Default: <strong>Normal</strong>.'
+))->setHelp(pfb_text_html('dns.transport.help')
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>Normal</strong>: plain DNS over UDP, then TCP for a truncated reply.</li>'
-		. '<li><strong>Encrypted (Auto)</strong>: DoQ, then DoH (HTTP/3, then HTTP/2), then DoT. Each server keeps the first that answers until it fails.</li>'
-		. '<li><strong>Encrypted (DoQ)</strong> or <strong>Encrypted (DoT)</strong>: that transport only.</li>'
-		. '<li><strong>Encrypted (DoH)</strong>: HTTP/3, then HTTP/2, keeping the one that answers.</li>'
+		. '<li>' . pfb_text_html('dns.transport.help.normal') . '</li>'
+		. '<li>' . pfb_text_html('dns.transport.help.auto') . '</li>'
+		. '<li>' . pfb_text_html('dns.transport.help.single') . '</li>'
+		. '<li>' . pfb_text_html('dns.transport.help.doh') . '</li>'
 		. '</ul>'
-		. '<p>The encrypted choices never fall back to plain DNS. They leave out the servers learned from DHCP, PPP or OpenVPN, which have no hostname for TLS.</p>'
-		. '<p>Each custom server has its own transport. <strong>DNS &gt; Status</strong> checks the servers in use.</p></div>');
+		. '<p>' . pfb_text_html('dns.transport.help.no_fallback') . '</p>'
+		. '<p>' . pfb_text_html('dns.transport.help.custom') . '</p></div>');
 // issue #4410: the custom servers, one row each: its transport, Hostname, IP Address and a description
 $pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']];
 $pfb_dns_last = count($pfb_dns_rows) - 1;
 foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
-	$group = new Form_Group($pfb_dns_i === 0 ? gettext('Custom servers') : NULL);
+	$group = new Form_Group($pfb_dns_i === 0 ? pfb_text('dns.server.label') : NULL);
 	$group->addClass('repeatable');
 	$pfb_dns_n = $pfb_dns_i + 1;	// the placeholders follow the row's transport; the page's script keeps them so
 	$group->add(new Form_Select("pfb_dns_server_transport-{$pfb_dns_i}", NULL, $pfb_dns_row['transport'], $pfb_dns_transports))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Transport') : NULL)->setWidth(2)->setAttribute('aria-label', sprintf(gettext('Server %d transport'), $pfb_dns_n));
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.transport') : NULL)->setWidth(2)->setAttribute('aria-label', pfb_text('dns.server.transport.aria', array('number' => $pfb_dns_n)));
 	$pfb_dns_host = new Form_Input("pfb_dns_server_host-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['host'], ['placeholder' => in_array($pfb_dns_row['transport'],
-	    ['auto', 'doh'], TRUE) ? 'dns.quad9.net or host:port' : 'dns.quad9.net', 'aria-label' => sprintf(gettext('Server %d hostname'), $pfb_dns_n)]);
+	    ['auto', 'doh'], TRUE) ? pfb_text('dns.server.host.placeholder') : 'dns.quad9.net', 'aria-label' => pfb_text('dns.server.host.aria', array('number' => $pfb_dns_n))]);
 	if ($pfb_dns_row['transport'] === 'normal') {
 		$pfb_dns_host->addClass('hidden');	// a Normal server is its IP Address alone; the script shows a dash in its place
 	}
-	$group->add($pfb_dns_host)->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Hostname') : NULL)->setWidth(3);
+	$group->add($pfb_dns_host)->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.host') : NULL)->setWidth(3);
 	$group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => $pfb_dns_row['transport'] === 'normal'
-	    ? '9.9.9.9' : '9.9.9.9 (optional)', 'aria-label' => sprintf(gettext('Server %d IP address'), $pfb_dns_n)]))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('IP Address') : NULL)->setWidth(2);
-	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr'], ['placeholder' => gettext('Description'),
-	    'aria-label' => sprintf(gettext('Server %d description'), $pfb_dns_n)]))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Description') : NULL)->setWidth(2);
-	$group->add(new Form_Button("deleterow{$pfb_dns_i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
+	    ? '9.9.9.9' : pfb_text('dns.server.address.placeholder'), 'aria-label' => pfb_text('dns.server.address.aria', array('number' => $pfb_dns_n))]))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.address') : NULL)->setWidth(2);
+	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr'], ['placeholder' => pfb_text('dns.server.descr'),
+	    'aria-label' => pfb_text('dns.server.descr.aria', array('number' => $pfb_dns_n))]))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.descr') : NULL)->setWidth(2);
+	$group->add(new Form_Button("deleterow{$pfb_dns_i}", pfb_text('common.delete'), NULL, 'fa-solid fa-trash-can'))
 	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
-	    ->setAttribute('aria-label', sprintf(gettext('Delete server %d'), $pfb_dns_n));
+	    ->setAttribute('aria-label', pfb_text('dns.server.delete.aria', array('number' => $pfb_dns_n)));
 	$section->add($group);
 }
-$pfb_dns_add = new Form_Button('addrow', gettext('Add server'), NULL, 'fa-solid fa-plus');
+$pfb_dns_add = new Form_Button('addrow', pfb_text('dns.server.add'), NULL, 'fa-solid fa-plus');
 $pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
-$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used when <strong>DNS servers</strong> is <strong>Custom</strong>. Each row is tested as you type, and the result appears under it.'
+$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp(pfb_text_html('dns.server.help')
 		. '<div class="infoblock"><ul>'
-		. '<li><strong>Transport</strong>: as in <strong>System transport</strong>.</li>'
-		. '<li><strong>Hostname</strong>: the server\'s DNS name, checked against its certificate. Not used by <strong>Normal</strong>.</li>'
-		. '<li><strong>IP Address</strong>: one IPv4 or IPv6 address, required for <strong>Normal</strong>. Without it, the hostname of an encrypted server is resolved through the System servers, then Quad9, Cloudflare and Google.</li>'
+		. '<li>' . pfb_text_html('dns.server.help.transport') . '</li>'
+		. '<li>' . pfb_text_html('dns.server.help.host') . '</li>'
+		. '<li>' . pfb_text_html('dns.server.help.address') . '</li>'
 		. '</ul>'
-		. '<p>DoQ and DoT use port <code>853</code>. For <strong>Encrypted (Auto)</strong> and <strong>Encrypted (DoH)</strong>, the hostname may include the DoH port (<code>host:port</code>); the DoH path is <code>/dns-query</code>.</p>'
-		. '<p>Example: <strong>Encrypted (DoT)</strong>, <code>dns.quad9.net</code>, <code>9.9.9.9</code>.</p></div>');
+		. '<p>' . pfb_text_html('dns.server.help.ports') . '</p>'
+		. '<p>' . pfb_text_html('dns.server.help.example') . '</p></div>');
 $section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
-	gettext('Maximum cache time'),
+	pfb_text('dns.cache_max.label'),
 	'number',
 	$pconfig['pfb_dns_cache_max'],
 	['min' => 0, 'max' => 604800]
-))->setHelp('Longest time, in seconds, a forwarded reply stays cached; <code>0</code> caches nothing. Default: <code>3600</code>.'
-		. '<div class="infoblock">A reply is never kept beyond its own TTL. Replies from the DNS Resolver are not cached.</div>');
+))->setHelp(pfb_text_html('dns.cache_max.help')
+		. '<div class="infoblock">' . pfb_text_html('dns.cache_max.help.ttl') . '</div>');
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_size',
-	gettext('Cache size'),
+	pfb_text('dns.cache_size.label'),
 	'number',
 	$pconfig['pfb_dns_cache_size'],
 	['min' => 0, 'max' => 1000000]
-))->setHelp('Most replies kept in the cache; <code>0</code> caches nothing. Default: <code>10000</code>.');
+))->setHelp(pfb_text_html('dns.cache_size.help'));
 $form->add($section);
 
-$section = new Form_Section('DNS over TLS (DoT)');
+$section = new Form_Section(pfb_text('dns.section.dot'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_dot',
-	gettext('DoT'),
-	'Enable',
+	'DoT',
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns_dot'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Encrypt client DNS traffic using TLS over TCP. Default: <strong>Disabled</strong>.'
+))->setHelp(pfb_text_html('dns.dot.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>Enable <strong>pfB-DNS</strong>.</li>'
-		. '<li>Set <strong>DNS Name</strong> and select an <strong>SSL/TLS Certificate</strong> covering that name.</li>'
-		. '<li><strong>DNSBL</strong> filtering applies when enabled; DNSBL is not required.</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.pfb_dns') . '</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.name') . '</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.dnsbl') . '</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_dot_port',
-	gettext('IPv4 DoT Port'),
+	pfb_text('dns.dot_port.label'),
 	'number',
 	$pconfig['pfb_dns_dot_port'],
-	[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Enter DoT Listening Port' ]
-))->setHelp('TCP port for the selected interfaces and VIPs, for example <code>853</code>. Automatically created <strong>Resolver VIPs</strong> always use <code>853</code>.');
+	[ 'min' => 1, 'max' => 65535, 'placeholder' => pfb_text('dns.dot_port.placeholder') ]
+))->setHelp(pfb_text_html('dns.dot_port.help'));
 
 $section->addInput(new Form_Input(
 	'pfb_dns_dot_port6',
-	gettext('IPv6 DoT Port'),
+	pfb_text('dns.dot_port6.label'),
 	'number',
 	$pconfig['pfb_dns_dot_port6'],
 	[ 'min' => 1, 'max' => 65535 ]
-))->setHelp(gettext('Empty: use the IPv4 port.'));
+))->setHelp(pfb_text_html('dns.port6.help'));
 
 $section->addInput(new Form_Select(
 	'pfb_dns_dot_interface',
-	gettext('DoT Interface(s)'),
+	pfb_text('dns.dot_interface.label'),
 	$pconfig['pfb_dns_dot_interface'] ?? [],
 	$options_dns_interface,
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
-  ->setAttribute('aria-label', gettext('DoT Interface(s)'))
-  ->setHelp('Interfaces and VIPs DoT listens on; at least one is required. Automatically created <strong>Resolver VIPs</strong> listen on port <code>853</code> without being selected.');
+  ->setAttribute('aria-label', pfb_text('dns.dot_interface.label'))
+  ->setHelp(pfb_text_html('dns.dot_interface.help'));
 $form->add($section);
 
-$section = new Form_Section('DNS over HTTPS (DoH)');
+$section = new Form_Section(pfb_text('dns.section.doh'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_doh',
-	gettext('DoH'),
-	'Enable',
+	'DoH',
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns_doh'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Serve encrypted client DNS over HTTPS at <code>/dns-query</code>. Default: <strong>Disabled</strong>.'
+))->setHelp(pfb_text_html('dns.doh.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>Enable <strong>pfB-DNS</strong>.</li>'
-		. '<li>Set <strong>DNS Name</strong> and select an <strong>SSL/TLS Certificate</strong> covering that name.</li>'
-		. '<li><strong>DNSBL</strong> filtering applies when enabled; DNSBL is not required.</li>'
-		. '<li>Configure <strong>DoH Trusted Front Ends</strong> only when a trusted reverse proxy supplies client addresses.</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.pfb_dns') . '</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.name') . '</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.dnsbl') . '</li>'
+		. '<li>' . pfb_text_html('dns.doh.help.trusted') . '</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doh_port',
-	gettext('IPv4 DoH Port'),
+	pfb_text('dns.doh_port.label'),
 	'number',
 	$pconfig['pfb_dns_doh_port'],
-	[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Enter DoH Listening Port' ]
-))->setHelp('TCP port for the selected interfaces and VIPs, for example <code>4443</code>. Automatically created <strong>Resolver VIPs</strong> always use <code>443</code>.');
+	[ 'min' => 1, 'max' => 65535, 'placeholder' => pfb_text('dns.doh_port.placeholder') ]
+))->setHelp(pfb_text_html('dns.doh_port.help'));
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doh_port6',
-	gettext('IPv6 DoH Port'),
+	pfb_text('dns.doh_port6.label'),
 	'number',
 	$pconfig['pfb_dns_doh_port6'],
 	[ 'min' => 1, 'max' => 65535 ]
-))->setHelp(gettext('Empty: use the IPv4 port.'));
+))->setHelp(pfb_text_html('dns.port6.help'));
 
 $section->addInput(new Form_Select(
 	'pfb_dns_doh_interface',
-	gettext('DoH Interface(s)'),
+	pfb_text('dns.doh_interface.label'),
 	$pconfig['pfb_dns_doh_interface'] ?? [],
 	$options_dns_interface,
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
-  ->setAttribute('aria-label', gettext('DoH Interface(s)'))
-  ->setHelp('Interfaces and VIPs DoH listens on; at least one is required. Automatically created <strong>Resolver VIPs</strong> listen on port <code>443</code> without being selected.');
+  ->setAttribute('aria-label', pfb_text('dns.doh_interface.label'))
+  ->setHelp(pfb_text_html('dns.doh_interface.help'));
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doh_trusted',
-	gettext('DoH Trusted Front Ends'),
+	pfb_text('dns.doh_trusted.label'),
 	'text',
 	$pconfig['pfb_dns_doh_trusted'] ?? '',
-	['placeholder' => 'IP addresses or CIDR prefixes (optional)']
-))->setHelp('IP addresses or CIDR prefixes of reverse proxies trusted to send the client address, separated by spaces or commas. Default: blank, none trusted.'
-		. '<div class="infoblock"><p>The client address is read from:</p>'
+	['placeholder' => pfb_text('dns.doh_trusted.placeholder')]
+))->setHelp(pfb_text_html('dns.doh_trusted.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('dns.doh_trusted.help.read') . '</p>'
 		. '<ul>'
-		. '<li>A PROXY protocol v2 header (HAProxy <code>send-proxy-v2</code>).</li>'
-		. '<li>An <code>X-Forwarded-For</code> header (HAProxy <code>option forwardfor</code>).</li>'
+		. '<li>' . pfb_text_html('dns.doh_trusted.help.read.proxy') . '</li>'
+		. '<li>' . pfb_text_html('dns.doh_trusted.help.read.header') . '</li>'
 		. '</ul>'
-		. '<p>For any other connection, DoH uses the address it comes from.</p></div>');
+		. '<p>' . pfb_text_html('dns.doh_trusted.help.other') . '</p></div>');
 $form->add($section);
 
-$section = new Form_Section('DNS over QUIC (DoQ)');
+$section = new Form_Section(pfb_text('dns.section.doq'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_doq',
-	gettext('DoQ'),
-	'Enable',
+	'DoQ',
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns_doq'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Encrypt client DNS traffic using QUIC over UDP. Default: <strong>Disabled</strong>.'
+))->setHelp(pfb_text_html('dns.doq.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>Enable <strong>pfB-DNS</strong>.</li>'
-		. '<li>Set <strong>DNS Name</strong> and select an <strong>SSL/TLS Certificate</strong> covering that name.</li>'
-		. '<li><strong>DNSBL</strong> filtering applies when enabled; DNSBL is not required.</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.pfb_dns') . '</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.name') . '</li>'
+		. '<li>' . pfb_text_html('dns.encrypted.help.dnsbl') . '</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doq_port',
-	gettext('IPv4 DoQ Port'),
+	pfb_text('dns.doq_port.label'),
 	'number',
 	$pconfig['pfb_dns_doq_port'],
-	[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Enter DoQ Listening Port' ]
-))->setHelp('UDP port for the selected interfaces and VIPs, for example <code>853</code>. Automatically created <strong>Resolver VIPs</strong> always use <code>853</code>.');
+	[ 'min' => 1, 'max' => 65535, 'placeholder' => pfb_text('dns.doq_port.placeholder') ]
+))->setHelp(pfb_text_html('dns.doq_port.help'));
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doq_port6',
-	gettext('IPv6 DoQ Port'),
+	pfb_text('dns.doq_port6.label'),
 	'number',
 	$pconfig['pfb_dns_doq_port6'],
 	[ 'min' => 1, 'max' => 65535 ]
-))->setHelp(gettext('Empty: use the IPv4 port.'));
+))->setHelp(pfb_text_html('dns.port6.help'));
 
 $section->addInput(new Form_Select(
 	'pfb_dns_doq_interface',
-	gettext('DoQ Interface(s)'),
+	pfb_text('dns.doq_interface.label'),
 	$pconfig['pfb_dns_doq_interface'] ?? [],
 	$options_dns_interface,
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
-  ->setAttribute('aria-label', gettext('DoQ Interface(s)'))
-  ->setHelp('Interfaces and VIPs DoQ listens on; at least one is required. Automatically created <strong>Resolver VIPs</strong> listen on port <code>853</code> without being selected.');
+  ->setAttribute('aria-label', pfb_text('dns.doq_interface.label'))
+  ->setHelp(pfb_text_html('dns.doq_interface.help'));
 $form->add($section);
 
-$section = new Form_Section('Discovery of Designated Resolvers (DDR)');
+$section = new Form_Section(pfb_text('dns.section.ddr'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_ddr',
-	gettext('DDR'),
-	'Enable',
+	'DDR',
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns_ddr'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setAttribute('aria-label', gettext('DDR'))
-  ->setHelp('Let compatible clients discover this firewall\'s encrypted DNS services. Default: <strong>Disabled</strong>.'
+))->setAttribute('aria-label', 'DDR')
+  ->setHelp(pfb_text_html('dns.ddr.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>Enable <strong>pfB-DNS</strong> and set <strong>DNS Name</strong>.</li>'
-		. '<li>Enable the <strong>DoT</strong>, <strong>DoH</strong> or <strong>DoQ</strong> services clients should discover.</li>'
-		. '<li>Only running encrypted listeners on the queried DNS address are advertised.</li>'
-		. '<li>Clients verifying <strong>DDR</strong> require an endpoint certificate covering the queried IP address.</li>'
-		. '</ul><p>When disabled, these discovery queries are handled like any other query.</p></div>');
+		. '<li>' . pfb_text_html('dns.ddr.help.pfb_dns') . '</li>'
+		. '<li>' . pfb_text_html('dns.ddr.help.services') . '</li>'
+		. '<li>' . pfb_text_html('dns.ddr.help.listeners') . '</li>'
+		. '<li>' . pfb_text_html('dns.ddr.help.certificate') . '</li>'
+		. '</ul><p>' . pfb_text_html('dns.ddr.help.off') . '</p></div>');
 
 // issue #3694: where DDR advertises DoH on port 443, chosen among the DoH interfaces of the form (and the Resolver VIPs the operator chose)
 $options_ddr_doh_443 = pfb_dns_proxy_ddr_doh_443_options($pconfig['pfb_dns_doh_interface'] ?? array());
 $section->addInput(new Form_Select(
 	'pfb_dns_ddr_doh_443_interfaces',
-	gettext('Advertise DoH on port 443'),
+	pfb_text('dns.ddr_doh_443.label'),
 	$pconfig['pfb_dns_ddr_doh_443_interfaces'] ?? [],
 	$options_ddr_doh_443,
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_ddr_doh_443) ?: '1')
-  ->setAttribute('aria-label', gettext('Advertise DoH on port 443'))
-  ->setHelp('Tell <strong>DDR</strong> clients to use <strong>DoH</strong> on port <code>443</code> for the selected interfaces or VIPs. Default: <strong>None</strong>.'
+  ->setAttribute('aria-label', pfb_text('dns.ddr_doh_443.label'))
+  ->setHelp(pfb_text_html('dns.ddr_doh_443.help')
 		. '<div class="infoblock"><ul>'
-		. '<li>Requires <strong>DDR</strong> and <strong>DoH</strong>.</li>'
-		. '<li>A reverse proxy must already serve DoH on port <code>443</code>.</li>'
-		. '<li>Does not change <strong>IPv4 DoH Port</strong> or <strong>IPv6 DoH Port</strong>.</li>'
-		. '<li>Automatically created <strong>Resolver VIPs</strong> serve DoH directly on port <code>443</code> and need no selection here.</li>'
-		. '</ul><p>Some clients do not accept a non-standard DoH port advertised through <strong>DDR</strong>.</p></div>');
+		. '<li>' . pfb_text_html('dns.ddr_doh_443.help.requires') . '</li>'
+		. '<li>' . pfb_text_html('dns.ddr_doh_443.help.proxy') . '</li>'
+		. '<li>' . pfb_text_html('dns.ddr_doh_443.help.ports') . '</li>'
+		. '<li>' . pfb_text_html('dns.ddr_doh_443.help.vips') . '</li>'
+		. '</ul><p>' . pfb_text_html('dns.ddr_doh_443.help.clients') . '</p></div>');
 $form->add($section);
 
-$section = new Form_Section('DNS Reply Logging');
+$section = new Form_Section(pfb_text('dns.reply_log.label'));
 $section->addInput(new Form_Checkbox(
 	'pfb_py_reply',
-	gettext('DNS Reply Logging'),
-	'Enable',
+	pfb_text('dns.reply_log.label'),
+	pfb_text('common.enable'),
 	pfb_dnsbl_toggle_enabled($pconfig['pfb_py_reply'] ?? NULL),
 	'on'
-))->setHelp('Log the DNS replies clients get, for <strong>Reports &gt; DNS Reply</strong>. Default: <strong>Enabled</strong>.<p><strong>Privacy:</strong> the log lists the names each client looked up. Disable it where that must not be recorded.</p>'
-		. '<div class="infoblock"><p>Works only while <strong>pfB-DNS</strong> is enabled, with or without <strong>DNSBL</strong>. Names DNSBL blocks are in the DNSBL log instead. Each entry holds:</p>'
+))->setHelp(pfb_text_html('dns.reply_log.help') . '<p>' . pfb_text_html('dns.reply_log.help.privacy') . '</p>'
+		. '<div class="infoblock"><p>' . pfb_text_html('dns.reply_log.help.holds') . '</p>'
 		. '<ul>'
-		. '<li>The client and the name it asked for.</li>'
-		. '<li>The reply type, TTL and answer.</li>'
-		. '<li>The country of the answer.</li>'
+		. '<li>' . pfb_text_html('dns.reply_log.help.holds.client') . '</li>'
+		. '<li>' . pfb_text_html('dns.reply_log.help.holds.answer') . '</li>'
+		. '<li>' . pfb_text_html('dns.reply_log.help.holds.country') . '</li>'
 		. '</ul></div>');
 $form->add($section);
 
-$section = new Form_Section('Resolver addresses');
+$section = new Form_Section(pfb_text('dns.listen_vip.label'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_listen_vip',
-	gettext('Resolver addresses'),
-	'Enable',
+	pfb_text('dns.listen_vip.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns_listen_vip'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setAttribute('aria-label', gettext('Resolver addresses'))
-  ->setHelp(gettext('Provide dedicated DNS service addresses, even when <strong>DNSBL</strong> and <strong>pfB-DNS</strong> are disabled. Default: <strong>Disabled</strong>.')
-		. '<div class="infoblock"><p>' . gettext('The selected <strong>Resolver VIPs</strong> integrate with:') . '</p><ul>'
-		. '<li>' . gettext('<strong>DNS Resolver</strong> — listening addresses.') . '</li>'
-		. '<li>' . gettext('<strong>DHCPv4</strong> — advertised IPv4 DNS servers.') . '</li>'
-		. '<li>' . gettext('<strong>DHCPv6</strong> — advertised IPv6 DNS servers.') . '</li>'
-		. '<li>' . gettext('<strong>Router Advertisements</strong> — advertised IPv6 DNS servers.') . '</li>'
-		. '</ul><p>' . gettext('Administrator-selected DNS servers are preserved. Page warnings identify affected DNS server lists.') . '</p></div>');
-$group = new Form_Group(gettext('Resolver VIPs'));
+))->setAttribute('aria-label', pfb_text('dns.listen_vip.label'))
+  ->setHelp(pfb_text_html('dns.listen_vip.help')
+		. '<div class="infoblock"><p>' . pfb_text_html('dns.listen_vip.help.uses') . '</p><ul>'
+		. '<li>' . pfb_text_html('dns.listen_vip.help.uses.resolver') . '</li>'
+		. '<li>' . pfb_text_html('dns.listen_vip.help.uses.dhcp4') . '</li>'
+		. '<li>' . pfb_text_html('dns.listen_vip.help.uses.dhcp6') . '</li>'
+		. '<li>' . pfb_text_html('dns.listen_vip.help.uses.ra') . '</li>'
+		. '</ul><p>' . pfb_text_html('dns.listen_vip.help.kept') . '</p></div>');
+$group = new Form_Group(pfb_text('dns.listen_vips.label'));
 $group->add(new Form_Select(
 	'pfb_dns_listen_vip4',
-	gettext('IPv4 VIP'),
+	pfb_text('dns.listen_vip4.label'),
 	$pconfig['pfb_dns_listen_vip4'],
 	$options_dns_listen_vip4
-))->setWidth(4)->setHelp(gettext('IPv4 Virtual IP (optional)'));
+))->setWidth(4)->setHelp(pfb_text_html('dns.listen_vip4.help'));
 $group->add(new Form_Select(
 	'pfb_dns_listen_vip6',
-	gettext('IPv6 VIP'),
+	pfb_text('dns.listen_vip6.label'),
 	$pconfig['pfb_dns_listen_vip6'],
 	$options_dns_listen_vip6
-))->setWidth(4)->setHelp(gettext('IPv6 Virtual IP (optional)'));
-$group->setHelp(gettext('On a selected VIP, port 443 may already be taken. On an automatically created VIP, port 443 is free.'));
+))->setWidth(4)->setHelp(pfb_text_html('dns.listen_vip6.help'));
+$group->setHelp(pfb_text_html('dns.listen_vips.help'));
 $section->add($group);
 $section->addInput(new Form_Select(
 	'pfb_dns_listen_interface',
-	gettext('Automatic VIP interface'),
+	pfb_text('dns.listen_interface.label'),
 	$pconfig['pfb_dns_listen_interface'],
 	$options_dns_listen_interface
-))->setHelp(gettext('Used only when the IPv4 or IPv6 VIP is <strong>Create VIP automatically</strong>. Default: <strong>Localhost</strong>.'));
+))->setHelp(pfb_text_html('dns.listen_interface.help'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_listen_vip_only',
-	gettext('VIP-only mode'),
-	'Enable',
+	pfb_text('dns.vip_only.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_dns_listen_vip_only'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setAttribute('aria-label', gettext('VIP-only mode'))
-  ->setHelp(gettext('Serve <strong>pfB-DNS</strong> only on the selected <strong>Resolver VIPs</strong>. Default: <strong>Disabled</strong>.')
-		. '<p>' . gettext('<span class="text-danger"><strong>Warning:</strong></span> Reconfigure client DNS settings and DHCP/RA advertisements before enabling. Existing leases and custom DNS options are not migrated.') . '</p>'
+))->setAttribute('aria-label', pfb_text('dns.vip_only.label'))
+  ->setHelp(pfb_text_html('dns.vip_only.help')
+		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('dns.vip_only.help.warning') . '</p>'
 		. '<div class="infoblock"><ul>'
-		. '<li>' . gettext('Requires <strong>pfB-DNS</strong>, <strong>Resolver addresses</strong> and at least one available VIP.') . '</li>'
-		. '<li>' . gettext('Removes ordinary interface listeners; internal loopback remains available.') . '</li>'
-		. '<li>' . gettext('<strong>DNS Name</strong> resolves to the selected VIP address pair.') . '</li>'
-		. '<li>' . gettext('Missing VIPs do not restore ordinary interface listeners.') . '</li>'
-		. '</ul><p>' . gettext('Manually configured DNS port forwards may temporarily redirect queries from old firewall DNS addresses to the <strong>Resolver VIPs</strong>. For a permanent transition, update client DNS settings and DHCP/RA advertisements, then remove the temporary rules.') . '</p>'
-		. '<p>' . gettext('This setting does not restrict the <strong>DNS Resolver</strong> while <strong>pfB-DNS</strong> is disabled.') . '</p></div>');
+		. '<li>' . pfb_text_html('dns.vip_only.help.requires') . '</li>'
+		. '<li>' . pfb_text_html('dns.vip_only.help.removes') . '</li>'
+		. '<li>' . pfb_text_html('dns.vip_only.help.name') . '</li>'
+		. '<li>' . pfb_text_html('dns.vip_only.help.missing') . '</li>'
+		. '</ul><p>' . pfb_text_html('dns.vip_only.help.forwards') . '</p>'
+		. '<p>' . pfb_text_html('dns.vip_only.help.resolver') . '</p></div>');
 $form->add($section);
 
 // issue #5744
-$section = new Form_Section('Zero Trust (pfB-ZTA)');
+$section = new Form_Section(pfb_text('dns.section.zta'));
 $section->addInput(new Form_Select(
 	'pfb_zta_interfaces',
-	gettext('Protected interfaces'),
+	pfb_text('dns.zta_interfaces.label'),
 	$pconfig['pfb_zta_interfaces'],
 	$options_zta_interfaces,
 	TRUE
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_zta_interfaces) ?: '1')
-  ->setAttribute('aria-label', gettext('Protected interfaces'))
-  ->setHelp(gettext('The interfaces your clients are on, for the Zero Trust <strong>Mode</strong> of Baseline (<a href="/pfblockerng/pfblockerng_dnsbl.php#dnsbl_zta">DNSBL</a>) and of each <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policy</a>. At least one is required unless Baseline\'s <strong>Mode</strong> is <strong>Disabled</strong>.'));
+  ->setAttribute('aria-label', pfb_text('dns.zta_interfaces.label'))
+  ->setHelp(pfb_text_html('dns.zta_interfaces.help', array(), array(
+	'dnsbl' => '<a href="/pfblockerng/pfblockerng_dnsbl.php#dnsbl_zta">' . pfb_text_html('tab.dnsbl') . '</a>',
+	'policy' => '<a href="/pfblockerng/pfblockerng_group_policies.php">' . pfb_text_html('dns.zta_interfaces.help.policy') . '</a>'
+  )));
 $form->add($section);
 
 // issue #5728
-$section = new Form_Section('Advanced Settings', 'dns_advanced', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('dns.section.advanced'), 'dns_advanced', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_StaticText(
-	gettext('Limits'),
-	gettext('How much <strong>pfB-DNS</strong> serves at the same time. The defaults suit most networks.')
-		. '<p><span class="text-danger"><strong>Warning:</strong></span> ' . gettext('One raised limit can let clients make <strong>pfB-DNS</strong> use several GB of memory, and nothing caps the total.') . '</p>'
-		. '<div class="infoblock"><p>' . gettext('Raise a limit when a busy network reaches it.') . '</p>'
-		. '<p>' . gettext('On a firewall with little memory, lower <strong>DoH connections</strong>, <strong>DoQ connections</strong> and <strong>Queries at once per connection</strong> first: DoH and DoQ queries that wait use the most memory.') . '</p>'
-		. '<p>' . gettext('Changing a limit restarts <strong>pfB-DNS</strong>, which closes its open connections.') . '</p></div>'
+	pfb_text('dns.limits.label'),
+	pfb_text_html('dns.limits.help')
+		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('dns.limits.help.warning') . '</p>'
+		. '<div class="infoblock"><p>' . pfb_text_html('dns.limits.help.raise') . '</p>'
+		. '<p>' . pfb_text_html('dns.limits.help.lower') . '</p>'
+		. '<p>' . pfb_text_html('dns.limits.help.restart') . '</p></div>'
 ));
 foreach (pfb_dns_limits() as $pfb_dns_field => $pfb_dns_limit) {
 	$section->addInput(new Form_Input(
@@ -759,8 +758,8 @@ foreach (pfb_dns_limits() as $pfb_dns_field => $pfb_dns_limit) {
 		'number',
 		$pconfig[$pfb_dns_field],
 		['min' => $pfb_dns_limit['min'], 'max' => $pfb_dns_limit['max']]
-	))->setHelp($pfb_dns_limit['help'] . ' ' . sprintf(gettext('Default: <code>%1$s</code>. Range: %2$d&ndash;%3$d.'),
-		pfb_cfg_registry()["dns/{$pfb_dns_field}"]['default'], $pfb_dns_limit['min'], $pfb_dns_limit['max']));
+	))->setHelp(htmlspecialchars($pfb_dns_limit['help']) . ' ' . pfb_text_html('dns.limits.range',
+		array('default' => pfb_cfg_registry()["dns/{$pfb_dns_field}"]['default'], 'min' => $pfb_dns_limit['min'], 'max' => $pfb_dns_limit['max'])));
 }
 $form->add($section);
 print pfb_dns_server_check_style();
@@ -773,6 +772,20 @@ include('foot.inc');
 // edits is checked 750 ms after the last key, its previous result kept, dimmed, until the answer. Saved rows are not checked on load.
 // Each row's labels name its place, after Add and Delete too.
 events.push(function() {
+	const texts = <?=json_encode(array(
+		'hostPort' => pfb_text('dns.server.host.placeholder'),
+		'addressOptional' => pfb_text('dns.server.address.placeholder'),
+		'checking' => pfb_text('dns.server.checking'),
+		'noAnswer' => pfb_text('dns.server.check.no_answer'),
+		'delete' => pfb_text('dns.server.delete.aria', array('number' => '{n}')),
+		'aria' => array(
+			'transport' => pfb_text('dns.server.transport.aria', array('number' => '{n}')),
+			'host' => pfb_text('dns.server.host.aria', array('number' => '{n}')),
+			'address' => pfb_text('dns.server.address.aria', array('number' => '{n}')),
+			'descr' => pfb_text('dns.server.descr.aria', array('number' => '{n}'))
+		)
+	), JSON_HEX_TAG | JSON_HEX_AMP)?>;
+
 	// issue #5728: a browser cannot show what is wrong with a field of a closed section, and stops the save without a word: open it,
 	// and have the browser point at the field again once it is where it stays
 	document.getElementById('dns_advanced_panel-body').addEventListener('invalid', function(event) {
@@ -798,9 +811,9 @@ events.push(function() {
 			dash = $('<p class="form-control-static text-muted pfb-dns-host-none hidden-xs" aria-hidden="true">—</p>').insertAfter(host);
 		}
 		host.toggleClass('hidden', transport === 'normal').attr('placeholder', transport === 'auto' || transport === 'doh'
-		    ? 'dns.quad9.net or host:port' : 'dns.quad9.net');
+		    ? texts.hostPort : 'dns.quad9.net');
 		dash.toggleClass('hidden', transport !== 'normal');
-		field(group, 'address').attr('placeholder', transport === 'normal' ? '9.9.9.9' : '9.9.9.9 (optional)');
+		field(group, 'address').attr('placeholder', transport === 'normal' ? '9.9.9.9' : texts.addressOptional);
 	}
 
 	function result(group) {
@@ -844,7 +857,7 @@ events.push(function() {
 		if (out.children().length) {
 			out.children().css('opacity', 0.55);	// the previous result stays where it is, dimmed: the row does not move
 		} else {
-			out.append('<p class="pfb-dns-row-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Checking…</p>');
+			out.append($('<p class="pfb-dns-row-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> </p>').append(document.createTextNode(texts.checking)));
 		}
 		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data, timeout: 20000});
 		pending.set(group, request);	// the next check aborts it, so an older reply never lands over a newer one
@@ -860,7 +873,7 @@ events.push(function() {
 			if (status !== 'abort') {
 				out.children('.pfb-dns-row-busy').remove();
 				out.prepend($('<div class="alert alert-warning pfb-dns-row-failed"></div>')
-				    .text('The server could not be checked: the firewall did not answer.'));
+				    .text(texts.noAnswer));
 			}
 		}).always(function() {
 			if (pending.get(group) === request) {
@@ -883,10 +896,9 @@ events.push(function() {
 		$('.repeatable').each(function(i) {
 			const n = i + 1;
 			['transport', 'host', 'address', 'descr'].forEach(function(name) {
-				field(this, name).attr('aria-label', 'Server ' + n + ' ' + {transport: 'transport', host: 'hostname', address: 'IP address',
-				    descr: 'description'}[name]);
+				field(this, name).attr('aria-label', texts.aria[name].replaceAll('{n}', n));
 			}, this);
-			$(this).find('[id^="deleterow"]').attr('aria-label', 'Delete server ' + n);
+			$(this).find('[id^="deleterow"]').attr('aria-label', texts.delete.replaceAll('{n}', n));
 		});
 	}
 

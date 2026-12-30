@@ -44,7 +44,7 @@ if ($_POST && isset($_POST['save'])) {
 		exit;
 	}
 	// No typed value is rendered back: without this, a blank one would keep the old value on the next save and say nothing
-	$input_errors[] = gettext('Enter any new value again, and select Clear again: they were not kept.');
+	$input_errors[] = pfb_text('credentials.error.enter_again');
 	$editing = TRUE;
 	$loaded = is_string($_POST['loaded'] ?? NULL) ? $_POST['loaded'] : '';
 	$posted = array_filter($post, 'is_string');
@@ -73,18 +73,18 @@ if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded])) {
 	if (isset($catalog[$loaded]) || isset($uses[$loaded])) {
 		$loaded = '';	// a provider of the catalog, or a set that a feed or hook names, as one synced from another firewall: a new set of that name
 	} else {
-		$input_errors[] = gettext('The credential set does not exist.');
+		$input_errors[] = pfb_text('credentials.error.missing');
 		$editing = FALSE;
 	}
 }
 // A catalog set's provider: its name, and the page to register on
 $provider = static fn(string $id): string => htmlspecialchars($catalog[$id]['label']) . (isset($catalog[$id]['register'])
-	? ' <a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($catalog[$id]['register']) . '">' . gettext('Register') . '</a>' : '');
+	? ' <a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($catalog[$id]['register']) . '">' . pfb_text_html('credentials.register') . '</a>' : '');
 
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_text('tab.credentials'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $editing ? PFB_CREDENTIALS_PAGE : '@self');
 if ($editing) {
-	$pgtitle[] = gettext('Edit');
+	$pgtitle[] = pfb_text('common.edit');
 	$pglinks[] = '@self';
 }
 $shortcut_section = 'pfblockerng';
@@ -95,11 +95,11 @@ if ($input_errors) {
 }
 pfb_feeds_display_tabs('credentials');
 if (isset($_GET['saved'])) {
-	print_info_box(gettext('Saved. Feeds that waited for a value run at the next Update.'), 'success');
+	print_info_box(pfb_text_html('credentials.saved'), 'success');
 } elseif (isset($_GET['deleted'])) {
-	print_info_box(gettext('The credential set was deleted.'), 'success');
+	print_info_box(pfb_text_html('credentials.deleted'), 'success');
 } elseif (isset($_GET['moved'])) {
-	print_info_box(gettext('The keys were moved to credential sets. A feed whose key differs from the one in its set keeps it in its source.'), 'success');
+	print_info_box(pfb_text_html('credentials.moved'), 'success');
 }
 
 if (!$editing) {
@@ -109,12 +109,12 @@ if (!$editing) {
 ?>
 <form action="<?=PFB_CREDENTIALS_PAGE?>" method="post" id="movekeys">
 	<div class="panel panel-default">
-		<div class="panel-heading"><h2 class="panel-title"><?=gettext('Keys in Feed Sources')?></h2></div>
+		<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('credentials.move.title')?></h2></div>
 		<div class="panel-body" style="padding: 10px;">
-			<p><?=gettext('These feeds have their key or login in their source. The credential set of their provider can hold it instead.')?></p>
+			<p><?=pfb_text_html('credentials.move.help')?></p>
 			<ul><li><?=implode('</li><li>', $movable)?></li></ul>
-			<p><strong><?=gettext('With HA sync, first upgrade every firewall and store the same credential sets on the others. Then move the keys on the firewall that sends.')?></strong></p>
-			<button type="submit" name="move" value="1" class="btn btn-sm btn-primary"><i class="fa-solid fa-key icon-embed-btn" aria-hidden="true"></i><?=gettext('Move to credential sets')?></button>
+			<p><strong><?=pfb_text_html('credentials.move.ha')?></strong></p>
+			<button type="submit" name="move" value="1" class="btn btn-sm btn-primary"><i class="fa-solid fa-key icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('credentials.move.button')?></button>
 		</div>
 	</div>
 </form>
@@ -122,14 +122,14 @@ if (!$editing) {
 	}
 ?>
 <div class="panel panel-default">
-	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Credential Sets')?></h2></div>
+	<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('credentials.sets.title')?></h2></div>
 	<div class="panel-body table-responsive">
 		<table class="table table-striped table-hover table-condensed" id="credentialsets">
 			<thead><tr>
-				<th><?=gettext('Name')?></th>
-				<th><?=gettext('Fields')?></th>
-				<th><?=gettext('Used by')?></th>
-				<th><?=gettext('Actions')?></th>
+				<th><?=pfb_text_html('credentials.name.label')?></th>
+				<th><?=pfb_text_html('credentials.fields.label')?></th>
+				<th><?=pfb_text_html('credentials.uses.title')?></th>
+				<th><?=pfb_text_html('common.actions')?></th>
 			</tr></thead>
 			<tbody>
 <?php
@@ -139,8 +139,8 @@ if (!$editing) {
 		$fields = array();
 		foreach (pfb_credential_set_fields($id, $values ?? array()) as $name => $field) {
 			$label = $field === NULL ? '' : htmlspecialchars($field['label']) . ' ';
-			$fields[] = "{$label}<code>" . htmlspecialchars((string) $name) . '</code> ' . (($values[$name] ?? '') !== '' ? gettext('(stored)')
-				: ($values === NULL ? '' : '<span class="text-danger">' . gettext('(no value)') . '</span>'));
+			$fields[] = "{$label}<code>" . htmlspecialchars((string) $name) . '</code> ' . (($values[$name] ?? '') !== '' ? pfb_text_html('credentials.value.stored')
+				: ($values === NULL ? '' : '<span class="text-danger">' . pfb_text_html('credentials.value.none') . '</span>'));
 		}
 ?>
 				<tr>
@@ -148,12 +148,12 @@ if (!$editing) {
 						<code><?=htmlspecialchars($id)?></code> <?=isset($catalog[$id]) ? $provider($id) : ''?>
 					</td>
 					<td><?=implode('<br />', $fields)?></td>
-					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: gettext('Not used')?></td>
+					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: pfb_text_html('credentials.uses.none')?></td>
 					<td>
 <?php
 		if ($values === NULL) {
 ?>
-						<a class="btn btn-xs btn-success" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>" aria-label="<?=htmlspecialchars(sprintf(gettext('Add %s'), $id))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=gettext('Add')?></a>
+						<a class="btn btn-xs btn-success" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>" aria-label="<?=htmlspecialchars(pfb_text('credentials.add.aria', array('name' => $id)))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('common.add')?></a>
 					</td>
 				</tr>
 <?php
@@ -162,8 +162,8 @@ if (!$editing) {
 ?>
 						<form action="<?=PFB_CREDENTIALS_PAGE?>" method="post">
 							<input type="hidden" name="id" value="<?=htmlspecialchars($id)?>" />
-							<a class="btn btn-xs btn-info" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=gettext('Edit')?></a>
-							<button type="submit" name="delete" value="1" class="btn btn-xs btn-danger" aria-label="<?=htmlspecialchars(sprintf(gettext('Delete %s'), $id))?>"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i><?=gettext('Delete')?></button>
+							<a class="btn btn-xs btn-info" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('common.edit')?></a>
+							<button type="submit" name="delete" value="1" class="btn btn-xs btn-danger" aria-label="<?=htmlspecialchars(pfb_text('credentials.delete.aria', array('name' => $id)))?>"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i><?=pfb_text_html('common.delete')?></button>
 						</form>
 					</td>
 				</tr>
@@ -175,15 +175,15 @@ if (!$editing) {
 	</div>
 </div>
 <nav class="action-buttons">
-	<a class="btn btn-success btn-sm" href="<?=PFB_CREDENTIALS_PAGE?>?act=edit"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=gettext('Add')?></a>
+	<a class="btn btn-success btn-sm" href="<?=PFB_CREDENTIALS_PAGE?>?act=edit"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('common.add')?></a>
 </nav>
 <div class="infoblock">
 <?php
-	print_info_box('<p>A credential set holds the login, key or token of a feed provider. One set serves every feed of that provider: a feed added from the IPv4, IPv6 or DNSBL tab already selects its set. Select one yourself on a feed of your own, or on a Starlark hook under Update &gt; Hooks.</p>'
+	print_info_box('<p>' . pfb_text_html('credentials.help') . '</p>'
 		. '<ul>'
-		. '<li>Stored keys, tokens and passwords are never shown again.</li>'
-		. '<li>A set that a feed or a hook uses cannot be deleted.</li>'
-		. '<li>HA sync does not copy credential sets. Add the same set, with the same name, on the other firewall. Without it, that firewall does not download the feeds that use the set and keeps their last list, and does not run the hooks that use it.</li>'
+		. '<li>' . pfb_text_html('credentials.help.secret') . '</li>'
+		. '<li>' . pfb_text_html('credentials.help.in_use') . '</li>'
+		. '<li>' . pfb_text_html('credentials.help.ha') . '</li>'
 		. '</ul>', 'info', FALSE);
 ?>
 </div>
@@ -209,22 +209,22 @@ if ($posted !== NULL) {
 }
 $names = $names ?: array('');
 
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 $form->addGlobal(new Form_Input('act', 'act', 'hidden', 'edit'));
 $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
 // The fields whose value a blank row keeps: after an error still those of the page that was opened
 $form->addGlobal(new Form_Input('stored', 'stored', 'hidden',
 	$posted['stored'] ?? implode(' ', array_keys(array_filter($stored, static fn(string $value): bool => $value !== '')))));
 
-$section = new Form_Section('Credential Set', 'credentialset');
+$section = new Form_Section(pfb_text('feed.credentials.label'), 'credentialset');
 if (isset($catalog[$id])) {
-	$section->addInput(new Form_StaticText(gettext('Provider'), $provider($id)));
+	$section->addInput(new Form_StaticText(pfb_text('credentials.provider.label'), $provider($id)));
 }
-$name_input = new Form_Input('id', '*' . gettext('Name'), 'text', $id, array('maxlength' => '64'));
+$name_input = new Form_Input('id', '*' . pfb_text('credentials.name.label'), 'text', $id, array('maxlength' => '64'));
 if ($loaded !== '' || (isset($catalog[$id]) && ($_GET['id'] ?? '') === $id)) {	// a provider's set opened by its link; a typed name can change
 	$name_input->setAttribute('readonly', 'readonly');
 }
-$section->addInput($name_input)->setHelp('Letters, digits, <code>_</code> or <code>-</code>. Feeds refer to the set by this name, so it cannot be changed later.');
+$section->addInput($name_input)->setHelp(pfb_text_html('credentials.name.help'));
 
 $last = count($names) - 1;
 foreach ($names as $i => $name) {
@@ -232,38 +232,38 @@ foreach ($names as $i => $name) {
 	$has_value = ($stored[$name] ?? '') !== '';
 	$field = $fields[$name] ?? NULL;
 	$open = ($field['secret'] ?? TRUE) === FALSE;
-	$label = $i === 0 ? gettext('Fields') : '';
+	$label = $i === 0 ? pfb_text('credentials.fields.label') : '';
 	if ($field !== NULL) {
 		$label = $field['label'];	// Form_Group escapes it
 	} elseif (isset($catalog[$id], $stored[$name])) {
-		$label = gettext('Not used by the provider\'s feeds');
+		$label = pfb_text('credentials.field.unused');
 	}
 	$group = new Form_Group($label);
 	$group->addClass('repeatable');
-	$field_input = new Form_Input("name-{$i}", NULL, 'text', $name, array('aria-label' => sprintf(gettext('Field %d name'), $n)));
+	$field_input = new Form_Input("name-{$i}", NULL, 'text', $name, array('aria-label' => pfb_text('credentials.field.name.aria', array('number' => (string) $n))));
 	if (isset($stored[$name]) || $field !== NULL) {
 		$field_input->setAttribute('readonly', 'readonly');
 	}
-	$group->add($field_input)->setHelp($i === $last ? gettext('Field name') : NULL)->setWidth(3);
+	$group->add($field_input)->setHelp($i === $last ? pfb_text_html('credentials.field.name.help') : NULL)->setWidth(3);
 	$group->add(new Form_Input("value-{$i}", NULL, $open ? 'text' : 'password', '', array('autocomplete' => $open ? 'off' : 'new-password',
-		'placeholder' => !$has_value ? '' : ($open ? sprintf(gettext('%s is stored: leave blank to keep it'), $stored[$name])
-			: gettext('A value is stored: leave blank to keep it')), 'aria-label' => sprintf(gettext('Field %d value'), $n))))
-		->setHelp($i === $last ? gettext('Value') : NULL)->setWidth(4);
-	$group->add($has_value ? (new Form_Checkbox("clear-{$i}", NULL, gettext('Clear'), FALSE, 'on'))->setAttribute('aria-label', sprintf(gettext('Clear field %d'), $n))
+		'placeholder' => !$has_value ? '' : ($open ? pfb_text('credentials.field.value.placeholder', array('value' => $stored[$name]))
+			: pfb_text('credentials.field.value.placeholder.secret')), 'aria-label' => pfb_text('credentials.field.value.aria', array('number' => (string) $n)))))
+		->setHelp($i === $last ? pfb_text_html('credentials.field.value.help') : NULL)->setWidth(4);
+	$group->add($has_value ? (new Form_Checkbox("clear-{$i}", NULL, pfb_text('credentials.field.clear'), FALSE, 'on'))->setAttribute('aria-label', pfb_text('credentials.field.clear.aria', array('number' => (string) $n)))
 		: new Form_StaticText(NULL, ''))->setWidth(1);
-	$group->add(new Form_Button("deleterow{$i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
+	$group->add(new Form_Button("deleterow{$i}", pfb_text('common.delete'), NULL, 'fa-solid fa-trash-can'))
 		->removeClass('btn-primary')->addClass('btn-warning btn-xs no-confirm')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
-		->setAttribute('aria-label', sprintf(gettext('Delete field %d'), $n));
+		->setAttribute('aria-label', pfb_text('credentials.field.delete.aria', array('number' => (string) $n)));
 	$section->add($group);
 }
-$add = new Form_Button('addrow', gettext('Add field'), NULL, 'fa-solid fa-plus');
+$add = new Form_Button('addrow', pfb_text('credentials.field.add'), NULL, 'fa-solid fa-plus');
 $add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
-$group->add(new Form_StaticText(NULL, $add))->setHelp('One field for each part of the login, for example <code>user</code> and <code>token</code>. Leave a stored value blank to keep it.'
-	. '<div class="infoblock"><p>On a feed that uses this set:</p><ul>'
-	. '<li>Write <code>{token}</code> in <strong>Source</strong>, after the host, or in <strong>Headers</strong> where the value of <code>token</code> goes.</li>'
-	. '<li>Select <strong>Basic auth</strong> or <strong>Bearer token</strong>, then enter the names of the fields that hold the login or the token.</li>'
-	. '</ul><p>A feed whose field has no value is not downloaded and keeps its last list.</p></div>');
+$group->add(new Form_StaticText(NULL, $add))->setHelp(pfb_text_html('credentials.field.help')
+	. '<div class="infoblock"><p>' . pfb_text_html('credentials.field.use') . '</p><ul>'
+	. '<li>' . pfb_text_html('credentials.field.use.placeholder', array('field' => '{token}')) . '</li>'
+	. '<li>' . pfb_text_html('credentials.field.use.auth') . '</li>'
+	. '</ul><p>' . pfb_text_html('credentials.field.use.no_value') . '</p></div>');
 $section->add($group);
 $form->add($section);
 print($form);
@@ -271,14 +271,21 @@ print($form);
 <script type="text/javascript">
 //<![CDATA[
 events.push(function() {
+	const texts = <?=json_encode(array(
+		'fields' => pfb_text('credentials.fields.label'),
+		'name' => pfb_text('credentials.field.name.aria', array('number' => '{n}')),
+		'value' => pfb_text('credentials.field.value.aria', array('number' => '{n}')),
+		'clear' => pfb_text('credentials.field.clear.aria', array('number' => '{n}')),
+		'deleterow' => pfb_text('credentials.field.delete.aria', array('number' => '{n}'))
+	), JSON_HEX_TAG | JSON_HEX_AMP)?>;
 	function relabel() {
 		$('#credentialset .repeatable').each(function(i) {
-			$(this).find('[id^="name-"]').attr('aria-label', 'Field ' + (i + 1) + ' name');
-			$(this).find('[id^="value-"]').attr('aria-label', 'Field ' + (i + 1) + ' value');
-			$(this).find('[id^="clear-"]').attr('aria-label', 'Clear field ' + (i + 1));
-			$(this).find('[id^="deleterow"]').attr('aria-label', 'Delete field ' + (i + 1));
+			$(this).find('[id^="name-"]').attr('aria-label', texts.name.replaceAll('{n}', i + 1));
+			$(this).find('[id^="value-"]').attr('aria-label', texts.value.replaceAll('{n}', i + 1));
+			$(this).find('[id^="clear-"]').attr('aria-label', texts.clear.replaceAll('{n}', i + 1));
+			$(this).find('[id^="deleterow"]').attr('aria-label', texts.deleterow.replaceAll('{n}', i + 1));
 			// pfSense gives the first row's label to the row that takes its place, and to an added one
-			$(this).children('label').text($(this).data('label') || (i === 0 ? <?=json_encode(gettext('Fields'))?> : ''));
+			$(this).children('label').text($(this).data('label') || (i === 0 ? texts.fields : ''));
 		});
 	}
 	$('#credentialset .repeatable').each(function() {

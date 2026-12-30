@@ -31,7 +31,7 @@ global $pfb;
 pfb_global();
 
 const PFB_CROWDSEC_PAGE_SIZE = 100;
-$families = array('ipv4' => gettext('IPv4'), 'ipv6' => gettext('IPv6'));
+$families = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6');
 
 $settings = pfb_crowdsec_settings();
 $reason = pfb_crowdsec_off_reason();
@@ -42,7 +42,7 @@ $lookup_ip = is_string($_GET['lookup'] ?? NULL) ? trim($_GET['lookup']) : '';
 $lookup = $lookup_ip === '' ? NULL : pfb_crowdsec_lookup($lookup_ip, (string) $settings['lapi_url'], (string) $settings['api_key']);
 
 $h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-$when = static fn (int $ts): string => $ts === 0 ? gettext('Never')
+$when = static fn (int $ts): string => $ts === 0 ? pfb_text_html('crowdsec.time.never')
     : '<time datetime="' . gmdate('Y-m-d\TH:i:s\Z', $ts) . '">' . htmlspecialchars(date('Y-m-d H:i:s T', $ts)) . '</time>';
 $row = static fn (string $label, string $id, string $html): string => "<tr><th>{$label}</th><td id=\"{$id}\">{$html}</td></tr>\n";
 $panel = static function (string $title, string $body): void {
@@ -58,26 +58,26 @@ include_once('head.inc');
 pfb_crowdsec_display_tabs(PFB_CROWDSEC_STATUS_PAGE);
 
 // Service
-$state = $reason !== NULL ? sprintf(gettext('Not running: %s'), $reason) : ($running ? gettext('Running') : gettext('Stopped'));
-$panel(gettext('Bouncer Service'), '<table class="table table-condensed">'
-    . $row(gettext('State'), 'cs-service', $h($state))
+$state = $reason !== NULL ? pfb_text('crowdsec.state.off', array('reason' => $reason)) : ($running ? pfb_text('crowdsec.state.running') : pfb_text('crowdsec.state.stopped'));
+$panel(pfb_text_html('crowdsec.service.title'), '<table class="table table-condensed">'
+    . $row(pfb_text_html('crowdsec.state.label'), 'cs-service', $h($state))
     . ($status === NULL ? ''
-    : $row(gettext('Version'), 'cs-version', $h($status['version'])) . $row(gettext('Started'), 'cs-started', $when($status['start_time']))
-    . $row(gettext('Last updated'), 'cs-updated', $when($status['updated_at'])
-    . (pfb_crowdsec_status_fresh($status, time()) ? '' : ' <span class="text-danger">' . gettext('(stale)') . '</span>')))
+    : $row(pfb_text_html('crowdsec.version.label'), 'cs-version', $h($status['version'])) . $row(pfb_text_html('crowdsec.started.label'), 'cs-started', $when($status['start_time']))
+    . $row(pfb_text_html('crowdsec.updated.label'), 'cs-updated', $when($status['updated_at'])
+    . (pfb_crowdsec_status_fresh($status, time()) ? '' : ' <span class="text-danger">' . pfb_text_html('crowdsec.updated.stale') . '</span>')))
     . '</table>'
-    . ($status === NULL ? '<p id="cs-status-missing">' . gettext('No status: the bouncer is not running, or the pfBlockerNG service did not answer.') . '</p>' : ''));
+    . ($status === NULL ? '<p id="cs-status-missing">' . pfb_text_html('crowdsec.status.none') . '</p>' : ''));
 
 // LAPI
-$lapi = $row(gettext('URL'), 'cs-lapi-url', $h($settings['lapi_url']));
+$lapi = $row(pfb_text_html('crowdsec.url.label'), 'cs-lapi-url', $h($settings['lapi_url']));
 if ($status !== NULL) {
-	$error = $status['last_error_time'] === 0 ? gettext('None') : $when($status['last_error_time']) . ' ' . $h($status['last_error']);
-	$lapi .= $row(gettext('Last successful pull'), 'cs-last-pull', $when($status['last_pull']))
-	    . $row(gettext('Last error'), 'cs-last-error', $error)
-	    . $row(gettext('Requests'), 'cs-requests', (string) $status['lapi_requests'])
-	    . $row(gettext('Errors'), 'cs-errors', (string) $status['lapi_errors']);
+	$error = $status['last_error_time'] === 0 ? pfb_text_html('crowdsec.last_error.none') : $when($status['last_error_time']) . ' ' . $h($status['last_error']);
+	$lapi .= $row(pfb_text_html('crowdsec.last_pull.label'), 'cs-last-pull', $when($status['last_pull']))
+	    . $row(pfb_text_html('crowdsec.last_error.label'), 'cs-last-error', $error)
+	    . $row(pfb_text_html('crowdsec.requests.label'), 'cs-requests', (string) $status['lapi_requests'])
+	    . $row(pfb_text_html('crowdsec.errors.label'), 'cs-errors', (string) $status['lapi_errors']);
 }
-$panel(gettext('LAPI'), "<table class=\"table table-condensed\">{$lapi}</table>");
+$panel('LAPI', "<table class=\"table table-condensed\">{$lapi}</table>");
 
 // Decisions and counters
 if ($status !== NULL) {
@@ -89,17 +89,17 @@ if ($status !== NULL) {
 			$banned .= "<tr class=\"cs-banned\">{$cell}<td>{$h($origin)}</td><td>{$count}</td></tr>\n";
 			$cell = '';
 		}
-		$banned .= "<tr class=\"cs-banned\">{$cell}<td><strong>" . gettext('Total') . "</strong></td>"
+		$banned .= "<tr class=\"cs-banned\">{$cell}<td><strong>" . pfb_text_html('crowdsec.column.total') . "</strong></td>"
 		    . "<td><strong>{$status['banned'][$family]['total']}</strong></td></tr>\n";
 		$dropped .= "<tr class=\"cs-dropped\"><td>{$label}</td><td>{$status['dropped'][$family]['packets']}</td>"
 		    . "<td>{$status['dropped'][$family]['bytes']}</td></tr>\n";
 	}
 	// Not striped: a stripe would cut across the Family cell that spans its family's rows
-	$panel(gettext('Decisions'), '<div class="table-responsive"><table class="table table-condensed">'
-	    . '<thead><tr><th>' . gettext('Family') . '</th><th>' . gettext('Origin') . '</th><th>' . gettext('Banned entries')
+	$panel(pfb_text_html('crowdsec.decisions.title'), '<div class="table-responsive"><table class="table table-condensed">'
+	    . '<thead><tr><th>' . pfb_text_html('crowdsec.column.family') . '</th><th>' . pfb_text_html('crowdsec.column.origin') . '</th><th>' . pfb_text_html('crowdsec.column.banned')
 	    . "</th></tr></thead><tbody>{$banned}</tbody></table></div>");
-	$panel(gettext('Dropped'), '<div class="table-responsive"><table class="table table-condensed table-striped">'
-	    . '<thead><tr><th>' . gettext('Family') . '</th><th>' . gettext('Packets') . '</th><th>' . gettext('Bytes')
+	$panel(pfb_text_html('crowdsec.dropped.title'), '<div class="table-responsive"><table class="table table-condensed table-striped">'
+	    . '<thead><tr><th>' . pfb_text_html('crowdsec.column.family') . '</th><th>' . pfb_text_html('crowdsec.column.packets') . '</th><th>' . pfb_text_html('crowdsec.column.bytes')
 	    . "</th></tr></thead><tbody>{$dropped}</tbody></table></div>");
 }
 
@@ -107,7 +107,7 @@ if ($status !== NULL) {
 foreach (PFB_CROWDSEC_TABLES as $family => $table) {
 	$entries = pfb_crowdsec_table_entries($table);
 	if ($entries === NULL) {
-		$panel(sprintf(gettext('Table %s'), $table), '<p>' . gettext('The table does not exist: the bouncer is not running, or has not created it yet.') . '</p>');
+		$panel(pfb_text_html('crowdsec.table.title', array('table' => $table)), '<p>' . pfb_text_html('crowdsec.table.missing') . '</p>');
 		continue;
 	}
 	$pages = max(1, (int) ceil(count($entries) / PFB_CROWDSEC_PAGE_SIZE));
@@ -120,8 +120,8 @@ foreach (PFB_CROWDSEC_TABLES as $family => $table) {
 		$query = $h('?' . http_build_query(array_merge(array_intersect_key($_GET, array_flip(array('page_ipv4', 'page_ipv6'))), array($param => $n))));
 		$links .= $n === $current ? "<li class=\"active\"><span>{$n}</span></li>" : "<li><a href=\"{$query}\">{$n}</a></li>";
 	}
-	$panel(sprintf(gettext('Table %s'), $table), '<p id="cs-table-' . $family . '-count">'
-	    . sprintf(gettext('%1$d entries; page %2$d of %3$d.'), count($entries), $current, $pages) . '</p>'
+	$panel(pfb_text_html('crowdsec.table.title', array('table' => $table)), '<p id="cs-table-' . $family . '-count">'
+	    . pfb_text_html('crowdsec.table.entries', array('count' => (string) count($entries), 'page' => (string) $current, 'pages' => (string) $pages)) . '</p>'
 	    . "<pre id=\"cs-table-{$family}\">" . $h(implode("\n", $shown)) . '</pre>'
 	    . ($links === '' ? '' : "<ul class=\"pagination\">{$links}</ul>"));
 }
@@ -136,20 +136,20 @@ if ($lookup !== NULL && $lookup['error'] !== NULL) {
 		$rows .= "<tr class=\"cs-decision\"><td>{$h($d['value'])}</td><td>{$h($d['scope'])}</td><td>{$h($d['origin'])}</td>"
 		    . "<td>{$h($d['scenario'])}</td><td>{$h($d['type'])}</td><td>{$h($d['duration'])}</td></tr>\n";
 	}
-	$result = '<div id="cs-lookup-result">' . ($rows === '' ? '<p>' . sprintf(gettext('No decision for %s.'), $h($lookup_ip)) . '</p>'
-	    : '<div class="table-responsive"><table class="table table-condensed table-striped"><thead><tr><th>' . gettext('Value')
-	    . '</th><th>' . gettext('Scope') . '</th><th>' . gettext('Origin') . '</th><th>' . gettext('Scenario') . '</th><th>' . gettext('Type')
-	    . '</th><th>' . gettext('Expires in') . "</th></tr></thead><tbody>{$rows}</tbody></table></div>") . '</div>';
+	$result = '<div id="cs-lookup-result">' . ($rows === '' ? '<p>' . pfb_text_html('crowdsec.lookup.none', array('address' => $lookup_ip)) . '</p>'
+	    : '<div class="table-responsive"><table class="table table-condensed table-striped"><thead><tr><th>' . pfb_text_html('crowdsec.column.value')
+	    . '</th><th>' . pfb_text_html('crowdsec.column.scope') . '</th><th>' . pfb_text_html('crowdsec.column.origin') . '</th><th>' . pfb_text_html('crowdsec.column.scenario') . '</th><th>' . pfb_text_html('crowdsec.column.type')
+	    . '</th><th>' . pfb_text_html('crowdsec.column.expires') . "</th></tr></thead><tbody>{$rows}</tbody></table></div>") . '</div>';
 }
-$panel(gettext('Decision Lookup'), '<form method="get" class="form-inline" action="' . PFB_CROWDSEC_STATUS_PAGE . '">'
+$panel(pfb_text_html('crowdsec.lookup.title'), '<form method="get" class="form-inline" action="' . PFB_CROWDSEC_STATUS_PAGE . '">'
     . '<input type="text" class="form-control" name="lookup" placeholder="192.0.2.1" value="' . $h($lookup_ip) . '"> '
-    . '<button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-search icon-embed-btn"></i>' . gettext('Look up')
-    . '</button><span class="help-block">' . gettext('Asks the LAPI for the decisions it holds on one IP address.') . '</span></form>'
+    . '<button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-search icon-embed-btn"></i>' . pfb_text_html('crowdsec.lookup.button')
+    . '</button><span class="help-block">' . pfb_text_html('crowdsec.lookup.help') . '</span></form>'
     . $result);
 
 // Log
 $log = pfb_crowdsec_log_tail();
-$panel(gettext('Log'), '<pre id="cs-log">' . ($log === array() ? gettext('No log lines tagged pfb_crowdsec.') : $h(implode("\n", $log))) . '</pre>');
+$panel(pfb_text_html('crowdsec.log.title'), '<pre id="cs-log">' . ($log === array() ? pfb_text_html('crowdsec.log.none') : $h(implode("\n", $log))) . '</pre>');
 
 include('foot.inc');
 ?>

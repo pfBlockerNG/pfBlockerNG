@@ -280,7 +280,7 @@ function pfb_feed_credentials_migrate(array $sections, ?callable $log = NULL): ?
 /** The Credentials page's pfb_feed_credentials_convert() of the stored configuration: why nothing was stored, NULL when it was. */
 function pfb_feed_credentials_move(): ?string {
 	return pfb_credentials_write(static fn(): array|string => pfb_feed_credentials_convert(pfb_feed_credentials_sections())[0]
-		?: gettext('No feed has a key or login in its source that can move to a credential set.'), 'moved feed keys to credential sets');
+		?: pfb_text('credentials.move.error.none'), 'moved feed keys to credential sets');
 }
 
 /** @return array<string, array<mixed>> the stored sections pfb_feed_credentials_convert() works on, by config path */
@@ -336,7 +336,7 @@ function pfb_credential_set_uses(): array {
 		}
 		$label = is_string($hook['description'] ?? NULL) && trim($hook['description']) !== '' ? trim($hook['description']) : $hook['script'];
 		foreach (pfb_hook_credential_sets($hook['credential_sets'] ?? NULL) as $set) {
-			$uses[$set][] = "Hook: {$label}";
+			$uses[$set][] = pfb_text('credentials.uses.hook', ['name' => $label]);
 		}
 	}
 	return $uses;
@@ -353,21 +353,21 @@ function pfb_hook_credential_errors(string $script, bool $enabled, mixed $posted
 		return [];
 	}
 	if (!is_array($posted) || array_filter($posted, static fn(mixed $id): bool => !is_string($id) || preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1) !== []) {
-		return [gettext('A credential set name is not valid.')];
+		return [pfb_text('credentials.hook.error.name')];
 	}
 	if ($posted !== [] && !str_ends_with($script, '.star')) {
-		return [gettext('Only a Starlark (.star) hook can use credential sets.')];
+		return [pfb_text('credentials.hook.error.starlark')];
 	}
 	$errors = [];
 	$sets = $enabled ? pfb_credential_sets() : [];
 	foreach ($enabled ? array_unique($posted) : [] as $id) {
 		if (!isset($sets[$id])) {
-			$errors[] = sprintf(gettext('The credential set %s does not exist on this firewall. Add it under Feeds > Credentials, or disable this hook.'), $id);
+			$errors[] = pfb_text('credentials.hook.error.missing', ['name' => $id]);
 			continue;
 		}
 		foreach ($sets[$id] as $field => $value) {
 			if ($value === '') {
-				$errors[] = sprintf(gettext('The credential set %1$s has no value for %2$s. Fill it in under Feeds > Credentials, or disable this hook.'), $id, $field);
+				$errors[] = pfb_text('credentials.hook.error.no_value', ['name' => $id, 'field' => (string) $field]);
 			}
 		}
 	}
@@ -380,15 +380,14 @@ function pfb_credential_set_url(string $set): string {
 }
 
 /**
- * The notice for a credential set that feeds wait for.
+ * The notice for a credential set that feeds wait for: in English, as file_notice() also writes it to the system log.
  *
  * @param list<string> $fields the fields without a usable value; none when this firewall has no such set
  */
 function pfb_credential_missing_notice(string $set, array $fields): string {
 	return $fields === []
-		? sprintf(gettext('The credential set %s does not exist on this firewall. Feeds that use it are not downloaded and keep their last list. Add it under Feeds > Credentials.'), $set)
-		: sprintf(gettext('The credential set %1$s has no usable value for %2$s. Feeds that need it are not downloaded and keep their last list. Fill it in under Feeds > Credentials.'),
-			$set, implode(', ', $fields));
+		? "The credential set {$set} does not exist on this firewall. Feeds that use it are not downloaded and keep their last list. Add it under Feeds > Credentials."
+		: "The credential set {$set} has no usable value for " . implode(', ', $fields) . '. Feeds that need it are not downloaded and keep their last list. Fill it in under Feeds > Credentials.';
 }
 
 /**
@@ -406,7 +405,7 @@ function pfb_credentials_write(callable $change, string $description): ?string {
 		PfbConfig::writeSection($path, $section);
 	}
 	if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
-		return gettext('Credentials: the configuration could not be written, so nothing was saved. Save again in a moment.');
+		return pfb_text('credentials.error.not_written');
 	}
 	pfb_mark_pending_changes();
 	pfb_core_settings_changed(NULL, TRUE);
@@ -440,15 +439,15 @@ function pfb_credential_sets_change(callable $change, string $description): ?str
  */
 function pfb_credential_set_save(array $post): array {
 	if (array_filter($post, static fn(mixed $v): bool => !is_string($v)) !== []) {
-		return [gettext('Invalid value submitted.')];
+		return [pfb_text('credentials.error.invalid')];
 	}
 	$loaded = $post['loaded'] ?? '';
 	$id = trim($post['id'] ?? '');
 	$errors = [];
 	if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1) {
-		$errors[] = gettext('Name must be 1 to 64 letters, digits, underscores or hyphens.');
+		$errors[] = pfb_text('credentials.name.error.characters');
 	} elseif ($loaded !== '' && $loaded !== $id) {
-		$errors[] = gettext('A credential set cannot be renamed.');
+		$errors[] = pfb_text('credentials.name.error.renamed');
 	}
 	$fields = [];
 	foreach ($post as $key => $name) {
@@ -461,34 +460,34 @@ function pfb_credential_set_save(array $post): array {
 			continue;
 		}
 		if (preg_match('/^[A-Za-z0-9_]+$/D', $name) !== 1) {
-			$errors[] = gettext('Field names must be letters, digits or underscores.');
+			$errors[] = pfb_text('credentials.field.error.name');
 		} elseif (isset($fields[$name])) {
-			$errors[] = sprintf(gettext('The field %s is given twice.'), $name);
+			$errors[] = pfb_text('credentials.field.error.twice', ['name' => $name]);
 		} elseif (preg_match(PFB_CREDENTIALS_TEXT, $value) !== 1) {
-			$errors[] = sprintf(gettext('The value of %s must be printable ASCII characters.'), $name);
+			$errors[] = pfb_text('credentials.field.error.characters', ['name' => $name]);
 		} else {
 			$fields[$name] = [$value, isset($post["clear-{$m[1]}"])];
 		}
 	}
 	if ($fields === [] && $errors === []) {
-		$errors[] = gettext('A credential set needs at least one field.');
+		$errors[] = pfb_text('credentials.field.error.none');
 	}
 	if ($errors !== []) {
 		return $errors;
 	}
 	$refused = pfb_credential_sets_change(static function (array $sets) use ($post, $loaded, $id, $fields): array|string {
 		if ($loaded === '' && isset($sets[$id])) {
-			return sprintf(gettext('A credential set %s already exists.'), $id);
+			return pfb_text('credentials.name.error.exists', ['name' => $id]);
 		}
 		if ($loaded !== '' && !isset($sets[$id])) {
-			return sprintf(gettext('The credential set %s was removed by another save.'), $id);
+			return pfb_text('credentials.error.removed', ['name' => $id]);
 		}
 		$stored = pfb_credential_sets()[$id] ?? [];
 		$shown = explode(' ', $post['stored'] ?? '');
 		$item = [];
 		foreach ($fields as $name => [$value, $clear]) {
 			if ($value === '' && !$clear && ($stored[$name] ?? '') === '' && in_array((string) $name, $shown, TRUE)) {
-				return sprintf(gettext('The value of %s is not stored by that name any more, so nothing was saved. Open the credential set again.'), $name);
+				return pfb_text('credentials.field.error.renamed', ['name' => (string) $name]);
 			}
 			$item[] = ['name' => (string) $name, 'value' => $value !== '' || $clear ? $value : $stored[$name] ?? ''];
 		}
@@ -502,11 +501,11 @@ function pfb_credential_set_save(array $post): array {
 function pfb_credential_set_delete(string $id): ?string {
 	return pfb_credential_sets_change(static function (array $sets) use ($id): array|string {
 		if (!isset($sets[$id])) {
-			return gettext('The credential set does not exist.');
+			return pfb_text('credentials.error.missing');
 		}
 		$uses = pfb_credential_set_uses()[$id] ?? [];
 		if ($uses !== []) {
-			return sprintf(gettext('The credential set %1$s is in use and was not deleted: %2$s'), $id, implode(', ', $uses));
+			return pfb_text('credentials.error.in_use', ['name' => $id, 'uses' => implode(', ', $uses)]);
 		}
 		unset($sets[$id]);
 		return $sets;

@@ -92,6 +92,22 @@ final class CoreMaintenanceTest extends TestCase
 		);
 	}
 
+	/** Its text goes to the log too, and is filed again when it changes, so a change of the UI's language must not change it. */
+	public function testTheNoticeAboutTheCountryDataIsInEnglish(): void
+	{
+		$english = [];
+		pfblockerng_maintenance(
+			ps_lines: [],
+			core_settings: static fn (): ?string => NULL,
+			core_call: static function (string $method, array $params = []) use (&$english): array {
+				$english[$method] = isset($GLOBALS['pfb_text_english']);
+				return ['status' => 200, 'body' => [], 'error' => NULL];
+			}
+		);
+		$this->assertTrue($english['GetUpdateFailures'], 'what the notice is made of');
+		$this->assertFalse(isset($GLOBALS['pfb_text_english']), 'the maintenance leaves the language as it was');
+	}
+
 	/** @return array<string, array{bool, list<string>}> whether Core reports an Update running, the VIP rows the run leaves */
 	public static function vipUpkeeps(): array
 	{

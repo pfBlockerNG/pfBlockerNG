@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * issue #3515 -- DNS Reply Logging is ONE preference (dnsbl/pfb_py_reply, unchanged path and default) that both DNS modes
  * read: the DNSBL module's ini (python_reply) and, with DNSBL off, the pfB-DNS proxy's --reply-log. Its control therefore
@@ -24,7 +26,7 @@ final class DnsReplyLoggingPreferencePageTest extends TestCase
 
 	private static function page(string $name): string
 	{
-		return php_strip_whitespace(self::WWW . $name);
+		return pfb_test_with_texts(php_strip_whitespace(self::WWW . $name));
 	}
 
 	public function testDnsGeneralRendersTheStoredPreferenceAsTheDnsReplyLoggingCheckbox(): void
@@ -32,7 +34,7 @@ final class DnsReplyLoggingPreferencePageTest extends TestCase
 		$page = self::page('pfblockerng_dns_general.php');
 
 		$this->assertStringContainsString("\$pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');", $page, 'reads the one existing key');
-		$this->assertSame(1, preg_match("~new Form_Checkbox\\( 'pfb_py_reply', gettext\\('DNS Reply Logging'\\), 'Enable', pfb_dnsbl_toggle_enabled\\(\\\$pconfig\\['pfb_py_reply'\\] \\?\\? NULL\\), 'on' \\)~", $page), 'the checkbox the DNSBL page had, default-on reading included');
+		$this->assertSame(1, preg_match("~new Form_Checkbox\\( 'pfb_py_reply', 'DNS Reply Logging', 'Enable', pfb_dnsbl_toggle_enabled\\(\\\$pconfig\\['pfb_py_reply'\\] \\?\\? NULL\\), 'on' \\)~", $page), 'the checkbox the DNSBL page had, default-on reading included');
 	}
 
 	public function testTheDnsblPageNeitherRendersNorAssignsThePreference(): void

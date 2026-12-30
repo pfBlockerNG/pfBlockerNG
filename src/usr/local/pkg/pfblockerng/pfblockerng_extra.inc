@@ -428,7 +428,7 @@ function pfb_name_select(string $field, ?string $title, string|array $chosen, ar
 function pfb_text_find(string $dir, string $key): ?string
 {
 	static $files = [];
-	$language = (string) config_get_path('system/language', '');
+	$language = isset($GLOBALS['pfb_text_english']) ? 'en' : (string) config_get_path('system/language', '');
 	foreach ([$language, explode('_', $language)[0], 'en'] as $locale) {
 		if (preg_match('/^[A-Za-z_]+$/D', $locale) === 1) {
 			$file = "{$dir}/{$locale}.json";
@@ -440,6 +440,20 @@ function pfb_text_find(string $dir, string $key): ?string
 		}
 	}
 	return NULL;
+}
+
+/** What $say returns, its texts in English whatever the language of the UI: for a log line or a notice that shares them with a page. */
+function pfb_text_english(callable $say): mixed
+{
+	$outer = isset($GLOBALS['pfb_text_english']);
+	$GLOBALS['pfb_text_english'] = TRUE;
+	try {
+		return $say();
+	} finally {
+		if (!$outer) {
+			unset($GLOBALS['pfb_text_english']);
+		}
+	}
 }
 
 /** $text with each `{name}` replaced by $values['name']. */
@@ -4946,11 +4960,7 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
 		}
 		$warnings[] = [
 			'line' => $offset + 1,
-			'message' => sprintf(
-				'description is %d characters; keep it to %d or fewer — the Alerts tab shows it',
-				strlen($description),
-				PFB_REGEX_DESCRIPTION_MAX
-			),
+			'message' => pfb_text('lint.description', ['length' => (string) strlen($description), 'max' => (string) PFB_REGEX_DESCRIPTION_MAX]),
 			'severity' => 'warning',
 		];
 	}
@@ -4975,10 +4985,10 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL) {
-		return ['The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.'];
+		return [pfb_text('lint.regex.no_core')];
 	}
 	if ($timeout_bin === '' || !is_executable($timeout_bin)) {
-		return ['The regular expressions could not be checked: the timeout program is missing.'];
+		return [pfb_text('lint.regex.no_timeout')];
 	}
 	$command = [$timeout_bin, '-s', 'TERM', '-k', '1', '5', $binary, '--check-regex'];
 	if ($regex_cap) {
@@ -4989,7 +4999,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	$run = pfb_lint_probe_run($command, $contents);
 	if ($run['failure'] !== '') {
-		return ["The regular expressions could not be checked: {$run['failure']}"];
+		return [pfb_text('lint.regex.failed', ['reason' => $run['failure']])];
 	}
 	$exit_code = $run['exit'];
 	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $run['stderr'])), static fn(string $line): bool => $line !== ''));
@@ -4997,8 +5007,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 		return $lines;
 	}
 	if ($exit_code !== 0) {
-		$detail = $lines[0] ?? 'no diagnostic';
-		return ["The regular expressions could not be checked (exit {$exit_code}): {$detail}"];
+		return [pfb_text('lint.regex.exited', ['status' => (string) $exit_code, 'reason' => $lines[0] ?? pfb_text('lint.regex.no_diagnostic')])];
 	}
 	return [];
 }
@@ -6090,7 +6099,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
 	pfb_list_scripts_import($core_call);
 	pfb_feeds_catalog_notice($core_call);
-	pfb_country_data_notice($core_call);
+	pfb_text_english(static fn() => pfb_country_data_notice($core_call));	// its text goes to the log too, and is told again when it changes
 
 	$dbdir = $pfb['outpostdir'];
 	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).
@@ -9681,8 +9690,8 @@ function pfb_edit_hooks_warning(): array
 {
 	return [
 		'style' => 'danger',
-		'title' => gettext('Advanced Users Only'),
-		'message' => gettext('The capabilities offered here can be dangerous. No support is available. Of the scripts selected and enabled on <strong>Hooks</strong>, shell and Python scripts run <strong>as root</strong> during updates, and Starlark ones as the <code>_pfblockerng</code> account. Saving a script here does not enable it. Edit only scripts you trust.'),
+		'title' => pfb_text_html('hooks.warning.title'),
+		'message' => pfb_text_html('hooks.edit.warning'),
 	];
 }
 
@@ -9803,7 +9812,7 @@ function pfb_lint_parse_regex_errors(array $errors): array {
 function pfb_lint_probe_run(array $command, string $content): array {
 	$stderr = tmpfile();
 	if ($stderr === FALSE) {
-		return ['exit' => -1, 'stderr' => '', 'failure' => 'unable to create diagnostics file'];
+		return ['exit' => -1, 'stderr' => '', 'failure' => pfb_text('lint.reason.file')];
 	}
 	$stderr_path = stream_get_meta_data($stderr)['uri'];
 	$descriptors = array(
@@ -9815,12 +9824,12 @@ function pfb_lint_probe_run(array $command, string $content): array {
 	$process = @proc_open($command, $descriptors, $pipes);
 	if (!is_resource($process)) {
 		fclose($stderr);
-		return ['exit' => -1, 'stderr' => '', 'failure' => 'launcher failed'];
+		return ['exit' => -1, 'stderr' => '', 'failure' => pfb_text('lint.reason.launcher')];
 	}
 	if (!isset($pipes[0]) || !is_resource($pipes[0])) {
 		proc_close($process);
 		fclose($stderr);
-		return ['exit' => -1, 'stderr' => '', 'failure' => 'stdin unavailable'];
+		return ['exit' => -1, 'stderr' => '', 'failure' => pfb_text('lint.reason.stdin')];
 	}
 	$write_ok = TRUE;
 	$offset = 0;
@@ -9843,7 +9852,7 @@ function pfb_lint_probe_run(array $command, string $content): array {
 	fclose($stderr);
 	$stderr_contents = str_replace("\0", '\\0', $stderr_contents);
 	if (!$write_ok) {
-		return ['exit' => $exit_code, 'stderr' => $stderr_contents, 'failure' => 'stdin write failed'];
+		return ['exit' => $exit_code, 'stderr' => $stderr_contents, 'failure' => pfb_text('lint.reason.write')];
 	}
 	return ['exit' => $exit_code, 'stderr' => $stderr_contents, 'failure' => ''];
 }
@@ -9861,7 +9870,7 @@ function pfb_lint_sh_diagnostics(string $content, string $sh = '/bin/sh', string
 		return [];
 	}
 	if ($sh === '' || !is_executable($sh) || $timeout_bin === '' || !is_executable($timeout_bin)) {
-		return [['line' => 1, 'message' => 'sh syntax checker unavailable', 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.unavailable', ['program' => 'sh']), 'severity' => 'warning']];
 	}
 	$command = array($timeout_bin, '-s', 'TERM', '-k', '1', '5', $sh, '-n', '/dev/stdin');
 	$result = pfb_lint_probe_run($command, $content);
@@ -9872,13 +9881,13 @@ function pfb_lint_sh_diagnostics(string $content, string $sh = '/bin/sh', string
 		if (!pfb_is_blank($result['stderr'])) {
 			return pfb_lint_parse_sh_stderr($result['stderr']);
 		}
-		return [['line' => 1, 'message' => 'sh syntax checker launch failed: ' . $result['failure'], 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.failed', ['program' => 'sh', 'reason' => $result['failure']]), 'severity' => 'warning']];
 	}
 	if ($result['exit'] === 0) {
 		return [];
 	}
 	if (pfb_is_blank($result['stderr'])) {
-		return [['line' => 1, 'message' => "sh syntax checker exited {$result['exit']} with no diagnostic", 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.exited', ['program' => 'sh', 'status' => (string) $result['exit']]), 'severity' => 'warning']];
 	}
 	return pfb_lint_parse_sh_stderr($result['stderr']);
 }
@@ -9894,7 +9903,7 @@ function pfb_lint_py_diagnostics(string $content, string $python, string $timeou
 		return [];
 	}
 	if ($python === '' || !is_executable($python) || $timeout_bin === '' || !is_executable($timeout_bin)) {
-		return [['line' => 1, 'message' => 'python syntax checker unavailable', 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.unavailable', ['program' => 'python']), 'severity' => 'warning']];
 	}
 	$probe = <<<'PYTHON'
 import sys
@@ -9914,7 +9923,7 @@ PYTHON;
 		if (!pfb_is_blank($result['stderr'])) {
 			return pfb_lint_parse_py_stderr($result['stderr']);
 		}
-		return [['line' => 1, 'message' => 'python syntax checker launch failed: ' . $result['failure'], 'severity' => 'warning']];
+		return [['line' => 1, 'message' => pfb_text('lint.failed', ['program' => 'python', 'reason' => $result['failure']]), 'severity' => 'warning']];
 	}
 	if ($result['exit'] === 0) {
 		return [];
@@ -9922,7 +9931,7 @@ PYTHON;
 	if ($result['exit'] === 1 && !pfb_is_blank($result['stderr'])) {
 		return pfb_lint_parse_py_stderr($result['stderr']);
 	}
-	return [['line' => 1, 'message' => "python syntax checker exited {$result['exit']} with no diagnostic", 'severity' => 'warning']];
+	return [['line' => 1, 'message' => pfb_text('lint.exited', ['program' => 'python', 'status' => (string) $result['exit']]), 'severity' => 'warning']];
 }
 
 /*
