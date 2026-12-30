@@ -37,19 +37,35 @@ PFSENSE_LANGUAGE = {"fr": "fr_FR"}
 _GEOIP = [page for page in PAGE_TABLE if re.search(r"/pfblockerng_[A-Z]", page.path)]
 PAGES = [page for page in PAGE_TABLE if page not in _GEOIP[1:]]
 
-# The index and the text of each control or heading that is wider than its box, and the page when it scrolls sideways.
-_TOO_WIDE = """() => {
-    const names = 'button, .btn, label, .control-label, .panel-title, .nav > li > a, th';
+# The index and the text of each control or heading that is cut off, and the page when it scrolls sideways. A text is
+# cut off when it is wider than its box, when it is a hint wider than its field, and when another button covers it.
+_CUT_OFF = """() => {
+    const names = 'button, .btn, label, .control-label, .panel-title, .nav > li > a, th, input[placeholder]';
     const boxes = [...document.querySelectorAll(names)];
-    const wide = boxes.map((box, index) => [index, box.innerText.trim()])
-        .filter(([index]) => boxes[index].clientWidth > 0 && boxes[index].scrollWidth > boxes[index].clientWidth + 1);
+    const pen = document.createElement('canvas').getContext('2d');
+    const hintIsWider = box => {
+        const style = getComputedStyle(box);
+        pen.font = style.font;
+        const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return pen.measureText(box.placeholder).width > room + 1;
+    };
+    const buttons = boxes.filter(box => box.matches('button, .btn')).map(box => [box, box.getBoundingClientRect()]);
+    const isCovered = box => {
+        const a = box.getBoundingClientRect();
+        return buttons.some(([other, b]) => other !== box && a.left < b.right - 1 && b.left < a.right - 1
+            && a.top < b.bottom - 1 && b.top < a.bottom - 1);
+    };
+    const isCut = box => box.scrollWidth > box.clientWidth + 1
+        || (box.matches('input') ? hintIsWider(box) : box.matches('button, .btn') && isCovered(box));
+    const cut = boxes.map((box, index) => [index, box.placeholder || box.innerText.trim()])
+        .filter(([index]) => boxes[index].clientWidth > 0 && isCut(boxes[index]));
     const root = document.documentElement;
-    return root.scrollWidth > root.clientWidth + 1 ? [...wide, [-1, 'the page']] : wide;
+    return root.scrollWidth > root.clientWidth + 1 ? [...cut, [-1, 'the page']] : cut;
 }"""
 
 
 def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tuple[str, dict[int, str]]]:
-    """The visible text of each page, and what is too wide on it."""
+    """The visible text of each page, and what is cut off on it."""
     seen = {}
     for entry in PAGES:
         page.goto(webui.url(entry.path.format(domain="example.com")), wait_until="load", timeout=30_000)
@@ -58,7 +74,7 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
         page.evaluate(
             "document.querySelectorAll('.collapse').forEach(box => box.classList.add('in'))"
         )  # folded sections
-        seen[entry.name] = (page.locator("body").inner_text(), dict(page.evaluate(_TOO_WIDE)))
+        seen[entry.name] = (page.locator("body").inner_text(), dict(page.evaluate(_CUT_OFF)))
         mask_page_identity(page)
         page.screenshot(path=str(shots / f"language-{language}-{entry.name}.png"), full_page=True)
     return seen
@@ -87,8 +103,8 @@ def test_every_page_shows_the_language_and_fits(
     """
     Given: pfSense is set to a language that has a file.
     When:  each page opens.
-    Then:  it shows a text of the file besides its tabs, and no label, button, tab or heading is cut off
-           that fits in English.
+    Then:  it shows a text of the file besides its tabs, and no label, button, tab, heading or hint is
+           cut off that fits in English.
     """
     texts = json.loads((TEXTS / f"{language}.json").read_text(encoding="utf-8"))
     own = {
@@ -100,9 +116,9 @@ def test_every_page_shows_the_language_and_fits(
     helpers.config_set(smoke_vm, "system/language", PFSENSE_LANGUAGE.get(language, language))
 
     faults = []
-    for name, (shown, wide) in _sweep(browser_page, webui, screenshot_dir, language).items():
+    for name, (shown, cut) in _sweep(browser_page, webui, screenshot_dir, language).items():
         flat = " ".join(shown.split())
         if in_english[name][0].strip() and not any(text in flat for text in own):
             faults.append(f"{name}: no text of {language}.json")
-        faults += [f"{name}: too wide: {text}" for index, text in wide.items() if index not in in_english[name][1]]
+        faults += [f"{name}: cut off: {text}" for index, text in cut.items() if index not in in_english[name][1]]
     assert faults == []
