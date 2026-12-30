@@ -25,16 +25,23 @@ func aclsOf(t *testing.T, d platform.Document) string {
 	return string(b)
 }
 
+// replaceConf writes conf in one step: a poll between os.WriteFile's truncation and its write would tell Core before the rows are there.
+func replaceConf(t *testing.T, conf, content string) {
+	t.Helper()
+	if err := os.WriteFile(conf+".new", []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(conf+".new", conf); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Scenario (#4448): the Outpost walks the Resolver's config, and the document carries its ACL as rows in Core's vocabulary: of
 // Unbound's actions only deny and refuse act, every other one and an implicit-allow netblock allow. When the config is rewritten,
 // the next walk puts the new rows in the document and Core is told.
 func TestTheDocumentCarriesTheResolversACLAndItsRewrites(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "unbound.conf")
-	write := func(content string) {
-		if err := os.WriteFile(conf, []byte("server:\n"+content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	write := func(content string) { replaceConf(t, conf, "server:\n"+content) }
 	write("\taccess-control: 192.0.2.0/24 allow\n\taccess-control: 0.0.0.0/0 refuse\n\taccess-control: 2001:db8::/32 deny\n" +
 		"\taccess-control: 198.51.100.0/24 allow_snoop\n\taccess-control: 10.0.0.0/8 refuse_non_local\n\taccess-control-view: 203.0.113.0/24 lan\n")
 	var told sync.Once
@@ -176,15 +183,7 @@ func TestADisabledResolverHasNoACL(t *testing.T) {
 // rewritten config has the facts read at once, not at their five-minute clock, so that Core is told and Unbound is moved.
 func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "unbound.conf")
-	write := func(s string) { // in one step: a poll between the truncation and the write would tell Core before the row is there
-		if err := os.WriteFile(conf+".new", []byte(s), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(conf+".new", conf); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("server:\n")
+	replaceConf(t, conf, "server:\n")
 	var enabled atomic.Bool
 	told := make(chan struct{}, 1)
 	src := newPlatformSource(func() ([]byte, error) {
@@ -193,7 +192,13 @@ func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
 			reply = strings.Replace(reply, `"enabled":true`, `"enabled":false`, 1)
 		}
 		return []byte(reply), nil
-	}, func() bool { told <- struct{}{}; return true }, t.Logf)
+	}, func() bool {
+		select {
+		case told <- struct{}{}:
+		default: // blocked here, run would never end
+		}
+		return true
+	}, t.Logf)
 	src.unboundConf, src.aclEvery = conf, 5*time.Millisecond
 	runPlatform(t, src)
 	if d, err := askPlatform(t, src); err != nil || d.DNS.Resolver.Enabled {
@@ -201,7 +206,7 @@ func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
 	}
 
 	enabled.Store(true)
-	write("server:\n\taccess-control: 192.0.2.0/24 allow\n")
+	replaceConf(t, conf, "server:\n\taccess-control: 192.0.2.0/24 allow\n")
 	select {
 	case <-told:
 	case <-time.After(watchdogWait):
