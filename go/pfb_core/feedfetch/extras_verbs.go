@@ -144,7 +144,7 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 				cmp.Or(extras[i].File, extras[i].Download), r.Stage, r.Reason, r.Detected))
 		}
 	}
-	if slices.ContainsFunc(res.Rows, func(r ExtrasRow) bool { return r.Reason == errPassTimeout.Error() }) {
+	if context.Cause(pass) == errPassTimeout && slices.ContainsFunc(res.Rows, func(r ExtrasRow) bool { return r.Stage == "aborted" }) {
 		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %gs and was stopped\n", v.Name, v.Settings.PassTimeout.Seconds()))
 	}
 	log("Download Process Ended\n\n")
