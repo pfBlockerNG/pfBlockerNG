@@ -532,6 +532,9 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame([], $scope['input_errors'] ?? []);
 		$this->assertSame('MyET', config_get_path('installedpackages/pfblockerngreputation/config/0/et_header'));
 		$this->assertStringContainsString('cannot contain spaces', implode('', $this->settingsSave($page, $start, $vars, ['et_header' => 'My ET'] + $post)['input_errors']));
+
+		$this->assertSame([], $this->settingsSave($page, $start, $vars, ['et_header' => ['MyET']] + $post)['input_errors'] ?? [], 'a name that is no text is no name');
+		$this->assertSame('', config_get_path('installedpackages/pfblockerngreputation/config/0/et_header'));
 	}
 
 	/** @return array<string, array{string, array<string, mixed>}> the page, and fields of its form that the browser did not send, with what the form shows for them */
@@ -559,6 +562,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 		$this->assertCount(1, $scope['input_errors'], 'before-state: the save was refused');
 		$this->assertSame($left_out, array_intersect_key($scope['pconfig'], $left_out));
+		$this->assertSame([], preg_grep('/Undefined array key "(autoports|autoaddr|autonot|enable_|countries)/', $this->warnings), 'a box that is not ticked and an empty list are read without a warning');
 	}
 
 	/** The form posts to its own address, which carries the last good save's message. */

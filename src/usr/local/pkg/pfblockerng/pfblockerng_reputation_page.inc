@@ -154,11 +154,11 @@ if ($_POST) {
 
 		if (!$input_errors) {
 
-			$pfb['repconfig']['enable_rep']		= pfb_filter($_POST['enable_rep'], PFB_FILTER_ON_OFF, 'Rep');
+			$pfb['repconfig']['enable_rep']		= pfb_filter($_POST['enable_rep'] ?? '', PFB_FILTER_ON_OFF, 'Rep');
 			$pfb['repconfig']['p24_max_var']	= $_POST['p24_max_var']				?: '';
-			$pfb['repconfig']['enable_pdup']	= pfb_filter($_POST['enable_pdup'], PFB_FILTER_ON_OFF, 'Rep');
+			$pfb['repconfig']['enable_pdup']	= pfb_filter($_POST['enable_pdup'] ?? '', PFB_FILTER_ON_OFF, 'Rep');
 			$pfb['repconfig']['p24_pmax_var']	= $_POST['p24_pmax_var']			?: '';
-			$pfb['repconfig']['enable_dedup']	= pfb_filter($_POST['enable_dedup'], PFB_FILTER_ON_OFF, 'Rep');
+			$pfb['repconfig']['enable_dedup']	= pfb_filter($_POST['enable_dedup'] ?? '', PFB_FILTER_ON_OFF, 'Rep');
 			$pfb['repconfig']['p24_dmax_var']	= $_POST['p24_dmax_var']			?: '';
 			$pfb['repconfig']['ccwhite']		= $_POST['ccwhite']				?: '';
 			$pfb['repconfig']['ccblack']		= $_POST['ccblack']				?: '';
