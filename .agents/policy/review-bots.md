@@ -155,7 +155,6 @@ and no later finished review of that SHA:
 - Comment on the log, issue [#6603](https://github.com/pfBlockerNG/pfBlockerNG/issues/6603):
   one line, ``- `SHA`  title  (#PR) — reason``, where the reason names who reviewed instead and
   at which commit. Write bot names without the at sign. The review story stays on the PR.
-  The former file `coderabbit-misses.md` takes no new entry (owner, 2026-12-30).
 - Later sessions review that list CodeRabbit-style (correctness, hostile
   inputs, test honesty), newest first.
 - Do not start the older 481-commit tail unless a current cluster

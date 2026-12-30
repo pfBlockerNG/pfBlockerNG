@@ -75,20 +75,20 @@ jobs:
         # that stops firing, a rule wired out of run_checks) reads exactly like a
         # clean tree, and today its failure mode surfaces only at commit time
         # (#2829). Break the tree on purpose, twice: an over-budget file must be
-        # reported as a guideline with exit 0 (#4310), and a malformed ledger entry
-        # must still fail. Every fixture is undone on the way out — including the
-        # failure paths, and restoring the ledger's exact bytes rather than its
+        # reported as a guideline with exit 0 (#4310), and a routed file
+        # without its header must still fail. Every fixture is undone on the way out — including the
+        # failure paths, and restoring the routed file's exact bytes rather than its
         # committed ones — so the block is also a safe local probe.
         run: |
           set -eu
           canary='.agents/policy/zz-budget-canary.md'
-          ledger='.agents/policy/coderabbit-misses.md'
-          ledger_before="$(mktemp)"
-          cp -- "$ledger" "$ledger_before"
+          routed='.agents/policy/waits.md'
+          routed_before="$(mktemp)"
+          cp -- "$routed" "$routed_before"
           trap 'git rm -q --cached -- "$canary" 2>/dev/null || true
                 rm -f -- "$canary" canary.log
-                cp -- "$ledger_before" "$ledger" && rm -f -- "$ledger_before" \
-                  || echo "WARNING: $ledger not restored; its original bytes are at $ledger_before"' EXIT
+                cp -- "$routed_before" "$routed" && rm -f -- "$routed_before" \
+                  || echo "WARNING: $routed not restored; its original bytes are at $routed_before"' EXIT
 
           expect_report() {  # expect_report <0|1: the exit status> <expected line substring>
             status=0
@@ -113,16 +113,10 @@ jobs:
           git rm -q --cached -- "$canary"
           rm -f -- "$canary"
 
-          # 2. A missed-review ledger entry that is not in the documented shape: still an error.
-          printf '%s\n' '- a canary entry with no SHA' >> "$ledger"
-          expect_report 1 "entry does not match \`SHA\`  title  (#PR)"
-          cp -- "$ledger_before" "$ledger"
-
-          # 3. A ledger entry back in narrative shape (#2829): 39 bytes of entry plus a 1,900-byte story, a guideline.
-          printf -- "- \`deadbeef\`  a canary entry  (#1) — %s\n" "$(head -c 1900 /dev/zero | tr '\0' y)" >> "$ledger"
-          expect_report 0 "guideline: $ledger:"
-          grep -qF 'entry is 1939 bytes > cap 200' canary.log || { echo 'CANARY: no entry cap'; cat canary.log; exit 1; }
-          cp -- "$ledger_before" "$ledger"
+          # 2. A routed file without its Scope: + Load-when: header: still an error.
+          printf '%s\n' '# Waits' > "$routed"
+          expect_report 1 "$routed: routed file lacks a Scope:"
+          cp -- "$routed_before" "$routed"
 
           rm -f canary.log
           python3 scripts/check_context_budget.py --all
