@@ -82,7 +82,7 @@
 #   2. Ensure /root/FreeBSD-ports is current on the ports ref (default pfblockerng/use-github).
 #      Not for --channel nightly, which builds from the source's packaging/ definition (#4322).
 #   3. Pull /root/images/{pfsense,civm} directly via oras into this workload's filesystem.
-#   4. Host prep: ip_unprivileged_port_start sysctl + pkill stale qemu.
+#   4. Host prep: ip_unprivileged_port_start sysctl + kill the VMs a dead run of this checkout left.
 #   5. Build .pkg via build-leg.sh → SMOKE_PKG. For --marker repo also the annotated nightly
 #      .pkg → SMOKE_NIGHTLY_PKG (what smoke-single.yml builds for CI).
 #   5a. Build the previous-devel .pkg via build-prev-pkg.sh → SMOKE_PREV_PKG (issue
@@ -206,7 +206,7 @@ printf 'smoke-on-box: running at ref %s\n' "$_REF" >&2
 # One preflight for every tool the leg shells out to, before anything expensive. Reported
 # as a single list: a box missing three tools should say so once, not fail three runs.
 _missing=''
-for _tool in git jq curl uv oras python3 ssh qemu-system-x86_64 qemu-img dig iptables zstd tar unzip pkill; do
+for _tool in git jq curl uv oras python3 ssh qemu-system-x86_64 qemu-img dig iptables zstd tar unzip pgrep; do
 	command -v "$_tool" >/dev/null 2>&1 || _missing="${_missing} ${_tool}"
 done
 if [ -n "$_missing" ]; then
@@ -230,8 +230,7 @@ printf 'smoke-on-box: config abi=%s channel=%s marker=%s filter=%s shard=%s/%s t
 # let the mock DNS fail to bind halfway through a run.
 # Seam: the spec pins this at a fixture file so the gate fires deterministically. Without
 # it the examples depend on the AMBIENT floor, and on a host that already has it lowered
-# the run would sail past the gate and reach the real host prep, whose
-# `pkill -9 -f qemu-system-x86_64` would kill a concurrent leg's VMs on a shared box.
+# the run would sail past the gate and reach the real host prep.
 _floor_file="${PFB_ONBOX_PORT_FLOOR_FILE:-/proc/sys/net/ipv4/ip_unprivileged_port_start}"
 _floor="$(cat "$_floor_file" 2>/dev/null || echo 1024)"
 if [ "$_floor" -gt 53 ]; then
@@ -463,9 +462,13 @@ fi
 export SMOKE_STUB_DNS_ADDR="${SMOKE_STUB_DNS_ADDR:-127.0.0.1}"
 export SMOKE_STUB_DNS_PORT="${SMOKE_STUB_DNS_PORT:-53}"
 
-# Kill any stale qemu from a previous run on this box (lease guarantees we are
-# the only writer; pkill -9 never touches another box's VMs).
-pkill -9 -f qemu-system-x86_64 2>/dev/null || true
+# Kill the VMs that a dead run of this checkout left behind, as they hold the ports, and no other: hosts are shared (issue #6598).
+# A VM of ours has the overlay disk of tests/smoke/boot_vm.sh and runs in this checkout, which has one run at a time.
+for _pid in $(pgrep -f '^[^ ]*qemu-system-x86_64 .*-overlay[.]qcow2' || true); do
+    if [ "$(readlink "/proc/${_pid}/cwd" 2>/dev/null || true)" = "$(pwd -P)" ]; then
+        kill -9 "$_pid" 2>/dev/null || true
+    fi
+done
 
 # ── Step 5: build .pkg ─────────────────────────────────────────────────────── #
 # Nightly needs a YYYYMMDDHHMMSS.<7-sha> identity. build-leg.sh derives it from --local-src

@@ -84,7 +84,7 @@ exit 0
 STUBEOF
     chmod +x "${WORK}/bin/uv"
 
-    for _absent in qemu-system-x86_64 qemu-img iptables dig ssh pkill curl zstd tar unzip; do
+    for _absent in qemu-system-x86_64 qemu-img iptables dig ssh curl zstd tar unzip; do
         printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/${_absent}"
         chmod +x "${WORK}/bin/${_absent}"
     done
