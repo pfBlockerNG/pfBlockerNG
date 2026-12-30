@@ -68,7 +68,7 @@ func Lite(locale string) bool { return lites[locale] != "" }
 //go:embed countries.json
 var countriesJSON []byte
 
-// known is every country Geonames.org lists, in its order.
+// known is every country Geonames.org lists, in its order, but for the former AN and CS. CC BY 4.0: core/share/LICENSES.md credits it.
 var known = func() (list []knownCountry) {
 	var rows [][4]string
 	if err := json.Unmarshal(countriesJSON, &rows); err != nil {

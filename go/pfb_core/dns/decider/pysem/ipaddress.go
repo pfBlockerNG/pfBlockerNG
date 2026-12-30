@@ -1,5 +1,10 @@
 // The ipaddress module's parsing of an address text (Python 3.11 Lib/ipaddress.py), error text included, and the
 // classification and text of a parsed address (is_private, is_loopback, is_unspecified, ipv4_mapped, compressed).
+//
+// Copyright 2007 Google Inc. Licensed to PSF under a Contributor Agreement.
+// Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved
+// Under the PSF License Version 2: core/share/LICENSE-Python.txt. Changes: translated to Go and reduced to the parts named
+// above; an address is its bytes, not an object, and net/netip matches the networks and writes the text.
 package pysem
 
 import (

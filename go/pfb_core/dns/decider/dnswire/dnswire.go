@@ -7,6 +7,11 @@
 //
 // The Python module leans on shlex, ipaddress, int(), repr() and str.split(); shlexSplit is the shlex part, the rest is
 // in package pysem.
+//
+// shlexSplit and readToken are from Python 3.11's Lib/shlex.py.
+// Copyright (c) 2001-2023 Python Software Foundation; All Rights Reserved
+// Under the PSF License Version 2: core/share/LICENSE-Python.txt. Changes: translated to Go and reduced to split() of a text in
+// POSIX mode without comments.
 package dnswire
 
 import (
