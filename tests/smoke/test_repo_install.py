@@ -637,6 +637,21 @@ def _pkg_retry(vm: SmokeVM, *remote: str, timeout: float) -> subprocess.Complete
     return _pkg_retry_until(vm, *remote, deadline=time.monotonic() + timeout, timeout=timeout)
 
 
+# Sorted after every conf pfSense or a test writes, so its `enabled: no` is the one that counts.
+NETGATE_OFF_CONF = "/usr/local/etc/pkg/repos/zz_netgate_off.conf"
+
+
+def netgate_repos_refused(output: str) -> bool:
+    """Whether a failed ``pkg update`` failed only on Netgate's repositories, refused with ``Bad Request``.
+
+    Netgate's servers do so for a guest whose device ID they do not accept (issue #4491), as the 26.10 image's.
+    """
+    failed = set(re.findall(r"^Unable to update repository (\S+)$", output, re.M))
+    errors = re.findall(r"^pkg: https?://\S+: (.+)$", output, re.M)
+    netgate = {NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"}
+    return bool(failed) and failed <= netgate and set(errors) == {"Bad Request"}
+
+
 def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     """``pkg update -f`` so the freshly-written catalog is re-read.
 
@@ -645,10 +660,28 @@ def pkg_update(vm: SmokeVM, *, timeout: float = 240.0) -> None:
     AND the real Netgate ``pfSense`` / ``pfSense-core`` repos — and exits ``rc=0``.
     A clean update of our repo is itself evidence pfSense accepts the unsigned
     third-party repo.
+
+    On a guest Netgate refuses (``netgate_repos_refused``), Netgate's repos are switched off and the update runs
+    again: the image carries the package's dependencies, so our repos alone serve every case but the two that need
+    Netgate's servers and skip where ``NETGATE_OFF_CONF`` is. They stay off for the session, as the refusal is for
+    the guest and not for one test.
     """
     remote = ("env", "ASSUME_ALWAYS_YES=yes", "pkg", "update", "-f")
     result = _pkg_retry(vm, *remote, timeout=timeout)
-    if result.returncode != 0:
+    # A Plus guest has a licensed device ID, so a refusal there stays an error.
+    if (
+        result.returncode != 0
+        and netgate_repos_refused(result.stdout + result.stderr)
+        and own_variant().variant != "Plus"
+    ):
+        off = "".join(f"{name}: {{ enabled: no }}\n" for name in (NETGATE_REPO_NAME, f"{NETGATE_REPO_NAME}-core"))
+        _ssh_check(vm, f"printf '%s' '{off}' > {NETGATE_OFF_CONF}")
+        result = _pkg_retry(vm, *remote, timeout=timeout)
+    # Only a guest with Netgate's repos off and none of ours yet has none: there is nothing to refresh.
+    none_left = (
+        "No repositories are enabled." in result.stdout and vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0
+    )
+    if result.returncode != 0 and not none_left:
         raise RuntimeError(
             f"guest cmd {remote!r} failed: rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         )
