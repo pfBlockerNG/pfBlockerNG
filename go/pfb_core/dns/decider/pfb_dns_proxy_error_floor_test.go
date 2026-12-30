@@ -13,17 +13,6 @@ import (
 // rotates. Each such line is logged at most once per SILENCE_LOG_INTERVAL: repeating the query inside the interval adds
 // nothing, and the next one after it is logged again. The client's answer is the same either way.
 
-// countLines is how many logged lines carry `marker`.
-func countLines(lines []string, marker string) int {
-	n := 0
-	for _, line := range lines {
-		if strings.Contains(line, marker) {
-			n++
-		}
-	}
-	return n
-}
-
 func TestAReplyThatDoesNotParseIsLoggedOncePerIntervalHoweverOftenItIsAsked(t *testing.T) {
 	f := newTestFrontend(t)
 	out := captureLog(t)

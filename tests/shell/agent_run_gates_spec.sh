@@ -1013,7 +1013,7 @@ CHECK
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
   reentry_gate='uv run --locked python scripts/check_reentry_bounds.py --self-test && uv run --locked python scripts/check_reentry_bounds.py'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -exec "'"'"'$PWD/../scripts/agent/private-net.sh'"'"'" -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh'
+  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && sh ../scripts/staticcheck.sh && GORACE=atexit_sleep_ms=0 go test -exec "'"'"'$PWD/../scripts/agent/private-net.sh'"'"'" -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh'
 
   It 'plans ShellSpec for a committed deletion of a config only ShellSpec reads'
     seed .agents/model-tiers.conf
@@ -1168,7 +1168,7 @@ Describe 'run-gates.sh Go gate selection'
   Include scripts/agent/run-gates.sh
 
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -exec "'"'"'$PWD/../scripts/agent/private-net.sh'"'"'" -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh'
+  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && sh ../scripts/staticcheck.sh && GORACE=atexit_sleep_ms=0 go test -exec "'"'"'$PWD/../scripts/agent/private-net.sh'"'"'" -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
 
@@ -1256,7 +1256,7 @@ Describe 'run-gates.sh Go gate toolchain resolution'
     workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gogate.XXXXXX")
     worktree=$workdir
     mkdir -p "$workdir/go/pfb_dns_gateway" "$workdir/scripts" "$workdir/reports" "$workdir/path_bin" "$workdir/fallback_bin" "$workdir/bare_bin"
-    cp scripts/govulncheck-scan.sh "$workdir/scripts/"
+    cp scripts/govulncheck-scan.sh scripts/staticcheck.sh "$workdir/scripts/"
     skip_report_dir=$workdir/reports
     gate_timeout=60 allow_missing=0 overall=0
     calls=$workdir/calls
@@ -1315,6 +1315,7 @@ Describe 'run-gates.sh Go gate toolchain resolution'
     The output should include 'overall=0'
     The contents of file "$calls" should equal 'gofmt[fallback] -l .
 go[fallback] vet ./...|||
+go[fallback] run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...|||
 go[fallback] test -exec '"'$workdir/go/../scripts/agent/private-net.sh'"' -race -count=1 -timeout 20m ./...|||
 go[fallback] build -o /dev/null ./...|0|freebsd|amd64
 go[fallback] build -o /dev/null ./...|0|freebsd|arm64
@@ -1389,6 +1390,17 @@ govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|arm64'
     Assert [ ! -e "$calls" ]
   End
 
+  It 'fails when staticcheck reports something, before the tests run'
+    stub_toolchain "$go_fallback" fallback '' run
+    When call run_go_gate "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE FAIL: $go_gate"
+    The output should include 'overall=1'
+    The contents of file "$calls" should equal 'gofmt[fallback] -l .
+go[fallback] vet ./...|||
+go[fallback] run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...|||'
+  End
+
   It 'fails when go test fails, before the FreeBSD builds run'
     stub_toolchain "$go_fallback" fallback '' test
     When call run_go_gate "$bare_path"
@@ -1397,6 +1409,7 @@ govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|arm64'
     The output should include 'overall=1'
     The contents of file "$calls" should equal 'gofmt[fallback] -l .
 go[fallback] vet ./...|||
+go[fallback] run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...|||
 go[fallback] test -exec '"'$workdir/go/../scripts/agent/private-net.sh'"' -race -count=1 -timeout 20m ./...|||'
   End
   # issue #4303: Go's tests write through rename-atomic, synced files; the gate gives them the tmpfs /dev/shm as TMPDIR when it

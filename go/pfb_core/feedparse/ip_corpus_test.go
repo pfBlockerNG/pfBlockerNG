@@ -15,13 +15,12 @@ import (
 // The IP feed line corpus (testdata/ip.json, schema in testdata/README.md): the old path's results, replayed against Core.
 
 type ipExpect struct {
-	Entries     []string
-	Line        string
-	Suppressed  bool
-	ParseFail   int
-	Detailed    bool
-	Messages    []string
-	hasMessages bool
+	Entries    []string
+	Line       string
+	Suppressed bool
+	ParseFail  int
+	Detailed   bool
+	Messages   []string
 }
 
 type ipRow struct {

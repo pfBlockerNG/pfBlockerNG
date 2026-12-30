@@ -42,14 +42,6 @@ func loadStandaloneRows(t *testing.T) standaloneRows {
 // fixedClock is the stamp of the oracle's rows.
 func fixedClock() time.Time { return time.Date(2026, 10, 18, 12, 0, 0, 0, time.Local) }
 
-// withGeoIP points the GeoIP database of a module booted without Open (which takes its own) at path.
-func withGeoIP(t *testing.T, path string) {
-	t.Helper()
-	previous := maxmindDBPath
-	maxmindDBPath = path
-	t.Cleanup(func() { maxmindDBPath = previous })
-}
-
 // replyLogRows is a module-less decider whose reply log hands its rows to the test, in the oracle's time, with the GeoIP
 // database maxmindDB ("" = none).
 func replyLogRows(t *testing.T, maxmindDB string) (*Frontend, *[]string) {

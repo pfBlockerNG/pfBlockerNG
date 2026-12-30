@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
 )
 
 // redirectServices is an HTTPS and an HTTP web service that hooks trust. Each answers /to?<status>&<address> with that redirect,
@@ -53,7 +54,7 @@ func ask(t *testing.T, method, url, more string) (string, error) {
 		payload = `, "secret"`
 	}
 	call := fmt.Sprintf(`http.%s(%q%s, {"X-Token": "t1"}, 30%s)["body"]`, method, url, payload, more)
-	v, err := starlark.Eval(new(starlark.Thread), "hook.star", call, hookBuiltins())
+	v, err := starlark.EvalOptions(new(syntax.FileOptions), new(starlark.Thread), "hook.star", call, hookBuiltins())
 	if err != nil {
 		return "", err
 	}
@@ -117,7 +118,7 @@ func TestAHookIsNotToldToFollowARedirectFromHTTPSToHTTP(t *testing.T) {
 func TestAHooksOwnRefererIsKept(t *testing.T) {
 	secure, _, _, _ := redirectServices(t)
 	call := fmt.Sprintf(`http.get("%[1]s/to?302&%[1]s/end", headers = {"Referer": "https://portal.test/"}, follow_redirects = True)["body"]`, secure)
-	v, err := starlark.Eval(new(starlark.Thread), "hook.star", call, hookBuiltins())
+	v, err := starlark.EvalOptions(new(syntax.FileOptions), new(starlark.Thread), "hook.star", call, hookBuiltins())
 	if err != nil || !strings.Contains(v.String(), "referer=https://portal.test/") {
 		t.Errorf("body %v, error %v, want the hook's Referer", v, err)
 	}
@@ -173,7 +174,7 @@ func TestAHooksHostHeaderIsTheRequestsHost(t *testing.T) {
 		fmt.Sprintf(`http.get("%s/?to=/end", {"Host": "hooks.lan"}, follow_redirects = True)`, first.URL):               "hooks.lan",
 		fmt.Sprintf(`http.get("%s/?to=%s/end", {"Host": "hooks.lan"}, follow_redirects = True)`, first.URL, second.URL): address(second),
 	} {
-		v, err := starlark.Eval(new(starlark.Thread), "hook.star", call+`["body"]`, hookBuiltins())
+		v, err := starlark.EvalOptions(new(syntax.FileOptions), new(starlark.Thread), "hook.star", call+`["body"]`, hookBuiltins())
 		if got, _ := starlark.AsString(v); err != nil || got != want {
 			t.Errorf("%s: host %q, error %v, want %q", call, got, err, want)
 		}
@@ -186,7 +187,7 @@ func TestAHooksHostHeaderThatIsNoHostFails(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	t.Cleanup(s.Close)
 	for _, host := range []string{"http://hooks.lan", "hooks.lan/", "hooks.lan "} {
-		_, err := starlark.Eval(new(starlark.Thread), "hook.star", fmt.Sprintf(`http.get(%q, {"Host": %q})`, s.URL, host), hookBuiltins())
+		_, err := starlark.EvalOptions(new(syntax.FileOptions), new(starlark.Thread), "hook.star", fmt.Sprintf(`http.get(%q, {"Host": %q})`, s.URL, host), hookBuiltins())
 		if err == nil || !strings.Contains(err.Error(), "the Host header must be a host name") || asked.Swap(0) != 0 {
 			t.Errorf("Host %q: error %v, want it refused before a request", host, err)
 		}

@@ -351,14 +351,6 @@ func rcodeNames() map[int]string {
 	}
 }
 
-// whileNotRetired runs f unless deinit has begun, so that nothing is written once the module is closing. It holds no lock:
-// f writes a file that may block (a FIFO nobody reads), and deinit must not wait behind it.
-func (m *pfbUnbound) whileNotRetired(f func()) {
-	if !m.retired.Load() {
-		f()
-	}
-}
-
 // deinit is deinit(): the reload, control and query watchers stop (each waited for at most watcherStopWait: Python's
 // join(timeout=5)), the database worker drains and the connections close, the log writer writes what is queued and the
 // GeoIP reader closes. The watchers come first, ahead of Python's close of the reader: a watcher mid-build must not meet a

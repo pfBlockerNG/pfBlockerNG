@@ -141,10 +141,6 @@ func TestAPolicysOwnRulesComeBeforeItsFeeds(t *testing.T) {
 // The layers count against the box's RAM with Baseline, and a build refused for it, or for a layer that does not build, leaves the file.
 func TestALayerThatCannotBeBuiltLeavesTheFile(t *testing.T) {
 	path := writtenSnapshot(t)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	dns, policy := coretest.Settings()
 	many := make([]string, 20_000)
 	for i := range many {
@@ -159,7 +155,8 @@ func TestALayerThatCannotBeBuiltLeavesTheFile(t *testing.T) {
 	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{one}}); err != nil {
 		t.Fatalf("before-state: one layer does not fit: %v", err)
 	}
-	if before, err = os.ReadFile(path); err != nil {
+	before, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{one, layerOf("p.two", many, nil), layerOf("p.three", many, nil)}}); err == nil || !strings.Contains(err.Error(), "RAM") {

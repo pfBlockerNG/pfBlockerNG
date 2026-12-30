@@ -81,7 +81,8 @@ func TestAnUpdateStartsOnTheSettingsTheBackendHoldsThen(t *testing.T) {
 		t.Fatalf("the store holds %v after %d reads, want what the first read gave", ingest["proxyUser"], b.reads)
 	}
 
-	ctx := context.WithValue(t.Context(), struct{}{}, "marker")
+	type key struct{}
+	ctx := context.WithValue(t.Context(), key{}, "marker")
 	req := update.Request{Trigger: "manual", Scope: "ip", Force: "parse"}
 	res, err := run(ctx, req, nil)
 

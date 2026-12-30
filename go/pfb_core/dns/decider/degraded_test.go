@@ -26,8 +26,6 @@ func requireDegraded(t *testing.T, f *Frontend, when string, want ...string) []D
 	return got
 }
 
-func manifestPath(dir string) string { return filepath.Join(dir, "pfb_py_sources.json") }
-
 // A statistics database that cannot be opened turns the counters off, not DNS: the status says so.
 func TestAStatisticsDatabaseThatCannotBeOpenedReportsTheStatisticsAsLost(t *testing.T) {
 	f := newFrontend(statsOutageModule(t))

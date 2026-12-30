@@ -266,7 +266,6 @@ func inetPton6(s string) (out [16]byte, ok bool) {
 				copy(tmp[tp:], v4[:])
 				tp += 4
 				xdigits = 0
-				i = len(s)
 				break
 			}
 		}

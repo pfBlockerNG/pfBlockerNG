@@ -5,21 +5,9 @@ package decider
 
 import (
 	"os"
-	"syscall"
 	"testing"
 	"time"
 )
-
-// releaseFifo opens fifo for reading without blocking, so that a writer stuck in its open goes on; it is closed when the
-// test ends.
-func releaseFifo(t *testing.T, fifo string) {
-	t.Helper()
-	fd, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { syscall.Close(fd) })
-}
 
 // chModule is a module serving with python_enable on, whose control timers a test fires.
 func chModule(t *testing.T) *pfbUnbound {

@@ -97,7 +97,12 @@ func newGate(t *testing.T, run RunFunc, done func(Request, Result, error)) *Gate
 func settle(t *testing.T, g *Gate) {
 	t.Helper()
 	free := make(chan struct{})
-	go func() { g.admit.Lock(); g.admit.Unlock(); close(free) }()
+	go func() {
+		g.admit.Lock()
+		//lint:ignore SA2001 the lock is free once the Update has finished
+		g.admit.Unlock()
+		close(free)
+	}()
 	recv(t, free, "the Update never released the gate")
 }
 

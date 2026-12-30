@@ -237,7 +237,7 @@ func dnsblIsAbpRuleLine(line string) bool {
 						return true
 					}
 				}
-			} else if !strings.ContainsFunc(line[:first], func(c rune) bool { return strings.IndexRune(DNSBL_ABP_COSMETIC_PREFIX_CHARS, c) < 0 }) {
+			} else if !strings.ContainsFunc(line[:first], func(c rune) bool { return !strings.ContainsRune(DNSBL_ABP_COSMETIC_PREFIX_CHARS, c) }) {
 				return true
 			}
 		}

@@ -97,18 +97,6 @@ func exited(pid int) bool {
 	return err == nil && bytes.HasPrefix(stat[bytes.LastIndexByte(stat, ')')+2:], []byte("Z"))
 }
 
-// gone waits for pid to exit, within the watchdog.
-func gone(pid int) bool {
-	for deadline := time.Now().Add(stuck); ; time.Sleep(20 * time.Millisecond) {
-		if exited(pid) {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-	}
-}
-
 // awaitFile returns once path exists.
 func awaitFile(t *testing.T, path string) {
 	t.Helper()
