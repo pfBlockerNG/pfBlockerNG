@@ -41,7 +41,7 @@ final class CatalogFeedToGroupTest extends TestCase
 				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid', 'update_frequency' => 'P1D'],
 					['id' => self::SAME, 'header' => 'Same', 'url' => 'https://same.example/']]]),
 				$feed(self::DEAD, 'Dead', ['categories' => $ids, 'status' => 'discontinued'])]],
-				'OK9' => ['description' => $text('d'), 'action' => 'permit', 'cron' => 'Weekly', 'feeds' => [$feed(self::SERVERS, 'Servers', ['categories' => ['cat.ip.later']])]]],
+				'OK9' => ['description' => $text('d'), 'action' => 'permit', 'cron' => 'Weekly', 'feeds' => [$feed(self::SERVERS, 'Servers', ['categories' => ['cat.ip.later', 'cat.ip.attackers']])]]],
 			'ipv6' => [], 'dnsbl' => ['D' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'Weekly', 'feeds' => [$feed(self::DOMAINS, 'Domains', ['categories' => ['cat.dnsbl.ads']])]],
 				'P' => ['description' => $text('d'), 'action' => 'permit', 'cron' => 'Weekly', 'feeds' => [$feed(self::ALLOWED, 'Allowed', ['categories' => ['cat.dnsbl.ads']])]]]],
 			['en' => ['d' => 'D', 'cat.dnsbl.ads.l' => 'Ads', 'cat.dnsbl.ads.d' => 'They sell.'] + array_merge(...array_map(static fn(string $id): array => ["{$id}.l" => "Label of {$id}", "{$id}.d" => "About {$id}"], $ids))],
@@ -67,6 +67,7 @@ final class CatalogFeedToGroupTest extends TestCase
 			'no category in the link'  => ['ipv4', self::CUT, '', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Deny_Inbound']],
 			'one of another feed'      => ['ipv4', self::BOTH, 'cat.dnsbl.ads', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Deny_Inbound']],
 			'one of a later release'   => ['ipv4', self::BOTH, 'cat.ip.later', ['aliasname' => 'Later', 'description' => 'About cat.ip.later', 'action' => 'Disabled']],
+			'a list to allow'          => ['ipv4', self::SERVERS, 'cat.ip.attackers', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Disabled']],
 			'DNSBL'                    => ['dnsbl', self::DOMAINS, 'cat.dnsbl.ads', ['aliasname' => 'Ads', 'description' => 'They sell.', 'action' => 'unbound']],
 		];
 	}
@@ -100,7 +101,8 @@ final class CatalogFeedToGroupTest extends TestCase
 	{
 		return ['a rule that allows' => ['Permit_Inbound', self::BOTH, FALSE], 'an alias to allow' => ['Alias_Permit', self::BOTH, FALSE], 'out of all blocklists' => ['Exempt', self::BOTH, FALSE],
 			'a rule that blocks' => ['Deny_Both', self::BOTH, TRUE], 'only logged' => ['Match_Both', self::BOTH, TRUE], 'off' => ['Disabled', self::BOTH, TRUE],
-			'a list to allow, in rules that block' => ['Deny_Inbound', self::SERVERS, FALSE], 'in an alias to block' => ['Alias_Deny', self::SERVERS, FALSE], 'in rules that allow' => ['Permit_Outbound', self::SERVERS, TRUE]];
+			'a list to allow, in rules that block' => ['Deny_Inbound', self::SERVERS, FALSE], 'in an alias to block' => ['Alias_Deny', self::SERVERS, FALSE], 'in rules that allow' => ['Permit_Outbound', self::SERVERS, TRUE],
+			'an alias in rules of the user' => ['Alias_Native', self::BOTH, FALSE], 'a list to allow, in such an alias' => ['Alias_Native', self::SERVERS, FALSE]];
 	}
 
 	/** Otherwise a blocklist opens the firewall to what it lists, or a list to allow is blocked. */

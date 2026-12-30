@@ -731,7 +731,7 @@ registered path set). Each annotation committed in relevant source file.
 | `pfblockerngsync/config/0/row/*` | Dynamic XMLRPC row blob, not in registry |
 | `pfblockerngglobal/widget-*` | Dashboard widget keys, not in registry |
 | `pfblockerngblacklist/*` | Entire section is foreign (not in registry) |
-| `pfblockerngglobal/feed_*` + `feed_alt_*` | Names from the Feeds page of earlier versions; no page reads or writes them, but XMLRPC sync and the diagnostics report still copy them |
+| `pfblockerngglobal/feed_*` + `feed_alt_*` | Names from the Feeds page of earlier versions; no page uses them, but XMLRPC sync and the diagnostics report still copy them |
 | `pfblockerngglobal` (section-level) | Dynamic feed-key section |
 | `pfblockerng_wizard/*` | Wizard temp section, entirely foreign |
 | `installedpackages` (bulk blob) | Bulk wizard init write, foreign structure |

@@ -605,8 +605,8 @@ Feeds is a catalogue, split into **IPv4 / IPv6 / DNSBL** sub-tabs.
 - **Add … to** at the top chooses the group: one of yours, or a new one named
   for the feed's category
 - Check **State** and **Action**, then save. Nothing is stored before that. A
-  feed that needs an account starts as Off, and a new group for a list of
-  addresses to allow starts as Disabled
+  feed starts as Off while this firewall lacks the account that it needs, and
+  a new group for a list of addresses to allow starts as Disabled
 - Labels next to a feed's name say that it is an alternative, experimental, or
   needs an account
 
@@ -614,7 +614,7 @@ Feeds is a catalogue, split into **IPv4 / IPv6 / DNSBL** sub-tabs.
 - [ ] Choose its group, check the action, save
 - [ ] Feeds → DNSBL: **+** one domain feed (EasyList-style if you want to
       test AdBlock below)
-- [ ] Save that DNSBL group
+- [ ] Check that the DNSBL group is not Disabled, save
 - [ ] **Update → Run Now**
 
 ---
@@ -696,8 +696,8 @@ may be greyed — that is expected, not a bug.
 
 **How to try it**
 
-- [ ] Feeds → DNSBL: **+** a known EasyList-style ads/trackers feed, then
-      enable that group
+- [ ] Feeds → DNSBL: **+** a known EasyList-style ads/trackers feed, and
+      save its group with an action other than Disabled
 - [ ] **Update → Run Now**, Scope **DNSBL**
 - [ ] From a client, resolve a hostname you expect that list to block —
       it should fail to resolve (0.0.0.0 / :: / NXDOMAIN)
@@ -861,8 +861,9 @@ apply at the next schedule check, normally within 15 minutes, or when you
       Availability Sync** but not DNSBL settings, the Sync page shows a
       yellow warning: the peer needs DNSBL enabled with the same settings
       for DNSBL IPs, or its `pfB_DNSBLIP_v4` / `_v6` rules are skipped
-- [ ] Feeds: **+** one IPv4 feed and one DNSBL feed, enable those groups,
-      run an update; scan for red icons and open the legend if you see one
+- [ ] Feeds: **+** one IPv4 feed and one DNSBL feed, save them in
+      groups that are not Disabled, run an update; the feeds are then under
+      **Your Feeds**
 
 ### Dashboard and pfSense logs
 
