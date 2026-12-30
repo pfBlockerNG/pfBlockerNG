@@ -2621,8 +2621,10 @@ function convert_dns_reply_log($mode, $fields) {
 	// Determine Whitelist type
 	else {
 
-		// dnsbl_whitelist_type() reads keys 5, 7 and 8 too, which a DNS reply row does not have (issue #1777), and at 14 the row's Group Policy
-		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '', '14' => $fields[13] ?? '');
+		// dnsbl_whitelist_type() reads keys 5, 7 and 8 too, which a DNS reply row does not have (issue #1777), and at 14 the row's Group Policy: none for one that
+		// is gone or has Bypass All, so that the row keeps Baseline's trash
+		$policy = $fields[13] ?? '';
+		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '', '14' => isset(pfb_policy_group_takers()[$policy]) ? $policy : '');
 		list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($dns_fields, $clists, $isExclusion, FALSE);
 
 		// Threat Lookup Icon

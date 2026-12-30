@@ -736,6 +736,9 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['dnsbl_add|free.example'], self::replyIcons('free.example', [self::KIDS, 'noaaaa', 'free.example']), 'nothing blocked it');
 		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', []), 'a row of Baseline');
 		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009', 'permit', 'shop.example']), 'a deleted policy');
+		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009', 'permit', 'all.example']), "a deleted policy has Baseline's");
+		self::policies([], [], [], TRUE);
+		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', [self::KIDS, 'bypass', '']), "a policy with Bypass All has Baseline's");
 	}
 
 	/** Issue #6531: an unlock holds for every client, so the "+" of the panel allows the domain in Baseline, and says so where a Group Policy can still block it. */
@@ -743,6 +746,10 @@ final class AlertsDomainListsTest extends TestCase
 	{
 		$plus = static fn(): string => pfb_alerts_unlocked_entry_actions('dnsbl', 'ads.example', 'DNSBL', [])['supp'];
 		$this->assertStringNotContainsString('Baseline', $plus(), 'no Group Policy');
+		self::policies([], [], [], TRUE);
+		$clients = pfb_core_policy_clients_settings();
+		pfb_policy_clients_put($clients, ['policies' => array_slice($clients['policies'], 0, 1)] + $clients);
+		$this->assertStringNotContainsString('Baseline', $plus(), 'a policy with Bypass All blocks nothing');
 		self::policies([], [], []);
 		$this->assertStringContainsString('allows the domain in Baseline', $plus());
 		$this->assertStringContainsString('Custom Source', $plus());
