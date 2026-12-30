@@ -82,13 +82,16 @@ driver resolves it.
 4. Leave out what is not translated yet: it is shown in English.
 5. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
 6. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
-7. Save the file as UTF-8 without a byte order mark. Keep the keys in the order and with the indentation of `en.json`,
+7. Use pfSense's own word for a choice, button or field title that pfSense also has. pfSense translates these again, so a translation
+   that is also an English text of pfSense changes on the page: the French "Normal" was shown as "Standard", which is what pfSense
+   makes of the English "Normal".
+8. Save the file as UTF-8 without a byte order mark. Keep the keys in the order and with the indentation of `en.json`,
    and write letters and `/` as they are, not as `\u00e9` or `\/`.
-8. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
+9. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
    **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
-9. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
-   `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
-   entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
-   browser test `tests/smoke/ui/test_browser_languages.py` opens the pages in every language of the folder: it fails on a page
-   that shows no text of the file besides its tabs and on a button, label or heading that no longer fits. The file needs no
-   other test.
+10. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
+    `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
+    entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
+    browser test `tests/smoke/ui/test_browser_languages.py` opens the pages in every language of the folder: it fails on a page
+    that shows no text of the file besides its tabs and on a button, label or heading that no longer fits. The file needs no
+    other test.
