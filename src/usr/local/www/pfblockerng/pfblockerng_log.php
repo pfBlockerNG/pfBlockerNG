@@ -353,7 +353,7 @@ function pfb_log_file_labels($files) {
 	$names = array();
 	foreach (array('ipv4' => '', 'ipv6' => '-v6', 'dnsbl' => '') as $type => $suffix) {
 		foreach (pfb_shared_feeds_stored("feeds/{$type}", 0) as $feed) {
-			if (is_array($feed) && is_string($feed['id'] ?? NULL) && is_string($feed['name'] ?? NULL) && $feed['name'] !== '') {
+			if (is_array($feed) && is_string($feed['id'] ?? NULL) && preg_match(PFB_FEED_ID, $feed['id']) && is_string($feed['name'] ?? NULL) && $feed['name'] !== '') {
 				$names[$feed['id'] . $suffix] = $feed['name'];
 			}
 		}
@@ -366,7 +366,7 @@ function pfb_log_file_labels($files) {
 	}
 	$shown = array_count_values($labels);
 	foreach ($labels as $key => $label) {
-		if ($shown[$label] > 1 && $label !== $files[$key]) {
+		if ($shown[$label] > 1) {
 			$labels[$key] = pfb_text('logs.file.feed_file', array('label' => $label, 'file' => $files[$key]));
 		}
 	}
@@ -576,12 +576,13 @@ foreach ($logs as $id => $log) {
 	}
 }
 
-// issue #6518: a feed's file is listed under the name of the feed, and the files found in a folder in the order of what is shown
+// issue #6518: a feed's file is listed under the name of the feed. A list read from a folder is sorted by what it shows, and a fixed list
+// keeps its order.
 $files = pfb_log_file_labels(array_slice($options, 1, NULL, TRUE));
-if (!isset($pfb_sel['logs']) && !isset($pfb_sel['core'])) {
+if (!isset($pfb_sel['logs'])) {
 	natcasesort($files);
 }
-$options = array_slice($options, 0, 1, TRUE) + $files;
+$options = array('' => $options['']) + $files;
 
 $section->addInput(new Form_Select(
 	'logFile',

@@ -80,9 +80,9 @@ final class LogFeedNamesTest extends TestCase
 		$v4 = self::IPV4 . '.orig';
 		$v6 = self::IPV6 . '-v6.orig';
 		$this->assertSame(
-			["Abuse (orig): {$v4}", "Abuse (orig): {$v6}", 'Abuse (raw)', 'same.txt', 'same.txt'],
-			pfb_log_file_labels([$v4, $v6, self::IPV4 . '.raw', 'same.txt', 'same.txt']),
-			'only the entries with one label show the file name, and a file that already shows its name does not show it twice'
+			["Abuse (orig): {$v4}", "Abuse (orig): {$v6}", 'Abuse (raw)'],
+			pfb_log_file_labels([$v4, $v6, self::IPV4 . '.raw']),
+			'only the entries with one label show the file name'
 		);
 	}
 
@@ -93,12 +93,18 @@ final class LogFeedNamesTest extends TestCase
 		$this->assertSame([self::DNSBL . '.txt'], pfb_log_file_labels([self::DNSBL . '.txt']));
 	}
 
+	public function testAStoredIdThatIsNotAFeedIdNamesNoFile(): void
+	{
+		$this->feeds('dnsbl', [['id' => 'error', 'name' => 'Wrong']]);
+		$this->assertSame(['error.log'], pfb_log_file_labels(['error.log']));
+	}
+
 	public function testTheListOfAFolderKeepsThePathsAndIsSortedByWhatItShows(): void
 	{
 		$this->feeds('dnsbl', [['id' => self::DNSBL, 'name' => 'zeta <b>&'], ['id' => self::IPV4, 'name' => 'Beta']]);
 		$dir = '/var/db/pfblockerng/dnsbl/';
 		$options = $this->options(
-			['logdir' => $dir, 'ext' => ['txt', 'ip'], 'clear' => TRUE, 'download' => TRUE],
+			['logdir' => $dir, 'core' => 'dnsbl', 'ext' => ['txt', 'ip'], 'txt' => 'dnsbl', 'clear' => TRUE, 'download' => TRUE],
 			[self::DNSBL . '.txt', self::IPV4 . '.txt', 'alpha.txt', 'Custom.ip']
 		);
 		$this->assertSame(
@@ -117,9 +123,11 @@ final class LogFeedNamesTest extends TestCase
 	public function testAFixedListKeepsItsOrder(): void
 	{
 		$dir = '/var/log/pfblockerng/';
-		$this->assertSame(
-			['' => pfb_text('logs.file.select'), $dir . 'pfblockerng.log' => 'pfblockerng.log', $dir . 'error.log' => 'error.log'],
-			$this->options(['logdir' => $dir, 'logs' => ['pfblockerng.log', 'error.log'], 'clear' => TRUE, 'download' => TRUE], ['pfblockerng.log', 'error.log'])
-		);
+		foreach ([[], ['core' => 'corelogs']] as $core) {
+			$this->assertSame(
+				['' => pfb_text('logs.file.select'), $dir . 'pfblockerng.log' => 'pfblockerng.log', $dir . 'error.log' => 'error.log'],
+				$this->options(['logdir' => $dir, 'logs' => ['pfblockerng.log', 'error.log'], 'clear' => TRUE, 'download' => TRUE] + $core, ['pfblockerng.log', 'error.log'])
+			);
+		}
 	}
 }

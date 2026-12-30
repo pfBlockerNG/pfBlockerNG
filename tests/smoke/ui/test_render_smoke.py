@@ -1292,7 +1292,7 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
     vm = smoke_vm
     feed_id, stray_id = str(uuid.uuid4()), str(uuid.uuid4())
     name = "Smoke <b> & feed"
-    folder = "/var/db/pfblockerng/dnsbl"
+    folder = "/var/db/pfblockerng/core/dnsbl"
     feed_file, stray_file = f"{folder}/{feed_id}.txt", f"{folder}/{stray_id}.txt"
     snap = _snapshot_node(vm, helpers.CFG_DNSBL_FEEDS)
     try:
@@ -1305,7 +1305,7 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
             "echo 'OK';",
         )
         assert seeded.returncode == 0 and "OK" in seeded.stdout, f"could not store the feed: {seeded.stderr!r}"
-        made = vm.ssh(f"mkdir -p {folder} && echo smoke.example > {feed_file} && : > {stray_file}", timeout=15)
+        made = vm.ssh(f"echo smoke.example > {feed_file} && : > {stray_file}", timeout=15)
         assert made.returncode == 0, f"could not write the files: {made.stderr!r}"
 
         resp = webui.post(_LOG_PAGE, {"logtype": "dnsbl"}, timeout=60.0)
@@ -1319,8 +1319,11 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
         loaded = webui.post(_LOG_PAGE, {"ajax": "ajax", "action": "load", "file": feed_file}, timeout=60.0)
         assert "c21va2UuZXhhbXBsZQo=" in loaded.text, f"the file did not load by its path: {loaded.text[:200]!r}"
     finally:
-        vm.ssh(f"rm -f {feed_file} {stray_file}", timeout=15)
-        _restore_node(vm, helpers.CFG_DNSBL_FEEDS, snap)
+        try:
+            removed = vm.ssh(f"rm -f {feed_file} {stray_file}", timeout=15)
+        finally:
+            _restore_node(vm, helpers.CFG_DNSBL_FEEDS, snap)
+        assert removed.returncode == 0, f"could not remove the files: {removed.stderr!r}"
 
 
 def test_update_ajax_update_returns_wellformed_json(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
