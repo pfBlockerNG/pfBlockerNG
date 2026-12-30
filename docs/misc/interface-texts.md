@@ -66,6 +66,8 @@ the merge stops although the file has no mark: the driver prints the reason; rep
 
 `sh scripts/setup-hooks.sh` configures the driver in a clone. A clone that was set up earlier gets it at its next commit, from the
 pre-commit hook. Without the driver Git merges the file by line, as it does everywhere else. The driver needs `python3`, as the hooks do.
+The driver and the hooks are files of the checked-out branch: a rebase, merge or commit in the worktree of another person's branch runs
+that branch's copies, so read such a branch before you work in it.
 
 GitHub does not run the driver, so a pull request can still say that it conflicts. `git rebase origin/devel` in a clone with the
 driver resolves it.
