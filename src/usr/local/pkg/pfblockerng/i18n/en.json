@@ -1659,7 +1659,7 @@
 	"group.error.name_empty": "The group needs a name, which cannot be 0.",
 	"group.error.name_long": "The name of this group can have at most {count} characters.",
 	"group.error.name_provider": "The name {name} is kept for the categories of that provider. Choose another one.",
-	"group.error.name_reserved": "Name '{name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.",
+	"group.error.name_reserved": "Name '{name}' is reserved by pfBlockerNG (DNSBL IPs or a GeoIP continent alias) and cannot be used for an IP group.",
 	"group.error.name_taken": "The name {name} is already used by another group of this type.",
 	"group.error.name_twice": "Two entries have the name {name}. Rename or remove one of them.",
 	"group.error.no_country_data": "There is no GeoIP data yet, so {country} cannot be used. Download it with Run Now on the Update page first.",
