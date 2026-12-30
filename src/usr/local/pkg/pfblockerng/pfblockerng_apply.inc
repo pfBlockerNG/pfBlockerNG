@@ -1122,7 +1122,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	#########################################
 
 	if (!is_platform_booting() && !$g['pfblockerng_install']) {
-		pfblockerng_sync_on_changes();
+		pfb_sync_on_update();
 	}
 
 	#########################################
@@ -1144,8 +1144,9 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 function pfb_apply_findings_refresh(): void {
 	global $pfb;
 
-	if (pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL) {
-		pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir']);
+	$accepted = pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'];
+	if ($accepted !== NULL) {
+		pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir'], array(), $accepted);
 	}
 }
 
@@ -1158,7 +1159,7 @@ function pfb_apply_findings_refresh(): void {
  * nothing and moves no apply record; it returns whether its apply completed.
  */
 function pfb_apply_settle(bool $pfb_accounting_pending, bool $pfb_filter_reload_unknown, ?string $pfb_pending_seen,
-    int $pfb_pass_started, ?string $pfb_failure = NULL, bool $pfb_settles = TRUE): bool {
+    float $pfb_pass_started, ?string $pfb_failure = NULL, bool $pfb_settles = TRUE): bool {
 	global $pfb;
 
 	if (!$pfb['save'] && !$pfb_settles) {

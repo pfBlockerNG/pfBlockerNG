@@ -19736,6 +19736,17 @@ function pfb_remove_config_settings() {
 }
 
 
+/*
+ * Issue #6428: the send of an Update. A Sync save during the Update stores the mode, then drops the received policy;
+ * the record is read first and the settings again after it, so that no send follows a save that turned sync off.
+ */
+function pfb_sync_on_update(): void {
+	if (!pfb_sync_receive_suppressed()) {
+		config_read_file(FALSE, TRUE);
+		pfblockerng_sync_on_changes();
+	}
+}
+
 /* Uses XMLRPC to synchronize the changes to a remote node */
 function pfblockerng_sync_on_changes() {
 	global $pfb;
@@ -20741,9 +20752,9 @@ function pfb_sync_json_read(string $path): ?array {
 /*
  * Findings state, {$dbdir}/pfb_sync_findings.json (root-only, finding strings only). Kept apart from the
  * receive state, whose writer rebuilds that file from its own keys. A missing or corrupt file reads as no
- * findings; non-string entries are dropped.
+ * findings; non-string entries are dropped. 'digest' names the policy that was accepted when an Update stored the findings (issue #6450).
  *
- * @return array{time: ?int, findings: list<string>}
+ * @return array{time: ?int, findings: list<string>, digest?: string}
  */
 function pfb_sync_findings_read(string $dbdir): array {
 	$state = array('time' => NULL, 'findings' => array());
@@ -20753,6 +20764,9 @@ function pfb_sync_findings_read(string $dbdir): array {
 		if (is_array($data['findings'] ?? NULL)) {
 			$state['findings'] = array_values(array_filter($data['findings'], 'is_string'));
 		}
+		if (is_string($data['digest'] ?? NULL)) {
+			$state['digest'] = $data['digest'];
+		}
 	}
 	return $state;
 }
@@ -20760,23 +20774,25 @@ function pfb_sync_findings_read(string $dbdir): array {
 /*
  * Stores the findings and raises ONE notice and log line when the list changed; an unchanged list touches
  * nothing and a cleared list is stored without a notice. FALSE = not published (one value-free log line).
- * $io is the publisher's test-only seam.
+ * The same list for another policy ($digest) is stored for it without a notice. $io is the publisher's test-only seam.
  *
  * @param list<string> $findings
  */
-function pfb_sync_findings_record(array $findings, string $dbdir, array $io = array()): bool {
+function pfb_sync_findings_record(array $findings, string $dbdir, array $io = array(), ?string $digest = NULL): bool {
 	$findings  = array_values($findings);
-	$untouched = FALSE;
+	$untouched = $changed = FALSE;
 	$published = pfb_schedule_atomic_json_publish(
 		"{$dbdir}/pfb_sync_findings.json",
-		static function () use ($findings, $dbdir, &$untouched): ?array {
-			$untouched = pfb_sync_findings_read($dbdir)['findings'] === $findings;
-			return $untouched ? NULL : array('time' => time(), 'findings' => $findings);
+		static function () use ($findings, $dbdir, $digest, &$untouched, &$changed): ?array {
+			$stored    = pfb_sync_findings_read($dbdir);
+			$changed   = $stored['findings'] !== $findings;
+			$untouched = !$changed && ($stored['digest'] ?? NULL) === $digest;
+			return $untouched ? NULL : array('time' => time(), 'findings' => $findings) + ($digest === NULL ? array() : array('digest' => $digest));
 		},
 		'is_array',
 		$io
 	);
-	if ($published && $findings !== array()) {
+	if ($published && $changed && $findings !== array()) {
 		$text = 'Policy that cannot take effect on this node: ' . implode('; ', $findings);
 		file_notice('pfBlockerNG Sync', $text, 'pfBlockerNG', '/pfblockerng/pfblockerng_sync.php', 2);
 		logger(LOG_WARNING, $text, LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -20880,7 +20896,9 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	}
 
 	// Only an accepting receiver reports findings; a write that raced a Sync save is not shown.
-	$found = ($receive['accepted_digest'] ?? NULL) !== NULL ? $strs($findings['findings'] ?? NULL) : array();
+	// issue #6450: findings that name a policy are shown for that policy alone
+	$found = ($receive['accepted_digest'] ?? NULL) !== NULL && ($findings['digest'] ?? $receive['accepted_digest']) === $receive['accepted_digest']
+	    ? $strs($findings['findings'] ?? NULL) : array();
 
 	$objects = array();
 	foreach (is_array($copied['findings'] ?? NULL) ? $copied['findings'] : array() as $kind => $labels) {
@@ -21040,17 +21058,22 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * reason). Only a changed receive opens one ($open); every other caller moves an OPEN record
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
- * opened after that time stays as it is (a pass settles only what it could have applied).
+ * opened after that time stays as it is (a pass settles only what it could have applied). Core starts the Update in
+ * the second of the receive, so 'opened_at' holds the moment with its fraction (issue #6450); a record without one
+ * settles in the second it was opened in.
  */
-function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
+function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?float $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
-		$opened = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
-		if (!$open && (!in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE)
-		    || ($moved_by !== NULL && $opened > $moved_by))) {
+		$opened    = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
+		$opened_at = $state['apply']['opened_at'] ?? NULL;
+		$later     = $moved_by !== NULL && ($opened_at ?? $opened) > $moved_by;
+		if (!$open && ($later || !in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE))) {
 			return NULL;
 		}
-		$now = time();
-		$state['apply'] = array('time' => $now, 'opened' => $open ? $now : $opened, 'outcome' => $outcome) + ($reason === '' ? array() : array('reason' => $reason));
+		$now       = microtime(TRUE);
+		$opened_at = $open ? $now : $opened_at;
+		$state['apply'] = array('time' => (int) $now, 'opened' => $open ? (int) $now : $opened, 'outcome' => $outcome)
+		    + ($opened_at === NULL ? array() : array('opened_at' => $opened_at)) + ($reason === '' ? array() : array('reason' => $reason));
 		return $state;
 	}, $io);
 }
