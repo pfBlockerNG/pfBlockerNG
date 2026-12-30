@@ -155,9 +155,9 @@ Proceed to landing ONLY when review step finished cleanly:
 
 - Every finding from **every review received** — the adversarial review, CodeRabbit's and Codex's reviews once asked for, any other bot, any contributor comment — triaged, accepted fixes committed and pushed, nothing left needing human decision. Adversarial review mandatory — never land without its findings triaged, even when every bot came back clean.
 - **Findings ledger:** numbered list of every finding with its outcome — `fixed@<commit>` / `skipped: <evidence>` / `deferred: <issue link>` — folded into audit comment; refuse to land while any item lack outcome.
-- **Neither CodeRabbit nor Leveret reviewed the PR:** do not land; report it to the owner. Only one did: note the other in the audit trail.
-- **Catch-all sweep — immediately before the push, never at gate time:** list ALL reviews and inline comments on PR (paginated, no login filter) and triage anything unhandled. A rebase and the exact-head CI wait sit between this gate and the push, so a sweep taken before them is STALE: reviewers answer threads inside that window (seen 2026-09-05). Re-run it after the fence. Summary-only review with no findings noted in audit trail.
-- **CodeRabbit at landing:** the gate is where the ask happens — with every other condition met, post the one `@coderabbitai review` and wait it out per [`review-bots.md`](review-bots.md). Head SHA still without a finished review after that path → record a miss in [`.agents/policy/coderabbit-misses.md`](coderabbit-misses.md). Codex: same ask point, [`review-bots.md`](review-bots.md#codex). Owner may, in conversation, spend a slot anyway or name a substitute reviewer; agents never invent either.
+- **After the asks below, neither CodeRabbit nor Leveret reviewed the PR:** do not land; report it to the owner, who may name a substitute. Only one did: note the other in the audit trail.
+- **Catch-all sweep — immediately before the push, never at gate time:** list ALL reviews, inline and top-level comments on PR (paginated, no login filter) and triage anything unhandled. A rebase and the exact-head CI wait sit between this gate and the push, so a sweep taken before them is STALE: reviewers answer threads inside that window (seen 2026-09-05). Re-run it after the fence. Summary-only review with no findings noted in audit trail.
+- **CodeRabbit at landing:** the gate is where the ask happens — with every other condition met, post the one `@coderabbitai review` and wait it out per [`review-bots.md`](review-bots.md). Still no finished review after that path → once merged, record a miss in [`coderabbit-misses.md`](coderabbit-misses.md). Codex: same ask point, [`review-bots.md`](review-bots.md#codex). Only the owner, in conversation, spends a slot anyway or names a substitute reviewer.
 - Unresolved, contested, or user-decision findings → stop and report; do not land.
 
 ## Merge step
@@ -165,7 +165,7 @@ Proceed to landing ONLY when review step finished cleanly:
 ### Rebase only when needed
 
 Base advances out of band (parallel agents). After `git fetch origin`, rebase before landing only when the
-PR conflicts, or when `devel` has since changed a file that the PR changes too, which this lists:
+PR conflicts, or when `devel` has since changed a file that the PR changes too. In bash (another base: its own ref):
 `git diff --no-renames --name-only HEAD...origin/devel | grep -Fxf <(git diff --no-renames --name-only origin/devel...HEAD)`.
 Otherwise go on with the CI wait. In dedicated worktree:
 

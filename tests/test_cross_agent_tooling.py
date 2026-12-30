@@ -60,12 +60,18 @@ def test_landing_needs_a_bot_review_and_no_unmoved_base() -> None:
     assert "A moved `devel` holds nothing up" in landing
     when = extract_between(landing, "### Rebase only when needed", "### CI wait")
     assert "rebase before landing only when the" in when
-    for diff in (
-        "git diff --no-renames --name-only HEAD...origin/devel",
-        "git diff --no-renames --name-only origin/devel...HEAD",
-    ):
-        assert diff in when, "a file that one side renamed counts as changed"
-    assert "**Neither CodeRabbit nor Leveret reviewed the PR:** do not land" in landing
+    overlap = (
+        "`git diff --no-renames --name-only HEAD...origin/devel | "
+        "grep -Fxf <(git diff --no-renames --name-only origin/devel...HEAD)`"
+    )
+    assert overlap in when, "a file that one side renamed counts as changed"
+    assert "another base: its own ref" in when
+    assert 'CONFLICTING (beyond what "Rebase only when needed" allows)' in landing
+    assert "reviewed_base" not in landing, "a moved base alone does not stop a landing"
+    assert "**After the asks below, neither CodeRabbit nor Leveret reviewed the PR:** do not land" in landing
+    assert "once merged, record a miss" in landing, "the ledger holds merged commits only"
+    git_policy = (ROOT / ".agents/policy/git.md").read_text(encoding="utf-8")
+    assert 'before landing only per `landing.md` "Rebase only when needed"' in git_policy
     bots = (ROOT / ".agents/policy/review-bots.md").read_text(encoding="utf-8")
     assert "With neither, report to the owner." in bots
     assert "the adversarial review may land the PR" not in bots
@@ -91,7 +97,6 @@ def test_landing_policy_pins_both_signed_linear_paths() -> None:
         'local_head="$(git rev-parse HEAD)"',
         'test "$remote_pr_head" = "$reviewed_sha"',
         'test "$local_head" = "$reviewed_sha"',
-        'repeat the check of "Rebase only when needed"',
     ):
         assert checkpoint in merge
     pr_fetch = merge.index('git fetch origin "pull/N/head"')

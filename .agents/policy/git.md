@@ -69,8 +69,8 @@ which no worktree rule covers. Delete someone else's only when it is stale by mt
 **and** unreferenced by a live process (`/proc/*/cwd`, or `lsof +D` on macOS): an idle
 session looks dead by mtime alone. Leftovers of ended sessions: `sessions.md`.
 
-- Branch off **current** base (`git fetch` first); stale-tip worktree needs rebase
-  before it can land.
+- Branch off **current** base (`git fetch` first); a stale tip needs a rebase
+  before a push, and before landing only per `landing.md` "Rebase only when needed".
 - **Rebase needs visible merge base.** In a shallow checkout a fetch can move
   `origin/devel` beyond retained history; `git rebase origin/devel` then mistakes base
   commits for work and replays them. If `git merge-base HEAD origin/devel` yields no

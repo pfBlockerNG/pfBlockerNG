@@ -82,7 +82,7 @@ Composes with [`landing.md`](landing.md) (triage, adversarial review, merge gate
      window. Still silent → CodeRabbit is unavailable, and
      Leveret's review is the one the PR needs. Never a second silent-nudge.
    - **DECLINE** (the PR base is not the default branch) — post one comment
-     asking for a full review (`@ coderabbitai trigger full review and tell me
+     asking for a full review (`@coderabbitai trigger full review and tell me
      when you are finished`), then re-arm finished-only with `--since` now.
      Never re-trigger on a repeat decline.
    - **The bot's wording drifts.** If diagnostics show a finished review the
