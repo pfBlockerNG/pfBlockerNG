@@ -2386,7 +2386,7 @@ class _Probe:
             raise RuntimeError(f"{exc}\nthe probe's last rows:\n" + "\n".join(self.abort()[-40:])) from exc
         finally:
             self.abort()
-        assert self.rows is not None
+        assert self.rows, "the probe's log could not be read at the end"
         return self.rows
 
     def abort(self) -> list[str]:
