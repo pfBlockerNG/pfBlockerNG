@@ -95,7 +95,7 @@ final class PolicyPickersTest extends TestCase
 			. pfb_test_page_region(self::POLICIES, '$stored = $entry ??', '$on = static fn(')
 			. pfb_test_page_statement(self::POLICIES, '/\$label = static fn/')
 			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('userGroups'", "\$section->addInput(\$check('bypassAll'")
-			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('dnsblGroups'", "\$section->addInput(\$lines('permit')"),
+			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('dnsblGroups'", '$form->add($section);'),
 			['posted' => NULL, 'entry' => $entry, 'features' => [], 'group_names' => array_combine(self::NAMES, self::NAMES),
 				'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
 	}

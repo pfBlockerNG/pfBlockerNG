@@ -1306,6 +1306,28 @@ def replace_groups_php(groups: dict[str, str]) -> str:
 _FEEDS_OF = {"dnsbl": CFG_DNSBL_FEEDS, "v4": CFG_IP_V4_FEEDS, "v6": CFG_IP_V6_FEEDS}
 
 
+def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
+    """PHP that adds the DNSBL group ``name``, the only one for Group Policies only, with a Custom Source of domains per
+    item of ``sources``.
+
+    An item is the action (``Deny`` or ``Permit``) and the lines. The snippet has loaded pfblockerng.inc as the page's
+    administrator, and collects refusals in ``$no``.
+    """
+    feeds, items = [], []
+    for at, (action, lines) in enumerate(sources):
+        feed = {"id": str(uuid.uuid4()), "name": f"{name}_{at}", "text": _b64_textarea(lines), "state": "Enabled"}
+        feeds.append(_php_kv_array(feed))
+        items.append(_php_kv_array({"kind": "feed", "state": "Enabled", "feed": feed["id"], "action": action}))
+    group = {"aliasname": name, "action": "unbound", "logging": "disabled_log"}
+    feeds_path, groups_path = _php_str(CFG_DNSBL_FEEDS), _php_str(CFG_DNSBL_GROUPS)
+    return (
+        f"config_set_path({feeds_path}, [...config_get_path({feeds_path}, []), {', '.join(feeds)}]);\n"
+        f"config_set_path({groups_path}, [...config_get_path({groups_path}, []), "
+        f"{_php_kv_array(group)} + ['item' => [{', '.join(items)}]]]);\n"
+        f"$no = array_merge($no, pfb_policy_only_groups_save(['policyOnlyGroups' => [{_php_str(name)}]]));\n"
+    )
+
+
 def stored_feed(vm: SmokeVM, family: str, name: str) -> dict[str, Any]:
     """The stored feed ``name`` of ``family`` (``dnsbl``, ``v4`` or ``v6``); its absence is an error."""
     raw = _php_read_scalar(vm, "", f"json_encode(config_get_path({_php_str(_FEEDS_OF[family])}, array()))")

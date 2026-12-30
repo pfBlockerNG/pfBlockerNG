@@ -77,24 +77,27 @@ func regexRows(db *regexDB) []string {
 	return rows
 }
 
-// smallSet is a published set with a feed of each row shape: a domain, an ABP zone, a feed regex and a TOP1M-filtered group.
+// smallSetRows is how many rows and TOP1M names smallSet holds.
+const smallSetRows = 7
+
+// smallSet is a published set with a feed of each row shape: a domain, an ABP zone, a feed regex, a TOP1M-filtered group and Custom Sources.
 func smallSet() dnsbl.Set {
-	return dnsbl.Set{BuiltinLogFlag: "1", Top1mEnabled: true, Top1m: []string{"top.example"}, Whitelist: []string{"allowed.example"},
+	return dnsbl.Set{BuiltinLogFlag: "1", Top1mEnabled: true, Top1m: []string{"top.example"},
 		PSL: []byte("// ===BEGIN ICANN DOMAINS===\ncom\nexample\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n// ===END PRIVATE DOMAINS===\n"),
 		Feeds: []dnsbl.Feed{
 			{Name: "Ads", Group: "DNSBL_G", LogFlag: "1", Rows: []string{"ads.example", "||zone.example^", `/^track[0-9]+\.example$/`}},
 			{Name: "Top", Group: "DNSBL_T", LogFlag: "1", Top1m: true, Rows: []string{"||top.example^"}},
+			permitsOf("allowed.example"), contentOf("regex", "", "1", `000001 ^beacon\.`),
 		},
 		SafeSearch: []dnsbl.SafeSearch{{Host: "www.google.com", A: "216.239.38.120", AAAA: "2001:4860:4802:32::78"}},
 	}
 }
 
-// writtenSnapshot is the file WriteSnapshot writes from smallSet and Core's default settings with the Regex List on.
+// writtenSnapshot is the file WriteSnapshot writes from smallSet and Core's default settings.
 func writtenSnapshot(t *testing.T) string {
 	t.Helper()
 	dns, policy := coretest.Settings()
 	dns["tldWildcard"] = true
-	policy["regex"], policy["regexList"] = true, []any{map[string]any{"pattern": `^beacon\.`}}
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	if _, err := WriteSnapshot(path, smallSet(), dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
@@ -103,7 +106,7 @@ func writtenSnapshot(t *testing.T) string {
 }
 
 // The file stores each regex as its text, and the load compiles it again: a new program that matches as the built one does.
-// The settings reach the build: the Regex List is a user regex, TLD Wildcard loads the PSL.
+// The settings reach the build: TLD Wildcard loads the PSL.
 func TestTheSnapshotFileRecompilesEachRegexFromItsText(t *testing.T) {
 	path := writtenSnapshot(t)
 	loaded, err := loadSnapshotFile(path)
@@ -112,12 +115,11 @@ func TestTheSnapshotFileRecompilesEachRegexFromItsText(t *testing.T) {
 	}
 	dns, policy := coretest.Settings()
 	dns["tldWildcard"] = true
-	policy["regex"], policy["regexList"] = true, []any{map[string]any{"pattern": `^beacon\.`}}
-	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+	settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := snapshotFromSet(smallSet(), settings, tables.userRegexDB)
+	built, err := snapshotFromSet(smallSet(), settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestTheSnapshotFileRecompilesEachRegexFromItsText(t *testing.T) {
 		db        *regexDB
 		built     *regexDB
 		name, hit string
-	}{{loaded.regexDB, built.regexDB, "Ads#0", "track7.example"}, {loaded.userRegexDB, built.userRegexDB, "regex_1", "beacon.example"}} {
+	}{{loaded.regexDB, built.regexDB, "Ads#0", "track7.example"}, {loaded.userRegexDB, built.userRegexDB, "Mine#regex_1", "beacon.example"}} {
 		got, ok := c.db.get(c.name)
 		want, _ := c.built.get(c.name)
 		if !ok || got.re == nil {
@@ -283,14 +285,14 @@ func BenchmarkSnapshotFile(b *testing.B) {
 				if build == nil {
 					b.Fatal("today's file input builds nothing")
 				}
-				runtime.KeepAlive(composeSnapshot(build, nil))
+				runtime.KeepAlive(composeSnapshot(build))
 			})), "peak-heap-bytes")
 		}
 	})
 	b.Run("build+write", func(b *testing.B) {
 		for b.Loop() {
 			b.ReportMetric(float64(peakHeap(func() {
-				built, err := snapshotFromSet(set, &settings, nil)
+				built, err := snapshotFromSet(set, &settings)
 				if err != nil {
 					b.Fatal(err)
 				}

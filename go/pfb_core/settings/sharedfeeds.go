@@ -7,10 +7,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go4.org/netipx"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
@@ -242,7 +244,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 			if f["text"] == "" || unchanged && (wasExempt[f["id"]] || !exempt[f["id"]]) {
 				continue
 			}
-			held := map[string]bool{} // the patterns of before, as those of a policy: refusedRegexes
+			held := map[string]bool{} // the patterns of before: one stands in no save's way, also with another description
 			if content == "regex" && same {
 				for _, l := range customsource.Read(was["text"].(string), content) {
 					held[regexPattern(l.Value)] = true
@@ -282,14 +284,21 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 	return errs
 }
 
-// typedRegexRefusal is regexRefusal of a line of a text, which the reason names.
+// regexPattern is a regular expression without its description, which follows a #.
+func regexPattern(line string) string {
+	pattern, _ := regexrules.SplitRegexLine(line)
+	return strings.TrimSpace(pattern)
+}
+
+// typedRegexRefusal is why the decider does not serve a line of a text, with or without the 200-character limit, or nil.
 func typedRegexRefusal(l customsource.Line, capped bool) *reason.Reason {
-	why := regexRefusal(l.Value, capped)
-	if why == nil {
+	pattern := regexPattern(l.Value)
+	_, err := regexrules.Compile(pattern, capped)
+	switch {
+	case err == nil:
 		return nil
+	case capped && utf8.RuneCountInString(pattern) > regexrules.REGEX_STATIC_LEN_CAP:
+		return typedRegexTooLong.With(l.Number, regexrules.REGEX_STATIC_LEN_CAP)
 	}
-	if limit, over := why.Params["max"]; over {
-		return typedRegexTooLong.With(l.Number, limit)
-	}
-	return typedRegex.With(l.Number, why.Params["detail"])
+	return typedRegex.With(l.Number, err.Error())
 }

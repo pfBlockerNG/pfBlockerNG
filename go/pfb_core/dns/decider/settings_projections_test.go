@@ -3,13 +3,11 @@ package decider
 import (
 	"maps"
 	"net/netip"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
 
 // readProjections is what a module loads from Core's default projections under the given changes.
@@ -38,7 +36,7 @@ func TestTheDefaultProjectionsGiveTheModulesDefaults(t *testing.T) {
 	want := newModuleSettings("")
 	want.pythonEnable, want.pythonReply = true, true
 	modDiff(t, "the default projections", *set, want)
-	if len(tables.noAAAADB)+len(tables.gpListDB)+len(tables.gpNetDB)+tables.userRegexDB.len() != 0 {
+	if len(tables.noAAAADB)+len(tables.gpListDB)+len(tables.gpNetDB) != 0 {
 		t.Errorf("the default projections fill a table: %+v", tables)
 	}
 }
@@ -105,16 +103,15 @@ func TestTheProjectionsListsFillTheirTablesWhileTheirSwitchIsOn(t *testing.T) {
 		set, tables := readProjections(t, func(dns, policy map[string]any) {
 			dns["noAaaa"], dns["noAaaaList"] = on, items("domain", "exact.example.", ".wild.example", "wild.example.")
 			dns["groupPolicy"], dns["groupPolicyBypassList"] = on, items("cidr", "192.0.2.7", "198.51.100.0/24", "2001:db8::/32")
-			policy["regex"], policy["regexList"] = on, items("pattern", "# a comment", `^ads%[0-9]+\.# My ads`, `^x=;y$`)
 		})
 		if !on {
-			if set.noAAAADB || set.gpListDB || set.pythonBlacklist || len(tables.noAAAADB)+len(tables.gpListDB)+len(tables.gpNetDB)+tables.userRegexDB.len() != 0 {
+			if set.noAAAADB || set.gpListDB || len(tables.noAAAADB)+len(tables.gpListDB)+len(tables.gpNetDB) != 0 {
 				t.Errorf("off: settings %+v, tables %+v; want nothing loaded", set, tables)
 			}
 			continue
 		}
-		if !set.noAAAADB || !set.gpListDB || !set.pythonBlacklist {
-			t.Errorf("(noAAAA, Group Policy, blacklist) = (%v, %v, %v), want all on", set.noAAAADB, set.gpListDB, set.pythonBlacklist)
+		if !set.noAAAADB || !set.gpListDB {
+			t.Errorf("(noAAAA, Group Policy) = (%v, %v), want both on", set.noAAAADB, set.gpListDB)
 		}
 		if want := map[string]bool{"exact.example": false, "wild.example": true}; !maps.Equal(tables.noAAAADB, want) {
 			t.Errorf("noAAAA = %v, want %v", tables.noAAAADB, want)
@@ -124,27 +121,6 @@ func TestTheProjectionsListsFillTheirTablesWhileTheirSwitchIsOn(t *testing.T) {
 		}
 		if want := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("2001:db8::/32")}; !slices.Equal(tables.gpNetDB, want) {
 			t.Errorf("the bypassed networks = %v, want %v", tables.gpNetDB, want)
-		}
-		got := map[string]string{}
-		for name, entry := range tables.userRegexDB.items() {
-			got[name] = entry.re.String()
-		}
-		if want := map[string]string{"my_ads": `(?is)^ads%[0-9]+\.`, "regex_2": `(?is)^x=;y$`}; !reflect.DeepEqual(got, want) {
-			t.Errorf("the Regex List = %q, want %q", got, want)
-		}
-	}
-}
-
-// The length cap applies to the Regex List while its switch is on.
-func TestTheRegexCapDropsALongRuleOfTheRegexList(t *testing.T) {
-	_ = modCaptureLog(t)
-	for capped, want := range map[bool]int{true: 1, false: 2} {
-		_, tables := readProjections(t, func(dns, policy map[string]any) {
-			dns["regexCap"], policy["regex"] = capped, true
-			policy["regexList"] = items("pattern", "^"+strings.Repeat("a", regexrules.REGEX_STATIC_LEN_CAP)+"$", "^ads")
-		})
-		if got := tables.userRegexDB.len(); got != want {
-			t.Errorf("regexCap %v: %d rules, want %d", capped, got, want)
 		}
 	}
 }
@@ -156,7 +132,7 @@ func TestProjectionsThatDoNotReadNameTheField(t *testing.T) {
 		"dns.replyLogging":          func(dns, _ map[string]any) { dns["replyLogging"] = "on" },
 		"dns.decisionCacheMax":      func(dns, _ map[string]any) { dns["decisionCacheMax"] = 1.5 },
 		"dns.noAaaaList":            func(dns, _ map[string]any) { dns["noAaaaList"] = "a.example" },
-		"policy/dnsbl.regexList":    func(_, policy map[string]any) { policy["regex"], policy["regexList"] = true, items("pattern", "a\nb") },
+		"policy/dnsbl.tldAllowGtld": func(_, policy map[string]any) { policy["tldAllowGtld"] = items("tld", "a\nb") },
 		"dns.groupPolicyBypassList": func(dns, _ map[string]any) { dns["groupPolicyBypassList"] = items("address", "192.0.2.7") },
 		"policy/dnsbl.tldAllow":     func(_, policy map[string]any) { delete(policy, "tldAllow") },
 	} {

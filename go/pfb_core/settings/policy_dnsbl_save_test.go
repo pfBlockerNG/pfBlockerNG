@@ -2,7 +2,6 @@ package settings
 
 import (
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -51,38 +50,5 @@ func TestSavingPolicyDnsblRefusesAHostileValueNamingItsFieldAndKeepsTheStoredVal
 				t.Errorf("the refused Save changed the settings\nbefore %s\nafter  %s", jsonOf(t, before), jsonOf(t, after))
 			}
 		})
-	}
-}
-
-// Scenario (#5179): a regular expression is its pattern; the text after # describes it. A change of the description of a stored pattern
-// that is not served, or that is over the length limit, adds no pattern, and stands in no save's way. A row without a pattern is refused
-// as a row without its key.
-func TestADescriptionEditOfAStoredRegexIsTaken(t *testing.T) {
-	long := strings.Repeat("a", 201)
-	policy := func(line string) string {
-		return `"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}],
-			"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], "regex": "on", "denyRegex": [{"pattern": "` + line + `"}]}]}`
-	}
-	for _, c := range []struct{ why, stored, change, field, code string }{
-		{"an unserved pattern of a policy", policy("a(b # old"), policy("a(b # new"), "", ""},
-		{"a long pattern of a policy", `"dns": {"regexCap": true}, ` + policy(long+" # old"), policy(long + " # new"), "", ""},
-		{"another pattern", policy("a(b # old"), policy("a(c # old"), "policy/clients.policies[0].denyRegex[0].pattern", "invalid_regex"},
-		{"a row without a pattern", policy("^ads"), strings.Replace(policy("^ads"), `"^ads"}`, `"^ads"}, {}`, 1), "policy/clients.policies[0].denyRegex[1].pattern", "required"},
-	} {
-		st, _ := initialized(t)
-		errs, _, values := Check(Production(), changes(t, "{"+c.stored+"}"), nil)
-		if errs != nil {
-			t.Fatalf("%s: a load refuses the stored settings: %v", c.why, errs)
-		}
-		stores(t, st, values)
-		dry := st.Validate(changes(t, "{"+c.change+"}"))
-		_, saved := st.Save(t.Context(), changes(t, "{"+c.change+"}"))
-		for how, err := range map[string]error{"dry run": dry, "save": saved} {
-			var invalid *ValidationError
-			if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 ||
-				invalid.Fields[0].Field != c.field || invalid.Fields[0].Code != c.code) {
-				t.Errorf("%s: the %s answers %v, want %q at %q", c.why, how, err, c.code, c.field)
-			}
-		}
 	}
 }

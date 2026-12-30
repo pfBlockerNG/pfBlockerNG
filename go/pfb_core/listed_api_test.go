@@ -22,7 +22,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -617,7 +616,7 @@ func TestLookupListedAsksTheClientsPoliciesForDomains(t *testing.T) {
 	r.changed()
 	dnsValues, policy := r.h.dnsSettings()
 	for _, id := range []string{"p.kids", "p.lan"} {
-		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Deny: []string{id + ".example"}, Set: dnsbl.Set{BuiltinLogFlag: "1"}})
+		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Set: blockingSet(id + ".example")})
 	}
 	if err := r.save(clientPolicies); err != nil {
 		t.Fatal(err)

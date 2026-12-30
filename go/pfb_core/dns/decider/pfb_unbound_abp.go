@@ -718,7 +718,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 	return result
 }
 
-// whitelistLine is the name of a line of a Custom Source on Permit, or a domain that a Group Policy permits, and whether it allows all the names below too, which
+// whitelistLine is the name of a line of a Custom Source on Permit, and whether it allows all the names below too, which
 // a leading dot says. The domain is "" for a line refused, for the reason bucket.
 func whitelistLine(line string) (domain string, wildcard bool, bucket string) {
 	body, www := line, len(line) >= 4 && pysem.Lower(line[:4]) == "www."

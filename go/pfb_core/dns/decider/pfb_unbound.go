@@ -390,7 +390,7 @@ func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted b
 }
 
 // regexes is the count of the regex patterns s holds: Baseline's, block and allow, and those that only Group Policies block by, each
-// pattern of a DNSBL group (or of the policies' own lists) once however many policies have it. Those of a Custom Source of regular
+// pattern of a DNSBL group once however many policies have it. Those of a Custom Source of regular
 // expressions are entries of its group instead: they are not reported as DNSBL_Regex.
 func (s *snapshot) regexes() int {
 	n := 0

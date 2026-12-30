@@ -172,7 +172,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	}
 
 	/**
-	 * Scenario (#5192): a Group Policy blocks by its own rules or by a feature that Baseline has off. Core counts those blocks under the
+	 * Scenario (#5192): a Group Policy blocks by a feature that Baseline has off. Core counts those blocks under the
 	 * built-in groups, so the Update hands them over as active, with the entries of every policy that applies.
 	 */
 	public function testAnUpdateHandsCoreTheBuiltInGroupsThatOnlyGroupPoliciesBlockBy(): void
@@ -183,27 +183,26 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 
 		// When three policies are on, two of them with the same IDN mode, and a fourth is off
 		$this->policies([
-			['deny' => [['domain' => 'a.example'], ['domain' => '.b.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']], 'idnMode' => 'on'],
-			['deny' => [['domain' => 'c.example']], 'regex' => 'on', 'denyRegex' => [['pattern' => '^ads']], 'idnMode' => 'confusable'],
-			['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'info']], 'regex' => 'on', 'denyRegex' => [['pattern' => '^tracker']], 'idnMode' => 'on'],
-			['enabled' => FALSE, 'deny' => [['domain' => 'd.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'net']]],
+			['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']], 'idnMode' => 'on'],
+			['idnMode' => 'confusable'],
+			['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'info']], 'idnMode' => 'on'],
+			['enabled' => FALSE, 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'net']]],
 		]);
 		$this->update(2);
 
 		// Then each group they block by is active, and the policy that is off adds nothing
 		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_IDN' => '1', 'DNSBL_Homoglyph' => '1', 'DNSBL_Homoglyph_Suspect' => '1', 'DNSBL_TLD_Allow' => '3',
-			'DNSBL_Regex' => '2', 'DNSBL_Policy' => '3'], $this->entries());
+			'DNSBL_Regex' => '2'], $this->entries());
 		$this->assertEqualsCanonicalizing(array_keys($this->entries()), $this->saved['active']);
 	}
 
 	/**
-	 * Scenario (#5667): the regex row is Core's count of the snapshot this Update built, which holds the Group Policies' regexes and
-	 * those of the feeds only a policy uses. pfB-DNS still serves the previous snapshot, so its count answers only when Core sent none.
+	 * Scenario (#5667): the regex row is Core's count of the snapshot this Update built, which holds the regexes of the feeds
+	 * only a Group Policy uses. pfB-DNS still serves the previous snapshot, so its count answers only when Core sent none.
 	 */
 	public function testTheRegexRowIsTheCountOfTheSnapshotThisUpdateBuilt(): void
 	{
 		$this->regex = 1;
-		$this->policies([['regex' => 'on', 'denyRegex' => [['pattern' => '^ads']]]]);
 
 		$this->update(3);
 		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_Regex' => '3'], $this->entries());
@@ -231,15 +230,15 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '4'], $this->entries());
 	}
 
-	/** Scenario (#5821): two policies have the same Deny rule and the same TLD, and one more of each: an entry that both have counts once. */
+	/** Scenario (#5821): two policies have the same TLD, and one has one more: the TLD that both have counts once. */
 	public function testAnEntryThatSeveralPoliciesHaveCountsOnce(): void
 	{
-		$shared = ['deny' => [['domain' => 'ads.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']]];
-		$this->policies([$shared, ['deny' => [['domain' => 'ads.example'], ['domain' => '.ads.example']], 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']]] + $shared]);
+		$shared = ['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']]];
+		$this->policies([$shared, ['tldAllowList' => [['tld' => 'com'], ['tld' => 'org']]] + $shared]);
 
 		$this->update();
 
-		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '2', 'DNSBL_Policy' => '2'], $this->entries());
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '2'], $this->entries());
 	}
 
 	/**
@@ -248,26 +247,26 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	 */
 	public function testAPolicyThatDoesNotApplyCountsNothing(): void
 	{
-		$rules = static fn(string $name): array => ['deny' => [['domain' => "{$name}.example"]], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => $name]]];
+		$rules = static fn(string $name): array => ['tldAllow' => 'on', 'tldAllowList' => [['tld' => $name]]];
 		$this->policies([$rules('one') + ['idnMode' => 'on', 'dnsblGroups' => [['group' => 'Gone']]], $rules('two')]);
 		$issue = ['stage' => 'apply', 'message' => ''];
 
 		// A policy that only lacks its TOP1M list applies
 		$this->update(NULL, [$issue + ['resource' => 'policy/p0', 'code' => 'policy_group_missing'], $issue + ['resource' => 'policy/p1', 'code' => 'policy_top1m_missing']]);
 
-		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '1', 'DNSBL_Policy' => '1'], $this->entries());
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '1'], $this->entries());
 	}
 
-	/** Scenario (#5192): a policy that is off, or has no Deny rule and its features off or left to Baseline, makes no built-in group active. */
+	/** Scenario (#5192): a policy that is off, or has its features off or left to Baseline, makes no built-in group active. */
 	public function testAPolicyThatBlocksByNoBuiltInGroupHandsNoneOver(): void
 	{
 		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com';	// Baseline's list is kept while its TLD Allow is off
 		$this->policies([
 			['bypassAll' => TRUE],
-			['permit' => [['domain' => 'a.example']], 'tldAllow' => 'off', 'tldAllowList' => [['tld' => 'com']], 'idnMode' => 'off', 'regex' => 'fallthrough', 'denyRegex' => [['pattern' => '^ads']]],
-			['bypassAll' => TRUE, 'tldAllow' => 'fallthrough', 'tldAllowList' => [['tld' => 'com']], 'regex' => 'off', 'denyRegex' => [['pattern' => '^ads']]],
-			['enabled' => FALSE, 'deny' => [['domain' => 'a.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']], 'idnMode' => 'on', 'regex' => 'on', 'denyRegex' => [['pattern' => '^ads']]],
-			['enabled' => FALSE, 'deny' => [['domain' => 'a.example']], 'idnMode' => 'confusable'],
+			['tldAllow' => 'off', 'tldAllowList' => [['tld' => 'com']], 'idnMode' => 'off'],
+			['bypassAll' => TRUE, 'tldAllow' => 'fallthrough', 'tldAllowList' => [['tld' => 'com']]],
+			['enabled' => FALSE, 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']], 'idnMode' => 'on'],
+			['enabled' => FALSE, 'idnMode' => 'confusable'],
 		]);
 
 		$this->update();
@@ -286,7 +285,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 			'policies' => [], 'policyOnlyGroups' => []];
 		foreach ($policies as $i => $policy) {
 			$clients['policies'][] = $policy + ['id' => "p{$i}", 'name' => "P{$i}", 'description' => '', 'enabled' => TRUE, 'userGroups' => [['group' => 'kids']], 'schedule' => '',
-				'scheduleLabel' => '', 'bypassAll' => FALSE, 'dnsblGroups' => [], 'permit' => [], 'deny' => [], 'permitRegex' => [], 'denyRegex' => [], 'regex' => 'fallthrough',
+				'scheduleLabel' => '', 'bypassAll' => FALSE, 'dnsblGroups' => [],
 				'tldWildcard' => 'fallthrough', 'tldExclusions' => [], 'tldAllow' => 'fallthrough', 'tldAllowList' => [], 'top1m' => 'fallthrough', 'top1mCount' => 1000,
 				'top1mInclusions' => [], 'idnMode' => 'fallthrough', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE, 'cnameValidation' => 'fallthrough',
 				'noAaaa' => 'fallthrough', 'noAaaaList' => [], 'safeSearch' => 'fallthrough', 'safeSearchYoutube' => 'fallthrough', 'safeSearchDoh' => 'fallthrough',

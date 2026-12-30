@@ -15,11 +15,11 @@ import (
 func snapshotWithRule(t *testing.T, program *regexp.Regexp) *snapshot {
 	t.Helper()
 	dns, policy := coretest.Settings()
-	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+	settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := snapshotFromSet(smallSet(), settings, tables.userRegexDB)
+	built, err := snapshotFromSet(smallSet(), settings)
 	if err != nil {
 		t.Fatal(err)
 	}

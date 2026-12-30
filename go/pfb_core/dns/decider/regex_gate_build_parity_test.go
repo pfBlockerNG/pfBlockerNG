@@ -17,17 +17,17 @@ const heavyRule = `(?:\w?){1000}(?:\w?){1000}(?:\w?){498}!`
 func ordinaryRule(i int) string { return fmt.Sprintf(`^ad[0-9]x%d\.example$`, i) }
 
 // gateAndBuildCharges is what the RAM gate charges set's regex rules, and the charge of the rules the build serves (each
-// table's, the Regex List's included), with the default settings.
+// table's), with the default settings.
 func gateAndBuildCharges(t *testing.T, set dnsbl.Set) (gate, build uint64) {
 	t.Helper()
 	bldCaptureLog(t)
 	dns, policy := coretest.Settings()
-	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+	settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	retained, entries := snapshotRetainedBytes(set, nil, settings.regexCap, 1<<62)
-	s, err := snapshotFromSet(set, settings, tables.userRegexDB)
+	retained, entries := snapshotRetainedBytes(set, settings.regexCap, 1<<62)
+	s, err := snapshotFromSet(set, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

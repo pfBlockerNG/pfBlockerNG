@@ -3,45 +3,25 @@ package settings
 import (
 	"fmt"
 	"slices"
-	"strings"
-	"unicode/utf8"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 const (
-	lowerToken  = `^[^\p{C}\p{Z}A-Z#]+$` // the Outpost's text area cuts a line at #
-	listToken   = `^[^\p{C}\p{Z},]+$`
-	domainToken = `^[a-z0-9_.-]{1,254}$`
+	lowerToken = `^[^\p{C}\p{Z}A-Z#]+$` // the Outpost's text area cuts a line at #
+	listToken  = `^[^\p{C}\p{Z},]+$`
 	// FallThrough is a policy that says nothing of a feature.
 	FallThrough = "fallthrough"
-	regexLine   = `^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$`
 )
 
 // policyContentFields is what one Group Policy decides (issue #1621), named as Baseline's own settings in dns and policy/dnsbl where
 // they say the same. A feature that a policy can switch falls through to the next one, or is on for what the policy decides, or is off there
-// and in every policy after it, Baseline included; its list says something only while it is on. A permitted or denied domain is itself alone, or with a leading dot itself and all
-// its subdomains.
+// and in every policy after it, Baseline included, but tldWildcard, which
+// is off for the policy's own groups alone; its list says something only while it is on.
 func policyContentFields() []Field {
-	domains := func(name string) Field {
-		f := stringList(name, "domain", domainToken)
-		f.Check = checkWhitelistDomain
-		return f
-	}
-	permit, deny := domains("permit"), domains("deny")
-	permit.Admit, deny.Admit = admitDomain(domainNotPermittable, decider.Permits), admitDomain(domainNotBlockable, decider.Denies)
-	patterns := func(name string) Field {
-		f := stringList(name, "pattern", regexLine)
-		f.Added = addedRegex
-		return f
-	}
 	return []Field{
 		stringList("dnsblGroups", "group", clientName), // of feeds/dnsbl, or the title of a Blacklist category provider
-		permit, deny, patterns("permitRegex"), patterns("denyRegex"),
-		feature("regex"),       // denyRegex
-		feature("tldWildcard"), // falling through, the policy's groups are as Baseline's: no later layer builds them
+		feature("tldWildcard"),                         // falling through, the policy's groups are as Baseline's: no later layer builds them
 		stringList("tldExclusions", "domain", lowerToken),
 		feature("tldAllow"),
 		stringList("tldAllowList", "tld", listToken),
@@ -69,89 +49,50 @@ func feature(name string) Field {
 	return Field{Name: name, Type: TypeEnum, Default: FallThrough, Enum: []string{FallThrough, "on", "off"}}
 }
 
-// checkPolicyContent refuses a policy that decides nothing, or that bypasses all and decides something too, a feature that is on
-// with nothing in its list, and rules that permit and deny the same.
-func checkPolicyContent(p map[string]any) []FieldError {
-	filled := func(list string) bool { return len(p[list].([]any)) > 0 }
+// policyDecides reports whether a policy has something that decides, Bypass all aside.
+func policyDecides(p map[string]any) bool {
 	// On for CNAME Validation and either setting of Wildcard Blocking only say how a rule counts
-	decides := slices.ContainsFunc([]string{"dnsblGroups", "permit", "deny", "permitRegex"}, filled) || p["cnameValidation"] == "off" || p["ztaExempt"] != "" ||
-		slices.ContainsFunc([]string{"ztaMode", "regex", "tldAllow", "top1m", "idnMode", "noAaaa", "safeSearch", "safeSearchYoutube", "safeSearchDoh"},
+	return len(p["dnsblGroups"].([]any)) > 0 || p["cnameValidation"] == "off" || p["ztaExempt"] != "" ||
+		slices.ContainsFunc([]string{"ztaMode", "tldAllow", "top1m", "idnMode", "noAaaa", "safeSearch", "safeSearchYoutube", "safeSearchDoh"},
 			func(feature string) bool { return p[feature] != FallThrough })
-	switch {
-	case p["bypassAll"] == true && decides:
-		return []FieldError{at("bypassAll", bypassAllAlone.With())}
-	case p["bypassAll"] == true:
+}
+
+// checkPolicyContent refuses a policy that bypasses all and decides something too, and a feature that is on with nothing in its list.
+func checkPolicyContent(p map[string]any) []FieldError {
+	if p["bypassAll"] == true {
+		if policyDecides(p) {
+			return []FieldError{at("bypassAll", bypassAllAlone.With())}
+		}
 		return nil
-	case !decides:
-		return []FieldError{at("dnsblGroups", policyDecidesNothing.With())}
 	}
 	var errs []FieldError
 	for _, f := range []struct {
 		feature, list string
 		required      reason.Kind
-	}{{"regex", "denyRegex", regexRequired}, {"tldAllow", "tldAllowList", tldAllowTLDRequired}, {"top1m", "top1mInclusions", topListTLDRequired},
+	}{{"tldAllow", "tldAllowList", tldAllowTLDRequired}, {"top1m", "top1mInclusions", topListTLDRequired},
 		{"noAaaa", "noAaaaList", noAaaaDomainRequired}, {"safeSearchDoh", "safeSearchDohList", dohServerRequired}} {
-		if p[f.feature] == "on" && !filled(f.list) {
+		if p[f.feature] == "on" && len(p[f.list].([]any)) == 0 {
 			errs = append(errs, at(f.list, f.required.With()))
-		}
-	}
-	for _, pair := range []struct {
-		permit, deny, key string
-		meaning           func(string) string
-	}{{"permit", "deny", "domain", func(rule string) string { return strings.TrimRight(rule, ".") }}, {"permitRegex", "denyRegex", "pattern", regexPattern}} {
-		permitted := map[string]bool{}
-		for _, rule := range texts(p, pair.permit, pair.key) {
-			permitted[pair.meaning(rule)] = true
-		}
-		for i, rule := range texts(p, pair.deny, pair.key) {
-			if permitted[pair.meaning(rule)] {
-				errs = append(errs, at(fmt.Sprintf("%s[%d].%s", pair.deny, i, pair.key), permittedToo.With()))
-			}
 		}
 	}
 	return errs
 }
 
-// admitDomain holds a domain a write adds to what the decider serves.
-func admitDomain(refusal reason.Kind, serves func(string) bool) func(map[string]any) []FieldError {
-	return func(item map[string]any) []FieldError {
-		if !serves(item["domain"].(string)) {
-			return []FieldError{at("domain", refusal.With())}
+// checkPoliciesDecide refuses a change after which a policy decides nothing. One that decided nothing before is no reason to refuse: a load
+// takes the rules once typed in a policy away (issue #6162), and a policy may have had nothing else.
+func checkPoliciesDecide(before, after map[string]map[string]any) []FieldError {
+	nothing := func(p map[string]any) bool { return p["bypassAll"] != true && !policyDecides(p) }
+	idle := map[any]bool{}
+	for _, p := range items(before["policy/clients"], "policies") {
+		idle[p["id"]] = nothing(p)
+	}
+	var errs []FieldError
+	for i, p := range items(after["policy/clients"], "policies") {
+		if nothing(p) && !idle[p["id"]] {
+			errs = append(errs, at(fmt.Sprintf("policy/clients.policies[%d].dnsblGroups", i), policyDecidesNothing.With()))
 		}
-		return nil
 	}
-}
-
-// regexPattern is a regular expression without its description, which follows a #.
-func regexPattern(line string) string {
-	pattern, _ := regexrules.SplitRegexLine(line)
-	return strings.TrimSpace(pattern)
-}
-
-// addedRegex holds a pattern a change adds to what the decider serves. A line is its pattern: one whose description alone changed adds
-// none, and one without a pattern is the list's key rule's to refuse.
-func addedRegex(item map[string]any, current []any) []FieldError {
-	pattern := regexPattern(item["pattern"].(string))
-	if pattern == "" || slices.ContainsFunc(current, func(c any) bool { return regexPattern(c.(map[string]any)["pattern"].(string)) == pattern }) {
-		return nil
-	}
-	if why := regexRefusal(item["pattern"].(string), false); why != nil {
-		return []FieldError{at("pattern", why)}
-	}
-	return nil
-}
-
-// regexRefusal is why the decider does not serve a pattern, with or without the 200-character limit, or nil.
-func regexRefusal(line string, capped bool) *reason.Reason {
-	pattern := regexPattern(line)
-	_, err := regexrules.Compile(pattern, capped)
-	switch {
-	case err == nil:
-		return nil
-	case capped && utf8.RuneCountInString(pattern) > regexrules.REGEX_STATIC_LEN_CAP:
-		return regexTooLong.With(regexrules.REGEX_STATIC_LEN_CAP)
-	}
-	return invalidRegex.With(err.Error())
+	return errs
 }
 
 // DNSBLGroups are the DNSBL groups that are on, as a Group Policy names them.
@@ -163,43 +104,6 @@ func DNSBLGroups(feeds map[string]any) map[string]bool {
 		}
 	}
 	return on
-}
-
-// checkRegexes refuses a pattern that a policy gains and that the 200-character limit of `dns` leaves out of
-// the build.
-func checkRegexes(before, after map[string]map[string]any) []FieldError {
-	if after["dns"]["regexCap"] != true {
-		return nil
-	}
-	was := map[any]map[string]any{}
-	for _, p := range items(before["policy/clients"], "policies") {
-		was[p["id"]] = p
-	}
-	var errs []FieldError
-	for i, p := range items(after["policy/clients"], "policies") {
-		for _, list := range []string{"permitRegex", "denyRegex"} {
-			errs = append(errs, refusedRegexes(was[p["id"]], p, list, fmt.Sprintf("policy/clients.policies[%d].", i))...)
-		}
-	}
-	return errs
-}
-
-// refusedRegexes refuses each pattern of list that after has, before has not, and the length limit leaves out.
-func refusedRegexes(before, after map[string]any, list, prefix string) []FieldError {
-	held := map[string]bool{} // by pattern: a description is no part of it
-	for _, line := range texts(before, list, "pattern") {
-		held[regexPattern(line)] = true
-	}
-	var errs []FieldError
-	for i, line := range texts(after, list, "pattern") {
-		if held[regexPattern(line)] {
-			continue
-		}
-		if why := regexRefusal(line, true); why != nil {
-			errs = append(errs, at(fmt.Sprintf("%s%s[%d].pattern", prefix, list, i), why))
-		}
-	}
-	return errs
 }
 
 // checkGroupReferences refuses a change after which a Group Policy names a DNSBL group that is not on. A reference the configuration held

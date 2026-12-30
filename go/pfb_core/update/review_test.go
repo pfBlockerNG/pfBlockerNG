@@ -12,14 +12,14 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// Scenario (#1617): a Group Policy denies a name that a Custom Source of Baseline permits, and Alerts unlocked it. An Update keeps the
-// unlock until its expiry: Baseline's Permit does not lift the policy's Deny.
+// Scenario (#1617): a Group Policy uses a group that blocks a name, a Custom Source of Baseline permits it, and Alerts unlocked it. An
+// Update keeps the unlock until its expiry: Baseline's Permit may not lift the policy's block.
 func TestABuildKeepsTheUnlockOfANameAPolicyMayDeny(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
-	staged(t, s, "Keep", "keep.example")
+	staged(t, s, "Keep", "denied.example")
 	set := permitting(t, s, dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil)), "denied.example")
-	set["policy/clients"] = map[string]any{"policies": []any{map[string]any{"id": "p", "enabled": true, "deny": []any{map[string]any{"domain": "denied.example"}}}}}
+	set["policy/clients"] = map[string]any{"policies": []any{map[string]any{"id": "p", "enabled": true, "dnsblGroups": []any{map[string]any{"group": "G"}}}}}
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: set}); err != nil {
 		t.Fatal(err)
 	}

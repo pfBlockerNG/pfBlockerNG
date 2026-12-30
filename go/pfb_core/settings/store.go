@@ -454,6 +454,9 @@ func upgradedValue(f Field, path string, raw, stored json.RawMessage, z *sanitiz
 				z.left[path] = append(z.left[path], i)
 				continue
 			}
+			for _, name := range f.Retired {
+				delete(item, name)
+			}
 			for _, sub := range f.Items {
 				if v, ok := item[sub.Was]; ok && sub.Was != "" {
 					delete(item, sub.Was)
@@ -1041,9 +1044,6 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 		}
 		if ierrs == nil && admit && !held && f.Admit != nil {
 			ierrs = under(place+".", f.Admit(item))
-		}
-		if ierrs == nil && (admit || !whole) && !held && f.Added != nil { // a save, a dry run, or a candidate over the settings in force
-			ierrs = under(place+".", f.Added(item, current))
 		}
 		switch key := item[f.Key]; {
 		case ierrs != nil:

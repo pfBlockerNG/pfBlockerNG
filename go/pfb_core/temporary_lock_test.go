@@ -37,7 +37,7 @@ func TestATemporaryLockEndsAtItsOwnExpiryNotAtTheNextMinute(t *testing.T) {
 	clk := useWallClock(t, start)
 	dir := scratchDir(t)
 	set := blockingSet("relocked.example")
-	set.Whitelist = []string{"relocked.example"}
+	set.Feeds = append(set.Feeds, ownRules("permit", "relocked.example"))
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
 	storeDir := filepath.Join(dir, "store")
 	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
@@ -74,7 +74,7 @@ func TestACoreStartedAfterALocksExpiryEndsItAsItStarts(t *testing.T) {
 	storeDir := filepath.Join(dir, "store")
 	store := resources.Open(storeDir)
 	set := blockingSet("relocked.example")
-	set.Whitelist = []string{"relocked.example"}
+	set.Feeds = append(set.Feeds, ownRules("permit", "relocked.example"))
 	if _, err := dnsbl.Publish(store, set); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestSetTemporaryUnlocksRecordsALockAsALock(t *testing.T) {
 func TestSetTemporaryUnlocksChangesNoLockWhenTheLedgerCannotBeWritten(t *testing.T) {
 	dir := t.TempDir()
 	store := resources.Open(dir)
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
 	}
 	// a folder where the ledger's first body goes: its write fails, while the manifest's still succeeds
@@ -177,7 +177,7 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 	lock := dnsbl.Unlock{Domain: "w.example", Type: "DNSBL", Expires: ledgerNow.Unix(), Lock: true}
 	unlock := dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: ledgerNow.Unix() + 600}
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: []dnsbl.Unlock{lock, unlock}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{lock, unlock}}); err != nil {
 		t.Fatal(err)
 	}
 	undo := dnsblUnlockUndo(store, nil)
@@ -232,7 +232,7 @@ func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
 	set := blockingSet("relocked.example")
-	set.Whitelist = []string{"relocked.example"}
+	set.Feeds = append(set.Feeds, ownRules("permit", "relocked.example"))
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
 	storeDir := filepath.Join(dir, "store")
 	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
@@ -281,7 +281,7 @@ func TestASetThatKeepsALockIsAcceptedWhenTheLedgerCannotBeRead(t *testing.T) {
 	expires := strconv.FormatInt(clockNow().Add(time.Minute).Unix(), 10)
 	dir := t.TempDir()
 	store := resources.Open(dir)
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
 	}
 	l := newLedger(store, nil, nil, t.Logf)

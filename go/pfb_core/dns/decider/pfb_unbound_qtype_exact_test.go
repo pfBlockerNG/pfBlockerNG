@@ -24,7 +24,7 @@ func qtServe(t *testing.T, dir string, feeds []dnsbl.Feed, set func(*pfbSettings
 	}, func(s *snapshot) {
 		lists := smallSet()
 		lists.Feeds, lists.TLDWildcard, lists.TLDExclusions = feeds, true, []string{"excluded.example.com", "xn--bnk-1ce.com"}
-		built, err := snapshotFromSet(lists, s.settings, nil)
+		built, err := snapshotFromSet(lists, s.settings)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -81,7 +81,7 @@ func TestACustomListOverACapIsCappedAtBuild(t *testing.T) {
 
 // The RAM gate counts an entry only for a row the build keeps: the regex rows of a feed over a cap count none.
 func TestTheRAMGateCountsNoEntryForARegexRowNotServed(t *testing.T) {
-	if _, entries := snapshotRetainedBytes(capSet("deny", manyRegexRows(regexrules.REGEX_FEED_MAX_RULES+1)), nil, false,
+	if _, entries := snapshotRetainedBytes(capSet("deny", manyRegexRows(regexrules.REGEX_FEED_MAX_RULES+1)), false,
 		1<<62); entries != 1 {
 		t.Errorf("the gate counts %d entries; want 1, the feed's domain row", entries)
 	}

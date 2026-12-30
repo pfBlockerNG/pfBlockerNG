@@ -33,7 +33,7 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     _post(webui, f"{GROUPS}?act=user", {"name": "Alice", "identifiers": "192.0.2.7"})
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "users[]": ["Alice"], "networks": "198.51.100.0/24"})
     group = stored(policies_vm)["userGroups"][0]["id"]
-    rules = {"userGroups[]": [group], "dnsblGroups[]": ["Smoke1621"], "deny": ".example.com", "safeSearch": "on"}
+    rules = {"userGroups[]": [group], "dnsblGroups[]": ["Smoke1621"], "noAaaa": "on", "noAaaaList": ".example.com"}
     zero_trust = {"ztaMode": "monitor", "ztaExempt": "smoke1621"}
     _post(webui, POLICY, {"name": "Evening", "schedule": "smoke1621"} | rules | zero_trust)
     policy = stored(policies_vm)["policies"][0]["id"]
@@ -51,20 +51,20 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     page.locator("#bypassAll").click()
     assert len(asked) == 1 and "Bypass All" in asked[0], asked
     expect(page.locator("#bypassAll")).not_to_be_checked()
-    expect(page.locator("#deny")).to_have_value(".example.com")
+    expect(page.locator("#noAaaaList")).to_have_value(".example.com")
 
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#bypassAll").click()
     expect(page.locator("#bypassAll")).to_be_checked()
-    expect(page.locator("#deny")).to_be_hidden()
+    expect(page.locator("#noAaaaList")).to_be_hidden()
     expect(page.locator("#logging")).to_be_hidden()
     expect(page.locator("#ztaMode")).to_be_hidden()
     _shot(page, screenshot_dir, "group_policy_bypass")
 
     page.locator("#bypassAll").click()
-    expect(page.locator("#deny")).to_be_visible()
-    expect(page.locator("#deny")).to_have_value("")
-    expect(page.locator("#safeSearch")).to_have_value("fallthrough")
+    expect(page.locator("#noAaaaList")).to_be_visible()
+    expect(page.locator("#noAaaaList")).to_have_value("")
+    expect(page.locator("#noAaaa")).to_have_value("fallthrough")
     expect(page.locator("#ztaMode")).to_have_value("fallthrough")
     expect(page.locator("#ztaExempt")).to_have_value("")
     page.locator("#bypassAll").click()  # nothing is left to clear, so it asks nothing
@@ -72,7 +72,7 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     page.locator("#save").click()
     expect(page.locator("#policies")).to_contain_text("Bypass All")
     stored_policy = stored(policies_vm)["policies"][0]
-    assert stored_policy["bypassAll"] and not stored_policy["deny"] and not stored_policy["dnsblGroups"]
+    assert stored_policy["bypassAll"] and not stored_policy["noAaaaList"] and not stored_policy["dnsblGroups"]
     _shot(page, screenshot_dir, "group_policies_list")
     _open(page, webui, GROUPS)
     _shot(page, screenshot_dir, "user_groups_list")

@@ -6343,21 +6343,13 @@ function pfb_core_policy_clients_fields(): array {
  */
 function pfb_core_policy_content_fields(): array {
 	$toggle = ['', 'toggle', NULL];
-	$list = static fn(string $key, string $pattern, ?callable $also = NULL): array => ['', 'objects', [$key, [$key => ['', 'string',
-		static fn(string $v): bool => preg_match($pattern, $v) === 1 && ($also === NULL || $also($v))]]]];
-	$domain = $list('domain', '/^[a-z0-9_.-]{1,254}$/D', static fn(string $v): bool => str_contains($v, '.') && !str_contains($v, '..')
-		&& max(array_map('strlen', explode('.', $v))) <= 63);
-	$regex = $list('pattern', '/^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$/Du');
+	$list = static fn(string $key, string $pattern): array => ['', 'objects', [$key, [$key => ['', 'string',
+		static fn(string $v): bool => preg_match($pattern, $v) === 1]]]];
 	$listed = '/^[^\p{C}\p{Z},]+$/Du';
 	$enum = static fn(string ...$tokens): array => ['', 'enum', array_fill_keys($tokens, '')];
 	// a feature the policy switches on, or off there and in every later policy and Baseline, or leaves to the next one
 	$feature = $enum('fallthrough', 'on', 'off');
 	return [
-		'permit'                => $domain,
-		'deny'                  => $domain,
-		'permitRegex'           => $regex,
-		'denyRegex'             => $regex,
-		'regex'                 => $feature,
 		'tldWildcard'           => $feature,
 		'tldExclusions'         => $list('domain', '/^[^\p{C}\p{Z}A-Z#]+$/Du'),
 		'tldAllow'              => $feature,
@@ -6393,8 +6385,9 @@ function pfb_core_policy_clients_settings(?string $stored = NULL): array {
 	$stored ??= pfb_core_table_text('dnsbl/pfb_client_policies');
 	if ($stored !== '') {
 		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
-		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744)
-			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? $p + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
+		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744), or while it had typed rules (issue #6162)
+			$typed = array_flip(['permit', 'deny', 'permitRegex', 'denyRegex', 'regex']);
+			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? array_diff_key($p, $typed) + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
 		}
 		if (pfb_core_table_faults($value, $fields, 'policy/clients') === []) {
 			return pfb_core_table_ordered($value, $fields);

@@ -72,7 +72,6 @@ type Set struct {
 	BuiltinLogFlag string
 	Top1mEnabled   bool     // dnsbl/top1m is published exactly while it is on, and then Top1m must not be nil
 	Top1m          []string // filtered and sorted in place
-	Whitelist      []string // what a Group Policy permits; Baseline has none
 	Unlock         []Unlock
 	TLDWildcard    bool // dns.tldWildcard: TLDExclusions is published only while it is on
 	TLDExclusions  []string

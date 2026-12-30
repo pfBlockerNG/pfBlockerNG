@@ -18,11 +18,13 @@ var ruleKinds = []struct {
 	policy   bool // only a policy's permits by it: in Baseline TOP1M filters the groups that have it on
 	add      func(set *dnsbl.Set, policy map[string]any, name string)
 }{
-	{"user allow", 3, true, false, func(set *dnsbl.Set, _ map[string]any, name string) { set.Whitelist = append(set.Whitelist, name) }},
+	{"Custom Source on Permit", 3, true, false, func(set *dnsbl.Set, _ map[string]any, name string) {
+		set.Feeds = append(set.Feeds, contentOf("", "permit", "1", name))
+	}},
 	{"Custom Source allow", 3, true, false, func(set *dnsbl.Set, _ map[string]any, name string) { custom(set, "@@||"+name+"^") }},
 	{"Custom Source block", 3, false, false, func(set *dnsbl.Set, _ map[string]any, name string) { custom(set, name) }},
-	{"Regex List block", 3, false, false, func(_ *dnsbl.Set, policy map[string]any, name string) {
-		policy["regex"], policy["regexList"] = true, listOf("pattern", "^"+name+"$")
+	{"Custom Source regex block", 3, false, false, func(set *dnsbl.Set, _ map[string]any, name string) {
+		set.Feeds = append(set.Feeds, contentOf("regex", "", "1", "000001 ^"+name+"$"))
 	}},
 	{"TLD Allow block", 2, false, false, func(_ *dnsbl.Set, policy map[string]any, _ string) {
 		policy["tldAllow"], policy["tldAllowGtld"] = true, listOf("tld", "com")
@@ -112,22 +114,22 @@ func TestTheAnswerChangingFeaturesBetweenTheLayers(t *testing.T) {
 		qtype        uint16
 		want, others string
 	}{
-		{"a user's permit before", func(l *Layer) { l.Set.Whitelist = []string{"search.example"} }, func(b *layered) { b.set.SafeSearch = search }, "search.example", RR_TYPE_A, real, safe},
+		{"a user's permit before", func(l *Layer) { l.permits("search.example") }, func(b *layered) { b.set.SafeSearch = search }, "search.example", RR_TYPE_A, real, safe},
 		{"a feed's exception before", func(l *Layer) { feedRow(&l.Set, "@@||search.example^") }, func(b *layered) { b.set.SafeSearch = search }, "search.example", RR_TYPE_A, safe, safe},
 		{"TOP1M before", func(l *Layer) { top(l, "redirect.example") }, func(b *layered) { b.set.SafeSearch = search }, "redirect.example", RR_TYPE_A, redirect, redirect},
 		{"a feed's block before", func(l *Layer) { feedRow(&l.Set, "search.example") }, func(b *layered) { b.set.SafeSearch = search }, "search.example", RR_TYPE_A, "block", safe},
-		{"a feed's block before, lifted after", func(l *Layer) { feedRow(&l.Set, "search.example") }, func(b *layered) { b.set.SafeSearch, b.set.Whitelist = search, []string{"search.example"} },
+		{"a feed's block before, lifted after", func(l *Layer) { feedRow(&l.Set, "search.example") }, func(b *layered) { b.set.SafeSearch = search; b.permits("search.example") },
 			"search.example", RR_TYPE_A, safe, safe},
-		{"a permit after", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { b.set.Whitelist = []string{"search.example"} }, "search.example", RR_TYPE_A, safe, real},
+		{"a permit after", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { b.permits("search.example") }, "search.example", RR_TYPE_A, safe, real},
 		{"a feed's block after", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { feedRow(&b.set, "search.example") }, "search.example", RR_TYPE_A, safe, "block"},
 		{"a user's block after", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { custom(&b.set, "search.example") }, "search.example", RR_TYPE_A, "block", "block"},
 		{"a user's block after a redirect", func(l *Layer) { l.Set.SafeSearch = search }, func(b *layered) { custom(&b.set, "redirect.example") }, "redirect.example", RR_TYPE_A, "block", "block"},
 		{"No AAAA after a feed's exception", func(l *Layer) { feedRow(&l.Set, "@@||v4.example^") }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
 			"v4.example", RR_TYPE_AAAA, "nodata", "nodata"},
-		{"No AAAA after a user's permit", func(l *Layer) { l.Set.Whitelist = []string{"v4.example"} }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
+		{"No AAAA after a user's permit", func(l *Layer) { l.permits("v4.example") }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
 			"v4.example", RR_TYPE_AAAA, real6, "nodata"},
 		{"No AAAA after a feed's block that Baseline lifts", func(l *Layer) { feedRow(&l.Set, "v4.example") }, func(b *layered) {
-			b.set.Whitelist = []string{"v4.example"}
+			b.permits("v4.example")
 			b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
 		}, "v4.example", RR_TYPE_AAAA, "nodata", "nodata"},
 		{"No AAAA after a feed's block", func(l *Layer) { feedRow(&l.Set, "v4.example") }, func(b *layered) { b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example") },
@@ -158,11 +160,11 @@ func TestTheStrongestRuleDecidesACNAMETarget(t *testing.T) {
 		{"a feed's exception for it, listed by a feed after", func(l *Layer) { feedRow(&l.Set, "@@||tracker.example^") }, func(b *layered) { feedRow(&b.set, "tracker.example") }, through},
 		{"a feed's exception for the name, listed by a feed after", func(l *Layer) { feedRow(&l.Set, "@@||shop.example^") }, func(b *layered) { feedRow(&b.set, "tracker.example") }, through},
 		{"a feed's exception for the name, blocked by the user after", func(l *Layer) { feedRow(&l.Set, "@@||shop.example^") }, func(b *layered) { custom(&b.set, "tracker.example") }, "block"},
-		{"listed by a feed, whitelisted in Baseline", func(l *Layer) { feedRow(&l.Set, "tracker.example") }, func(b *layered) { b.set.Whitelist = []string{"tracker.example"} }, through},
-		{"listed by a feed, the name whitelisted in Baseline", func(l *Layer) { feedRow(&l.Set, "tracker.example") }, func(b *layered) { b.set.Whitelist = []string{"shop.example"} }, through},
+		{"listed by a feed, whitelisted in Baseline", func(l *Layer) { feedRow(&l.Set, "tracker.example") }, func(b *layered) { b.permits("tracker.example") }, through},
+		{"listed by a feed, the name whitelisted in Baseline", func(l *Layer) { feedRow(&l.Set, "tracker.example") }, func(b *layered) { b.permits("shop.example") }, through},
 		{"the name and it listed by a feed, the name whitelisted in Baseline", func(l *Layer) { feedRow(&l.Set, "tracker.example"); feedRow(&l.Set, "shop.example") },
-			func(b *layered) { b.set.Whitelist = []string{"shop.example"} }, through},
-		{"denied by the policy, the name whitelisted in Baseline", func(l *Layer) { l.Deny = []string{"tracker.example"} }, func(b *layered) { b.set.Whitelist = []string{"shop.example"} }, "nxdomain"},
+			func(b *layered) { b.permits("shop.example") }, through},
+		{"denied by the policy, the name whitelisted in Baseline", func(l *Layer) { l.denies("tracker.example") }, func(b *layered) { b.permits("shop.example") }, "nxdomain"},
 	} {
 		b := baseline()
 		b.dns["cnameValidation"] = true
@@ -177,15 +179,14 @@ func TestTheStrongestRuleDecidesACNAMETarget(t *testing.T) {
 }
 
 // Scenario (#6096): what a stronger rule of a later layer does ends with what takes it away: a temporary lock, DNSBL Control's disable, a
-// policy that bypasses all before it, or a feature that an earlier policy turned off.
+// policy that bypasses all before it.
 func TestWhatALaterLayerCannotDo(t *testing.T) {
 	b := baseline("ads.example")
 	b.dns["control"] = true
-	b.set.Whitelist = []string{"games.example"}
-	b.policy["regex"], b.policy["regexList"] = true, listOf("pattern", `^beacon\.`)
+	b.permits("games.example")
+	b.set.Feeds = append(b.set.Feeds, contentOf("regex", "", "1", `000001 ^beacon\.`))
 	b.with(kid, layer("p.kid", []string{"games.example", "@@||beacon.example^"}, nil))
 	b.with(parent, layer("p.parent", []string{"games.example"}, nil)).with(parent, Layer{ID: "p.bypass", Bypass: true})
-	b.with("192.0.2.13", layer("p.off", []string{"@@||beacon.example^"}, func(l *Layer) { l.Off = FeatureRegex }))
 	f := b.open(t)
 	check := func(when, client, name, want string) {
 		t.Helper()
@@ -195,8 +196,7 @@ func TestWhatALaterLayerCannotDo(t *testing.T) {
 	}
 	check("whitelisted in Baseline", kid, "games.example", real)
 	check("Bypass all before Baseline", parent, "games.example", "block")
-	check("the Regex List of Baseline", kid, "beacon.example", "block")
-	check("the Regex List of Baseline, turned off", "192.0.2.13", "beacon.example", real)
+	check("a regular expression of the user in Baseline", kid, "beacon.example", "block")
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "games.example", Lock: true}})
 	check("locked", kid, "games.example", "block")
 	f.SetUnlocks(nil)
@@ -210,7 +210,8 @@ func TestWhatALaterLayerCannotDo(t *testing.T) {
 // A Baseline that only permits lifts the feed's block of a policy too.
 func TestAWhitelistAloneInBaselineReachesThePolicies(t *testing.T) {
 	b := baseline()
-	b.set.Feeds, b.set.Whitelist = nil, []string{"games.example"}
+	b.set.Feeds = nil
+	b.permits("games.example")
 	f := b.with(kid, layer("p.kid", []string{"games.example"}, nil)).open(t)
 	if got := asks(t, f, kid, "games.example", RR_TYPE_A); got != real {
 		t.Errorf("%s, want %s", got, real)
@@ -226,7 +227,7 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 			}
 		}
 	}
-	allows := func(names ...string) func(l *Layer) { return func(l *Layer) { l.Set.Whitelist = names } }
+	allows := func(names ...string) func(l *Layer) { return func(l *Layer) { l.permits(names...) } }
 	searches := func(l *Layer) { l.Set.SafeSearch = search }
 	otherSearch := func(l *Layer) {
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.99", List: "safesearch"}}
@@ -245,7 +246,7 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 		qtype  uint16
 		want   string
 	}{
-		{"a lock on the target of a name that Baseline permits", []func(l *Layer){rows("tracker.example")}, func(b *layered) { b.set.Whitelist = []string{"shop.example"} }, "tracker.example", "shop.example", RR_TYPE_A, "block"},
+		{"a lock on the target of a name that Baseline permits", []func(l *Layer){rows("tracker.example")}, func(b *layered) { b.permits("shop.example") }, "tracker.example", "shop.example", RR_TYPE_A, "block"},
 		{"a lock on the target of a name that a policy permits", []func(l *Layer){allows("shop.example")}, func(b *layered) { feedRow(&b.set, "tracker.example") }, "tracker.example", "shop.example", RR_TYPE_A, "block"},
 		{"a lock on a target that nothing blocks", []func(l *Layer){allows("shop.example")}, nothing, "tracker.example", "shop.example", RR_TYPE_A, through},
 		{"a feed's exception for the target of a name the user permits", []func(l *Layer){func(l *Layer) { allows("shop.example")(l); feedRow(&l.Set, "@@||tracker.example^") }},
@@ -253,7 +254,7 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 
 		{"SafeSearch after a feed's block, before a setting's", []func(l *Layer){rows("search.example"), searches}, tldAllow, "", "search.example", RR_TYPE_A, "block"},
 		{"SafeSearch after a feed's block that did not decide", []func(l *Layer){rows("@@||search.example^"), rows("search.example"), searches}, tldAllow, "", "search.example", RR_TYPE_A, safe},
-		{"SafeSearch after a feed's block that Baseline lifts", []func(l *Layer){rows("search.example"), searches}, func(b *layered) { b.set.Whitelist = []string{"search.example"} }, "", "search.example", RR_TYPE_A, safe},
+		{"SafeSearch after a feed's block that Baseline lifts", []func(l *Layer){rows("search.example"), searches}, func(b *layered) { b.permits("search.example") }, "", "search.example", RR_TYPE_A, safe},
 		{"SafeSearch in two layers", []func(l *Layer){searches, otherSearch}, nothing, "", "search.example", RR_TYPE_A, safe},
 		{"SafeSearch before No AAAA", []func(l *Layer){searches, func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "search.example") }}, nothing, "", "search.example", RR_TYPE_AAAA, "2001:db8::80"},
 		{"a redirect whose target a later feed lists", []func(l *Layer){searches}, func(b *layered) { feedRow(&b.set, "strict.example") }, "", "redirect.example", RR_TYPE_A, redirect},
@@ -292,7 +293,8 @@ func TestTheMergeOfSeveralLayers(t *testing.T) {
 // The trace names the Permit of Baseline that lifts a policy's block of a CNAME target, as it names a policy's.
 func TestATraceNamesTheBaselinePermitOfACNAMETarget(t *testing.T) {
 	b := baseline()
-	b.dns["cnameValidation"], b.set.Whitelist = true, []string{"tracker.example"}
+	b.dns["cnameValidation"] = true
+	b.permits("tracker.example")
 	b.with(kid, layer("p.kid", []string{"tracker.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
 	f := b.open(t)
 	got := tracesIn(t, f, kid, "shop.example", RR_TYPE_A, upstream(t), func(_ []byte, a netip.Addr) []string { return b.of[a.String()] })
@@ -304,8 +306,9 @@ func TestATraceNamesTheBaselinePermitOfACNAMETarget(t *testing.T) {
 // Of two targets of a chain, one permitted by a policy and the next by Baseline, the trace names the policy's permit, as the log row does.
 func TestAPolicysPermitOfACNAMETargetIsNamedBeforeBaselines(t *testing.T) {
 	b := baseline()
-	b.dns["cnameValidation"], b.set.Whitelist = true, []string{"last.example"}
-	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["cnameValidation"], l.Set.Whitelist = true, []string{"first.example"} }))
+	b.dns["cnameValidation"] = true
+	b.permits("last.example")
+	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits("first.example") }))
 	f := b.open(t)
 	chain := func(wire []byte) []byte {
 		return replyTo(t, wire, 0, opRR(t, "start.example. 300 IN CNAME first.example."), opRR(t, "first.example. 300 IN CNAME last.example."), opRR(t, "last.example. 300 IN A "+real))
@@ -324,8 +327,8 @@ func TestAUsersPermitOfACNAMETargetCountsWithoutCNAMEValidation(t *testing.T) {
 		lock string
 		want string
 	}{
-		{"whitelisted", func(b *layered) { b.set.Whitelist = []string{"tracker.example"} }, "", "tracker.example " + real},
-		{"whitelisted and locked", func(b *layered) { b.set.Whitelist = []string{"tracker.example"} }, "tracker.example", "block"},
+		{"whitelisted", func(b *layered) { b.permits("tracker.example") }, "", "tracker.example " + real},
+		{"whitelisted and locked", func(b *layered) { b.permits("tracker.example") }, "tracker.example", "block"},
 		{"allowed by a feed", func(b *layered) { feedRow(&b.set, "@@||tracker.example^") }, "", "block"},
 		{"not mentioned", func(*layered) {}, "", "block"},
 	} {
@@ -346,8 +349,9 @@ func TestAUsersPermitOfACNAMETargetCountsWithoutCNAMEValidation(t *testing.T) {
 func TestTheReplyNamesThePolicyThatPermitsACNAMETarget(t *testing.T) {
 	for _, whitelisted := range []string{"start.example", "first.example"} {
 		b := baseline()
-		b.dns["cnameValidation"], b.set.Whitelist = true, []string{whitelisted}
-		b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["cnameValidation"], l.Set.Whitelist = true, []string{"last.example"} }))
+		b.dns["cnameValidation"] = true
+		b.permits(whitelisted)
+		b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits("last.example") }))
 		f := b.open(t)
 		chain := func(wire []byte) []byte {
 			return replyTo(t, wire, 0, opRR(t, "start.example. 300 IN CNAME first.example."), opRR(t, "first.example. 300 IN CNAME last.example."), opRR(t, "last.example. 300 IN A "+real))

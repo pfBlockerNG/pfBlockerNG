@@ -42,11 +42,6 @@ const PFB_POLICY_LABELS = [
 	'enabled'               => 'Enabled',
 	'bypassAll'             => 'Bypass All',
 	'dnsblGroups'           => 'DNSBL Groups',
-	'permit'                => 'Permitted Domains',
-	'deny'                  => 'Denied Domains',
-	'permitRegex'           => 'Permitted Regular Expressions',
-	'denyRegex'             => 'Denied Regular Expressions',
-	'regex'                 => 'Regex List',
 	'tldWildcard'           => 'Wildcard Blocking',
 	'tldExclusions'         => 'Wildcard Blocking Exclusions',
 	'tldAllow'              => 'TLD Allow',
@@ -71,7 +66,7 @@ const PFB_POLICY_LABELS = [
 ];
 
 /** The lists of a policy that are typed one entry per line. */
-const PFB_POLICY_TEXT_LISTS = ['permit', 'deny', 'permitRegex', 'denyRegex', 'tldExclusions', 'tldAllowList', 'top1mInclusions', 'noAaaaList'];
+const PFB_POLICY_TEXT_LISTS = ['tldExclusions', 'tldAllowList', 'top1mInclusions', 'noAaaaList'];
 
 /** What to tell the administrator when the stored Users, User Groups and Group Policies cannot be read; NULL when they can, or none are stored. */
 function pfb_policy_clients_fault(): ?string {
@@ -128,8 +123,7 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 	$files = [];
 	foreach ([$now, $wanted] as $clients) {
 		$file = tmpfile();
-		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'policy/clients' => $clients,
-			'dns' => ['regexCap' => PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On]], JSON_UNESCAPED_UNICODE);
+		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'policy/clients' => $clients], JSON_UNESCAPED_UNICODE);
 		if ($file === FALSE || $json === FALSE || fwrite($file, $json) !== strlen($json)) {
 			return [gettext('The change could not be checked, so nothing was saved: there is no room for a temporary file.')];
 		}
@@ -307,14 +301,13 @@ function pfb_policy_list_parse(string $list, string $text): array {
 	[$key, [$key => [, , $valid]]] = pfb_core_policy_content_fields()[$list][2];
 	$values = $errors = [];
 	foreach (pfb_policy_lines($text) as $n => $line) {
-		$value = match ($list) {
-			'permitRegex', 'denyRegex' => $line,
-			'noAaaaList' => str_contains($line, '#') ? '' : pfb_core_noaaaa_entry($line) ?? '',
-			'tldAllowList', 'top1mInclusions', 'tldExclusions' => pfb_idn_to_ascii_wildcard(trim($line, '.')),
-			default => rtrim(pfb_idn_to_ascii_wildcard(rtrim($line, '.')), '.'),
-		};
-		$value = in_array($list, ['permitRegex', 'denyRegex'], TRUE) ? $value : strtolower($value);
-		$name = in_array($list, ['permitRegex', 'denyRegex', 'noAaaaList'], TRUE) || preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
+		if ($list === 'noAaaaList') {
+			$value = str_contains($line, '#') ? '' : strtolower(pfb_core_noaaaa_entry($line) ?? '');
+			$name = TRUE;
+		} else {
+			$value = strtolower(pfb_idn_to_ascii_wildcard(trim($line, '.')));
+			$name = preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
+		}
 		if (!$name || !$valid($value)) {
 			$errors[] = sprintf(gettext('%1$s, line %2$d, "%3$s": not a valid entry. Enter one per line, without comments.'), PFB_POLICY_LABELS[$list], $n, $line);
 		} else {
@@ -401,8 +394,7 @@ function pfb_policy_user_group_save(array $post, string $coreDir = PFB_CORE_DIR)
 }
 
 /**
- * The content of a posted policy, and what is wrong with it. A rule for a whole public suffix (`.xyz`, `.co.uk`) that $stored does not
- * have needs `confirm_suffix`, and a DNS over HTTPS server it does not have is one of $servers.
+ * The content of a posted policy, and what is wrong with it. A DNS over HTTPS server that $stored does not have is one of $servers.
  *
  * @param array<string, mixed> $post
  * @param array<string, mixed> $stored the policy as it is stored; [] for a new one
@@ -441,16 +433,6 @@ function pfb_policy_content_parse(array $post, array $stored, array $servers): a
 			$content[$field] = $value;
 			if (!array_key_exists($value, $arg)) {
 				$errors[] = sprintf(gettext('%s: select one of the options.'), $label);
-			}
-		}
-	}
-	foreach (isset($post['confirm_suffix']) ? [] : ['permit', 'deny'] as $field) {
-		$known = array_column($stored[$field] ?? [], 'domain');
-		foreach (pfb_policy_lines($post[$field] ?? '') as $n => $line) {
-			[$rule] = pfb_policy_list_parse($field, $line)[0] + [['domain' => '']];
-			$rule = $rule['domain'];
-			if (str_starts_with($rule, '.') && !in_array($rule, $known, TRUE) && pfb_alerts_exact_is_suffix(substr($rule, 1)) !== FALSE) {
-				$errors[] = sprintf(gettext('%1$s, line %2$d: "%3$s" covers every domain of that suffix. To store it, confirm it below the lists.'), PFB_POLICY_LABELS[$field], $n, $rule);
 			}
 		}
 	}
@@ -603,11 +585,6 @@ function pfb_policy_summary(array $policy): array {
 		return [PFB_POLICY_LABELS['bypassAll']];
 	}
 	$parts = $policy['dnsblGroups'] === [] ? [] : [PFB_POLICY_LABELS['dnsblGroups'] . ': ' . implode(', ', array_column($policy['dnsblGroups'], 'group'))];
-	foreach (['permit', 'deny', 'permitRegex'] as $list) {
-		if ($policy[$list] !== []) {
-			$parts[] = PFB_POLICY_LABELS[$list] . ': ' . count($policy[$list]);
-		}
-	}
 	foreach (pfb_policy_features() as $feature => $settings) {
 		if ($policy[$feature] !== 'fallthrough') {
 			$parts[] = PFB_POLICY_LABELS[$feature] . ': ' . $settings[$policy[$feature]]

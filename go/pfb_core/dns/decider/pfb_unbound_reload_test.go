@@ -132,7 +132,7 @@ func TestTheGateChargesEachRegexWhatItRetains(t *testing.T) {
 	}
 	// What the gate charges one row beside its entry, on a box of budget bytes.
 	charged := func(row string, capped bool, budget uint64) uint64 {
-		retained, _ := snapshotRetainedBytes(regexGateSet(row), nil, capped, budget)
+		retained, _ := snapshotRetainedBytes(regexGateSet(row), capped, budget)
 		return retained - 2*RELOAD_BYTES_PER_ENTRY
 	}
 	if got, want := charged("/"+heavy+"/", false, 1<<30), regexrules.RetainedBytes(heavy, false); got != want || want == 0 {

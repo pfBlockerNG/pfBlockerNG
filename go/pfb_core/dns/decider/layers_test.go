@@ -95,6 +95,28 @@ func layer(id string, rows []string, edit func(l *Layer)) Layer {
 	return l
 }
 
+// own adds a Custom Source to the layer's groups, as a policy has rules of the user (issue #6162).
+func (l *Layer) own(name, content, mode string, rows ...string) {
+	f := contentOf(content, mode, "3", rows...)
+	f.Name = name
+	l.Set.Feeds = append(l.Set.Feeds, f)
+}
+
+// permits has Baseline permit the names by a Custom Source, as Layer.permits has a policy.
+func (b *layered) permits(names ...string) {
+	b.set.Feeds = append(b.set.Feeds, permitsOf(names...))
+}
+
+func permitsOf(names ...string) dnsbl.Feed {
+	f := contentOf("", "permit", "1", names...)
+	f.Name = "Permits"
+	return f
+}
+
+func (l *Layer) permits(names ...string) { l.own("Permits", "", "permit", names...) }
+
+func (l *Layer) denies(names ...string) { l.own("Denies", "", "", names...) }
+
 // asks is what a client gets for a name: "block", "nodata", "nxdomain", or the addresses and aliases of the answer.
 func asks(t *testing.T, f *Frontend, client, name string, qtype uint16) string {
 	t.Helper()
@@ -175,9 +197,8 @@ const (
 // GIVEN one layer that holds a rule of each kind for the same name, WHEN a client asks, THEN the highest one answers.
 func TestTheOrderWithinALayer(t *testing.T) {
 	edit := func(dns, policy map[string]any, set *dnsbl.Set) {
-		set.Whitelist = []string{"both.example", "search.example", "redirect.example", "v4.example", "doh.example"}
 		set.SafeSearch = search
-		set.Feeds = append(set.Feeds, dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"mine.example", "both.example"}})
+		set.Feeds = append(set.Feeds, permitsOf("both.example", "search.example", "redirect.example", "v4.example", "doh.example"), dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"mine.example", "both.example"}})
 		dns["noAaaa"], dns["noAaaaList"] = true, listOf("domain", "v4.example", "v4ads.example")
 	}
 	rows := []string{"ads.example", "both.example", "video.example", "v4ads.example", "@@||fine.example^", "||fine.example^", "||must.example^$important", "@@||must.example^"}
@@ -223,14 +244,14 @@ func TestTheOrderWithinALayer(t *testing.T) {
 func TestTheFirstOfEqualRulesDecides(t *testing.T) {
 	b := baseline("ads.example", "games.example", "shared.example", "video.example")
 	b.set.SafeSearch = search
-	b.set.Whitelist = []string{"denied.example"}
+	b.permits("denied.example")
 	b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
 	b.with(kid, layer("p.first", []string{"shared.example"}, func(l *Layer) {
-		l.Set.Whitelist = []string{"games.example", "search.example", "redirect.example", "v4.example", ".sub.example"}
-		l.Deny = []string{"denied.example", ".sub.example", "later.example"}
-		l.PermitRegex = []string{`^ads\.example$`}
+		l.permits("games.example", "search.example", "redirect.example", "v4.example", ".sub.example")
+		l.denies("denied.example", ".sub.example", "later.example")
+		l.own("Patterns", "regex", "permit", `000001 ^ads\.example$`)
 	}))
-	b.with(kid, layer("p.second", []string{"second.example", "later.example"}, func(l *Layer) { l.Set.Whitelist = []string{"shared.example", "later.example"} }))
+	b.with(kid, layer("p.second", []string{"second.example", "later.example"}, func(l *Layer) { l.permits("shared.example", "later.example") }))
 	f := b.open(t)
 	for _, c := range []struct {
 		name  string
@@ -260,19 +281,16 @@ func TestTheFirstOfEqualRulesDecides(t *testing.T) {
 	}
 }
 
-// A policy's rule for example.com is for that name alone, its www. name included in neither a Permit nor a Deny; Baseline's whitelist
-// keeps covering it.
-func TestAnExactPermitOfAPolicyIsForItsNameAlone(t *testing.T) {
-	b := baseline("www.shop2.example", "a.wide.example", "||www.feed.example^")
-	b.set.Whitelist = []string{"listed.example"}
-	b.set.Feeds = append(b.set.Feeds, feedOf("More", "www.listed.example"))
+// A policy's Permit of a name covers its www. name too, and a Deny is for the name alone.
+func TestAnExactRuleOfAPolicyIsForItsName(t *testing.T) {
+	b := baseline("www.shop2.example", "a.shop2.example", "a.wide.example", "||www.feed.example^")
 	b.with(kid, layer("p.kid", []string{"www.feed.example"}, func(l *Layer) {
-		l.Set.Whitelist = []string{"shop2.example", "www.only.example", ".wide.example", "feed.example"}
-		l.Deny = []string{"only.example"}
+		l.permits("shop2.example", ".wide.example", "feed.example")
+		l.denies("only.example")
 	}))
 	f := b.open(t)
-	for name, want := range map[string]string{"shop2.example": real, "www.shop2.example": "block", "www.only.example": real, "only.example": "nxdomain",
-		"a.wide.example": real, "www.listed.example": real, "www.feed.example": "block"} {
+	for name, want := range map[string]string{"shop2.example": real, "www.shop2.example": real, "a.shop2.example": "block", "www.only.example": real, "only.example": "nxdomain",
+		"a.wide.example": real, "www.feed.example": real} {
 		if got := asks(t, f, kid, name, RR_TYPE_A); got != want {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
@@ -284,8 +302,8 @@ func TestAnExactPermitOfAPolicyIsForItsNameAlone(t *testing.T) {
 func TestAPolicyBlocksEverythingExceptWhatItPermits(t *testing.T) {
 	b := baseline("ads.example", "x.allowed.example")
 	b.with(kid, layer("p.kid", nil, func(l *Layer) {
-		l.Set.Whitelist = []string{".allowed.example", "shop.example"}
-		l.Policy["regex"], l.Policy["regexList"] = true, listOf("pattern", ".*")
+		l.permits(".allowed.example", "shop.example")
+		l.own("Patterns", "regex", "", "000001 .*")
 		l.DNS["cnameValidation"] = true
 	}))
 	f := b.open(t)
@@ -293,7 +311,7 @@ func TestAPolicyBlocksEverythingExceptWhatItPermits(t *testing.T) {
 		{"allowed.example", real, real},
 		{"x.allowed.example", real, "block"},
 		{"shop.example", "tracker.example " + real, "tracker.example " + real},
-		{"www.shop.example", "nxdomain", real}, // an exact Permit is for its name alone
+		{"a.shop.example", "nxdomain", real}, // an exact Permit is for its name and its www. name
 		{"tracker.example", "nxdomain", real},
 		{"ads.example", "nxdomain", "block"},
 		{"free.example", "nxdomain", real},
@@ -326,7 +344,7 @@ func TestTOP1M(t *testing.T) {
 		l.Set.Feeds = append(l.Set.Feeds, dnsbl.Feed{Name: "Own", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Rows: []string{"handmade.example"}})
 	}
 	b.with(kid, Layer{ID: "p.only", DNS: b.dns, Policy: b.policy, Set: dnsbl.Set{BuiltinLogFlag: "1", PSL: b.set.PSL, Top1mEnabled: true, Top1m: []string{"popular.example", "zone.example"}}})
-	b.with(parent, layer("p.groups", []string{"denied.example", "popular.example", "||zone.example^$important", "rare.example"}, func(l *Layer) { top(l); l.Deny = []string{"denied.example"} }))
+	b.with(parent, layer("p.groups", []string{"denied.example", "popular.example", "||zone.example^$important", "rare.example"}, func(l *Layer) { top(l); l.denies("denied.example") }))
 	f := b.open(t)
 	for _, c := range []struct{ client, name, want string }{
 		{other, "popular.example", "block"}, {other, "spared.example", real}, {other, "mine.example", "block"},
@@ -405,7 +423,6 @@ func TestAFeatureAPolicyTurnsOff(t *testing.T) {
 	b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
 	b.dns["idnMode"], b.dns["cnameValidation"] = "on", true
 	b.policy["tldAllow"], b.policy["tldAllowGtld"] = true, listOf("tld", "example")
-	b.policy["regex"], b.policy["regexList"] = true, listOf("pattern", `^beacon\.`)
 	middle := func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "mid4.example") }
 	cases := []struct {
 		off     Features
@@ -424,9 +441,8 @@ func TestAFeatureAPolicyTurnsOff(t *testing.T) {
 		{FeatureCNAME, "shop.example", RR_TYPE_A, "block", "tracker.example " + real},
 		{FeatureTop1m, "top.example", RR_TYPE_A, real, "block"},
 		{FeatureTop1m, "topexact.example", RR_TYPE_A, real, "block"},
-		{FeatureRegex, "beacon.example", RR_TYPE_A, "block", real},
 	}
-	offs := []Features{FeatureNoAAAA, FeatureSafeSearch, FeatureYouTube, FeatureDoH, FeatureTLDAllow, FeatureIDN, FeatureCNAME, FeatureTop1m, FeatureRegex}
+	offs := []Features{FeatureNoAAAA, FeatureSafeSearch, FeatureYouTube, FeatureDoH, FeatureTLDAllow, FeatureIDN, FeatureCNAME, FeatureTop1m}
 	client := func(off Features) string { return fmt.Sprintf("192.0.2.%d", 100+slices.Index(offs, off)) }
 	b.with("", layer("p.middle", nil, middle))
 	for _, off := range offs {
@@ -459,20 +475,21 @@ func TestTheAliasesOfAnAnswer(t *testing.T) {
 	b := baseline("tracker.example")
 	b.dns["cnameValidation"] = true
 	b.with(kid, layer("p.blind", []string{"tracker.example"}, nil)) // off: it does not block the alias, and Baseline does
-	b.with(parent, layer("p.alias", nil, func(l *Layer) { cname(l); l.Set.Whitelist = []string{"tracker.example"} }))
+	b.with(parent, layer("p.alias", nil, func(l *Layer) { cname(l); l.permits("tracker.example") }))
 	const asked, denied, unseen = "192.0.2.20", "192.0.2.21", "192.0.2.22"
-	b.with(asked, layer("p.asked", nil, func(l *Layer) { l.Set.Whitelist = []string{"shop.example"} }))
+	b.with(asked, layer("p.asked", nil, func(l *Layer) { l.permits("shop.example") }))
 	b.with(denied, layer("p.denied", nil, func(l *Layer) {
 		cname(l)
-		l.Deny = []string{"tracker.example"}
-		l.Set.Whitelist = []string{"news.example"}
+		l.denies("tracker.example")
+		l.permits("news.example")
 	}))
 	const pattern = "192.0.2.23" // a regular expression permits the name asked as a domain does
 	b.with(pattern, layer("p.pattern", nil, func(l *Layer) {
 		cname(l)
-		l.Deny, l.PermitRegex = []string{"tracker.example"}, []string{`^news\.example$`}
+		l.denies("tracker.example")
+		l.own("Patterns", "regex", "permit", `000001 ^news\.example$`)
 	}))
-	b.with(unseen, layer("p.unseen", nil, func(l *Layer) { l.Set.Whitelist = []string{"tracker.example"} })) // off: its Permit counts all the same
+	b.with(unseen, layer("p.unseen", nil, func(l *Layer) { l.permits("tracker.example") })) // off: its Permit counts all the same
 	f := b.open(t)
 	through := "tracker.example " + real
 	for _, round := range []string{"", " again"} {
@@ -496,10 +513,10 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 		b := baseline("ads.example", "tracker.example")
 		b.dns["cnameValidation"] = true
 		b.set.SafeSearch = search
-		b.with(kid, layer("p.kid", []string{"games.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Deny = []string{"order.example"} }))
+		b.with(kid, layer("p.kid", []string{"games.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true; l.denies("order.example") }))
 		b.with(parent, layer("p.parent", nil, func(l *Layer) {
 			l.DNS["cnameValidation"] = true
-			l.Set.Whitelist = []string{"ads.example", "tracker.example", "order.example"}
+			l.permits("ads.example", "tracker.example", "order.example")
 			l.Off = FeatureSafeSearch
 		}))
 		b.of["192.0.2.13"] = []string{"p.kid", "p.parent"}
@@ -547,7 +564,7 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 func TestAQueryKeepsItsPoliciesAndItsGeneration(t *testing.T) {
 	b := baseline("tracker.example")
 	b.dns["cnameValidation"] = true
-	b.with(kid, layer("p.permit", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
+	b.with(kid, layer("p.permit", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits("tracker.example") }))
 	f := b.open(t)
 	wire := queryWire(t, "shop.example.", dnswire.RD)
 	change := func(then func()) string {
@@ -582,8 +599,8 @@ func TestTemporaryUnlocksAndLocksReachThePolicies(t *testing.T) {
 	b := baseline("ads.example", "games.example")
 	b.set.SafeSearch = search
 	b.with(kid, layer("p.kid", []string{"search.example"}, func(l *Layer) {
-		l.Deny = []string{"games.example"}
-		l.Set.Whitelist = []string{"ads.example"}
+		l.denies("games.example")
+		l.permits("ads.example")
 	}))
 	f := b.open(t)
 	check := func(when string, want map[string]string) {
@@ -610,7 +627,7 @@ func TestAnUnlockOrALockOfTheNameAskedReachesNoOther(t *testing.T) {
 	b.dns["cnameValidation"] = true
 	b.with(kid, layer("p.kid", nil, func(l *Layer) {
 		l.DNS["cnameValidation"] = true
-		l.Deny = []string{"tracker.example", ".wild.example"}
+		l.denies("tracker.example", ".wild.example")
 	}))
 	listed := map[string]string{"ads.wild.example": real, "x.wild.example": real, "sub.ads.wild.example": real, "www.ads.wild.example": real,
 		"tracker.example": real, "shop.example": "tracker.example " + real, "news.example": "tracker.example " + real,
@@ -645,7 +662,7 @@ func TestAnUnlockOrALockOfTheNameAskedReachesNoOther(t *testing.T) {
 
 	b = baseline("tracker.example", "||wild.example^")
 	b.dns["cnameValidation"] = true
-	b.set.Whitelist = []string{".wild.example", "tracker.example"}
+	b.permits(".wild.example", "tracker.example")
 	f = b.open(t)
 	check(f, "whitelisted", other, "")
 	for _, name := range asked {
@@ -687,11 +704,11 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 	b := baseline("ads.example", "tracker.example")
 	b.set.SafeSearch = append(slices.Clone(search), dnsbl.SafeSearch{Host: "news.example", A: "cname", AAAA: "strict.example", List: "safesearch"})
 	b.dns["cnameValidation"] = true
-	b.with(other, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
+	b.with(other, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits("tracker.example") }))
 	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) {
-		l.Deny = []string{".denied.example"}
-		l.Set.Whitelist = []string{"fine.example", ".wide.example"}
-		l.PermitRegex = []string{`^cdn[0-9]\.example$`}
+		l.denies(".denied.example")
+		l.permits("fine.example", ".wide.example")
+		l.own("Patterns", "regex", "permit", `000001 ^cdn[0-9]\.example$`)
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "own.example", A: "192.0.2.90", List: "safesearch"}}
 		l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "v4.example")
 		l.Set.Feeds[0].LogFlag = "1"
@@ -706,10 +723,10 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 		kind         string
 	}{
 		{kid, "games.example", RR_TYPE_A, "games.example,Kids,+,A,UDP,192.0.2.1,em0,p.first", "DNSBL-python"},
-		{kid, "a.denied.example", RR_TYPE_A, "denied.example,DNSBL_Policy,+,A,UDP,192.0.2.1,em0,p.first", "DNSBL-python"},
+		{kid, "a.denied.example", RR_TYPE_A, "denied.example,Denies,+,A,UDP,192.0.2.1,em0,p.first", "DNSBL-python"},
 		{kid, "fine.example", RR_TYPE_A, "em0,p.first,permit,fine.example", "DNS-reply"},
 		{kid, "a.wide.example", RR_TYPE_A, "em0,p.first,permit,.wide.example", "DNS-reply"},
-		{kid, "cdn7.example", RR_TYPE_A, "em0,p.first,permit,permit_regex_1", "DNS-reply"},
+		{kid, "cdn7.example", RR_TYPE_A, "em0,p.first,permit,Patterns#regex_1", "DNS-reply"},
 		{kid, "own.example", RR_TYPE_A, "em0,p.first,safesearch,own.example", "DNS-reply"},
 		{kid, "v4.example", RR_TYPE_AAAA, "em0,p.first,noaaaa,v4.example", "DNS-reply"},
 		{other, "shop.example", RR_TYPE_A, "em0,p.alias,permit,tracker.example", "DNS-reply"},
@@ -738,14 +755,14 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 	}
 }
 
-// The statistics count a block under the group's owner and origin: an exact Deny of a policy has those of a subtree's.
-func TestAnExactDenyIsCountedAsASubtreesIs(t *testing.T) {
-	b := baseline().with(kid, layer("p.kid", nil, func(l *Layer) { l.Deny = []string{"bad.example", ".worse.example"} }))
+// A Deny of a policy, of a name alone or of a whole domain, is counted under the group of its Custom Source.
+func TestADenyOfAPolicyIsCountedUnderItsGroup(t *testing.T) {
+	b := baseline().with(kid, layer("p.kid", nil, func(l *Layer) { l.denies("bad.example", ".worse.example") }))
 	m := b.open(t).module
 	snap := m.snapshot.Load().layers["p.kid"]
 	for _, name := range []string{"bad.example", "a.worse.example"} {
 		d := evaluateDomain(name, name, "example", false, m.evaluateCfg(snap), snap.containers())
-		if d.groupOwner != "DNSBL_Policy" || d.groupOrigin != "builtin" {
+		if d.groupOwner != "DNSBL_Own" || d.groupOrigin != "custom" {
 			t.Errorf("%s is counted under (%s, %s)", name, d.groupOwner, d.groupOrigin)
 		}
 	}
@@ -787,7 +804,7 @@ func TestDSFollowsTheNamesVerdict(t *testing.T) {
 	spared.Top1m = true
 	b.set.Feeds = append(b.set.Feeds, spared)
 	b.set.Top1mEnabled, b.set.Top1m = true, []string{"popular.example"}
-	b.with(kid, layer("p.kid", []string{"perm.example"}, func(l *Layer) { l.Set.Whitelist, l.Off = []string{"perm.example"}, FeatureTop1m }))
+	b.with(kid, layer("p.kid", []string{"perm.example"}, func(l *Layer) { l.permits("perm.example"); l.Off = FeatureTop1m }))
 	f := b.open(t)
 	for _, name := range []string{"perm.example", "popular.example"} {
 		for _, qtype := range []uint16{RR_TYPE_DS, RR_TYPE_DNSKEY} {

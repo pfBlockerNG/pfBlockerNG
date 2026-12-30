@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
@@ -204,28 +203,13 @@ func TestTheRAMGateChargesASourceOfRegularExpressions(t *testing.T) {
 	feed := contentOf("regex", "", "1", "000001 "+pattern+" # ads")
 	second := feed
 	second.Group = "DNSBL_Second"
-	retained, entries := snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, nil, false, 1<<40)
+	retained, entries := snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, false, 1<<40)
 	if want := RELOAD_BYTES_PER_ENTRY + regexrules.RetainedBytes(pattern, false); entries != 1 || retained != uint64(want) {
 		t.Errorf("%d bytes for %d entries, want %d for 1", retained, entries, want)
 	}
 	second.Mode = "permit"
-	retained, _ = snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, nil, false, 1<<40)
+	retained, _ = snapshotRetainedBytes(dnsbl.Set{Feeds: []dnsbl.Feed{feed, second}}, false, 1<<40)
 	if want := RELOAD_BYTES_PER_ENTRY + 2*regexrules.RetainedBytes(pattern, false); retained != uint64(want) {
 		t.Errorf("Deny and Permit: %d bytes, want %d", retained, want)
-	}
-}
-
-// GIVEN the Regex List and a source WHEN a policy turns the Regex List off THEN the source still blocks, and the list does not.
-func TestTheRegexSwitchOfAPolicyLeavesASourceAlone(t *testing.T) {
-	b := baseline()
-	b.dns, b.policy = coretest.Settings()
-	b.policy["regex"], b.policy["regexList"] = true, listOf("pattern", `^list\.`)
-	b.set.Feeds = append(b.set.Feeds, contentOf("regex", "", "1", `000001 ^mine\.`))
-	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.Off = FeatureRegex }))
-	f := b.open(t)
-	for name, want := range map[string]string{"list.example": real, "mine.example": "block"} {
-		if got := asks(t, f, kid, name, RR_TYPE_A); got != want {
-			t.Errorf("%s = %s, want %s", name, got, want)
-		}
 	}
 }

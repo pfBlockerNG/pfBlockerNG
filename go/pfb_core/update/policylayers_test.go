@@ -62,7 +62,6 @@ func stored(t *testing.T, earlier map[string]map[string]any) map[string]map[stri
 }
 
 const kidsPolicy = `{"id":"p.kids","name":"Kids","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Games"},{"group":"UT1"}],
-	"permit":[{"domain":"ok.example"}],"deny":[{"domain":".bad.example"}],"permitRegex":[{"pattern":"^cdn"}],"regex":"on","denyRegex":[{"pattern":"^ads"}],
 	"tldAllow":"on","tldAllowList":[{"tld":"com"}],"tldExclusions":[{"domain":"co.example"}],"top1m":"on","top1mCount":2,"top1mInclusions":[{"tld":"com"}],
 	"noAaaa":"on","noAaaaList":[{"domain":".v4.example"}],"safeSearch":"on","logging":"nxdomain_log"}`
 
@@ -89,7 +88,7 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 	s := dnsblTree(t)
 	touch(t, filepath.Join(s.ListDir, "top-1m.csv"), "1,www.first.com\n2,other.org\n3,second.com\n4,third.com\n")
 	touch(t, filepath.Join(s.SafeSearchDir, "pfb_dnsbl.safesearch.conf"), `local-data: "www.search.example A 192.0.2.1"`+"\n")
-	in := clientSettings(t, kidsPolicy+`,{"id":"p.off","name":"Off","userGroups":[{"group":"g"}],"deny":[{"domain":"x.example"}]},
+	in := clientSettings(t, kidsPolicy+`,{"id":"p.off","name":"Off","userGroups":[{"group":"g"}],"safeSearch":"off"},
 		{"id":"p.guests","name":"Guests","enabled":true,"userGroups":[{"group":"g"}],"bypassAll":true}`)
 	base, policies, issues := s.policyLayers(in, publishedFeeds())
 	layers := policies.Layers
@@ -114,10 +113,8 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 		got, want any
 	}{
 		{"TOP1M", l.Set.Top1m, []string{"first.com", "second.com"}}, {"TOP1M on", l.Set.Top1mEnabled, true},
-		{"permit", l.Set.Whitelist, []string{"ok.example"}}, {"deny", l.Deny, []string{".bad.example"}}, {"permit regex", l.PermitRegex, []string{"^cdn"}},
 		{"logging", l.Set.BuiltinLogFlag, mechanismFlag("nxdomain_log")}, {"exclusions, as Baseline's", l.Set.TLDExclusions, []string{"base.example"}}, {"Wildcard Blocking, as Baseline's", l.Set.TLDWildcard, true}, {"off", l.Off, decider.Features(0)},
 		{"the PSL", string(l.Set.PSL), testPSL},
-		{"regex", l.Policy["regex"], true}, {"regex list", settingItems(l.Policy["regexList"], "pattern"), []string{"^ads"}},
 		{"TLD Allow", l.Policy["tldAllow"], true}, {"TLDs", settingItems(l.Policy["tldAllowGtld"], "tld"), []string{"com"}},
 		{"TLD Wildcard", l.DNS["tldWildcard"], true}, {"IDN", l.DNS["idnMode"], "off"}, {"CNAME", l.DNS["cnameValidation"], false},
 		{"noAAAA", l.DNS["noAaaa"], true}, {"noAAAA list", settingItems(l.DNS["noAaaaList"], "domain"), []string{".v4.example"}},
@@ -148,14 +145,14 @@ func TestAPolicySaysWhichFeaturesItTurnsOff(t *testing.T) {
 	for setting, want := range map[string]decider.Features{`"noAaaa":"off"`: decider.FeatureNoAAAA, `"safeSearch":"off"`: decider.FeatureSafeSearch,
 		`"safeSearchYoutube":"Disable"`: decider.FeatureYouTube, `"safeSearchDoh":"off"`: decider.FeatureDoH, `"tldAllow":"off"`: decider.FeatureTLDAllow,
 		`"idnMode":"off"`: decider.FeatureIDN, `"cnameValidation":"off"`: decider.FeatureCNAME, `"top1m":"off"`: decider.FeatureTop1m,
-		`"regex":"off"`: decider.FeatureRegex, `"noAaaa":"off","regex":"off"`: decider.FeatureNoAAAA | decider.FeatureRegex, `"tldWildcard":"off"`: 0} {
-		lists := `"noAaaaList":[{"domain":"a.example"}],"denyRegex":[{"pattern":"^a"}],"tldAllowList":[{"tld":"com"}],"top1mInclusions":[{"tld":"com"}],"tldExclusions":[{"domain":"own.example"}]`
-		_, policies, issues := s.policyLayers(clientSettings(t, `{"id":"p","name":"P","enabled":true,"userGroups":[{"group":"g"}],"deny":[{"domain":"x.example"}],`+lists+`,`+setting+`}`), publishedFeeds())
+		`"noAaaa":"off","top1m":"off"`: decider.FeatureNoAAAA | decider.FeatureTop1m, `"tldWildcard":"off"`: 0} {
+		lists := `"noAaaaList":[{"domain":"a.example"}],"tldAllowList":[{"tld":"com"}],"top1mInclusions":[{"tld":"com"}],"tldExclusions":[{"domain":"own.example"}]`
+		_, policies, issues := s.policyLayers(clientSettings(t, `{"id":"p","name":"P","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Ads"}],`+lists+`,`+setting+`}`), publishedFeeds())
 		l := policies.Layers[0]
 		if l.Off != want || len(issues) > 0 {
 			t.Errorf("%s: off %b, want %b; issues %v", setting, l.Off, want, issues)
 		}
-		if l.DNS["noAaaa"] != false || l.Policy["regex"] != false || l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
+		if l.DNS["noAaaa"] != false || l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
 			l.Set.Top1mEnabled || len(l.Set.SafeSearch) > 0 {
 			t.Errorf("%s: the policy's own layer has a feature on: %v %v", setting, l.DNS, l.Policy)
 		}
@@ -225,8 +222,8 @@ func TestTheDNSBLBuildWritesThePolicies(t *testing.T) {
 	}
 }
 
-// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: the
-// policies' own, and those of the feeds, each once however many policies have it. pfB-DNS still serves the previous snapshot then,
+// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: those of the feeds, each once
+// however many policies have it. pfB-DNS still serves the previous snapshot then,
 // so it cannot be asked. A snapshot without any says 0; one that is not written leaves the previous one served, so there is no count.
 func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 	t.Parallel()
@@ -236,9 +233,9 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 		feed                   []string
 		want                   any
 	}{
-		"a group only a policy uses":            {policies: kidsPolicy, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 3.0},
-		"a group Baseline and two policies use": {policies: two, want: 3.0},
-		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 3.0},
+		"a group only a policy uses":            {policies: kidsPolicy, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 2.0},
+		"a group Baseline and two policies use": {policies: two, want: 2.0},
+		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 2.0},
 		"none":                                  {feed: []string{}, want: 0.0},
 		"a snapshot not written":                {policies: kidsPolicy, folder: "no such folder"},
 	} {

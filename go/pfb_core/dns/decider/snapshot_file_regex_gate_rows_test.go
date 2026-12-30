@@ -27,17 +27,20 @@ func isRAMRefusal(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "RAM-constrained")
 }
 
-// The Regex List is compiled into the snapshot too, so its rows are charged like a feed's.
-func TestTheRAMGateChargesTheRegexList(t *testing.T) {
-	dns, policy := coretest.Settings()
-	policy["regex"] = true
-	var list []any
-	for _, pattern := range heavyRegexRows("", "") {
-		list = append(list, map[string]any{"pattern": pattern})
+// sourceSet is regexGateSet with a Custom Source of the patterns.
+func sourceSet(patterns ...string) dnsbl.Set {
+	set := regexGateSet()
+	for i := range patterns {
+		patterns[i] = fmt.Sprintf("%06d %s", i+1, patterns[i])
 	}
-	policy["regexList"] = list
-	if err := writeSettingsWithRAM(t, regexGateSet(), dns, policy, regexGateRAM); !isRAMRefusal(err) {
-		t.Errorf("WriteSnapshot with heavy Regex List rows on %d MiB = %v; want the RAM gate's refusal", regexGateRAM>>20, err)
+	set.Feeds = append(set.Feeds, contentOf("regex", "", "1", patterns...))
+	return set
+}
+
+// A Custom Source of regular expressions is compiled into the snapshot too, so its rows are charged like a feed's.
+func TestTheRAMGateChargesACustomSourceOfRegularExpressions(t *testing.T) {
+	if err := writeWithRAM(t, sourceSet(heavyRegexRows("", "")...), regexGateRAM); !isRAMRefusal(err) {
+		t.Errorf("WriteSnapshot with a source of heavy patterns on %d MiB = %v; want the RAM gate's refusal", regexGateRAM>>20, err)
 	}
 }
 
@@ -144,9 +147,10 @@ func TestTheRAMGateChargesAServedClassRuleItsProgram(t *testing.T) {
 
 // Once the entries alone are past the budget, no regex row is measured or charged: the gate charges the entries.
 func TestTheRAMGateChargesNoRegexOnceTheEntriesArePastItsBudget(t *testing.T) {
-	set := regexGateSet(heavyRegexRows("/", "/")...)
-	entries := 1 + heavyRegexCount
-	retained, counted := snapshotRetainedBytes(set, heavyRegexRows("", ""), false, uint64(entries)*RELOAD_BYTES_PER_ENTRY-1)
+	set := sourceSet(heavyRegexRows("", "")...)
+	set.Feeds[0].Rows = append(set.Feeds[0].Rows, heavyRegexRows("/", "/")...)
+	entries := 1 + 2*heavyRegexCount
+	retained, counted := snapshotRetainedBytes(set, false, uint64(entries)*RELOAD_BYTES_PER_ENTRY-1)
 	if want := uint64(entries) * RELOAD_BYTES_PER_ENTRY; retained != want || counted != entries {
 		t.Errorf("snapshotRetainedBytes past the budget = %d bytes, %d entries; want the entries' %d bytes, %d", retained,
 			counted, want, entries)

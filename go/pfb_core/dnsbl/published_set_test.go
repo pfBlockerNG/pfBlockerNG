@@ -2,7 +2,6 @@ package dnsbl_test
 
 import (
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 func TestPublishReturnsTheSetAsAClientOfTheStoreReadsIt(t *testing.T) {
 	store := resources.Open(filepath.Join(t.TempDir(), "store"))
 	set := dnsbl.Set{BuiltinLogFlag: "1", Top1mEnabled: true, Top1m: []string{"b.example", "a.example", "b.example", "#c"},
-		Whitelist: []string{"w.example"}, PSL: []byte(psl),
+		PSL: []byte(psl),
 		Feeds: []dnsbl.Feed{
 			{Name: "One", Group: "G1", LogFlag: "1", Rows: []string{"z.example", "y.example", "z.example", "bad\x01row"}},
 			{Name: "bad-name", Group: "G1", Rows: []string{"x.example"}},
@@ -58,7 +57,7 @@ func TestPublishReturnsTheSetAsAClientOfTheStoreReadsIt(t *testing.T) {
 			t.Errorf("unexpected SafeSearch body row %q", row)
 		}
 	}
-	if got.BuiltinLogFlag != set.BuiltinLogFlag || !reflect.DeepEqual(got.Whitelist, set.Whitelist) || string(got.PSL) != psl ||
+	if got.BuiltinLogFlag != set.BuiltinLogFlag || string(got.PSL) != psl ||
 		!got.Top1mEnabled {
 		t.Errorf("the set's other fields changed: %+v", got)
 	}

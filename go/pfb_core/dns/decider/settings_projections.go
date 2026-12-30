@@ -69,7 +69,7 @@ func (f *fields) list(name, key string) []string {
 	return out
 }
 
-// settingsFromProjections is the settings and the settings' tables (user regex, noAAAA, Group Policy bypass) the dns and
+// settingsFromProjections is the settings and the settings' tables (noAAAA, Group Policy bypass) the dns and
 // policy/dnsbl projections give, with the statistics databases in statsDir. Core's settings store has validated the values; a
 // value read that is missing or of another type is an error.
 func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDir string) (*pfbSettings, *snapshot, error) {
@@ -105,10 +105,6 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 			set.tldAllowList = append(set.tldAllowList, pysem.Lower(tld)) // issue #720
 		}
 	}
-	var patterns []string
-	if _, policy := p.v["regex"]; policy && p.flag("regex") { // a Group Policy's; Baseline has none
-		patterns = p.list("regexList", "pattern")
-	}
 	if domains := d.list("noAaaaList", "domain"); d.flag("noAaaa") && len(domains) > 0 {
 		set.noAAAADB = true
 		for _, domain := range domains {
@@ -125,10 +121,7 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 		return nil, nil, err
 	}
 
-	// The caps on each rule's program and the opt-in length cap apply to the user's patterns, which no one vetted.
-	userRegex := dnsblCompileUserRegex(loadUserRegexEntries(strings.Join(patterns, "\n")), set.regexCap)
-	regexDBUpdate(tables.userRegexDB, userRegex)
 	m.loadGpBypassList(bypass, &set, tables)
-	set.pythonBlacklist = set.idnMode != IdnModeOff || set.tldAllow || userRegex.len() > 0
+	set.pythonBlacklist = set.idnMode != IdnModeOff || set.tldAllow
 	return &set, tables, nil
 }

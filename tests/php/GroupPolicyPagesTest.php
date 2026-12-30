@@ -38,7 +38,7 @@ final class GroupPolicyPagesTest extends TestCase
 	private const KEY = 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies';
 
 	/** What a policy can switch on or off, or leave to the next one. */
-	private const FEATURES = ['regex', 'tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'];
+	private const FEATURES = ['tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'];
 
 	private array $priorConfig;
 	private array $priorPfb;
@@ -52,8 +52,7 @@ final class GroupPolicyPagesTest extends TestCase
 		mkdir("{$this->dir}/core/bin", 0700, TRUE);
 		mkdir("{$this->dir}/core/share");
 		file_put_contents("{$this->dir}/core/share/pfb_dnsbl.doh.conf", "local-zone: \"dns.google\" always_nxdomain\nlocal-zone: \"doh.pub\" always_nxdomain\n");
-		file_put_contents("{$this->dir}/psl", "// ===BEGIN ICANN DOMAINS===\ncom\nuk\nco.uk\nxyz\n// ===END ICANN DOMAINS===\n");
-		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '', 'dnsbl_psl' => "{$this->dir}/psl",
+		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '',
 			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
 			'pfctl' => 'true'] + $this->priorPfb; // it lists no table
 		$GLOBALS['pfb_test_write_config_calls'] = [];
@@ -180,8 +179,7 @@ final class GroupPolicyPagesTest extends TestCase
 		config_set_path('aliases/alias', [['name' => 'Cameras', 'type' => 'network', 'address' => '203.0.113.0/24']]);
 		$this->group('Kids');
 		$this->assertSame([], $this->policy('Evening', ['description' => ' late ', 'schedule' => 'School', 'dnsblGroups' => ['Ads', 'UT1'],
-			'permit' => "Example.COM\n.Example.org.\nbücher.example\nexample.com", 'deny' => '.games.example', 'denyRegex' => " ^ads\\. # adverts \n\n", 'permitRegex' => '',
-			'regex' => 'on', 'tldWildcard' => 'on', 'tldExclusions' => 'Example.net', 'tldAllow' => 'on', 'tldAllowList' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
+			'tldWildcard' => 'on', 'tldExclusions' => "Example.net\n\n.Example.org.\nbücher.example\nexample.net", 'tldAllow' => 'on', 'tldAllowList' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
 			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaa' => 'on', 'noAaaaList' => ".Example.com", 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict',
 			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras']));
 		$stored = self::stored()['policies'][0];
@@ -189,9 +187,8 @@ final class GroupPolicyPagesTest extends TestCase
 		$list = static fn(string $key, string ...$values): array => array_map(static fn(string $v): array => [$key => $v], $values);
 		$this->assertSame(['id' => $stored['id'], 'name' => 'Evening', 'description' => 'late', 'enabled' => TRUE,
 			'userGroups' => $list('group', self::stored()['userGroups'][0]['id']), 'schedule' => 'School', 'scheduleLabel' => '', 'bypassAll' => FALSE,
-			'dnsblGroups' => $list('group', 'Ads', 'UT1'), 'permit' => $list('domain', 'example.com', '.example.org', 'xn--bcher-kva.example'),
-			'deny' => $list('domain', '.games.example'), 'permitRegex' => [], 'denyRegex' => $list('pattern', '^ads\. # adverts'), 'regex' => 'on', 'tldWildcard' => 'on',
-			'tldExclusions' => $list('domain', 'example.net'), 'tldAllow' => 'on', 'tldAllowList' => $list('tld', 'com', 'org'), 'top1m' => 'on', 'top1mCount' => 5000,
+			'dnsblGroups' => $list('group', 'Ads', 'UT1'), 'tldWildcard' => 'on',
+			'tldExclusions' => $list('domain', 'example.net', 'example.org', 'xn--bcher-kva.example'), 'tldAllow' => 'on', 'tldAllowList' => $list('tld', 'com', 'org'), 'top1m' => 'on', 'top1mCount' => 5000,
 			'top1mInclusions' => $list('tld', 'com'), 'idnMode' => 'confusable', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE,
 			'cnameValidation' => 'fallthrough', 'noAaaa' => 'on', 'noAaaaList' => $list('domain', '.example.com'), 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => 'on',
 			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras'], $stored);
@@ -204,8 +201,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'no name'                      => [['name' => ' '], ['Name']],
 			'a name with a tag'            => [['name' => '<b>'], ['Name']],
 			'a name that is too long'      => [['name' => str_repeat('a', 129)], ['Name']],
-			'no domain'                    => [['deny' => "example.com\nlocalhost"], ['Denied Domains, line 2', 'localhost']],
-			'a comment'                    => [['permit' => 'example.com # mine'], ['Permitted Domains, line 1']],
+			'a comment'                    => [['noAaaaList' => "example.com\nexample.org # mine"], ['No AAAA Domains, line 2']],
 			'a TLD list with a path'       => [['tldAllowList' => "com\na/b"], ['TLD Allow List, line 2', 'a/b']],
 			'a count that is no number'    => [['top1mCount' => '5k'], ['TOP1M']],
 			'a count out of range'         => [['top1mCount' => '1000001'], ['TOP1M']],
@@ -215,11 +211,9 @@ final class GroupPolicyPagesTest extends TestCase
 			'an exempt alias there is not' => [['ztaExempt' => 'Printers'], ['alias "Printers" does not exist']],
 			'a Schedule that is not there' => [['schedule' => 'Holidays'], ['Schedule', 'Holidays']],
 			'a server Core does not know'  => [['safeSearchDohList' => ['dns.google', 'doh.corp.example']], ['DNS over HTTPS Servers', 'doh.corp.example']],
-			'a list where text belongs'    => [['deny' => ['x']], ['Invalid']],
+			'a list where text belongs'    => [['noAaaaList' => ['x']], ['Invalid']],
 			'text where a list belongs'    => [['dnsblGroups' => 'Ads'], ['Invalid']],
 			'a list in a list'             => [['dnsblGroups' => [['Ads']]], ['Invalid']],
-			'a whole suffix'               => [['deny' => ".co.uk\n.example.com"], ['Denied Domains, line 1', '.co.uk', 'confirm']],
-			'a whole TLD, permitted'       => [['permit' => '.xyz'], ['Permitted Domains, line 1', '.xyz', 'confirm']],
 		];
 	}
 
@@ -236,26 +230,15 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
-	/** A rule for a whole public suffix is confirmed once: the policy keeps it in later saves. */
-	public function testARuleForAWholeSuffixIsConfirmedOnce(): void
-	{
-		$this->group('Kids');
-		$this->assertSame([], $this->policy('Evening', ['deny' => '.xyz', 'confirm_suffix' => 'on']));
-		$id = self::stored()['policies'][0]['id'];
-		$this->assertSame([], $this->policy('Evening', ['loaded' => $id, 'deny' => ".xyz\nexample.com"]));
-		$this->assertStringContainsString('.com', implode("\n", $this->policy('Evening', ['loaded' => $id, 'deny' => ".xyz\n.com"])));
-		$this->assertSame([['domain' => '.xyz'], ['domain' => 'example.com']], self::stored()['policies'][0]['deny']);
-	}
-
 	/** Core gets the settings as they are and as they would be, without a feed or a password, and its refusal stores nothing. */
 	public function testCoreChecksAChangeBeforeItIsStored(): void
 	{
 		$this->group('Kids');
 		$id = self::stored()['userGroups'][0]['id'];
-		$this->core(1, ['policy/clients.policies[0].denyRegex[1].pattern' => 'is refused: missing )', 'policy/clients.policies[0].userGroups[0].group' => 'names no User Group',
+		$this->core(1, ['policy/clients.policies[0].noAaaaList[1].domain' => 'is refused', 'policy/clients.policies[0].userGroups[0].group' => 'names no User Group',
 			'policy/clients.policies[0].bypassAll' => 'why']);
-		$errors = $this->policy('Evening', ['denyRegex' => "ok\nads("]);
-		$this->assertSame(['Group Policy "Evening", Denied Regular Expressions "ads(": is refused: missing )', 'Group Policy "Evening", User Groups "Kids": names no User Group',
+		$errors = $this->policy('Evening', ['noAaaaList' => "example.com\nexample.org"]);
+		$this->assertSame(['Group Policy "Evening", No AAAA Domains "example.org": is refused', 'Group Policy "Evening", User Groups "Kids": names no User Group',
 			'Group Policy "Evening", Bypass All: why'], $errors);
 		$this->assertSame([], self::stored()['policies']);
 		$this->assertSame([], $this->given('before')['policy/clients']['policies']);
@@ -337,7 +320,7 @@ final class GroupPolicyPagesTest extends TestCase
 	{
 		$this->assertSame([], $this->group('Kids'));
 		$saves = [
-			'policies'   => fn(string $loaded): array => $this->policy('Evening', ['loaded' => $loaded, 'seen' => 'old', 'deny' => 'example.com']),
+			'policies'   => fn(string $loaded): array => $this->policy('Evening', ['loaded' => $loaded, 'seen' => 'old', 'safeSearch' => 'on']),
 			'userGroups' => fn(string $loaded): array => $this->group('Adults', ['loaded' => $loaded, 'seen' => 'old']),
 			'users'      => fn(string $loaded): array => $this->user('Alice', '192.0.2.7', $loaded),
 		];
@@ -364,7 +347,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $this->group('Kids'));
 		$this->assertSame([], $this->policy('Evening'));
 		$id = self::stored()['policies'][0]['id'];
-		$typo = $this->policy('Evening', ['loaded' => $id, 'deny' => 'localhost']);
+		$typo = $this->policy('Evening', ['loaded' => $id, 'top1mCount' => '5k']);
 		$stale = $this->policy('Evening', ['loaded' => $id, 'seen' => 'old']);
 		$this->assertNotSame([], $typo);
 		$this->assertStringContainsString('changed by another save', implode($stale));
@@ -383,7 +366,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$alice = fn(string $address, array $seen): array => pfb_policy_user_save(['loaded' => 'Alice', 'seen' => pfb_policy_seen($seen), 'name' => 'Alice', 'identifiers' => $address],
 			$this->coreDir());
 
-		$this->assertSame([], $this->policy('Evening', ['loaded' => $policy['id'], 'seen' => pfb_policy_seen($policy), 'description' => 'later', 'deny' => 'example.com']));
+		$this->assertSame([], $this->policy('Evening', ['loaded' => $policy['id'], 'seen' => pfb_policy_seen($policy), 'description' => 'later', 'safeSearch' => 'on']));
 		$this->assertSame([], $this->group('Children', ['loaded' => $group['id'], 'seen' => pfb_policy_seen($group), 'users' => ['Alice']]));
 		$this->assertSame([], $alice('192.0.2.8', $user));
 		$now = self::stored();
@@ -453,11 +436,11 @@ final class GroupPolicyPagesTest extends TestCase
 	{
 		$this->group('Kids');
 		$this->policy('All', ['bypassAll' => 'on', 'dnsblGroups' => []]);
-		$this->policy('Evening', ['permit' => 'example.com', 'deny' => "a.example\nb.example", 'safeSearch' => 'off', 'top1m' => 'on', 'top1mInclusions' => 'com',
+		$this->policy('Evening', ['safeSearch' => 'off', 'top1m' => 'on', 'top1mInclusions' => 'com',
 			'idnMode' => 'confusable', 'safeSearchYoutube' => 'Disable']);
 		[$all, $evening] = self::stored()['policies'];
 		$this->assertSame(['Bypass All'], pfb_policy_summary($all));
-		$this->assertSame(['DNSBL Groups: Ads', 'Permitted Domains: 1', 'Denied Domains: 2', 'TOP1M: On', 'IDN Blocking: Confusable names only', 'SafeSearch: Off',
+		$this->assertSame(['DNSBL Groups: Ads', 'TOP1M: On', 'IDN Blocking: Confusable names only', 'SafeSearch: Off',
 			'YouTube Restrictions: Off'], pfb_policy_summary($evening));
 	}
 

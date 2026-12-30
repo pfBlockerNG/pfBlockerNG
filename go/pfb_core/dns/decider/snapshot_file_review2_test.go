@@ -75,9 +75,9 @@ func TestAnUnknownRAMSizeIsSaidAsSuch(t *testing.T) {
 func TestTheRAMGateCountsASharedFeedBodyOnce(t *testing.T) {
 	set := smallSet()
 	set.Feeds = append(set.Feeds, set.Feeds[0]) // the same name and rows again
-	rows := len(set.Top1m) + len(set.Feeds[0].Rows) + len(set.Feeds[1].Rows)
+	rows := smallSetRows
 	program := regexrules.RetainedBytes(`^track[0-9]+\.example$`, false) // the shared body's one regex row
-	retained := uint64(rows)*RELOAD_BYTES_PER_ENTRY + 2*program
+	retained := uint64(rows)*RELOAD_BYTES_PER_ENTRY + 2*program + regexrules.RetainedBytes(`^beacon\.`, false)
 	saved := snapshotTotalRAM
 	t.Cleanup(func() { snapshotTotalRAM = saved })
 	fits := 2*retained + RELOAD_RAM_HEADROOM_BYTES

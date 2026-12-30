@@ -23,7 +23,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -133,8 +132,8 @@ var (
 const clientPolicies = `{"policy/clients":{"users":[{"name":"Kid","identifiers":[{"identifier":"02:00:00:00:00:01"}]}],
  "userGroups":[{"id":"g.kids","name":"Kids","users":[{"user":"Kid"}],"networks":[],"aliases":[{"alias":"Consoles"}]},
   {"id":"g.lan","name":"LAN","users":[],"networks":[{"network":"198.51.100.0/24"}],"aliases":[]}],
- "policies":[{"id":"p.kids","name":"Kids at work","enabled":true,"userGroups":[{"group":"g.kids"}],"schedule":"Work","deny":[{"domain":"bad.example"}]},
-  {"id":"p.lan","name":"LAN always","enabled":true,"userGroups":[{"group":"g.lan"}],"schedule":"","deny":[{"domain":"bad.example"}]}]}}`
+ "policies":[{"id":"p.kids","name":"Kids at work","enabled":true,"userGroups":[{"group":"g.kids"}],"schedule":"Work","safeSearch":"off"},
+  {"id":"p.lan","name":"LAN always","enabled":true,"userGroups":[{"group":"g.lan"}],"schedule":"","safeSearch":"off"}]}}`
 
 func loadedAliases(m map[string][]netip.Prefix) platform.Aliases {
 	return platform.Aliases{Section: platform.Section{State: platform.Loaded}, Aliases: m}
@@ -511,11 +510,11 @@ func TestAClientIsAnsweredByItsPolicies(t *testing.T) {
 	}
 	const blocked = "[0.0.0.0] false"
 	policy := func(id, schedule string) string {
-		return `{"id":"` + id + `","name":"` + id + `","enabled":true,"userGroups":[{"group":"g"}],"schedule":"` + schedule + `","deny":[{"domain":"` + id + `.example"}]}`
+		return `{"id":"` + id + `","name":"` + id + `","enabled":true,"userGroups":[{"group":"g"}],"schedule":"` + schedule + `","safeSearch":"off"}`
 	}
 	for _, id := range []string{"now", "later"} {
 		dnsValues, policy := r.h.dnsSettings()
-		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Deny: []string{id + ".example"}, Set: dnsbl.Set{BuiltinLogFlag: "1"}})
+		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Set: blockingSet(id + ".example")})
 	}
 	for _, c := range []struct{ member, now string }{{"127.0.0.1", blocked}, {"192.0.2.7", ""}} {
 		if err := r.save(`{"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"` + c.member + `"}]}],"policies":[` +
@@ -711,7 +710,7 @@ func TestAnUpdateTellsWhatIsMissingNowOnce(t *testing.T) {
 // the notice names both.
 func TestAMissingDNSBLGroupEndsThePolicyWithANotice(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
-	policies := strings.Replace(clientPolicies, `"deny":[{"domain":"bad.example"}]}]`, `"dnsblGroups":[{"group":"Ads"}]}]`, 1)
+	policies := strings.Replace(clientPolicies, `"safeSearch":"off"}]`, `"dnsblGroups":[{"group":"Ads"}]}]`, 1)
 	if err := r.save(strings.Replace(policies, "{", `{"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound"}]},`, 1)); err != nil {
 		t.Fatal(err)
 	}

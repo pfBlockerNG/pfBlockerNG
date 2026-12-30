@@ -61,10 +61,11 @@ func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
 	r.dns["cnameValidation"], r.dns["groupPolicy"], r.dns["groupPolicyBypassList"] = true, true, []any{map[string]any{"cidr": tracedListed}}
 	r.dns["idnMode"], r.dns["idnBlockMalicious"], r.dns["control"] = "confusable", false, true
 	r.dns["noAaaa"], r.dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}}
-	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example", "spared.example"}}}, Whitelist: []string{"spared.example"},
+	r.set = dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Base", Group: "DNSBL_Base", LogFlag: "1", Rows: []string{"ads.example", "tracker.example", "spared.example"}}, {Name: "Permits", Group: "DNSBL_Permits", LogFlag: "1", Provenance: "user", Mode: "permit", Rows: []string{"spared.example"}}},
 		SafeSearch: []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.80", List: "safesearch"}, {Host: "video.example", A: "cname", AAAA: "strict.example", List: "youtube"}}}
-	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Deny: []string{"games.example"},
-		Set: dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"ads.example"}}}, {ID: "p.all", Bypass: true}}
+	r.layers = []decider.Layer{{ID: "p.kid", DNS: r.dns, Policy: r.policy, Set: dnsbl.Set{BuiltinLogFlag: "1",
+		Feeds: []dnsbl.Feed{{Name: "Own", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Rows: []string{"games.example"}},
+			{Name: "Permits", Group: "DNSBL_Own", LogFlag: "1", Provenance: "user", Mode: "permit", Rows: []string{"ads.example"}}}}}, {ID: "p.all", Bypass: true}}
 	r.config = &Config{Listen: []string{"127.0.0.1"}, Unbound: r.up.addr, DNSName: "fw.example", DDR: true, NameAnswers: []string{"127.0.0.1=192.0.2.53"}}
 	if edit != nil {
 		edit(r)
@@ -269,7 +270,7 @@ func TestATraceNamesTheLayerThatDecidesBeforeOthers(t *testing.T) {
 func TestATraceNamesWhatCoversAListedCNAMETarget(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
 		r.layers[0].Set.Feeds = []dnsbl.Feed{{Name: "Kids", Group: "DNSBL_Kids", LogFlag: "1", Rows: []string{"tracker.example"}}}
-		r.set.Whitelist = []string{"shop.example"}
+		r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "Shop", Group: "DNSBL_Permits", LogFlag: "1", Provenance: "user", Mode: "permit", Rows: []string{"shop.example"}})
 	})
 	got := steps(r.trace(TraceQuery{Name: "shop.example", Client: netip.MustParseAddr(tracedKid)}))
 	if want := "cname pass listed feed=Kids match=tracker.example permit=shop.example policy=p.kid rule=shop.example"; !strings.Contains(got, want) {

@@ -31,7 +31,7 @@ func TestTheBypassListBecomesAPolicy(t *testing.T) {
 		st := bypassStore(t, `{"dns": {"groupPolicy": `+on+`, "groupPolicyBypassList": [{"cidr": "192.0.2.77/24"}, {"cidr": "192.0.2.0/024"},
 			{"cidr": "198.51.100.7/32"}, {"cidr": "198.51.100.7"}, {"cidr": "2001:db8:0::1"}, {"cidr": "2001:db8::ff/64"}, {"cidr": "::ffff:203.0.113.9"}]},
 			"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "203.0.113.0/24"}]}],
-				"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], "deny": [{"domain": "a.example"}]}]}}`)
+				"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], "safeSearch": "off"}]}}`)
 		ahead, _, err := st.BypassMigrated()
 		if err != nil || len(held(t, st, "dns")["groupPolicyBypassList"].([]any)) == 0 {
 			t.Fatalf("what the migration will store: %v", err)
@@ -108,7 +108,7 @@ func TestAMigrationTakesFreeNames(t *testing.T) {
 	st := bypassStore(t, `{"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.1"}]},
 		"policy/clients": {"userGroups": [{"id": "mine", "name": "migrated dnsbl bypass", "networks": [{"network": "198.51.100.0/24"}]},
 			{"id": "mine.2", "name": "Migrated DNSBL Bypass 2", "networks": [{"network": "198.51.100.0/24"}]}],
-			"policies": [{"id": "p", "name": "DNSBL: Bypass All", "userGroups": [{"group": "mine"}], "deny": [{"domain": "a.example"}]}]}}`)
+			"policies": [{"id": "p", "name": "DNSBL: Bypass All", "userGroups": [{"group": "mine"}], "safeSearch": "off"}]}}`)
 	if err := st.MigrateBypass(t.Context(), st.revision); err != nil {
 		t.Fatal(err)
 	}

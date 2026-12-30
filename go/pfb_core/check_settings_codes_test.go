@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
 
 // decoded is the JSON text s as Go values, so that two texts compare by what they say.
@@ -40,6 +42,15 @@ func ipv4Feed(members string) string {
 // code, what varies in its sentence is a param, and the English message stays as it was.
 func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 	const feed = "feeds/ipv4.feeds[0]."
+	_, unserved := regexrules.Compile("a(b", false) // the decider's words, which hold those of Go's parser
+	if unserved == nil {
+		t.Fatal("the decider serves a(b")
+	}
+	detail, _ := json.Marshal(map[string]any{"line": 1, "detail": unserved.Error()})
+	const typedText = "feeds/dnsbl.feeds[0].text"
+	typedRegex := func(line string) string {
+		return `{"dns":{"regexCap":true},"feeds/dnsbl":{"feeds":[{"id":"00000000-0000-4000-8000-000000000001","name":"Own","typed":true,"content":"regex","text":"` + line + `"}]}}`
+	}
 	for _, tc := range []struct{ current, doc, field, code, params, message string }{
 		{"", `{"nosuch":{}}`, "nosuch", "unknown_projection", "", "no such projection"},
 		{"", `{"dns":{"nosuch":1}}`, "dns.nosuch", "unknown_field", "", "no such field"},
@@ -123,6 +134,10 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 			feed + "credential", "authorization_and_basic", "", "an Authorization header and Basic credentials exclude each other"},
 		{"", ipv4Feed(`"url":"https://a.example/l","credential":"c","headers":[{"name":"K","value":"hunter2\u0001"}]`), feed + "credential",
 			"invalid_header_value", `{"header":"K"}`, "the value of the header K holds a control character"},
+		{`{}`, typedRegex("a(b # why"), typedText, "typed_regex", string(detail),
+			"line 1 is no regular expression that DNSBL can use: " + unserved.Error()},
+		{`{}`, typedRegex(strings.Repeat("a", 201)), typedText, "typed_regex_too_long", `{"line":1,"max":200}`,
+			`line 1 is over the 200-character length cap ("Limit regex length to 200 characters")`},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			var code int

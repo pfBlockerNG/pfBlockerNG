@@ -55,9 +55,8 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			continue
 		}
 		on := func(feature string) bool { return settingText(p, feature) == "on" }
-		l := decider.Layer{ID: id, Deny: settingItems(p["deny"], "domain"), PermitRegex: settingItems(p["permitRegex"], "pattern"),
-			DNS: maps.Clone(dns), Policy: maps.Clone(policy),
-			Set: dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(p, "logging")), PSL: set.PSL, Whitelist: settingItems(p["permit"], "domain"),
+		l := decider.Layer{ID: id, DNS: maps.Clone(dns), Policy: maps.Clone(policy),
+			Set: dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(p, "logging")), PSL: set.PSL,
 				TLDWildcard: set.TLDWildcard, TLDExclusions: set.TLDExclusions, Top1mEnabled: on("top1m")}}
 		if settingText(p, "tldWildcard") != settings.FallThrough {
 			l.Set.TLDWildcard, l.Set.TLDExclusions = on("tldWildcard"), settingItems(p["tldExclusions"], "domain")
@@ -88,7 +87,6 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			l.DNS["idnMode"] = "off"
 		}
 		l.DNS["tldWildcard"], l.DNS["cnameValidation"], l.DNS["noAaaa"], l.DNS["groupPolicy"] = l.Set.TLDWildcard, on("cnameValidation"), on("noAaaa"), false
-		l.Policy["regex"], l.Policy["regexList"] = on("regex"), p["denyRegex"]
 		l.Policy["tldAllow"], l.Policy["tldAllowGtld"] = on("tldAllow"), p["tldAllowList"]
 		for _, bucket := range []string{"tldAllowCctld", "tldAllowItld", "tldAllowBgtld"} {
 			l.Policy[bucket] = []any{}
@@ -101,7 +99,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 // policyFeatures are the features that a Group Policy can turn off for the layers after it.
 var policyFeatures = map[string]decider.Features{"noAaaa": decider.FeatureNoAAAA, "safeSearch": decider.FeatureSafeSearch, "safeSearchYoutube": decider.FeatureYouTube,
 	"safeSearchDoh": decider.FeatureDoH, "tldAllow": decider.FeatureTLDAllow, "idnMode": decider.FeatureIDN, "cnameValidation": decider.FeatureCNAME,
-	"top1m": decider.FeatureTop1m, "regex": decider.FeatureRegex}
+	"top1m": decider.FeatureTop1m}
 
 // safeSearch is the SafeSearch table of p, policy/dnsbl or a Group Policy, where the two switches are on or off.
 func (s DNSBLSet) safeSearch(on, doh bool, p map[string]any) ([]dnsbl.SafeSearch, []string) {

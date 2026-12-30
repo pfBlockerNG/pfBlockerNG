@@ -12,31 +12,31 @@ import (
 // which block that outranked, on the first query and on a repeated one, for which the verdict of the name asked comes from the cache.
 func TestTheRowOfAnAllowedNameSaysWhichBlockTheAllowOutranked(t *testing.T) {
 	plain := baseline("ads.example", "games.example", "tracker.example", "||wide.example^")
-	plain.set.Whitelist = []string{"ads.example", ".wide.example", "nothing.example", "tracker.example"}
+	plain.permits("ads.example", ".wide.example", "nothing.example", "tracker.example")
 	plain.dns["cnameValidation"] = true
 
 	tie := baseline("||chat.example^", "@@||chat.example^").with(kid, layer("p.kid", []string{"@@||chat.example^"}, nil))
 
 	covers := baseline("tracker.example")
-	covers.set.Whitelist = []string{"news.example"}
+	covers.permits("news.example")
 	covers.dns["cnameValidation"] = true
 
 	ranked := baseline("||fine.example^", "@@||fine.example^", "ads.example") // a feed's allow makes the verdict one of bands
-	ranked.set.Whitelist = []string{"ads.example"}
+	ranked.permits("ads.example")
 
 	policies := baseline("ads.example", "games.example", "tracker.example", "chat.example")
-	policies.set.Whitelist = []string{"games.example"}
+	policies.permits("games.example")
 	policies.dns["cnameValidation"] = true
 	policies.with(kid, layer("p.kid", []string{"toys.example", "puzzle.example", "||club.example^", "@@||club.example^", "@@||chat.example^"}, func(l *Layer) {
-		l.Set.Whitelist = []string{"toys.example", "ads.example"}
+		l.permits("toys.example", "ads.example")
 	}))
 	policies.with(parent, layer("p.alias", nil, func(l *Layer) {
 		l.DNS["cnameValidation"] = true
 		l.Set.Feeds = append(l.Set.Feeds, feedOf("Own", "tracker.example"))
-		l.Set.Whitelist = []string{"tracker.example"}
+		l.permits("tracker.example")
 	}))
 	const last = "192.0.2.30"
-	policies.with(last, layer("p.toys", []string{"toys.example"}, func(l *Layer) { l.Set.Whitelist = []string{"toys.example"} }))
+	policies.with(last, layer("p.toys", []string{"toys.example"}, func(l *Layer) { l.permits("toys.example") }))
 	policies.with(last, Layer{ID: "p.bypass", Bypass: true})
 
 	for _, b := range []*layered{plain, tie, covers, ranked, policies} {
@@ -94,7 +94,7 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 		return b
 	}
 	validates := func(permits ...string) func(l *Layer) {
-		return func(l *Layer) { l.DNS["cnameValidation"], l.Set.Whitelist = true, permits }
+		return func(l *Layer) { l.DNS["cnameValidation"] = true; l.permits(permits...) }
 	}
 	for _, c := range []struct {
 		what   string
@@ -131,8 +131,9 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 		{"a permit that holds without the unlock beside it", baseline().with(kid, layer("p.kid", []string{"puzzle.example"}, nil)),
 			"puzzle.example", "puzzle.example", "puzzle.example", ",,permit,puzzle.example,Kids,DNSBL_Kids,puzzle.example"},
 		{"a Deny of a policy for a whole domain", baseline().with(kid, layer("p.kid", nil, func(l *Layer) {
-			l.Deny, l.Set.Whitelist = []string{".wide.example"}, []string{"a.wide.example"}
-		})), "", "", "a.wide.example", ",p.kid,permit,a.wide.example,DNSBL_Policy,DNSBL_Policy,.wide.example"},
+			l.denies(".wide.example")
+			l.permits("a.wide.example")
+		})), "", "", "a.wide.example", ",p.kid,permit,a.wide.example,Denies,DNSBL_Own,wide.example"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			// GIVEN the lists without the allows of the case, THEN the name is blocked: an allow is why it resolves
@@ -143,7 +144,7 @@ func TestTheRowPairsABlockWithTheAllowThatBeatIt(t *testing.T) {
 				}
 			}
 			if c.permit != "" {
-				c.b.set.Whitelist = []string{c.permit}
+				c.b.permits(c.permit)
 				f = c.b.open(t)
 			}
 			if c.unlock != "" {
@@ -165,7 +166,7 @@ func TestTheRowNamesNoOutrankedBlockWhereNoAllowIsWhyTheNameResolves(t *testing.
 	b.dns["control"] = true
 	b.with(kid, layer("p.kid", []string{"v4.example", "own.example", "toys.example", "tracker.example"}, func(l *Layer) {
 		l.DNS["cnameValidation"] = true
-		l.Set.Whitelist = []string{"v4.example", "own.example", "toys.example", "tracker.example"}
+		l.permits("v4.example", "own.example", "toys.example", "tracker.example")
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "own.example", A: "192.0.2.90", List: "safesearch"}}
 		l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "v4.example")
 	}))
@@ -202,7 +203,7 @@ func TestTheNamesOfAnOutrankedBlockAreWrittenAsInTheDNSBLLog(t *testing.T) {
 	}
 
 	odd := baseline(`/^a.*odd/`) // a pattern's entry is the name that the client asked for
-	odd.set.Whitelist = []string{".odd.example"}
+	odd.permits(".odd.example")
 	if rows := rowsOf(t, odd, odd.open(t), kid, "a<b.odd.example", RR_TYPE_A); len(rows) != 1 || !strings.HasSuffix(rows[0], `,,permit,.odd.example,Base#0,DNSBL_Regex,a\060b.odd.example`) {
 		t.Errorf("the reply's row of a pattern's match: %q", rows)
 	}
@@ -210,7 +211,7 @@ func TestTheNamesOfAnOutrankedBlockAreWrittenAsInTheDNSBLLog(t *testing.T) {
 
 // Scenario (#6189): a policy permits the name asked, which covers its CNAME target. A lock of the target beats that permit all the same.
 func TestALockOfACNAMETargetBeatsAPermitOfTheNameAsked(t *testing.T) {
-	b := baseline("tracker.example").with(kid, layer("p.kid", nil, func(l *Layer) { l.Set.Whitelist = []string{"shop.example"} }))
+	b := baseline("tracker.example").with(kid, layer("p.kid", nil, func(l *Layer) { l.permits("shop.example") }))
 	b.dns["cnameValidation"] = true
 	f := b.open(t)
 	if got := asks(t, f, kid, "shop.example", RR_TYPE_A); got != "tracker.example "+real {
@@ -227,7 +228,7 @@ func TestALockOfACNAMETargetBeatsAPermitOfTheNameAsked(t *testing.T) {
 func TestTheReplyRowOfABlockedNameNamesNoOutrankedBlock(t *testing.T) {
 	const name = "python_control.example"
 	b := baseline(name, "tracker.example")
-	b.set.Whitelist = []string{name}
+	b.permits(name)
 	b.dns["cnameValidation"] = true
 	f := b.open(t)
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "tracker.example", Lock: true}})

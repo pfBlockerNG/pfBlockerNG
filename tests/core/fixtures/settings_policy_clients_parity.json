@@ -100,33 +100,6 @@
 								"group": "UT1"
 							}
 						],
-						"permit": [
-							{
-								"domain": "ok.example"
-							},
-							{
-								"domain": ".school.example"
-							}
-						],
-						"deny": [
-							{
-								"domain": "bad.example"
-							},
-							{
-								"domain": ".xyz"
-							}
-						],
-						"permitRegex": [
-							{
-								"pattern": "^cdn[0-9]+\\.example$ # why"
-							}
-						],
-						"denyRegex": [
-							{
-								"pattern": "^ads?\\."
-							}
-						],
-						"regex": "on",
 						"tldWildcard": "on",
 						"tldExclusions": [
 							{
@@ -191,15 +164,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -213,7 +177,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -235,11 +199,6 @@
 						"scheduleLabel": "",
 						"bypassAll": true,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -351,33 +310,6 @@
 								"group": "UT1"
 							}
 						],
-						"permit": [
-							{
-								"domain": "ok.example"
-							},
-							{
-								"domain": ".school.example"
-							}
-						],
-						"deny": [
-							{
-								"domain": "bad.example"
-							},
-							{
-								"domain": ".xyz"
-							}
-						],
-						"permitRegex": [
-							{
-								"pattern": "^cdn[0-9]+\\.example$ # why"
-							}
-						],
-						"denyRegex": [
-							{
-								"pattern": "^ads?\\."
-							}
-						],
-						"regex": "on",
 						"tldWildcard": "on",
 						"tldExclusions": [
 							{
@@ -442,15 +374,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -464,7 +387,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -486,11 +409,6 @@
 						"scheduleLabel": "",
 						"bypassAll": true,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -554,11 +472,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -594,11 +507,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "off",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -612,7 +520,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -634,11 +542,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "off",
@@ -674,11 +577,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -714,11 +612,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -754,11 +647,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -794,11 +682,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -834,11 +717,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -874,11 +752,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -934,11 +807,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -974,11 +842,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "off",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -992,7 +855,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -1014,11 +877,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "off",
@@ -1054,11 +912,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1094,11 +947,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1134,11 +982,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1174,11 +1017,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1214,11 +1052,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1254,11 +1087,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1317,11 +1145,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1375,11 +1198,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1402,6 +1220,224 @@
 						"ztaExempt": ""
 					}
 				]
+			}
+		},
+		{
+			"id": "with-typed-rules",
+			"description": "The rules once typed in a policy, and its Regex setting, are dropped (#6162).",
+			"stored": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g.kids",
+						"name": "Draft",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p.office",
+						"name": "Office",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Work hours",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [
+							{
+								"group": "Ads"
+							}
+						],
+						"permit": [
+							{
+								"domain": "ok.example"
+							}
+						],
+						"deny": [
+							{
+								"domain": ".xyz"
+							}
+						],
+						"permitRegex": [
+							{
+								"pattern": "^cdn[0-9]+\\.example$ # why"
+							}
+						],
+						"denyRegex": [
+							{
+								"pattern": "^ads?\\."
+							}
+						],
+						"regex": "on",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.regex",
+						"name": "Regex off",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Work hours",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"regex": "off",
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "off",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					}
+				],
+				"policyOnlyGroups": []
+			},
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g.kids",
+						"name": "Draft",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p.office",
+						"name": "Office",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Work hours",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [
+							{
+								"group": "Ads"
+							}
+						],
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "fallthrough",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					},
+					{
+						"id": "p.regex",
+						"name": "Regex off",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Work hours",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"tldWildcard": "fallthrough",
+						"tldExclusions": [],
+						"tldAllow": "fallthrough",
+						"tldAllowList": [],
+						"top1m": "fallthrough",
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "fallthrough",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": "fallthrough",
+						"noAaaa": "fallthrough",
+						"noAaaaList": [],
+						"safeSearch": "off",
+						"safeSearchYoutube": "fallthrough",
+						"safeSearchDoh": "fallthrough",
+						"safeSearchDohList": [],
+						"logging": "disabled_log",
+						"ztaMode": "fallthrough",
+						"ztaExempt": ""
+					}
+				],
+				"policyOnlyGroups": []
 			}
 		},
 		{
@@ -1768,15 +1804,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1790,7 +1817,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -1818,15 +1845,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1840,7 +1858,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -1886,15 +1904,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1908,7 +1917,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -1954,15 +1963,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -1976,7 +1976,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -2022,15 +2022,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2044,7 +2035,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -2090,15 +2081,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2112,7 +2094,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -2158,15 +2140,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2180,7 +2153,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -2265,11 +2238,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "on",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2329,16 +2297,11 @@
 						"schedule": "",
 						"scheduleLabel": "",
 						"bypassAll": true,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
+						"dnsblGroups": [
 							{
-								"domain": "bad.example"
+								"group": "Ads"
 							}
 						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2399,11 +2362,6 @@
 						"scheduleLabel": "",
 						"bypassAll": true,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2428,375 +2386,6 @@
 				]
 			},
 			"field": "policies[0].bypassAll",
-			"adapter": false
-		},
-		{
-			"id": "policy-opposite-domains",
-			"description": "One domain cannot be permitted and denied.",
-			"policyClients": {
-				"users": [],
-				"userGroups": [
-					{
-						"id": "g",
-						"name": "G",
-						"description": "",
-						"users": [],
-						"networks": [
-							{
-								"network": "192.0.2.0/24"
-							}
-						],
-						"aliases": []
-					}
-				],
-				"policies": [
-					{
-						"id": "p",
-						"name": "P",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log",
-						"ztaMode": "fallthrough",
-						"ztaExempt": ""
-					}
-				]
-			},
-			"field": "policies[0].deny[0].domain",
-			"adapter": false
-		},
-		{
-			"id": "policy-opposite-subtrees",
-			"description": "The same for a domain with its subdomains, with a dot at its end or not.",
-			"policyClients": {
-				"users": [],
-				"userGroups": [
-					{
-						"id": "g",
-						"name": "G",
-						"description": "",
-						"users": [],
-						"networks": [
-							{
-								"network": "192.0.2.0/24"
-							}
-						],
-						"aliases": []
-					}
-				],
-				"policies": [
-					{
-						"id": "p",
-						"name": "P",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [
-							{
-								"domain": ".bad.example."
-							}
-						],
-						"deny": [
-							{
-								"domain": ".bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log",
-						"ztaMode": "fallthrough",
-						"ztaExempt": ""
-					}
-				]
-			},
-			"field": "policies[0].deny[0].domain",
-			"adapter": false
-		},
-		{
-			"id": "policy-opposite-regex",
-			"description": "The same for a regular expression.",
-			"policyClients": {
-				"users": [],
-				"userGroups": [
-					{
-						"id": "g",
-						"name": "G",
-						"description": "",
-						"users": [],
-						"networks": [
-							{
-								"network": "192.0.2.0/24"
-							}
-						],
-						"aliases": []
-					}
-				],
-				"policies": [
-					{
-						"id": "p",
-						"name": "P",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [
-							{
-								"pattern": "^a"
-							}
-						],
-						"denyRegex": [
-							{
-								"pattern": "^a"
-							}
-						],
-						"regex": "on",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log",
-						"ztaMode": "fallthrough",
-						"ztaExempt": ""
-					}
-				]
-			},
-			"field": "policies[0].denyRegex[0].pattern",
-			"adapter": false
-		},
-		{
-			"id": "policy-domain-shape",
-			"description": "A domain is held to the whitelist's rules.",
-			"policyClients": {
-				"users": [],
-				"userGroups": [
-					{
-						"id": "g",
-						"name": "G",
-						"description": "",
-						"users": [],
-						"networks": [
-							{
-								"network": "192.0.2.0/24"
-							}
-						],
-						"aliases": []
-					}
-				],
-				"policies": [
-					{
-						"id": "p",
-						"name": "P",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [
-							{
-								"domain": "nodot"
-							}
-						],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log",
-						"ztaMode": "fallthrough",
-						"ztaExempt": ""
-					}
-				]
-			},
-			"field": "policies[0].permit[0].domain",
-			"adapter": true
-		},
-		{
-			"id": "policy-regex-invalid",
-			"description": "A new regular expression must compile.",
-			"policyClients": {
-				"users": [],
-				"userGroups": [
-					{
-						"id": "g",
-						"name": "G",
-						"description": "",
-						"users": [],
-						"networks": [
-							{
-								"network": "192.0.2.0/24"
-							}
-						],
-						"aliases": []
-					}
-				],
-				"policies": [
-					{
-						"id": "p",
-						"name": "P",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [
-							{
-								"pattern": "(a"
-							}
-						],
-						"regex": "on",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log",
-						"ztaMode": "fallthrough",
-						"ztaExempt": ""
-					}
-				]
-			},
-			"field": "policies[0].denyRegex[0].pattern",
 			"adapter": false
 		},
 		{
@@ -2833,15 +2422,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -2869,77 +2449,8 @@
 			"adapter": false
 		},
 		{
-			"id": "policy-regex-without-patterns",
-			"description": "Nor is a feature On with nothing in its list: the Regex List.",
-			"policyClients": {
-				"users": [],
-				"userGroups": [
-					{
-						"id": "g",
-						"name": "G",
-						"description": "",
-						"users": [],
-						"networks": [
-							{
-								"network": "192.0.2.0/24"
-							}
-						],
-						"aliases": []
-					}
-				],
-				"policies": [
-					{
-						"id": "p",
-						"name": "P",
-						"description": "",
-						"enabled": false,
-						"userGroups": [
-							{
-								"group": "g"
-							}
-						],
-						"schedule": "",
-						"scheduleLabel": "",
-						"bypassAll": false,
-						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "on",
-						"tldWildcard": "fallthrough",
-						"tldExclusions": [],
-						"tldAllow": "fallthrough",
-						"tldAllowList": [],
-						"top1m": "fallthrough",
-						"top1mCount": 1000,
-						"top1mInclusions": [],
-						"idnMode": "fallthrough",
-						"idnBlockMalicious": true,
-						"idnEscalateSuspicious": false,
-						"cnameValidation": "fallthrough",
-						"noAaaa": "fallthrough",
-						"noAaaaList": [],
-						"safeSearch": "fallthrough",
-						"safeSearchYoutube": "fallthrough",
-						"safeSearchDoh": "fallthrough",
-						"safeSearchDohList": [],
-						"logging": "disabled_log",
-						"ztaMode": "fallthrough",
-						"ztaExempt": ""
-					}
-				]
-			},
-			"field": "policies[0].denyRegex",
-			"adapter": false
-		},
-		{
 			"id": "policy-tld-allow-without-tlds",
-			"description": "TLD Allow.",
+			"description": "Nor is a feature On with nothing in its list: TLD Allow.",
 			"policyClients": {
 				"users": [],
 				"userGroups": [
@@ -2971,15 +2482,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "on",
@@ -3040,15 +2542,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -3109,15 +2602,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -3178,15 +2662,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -3247,15 +2722,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -3269,7 +2735,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
@@ -3316,15 +2782,6 @@
 						"scheduleLabel": "",
 						"bypassAll": false,
 						"dnsblGroups": [],
-						"permit": [],
-						"deny": [
-							{
-								"domain": "bad.example"
-							}
-						],
-						"permitRegex": [],
-						"denyRegex": [],
-						"regex": "fallthrough",
 						"tldWildcard": "fallthrough",
 						"tldExclusions": [],
 						"tldAllow": "fallthrough",
@@ -3338,7 +2795,7 @@
 						"cnameValidation": "fallthrough",
 						"noAaaa": "fallthrough",
 						"noAaaaList": [],
-						"safeSearch": "fallthrough",
+						"safeSearch": "off",
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],

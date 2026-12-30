@@ -44,12 +44,13 @@ func TestTheSnapshotFileHoldsALayerForEachPolicy(t *testing.T) {
 	kids := layerOf("p.kids", []string{"ads.example", "games.example", "cdn7.example"}, func(dns, policy map[string]any) {
 		dns["tldWildcard"] = true
 		dns["noAaaa"], dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}, map[string]any{"domain": ".v4all.example"}}
-		policy["regex"], policy["regexList"] = true, []any{map[string]any{"pattern": `^beacon\.`}}
 	})
-	kids.Set.Whitelist = []string{"games.example", ".school.example"}
+	kids.permits("games.example", ".school.example")
 	kids.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.1"}}
-	kids.Deny = []string{"one.example", ".all.example", ".xyz", "x.school.example"}
-	kids.PermitRegex = []string{`^cdn[0-9]\.example$ # the CDN`, `(`}
+	kids.denies("one.example", ".all.example", "x.school.example")
+	kids.own("TLDs", "tlds", "", "xyz")
+	kids.own("Patterns", "regex", "", `000001 ^beacon\.`)
+	kids.own("CDN", "regex", "permit", `000001 ^cdn[0-9]\.example$ # the CDN`, `000002 (`)
 	only := layerOf("p.tld", nil, func(_, policy map[string]any) {
 		policy["tldAllow"], policy["tldAllowGtld"] = true, []any{map[string]any{"tld": "com"}}
 	})
@@ -88,9 +89,9 @@ func TestTheSnapshotFileHoldsALayerForEachPolicy(t *testing.T) {
 	}{
 		{"ads.example", "Kids", "1"}, {"sub.ads.example", "Kids", "1"}, // TLD Wildcard
 		{"games.example", "", ""}, {"x.school.example", "", ""}, // a permit beats the feed and a deny rule
-		{"one.example", "DNSBL_Policy", "3"}, {"sub.one.example", "", ""}, // a name alone, also with TLD Wildcard on
-		{"all.example", "DNSBL_Policy", "3"}, {"a.b.all.example", "DNSBL_Policy", "3"}, {"any.xyz", "DNSBL_Policy", "3"},
-		{"beacon.example", "regex_1", "3"}, {"cdn7.example", "", ""},
+		{"one.example", "Denies", "3"}, {"sub.one.example", "", ""}, // a name alone, also with TLD Wildcard on
+		{"all.example", "Denies", "3"}, {"a.b.all.example", "Denies", "3"}, {"any.xyz", "TLDs", "3"},
+		{"beacon.example", "Patterns#regex_1", "3"}, {"cdn7.example", "", ""},
 		{"zone.example", "", ""}, // Baseline's
 	} {
 		blocked, feed, log := decides(layer, c.name)
@@ -115,7 +116,8 @@ func TestTheSnapshotFileHoldsALayerForEachPolicy(t *testing.T) {
 // A policy's own rules decide before its feeds without any other rule that has the precedence: no feed here has an exception row.
 func TestAPolicysOwnRulesComeBeforeItsFeeds(t *testing.T) {
 	permit, deny := layerOf("p.permit", []string{"cdn7.example", "ads.example"}, nil), layerOf("p.deny", []string{"x.bad.example"}, nil)
-	permit.PermitRegex, deny.Deny = []string{`^cdn[0-9]\.example$`}, []string{".bad.example"}
+	permit.own("Patterns", "regex", "permit", `000001 ^cdn[0-9]\.example$`)
+	deny.denies(".bad.example")
 	dns, policy := coretest.Settings()
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	if _, err := WriteSnapshot(path, smallSet(), dns, policy, Policies{Layers: []Layer{permit, deny}}); err != nil {
@@ -131,8 +133,8 @@ func TestAPolicysOwnRulesComeBeforeItsFeeds(t *testing.T) {
 	if blocked, _, _ := decides(s.layers["p.permit"], "ads.example"); !blocked {
 		t.Error("a domain of the policy's feed is not blocked")
 	}
-	if blocked, feed, _ := decides(s.layers["p.deny"], "x.bad.example"); !blocked || feed != "DNSBL_Policy" {
-		t.Errorf("a denied domain is blocked %t by %q, want by DNSBL_Policy", blocked, feed)
+	if blocked, feed, _ := decides(s.layers["p.deny"], "x.bad.example"); !blocked || feed != "Denies" {
+		t.Errorf("a denied domain is blocked %t by %q, want by the policy's own source", blocked, feed)
 	}
 }
 
@@ -172,7 +174,7 @@ func TestALayerThatCannotBeBuiltLeavesTheFile(t *testing.T) {
 	}
 }
 
-// Every rule of a policy counts against the box's RAM, those only a policy has too.
+// Every rule of a policy counts against the box's RAM, those of its Custom Sources too.
 func TestAPolicysOwnRulesCountAgainstTheRAM(t *testing.T) {
 	real := snapshotTotalRAM
 	snapshotTotalRAM = func() (uint64, bool) { return regexGateRAM, true }
@@ -180,13 +182,14 @@ func TestAPolicysOwnRulesCountAgainstTheRAM(t *testing.T) {
 	dns, policy := coretest.Settings()
 	patterns, domains := make([]string, 2000), make([]string, regexGateRAM/RELOAD_BYTES_PER_ENTRY)
 	for i := range patterns {
-		patterns[i] = fmt.Sprintf(`^\pL{8}%d$ # one of many`, i)
+		patterns[i] = fmt.Sprintf(`%06d ^\pL{8}%d$ # one of many`, i, i)
 	}
 	for i := range domains {
 		domains[i] = "bad.example"
 	}
 	permit, deny := layerOf("p.permit", nil, nil), layerOf("p.deny", nil, nil)
-	permit.PermitRegex, deny.Deny = patterns, domains
+	permit.own("Patterns", "regex", "permit", patterns...)
+	deny.denies(domains...)
 	for _, l := range []Layer{permit, deny} {
 		_, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), smallSet(), dns, policy, Policies{Layers: []Layer{l}})
 		if err == nil || !strings.Contains(err.Error(), "RAM-constrained") {

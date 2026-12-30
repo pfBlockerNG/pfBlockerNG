@@ -35,7 +35,7 @@ func startUnlockCore(t *testing.T) (*runningCore, *fakeUpdate, *resources.Store)
 		t.Fatal(err)
 	}
 	store := resources.Open(storeDir)
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
 	}
 	return startCore(t, dir, "--update-cmd", f.path, "--resource-dir", storeDir), f, store

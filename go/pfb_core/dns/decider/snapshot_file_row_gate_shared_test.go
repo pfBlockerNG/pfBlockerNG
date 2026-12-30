@@ -11,7 +11,7 @@ import (
 func TestTheRowCountCountsASharedFeedBodyOnce(t *testing.T) {
 	set := smallSet()
 	set.Feeds = append(set.Feeds, set.Feeds[0]) // the same name and rows again
-	rows := uint64(len(set.Top1m) + len(set.Feeds[0].Rows) + len(set.Feeds[1].Rows))
+	rows := uint64(smallSetRows)
 	saved := snapshotTotalRAM
 	t.Cleanup(func() { snapshotTotalRAM = saved })
 	snapshotTotalRAM = func() (uint64, bool) { return 2*rows*RELOAD_BYTES_PER_ENTRY + RELOAD_RAM_HEADROOM_BYTES, true }

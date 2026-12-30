@@ -13,14 +13,14 @@ import (
 type settingCase struct {
 	setting, name, original string // original: the name asked, when name is its CNAME target
 	feeds                   map[string][]string
-	white, unlock, regex    []string
+	unlock                  []string
 	want, reported          string // want: blocked, opened (an allow lifted it), alert or unlisted; reported: the group that blocks it
 }
 
 func (c settingCase) decide(t *testing.T) *dnsblDecision {
 	t.Helper()
 	config := newBuildConfig()
-	config.userWhitelist, config.userUnlock = c.white, c.unlock
+	config.userUnlock = c.unlock
 	cfg := evCfg()
 	switch c.setting {
 	case "TLD Allow":
@@ -35,7 +35,7 @@ func (c settingCase) decide(t *testing.T) *dnsblDecision {
 		t.Fatalf("unknown setting %q", c.setting)
 	}
 	var feeds []manifestFeed
-	for _, name := range []string{"BLOCKS", "CUSTOM", "ALLOWS", "PERMIT", "CUSTOM PERMIT"} { // the order of the manifest
+	for _, name := range []string{"BLOCKS", "CUSTOM", "PATTERNS", "ALLOWS", "PERMIT", "CUSTOM PERMIT"} { // the order of the manifest
 		if c.feeds[name] == nil {
 			continue
 		}
@@ -43,6 +43,8 @@ func (c settingCase) decide(t *testing.T) *dnsblDecision {
 		switch name {
 		case "CUSTOM":
 			feed.provenance = "user"
+		case "PATTERNS":
+			feed.provenance, feed.content = "user", "regex"
 		case "PERMIT":
 			feed.mode = "permit"
 		case "CUSTOM PERMIT":
@@ -53,9 +55,6 @@ func (c settingCase) decide(t *testing.T) *dnsblDecision {
 	r, err := build(buildManifest{feeds: feeds}, config, func(raw string) iter.Seq2[string, error] { return lineSeq(strings.Split(raw, "\n")) }, false, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(c.regex) > 0 {
-		r.userRegexDB = dnsblCompileUserRegex(loadUserRegexEntries(strings.Join(c.regex, "\n")), false)
 	}
 	cfg.dataDB, cfg.zoneDB, cfg.whiteDB, cfg.regexDB = len(r.dataDB) > 0, len(r.zoneDB) > 0, len(r.whiteDB) > 0, r.regexDB.len() > 0
 	cfg.allowRegexDB, cfg.userRegexDB, cfg.userAllowRegexDB = r.allowRegexDB.len() > 0, r.userRegexDB.len() > 0, r.userAllowRegexDB.len() > 0
@@ -111,15 +110,14 @@ func TestSettingBlocksOutrankFeedsAndYieldToTheUsersRules(t *testing.T) {
 			{"a Permit source", settingCase{feeds: lists{"PERMIT": {s.name}}, want: "blocked", reported: s.group}},
 			{"a feed blocks the name and another excepts it", settingCase{feeds: lists{"BLOCKS": {block}, "ALLOWS": {allow}}, want: "blocked", reported: s.group}},
 			{"both feeds are important", settingCase{feeds: lists{"BLOCKS": {block + "$important"}, "ALLOWS": {allow + "$important"}}, want: "blocked", reported: s.group}},
-			{"the Whitelist", settingCase{feeds: lists{"BLOCKS": {block}, "ALLOWS": {allow}}, white: []string{s.name}, want: "opened"}},
 			{"an unlock on the Alerts tab", settingCase{feeds: lists{"ALLOWS": {allow}}, unlock: []string{s.name}, want: "opened"}},
 			{"a Custom Source on Permit", settingCase{feeds: lists{"BLOCKS": {block + "$important"}, "CUSTOM PERMIT": {s.name}}, want: "opened"}},
 			{"one Custom Source on Permit, one on Deny", settingCase{feeds: lists{"CUSTOM": {block}, "CUSTOM PERMIT": {s.name}}, want: "opened"}},
-			{"a Custom Source on Permit over the Regex List", settingCase{feeds: lists{"CUSTOM PERMIT": {s.name}}, regex: []string{`^` + s.name[:3]}, want: "opened"}},
+			{"a Custom Source on Permit over one of regular expressions", settingCase{feeds: lists{"PATTERNS": {`000001 ^` + s.name[:3]}, "CUSTOM PERMIT": {s.name}}, want: "opened"}},
 			{"a Custom Source's exception", settingCase{feeds: lists{"BLOCKS": {block}, "CUSTOM": {allow}}, want: "opened"}},
 			{"a Custom Source's regex exception", settingCase{feeds: lists{"CUSTOM": {"@@" + regex}}, want: "opened"}},
 			// the user's explicit block is the stronger one, so it is the one reported
-			{"the Regex List", settingCase{feeds: lists{"ALLOWS": {allow}}, regex: []string{`^` + s.name[:3]}, want: "blocked", reported: "DNSBL_Regex"}},
+			{"a Custom Source of regular expressions", settingCase{feeds: lists{"PATTERNS": {`000001 ^` + s.name[:3]}, "ALLOWS": {allow}}, want: "blocked", reported: "PATTERNS"}},
 			{"a Custom Source entry", settingCase{feeds: lists{"CUSTOM": {block}, "ALLOWS": {allow}}, want: "blocked", reported: "CUSTOM"}},
 		} {
 			c.setting, c.name = s.setting, s.name
@@ -153,8 +151,8 @@ func TestSettingBlocksLeaveOtherNamesToTheFeeds(t *testing.T) {
 			feeds: lists{"BLOCKS": {"||xn--pple-43d.com^"}, "ALLOWS": {"@@||xn--pple-43d.com^"}}, want: "opened"},
 		"a feed's exception for an alias leaves its target blocked": {setting: "TLD Allow", name: "shop.ru", original: "alias.com",
 			feeds: lists{"ALLOWS": {"@@||alias.com^"}}, want: "blocked", reported: "DNSBL_TLD_Allow"},
-		"the Whitelist's alias covers its target": {setting: "TLD Allow", name: "shop.ru", original: "alias.com",
-			feeds: lists{"ALLOWS": {"@@||other.com^"}}, white: []string{"alias.com"}, want: "opened"},
+		"the alias on a Custom Source on Permit covers its target": {setting: "TLD Allow", name: "shop.ru", original: "alias.com",
+			feeds: lists{"ALLOWS": {"@@||other.com^"}, "CUSTOM PERMIT": {"alias.com"}}, want: "opened"},
 		"without a feed's exception the first match is the one reported": {setting: "TLD Allow", name: "shop.ru",
 			feeds: lists{"BLOCKS": {"||shop.ru^"}}, want: "blocked", reported: "BLOCKS"},
 	} {

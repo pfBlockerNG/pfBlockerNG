@@ -43,11 +43,11 @@ func builtSnapshot(t *testing.T, set dnsbl.Set) *snapshot {
 	t.Helper()
 	bldCaptureLog(t)
 	dns, policy := coretest.Settings()
-	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
+	settings, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := snapshotFromSet(set, settings, tables.userRegexDB)
+	s, err := snapshotFromSet(set, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,8 +73,8 @@ final class PfbDiagExport
 			captchaProvider logLevel idnMode noAaaaList.domain pslFeedIcannPolicy pslFeedPrivatePolicy etHeader countryProvider asnProvider maxmindLocale top1mProvider postScript
 			preScript catalogFeed content updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
-			transport ztaExempt ztaInterfaces ztaMode cnameValidation deny.domain permit.domain
-			dnsblGroups.group policyOnlyGroups.group noAaaa regex safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
+			transport ztaExempt ztaInterfaces ztaMode cnameValidation
+			dnsblGroups.group policyOnlyGroups.group noAaaa safeSearch safeSearchDoh safeSearchDohList.host safeSearchYoutube tldAllow
 			tldAllowList.tld tldAllowBgtld.tld tldAllowCctld.tld tldAllowGtld.tld tldAllowItld.tld tldExclusions.domain tldWildcard
 			top1m top1mInclusions.tld aliases.alias dnsblIpAction aggregates.class countryBlacklistAction countryWhitelist.code
 			countryWhitelistAction etBlock.category etMatch.category categoryFrequency spoa.aliases',
@@ -90,7 +90,7 @@ final class PfbDiagExport
 		'server-address' => 'pfb_dns_custom_servers.address',
 		'servers' => 'customServers',
 		'json64' => 'pfb_dns_custom_servers pfb_client_policies',
-		'list' => 'feeds.text denyRegex.pattern permitRegex.pattern',
+		'list' => 'feeds.text',
 		'list64' => 'custom config.text v4suppression v6suppression pfb_noaaaa_list tld_wildcard_exclusion',
 		'address64' => 'pfb_gp_bypass_list pfb_feed_internal_allowlist',
 		'name:user' => 'users.name users.user',
