@@ -16,7 +16,7 @@ func TestAReconcileThatEndsAfterTheOutpostStoppedTakesNothingOver(t *testing.T) 
 	l := newTestListeners(t, p)
 	asked := make(chan []*os.File, 1)
 	go func() {
-		_, files, _ := l.ask(link.ListenersUp)
+		_, files := l.ask(link.ListenersUp)
 		asked <- files
 	}()
 	select {

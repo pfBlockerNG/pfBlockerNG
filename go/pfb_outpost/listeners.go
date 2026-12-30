@@ -54,7 +54,6 @@ type listeners struct {
 	serving  bool       // Core's gateway serves: DNS listeners are wanted
 	up       bool       // an Up waits for its run, which decides the DNS listeners
 	kept     bool       // Core exited while it served: its DNS sockets wait for the next Core
-	gen      uint64     // counts Up and Down
 	held     map[string]*os.File
 	refused  map[string]string
 	err      string      // the last reconcile that could not read its inputs
@@ -220,36 +219,16 @@ func (l *listeners) recheck() {
 }
 
 // ask is a listener request from Core (link.Listeners, ListenersUp, ListenersDown): the reconcile it asks for, then every
-// socket held, and for an Up that starts the gateway serving, the count of Ups and Downs it makes (0 otherwise: undoUp's).
-func (l *listeners) ask(name string) (link.Bound, []*os.File, uint64) {
+// socket held. An Up whose answer Core never received stands: Core says Down when its start fails, and coreGone follows its exit.
+func (l *listeners) ask(name string) (link.Bound, []*os.File) {
 	l.mu.Lock()
-	var gen uint64
 	if name == link.ListenersUp || name == link.ListenersDown {
-		l.gen++
-		if name == link.ListenersUp && !l.serving {
-			gen = l.gen
-		}
 		l.serving = name == link.ListenersUp
 		l.up, l.kept = l.serving, false
 	}
 	l.mu.Unlock()
 	l.reconcile()
-	b, files := l.bound()
-	return b, files, gen
-}
-
-// undoUp is an Up that started the gateway serving whose answer Core never received (it exited, or gave up waiting), unless an
-// Up or Down came since. An Up while the gateway already serves (its rebound check) is never undone: it serves on its sockets.
-func (l *listeners) undoUp(gen uint64) {
-	l.mu.Lock()
-	undo := gen != 0 && l.gen == gen && l.serving
-	if undo {
-		l.serving, l.up = false, false
-	}
-	l.mu.Unlock()
-	if undo {
-		l.reconcile()
-	}
+	return l.bound()
 }
 
 // safeMode is crash-loop safe mode from now on: the SPOA socket goes, so that HAProxy is refused at once, and only the jobs pfB-DNS
@@ -265,10 +244,8 @@ func (l *listeners) inSafeMode() bool { return l.safe.Load() }
 // coreGone is Core's exit: its gateway serves no more. The DNS sockets it served stay open for the next Core.
 func (l *listeners) coreGone() {
 	l.mu.Lock()
-	for key := range l.held {
-		l.kept = l.kept || l.serving && !isSPOA(key)
-	}
-	release := !l.kept && (l.serving || l.tookOver)
+	l.kept = l.kept || l.serving
+	release := !l.kept && l.tookOver
 	l.serving, l.up = false, false
 	l.mu.Unlock()
 	if release {

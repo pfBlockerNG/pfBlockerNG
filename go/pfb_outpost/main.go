@@ -22,8 +22,8 @@
 // --feed-local-dir a folder a local (file://) feed may sit directly in (#4454): the localfeed job serves Core such a feed's
 // bytes, read with Core's own credential; Core holds no such folder
 //
-// Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
-// mode (#4451) runs it for pfB-DNS alone (--dns-only, #4986), until the driver's reset removes the crash file and restarts the
+// Core that exits is started again at once, or 5 s later when it exited before within 10 minutes, until it has exited 5 times within
+// them: then safe mode (#4451) runs it for pfB-DNS alone (--dns-only, #4986), until the driver's reset removes the crash file and restarts the
 // Outpost. In safe mode only the jobs pfB-DNS needs run, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
 // taking connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket
@@ -254,7 +254,8 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 		if ctx.Err() != nil {
 			return
 		}
-		spent := again.Safe == 0 && again.exited(time.Now(), why)
+		first := again.Safe == 0
+		spent := again.exited(time.Now(), why) && first
 		if spent {
 			text = fmt.Sprintf("The pfBlockerNG service keeps stopping in safe mode too, so DNS may not answer while pfB-DNS is enabled. Last exit: %s. "+
 				"Reset safe mode in Firewall > pfBlockerNG > General, or turn pfB-DNS off in Firewall > pfBlockerNG > DNS.", why)

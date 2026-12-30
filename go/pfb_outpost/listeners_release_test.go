@@ -100,22 +100,3 @@ func TestAnUnboundThatDidNotStartIsStartedAtTheNextReconcile(t *testing.T) {
 		t.Errorf("Unbound calls %v, want the failed start tried again", got)
 	}
 }
-
-// Scenario (#4303): Core asks for its listeners and exits before the answer reaches it. The Up it never received is undone: the
-// Outpost holds no DNS socket and Unbound has port 53 back.
-func TestAnUpCoreNeverReceivedIsUndone(t *testing.T) {
-	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
-	l := newTestListeners(t, p)
-	ctrl, core, err := link.Pair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = core.Close()
-	answerListeners(link.Job{Name: link.ListenersUp}, ctrl, nil, l, t.Logf)
-	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
-		t.Errorf("Unbound calls %v, want it started again", got)
-	}
-	if !portFree(t, p.port) {
-		t.Errorf("plain DNS port %d is still held for a Core that never received it", p.port)
-	}
-}

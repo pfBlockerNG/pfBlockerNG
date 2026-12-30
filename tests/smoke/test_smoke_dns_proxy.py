@@ -1449,7 +1449,9 @@ def test_a_query_sent_while_core_is_gone_is_answered_and_filtered(rig: Rig, prox
     assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
     pid = _pid_file(vm, PROXY_PID_FILE)
     assert pid is not None, "no Core to kill"
-    held = _sh(vm, f"kill -KILL {pid} && sockstat -46lw | grep -E '[:.]53 '")
+    held = _sh(
+        vm, f"kill -KILL {pid}; while kill -0 {pid} 2>/dev/null; do sleep 0.1; done; sockstat -46lw | grep -E '[:.]53 '"
+    )
     answer, raw = _query(rig.client, rig.names.blocked, patience=120)
     assert held.returncode == 0 and "pfb-outpos" in held.stdout, f"port 53 right after Core's exit: {held.stdout!r}"
     assert "unbound" not in held.stdout, f"Unbound took port 53:\n{held.stdout}"

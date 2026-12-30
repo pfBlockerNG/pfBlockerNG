@@ -44,7 +44,7 @@ func TestTheOutpostLogsAFailedSPOAListenerOnceWhileCoreAsksAgain(t *testing.T) {
 				p.mu.Lock()
 				c.set(p, other.Addr().String(), failing)
 				p.mu.Unlock()
-				b, files, _ := l.ask(link.Listeners)
+				b, files := l.ask(link.Listeners)
 				held(t, b, files)
 				return b
 			}
@@ -77,7 +77,7 @@ func TestTheOutpostRefusesASPOASocketItCannotHandOver(t *testing.T) {
 	l.logf = func(format string, a ...any) { // Core asks again and again, and logs the refusal once
 		t.Errorf("the Outpost logs "+format, a...)
 	}
-	b, files, _ := l.ask(link.Listeners)
+	b, files := l.ask(link.Listeners)
 	if got := held(t, b, files); len(got) != 0 || b.Refused["spoa "+addr] == "" {
 		t.Errorf("the answer holds %v and refuses %v; want no socket, and %s refused", got, b.Refused, addr)
 	}

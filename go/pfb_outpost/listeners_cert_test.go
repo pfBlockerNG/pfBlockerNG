@@ -18,7 +18,7 @@ import (
 // certAnswer is the certificate part of an Up's answer, with its descriptors closed.
 func certAnswer(t *testing.T, l *listeners) ([]byte, string) {
 	t.Helper()
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	held(t, b, files)
 	return b.Cert, b.CertErr
 }

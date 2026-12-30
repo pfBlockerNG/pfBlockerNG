@@ -29,6 +29,7 @@ type fakePlatform struct {
 	noStart int    // how many unbound starts fail next
 	back    bool   // the Resolver is disabled: pfB-DNS has no plan unless Standalone
 	noMove  string // why the Resolver cannot be moved: "" moves it
+	off     string // the switch that is off: "pfbDns" or "enabled"; "": both are on
 	keep    bool   // pfB-DNS stays enabled: a start leaves Unbound off its port and says so (held)
 	ifs     string // pfB-DNS's plain DNS interface list; "": lo0
 	reads   int
@@ -85,7 +86,7 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 			}
 			pfbdns := map[string]any{"interfaces": cmp.Or(p.ifs, "lo0"), "mode": p.mode, "servers": "system", "dnsName": "dns.example",
 				"dot": p.dot != 0, "dotPort": fmt.Sprint(p.dot), "dotInterfaces": "lo0"}
-			doc := map[string]any{"pfbdns": pfbdns, "pfbDns": true, "enabled": true, "spoa": p.spoa,
+			doc := map[string]any{"pfbdns": pfbdns, "pfbDns": p.off != "pfbDns", "enabled": p.off != "enabled", "spoa": p.spoa,
 				"dns": json.RawMessage(fmt.Sprintf(`{"interfaces":{"lo0":{"state":"up","addresses":["127.0.0.1"]}},
 					"resolver":{"enabled":%t,"port":"%d"},"system":{"servers":[{"address":"192.0.2.53"}]}}`, !p.back, p.port))}
 			out, err := json.Marshal(map[string]any{"version": 1, "listeners": doc})
@@ -122,7 +123,7 @@ func held(t *testing.T, b link.Bound, files []*os.File) []string {
 // askHeld asks l as Core does and returns the answer's sockets (held).
 func askHeld(t *testing.T, l *listeners, name string) []string {
 	t.Helper()
-	b, files, _ := l.ask(name)
+	b, files := l.ask(name)
 	return held(t, b, files)
 }
 
@@ -163,7 +164,7 @@ func TestAnUnchangedReconcileKeepsTheSameSockets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	b, files, _ := l.ask(link.Listeners)
+	b, files := l.ask(link.Listeners)
 	defer closeAll(files)
 	i := slices.Index(b.Sockets, link.Socket{Kind: "tcp", Addr: fmt.Sprintf("127.0.0.1:%d", p.port)})
 	if i < 0 {
@@ -245,7 +246,7 @@ func TestAResolverThatCannotBeMovedKeepsItsPort(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), noMove: "the Custom Options hold a port: line"}
 	p.spoa = fmt.Sprintf("127.0.0.1:%d", freeport.Get(t))
 	l := newTestListeners(t, p)
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	got := held(t, b, files)
 	if !slices.Equal(got, []string{"spoa " + p.spoa}) {
 		t.Errorf("sockets %v, want the SPOA listener alone", got)
@@ -268,14 +269,14 @@ func TestARetryAfterARefusedMoveTakesNoQueryFromUnbound(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), noMove: "the Custom Options hold a port: line"}
 	l := newTestListeners(t, p)
 	for range 2 {
-		b, files, _ := l.ask(link.ListenersUp)
+		b, files := l.ask(link.ListenersUp)
 		held(t, b, files)
 	}
 	if calls := p.unboundCalls(); !slices.Equal(calls, []string{"move:bound", "start:free", "move:free", "start:free"}) {
 		t.Errorf("Unbound calls %v, want the second move asked with the port left to Unbound", calls)
 	}
 	p.noMove = ""
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	if key := fmt.Sprintf("udp 127.0.0.1:%d", p.port); !slices.Contains(held(t, b, files), key) {
 		t.Errorf("once the Resolver can be moved, want %s bound: %+v", key, b)
 	}
@@ -314,7 +315,7 @@ func TestAListenerThatCannotBeBoundIsRefusedWithItsReason(t *testing.T) {
 	}
 	defer taken.Close()
 	l := newTestListeners(t, p)
-	b, files, _ := l.ask(link.ListenersUp)
+	b, files := l.ask(link.ListenersUp)
 	got := held(t, b, files)
 	key := fmt.Sprintf("udp+tcp 127.0.0.1:%d", p.port)
 	if !strings.Contains(b.Refused[key], "address already in use") {
@@ -361,7 +362,7 @@ func TestTheSPOAPortWithLeadingZerosIsTheSameAddress(t *testing.T) {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	p := &fakePlatform{mode: "unbound", port: freeport.Get(t), spoa: addr}
 	l := newTestListeners(t, p)
-	b, files, _ := l.ask(link.Listeners)
+	b, files := l.ask(link.Listeners)
 	defer func() { // Core's copy, open while the Outpost is asked again
 		for _, f := range files {
 			_ = f.Close()
@@ -373,7 +374,7 @@ func TestTheSPOAPortWithLeadingZerosIsTheSameAddress(t *testing.T) {
 	p.mu.Lock()
 	p.spoa = fmt.Sprintf("127.0.0.1:0%d", port)
 	p.mu.Unlock()
-	again, copies, _ := l.ask(link.Listeners)
+	again, copies := l.ask(link.Listeners)
 	if got := held(t, again, copies); !slices.Equal(got, []string{"spoa " + addr}) || len(again.Refused) != 0 {
 		t.Errorf("SPOA on %s: sockets %v, refused %v; want %s kept", p.spoa, got, again.Refused, addr)
 	}
@@ -400,7 +401,7 @@ func TestTheOutpostRefusesAUnixSPOAAddress(t *testing.T) {
 	for _, path := range []string{foreign, filepath.Join(dir, "spoa.sock")} {
 		p := &fakePlatform{mode: "unbound", port: freeport.Get(t), spoa: "unix:" + path}
 		l := newTestListeners(t, p)
-		b, files, _ := l.ask(link.Listeners)
+		b, files := l.ask(link.Listeners)
 		if got := held(t, b, files); len(got) != 0 {
 			t.Errorf("SPOA on unix:%s: %v, want no socket", path, got)
 		}
@@ -424,7 +425,7 @@ func TestUnreadableSettingsKeepTheListenersHeld(t *testing.T) {
 	p.mu.Lock()
 	p.fail = true
 	p.mu.Unlock()
-	b, files, _ := l.ask(link.Listeners)
+	b, files := l.ask(link.Listeners)
 	if got := held(t, b, files); !slices.Equal(got, before) || !strings.Contains(b.Err, "config.xml is locked") {
 		t.Errorf("unreadable settings: %v, err %q; want %v kept and the reason", got, b.Err, before)
 	}

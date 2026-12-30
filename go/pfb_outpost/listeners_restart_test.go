@@ -25,7 +25,7 @@ func TestANewOutpostGivesBackTheUnboundItsPredecessorTook(t *testing.T) {
 				return l
 			}
 			died := open()
-			b, files, _ := died.ask(link.ListenersUp)
+			b, files := died.ask(link.ListenersUp)
 			closeAll(files)
 			addr := fmt.Sprintf("127.0.0.1:%d", p.port)
 			pair := slices.Contains(b.Sockets, link.Socket{Kind: "tcp", Addr: addr}) && slices.Contains(b.Sockets, link.Socket{Kind: "udp", Addr: addr})
@@ -41,7 +41,7 @@ func TestANewOutpostGivesBackTheUnboundItsPredecessorTook(t *testing.T) {
 
 			next := open()
 			t.Cleanup(next.stop)
-			_, files, _ = next.ask(link.ListenersDown)
+			_, files = next.ask(link.ListenersDown)
 			closeAll(files)
 			if got := p.unboundCalls(); !slices.Equal(got, []string{took, "start:free"}) {
 				t.Errorf("Unbound calls %v, want the new Outpost to give back the Unbound its predecessor took", got)

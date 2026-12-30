@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,7 +46,10 @@ func TestAQuerySentWhileCoreIsGoneReachesTheNextCore(t *testing.T) {
 				t.Fatal(err)
 			}
 			askHeld(t, l, link.Listeners) // what a new Core asks first, for its SPOA listener
-			b, files, _ := l.ask(link.ListenersUp)
+			if got := p.unboundCalls(); !slices.Equal(got, []string{took}) {
+				t.Errorf("Unbound calls %v after a new Core's first request, want none before its gateway serves", got)
+			}
+			b, files := l.ask(link.ListenersUp)
 			defer closeAll(files)
 			i := slices.Index(b.Sockets, link.Socket{Kind: "udp", Addr: addr})
 			if i < 0 {
@@ -65,6 +69,34 @@ func TestAQuerySentWhileCoreIsGoneReachesTheNextCore(t *testing.T) {
 	}
 }
 
+// Scenario (#4986): a Core exits while its Up is answered, the first Core or one that got a predecessor's sockets. The sockets wait for
+// the next Core all the same.
+func TestTheSocketsOfAnUpThatCoreDidNotLiveToReceiveWaitForTheNextCore(t *testing.T) {
+	for _, predecessor := range []bool{false, true} {
+		t.Run(fmt.Sprintf("predecessor=%t", predecessor), func(t *testing.T) {
+			p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
+			l := newTestListeners(t, p)
+			if predecessor {
+				askHeld(t, l, link.ListenersUp)
+				l.coreGone()
+			}
+			ctrl, core, err := link.Pair()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = core.Close()
+			answerListeners(link.Job{Name: link.ListenersUp}, ctrl, nil, l, t.Logf)
+			l.coreGone()
+			if got := p.unboundCalls(); slices.Contains(got, "start:free") || slices.Contains(got, "start:bound") {
+				t.Errorf("Unbound calls %v, want no start", got)
+			}
+			if portFree(t, p.port) {
+				t.Error("plain DNS was closed, want it held for the next Core")
+			}
+		})
+	}
+}
+
 // Scenario (#4986): pfB-DNS is turned off, or the next Core says that it does not serve, after Core exited. The sockets kept for it go,
 // and Unbound gets its port back. Settings that cannot be read decide nothing.
 func TestTheSocketsKeptForTheNextCoreGoOncePfbDNSNoLongerServes(t *testing.T) {
@@ -73,7 +105,9 @@ func TestTheSocketsKeptForTheNextCoreGoOncePfbDNSNoLongerServes(t *testing.T) {
 		end  func(*listeners, *fakePlatform)
 		gone bool
 	}{
-		{"pfB-DNS off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.back = true }); l.reconcile() }, true},
+		{"pfB-DNS off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.off = "pfbDns" }); l.reconcile() }, true},
+		{"pfBlockerNG off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.off = "enabled" }); l.reconcile() }, true},
+		{"the Resolver off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.back = true }); l.reconcile() }, true},
 		{"the next Core does not serve", func(l *listeners, _ *fakePlatform) { askHeld(t, l, link.ListenersDown) }, true},
 		{"the Outpost stops", func(l *listeners, _ *fakePlatform) { l.stop() }, true},
 		{"settings unreadable", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.fail = true }); l.reconcile() }, false},
@@ -105,7 +139,10 @@ func TestTurningPfbDNSOffWhileCoreIsGoneFreesThePortBeforeThePageGoesOn(t *testi
 	s := &supervisor{logf: t.Logf, listeners: l, platform: newPlatformSource(func() ([]byte, error) { return nil, io.EOF }, func() bool { return true }, t.Logf)}
 	srv := httptest.NewServer(s.proxy())
 	defer srv.Close()
-	p.set(func(p *fakePlatform) { p.back = true })
+	p.set(func(p *fakePlatform) { p.off = "pfbDns" })
+	if portFree(t, p.port) {
+		t.Fatal("premise: the port is held for the next Core")
+	}
 	if resp, err := http.Post(srv.URL+"/v1/SettingsChanged", "application/json", strings.NewReader("{}")); err == nil {
 		resp.Body.Close()
 		t.Errorf("SettingsChanged with no Core answered %s, want no answer", resp.Status)
@@ -143,5 +180,29 @@ func TestOnlyARepeatedExitWaitsBeforeCoreStartsAgain(t *testing.T) {
 	}
 	if c.exited(t0.Add(time.Hour), "exit status 3"); c.delay() != 0 {
 		t.Errorf("an exit an hour later waits %v, want none", c.delay())
+	}
+}
+
+// Scenario (#4986): Core exits once. The Outpost starts it again without the delay a further exit gets, here an hour.
+func TestCoreStartsAgainAtOnceAfterItsFirstExit(t *testing.T) {
+	was := restartDelay
+	restartDelay = time.Hour
+	t.Cleanup(func() { restartDelay = was })
+	for _, mode := range []string{"with every part", "for DNS only"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			core, crashFile := filepath.Join(dir, "core.sh"), filepath.Join(dir, "crashes")
+			if err := os.WriteFile(core, []byte("#!/bin/sh\necho x >> "+dir+"/dnsonly\nexit 3\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "for DNS only" {
+				if err := (crashes{Safe: 1}).save(crashFile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runSupervisor(t, &supervisor{core: core, crashFile: crashFile, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf,
+				listeners: newTestListeners(t, &fakePlatform{mode: "unbound", port: freeport.Get(t)})})
+			waitFor(t, func() bool { return len(dnsOnlyStarts(dir)) == 2 })
+		})
 	}
 }
