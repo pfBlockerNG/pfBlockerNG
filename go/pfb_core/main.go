@@ -141,7 +141,7 @@
 //	                    --dns-journal, for its rows. Without it Core never serves DNS
 //	--dns-platform-file PATH
 //	                    the platform document, which the platform writes and Core only reads (#6527; default: dns_platform.json in
-//	                    the state directory). With --jobs-fd and a settings backend the Outpost answers the document, and it is ignored
+//	                    the state directory). With --jobs-fd and --settings-backend-cmd the Outpost answers the document, and it is ignored
 //	--dns-tls-pem PATH
 //	                    the certificate DoT, DoH and DoQ serve on the sockets Core binds itself: a PEM file, the chain, then
 //	                    the key, read again whenever pfB-DNS asks for its listeners. With --jobs-fd it is ignored

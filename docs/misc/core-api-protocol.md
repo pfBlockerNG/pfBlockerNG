@@ -1906,7 +1906,7 @@ writes the store, and it is written at once.
 ### PlatformChanged
 
 Privileged; not mutating. Issue #4448: the platform document changed. Core asks its driver for it again (the `platform` request on the
-Outpost's job link; without `--jobs-fd` Core reads the document's file itself, and the platform sends this call) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
+Outpost's job link; without both `--jobs-fd` and `--settings-backend-cmd` Core reads the document's file itself, and the platform sends this call) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
 not wait for the apply. The Outpost sends it once a changed document is in place. After each quarter-hour maintenance run Core
 wakes pfB-DNS to read the platform again itself (issue #4599), while it hosts pfB-DNS. For this call and for `SettingsChanged`, the Outpost reads the platform's facts again before it forwards the call (at most
 4 s), so that Core reads a document that holds what PHP just changed.
