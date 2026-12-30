@@ -732,6 +732,7 @@ func TestAUDPReplyFitsAnEDNSClientsSizeClampedToOurs(t *testing.T) {
 	}{
 		{1000, 700, false},       // over 512, within the client's size: whole
 		{1000, 1100, true},       // over the client's size
+		{512, 700, true},         // the same at the least size, though pfB-DNS asks a server with its own (#6544)
 		{4096, ours - 32, false}, // within ours
 		{4096, ours + 32, true},  // over ours, though within the client's
 	} {
