@@ -2026,11 +2026,11 @@ def test_dnsbl_page_renders_tld_pickers(webui: WebUI, php_error_log_guard: PhpEr
         f"{name}(value={value!r})" for name, value in _TLD_STABLE_OPTIONS.items() if f'value="{value}"' not in body
     ]
     assert not missing_options, f"DNSBL page TLD-Allow select(s) missing a stable option: {missing_options}"
-    # The "N TLDs available" count is computed from the arrays (number_format($tld_total)),
+    # The "N available" count is computed from the arrays (number_format($tld_total)),
     # not the old hardcoded "1,546". Assert it rendered a plausible, non-stale total -- this
     # also catches a silently-blanked $tld_list (the count would collapse to a tiny number).
-    count_match = re.search(r"\(([\d,]+) TLDs available\)", body)
-    assert count_match, "DNSBL page is missing the '(N TLDs available)' help text"
+    count_match = re.search(r"\(([\d,]+) available\)", body)
+    assert count_match, "DNSBL page is missing the '(N available)' help text"
     tld_count = int(count_match.group(1).replace(",", ""))
     assert tld_count >= 1000, f"TLD-Allow count {tld_count} is implausibly low (arrays blanked?)"
     assert count_match.group(1) != "1,546", "TLD-Allow count is still the stale hardcoded 1,546"
