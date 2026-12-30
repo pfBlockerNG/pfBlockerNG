@@ -23,7 +23,7 @@ Each entry is `'<tld>' => '<LABEL>'`. On refresh script keeps existing label **v
 
 ## Refreshing
 
-- **Automated (weekly):** `.github/workflows/tld-refresh.yml` runs script every Monday and, when root zone drifted, opens/updates PR against `devel` from bot-owned branch. Never pushes to `devel`/`main`. GitHub runs no automatic CI on GITHUB_TOKEN-created PR (and dispatched run's checks never attach to its Checks tab), so workflow dispatches real gates — unit suite (`test.yml`) and Tier-A `ui_render` (`ui-tests.yml`) — onto branch head and posts PR comment linking both runs (issue #902); merge once linked runs green. Auto-PR carries `ui-tests` label to mark UI-affecting.
+- **Automated (weekly):** `.github/workflows/tld-refresh.yml` runs script every Monday and, when root zone drifted, opens/updates PR against `devel` from bot-owned branch. Never pushes to `devel`/`main`. GitHub starts no checks by itself on a PR that a workflow made: click "Approve workflows to run" on it. The `ui-tests` label adds the live UI suite to those checks. The `no-test-needed` label and line let the data change pass the coverage pairing.
 - **Manual:** from repo root, `python3 scripts/misc/update_tld_lists.py` (rewrites file) or `python3 scripts/misc/update_tld_lists.py --check` (exit 1 + diff if out of date, no write). Manual refresh otherwise 6–12 month task, or whenever major new gTLD batch delegated. Review data diff, then land via normal PR flow.
 - **Safety:** script refuses rewrite when IANA fetch yields fewer than `MIN_PLAUSIBLE_TLDS` (1000) TLDs, so empty or truncated response cannot silently blank arrays (blanked `$tld_list` is valid PHP and would drop all curation on next run).
 

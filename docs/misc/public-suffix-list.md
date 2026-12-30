@@ -42,11 +42,8 @@ DNSBL Wildcard Blocking. This note record how to keep current. Sibling of
 
 - **Automated (weekly):** `.github/workflows/psl-refresh.yml` run script every Monday
   and, when list drifted, open/update PR against `devel` from bot-owned branch.
-  Never push to `devel`/`main`. GitHub run no automatic CI on GITHUB_TOKEN-created PR
-  (and dispatched run's checks never attach to its Checks tab), so workflow dispatch
-  unit suite (`test.yml`) onto branch head and post PR comment linking run
-  (issue #902's fix, reused here); merge once linked run green. Diff touch only
-  data file, so — unlike `tld-refresh.yml` — no Tier-A `ui_render` gate dispatched.
+  Never push to `devel`/`main`. GitHub starts no checks by itself on a PR that a workflow
+  made: click "Approve workflows to run" on it.
 - **Manual:** from repo root, `python3 scripts/misc/update_public_suffix_list.py`
   (rewrite file) or `python3 scripts/misc/update_public_suffix_list.py --check` (exit 1
   and status line if out of date, no write).
