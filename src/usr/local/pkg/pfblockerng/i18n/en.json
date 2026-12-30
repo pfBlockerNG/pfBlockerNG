@@ -1674,7 +1674,7 @@
 	"policy.groups.option.disabled": "{group} (disabled)",
 	"policy.list.empty": "No Group Policy is defined. Every enabled DNSBL group applies to all clients.",
 	"policy.logging.help": "How a block by a feature of this policy is answered, and whether it is logged. A DNSBL group keeps its own setting.",
-	"policy.logging.help.exceptions": "DoH Blocking and No AAAA always give the same answer. A regular expression in a feed of a DNSBL group uses the setting of this policy, unless the feed is a **Custom Source**.",
+	"policy.logging.help.exceptions": "DoH Blocking and No AAAA always give the same answer. A regular expression in a feed of a DNSBL group uses the setting of this policy, unless the feed is a **Custom Source** of the type **Regular expressions**.",
 	"policy.order.baseline": "**Baseline** is always last and applies to every client. It has the DNSBL groups selected in it, and what the **DNSBL**, **DNSBL Category** and **DNSBL SafeSearch** pages say. A new DNSBL group is selected in it.",
 	"policy.order.zero_trust": "The first policy of a client that sets a **Zero Trust Mode** decides it. **Bypass all** counts as **Off**. Without one, that of the **DNSBL** page applies.",
 	"reputation.ccblack.help": "Select the 'Action' format for ccblack",

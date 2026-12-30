@@ -60,6 +60,14 @@ final class PolicyPickersTest extends TestCase
 		$this->assertPicker('dnsblGroups[]', $stored, $html);
 	}
 
+	/** A stored group that is gone stays selected, and is not taken for one that is off. */
+	public function testAGroupPolicySaysWhichOfItsGroupsAreGoneOrOff(): void
+	{
+		$html = $this->policy(['dnsblGroups' => self::rows('group', ['Gone', 'Off'])], ['Off' => FALSE]);
+		$this->assertStringContainsString('Gone (does not exist)', $html);
+		$this->assertStringContainsString('Off (disabled)', $html);
+	}
+
 	/** A browser posts the last selected option of this picker, so a second one would move the policy to another Schedule. */
 	#[DataProvider('choices')]
 	public function testAGroupPolicySelectsItsScheduleAlone(array $stored): void
@@ -101,7 +109,7 @@ final class PolicyPickersTest extends TestCase
 	}
 
 	/** The pickers of the page for the stored policy $entry. */
-	private function policy(array $entry): string
+	private function policy(array $entry, array $groups = []): string
 	{
 		return $this->html($this->helpers()
 			. pfb_test_page_region(self::POLICIES, '$stored = $entry ??', '$on = static fn(')
@@ -109,7 +117,7 @@ final class PolicyPickersTest extends TestCase
 			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('userGroups'", "\$section->addInput(\$check('bypassAll'")
 			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('dnsblGroups'", '$form->add($section);'),
 			['posted' => NULL, 'entry' => $entry, 'features' => [], 'group_names' => array_combine(self::NAMES, self::NAMES),
-				'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
+				'dnsbl_groups' => $groups ?: array_fill_keys(self::NAMES, TRUE)]);
 	}
 
 	/** What the page's own code $code adds to its form, as HTML. */

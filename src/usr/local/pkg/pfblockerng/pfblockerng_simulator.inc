@@ -976,9 +976,9 @@ function pfb_simulator_solution(array $solution): array {
 
 	$text = match ($code) {
 		'allow_domain'          => match (TRUE) {
-			$policy !== ''      => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
-			pfb_policy_layers() => pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain]),
-			default             => pfb_text('diagnostics.simulator.solution.allow_domain.no_layers', ['domain' => $domain]),
+			!pfb_policy_layers() => pfb_text('diagnostics.simulator.solution.allow_domain.no_layers', ['domain' => $domain]),	// also for a policy that is deleted: the Update that applies this ends it
+			$policy === ''       => pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain]),
+			default              => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
 		},
 		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
 		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
