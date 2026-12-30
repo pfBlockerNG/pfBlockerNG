@@ -27,6 +27,7 @@
     "servers": "system",
     "customServers": "",
     "transport": "normal",
+    "unboundFallback": true,
     "cacheMaxTime": 3600,
     "cacheSize": 10000,
     "udpQueries": 512,

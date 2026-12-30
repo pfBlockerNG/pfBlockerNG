@@ -5608,6 +5608,7 @@ function pfb_core_pfbdns_settings(): array {
 		'customServers'       => implode("\n", array_map(static fn(array $row): string => implode(' ', array_filter([$row['transport'], $row['address'],
 		    $row['host']], static fn(string $v): bool => $v !== '')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
+		'unboundFallback'     => TRUE,	// issue #6528: only another platform turns it off
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
 	] + array_combine(array_column(pfb_dns_limits(), 'field'), pfb_dns_limits_read());

@@ -697,6 +697,39 @@ func TestSlowNamesDoNotFallBackWhileUnboundAnswersItsProbe(t *testing.T) {
 	}
 }
 
+// Scenario (#6528): with no fallback server, a query Unbound does not answer has no answer, however many went before it and whether or
+// not Unbound answers its probe: Unbound is asked each time, nobody is notified, and once Unbound answers its reply is served at once.
+func TestWithoutAFallbackUnboundIsAskedEveryTimeAndNobodyIsNotified(t *testing.T) {
+	var up atomic.Bool
+	var notices, asked atomic.Int32
+	none := func(context.Context, []byte) []byte { return nil }
+	r := NewWith(Config{Unbound: true, Timeout: 2 * time.Second}, none, func(string) { notices.Add(1) }, t.Logf,
+		Seams{Clock: newClock(), ProbeEvery: time.Hour})
+	t.Cleanup(r.Close)
+	unbound := func(_ context.Context, w []byte) []byte {
+		asked.Add(1)
+		if !up.Load() {
+			return nil
+		}
+		return reply(aRecord("192.0.2.53", 60), w)
+	}
+	exchange := func() []byte {
+		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+		defer cancel()
+		return r.Exchange(ctx, query(t, "u.example.", dnsmessage.TypeA, false, false), unbound)
+	}
+	for i := range 2 * unboundDownAfter {
+		if got := exchange(); got != nil || !r.Unbound() || notices.Load() != 0 || asked.Load() != int32(i+1) {
+			t.Fatalf("after %d queries without an answer: reply %x, Unbound route %v, %d notices, Unbound asked %d times; want no reply, Unbound kept and asked each time",
+				i+1, got, r.Unbound(), notices.Load(), asked.Load())
+		}
+	}
+	up.Store(true)
+	if exchange() == nil {
+		t.Error("Unbound answers again: no reply, want Unbound's")
+	}
+}
+
 // Scenario (#4303): a router replaced or closed while its fallback is in effect closes its fallback notice: nothing else would.
 func TestClosingARouterThatFellBackClosesItsNotice(t *testing.T) {
 	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))

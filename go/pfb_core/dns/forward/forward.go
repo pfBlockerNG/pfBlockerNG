@@ -28,7 +28,7 @@ type DomainRoute struct {
 // Config is what pfB-DNS forwards to, as Core derives it from the settings and the platform. The zero value forwards nothing
 // itself: every query goes to Unbound.
 type Config struct {
-	Unbound   bool     // the default route is Unbound (Unbound mode): Fallback serves while it does not answer
+	Unbound   bool     // the default route is Unbound (Unbound mode): Fallback, if any, serves while it does not answer
 	Servers   []Server // Standalone: the default route's servers, tried in order
 	Fallback  []Server // Unbound mode: what serves while Unbound does not answer, in order
 	Domains   []DomainRoute
@@ -53,8 +53,8 @@ const (
 	bootstrapMax     = time.Hour
 )
 
-// Router answers what the decider forwards: per-domain routes first, then the default route (Unbound, with the fallback while
-// it does not answer, or the servers), each server tried in order with health, a forwarded route's replies cached.
+// Router answers what the decider forwards: per-domain routes first, then the default route (Unbound, with the fallback, if any,
+// while it does not answer, or the servers), each server tried in order with health, a forwarded route's replies cached.
 type Router struct {
 	cfg      Config
 	cache    *cache
@@ -180,7 +180,7 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 			r.unboundMisses.Store(0)
 			return reply
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || len(r.cfg.Fallback) == 0 {
 			return nil
 		}
 		if r.unboundMisses.Add(1) >= unboundDownAfter && !r.probeAnswers(ctx) && ctx.Err() == nil {
@@ -625,7 +625,7 @@ type ServerState struct {
 	LastErrorAt time.Time `json:"lastErrorAt,omitzero"`
 }
 
-// RouteState is one route's servers: "default" (Standalone), "fallback" (Unbound mode) or "domain:" and the domain.
+// RouteState is one route's servers: "default" (Standalone), "fallback" (Unbound mode, when it has one) or "domain:" and the domain.
 type RouteState struct {
 	Route   string        `json:"route"`
 	Servers []ServerState `json:"servers"`
@@ -640,9 +640,12 @@ type State struct {
 
 // State is the router's upstreams as they stand.
 func (r *Router) State() State {
-	st := State{Unbound: r.cfg.Unbound, FallbackActive: r.down.Load()}
-	routes := []*route{r.def}
-	if r.cfg.Unbound {
+	st := State{Unbound: r.cfg.Unbound, FallbackActive: r.down.Load(), Routes: []RouteState{}}
+	var routes []*route
+	switch {
+	case !r.cfg.Unbound:
+		routes = []*route{r.def}
+	case len(r.cfg.Fallback) > 0:
 		routes = []*route{r.fallback}
 	}
 	for _, rt := range append(routes, r.domains...) {
