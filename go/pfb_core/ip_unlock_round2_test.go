@@ -113,11 +113,17 @@ func TestASetCarryingAnUnlockThatHasJustExpiredIsCarriedOut(t *testing.T) {
 	useWallClock(t, now)
 	store := holeStore(t)
 	tables := &fakeTables{}
-	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	h, l := newHoles(t, store, nil, tables, t.TempDir())
 	set := ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call
 	exp, past := strconv.FormatInt(now.Add(time.Hour).Unix(), 10), strconv.FormatInt(now.Unix(), 10)
+	if _, err := h.set(ipUnlockRequest{}); err != nil { // behind the worker's check as it starts, which would put the address back itself
+		t.Fatal(err)
+	}
 	// as the page sees it a moment later: its Get gave the unlock back, and it has expired since, its undo not run yet
-	if err := update.SetIPHoles(store, []update.IPHole{{Address: "192.0.2.1", Table: "pfB_Abuse_v4", Expires: now.Unix()}}); err != nil {
+	// under the hold: Core's worker, which runs already, may write the store too
+	if err := l.hold(func() error {
+		return update.SetIPHoles(store, []update.IPHole{{Address: "192.0.2.1", Table: "pfB_Abuse_v4", Expires: now.Unix()}})
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +143,7 @@ func TestASetCarryingAnUnlockThatHasJustExpiredIsCarriedOut(t *testing.T) {
 		t.Errorf("a Set with an unlock that ends now = %v, want it carried out without that one", err)
 	}
 	if got := tables.did(); len(got) != 2 {
-		t.Errorf("the second Set had the Outpost run %q", got[2:])
+		t.Errorf("after the second Set the Outpost had run %q, want nothing more than after the first", got)
 	}
 	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{hole("192.0.2.2", "pfB_Abuse_v4", now.Add(time.Hour))}) {
 		t.Errorf("Core holds %v after the second Set", got)

@@ -357,7 +357,6 @@ func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
 	store := tablesStore(t)
 	tables := &fakeTables{}
 	h, _ := newHoles(t, store, nil, tables, t.TempDir())
-	h.answerWait = watchdog
 	held := fromTables(now.Add(time.Hour), "pfB_Abuse_v4")
 	if _, err := h.set(ipUnlockRequest{Unlocks: held}); err != nil {
 		t.Fatal(err)

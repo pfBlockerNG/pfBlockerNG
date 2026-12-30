@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,12 +141,22 @@ func coreArgs(dir, sock string, extra ...string) []string {
 		"--allow-uid", strconv.Itoa(os.Getuid())}, extra...)
 }
 
+// linkedCore is the last Core started with an Outpost. The link and the socket are the process's (process.SetLink, SetSocket), so
+// a second Core beside it would replace them, and clear them as it stops, while the first one reads them.
+var linkedCore *runningCore
+
 // startCore runs Core in dir (from scratchDir) until it serves; a Core that exits first fails the test with its log.
 func startCore(t *testing.T, dir string, extra ...string) *runningCore {
 	t.Helper()
 	args := coreArgs(dir, "run", extra...)
 	socket := args[1]
 	c := &runningCore{t: t, state: args[3], stderr: &syncBuffer{}, done: make(chan int, 1)}
+	if slices.Contains(extra, "--jobs-fd") || slices.Contains(extra, "--jobs-socket") {
+		if linkedCore != nil && !linkedCore.stopped {
+			t.Fatal("another Core of this process has the Outpost: stop it first")
+		}
+		linkedCore = c
+	}
 	c.client = &http.Client{Timeout: watchdog, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
