@@ -19,7 +19,8 @@ use PHPUnit\Framework\TestCase;
  * the only line rewritten, so a successful save ends the evaluation instead of the run.
  * The live scoped-operator leg is tests/smoke/ui/test_sync.py.
  *
- * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target (#6345).
+ * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target
+ * unless the mode is manual (#6345).
  */
 final class SyncPageSaveGateTest extends TestCase
 {
@@ -345,6 +346,7 @@ final class SyncPageSaveGateTest extends TestCase
 			'no host in the manual mode'                 => ['manual', ''],
 			'an invalid host with sync off'              => ['disabled', 'peer a'],
 			'an invalid host, the system backup server' => ['auto', 'peer a'],
+			'only an invisible character with sync off'  => ['disabled', "\u{200B}"],
 		];
 	}
 
