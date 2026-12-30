@@ -12,13 +12,13 @@ require_once __DIR__ . '/PageStatementLoader.php';
  */
 final class DnsblPrecedenceHelpTest extends TestCase
 {
-	private static function page(string $name): string
+	private static function page(string $name, bool $texts = TRUE): string
 	{
 		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/' . $name);
 		if ($source === FALSE) {
 			throw new RuntimeException('failed to read ' . $name);
 		}
-		return pfb_test_with_texts($source);
+		return $texts ? pfb_test_with_texts($source) : $source;
 	}
 
 	public function testTheDnsblPageListsTheLevelsStrongestFirst(): void
@@ -76,7 +76,9 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	public function testThePagesForEveryUserDoNotNameBaseline(): void
 	{
 		foreach (['pfblockerng_dnsbl.php', 'pfblockerng_dns_general.php'] as $name) {
-			$text = implode("\n", array_map(static fn(array|string $t): string => is_array($t) && !in_array($t[0], [T_COMMENT, T_DOC_COMMENT, T_STRING], TRUE) ? $t[1] : '', token_get_all(self::page($name))));
+			preg_match_all('/\bpfb_text(?:_html)?\(\s*\'([^\']+)\'/', self::page($name, FALSE), $keys);
+			$text = implode("\n", array_map(static fn(string $key): string => pfb_text($key), $keys[1]));
+			$text .= implode("\n", array_map(static fn(array|string $t): string => is_array($t) && !in_array($t[0], [T_COMMENT, T_DOC_COMMENT, T_STRING], TRUE) ? $t[1] : '', token_get_all(self::page($name))));
 			$this->assertStringNotContainsStringIgnoringCase('baseline', $text, $name);
 		}
 		$this->assertStringContainsString("'Zero Trust (pfB-ZTA)', 'dnsbl_zta'", self::page('pfblockerng_dnsbl.php'));

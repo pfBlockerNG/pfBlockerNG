@@ -30,7 +30,6 @@ final class FormSubhdrUiTest extends TestCase
 		$general = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_general.php');
 		$dnsbl = pfb_test_with_texts((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php'));
 		$this->assertNotFalse($general);
-		$this->assertNotFalse($dnsbl);
 		$this->assertStringContainsString('pfb_form_subhdr_css_rules()', $general);
 		$this->assertStringContainsString('pfb_form_subhdr_css_rules()', $dnsbl);
 		$this->assertStringNotContainsString('.pfb-loghdr { background-color: #f0f0f0;', $general);

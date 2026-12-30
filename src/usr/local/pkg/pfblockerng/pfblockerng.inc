@@ -1296,7 +1296,7 @@ function pfb_managed_obj_rows(string $section, string $marker): array {
 // Shared interface-allowlist + exception-alias validation for the DNSBL settings POST
 // forms — DNS Redirect and DoT/DoQ Block apply identical rules, differing only in the
 // $label prefix on each error message.
-// Returns an array of validation error messages (empty = all inputs valid).
+// Returns an array of validation error messages, as HTML (empty = all inputs valid).
 function pfb_validate_redirect_exclude_alias(
 	string $label,
 	array $posted_ifaces,
@@ -1306,24 +1306,18 @@ function pfb_validate_redirect_exclude_alias(
 	$errors = [];
 	foreach ($posted_ifaces as $iface) {
 		if (!in_array($iface, $valid_iface_list, TRUE)) {
-			$errors[] = "{$label}: Invalid interface selection: " .
-				htmlspecialchars((string) $iface, ENT_QUOTES);
+			$errors[] = pfb_text_html('dnsbl.exception_alias.error.interface', ['feature' => $label, 'value' => (string) $iface]);
 		}
 	}
 	if ($posted_alias !== '') {
 		if (!is_validaliasname($posted_alias)) {
-			$errors[] = "{$label}: Invalid exception alias name: " .
-				htmlspecialchars($posted_alias, ENT_QUOTES);
+			$errors[] = pfb_text_html('dnsbl.exception_alias.error.name', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (str_starts_with($posted_alias, PFB_MANAGED_FILTER_PFX)) {
-			$errors[] = "{$label}: Exception alias must not be a pfBlockerNG-managed (" .
-				PFB_MANAGED_FILTER_PFX . '*) alias: ' . htmlspecialchars($posted_alias, ENT_QUOTES);
+			$errors[] = pfb_text_html('dnsbl.exception_alias.error.managed', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (pfb_alias_type($posted_alias) === NULL) {
-			$errors[] = "{$label}: Exception alias does not exist: " .
-				htmlspecialchars($posted_alias, ENT_QUOTES) .
-				' (create it under Firewall > Aliases first)';
+			$errors[] = pfb_text_html('dnsbl.exception_alias.error.missing', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (!pfb_exclude_alias_exists($posted_alias)) {
-			$errors[] = "{$label}: Exception alias must be an address alias usable in " .
-				'firewall rules (port aliases are not allowed): ' . htmlspecialchars($posted_alias, ENT_QUOTES);
+			$errors[] = pfb_text_html('dnsbl.exception_alias.error.type', ['feature' => $label, 'value' => $posted_alias]);
 		}
 	}
 	return $errors;
@@ -1338,7 +1332,7 @@ function pfb_validate_dns_redirect_post(
 	array $valid_iface_list,
 	string $posted_alias
 ): array {
-	return pfb_validate_redirect_exclude_alias('DNS Redirect', $posted_ifaces, $valid_iface_list, $posted_alias);
+	return pfb_validate_redirect_exclude_alias(pfb_text('dnsbl.redirect.label'), $posted_ifaces, $valid_iface_list, $posted_alias);
 }
 
 // The two valid dispositions for a DoT/DoQ block rule. 'reject' is the default
@@ -1364,10 +1358,9 @@ function pfb_validate_dot_block_post(
 	string $posted_alias,
 	string $posted_action = PFB_DOT_BLOCK_ACTION_DEFAULT
 ): array {
-	$errors = pfb_validate_redirect_exclude_alias('DoT/DoQ Block', $posted_ifaces, $valid_iface_list, $posted_alias);
+	$errors = pfb_validate_redirect_exclude_alias(pfb_text('dnsbl.dot_block.label'), $posted_ifaces, $valid_iface_list, $posted_alias);
 	if (!in_array($posted_action, ['block', 'reject'], TRUE)) {
-		$errors[] = 'DoT/DoQ Block: Invalid rule action: ' .
-			htmlspecialchars($posted_action, ENT_QUOTES);
+		$errors[] = pfb_text_html('dnsbl.dot_block_action.error', ['value' => $posted_action]);
 	}
 	return $errors;
 }
