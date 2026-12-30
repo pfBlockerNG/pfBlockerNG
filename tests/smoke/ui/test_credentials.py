@@ -262,7 +262,7 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         editor = webui.get(FEED_PAGE, params={"type": gtype, "id": feed["id"]}).text
         assert f'href="{PAGE}?act=edit&amp;id={cells["credential"]}"' in editor
         assert "does not have this credential set yet" in editor
-        listed = row_containing(webui.get(f"{FEEDS_PAGE}?type={gtype}").text, f'href="{html.escape(feed["url"])}"')
+        listed = row_containing(webui.get(f"{FEEDS_PAGE}?type={gtype}").text, f'data-id="{feed["id"]}"')
         assert ">smokecatalog</a>" in listed, listed
     finally:
         _del_rowid(vm, root, int(str(form["rowid"])))

@@ -2322,21 +2322,21 @@ def test_feeds_tab_lists_qfeeds_under_its_category(
     """Each Feeds sub-tab offers its Q-Feeds row under what the feed blocks (issues #3595, #6106).
 
     One row carries the provider link, the registration link that issues the API
-    token, and the feed link with the catalog header.
+    token, and the catalog header. The header links to no download, which would lack the token.
     """
     feed = catalog_feed(ftype, feed_id)
     path = f"/pfblockerng/pfblockerng_feeds.php?type={ftype}"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
-    row = row_containing(resp.text, f'href="{html.escape(feed["url"])}"')
+    row = row_containing(resp.text, f'data-id="{feed["id"]}"')
     under = resp.text[: resp.text.index(row)].rpartition("<summary><strong>")[2]
     assert under.startswith(f"{category}</strong>"), f"{header} row is not under {category}: {under[:200]}"
     assert f'href="{html.escape(feed["website"])}">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
     assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
         f"{header} row lacks the registration link: {row}"
     )
-    assert re.search(rf">\s*{re.escape(header)}\s*</a>", row), f"{header} row lacks its feed link: {row}"
+    assert f"<td>{header}</td>" in row, f"{header} row lacks its header, without a link: {row}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
