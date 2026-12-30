@@ -154,6 +154,10 @@ func TestGetFeedCatalogServesTheCatalogAndItsTexts(t *testing.T) {
 	if got, err := r.call(t, "GetFeedCatalog", `{}`); err != nil || !strings.Contains(jsonString(t, got), `"waiting":"v2026-12-24.1.bbbbbbb"`) {
 		t.Errorf("GetFeedCatalog does not name the version that waits: %v", err)
 	}
+	bundle.Categories = []byte(`{"ip":[{"id":"cat.ip.spam","label":{"i18n":"a"}}],"dnsbl":[]}`) // a release from before them has none (#6106)
+	if got, err := r.call(t, "GetFeedCatalog", `{}`); err != nil || !strings.Contains(jsonString(t, got), `"categories":`+string(bundle.Categories)) {
+		t.Errorf("GetFeedCatalog does not serve the categories: %v", err)
+	}
 	if _, err := r.call(t, "GetFeedCatalog", `{"lang":"pt"}`); apiCode(err) != codeInvalidArgument {
 		t.Errorf("GetFeedCatalog with an unknown parameter: %v, want invalid_argument", err)
 	}

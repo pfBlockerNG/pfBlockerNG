@@ -36,10 +36,11 @@ var signingKey = func() ed25519.PublicKey {
 
 // Bundle is one release.
 type Bundle struct {
-	Version string                       `json:"version"` // v<YYYY-MM-DD>.<N>.<commit>
-	Catalog jsontext.Value               `json:"catalog"`
-	Scripts map[string]string            `json:"scripts"` // by file name
-	Texts   map[string]map[string]string `json:"texts"`   // by locale, then by the key the catalog names
+	Version    string                       `json:"version"` // v<YYYY-MM-DD>.<N>.<commit>
+	Catalog    jsontext.Value               `json:"catalog"`
+	Categories jsontext.Value               `json:"categories"` // what the feeds block (#6106); nil: of a release before them
+	Scripts    map[string]string            `json:"scripts"`    // by file name
+	Texts      map[string]map[string]string `json:"texts"`      // by locale, then by the key the catalog names
 
 	date   string
 	number int

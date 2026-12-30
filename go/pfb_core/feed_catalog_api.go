@@ -27,6 +27,9 @@ func feedCatalogMethods(inUse func() (*feedbundle.Bundle, string), accept func(v
 				return nil, newError(codeUnavailable, "Core has no feeds catalog: its log says why")
 			}
 			answer := map[string]any{"version": bundle.Version, "catalog": bundle.Catalog, "texts": bundle.TextsFor(p.Locale)}
+			if bundle.Categories != nil {
+				answer["categories"] = bundle.Categories
+			}
 			if waiting != "" {
 				answer["waiting"] = waiting
 			}

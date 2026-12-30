@@ -84,6 +84,11 @@ func TestOnlyTheSignedBytesAreTaken(t *testing.T) {
 	if b, err := Open(good); err != nil || b.Version != "v2026-12-23.1.aaaaaaa" || b.Scripts["library.star"] != "b" || !strings.Contains(string(b.Catalog), "G4") {
 		t.Fatalf("Open of a good bundle = %+v, %v", b, err)
 	}
+	with := content(t)
+	with["categories"] = map[string]any{"ip": []any{map[string]any{"id": "cat.ip.spam"}}}
+	if b, err := Open(sign(text(t, with))); err != nil || string(b.Categories) != `{"ip":[{"id":"cat.ip.spam"}]}` {
+		t.Errorf("Open of a bundle with categories = %+v, %v; want them as they are (#6106)", b, err)
+	}
 	line, payload, _ := strings.Cut(string(good), "\n")
 	other := signer(t) // from here on another key is the known one
 	for name, file := range map[string]string{
