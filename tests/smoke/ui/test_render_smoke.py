@@ -152,6 +152,7 @@ PAGE_TABLE: tuple[Page, ...] = (
     # redirect and its markers are ones only DNS General has; test_retired_pfb_dns_address_redirects_once_to_dns_general
     # pins the redirect itself.
     Page("dns", "/pfblockerng/pfblockerng_dns.php", ("DNS Reply Logging", "pfB-DNS Settings")),
+    Page("dns_status", "/pfblockerng/pfblockerng_dns_status.php", ("Upstream Server Check",)),
     # issues #3515, #3771: DNS General carries the pfB-DNS settings (the DNS proxy) and status beside its own
     # settings. The section titles are the page's own: the tab label alone is on every page's tab bar and proves
     # nothing. The oracle matches markers with any(), so test_dns_settings_order pins every section and both forms.
@@ -209,6 +210,19 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("group_policy_edit", "/pfblockerng/pfblockerng_group_policies.php?act=policy", ("DNSBL Groups and Rules",)),
     Page("baseline_edit", "/pfblockerng/pfblockerng_group_policies.php?act=baseline", ("Baseline does not block by",)),
     Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add field")),
+    Page(
+        "credentials_saved", "/pfblockerng/pfblockerng_credentials.php?saved=1", ("Feeds that waited for a value run",)
+    ),
+    Page(
+        "credentials_deleted",
+        "/pfblockerng/pfblockerng_credentials.php?deleted=1",
+        ("The credential set was deleted.",),
+    ),
+    Page(
+        "credentials_moved",
+        "/pfblockerng/pfblockerng_credentials.php?moved=1",
+        ("The keys were moved to credential sets.",),
+    ),
     Page("alerts", "/pfblockerng/pfblockerng_alerts.php", ("Alert Settings",)),
     # The Reports sub-tabs are the same page under ?view=; the stats views (IP Block
     # Stats + DNSBL Block Stats, issue #387) traverse the view switch + the per-stat-type
@@ -495,6 +509,14 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
 _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", {"name": ""}, "Name must not be empty."),
     ("/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed", {"name": ""}, "Name must not be empty."),
+    (
+        "/pfblockerng/pfblockerng_dns_general.php",
+        {"pfb_dns_listen_vip4": "nowhere"},
+        "select an available VIP and interface.",
+    ),
+    ("/pfblockerng/pfblockerng_credentials.php?act=edit", {"id": ""}, "Enter any new value again"),
+    ("/pfblockerng/pfblockerng_crowdsec.php", {"lapi_url": "nowhere"}, "LAPI URL must"),
+    ("/pfblockerng/pfblockerng_hooks.php", {"hook_timeout-0": "soon"}, "must be a positive number of seconds."),
 )
 
 
