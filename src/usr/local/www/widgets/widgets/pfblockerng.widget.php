@@ -599,7 +599,7 @@ function pfBlockerNG_get_header($mode='') {
 		unset($pfb_table['stats']);
 	}
 
-	$counts = array();
+	$counts = array('DNSBL' => '');	// no count without an answer of Core
 	if (isset($pfb_table['counts'])) {
 		foreach ($pfb_table['counts'] as $key => $line) {
 			if (is_numeric($line)) {
@@ -693,7 +693,7 @@ function pfBlockerNG_get_header($mode='') {
 						. "\n" . pfb_text_html('widget.total', array('count' => $counts['Match'])) . "\n{$ip_cleared}",
 				'Exempt'	=> pfb_text_html('widget.exempt.title')),
 			array(	'DNSBL'		=> pfb_text_html('widget.dnsbl.title', array(), array('count' => $stats[1]['DNSBL']))
-						. "\n" . pfb_text_html('widget.total', array('count' => $counts['DNSBL'] ?? '')) . "\n{$dnsbl_cleared}",
+						. "\n" . pfb_text_html('widget.total', array('count' => $counts['DNSBL'])) . "\n{$dnsbl_cleared}",
 				'Queries'	=> pfb_text_html('widget.queries.title') . "\n{$dnsbl_cleared}",
 				'Percent'	=> pfb_text_html('widget.percent.title'),
 				'Whitelist'	=> pfb_text_html('widget.whitelist.title')));
