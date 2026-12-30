@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `79207393c`  tests: Core's crashes and a damaged DNSBL in Standalone mode  (#6453) — not requested (owner); Leveret triaged, Codex clean on 5c96b5aee
 - `555bb2289`  www: choose the DNSBL groups of Baseline like those of a policy  (#6438) — quota refused; Leveret triaged, Codex clean
 - `0495c1637`  tests: a restart and an upgrade resolve no listed name  (#6444) — not requested (owner); Leveret triaged, Codex clean on c7eee90a2
 - `87e6aaf77`  core: keep a panic in one part from ending the process  (#6427) — not requested (owner); Leveret triaged, Codex clean on b63e11500
