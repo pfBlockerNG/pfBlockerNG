@@ -12,11 +12,8 @@ set -eu
 
 root=$(git rev-parse --show-toplevel)
 git -C "$root" config core.hooksPath .githooks
-# The interface text catalogs merge by key (.gitattributes, issue #6442). A commit older than the driver has no script
-# in its tree, and then Git's own line merge runs.
-git -C "$root" config merge.pfb-i18n.name 'interface text catalog, merged by key'
-git -C "$root" config merge.pfb-i18n.driver \
-	'if [ -f scripts/merge-i18n.py ]; then python3 scripts/merge-i18n.py %O %A %B; else git merge-file -L ours -L base -L theirs %A %O %B; fi'
+# The interface text catalogs merge by key (.gitattributes, issue #6442). .githooks/pre-commit sets the same driver.
+git -C "$root" config merge.pfb-i18n.driver 'python3 scripts/merge-i18n.py %O %A %B'
 
 printf 'core.hooksPath set to: %s\n' "$(git -C "$root" config core.hooksPath)"
 printf 'Active hooks:\n'

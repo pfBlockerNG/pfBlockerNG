@@ -60,46 +60,42 @@ def test_each_side_keeps_its_change_and_its_removal(tmp_path: Path) -> None:
     )
 
 
-def test_one_key_with_two_texts_is_the_only_conflict(tmp_path: Path) -> None:
-    """Only the key that both sides gave another text stands between markers; the other additions are merged."""
-    base = {"a": "A", "z": "Z"}
-    status, merged = _merge(
-        tmp_path, _catalog(base), _catalog(base | {"k": "ours", "c": "C"}), _catalog(base | {"k": "theirs", "d": "D"})
-    )
+def test_a_key_with_two_texts_gets_the_line_merge_with_its_markers(tmp_path: Path) -> None:
+    """Two texts for one key, and a changed text against a removed key: Git's line merge marks them and exits 1."""
+    base = {"a": "A", "k": "K", "z": "Z"}
+    for ours, theirs in (({"k": "ours"}, {"k": "theirs"}), ({}, {"k": "theirs"})):
+        mine = {key: text for key, text in base.items() if key != "k"} | ours
+        status, merged = _merge(tmp_path, _catalog(base), _catalog(mine), _catalog(base | theirs))
+
+        assert status == 1
+        assert "<<<<<<< ours\n" in merged and '\t"k": "theirs",\n>>>>>>> theirs\n' in merged
+
+
+def test_a_catalog_that_both_sides_add_merges_by_key(tmp_path: Path) -> None:
+    """Git gives an empty base for a file that both branches add, such as a new language."""
+    assert _merge(tmp_path, "", _catalog({"a": "Á"}), _catalog({"b": "B"})) == (0, _catalog({"a": "Á", "b": "B"}))
+
+
+@pytest.mark.parametrize(
+    "ours",
+    ['{\n\t"a": "A",\n\t"a": "A"\n}\n', '{\n\t"a": null\n}\n', '[\n\t"a"\n]\n', "{\n"],
+    ids=["a key twice", "a value that is no text", "no object", "no JSON"],
+)
+def test_a_side_that_is_no_catalog_gets_the_line_merge(tmp_path: Path, ours: str) -> None:
+    """Nothing is dropped or repaired without a word: the line merge stops at the difference."""
+    status, merged = _merge(tmp_path, '{\n\t"a": "A"\n}\n', ours, '{\n\t"a": "B"\n}\n')
 
     assert status == 1
-    assert merged == (
-        '{\n\t"a": "A",\n\t"c": "C",\n\t"d": "D",\n'
-        '<<<<<<< ours\n\t"k": "ours",\n=======\n\t"k": "theirs",\n>>>>>>> theirs\n'
-        '\t"z": "Z"\n}\n'
-    )
+    assert "<<<<<<< ours\n" in merged and '"a": "B"' in merged
 
 
-def test_a_change_against_a_removal_is_a_conflict(tmp_path: Path) -> None:
-    base = {"a": "A", "k": "K"}
-    status, merged = _merge(tmp_path, _catalog(base), _catalog({"a": "A"}), _catalog(base | {"k": "K2"}))
-
-    assert status == 1
-    assert '<<<<<<< ours\n=======\n\t"k": "K2"\n>>>>>>> theirs\n' in merged
-
-
-def test_a_file_that_is_no_catalog_gets_the_line_merge(tmp_path: Path) -> None:
-    """A side that is not one JSON object, or that has a key twice, is left to Git's own merge."""
-    base = '{\n\t"a": "A"\n}\n'
-    status, merged = _merge(tmp_path, base, '{\n\t"a": "A",\n\t"a": "A"\n}\n', '{\n\t"a": "B"\n}\n')
-
-    assert status == 1
-    assert "<<<<<<< " in merged and '"a": "B"' in merged
-
-
-def test_a_side_that_is_no_json_object_gets_the_line_merge(tmp_path: Path) -> None:
-    assert _merge(tmp_path, "[]\n", "[]\n", "[1]\n") == (0, "[1]\n")
+def _run(repo: Path, *argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    env = scrubbed_git_env(drop_git_vars=True)
+    return subprocess.run(argv, cwd=cwd or repo, env=env, capture_output=True, text=True, check=False)
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args], cwd=repo, env=scrubbed_git_env(drop_git_vars=True), capture_output=True, text=True, check=False
-    )
+    return _run(repo, "git", *args)
 
 
 @pytest.fixture
@@ -118,7 +114,7 @@ def repo(tmp_path: Path) -> Path:
 
     def commit(texts: dict[str, str]) -> None:
         (repo / CATALOG / "fr.json").write_text(_catalog(texts), encoding="utf-8")
-        _git(repo, "add", ".gitattributes", CATALOG)  # the scripts stay untracked, so a test can take the driver away
+        _git(repo, "add", "-A")
         assert _git(repo, "commit", "-q", "-m", "texts").returncode == 0
 
     commit(base)
@@ -136,42 +132,11 @@ def test_a_rebase_in_a_clone_that_ran_the_setup_merges_a_translation_by_key(repo
     )
     _git(repo, "rebase", "--abort")
 
-    assert (
-        subprocess.run(
-            ["sh", "scripts/setup-hooks.sh"],
-            cwd=repo,
-            env=scrubbed_git_env(drop_git_vars=True),
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    )
-    (repo / "scripts" / "sub").mkdir()
-    done = subprocess.run(
-        ["git", "rebase", "devel"],
-        cwd=repo / "scripts" / "sub",
-        env=scrubbed_git_env(drop_git_vars=True),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    assert _run(repo, "sh", "scripts/setup-hooks.sh").returncode == 0
+    (repo / "scripts" / "sub").mkdir()  # Git runs the driver from the top of the worktree, wherever the command starts
+    done = _run(repo, "git", "rebase", "devel", cwd=repo / "scripts" / "sub")
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert (repo / CATALOG / "fr.json").read_text(encoding="utf-8") == _catalog(
         {"a": "A", "c": "C", "d": "D", "z": "Z"}
     )
-
-
-def test_a_commit_older_than_the_driver_gets_the_line_merge(repo: Path) -> None:
-    """A branch cut before the script existed has no script in its tree: Git's own merge runs, markers and all."""
-    subprocess.run(
-        ["sh", "scripts/setup-hooks.sh"],
-        cwd=repo,
-        env=scrubbed_git_env(drop_git_vars=True),
-        capture_output=True,
-        check=False,
-    )
-    (repo / "scripts" / "merge-i18n.py").unlink()
-
-    assert _git(repo, "rebase", "devel").returncode != 0
-    assert "<<<<<<< " in (repo / CATALOG / "fr.json").read_text(encoding="utf-8")

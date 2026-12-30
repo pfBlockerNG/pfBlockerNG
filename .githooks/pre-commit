@@ -27,9 +27,7 @@ cd "$root" || exit 1
 
 # A clone that ran scripts/setup-hooks.sh before the merge driver of the interface text catalogs existed gets the
 # driver at its next commit (issue #6442); the setting is shared by every worktree of the clone.
-if [ -f scripts/setup-hooks.sh ] && ! git config merge.pfb-i18n.driver >/dev/null 2>&1; then
-	sh scripts/setup-hooks.sh >/dev/null
-fi
+git config merge.pfb-i18n.driver >/dev/null 2>&1 || git config merge.pfb-i18n.driver 'python3 scripts/merge-i18n.py %O %A %B'
 
 # Put Homebrew bin/sbin on PATH so node/npx (markdownlint-cli2), php, etc. resolve even
 # when this hook runs from a NON-login shell (sub-agent / worktree), where ~/.zprofile
