@@ -426,7 +426,7 @@ Names that mean nothing outside the network are never forwarded (#4357, `go/pfb_
 zones that Unbound has built in (`localhost`, `.invalid`, `.onion`, `home.arpa`, the reverse zones of private addresses and the like),
 and an A or AAAA query for a name without a dot, which costs the address of the few top-level domains that have one. A local record goes first, then a domain override. An unknown name of the system's
 domain is answered with "no such name" only when the platform document says `system.domainLocal`, which pfSense takes from the
-Resolver's **System Domain Local Zone Type**. The DS record of such a zone is still asked for, since it is the parent's to give. A
+Resolver's **System Domain Local Zone Type**. The DS record of such a zone is still asked for, since it is the parent's to give, unless pfB-DNS answers the parent zone itself. A
 DNS server inside the network that pfB-DNS forwards to is not asked for these names either; a domain override sends them there. Unbound mode leaves all of this to Unbound, but for the fallback.
 **Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and the Outpost stops Unbound through the adapter's `unbound`
 op; Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The

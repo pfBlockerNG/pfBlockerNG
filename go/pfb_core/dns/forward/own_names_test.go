@@ -148,6 +148,9 @@ func TestTheSystemsDomainIsForwardedUnlessItIsTheNetworksOwn(t *testing.T) {
 		"": {{"nobody.corp.example.", a, noErr, "", true}, {"corp.example.", a, noErr, "", true}},
 		"corp.example": {{"nobody.Corp.Example.", a, noName, "", false}, {"corp.example.", a, noErr, "", false}, {"corp.example.", dnsmessage.Type(43), noErr, "", true},
 			{"nobody.example.", a, noErr, "", true}, {"notcorp.example.", a, noErr, "", true}},
+		// the zone above this one is pfB-DNS's to answer too, so its DS record is not asked for; the domain is there all the same
+		"lan.home.arpa": {{"lan.home.arpa.", dnsmessage.Type(43), noErr, "", false}, {"home.arpa.", dnsmessage.Type(43), noErr, "", true},
+			{"nas.lan.home.arpa.", a, noName, "", false}, {"lan.home.arpa.", a, noErr, "", false}},
 	} {
 		server := newPlainServer(t, aRecord("192.0.2.10", 60))
 		r := NewWith(Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, LocalDomain: domain, Timeout: 2 * time.Second}, nil, nil, t.Logf,

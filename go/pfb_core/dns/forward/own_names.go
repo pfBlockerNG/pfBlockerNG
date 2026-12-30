@@ -45,8 +45,12 @@ const (
 // a dot (a host's short name) does not exist. nil for any other query.
 func (r *Router) ownAnswer(wire []byte) []byte {
 	name, qtype := questionName(wire), binary.BigEndian.Uint16(wire[questionEnd(wire)-4:])
+	from := name
 	if qtype == typeDS && (ownZones[name] || name == "localhost" || name == r.cfg.LocalDomain) {
-		return nil // the parent zone's: its proof that the zone is unsigned lets a client that validates take these answers (RFC 8375 4)
+		// the parent zone's: its proof that the zone is unsigned lets a client that validates take these answers (RFC 8375 4)
+		if _, from, _ = strings.Cut(name, "."); r.ownZone(from) == "" {
+			return nil
+		}
 	}
 	zone, rcode := "", 0
 	var data []byte
@@ -64,18 +68,14 @@ func (r *Router) ownAnswer(wire []byte) []byte {
 			data, _ = dnswire.EncodeName("localhost.")
 		}
 	default:
-		for z := name; zone == "" && z != ""; _, z, _ = strings.Cut(z, ".") {
-			if ownZones[z] || z == r.cfg.LocalDomain {
-				zone = z
-			}
-		}
+		zone = r.ownZone(from)
 		if zone == "" && (qtype == dnswire.TYPE_A || qtype == dnswire.TYPE_AAAA) && name != "" && !strings.Contains(name, ".") {
 			zone = "."
 		}
 		if zone == "" {
 			return nil
 		}
-		if zone != name {
+		if zone != name && name != r.cfg.LocalDomain {
 			rcode = rcodeNXDomain
 		}
 	}
@@ -89,4 +89,14 @@ func (r *Router) ownAnswer(wire []byte) []byte {
 	}
 	reply, _ := dnswire.Encode(m) // what was parsed encodes; no reply would be a SERVFAIL
 	return reply
+}
+
+// ownZone is the zone of pfB-DNS's own that holds name; "" when none does.
+func (r *Router) ownZone(name string) string {
+	for z := name; z != ""; _, z, _ = strings.Cut(z, ".") {
+		if ownZones[z] || z == r.cfg.LocalDomain {
+			return z
+		}
+	}
+	return ""
 }
