@@ -28,7 +28,7 @@ final class DnsblTldAllowDefaultsTest extends TestCase
 	}
 
 	/** ARPA is an option of the generic list, and the page shows it selected after every save with a selection. To get the defaults again, clear it too. */
-	public function testArpaAloneIsASelectionAsItWasBefore(): void
+	public function testArpaAloneIsASelection(): void
 	{
 		$this->assertSame('arpa,lan', self::stored(['tld_allow_gtld' => ['arpa']])['tld_allow_gtld'], 'no public suffix is added to a choice of ARPA');
 		$this->assertSame('arpa,0,dev', self::stored(['tld_allow_gtld' => ['dev']], '0')['tld_allow_gtld'], 'pfSense takes a domain like site.0');

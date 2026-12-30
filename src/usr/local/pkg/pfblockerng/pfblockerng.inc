@@ -16535,7 +16535,7 @@ function pfb_dnsbl_blacklist_frequency(array $blconfig): string {
  * issue #3539: the DNSBL policy fields of a settings POST in their STORED form -- the one mapping the save
  * persists with and its VIP-demand check judges. global_log/global_log_mode are already select-validated.
  * No selection in any of the four TLD lists stores $default_tlds (issue #6463); otherwise the gTLD selection follows ARPA and the local TLD.
- * ARPA counts as a selection, as it did before: a choice of ARPA alone adds no public suffix.
+ * ARPA counts as a selection: a choice of ARPA alone adds no public suffix.
  */
 function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $default_tlds): array {
 	$on_off = static fn(string $key): string => pfb_filter($post[$key] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
