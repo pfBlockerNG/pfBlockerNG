@@ -77,10 +77,14 @@ var dnsblConfig = feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: 
 
 // OneDomain reports whether l, a Rule of a DNSBL source, says no more than one domain, with or without the dot that takes in what is below it.
 func (l Line) OneDomain() bool {
-	read := feedparse.NewDNSBLParser(dnsblConfig).Line(l.Value + "\n")
-	if said, _, _ := strings.Cut(strings.ReplaceAll(l.Value, "\t", " "), " #"); len(read.Rows) > 0 && len(strings.Fields(said)) > 1 {
-		return false // the parser takes one name of a line of a hosts file
+	if strings.HasPrefix(l.Value, "!") {
+		return true
 	}
+	said, _, _ := strings.Cut(strings.ReplaceAll(l.Value, "\t", " "), " #")
+	if len(strings.Fields(said)) != 1 || strings.ContainsAny(said, "/%^@[") {
+		return false // the parser takes a name out of a hosts line or a URL, and the header of an Adblock list changes how it reads the others
+	}
+	read := feedparse.NewDNSBLParser(dnsblConfig).Line(l.Value + "\n")
 	return !read.Address && !slices.ContainsFunc(read.Rows, func(r feedparse.DNSBLRow) bool { return r.ABP })
 }
 

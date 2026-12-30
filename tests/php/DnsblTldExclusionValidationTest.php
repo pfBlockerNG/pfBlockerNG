@@ -51,6 +51,7 @@ final class DnsblTldExclusionValidationTest extends TestCase
 	#[TestWith(['.example.com.'])]
 	#[TestWith(['co.uk # a suffix'])]
 	#[TestWith(["# a comment\n\nexample.com"])]
+	#[TestWith(["0\nexample.com"])]
 	public function testAListOfHostnamesIsAccepted(string $text): void
 	{
 		$this->assertSame([], $this->validate($text));

@@ -723,7 +723,7 @@ function pfb_user_list_text(string $stored, string $name): array {
 	$off = array_filter($lines, static fn(string $line): bool => !$used($line));
 	$last = [];
 	foreach ($name === 'User_No_AAAA' ? array_diff_key($lines, $off) : [] as $n => $line) {	// of two lines for one domain, only the last one counted
-		$domain = ltrim(pfb_domain_former_entry($line), '.');	// one with a dot behind it was an entry of its own
+		$domain = trim(pfb_domain_former_entry($line), '.');
 		if ($domain !== '' && isset($last[$domain])) {
 			$off[$last[$domain]] = $lines[$last[$domain]];
 		}
@@ -743,7 +743,7 @@ function pfb_exempt_former_line(string $line, string $gtype): bool {
 		&& ($gtype === 'ipv4' ? is_subnetv4($entry) : is_subnetv6($entry));
 }
 
-/** The entry of a line of the former DNSBL Whitelist or TLD Blacklist: without its comment, in lower case and as punycode; '' for none. */
+/** The entry of a line of the former DNSBL Whitelist, TLD Blacklist or No AAAA List: without its comment, in lower case and as punycode; '' for none. */
 function pfb_domain_former_entry(string $line): string {
 	return trim(pfb_text_area_decode(base64_encode($line), TRUE, FALSE, TRUE)[0] ?? '');
 }
@@ -753,7 +753,7 @@ function pfb_domain_former_name(string $name): bool {
 	return $name !== '' && !empty(pfb_filter("x.{$name}", PFB_FILTER_DOMAIN, 'pfb_domain_former_name')) && preg_match('/(^|\.)(\d+|0x[0-9a-f]*)$/D', $name) === 0;
 }
 
-/** Whether the DNSBL Whitelist used $line, a domain or, with a dot before it, also a TLD, or says nothing. */
+/** Whether the DNSBL Whitelist or the No AAAA List used $line, a domain or, with a dot before it, also a TLD, or says nothing. */
 function pfb_whitelist_former_line(string $line): bool {
 	$entry = pfb_domain_former_entry($line);
 	$name = trim($entry, '.');
@@ -1054,7 +1054,7 @@ function pfb_shared_entry_native(mixed $stored, string $gtype): array {
  * @param array<string, bool> $noaaaa by ID, whether the feed can have the action No AAAA
  * @return list<array{field: string, message: string}>
  */
-function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, array $names, array $noaaaa = []): array {
+function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, array $names, array $noaaaa): array {
 	$kind = is_array($entry) && in_array($entry['kind'] ?? NULL, $gtype === 'dnsbl' ? ['feed', 'category'] : ['feed', 'country', 'asn'], TRUE) ? $entry['kind'] : '';
 	$ref = static fn(mixed $v): ?string => match (TRUE) {
 		!is_string($v) || $kind !== '' && preg_match(PFB_ENTRY_REFS[$kind], $v) !== 1 => 'not what an entry of this kind refers to',

@@ -483,7 +483,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsblSource, sets []GeoSet) ([]dnsblipLis
 		var files []ipset.Feed
 		read := map[string]bool{}
 		for _, f := range feeds {
-			if !dnsbl.ValidName(f.Name) || !feedset.ValidStem(f.stem) || read[f.stem] { // what DNSBL leaves out, DNSBLIP does too
+			if f.Mode == dnsbl.NoAAAA || !dnsbl.ValidName(f.Name) || !feedset.ValidStem(f.stem) || read[f.stem] { // what DNSBL leaves out, DNSBLIP does too
 				continue
 			}
 			read[f.stem] = true

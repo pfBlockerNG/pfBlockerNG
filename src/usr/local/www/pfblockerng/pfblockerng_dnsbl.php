@@ -2198,7 +2198,7 @@ if ($_POST) {
 
 		// issue #1723: the ingestion prologue already normalized CRLF/CR to LF
 		foreach (explode("\n", $_POST['tld_wildcard_exclusion']) as $line) {
-			if ($line === '' || str_starts_with($line, '#')) {
+			if (empty($line) || str_starts_with($line, '#')) {
 				continue;
 			}
 			$host = trim(array_map('trim', preg_split('/(?=#)/', $line))[0], '.');

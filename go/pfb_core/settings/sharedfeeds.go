@@ -276,7 +276,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 				if l.Kind == customsource.Address && strict[f["id"]] && !exemptSize(l.Value, kind) {
 					why = typedExemptSize.With(l.Number, lowest, highest, l.Value)
 				}
-				if l.Kind == customsource.Rule && !l.OneDomain() && content == "dnsbl" && strict[f["id"]] {
+				if content == "dnsbl" && strict[f["id"]] && l.Kind == customsource.Rule && !l.OneDomain() {
 					why = noAaaaLine.With(l.Number, l.Value)
 				}
 				if why == nil {

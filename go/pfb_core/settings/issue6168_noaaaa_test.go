@@ -23,9 +23,12 @@ func TestOnlyACustomSourceOfDomainsOrTLDsCanBeNoAAAA(t *testing.T) {
 			[]string{line, line, line}},
 		"two names on a line": {source(`, "text": ".a.example .b.example\n0.0.0.0 c.example\nd.example#of e.example\n! two words\nv4.example # my player"`), `"ref": "` + typed + `"`,
 			[]string{line, line, line}},
-		"regular expressions": {source(`, "content": "regex", "text": "^ads"`), `"ref": "` + typed + `"`, []string{action}},
-		"a download":          {feedJSON(typed, "Mine", aURL), `"ref": "` + typed + `"`, []string{action}},
-		"a category":          {source(`, "text": "v4.example"`), `"kind": "category", "ref": "ut1/games"`, []string{action}},
+		"what the parser takes a domain from, or nothing": {source(`, "text": "https://a.example/\nfoo%20b.example\n0.0.0.0 localhost c.example\n@d.example\nlocalhost.localdomain"`),
+			`"ref": "` + typed + `"`, []string{line, line, line, line}},
+		"the header of an Adblock list": {source(`, "text": "[Adblock Plus 2.0]\nv4.example^\nv4.example"`), `"ref": "` + typed + `"`, []string{line, line}},
+		"regular expressions":           {source(`, "content": "regex", "text": "^ads"`), `"ref": "` + typed + `"`, []string{action}},
+		"a download":                    {feedJSON(typed, "Mine", aURL), `"ref": "` + typed + `"`, []string{action}},
+		"a category":                    {source(`, "text": "v4.example"`), `"kind": "category", "ref": "ut1/games"`, []string{action}},
 	} {
 		value := fmt.Sprintf(`{"feeds": [%s], "groups": [{"name": "G", "action": "unbound", "entries": [{%s, "action": "noaaaa"}]}]}`, c.feed, c.entry)
 		if got := saveShared(t, sharedStore(t), "feeds/dnsbl", value); !reflect.DeepEqual(got, c.want) {

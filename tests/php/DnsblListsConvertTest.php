@@ -319,7 +319,7 @@ final class DnsblListsConvertTest extends TestCase
 	{
 		config_set_path(self::DNSBL, self::dnsbl([self::V4 => ".A.example\nb.example # b\na.example\n.b.example\n.c.example\n.c.example # c\n.d.example.\nd.example\n"]));
 		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertSame("# .A.example\n# b.example # b\na.example\n.b.example\n# .c.example\n.c.example # c\n.d.example.\nd.example\n", self::stored()[self::V4][1], 'with and without a dot behind it, both lines counted, and the wider one won');
+		$this->assertSame("# .A.example\n# b.example # b\na.example\n.b.example\n# .c.example\n.c.example # c\n# .d.example.\nd.example\n", self::stored()[self::V4][1], '4.0 read a domain with and without a dot behind it as one');
 	}
 
 	/** A backup of before the upgrade, restored: the same names and the same IDs. */

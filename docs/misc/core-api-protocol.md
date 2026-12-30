@@ -3064,7 +3064,7 @@ The manifest's rows, one per line:
   lock, [SetTemporaryUnlocks](#settemporaryunlocks)) and
   `{"kind": "tld_exclusion", "domain"}`, one per entry, the exclusions only while `dns.tldWildcard` is on (the kinds `whitelist` and
   `tld_blacklist` are gone with their settings, issue #6162);
-- `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit",
+- `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit" | "noaaaa",
   "top1m", "content", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
   feeds in, and the last four describe the feed's body. `content` is there only for a Custom Source of another content than
   domains (issue #6162): `tlds`, whose rows are suffixes, or `regex`, whose rows are `<number> <line>`: the
