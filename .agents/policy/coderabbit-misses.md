@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `85b1c6514`  dns: "no data" for a local name has an SOA record  (#6567) — not requested (owner); Leveret triaged, Codex clean on c1d17d138
 - `9570012fe`  core: log an unreadable platform document once per reason  (#6563) — not requested (owner); Leveret triaged, Codex clean on a32ff54a7
 - `201b6f505`  pfb-dns: a server has the local records before it serves  (#6564) — not requested (owner); Leveret triaged, Codex clean on 3c60b575e
 - `e70c58d30`  www: add a feed of the catalog to a group that the user chooses  (#6524) — not requested (owner); Leveret triaged, Codex clean on b0b708fe1
