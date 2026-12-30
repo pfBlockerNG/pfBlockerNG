@@ -35,6 +35,7 @@ $rowid = 0;
 if (isset($_GET)) {
 	if (isset($_GET['savemsg']) && !empty($_GET['savemsg'])) {
 		$savemsg = htmlspecialchars($_GET['savemsg']);
+		$savemsg_class = isset($_GET['refused']) ? 'danger' : 'success';	// issue #6408: a delete that was refused is no success
 	}
 	if (isset($_GET['rowid']) && !empty($_GET['rowid'])) {
 		$temp_value = pfb_filter($_GET['rowid'], PFB_FILTER_NUM, 'Category');
@@ -154,6 +155,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 
 	switch ($action) {
 		case 'del':
+			$pfb_deleted = FALSE;
 			$name = pfb_filter($rowdata[$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');
 			if (empty($name) || !isset($rowdata[$rowid])) {
 				$savemsg = pfb_text('groups.delete.not_found', array('type' => $type_name, 'name' => $name));
@@ -183,12 +185,13 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 						pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 					}
 					$savemsg = pfb_text('groups.delete.done', array('type' => $type_name, 'name' => $name));
+					$pfb_deleted = TRUE;
 				}
 			}
 			if ($pfb_groups_changed) {
 				pfb_core_settings_changed(NULL, TRUE);
 			}
-			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg) . ($pfb_deleted ? '' : '&refused=1'));
 			exit;
 
 		case 'update':
@@ -389,7 +392,7 @@ if ($gtype === 'dnsbl') {
 pfb_print_pending_changes_box();
 
 if (isset($savemsg)) {
-	print_info_box($savemsg, 'success');
+	print_info_box($savemsg, $savemsg_class ?? 'success');
 }
 
 ?>
@@ -677,15 +680,27 @@ events.push(function() {
 				}
 			);
 
+			// issue #6464: the server can have saved before its answer was lost, so the page does not say that it failed
+			var unknown = function () {
+				$('#savemsg_json').show().addClass('alert-danger').text(<?=pfb_js_string(pfb_text('groups.save.unknown'))?>);
+				document.getElementById('topmenu').scrollIntoView(true);
+			};
+			ajaxRequest.fail(unknown);
+
 			// Deal with the results of the above ajax call
 			ajaxRequest.done(function (response, textStatus, jqXHR) {
 				if (response == '') {
 					$('form').submit();
 				} else {
+					var json;
+					try {
+						json = jQuery.parseJSON(response);
+					} catch (e) {	// the login page of a session that ended, or a PHP error
+						unknown();
+						return;
+					}
 					$('#savemsg_json').show();
 					$('#savemsg_json').addClass("alert-danger")
-					var json = new Object;
-					json = jQuery.parseJSON(response)
 					output = <?=pfb_js_string(pfb_text_html('groups.save.failed') . '<br />')?>;
 					$.each(json, function(key, value) {
 						output += value + "<br />"  

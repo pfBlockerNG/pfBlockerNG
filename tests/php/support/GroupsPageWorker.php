@@ -39,6 +39,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'events'        => $timeline instanceof ArrayObject ? $timeline->getArrayCopy() : $timeline,
 		'writes'        => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
+		'deleted'       => $GLOBALS['pfb_deleted'] ?? NULL,
 		'output'        => ob_get_level() > 0 ? (string) ob_get_contents() : '',
 		'returned'      => $returned,
 		'pendingMarked' => is_file($pfb['pending_marker'] ?? ''),

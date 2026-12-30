@@ -104,7 +104,10 @@ if ($_POST) {
 			elseif (is_array($_POST[$s_option])) {
 				$_POST[$s_option] = $s_default;
 			}
-			elseif ($s_choices !== NULL && !array_key_exists($_POST[$s_option], $s_choices)) {
+			elseif ($s_choices === NULL) {
+				$_POST[$s_option] = pfb_sanitize_text($_POST[$s_option]);	// issue #6449: a pasted name can end in a space
+			}
+			elseif (!array_key_exists($_POST[$s_option], $s_choices)) {
 				$_POST[$s_option] = $s_default;
 			}
 		}
@@ -176,25 +179,25 @@ if ($_POST) {
 
 		if (!$input_errors) {
 
-			$pfb['geoipconfig']['countries4']		= implode(',', (array)$_POST['countries4'])		?: '';
-			$pfb['geoipconfig']['countries6']		= implode(',', (array)$_POST['countries6'])		?: '';
+			$pfb['geoipconfig']['countries4']		= implode(',', (array)($_POST['countries4'] ?? []))		?: '';
+			$pfb['geoipconfig']['countries6']		= implode(',', (array)($_POST['countries6'] ?? []))		?: '';
 			$pfb['geoipconfig']['action']			= $_POST['action']					?: '';
 			$pfb['geoipconfig']['aliaslog']			= $_POST['aliaslog']					?: '';
 
-			$pfb['geoipconfig']['autoaddrnot_in']		= pfb_filter($_POST['autoaddrnot_in'], PFB_FILTER_ON_OFF, 'Geoip');
-			$pfb['geoipconfig']['autoports_in']		= pfb_filter($_POST['autoports_in'], PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autoaddrnot_in']		= pfb_filter($_POST['autoaddrnot_in'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autoports_in']		= pfb_filter($_POST['autoports_in'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
 			$pfb['geoipconfig']['aliasports_in']		= $_POST['aliasports_in']				?: '';
-			$pfb['geoipconfig']['autoaddr_in']		= pfb_filter($_POST['autoaddr_in'], PFB_FILTER_ON_OFF, 'Geoip');
-			$pfb['geoipconfig']['autonot_in']		= pfb_filter($_POST['autonot_in'], PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autoaddr_in']		= pfb_filter($_POST['autoaddr_in'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autonot_in']		= pfb_filter($_POST['autonot_in'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
 			$pfb['geoipconfig']['aliasaddr_in']		= $_POST['aliasaddr_in']				?: '';
 			$pfb['geoipconfig']['autoproto_in']		= $_POST['autoproto_in']				?: 'any';
 			$pfb['geoipconfig']['agateway_in']		= $_POST['agateway_in']					?: '';
 
-			$pfb['geoipconfig']['autoaddrnot_out']		= pfb_filter($_POST['autoaddrnot_out'], PFB_FILTER_ON_OFF, 'Geoip');
-			$pfb['geoipconfig']['autoports_out']		= pfb_filter($_POST['autoports_out'], PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autoaddrnot_out']		= pfb_filter($_POST['autoaddrnot_out'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autoports_out']		= pfb_filter($_POST['autoports_out'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
 			$pfb['geoipconfig']['aliasports_out']		= $_POST['aliasports_out']				?: '';
-			$pfb['geoipconfig']['autoaddr_out']		= pfb_filter($_POST['autoaddr_out'], PFB_FILTER_ON_OFF, 'Geoip');
-			$pfb['geoipconfig']['autonot_out']		= pfb_filter($_POST['autonot_out'], PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autoaddr_out']		= pfb_filter($_POST['autoaddr_out'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
+			$pfb['geoipconfig']['autonot_out']		= pfb_filter($_POST['autonot_out'] ?? '', PFB_FILTER_ON_OFF, 'Geoip');
 			$pfb['geoipconfig']['aliasaddr_out']		= $_POST['aliasaddr_out']				?: '';
 			$pfb['geoipconfig']['autoproto_out']		= $_POST['autoproto_out']				?: 'any';
 			$pfb['geoipconfig']['agateway_out']		= $_POST['agateway_out']				?: '';
@@ -209,7 +212,8 @@ if ($_POST) {
 			$input_errors[] = pfb_text('geoip.error.not_written');
 		}
 		if ($input_errors) {
-			$pconfig = $_POST;	// Restore failed user-entered data
+			// Restore failed user-entered data. A browser sends nothing for a box that is not ticked or a list with nothing selected.
+			$pconfig = $_POST + array_map(static fn($stored) => is_array($stored) ? [] : '', $pconfig);
 		}
 	}
 }

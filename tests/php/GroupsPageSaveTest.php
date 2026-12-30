@@ -5,6 +5,8 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
@@ -111,6 +113,7 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertSame(['Alpha'], self::names($result['disk']));
 		$this->assertSame(self::group($result['before'], 'Alpha'), self::group($result['disk'], 'Alpha'));
 		$this->assertSame('Removed [ Type: DNSBL Groups, Name: Bravo ]', $result['savemsg']);
+		$this->assertTrue($result['deleted'], 'the page shows a delete that worked as a success');
 		$this->assertSame([], $result['ledger'], "the removed group's ledger entry is closed");
 		$this->assertSame(['write'], self::eventNames($result));
 		$this->assertTrue($result['pendingMarked'], 'the removal applies at the next Update');
@@ -124,10 +127,41 @@ final class GroupsPageSaveTest extends TestCase
 
 		$this->assertStringContainsString('The group was not deleted', (string) $result['savemsg']);
 		$this->assertStringContainsString('could not be written', (string) $result['savemsg']);
+		$this->assertFalse($result['deleted'], 'issue #6408: the page shows a refusal as one');
 		$this->assertSame(['DNSBL_Bravo/download'], $result['ledger'], 'the group stays, so its ledger entry stays open');
 		$this->assertSame($result['before'], $result['disk']);
 		$this->assertNull($result['settingsFailed'], 'config.xml did not change: Core is not told');
 		$this->assertFalse($result['pendingMarked']);
+	}
+
+	/** Issue #6408: a delete of a row that is not there is a refusal too. */
+	public function testADeleteOfARowThatIsGoneIsRefused(): void
+	{
+		$result = $this->worker('plain', ['post' => ['act' => 'del', 'type' => 'dnsbl', 'rowid' => '7', 'aliasname' => 'Bravo']]);
+
+		$this->assertStringContainsString('not found', (string) $result['savemsg']);
+		$this->assertFalse($result['deleted']);
+		$this->assertSame([], $result['writes']);
+	}
+
+	/** Issue #6408: the page that a delete comes back to shows a refusal in a red box, and a delete that worked in a green one. */
+	public function testThePageShowsARefusedDeleteAsAnError(): void
+	{
+		$page = 'src/usr/local/www/pfblockerng/pfblockerng_category.php';
+		$this->assertStringContainsString("urlencode(\$savemsg) . (\$pfb_deleted ? '' : '&refused=1'));", pfb_test_page_source($page));
+		$saved = $_GET;
+		try {
+			foreach ([[['refused' => '1'], 'danger'], [[], 'success']] as [$get, $class]) {
+				$_GET = $get + ['savemsg' => 'The message', 'type' => 'dnsbl'];
+				$GLOBALS['pfb_test_info_boxes'] = [];
+				$scope = pfb_test_page_eval(pfb_test_page_region($page, 'if (isset($_GET)) {', 'if (isset($_POST)) {'), ['rowid' => 0, 'gtype' => '']);
+				pfb_test_page_eval(pfb_test_page_region($page, 'if (isset($savemsg)) {', '?>'), $scope);
+				$this->assertSame([['The message', $class]], $GLOBALS['pfb_test_info_boxes']);
+			}
+		} finally {
+			$_GET = $saved;
+			unset($GLOBALS['pfb_test_info_boxes']);
+		}
 	}
 
 	/** @return array<string, array{array<string, string|list<string>>}> what the list page's delete posts, apart from the action */
@@ -149,6 +183,7 @@ final class GroupsPageSaveTest extends TestCase
 		$result = $this->worker('plain', ['post' => ['act' => 'del', 'type' => 'dnsbl'] + $post, 'ledger' => TRUE]);
 
 		$this->assertSame('The group was not deleted: it was changed by another save. Reload the page and try again.', $result['savemsg']);
+		$this->assertFalse($result['deleted'], 'issue #6408: the page shows a refusal as one');
 		$this->assertSame([], $result['writes']);
 		$this->assertSame(['Alpha', 'Bravo'], self::names($result['disk']), 'both groups are still there');
 		$this->assertSame(['DNSBL_Bravo/download'], $result['ledger']);

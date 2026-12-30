@@ -99,7 +99,8 @@ $input_errors = array();
 if ($_POST) {
 	if (isset($_POST['save'])) {
 
-		if (!empty($_POST['et_header']) && preg_match("/\W/", $_POST['et_header'])) {
+		$_POST['et_header'] = pfb_sanitize_text(is_string($_POST['et_header'] ?? NULL) ? $_POST['et_header'] : '');	// issue #6449: a pasted name can end in a space
+		if (preg_match("/\W/", $_POST['et_header'])) {
 			$input_errors[] = pfb_text('reputation.et.header.error');
 		}
 
@@ -153,11 +154,11 @@ if ($_POST) {
 
 		if (!$input_errors) {
 
-			$pfb['repconfig']['enable_rep']		= pfb_filter($_POST['enable_rep'], PFB_FILTER_ON_OFF, 'Rep');
+			$pfb['repconfig']['enable_rep']		= pfb_filter($_POST['enable_rep'] ?? '', PFB_FILTER_ON_OFF, 'Rep');
 			$pfb['repconfig']['p24_max_var']	= $_POST['p24_max_var']				?: '';
-			$pfb['repconfig']['enable_pdup']	= pfb_filter($_POST['enable_pdup'], PFB_FILTER_ON_OFF, 'Rep');
+			$pfb['repconfig']['enable_pdup']	= pfb_filter($_POST['enable_pdup'] ?? '', PFB_FILTER_ON_OFF, 'Rep');
 			$pfb['repconfig']['p24_pmax_var']	= $_POST['p24_pmax_var']			?: '';
-			$pfb['repconfig']['enable_dedup']	= pfb_filter($_POST['enable_dedup'], PFB_FILTER_ON_OFF, 'Rep');
+			$pfb['repconfig']['enable_dedup']	= pfb_filter($_POST['enable_dedup'] ?? '', PFB_FILTER_ON_OFF, 'Rep');
 			$pfb['repconfig']['p24_dmax_var']	= $_POST['p24_dmax_var']			?: '';
 			$pfb['repconfig']['ccwhite']		= $_POST['ccwhite']				?: '';
 			$pfb['repconfig']['ccblack']		= $_POST['ccblack']				?: '';
@@ -179,7 +180,8 @@ if ($_POST) {
 			$input_errors[] = pfb_text('reputation.error.not_written');
 		}
 		if ($input_errors) {
-			$pconfig = $_POST;	// Restore failed user-entered data
+			// Restore failed user-entered data. A browser sends nothing for a box that is not ticked or a list with nothing selected.
+			$pconfig = $_POST + array_map(static fn($stored) => is_array($stored) ? [] : '', $pconfig);
 		}
 	}
 }
