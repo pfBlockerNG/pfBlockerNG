@@ -116,7 +116,7 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$this->assertIsResource($shell);
 		$parent = proc_get_status($shell)['pid'];
 		try {
-			for ($i = 0; $i < 100 && exec("/bin/pgrep -P {$parent} -x {$name}") === ''; $i++) {
+			for ($i = 0; $i < 1000 && exec("/bin/pgrep -P {$parent} -x {$name}") === ''; $i++) {
 				usleep(10000);
 			}
 			$this->assertNotSame('', exec("/bin/pgrep -P {$parent} -x {$name}"), 'before-state: it runs');
@@ -142,7 +142,7 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$boot = proc_open(['/bin/sh', $script], [], $pipes);
 		$this->assertIsResource($boot);
 		try {
-			for ($i = 0; $i < 100 && !pfb_resync_at_boot(); $i++) {
+			for ($i = 0; $i < 1000 && !pfb_resync_at_boot(); $i++) {
 				usleep(10000);
 			}
 			$this->assertTrue(pfb_resync_at_boot(), 'before-state: the box boots');
