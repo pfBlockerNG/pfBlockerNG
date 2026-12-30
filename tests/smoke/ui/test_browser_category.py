@@ -635,7 +635,7 @@ def test_reorder_save_with_field_edit_only_and_zero_reorder_still_persists_field
         assert before_action == "Deny_Inbound", f"seed action must start Deny_Inbound, got {before_action!r}"
 
         # Field edit only -- no checkbox, no anchor-click, no drag.
-        page.locator("select[id='action-0']").select_option("Permit_Both")
+        page.locator("select[id='action-0']").select_option("Permit_Outbound")
 
         _save_via_ui(page)
 
@@ -645,7 +645,7 @@ def test_reorder_save_with_field_edit_only_and_zero_reorder_still_persists_field
             f"expected {names!r}, got {persisted_order!r}"
         )
         persisted_action = helpers.config_get(vm, f"{node}/0/action")
-        assert persisted_action == "Permit_Both", (
+        assert persisted_action == "Permit_Outbound", (
             f"field-edit-only Save did not persist the action edit, got {persisted_action!r}"
         )
     finally:

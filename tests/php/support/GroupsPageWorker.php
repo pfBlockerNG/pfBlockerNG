@@ -9,7 +9,7 @@ declare(strict_types=1);
  *
  * argv: scenario, result file, case (JSON, optional): `type` the group type (`dnsbl` | `ipv4` | `geoip`), `post`/`get` the request, `emptyFirstRow`
  * the stored list starts with an empty `<config></config>`, `bravoName` the stored name of the second group when it is not Bravo, `bravo` more of its
- * cells, `ledger` TRUE (an open download entry for DNSBL_Bravo) or a list of group names with one in the sync-status ledger, `core.socket` the Core API
+ * cells, `africa` more of the settings of the continent Africa, `ledger` TRUE (an open download entry for DNSBL_Bravo) or a list of group names with one in the sync-status ledger, `core.socket` the Core API
  * socket the notice talks to (default: none listens), `timeline` a file every read/write event is appended to as {"event": ...} (a Core stand-in given
  * the same file as its record puts the notice on the same line of events), `config` values the request's config.xml holds besides, by path.
  *
@@ -125,7 +125,7 @@ if ($type === 'geoip') {
 	// GeoIP groups are the continents' own sections: Top Spammers is row 0, Africa row 1, Europe row 4
 	$continents = ['topspammers', 'africa', 'europe'];
 	foreach ($continents as $continent) {
-		config_set_path("installedpackages/pfblockerng{$continent}/config", [['action' => 'Disabled', 'cron' => 'Never', 'aliaslog' => 'enabled']]);
+		config_set_path("installedpackages/pfblockerng{$continent}/config", [($continent === 'africa' ? $case['africa'] ?? [] : []) + ['action' => 'Disabled', 'cron' => 'Never', 'aliaslog' => 'enabled']]);
 	}
 	$before = $GLOBALS['config'];
 } else {

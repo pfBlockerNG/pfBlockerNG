@@ -3686,6 +3686,29 @@ function pfb_group_action_valid(mixed $action, string $gtype): bool {
 }
 
 /**
+ * Issue #6448: why Permit Inbound or Permit Both is refused for an IP group or a continent with these stored settings, or [] when it is not.
+ * Such a rule on WAN without a protocol, or with neither a port nor a destination, would let the listed addresses reach everything.
+ *
+ * @param array<string, mixed> $group
+ * @return list<string>
+ */
+function pfb_permit_inbound_errors(string $action, array $group): array {
+	if (!in_array($action, ['Permit_Inbound', 'Permit_Both'], TRUE)) {
+		return [];
+	}
+	$open = [];
+	if (in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE)) {
+		$open[] = pfb_text('group.error.permit_protocol');
+	}
+	// The rule takes an alias only while its box is on
+	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
+	if (!$used('ports') && !$used('addr')) {
+		$open[] = pfb_text('group.error.permit_target');
+	}
+	return $open === [] ? [] : [...$open, pfb_text('rules.permit_wan.error.impact')];
+}
+
+/**
  * issue #3955: the row index an `ids` entry of the Groups list names. The list posts `rN` and nothing else: any other value (`1`,
  * `r1r`, `rr1`, `r`, `r-1`, `r1 `, an array) is NULL, so the reorder and the identity check below read rows the same way.
  */
