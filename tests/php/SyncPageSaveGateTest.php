@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -17,6 +18,9 @@ use PHPUnit\Framework\TestCase;
  * check is the real isAllowedPage() call, steered by its double. The redirect's exit is
  * the only line rewritten, so a successful save ends the evaluation instead of the run.
  * The live scoped-operator leg is tests/smoke/ui/test_sync.py.
+ *
+ * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target
+ * unless the mode is manual (#6345).
  */
 final class SyncPageSaveGateTest extends TestCase
 {
@@ -112,18 +116,20 @@ final class SyncPageSaveGateTest extends TestCase
 		$_POST = $post;
 		return pfb_test_page_eval($region, [
 			'pfb' => ['sconfig' => PfbConfig::readSection(self::SECTION), 'dbdir' => $this->dbdir],
+			'pconfig' => ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy'],	// as stored
 			'pfb_test_redirected' => FALSE,
 		]);
 	}
 
 	/**
-	 * Render target 0's password field with the variables the page's top half left behind.
+	 * Render one field of target 0 with the variables the page's top half left behind.
 	 *
 	 * @param array<string, mixed> $scope
+	 * @param array<string, string> $row
 	 */
-	private function renderedPassword(array $scope): mixed
+	private function renderedInput(string $field, array $scope, array $row = self::STORED_ROW): mixed
 	{
-		$statement = pfb_test_page_statement(self::PAGE, "/\\\$group->add\\(new Form_Input\\(\\s*'varsyncpassword-'/");
+		$statement = pfb_test_page_statement(self::PAGE, "/\\\$group->add\\(new Form_Input\\(\\s*'{$field}-'/");
 		$group = new class {
 			public ?Form_Input $added = NULL;
 
@@ -133,8 +139,8 @@ final class SyncPageSaveGateTest extends TestCase
 				return $input;
 			}
 		};
-		pfb_test_page_eval($statement, $scope + ['group' => $group, 'row' => self::STORED_ROW, 'r_id' => 0, 'numrows' => 0, 'rowcounter' => 0]);
-		$this->assertNotNull($group->added, 'the password statement adds its input to the row group');
+		pfb_test_page_eval($statement, $scope + ['group' => $group, 'row' => $row, 'r_id' => 0, 'numrows' => 0, 'rowcounter' => 0]);
+		$this->assertNotNull($group->added, 'the statement adds its input to the row group');
 		return $group->added->value;
 	}
 
@@ -214,7 +220,7 @@ final class SyncPageSaveGateTest extends TestCase
 	{
 		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => FALSE];
 
-		$this->assertSame('', $this->renderedPassword($this->runSaveRegion([])));
+		$this->assertSame('', $this->renderedInput('varsyncpassword', $this->runSaveRegion([])));
 	}
 
 	/**
@@ -282,5 +288,92 @@ final class SyncPageSaveGateTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a refused Save must not write config.xml');
 		$this->assertSame($before, config_get_path(self::SECTION), 'the target row must keep the administrator\'s host');
 		$this->assertSame('peer-digest', pfb_sync_receive_state_read($this->dbdir)['accepted_digest']);
+	}
+
+	/** Issue #6344: pfSense's Add button blanks the value of every input it copies, so the ticked box of an added target is posted empty. An unticked box is not posted. */
+	public function testAnAddedTargetIsStoredEnabledWhenItsBoxWasTicked(): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+		$added = ['varsyncprotocol' => 'https', 'varsyncipaddress' => 'added.example', 'varsyncport' => '443', 'varsyncusername' => 'syncer', 'varsyncpassword' => 'typed', 'varsyncstoredrow' => ''];
+		$post = self::REPOINT_POST;
+		foreach ([1 => ['varsyncdestinenable' => ''] + $added, 2 => $added] as $index => $row) {
+			foreach ($row as $field => $value) {
+				$post["{$field}-{$index}"] = $value;
+			}
+		}
+
+		$scope = $this->runSaveRegion($post);
+
+		$this->assertSame([], $scope['input_errors']);
+		$this->assertSame(['on', 'on', ''], array_column(config_get_path(self::SECTION . '/row'), 'varsyncdestinenable'));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function modesWithoutTargets(): array
+	{
+		return ['sync off' => ['disabled'], 'the system backup server' => ['auto']];
+	}
+
+	/** Issue #6345: without a target, the page shows one empty row and the browser posts it. Only the manual mode uses the rows. */
+	#[DataProvider('modesWithoutTargets')]
+	public function testTheOtherSettingsAreSavedWithoutATarget(string $mode): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+		config_set_path(self::SECTION . '/row', []);
+
+		$scope = $this->runSaveRegion(['varsynconchanges' => $mode, 'varsynctimeout' => '300', 'varsyncipaddress-0' => '', 'varsyncpassword-0' => ''] + self::REPOINT_POST);
+
+		$this->assertSame([], $scope['input_errors']);
+		$this->assertTrue($scope['pfb_test_redirected'], 'the Save completes with the redirect');
+		$this->assertSame([$mode, '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), (string) config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
+		$this->assertSame('', config_get_path(self::SECTION . '/row/0/varsyncipaddress'), 'the row the page shows next has a host to print');
+	}
+
+	/** A blank host is stored blank: after Delete, the row number is that of another stored target, whose host must not come back. */
+	#[DataProvider('modesWithoutTargets')]
+	public function testABlankHostDoesNotKeepTheOneStoredAtItsRowNumber(string $mode): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+
+		$scope = $this->runSaveRegion(['varsynconchanges' => $mode, 'varsyncipaddress-0' => '', 'varsyncpassword-0' => ''] + self::REPOINT_POST);
+
+		$this->assertSame([], $scope['input_errors']);
+		$this->assertSame(['', ''], [config_get_path(self::SECTION . '/row/0/varsyncipaddress'), config_get_path(self::SECTION . '/row/0/varsyncpassword')]);
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function refusedHosts(): array
+	{
+		return [
+			'no host in the manual mode'                 => ['manual', ''],
+			'an invalid host with sync off'              => ['disabled', 'peer a'],
+			'an invalid host, the system backup server' => ['auto', 'peer&name'],
+			'only an invisible character with sync off'  => ['disabled', "\u{200B}"],
+		];
+	}
+
+	/** The form comes back as it was posted, so the next Save is refused too, and with the same mode. */
+	#[DataProvider('refusedHosts')]
+	public function testARefusedHostIsShownWithTheRestOfTheFormAsPosted(string $mode, string $host): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+
+		$scope = $this->runSaveRegion(['varsynconchanges' => $mode, 'varsynctimeout' => '300', 'varsyncipaddress-0' => $host] + self::REPOINT_POST);
+
+		$this->assertSame(['The Target IP Address is invalid.'], $scope['input_errors']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is written');
+		$this->assertSame($host, $this->renderedInput('varsyncipaddress', $scope, $scope['pfb']['sconfig']['row'][0]));
+		$this->assertEquals(['varsynconchanges' => $mode, 'varsynctimeout' => '300', 'syncscope' => 'all'], $scope['pconfig']);
+	}
+
+	/** There is no option to show for an invalid scope: the stored one stays chosen. */
+	public function testAnInvalidScopeLeavesTheStoredOneChosen(): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+
+		$scope = $this->runSaveRegion(['syncscope' => 'bogus'] + self::REPOINT_POST);
+
+		$this->assertSame(['The Sync scope is invalid.'], $scope['input_errors']);
+		$this->assertSame('policy', $scope['pconfig']['syncscope']);
 	}
 }
