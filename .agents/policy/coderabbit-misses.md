@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `5fd774bda`  core: ship three license notices  (#6387) — clean on 333418840, before the Python part; Leveret triaged on 7a72149db
 - `284ff9979`  sync: keep target passwords off the Sync page, and each with its own target  (#6348) — not asked, limit in use; Leveret and Codex triaged
 - `9ffebef8d`  www (4.0): keep a category provider's password, and store its login as typed  (#6346) — quota refused; Leveret and Codex triaged
 - `2f2bca6dd`  www: store a category provider's login as typed, and refuse a bad one  (#6342) — quota refused; Leveret and Codex triaged
