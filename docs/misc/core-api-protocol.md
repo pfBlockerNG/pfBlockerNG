@@ -1256,11 +1256,12 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
 - **Writes.** Only a changed field is stored, in its registered key; `""` clears a secret (no page can). An unchanged write, its
   secrets in clear, writes nothing. A secret takes part in the revision, which is keyed.
 - **The pass limit.** `passTimeoutSeconds` bounds one run of an Extras verb (`dc`, `dcc`, `bu`, `al`, `asn`, `bl`, ...): its downloads and, for
-  `dc` and `dcc`, the country conversion end with it, and the log says so. The Extra counts as failed, as after any failed download: the next
-  Update downloads it again when its data is missing, else its next occurrence does. The conversion of a local database that an Update starts
-  after a failed download is not part of the pass. Each download keeps its own limit of 600 seconds. Version 4.0 bounded the nested
-  `pfblockerng.php` pass the same way (issue #2851).
-- **Core refuses what it reads.** A `passTimeoutSeconds` outside 60 to 7200 or not an integer. An account or key outside `[A-Za-z0-9_]`, a country provider, ASN provider, locale or TOP1M provider outside its tokens, a token with a
+  `dc` and `dcc`, the country conversion end with it, and the log says so. A stopped download is a failed one: the next Update tries again when
+  the country data, TOP1M or a category folder is missing, else the next occurrence of the Extra does. New country data whose conversion did not
+  start before the limit is converted after the pass, in the same Update. Each download keeps its own limit of 600 seconds for each of up to
+  three attempts, so one source that stalls can use up the default pass. Version 4.0 bounded the nested `pfblockerng.php` pass the same way
+  (issue #2851).
+- **Core refuses what it reads.** A `passTimeoutSeconds` that is no integer from 60 to 7200, an account or key outside `[A-Za-z0-9_]`, a country provider, ASN provider, locale or TOP1M provider outside its tokens, a token with a
   control character, and `0` as the account, the key, the IPinfo token or the IP2Location token (the Outpost reads a stored `0` as none).
 
 Parity fixture: `tests/core/fixtures/settings_extras_parity.json`. `CoreSettingsExtrasParityTest` (PHPUnit) freezes it against

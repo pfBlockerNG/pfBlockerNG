@@ -1,10 +1,13 @@
 package feedfetch
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,7 +47,7 @@ func TestAPassLongerThanItsLimitIsStoppedAndLogged(t *testing.T) {
 	if code == 0 || res.OK || len(res.Rows) != 1 || res.Rows[0].OK || answered {
 		t.Errorf("(exit, result, server answered) = (%d, %+v, %v), want a failed pass with one failed row and no answer", code, res, answered)
 	}
-	for _, want := range []string{"Failed to Download ex.tar.gz", "Database download pass [ bl ] " + passTimedOut + "100ms"} {
+	for _, want := range []string{"Failed to Download ex.tar.gz [ stage=aborted reason=the pass reached the Database download timeout", "Database download pass [ bl ] " + passTimedOut + "0.1s and was stopped"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the log does not say %q:\n%s", want, log)
 		}
@@ -68,7 +71,7 @@ func TestThePassLimitCoversTheConversion(t *testing.T) {
 	f := &Fetcher{RetryDelay: 1}
 	ended := false
 	var out strings.Builder
-	code, _ := f.RunExtras(t.Context(), ExtrasVerb{Name: "dcc", GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Log: &out,
+	code, _ := f.RunExtras(t.Context(), ExtrasVerb{Name: "dcc", GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Errors: &out,
 		Settings: ExtrasSettings{Top1MProvider: "tranco", PassTimeout: 500 * time.Millisecond},
 		Convert: func(ctx context.Context) bool {
 			select {
@@ -78,7 +81,39 @@ func TestThePassLimitCoversTheConversion(t *testing.T) {
 			}
 			return true
 		}})
-	if !ended || code == 0 || !strings.Contains(out.String(), "Database download pass [ dcc ] "+passTimedOut+"500ms") {
+	if !ended || code == 0 || !strings.Contains(out.String(), "Database download pass [ dcc ] "+passTimedOut+"0.5s and was stopped") {
 		t.Errorf("(conversion ended, exit) = (%v, %d), want the conversion stopped at the limit, a failed pass and a line in the log:\n%s", ended, code, out.String())
+	}
+}
+
+// A pass that did its work is not reported as stopped, also when its limit passes during the last step.
+func TestAPassThatSucceededIsNotReportedAsStopped(t *testing.T) {
+	const limit = time.Second
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	tw.WriteHeader(&tar.Header{Name: "bl/adult/domains", Mode: 0o644, Size: 14})
+	tw.Write([]byte("adult.example\n"))
+	tw.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(archive.Bytes()) }))
+	t.Cleanup(srv.Close)
+	real, late := rename, false
+	rename = func(from, to string) error {
+		if filepath.Base(to) == "ex" { // the category goes live
+			late = true
+			time.Sleep(limit)
+		}
+		return real(from, to)
+	}
+	t.Cleanup(func() { rename = real })
+	f := &Fetcher{RetryDelay: 1}
+	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.11")}, nil
+	}
+	var out strings.Builder
+	code, res := f.RunExtras(t.Context(), ExtrasVerb{Name: "bl", Args: []string{"ex"}, GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Log: &out,
+		Settings: ExtrasSettings{PassTimeout: limit, BlacklistEnabled: true, Providers: []BlacklistProvider{
+			{ID: "ex", Title: "Example", Feed: "http://lists.example:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + "/ex.tar", Selected: true}}}})
+	if code != 0 || !res.OK || !late || strings.Contains(out.String(), passTimedOut) {
+		t.Errorf("(exit, result, late) = (%d, %+v, %v), want a pass that succeeded late and is not reported; log:\n%s", code, res, late, out.String())
 	}
 }

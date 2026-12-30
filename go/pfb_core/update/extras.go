@@ -129,8 +129,10 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		}
 		code, res := x.RunVerb(ctx, v)
 		out.Rows = append(out.Rows, res.Rows...)
+		// its pass ended at its limit between the download and the conversion (issue #6431)
+		stopped := exists(marker) && downloaded("geoip", "", res.Rows)
 		left := exists(x.database()) && (exists(x.unconverted()) || x.countriesMissing())
-		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && left && isDue {
+		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && left && (isDue || stopped) {
 			if x.Log != nil {
 				fmt.Fprint(x.Log, "\n  The local country database is not converted yet: converting the country lists from it\n")
 			}

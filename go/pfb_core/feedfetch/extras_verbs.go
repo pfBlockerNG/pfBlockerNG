@@ -107,7 +107,7 @@ type ExtrasVerb struct {
 }
 
 // errPassTimeout is why the context of a pass ended at ExtrasSettings.PassTimeout.
-var errPassTimeout = errors.New("the Database download timeout")
+var errPassTimeout = errors.New("the pass reached the Database download timeout")
 
 // RunExtras runs the verb as pfblockerng.php does and returns its exit code with the run's result. A name that is not an
 // Extras verb exits 1 without a download. A dcc that changed the TOP1M list reports it in the result (Top1MChanged); the
@@ -148,8 +148,8 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 		log(res.Report)
 	}
 	code := v.exit(ctx, res)
-	if context.Cause(ctx) == errPassTimeout {
-		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %s and was stopped\n", v.Name, v.Settings.PassTimeout))
+	if (code != 0 || !res.OK) && context.Cause(ctx) == errPassTimeout {
+		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %gs and was stopped\n", v.Name, v.Settings.PassTimeout.Seconds()))
 	}
 	return code, res
 }

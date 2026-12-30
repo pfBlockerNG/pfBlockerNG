@@ -27,7 +27,7 @@ import (
 // In the database's folder it is lost only with it, also when Core's database folder is on a RAM disk.
 const GeoIPUnconverted = ".geoip.unconverted"
 
-// extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras(): the limit of one download.
+// extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras(): the limit of one attempt of a download, of three.
 // ExtrasSettings.PassTimeout is the limit of a verb's whole run.
 const extrasTimeout = 600 * time.Second
 
@@ -127,7 +127,7 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 		}
 		if !r.OK {
 			res.OK = false
-			if err := ctx.Err(); err != nil {
+			if err := context.Cause(ctx); err != nil {
 				r = refused("aborted", err.Error(), "") // the run ended, not the feed or its key
 				if x.Kind == "top1m" {
 					res.Top1MLedger = nil // nor the TOP1M probe or download (#4085 review)
