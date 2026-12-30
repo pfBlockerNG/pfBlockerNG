@@ -311,6 +311,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "threats_host", "/pfblockerng/pfblockerng_threats.php?host=203.0.113.5", ("Threat Source IP", "Threat Lookups")
     ),
     Page("threats_port", "/pfblockerng/pfblockerng_threats.php?port=8443", ("Threat Port",)),
+    Page("wizard", "/wizard.php?xml=pfblockerng_wizard.xml&stepid=0", ("Do not show this again",)),
     # ADR-12 Update Hooks (pre/post update-command list). Reached as the Update -> Hooks sub-tab;
     # the markers are the Form_Section titles ('Update Hooks (Pre/Post Update Scripts)' + 'Hook
     # Entries'), stable regardless of the tab restructure. The sub-tab nav itself is pinned by
@@ -522,6 +523,8 @@ _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_crowdsec.php", {"lapi_url": "nowhere"}, "LAPI URL must"),
     ("/pfblockerng/pfblockerng_hooks.php", {"hook_timeout-0": "soon"}, "must be a positive number of seconds."),
     ("/pfblockerng/pfblockerng_general.php", {"pfb_schedule_hour": "25"}, "Schedule hour is invalid."),
+    ("/pfblockerng/pfblockerng_category_edit.php?type=ipv4", {"aliasname": ""}, "The group needs a name"),
+    ("/pfblockerng/pfblockerng_sync.php", {"syncscope": "nowhere"}, "The Sync scope is invalid."),
 )
 
 
