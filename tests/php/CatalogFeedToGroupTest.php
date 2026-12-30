@@ -151,6 +151,9 @@ final class CatalogFeedToGroupTest extends TestCase
 	{
 		$this->assertSame([self::BOTH => '12hours', self::CUT => 'EveryDay', self::DEAD => '04hours'], pfb_catalog_frequencies('ipv4'), 'an alternate can state its own');
 		$this->assertSame([self::DOMAINS => 'Weekly'], pfb_catalog_frequencies('dnsbl'));
+
+		[, $feeds, $errors] = pfb_group_entries(pfb_group_prefill('ipv4', 'add', self::BOTH, [])[2], 'ipv4', [], [], ['pre' => [], 'post' => []]);
+		$this->assertSame([[], '12hours'], [$errors, $feeds[0]['cron']], 'which the save of the group stores with the feed');
 	}
 
 	/** Each category of the shipped catalog names a group that can be saved, whose action fits what is in it. */
