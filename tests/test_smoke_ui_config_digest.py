@@ -285,9 +285,18 @@ def test_a_restore_reads_the_tables_after_a_reload_that_waited_for_its_own(monke
     assert locked and ran.index("filter reload") < locked[0] < ran.index("tables read"), ran
 
 
+def test_a_restore_has_pfsense_load_the_rules_also_when_they_are_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #6337. Given a table of a group that got no rule, so that the rules are the same with and without the group
+    When the baseline is restored Then the file of the written rules is emptied before the filter reload, so that
+    pfSense loads them and removes the table."""
+    ran = _restore_that_leaves(monkeypatch, [], "")
+    assert "truncate -s 0 /tmp/rules.debug" in ran, ran
+    assert ran.index("truncate -s 0 /tmp/rules.debug") < ran.index("filter reload"), ran
+
+
 @pytest.mark.parametrize(
     ("failing", "names"),
-    [("lockf", "filter lock"), ("cat", _SNAPSHOT_PATH)],
+    [("truncate", "/tmp/rules.debug"), ("lockf", "filter lock"), ("cat", _SNAPSHOT_PATH)],
 )
 def test_a_restore_that_cannot_check_its_tables_says_so(
     monkeypatch: pytest.MonkeyPatch, failing: str, names: str
@@ -319,7 +328,7 @@ def test_restore_cp_failure_raises_before_php_eval(monkeypatch: pytest.MonkeyPat
 
 def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     """(l) Happy path, package installed: cp, THEN services_unbound_configure (php_eval), THEN
-    clearip/cleardnsbl, THEN a blocking apply_filter_sync -- the exact sequence
+    clearip/cleardnsbl, THEN the emptied rules file and a blocking apply_filter_sync -- the exact sequence
     reset_pfb_baseline uses for its own derived-state teardown, adapted to a byte restore -- THEN the
     filter lock, before the tables are checked."""
     trace: list[str] = []
@@ -355,7 +364,7 @@ def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: 
 
     helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
 
-    assert len(trace) == 7, f"expected exactly 7 recorded steps, got trace={trace!r}"
+    assert len(trace) == 8, f"expected exactly 8 recorded steps, got trace={trace!r}"
     cp_call = trace[0]
     assert cp_call.startswith("ssh:"), f"first step must be the cp ssh call, got {cp_call!r}"
     assert _SNAPSHOT_PATH in cp_call, f"cp step must reference the snapshot path, got {cp_call!r}"
@@ -372,8 +381,10 @@ def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: 
     cleardnsbl_idx = next(i for i, e in enumerate(trace) if e.startswith("ssh:") and "cleardnsbl" in e)
     apply_filter_sync_idx = trace.index("apply_filter_sync")
 
-    assert 0 < php_eval_idx < pkg_installed_idx < clearip_idx < cleardnsbl_idx < apply_filter_sync_idx, (
-        f"expected cp < php_eval < pkg_installed < clearip < cleardnsbl < apply_filter_sync, got trace={trace!r}"
+    emptied_idx = next(i for i, e in enumerate(trace) if e.startswith("ssh:") and "/tmp/rules.debug" in e)
+
+    assert 0 < php_eval_idx < pkg_installed_idx < clearip_idx < cleardnsbl_idx < emptied_idx < apply_filter_sync_idx, (
+        f"expected cp < php_eval < pkg_installed < clearip < cleardnsbl < rules file < filter sync, got trace={trace!r}"
     )
 
 
