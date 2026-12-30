@@ -565,7 +565,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 
 		$this->assertSame([], $scope['input_errors'] ?? []);
 		$this->assertSame('MyET', config_get_path('installedpackages/pfblockerngreputation/config/0/et_header'));
-		$this->assertStringContainsString('cannot contain spaces', implode('', $this->settingsSave($page, $start, $vars, ['et_header' => 'My ET'] + $post)['input_errors']));
+		$this->assertStringContainsString('only letters, digits and underscores', implode('', $this->settingsSave($page, $start, $vars, ['et_header' => 'My ET'] + $post)['input_errors']));
 
 		$this->assertSame([], $this->settingsSave($page, $start, $vars, ['et_header' => ['MyET']] + $post)['input_errors'] ?? [], 'a name that is no text is no name');
 		$this->assertSame('', config_get_path('installedpackages/pfblockerngreputation/config/0/et_header'));
