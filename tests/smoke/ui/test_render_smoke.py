@@ -613,6 +613,20 @@ def test_feeds_page_provider_links_render_with_noopener_rel(webui: WebUI) -> Non
         _assert_noopener_link(body, html.escape(url), path)
 
 
+def test_general_page_asks_for_corrections_of_a_translation(webui: WebUI, smoke_vm: SmokeVM) -> None:
+    """General says in French, but not in English, that no native speaker read it and where to report a text (#6371)."""
+    issues = 'href="https://github.com/pfBlockerNG/pfBlockerNG/issues"'
+    assert issues not in webui.get(_GENERAL_PAGE).text, "English shows the row of a translation"
+    language = helpers.config_get_state(smoke_vm, "system/language")
+    try:
+        helpers.config_set(smoke_vm, "system/language", "fr_FR")
+        body = html.unescape(webui.get(_GENERAL_PAGE).text)
+    finally:
+        helpers.config_restore_state(smoke_vm, "system/language", language)
+    assert "Aucun locuteur natif ne l'a encore relue." in body
+    assert issues in body
+
+
 # issue #1845: every page that ships pfBlockerNG.js must render the include with an
 # mtime cache-buster, and that token must be non-zero. Without the token a browser keeps
 # its pre-upgrade copy of the script (the response carries no Expires/Cache-Control, so

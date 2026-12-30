@@ -72,6 +72,26 @@ final class InterfaceTextsTest extends TestCase
 		}
 	}
 
+	/** Only a translation says so, and only while its file holds the sentence: the reader who checks a file takes it out. */
+	#[TestWith(['fr_FR', 'fr'])]
+	#[TestWith(['en_US', NULL])]
+	#[TestWith(['xx_XX', NULL])]
+	#[TestWith(['', NULL])]
+	public function testTheGeneralPageSaysThatNobodyHasCheckedATranslation(string $language, ?string $file): void
+	{
+		config_set_path('system/language', $language);
+		$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_general.php', "\$section = new Form_Section(pfb_text('general.section.general'));", '$section->addInput(new Form_Checkbox(');
+		$shown = (string) pfb_test_page_eval($region, [])['section'];
+		$key = 'general.translation.help';
+		$own = $file === NULL ? NULL : json_decode((string) file_get_contents(self::TEXTS . "/{$file}.json"), TRUE)[$key] ?? NULL;
+		if ($own === NULL) {
+			$this->assertStringNotContainsString('GitHub', $shown);
+			return;
+		}
+		$link = '<a target="_blank" rel="noopener noreferrer" href="https://github.com/pfBlockerNG/pfBlockerNG/issues">GitHub</a>';
+		$this->assertStringContainsString(str_replace('{github}', $link, htmlspecialchars($own)), $shown);
+	}
+
 	/** Both read the i18n/ beside their own file, so copies of them run beside the files of this test. */
 	public function testBothFunctionsFollowTheLanguageOfTheUi(): void
 	{
@@ -207,6 +227,17 @@ final class InterfaceTextsTest extends TestCase
 			$this->assertMatchesRegularExpression('/^[a-z][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)+$/D', $key);
 			$this->assertIsString($text, $key);
 			$this->assertNotSame('', trim($text), $key);
+		}
+	}
+
+	/** The merge by key (#6442) writes a file in this form, so a file in another one would change as a whole at its first merge. */
+	public function testEveryLanguageFileIsSortedAndIndentedLikeTheEnglish(): void
+	{
+		foreach (glob(self::TEXTS . '/*.json') ?: [] as $file) {
+			$texts = self::read($file);
+			ksort($texts, SORT_STRING);
+			$json = json_encode($texts, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+			$this->assertSame(str_replace("\n    ", "\n\t", $json) . "\n", (string) file_get_contents($file), basename($file));
 		}
 	}
 

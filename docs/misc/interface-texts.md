@@ -74,17 +74,27 @@ driver resolves it.
 
 ## Add a language
 
-1. Copy `en.json` to `<locale>.json` in the same folder, with the language code pfSense uses: `fr.json`, or `pt_BR.json` for one country's
-   variant.
+1. Copy `en.json` to `<locale>.json` in the same folder, named for the language alone: `fr.json`, or `pt_BR.json` for one country's
+   variant. For a file named for the language alone, add pfSense's own code, such as `fr_FR`, to `PFSENSE_LANGUAGE`
+   in `tests/smoke/ui/test_browser_languages.py`.
 2. Read the [glossary](interface-glossary.md): it says what the terms mean here, and which words stay in English.
 3. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order,
    and one may be used again.
 4. Leave out what is not translated yet: it is shown in English.
 5. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
 6. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
-7. Save the file as UTF-8 without a byte order mark.
-8. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
-   **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
-9. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
-   `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
-   entities, and markup that does not end or stands in a label. The file needs no other test.
+7. Use pfSense's own word for a choice, button or field title that pfSense also has. pfSense translates these again, so a translation
+   that is also an English text of pfSense changes on the page: the French "Normal" was shown as "Standard", which is what pfSense
+   makes of the English "Normal".
+8. Save the file as UTF-8 without a byte order mark. Keep the keys in the order and with the indentation of `en.json`,
+   and write letters and `/` as they are, not as `\u00e9` or `\/`.
+9. Translate `general.translation.help` too: it says on **General** that no native speaker has read the texts. A native speaker who has
+   read the whole file removes the key from it, and the page then no longer says so.
+10. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
+    **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
+11. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
+    `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
+    entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
+    browser test `tests/smoke/ui/test_browser_languages.py` opens the pages in every language of the folder: it fails on a page
+    that shows no text of the file besides its tabs and on a button, label or heading that no longer fits. The file needs no
+    other test.
