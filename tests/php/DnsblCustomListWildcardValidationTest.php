@@ -103,10 +103,10 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		);
 	}
 
-	/** The page prints its errors as they are, so what was posted is escaped in them. */
-	public function testARefusedLineIsEscaped(): void
+	/** Issue #6385: pfSense escapes each error when it prints it, so a refused line is in the error as it was posted. */
+	public function testARefusedLineIsInTheErrorAsItWasPosted(): void
 	{
-		$this->assertSame(['Customlist pfb_noaaaa_list: Invalid Domain name entry: [ bad..&lt;b&gt; ]'], $this->validateRow('pfb_noaaaa_list', 'bad..<b>'));
-		$this->assertSame(['Customlist tld_wildcard_exclusion: Invalid Hostname entry: [ bad..&lt;b&gt; ]'], $this->validateRow('tld_wildcard_exclusion', 'bad..<b>'));
+		$this->assertSame(['Customlist pfb_noaaaa_list: Invalid Domain name entry: [ bad..<b> ]'], $this->validateRow('pfb_noaaaa_list', 'bad..<b>'));
+		$this->assertSame(['Customlist tld_wildcard_exclusion: Invalid Hostname entry: [ bad..<b> ]'], $this->validateRow('tld_wildcard_exclusion', 'bad..<b>'));
 	}
 }
