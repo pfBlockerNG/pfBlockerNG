@@ -141,7 +141,7 @@ final class InterfaceTextsTest extends TestCase
 			};
 			$source = implode("\n?>", array_map(static fn(string $file): string => (string) file_get_contents(self::SRC . "/usr/local/www/{$file}"), $files));
 			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
-			$source = (string) preg_replace("/[!=]==? '[^']*'|'message' => '[^']*'|(?:pfb_logger|write_config)\(.*|\\\$(?:history\[\]|why|type)\s*=.*|# CNAME for/", '', $source);	// a page does not show what it compares with, logs or stores
+			$source = (string) preg_replace("/[!=]==? '[^']*'|'message' => '[^']*'|(?:pfb_logger|write_config)\(.*|\\\$(?:history\[\]|why|type)\s*=(?!=).*|# CNAME for/", '', $source);	// a page does not show what it compares with, logs or stores
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Proofpoint IQRisk|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
 			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));
 			preg_match_all('/(?<!Error\()([\'"`])[A-Z][A-Za-z0-9]* [a-z]{2,}.*?\1/', $script, $quoted);
