@@ -1,13 +1,12 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
-import { checkLicenses, LICENSES } from './licenses.ts';
+import { licenses } from './licenses.ts';
 
 export default defineConfig({
 	// The host decides the folder that the files are served from.
 	base: './',
-	plugins: [react(), checkLicenses()],
+	plugins: [react(), licenses()],
 	build: {
-		license: { fileName: LICENSES },
 		manifest: 'manifest.json',
 		rolldownOptions: {
 			input: 'src/main.tsx',

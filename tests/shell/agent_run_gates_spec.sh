@@ -1258,7 +1258,7 @@ Describe 'run-gates.sh front end gate selection'
   End
 
   It "counts $2 front end gate for '$1'"
-    front_end_gates() { gates_for | grep -cFx 'npm --prefix webui ci --no-audit --no-fund && npm --prefix webui run check && npm --prefix webui test && npm --prefix webui run build' || :; }
+    front_end_gates() { gates_for | grep -cFx 'npm --prefix webui ci --no-audit --no-fund && npm --prefix webui run check && npm --prefix webui test && npm --prefix webui run build && vendor/bin/phpunit tests/php/InterfaceTextsTest.php' || :; }
     Data "$1"
     When call front_end_gates
     The output should equal "$2"

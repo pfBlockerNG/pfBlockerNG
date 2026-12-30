@@ -1,33 +1,13 @@
 import { createTheme, type CSSVariablesResolver, rem } from '@mantine/core';
 
 /** Colours by meaning; `eventColors` and `stateColors` are how a page uses them. */
-interface Colors {
-	ground: string;
-	card: string;
-	raise: string;
-	text: string;
-	dim: string;
-	line: string;
-	link: string;
-	tint: string;
-	dns: string;
-	ip: string;
-	other: string;
-	ok: string;
-	warn: string;
-	bad: string;
-	'ok-text': string;
-	'warn-text': string;
-	'bad-text': string;
-}
-
-export const light: Colors = {
+export const light = {
 	ground: '#f2f4f6', card: '#ffffff', raise: '#f1f3f5', text: '#17212c', dim: '#526171', line: '#c9d0d8', link: '#17577d', tint: '#cfe4f0',
 	dns: '#2a78a3', ip: '#7048e8', other: '#868e96',
 	ok: '#2f9e44', warn: '#e67700', bad: '#e03131', 'ok-text': '#22702f', 'warn-text': '#9a3d00', 'bad-text': '#c92a2a',
 };
 
-export const dark: Colors = {
+export const dark: typeof light = {
 	ground: '#1f1f1f', card: '#242424', raise: '#2e2e2e', text: '#d3d3d3', dim: '#a3a3a3', line: '#424242', link: '#72afcf', tint: '#143446',
 	dns: '#3e97c6', ip: '#9775fa', other: '#828282',
 	ok: '#40c057', warn: '#fab005', bad: '#fa5252', 'ok-text': '#8ce99a', 'warn-text': '#ffc078', 'bad-text': '#ffa8a8',
@@ -43,7 +23,7 @@ export const stateColors = {
 	bad: { mark: 'var(--pfb-bad)', text: 'var(--pfb-bad-text)' },
 };
 
-function variables(colors: Colors): Record<string, string> {
+function variables(colors: typeof light): Record<string, string> {
 	return {
 		...Object.fromEntries(Object.entries(colors).map(([name, color]) => [`--pfb-${name}`, color])),
 		'--mantine-color-body': colors.ground,
@@ -59,8 +39,6 @@ function variables(colors: Colors): Record<string, string> {
 }
 
 export const cssVariables: CSSVariablesResolver = () => ({ variables: {}, light: variables(light), dark: variables(dark) });
-
-const card = { defaultProps: { withBorder: true }, styles: { root: { backgroundColor: 'var(--pfb-card)' } } };
 
 export const theme = createTheme({
 	colors: {
@@ -83,5 +61,6 @@ export const theme = createTheme({
 			h3: { fontSize: rem(14), lineHeight: '1.5' },
 		},
 	},
-	components: { Card: card, Paper: card },
+	// Card is a Paper too.
+	components: { Paper: { defaultProps: { withBorder: true }, styles: { root: { backgroundColor: 'var(--pfb-card)' } } } },
 });

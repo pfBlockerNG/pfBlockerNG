@@ -118,6 +118,8 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertSame('a &lt;b&gt; &amp; &quot;c&quot;', pfb_text_html('a <b> & "c"'));
 		$this->assertSame('<strong>One</strong> and <strong>two <code>&lt;x&gt;</code></strong>', pfb_text_html('**One** and **two `<x>`**'));
 		$this->assertSame('<code>&lt;i&gt; &quot;`**&quot;</code>', pfb_text_html('`{value}`', ['value' => '<i> "`**"']), 'a value is escaped and is no markup');
+		$this->assertSame('<code>**/a</code> or <code>**/b</code>', pfb_text_html('`**/a` or `**/b`'), 'code is no markup');
+		$this->assertSame('<strong>a <code>b** c</code> d</strong>', pfb_text_html('**a `b** c` d**'));
 		$this->assertSame('See <a href="/x">it</a>.', pfb_text_html('See {link}.', [], ['link' => '<a href="/x">it</a>']), 'the markup the page builds stays');
 	}
 

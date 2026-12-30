@@ -6,7 +6,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/test.yml"
 DOCKERFILE = ROOT / ".github/docker/Dockerfile"
-NODE_JOBS = ("widget-js-tests", "webassets-vendor")
+NODE_JOBS = ("widget-js-tests", "webassets-vendor", "webui")
 NODE_PIN = "24.19.0"
 CI_IMAGE = re.compile(r"^\$\{\{\s*needs\.ci-image\.outputs\.ci\s*\}\}$")
 

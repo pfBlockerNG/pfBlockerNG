@@ -1144,8 +1144,6 @@ jobs:
           git fetch --no-tags origin "$BASE:refs/remotes/origin/$BASE"
           python3 scripts/check_comment_narration.py --diff "origin/$BASE"
 
-  # Single stable job name for branch-protection required-status-checks.
-  # Must use if: always() so it runs (and fails) even when 'test' fails.
   webui:
     name: New front end (type check, lint, tests, build)
     runs-on: ubuntu-latest
@@ -1192,6 +1190,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Single stable job name for branch-protection required-status-checks.
+  # Must use if: always() so it runs (and fails) even when 'test' fails.
   all-tests-passed:
     name: All tests passed
     if: always()

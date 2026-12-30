@@ -17,6 +17,7 @@ const SAMPLES = {
 		'a.escape': `a <b> & "c" 'd' &amp; {min}`,
 		'a.alone': 'a * b ** c ` d',
 		'a.stars': '`*.example.com` and `a*b`, **`x`**',
+		'a.glob': 'Use `**/*.json` or `**/*.php`, `**x**` and **`a**` b**',
 		'a.base': 'English base',
 		'a.english': 'Only English',
 	},

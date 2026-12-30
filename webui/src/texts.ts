@@ -18,7 +18,7 @@ let texts: Texts[] = [];
 
 /** The language of the user, then its base language (`pt` for `pt_BR`), then English. */
 function locales(language: string): string[] {
-	return [language, language.split('_')[0] ?? '', 'en'].filter((locale) => /^[A-Za-z_]+$/.test(locale));
+	return [language, language.split('_')[0] ?? '', 'en'];
 }
 
 export function setTexts(language: string, files: Record<string, Texts>): void {
@@ -27,17 +27,13 @@ export function setTexts(language: string, files: Record<string, Texts>): void {
 
 /** Loads the files that `language` needs. A file that cannot be read holds no text, as in PHP. */
 export async function loadTexts(language: string): Promise<void> {
-	const files: Record<string, Texts> = {};
-	await Promise.all(locales(language).map(async (locale) => {
-		const load = Object.entries(FILES).find(([path]) => path.endsWith(`/${locale}.json`))?.[1];
-		files[locale] = (await load?.().catch(() => undefined)) ?? {};
-	}));
-	setTexts(language, files);
+	texts = await Promise.all(locales(language).map(async (locale) =>
+		(await FILES[`../../src/usr/local/pkg/pfblockerng/i18n/${locale}.json`]?.().catch(() => undefined)) ?? {}));
 }
 
 function find(key: string): string {
 	for (const file of texts) {
-		const text = Object.hasOwn(file, key) ? file[key] : '';
+		const text = file[key];
 		if (typeof text === 'string' && text !== '') {
 			return text;
 		}

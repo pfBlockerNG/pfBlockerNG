@@ -6,6 +6,7 @@ import english from '../../src/usr/local/pkg/pfblockerng/i18n/en.json';
 import { useHost } from '../src/host.ts';
 import { mount } from '../src/main.tsx';
 import { pfbText } from '../src/texts.ts';
+import { dark } from '../src/theme.ts';
 import { fakeHost } from './fakeHost.ts';
 
 function Page() {
@@ -30,6 +31,7 @@ test('a page is shown with its texts, in the colours of the host, and gets its d
 
 	expect(element.querySelector('button')?.textContent).toBe(`${english['common.save']}: a`);
 	expect(document.documentElement.dataset['mantineColorScheme']).toBe('dark');
+	expect(getComputedStyle(document.documentElement).getPropertyValue('--pfb-dns')).toBe(dark.dns);
 	await act(async () => element.querySelector('button')?.click());
 	expect(changes).toEqual([{ add: 'b' }]);
 	act(() => root.unmount());
