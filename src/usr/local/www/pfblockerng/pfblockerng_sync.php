@@ -122,7 +122,7 @@ if ($_POST) {
 						continue 2;
 					case 'varsyncipaddress':
 						// Validate IP Address/Hostname
-						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
+						if (($_POST['varsynconchanges'] !== 'manual') && ($value === '')) {	// only the manual mode uses the targets
 							break;	// stored blank: the row may hold another target's host, as Delete renumbers the form
 						}
 						if (empty(pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync'))) {
@@ -150,12 +150,12 @@ if ($_POST) {
 
 		// Per-target enable checkbox: an unchecked box sends no POST field, so the
 		// in-loop switch cannot persist it. Resolve it for every touched row after
-		// the loop -- 'on' when checked, '' otherwise -- so a new or re-enabled
+		// the loop -- 'on' when posted, '' otherwise (pfSense's Add button blanks the
+		// value of the box it copies, issue #6344) -- so a new or re-enabled
 		// target stores 'on' (the XMLRPC engine gates on $sh['varsyncdestinenable'])
 		// and a new or cleared disabled target stores the canonical '' (not absent).
 		foreach (array_keys($rowhelper_exist) as $r_idx) {
-			$enabled = ((($_POST["varsyncdestinenable-{$r_idx}"] ?? '') == 'on') ? 'on' : '');
-			$pfb['sconfig']['row'][$r_idx]['varsyncdestinenable'] = $enabled;
+			$pfb['sconfig']['row'][$r_idx]['varsyncdestinenable'] = isset($_POST["varsyncdestinenable-{$r_idx}"]) ? 'on' : '';
 			// Also after the loop: a blank password is kept by the row's posted protocol, host, port and user name.
 			$pfb['sconfig']['row'][$r_idx]['varsyncpassword'] = $typed_passwords[$r_idx]
 				?? pfb_sync_kept_password($pfb['sconfig']['row'][$r_idx], $stored_rows, $pfb_sync_row_origin[$r_idx] ?? (string) $r_idx);
