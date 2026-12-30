@@ -1055,8 +1055,8 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
       ready, and the status panel reads Running with all four tables Listening,
     When `unbound-control stop` ends the Unbound behind it while the gateway keeps its pid, ready file and sockets,
     Then the panel reads `Resolver backend not answering: the DNS Resolver is not running, so pfB-DNS forwards to the
-      fallback DNS servers`, an allowed name is answered by the System server (#4298's fallback), and each table
-      keeps the same rows as before, each reading `Listening`.
+      fallback DNS servers`, allowed names are answered by the System server once Unbound counts as
+      down (#4298's fallback), and each table keeps the same rows as before, each reading `Listening`.
     Finally Unbound is running again and allowed names resolve over UDP and TCP.
     """
     vm, client = gw.vm, gw.client
@@ -1125,8 +1125,12 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
             "Resolver backend not answering: the DNS Resolver is not running, "
             "so pfB-DNS forwards to the fallback DNS servers"
         ), f"backend down: the service reads {said!r}"
-        answer, raw = _ask(client, "udp", h.unique_domain("unbound-down"))
-        assert h.resolves_to(answer, STUB_DNS_A), f"pfB-DNS forwards to the System server itself: got {answer}\n{raw}"
+
+        # The queries before Unbound counts as down get SERVFAIL (#6532)
+        def forwarded() -> bool:
+            return h.resolves_to(_ask(client, "udp", h.unique_domain("unbound-down"))[0], STUB_DNS_A)
+
+        h.wait_until(forwarded, timeout=60.0, interval=1.0, what="pfB-DNS forwards to the System server itself")
         down = {t: _status_rows(down_page, t) for t in tables}
         _say(f"status panel with Unbound stopped: {down}")
         assert down == healthy, (

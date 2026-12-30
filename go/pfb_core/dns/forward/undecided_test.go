@@ -68,11 +68,11 @@ func TestOnlyUnboundIsAskedWhatTheDeciderLeavesToIt(t *testing.T) {
 		cfg := route.cfg([]Server{{Transport: UDP, Addr: server.addr}})
 		cfg.CacheSize, cfg.CacheMax = 10, time.Hour
 		r := newRouter(t, cfg, newClock(), Seams{})
+		r.down.Store(cfg.Fallback != nil) // it serves only then (#6532)
 		if m := ask(t, r, ordinary); len(m.Answers) != 1 || server.asked.Load() != 1 {
 			t.Fatalf("%s: an ordinary query got %d answers from %d exchanges, want the server's one", route.name, len(m.Answers), server.asked.Load())
 		}
 		for _, s := range shapes {
-			r.unboundMisses.Store(0)
 			m := ask(t, r, s.wire)
 			if m.RCode != s.rcode || !m.Response || m.ID != 0x4298 || len(m.Answers) != 0 {
 				t.Errorf("%s, %s: rcode %v, id %#x and %d answers, want %v, the query's id and none", route.name, s.name, m.RCode, m.ID, len(m.Answers), s.rcode)

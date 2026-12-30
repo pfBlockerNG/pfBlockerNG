@@ -340,8 +340,8 @@ func TestAServerThatDoesNotAnswerFailsOverToTheNext(t *testing.T) {
 	}
 }
 
-// Scenario (#4298): in Unbound mode a query Unbound does not answer goes to the fallback; once it stopped answering pfB-DNS notifies
-// the user and forwards to the fallback until a probe finds Unbound answering again.
+// Scenario (#4298, #6532): in Unbound mode a query Unbound does not answer has no answer; once Unbound counts as down pfB-DNS notifies
+// the user and forwards to the fallback, that query included, until a probe finds Unbound answering again.
 func TestUnboundModeFallsBackWhileUnboundDoesNotAnswerAndReturns(t *testing.T) {
 	clock := newClock()
 	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))
@@ -363,11 +363,14 @@ func TestUnboundModeFallsBackWhileUnboundDoesNotAnswerAndReturns(t *testing.T) {
 	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, answer,
 		func(s string) { mu.Lock(); notices = append(notices, s); mu.Unlock() }, t.Logf, Seams{Clock: clock, ProbeEvery: time.Millisecond})
 	t.Cleanup(r.Close)
-	exchange := func() string {
+	ask := func() []byte {
 		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 		defer cancel()
+		return r.Exchange(ctx, query(t, "u.example.", dnsmessage.TypeA, false, false), unbound)
+	}
+	exchange := func() string {
 		var m dnsmessage.Message
-		if err := m.Unpack(r.Exchange(ctx, query(t, "u.example.", dnsmessage.TypeA, false, false), unbound)); err != nil || len(m.Answers) != 1 {
+		if err := m.Unpack(ask()); err != nil || len(m.Answers) != 1 {
 			t.Fatalf("no answer: %v %+v", err, m)
 		}
 		a := m.Answers[0].Body.(*dnsmessage.AResource).A
@@ -379,10 +382,18 @@ func TestUnboundModeFallsBackWhileUnboundDoesNotAnswerAndReturns(t *testing.T) {
 	}
 
 	unboundUp.Store(false)
-	for i := range unboundDownAfter {
-		if got := exchange(); got != "192.0.2.10" {
-			t.Fatalf("query %d Unbound did not answer: reply from %s, want the fallback's", i, got)
+	for i := range unboundDownAfter - 1 {
+		if got := ask(); got != nil || fallback.asked.Load() != 0 {
+			t.Fatalf("query %d Unbound did not answer: reply %x, the fallback asked %d times; want no reply and the fallback not asked", i, got, fallback.asked.Load())
 		}
+	}
+	mu.Lock()
+	if len(notices) != 0 {
+		t.Errorf("notices while Unbound counts as up: %q, want none", notices)
+	}
+	mu.Unlock()
+	if got := exchange(); got != "192.0.2.10" {
+		t.Fatalf("the query that finds Unbound down: reply from %s, want the fallback's", got)
 	}
 	mu.Lock()
 	if len(notices) != 1 || notices[0] == "" {
@@ -676,7 +687,7 @@ func TestPlainUDPAsksUnderARandomIDAndRepliesUnderTheClients(t *testing.T) {
 }
 
 // Scenario (#4303): names Unbound is slow to resolve are not Unbound down: while Unbound answers its probe, a run of queries
-// it did not answer in time never falls back to the public servers, nor notifies.
+// it did not answer in time never falls back to the public servers, nor notifies. None of them is sent there either (#6532).
 func TestSlowNamesDoNotFallBackWhileUnboundAnswersItsProbe(t *testing.T) {
 	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))
 	var notices atomic.Int32
@@ -688,8 +699,11 @@ func TestSlowNamesDoNotFallBackWhileUnboundAnswersItsProbe(t *testing.T) {
 	slow := func(context.Context, []byte) []byte { unboundAsked.Add(1); return nil }
 	for i := range 2 * unboundDownAfter {
 		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
-		r.Exchange(ctx, query(t, "slow.example.", dnsmessage.TypeA, false, false), slow)
+		got := r.Exchange(ctx, query(t, "slow.example.", dnsmessage.TypeA, false, false), slow)
 		cancel()
+		if got != nil || fallback.asked.Load() != 0 {
+			t.Fatalf("slow name %d: reply %x, the fallback asked %d times; want no reply and the fallback not asked", i+1, got, fallback.asked.Load())
+		}
 		if !r.Unbound() || notices.Load() != 0 || unboundAsked.Load() != int32(i+1) {
 			t.Fatalf("after %d slow names: Unbound route %v, %d notices, Unbound asked %d times; want Unbound kept and asked each time",
 				i+1, r.Unbound(), notices.Load(), unboundAsked.Load())

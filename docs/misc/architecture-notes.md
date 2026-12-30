@@ -419,7 +419,7 @@ mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core
 serves only from its applied status (Core's `GetDNSStatus`, issue #4459): the transports of the status panel list Core's listeners and refusals, and with
 no applied status the panel claims no transport.*
 
-*Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port while Unbound runs; while it does not, pfB-DNS
+*Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port; while Unbound counts as down (#6532), pfB-DNS
 forwards itself (the System > General Setup servers, then the DHCP/PPP/OpenVPN ones only when the server list may be overridden, then
 Quad9, Cloudflare and Google) and files its own notice through the adapter's `dns_notice` op, closed when Unbound answers again or pfB-DNS stops (a dismissal outlives the stop by 2 s at most, #4441).
 A platform that answers `unboundFallback` `false` (never pfSense) has neither: Unbound alone is asked (#6528).
@@ -640,8 +640,8 @@ P is the constant 5353 (`pfb_dns_proxy_backend_port()`; since #4303 nothing in c
 Core forwards to (`dnsConfigOf()`) and the ports `pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on
 P or P+1 refuses the move (above). Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
-(`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running pfB-DNS forwards to the fallback servers itself (#4298, Core's own
-notice), and the Service line and the startup notice say `the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
+(`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). Once Unbound counts as down (three queries in a row and a probe without an answer) pfB-DNS forwards to the fallback servers itself (#4298,
+Core's own notice). A query it leaves unanswered before that gets `SERVFAIL` (#6532). When Unbound is not running, the Service line and the startup notice say `the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
 and `DnsProxyReadinessTest`.
 
 A Resolver the admin disables in Services > DNS Resolver ends Unbound mode: Core's plan needs the Resolver enabled, so the gateway

@@ -99,7 +99,7 @@ def _standalone(gw: Gateway, stub: _StubDnsServer) -> Iterator[None]:
 def test_unbound_mode_forwards_itself_while_unbound_is_stopped_and_says_so(
     gw: Gateway, gateway_on: State, stub_dns: _StubDnsServer
 ) -> None:
-    """#4298: in Unbound mode a stopped Unbound costs no answer: pfB-DNS forwards to the System servers and says so."""
+    """#4298, #6532: in Unbound mode pfB-DNS forwards to the System servers once Unbound counts as down, and says so."""
     vm = gw.vm
     assert _unbound_running(vm), "before: Unbound runs behind pfB-DNS"
     assert NOTICE_ID not in _notices(vm), "before: no fallback notice"
@@ -108,15 +108,10 @@ def test_unbound_mode_forwards_itself_while_unbound_is_stopped_and_says_so(
         assert stopped.returncode == 0, stopped.stderr
         h.wait_until(lambda: not _unbound_running(vm), timeout=30.0, interval=1.0, what="Unbound stops")
 
-        # The fallback is the System > General Setup server: the stub answers a name it is asked for
+        # The fallback is the System > General Setup server. It serves after 3 queries in a row that Unbound did not
+        # answer: each poll asks one more
         h.wait_until(lambda: _answered_by_stub(gw, stub_dns), timeout=90.0, interval=3.0, what="the fallback answers")
-        # pfB-DNS falls back (and says so) after 3 queries in a row that Unbound did not answer: each poll asks one more
-
-        def noticed() -> bool:
-            _answered_by_stub(gw, stub_dns)
-            return NOTICE_ID in _notices(vm)
-
-        h.wait_until(noticed, timeout=60.0, interval=3.0, what="the fallback notice")
+        h.wait_until(lambda: NOTICE_ID in _notices(vm), timeout=60.0, interval=3.0, what="the fallback notice")
     finally:
         _php_ok(vm, "services_unbound_configure();", "start Unbound again")
         h.wait_unbound_ready(vm)
