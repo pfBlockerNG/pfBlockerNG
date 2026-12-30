@@ -175,17 +175,17 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "feeds_ipv4",
         "/pfblockerng/pfblockerng_feeds.php?type=ipv4",
-        ("Predefined Feeds", "Names of Predefined Groups"),
+        ("Predefined Feeds",),
     ),
     Page(
         "feeds_ipv6",
         "/pfblockerng/pfblockerng_feeds.php?type=ipv6",
-        ("Predefined Feeds", "Names of Predefined Groups"),
+        ("Predefined Feeds",),
     ),
     Page(
         "feeds_dnsbl",
         "/pfblockerng/pfblockerng_feeds.php?type=dnsbl",
-        ("Predefined Feeds", "Names of Predefined Groups"),
+        ("Predefined Feeds",),
     ),
     # the messages after a save, a delete and a feed that is gone (issue #6354)
     Page("feeds_saved", "/pfblockerng/pfblockerng_feeds.php?type=ipv4&saved=1", ("The feed was saved.",)),

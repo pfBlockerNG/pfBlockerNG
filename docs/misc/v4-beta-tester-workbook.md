@@ -250,7 +250,7 @@ may open the wizard itself until you finish or skip it.
 | Looked at “Python Group Policy / Regex / no AAAA” | Same ideas, without the word “Python” in the title |
 | Had TLD blacklist and whitelist together | **TLD Allow List**, and the Custom Source `User_TLD_Blacklist` on **DNSBL** |
 | Had a DNSBL Whitelist or a Regex List | They are the Custom Sources `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
-| Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, then set it enabled on the group edit page |
+| Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, choose its group, and save that |
 | Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force parse** and **Force download** are separate (see below) |
 | Had an IPv4 Suppression list | It is the Custom Source `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
 | Looked at package logs only under Logs | You can also enable syslog and use **Status → System Logs → Packages → pfBlockerNG** |
@@ -601,25 +601,20 @@ switch. Radar needs an API token.
 
 Feeds is a catalogue, split into **IPv4 / IPv6 / DNSBL** sub-tabs.
 
-- **+** on the right of a row imports **that one feed**
-- **+** in the Category column imports **the whole group**
-- **Save Settings** on this page renames Alias/Group names (or merges groups
-  that share a name). It does **not** turn a feed on. Choosing an alternative
-  URL radio **saves the page by itself** — that is expected
-- After import, open the group (**IP** or **DNSBL** category edit) and set
-  **State** / **Action** so it actually runs
-- Icons (open the page legend before treating them as a v4 bug):
-  - red bug — feed temporarily unavailable
-  - red key — http/https mismatch
-  - login/bracket — subscription required
-  - angle/arrow — alternative URLs
-- Custom (your own) feeds sit in a table below the pre-defined list
+- **+** on the right of a row opens the group editor with **that one feed** added
+- **Add … to** at the top chooses the group: one of yours, or a new one named
+  for the feed's category
+- Check **State** and **Action**, then save. Nothing is stored before that. A
+  feed starts as Off while this firewall lacks the account that it needs, and
+  a new group for a list of addresses to allow starts as Disabled
+- Labels next to a feed's name say that it is an alternative, experimental, or
+  needs an account
 
 - [ ] Feeds → IPv4: **+** one IPv4 feed you already trust
-- [ ] Open that group, confirm it is enabled, save
+- [ ] Choose its group, check the action, save
 - [ ] Feeds → DNSBL: **+** one domain feed (EasyList-style if you want to
       test AdBlock below)
-- [ ] Enable that DNSBL group, save
+- [ ] Check that the DNSBL group is not Disabled, save
 - [ ] **Update → Run Now**
 
 ---
@@ -701,8 +696,8 @@ may be greyed — that is expected, not a bug.
 
 **How to try it**
 
-- [ ] Feeds → DNSBL: **+** a known EasyList-style ads/trackers feed, then
-      enable that group
+- [ ] Feeds → DNSBL: **+** a known EasyList-style ads/trackers feed, and
+      save its group with an action other than Disabled
 - [ ] **Update → Run Now**, Scope **DNSBL**
 - [ ] From a client, resolve a hostname you expect that list to block —
       it should fail to resolve (0.0.0.0 / :: / NXDOMAIN)
@@ -866,8 +861,9 @@ apply at the next schedule check, normally within 15 minutes, or when you
       Availability Sync** but not DNSBL settings, the Sync page shows a
       yellow warning: the peer needs DNSBL enabled with the same settings
       for DNSBL IPs, or its `pfB_DNSBLIP_v4` / `_v6` rules are skipped
-- [ ] Feeds: **+** one IPv4 feed and one DNSBL feed, enable those groups,
-      run an update; scan for red icons and open the legend if you see one
+- [ ] Feeds: **+** one IPv4 feed and one DNSBL feed, save them in
+      groups that are not Disabled, run an update; the feeds are then under
+      **Your Feeds**
 
 ### Dashboard and pfSense logs
 

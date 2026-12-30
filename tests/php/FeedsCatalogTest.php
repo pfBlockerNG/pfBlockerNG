@@ -15,7 +15,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_feeds_catalog')]
 #[CoversFunction('pfb_feeds_catalog_texts')]
 #[CoversFunction('pfb_core_credentials_settings')]
-#[CoversFunction('convert_feeds_json')]
 final class FeedsCatalogTest extends TestCase
 {
 	private const CATALOG = ['credentials' => ['paid' => ['label' => ['i18n' => 'paid'], 'fields' => ['token' => ['label' => ['i18n' => 'token'], 'was' => ['key']]]]],
@@ -64,7 +63,6 @@ final class FeedsCatalogTest extends TestCase
 		$this->core(['status' => 200, 'error' => NULL, 'body' => ['version' => 'v2026-12-24.1.aaaaaaa',
 			'catalog' => ['ipv4' => ['New' => ['description' => ['i18n' => 'new'], 'feeds' => []]]], 'texts' => ['new' => 'Novo'], 'categories' => []]]);
 		$this->assertSame(['ipv4' => ['New' => ['description' => 'Novo', 'feeds' => []]]], pfb_feeds_catalog());
-		$this->assertSame('Novo', convert_feeds_json()['ipv4']['New']['description']);
 		$this->assertSame([['GetFeedCatalog', ['locale' => 'pt_BR']]], $this->calls);
 	}
 
@@ -129,14 +127,6 @@ final class FeedsCatalogTest extends TestCase
 		$catalog = pfb_feeds_catalog();
 		$paid = $catalog['credentials']['paid'];
 		$this->assertSame($want, [$paid['fields']['token']['label'], $catalog['ipv4']['PRI1']['feeds'][0]['info'], $paid['label']]);
-	}
-
-	/** An alias name of the user's own takes the place of the catalog's in the group's texts, as before the texts had keys. */
-	public function testARenamedGroupIsNamedSoInItsTexts(): void
-	{
-		config_set_path('installedpackages/pfblockerngglobal/feed_pri1', 'Mine');
-		$group = convert_feeds_json()['ipv4']['Mine'];
-		$this->assertSame(['Mine lists', "PRI1 lists\nMany entries"], [$group['description'], $group['info']]);
 	}
 
 	/** Core runs the settings program and waits for it, so that program never asks Core. */

@@ -98,7 +98,7 @@ final class FeedsByCategoryTest extends TestCase
 			}
 		}
 		$links = static fn(Dom\Element $row): array => array_map(static fn($a): string => $a->getAttribute('href'), iterator_to_array($row->querySelectorAll('a')));
-		$this->assertSame(['https://full.example/', 'https://full.example/l', 'https://full.example/since', 'https://full.example/terms?a&b', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::FULL],
+		$this->assertSame(['https://full.example/', 'https://full.example/l', 'https://full.example/since', 'https://full.example/terms?a&b', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::FULL . '&category=cat.ip.attackers'],
 			$links($full));
 		$this->assertContains('https://paid.example/', $links($other), 'where to get the account');
 		$this->assertNotContains('https://full.example/30', $links($other), 'the browser would ask for it without the account');

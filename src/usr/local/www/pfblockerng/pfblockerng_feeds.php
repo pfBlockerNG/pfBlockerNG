@@ -27,22 +27,10 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global $pfb;
 pfb_global();
 
-$fconfig	= PfbConfig::readSection('installedpackages/pfblockerngglobal');
-
-convert_feeds_json();	// for $pfb['feeds_list']
-
 // Active sub-tab type (?type=ipv4|ipv6|dnsbl). The other pages' plain "Feeds" links have none.
 $gtype = 'ipv4';
 if (is_string($_REQUEST['type'] ?? NULL) && isset(PFB_FEEDS_SECTIONS[$_REQUEST['type']])) {
 	$gtype = $_REQUEST['type'];
-}
-
-// $pfb['feeds_list'], from convert_feeds_json(): the catalog's groups of each type, by their own name, with the name they have here
-$type_data = is_array($pfb['feeds_list'][$gtype] ?? NULL) ? $pfb['feeds_list'][$gtype] : array();
-$pconfig = array();
-foreach (array_keys($type_data) as $o_aliasname) {
-	$l_aliasname = strtolower((string) $o_aliasname);
-	$pconfig['feed_' . $l_aliasname] = $fconfig['feed_' . $l_aliasname] ?? '';
 }
 
 $input_errors = array();
@@ -64,14 +52,6 @@ if ($_POST) {
 			header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}&deleted=1");
 			exit;
 		}
-	}
-	elseif (isset($_POST['save'])) {
-		$input_errors = pfb_feeds_group_names_save($_POST, $gtype, $type_data);
-		if (!$input_errors) {
-			header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
-			exit;
-		}
-		$pconfig = array_replace($pconfig, array_intersect_key(array_filter($_POST, 'is_string'), $pconfig));	// the form as it was posted
 	}
 }
 
@@ -131,28 +111,6 @@ if ($over_http) {
 <input type="hidden" name="type" id="type" value="<?=$gtype?>" />
 <?php
 
-$section = new Form_Section(pfb_text('feeds.names.section'), 'feedsettings', COLLAPSIBLE|SEC_CLOSED);
-$section->addInput(new Form_StaticText(NULL, pfb_text_html('feeds.names.help')));
-foreach (array_keys($type_data) as $o_aliasname) {
-	$l_aliasname = 'feed_' . strtolower((string) $o_aliasname);
-	$section->addInput(new Form_Input($l_aliasname, (string) $o_aliasname, 'text', $pconfig[$l_aliasname]))->setWidth(3);
-}
-
-$btn_save = new Form_Button(
-	'save',
-	pfb_text('feeds.names.save'),
-	NULL,
-	'fa-solid fa-save'
-);
-
-$btn_save->removeClass('btn-primary')->addClass('btn-primary btn-sm');
-$section->addInput(new Form_StaticText(
-	NULL,
-	$btn_save
-));
-print ($section);
-
-// After the names of the predefined groups: Enter in a name field presses the form's first button, which must be its save
 pfb_feeds_catalog($catalog_state);
 $section = new Form_Section(pfb_text('feeds.catalog.section'));
 $section->addInput(new Form_StaticText(pfb_text('feeds.catalog.version.label'), pfb_feeds_catalog_status($catalog_state)));

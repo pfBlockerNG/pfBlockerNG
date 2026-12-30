@@ -42,7 +42,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_catalog_frequencies')]
 #[CoversFunction('pfb_feed_use_links')]
 #[CoversFunction('pfb_feed_address_html')]
-#[CoversFunction('pfb_feeds_group_names_save')]
 #[CoversFunction('pfb_feeds_rows_html')]
 #[CoversFunction('pfb_group_entries')]
 #[CoversFunction('pfb_feeds_write')]
@@ -509,20 +508,10 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringContainsString('must not be empty', implode(self::entries(['entry-0' => 'new|MQ==', 'name-0' => ''])[2]));
 	}
 
-	public function testTheCatalogOpensTheGroupThatItsFeedBelongsTo(): void
+	/** A link of another page has one address and one note, on one line. */
+	public function testANoteOfALinkIsOneLine(): void
 	{
-		self::store([self::own(['id' => self::OPEN, 'name' => 'Opened'])], ['Other' => [], 'G' => [self::use(self::OPEN)]]);
-		$groups = pfb_shared_feeds_stored('feeds/ipv4', 1);
-		[$rowid, $group, $rows] = pfb_group_prefill('ipv4', 'addgroup', 'G', $groups);
-		$this->assertSame([1, 'G'], [$rowid, $group['aliasname']]);
-		$this->assertSame(['feed|' . self::KEYED => 'Disabled', 'feed|' . self::ASK => 'Disabled'], array_column($rows, 'state', 'value'), 'without what the group has, and off until the key is there');
-		$this->assertSame([], pfb_group_prefill('ipv4', 'add', self::OPEN, $groups)[2]);
-		[$rowid, $group, $rows] = pfb_group_prefill('dnsbl', 'add', self::DOMAINS, []);
-		$this->assertSame([0, 'D', 'D'], [$rowid, $group['aliasname'], $group['description']]);
-		$this->assertSame([['value' => 'feed|' . self::DOMAINS, 'state' => 'Enabled', 'action' => 'Deny'] + PFB_ENTRY_ROW], $rows);
-		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", $groups)[2][0]['value'], 4)), 'one line');
-		$this->assertNull(pfb_group_prefill('ipv4', 'add', self::DOMAINS, $groups));
-		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'None', $groups));
+		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", [])[2][0]['value'], 4)));
 	}
 
 	/** What a row shows is what a save of it stores again. */
@@ -562,25 +551,16 @@ final class FeedPagesTest extends TestCase
 	public function testTheFeedsPageListsEachFeedOnce(): void
 	{
 		$this->assertStringContainsString('no feeds yet', pfb_feeds_rows_html('ipv4'));
-		self::store([self::own(['name' => 'zeta<i>', 'url' => 'javascript:alert(1)']), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Alpha', 'url' => 'https://former.example/'])],
+		self::store([self::own(['name' => 'zeta<i>', 'url' => 'javascript:alert(1)']), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Alpha', 'url' => 'https://former.example/']),
+			self::own(['id' => self::KEYED, 'name' => 'Beta'])],
 			['A' => [self::use(self::OPEN)], 'B' => [self::use(self::OPEN, ['state' => 'Disabled'])]]);
 		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
 		$rows = array_map(static fn($r): array => array_map(static fn($c): string => trim($c->textContent), iterator_to_array($r->querySelectorAll('td'))), iterator_to_array($dom->querySelectorAll('tr')));
-		$this->assertSame([['Alpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
+		$this->assertSame([['Alpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Beta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
 			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
 		$this->assertNull($dom->querySelector('a[href^=javascript]'));
-		$this->assertSame(self::TYPED, $dom->querySelector('button[name=delete]')->getAttribute('value'));
-	}
-
-	public function testTheNamesOfThePredefinedGroups(): void
-	{
-		$this->assertSame([], pfb_feeds_group_names_save(['feed_g' => 'Mine'], 'ipv4', ['G' => 'G', 'Elsewhere' => 'Kept']));
-		$this->assertSame(['feed_g' => 'Mine'], config_get_path('installedpackages/pfblockerngglobal'));
-		$this->assertStringContainsString('24 characters', implode(pfb_feeds_group_names_save(['feed_g' => str_repeat('a', 25)], 'ipv4', ['G' => 'G'])));
-		$this->assertSame([], pfb_feeds_group_names_save(['feed_d' => str_repeat('a', 25)], 'dnsbl', ['D' => 'D']));
-		$this->assertStringContainsString('letters, digits', implode(pfb_feeds_group_names_save(['feed_g' => ['a']], 'ipv4', ['G' => 'G'])));
-		$GLOBALS['pfb_test_write_config_result'] = -1;
-		$this->assertStringContainsString('could not be written', implode(pfb_feeds_group_names_save(['feed_g' => 'Other'], 'ipv4', ['G' => 'G'])));
+		$this->assertNull($dom->querySelector('a[href^="https://keyed"]'), 'the browser would ask for it without the account');
+		$this->assertSame([self::KEYED, self::TYPED, self::OWN], array_map(static fn($b): string => $b->getAttribute('value'), iterator_to_array($dom->querySelectorAll('button[name=delete]'))));
 	}
 
 	/** The posted form of the stored group at $rowid (a new one when there is none), as the page shows it. */
@@ -1322,10 +1302,9 @@ final class FeedPagesTest extends TestCase
 		$this->assertNotSame([], pfb_feed_save($list(self::post()), 'ipv4')['errors']);
 		$this->assertNotSame([], pfb_group_save($list(self::form('ipv4', 0)), 'ipv4', 0)['errors']);
 		$this->assertNotSame([], pfb_group_save(['aliasname_loaded' => 'G'] + $list(self::form('ipv4', 0)), 'ipv4', 0)['errors']);
-		$this->assertNotSame([], pfb_feeds_group_names_save(['feed_g' => ['x']], 'ipv4', ['G' => 'G']));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
 		foreach (['feed_edit', 'category_edit', 'feeds', 'category'] as $name) {
-			self::page($name, ['type' => ['ipv4'], 'id' => ['x'], 'rowid' => ['0'], 'act' => ['add'], 'atype' => ['x'], 'groups' => 'x']);
+			self::page($name, ['type' => ['ipv4'], 'id' => ['x'], 'rowid' => ['0'], 'act' => ['add'], 'atype' => ['x'], 'category' => ['x'], 'into' => ['x'], 'groups' => 'x']);
 		}
 	}
 
@@ -1418,7 +1397,6 @@ final class FeedPagesTest extends TestCase
 
 	/** Issue #5692: a link of a page drawn from another catalog says that its feed is gone, and its form replaces no group. */
 	#[TestWith(['add', self::OPEN, TRUE])]
-	#[TestWith(['addgroup', 'G', TRUE])]
 	#[TestWith(['addgroup', 'Whitelist|192.0.2.1|x', TRUE])]
 	#[TestWith(['add', self::OWN, FALSE])]
 	#[TestWith(['addgroup', 'Gone', FALSE])]
@@ -1428,6 +1406,22 @@ final class FeedPagesTest extends TestCase
 		$page = self::page('category_edit', ['type' => 'ipv4', 'act' => $action, 'atype' => $what]);
 		$this->assertSame($known ? 0 : 1, $page->querySelectorAll('.input-errors li')->length);
 		$this->assertSame(['2', ''], array_map(static fn(string $f): string => $page->querySelector("[name={$f}]")->getAttribute('value'), ['rowid', 'aliasname_loaded']));
+	}
+
+	/** Issue #6106: the page gives the feed to the group that the link names, and its choice of another keeps the category. */
+	public function testALinkOfACatalogFeedNamesTheGroupAndTheCategory(): void
+	{
+		self::store([], ['First' => [], 'Second' => []]);
+		$evil = '"><script>alert(1)</script>';
+		$page = self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'category' => $evil, 'into' => 'Second']);
+		$value = static fn(string $name): ?string => $page->querySelector("[name={$name}]")?->getAttribute('value');
+		$this->assertSame(['1', 'Second', 'feed|' . self::OPEN], array_map($value, ['rowid', 'aliasname_loaded', 'entry-0']));
+		$chosen = $page->querySelector('#pfb_add_to [aria-current]');
+		parse_str((string) parse_url($chosen->getAttribute('href'), PHP_URL_QUERY), $query);
+		$this->assertSame(['Second', $evil], [$chosen->textContent, $query['category']]);
+		$this->assertStringNotContainsString($evil, $page->saveHtml());
+		$this->assertSame('2', self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'into' => ''])->querySelector('[name=rowid]')->getAttribute('value'));
+		$this->assertCount(0, self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'])->querySelectorAll('#pfb_add_to'), 'nothing to choose in a group that is opened by itself');
 	}
 
 	/** Issue #1777: UT1's categories have a name and a description in each language that the page offers, of the package's own file. */
