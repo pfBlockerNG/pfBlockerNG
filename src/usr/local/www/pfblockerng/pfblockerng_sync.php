@@ -57,8 +57,8 @@ if ($_POST) {
 	}
 	elseif (isset($_POST['save'])) {
 
-		// Validate varsynctimeout. Default 150 and max at 5000
-		$_POST['varsynctimeout'] = min(5000, pfb_filter($_POST['varsynctimeout'], PFB_FILTER_NUM, 'Sync', 150));
+		// Validate varsynctimeout. Default 150 and max at 600 (seconds)
+		$_POST['varsynctimeout'] = min(600, pfb_filter($_POST['varsynctimeout'], PFB_FILTER_NUM, 'Sync', 150));
 
 		// Validate Select field options
 		$select_options = array(	'varsynconchanges'	=> ''
@@ -246,7 +246,7 @@ $section->addInput(new Form_Input(
 	pfb_text('sync.timeout.label'),
 	'number',
 	$pconfig['varsynctimeout'],
-	[ 'min' => 0, 'max' => 5000, 'step' => 50, 'placeholder' => pfb_text('sync.timeout.placeholder') ]
+	[ 'min' => 0, 'max' => 600, 'step' => 50, 'placeholder' => pfb_text('sync.timeout.placeholder') ]
 ))->setHelp(pfb_text_html('sync.timeout.help'));
 
 $section->addInput(new Form_Select(

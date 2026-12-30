@@ -168,7 +168,7 @@ def test_sync_timeout_scalar_round_trip(webui: WebUI, smoke_vm: helpers.SmokeVM)
     True transition: assert the seeded baseline (150), POST 300 and assert
     config.xml holds 300, then POST 150 and assert it returned -- so the green
     proves each POST CAUSED its change. ``varsynctimeout`` is sanitised by
-    ``pfb_filter(..., PFB_FILTER_NUM, 150)`` then ``min(5000, ...)``, so a clean
+    ``pfb_filter(..., PFB_FILTER_NUM, 150)`` then ``min(600, ...)``, so a clean
     in-range integer stores verbatim.
     """
     vm = smoke_vm
@@ -211,9 +211,9 @@ def test_sync_settings_save_without_a_target_while_sync_is_off(webui: WebUI, smo
 
 
 def test_sync_timeout_clamped_to_max(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """An over-range timeout is CLAMPED to 5000 (the ``min(5000, ...)`` branch).
+    """An over-range timeout is CLAMPED to 600 seconds (the ``min(600, ...)`` branch, issue #6556).
 
-    Distinct from the verbatim path: BEFORE is 150, a POST of 99999 stores 5000
+    Distinct from the verbatim path: BEFORE is 150, a POST of 99999 stores 600
     (not 99999, not 150) -- proving the clamp is a real branch, not a reject. The
     value is sanitised in place, so config.xml DOES change (no input error).
     """
@@ -223,7 +223,8 @@ def test_sync_timeout_clamped_to_max(webui: WebUI, smoke_vm: helpers.SmokeVM) ->
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "seeded timeout baseline not 150"
 
         _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "99999", "syncscope": SYNC_POLICY})
-        assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "5000", "over-range timeout not clamped to 5000"
+        assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "600", "over-range timeout not clamped to 600"
+        assert 'max="600"' in _sync_page_html(webui), "the field does not name its maximum"
     finally:
         _seed_sync(vm)
 

@@ -391,4 +391,12 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertStringNotContainsString('typed', $logs);
 		$this->assertStringNotContainsString('secret-', $logs);
 	}
+
+	/** Issue #6556: the time limit is in seconds, and the page takes at most ten minutes. */
+	public function testTheTimeLimitIsAtMostSixHundredSeconds(): void
+	{
+		$this->save(['varsynctimeout' => '99999'] + self::form([self::A, self::B]));
+
+		$this->assertEquals(600, config_get_path(self::SECTION . '/varsynctimeout'));
+	}
 }
