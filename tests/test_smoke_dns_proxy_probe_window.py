@@ -1,10 +1,8 @@
-"""Off-appliance tests of the on-box probe window in the pfB-DNS decider-restart test (issue #3566).
+"""Off-appliance tests of the on-box probe window in pfB-DNS's restart and upgrade tests (issues #3566, #4986).
 
-The live test asks the proxy for a listed name every 0.2 s while an update pass restarts the decider, then insists on
-UPGRADE_PROBE_MIN_ROWS answers so that "every probe got the VIP" means something. The probe window used to be the
-duration of the update pass, which is a property of the runner, not of the test: CI runs whose pass took 0.5-0.6 s
-logged 4 rows and failed the count, runs whose pass took 0.75-0.85 s logged 5-6 and passed. These cases pin that
-`_Probe.stop()` guarantees a minimum sample size, not coverage of the restart window; cleanup via `abort()` never waits.
+The live tests ask the proxy for a listed name all the time while Core restarts, then judge every answer and the
+longest silence. That means something only when the log covers the restart to its end: these cases pin that
+`_Probe.stop()` waits for an answer newer than the call; cleanup via `abort()` never waits.
 """
 
 from __future__ import annotations
@@ -43,11 +41,15 @@ class _Guest:
         self.clock = clock
         self.began = clock.now
         self.killed: float | None = None
+        self.silent_until = 0.0  # no answer before this time
 
     def log(self) -> str:
         end = self.clock.now if self.killed is None else self.killed
         count = int((end - self.began) / PERIOD + 1e-9) + 1
-        return "".join(f"{1_794_000_000 + int(self.began + i * PERIOD)} {ANSWER}\n" for i in range(count))
+        asked = [self.began + i * PERIOD for i in range(count)]
+        return "".join(
+            f"{1_794_000_000 + int(at)} {'NONE:-' if 0 < at < self.silent_until else ANSWER}\n" for at in asked
+        )
 
 
 @pytest.fixture
@@ -67,23 +69,24 @@ def guest(monkeypatch: pytest.MonkeyPatch) -> tuple[_Clock, _Guest, dns._Probe]:
     return clock, guest, probe
 
 
-def test_the_loop_runs_on_until_it_has_the_rows_asked_for(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
-    """An update pass of 0.55 s (a fast runner) leaves 3 rows; the stop waits for the 5 the assertion needs."""
-    clock, _guest, probe = guest
-    clock.now += 0.55  # the update pass
+def test_the_stop_waits_for_the_end_of_the_silence(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
+    """The log's last rows are misses (Core is still away for the probe): the stop waits until the VIP is back."""
+    clock, guest_, probe = guest
+    guest_.silent_until = 6.0
+    clock.now += 4.0  # the restart
     rows = probe.stop()
-    assert len(rows) >= dns.UPGRADE_PROBE_MIN_ROWS, rows
-    assert dns._dns_gap(rows, h.NULL_IP4) == 0, rows  # every row got the VIP
+    assert dns._answered(rows[-1].partition(" ")[2], h.NULL_IP4), rows
+    assert dns._dns_gap(rows, h.NULL_IP4) == 6, rows
 
 
-def test_a_window_that_already_holds_the_rows_is_not_extended(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
-    """A slow runner (a pass of 2 s) has the rows already: the stop does not wait for more."""
-    clock, _guest, probe = guest
+def test_the_stop_waits_for_an_answer_newer_than_the_call(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
+    """A log full of answers may still miss the end of the restart: one more answer, and no longer wait than that."""
+    clock, guest_, probe = guest
     clock.now += 2.0
-    before = clock.now
+    before = len(guest_.log().splitlines())
     rows = probe.stop()
-    assert len(rows) >= dns.UPGRADE_PROBE_MIN_ROWS
-    assert clock.now - before < 1.0, "the stop waited although the loop had enough rows"
+    assert len(rows) > before, rows
+    assert clock.now < 3.0, "the stop waited on after the new answer"
 
 
 def test_the_cleanup_stop_kills_at_once(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
@@ -96,7 +99,7 @@ def test_the_cleanup_stop_kills_at_once(guest: tuple[_Clock, _Guest, dns._Probe]
     assert probe.abort() == rows
 
 
-def test_a_loop_that_never_reaches_the_rows_fails_loudly_and_is_still_killed(
+def test_a_loop_that_logs_no_new_answer_fails_loudly_and_is_still_killed(
     guest: tuple[_Clock, _Guest, dns._Probe],
 ) -> None:
     """A loop that cannot log (the guest hung) is a failure of the wait, not a silent short read; the loop is killed."""

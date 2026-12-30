@@ -2277,16 +2277,15 @@ UPGRADE_PROBE_DIR = "/var/tmp/pfb3566_probe"
 UPGRADE_PROBE_LOG = f"{UPGRADE_PROBE_DIR}/log"
 UPGRADE_PROBE_PROCESS = "pfb3566_probe[.]sh"  # for pkill -f; the brackets keep it off its own command
 UPGRADE_PROBE_SPAN = 800  # s: the probe ends itself by then whatever happens
-UPGRADE_PROBE_MIN_ROWS = 5
 UPGRADE_PROBE_WAIT = 30.0
 # s: the most pfB-DNS may go unanswered over an upgrade, which restarts Core on the new binary (#4303): the rc stop's
 # 7 s bound, the start and the snapshot load, with room for a loaded runner
 UPGRADE_DNS_GAP_MAX = 20
 
-# One row per answer: "<epoch> <RCODE>:<addresses>", NONE:- when nothing answered in 3 s.
+# One row per answer: "<epoch> <RCODE>:<addresses>", NONE:- when nothing answered in 1 s.
 UPGRADE_PROBE_SCRIPT = r"""#!/bin/sh
 while [ "$(/bin/date +%s)" -lt "$PROBE_END" ]; do
-	a=$(/usr/bin/timeout 3 /usr/local/bin/drill "$PROBE_NAME" A @127.0.0.1 2>/dev/null | /usr/bin/awk '
+	a=$(/usr/bin/timeout 1 /usr/local/bin/drill "$PROBE_NAME" A @127.0.0.1 2>/dev/null | /usr/bin/awk '
 		/rcode:/ { sub(/.*rcode: */, ""); sub(/,.*/, ""); rc = $0 }
 		/^;; ANSWER SECTION/ { ans = 1; next }
 		ans && (NF == 0 || /^;;/) { ans = 0 }
@@ -2337,7 +2336,7 @@ def _cat(vm: SmokeVM, path: str) -> str | None:
 
 
 class _Probe:
-    """An on-box loop (daemon(8)) asking the proxy at 127.0.0.1 for a name every 0.2 s; `stop` returns its log."""
+    """An on-box loop (daemon(8)) asking the proxy at 127.0.0.1 for a name without pause; `stop` returns its log."""
 
     def __init__(self, vm: SmokeVM, name: str) -> None:
         self.vm = vm
@@ -2365,11 +2364,15 @@ class _Probe:
         )
 
     def stop(self) -> list[str]:
-        """Guarantee the minimum sample size, not coverage of the restart window; always clean up."""
+        """The log, once it holds a VIP answer newer than this call, so it covers all that came before; cleans up."""
         try:
             if self.rows is None:
+                seen = len((_cat(self.vm, UPGRADE_PROBE_LOG) or "").splitlines())
                 h.wait_until(
-                    lambda: len((_cat(self.vm, UPGRADE_PROBE_LOG) or "").splitlines()) >= UPGRADE_PROBE_MIN_ROWS,
+                    lambda: any(
+                        _answered(row.partition(" ")[2], h.NULL_IP4)
+                        for row in (_cat(self.vm, UPGRADE_PROBE_LOG) or "").splitlines()[seen:]
+                    ),
                     timeout=UPGRADE_PROBE_WAIT,
                     interval=0.5,
                 )
@@ -2406,41 +2409,10 @@ def _dns_gap(rows: list[str], address: str) -> int | None:
     return None if missed or last is None else gap
 
 
-def _assert_never_resolved(rows: list[str], diagnostics: str) -> None:
+def _assert_never_resolved(vm: SmokeVM, rows: list[str]) -> None:
     """Each answer the probe got for the listed name is the VIP or holds no address: nothing resolved it unfiltered."""
     resolved = [row for row in rows if row.rpartition(":")[2] not in ("-", h.NULL_IP4)]
-    assert not resolved, "the listed name was resolved:\n" + "\n".join(resolved[:20]) + f"\n{diagnostics}"
-
-
-@pytest.mark.timeout(600)
-def test_a_restart_of_the_service_resolves_no_listed_name(rig: Rig, proxy_on: State) -> None:
-    """The service is restarted from Status > Services: silence at most, never an unfiltered answer (#4986).
-
-    Given pfB-DNS serving, and an on-box probe asking for a listed name every 0.2 s,
-    When the pfb_core service is restarted from Status > Services,
-    Then the probe got the VIP or no answer each time, and the VIP again within UPGRADE_DNS_GAP_MAX s; Core is another
-      process, and no notice says that pfB-DNS is stopped.
-    """
-    vm = rig.vm
-    before = _settled_pids(vm)
-    probe = _Probe(vm, rig.names.blocked)
-    try:
-        probe.start()
-        _php_ok(
-            vm,
-            "require_once('service-utils.inc'); require_once('services.inc'); service_control_restart('pfb_core', []);",
-            "restart pfb_core",
-        )
-        _wait_proxy_serves(rig)
-        after = _settled_pids(vm)
-        assert after.gateway != before.gateway, f"premise: the service did not restart: {before} -> {after}"
-        rows = probe.stop()
-    finally:
-        probe.abort()
-    _assert_never_resolved(rows, _diagnostics(vm))
-    gap = _dns_gap(rows, h.NULL_IP4)
-    assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, f"gap {gap}:\n" + "\n".join(rows[-40:])
-    assert _startup_notices(vm, STOPPED_NOTICE_ID) == [], "the notice about the stop outlived the restart"
+    assert not resolved, "the listed name was resolved:\n" + "\n".join(resolved[:20]) + f"\n{_diagnostics(vm)}"
 
 
 @pytest.mark.timeout(900)  # a pkg upgrade with its install hooks, an update pass, then the branch build put back
@@ -2454,7 +2426,7 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
     `pkg add -f` of the installed version is an in-place overwrite that skips it.
 
     Given the toggle on and the proxy serving, its gateway and supervisor pids, and an on-box probe asking for
-      a listed name every 0.2 s,
+      a listed name all the time,
     When the branch package, re-versioned higher, comes in by `pkg upgrade` from a file:// repo,
     Then the toggle is still on, the Resolver still moved, the proxy running, a listed name still gets the VIP, and
       the probe got the VIP again within UPGRADE_DNS_GAP_MAX s of its last answer before the upgrade's restart: Core
@@ -2502,15 +2474,12 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
         rows = probe.stop()
         gap = _dns_gap(rows, h.NULL_IP4)
         print(f"pfB-DNS gap over the package upgrade: {gap} s (pids {before} -> {during})", flush=True)
-        assert len(rows) >= UPGRADE_PROBE_MIN_ROWS, (
-            f"the probe logged {len(rows)} rows, expected {UPGRADE_PROBE_MIN_ROWS}"
-        )
         assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, (
             f"pfB-DNS was not answering again within {UPGRADE_DNS_GAP_MAX} s of the upgrade's restart (gap {gap}):\n"
             + "\n".join(rows[-40:])
             + f"\n{diagnostics}"
         )
-        _assert_never_resolved(rows, diagnostics)
+        _assert_never_resolved(vm, rows)
         h.reload(vm, "update")  # the next update
         later = _settled_pids(vm)
         assert later == during, (

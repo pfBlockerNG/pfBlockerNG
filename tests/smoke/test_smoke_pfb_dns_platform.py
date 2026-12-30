@@ -9,7 +9,8 @@ runner's stub upstream), in Unbound mode and in Standalone mode:
 * a first platform read that fails (the Resolver's access lists cannot be read): Core takes nothing over and nothing
   answers port 53, also when a settings change arrives meanwhile, until the read recovers and the takeover
   serves that change;
-* one Kea family that cannot be read: the other family's leases are still answered, also from Core's next start.
+* one Kea family that cannot be read: the other family's leases are still answered, also from Core's next start;
+* a restart of the service: no answer at most, never an unfiltered one (#4986).
 
 The first boot itself (a real reboot) is ``test_smoke_pfb_dns_platform_boot.py`` (marker ``reboot``).
 
@@ -54,12 +55,19 @@ from .test_smoke_dns_proxy import (
     LAN_V6_ADDR,
     PROXY_LOG,
     PROXY_RC,
+    STOPPED_NOTICE_ID,
+    UPGRADE_DNS_GAP_MAX,
     State,
+    _assert_never_resolved,
     _client_alias,
+    _dns_gap,
     _listeners,
     _php_ok,
+    _Probe,
     _proxy_log,
+    _settled_pids,
     _sh,
+    _startup_notices,
 )
 from .test_smoke_pfb_dns_forwarder import _standalone, _unbound_running
 
@@ -470,3 +478,42 @@ def test_one_kea_family_that_cannot_be_read_keeps_the_others_leases_answered(gw:
             _wait(lambda: not _unbound_running(vm), "the new Core keeps Standalone: Unbound stopped", vm, timeout=60.0)
         _wait(lambda: h.resolves_to(_answer(gw, name), LEASE_V4), "the v4 lease after the restart", vm)
         _assert_lease_answered(gw, mode, name, LEASE_V4)
+
+
+# --------------------------------------------------------------------------- #
+# A restart of the service
+# --------------------------------------------------------------------------- #
+
+
+def test_a_restart_of_the_service_resolves_no_listed_name(gw: Gateway, mode: str) -> None:
+    """The service is restarted from Status > Services: silence at most, never an unfiltered answer (#4986).
+
+    Given pfB-DNS serving in `mode`, and an on-box probe asking for a listed name all the time,
+    When the pfb_core service is restarted from Status > Services,
+    Then the probe got the VIP or no address each time, and the VIP again within UPGRADE_DNS_GAP_MAX s; Core and its
+      supervisor are other processes, the mode is kept, and no notice says that pfB-DNS is stopped.
+    """
+    vm = gw.vm
+    before = _settled_pids(vm)
+    probe = _Probe(vm, gw.names.ready)
+    try:
+        probe.start()
+        _php_ok(
+            vm,
+            "require_once('service-utils.inc'); require_once('services.inc'); service_control_restart('pfb_core', []);",
+            "restart pfb_core",
+        )
+        _wait(lambda: _serves(gw), "pfB-DNS serves after the restart", vm)
+        after = _settled_pids(vm)
+        assert after.gateway != before.gateway and after.supervisor != before.supervisor, (
+            f"premise: the service did not restart: {before} -> {after}"
+        )
+        rows = probe.stop()
+    finally:
+        probe.abort()
+    _assert_never_resolved(vm, rows)
+    gap = _dns_gap(rows, h.NULL_IP4)
+    _say(f"{mode}: pfB-DNS silent for {gap} s over the restart, {len(rows)} probes")
+    assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, f"gap {gap}:\n" + "\n".join(rows[-40:])
+    _wait(lambda: _unbound_running(vm) == (mode == "unbound"), f"{mode} mode kept", vm, timeout=60.0)
+    assert _startup_notices(vm, STOPPED_NOTICE_ID) == [], "the notice about the stop outlived the restart"
