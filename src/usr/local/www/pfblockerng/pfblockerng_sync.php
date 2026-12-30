@@ -166,8 +166,8 @@ if ($_POST) {
 					case 'varsyncipaddress':
 						// issue #6001: store a bare IPv6 address, one bracket pair removed. The whole-value
 						// pattern stands beside is_ipaddrv6() because that helper accepts loose text such as "2001:db8::+1" and "fe80::1 %em0".
-						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
-							continue 2;
+						if (($_POST['varsynconchanges'] !== 'manual') && ($value === '')) {	// only the manual mode uses the targets
+							break;	// stored blank: the row may hold another target's host, as Delete renumbers the form
 						}
 						$target = preg_replace('/^\[(.+)\]$/D', '$1', $value);
 						$value = (is_ipaddrv6($target) && preg_match('/^[0-9A-Fa-f:.]+(%[A-Za-z0-9_.-]+)?$/D', $target) === 1)
@@ -201,11 +201,12 @@ if ($_POST) {
 
 		// Per-target enable checkbox: an unchecked box sends no POST field, so the
 		// in-loop switch cannot persist it. Resolve it for every touched row after
-		// the loop -- 'on' when checked, '' otherwise -- so a new or re-enabled
+		// the loop -- 'on' when posted, '' otherwise (pfSense's Add button blanks the
+		// value of the box it copies, issue #6344) -- so a new or re-enabled
 		// target stores 'on' (the XMLRPC engine gates on $sh['varsyncdestinenable'])
 		// and a new or cleared disabled target stores the canonical '' (not absent).
 		foreach (array_keys($rowhelper_exist) as $r_idx) {
-			$enabled = ((($_POST["varsyncdestinenable-{$r_idx}"] ?? '') == 'on') ? 'on' : '');
+			$enabled = isset($_POST["varsyncdestinenable-{$r_idx}"]) ? 'on' : '';
 			$pfb['sconfig']['row'][$r_idx]['varsyncdestinenable'] = $enabled;
 			// foreign structure: pfblockerngsync/config/0/row is a dynamic XMLRPC row blob, not in registry
 			config_set_path("installedpackages/pfblockerngsync/config/0/row/{$r_idx}/varsyncdestinenable", $enabled);
