@@ -88,6 +88,10 @@ STUBEOF
         printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/${_absent}"
         chmod +x "${WORK}/bin/${_absent}"
     done
+    for _killer in pkill killall; do
+        printf '#!/bin/sh\necho "%s $*" >> "%s/killed-by-name"\n' "$_killer" "$WORK" > "${WORK}/bin/${_killer}"
+        chmod +x "${WORK}/bin/${_killer}"
+    done
     PATH="${WORK}/bin:${PATH}"
     export PATH
 
@@ -109,8 +113,12 @@ STUBEOF
 
   teardown() { rm -rf "$WORK"; }
 
+  # No example may kill by name: that reaches the VMs of everybody on the host (issue #6598). setup's stubs kill nothing and say so.
+  killed_by_name() { [ ! -e "${WORK}/killed-by-name" ] || { cat "${WORK}/killed-by-name" >&2; return 1; }; }
+
   BeforeEach 'setup'
   AfterEach  'teardown'
+  AfterEach  'killed_by_name'
 
   run_to_build() {
     sh "$SCRIPT" --no-two-vm "$@" >/dev/null 2>&1 || true

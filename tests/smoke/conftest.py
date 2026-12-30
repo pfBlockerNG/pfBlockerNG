@@ -160,7 +160,7 @@ DEFAULT_CLIENT_SSH_PORT = _lane_port(int(os.environ.get("SMOKE_CLIENT_SSH_HOSTPO
 # LAN socket crossover port (pfSense LISTENER <-> civm CONNECTOR). Lane-strided from
 # boot_vm.sh's historical default 12340, eliminating the bind(:0) TOCTOU race — the
 # port is now DETERMINISTIC per lane (lane 0 → 12340, lane 1 → 12350, …).
-# The pkill + lane stride on the leased box frees the port before boot.
+# smoke-on-box.sh kills the VMs that a dead run of the checkout left, which frees the port before boot.
 DEFAULT_LAN_SOCKET_PORT = _lane_port(int(os.environ.get("SMOKE_LAN_SOCKET_PORT", "12340")), _LANE)
 
 # HA pair (issue #3454): node B's host-forwards and the UDP sync link sit inside the lane's stride-10 block
@@ -751,8 +751,8 @@ def lan_socket_port() -> Iterator[int]:
     The port is lane-strided off boot_vm.sh's historical default 12340
     (``DEFAULT_LAN_SOCKET_PORT``) and written to ``SMOKE_LAN_SOCKET_PORT`` at
     import time, so BOTH boot_vm.sh invocations (pfSense LISTENER, civm CONNECTOR)
-    see the same value. The lane/pkill contract on the leased box frees the port
-    before boot — no bind(:0) race.
+    see the same value. smoke-on-box.sh kills the VMs that a dead run of the
+    checkout left, which frees the port before boot — no bind(:0) race.
 
     Must be depended on BEFORE pfSense boots (``smoke_vm`` depends on this fixture).
     """
