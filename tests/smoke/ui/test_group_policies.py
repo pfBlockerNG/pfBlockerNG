@@ -551,6 +551,6 @@ def test_the_plus_asks_for_whom_the_domain_is_allowed(
     with page.expect_navigation(timeout=60_000):
         buttons.filter(has_text="No").click()
 
-    assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == {domain}
+    assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == {domain, f"www.{domain}"}
     assert _source_entries(vm, "dnsbl", "Uiallow_typed") == {"kept.example"}, "Baseline's list must not change"
     assert stored(vm)["policyOnlyGroups"] == [{"group": "Allow_Evening"}]
