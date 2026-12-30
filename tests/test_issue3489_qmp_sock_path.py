@@ -97,6 +97,7 @@ def _boot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str | None =
         live_helpers, "wait_boot_complete", _raise if failure == "boot_complete_raises" else lambda vm: None
     )
     monkeypatch.setattr(live_helpers, "_write_cron_disable_flag", lambda vm: None)
+    monkeypatch.setattr(live_helpers, "_keep_system_log_whole", lambda vm: None)
     monkeypatch.setattr(smoke_conftest, "_log_guest_identity", lambda vm: None, raising=False)
     return smoke_conftest.boot_and_probe(Path("base.qcow2"), "key", log_path=tmp_path / "vm.log")
 

@@ -288,19 +288,16 @@ def test_the_status_sections_show_cores_status_and_never_the_key(webui: WebUI, s
     marker = f"smoke4073-{uuid.uuid4().hex}"
     # A warning: CE 2.9 and Plus keep only notice and up in the system log by default
     _sh(vm, f"/usr/bin/logger -p daemon.warning -t pfb_crowdsec 'level=warning msg={marker}'")
-    # pfSense rotates the log at its size limit, so the line may already be in system.log.0: the page shows it all the
-    # same (#5131). The forced rotation makes that happen on every run; the images do not compress rotated logs.
-    logs = ("/var/log/system.log", "/var/log/system.log.0")
+    # On a user's box pfSense rotates the log at its size limit, so the line may already be in system.log.0: the page
+    # shows it all the same (#5131). Here only the forced rotation moves it (helpers._keep_system_log_whole).
+    log = "/var/log/system.log"
     helpers.wait_until(
-        lambda: any(marker in helpers.read_log_file(vm, log) for log in logs),
+        lambda: marker in helpers.read_log_file(vm, log),
         interval=0.5,
         what="syslogd wrote the marker",
     )
-    # Not when pfSense has just rotated it: a second rotation would move the line on to system.log.1
-    _sh(vm, f"if grep -q {marker} {logs[0]}; then /usr/sbin/newsyslog -F {logs[0]}; fi")
-    assert marker not in helpers.read_log_file(vm, logs[0]), (
-        "before-state: the rotation took the line out of system.log"
-    )
+    _sh(vm, f"/usr/sbin/newsyslog -F {log}")
+    assert marker not in helpers.read_log_file(vm, log), "before-state: the rotation took the line out of system.log"
 
     # The status moves with every pull: the page shows what Core answered between these two reads
     before = _status(vm)
@@ -310,18 +307,20 @@ def test_the_status_sections_show_cores_status_and_never_the_key(webui: WebUI, s
     def between(field: str) -> bool:
         return before[field] <= int(_text(_by_id(page, f"cs-{field.replace('lapi_', '')}"))) <= after[field]
 
+    def timed_between(field: str, shown: str) -> bool:
+        times = re.findall(r'datetime="([^"]*)"', shown)
+        return len(times) == 1 and _iso(before[field]) <= times[0] <= _iso(after[field])
+
     assert KEY not in page, "the bouncer key was rendered into the page"
     assert _text(_by_id(page, "cs-service")) == "Running"
     assert _text(_by_id(page, "cs-lapi-url")) == f"http://127.0.0.1:{STUB_PORT}"
     last_pull = _by_id(page, "cs-last-pull")
-    assert any(f'datetime="{_iso(s["last_pull"])}"' in last_pull for s in (before, after)), (
+    assert timed_between("last_pull", last_pull), (
         f"the last successful pull, with its time: {last_pull!r}; Core answered {before['last_pull']}, "
         f"{after['last_pull']}"
     )
     last_error = _by_id(page, "cs-last-error")
-    assert any(f'datetime="{_iso(s["last_error_time"])}"' in last_error for s in (before, after)), (
-        f"the last error's time: {last_error!r}"
-    )
+    assert timed_between("last_error_time", last_error), f"the last error's time: {last_error!r}"
     assert after["last_error"] in _text(last_error), f"the last error's text: {after['last_error']!r} in {last_error!r}"
     assert "<refused>" in after["last_error"], f"vacuity guard: the error repeats the markup: {after['last_error']!r}"
     assert "<refused>" not in last_error, "the error text is HTML-escaped"

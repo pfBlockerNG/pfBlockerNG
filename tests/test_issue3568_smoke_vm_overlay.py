@@ -133,6 +133,7 @@ class _Rig:
         monkeypatch.setattr(smoke_conftest, "own_variant", lambda: SimpleNamespace(variant="CE"))
         monkeypatch.setattr(live_helpers, "wait_boot_complete", boot_complete)
         monkeypatch.setattr(live_helpers, "_write_cron_disable_flag", lambda vm: None)
+        monkeypatch.setattr(live_helpers, "_keep_system_log_whole", lambda vm: None)
         monkeypatch.setattr(live_helpers, "enable_strict_php_error_reporting", strict_php)
         # client_vm's own prerequisites: KVM and the binaries on PATH.
         real_exists = pathlib.Path.exists

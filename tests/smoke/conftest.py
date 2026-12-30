@@ -643,6 +643,7 @@ def boot_and_probe(
         helpers.wait_boot_complete(vm)
         # NEVER REMOVE: install the scheduler off-switch before pfBlockerNG can be installed.
         helpers._write_cron_disable_flag(vm)
+        helpers._keep_system_log_whole(vm)
         _log_guest_identity(vm)
     except BaseException:  # incl. Ctrl-C (KeyboardInterrupt)
         # Route a boot-complete failure (its loud timeout, or an SSH/php_eval error) through the
