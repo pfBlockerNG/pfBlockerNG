@@ -1012,9 +1012,10 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
-	/** Issue #6349: the page that a save opens has ?saved=1 in its address, and its form posts back to that address. So does the group editor's. */
+	/** Issue #6349: the page that a save opens has ?saved=1 in its address, and its form posts back to that address. The group editor and DNS > General do the same. */
 	#[TestWith(['blacklist', []])]
 	#[TestWith(['category_edit', ['type' => 'ipv4', 'rowid' => '0']])]
+	#[TestWith(['dns_general', ['checkservers' => '1']])]
 	public function testARefusedSaveOfThePageThatASaveOpenedShowsOnlyItsErrors(string $name, array $get): void
 	{
 		self::store([], ['A' => []]);
