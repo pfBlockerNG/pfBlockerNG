@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -309,6 +310,59 @@ final class SyncPolicySuppressionTest extends TestCase
 		config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Both');
 		pfb_sync_on_update();
 		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'an edit of this node is sent');
+	}
+
+	/** Issue #6553: a call can wait for minutes for its answer. A Sync save that turns sync off, or changes the scope, during it stops the calls to the later targets. */
+	#[TestWith(['varsynconchanges', 'disabled'])]
+	#[TestWith(['syncscope', 'all'])]
+	public function testASendCallsNoLaterTargetAfterASyncSaveThatEndedItDuringACall(string $field, string $saved): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$first = config_get_path('installedpackages/pfblockerngsync/config/0/row/0');
+		config_set_path('installedpackages/pfblockerngsync/config/0/row/1', ['varsyncipaddress' => '192.0.2.11'] + $first);
+		$GLOBALS['pfb_test_xmlrpc_connections'] = [];
+		pfblockerng_sync_on_changes();
+		$this->assertSame(['192.0.2.10', '192.0.2.11'], array_column($GLOBALS['pfb_test_xmlrpc_connections'], 'ip'), 'before-state: both targets are called');
+
+		// the file on disk has the save once the first target was called
+		$GLOBALS['pfb_test_xmlrpc_connections'] = [];
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($field, $saved): void {
+			if ($GLOBALS['pfb_test_xmlrpc_connections'] !== []) {
+				config_set_path("installedpackages/pfblockerngsync/config/0/{$field}", $saved);
+			}
+		};
+		try {
+			pfblockerng_sync_on_changes();
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertSame(['192.0.2.10'], array_column($GLOBALS['pfb_test_xmlrpc_connections'], 'ip'));
+		$this->assertSame(['192.0.2.10:443'], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'target'), 'the record has the call that was made');
+	}
+
+	/** Each call sends the settings as they are stored at its time, so its record carries the digest of that payload. */
+	public function testACallAfterAPolicySaveIsRecordedWithTheDigestOfWhatItSent(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$first = config_get_path('installedpackages/pfblockerngsync/config/0/row/0');
+		config_set_path('installedpackages/pfblockerngsync/config/0/row/1', ['varsyncipaddress' => '192.0.2.11'] + $first);
+		$before = pfb_sync_policy_current_digest();
+		$GLOBALS['pfb_test_xmlrpc_connections'] = $GLOBALS['pfb_test_xmlrpc_calls'] = [];
+		$GLOBALS['pfb_test_config_read_hook'] = static function (): void {
+			if ($GLOBALS['pfb_test_xmlrpc_connections'] !== []) {
+				config_set_path('installedpackages/pfblockernggroupsv4/config/0/action', 'Deny_Both');
+			}
+		};
+		try {
+			pfblockerng_sync_on_changes();
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertSame(['Deny_Inbound', 'Deny_Both'], array_map(static fn (array $call): string => $call[1]['installedpackages']['pfblockernggroupsv4']['config'][0]['action'],
+			$GLOBALS['pfb_test_xmlrpc_calls']), 'before-state: the second call sends the saved action');
+		$this->assertSame([$before, pfb_sync_policy_current_digest()], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'digest'));
 	}
 
 	// ---- Sync page save ----------------------------------------------------------------

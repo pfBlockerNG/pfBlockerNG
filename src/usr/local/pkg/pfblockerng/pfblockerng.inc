@@ -19727,12 +19727,19 @@ function pfblockerng_sync_on_changes() {
 				break;
 		}
 		if (isset($rs)) {
-			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
+			// Every entry carries the digest of the payload its call sent; the legacy scopes have none.
 			$attempts = array();
-			$digest   = $scope === PFB_SYNC_POLICY ? pfb_sync_policy_current_digest() : NULL;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
+					// Issues #6553, #6554: a call can wait minutes for its answer, and a caller can hold settings of before a Sync save.
+					// Off, or another scope, means that nothing more is sent.
+					config_read_file(FALSE, TRUE);
+					if (pfb_sync_manual_scope() !== $scope) {
+						pfb_logger("\n Sync stopped: the Sync settings changed.\n", 1);
+						break;
+					}
+					$digest = $scope === PFB_SYNC_POLICY ? pfb_sync_policy_current_digest() : NULL;
 					$sync_to_ip	= $sh['varsyncipaddress'];
 					$port		= $sh['varsyncport'];
 					$password	= $sh['varsyncpassword'];

@@ -235,6 +235,24 @@ final class CrowdsecTriggersTest extends TestCase
 		}
 	}
 
+	/** Issue #6554: the save applies the bouncer before it sends, and a Sync save can turn sync off in that time. */
+	public function testTheCrowdsecSaveSendsNothingAfterASyncSaveThatTurnedSyncOffDuringItsResync(): void
+	{
+		$GLOBALS['config'] = self::node('on', 'on');
+		config_set_path('installedpackages/pfblockerngsync/config/0', ['varsynconchanges' => 'manual', 'syncscope' => PFB_SYNC_POLICY, 'row' => [['varsyncdestinenable' => 'on',
+			'varsyncprotocol' => 'https', 'varsyncipaddress' => '192.0.2.2', 'varsyncport' => '443', 'varsyncusername' => 'admin', 'varsyncpassword' => 'password']]]);
+		$GLOBALS['pfb_test_xmlrpc_calls'] = [];
+		$GLOBALS['pfb_test_config_read_hook'] = static fn () => config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'disabled');
+
+		try {
+			$this->assertTrue(pfb_crowdsec_save(['lapi_url' => 'http://192.0.2.7:8080'] + self::crowdsec('on')));
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertSame([], $GLOBALS['pfb_test_xmlrpc_calls']);
+	}
+
 	public function testTheCrowdsecSaveMarksNoPendingChangesForAPolicySetting(): void
 	{
 		config_set_path(self::GENERAL . '/enable_cb', 'on');
