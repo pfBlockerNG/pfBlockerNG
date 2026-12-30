@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `66673c14f`  www: a refused edit of a Group Policy stays an edit  (#6471) — quota refused; Leveret triaged, Codex clean on 39386f95e
 - `aaa51f6a0`  www: show the predefined feeds by what they block  (#6468) — quota refused; Leveret triaged, Codex triaged on 956c5796a
 - `4411d7da7`  scripts (4.0): keep a full clone full when resolve-legs fetches the base branch  (#6469) — not requested (owner); Leveret triaged, Codex clean on 7699a1a7c
 - `26c856bcf`  smoke (4.0): run the install check on a guest that Netgate's servers refuse  (#6466) — not requested (owner); Leveret triaged, Codex clean on 4e2126c26
