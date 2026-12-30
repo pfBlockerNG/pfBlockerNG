@@ -438,7 +438,7 @@ def _feeds_table(webui: WebUI, page: str) -> str:
     """The rows of the pre-defined feeds, as rendered."""
     body = webui.get(page).text
     assert not looks_like_login_page(body), f"{page} returned the login form (session lost)"
-    start = body.find('<div id="pfb_catalog">')
+    start = body.find('<div id="pfb_catalog"')
     assert start != -1, f"{page} has no pre-defined feeds"
     return body[start : body.index("<style>", start)]
 
