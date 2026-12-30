@@ -1042,7 +1042,7 @@ decider writes the existing DNS Reply log row for each reply, nothing otherwise)
 **Client UDP size and the SafeSearch chase.** Every query names the client's transport (a datagram client, plain UDP, or a stream one:
 TCP, DoT, DoH, DoQ). The decider holds an answer it builds itself to the UDP size a datagram client advertised (512 without EDNS,
 at most the 1232 it advertises itself; over it the answer is the question alone with TC set) and to nothing for a stream client; an answer
-it relays is Unbound's, which saw the client's size. The gateway never unpacks a DNS message: for a plain-UDP client it asks Unbound the
+it relays from Unbound is held to the client's size by Unbound, and one from another server, which is told 1232 (#6544), by the gateway (`FitUDP`). The gateway never unpacks a DNS message: for a plain-UDP client it asks Unbound the
 decider's first forward (the client's own bytes) over UDP only, and every later forward of that query (the SafeSearch chase, whose
 answers the decider must read whole) over UDP and, when Unbound truncated the reply, again over TCP behind a stream PROXYv2 header for the same client. A stream client's every forward is asked that way, so a TCP or DoT client opens an upstream TCP connection only for a truncated answer (Unbound's `incoming-num-tcp` is small).
 Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_proxy_test.go` (the UDP size and the chase),
