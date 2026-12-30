@@ -3883,8 +3883,8 @@ def test_corrupt_group_actions_render_repairably(
 # The setup wizard's DNSBL step. Core wizard.php renders ONE step per GET, indexed by a 0-based `stepid` (verified
 # against pfSense upstream wizard.php: `$stepid` defaults to "0" and indexes $pkg['step']
 # directly). The DNSBL step is the 4th <step> (<id>4</id>, "DNSBL settings")
-# in pfblockerng_wizard.xml -> stepid=3. The wizard is NOT in PAGE_TABLE (a core-rendered
-# www/wizards/ page, not a www/pfblockerng/ one), so it gets its own render assertion.
+# in pfblockerng_wizard.xml -> stepid=3. PAGE_TABLE has only the first step of the wizard, so this one gets
+# its own render assertion.
 _WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
 
 

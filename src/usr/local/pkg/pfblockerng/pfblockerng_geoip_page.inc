@@ -323,8 +323,7 @@ $action_txt = pfb_text_html('common.default', array('value' => pfb_text('common.
 		<div class="infoblock alert-info clearfix">
 			<dl>
 				<dt><strong>' . pfb_text_html('common.disabled') . '</strong></dt><dd>' . pfb_text_html('rules.action.help.disabled') . '</dd>
-				<dt>' . pfb_text_html('rules.action.help.automatic.label') . '</dt><dd>' . pfb_text_html('geoip.action.help.automatic') . '
-					' . pfb_text_html('geoip.action.help.direction') . '</dd>
+				<dt>' . pfb_text_html('rules.action.help.automatic.label') . '</dt><dd>' . pfb_text_html('geoip.action.help.automatic') . '</dd>
 				<dt>' . pfb_text_html('rules.action.help.alias.label') . '</dt><dd>' . pfb_text_html('geoip.action.help.alias') . '</dd>
 			</dl>
 			<p>' . pfb_text_html('geoip.action.help.lists') . '</p>

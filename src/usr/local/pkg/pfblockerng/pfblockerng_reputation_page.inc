@@ -213,11 +213,9 @@ $section->addInput(new Form_StaticText(
 	. '<div class="infoblock">'
 	. '<p>' . pfb_text_html('reputation.help.example') . '</p>'
 	. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('reputation.help.warning') . '</p>'
-	. '<p>' . pfb_text_html('reputation.help.lists') . ' '
-	. pfb_text_html('reputation.help.false_positives') . '</p>'
+	. '<p>' . pfb_text_html('reputation.help.lists') . '</p>'
 	. '<p>' . pfb_text_html('reputation.help.geoip') . '</p>'
-	. '<p>' . pfb_text_html('reputation.help.countries') . ' '
-	. pfb_text_html('reputation.help.deduplication') . '</p>'
+	. '<p>' . pfb_text_html('reputation.help.countries') . '</p>'
 	. '</div>'
 ));
 $form->add($section);
@@ -292,15 +290,14 @@ $section->addInput(new Form_StaticText(
 	. '<li>' . pfb_text_html('reputation.country.help.block') . '</li>'
 	. '<li>' . pfb_text_html('reputation.country.help.match') . '</li>'
 	. '</ul>'
-	. '<p>' . pfb_text_html('reputation.country.help.ccwhite') . ' '
-	. pfb_text_html('reputation.country.help.ccblack') . '</p>'
+	. '<p>' . pfb_text_html('reputation.country.help.actions') . '</p>'
 	. '<p>' . pfb_text_html('reputation.country.help.match_time') . '</p>'
 	. '<p>' . pfb_text_html('reputation.country.help.match_group') . '</p>'
 	. '<ul>'
-	. '<li>' . pfb_text_html('reputation.country.help.file_excluded')
-	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt</code></li>'
-	. '<li>' . pfb_text_html('reputation.country.help.file_feed')
-	. ' <code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Name&gt;_v4.txt</code></li>'
+	. '<li>' . pfb_text_html('reputation.country.help.file_excluded', [],
+		['file' => '<code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt</code>']) . '</li>'
+	. '<li>' . pfb_text_html('reputation.country.help.file_feed', [],
+		['file' => '<code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Name&gt;_v4.txt</code>']) . '</li>'
 	. '</ul>'
 	. '<p>' . pfb_text_html('reputation.country.help.note') . '</p>'
 	. '</div>'
@@ -340,8 +337,7 @@ $section->addInput(new Form_StaticText(
 	'<p>' . pfb_text_html('reputation.et.help') . '</p>'
 	. '<p>' . pfb_text_html('reputation.et.help.url') . '</p>'
 	. '<p><code style="overflow-wrap:anywhere">https://rules.emergingthreatspro.com/XXXXXXXXXXXXXXXX/reputation/iprepdata.txt.gz</code></p>'
-	. '<p>' . pfb_text_html('reputation.et.help.format') . ' '
-	. pfb_text_html('reputation.et.help.details', [],
+	. '<p>' . pfb_text_html('reputation.et.help.format', [],
 		['link' => '<a target="_blank" rel="noopener noreferrer" href="https://www.proofpoint.com/us/solutions/products/threat-intelligence">Proofpoint IQRisk</a>']) . '</p>'
 	. '<p>' . pfb_text_html('reputation.et.help.match') . '</p>'
 	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_ET_v4.txt</code></p>'

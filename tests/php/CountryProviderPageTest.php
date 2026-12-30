@@ -317,6 +317,7 @@ final class CountryProviderPageTest extends TestCase
 			$this->assertStringNotContainsString('pfb_maxmind_credential_notice(', $source, $file);
 			$this->assertStringContainsString('pfb_country_credential_notice()', $source, $file);
 		}
+		$this->assertStringNotContainsString('pfb_maxmind_credential_notice(', php_strip_whitespace(self::SRC . 'pkg/pfblockerng/pfblockerng_reputation_page.inc'));
 	}
 
 	public function testGlobalStateHoldsTheProvider(): void
