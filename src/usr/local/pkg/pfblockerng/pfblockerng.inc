@@ -6624,39 +6624,40 @@ const PFB_CORE_FEED_RESERVED_HEADERS = ['accept-encoding', 'connection', 'conten
 
 /**
  * Why a native feed cannot use a credential set as it asks to, NULL when it can or uses none (issue #4983): Core's rule (checkCredential()
- * in go/pfb_core/settings, feedcred.Check()), as Core refuses its whole settings over one feed that breaks it.
+ * in go/pfb_core/settings, feedcred.Check()), as Core refuses its whole settings over one feed that breaks it. The reason is a text of the
+ * interface (issue #6410): a page shows it in its language, a log takes it through pfb_text_english().
  *
  * @param array<string, mixed> $feed its fields each of their type
  */
 function pfb_core_feed_credential_fault(array $feed): ?string {
 	$basic = $feed['basicUser'] !== '' || $feed['basicPassword'] !== '';
 	if ($feed['credential'] === '') {
-		return $basic || $feed['headers'] !== [] ? 'headers and Basic credentials need a credential set' : NULL;
+		return $basic || $feed['headers'] !== [] ? pfb_text('feed.credentials.reason.needs_set') : NULL;
 	}
 	$host = preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/?#]*/', $feed['url'], $m) === 1 ? $m[0] : '';
 	$names = array_map(static fn(array $h): string => strtolower($h['name']), $feed['headers']);
 	$field = static fn(string $v): bool => $v === '' || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1;
 	return match (TRUE) {
 		$feed['credentials'] !== ''
-			=> 'a feed has a credential set or credentials of its own, not both',
+			=> pfb_text('feed.credentials.reason.both'),
 		in_array($feed['format'], PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)
-			=> 'a feed of this format takes no credential set',
+			=> pfb_text('feed.credentials.reason.format'),
 		preg_match('/\{[A-Za-z0-9_]+\}/', $host === '' ? $feed['url'] : $host) === 1
-			=> 'a credential field can stand only after the URL\'s host',
+			=> pfb_text('feed.credentials.reason.field_host'),
 		($basic || $names !== []) && preg_match('/^https?:\/\//i', $host) !== 1
-			=> 'headers and Basic credentials need an http:// or https:// URL',
+			=> pfb_text('feed.credentials.reason.scheme'),
 		!$field($feed['basicUser']) || !$field($feed['basicPassword'])
-			=> 'a Basic credential names a credential field',
+			=> pfb_text('feed.credentials.reason.basic_field'),
 		array_filter($names, static fn(string $n): bool => preg_match('/^[a-z0-9!#$%&\'*+.^_`|~-]+$/D', $n) !== 1) !== []
-			=> 'a header\'s name is not valid',
+			=> pfb_text('feed.credentials.reason.header_name'),
 		array_intersect($names, PFB_CORE_FEED_RESERVED_HEADERS) !== []
-			=> 'a header is set by the download itself',
+			=> pfb_text('feed.credentials.reason.header_reserved'),
 		count(array_unique($names)) !== count($names)
-			=> 'a header is given twice',
+			=> pfb_text('feed.credentials.reason.header_twice'),
 		$basic && in_array('authorization', $names, TRUE)
-			=> 'an Authorization header and Basic credentials exclude each other',
+			=> pfb_text('feed.credentials.reason.authorization'),
 		array_filter($feed['headers'], static fn(array $h): bool => preg_match('/^[^\x00-\x1f\x7f]*$/Du', $h['value']) !== 1) !== []
-			=> 'a header\'s value holds a control character',
+			=> pfb_text('feed.credentials.reason.header_value'),
 		default => NULL,
 	};
 }

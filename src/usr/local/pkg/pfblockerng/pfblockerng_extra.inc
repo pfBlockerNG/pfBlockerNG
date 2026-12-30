@@ -2540,7 +2540,7 @@ function pfb_cfg_registry(): array
 
 		// -------------------------------------------------------------------
 		// issue #4071: the CrowdSec bouncer (crowdsec, docs/specs/crowdsec-integration.md D2). New section: absent reads the
-		// defaults below, which keep the bouncer off. Each node registers its own bouncer, so the key never leaves it.
+		// defaults below, which keep the bouncer off. Each node registers its own bouncer, so HA sync does not copy the key.
 		// -------------------------------------------------------------------
 		'crowdsec/enable' => [
 			'default'       => '',

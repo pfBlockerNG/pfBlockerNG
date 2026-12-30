@@ -486,6 +486,40 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame([['script' => '', 'when' => 'post', 'enabled' => 'on', 'description' => 'posted', 'timeout' => '45']], $rows);
 	}
 
+	/** Issue #6422: a save that the page refuses over one row shows every row as it was posted, so no edit of the page is lost. */
+	public function testAHooksSaveRefusedOverOneRowRendersAllRowsAsTheyWerePosted(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/hooks/row', [['script' => '', 'when' => 'pre', 'enabled' => '', 'description' => 'stored', 'timeout' => '']]);
+		$this->configXmlOnDisk();
+		[$page, $start, $vars] = self::settingsPages()['Update Hooks'];
+
+		$scope = $this->settingsSave($page, $start, $vars, ['hook_enabled-0' => 'on', 'hook_when-0' => 'post', 'hook_timeout-0' => '45', 'hook_description-0' => 'changed',
+			'hook_when-1' => 'pre', 'hook_timeout-1' => 'soon', 'hook_description-1' => 'added']);
+
+		$this->assertSame(['The hook timeout must be a positive number of seconds.'], $scope['input_errors']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is stored');
+		$rows = pfb_test_page_eval(pfb_test_page_region($page, '$rowdata = ', '$numrows'), ['pfb' => $scope['pfb']])['rowdata'];
+		$this->assertSame([['script' => '', 'when' => 'post', 'enabled' => 'on', 'description' => 'changed', 'timeout' => '45'],
+			['script' => '', 'when' => 'pre', 'enabled' => '', 'description' => 'added', 'timeout' => 'soon']], $rows);
+	}
+
+	/** Issue #6422: a crafted field that is no text is refused without a PHP warning, whatever the order of the fields, and drawn empty. */
+	public function testAHooksSaveWithFieldsThatAreNoTextIsRefusedQuietly(): void
+	{
+		$this->configXmlOnDisk();
+		[$page, $start, $vars] = self::settingsPages()['Update Hooks'];
+
+		$scope = $this->settingsSave($page, $start, $vars, ['hook_script-0' => 'x', 'hook_when-0' => ['a'], 'hook_description-0' => ['d'], 'hook_timeout-0' => '45',
+			'hook_credentials-0' => [['nested'], 'b'], 'hook_credentials-1' => ['b'], 'hook_script-1' => ['x'], 'hook_when-1' => 'pre']);
+
+		$this->assertSame([], $this->warnings);
+		$this->assertContains('Invalid hook field value.', $scope['input_errors']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is stored');
+		$rows = pfb_test_page_eval(pfb_test_page_region($page, '$rowdata = ', '$numrows'), ['pfb' => $scope['pfb']])['rowdata'];
+		$this->assertSame([['script' => 'x', 'when' => '', 'enabled' => '', 'description' => '', 'timeout' => '45', 'credential_sets' => 'b'],
+			['script' => '', 'when' => 'pre', 'enabled' => '', 'description' => '', 'timeout' => '', 'credential_sets' => 'b']], $rows);
+	}
+
 	/** pfSense's Form_Input escapes a value itself: one the page escaped first comes back changed, and the next save stores that. */
 	public function testTheHooksFormGivesFormInputTheTextAsItIs(): void
 	{

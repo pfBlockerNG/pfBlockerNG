@@ -1343,6 +1343,17 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
+	/** Issue #6411: a post-process script cannot change the entries, but a copy it leaves without content marks an IP feed without entries as empty. */
+	public function testTheHelpOfThePostProcessScriptSaysWhenItMarksAFeedAsEmpty(): void
+	{
+		self::store([self::own()], ['G' => []]);
+		$help = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
+
+		$this->assertStringContainsString('so it cannot add or remove entries.', $help);
+		$this->assertStringContainsString('One exception, for an IPv4 or IPv6 feed: a download that would fail because it has no entry that can be read counts as empty, without a failure, '
+			. 'when the script leaves its copy without content.', $help);
+	}
+
 	/** What the user must know before choosing: when a kept feed is downloaded again (issue #5857), what Permit does not open, what the filter for private and reserved addresses drops (issue #5516). */
 	public function testWhatTheEditorsSay(): void
 	{

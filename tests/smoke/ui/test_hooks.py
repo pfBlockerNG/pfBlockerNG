@@ -27,7 +27,7 @@ What the save handler does (read END TO END from
   and ``hook_description-N`` (text). The empty render shows ONE placeholder row
   keyed ``0``.
 * On ``isset($_POST['save'])`` it collects every ``field-rowid`` key, validates
-  each, and -- only if there are NO input errors -- rebuilds the list and writes
+  each and rebuilds the list, and -- only if there are NO input errors -- writes
   it to ``installedpackages/pfblockerng/config/0/hooks/row`` (the ``row`` listtag,
   so 1..N rows round-trip through config.xml). The per-entry shape is
   ``{script, when, enabled, description, timeout}``.
@@ -57,7 +57,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import input_errors_block
-from .webui import looks_like_login_page
+from .webui import looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -517,6 +517,30 @@ def test_reject_bad_when_leaves_config_unchanged(webui: WebUI, smoke_vm: helpers
         assert helpers.config_get(vm, ROW0_WHEN) == "post", (
             f"bad 'when' was NOT rejected -- config changed to {helpers.config_get(vm, ROW0_WHEN)!r}"
         )
+    finally:
+        helpers.clear_update_hooks(vm)
+
+
+def test_a_refused_save_shows_the_rows_as_they_were_posted(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A save that the page refuses over one field keeps the other edits in the form (issue #6422).
+
+    Given a stored hook with the description "stored", a save changes the description and gives a timeout that is no
+    number. The page refuses the save. The form then shows the new description, and the stored row is unchanged.
+    """
+    vm = smoke_vm
+    helpers.clear_update_hooks(vm)
+    _install_test_scripts(vm)
+    _seed_one_hook(vm, script=SCRIPT_POST, when="post", enabled="on", description="stored")
+    try:
+        assert helpers.config_get(vm, ROW0_DESCRIPTION) == "stored", "seed did not store the description"
+
+        resp = webui.post(HOOKS_PAGE, {"hook_description-0": "edited", "hook_timeout-0": "soon"}, timeout=120.0)
+
+        assert not looks_like_login_page(resp.text), "the refused POST returned the login form"
+        assert input_errors_block(resp.text) is not None, "the save with a timeout that is no number was not refused"
+        shown = scrape_form_fields(resp.text)
+        assert (shown.get("hook_description-0"), shown.get("hook_timeout-0")) == ("edited", "soon"), shown
+        assert helpers.config_get(vm, ROW0_DESCRIPTION) == "stored", "a refused save changed the stored row"
     finally:
         helpers.clear_update_hooks(vm)
 

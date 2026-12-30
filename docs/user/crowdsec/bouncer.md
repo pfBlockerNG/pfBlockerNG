@@ -245,7 +245,7 @@ example because the LAPI is unreachable or refuses the key.
 ## High availability and XMLRPC sync
 
 Each firewall in an HA pair runs its own bouncer, with its own key registered on the engine (`cscli bouncers add` once
-per firewall). The key never leaves the firewall it was entered on.
+per firewall). The firewall sends its key only to the engine: XMLRPC sync never copies it.
 
 With the **Sync** tab's scope set to **Policy and lists (local settings stay local)**, XMLRPC sync copies these
 CrowdSec settings to the peers:

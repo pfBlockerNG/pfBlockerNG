@@ -166,8 +166,8 @@ firewall-bouncer part of the official package and live in a new `PFB_SECTIONS` a
 - Sync classes follow `docs/specs/xmlrpc-per-field-sync.md`'s rule: the key is a
   credential, the interfaces are interfaces and the log level is a log setting, so they are
   `local`; the rest is `policy`. `pfblockerngcrowdsec` joins the synced sections in
-  allowlist mode. Each node registers its own bouncer on the engine, so the key never leaves
-  the node. A peer that receives
+  allowlist mode. Each node registers its own bouncer on the engine, so sync never copies the key
+  to a peer. A peer that receives
   `enable` without having its own key shows that on its Status subtab and does not start the
   bouncer.
 - The page tells the operator to register the bouncer with `cscli bouncers add <name>` and

@@ -35,7 +35,7 @@ final class HookCredentialSetsTest extends TestCase
 	{
 		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_hooks.php');
 		if (!function_exists('pfb_hook_credentials_validate_region')) {
-			if (preg_match('/(\t\t\$rowhelper_exist = array\(\);\n\t\tforeach \(\$_POST as \$key => \$value\) \{\n.*?\n\t\t\})\n\n\t\tif \(!\$input_errors\) \{/s',
+			if (preg_match('/(\t\t\$rowhelper_exist = array\(\);\n\t\tforeach \(\$_POST as \$key => \$value\) \{\n.*?\n\t\t\})\n\n(?:\t\t\/\/[^\n]*\n)*\t\t\$hooks = array\(\);/s',
 				$src, $m) !== 1) {
 				throw new RuntimeException('test bootstrap: the Hooks page\'s save loop was not found');
 			}
@@ -43,7 +43,7 @@ final class HookCredentialSetsTest extends TestCase
 				. ' return array("errors" => $input_errors, "rowhelper_exist" => $rowhelper_exist); }');
 		}
 		if (!function_exists('pfb_hook_credentials_persist_region')) {
-			if (preg_match('/(\t\t\t\$hooks = array\(\);\n\t\t\tforeach \(array_keys\(\$rowhelper_exist\) as \$rowid\) \{\n.*?\n\t\t\t\})\n\n\t\t\tif \(empty\(\$hooks\)\)/s',
+			if (preg_match('/(\t\t\$hooks = array\(\);\n\t\tforeach \(array_keys\(\$rowhelper_exist\) as \$rowid\) \{\n.*?\n\t\t\})\n\n\t\tif \(!\$input_errors\) \{/s',
 				$src, $m) !== 1) {
 				throw new RuntimeException('test bootstrap: the Hooks page\'s stored rows were not found');
 			}

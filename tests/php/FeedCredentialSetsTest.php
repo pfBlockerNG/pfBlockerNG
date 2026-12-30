@@ -48,8 +48,17 @@ final class FeedCredentialSetsTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_result']);
+		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_core_call']);
 		rmdir_recursive($this->dir);
+	}
+
+	/** Core answers the feeds catalog in use, $catalog, and nothing else. */
+	private static function coreServes(array $catalog = []): void
+	{
+		unset($GLOBALS['pfb']['feeds_catalog']);
+		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => $method === 'GetFeedCatalog'
+			? ['status' => 200, 'error' => NULL, 'body' => ['version' => 'v1', 'catalog' => $catalog, 'texts' => [], 'categories' => []]]
+			: ['status' => 0, 'body' => NULL, 'error' => 'no service'];
 	}
 
 	/** @return array<string, array<string, string>> each stored set's values */
@@ -126,6 +135,7 @@ final class FeedCredentialSetsTest extends TestCase
 	/** A save that did not reach config.xml says so: it is not reported as saved, and marks nothing for an Update. */
 	public function testASaveThatCouldNotBeWrittenSaysSo(): void
 	{
+		self::coreServes();
 		$GLOBALS['pfb_test_write_config_result'] = FALSE;
 		try {
 			$errors = pfb_credential_set_save(['loaded' => '', 'id' => 'mine', 'name-0' => 'key', 'value-0' => 'v']);
@@ -157,6 +167,7 @@ final class FeedCredentialSetsTest extends TestCase
 	/** A set that any feed names, one in no group too, cannot be deleted; the refusal says where it is used. */
 	public function testASetInUseIsNotDeleted(): void
 	{
+		self::coreServes();
 		config_set_path('installedpackages/pfblockerngfeedsdnsbl/config', [['id' => 'a', 'name' => 'Paid', 'credential' => 'qfeeds']]);
 		config_set_path('installedpackages/pfblockerngfeedsv6/config', ['', ['id' => 'b', 'name' => 'Six', 'credential' => 'qfeeds'], ['id' => 'c', 'name' => 'Free']]);
 
@@ -167,6 +178,30 @@ final class FeedCredentialSetsTest extends TestCase
 		$this->assertNull(pfb_credential_set_delete('other'));
 		$this->assertSame(['qfeeds'], array_keys(self::stored()));
 		$this->assertNotNull(pfb_credential_set_delete('other'), 'a set that is gone says so');
+	}
+
+	/**
+	 * Issue #6421: a feeds catalog that Core adopted can give a stored feed a credential set that neither the feed nor the package's
+	 * catalog names. Only Core knows that catalog, and a deleted secret does not come back, so a delete waits for Core's answer.
+	 */
+	public function testASetIsNotDeletedWhileCoreDoesNotGiveTheCatalogInUse(): void
+	{
+		config_set_path('installedpackages/pfblockerngfeedsv4/config', [['id' => 'a', 'name' => 'Adopted']]);
+		unset($GLOBALS['pfb']['feeds_catalog']);
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 0, 'body' => NULL, 'error' => 'no service'];
+
+		$this->assertSame('The credential set other was not deleted: the pfBlockerNG service did not give its feeds catalog, so the feeds that use the set are not known.',
+			pfb_credential_set_delete('other'));
+		$this->assertArrayHasKey('other', self::stored());
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+
+		self::coreServes(['ipv4' => ['G' => ['feeds' => [['id' => 'a', 'header' => 'Adopted', 'url' => 'https://a.example/{key}', 'credential' => 'other']]]]]);
+		$this->assertSame('The credential set other is in use and was not deleted: IPv4: Adopted', pfb_credential_set_delete('other'));
+		$this->assertArrayHasKey('other', self::stored());
+
+		self::coreServes();
+		$this->assertNull(pfb_credential_set_delete('other'), 'no feed of the catalog in use names it');
+		$this->assertArrayNotHasKey('other', self::stored());
 	}
 
 	/** @return array<string, array{0: string, 1: ?list<array{name: string, value: string}>}> */
@@ -222,6 +257,39 @@ final class FeedCredentialSetsTest extends TestCase
 			'headers without a set'           => [['credential' => '', 'headers' => 'Key: x'], 'need a credential set'],
 			'a set name that is none'         => [['credential' => 'a b', 'state' => 'Disabled'], 'credential set'],
 		];
+	}
+
+	/**
+	 * Issue #6410: the reason why a feed cannot use its credential set is a text of the interface. The page reads it in its language, as
+	 * the sentence around it; the fault of Core's settings goes to the log, which stays English.
+	 */
+	public function testTheReasonOfARefusalFollowsTheLanguageOfThePageButNotInCoresFault(): void
+	{
+		$language = new class {
+			public int $asked = 0;
+
+			public function __toString(): string
+			{
+				$this->asked++;
+				return '';
+			}
+		};
+		config_set_path('system/language', $language);
+
+		$errors = pfb_feed_credential_errors(['state' => 'Enabled', 'format' => 'auto', 'url' => 'https://f.example/list', 'header' => 'F', 'credential' => 'qfeeds',
+			'basic_user' => '', 'basic_password' => '', 'headers' => 'Host: f.example']);
+
+		$this->assertSame(['Credentials: a header is set by the download itself.'], $errors);
+		$this->assertSame(2, $language->asked, 'the page reads the sentence and its reason in its language');
+
+		$language->asked = 0;
+		$feed = ['id' => '00000001-1111-4111-8111-000000000001', 'name' => 'F', 'typed' => FALSE, 'text' => '', 'updateFrequency' => 'Never', 'ownTime' => FALSE, 'weekday' => 7,
+			'hour' => 0, 'minute' => 0, 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://f.example/list',
+			'credentials' => '', 'credential' => 'qfeeds', 'basicUser' => '', 'basicPassword' => '', 'headers' => [['name' => 'Host', 'value' => 'f.example']],
+			'bindAddress' => '', 'bindAddressV6' => ''];
+		$this->assertSame([['field' => 'f.credential', 'message' => 'a header is set by the download itself']],
+			pfb_shared_feed_faults($feed, 'ipv4', 'f', static fn(): array => [], []));
+		$this->assertSame(0, $language->asked, 'the fault of Core\'s settings is English whatever the language');
 	}
 
 	#[DataProvider('rows')]
