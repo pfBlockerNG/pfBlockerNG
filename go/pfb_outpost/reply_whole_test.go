@@ -18,12 +18,16 @@ type lateBody struct {
 	io.ReadCloser
 	size    int
 	replied <-chan struct{}
-	again   func() // the reader came back
+	ended   <-chan struct{} // the test: nothing may hang once it is over
+	again   func()          // the reader came back
 }
 
 func (b *lateBody) Read(p []byte) (int, error) {
 	if b.size == 0 {
-		<-b.replied
+		select {
+		case <-b.replied:
+		case <-b.ended:
+		}
 		defer b.again()
 	}
 	n, err := b.ReadCloser.Read(p)
@@ -67,7 +71,10 @@ func TestAReplyIsWholeWhenCoreAnswersBeforeTheRequestIsDone(t *testing.T) {
 			t.Errorf("Core got %q (%v), want %q", got, err, request)
 		}
 		_ = http.NewResponseController(w).Flush()
-		<-again
+		select {
+		case <-again:
+		case <-t.Context().Done():
+		}
 		_, _ = w.Write(reply)
 	})}
 	go func() { _ = core.Serve(ln) }()
@@ -78,7 +85,7 @@ func TestAReplyIsWholeWhenCoreAnswersBeforeTheRequestIsDone(t *testing.T) {
 	proxy := s.proxy()
 	outpost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, caller{uid: 0}))
-		r.Body = &lateBody{ReadCloser: r.Body, size: len(request), replied: replied, again: sync.OnceFunc(func() { close(again) })}
+		r.Body = &lateBody{ReadCloser: r.Body, size: len(request), replied: replied, ended: t.Context().Done(), again: sync.OnceFunc(func() { close(again) })}
 		proxy.ServeHTTP(startedReply{w, sync.OnceFunc(func() { close(replied) })}, r)
 	}))
 	t.Cleanup(outpost.Close)
