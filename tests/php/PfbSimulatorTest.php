@@ -923,6 +923,15 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Group Policies that use the group then permit the domain too. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
 	}
 
+	/** Issue #6300: until the next Update, Core still blocks by a policy that was deleted, and only a group of that policy permits the domain. */
+	public function testAllowingADomainThatADeletedPolicyStillBlocksNamesThePolicy(): void
+	{
+		$GLOBALS['config'] = [];
+		$this->assertFalse(pfb_policy_layers(), 'before-state: the last policy is gone');
+		$this->assertStringContainsString('in a DNSBL group that is selected in p.gone.',
+			pfb_simulator_solution(['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => 'p.gone', 'domain' => 'ads.example'], 'guardrails' => []])['text']);
+	}
+
 	public static function solutionLinks(): array
 	{
 		return [

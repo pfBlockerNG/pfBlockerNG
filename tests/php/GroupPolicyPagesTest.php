@@ -304,27 +304,37 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame(['Baseline, DNSBL Groups: there is no DNSBL group "Ads"'], $this->baseline([]));
 	}
 
-	/** Issue #6300: Baseline's form selects the groups it uses, and those that are on and not selected are stored as left out. */
+	/** Issue #6300: Baseline's form selects the groups it uses, on or off, and those that are not selected are stored as left out. */
 	public function testBaselineLeavesOutTheGroupsThatAreNotSelected(): void
 	{
 		$this->dnsblGroups(['Ads' => 'unbound', '1' => 'unbound', '01' => 'unbound', 'Off' => 'Disabled', 'Later' => 'Disabled']);
 		$left = static fn(): array => array_column(self::stored()['policyOnlyGroups'], 'group');
 		$this->leftOut(['Later', 'Gone']);
-		$this->assertSame(['used' => ['Ads', '1', '01'], 'unused' => [], 'off' => ['Later']], pfb_policy_baseline_groups(self::stored()));
+		$this->assertSame(['used' => ['Ads', '1', '01', 'Off'], 'unused' => ['Later']], pfb_policy_baseline_groups(self::stored()));
 
-		$this->assertSame([], $this->baseline(['Ads', '01']));
-		$this->assertSame(['1', 'Later'], $left(), 'a group that is off stays left out, and one that is gone is forgotten');
-		$this->assertSame(['used' => ['Ads', '01'], 'unused' => ['1'], 'off' => ['Later']], pfb_policy_baseline_groups(self::stored()));
-		$this->assertSame([], $this->baseline(['Ads', '1', '01']));
+		$this->assertSame([], $this->baseline(['Ads', '01', 'Off']));
+		$this->assertSame(['1', 'Later'], $left(), 'one that is gone is forgotten');
+		$this->assertSame(['used' => ['Ads', '01', 'Off'], 'unused' => ['1', 'Later']], pfb_policy_baseline_groups(self::stored()));
+		$this->assertSame([], $this->baseline(['Ads', '1', '01', 'Off']));
 		$this->assertSame(['Later'], $left());
 
-		foreach ([['Off'], ['Later'], ['Gone'], 'Ads', [['Ads']]] as $posted) {
+		foreach ([['Gone'], 'Ads', [['Ads']]] as $posted) {
 			$this->assertSame(['Invalid value submitted.'], $this->baseline($posted));
 			$this->assertSame(['Later'], $left());
 		}
 	}
 
-	/** Issue #6300: a group that is made or enabled is used by Baseline, without a save of it. */
+	/** Issue #6300: a group for policies alone is cleared in Baseline before it is enabled, so that no Update in between applies it to every client. */
+	public function testAGroupThatIsOffCanBeLeftOutBeforeItIsEnabled(): void
+	{
+		$this->dnsblGroups(['Ads' => 'unbound', 'Off' => 'Disabled']);
+		$this->assertSame([], $this->baseline(['Ads']));
+		$this->assertSame([['group' => 'Off']], self::stored()['policyOnlyGroups']);
+		$this->dnsblGroups(['Ads' => 'unbound', 'Off' => 'unbound']);
+		$this->assertSame(['used' => ['Ads'], 'unused' => ['Off']], pfb_policy_baseline_groups(self::stored()));
+	}
+
+	/** Issue #6300: a group that is made or enabled is used by Baseline without a save of it, unless Baseline leaves out its name. */
 	public function testANewGroupIsUsedByBaseline(): void
 	{
 		$this->leftOut(['Ads']);
@@ -341,11 +351,11 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $this->policy('Evening'));
 		$this->turnOff();
 		$this->assertTrue(pfb_policy_layers(), 'a policy that is off');
-		$this->assertSame([], $this->baseline([]));
+		$this->assertSame([], $this->baseline(['Off']));
 		$this->assertNull(pfb_policy_delete('policies', self::stored()['policies'][0]['id'], $this->coreDir()));
 		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups'], 'deleting the last policy changes no selection');
 		$this->assertTrue(pfb_policy_layers());
-		$this->assertSame([], $this->baseline(['Ads']));
+		$this->assertSame([], $this->baseline(['Ads', 'Off']));
 		$this->assertFalse(pfb_policy_layers());
 	}
 
@@ -392,8 +402,8 @@ final class GroupPolicyPagesTest extends TestCase
 
 		$this->baseline([]);
 		$this->assertStringContainsString('DNSBL Groups: None<br />', $this->listed());
-		$this->dnsblGroups(['Ads' => 'unbound', '0' => 'unbound']);
-		$this->assertStringContainsString('DNSBL Groups: 0<br />', $this->listed());
+		$this->dnsblGroups(['Ads' => 'unbound', '0' => 'unbound', 'Off' => 'Disabled']);
+		$this->assertStringContainsString('DNSBL Groups: 0<br />', $this->listed(), 'one that is off decides nothing');
 
 		config_set_path(self::KEY, 'bm90IGpzb24=');
 		$this->assertStringNotContainsString('No Group Policy is defined', $this->listed(), 'they cannot be read');
@@ -404,14 +414,14 @@ final class GroupPolicyPagesTest extends TestCase
 	{
 		$seen = static fn(): string => pfb_policy_seen(pfb_policy_baseline_groups(self::stored()));
 		$opened = $seen();
-		$this->assertSame([], $this->baseline([], $opened));
+		$this->assertSame([], $this->baseline(['Off'], $opened));
 		$this->assertStringContainsString('changed by another save', implode($this->baseline(['Ads'], $opened)));
 		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups']);
 
 		$opened = $seen();
-		$this->dnsblGroups(['Ads' => 'unbound', 'Off' => 'unbound']);
-		$this->assertStringContainsString('changed by another save', implode($this->baseline(['Ads'], $opened)), 'the form did not offer the group that is on now');
-		$this->assertSame([], $this->baseline(['Off'], $seen()));
+		$this->dnsblGroups(['Ads' => 'unbound', 'Off' => 'unbound', 'New' => 'unbound']);
+		$this->assertStringContainsString('changed by another save', implode($this->baseline(['Ads'], $opened)), 'the form did not offer the group that is new');
+		$this->assertSame([], $this->baseline(['Off', 'New'], $seen()));
 		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups']);
 	}
 
@@ -673,7 +683,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $this->user('Alice', '192.0.2.7', 'Alice'));
 		$this->assertSame([], $this->group('Kids', ['loaded' => $group, 'users' => ['Alice']]));
 		$this->assertSame([], $this->policy('Evening', ['loaded' => $policy]));
-		$this->assertSame([], $this->baseline(['Ads']));
+		$this->assertSame([], $this->baseline(['Ads', 'Off']));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 	}

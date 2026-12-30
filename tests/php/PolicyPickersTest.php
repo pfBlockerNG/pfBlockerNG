@@ -78,15 +78,15 @@ final class PolicyPickersTest extends TestCase
 		$this->assertPicker('dnsblGroups[]', array_values(array_diff(self::NAMES, $stored)), $html);
 	}
 
-	/** Issue #6300: a group that is off is no choice, so the page names those that Baseline would not use. */
-	public function testBaselineNamesTheDisabledGroupsItLeavesOut(): void
+	/** Issue #6300: Baseline can leave out a group before it is enabled, so its picker has those that are off too and says so. */
+	public function testBaselineOffersTheDisabledGroups(): void
 	{
-		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'bob', 'action' => 'unbound'], ['aliasname' => 'Later', 'action' => 'Disabled']]);
-		$page = fn(array $left): string => $this->html($this->helpers()
-			. pfb_test_page_region(self::POLICIES, "\$section->addInput(pfb_name_select('dnsblGroups', PFB_POLICY_LABELS", '$form->add($section);'),
-			['posted' => NULL, 'selected' => [], 'baseline' => pfb_policy_baseline_groups(['policyOnlyGroups' => self::rows('group', $left)]), 'dnsbl_groups' => pfb_policy_dnsbl_groups()]);
-		$this->assertStringContainsString('Disabled, and not selected when you enable them: <strong>Later</strong>.', $page(['Later', 'bob']));
-		$this->assertStringNotContainsString('Later', $page(['bob']));
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'bob', 'action' => 'unbound'], ['aliasname' => 'Later', 'action' => 'Disabled'], ['aliasname' => 'Off', 'action' => 'Disabled']]);
+		$html = $this->html($this->helpers() . pfb_test_page_region(self::POLICIES, "\$selected = \$posted !== NULL", '$section = new Form_Section(')
+			. pfb_test_page_statement(self::POLICIES, '/\$section->addInput\(pfb_name_select\(\'dnsblGroups\', PFB_POLICY_LABELS/'),
+			['posted' => NULL, 'baseline' => pfb_policy_baseline_groups(['policyOnlyGroups' => self::rows('group', ['Later'])]), 'dnsbl_groups' => pfb_policy_dnsbl_groups()]);
+		$this->assertPicker('dnsblGroups[]', ['bob', 'Off'], $html, ['bob', 'Later', 'Off']);
+		$this->assertStringContainsString('Later (disabled)', $html);
 	}
 
 	/** @return list<array<string, string>> */

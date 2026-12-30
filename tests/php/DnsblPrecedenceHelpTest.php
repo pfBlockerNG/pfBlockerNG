@@ -68,8 +68,10 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	public function testTheGroupsOfAPolicySayThatBaselineUsesThemToo(): void
 	{
 		$source = self::page('pfblockerng_group_policies.php');
-		$this->assertStringContainsString('Baseline uses a new group too, so what a group blocks or permits applies to other clients too.', $source);
-		$this->assertStringContainsString('save this policy, then clear the group in <strong>Baseline</strong> before the next Update.', $source);
+		$this->assertStringContainsString("pfb_text_html('policy.groups.help')", $source);
+		$this->assertStringContainsString("pfb_text_html('policy.groups.help.policies_alone')", $source);
+		$this->assertStringContainsString('Baseline uses a new group too, so what a group blocks or permits applies to other clients too.', pfb_text_html('policy.groups.help'));
+		$this->assertStringContainsString('clear it in <strong>Baseline</strong> before you enable it.', pfb_text_html('policy.groups.help.policies_alone'));
 		$this->assertStringContainsString("pfb_text_html('policy.enabled.help')", $source);
 		$this->assertSame('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.', pfb_text_html('policy.enabled.help'));
 	}
@@ -82,7 +84,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 			$this->assertStringNotContainsStringIgnoringCase('baseline', $text, $name);
 		}
 		$this->assertStringContainsString("'Zero Trust (pfB-ZTA)', 'dnsbl_zta'", self::page('pfblockerng_dnsbl.php'));
-		$this->assertStringContainsString('it does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group of an earlier policy, and a group that none of their policies uses comes last.', self::page('pfblockerng_dnsbl.php'));
+		$this->assertStringContainsString('it does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group of an earlier policy.', self::page('pfblockerng_dnsbl.php'));
 	}
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void

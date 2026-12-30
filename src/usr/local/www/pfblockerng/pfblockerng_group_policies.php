@@ -138,7 +138,7 @@ if ($act === '') {
 					<td><strong><?=gettext('Baseline')?></strong></td>
 					<td><?=gettext('All clients')?></td>
 					<td><?=gettext('Always')?></td>
-					<td><?=htmlspecialchars(PFB_POLICY_LABELS['dnsblGroups'] . ': ' . ($baseline['used'] === array() ? gettext('None') : implode(', ', $baseline['used'])))?><br /><?=gettext('The DNSBL settings')?></td>
+					<td><?=htmlspecialchars(PFB_POLICY_LABELS['dnsblGroups'] . ': ' . (($used = array_filter($baseline['used'], static fn(string $g): bool => $dnsbl_groups[$g])) === array() ? gettext('None') : implode(', ', $used)))?><br /><?=gettext('The DNSBL settings')?></td>
 					<td><a class="btn btn-xs btn-info" href="<?=PFB_GROUP_POLICIES_PAGE?>?act=baseline" aria-label="<?=gettext('Edit Baseline')?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=gettext('Edit')?></a></td>
 				</tr>
 <?php
@@ -192,11 +192,11 @@ $form = new Form('Save');
 $form->addGlobal(new Form_Input('act', 'act', 'hidden', $act));
 // The names selected in a list: as posted after an error, else as stored. What is selected stays an option when it is gone
 $picked = static fn(string $field, array $stored, string $key = 'group'): array => $posted !== NULL ? array_filter((array) ($posted[$field] ?? array()), 'is_string') : array_column($stored, $key);
-$group_options = static function (array $selected) use ($dnsbl_groups): array {
+$group_options = static function (array $selected, bool $all = FALSE) use ($dnsbl_groups): array {
 	$options = array();
 	foreach ($dnsbl_groups + array_fill_keys($selected, FALSE) as $name => $on) {
-		if ($on || in_array((string) $name, $selected, TRUE)) {
-			$options[$name] = $on ? (string) $name : sprintf(gettext('%s (does not exist or is disabled)'), $name);
+		if ($on || $all || in_array((string) $name, $selected, TRUE)) {
+			$options[$name] = $on ? (string) $name : (isset($dnsbl_groups[$name]) ? pfb_text('policy.groups.option.disabled', array('group' => (string) $name)) : sprintf(gettext('%s (does not exist)'), $name));
 		}
 	}
 	return $options;
@@ -210,10 +210,10 @@ if ($act === 'baseline') {
 	$section->addInput(new Form_StaticText(gettext('Settings'), pfb_text_html('policy.baseline.settings')
 		. '<ul><li><a href="/pfblockerng/pfblockerng_dnsbl.php">DNSBL</a></li>'
 		. '<li><a href="/pfblockerng/pfblockerng_blacklist.php">DNSBL Category</a></li><li><a href="/pfblockerng/pfblockerng_safesearch.php">DNSBL SafeSearch</a></li></ul>'));
-	$section->addInput(pfb_name_select('dnsblGroups', PFB_POLICY_LABELS['dnsblGroups'], $selected, $group_options($selected)))
+	$section->addInput(pfb_name_select('dnsblGroups', PFB_POLICY_LABELS['dnsblGroups'], $selected, $group_options($selected, TRUE)))
 		->setHelp(pfb_text_html('policy.baseline.groups.help', array(), array(
 			'groups' => '<a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">' . pfb_text_html('tab.dnsbl_groups') . '</a>'
-		)) . ($baseline['off'] === array() ? '' : ' ' . pfb_text_html('policy.baseline.groups.off', array('groups' => implode(', ', $baseline['off'])))));
+		)) . '<div class="infoblock">' . pfb_text_html('policy.baseline.groups.help.select') . '</div>');
 	$form->add($section);
 	print($form);
 	include('foot.inc');
@@ -262,9 +262,9 @@ $section = new Form_Section('DNSBL Groups');
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
-	->setHelp('The policy decides by these groups. A group must be enabled to be added. Baseline uses a new group too, so what a group blocks or permits applies to other clients too.'
-		. '<div class="infoblock">To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.'
-		. ' If a new group is meant for policies alone, save this policy, then clear the group in <strong>Baseline</strong> before the next Update.</div>');
+	->setHelp(pfb_text_html('policy.groups.help') . '<div class="infoblock">' . pfb_text_html('policy.groups.help.own', array(), array(
+		'groups' => '<a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">' . pfb_text_html('tab.dnsbl_groups') . '</a>'
+	)) . '<br />' . pfb_text_html('policy.groups.help.policies_alone') . '</div>');
 $form->add($section);
 
 $section = new Form_Section('Features');
@@ -296,7 +296,7 @@ $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohLis
 	->setAttribute('size', '20')
 	->setHelp('A server also covers the servers whose names end in its name. Use CTRL-click or COMMAND-click to select several.');
 $section->addInput(new Form_Select('logging', $label('logging'), $value('logging'), pfb_dnsbl_mechanism_labels()))
-	->setHelp(pfb_text_html('policy.logging.help'));
+	->setHelp(pfb_text_html('policy.logging.help') . '<div class="infoblock">' . pfb_text_html('policy.logging.help.exceptions') . '</div>');
 $form->add($section);
 
 // issue #5744

@@ -329,7 +329,7 @@ function pfb_simulator_policy(string $id): string {
 	if (!in_array($id, ['', 'group-policy.dnsbl.baseline'], TRUE)) {
 		return pfb_policy_names()[$id] ?? $id;
 	}
-	return pfb_policy_layers() ? pfb_text('diagnostics.simulator.policy.baseline') : pfb_text('diagnostics.simulator.policy.no_layers');
+	return pfb_policy_layers() ? pfb_text('policy.baseline.name') : pfb_text('diagnostics.simulator.policy.no_layers');
 }
 
 /** What the page calls a step. */
@@ -976,9 +976,9 @@ function pfb_simulator_solution(array $solution): array {
 
 	$text = match ($code) {
 		'allow_domain'          => match (TRUE) {
-			!pfb_policy_layers() => pfb_text('diagnostics.simulator.solution.allow_domain.no_layers', ['domain' => $domain]),
-			$policy === ''       => pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain]),
-			default              => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
+			$policy !== ''      => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
+			pfb_policy_layers() => pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain]),
+			default             => pfb_text('diagnostics.simulator.solution.allow_domain.no_layers', ['domain' => $domain]),
 		},
 		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
 		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
