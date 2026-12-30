@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f5bf07a8a`  core: keep the previous DNSBL snapshot, and refuse clients when none loads  (#6407) — not requested (owner); Leveret triaged, Codex clean on cd2da00ad
 - `2bd5f1840`  tests: keep shell specs independent of the machine's speed  (#6394) — quota refused; Leveret triaged, Codex clean
 - `4b10ce81f`  tests: share neither Core's store nor its Outpost link with a running Core  (#6384) — quota refused; Leveret triaged, Codex clean
 - `23d3354eb`  tests: keep system.log whole for a live run  (#6381) — quota refused; Leveret triaged, Codex clean
