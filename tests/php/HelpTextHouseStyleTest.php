@@ -61,6 +61,18 @@ final class HelpTextHouseStyleTest extends TestCase
 		$this->assertNotSame('', self::helpWith($page, 'type Host, Network, URL or URL Table. An address is not accepted'));
 	}
 
+	#[TestWith(['pfblockerng_category_edit.php'])]
+	#[TestWith(['pfblockerng_dnsbl.php'])]
+	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
+	public function testTheThreePagesSayTheSameAboutInvert(string $page): void
+	{
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/www/pfblockerng/{$page}");
+		foreach (['in', 'out'] as $dir) {
+			$this->assertSame(["rules.advanced.{$dir}.address.help.invert"], array_values(array_unique(preg_match_all("~pfb_text_html\\('([a-z.]+\\.advanced\\.{$dir}\\.address\\.help\\.invert)'\\)~", $source, $keys) ? $keys[1] : [])));
+		}
+		$this->assertSame(2, substr_count($source, "pfb_text_html('rules.advanced.aliases')"), 'the port and the address field link to the aliases');
+	}
+
 	public function testTheSpoaHelpListsItsVariables(): void
 	{
 		$help = self::helpWith('pfblockerng_ip.php', 'txn.pfb.remediation');
