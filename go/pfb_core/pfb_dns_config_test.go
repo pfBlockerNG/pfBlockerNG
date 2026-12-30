@@ -159,6 +159,10 @@ func TestUnboundModeWithoutItsFallbackHasNoServerButTheDomainOverrides(t *testin
 	if len(c.Forward.Servers) != 1 || len(c.Forward.Bootstrap) != 4 {
 		t.Errorf("Standalone: servers %v, bootstrap %v; want the System server, and three public ones after it to ask for an address", c.Forward.Servers, c.Forward.Bootstrap)
 	}
+	in.pfbDNS = false // DNS > General still checks a row, by the stored mode
+	if _, boot := f.serversToCheck(in); len(boot) != 4 {
+		t.Errorf("Standalone, not served: bootstrap %v, want the same four", boot)
+	}
 }
 
 // Scenario (#4298 section 2): the local records are the host overrides and their aliases, the static mappings, the router's own

@@ -469,7 +469,7 @@ func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrP
 	s := pfbSettings(in.pfbdns)
 	p, _ := dnslisten.PlanOf(in.listen(), &f.Facts)
 	if p == nil {
-		p = &dnslisten.Plan{}
+		p = &dnslisten.Plan{Standalone: s.text("mode") == "standalone"}
 		p.System, _ = f.SystemServers(dnslisten.Settings(s), nil, nil)
 		return nil, f.forwardConfig(s, p).Bootstrap
 	}
