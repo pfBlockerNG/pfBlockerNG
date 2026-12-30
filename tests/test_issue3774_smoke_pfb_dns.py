@@ -447,6 +447,7 @@ def test_restore_pfb_config_baseline_releases_pfb_dns_before_it_copies_the_snaps
     monkeypatch.setattr(helpers, "php_eval", php_eval)
     monkeypatch.setattr(helpers, "pkg_installed", lambda _vm, **_kw: False)
     monkeypatch.setattr(helpers, "apply_filter_sync", lambda _vm, **_kw: None)
+    monkeypatch.setattr(helpers, "wait_until", lambda *_a, **_kw: True)  # no other filter reload runs
 
     helpers.restore_pfb_config_baseline(_Vm(events), snapshot_path="/var/tmp/snap.xml")  # type: ignore[arg-type]
 

@@ -12,8 +12,8 @@ clean; any LATER <revision>-shaped content -- e.g. a hostile package key literal
 ``pfb_config_digest``'s never-fold-a-failed-read-into-a-digest contract (the same #909
 lesson as ``guest_file_contains``); it also pins ``restore_pfb_config_baseline``'s sequence
 (cp the snapshot + drop the config cache, THEN services_unbound_configure, THEN
-clearip/cleardnsbl gated on package presence, THEN apply_filter_sync) -- the RESTORE-to-
-session-baseline mechanism that replaced ``reset_pfb_baseline``'s wipe-to-empty after the
+clearip/cleardnsbl gated on package presence, THEN the emptied rules file, THEN apply_filter_sync) -- the
+RESTORE-to-session-baseline mechanism that replaced ``reset_pfb_baseline``'s wipe-to-empty after the
 latter deleted the DNSBL VIP and broke every later DNSBL/SafeSearch save in ui-tests.yml
 run 28900064099. ``tests.smoke.helpers`` is import-safe off-VM (precedent:
 ``test_smoke_unblock_egress.py``).
@@ -60,6 +60,8 @@ class _FakeVM:
 
     def ssh(self, *remote: str, timeout: float = 60.0) -> _FakeResult:
         self.calls.append(remote)
+        if remote[0] == "/bin/pgrep":  # no filter reload runs
+            return _FakeResult(returncode=1)
         if self.results:
             return self.results.pop(0)
         return self.result
@@ -207,6 +209,7 @@ def test_digest_happy_path_matches_independent_md5() -> None:
 # --------------------------------------------------------------------------- #
 
 _SNAPSHOT_PATH = "/root/pfb_ui_config_baseline.xml"
+_LOCKED = "lockf -k -t 120 /tmp/filter.lock"
 
 
 @pytest.fixture(autouse=True)
@@ -232,6 +235,8 @@ def _restore_that_leaves(
 
     def ssh(*remote: str, timeout: float = 60.0) -> _FakeResult:
         ran.append(" ".join(remote))
+        if remote[0] == "/bin/pgrep":
+            return _FakeResult(returncode=1)
         if failing and remote[0].startswith(failing):
             if error:
                 raise error
@@ -281,28 +286,51 @@ def test_a_restore_reads_the_tables_after_a_reload_that_waited_for_its_own(monke
     When the baseline is restored Then the restore takes that lock after its reload and reads the tables only then, so
     that it sees what the other reload loaded."""
     ran = _restore_that_leaves(monkeypatch, [], "")
-    locked = [i for i, command in enumerate(ran) if "/tmp/filter.lock" in command]
-    assert locked and ran.index("filter reload") < locked[0] < ran.index("tables read"), ran
+    assert ran.index("filter reload") < ran.index(f"{_LOCKED} true") < ran.index("tables read"), ran
 
 
-def test_a_restore_has_pfsense_load_the_rules_also_when_they_are_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Issue #6337. Given a table of a group that got no rule, so that the rules are the same with and without the group
-    When the baseline is restored Then the file of the written rules is emptied before the filter reload, so that
-    pfSense loads them and removes the table."""
-    ran = _restore_that_leaves(monkeypatch, [], "")
-    assert "truncate -s 0 /tmp/rules.debug" in ran, ran
-    assert ran.index("truncate -s 0 /tmp/rules.debug") < ran.index("filter reload"), ran
+def test_a_restore_empties_the_written_rules_between_the_reloads_of_others_and_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #6337. Given a filter reload that an Update started still runs When the baseline is restored Then the file
+    of the written rules is emptied only when that reload is gone, under pfSense's filter lock, and before the
+    restore's own reload: pfSense skips a reload whose rules equal those in the file, and the other one writes it."""
+    ran: list[str] = []
+    running = [0, 0, 1]
+
+    def ssh(*remote: str, timeout: float = 60.0) -> _FakeResult:
+        if remote[0] == "/bin/pgrep":
+            code = running.pop(0)
+            ran.append("a reload runs" if code == 0 else "no reload runs")
+            return _FakeResult(returncode=code)
+        ran.append(" ".join(remote))
+        return _FakeResult(returncode=0)
+
+    vm = _FakeVM(result=_FakeResult(returncode=0))
+    vm.ssh = ssh  # type: ignore[method-assign]
+    monkeypatch.setattr(helpers.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(helpers, "php_eval", lambda *_a, **_kw: _FakeResult(returncode=0, stdout="OK"))
+    monkeypatch.setattr(helpers, "pkg_installed", lambda *_a, **_kw: False)
+    monkeypatch.setattr(helpers, "apply_filter_sync", lambda *_a, **_kw: ran.append("filter reload"))
+    helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
+    assert ran[1:6] == [
+        "a reload runs",
+        "a reload runs",
+        "no reload runs",
+        f"{_LOCKED} truncate -s 0 /tmp/rules.debug",
+        "filter reload",
+    ], ran
 
 
 @pytest.mark.parametrize(
     ("failing", "names"),
-    [("truncate", "/tmp/rules.debug"), ("lockf", "filter lock"), ("cat", _SNAPSHOT_PATH)],
+    [(f"{_LOCKED} truncate", "/tmp/rules.debug"), (f"{_LOCKED} true", "filter lock"), ("cat", _SNAPSHOT_PATH)],
 )
 def test_a_restore_that_cannot_check_its_tables_says_so(
     monkeypatch: pytest.MonkeyPatch, failing: str, names: str
 ) -> None:
-    """Issue #6337. Given the filter lock stays taken, or the snapshot cannot be read When the baseline is restored
-    Then the restore fails with that reason, and accuses no table."""
+    """Issue #6337. Given the written rules cannot be emptied, the filter lock stays taken, or the snapshot cannot be
+    read When the baseline is restored Then the restore fails with that reason, and accuses no table."""
     with pytest.raises(RuntimeError, match=f"(?s){names}.*<why it failed>") as failure:
         _restore_that_leaves(monkeypatch, ["pfB_old_v4", "pfB_kept_v4"], "<name>pfB_kept_v4</name>", failing)
     assert "still loaded" not in str(failure.value)
@@ -328,9 +356,8 @@ def test_restore_cp_failure_raises_before_php_eval(monkeypatch: pytest.MonkeyPat
 
 def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     """(l) Happy path, package installed: cp, THEN services_unbound_configure (php_eval), THEN
-    clearip/cleardnsbl, THEN the emptied rules file and a blocking apply_filter_sync -- the exact sequence
-    reset_pfb_baseline uses for its own derived-state teardown, adapted to a byte restore -- THEN the
-    filter lock, before the tables are checked."""
+    clearip/cleardnsbl, THEN the emptied rules file once no other filter reload runs, THEN a blocking
+    apply_filter_sync, THEN the filter lock, before the tables are checked."""
     trace: list[str] = []
     vm = _FakeVM(
         result=_FakeResult(returncode=0),
@@ -364,7 +391,7 @@ def test_restore_happy_path_with_pkg_installed_runs_steps_in_order(monkeypatch: 
 
     helpers.restore_pfb_config_baseline(vm, snapshot_path=_SNAPSHOT_PATH)  # type: ignore[arg-type]
 
-    assert len(trace) == 8, f"expected exactly 8 recorded steps, got trace={trace!r}"
+    assert len(trace) == 9, f"expected exactly 9 recorded steps, got trace={trace!r}"
     cp_call = trace[0]
     assert cp_call.startswith("ssh:"), f"first step must be the cp ssh call, got {cp_call!r}"
     assert _SNAPSHOT_PATH in cp_call, f"cp step must reference the snapshot path, got {cp_call!r}"

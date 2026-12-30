@@ -4156,9 +4156,16 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
                     f"{vm.ssh('tail -n 15 /var/log/pfblockerng/pfblockerng.log').stdout}"
                 )
     # pfSense skips a reload whose rules equal those in this file, and removes the tables of gone groups only when it
-    # loads. A group without a rule has a table and equal rules: the Update of release_pfb_dns can make one. The file
-    # is emptied, not removed, as pfSense opens it without a check.
-    emptied = vm.ssh("truncate", "-s", "0", "/tmp/rules.debug")
+    # loads. A group without a rule can have a table and equal rules: the Update of release_pfb_dns makes one. The
+    # file is emptied, not removed, as pfSense opens it without a check. A reload that an Update started can still
+    # run with the old configuration: it would write the file again and keep the table, so it has to end first.
+    wait_until(
+        lambda: vm.ssh("/bin/pgrep", "-f", "/etc/rc[.]filter_configure_sync").returncode == 1,
+        timeout=120.0,
+        interval=0.5,
+        what="no other filter reload runs",
+    )
+    emptied = vm.ssh("lockf -k -t 120 /tmp/filter.lock truncate -s 0 /tmp/rules.debug", timeout=150.0)
     if emptied.returncode != 0:
         raise RuntimeError(f"cannot empty /tmp/rules.debug: rc={emptied.returncode} {emptied.stderr!r}")
     apply_filter_sync(vm)
