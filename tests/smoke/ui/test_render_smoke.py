@@ -2751,7 +2751,7 @@ def test_pfb_dns_enable_help_describes_the_runtime_takeover(
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("pfB-DNS Settings",))
     assert result.ok, f"pfB-DNS help render oracle failed: {result.detail}"
-    text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
+    text = html.unescape(" ".join(re.sub(r"<[^>]+>", "", resp.text).split()))
 
     for sentence in (
         "In Unbound mode, pfB-DNS serves only while the DNS Resolver is enabled.",
