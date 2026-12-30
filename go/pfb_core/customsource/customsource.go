@@ -37,7 +37,7 @@ var asNumber = regexp.MustCompile(`^(?i:AS)?[0-9]+$`)
 func Read(text, kind string) []Line {
 	var out []Line
 	number := 0
-	cfg := feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD}
+	cfg := dnsblConfig
 	if kind == "dnsbl" {
 		cfg.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
 	}
@@ -71,6 +71,14 @@ func Read(text, kind string) []Line {
 		out = append(out, l)
 	}
 	return out
+}
+
+var dnsblConfig = feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD}
+
+// OneDomain reports whether l, a Rule of a DNSBL source, says no more than one domain, with or without the dot that takes in what is below it.
+func (l Line) OneDomain() bool {
+	read := feedparse.NewDNSBLParser(dnsblConfig).Line(l.Value + "\n")
+	return !read.Address && !slices.ContainsFunc(read.Rows, func(r feedparse.DNSBLRow) bool { return r.ABP })
 }
 
 // HasNames reports whether the text of a source of the type kind has a domain name to look up.

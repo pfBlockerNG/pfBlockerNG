@@ -725,6 +725,8 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `name_required` | | `is required` |
 | `name_taken` | | `is used already` |
 | `no_aaaa_domain_required` | | `No AAAA needs at least one domain` |
+| `no_aaaa_line` | `line` (number), `value` (string) | `line {line} is not one domain, which is all that a source with the action No AAAA takes: "{value}"` |
+| `no_aaaa_source` | | `only a Custom Source of domains or TLDs can have the action No AAAA` |
 | `not_a_boolean` | | `must be true or false` |
 | `not_a_box_address` | | `must be an address of the box: not unspecified, link-local or IPv4-mapped` |
 | `not_a_list` | | `must be a list` |

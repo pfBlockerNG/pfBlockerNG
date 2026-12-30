@@ -54,7 +54,7 @@ func uses(set Set) []string {
 		var names []string
 		for _, u := range g.Uses {
 			name := u.Name
-			if u.Permit {
+			if u.Mode == "permit" {
 				name += "(permit)"
 			}
 			if u.List.Stem == "" {

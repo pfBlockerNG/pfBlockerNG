@@ -59,6 +59,8 @@ var (
 	notOfADownload        = reason.New("not_of_a_download", "a feed that is downloaded has no typed content")
 	variantOfItself       = reason.New("variant_of_itself", "names the feed itself: only a variant has it")
 	lookupFrequency       = reason.New("lookup_frequency", "the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly")
+	noAaaaSource          = reason.New("no_aaaa_source", "only a Custom Source of domains or TLDs can have the action No AAAA")
+	noAaaaLine            = reason.New("no_aaaa_line", "line %d is not one domain, which is all that a source with the action No AAAA takes: %q", "line", "value")
 	typedLine             = reason.New("typed_line", "line %d is nothing this type can use: %q", "line", "value")
 	typedOtherFamily      = reason.New("typed_other_family", "line %d is an address of the other family: %q", "line", "value")
 	typedRegex            = reason.New("typed_regex", "line %d is no regular expression that DNSBL can use: %s", "line", "detail")
