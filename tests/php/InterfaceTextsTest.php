@@ -143,7 +143,7 @@ final class InterfaceTextsTest extends TestCase
 			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
 			$source = (string) preg_replace("/[!=]==? '[^']*'|(?:pfb_logger|write_config)\(.*/", '', $source);	// a page does not show what it compares with, logs or stores
 			if ($page === 'alerts') {
-				$source = (string) preg_replace("/'message' => '[^']*'|\\\$(?:history\[\]|why|type)\s*=(?!=).*|# CNAME for/", '', $source);	// parts of its log lines, stored lines and JSON errors
+				$source = (string) preg_replace("/'message' => '[^']*'|\\\$(?:history\[\]|why|type)\s*=(?![=>]).*|# CNAME for/", '', $source);	// parts of its log lines, stored lines and JSON errors
 			}
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Proofpoint IQRisk|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
 			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));
