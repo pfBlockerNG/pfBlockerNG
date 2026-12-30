@@ -67,7 +67,7 @@ case "$*" in
     *manifest\ fetch*)
         case "$*" in
             *--descriptor*) printf '{"digest":"%s"}\n' "${ORAS_DESCRIPTOR_DIGEST:-sha256:manifest}" ;;
-            *) printf '%s\n' '{"annotations":{"io.github.pfblockerng.pfsense-version":"2.8.1-RELEASE","org.opencontainers.image.version":"2.8","org.opencontainers.image.created":"2026-07-28T08:48:36Z"}}' ;;
+            *) printf '%s\n' '{"annotations":{"io.github.pfblockerng.pfsense-version":"2.9.2-RELEASE","org.opencontainers.image.version":"2.9","org.opencontainers.image.created":"2026-07-28T08:48:36Z"}}' ;;
         esac
         exit 0
         ;;
@@ -224,7 +224,7 @@ STUBEOF
     # so the boundary needs the row present.
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
     SPARSE_CHANNEL_FILE="${WORK}/sparse-channel"
@@ -269,7 +269,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
 #!/bin/sh
@@ -316,14 +316,14 @@ STUBEOF
     The stderr should include 'running smoke'
     The stdout should include "server=${FAKE_ROOT}/out/smoke-images/pfsense count=1"
     The stdout should include "client=${FAKE_ROOT}/out/smoke-images/civm count=1"
-    The stdout should include 'identity image_ref=10.0.0.111/pfblockerng/pfsense-ce:2.8 expected_version=2.8 expected_abi=FreeBSD:15:amd64'
-    The stderr should include '"pfsense_version":"2.8.1-RELEASE"'
+    The stdout should include 'identity image_ref=10.0.0.111/pfblockerng/pfsense-ce:2.9 expected_version=2.9 expected_abi=FreeBSD:16:amd64'
+    The stderr should include '"pfsense_version":"2.9.2-RELEASE"'
     The file "${FAKE_ROOT}/.venv/reuse-sentinel" should be exist
-    The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.8@sha256:manifest'
+    The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.9@sha256:manifest'
     The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/civm:v1@sha256:manifest'
-    The contents of file "$ORAS_ARGV_LOG" should include 'resolve --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.8'
-    The contents of file "$ORAS_ARGV_LOG" should include 'manifest fetch --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.8@sha256:manifest --descriptor'
-    The contents of file "$ORAS_ARGV_LOG" should include 'manifest fetch --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.8@sha256:manifest'
+    The contents of file "$ORAS_ARGV_LOG" should include 'resolve --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.9'
+    The contents of file "$ORAS_ARGV_LOG" should include 'manifest fetch --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.9@sha256:manifest --descriptor'
+    The contents of file "$ORAS_ARGV_LOG" should include 'manifest fetch --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.9@sha256:manifest'
     The contents of file "$ORAS_ARGV_LOG" should not include 'login'
   End
 
@@ -337,7 +337,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
 #!/bin/sh
@@ -478,7 +478,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
 #!/bin/sh
@@ -521,7 +521,7 @@ STUBEOF
     printf '0\n' > "${WORK}/port-floor"
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
     ORAS_PULL_EXIT=37
@@ -537,7 +537,7 @@ STUBEOF
     printf '0\n' > "${WORK}/port-floor"
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
     ORAS_DESCRIPTOR_DIGEST=sha256:different
@@ -567,7 +567,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh"
 
@@ -600,7 +600,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":["textproc/py-charset-normalizer"],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":["textproc/py-charset-normalizer"],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
 #!/bin/sh
@@ -636,7 +636,7 @@ STUBEOF
     The stderr should include 'dep pkgs built: /tmp/fake-dep.pkg'
     The contents of file "$FAKE_UV_LOG" should equal "${FAKE_ROOT}|sync --locked --group smoke --group dep-pkg-build"
     The contents of file "$DEP_BUILDER_ARGV_LOG" should equal \
-        "scripts/build-dep-pkg-portable.py --ports ${PFB_ONBOX_PORTS_DIR} --ports-sha ${PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 15 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
+        "scripts/build-dep-pkg-portable.py --ports ${PFB_ONBOX_PORTS_DIR} --ports-sha ${PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 16 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
   End
 
   # issue #4322: nightly builds from packaging/ and clones no ports tree. Only the previous-devel
@@ -654,7 +654,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":["textproc/py-charset-normalizer"],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":["textproc/py-charset-normalizer"],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
 #!/bin/sh
@@ -690,7 +690,7 @@ STUBEOF
     The stderr should include 'channel=nightly'
     The path "$SPARSE_CHANNEL_FILE" should not be exist
     The contents of file "$DEP_BUILDER_ARGV_LOG" should equal \
-        "scripts/build-dep-pkg-portable.py --ports ${PREV_PORTS} --ports-sha ${PREV_PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 15 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
+        "scripts/build-dep-pkg-portable.py --ports ${PREV_PORTS} --ports-sha ${PREV_PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 16 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
   End
 
   # Parametrised over three entries drawn from different corners of the list: a box-only
@@ -722,7 +722,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh"
 
@@ -767,7 +767,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh"
 
@@ -805,7 +805,7 @@ printf '%s\n' /tmp/fake.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh"
 
@@ -832,7 +832,7 @@ printf '%s\n' /tmp/fake-branch.pkg
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
 #!/bin/sh
-printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+printf '%s\n' '[{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"}]'
 STUBEOF
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
 #!/bin/sh
@@ -870,8 +870,8 @@ STUBEOF
     # The previous package follows the branch package's channel and this leg's
     # runtime tuple; the ports recipe is pinned with the source commit.
     The contents of file "$PREV_PKG_ARGV_LOG" should include '--like /tmp/fake-branch.pkg'
-    The contents of file "$PREV_PKG_ARGV_LOG" should include '--abi FreeBSD:15:amd64'
-    The contents of file "$PREV_PKG_ARGV_LOG" should include '--php 8.3'
+    The contents of file "$PREV_PKG_ARGV_LOG" should include '--abi FreeBSD:16:amd64'
+    The contents of file "$PREV_PKG_ARGV_LOG" should include '--php 8.5'
     The contents of file "$PREV_PKG_ARGV_LOG" should include '--py-flavor py311'
   End
 
@@ -1187,7 +1187,7 @@ STUBEOF
     export PFB_LAN_REGISTRY
     When run sh "$SCRIPT" --ref HEAD
     The status should equal 1
-    The stderr should include 'pfsense_ref=10.0.0.111/pfblockerng/pfsense-ce:2.8'
+    The stderr should include 'pfsense_ref=10.0.0.111/pfblockerng/pfsense-ce:2.9'
     The stderr should include 'civm_ref=10.0.0.111/pfblockerng/civm:v1'
   End
 
@@ -1216,7 +1216,7 @@ STUBEOF
   It 'leaves refs untouched when PFB_LAN_REGISTRY is unset (hosted-CI fallback)'
     When run sh "$SCRIPT" --ref HEAD
     The status should equal 1
-    The stderr should include 'pfsense_ref=ghcr.io/pfblockerng/pfsense-ce:2.8'
+    The stderr should include 'pfsense_ref=ghcr.io/pfblockerng/pfsense-ce:2.9'
     The stderr should include 'civm_ref=ghcr.io/pfblockerng/civm:v1'
   End
 
@@ -1234,7 +1234,7 @@ STUBEOF
     export PFB_LAN_REGISTRY
     When run sh "$SCRIPT" --ref HEAD
     The status should equal 1
-    The stderr should include 'pfsense_ref=10.0.0.111:80/pfblockerng/pfsense-ce:2.8'
+    The stderr should include 'pfsense_ref=10.0.0.111:80/pfblockerng/pfsense-ce:2.9'
   End
 
   It 'treats an empty-but-set PFB_LAN_REGISTRY as unset'
@@ -1242,7 +1242,7 @@ STUBEOF
     export PFB_LAN_REGISTRY
     When run sh "$SCRIPT" --ref HEAD
     The status should equal 1
-    The stderr should include 'pfsense_ref=ghcr.io/pfblockerng/pfsense-ce:2.8'
+    The stderr should include 'pfsense_ref=ghcr.io/pfblockerng/pfsense-ce:2.9'
   End
 
   # ── runtime-tuple row selection (issue #2926) ────────────────────────────── #
@@ -1294,6 +1294,53 @@ STUBEOF
     The contents of file "$BUILD_LEG_ARGV_LOG" should include '--py-flavor py311'
   End
 
+  It 'names the runtime tuple of the default image, so a run with no overrides is not ambiguous (issue #6591)'
+    printf '0\n' > "${WORK}/port-floor"
+    BUILD_LEG_ARGV_LOG="${WORK}/build-leg-argv"
+    export BUILD_LEG_ARGV_LOG
+    true > "$BUILD_LEG_ARGV_LOG"
+    # FreeBSD 16 holds three tuples. The default image is pfSense CE 2.9, so the default
+    # selectors are its tuple (php 8.5, py311): no --abi, no SMOKE_* override.
+    cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
+#!/bin/sh
+printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"},{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.4"},{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py311","php_version":"8.5"},{"freebsd_major":"16","extra_pkgs":[],"py_flavor":"py312","php_version":"8.5"}]'
+STUBEOF
+    cat > "${FAKE_ROOT}/scripts/build-leg.sh" <<'STUBEOF'
+#!/bin/sh
+printf '%s\n' "$*" > "$BUILD_LEG_ARGV_LOG"
+printf '%s\n' /tmp/fake.pkg
+STUBEOF
+    chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh"
+    # The smoke run reads the same selectors (tests/smoke/_matrix.py), so they are exported.
+    cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
+#!/bin/sh
+printf 'run-smoke php=%s py=%s\n' "${SMOKE_PHP_VERSION-unset}" "${SMOKE_PY_FLAVOR-unset}"
+STUBEOF
+    chmod +x "${FAKE_ROOT}/scripts/run-smoke.sh"
+    mkdir -p "${FAKE_ROOT}/.venv/bin"
+    printf '#!/bin/sh\nexit 0\n' > "${FAKE_ROOT}/.venv/bin/python"
+    chmod +x "${FAKE_ROOT}/.venv/bin/python"
+    true > "${WORK}/smoke-ssh-key"
+    SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
+    SMOKE_GHCR_TOKEN=test-token
+    export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN
+    cat > "${WORK}/bin/pkill" <<'STUBEOF'
+#!/bin/sh
+exit 0
+STUBEOF
+    chmod +x "${WORK}/bin/pkill"
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'abi=FreeBSD:16:amd64'
+    The stderr should include 'pfsense_ref=ghcr.io/pfblockerng/pfsense-ce:2.9'
+    The stderr should include 'php=8.5 py311'
+    The stdout should include 'run-smoke php=8.5 py=py311'
+    The contents of file "$BUILD_LEG_ARGV_LOG" should include '--abi FreeBSD:16:amd64'
+    The contents of file "$BUILD_LEG_ARGV_LOG" should include '--php 8.5'
+    The contents of file "$BUILD_LEG_ARGV_LOG" should include '--py-flavor py311'
+  End
+
   It 'refuses a same-major py-flavor ambiguity when no SMOKE_PY_FLAVOR names the tuple'
     printf '0\n' > "${WORK}/port-floor"
     BUILD_LEG_ARGV_LOG="${WORK}/build-leg-argv"
@@ -1323,6 +1370,7 @@ STUBEOF
     SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
     SMOKE_GHCR_TOKEN=test-token
     SMOKE_PFSENSE_REF=ghcr.io/pfblockerng/pfsense-ce@sha256:manifest
+    export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN SMOKE_PFSENSE_REF
     cat > "${WORK}/bin/pkill" <<'STUBEOF'
 #!/bin/sh
 exit 0

@@ -12,7 +12,7 @@
 #
 # FLAGS:
 #   --ref REF        git ref to check out (default: current HEAD)
-#   --abi ABI        build ABI string (default: FreeBSD:15:amd64)
+#   --abi ABI        build ABI string (default: FreeBSD:16:amd64, that of the default image)
 #   --channel C      pkg channel to build: stable|testing|edge|nightly (default: nightly,
 #                    the port the devel branch pairs with).
 #                    The channel selects the port, and the port names the package, so this
@@ -43,7 +43,11 @@
 #   PFB_DIAG_DIR      diagnostics dir; defaults to "smoke-diag" relative in REPO_ROOT
 #   SMOKE_SSH_KEY     path to pfSense guest SSH key (default /root/smoke-ssh-key)
 #   SMOKE_GHCR_TOKEN  optional; used for `oras login ghcr.io` before image pull
-#   SMOKE_PFSENSE_REF pfSense image ref (default ghcr.io/pfblockerng/pfsense-ce:2.8)
+#   SMOKE_PFSENSE_REF pfSense image ref (default ghcr.io/pfblockerng/pfsense-ce:2.9, the
+#                     oldest pfSense devel supports; issue #6591)
+#   SMOKE_PHP_VERSION, SMOKE_PY_FLAVOR  runtime tuple of the image, which picks the matrix
+#                     row. Default with the default image: 8.5 and py311. No default with
+#                     another image: set them when its FreeBSD major holds several tuples.
 #   SMOKE_PFSENSE_VERSION expected guest version; default is the image tag, or `?`
 #                         when SMOKE_PFSENSE_REF is digest-only
 #   CIVM_REF          civm image ref (default ghcr.io/pfblockerng/civm:v1)
@@ -101,7 +105,7 @@ unset SMOKE_GEOIP_SEED
 
 # ── Defaults ──────────────────────────────────────────────────────────────── #
 _REF=""        # resolved below (HEAD) if not given
-_ABI="FreeBSD:15:amd64"  # version-literal-ok: local-dev default; overridden by --abi
+_ABI="FreeBSD:16:amd64"  # version-literal-ok: local-dev default; overridden by --abi
 _CHANNEL="nightly"       # the port the devel branch pairs with; overridden by --channel
 _PORTS_REPO="pfBlockerNG/FreeBSD-ports"  # OWNER/NAME or URL; overridden by --ports-repo
 _PORTS_REF="pfblockerng/use-github"      # branch or commit SHA; overridden by --ports-ref
@@ -135,7 +139,14 @@ pfb_scrub_git_env
 PORTS_DIR="${PFB_ONBOX_PORTS_DIR:-/root/FreeBSD-ports}"
 IMAGES_DIR="${PFB_ONBOX_IMAGES_DIR:-/root/images}"
 
-PFSENSE_REF="${SMOKE_PFSENSE_REF:-ghcr.io/pfblockerng/pfsense-ce:2.8}"
+# The default image, ABI and runtime tuple are those of pfSense CE 2.9, the oldest version
+# devel supports (issue #6591). FreeBSD 16 holds more than one tuple, so the default image
+# names its own; another image gets no default tuple and the selection below refuses to guess.
+if [ -z "${SMOKE_PFSENSE_REF:-}" ]; then
+    : "${SMOKE_PHP_VERSION:=8.5}" "${SMOKE_PY_FLAVOR:=py311}"
+    export SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
+fi
+PFSENSE_REF="${SMOKE_PFSENSE_REF:-ghcr.io/pfblockerng/pfsense-ce:2.9}"
 CIVM_REF="${CIVM_REF:-ghcr.io/pfblockerng/civm:v1}"
 
 # ── LAN registry override (issue #2247) ─────────────────────────────────────── #

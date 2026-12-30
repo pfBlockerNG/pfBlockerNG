@@ -25,7 +25,11 @@
 # Optional (env or flags):
 #   PFB_REF     git ref (commit/branch) to test (default: current HEAD)
 #   --ref REF   same; flag takes precedence over PFB_REF
-#   --abi ABI   build ABI (default: FreeBSD:15:amd64)
+#   --abi ABI   build ABI (default: FreeBSD:16:amd64). With no SMOKE_PFSENSE_REF the box
+#               runs pfSense CE 2.9, the oldest version devel supports, and names that
+#               image's PHP version and Python flavour itself (issue #6591). Another
+#               image needs its own --abi, and SMOKE_PHP_VERSION / SMOKE_PY_FLAVOR when
+#               its FreeBSD major holds more than one runtime tuple.
 #   --channel C pkg channel to BUILD: stable|testing|edge|nightly (default: nightly, the
 #               port the devel branch pairs with; release/X.Y lines pair with edge). It is
 #               also the channel build-pkg-linux.yml builds (issue #2166). The channel picks
@@ -119,7 +123,7 @@ export PFB_BOXES
 
 # ── Parse flags ───────────────────────────────────────────────────────────── #
 _REF="${PFB_REF:-}"
-_ABI="FreeBSD:15:amd64"  # version-literal-ok: local-dev default; overridden by --abi
+_ABI="FreeBSD:16:amd64"  # version-literal-ok: local-dev default; overridden by --abi
 # A local run must build the same-named package CI does, or a green local smoke proves
 # nothing about CI's artifact. Pinned to build-pkg-linux.yml's default by
 # tests/test_issue2166_workflow_channel_inputs.py (workflows) and local_smoke_channel_spec.sh

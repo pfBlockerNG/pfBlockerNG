@@ -102,6 +102,22 @@ FAKEEOF
     End
   End
 
+  # ── issue #6591: the default ABI is one devel supports ────────────────────── #
+  # devel dropped pfSense 2.8 (FreeBSD 15). smoke-on-box.sh defaults to the pfSense CE 2.9
+  # image, so the ABI this launcher forwards by default has to be that image's ABI.
+  It 'forwards the FreeBSD 16 ABI when no --abi is given'
+    When call run_and_diag --ref dummy --shards 1
+    The line 1 of output should equal 'exit=0'
+    The output should include "--abi 'FreeBSD:16:amd64'"
+  End
+
+  It 'forwards an explicit --abi unchanged'
+    When call run_and_diag --ref dummy --shards 1 --abi FreeBSD:15:amd64
+    The line 1 of output should equal 'exit=0'
+    The output should include "--abi 'FreeBSD:15:amd64'"
+    The output should not include 'FreeBSD:16'
+  End
+
   # ── issue #4558: a full run shards by default ─────────────────────────────── #
   # An unsharded full run outlived the 2-hour background-task limit (#4450). A run
   # with no --filter, no non-default --marker and no --shards now leases four boxes;
