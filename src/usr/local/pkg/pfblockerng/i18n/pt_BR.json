@@ -2087,6 +2087,8 @@
 	"logs.error.missing": "O arquivo de log não existe",
 	"logs.error.path": "Nome ou caminho de arquivo inválido",
 	"logs.error.read": "Falha ao ler o arquivo de log",
+	"logs.file.feed": "{name} ({kind})",
+	"logs.file.feed_file": "{label}: {file}",
 	"logs.file.help": "Escolha o log ou arquivo que deseja visualizar.",
 	"logs.file.label": "Seleção de log/arquivo:",
 	"logs.file.select": "Selecione o log ou arquivo a carregar",
