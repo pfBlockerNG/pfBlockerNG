@@ -12,7 +12,8 @@ import (
 
 // Scenario (#6538): each answer that pfB-DNS writes itself follows the client's EDNS: an OPT record for a query with one and none
 // otherwise (RFC 6891 6.1.1), with the query's DO bit (RFC 3225 3). A query with an unknown EDNS version (RFC 6891 6.1.3) or a second OPT
-// record (RFC 6891 6.1.1) gets no such answer: it goes the way of any other query, where the forwarder or Unbound refuses it.
+// record (RFC 6891 6.1.1) gets no such answer: it goes the way of any other query, where the forwarder or Unbound refuses it. So do a zone transfer and an option
+// cut short (#4401).
 func TestWhatPfbDNSAnswersItselfFollowsTheEDNSOfTheQuery(t *testing.T) {
 	at := netip.MustParseAddr(ddrL4)
 	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) {
@@ -80,6 +81,13 @@ func TestWhatPfbDNSAnswersItselfFollowsTheEDNSOfTheQuery(t *testing.T) {
 		}
 		if disp, reply, _ := screen(opt(0), opt(0)); disp != toDecider || reply != nil {
 			t.Errorf("%s, two OPT records: answered (%v) %x, want it passed on", c.what, disp, reply)
+		}
+	}
+	short := append(ddrQuery(t, 1, "nas.example.lan.", dnsmessage.TypeA, 1232), 0, ednsCookie, 0, 8, 1)
+	short[len(short)-6] = 5 // the length of the OPT record's options
+	for what, wire := range map[string][]byte{"AXFR": ddrQuery(t, 1, "nas.example.lan.", 252, 0), "IXFR": ddrQuery(t, 1, "nas.example.lan.", 251, 0), "an option cut short": short} {
+		if disp, reply := r.g.screen(netip.MustParseAddr(clientAllowed), at, true, true, wire); disp != toDecider || reply != nil {
+			t.Errorf("%s of a local record: answered (%v) %x, want it passed on", what, disp, reply)
 		}
 	}
 }

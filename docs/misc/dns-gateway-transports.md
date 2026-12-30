@@ -525,8 +525,8 @@ gateway answers every query for a name at or under `resolver.arpa.` itself, on e
 - Over UDP a reply over 512 bytes (the client's OPT size, clamped to 512 to 1232, when it sent one) is replaced by
   header and question with TC set, and the OPT of a client that sent one; a reply to a query with an OPT carries an OPT advertising 1232, with the query's DO bit.
 - A query that no other name would get an answer to is not answered here: one with another opcode, another EDNS version,
-  another class than IN or ANY, TC set, records in Answer or Authority, or an Additional section that holds anything but a single OPT. It takes the
-  way of every other query, which refuses it (`dnswire.ParseQuery`). The same holds for the DNS name and the local records.
+  another class than IN or ANY, TC set, records in Answer or Authority, an Additional section that holds anything but a single OPT, an EDNS option cut short, or a zone transfer
+  (AXFR, IXFR). It takes the way of every other query: DNSBL, then the forwarder, which refuses it (`forward.Refuse`), or Unbound. The same holds for the DNS name and the local records.
 
 L is the address a client queried, which only an explicit listener address gives. A DoT, DoH or DoQ listener bound to a
 wildcard address is never matched to L. A plain socket bound to a wildcard address gives L over TCP (the connection's own

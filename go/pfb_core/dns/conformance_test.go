@@ -21,7 +21,6 @@ import (
 
 // conformRig is Standalone with the real decider, on every transport, with a server that records what it is asked.
 type conformRig struct {
-	t    *testing.T
 	ask  map[string]func(source string, wire []byte) []byte // by transport
 	mu   sync.Mutex
 	seen [][]byte
@@ -40,7 +39,7 @@ var conformTransports = []string{"UDP", "TCP", "DoT", "DoH", "DoQ"}
 
 func newConformRig(t *testing.T) *conformRig {
 	t.Helper()
-	r := &conformRig{t: t}
+	r := &conformRig{}
 	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +70,7 @@ func newConformRig(t *testing.T) *conformRig {
 		t.Fatal(err)
 	}
 	g, m := tr.g.srv.g, newTLSMaterial(t)
+	g.setLimits(Limits{Idle: 5 * time.Minute}) // a connection waits for the rows of the transports before it
 	g.serve(l)
 	plain := &rig{t: t, g: g, addr: l.addr(), logs: &capturedLog{}}
 	dot, doh, doq := plain.serveDoT(m), plain.serveDoH(m), plain.serveDoQ(m)
@@ -217,10 +217,10 @@ var conformPaths = []struct {
 
 // Scenario (#4401): each query shape, over each transport, to each way that a query can be answered. Every reply keeps the same rules: its
 // header and question, its EDNS (RFC 6891, RFC 3225), its SOA record (RFC 2308), its size (RFC 6891, RFC 9715) and its padding (RFC 7830,
-// RFC 8467, RFC 9250). A name that stays here is asked of no server, and a relayed answer comes from the cache the second time. The unit tests
+// RFC 8467, RFC 9250). A name that stays here is asked of no server, and a relayed answer but SERVFAIL comes from the cache the second time. The unit tests
 // of forward have the rest of #4401: the TTL that counts down, the lifetime of a negative answer, and the padding towards a server.
 func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
-	r := newConformRig(t)
+	r, id := newConformRig(t), uint16(0x4401)
 	for _, transport := range conformTransports {
 		for _, p := range conformPaths {
 			for _, s := range conformShapes {
@@ -230,7 +230,7 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 				}
 				for i, name := range []string{first, strings.ToUpper(first)} {
 					what := transport + ", " + p.what + ", " + s.name + ", " + name
-					id := uint16(0x4401)
+					id++ // the cache gives a reply back under the id of each query
 					if transport == "DoQ" {
 						id = 0 // RFC 9250 4.2.1
 					}
@@ -250,13 +250,17 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 						continue
 					}
 					if m.ID != id || !m.Response || m.OpCode != 0 || !m.RecursionAvailable || m.RecursionDesired != s.rd || m.CheckingDisabled != s.cd || m.RCode != p.rcode {
-						t.Errorf("%s: header %+v", what, m.Header)
+						t.Errorf("%s: header %+v, want that of %+v with %v", what, m.Header, s, p.rcode)
 					}
-					if !bytes.Equal(wire[12:12+len(name)+5], query[12:12+len(name)+5]) {
-						t.Errorf("%s: questions %+v", what, m.Questions)
+					if n := 12 + len(name) + 5; len(wire) < n || !bytes.Equal(wire[12:n], query[12:n]) {
+						t.Errorf("%s: question %x, want that of %x", what, wire, query)
 					}
 					if p.empty && (len(m.Answers) != 0 || len(m.Authorities) != 1 || m.Authorities[0].Header.Type != dnsmessage.TypeSOA) {
 						t.Errorf("%s: answers %+v, authority %+v, want an SOA record alone", what, m.Answers, m.Authorities)
+					}
+
+					if p.rcode != dnsmessage.RCodeSuccess && len(m.Answers) != 0 {
+						t.Errorf("%s: answers %+v with an error", what, m.Answers)
 					}
 
 					encrypted, limit := transport != "UDP" && transport != "TCP", maxWire
@@ -296,7 +300,7 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 
 // Scenario (#4401): a query that pfB-DNS refuses gets the same error for a name that it answers itself as for any other name, on every
 // transport: BADVERS for another EDNS version (RFC 6891 6.1.3), FORMERR for two OPT records (RFC 6891 6.1.1) and for an option cut short,
-// REFUSED for a zone transfer. A name that DNSBL decides is not here: a query that it can read gets the blocked answer, whatever its type. In Unbound mode
+// REFUSED for a zone transfer. A name that DNSBL decides is not here: a query that it can read gets DNSBL's answer. In Unbound mode
 // Unbound answers such a query.
 func TestAQueryThatIsRefusedIsRefusedForEveryName(t *testing.T) {
 	r := newConformRig(t)
@@ -349,8 +353,8 @@ func TestAQueryThatIsRefusedIsRefusedForEveryName(t *testing.T) {
 // answered by the cached reply of another.
 func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 	r := newConformRig(t)
-	ids := map[uint16]bool{}
 	for i, transport := range conformTransports {
+		ids := map[uint16]bool{}
 		name := string(rune('a'+i)) + ".www.example."
 		for _, s := range conformShapes {
 			query := s.query(t, 0, name, dnsmessage.TypeA)
@@ -361,9 +365,7 @@ func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 				t.Errorf("%s, %s: the server was asked %d times, want once", transport, s.name, len(seen))
 				continue
 			}
-			if transport != "DoQ" { // whose client has no id, so that the gateway makes one up
-				ids[binary.BigEndian.Uint16(seen[0])] = true
-			}
+			ids[binary.BigEndian.Uint16(seen[0])] = true
 			want := s
 			want.options = nil
 			if want.size != 0 {
@@ -373,8 +375,8 @@ func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 				t.Errorf("%s, %s: the server saw %x, want %x after the id", transport, s.name, seen[0], w)
 			}
 		}
-	}
-	if len(ids) < 2 {
-		t.Errorf("every query reached the server with the id %v", ids)
+		if len(ids) < 2 {
+			t.Errorf("%s: every query reached the server with the id %v, the client's being 0", transport, ids)
+		}
 	}
 }
