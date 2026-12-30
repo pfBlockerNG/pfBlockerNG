@@ -31,7 +31,7 @@ func TestAQueryTheForwarderCannotReadIsRefused(t *testing.T) {
 		t.Errorf("a query with a whole subnet option got %v and %d answers", m.RCode, len(m.Answers))
 	}
 	dotted := append(header(0), "\x03a.b\x07example\x00\x00\x01\x00\x01"...)
-	if _, refused := refuse(dotted); refused {
+	if _, refused := Refuse(dotted); refused {
 		t.Error("a name with a dot inside a label is refused")
 	}
 }
