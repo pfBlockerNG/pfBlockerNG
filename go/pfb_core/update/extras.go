@@ -26,7 +26,8 @@ import (
 // new country download (the geoip.update
 // marker the download leaves), when the country folder lacks its data or when the provider or the MaxMind locale changed (localeChanged). It
 // is left out when there is neither access to the provider nor a database of it to convert. A database left unconverted (feedfetch.GeoIPUnconverted: a conversion
-// that failed or was stopped), or whose lists are missing, is converted by the next due extra:dcc, whatever its downloads did (issue #5899).
+// that failed or was stopped), or whose lists are missing, is converted by the next due extra:dcc, whatever its downloads did (issue #5899);
+// new country data whose pass ended at its limit before the conversion is converted in the same Update (issue #6431).
 //
 // geoip.update says that there is country data its consumers have not used: a download leaves it, and so does each conversion that
 // succeeds, with or without a download. The stage never removes it: the continent sets and the geoip-format feeds read it later in the Update, as
@@ -129,10 +130,10 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		}
 		code, res := x.RunVerb(ctx, v)
 		out.Rows = append(out.Rows, res.Rows...)
-		// its pass ended at its limit between the download and the conversion (issue #6431)
-		stopped := exists(marker) && downloaded("geoip", "", res.Rows)
+		// new data and no conversion ran: the pass ended at its limit between the two (issue #6431)
+		fresh := downloaded("geoip", "", res.Rows)
 		left := exists(x.database()) && (exists(x.unconverted()) || x.countriesMissing())
-		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && left && (isDue || stopped) {
+		if id == "extra:dcc" && out.Converted == nil && x.Convert != nil && left && (isDue || fresh) {
 			if x.Log != nil {
 				fmt.Fprint(x.Log, "\n  The local country database is not converted yet: converting the country lists from it\n")
 			}
