@@ -25,6 +25,9 @@
 #                 Legs but NO blocking leg left is a hard ::error:: + exit 3 —
 #                 a fan-out nothing can act on is not verification.
 #                 Without RELEASE_GATE_INPUT every row stays blocking.
+#                 In impacted scope without PYTEST_FILTER_INPUT it fetches the base
+#                 branch (PFB_BASE_REF, default origin/devel) to list the changed
+#                 test modules, unless PFB_IMPACTED_CHANGED_FILES already lists them.
 #                 Prints the filtered legs JSON to stdout.
 #                 Writes scope= / ci_matrix= / leg_matrix= / pytest_filter= to
 #                 $GITHUB_OUTPUT. leg_matrix is the UNSHARDED per-leg set (one
@@ -196,7 +199,11 @@ _rl_legs() {
     elif [ "$SCOPE" = "impacted" ]; then
         # BASE_REF is origin/devel (the merge-base branch); allow override.
         _l_base="${PFB_BASE_REF:-origin/devel}"
-        git fetch --no-tags --depth=200 origin "${_l_base#origin/}:refs/remotes/${_l_base}" 2>/dev/null || true
+        # The base is read only to list the changed files: when PFB_IMPACTED_CHANGED_FILES (the
+        # seam of impacted-tests.sh) gives them, nothing is fetched. No --depth: it truncates
+        # the history of the checkout it runs in to that depth (#6455).
+        [ -n "${PFB_IMPACTED_CHANGED_FILES+x}" ] \
+            || git fetch --no-tags origin "${_l_base#origin/}:refs/remotes/${_l_base}" 2>/dev/null || true
         K="$(sh "${_RL_DIR}/impacted-tests.sh" "$_l_base" "$_l_test_dir" 2>/dev/null || true)"
         if [ -n "$K" ]; then
             printf 'impacted: auto-derived -k from changed %s modules: %s\n' "$_l_label" "$K" >&2
