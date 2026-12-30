@@ -3,7 +3,7 @@
 
 AGENTS.md is the canonical agent bootstrap; `.agents/policy/` + `.agents/context/`
 hold the routed policy/context files; hook capsules ride `.claude/settings.json`.
-Every surface has a byte budget that keeps the
+Byte budgets keep the
 hot context from silently re-accreting (taxonomy #1386 anti-monolith rules); budgets are guidelines,
 reported but never failing (#4310). Every file the bootstrap's routing
 table references must carry a `Scope:` + `Load-when:` header so it stays

@@ -74,21 +74,17 @@ jobs:
         # This gate only ever runs green, so a disarmed checker (a budget check
         # that stops firing, a rule wired out of run_checks) reads exactly like a
         # clean tree, and today its failure mode surfaces only at commit time
-        # (#2829). Break the tree on purpose, twice: an over-budget file must be
-        # reported as a guideline with exit 0 (#4310), and a routed file
-        # without its header must still fail. Every fixture is undone on the way out — including the
-        # failure paths, and restoring the routed file's exact bytes rather than its
-        # committed ones — so the block is also a safe local probe.
+        # (#2829). Break a clone of the tree on purpose, twice: an over-budget file must be
+        # reported as a guideline with exit 0 (#4310), and a routed file without its
+        # header must still fail.
         run: |
           set -eu
           canary='.agents/policy/zz-budget-canary.md'
           routed='.agents/policy/waits.md'
-          routed_before="$(mktemp)"
-          cp -- "$routed" "$routed_before"
-          trap 'git rm -q --cached -- "$canary" 2>/dev/null || true
-                rm -f -- "$canary" canary.log
-                cp -- "$routed_before" "$routed" && rm -f -- "$routed_before" \
-                  || echo "WARNING: $routed not restored; its original bytes are at $routed_before"' EXIT
+          clone="$(mktemp -d)"
+          trap 'rm -rf -- "$clone"' EXIT
+          git clone -q . "$clone"
+          cd "$clone"
 
           expect_report() {  # expect_report <0|1: the exit status> <expected line substring>
             status=0
@@ -110,13 +106,7 @@ jobs:
           python3 -c "import sys; open(sys.argv[1], 'w').write('x' * 12289)" "$canary"
           git add -- "$canary"
           expect_report 0 "guideline: $canary: 12289 bytes > budget 12288"
-          git rm -q --cached -- "$canary"
-          rm -f -- "$canary"
 
           # 2. A routed file without its Scope: + Load-when: header: still an error.
           printf '%s\n' '# Waits' > "$routed"
           expect_report 1 "$routed: routed file lacks a Scope:"
-          cp -- "$routed_before" "$routed"
-
-          rm -f canary.log
-          python3 scripts/check_context_budget.py --all
