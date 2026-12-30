@@ -6025,7 +6025,8 @@ function pfb_core_dns_platform(): array {
 			'loopback' => pfb_dns_proxy_upstream_address()],
 		'system' => ['hostname' => (string) config_get_path('system/hostname', ''), 'domain' => (string) config_get_path('system/domain', ''),
 			// issue #4357: with these types Unbound sends no unknown name of the domain anywhere; any other, or none, is resolved as usual
-			'domainLocal' => in_array(config_get_path('unbound/system_domain_local_zone_type'), ['static', 'deny', 'refuse', 'redirect', 'inform_deny'], TRUE),
+			// (unbound_add_host_entries(), which reads none with "Disable Auto-added Host Entries")
+			'domainLocal' => !config_path_enabled('unbound', 'disable_auto_added_host_entries') && in_array(config_get_path('unbound/system_domain_local_zone_type'), ['static', 'deny', 'refuse', 'redirect', 'inform_deny'], TRUE),
 			'servers' => $servers, 'dynamicServers' => $addrs((array) get_dynamic_nameservers()),
 			'allowOverride' => config_path_enabled('system', 'dnsallowoverride')],
 		'hostOverrides' => $hosts, 'staticMaps' => $maps, 'domainOverrides' => $overrides,

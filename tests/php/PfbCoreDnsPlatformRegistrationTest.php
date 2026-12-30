@@ -82,5 +82,10 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 		}
 		$this->assertSame(['not stored' => FALSE, 'transparent' => FALSE, 'typetransparent' => FALSE, 'inform' => FALSE, 'nodefault' => FALSE, 'bogus' => FALSE,
 			'static' => TRUE, 'deny' => TRUE, 'refuse' => TRUE, 'redirect' => TRUE, 'inform_deny' => TRUE], $local);
+
+		// With "Disable Auto-added Host Entries" pfSense leaves the stored type unread and writes no zone for the domain
+		config_set_path('unbound/system_domain_local_zone_type', 'static');
+		config_set_path('unbound/disable_auto_added_host_entries', '');
+		$this->assertFalse(pfb_core_dns_platform()['system']['domainLocal'], 'the zone type is not in effect');
 	}
 }

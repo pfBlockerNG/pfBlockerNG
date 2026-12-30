@@ -424,7 +424,7 @@ Quad9, Cloudflare and Google) and files its own notice through the adapter's `dn
 A platform that answers `unboundFallback` `false` (never pfSense) has neither: Unbound alone is asked (#6528).
 Names that mean nothing outside the network are never forwarded (#4357, `go/pfb_core/dns/forward/own_names.go`): pfB-DNS answers the
 zones that Unbound has built in (`localhost`, `.invalid`, `.onion`, `home.arpa`, the reverse zones of private addresses and the like),
-and an A or AAAA query for a name without a dot. A local record goes first, then a domain override. An unknown name of the system's
+and an A or AAAA query for a name without a dot, which costs the address of the few top-level domains that have one. A local record goes first, then a domain override. An unknown name of the system's
 domain is answered with "no such name" only when the platform document says `system.domainLocal`, which pfSense takes from the
 Resolver's **System Domain Local Zone Type**. Unbound mode leaves all of this to Unbound, but for the fallback.
 **Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and the Outpost stops Unbound through the adapter's `unbound`

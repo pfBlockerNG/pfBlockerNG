@@ -2,6 +2,7 @@ package forward
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func checkOwnNames(t *testing.T, r *Router, server *plainServer, cases []ownCase
 		if c.asked {
 			continue
 		}
-		data := ""
+		data, owner := "", c.name
 		if len(m.Answers) > 0 {
 			switch b := m.Answers[0].Body.(type) {
 			case *dnsmessage.AResource:
@@ -60,11 +61,14 @@ func checkOwnNames(t *testing.T, r *Router, server *plainServer, cases []ownCase
 				data = b.PTR.String()
 			}
 		}
-		if !m.Response || m.ID != 0x4298 || m.RCode != c.rcode || data != c.data {
-			t.Errorf("%s %v: %v %q, want %v %q", c.name, c.qtype, m.RCode, data, c.rcode, c.data)
+		for _, a := range m.Answers {
+			owner = a.Header.Name.String()
 		}
-		if c.data == "" && (len(m.Authorities) != 1 || m.Authorities[0].Header.Type != dnsmessage.TypeSOA || m.Authorities[0].Header.TTL > 60) {
-			t.Errorf("%s %v: authority %v, want one SOA that lets the client keep the answer for a minute at most", c.name, c.qtype, m.Authorities)
+		if owner != c.name || !m.Response || m.ID != 0x4298 || m.RCode != c.rcode || data != c.data {
+			t.Errorf("%s %v: %v %q, want %v %q", owner, c.qtype, m.RCode, data, c.rcode, c.data)
+		}
+		if c.data == "" && (len(m.Authorities) != 1 || !strings.HasSuffix(strings.ToLower("."+c.name), "."+strings.ToLower(strings.TrimPrefix(m.Authorities[0].Header.Name.String(), "."))) || m.Authorities[0].Header.Type != dnsmessage.TypeSOA || m.Authorities[0].Header.TTL > 60) {
+			t.Errorf("%s %v: authority %v, want one SOA of a zone that holds the name, which lets the client keep the answer for a minute at most", c.name, c.qtype, m.Authorities)
 		}
 	}
 }
