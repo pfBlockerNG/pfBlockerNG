@@ -15,9 +15,9 @@ final class DnsblTldAllowDefaultsTest extends TestCase
 	private const DEFAULTS = ['arpa', 'lan', 'com', 'net', 'org', 'edu', 'ca', 'co', 'io'];
 
 	/** @param array<string, list<string>> $post */
-	private static function stored(array $post): array
+	private static function stored(array $post, string $localTld = 'lan'): array
 	{
-		return array_intersect_key(pfb_dnsbl_policy_from_post($post, 'lan', self::DEFAULTS),
+		return array_intersect_key(pfb_dnsbl_policy_from_post($post, $localTld, self::DEFAULTS),
 			array_flip(['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld']));
 	}
 
@@ -53,6 +53,12 @@ final class DnsblTldAllowDefaultsTest extends TestCase
 	public function testASavedGenericSelectionIsStoredTheSameWhenThePageIsSavedAgain(): void
 	{
 		$this->assertSame('arpa,lan,com', self::stored(['tld_allow_gtld' => ['arpa', 'com']])['tld_allow_gtld']);
+		$this->assertSame('arpa,com', self::stored(['tld_allow_gtld' => ['arpa', 'com']], 'com')['tld_allow_gtld'], 'a local TLD that is a generic one stands once');
+	}
+
+	public function testAFirewallWithoutALocalTldStoresNoEmptySuffix(): void
+	{
+		$this->assertSame('arpa,com', self::stored(['tld_allow_gtld' => ['com']], '')['tld_allow_gtld']);
 	}
 
 	public function testAGenericSelectionIsStoredAfterArpaAndTheLocalTld(): void
