@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
  * typed. A password left blank keeps the one stored for the same protocol, host, port and user name, wherever that target is in the
  * list, and any other target with a blank password gets none. A refused save shows the rest of the form as it was posted, and says
  * which target needs its password typed again.
+ * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target (#6345).
  *
  * The page is run whole for what it prints. A save that is accepted ends in exit, so its handler is run alone (PageStatementLoader.php).
  * The live legs are tests/smoke/ui/test_sync_stored_password.py and test_browser_sync_rows.py.
@@ -325,14 +326,15 @@ final class SyncPageTargetPasswordTest extends TestCase
 
 	/**
 	 * Given  a stored target
-	 * When   a save in the automatic mode, where a blank host is accepted, has an invalid host for it, and the page that comes back is saved as it is
+	 * When   a save in a mode where a blank host is accepted has an invalid host for it, and the page that comes back is saved as it is
 	 * Then   both saves are refused, the host is shown as it was typed, and the stored host and password stay
 	 */
-	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(): void
+	#[DataProvider('modesWithoutTargets')]
+	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(string $mode): void
 	{
 		$typed = 'peer a"&<b>';
 
-		$html = $this->page(['varsynconchanges' => 'auto'] + self::form([['varsyncipaddress' => $typed] + self::BLANK_A]));
+		$html = $this->page(['varsynconchanges' => $mode] + self::form([['varsyncipaddress' => $typed] + self::BLANK_A]));
 
 		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
 		$this->assertSame($typed, self::fields($html)['varsyncipaddress-0']);
