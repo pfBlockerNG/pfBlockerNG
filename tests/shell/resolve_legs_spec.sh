@@ -20,6 +20,11 @@ SCRIPT="${PFB_ROOT}/scripts/resolve-legs.sh"
 # All have ci:true (the reader pre-filters; we replicate that here).
 FIXTURE_MATRIX='[{"pfsense_version":"2.10","channel":"CE","ci":true,"image_name":"pfsense-ce","mac":"","freebsd_major":"15","php_version":"8.3","py_flavor":"py311","abi":"FreeBSD:15:amd64"},{"pfsense_version":"2.8","channel":"CE","ci":true,"image_name":"pfsense-ce","mac":"","freebsd_major":"15","php_version":"8.3","py_flavor":"py311","abi":"FreeBSD:15:amd64"},{"pfsense_version":"26.03","channel":"Plus","ci":true,"image_name":"pfsense-plus","mac":"","freebsd_major":"16","php_version":"8.5","py_flavor":"py312","abi":"FreeBSD:16:amd64"}]'
 
+# Every example names the changed files, so that none fetches the base branch into the repository
+# the suite runs in (issue #6455). The examples about that fetch unset it and work in a fixture clone.
+PFB_IMPACTED_CHANGED_FILES=''
+export PFB_IMPACTED_CHANGED_FILES
+
 Describe 'resolve-legs.sh legs — scope + leg selection'
 
     setup() {
@@ -232,6 +237,90 @@ Describe 'resolve-legs.sh legs — -k derivation'
         The error should include '-k=[]'
     End
 
+End
+
+Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
+    # Impacted scope fetches the base branch to diff against it. The depth limit of that fetch is
+    # for a CI checkout, which is shallow already: on a full clone it cuts the history of the whole
+    # repository, and every checkout and worktree that shares it then answers history questions wrong.
+
+    setup() {
+        scrub_git_env
+        unset SCOPE_INPUT VERSION_INPUT PYTEST_FILTER_INPUT GITHUB_OUTPUT GITHUB_ENV PFB_BASE_REF PFB_IMPACTED_CHANGED_FILES
+        WORK="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/resolve-legs-fetch.XXXXXX")"
+        REMOTE="${WORK}/remote.git"
+        CLONE="${WORK}/clone"
+        git_fixture init --quiet --bare "$REMOTE" >/dev/null 2>&1
+        # More commits than the 200 the fetch asks for: a shorter history cannot be cut.
+        EMPTY_TREE="$(git_fixture -C "$REMOTE" mktree </dev/null)"
+        REMOTE_TIP=''
+        _n=0
+        while [ "$_n" -lt 205 ]; do
+            REMOTE_TIP="$(git_fixture -C "$REMOTE" -c user.name=t -c user.email=t@example.com \
+                commit-tree ${REMOTE_TIP:+-p "$REMOTE_TIP"} -m c "$EMPTY_TREE")"
+            _n=$((_n + 1))
+        done
+        git_fixture -C "$REMOTE" update-ref refs/heads/devel "$REMOTE_TIP"
+    }
+    cleanup() { rm -rf "$WORK"; }
+    BeforeEach 'setup'
+    AfterEach 'cleanup'
+
+    # Clone the remote ($@: further clone options), then let the remote move on: only a fetch brings
+    # the clone's origin/devel to REMOTE_TIP.
+    clone_behind_remote() {
+        git_fixture clone --quiet --branch devel "$@" "file://${REMOTE}" "$CLONE" >/dev/null 2>&1
+        CLONED_TIP="$REMOTE_TIP"
+        REMOTE_TIP="$(git_fixture -C "$REMOTE" -c user.name=t -c user.email=t@example.com \
+            commit-tree -p "$CLONED_TIP" -m c "$EMPTY_TREE")"
+        git_fixture -C "$REMOTE" update-ref refs/heads/devel "$REMOTE_TIP"
+    }
+
+    legs_in_clone() {
+        (
+            cd "$CLONE" || exit 1
+            CI_MATRIX="$FIXTURE_MATRIX" EVENT_NAME="workflow_dispatch" \
+                sh "$SCRIPT" legs --test-dir tests/smoke --label marker
+        )
+    }
+    clone_is_shallow() { git_fixture -C "$CLONE" rev-parse --is-shallow-repository; }
+    clone_base_tip() { git_fixture -C "$CLONE" rev-parse refs/remotes/origin/devel; }
+    clone_base_commits() { git_fixture -C "$CLONE" rev-list --count refs/remotes/origin/devel; }
+
+    It 'brings the base branch of a full clone up to date and leaves the clone full'
+        clone_behind_remote
+        When call legs_in_clone
+        The status should be success
+        The output should include '"pfsense_version":"2.8"'
+        The error should include 'scope=impacted'
+        The result of function clone_base_tip should equal "$REMOTE_TIP"
+        The result of function clone_is_shallow should equal 'false'
+        The result of function clone_base_commits should equal 206
+    End
+
+    It 'still limits the depth in a checkout that is already shallow'
+        clone_behind_remote --depth 1
+        When call legs_in_clone
+        The status should be success
+        The output should include '"pfsense_version":"2.8"'
+        The error should include 'scope=impacted'
+        The result of function clone_base_tip should equal "$REMOTE_TIP"
+        The result of function clone_is_shallow should equal 'true'
+        The result of function clone_base_commits should equal 200
+    End
+
+    It 'fetches nothing when the changed files are given, as the tests of this script give them'
+        # The base branch is read only to list the changed files. A test that names them must not
+        # reach the network, nor move origin/devel of the repository it runs in.
+        clone_behind_remote
+        PFB_IMPACTED_CHANGED_FILES=''
+        export PFB_IMPACTED_CHANGED_FILES
+        When call legs_in_clone
+        The status should be success
+        The output should include '"pfsense_version":"2.8"'
+        The error should include 'scope=impacted'
+        The result of function clone_base_tip should equal "$CLONED_TIP"
+    End
 End
 
 Describe 'resolve-legs.sh legs — shard expansion (issue #797)'
