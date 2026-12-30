@@ -47,9 +47,11 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. **Deny Both**, **Deny Inbound** and **Deny Outbound** add a firewall rule that blocks them; **Alias Deny** and **Alias Native** add no rule.', 'and a firewall rule will be added'])]
 	#[TestWith(['dnsbl.idn.help.confusable', 'unless **Block clearly-malicious homoglyphs** is disabled. With **Block suspicious or malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
 	#[TestWith(['group.order.help', 'With several **Primary** groups, the last one in the list is processed first.', NULL])]
-	#[TestWith(['rules.advanced.address.help', 'Enter the name of a pfSense alias of the type Host, Network, URL or URL Table.', 'Do not enter'])]
+	#[TestWith(['rules.advanced.address.help', 'Enter the name of a pfSense address alias. Do not enter an address directly.', NULL])]
 	#[TestWith(['reputation.help.example', 'has six entries in one range. With a limit of five,', 'x.x.x.5'])]
 	#[TestWith(['feed.state.help.flex', 'A feed with a credential set always verifies the certificate.', NULL])]
+	#[TestWith(['policy.tld_wildcard.help', 'An entry such as `ads.example.com` blocks only that name.', 'every subdomain'])]
+	#[TestWith(['crowdsec.appsec_failure_action.help', 'when AppSec returns an error or does not answer', NULL])]
 	#[TestWith(['dnsbl.note.false_positives', "To debug issues with 'False Positives', the following tools can be used:", 'tools below'])]
 	public function testTheHelpSaysWhatTheCodeDoes(string $key, string $says, ?string $said): void
 	{

@@ -2828,7 +2828,7 @@ The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views 
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
 and views it. With nothing forced, the Update is a plain detector-respecting one. **Force parse** parses every list again, a cached one
 without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
-that has a saved download and is on **Download once** or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
+that has a saved download and is on **Download once** or has its Update Frequency on Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
 downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
 downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque

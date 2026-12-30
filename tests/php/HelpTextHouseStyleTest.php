@@ -58,7 +58,20 @@ final class HelpTextHouseStyleTest extends TestCase
 	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
 	public function testTheCustomAddressHelpSaysWhatItTakes(string $page): void
 	{
-		$this->assertNotSame('', self::helpWith($page, 'type Host, Network, URL or URL Table. An address is not accepted'));
+		$this->assertNotSame('', self::helpWith($page, 'Enter the name of a pfSense address alias. Do not enter an address directly.'));
+	}
+
+	/** #6581: the three pages have the same advanced rule fields, so each text about them is one key. */
+	#[TestWith(['pfblockerng_category_edit.php'])]
+	#[TestWith(['pfblockerng_dnsbl.php'])]
+	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
+	public function testTheThreePagesSayTheSameAboutPortAndProtocol(string $page): void
+	{
+		$source = (string) file_get_contents(self::WWW . $page);
+		foreach (['rules.advanced.port.help', 'rules.advanced.port.help.name', 'rules.advanced.in.protocol.help.warning', 'rules.advanced.out.protocol.help.warning'] as $key) {
+			$this->assertStringContainsString("pfb_text_html('{$key}')", $source);
+		}
+		$this->assertStringContainsString("pfb_text_html('common.default', ['value' => pfb_text('rules.protocol.any')])", $source);
 	}
 
 	#[TestWith(['pfblockerng_category_edit.php'])]

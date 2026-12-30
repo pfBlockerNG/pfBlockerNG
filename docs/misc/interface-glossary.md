@@ -40,13 +40,13 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end that early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
 | Lock | Block a domain again for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
-| Reputation | Blocks a whole `/24` range if the lists have more entries in it than the limit. | A score of one address. | `reputation.help` |
+| Reputation | Can block a whole `/24` range if the lists have more entries in it than the limit. | A score of one address. | `reputation.help` |
 | Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists with an action of its own for the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |
 | Placeholder IP | An address that nobody uses, written into a list that would be empty. | The grey example text in a field. | `ip.placeholder.help.purpose` |
 | CIDR Limit | The largest range that a downloaded list may block. A broader one is reduced to one address. | A limit on the number of addresses. | `ip.cidr_limit.ipv4.help` |
 | Alias | A named list of addresses in pfSense that firewall rules use. | A second name for a person or host. | `group.help.alias` |
 | Automatic rule, auto rule | A firewall rule that pfBlockerNG writes itself. | The rules of the user. | `rules.action.help.automatic.label` |
-| State | An open connection that the firewall remembers. **Kill States** closes it: on **IP** for all IP groups, in a group for that group. | The condition of something, as in `dns.status.state`. | `ip.kill_states.help` |
+| State | An open connection that the firewall remembers. **Kill States** closes it: on **IP** for all IP groups, and a group can turn it off for itself. | The condition of something, as in `dns.status.state`. | `ip.kill_states.help` |
 
 ## DNS
 

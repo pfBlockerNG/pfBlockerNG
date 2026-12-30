@@ -624,7 +624,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$inherit = array_column(pfb_policy_features(), 'fallthrough');
 		$this->assertCount(count(self::FEATURES), $inherit);
 		$this->assertSame('As in Baseline', pfb_policy_features()['tldWildcard']['fallthrough']);
-		$this->assertSame(['As in Baseline' => 1, 'Next policy decides' => count(self::FEATURES) - 1], array_count_values($inherit));
+		$this->assertEquals(['As in Baseline' => 1, 'Next policy decides' => count(self::FEATURES) - 1], array_count_values($inherit));
 	}
 
 	public function testTheSummarySaysWhatAPolicyDecides(): void

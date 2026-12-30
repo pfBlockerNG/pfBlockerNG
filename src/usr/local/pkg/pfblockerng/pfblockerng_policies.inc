@@ -483,7 +483,7 @@ function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	$errors = array_merge($errors, $wrong);
 	$schedule = $post['schedule'] ?? '';
 	if ($schedule !== '' && $schedule !== ($stored['schedule'] ?? '') && !isset(((array) pfb_core_client_policy_schedules())[$schedule])) {
-		$errors[] = pfb_text('policy.schedule.error.missing', ['schedule' => $schedule]);
+		$errors[] = pfb_text('policy.missing.schedule', ['schedule' => $schedule]);
 	}
 	if ($errors !== []) {
 		return $errors;

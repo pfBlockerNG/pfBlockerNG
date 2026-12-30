@@ -622,6 +622,7 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['autoports_in' => 'on'], 'Protocol'])]
 	#[TestWith([['autoaddr_out' => 'on'], 'Protocol'])]
 	#[TestWith([['action' => 'Deny_Both', 'autoaddrnot_out' => 'on'], 'Invert Destination'])]
+	#[TestWith([['action' => 'Deny_Both', 'autoports_in' => 'on', 'autoproto_in' => 'any'], 'the Custom Protocol cannot be Any'])]
 	#[TestWith([['action' => 'Permit_Inbound'], 'security of your network'])]
 	#[TestWith([['aliasports_in' => 'nothing'], 'has no alias with this name'])]
 	#[TestWith([['entry-5' => 'feed|x'], 'cannot be added'])]

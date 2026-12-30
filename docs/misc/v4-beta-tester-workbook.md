@@ -266,8 +266,9 @@ On **Update**, before you press Run Now:
 - **Force parse** — on = rebuild every list, from files already on disk
   unless they are downloaded too. Off = only lists that actually changed
 - **Force download** — **None** = everyday run. **Scheduled feeds** =
-  re-fetch the feeds, but not one that has its list and its saved
-  download and is on **HOLD** or in a group set to **Never**. **All feeds** = re-fetch those too.
+  re-fetch the feeds, but not one that has its saved download and is
+  on **Download once** or has **Update Frequency** on **Never**.
+  **All feeds** = re-fetch those too.
   **All downloadable data** = also re-fetch the MaxMind, ASN, TOP1M and
   DNSBL Category data in use, by the Run Scope
 
@@ -423,7 +424,7 @@ Two controls sit in the main **DNSBL** section of the DNSBL tab, just below
 
 **Global Logging/Blocking Mechanism** — how a blocked name is answered:
 
-- **Null address (logging)** / **(no logging)** — answer `0.0.0.0`
+- **Null address (logging)** / **(no logging)** — answer `0.0.0.0`, or `::` for an AAAA query
 - **NXDOMAIN (logging)** / **(no logging)** — answer “this name does not
   exist”
 - **NODATA (logging)** / **(no logging)** — answer “the name exists but has
