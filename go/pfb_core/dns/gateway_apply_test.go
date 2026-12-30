@@ -357,8 +357,9 @@ func TestAStandaloneRestartGivesUnboundBackWhileTheNextDeciderBoots(t *testing.T
 	}
 }
 
-// Scenario (#6561): given local records, when a server starts, then it answers by them from its first query, and by records that
-// come while it starts from then on. The start logs a listener once it serves and before it is over: the test asks at that line.
+// Scenario (#6561): given local records that came while the decider booted, when the server then serves, then it answers by them from
+// its first query, and by later ones from then on. The start logs a listener once it serves and before it is over: the test asks at
+// that line.
 func TestAServerAnswersByTheLocalRecordsFromItsFirstQuery(t *testing.T) {
 	const listening = "listening udp+tcp "
 	records := func(address string) *local.Table {
@@ -366,7 +367,6 @@ func TestAServerAnswersByTheLocalRecordsFromItsFirstQuery(t *testing.T) {
 	}
 	r := newApplyRig(t)
 	r.g.SetACL(aclRows(t, "access-control: 127.0.0.1/32 allow"))
-	r.g.SetLocal(records("192.0.2.77"))
 	var listener string
 	query := buildQuery(t, 7, "nas.example.", true)
 	ask := func() string { // the first one runs in the gateway's goroutine, which must not end the test
@@ -407,7 +407,11 @@ func TestAServerAnswersByTheLocalRecordsFromItsFirstQuery(t *testing.T) {
 		r.logs.logf(format, args...)
 	}
 
+	r.hold = true
 	r.g.Apply(testConfig("127.0.0.1:5308"))
+	booting := <-r.opens
+	r.g.SetLocal(records("192.0.2.77"))
+	close(booting)
 
 	if got := <-first; got != "192.0.2.77" {
 		t.Errorf("the first query for nas.example: %s, want the local record's 192.0.2.77", got)

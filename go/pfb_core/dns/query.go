@@ -144,7 +144,7 @@ type gateway struct {
 	names              *nameAnswers // issue #3694: answers A and AAAA for the DNS name, after the ACL and DDR; nil = no DNS name
 	listenerInterfaces atomic.Pointer[map[netip.Addr]string]
 	router             atomic.Pointer[forward.Router] // #4298: what the decider forwards goes through it; nil: to Unbound alone
-	records            atomic.Pointer[local.Table]    // #4298: the local records, answered before the decider; nil: none
+	records            *atomic.Pointer[local.Table]   // #4298: the local records, answered before the decider; nil: none
 	pinholes           Pinholes                       // #5744: opens the addresses of a reply to its client; nil: nothing does
 
 	ctx     context.Context
@@ -209,7 +209,7 @@ func newGateway(acl *ACL, decide decideFunc, up *upstream, timeout time.Duration
 	g := &gateway{
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
-		clients: map[net.Conn]struct{}{}, peers: map[*peerConn]struct{}{}, now: time.Now,
+		clients: map[net.Conn]struct{}{}, peers: map[*peerConn]struct{}{}, now: time.Now, records: &atomic.Pointer[local.Table]{},
 	}
 	g.setLimits(Limits{})
 	g.ctx, g.cancel = context.WithCancel(context.Background())
