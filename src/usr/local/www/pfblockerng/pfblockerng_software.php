@@ -112,7 +112,7 @@ if ($pfb_sw_action === 'check') {
 	exit;
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Software'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.software'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
 
 $shortcut_section = 'pfblockerng';
@@ -133,21 +133,7 @@ if (($_GET['check'] ?? '') === 'failed') {
 	print_info_box(gettext('<strong>Check now</strong> could not read the pfBlockerNG repository catalogue. The versions below are from the last check that succeeded.'), 'warning');
 }
 
-// Tab bar (the Software tab is the active one here; gated like every page).
-$get_req = pfb_alerts_default_page();
-
-$tab_array	= array();
-$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
-$tab_array[]	= array(gettext('Reports'),	FALSE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[]	= array(gettext('Feeds'),	FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-$tab_array[]	= array(gettext('Diagnostics'),	FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array, TRUE);
-display_top_tabs($tab_array, TRUE);
+pfb_display_top_tabs('software');
 pfb_print_pending_changes_box();
 
 // Channel + installed version are read LIVE (local `pkg query`, no network) so they are

@@ -318,12 +318,12 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 		'forceParse' => $parse, 'forceDownload' => $download], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$failure = pfb_update_core_failure($answer);
 	if ($failure === NULL) {
-		return sprintf(gettext('Running: scope=%s parse=%s download=%s'), $scope, $parse ? 'yes' : 'no', $download);
+		return pfb_text('update.started', ['scope' => $scope, 'parse' => $parse ? 'yes' : 'no', 'download' => $download]);
 	}
 	if ($failure === PFB_UPDATE_RUNNING) {
-		return gettext('An Update is running.');
+		return pfb_text('update.running');
 	}
-	return gettext('The Update was not started: ') . $failure;
+	return pfb_text('update.not_started', ['reason' => $failure]);
 }
 
 /**
@@ -343,10 +343,9 @@ function pfb_apply_update_start(callable $call): ?string {
 		return NULL;
 	}
 	if ($failure === PFB_UPDATE_RUNNING) {
-		return gettext('The change is saved. An Update is already running; the next one applies the change.');
+		return pfb_text('update.apply.running');
 	}
-	return gettext('The change is saved, but the Update that applies it did not start: ') . $failure .
-	    gettext('. The next Update applies it.');
+	return pfb_text('update.apply.not_started', ['reason' => $failure]);
 }
 
 // The stored scope the apply's own HA sync sends under (pfblockerng_sync_on_changes()); NULL unless the sync mode is manual.
@@ -5842,7 +5841,7 @@ function pfb_validate_dns_limits_post(array $post): array {
 
 /** The Modes of pfB-ZTA (issue #5744), which Core's `pfbdns` projection knows by the same names. @return array<string, string> value => label */
 function pfb_zta_modes(): array {
-	return ['off' => gettext('Disabled'), 'tag' => gettext('Tag only'), 'monitor' => gettext('Monitor'), 'enforce' => gettext('Enforce')];
+	return ['off' => pfb_text('common.disabled'), 'tag' => pfb_text('zta.mode.tag'), 'monitor' => pfb_text('zta.mode.monitor'), 'enforce' => pfb_text('zta.mode.enforce')];
 }
 
 /** The strongest Mode of pfB-ZTA in use: $mode, that of Baseline, or one that an enabled policy of $policies sets for its clients. */
@@ -10073,7 +10072,7 @@ function pfb_wizard_allowed(): bool {
 /* Append the "Wizard" tab to a page's $tab_array when pfb_wizard_allowed(). */
 function pfb_wizard_add_tab(array &$tab_array): void {
 	if (pfb_wizard_allowed()) {
-		$tab_array[] = array(gettext('Wizard'), FALSE, PFB_WIZARD_URL);
+		$tab_array[] = array(pfb_text('tab.wizard'), FALSE, PFB_WIZARD_URL);
 	}
 }
 
@@ -11164,6 +11163,15 @@ function pfb_pending_page_name(string $script, string $type): string {
 		'safesearch' => 'DNSBL SafeSearch', 'user_groups' => 'User Groups', 'group_policies' => 'Group Policies', 'feeds' => 'Feeds',
 		'credentials' => 'Credentials', 'hooks' => 'Hooks', 'alerts' => 'Reports', 'xmlrpc' => 'XMLRPC Sync'][$page] ?? '';
 }
+/** A name of pfb_pending_page_name(), which is stored in English, as the banner shows it. */
+function pfb_pending_page_text(string $name): string {
+	return ['General' => pfb_text('tab.general'), 'IP' => pfb_text('tab.ip'), 'IPv4' => pfb_text('tab.ipv4'), 'IPv6' => pfb_text('tab.ipv6'),
+		'GeoIP' => pfb_text('tab.geoip'), 'Reputation' => pfb_text('tab.reputation'), 'DNS General' => pfb_text('pending.page.dns_general'),
+		'DNSBL' => pfb_text('tab.dnsbl'), 'DNSBL Groups' => pfb_text('tab.dnsbl_groups'), 'DNSBL Category' => pfb_text('tab.dnsbl_category'),
+		'DNSBL SafeSearch' => pfb_text('tab.dnsbl_safesearch'), 'User Groups' => pfb_text('tab.user_groups'), 'Group Policies' => pfb_text('tab.group_policies'),
+		'Feeds' => pfb_text('tab.feeds'), 'Credentials' => pfb_text('tab.credentials'), 'Hooks' => pfb_text('tab.hooks'), 'Reports' => pfb_text('tab.reports'),
+		'XMLRPC Sync' => pfb_text('pending.page.xmlrpc')][$name] ?? $name;
+}
 /** The pages with a change that no Update applied yet, in the order they were first saved. @return list<string> */
 function pfb_pending_changes_pages(): array {
 	if (!pfb_pending_changes()) {
@@ -11232,20 +11240,75 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 	if (!pfb_pending_changes()) {
 		return;
 	}
-	$msg = gettext('Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled.');
-	$pages = array_map(static fn (string $page): string => '<strong>' . gettext($page) . '</strong>', pfb_pending_changes_pages());
+	$msg = pfb_text_html('pending.applied');
+	$pages = array_map(static fn (string $page): string => '<strong>' . htmlspecialchars(pfb_pending_page_text($page)) . '</strong>', pfb_pending_changes_pages());
 	if ($pages) {
-		$msg .= ' ' . sprintf(gettext('These changes are from: %s.'), implode(', ', $pages));
+		$msg .= ' ' . pfb_text_html('pending.pages', [], ['pages' => implode(', ', $pages)]);
 	}
-	if ($on_update_page) {
-		$msg .= ' ' . gettext('To apply them now, use <strong>Run Now</strong> below.');
-	} else {
-		$msg .= ' ' . sprintf(
-			gettext('To apply them now, open %s and use <strong>Run Now</strong>.'),
-			'<a href="/pfblockerng/pfblockerng_update.php">' . gettext('Update') . '</a>'
-		);
-	}
+	$msg .= ' ' . ($on_update_page ? pfb_text_html('pending.run_here')
+		: pfb_text_html('pending.run', [], ['link' => '<a href="/pfblockerng/pfblockerng_update.php">' . pfb_text_html('tab.update') . '</a>']));
 	print_info_box($msg, 'warning');
+}
+
+/**
+ * Print the top row of tabs, with the tab $active selected: its key below, or `software`. $wizard adds the Wizard tab for a user who may
+ * open it. The generated GeoIP and Reputation pages have rows of their own (pfblockerng_geoip.inc).
+ */
+function pfb_display_top_tabs(string $active, bool $wizard = FALSE): void {
+	$tab_array = [
+		[pfb_text('tab.general'), $active === 'general', '/pfblockerng/pfblockerng_general.php'],
+		[pfb_text('tab.ip'), $active === 'ip', '/pfblockerng/pfblockerng_ip.php'],
+		[pfb_text('tab.dns'), $active === 'dns', '/pfblockerng/pfblockerng_dns_general.php'],
+		[pfb_text('tab.update'), $active === 'update', '/pfblockerng/pfblockerng_update.php'],
+		[pfb_text('tab.reports'), $active === 'reports', '/pfblockerng/pfblockerng_alerts.php' . pfb_alerts_default_page()],
+		[pfb_text('tab.feeds'), $active === 'feeds', '/pfblockerng/pfblockerng_feeds.php'],
+		[pfb_text('tab.logs'), $active === 'logs', '/pfblockerng/pfblockerng_log.php'],
+		[pfb_text('tab.diagnostics'), $active === 'diagnostics', '/pfblockerng/pfblockerng_diagnostics.php'],
+		[pfb_text('tab.sync'), $active === 'sync', '/pfblockerng/pfblockerng_sync.php'],
+	];
+	pfb_software_add_tab($tab_array, $active === 'software');
+	if ($wizard) {
+		pfb_wizard_add_tab($tab_array);
+	}
+	display_top_tabs($tab_array, TRUE);
+}
+
+/** The name of a list type (`ipv4`, `ipv6`, `geoip` or `dnsbl`), as in its tab. */
+function pfb_list_type_name(string $gtype): string {
+	return ['ipv4' => pfb_text('tab.ipv4'), 'ipv6' => pfb_text('tab.ipv6'), 'geoip' => pfb_text('tab.geoip'), 'dnsbl' => pfb_text('tab.dnsbl')][$gtype] ?? $gtype;
+}
+
+/** Print the two rows of the IP pages, with the tab $active selected: `general`, `ipv4`, `ipv6`, `geoip`, `reputation` or `crowdsec`. */
+function pfb_display_ip_tabs(string $active): void {
+	pfb_display_top_tabs('ip');
+	$tab_array = [
+		[pfb_text('tab.general'), $active === 'general', '/pfblockerng/pfblockerng_ip.php'],
+		[pfb_text('tab.ipv4'), $active === 'ipv4', '/pfblockerng/pfblockerng_category.php?type=ipv4'],
+		[pfb_text('tab.ipv6'), $active === 'ipv6', '/pfblockerng/pfblockerng_category.php?type=ipv6'],
+		[pfb_text('tab.geoip'), $active === 'geoip', '/pfblockerng/pfblockerng_category.php?type=geoip'],
+		[pfb_text('tab.reputation'), $active === 'reputation', '/pfblockerng/pfblockerng_reputation.php'],
+		[pfb_text('tab.crowdsec'), $active === 'crowdsec', '/pfblockerng/pfblockerng_crowdsec.php'],
+	];
+	display_top_tabs($tab_array, TRUE);
+}
+
+/**
+ * Print the two rows of the DNS pages, with the tab $active selected: `general`, `status`, `dnsbl`, `groups` (DNSBL Groups), `category`,
+ * `safesearch`, `user_groups` or `policies`.
+ */
+function pfb_display_dns_tabs(string $active): void {
+	pfb_display_top_tabs('dns', $active === 'general');
+	$tab_array = [
+		[pfb_text('tab.general'), $active === 'general', '/pfblockerng/pfblockerng_dns_general.php'],
+		[pfb_text('tab.status'), $active === 'status', '/pfblockerng/pfblockerng_dns_status.php'],
+		[pfb_text('tab.dnsbl'), $active === 'dnsbl', '/pfblockerng/pfblockerng_dnsbl.php'],
+		[pfb_text('tab.dnsbl_groups'), $active === 'groups', '/pfblockerng/pfblockerng_category.php?type=dnsbl'],
+		[pfb_text('tab.dnsbl_category'), $active === 'category', '/pfblockerng/pfblockerng_blacklist.php'],
+		[pfb_text('tab.dnsbl_safesearch'), $active === 'safesearch', '/pfblockerng/pfblockerng_safesearch.php'],
+		[pfb_text('tab.user_groups'), $active === 'user_groups', '/pfblockerng/pfblockerng_user_groups.php'],
+		[pfb_text('tab.group_policies'), $active === 'policies', '/pfblockerng/pfblockerng_group_policies.php'],
+	];
+	display_top_tabs($tab_array, TRUE);
 }
 
 /*
@@ -11261,7 +11324,7 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
 function pfb_software_add_tab(array &$tab_array, bool $active = FALSE, ?bool $provenance_ok = null): void {
 	$provenance_ok = $provenance_ok ?? pfb_software_provenance_ok();
 	if ($provenance_ok && isAllowedPage('pkg_mgr_installed.php')) {
-		$tab_array[] = array(gettext('Software'), $active, '/pfblockerng/pfblockerng_software.php');
+		$tab_array[] = array(pfb_text('tab.software'), $active, '/pfblockerng/pfblockerng_software.php');
 	}
 }
 
@@ -13469,7 +13532,7 @@ function pfb_get_gateways(string ...$stored): array {
 		$gateway[$item['name']] = $item['name'];
 	}
 	foreach (array_diff($stored, ['']) as $name) {
-		$gateway[$name] ??= sprintf(gettext('%s (not configured)'), $name);
+		$gateway[$name] ??= pfb_text('common.not_configured', ['name' => $name]);
 	}
 
 	return $gateway;
@@ -16394,31 +16457,26 @@ function pfb_dnsbl_effective_logging(mixed $group_logging, string $global_loggin
 /** issue #3539: the one mechanism label map every page renders, in PFB_DNSBL_CONCRETE_MECHANISMS order. */
 function pfb_dnsbl_mechanism_labels(): array {
 	return array(
-		'disabled_log'	=> 'Null Blocking (logging)',
-		'disabled'	=> 'Null Blocking (no logging)',
-		'nxdomain_log'	=> 'NXDOMAIN (logging)',
-		'nxdomain'	=> 'NXDOMAIN (no logging)',
-		'nodata_log'	=> 'NODATA (logging)',
-		'nodata'	=> 'NODATA (no logging)',
+		'disabled_log'	=> pfb_text('dnsbl.mechanism.disabled_log'),
+		'disabled'	=> pfb_text('dnsbl.mechanism.disabled'),
+		'nxdomain_log'	=> pfb_text('dnsbl.mechanism.nxdomain_log'),
+		'nxdomain'	=> pfb_text('dnsbl.mechanism.nxdomain'),
+		'nodata_log'	=> pfb_text('dnsbl.mechanism.nodata_log'),
+		'nodata'	=> pfb_text('dnsbl.mechanism.nodata'),
 	);
 }
 
 /** issue #3539: the one mechanism help, one list item per mechanism label, shared by the DNSBL tab, the group editor and the DNSBL Category page. */
 function pfb_dnsbl_mechanism_help(): string {
-	$notes = array(
-		'disabled_log'	=> 'answer <code>0.0.0.0</code> for A and <code>::</code> for AAAA; log the block.',
-		'disabled'	=> 'answer <code>0.0.0.0</code> for A and <code>::</code> for AAAA; do not log the event.',
-		'nxdomain_log'	=> 'answer NXDOMAIN and log the block.',
-		'nxdomain'	=> 'answer NXDOMAIN without an event log.',
-		'nodata_log'	=> 'return an empty successful answer with an SOA record; log the block.',
-		'nodata'	=> 'return an empty successful answer with an SOA record, without an event log.',
-	);
-
-	$help = '<ul>';
-	foreach (pfb_dnsbl_mechanism_labels() as $token => $label) {
-		$help .= "<li><strong>{$label}</strong>: {$notes[$token]}</li>";
-	}
-	return $help . '</ul>';
+	$labels = pfb_dnsbl_mechanism_labels();
+	return '<ul><li>' . implode('</li><li>', [
+		pfb_text_html('dnsbl.mechanism.disabled_log.help', ['label' => $labels['disabled_log']]),
+		pfb_text_html('dnsbl.mechanism.disabled.help', ['label' => $labels['disabled']]),
+		pfb_text_html('dnsbl.mechanism.nxdomain_log.help', ['label' => $labels['nxdomain_log']]),
+		pfb_text_html('dnsbl.mechanism.nxdomain.help', ['label' => $labels['nxdomain']]),
+		pfb_text_html('dnsbl.mechanism.nodata_log.help', ['label' => $labels['nodata_log']]),
+		pfb_text_html('dnsbl.mechanism.nodata.help', ['label' => $labels['nodata']]),
+	]) . '</li></ul>';
 }
 
 /** Existing groups count as domain configuration even without a settings section. */
@@ -18451,7 +18509,7 @@ function pfb_feeds_catalog_notice(callable $call): void {
 	if (!is_string($waiting) || $waiting === '' || $waiting === @file_get_contents($told)) {
 		return;
 	}
-	file_notice('pfBlockerNG Feeds', sprintf(gettext('pfBlockerNG: the feeds catalog %s is ready. It is used once you accept it on the Feeds page.'), $waiting),
+	file_notice('pfBlockerNG Feeds', pfb_text('feeds.catalog.notice', ['version' => $waiting]),
 		'pfBlockerNG', '/pfblockerng/pfblockerng_feeds.php', 1);
 	@file_put_contents($told, $waiting);
 }
@@ -18481,13 +18539,13 @@ function pfb_country_data_notice(callable $call): void {
 			$source = PFB_TOKEN_SOURCES[$failure['params']['provider'] ?? ''][0] ?? NULL;	// NULL: MaxMind
 			$old_of = $source === NULL ? '' : $failure['params']['provider'];
 			$refused = $reason === 'http_status' && in_array($failure['params']['status'] ?? 0, [401, 403], TRUE);
-			$text = sprintf(gettext('pfBlockerNG: the GeoIP country data has not been updated since %s.'), date('Y-m-d', (int) ($failure['since'] ?? 0)))
-				. ($source !== NULL ? ' ' : ' ' . gettext('MaxMind requires current data.') . ' ') . match (TRUE) {
-				$reason === 'token_missing' => sprintf(gettext('%s needs a token: enter it in Firewall > pfBlockerNG > IP.'), $source),
-				$refused && $source !== NULL => sprintf(gettext('%s refused the token: correct it in Firewall > pfBlockerNG > IP.'), $source),
-				$refused => gettext('MaxMind refused the Account ID or the License Key: correct them in Firewall > pfBlockerNG > IP.'),
-				$reason === 'country_conversion_failed' => gettext('The downloaded data could not be made into country lists: see Firewall > pfBlockerNG > Logs.'),
-				default => sprintf(gettext('No download from %s has succeeded since: see Firewall > pfBlockerNG > Logs.'), $source ?? 'MaxMind'),
+			$text = pfb_text('geoip.notice.old', ['date' => date('Y-m-d', (int) ($failure['since'] ?? 0))])
+				. ($source !== NULL ? ' ' : ' ' . pfb_text('geoip.notice.old.maxmind') . ' ') . match (TRUE) {
+				$reason === 'token_missing' => pfb_text('geoip.notice.old.token_missing', ['source' => $source]),
+				$refused && $source !== NULL => pfb_text('geoip.notice.old.token_refused', ['source' => $source]),
+				$refused => pfb_text('geoip.notice.old.key_refused'),
+				$reason === 'country_conversion_failed' => pfb_text('geoip.notice.old.conversion'),
+				default => pfb_text('geoip.notice.old.download', ['source' => $source ?? 'MaxMind']),
 			};
 		}
 	}
@@ -18497,11 +18555,11 @@ function pfb_country_data_notice(callable $call): void {
 		pfb_notice_once('', 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', $told($of));
 	}
 	pfb_notice_once($text, 'pfBlockerNG GeoIP', '/pfblockerng/pfblockerng_ip.php', $told($old_of));
-	pfb_notice_once($empty === [] ? '' : sprintf($empty_of === 'ip2location'
-		? gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IP2Location has no network for the countries they select: %s. '
-			. 'IP2Location does not know represented countries, proxies, satellite providers and Kosovo.')
-		: gettext('pfBlockerNG: these GeoIP aliases are empty, as the data of IPinfo has no network for the countries they select: %s. '
-			. 'IPinfo does not know represented countries, proxies and satellite providers.'), implode(', ', $empty)),
+	pfb_notice_once(match (TRUE) {
+		$empty === [] => '',
+		$empty_of === 'ip2location' => pfb_text('geoip.notice.empty.ip2location', ['aliases' => implode(', ', $empty)]),
+		default => pfb_text('geoip.notice.empty.ipinfo', ['aliases' => implode(', ', $empty)]),
+	},
 		'pfBlockerNG GeoIP aliases', '/pfblockerng/pfblockerng_category.php?type=geoip', "{$pfb['outpostdir']}/country_empty.notified", TRUE);
 }
 

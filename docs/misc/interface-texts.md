@@ -1,12 +1,15 @@
 # Interface texts and translations
 
 The texts of pfBlockerNG's pages move into one JSON file per language (issue #2767), so that other interfaces and translators can use
-them. The IP page (`pfblockerng_ip.php`) is the first page; the other pages still hold their texts in PHP.
+them. The pages are converted one after the other: a page that still calls `gettext()` for its texts is not converted yet.
 
 - `src/usr/local/pkg/pfblockerng/i18n/<locale>.json` maps each key to its text. `en.json` is the English that every other language falls
   back to.
 - The texts of the feeds catalog are separate: [feeds-catalog.md](feeds-catalog.md).
-- The names of the tabs, and texts that a function shared with other pages writes, are still in PHP.
+- The names of the tabs start with `tab.`. The page titles use them too. `pfb_display_top_tabs()` prints the top row;
+  `pfb_display_ip_tabs()` and `pfb_display_dns_tabs()` print it with the row of their pages. The generated GeoIP and Reputation pages
+  still have rows of their own, in `pfblockerng_geoip.inc`: a new tab goes there too.
+- **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
 
@@ -30,7 +33,8 @@ text is shown itself.
 ## Add a text
 
 1. Add the key to `en.json`. The file is flat and sorted by key. Name the setting and the purpose, not the place on the page:
-   `ip.reserved_filter.label`, `ip.reserved_filter.help`, `ip.placeholder.error.address`. A text for more than one page starts with `common.`.
+   `ip.reserved_filter.label`, `ip.reserved_filter.help`, `ip.placeholder.error.address`. A general text for more than one page,
+   such as **Save**, starts with `common.`; the texts of one feature start with its name on every page: `dnsbl.mechanism.`, `pending.`.
 2. Write whole sentences: one key for a paragraph or a list item, never half a sentence. A value is a named placeholder, such as `{min}`.
 3. Write no HTML. `**bold**` and `` `code` `` are the only markup, and only `pfb_text_html()` turns them into HTML. The page adds paragraphs,
    lists and line breaks.

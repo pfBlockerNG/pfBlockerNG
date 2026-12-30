@@ -50,7 +50,7 @@ $panel = static function (string $title, string $body): void {
 	    . "<div class=\"panel-body\">{$body}</div></div>\n");
 };
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('CrowdSec'), gettext('Status'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.ip'), pfb_text('tab.crowdsec'), pfb_text('tab.status'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', PFB_CROWDSEC_PAGE, '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');

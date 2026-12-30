@@ -59,7 +59,7 @@ if (!$pconfig) {
 $key_stored = $settings['api_key'] !== '';
 $captcha_secret_stored = $settings['captcha_secret'] !== '';
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('CrowdSec'), gettext('Settings'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.ip'), pfb_text('tab.crowdsec'), pfb_text('tab.settings'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', PFB_CROWDSEC_PAGE, '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');

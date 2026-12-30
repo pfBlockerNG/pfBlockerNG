@@ -64,7 +64,7 @@ if ($act !== '' && $posted === NULL && $loaded !== '' && $entry === NULL) {
 	$act = '';
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('User Groups'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_text('tab.user_groups'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', $act !== '' ? PFB_USER_GROUPS_PAGE : '@self');
 if ($act !== '') {
 	$pgtitle[] = $act === 'user' ? gettext('Edit User') : gettext('Edit User Group');
@@ -76,7 +76,7 @@ include_once('head.inc');
 if ($input_errors) {
 	print_input_errors(array_map('htmlspecialchars', $input_errors));
 }
-pfb_policy_display_tabs('groups');
+pfb_policy_display_tabs('user_groups');
 if (is_string($_GET['savemsg'] ?? NULL) && !$input_errors) {
 	print_info_box(htmlspecialchars($_GET['savemsg']), 'success');
 }

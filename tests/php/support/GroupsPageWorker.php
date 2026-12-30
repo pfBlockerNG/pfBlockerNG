@@ -166,5 +166,5 @@ ob_start();
 
 $_GET = $case['get'] ?? [];
 $_POST = $case['post'] ?? [];
-eval(groups_worker_between((string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_category.php'), "pfb_global();\n", "\$pgtype = 'IP';"));
+eval(groups_worker_between((string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_category.php'), "pfb_global();\n", "\$pg_url = '/pfblockerng/pfblockerng_ip.php';"));
 $returned = TRUE;

@@ -103,11 +103,10 @@ final class CrowdsecWiringTest extends TestCase
 		$this->assertSame(['/pfblockerng/pfblockerng_sync.php'], self::tail(TRUE, FALSE));
 	}
 
-	/** @return list<string> the sources that may hold an IP subtab row */
+	/** @return list<string> the source that writes rows of its own, into the generated pages; PageTabsTest has the rows of the others */
 	private static function ipRowFiles(): array
 	{
-		return array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
-		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
+		return [self::PKG . '/pfblockerng/pfblockerng_geoip.inc'];
 	}
 
 	/** #4749: the GeoIP pages on disk get theirs from pfb_geoip_refresh_navigation() (GeoipNavigationUpgradeTest). */
@@ -123,7 +122,7 @@ final class CrowdsecWiringTest extends TestCase
 					$next, basename($file) . ': CrowdSec follows Reputation');
 			}
 		}
-		$this->assertSame(5, $rows, 'IP, the category pages, the editor, Reputation, and the CrowdSec pages themselves');
+		$this->assertSame(1, $rows, 'the Reputation page');
 	}
 
 	/** #4853: IP > General, the page the IP tab opens, is the first subtab of every IP row, and selected on its own page only. */
@@ -133,30 +132,19 @@ final class CrowdsecWiringTest extends TestCase
 		foreach (self::ipRowFiles() as $file) {
 			$text = (string) file_get_contents($file);
 			$rows += (int) preg_match_all("~(.*)\\n\\s*\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('IPv4'\\).*pfblockerng_category~", $text, $m);
-			$selected = basename($file) === 'pfblockerng_ip.php' ? 'TRUE' : 'FALSE';
 			foreach ($m[1] as $previous) {
-				$this->assertMatchesRegularExpression("~array\\(gettext\\('General'\\),\\s*{$selected},\\s*'/pfblockerng/pfblockerng_ip\\.php'\\)~",
+				$this->assertMatchesRegularExpression("~array\\(gettext\\('General'\\),\\s*FALSE,\\s*'/pfblockerng/pfblockerng_ip\\.php'\\)~",
 					$previous, basename($file) . ': General comes before IPv4');
 			}
 		}
-		$this->assertSame(5, $rows, 'IP, the category pages, the editor, Reputation, and the CrowdSec pages themselves');
+		$this->assertSame(1, $rows, 'the Reputation page');
 	}
 
-	public function testEveryPageWithATopRowAddsTheSharedTail(): void
+	public function testEveryGeneratedPageAddsTheSharedTail(): void
 	{
-		// The GeoIP pages are generated from pfblockerng_geoip.inc's templates, and the ones on disk already call the tail
-		// and the CrowdSec pages' shared helper holds their row
-		$checked = 0;
-		foreach (self::ipRowFiles() as $file) {
-			$text = (string) file_get_contents($file);
-			$rows = preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Sync'\\)~", $text);
-			if ($rows === 0) {
-				continue;
-			}
-			$checked++;
-			$this->assertSame($rows, substr_count($text, 'pfb_software_add_tab($tab_array'), basename($file) . ': every top row ends with the shared tail');
-		}
-		$this->assertGreaterThanOrEqual(17, $checked, 'vacuity guard: the package pages were read');
+		$text = (string) file_get_contents(self::ipRowFiles()[0]);
+		$this->assertSame(2, preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Sync'\\)~", $text), 'the continent pages and the Reputation page');
+		$this->assertSame(2, substr_count($text, 'pfb_software_add_tab($tab_array'), 'every top row ends with the shared tail');
 	}
 
 	/** @return iterable<string, array{string, string, string, bool}> the page, its selected subtab's name, the Alerts default view, whether changes are pending */

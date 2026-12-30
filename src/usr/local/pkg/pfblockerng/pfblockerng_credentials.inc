@@ -642,24 +642,13 @@ function pfb_feed_credentials_over_http(array $rows): array {
 
 /** The tab rows of the Feeds pages, on the sub-tab $active: `ipv4`, `ipv6`, `dnsbl` or `credentials`. */
 function pfb_feeds_display_tabs(string $active): void {
-	$tab_array	= array();
-	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-	$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-	$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-	$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
-	$tab_array[]	= array(gettext('Reports'),	FALSE,	'/pfblockerng/pfblockerng_alerts.php' . pfb_alerts_default_page());
-	$tab_array[]	= array(gettext('Feeds'),	TRUE,	'/pfblockerng/pfblockerng_feeds.php');
-	$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-	$tab_array[]	= array(gettext('Diagnostics'),	FALSE,	'/pfblockerng/pfblockerng_diagnostics.php');
-	$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-	pfb_software_add_tab($tab_array);
-	display_top_tabs($tab_array, TRUE);
+	pfb_display_top_tabs('feeds');
 
 	$tab_array	= array();
-	$tab_array[]	= array(gettext('IPv4'),	$active === 'ipv4',	'/pfblockerng/pfblockerng_feeds.php?type=ipv4');
-	$tab_array[]	= array(gettext('IPv6'),	$active === 'ipv6',	'/pfblockerng/pfblockerng_feeds.php?type=ipv6');
-	$tab_array[]	= array(gettext('DNSBL'),	$active === 'dnsbl',	'/pfblockerng/pfblockerng_feeds.php?type=dnsbl');
-	$tab_array[]	= array(gettext('Credentials'),	$active === 'credentials',	PFB_CREDENTIALS_PAGE);
+	$tab_array[]	= array(pfb_text('tab.ipv4'),	$active === 'ipv4',	'/pfblockerng/pfblockerng_feeds.php?type=ipv4');
+	$tab_array[]	= array(pfb_text('tab.ipv6'),	$active === 'ipv6',	'/pfblockerng/pfblockerng_feeds.php?type=ipv6');
+	$tab_array[]	= array(pfb_text('tab.dnsbl'),	$active === 'dnsbl',	'/pfblockerng/pfblockerng_feeds.php?type=dnsbl');
+	$tab_array[]	= array(pfb_text('tab.credentials'),	$active === 'credentials',	PFB_CREDENTIALS_PAGE);
 	display_top_tabs($tab_array, TRUE);
 	pfb_print_pending_changes_box();
 }

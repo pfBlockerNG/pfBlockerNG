@@ -247,37 +247,14 @@ if ($_POST && isset($_POST['save'])) {
 	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_text('tab.general'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
 if ($input_errors) {
 	print_input_errors($input_errors);
 }
-$get_req = pfb_alerts_default_page();
-$tab_array = array();
-$tab_array[] = array(gettext('General'), FALSE, '/pfblockerng/pfblockerng_general.php');
-$tab_array[] = array(gettext('IP'), FALSE, '/pfblockerng/pfblockerng_ip.php');
-$tab_array[] = array(gettext('DNS'), TRUE, '/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[] = array(gettext('Update'), FALSE, '/pfblockerng/pfblockerng_update.php');
-$tab_array[] = array(gettext('Reports'), FALSE, "/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[] = array(gettext('Feeds'), FALSE, '/pfblockerng/pfblockerng_feeds.php');
-$tab_array[] = array(gettext('Logs'), FALSE, '/pfblockerng/pfblockerng_log.php');
-$tab_array[] = array(gettext('Diagnostics'), FALSE, '/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[] = array(gettext('Sync'), FALSE, '/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array);
-pfb_wizard_add_tab($tab_array);
-display_top_tabs($tab_array, TRUE);
-$tab_array = array();
-$tab_array[] = array(gettext('General'), TRUE, '/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[] = array(gettext('Status'), FALSE, '/pfblockerng/pfblockerng_dns_status.php');
-$tab_array[] = array(gettext('DNSBL'), FALSE, '/pfblockerng/pfblockerng_dnsbl.php');
-$tab_array[] = array(gettext('DNSBL Groups'), FALSE, '/pfblockerng/pfblockerng_category.php?type=dnsbl');
-$tab_array[] = array(gettext('DNSBL Category'), FALSE, '/pfblockerng/pfblockerng_blacklist.php');
-$tab_array[] = array(gettext('DNSBL SafeSearch'), FALSE, '/pfblockerng/pfblockerng_safesearch.php');
-$tab_array[] = array(gettext('User Groups'), FALSE, '/pfblockerng/pfblockerng_user_groups.php');
-$tab_array[] = array(gettext('Group Policies'), FALSE, '/pfblockerng/pfblockerng_group_policies.php');
-display_top_tabs($tab_array, TRUE);
+pfb_display_dns_tabs('general');
 if (($_GET['checkservers'] ?? '') === '1') {
 	print_info_box(gettext('The DNS settings are saved.') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . gettext('See DNS &gt; Status to check the servers')
 	    . '</a>.', 'success', FALSE);

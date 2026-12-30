@@ -61,7 +61,7 @@ $pfb_sim_linked = pfb_simulator_prefill($_GET, 'pfb_simulator_behind', $pfb_sim_
 $pfb_sim_form = isset($_POST['simulate']) ? $_POST : $pfb_sim_linked;
 $pfb_sim_value = static fn (string $name, string $default = ''): string => is_string($pfb_sim_form["sim_{$name}"] ?? NULL) ? $pfb_sim_form["sim_{$name}"] : $default;
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Diagnostics'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.diagnostics'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -70,21 +70,7 @@ if ($input_errors) {
 	print_input_errors($input_errors);
 }
 
-// Define default Alerts Tab href link (Top row)
-$get_req = pfb_alerts_default_page();
-
-$tab_array	= array();
-$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
-$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
-$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
-$tab_array[]	= array(gettext('Reports'),	FALSE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
-$tab_array[]	= array(gettext('Feeds'),	FALSE,	'/pfblockerng/pfblockerng_feeds.php');
-$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
-$tab_array[]	= array(gettext('Diagnostics'),	TRUE,	'/pfblockerng/pfblockerng_diagnostics.php');
-$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
-pfb_software_add_tab($tab_array);
-display_top_tabs($tab_array, TRUE);
+pfb_display_top_tabs('diagnostics');
 pfb_print_pending_changes_box();
 ?>
 <style>

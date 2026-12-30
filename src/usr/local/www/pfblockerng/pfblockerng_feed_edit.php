@@ -74,8 +74,7 @@ if ($locked) {	// what the form shows and does not post
 		+ (str_contains($catalog[$id]['url'], '_API_KEY_') ? array() : array('url' => $feed['url'])) + $shown;
 }
 
-$type_label = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL')[$gtype];
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Feeds'), $type_label, $id === '' || $variant ? gettext('Add') : gettext('Edit'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_list_type_name($gtype), $id === '' || $variant ? gettext('Add') : gettext('Edit'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $list_url, '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');

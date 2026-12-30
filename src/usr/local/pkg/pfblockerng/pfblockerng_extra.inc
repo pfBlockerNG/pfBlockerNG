@@ -849,8 +849,8 @@ function pfb_cfg_dns_transport(mixed $stored): string
  */
 function pfb_dns_transport_options(): array
 {
-	return ['normal' => gettext('Normal'), 'auto' => gettext('Encrypted (Auto)'), 'doq' => gettext('Encrypted (DoQ)'),
-		'doh' => gettext('Encrypted (DoH)'), 'dot' => gettext('Encrypted (DoT)')];
+	return ['normal' => pfb_text('dns.transport.normal'), 'auto' => pfb_text('dns.transport.auto'), 'doq' => pfb_text('dns.transport.doq'),
+		'doh' => pfb_text('dns.transport.doh'), 'dot' => pfb_text('dns.transport.dot')];
 }
 
 /** Normalize the timeout before scalar coercion, retaining the gateway's string API. */
@@ -9656,10 +9656,10 @@ function pfb_hook_editor_lang_for(string $script, string $fallback): string {
 function pfb_edit_hooks_tabs(string $active): array
 {
 	return [
-		[gettext('Run'), $active === 'run', '/pfblockerng/pfblockerng_update.php'],
-		[gettext('Hooks'), $active === 'hooks', '/pfblockerng/pfblockerng_hooks.php'],
-		[gettext('Edit Hooks'), $active === 'edit', '/pfblockerng/pfblockerng_edit_hooks.php'],
-		[gettext('Edit List Scripts'), $active === 'lists', '/pfblockerng/pfblockerng_edit_list_scripts.php'],
+		[pfb_text('tab.run'), $active === 'run', '/pfblockerng/pfblockerng_update.php'],
+		[pfb_text('tab.hooks'), $active === 'hooks', '/pfblockerng/pfblockerng_hooks.php'],
+		[pfb_text('tab.edit_hooks'), $active === 'edit', '/pfblockerng/pfblockerng_edit_hooks.php'],
+		[pfb_text('tab.edit_list_scripts'), $active === 'lists', '/pfblockerng/pfblockerng_edit_list_scripts.php'],
 	];
 }
 
@@ -9704,12 +9704,7 @@ function pfb_script_nul_error(string $script): ?string
 			$lines[] = $i + 1;
 		}
 	}
-	return sprintf(
-		count($lines) === 1
-			? gettext('The script has a NUL byte on line %s -- that line was removed from the editor. Review the script before saving again.')
-			: gettext('The script has NUL bytes on lines %s -- those lines were removed from the editor. Review the script before saving again.'),
-		implode(', ', $lines)
-	);
+	return count($lines) === 1 ? pfb_text('hooks.nul.one', ['line' => (string) $lines[0]]) : pfb_text('hooks.nul.other', ['lines' => implode(', ', $lines)]);
 }
 
 /** Preserve form values exactly; Form_Input/Form_Textarea escape at render. */
@@ -9727,7 +9722,7 @@ function pfb_edit_hooks_submit_field(string $action): string
 /** The create flow's Language options: Starlark, then shell and Python, deprecated (issue #4322, #4365). */
 function pfb_edit_hooks_languages(): array
 {
-	return ['star' => gettext('Starlark'), 'sh' => gettext('Shell (deprecated)'), 'py' => gettext('Python (deprecated)')];
+	return ['star' => pfb_text('hooks.language.star'), 'sh' => pfb_text('hooks.language.sh'), 'py' => pfb_text('hooks.language.py')];
 }
 
 /*
