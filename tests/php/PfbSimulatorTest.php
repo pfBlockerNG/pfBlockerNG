@@ -655,7 +655,7 @@ final class PfbSimulatorTest extends TestCase
 				yield "{$kind} {$id} {$code}" => [$kind, $id, $code];
 			}
 		};
-		foreach (['access' => 5, 'own_answer' => 3, 'clients' => 7, 'layers' => 13, 'resolution' => 6, 'cname' => 7, 'answer' => 9] as $segment => $least) {
+		foreach (['access' => 6, 'own_answer' => 3, 'clients' => 7, 'layers' => 13, 'resolution' => 6, 'cname' => 7, 'answer' => 9] as $segment => $least) {
 			// `cname` names the segment `layers` in prose
 			yield from $add('segment', $segment, array_values(array_diff($codes('dns-trace.md', "/^\| `{$segment}` \| ([^|]*)\|/m"), ['layers'])), $least);
 		}

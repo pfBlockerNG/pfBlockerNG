@@ -387,6 +387,7 @@ function pfb_simulator_step(array $segment): array {
 			'refused'     => pfb_text('diagnostics.simulator.step.access.refused'),
 			'no_client'   => pfb_text('diagnostics.simulator.step.access.no_client'),
 			'not_serving' => pfb_text('diagnostics.simulator.step.access.not_serving'),
+			'listener_needed' => pfb_text('diagnostics.simulator.step.own_answer.listener_needed'),
 			default       => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		},
 		'own_answer' => match ($code) {

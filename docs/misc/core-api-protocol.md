@@ -151,7 +151,8 @@ It asks no Outpost for the platform document.
   good document, keeps the last good one after that, and reads again every 30 seconds. Core logs the reason once, and again when it
   changes or comes back after a good read (issue #6559). A platform that has nothing to say writes
   `{"version": 1}`.
-- **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners.
+- **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners. Its `openListeners` allow, on
+  some addresses only, every client that no row names ([PlatformChanged](#platformchanged)).
 - **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
 - **A refused listener** is listed with its reason while the others serve. Core tries it again whenever pfB-DNS is configured again: at
   `SettingsChanged`, at `PlatformChanged`, when the settings Core holds change (as `SaveSettings` does), after an Update and after a
@@ -1920,7 +1921,13 @@ nothing, and Unbound keeps its port, until every section but the DHCP lease fami
 included. The Outpost reads the facts (the settings job's `dns` op) every 5 minutes and Kea's leases, each address family on
 its own, every minute, and at once when the facts name other Kea paths. It walks the Resolver's ACL every second, reading again
 only when a file the walk read changed; `acls` rows are distinct netblocks with an action of `allow`, `refuse` or `deny`. A
-loaded section with no rows refuses every client but localhost; an absent one allows every client. A Core that could not be told is told again on the next read. Section reasons name no
+loaded section with neither rows nor `openListeners` refuses every client but localhost; an absent one allows every client. The section may name
+`openListeners` (issue #6569), addresses that pfB-DNS listens on: a client that no row names is allowed there, and refused on every other
+address. A row wins on every address, as Unbound's `access-control` wins over its `interface-action`. Give each address a listener of
+its own: plain UDP on a wildcard listener does not see which address the client asked, and refuses the client. An address that the box does not have yet does no harm. A
+link-local address (`fe80::/10`, written without its interface) is open on every interface that has it, and for DoH through a front end the
+address asked is the one that the front end connects to. An `absent` section with rows or `openListeners` refuses the document. In Unbound mode
+pfB-DNS gives Unbound the client's own address, so Unbound's PROXY listener has to allow these clients as well. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
 path: the Outpost logs the details.
 
 The `firewall` section (issue #4724), beside `dns`, is what the platform calls the things a [firewall event](#firewallevents) names:
@@ -2214,7 +2221,8 @@ cannot be read, a feed's list that cannot be read, or no Update of the IP lists 
 A query: its codes and details are listed there. A CNAME target is not judged, as that takes an answer. `client` is the address whose Group
 Policies apply, and `time` (Unix seconds, default now) the moment their Schedules are read at. The answer's `client` is the trace's `clients`
 step: without a client its code is `no_client`, or one that says more, such as `no_snapshot`, `dnsbl_off` or `blocking_off`, and the domains were looked up for Baseline alone. `mac_unknown` there means that the client
-may be a User whose policies are not in the answer. It is left out when no domain came as far, as when pfB-DNS refuses the client. `generation`
+may be a User whose policies are not in the answer. It is left out when no domain came as far, as when pfB-DNS refuses the client.
+Where only the address asked decides whether the client is allowed (`openListeners`), the domains are looked up as if it were. `generation`
 is that of the DNSBL snapshot that the domain was looked up in. Without pfB-DNS each `result` is
 `unknown` with the code `not_serving`.
 
@@ -2232,7 +2240,7 @@ let it through, as codes with their arguments. It changes nothing, and Core eval
 | `direction` | `egress` (default): the client is behind the firewall, and the lists judge the target. `ingress`: the connection comes in from `client`, which the lists judge instead, by their rules for that direction. Both ends are then needed, of the same IP version, and `target` is an address, as such a client does not ask pfB-DNS |
 | `time` | Unix seconds, default now: the moment the Schedules of the policies are read at. Everything else is as it is now |
 | `qtype` | a DNS record type, `TYPE<number>` for one without a name, default `A`. Only the addresses of this type are looked up in the IP lists: ask again with `AAAA` for IPv6. For a type that has no address nothing is looked up |
-| `transport`, `listener` | `UDP` (default), `TCP`, `DoT`, `DoH` or `DoQ`, and the address of pfB-DNS that is asked |
+| `transport`, `listener` | `UDP` (default), `TCP`, `DoT`, `DoH` or `DoQ`, and the address of pfB-DNS that is asked. A platform may allow more clients on some of its addresses (`openListeners`) |
 | `resolveUpstream` | default `true`: the name is resolved. The queries are real ([the DNS trace](dns-trace.md)). A name whose addresses DNSBL hides is resolved too, which a client's query would not do, to look them up in the IP lists: the servers of a blocked domain see the name, and Unbound logs the query as the client's. With `false` nothing is sent, and what rests on it is unknown |
 
 Input that is no traffic is `invalid_argument`, naming the field. An address skips the DNS steps: the parameters for them are checked, and have no effect.

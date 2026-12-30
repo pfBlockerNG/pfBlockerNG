@@ -16,7 +16,7 @@ type ACLAction int
 const (
 	ACLForward ACLAction = iota // allow: let the decider and the upstream answer (and an ACL never set)
 	ACLDrop                     // deny: send nothing
-	ACLRefuse                   // refuse, or no row names the client: answer REFUSED
+	ACLRefuse                   // refuse, or no row names the client and the listener is not open: answer REFUSED
 )
 
 func (a ACLAction) String() string {
@@ -41,11 +41,12 @@ var unboundLocalhost = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), neti
 
 type aclRules struct {
 	byPrefix     map[netip.Prefix]ACLAction
-	bits4, bits6 []int // distinct prefix lengths present, longest first
+	bits4, bits6 []int               // distinct prefix lengths present, longest first
+	open         map[netip.Addr]bool // the listener addresses that answer a client no row names (platform.ACLs.OpenListeners)
 }
 
 // ACL is who pfB-DNS answers, from the platform document's acls section (#4448): the platform's rows, beneath them Unbound's
-// localhost allows, and no row naming a client refuses it. An ACL never set forwards every client: Core sets it before the gateway
+// localhost allows, and no row naming a client refuses it, but on an open listener. An ACL never set forwards every client: Core sets it before the gateway
 // serves. Lookup is safe alongside Set.
 type ACL struct {
 	rules atomic.Pointer[aclRules]
@@ -61,7 +62,7 @@ type aclWatcher struct{ served func() }
 func (a *ACL) Set(s platform.ACLs) {
 	switch s.State {
 	case platform.Loaded:
-		a.rules.Store(newACLRules(s.Rows))
+		a.rules.Store(newACLRules(s.Rows, s.OpenListeners...))
 	case platform.Absent, "":
 		a.rules.Store(newACLRules(everyClient))
 	default:
@@ -92,16 +93,36 @@ func (a *ACL) watch(served func()) (unwatch func()) {
 	}
 }
 
-// Lookup returns the action of the most specific row matching client, Refuse when none does (Unbound's default).
-func (a *ACL) Lookup(client netip.Addr) ACLAction {
+// Lookup is LookupAt without a listener: enough to tell a denied client, as only a row denies.
+func (a *ACL) Lookup(client netip.Addr) ACLAction { return a.LookupAt(client, netip.Addr{}) }
+
+// LookupAt returns the action of the most specific row matching client. When none does, it is Forward on an open listener, else Refuse,
+// as Unbound's interface-action and its default.
+func (a *ACL) LookupAt(client, listener netip.Addr) ACLAction {
 	rules := a.rules.Load()
 	if !client.IsValid() || rules == nil {
 		return ACLForward
 	}
-	return rules.lookup(client.Unmap()) // Addr.Prefix drops any zone
+	return rules.lookup(client.Unmap(), listener.Unmap().WithZone("")) // Addr.Prefix drops any zone of client
 }
 
-func (r *aclRules) lookup(client netip.Addr) ACLAction {
+// listenerDecides reports whether client is refused on some of the listeners it can ask and allowed on others. It can ask those of its
+// own IP version, and through a DoH front end (proxied) those of either.
+func (a *ACL) listenerDecides(client netip.Addr, proxied bool) bool {
+	rules := a.rules.Load()
+	if !client.IsValid() || rules == nil {
+		return false
+	}
+	client = client.Unmap()
+	for open := range rules.open {
+		if proxied || open.Is4() == client.Is4() { // all of them do the same for one client
+			return rules.lookup(client, open) != rules.lookup(client, netip.Addr{})
+		}
+	}
+	return false
+}
+
+func (r *aclRules) lookup(client, listener netip.Addr) ACLAction {
 	bits := r.bits6
 	if client.Is4() {
 		bits = r.bits4
@@ -112,13 +133,19 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 			return action
 		}
 	}
+	if r.open[listener] {
+		return ACLForward
+	}
 	return ACLRefuse
 }
 
 // newACLRules indexes rows (distinct netblocks; host bits are masked) by prefix length, with Unbound's localhost defaults beneath
 // them.
-func newACLRules(rows []platform.ACLRow) *aclRules {
-	rules := &aclRules{byPrefix: make(map[netip.Prefix]ACLAction, len(rows)+len(unboundLocalhost))}
+func newACLRules(rows []platform.ACLRow, open ...netip.Addr) *aclRules {
+	rules := &aclRules{byPrefix: make(map[netip.Prefix]ACLAction, len(rows)+len(unboundLocalhost)), open: map[netip.Addr]bool{}}
+	for _, a := range open {
+		rules.open[a.Unmap()] = true
+	}
 	for _, r := range rows {
 		rules.byPrefix[r.Netblock.Masked()] = aclActions[r.Action] // a hand-written dns_platform.json may carry host bits
 	}
