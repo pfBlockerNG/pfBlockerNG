@@ -1758,6 +1758,7 @@
 	"groups.save.confirm": "Save settings and/or page 'Order' changes?",
 	"groups.save.failed": "Could not save, Errors Found:",
 	"groups.save.title": "Save group settings and order",
+	"groups.save.unknown": "The result of the save is not known: the request failed, or its answer could not be read. Reload the page to see what was saved.",
 	"groups.summary": "{type} Summary",
 	"groups.summary.drag": "(Drag to change order)",
 	"hooks.about": "Update Hooks run a script once per update: a **Pre** hook at the start, before any feed is processed, and a **Post** hook at the end, after all IP and DNSBL reloads. They are not the per-feed `ip_pre_*.star` list scripts, which transform one downloaded feed. Intended for follow-up actions such as reloading another service.",

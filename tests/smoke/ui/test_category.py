@@ -435,6 +435,32 @@ def test_category_delete_row_removes_config_node(
         _restore_lists(vm, snap)
 
 
+def test_category_refused_delete_shows_in_an_error_box(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Issue #6408: a delete that the page refuses comes back in a red box, not a green one.
+
+    Seed one row and POST ``act=del`` for its index with the name of another group. The page
+    refuses (issue #3945), redirects, and the page that follows shows the refusal. The row stays.
+    """
+    vm = smoke_vm
+    alias = "pfbcatkeep"
+    refusal = "The group was not deleted"
+    snap = _snapshot_lists(vm)
+    try:
+        _seed_single_ipv4_row(vm, alias, "Deny_Both")
+        body = _ajax_post(webui, {"act": "del", "type": "ipv4", "rowid": "0", "aliasname": "another"})
+        at = body.find(refusal)
+        assert at >= 0, "the page does not show the refusal of the delete"
+        box = body[max(0, at - 400) : at]
+        assert "alert-danger" in box, "the refusal of a delete is not in an error box"
+        assert "alert-success" not in box, "the refusal of a delete is in a success box"
+        assert helpers.config_get(vm, f"{IPV4_LISTS}/0/aliasname") == alias, "the refused delete removed the row"
+    finally:
+        _restore_lists(vm, snap)
+
+
 # --------------------------------------------------------------------------- #
 # ADR-63 Phase 1: ``ids[]`` drag-reorder golden oracles (today's exact behaviour,
 # to be pinned/exercised before the reorder UX changes in later phases).

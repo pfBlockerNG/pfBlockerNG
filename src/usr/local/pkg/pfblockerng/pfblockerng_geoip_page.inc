@@ -104,7 +104,10 @@ if ($_POST) {
 			elseif (is_array($_POST[$s_option])) {
 				$_POST[$s_option] = $s_default;
 			}
-			elseif ($s_choices !== NULL && !array_key_exists($_POST[$s_option], $s_choices)) {
+			elseif ($s_choices === NULL) {
+				$_POST[$s_option] = pfb_sanitize_text($_POST[$s_option]);	// issue #6449: a pasted name can end in a space
+			}
+			elseif (!array_key_exists($_POST[$s_option], $s_choices)) {
 				$_POST[$s_option] = $s_default;
 			}
 		}
@@ -209,7 +212,8 @@ if ($_POST) {
 			$input_errors[] = pfb_text('geoip.error.not_written');
 		}
 		if ($input_errors) {
-			$pconfig = $_POST;	// Restore failed user-entered data
+			// Restore failed user-entered data. A browser sends nothing for a box that is not ticked or a list with nothing selected.
+			$pconfig = $_POST + array_map(static fn($stored) => is_array($stored) ? [] : '', $pconfig);
 		}
 	}
 }

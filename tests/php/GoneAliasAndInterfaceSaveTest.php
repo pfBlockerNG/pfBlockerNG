@@ -108,6 +108,13 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc', ['aliasports_in' => 'my_pfB_Ports']));
 	}
 
+	/** Issue #6449: a pasted name can end in a space. The space is removed before the check, so the alias is found and stored by its name. */
+	public function testASpaceAroundAnAliasIsRemovedBeforeTheCheckOnAGeoipPage(): void
+	{
+		$this->assertSame([], self::save('src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc', ['aliasports_in' => "Ports \t", 'aliasaddr_out' => ' Nets']));
+		$this->assertSame(['Ports', 'Nets'], [$_POST['aliasports_in'], $_POST['aliasaddr_out']]);
+	}
+
 	/** A crafted array is not a text for the form that shows it again. The DNSBL page makes each alias a text first. */
 	public function testAnArrayIsNoAliasOnAGeoipPage(): void
 	{

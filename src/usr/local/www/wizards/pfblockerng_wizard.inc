@@ -189,9 +189,11 @@ function step2_submitphpaction() {
 			return;
 		}
 
-		foreach (array($_POST['inbound_interface'], $_POST['outbound_interface']) as $wizard_interface) {
+		// issue #6449: a browser sends no field for a list with nothing selected
+		foreach (array($_POST['inbound_interface'] ?? '', $_POST['outbound_interface'] ?? '') as $wizard_interface) {
 			if (empty($wizard_interface)) {
-				$input_errors[] = pfb_text('wizard.ip.error.missing');
+				$input_errors['missing'] = pfb_text('wizard.ip.error.missing');	// once, for both lists
+				continue;
 			}
 			if (is_array($wizard_interface)) {
 				foreach ($wizard_interface as $w_interface) {

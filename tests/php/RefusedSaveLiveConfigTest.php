@@ -402,7 +402,9 @@ final class RefusedSaveLiveConfigTest extends TestCase
 			+ array_fill_keys(['options_autoproto_in', 'options_autoproto_out'], ['any' => '', 'tcp' => ''])
 			+ array_fill_keys(['options_agateway_in', 'options_agateway_out'], ['default' => '']);
 		$reputation_vars = ['options_ccexclude' => $countries, 'options_ccwhite' => ['ignore' => '', 'match' => ''], 'options_ccblack' => ['block' => '', 'match' => '']]
-			+ array_fill_keys(['options_p24_max_var', 'options_p24_pmax_var', 'options_p24_dmax_var'], ['5' => '', '25' => '']);
+			+ array_fill_keys(['options_p24_max_var', 'options_p24_pmax_var', 'options_p24_dmax_var'], ['5' => '', '25' => ''])
+			+ ['pconfig' => array_fill_keys(['enable_rep', 'p24_max_var', 'enable_pdup', 'p24_pmax_var', 'enable_dedup', 'p24_dmax_var', 'ccwhite', 'ccblack', 'et_header'], 'stored')
+				+ array_fill_keys(['ccexclude', 'etblock', 'etmatch'], ['stored'])];	// the page reads the stored settings before the line it runs from
 		$reputation = ['enable_rep' => 'on', 'p24_max_var' => '25', 'ccwhite' => 'match', 'et_header' => 'MyET', 'etblock' => ['ET_Cnc', 'ET_Bot']];
 		$ip = ['ip_placeholder' => '127.1.9.9', 'maxmind_locale' => 'fr', 'inbound_interface' => ['wan'],
 			'autorule_suffix' => 'ar', 'enable_dup' => 'on', 'pfb_agg_types' => ['Deny'], 'pfb_alias_delta_batch' => '99', 'spoa_aliases' => 'pfB_One', 'maxmind_key' => 'typedkey'];
@@ -517,6 +519,46 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$lists = ['ccexclude' => '', 'etblock' => '', 'etmatch' => ''];
 		$this->assertSame($lists, array_intersect_key(config_get_path('installedpackages/pfblockerngreputation/config/0'), $lists));
 		$this->assertSame([], preg_grep('/"(ccexclude|etblock|etmatch)"/', $this->warnings));
+	}
+
+	/** Issue #6449: a pasted name can end in a space. The space is removed before the check, and the name is stored without it. */
+	public function testAReputationNamePastedWithASpaceIsStoredWithoutIt(): void
+	{
+		$this->configXmlOnDisk();
+		[$page, $start, $vars, $post] = self::settingsPages()['Reputation'];
+
+		$scope = $this->settingsSave($page, $start, $vars, ['et_header' => " MyET\t"] + $post);
+
+		$this->assertSame([], $scope['input_errors'] ?? []);
+		$this->assertSame('MyET', config_get_path('installedpackages/pfblockerngreputation/config/0/et_header'));
+		$this->assertStringContainsString('cannot contain spaces', implode('', $this->settingsSave($page, $start, $vars, ['et_header' => 'My ET'] + $post)['input_errors']));
+	}
+
+	/** @return array<string, array{string, array<string, mixed>}> the page, and fields of its form that the browser did not send, with what the form shows for them */
+	public static function fieldsABrowserLeavesOut(): array
+	{
+		return [
+			'GeoIP continent' => ['GeoIP continent', ['countries6' => [], 'autoports_in' => '', 'autonot_out' => '']],
+			'Reputation' => ['Reputation', ['enable_pdup' => '', 'enable_dedup' => '']],
+		];
+	}
+
+	/**
+	 * Issue #6449: a browser sends nothing for a box that is not ticked and for a list with nothing selected. The form of a refused save
+	 * still has a value for each of them: the empty one, not the stored one.
+	 *
+	 * @param array<string, mixed> $left_out
+	 */
+	#[DataProvider('fieldsABrowserLeavesOut')]
+	public function testTheFormOfARefusedSaveHasEveryFieldOfThePage(string $name, array $left_out): void
+	{
+		$this->configXmlOnDisk(FALSE);
+		[$page, $start, $vars, $post] = self::settingsPages()[$name];
+
+		$scope = $this->settingsSave($page, $start, $vars, $post);
+
+		$this->assertCount(1, $scope['input_errors'], 'before-state: the save was refused');
+		$this->assertSame($left_out, array_intersect_key($scope['pconfig'], $left_out));
 	}
 
 	/** The form posts to its own address, which carries the last good save's message. */
