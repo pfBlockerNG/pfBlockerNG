@@ -79,9 +79,9 @@ function pfb_policy_clients_fault(): ?string {
  * Store what $change makes of the Users, User Groups and Group Policies, once Core accepts it. Core is told, and
  * the next Update applies it.
  *
- * @param callable(array<string, list<array<string, mixed>>>): (array<string, list<array<string, mixed>>>|string) $change the stored ones => the new ones, or why not
+ * @param callable(array<string, list<array<string, mixed>>>): (array<string, list<array<string, mixed>>>|array{gone: string}|string) $change the stored ones => the new ones, or why not
  * @param string $coreDir the package's Core folder (a test points it at a stand-in)
- * @return list<string> why nothing was stored; none when it was, or when nothing changed
+ * @return array<string> why nothing was stored, under `gone` when pfb_policy_put() says so; none when it was, or when nothing changed
  */
 function pfb_policy_clients_change(callable $change, string $description, string $coreDir = PFB_CORE_DIR): array {
 	$now = pfb_core_policy_clients_settings();
@@ -91,6 +91,9 @@ function pfb_policy_clients_change(callable $change, string $description, string
 	$wanted = $change($now);
 	if (is_string($wanted)) {
 		return [$wanted];
+	}
+	if (isset($wanted['gone'])) {
+		return $wanted;
 	}
 	$wanted = pfb_core_table_ordered($wanted, pfb_core_policy_clients_fields());
 	if ($wanted === $now) {
@@ -205,16 +208,16 @@ function pfb_policy_seen(array $entry): string {
 
 /**
  * $entries, those of $kind, with $entry in place of the one $post was opened on (`loaded`, which names it, and `seen`), or last when it is
- * a new one. A text says why not: another save removed or changed it since.
+ * a new one. A text says why not: another save changed it since or, under `gone`, removed it.
  *
  * @param list<array<string, mixed>> $entries
- * @return list<array<string, mixed>>|string
+ * @return list<array<string, mixed>>|array{gone: string}|string
  */
 function pfb_policy_put(array $entries, string $kind, array $post, array $entry): array|string {
 	$loaded = $post['loaded'] ?? '';
 	$at = $loaded === '' ? count($entries) : array_search($loaded, array_column($entries, PFB_POLICY_KINDS[$kind][1]), TRUE);
 	if ($at === FALSE) {
-		return pfb_policy_gone_form($kind);
+		return ['gone' => pfb_policy_gone_form($kind)];
 	}
 	if ($loaded !== '' && isset($post['seen']) && $post['seen'] !== pfb_policy_seen($entries[$at])) {
 		return match ($kind) {
@@ -255,13 +258,13 @@ function pfb_policy_gone_form(string $kind): string {
 }
 
 /**
- * The entry of $kind that a refused form is shown for: the one it was opened on, or '' (a new one) once that is gone.
+ * The entry that a refused form is shown for: the one it was opened on, or '' (a new one) once that is gone.
  *
  * @param array<mixed> $post
- * @param list<string> $errors why it was refused
+ * @param array<string> $errors why it was refused
  */
-function pfb_policy_form_loaded(string $kind, array $post, array $errors): string {
-	return is_string($post['loaded'] ?? NULL) && !in_array(pfb_policy_gone_form($kind), $errors, TRUE) ? $post['loaded'] : '';
+function pfb_policy_form_loaded(array $post, array $errors): string {
+	return is_string($post['loaded'] ?? NULL) && !isset($errors['gone']) ? $post['loaded'] : '';
 }
 
 /**
@@ -351,7 +354,7 @@ function pfb_policy_list_parse(string $list, string $text): array {
  * per line. The User Groups it is in keep it under its new name.
  *
  * @param array<mixed> $post
- * @return list<string> why it was not stored; none when it was
+ * @return array<string> why it was not stored, under `gone` when its entry was removed; none when it was
  */
 function pfb_policy_user_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post)) {
@@ -365,7 +368,7 @@ function pfb_policy_user_save(array $post, string $coreDir = PFB_CORE_DIR): arra
 	}
 	return pfb_policy_clients_change(static function (array $clients) use ($post, $loaded, $user): array|string {
 		$users = pfb_policy_put($clients['users'], 'users', $post, $user);
-		if (is_string($users)) {
+		if (is_string($users) || isset($users['gone'])) {
 			return $users;
 		}
 		$clients['users'] = $users;
@@ -386,7 +389,7 @@ function pfb_policy_user_save(array $post, string $coreDir = PFB_CORE_DIR): arra
  * members.
  *
  * @param array<mixed> $post
- * @return list<string> why it was not stored; none when it was
+ * @return array<string> why it was not stored, under `gone` when its entry was removed; none when it was
  */
 function pfb_policy_user_group_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post, ['users', 'aliases'])) {
@@ -418,7 +421,7 @@ function pfb_policy_user_group_save(array $post, string $coreDir = PFB_CORE_DIR)
 	];
 	return pfb_policy_clients_change(static function (array $clients) use ($post, $group): array|string {
 		$groups = pfb_policy_put($clients['userGroups'], 'userGroups', $post, $group);
-		return is_string($groups) ? $groups : ['userGroups' => $groups] + $clients;
+		return is_string($groups) || isset($groups['gone']) ? $groups : ['userGroups' => $groups] + $clients;
 	}, "saved User Group {$group['name']}", $coreDir);
 }
 
@@ -474,7 +477,7 @@ function pfb_policy_content_parse(array $post, array $stored, array $servers): a
  * IDs), and its other fields by their names in pfb_core_policy_clients_fields(), the typed lists one entry per line.
  *
  * @param array<mixed> $post
- * @return list<string> why it was not stored; none when it was
+ * @return array<string> why it was not stored, under `gone` when its entry was removed; none when it was
  */
 function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post, ['userGroups', 'dnsblGroups', 'safeSearchDohList'])) {
@@ -501,7 +504,7 @@ function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	] + $content;
 	return pfb_policy_clients_change(static function (array $clients) use ($post, $policy): array|string {
 		$policies = pfb_policy_put($clients['policies'], 'policies', $post, $policy);
-		return is_string($policies) ? $policies : ['policies' => $policies] + $clients;
+		return is_string($policies) || isset($policies['gone']) ? $policies : ['policies' => $policies] + $clients;
 	}, "saved Group Policy {$policy['name']}", $coreDir);
 }
 

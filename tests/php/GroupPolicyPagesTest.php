@@ -489,12 +489,12 @@ final class GroupPolicyPagesTest extends TestCase
 			$before = self::stored();
 			$errors = $save('gone');
 			$this->assertCount(1, $errors, $kind);
-			$this->assertStringContainsString($kind === 'users' ? 'removed or renamed by another save' : 'removed by another save', $errors[0], 'a User is known by its name');
+			$this->assertStringContainsString($kind === 'users' ? 'removed or renamed by another save' : 'removed by another save', $errors['gone'], 'a User is known by its name');
 			$this->assertStringEndsWith(['policies' => ' Save again to store it as a new Group Policy.', 'userGroups' => ' Save again to store it as a new User Group.',
-				'users' => ' If it was renamed, edit it under its new name. Save again to store it as a new User.'][$kind], $errors[0]);
+				'users' => ' If it was renamed, edit it under its new name. Save again to store it as a new User.'][$kind], $errors['gone']);
 			$this->assertSame($before, self::stored(), 'the refused save stores nothing');
 
-			$loaded = pfb_policy_form_loaded($kind, ['loaded' => 'gone'], $errors);
+			$loaded = pfb_policy_form_loaded(['loaded' => 'gone'], $errors);
 			$this->assertSame('', $loaded, 'the form is now for a new entry');
 			$this->assertSame([], $save($loaded));
 			$this->assertCount(count($before[$kind]) + 1, self::stored()[$kind]);
@@ -512,9 +512,32 @@ final class GroupPolicyPagesTest extends TestCase
 		$stale = $this->policy('Evening', ['loaded' => $id, 'seen' => 'old']);
 		$this->assertNotSame([], $typo);
 		$this->assertStringContainsString('changed by another save', implode($stale));
-		$this->assertSame($id, pfb_policy_form_loaded('policies', ['loaded' => $id], $typo));
-		$this->assertSame($id, pfb_policy_form_loaded('policies', ['loaded' => $id], $stale));
-		$this->assertSame('', pfb_policy_form_loaded('policies', ['loaded' => ['x']], ['Invalid value submitted.']));
+		$this->assertSame($id, pfb_policy_form_loaded(['loaded' => $id], $typo));
+		$this->assertSame($id, pfb_policy_form_loaded(['loaded' => $id], $stale));
+		$this->assertSame('', pfb_policy_form_loaded(['loaded' => ['x']], ['Invalid value submitted.']));
+	}
+
+	/** Whether a refused form stays on its entry does not depend on the text of the refusal, which a translation can use twice (#6460). */
+	public function testATextThatTwoRefusalsShareDoesNotTurnAnEditIntoANewEntry(): void
+	{
+		$this->assertSame([], $this->group('Kids'));
+		$this->assertSame([], $this->policy('Evening'));
+		['userGroups' => [['id' => $group]], 'policies' => [['id' => $policy]]] = self::stored();
+		$this->assertSame([], $this->user('Alice'));
+		$saves = [
+			'policies'   => [$policy, fn(string $loaded): array => $this->policy('Evening', ['loaded' => $loaded, 'seen' => 'old'])],
+			'userGroups' => [$group, fn(string $loaded): array => $this->group('Kids', ['loaded' => $loaded, 'seen' => 'old'])],
+			'users'      => ['Alice', fn(string $loaded): array => pfb_policy_user_save(['loaded' => $loaded, 'seen' => 'old', 'name' => 'Alice', 'description' => '', 'identifiers' => ''], $this->coreDir())],
+		];
+		foreach ($saves as $kind => [$id, $save]) {
+			$gone = $save('gone');
+			$changed = $save($id);
+			$this->assertNotSame(array_values($gone), array_values($changed), $kind);
+			$same = static fn(array $errors): array => array_map(static fn(): string => current($gone), $errors);
+			$this->assertSame($id, pfb_policy_form_loaded(['loaded' => $id], $same($changed)), "{$kind}: a changed entry is still edited");
+			$other = static fn(array $errors): array => array_map(static fn(): string => current($changed), $errors);
+			$this->assertSame('', pfb_policy_form_loaded(['loaded' => 'gone'], $other($gone)), "{$kind}: a removed entry becomes a new one");
+		}
 	}
 
 	/** A form is saved over the entry it was opened on: one that another save changed since is not put back. */
