@@ -5251,7 +5251,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 	// not depend on the logged strings: 'ids' maps the digest to the frequency, in the order the values were first seen, and the
 	// values themselves are kept in that order 1024 to a string ('chunks', with their end offsets packed in 'ends'),
 	// the newest in 'pending'. That holds a value in fewer bytes than a key of a string-keyed table does. Each table
-	// then returns at most $max_buckets values: the largest "Max table entries" (10,000) lists 10,001 and one more
+	// then returns at most $max_buckets values: the largest "Max table entries" (10,000) lists 10,000 and one more
 	// shows the cut.
 	$max_buckets = 10002;
 	$tables = array_fill_keys(array_keys($stat_info), ['ids' => [], 'chunks' => [], 'ends' => [], 'pending' => []]);

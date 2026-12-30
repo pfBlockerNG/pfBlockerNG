@@ -66,6 +66,15 @@ final class ReportsSmallDefectsTest extends TestCase
 		$this->assertSame([2, FALSE], $rows(['a' => 3, 'b' => 2]));
 	}
 
+	/** Issue #6452: the row that the ASN table never lists, for events logged without an ASN, takes none of the rows of the limit. */
+	public function testARowThatTheAsnTableSkipsTakesNoRowOfTheLimit(): void
+	{
+		$html = pfb_stats_panel('ipasn', self::GROUPS, ['null' => 9, '64500' => 3, '64501' => 2, '64502' => 1], '2', [])['html'];
+
+		$this->assertSame(2, substr_count($html, 'name="filterlogentries_submit_'));
+		$this->assertStringContainsString('Displaying [ 2 ] entries.', $html);
+	}
+
 	/** Issue #6452: 0 is a value to filter for, like every other number. */
 	public function testAFilterForZeroIsAFilter(): void
 	{

@@ -333,6 +333,10 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 						$table_entries = 0;
 						foreach ($summary as $data => $data_count) {
 
+							if ($stat_type == 'ipasn' && $data == 'null') {
+								continue;	// never listed, so it takes no row of the limit
+							}
+
 							if ($pfbmaxtable != 'max') {
 								if ($table_entries >= $pfbmaxtable) {
 									$max_table_entries = TRUE;
@@ -364,9 +368,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								}
 							}
 							elseif ($stat_type == 'ipasn') {
-								if ($data == 'null') {
-									continue;
-								} elseif ($data != 'Unknown' && !ctype_digit($data)) { 
+								if ($data != 'Unknown' && !ctype_digit($data)) { 
 									if (strpos($data, '| ') !== FALSE) {
 										$ex		= explode('| ', $data, 3);
 										$filter_value	= $ex[1];
