@@ -4857,15 +4857,15 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
  */
 function pfb_adv_alias_field_errors(array $post): array
 {
-	$adv_alias_fields = [
-		'aliasports_in'  => ['dir' => 'Port In',         'type_label' => 'Port-type'],
-		'aliasports_out' => ['dir' => 'Port Out',        'type_label' => 'Port-type'],
-		'aliasaddr_in'   => ['dir' => 'Destination In',  'type_label' => 'Host, Network, URL or URL-Table-type'],
-		'aliasaddr_out'  => ['dir' => 'Source Out',      'type_label' => 'Host, Network, URL or URL-Table-type'],
+	$names = [
+		'aliasports_in'  => pfb_text('rules.alias.port_in'),
+		'aliasports_out' => pfb_text('rules.alias.port_out'),
+		'aliasaddr_in'   => pfb_text('rules.alias.destination_in'),
+		'aliasaddr_out'  => pfb_text('rules.alias.source_out'),
 	];
 
 	$errors = [];
-	foreach ($adv_alias_fields as $field => $meta) {
+	foreach ($names as $field => $name) {
 		if (($post[$field] ?? '') === '') {
 			continue;
 		}
@@ -4874,11 +4874,13 @@ function pfb_adv_alias_field_errors(array $post): array
 		// it as non-existent — same verdict the untyped resolver reached.
 		$alias_type = is_string($post[$field]) ? (pfb_alias_type($post[$field]) ?? '') : '';
 		if ($alias_type === '') {
-			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use an existing Alias";
+			$errors[] = pfb_text('rules.alias.error.missing', ['field' => $name]);
 		} elseif (str_starts_with($post[$field], PFB_MANAGED_FILTER_PFX)) {
-			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must not use a pfB_ alias";
+			$errors[] = pfb_text('rules.alias.error.own', ['field' => $name]);
 		} elseif (!pfb_alias_field_type_ok($field, $alias_type)) {
-			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use a {$meta['type_label']} alias";
+			$errors[] = str_starts_with($field, 'aliasports')
+				? pfb_text('rules.alias.error.port', ['field' => $name])
+				: pfb_text('rules.alias.error.address', ['field' => $name]);
 		}
 	}
 	return $errors;

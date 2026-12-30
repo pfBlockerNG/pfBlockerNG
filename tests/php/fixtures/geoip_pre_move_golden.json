@@ -29,18 +29,18 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "6b6638a6f153fb2bc32d49fad5145158e4d29cf3ad01d8ce08e60d179745d64c",
-    "pfblockerng_Antarctica.php": "f7df5a062227f9f1f634958d41902709995151c6a0adf4e410739614a2029014",
-    "pfblockerng_Asia.php": "f8959f9af328fc4081654e5530accf24f57a3883a5320475f3e18ddee54db408",
-    "pfblockerng_Europe.php": "6e5aeacdbcd5542b986fac4170a320c0bc042f20f092f75aa29d1d97ad09057a",
-    "pfblockerng_North_America.php": "5bd777fc499ea48d5d59a0fbe39d9890a8e23227d53e2987f538e43d398a4062",
-    "pfblockerng_Oceania.php": "6a09e033d26f01db84b78811ba3070402906d4a1dae55fa3cda375e42638d74e",
-    "pfblockerng_South_America.php": "9292bf1699d01589a03c7059946938fbc66a868e99bd63cb142c13e33f729d12",
-    "pfblockerng_Proxy_and_Satellite.php": "d6a0ad048c815c95c7ff3797b203ff3329c25c64738bcd43dd286b112e450247",
-    "pfblockerng_Top_Spammers.php": "88a1fbdaac72298c1354586b9ad9adb9e44cef2c00b6d85f68b57e495f0d8619"
+    "pfblockerng_Africa.php": "e920fe137a965684b9e605008319dcd92c412b9d41dd1eb2fee41b8d05f06dfc",
+    "pfblockerng_Antarctica.php": "7acdfc4b66c5866f3cedd7f5a9aac93bc5236f6683f381f78a86c243bec44514",
+    "pfblockerng_Asia.php": "069d264a620d9078a2a3a2f0cfa76c3bb34f545c0cec280248a3cdf3ebc40714",
+    "pfblockerng_Europe.php": "010e6efdf1036440adb003b593269062e968a7a358fe6f4e2b11a0c7ae6a12dc",
+    "pfblockerng_North_America.php": "78795278a3ae79ce387c7709bf1e4f5962fed7e09077e8f871ba7fe8b5c60d32",
+    "pfblockerng_Oceania.php": "88a05f40d0491c168f0140c90def63d4eb29d1ae712caa40d80554b38f96e04f",
+    "pfblockerng_South_America.php": "e87c2c1bc33bb294280d82af000c92eb8ec28be8e6c6155af82abba712052295",
+    "pfblockerng_Proxy_and_Satellite.php": "75a821e113ad9e4a632a6817521fa444c6ac7cf7ed11c225ac828dbd70b151c8",
+    "pfblockerng_Top_Spammers.php": "ceb9fc15d9778b8d9323a61970671b9d5fc0ac651439800e9e70997528b88c15"
   },
-  "reputation_empty": "ef7b424d0080369f8abbb257cd96f2a6559df544c739ddd3985613eb59b0a0f3",
-  "reputation_populated": "1026ea9d08d5e1e1ed69ac89883379feba39941b25c197565fd38f6a4db0ff04",
+  "reputation_empty": "b11cc733a1881e1afc6f087048f74255ba134d33024cf630ce8443b8b9419297",
+  "reputation_populated": "8be8283a5ce36c1bf859aec31852c1a238b5669e17eadc00e96a99a5129af08c",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -65,5 +65,6 @@
   "apply_window_amended": "issue #5991: the apply note of each generated continent page and the Reputation page no longer names the Automatic Apply Window; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "diagnostics_tab_amended": "issue #1485: the top row of each generated continent page and of the Reputation page has the Diagnostics tab after Logs; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "kept_alias_amended": "issue #5979: a save of each generated continent page no longer clears a Custom Port or Custom Source/Destination alias that pfBlockerNG cannot use; continent_pages are refreshed, reputation_empty/reputation_populated and country_files are unchanged",
-  "country_provider_amended": "issue #291: the notes of each generated continent page speak of the source of the country data without its name, the credit names MaxMind and IPinfo, the missing-credential callout asks for what the chosen source needs, and the Reputation help no longer names MaxMind; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
+  "country_provider_amended": "issue #291: the notes of each generated continent page speak of the source of the country data without its name, the credit names MaxMind and IPinfo, the missing-credential callout asks for what the chosen source needs, and the Reputation help no longer names MaxMind; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
+  "page_bodies_amended": "issue #6364: each generated continent page and the Reputation page holds only its countries and loads its body from the package (pfblockerng_geoip_page.inc, pfblockerng_reputation_page.inc); continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
 }

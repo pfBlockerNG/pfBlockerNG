@@ -31,7 +31,7 @@ final class SectionWriteCallersTest extends TestCase
 	{
 		return [
 			'alerts'      => [self::WWW . 'pfblockerng_alerts.php', 'global', 'no plain field'],
-			'reputation'  => [self::PKG . 'pfblockerng_geoip.inc', 'rep', 'no plain field'],
+			'reputation'  => [self::PKG . 'pfblockerng_reputation_page.inc', 'rep', 'no plain field'],
 			'credentials' => [self::PKG . 'pfblockerng_credentials.inc', 'credentials', 'no plain field'],
 			'crowdsec'    => [self::PKG . 'pfblockerng_crowdsec.inc', 'crowdsec', 'strings only'],
 			'safesearch'  => [self::WWW . 'pfblockerng_safesearch.php', 'ss', 'page validates'],

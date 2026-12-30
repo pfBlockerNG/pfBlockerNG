@@ -312,11 +312,12 @@ final class CountryProviderPageTest extends TestCase
 	/** Each place that turned GeoIP off, or worded it, by MaxMind's credentials alone asks for the chosen provider's. */
 	public function testNoPageAsksForMaxmindsCredentialsWhateverTheProvider(): void
 	{
-		foreach (['www/pfblockerng/pfblockerng_category.php', 'pkg/pfblockerng/pfblockerng_geoip.inc', 'pkg/pfblockerng/pfblockerng_feed_pages.inc'] as $file) {
+		foreach (['www/pfblockerng/pfblockerng_category.php', 'pkg/pfblockerng/pfblockerng_geoip_page.inc', 'pkg/pfblockerng/pfblockerng_feed_pages.inc'] as $file) {
 			$source = php_strip_whitespace(self::SRC . $file);
 			$this->assertStringNotContainsString('pfb_maxmind_credential_notice(', $source, $file);
 			$this->assertStringContainsString('pfb_country_credential_notice()', $source, $file);
 		}
+		$this->assertStringNotContainsString('pfb_maxmind_credential_notice(', php_strip_whitespace(self::SRC . 'pkg/pfblockerng/pfblockerng_reputation_page.inc'));
 	}
 
 	public function testGlobalStateHoldsTheProvider(): void

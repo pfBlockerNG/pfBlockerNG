@@ -33,7 +33,7 @@ final class GroupActionWiringTest extends TestCase
 		$paths = [
 			"{$root}/src/usr/local/www/pfblockerng/pfblockerng_category.php",
 			"{$root}/src/usr/local/pkg/pfblockerng/pfblockerng_feed_pages.inc",
-			"{$root}/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc",
+			"{$root}/src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc",
 		];
 		foreach ($paths as $path) {
 			$source = php_strip_whitespace($path);

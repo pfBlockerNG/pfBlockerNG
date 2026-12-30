@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
  * Tests for the Advanced Inbound/Outbound alias handling on the IP settings page
  * (issue #676, sibling of #636).
  *
- * pfblockerng_geoip.inc is the TEMPLATE: it generates the per-continent settings pages
- * (pfblockerng_<Continent>.php) via file_put_contents. On a POST save those pages
- * process the four Advanced alias fields (aliasports_in / aliasaddr_in /
+ * pfblockerng_geoip_page.inc is the body of the per-continent settings pages
+ * (pfblockerng_<Continent>.php). On a POST save it
+ * processes the four Advanced alias fields (aliasports_in / aliasaddr_in /
  * aliasports_out / aliasaddr_out) in TWO steps that this suite exercises together,
- * both extracted from executable boundaries in the shipped template source so
+ * both extracted from executable boundaries in the shipped source so
  * the real page code runs — not a copy:
  *
  *   1. Select-option normalization: an array posted for one of them becomes ''.
@@ -39,9 +39,9 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 	public static function setUpBeforeClass(): void
 	{
 		$src = php_strip_whitespace(
-			dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc'
+			dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc'
 		);
-		self::assertNotSame('', $src, 'could not read pfblockerng_geoip.inc');
+		self::assertNotSame('', $src, 'could not read pfblockerng_geoip_page.inc');
 
 		// Slice 1: the alias lists, built from config.
 		$ok = preg_match(
@@ -50,7 +50,7 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 			$src,
 			$m
 		);
-		self::assertSame(1, $ok, 'could not locate the alias-options block in pfblockerng_geoip.inc');
+		self::assertSame(1, $ok, 'could not locate the alias-options block in pfblockerng_geoip_page.inc');
 		self::$optionsBlock = $m[1];
 
 		// Slice 2: the select-option normalization foreach(es) + the Advanced In/Out
@@ -62,7 +62,7 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 			$src,
 			$m
 		);
-		self::assertSame(1, $ok, 'could not locate the alias normalization/validation block in pfblockerng_geoip.inc');
+		self::assertSame(1, $ok, 'could not locate the alias normalization/validation block in pfblockerng_geoip_page.inc');
 		self::assertStringContainsString('pfb_adv_alias_field_errors', $m[1]);
 		self::$processBlock = $m[1];
 	}

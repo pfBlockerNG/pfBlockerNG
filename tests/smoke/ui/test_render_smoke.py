@@ -311,6 +311,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "threats_host", "/pfblockerng/pfblockerng_threats.php?host=203.0.113.5", ("Threat Source IP", "Threat Lookups")
     ),
     Page("threats_port", "/pfblockerng/pfblockerng_threats.php?port=8443", ("Threat Port",)),
+    Page("wizard", "/wizard.php?xml=pfblockerng_wizard.xml&stepid=0", ("Do not show this again",)),
     # ADR-12 Update Hooks (pre/post update-command list). Reached as the Update -> Hooks sub-tab;
     # the markers are the Form_Section titles ('Update Hooks (Pre/Post Update Scripts)' + 'Hook
     # Entries'), stable regardless of the tab restructure. The sub-tab nav itself is pinned by
@@ -522,6 +523,8 @@ _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_crowdsec.php", {"lapi_url": "nowhere"}, "LAPI URL must"),
     ("/pfblockerng/pfblockerng_hooks.php", {"hook_timeout-0": "soon"}, "must be a positive number of seconds."),
     ("/pfblockerng/pfblockerng_general.php", {"pfb_schedule_hour": "25"}, "Schedule hour is invalid."),
+    ("/pfblockerng/pfblockerng_category_edit.php?type=ipv4", {"aliasname": ""}, "The group needs a name"),
+    ("/pfblockerng/pfblockerng_sync.php", {"syncscope": "nowhere"}, "The Sync scope is invalid."),
 )
 
 
@@ -601,8 +604,7 @@ _PFB_JS_PAGES: tuple[str, ...] = (
     "/pfblockerng/pfblockerng_category.php?type=ipv4",
     "/pfblockerng/pfblockerng_ip.php",
     "/pfblockerng/pfblockerng_dnsbl.php",
-    # A generated GeoIP continent page: same include, written out from the nowdoc
-    # template in pfblockerng_geoip.inc rather than shipped as a page of its own.
+    # A generated GeoIP continent page: same include, from pfblockerng_geoip_page.inc.
     "/pfblockerng/pfblockerng_Europe.php",
 )
 
@@ -3881,8 +3883,8 @@ def test_corrupt_group_actions_render_repairably(
 # The setup wizard's DNSBL step. Core wizard.php renders ONE step per GET, indexed by a 0-based `stepid` (verified
 # against pfSense upstream wizard.php: `$stepid` defaults to "0" and indexes $pkg['step']
 # directly). The DNSBL step is the 4th <step> (<id>4</id>, "DNSBL settings")
-# in pfblockerng_wizard.xml -> stepid=3. The wizard is NOT in PAGE_TABLE (a core-rendered
-# www/wizards/ page, not a www/pfblockerng/ one), so it gets its own render assertion.
+# in pfblockerng_wizard.xml -> stepid=3. PAGE_TABLE has only the first step of the wizard, so this one gets
+# its own render assertion.
 _WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
 
 
@@ -4711,7 +4713,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     """
     covered_paths = {p.path.split("?", 1)[0] for p in PAGE_TABLE}
     # 15 distinct main .php files are render-smoked here (pfblockerng.php is never
-    # served directly -- it is the CLI dispatcher; pfblockerng_geoip.inc is the template for
+    # served directly -- it is the CLI dispatcher; pfblockerng_geoip.inc writes
     # the GeoIP pages
     # below), plus the widget = 16 distinct paths.
     expected_main = {

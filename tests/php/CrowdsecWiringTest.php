@@ -103,50 +103,6 @@ final class CrowdsecWiringTest extends TestCase
 		$this->assertSame(['/pfblockerng/pfblockerng_sync.php'], self::tail(TRUE, FALSE));
 	}
 
-	/** @return list<string> the source that writes rows of its own, into the generated pages; PageTabsTest has the rows of the others */
-	private static function ipRowFiles(): array
-	{
-		return [self::PKG . '/pfblockerng/pfblockerng_geoip.inc'];
-	}
-
-	/** #4749: the GeoIP pages on disk get theirs from pfb_geoip_refresh_navigation() (GeoipNavigationUpgradeTest). */
-	public function testEveryIpSubtabRowEndsWithCrowdsec(): void
-	{
-		$rows = 0;
-		foreach (self::ipRowFiles() as $file) {
-			$text = (string) file_get_contents($file);
-			$found = preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Reputation'\\).*\\n(.*)~", $text, $m);
-			$rows += (int) $found;
-			foreach ($m[1] as $next) {
-				$this->assertMatchesRegularExpression("~array\\(gettext\\('CrowdSec'\\),\\s*(FALSE|TRUE),\\s*('/pfblockerng/pfblockerng_crowdsec\\.php'|PFB_CROWDSEC_PAGE)\\)~",
-					$next, basename($file) . ': CrowdSec follows Reputation');
-			}
-		}
-		$this->assertSame(1, $rows, 'the Reputation page');
-	}
-
-	/** #4853: IP > General, the page the IP tab opens, is the first subtab of every IP row, and selected on its own page only. */
-	public function testEveryIpSubtabRowStartsWithGeneral(): void
-	{
-		$rows = 0;
-		foreach (self::ipRowFiles() as $file) {
-			$text = (string) file_get_contents($file);
-			$rows += (int) preg_match_all("~(.*)\\n\\s*\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('IPv4'\\).*pfblockerng_category~", $text, $m);
-			foreach ($m[1] as $previous) {
-				$this->assertMatchesRegularExpression("~array\\(gettext\\('General'\\),\\s*FALSE,\\s*'/pfblockerng/pfblockerng_ip\\.php'\\)~",
-					$previous, basename($file) . ': General comes before IPv4');
-			}
-		}
-		$this->assertSame(1, $rows, 'the Reputation page');
-	}
-
-	public function testEveryGeneratedPageAddsTheSharedTail(): void
-	{
-		$text = (string) file_get_contents(self::ipRowFiles()[0]);
-		$this->assertSame(2, preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Sync'\\)~", $text), 'the continent pages and the Reputation page');
-		$this->assertSame(2, substr_count($text, 'pfb_software_add_tab($tab_array'), 'every top row ends with the shared tail');
-	}
-
 	/** @return iterable<string, array{string, string, string, bool}> the page, its selected subtab's name, the Alerts default view, whether changes are pending */
 	public static function tabRows(): iterable
 	{

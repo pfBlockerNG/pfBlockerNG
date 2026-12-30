@@ -10,7 +10,8 @@ require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * Issue #6353 -- the rows of tabs and the title of every page: each page shows the same top row with its own tab selected, and the
- * pages of one area the same second row. The generated GeoIP pages have a test of their own (GeoipNavigationUpgradeTest).
+ * pages of one area the same second row. GeoipNavigationUpgradeTest has the rows
+ * in the GeoIP pages that a former version wrote.
  */
 #[CoversNothing]
 final class PageTabsTest extends TestCase
@@ -20,6 +21,9 @@ final class PageTabsTest extends TestCase
 		'Reports' => 'alerts.php?view=unified', 'Feeds' => 'feeds.php', 'Logs' => 'log.php', 'Diagnostics' => 'diagnostics.php', 'Sync' => 'sync.php'];
 	private const IP = ['General' => 'ip.php', 'IPv4' => 'category.php?type=ipv4', 'IPv6' => 'category.php?type=ipv6',
 		'GeoIP' => 'category.php?type=geoip', 'Reputation' => 'reputation.php', 'CrowdSec' => 'crowdsec.php'];
+	private const GEOIP = ['GeoIP' => 'category.php?type=geoip', 'Top Spammers' => 'Top_Spammers.php', 'Africa' => 'Africa.php', 'Antarctica' => 'Antarctica.php',
+		'Asia' => 'Asia.php', 'Europe' => 'Europe.php', 'North America' => 'North_America.php', 'Oceania' => 'Oceania.php',
+		'South America' => 'South_America.php', 'Proxy and Satellite' => 'Proxy_and_Satellite.php'];
 	private const DNS = ['General' => 'dns_general.php', 'Status' => 'dns_status.php', 'DNSBL' => 'dnsbl.php', 'DNSBL Groups' => 'category.php?type=dnsbl',
 		'DNSBL Category' => 'blacklist.php', 'DNSBL SafeSearch' => 'safesearch.php', 'User Groups' => 'user_groups.php', 'Group Policies' => 'group_policies.php'];
 	private const UPDATE = ['Run' => 'update.php', 'Hooks' => 'hooks.php', 'Edit Hooks' => 'edit_hooks.php', 'Edit List Scripts' => 'edit_list_scripts.php'];
@@ -56,6 +60,12 @@ final class PageTabsTest extends TestCase
 		yield 'IP' => ['ip', ['IP', 'General'], [[self::TOP, 'IP'], [self::IP, 'General']], [], FALSE];
 		foreach (['ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'geoip' => 'GeoIP'] as $gtype => $type) {
 			yield "{$type} groups" => ['category', ['IP', $type], [[self::TOP, 'IP'], [self::IP, $type]], ['gtype' => $gtype], FALSE];
+		}
+		yield 'Reputation' => ['reputation', ['IP', 'Reputation'], [[self::TOP, 'IP'], [self::IP, 'Reputation']], [], FALSE];
+		foreach (array_keys(self::GEOIP) as $continent) {
+			if ($continent !== 'GeoIP') {
+				yield "GeoIP {$continent}" => ['geoip', ['IP', 'GeoIP', $continent], [[self::TOP, 'IP'], [self::GEOIP, $continent]], ['continent_display' => $continent], FALSE];
+			}
 		}
 		yield 'DNSBL groups' => ['category', ['DNS', 'DNSBL Groups'], [[self::TOP, 'DNS'], [self::DNS, 'DNSBL Groups']], ['gtype' => 'dnsbl'], FALSE];
 		foreach (['ipv4' => 'IPv4', 'ipv6' => 'IPv6'] as $gtype => $type) {
@@ -134,7 +144,7 @@ final class PageTabsTest extends TestCase
 	/** Every page of the folder has a title and is listed above, so a new page cannot miss the row. */
 	public function testEveryPageWithATitleIsCovered(): void
 	{
-		$titled = [];
+		$titled = ['geoip', 'reputation'];	// their pages are written on the firewall
 		foreach (glob(dirname(__DIR__, 2) . '/' . self::WWW . '/pfblockerng_*.php') ?: [] as $file) {
 			if (str_contains((string) file_get_contents($file), '$pgtitle')) {
 				$titled[] = substr(basename($file, '.php'), strlen('pfblockerng_'));
@@ -143,13 +153,14 @@ final class PageTabsTest extends TestCase
 		$covered = array_unique(array_column(iterator_to_array(self::pages(), FALSE), 0));
 		$covered[] = 'threats';	// opens in a tab of its own and has no rows
 		sort($covered);
+		sort($titled);
 		$this->assertSame($covered, $titled);
 	}
 
 	/** What the page does from its title to the end of its tabs, without printing its head. */
 	private function shown(string $page, array $vars): array
 	{
-		$path = self::WWW . "/pfblockerng_{$page}.php";
+		$path = in_array($page, ['geoip', 'reputation'], TRUE) ? "src/usr/local/pkg/pfblockerng/pfblockerng_{$page}_page.inc" : self::WWW . "/pfblockerng_{$page}.php";
 		$source = pfb_test_page_source($path);
 		$from = (int) strpos($source, "\n\$pgtitle = ");
 		$this->assertGreaterThan(0, $from);

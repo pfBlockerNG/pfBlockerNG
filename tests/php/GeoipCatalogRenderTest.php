@@ -96,6 +96,10 @@ final class GeoipCatalogRenderTest extends TestCase
 				"{$page}: its mode");
 		}
 		$this->assertSame(array_keys($today), self::entries("{$this->tmp}/www"), 'no temporary file is left');
+		foreach ($today as $page => $source) {
+			$this->assertSame(1, preg_match("~^require\\('(/usr/local/pkg/pfblockerng/\w+\.inc)'\\);$~m", $source, $body), "{$page}: the file with its body");
+			$this->assertFileExists(dirname(__DIR__, 2) . "/src{$body[1]}", $page);
+		}
 	}
 
 	/** @return array<string, array{string}> */

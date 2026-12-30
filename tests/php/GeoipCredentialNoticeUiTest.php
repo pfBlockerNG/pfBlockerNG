@@ -21,7 +21,7 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 
 	private static function geoipInc(): string
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc');
+		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc');
 		if ($source === FALSE) {
 			throw new RuntimeException('failed to read geoip template');
 		}
@@ -74,7 +74,7 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 			'pfb_country_credential_notice()',
 			$source
 		);
-		$notes = strpos($source, "'NOTES:',\n\tpfb_country_credit()");
+		$notes = strpos($source, "pfb_text('geoip.notes.label'),\n\tpfb_country_credit()");
 		$this->assertNotFalse($notes);
 		$notesWindow = substr($source, $notes, 900);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $notesWindow);

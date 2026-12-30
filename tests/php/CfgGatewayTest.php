@@ -2929,7 +2929,7 @@ final class CfgGatewayTest extends TestCase
 
 	/**
 	 * issue #1896: a realistic Reputation save blob (mirrors
-	 * pfblockerng_geoip.inc's Reputation save handler) mixing the three newly
+	 * pfblockerng_reputation_page.inc's save handler) mixing the three newly
 	 * registered toggles with unadapted plain fields. The unchecked toggle
 	 * ('') remains the canonical empty Off token; every unadapted field
 	 * (p24_dmax_var, et_header, ccexclude) is byte-identical.
