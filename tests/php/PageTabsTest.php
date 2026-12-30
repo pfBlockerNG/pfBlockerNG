@@ -64,7 +64,7 @@ final class PageTabsTest extends TestCase
 		yield 'Reputation' => ['reputation', ['IP', 'Reputation'], [[self::TOP, 'IP'], [self::IP, 'Reputation']], [], FALSE];
 		foreach (array_keys(self::GEOIP) as $continent) {
 			if ($continent !== 'GeoIP') {
-				yield "GeoIP {$continent}" => ['geoip', ['IP', 'GeoIP', $continent], [[self::TOP, 'IP'], [self::GEOIP, $continent]], ['continent_display' => $continent], FALSE];
+				yield "GeoIP {$continent}" => ['geoip', ['IP', 'GeoIP', $continent], [[self::TOP, 'IP'], [self::GEOIP, $continent]], ['continent_display' => $continent, 'continent_en' => str_replace(' ', '_', $continent)], FALSE];
 			}
 		}
 		yield 'DNSBL groups' => ['category', ['DNS', 'DNSBL Groups'], [[self::TOP, 'DNS'], [self::DNS, 'DNSBL Groups']], ['gtype' => 'dnsbl'], FALSE];

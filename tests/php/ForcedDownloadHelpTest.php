@@ -55,19 +55,40 @@ final class ForcedDownloadHelpTest extends TestCase
 		$this->assertSame([$parse, $download], [$scope['pfb_force_parse'], $scope['pfb_force_download']]);
 	}
 
-	/** Issue #6359: the button posts its label. Only a press of View starts the log view and offers End View. */
+	/**
+	 * Issue #6393: pfSense posts the translated label of a button as its value, and prints that value as the text of the button. So the
+	 * button keeps its label and has a name per state: a press of View starts the log view and offers End View, in every language.
+	 */
 	#[DataProvider('logViewPosts')]
 	public function testOnlyAPressOfViewStartsTheLogView(array $post, bool $started): void
 	{
-		$source = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_update.php', '$pfb_view_start = ', "\n");
-		$this->assertSame($started, pfb_test_page_eval($source, ['pconfig' => $post])['pfb_view_start']);
-		$this->assertStringContainsString("\t\$pfb_view_start ? pfb_text('update.view.end') : pfb_text('update.view.start'),", self::page('pfblockerng_update.php'));
+		$source = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_update.php', '$pfb_view_start = ', '$group->add(');
+		$button = pfb_test_page_eval($source, ['pconfig' => $post])['btn_logview'];
+
+		$this->assertSame($started ? 'log_view_end' : 'log_view', $button->name);
+		$this->assertSame($started ? 'End View' : 'View', $button->title);
+		$this->assertArrayNotHasKey('value', $button->attributes, 'pfSense prints the value of a button as its text');
 	}
 
 	/** @return array<string, array{array<string, string>, bool}> */
 	public static function logViewPosts(): array
 	{
-		return ['no button' => [[], FALSE], 'View' => [['log_view' => 'View'], TRUE], 'End View' => [['log_view' => 'End View'], FALSE]];
+		return ['no button' => [[], FALSE], 'View' => [['log_view' => 'View'], TRUE], 'View in German' => [['log_view' => 'Ansicht'], TRUE],
+			'End View' => [['log_view_end' => 'End View'], FALSE], 'End View in German' => [['log_view_end' => 'Ansicht beenden'], FALSE]];
+	}
+
+	/** Neither press of the button makes the page follow a running update by itself: the press decides. */
+	#[DataProvider('logViewPosts')]
+	public function testAPressOfTheViewButtonIsNotAPlainVisitOfARunningUpdate(array $post, bool $started): void
+	{
+		$source = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_update.php', '$pfb_auto_tail = ', '$status .=');
+		$_POST = $post;
+		try {
+			$scope = pfb_test_page_eval($source, ['pfb_task_running' => TRUE, 'pconfig' => $post]);
+		} finally {
+			$_POST = [];
+		}
+		$this->assertSame($post === [], $scope['pfb_auto_tail']);
 	}
 
 	/** @return array<string, array{array<string, string>, array<string, string>, list<mixed>}> */

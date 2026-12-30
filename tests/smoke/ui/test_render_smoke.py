@@ -304,7 +304,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         ("Adblock rule per line", "regular expression per line", "top-level domain per line"),
     ),
     # threats.php REQUIRES a host/domain/port param -- with none it print_info_box()es and exit()s
-    # before rendering $pgtitle. A syntactically-valid param renders the lookup page chrome; the
+    # without the name of a lookup in $pgtitle. A syntactically-valid param renders the lookup page chrome; the
     # threat links it draws are <a href> only (no server-side network call), so it stays hermetic.
     # All THREE positive views ($title is 'Source IP'/'Domain'/'Port' -> the "Threat <title> Lookup"
     # breadcrumb + "Threat <title>:" panel) are probed (CLAUDE.md branch coverage); the reject /
@@ -1194,6 +1194,21 @@ def test_hooks_page_documents_lifecycle_env_vars(webui: WebUI, php_error_log_gua
     assert result.ok, f"Hooks page render oracle failed: {result.detail}"
     assert "PFB_POST_INSTALL" in body, "hooks page help does not document PFB_POST_INSTALL"
     assert "PFB_PRE_UNINSTALL" in body, "hooks page help does not document PFB_PRE_UNINSTALL"
+
+
+def test_update_view_button_keeps_its_label_whatever_label_is_posted(webui: WebUI) -> None:
+    """Issue #6393: pfSense posts the label of a button, in its own language, and prints the value as the text.
+
+    Given: the Update page, whose button offers View
+    When:  the button is pressed with a label of another language, then the button it offers next
+    Then:  the page offers End View, then View again, each with its own label
+    """
+    view = re.compile(r'<button[^>]*\bname="(log_view(?:_end)?)"[^>]*>(?:<i[^>]*>\s*</i>)?\s*([^<]*)</button>')
+    assert view.findall(webui.get(_UPDATE_PAGE).text) == [("log_view", "View")]
+    started = webui.post(_UPDATE_PAGE, {}, submit=("log_view", "Ansicht"))
+    assert view.findall(started.text) == [("log_view_end", "End View")], "a press of View did not start the log view"
+    ended = webui.post(_UPDATE_PAGE, {}, submit=("log_view_end", "Ansicht beenden"))
+    assert view.findall(ended.text) == [("log_view", "View")], "a press of End View did not end the log view"
 
 
 def test_update_log_textareas_are_readonly(webui: WebUI) -> None:
@@ -4031,7 +4046,7 @@ def test_general_wizard_disable_get_is_state_free(
 
 
 # threats.php's NEGATIVE branches: each malformed/absent param print_info_box()es
-# a specific message and exit()s BEFORE the "$pgtitle" lookup-page chrome. These
+# a specific message and exit()s BEFORE the lookup-page chrome, with no lookup named in "$pgtitle". These
 # pair with the positive threats_{domain,host,port} entries above (CLAUDE.md
 # branch coverage: prove the validators REJECT, not only that valid input renders).
 THREATS_PAGE = "/pfblockerng/pfblockerng_threats.php"
@@ -4043,7 +4058,7 @@ THREATS_REJECTS: tuple[tuple[str, str, str], ...] = (
     ("no_request", "", "No Requests found, cannot proceed!"),
 )
 # The lookup-page chrome titles ("Threat <title> Lookup") that MUST be absent on a
-# reject (the handler exit()s before rendering $pgtitle).
+# reject (the handler names no lookup in $pgtitle and exit()s below the head).
 _THREATS_LOOKUP_TITLES = ("Threat Domain Lookup", "Threat Source IP Lookup", "Threat Port Lookup")
 
 
@@ -4051,8 +4066,8 @@ _THREATS_LOOKUP_TITLES = ("Threat Domain Lookup", "Threat Source IP Lookup", "Th
 def test_threats_rejects_malformed_lookup(name: str, query: str, message: str, webui: WebUI) -> None:
     """A malformed/absent threats lookup renders its info-box, NOT the lookup page.
 
-    HTTP 200 (head.inc is included before the dispatch, so the page still renders
-    its header) with the exact info-box message present and the "Threat ... Lookup"
+    HTTP 200 (the page still renders its header, above the message) with the exact
+    info-box message present and the "Threat ... Lookup"
     chrome absent -- proving the validator rejected and exit()ed rather than
     rendering the lookup view. The before-state (a valid param DOES render that
     chrome) is the positive threats_{domain,host,port} entries in PAGE_TABLE.
@@ -4064,6 +4079,24 @@ def test_threats_rejects_malformed_lookup(name: str, query: str, message: str, w
     assert message in body, f"{name}: expected info-box {message!r} not present in {path} body"
     present = [title for title in _THREATS_LOOKUP_TITLES if title in body]
     assert not present, f"{name}: reject path unexpectedly rendered lookup chrome {present}"
+
+
+@pytest.mark.parametrize(
+    ("query", "title"),
+    (("host=203.0.113.5", "Threat Source IP Lookup"), ("port=8443", "Threat Port Lookup")),
+    ids=["host", "port"],
+)
+def test_threats_lookup_has_its_title_and_breadcrumb(query: str, title: str, webui: WebUI) -> None:
+    """Issue #6388: pfSense prints the browser title and the breadcrumb of a lookup, each with the lookup's name."""
+    resp = webui.get(f"{THREATS_PAGE}?{query}")
+    assert resp.status_code == 200, f"GET {THREATS_PAGE}?{query} -> HTTP {resp.status_code} (expected 200)"
+    browser_title = re.search(r"<title>(.*?)</title>", resp.text, re.DOTALL)
+    assert browser_title is not None and title in browser_title.group(1), f"the browser title is {browser_title}"
+    breadcrumb = re.search(r'<ol class="breadcrumb">(.*?)</ol>', resp.text, re.DOTALL)
+    assert breadcrumb is not None and title in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
+    assert ">Reports<" in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
+    assert f"&emsp;{query.split('=')[1]}</h4>" in resp.text, "the heading does not show what was looked up"
+    assert "/pfblockerng/pfblockerng_alerts.php" in breadcrumb.group(1), "the breadcrumb does not lead back to Reports"
 
 
 def test_threats_domain_dead_alexa_siteinfo_link_removed(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:

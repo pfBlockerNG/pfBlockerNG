@@ -146,7 +146,7 @@ if ($pfb_task_running) {
 
 // Auto-tail an IN-PROGRESS update on a plain page load (no Run Now / wizard dispatch, no View
 // button click) — stream it live like the View button instead of showing a stale last-run tail.
-$pfb_auto_tail = pfb_update_autotail($pfb_task_running, isset($pconfig['run']), isset($_POST['log_view']));
+$pfb_auto_tail = pfb_update_autotail($pfb_task_running, isset($pconfig['run']), isset($_POST['log_view']) || isset($_POST['log_view_end']));
 $status .= '<br />&emsp;<small><span style="color: red;">' . pfb_text_html('update.status.refresh') . '</span></small>';
 
 // Whether the client should poll the Update view (?ajax=update) once the page has rendered. TRUE
@@ -284,11 +284,11 @@ $btn_run = new Form_Button(
 // space them with a margin on Run instead.
 $btn_run->removeClass('btn-primary')->addClass('btn-primary btn-xs')->setAttribute('style', 'margin-right: 0.5em;');
 
-// The button toggles the log view: it posts its label, so 'View' was pressed when that label comes back
-$pfb_view_start = ($pconfig['log_view'] ?? '') === pfb_text('update.view.start');
+// The button toggles the log view. pfSense posts the translated label of a button and prints it as the text, so the name tells the two apart
+$pfb_view_start = isset($pconfig['log_view']);
 
 $btn_logview = new Form_Button(
-	'log_view',
+	$pfb_view_start ? 'log_view_end' : 'log_view',
 	$pfb_view_start ? pfb_text('update.view.end') : pfb_text('update.view.start'),
 	NULL,
 	'fa-regular fa-circle-play'

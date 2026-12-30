@@ -3244,7 +3244,6 @@
 	"threats.link.yandex_safe_browsing": "Yandex Safe Browsing",
 	"threats.link.yoyo_domain_lookup": "Yoyo Domain Lookup",
 	"threats.note": "**Note:** These links open third-party lookup services, and most send the selected IP, domain or port to that service.",
-	"threats.title.alerts": "Alerts",
 	"threats.title.domain": "Threat Domain Lookup",
 	"threats.title.ip": "Threat Source IP Lookup",
 	"threats.title.port": "Threat Port Lookup",

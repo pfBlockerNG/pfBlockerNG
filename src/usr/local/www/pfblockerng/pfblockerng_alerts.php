@@ -638,14 +638,15 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 
 					// Apply POST setting
-					$_POST['filterlogentries_submit'] = pfb_text('reports.filter.apply');
+					$_POST['filterlogentries_submit'] = '1';
 				}
 			}
 		}
 	}
 
 	// Filter Alerts based on user defined 'filter settings'
-	if (isset($_POST['filterlogentries_submit']) && $_POST['filterlogentries_submit'] == pfb_text('reports.filter.apply') && !empty($filter_type)) {
+	// pfSense posts the translated label of the button, so its presence says that it was pressed
+	if (isset($_POST['filterlogentries_submit']) && !empty($filter_type)) {
 
 		$pfb['filterlogentries'] = TRUE;
 
