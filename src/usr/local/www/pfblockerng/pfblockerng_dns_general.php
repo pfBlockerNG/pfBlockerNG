@@ -255,7 +255,7 @@ if ($input_errors) {
 	print_input_errors($input_errors);
 }
 pfb_display_dns_tabs('general');
-if (($_GET['checkservers'] ?? '') === '1') {
+if (!$input_errors && ($_GET['checkservers'] ?? '') === '1') {
 	print_info_box(pfb_text_html('dns.saved') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . pfb_text_html('dns.saved.link')
 	    . '</a>.', 'success', FALSE);
 }

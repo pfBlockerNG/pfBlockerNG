@@ -2424,6 +2424,10 @@ if (!class_exists('Form_Section', FALSE)) {
 
 	class Form_Group extends Form_Section
 	{
+		public function setHelp(string $help): static
+		{
+			return $this;
+		}
 	}
 
 	class Form extends Form_Section

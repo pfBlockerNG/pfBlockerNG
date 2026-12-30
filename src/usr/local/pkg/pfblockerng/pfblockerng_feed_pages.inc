@@ -1342,6 +1342,7 @@ function pfb_category_settings_save(array $post): array {
 	foreach ($providers as $id => $provider) {
 		$item = array_map(static fn(string $v): string => (string) pfb_filter($v, PFB_FILTER_HTML, 'Blacklist category'),
 			['title' => $provider['title'], 'xml' => $id, 'feed' => $provider['feed'], 'size' => $provider['size']]);
+		$item['feed'] = htmlspecialchars_decode($item['feed']);	// Core requests it as it is
 		if ($provider['login']) {
 			$password = pfb_sync_filter_password($text("blacklist_{$id}_password"));
 			if ($password !== pfb_sync_filter_password($text("blacklist_{$id}_password_confirm"))) {

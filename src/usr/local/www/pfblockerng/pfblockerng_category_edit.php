@@ -93,7 +93,7 @@ if ($gtype === 'dnsbl') {
 }
 pfb_print_pending_changes_box();
 
-if (isset($_GET['saved'])) {
+if (!$input_errors && isset($_GET['saved'])) {
 	print_info_box(pfb_text_html('group.saved'), 'success');
 }
 
