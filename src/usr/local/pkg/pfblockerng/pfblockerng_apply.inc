@@ -1144,8 +1144,9 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 function pfb_apply_findings_refresh(): void {
 	global $pfb;
 
-	if (pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL) {
-		pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir']);
+	$accepted = pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'];
+	if ($accepted !== NULL) {
+		pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir'], array(), $accepted);
 	}
 }
 

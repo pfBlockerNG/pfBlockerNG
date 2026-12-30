@@ -280,6 +280,23 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->assertFalse($sent, 'sync is off, so nothing is sent');
 	}
 
+	/** The save that stores another setting and keeps sync on: its record goes while the Update reads the settings again. */
+	public function testAnUpdateReadsTheRecordOfTheReceivedPolicyBeforeItReadsTheSettingsAgain(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$this->acceptPolicyReceive();
+		$GLOBALS['pfb_test_config_read_hook'] = fn () => pfb_sync_receive_accepted_clear($this->dir);
+		unset($GLOBALS['pfb_test_xmlrpc_connection']);
+
+		try {
+			pfb_sync_on_update();
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertFalse(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'the record stood when the Update read it, so the received policy is not sent back');
+	}
+
 	public function testAnUpdateStillSendsAnEditOfThisNodeAndStillSendsNoReceivedPolicyBack(): void
 	{
 		$this->seedNode(PFB_SYNC_POLICY, 'manual');

@@ -20752,9 +20752,9 @@ function pfb_sync_json_read(string $path): ?array {
 /*
  * Findings state, {$dbdir}/pfb_sync_findings.json (root-only, finding strings only). Kept apart from the
  * receive state, whose writer rebuilds that file from its own keys. A missing or corrupt file reads as no
- * findings; non-string entries are dropped.
+ * findings; non-string entries are dropped. 'digest' names the accepted policy the findings were computed for (issue #6450).
  *
- * @return array{time: ?int, findings: list<string>}
+ * @return array{time: ?int, findings: list<string>, digest?: string}
  */
 function pfb_sync_findings_read(string $dbdir): array {
 	$state = array('time' => NULL, 'findings' => array());
@@ -20764,6 +20764,9 @@ function pfb_sync_findings_read(string $dbdir): array {
 		if (is_array($data['findings'] ?? NULL)) {
 			$state['findings'] = array_values(array_filter($data['findings'], 'is_string'));
 		}
+		if (is_string($data['digest'] ?? NULL)) {
+			$state['digest'] = $data['digest'];
+		}
 	}
 	return $state;
 }
@@ -20771,23 +20774,25 @@ function pfb_sync_findings_read(string $dbdir): array {
 /*
  * Stores the findings and raises ONE notice and log line when the list changed; an unchanged list touches
  * nothing and a cleared list is stored without a notice. FALSE = not published (one value-free log line).
- * $io is the publisher's test-only seam.
+ * The same list for another policy ($digest) is stored for it without a notice. $io is the publisher's test-only seam.
  *
  * @param list<string> $findings
  */
-function pfb_sync_findings_record(array $findings, string $dbdir, array $io = array()): bool {
+function pfb_sync_findings_record(array $findings, string $dbdir, array $io = array(), ?string $digest = NULL): bool {
 	$findings  = array_values($findings);
-	$untouched = FALSE;
+	$untouched = $changed = FALSE;
 	$published = pfb_schedule_atomic_json_publish(
 		"{$dbdir}/pfb_sync_findings.json",
-		static function () use ($findings, $dbdir, &$untouched): ?array {
-			$untouched = pfb_sync_findings_read($dbdir)['findings'] === $findings;
-			return $untouched ? NULL : array('time' => time(), 'findings' => $findings);
+		static function () use ($findings, $dbdir, $digest, &$untouched, &$changed): ?array {
+			$stored    = pfb_sync_findings_read($dbdir);
+			$changed   = $stored['findings'] !== $findings;
+			$untouched = !$changed && ($stored['digest'] ?? NULL) === $digest;
+			return $untouched ? NULL : array('time' => time(), 'findings' => $findings) + ($digest === NULL ? array() : array('digest' => $digest));
 		},
 		'is_array',
 		$io
 	);
-	if ($published && $findings !== array()) {
+	if ($published && $changed && $findings !== array()) {
 		$text = 'Policy that cannot take effect on this node: ' . implode('; ', $findings);
 		file_notice('pfBlockerNG Sync', $text, 'pfBlockerNG', '/pfblockerng/pfblockerng_sync.php', 2);
 		logger(LOG_WARNING, $text, LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -20891,7 +20896,9 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	}
 
 	// Only an accepting receiver reports findings; a write that raced a Sync save is not shown.
-	$found = ($receive['accepted_digest'] ?? NULL) !== NULL ? $strs($findings['findings'] ?? NULL) : array();
+	// issue #6450: findings that name a policy are shown for that policy alone
+	$found = ($receive['accepted_digest'] ?? NULL) !== NULL && ($findings['digest'] ?? $receive['accepted_digest']) === $receive['accepted_digest']
+	    ? $strs($findings['findings'] ?? NULL) : array();
 
 	$objects = array();
 	foreach (is_array($copied['findings'] ?? NULL) ? $copied['findings'] : array() as $kind => $labels) {
@@ -21015,13 +21022,9 @@ function pfb_sync_receive_state_update(string $dbdir, callable $mutate, array $i
  * $legacy_digests (none given, none kept). An accepted receive
  * that could not be recorded fails closed, so only the unpublished-state line is logged for it.
  * $detail (digests, ignored paths) joins the last record; it is never logged and never overrides time/outcome/reason.
- * An accepted receive of another policy drops the stored findings, which belong to the earlier one (issue #6450).
  */
 function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, string $reason, string $dbdir, array $io = [], array $detail = [], ?array $legacy_digests = NULL): bool {
-	$published = pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $accepted_digest, $reason, $detail, $legacy_digests, $dbdir): array {
-		if ($outcome !== 'refused' && $accepted_digest !== $state['accepted_digest'] && is_file("{$dbdir}/pfb_sync_findings.json")) {
-			unlink("{$dbdir}/pfb_sync_findings.json");
-		}
+	$published = pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $accepted_digest, $reason, $detail, $legacy_digests): array {
 		$last = array('time' => time(), 'outcome' => $outcome);
 		if ($reason !== '') {
 			$last['reason'] = $reason;
@@ -21063,7 +21066,7 @@ function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, b
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
 		$opened    = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
 		$opened_at = $state['apply']['opened_at'] ?? NULL;
-		$later     = $moved_by !== NULL && ($opened_at === NULL ? $opened > floor($moved_by) : $opened_at > $moved_by);
+		$later     = $moved_by !== NULL && ($opened_at ?? $opened) > $moved_by;
 		if (!$open && ($later || !in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE))) {
 			return NULL;
 		}

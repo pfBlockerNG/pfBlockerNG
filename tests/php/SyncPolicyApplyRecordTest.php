@@ -331,27 +331,53 @@ final class SyncPolicyApplyRecordTest extends TestCase
 
 		$apply = $this->apply() ?? [];
 		$this->assertIsInt($apply['opened'] ?? NULL, 'the panel shows this one');
-		$this->assertEqualsWithDelta($before, $apply['opened_at'] ?? 0.0, 5.0);
 		$this->assertGreaterThanOrEqual($before, $apply['opened_at'] ?? 0.0);
+		$this->assertLessThanOrEqual(microtime(TRUE), $apply['opened_at'] ?? 0.0);
 
 		pfb_sync_apply_record('failed', self::REASON_FAILED, $this->dir);
 		$this->assertSame($apply['opened_at'], $this->apply()['opened_at'] ?? NULL, 'a move keeps the moment');
 	}
 
-	/** Issue #6450: findings belong to the accepted policy they were computed for. */
-	public function testAnAcceptedReceiveOfAnotherPolicyDropsTheFindingsOfTheEarlierOne(): void
+	/**
+	 * Issue #6450: findings belong to the accepted policy they were computed for. An Update that read the digest of an earlier
+	 * policy can write its findings after another policy was accepted.
+	 */
+	public function testThePanelShowsNoFindingsOfAnotherPolicyThanTheAcceptedOne(): void
 	{
-		$digest = 'cd' . str_repeat('0', 62);
-		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir);	// written by an Update after a Sync save cleared the digest
-		$this->assertFileExists($this->dir . '/pfb_sync_findings.json', 'before-state check: the late write landed');
+		$accepted = 'ab' . str_repeat('0', 62);
+		$this->seedRecord('waiting');
+		$panel = fn (): string => pfb_sync_receiver_panel(pfb_sync_receive_state_read($this->dir), NULL, pfb_sync_findings_read($this->dir), []);
 
-		pfb_sync_receive_record('changed', $digest, '', $this->dir);
-		$this->assertSame([], pfb_sync_findings_read($this->dir)['findings']);
+		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir, [], 'cd' . str_repeat('0', 62));
+		$this->assertStringNotContainsString('TOP1M', $panel(), 'the findings of an earlier policy');
 
-		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir);
-		pfb_sync_receive_record('unchanged', $digest, '', $this->dir);
-		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $this->dir);
-		$this->assertSame(['TOP1M: provider token missing'], pfb_sync_findings_read($this->dir)['findings'], 'the same policy again, or a refusal, keeps its findings');
+		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir, [], $accepted);
+		$this->assertStringContainsString('TOP1M', $panel(), 'the findings of the accepted policy');
+
+		file_put_contents($this->dir . '/pfb_sync_findings.json', json_encode(['time' => time(), 'findings' => ['TOP1M: provider token missing']]));
+		$this->assertStringContainsString('TOP1M', $panel(), 'findings stored by a version that named no policy');
+	}
+
+	public function testTheSameFindingsOfANewPolicyAreStoredForItWithoutASecondNotice(): void
+	{
+		$GLOBALS['pfb_test_file_notices'] = [];
+		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir, [], 'ab' . str_repeat('0', 62));
+		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'before-state check: the first list raises its notice');
+
+		pfb_sync_findings_record(['TOP1M: provider token missing'], $this->dir, [], 'cd' . str_repeat('0', 62));
+
+		$this->assertSame('cd' . str_repeat('0', 62), pfb_sync_findings_read($this->dir)['digest'] ?? NULL);
+		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'the list did not change');
+		unset($GLOBALS['pfb_test_file_notices']);
+	}
+
+	public function testACompletedUpdateStoresItsFindingsForThePolicyItRead(): void
+	{
+		$this->seedRecord('waiting');
+
+		pfb_apply_findings_refresh();
+
+		$this->assertSame('ab' . str_repeat('0', 62), pfb_sync_findings_read($this->dir)['digest'] ?? NULL);
 	}
 
 	public function testLaterMovesKeepTheOpenTimeAndReopeningResetsIt(): void
