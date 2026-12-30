@@ -395,7 +395,7 @@ function pfBlockerNG_get_failed() {
 			}
 
 			if ($counter == 1 && $dismissable) {
-				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<button type=\"button\" class=\"fa-regular fa-trash-can\" style=\"background: none; border: 0; padding: 0;\" id=\"pfblockerngackicon\"
+				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<button type=\"button\" class=\"fa-regular fa-trash-can no-confirm\" style=\"background: none; border: 0; padding: 0;\" id=\"pfblockerngackicon\"
 						title=\"" . pfb_text_html('widget.failed.clear') . "\" aria-label=\"" . pfb_text_html('widget.failed.clear') . "\"></button></li>\n";
 			} else {
 				$response .= "{$tab6}<li>{$final}</li>\n";
@@ -899,7 +899,7 @@ if (isset($_GET['pfb_widget_not_cleared'])) {
 					<th id="pfB_col1" ><?=pfb_text_html('widget.column.alias')?></th>
 					<th id="pfB_col2" title="<?=pfb_text_html('widget.column.count.title')?>"><?=pfb_text_html('widget.column.count')?></th>
 					<th id="pfB_col3" title="<?=pfb_text_html('widget.column.packets.title')?>"><?=pfb_text_html('widget.column.packets')?>
-						<button type="button" class="fa-regular fa-trash-can" style="background: none; border: 0; padding: 0;" id="pfblockerngclearicon" title="<?=pfb_text_html('widget.packets.clear')?>" aria-label="<?=pfb_text_html('widget.packets.clear')?>"></button>
+						<button type="button" class="fa-regular fa-trash-can no-confirm" style="background: none; border: 0; padding: 0;" id="pfblockerngclearicon" title="<?=pfb_text_html('widget.packets.clear')?>" aria-label="<?=pfb_text_html('widget.packets.clear')?>"></button>
 					</th>
 					<th id="pfB_col4" title="<?=pfb_text_html('widget.column.updated.title')?>"><?=pfb_text_html('widget.column.updated')?></th>
 					<th><?=$pfb['down']?>&nbsp;<?=$pfb['up']?></th>
@@ -1010,6 +1010,7 @@ if (isset($_GET['pfb_widget_not_cleared'])) {
 </form>
 
 <script>
+var pfBlockerNG_ackText = <?=pfb_js_string(pfb_text('widget.failed.clear.confirm'))?>;
 var pfBlockerNG_clearTexts = <?=json_encode(array(
 	'title'		=> pfb_text('widget.clear_dialog.title'),
 	'help'		=> '<div><p>' . pfb_text_html('widget.clear_dialog.help') . '</p><p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> '

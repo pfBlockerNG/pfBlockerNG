@@ -81,12 +81,14 @@ def test_widget_settings_browser_has_no_obsolete_control(browser_page: Page, web
 
 
 @pytest.mark.ui_browser
-def test_widget_clear_icon_gets_the_question_of_pfsense_by_mouse_and_keyboard(browser_page: Page, webui: WebUI) -> None:
-    """Issue #6434: pfSense asks before a click on a trash can and names its title; the button gets that by both ways.
+def test_widget_clear_icon_is_reached_by_mouse_and_keyboard_without_the_question_of_pfsense(
+    browser_page: Page, webui: WebUI
+) -> None:
+    """Issue #6434: pfSense asks before a click on a trash can, but a declined question does not stop the widget.
 
     Given: the widget with the stylesheets and scripts of a pfSense page, which the dashboard loads around it
-    When:  the icon that clears the packet counters is clicked, then pressed with Enter, and each question declined
-    Then:  both questions name "clear packets"
+    When:  the icon that clears the packet counters is clicked, then pressed with Enter
+    Then:  the icon is visible and pfSense asks nothing, because the widget asks in its own dialog
     """
     dashboard = webui.get("/index.php").text
     styles = re.findall(r'<link[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"', dashboard)
@@ -109,7 +111,7 @@ def test_widget_clear_icon_gets_the_question_of_pfsense_by_mouse_and_keyboard(br
     icon = browser_page.locator("#pfblockerngclearicon")
     icon.click()
     icon.press("Enter")
-    assert asked == ["Are you sure you wish to clear packets?"] * 2, f"the questions were {asked}"
+    assert asked == [], f"pfSense asked {asked}"
 
 
 @pytest.mark.ui_e2e

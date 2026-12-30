@@ -3348,6 +3348,7 @@
 	"widget.exempt.link": "Link to Exempt",
 	"widget.exempt.title": "Number of entries in the Custom Sources of the Exempt groups",
 	"widget.failed.clear": "Clear Failed Downloads",
+	"widget.failed.clear.confirm": "Clear the failed downloads?",
 	"widget.icon.no_rules": "No Rules are Defined using this Alias",
 	"widget.icon.no_tables": "No pfB_ tables were found in the firewall.",
 	"widget.icon.rules": "Rules are Defined using this Alias (# of fw rules defined)",

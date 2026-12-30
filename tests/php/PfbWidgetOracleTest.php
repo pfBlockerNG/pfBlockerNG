@@ -704,8 +704,8 @@ final class PfbWidgetOracleTest extends TestCase
 
 		$this->assertLessThan(strpos($html, 'closable failure msg'), strpos($html, 'ip apply failure msg'), 'the apply row must be listed first');
 		$this->assertSame(1, substr_count($html, 'pfblockerngackicon'), "one closable entry is listed, so the icon shows once:\n{$html}");
-		$this->assertMatchesRegularExpression('/<button type="button" class="fa-regular fa-trash-can[^"]*"[^>]*\bid="pfblockerngackicon"\s+title="Clear Failed Downloads" aria-label="Clear Failed Downloads"><\/button>/', $html,
-			'a button, which the keyboard reaches, with the title that the question of pfSense names (issue #6434)');
+		$this->assertMatchesRegularExpression('/<button type="button" class="fa-regular fa-trash-can no-confirm"[^>]*\bid="pfblockerngackicon"\s+title="Clear Failed Downloads" aria-label="Clear Failed Downloads"><\/button>/', $html,
+			'a button, which the keyboard reaches; the widget asks before it clears, so pfSense does not (issue #6434)');
 	}
 
 	// -----------------------------------------------------------------------

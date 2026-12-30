@@ -295,8 +295,9 @@ PHP;
 			$this->assertContains($id, $labels[1]);
 			$this->assertMatchesRegularExpression('/<(?:input|select)\b[^>]*\bname="' . $id . '"[^>]*\bid="' . $id . '"/', $page);
 		}
-		// pfSense asks before a click on an element with the trash can, and names the title of that element in its question
-		$this->assertMatchesRegularExpression('/<button type="button" class="fa-regular fa-trash-can[^"]*"[^>]*\bid="pfblockerngclearicon"[^>]*\btitle="Clear Packets"[^>]*\baria-label="Clear Packets"/', $page);
+		// pfSense asks before a click on a trash can, and a declined question does not stop the widget: the widget asks by itself
+		$this->assertStringContainsString('var pfBlockerNG_ackText = "Clear the failed downloads?";', $page);
+		$this->assertMatchesRegularExpression('/<button type="button" class="fa-regular fa-trash-can no-confirm"[^>]*\bid="pfblockerngclearicon"[^>]*\btitle="Clear Packets"[^>]*\baria-label="Clear Packets"/', $page);
 		$this->assertStringNotContainsString('<i class="fa-regular fa-trash-can"', $page);
 		$this->assertMatchesRegularExpression('/<label id="pfb_sortdir_label"[^>]*>Select sort direction</', $page);
 		$this->assertStringContainsString('role="radiogroup" aria-labelledby="pfb_sortdir_label"', $page);
