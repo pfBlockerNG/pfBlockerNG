@@ -187,7 +187,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_feeds.php?type=dnsbl",
         ("Predefined Feeds", "Names of Predefined Groups"),
     ),
-    # the messages that the feed editor's redirects ask for (issue #6354)
+    # the messages after a save, a delete and a feed that is gone (issue #6354)
     Page("feeds_saved", "/pfblockerng/pfblockerng_feeds.php?type=ipv4&saved=1", ("The feed was saved.",)),
     Page("feeds_deleted", "/pfblockerng/pfblockerng_feeds.php?type=ipv6&deleted=1", ("The feed was deleted.",)),
     Page("feeds_gone", "/pfblockerng/pfblockerng_feeds.php?type=dnsbl&gone=1", ("This feed does not exist any more.",)),
@@ -491,15 +491,19 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
     _assert_texts_are_shown(path, resp.text)
 
 
-# A save that each page refuses, with one text of the refusal: a plain GET never shows the errors (#2767).
+# Saves that their page refuses, with one text of the refusal: a plain GET never shows the errors (#2767).
 _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", {"name": ""}, "Name must not be empty."),
     ("/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed", {"name": ""}, "Name must not be empty."),
 )
 
 
+# Dual-marked ui_e2e: a page that fails this test by accepting the save has stored it.
+@pytest.mark.ui_e2e
 @pytest.mark.parametrize(("path", "fields", "error"), _REFUSED_SAVES, ids=[p for p, _, _ in _REFUSED_SAVES])
-def test_a_refused_save_shows_its_errors(webui: WebUI, path: str, fields: dict[str, str], error: str) -> None:
+def test_a_refused_save_shows_its_errors(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard, path: str, fields: dict[str, str], error: str
+) -> None:
     """A refused save shows the page again with the reason, and no text key, placeholder or markup."""
     resp = webui.post(path, fields)
     result = evaluate_render(path, resp.status_code, resp.text, (error,))
