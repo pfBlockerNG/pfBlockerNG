@@ -359,8 +359,25 @@ class LogWindow:
         tag = f"PFBHAVERSIONS-{edge}-{self.token}"
         result = self.vm.ssh("/usr/bin/logger", tag)
         assert result.returncode == 0, f"logger failed: rc={result.returncode} {result.stderr!r}"
-        h.wait_until(lambda: tag in self._log(), timeout=60.0, interval=0.5)
+        try:
+            h.wait_until(lambda: tag in self._log(), timeout=60.0, interval=0.5)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{exc}: {tag} is not in the node's log\n{self._evidence()}") from exc
         return tag
+
+    def _evidence(self) -> str:
+        """What tells apart a syslogd that stopped, one that read its configuration again and a log that cannot be read
+        (issue #6399)."""
+        try:
+            ran = self.vm.ssh(
+                "date; echo '--- syslogd:'; ps -axwwo pid,ppid,lstart,command | grep '[s]yslogd'; "
+                "ls -lT /var/run/syslog.pid; ls -lT /etc/syslog.conf /var/etc/syslog.d; "
+                f"echo '--- the logs:'; ls -lT {SYSLOG}*; "
+                f"echo '--- the end of the log:'; grep -v sshd {SYSLOG} | tail -n 60"
+            )
+            return f"{ran.stdout}\n{ran.stderr}"
+        except (subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+            return f"no evidence: {exc}"
 
     def __enter__(self) -> Self:
         self._mark("BEGIN")

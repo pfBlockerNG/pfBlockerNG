@@ -10,7 +10,9 @@ pinned with a case that fails when it is dropped.
 from __future__ import annotations
 
 import importlib
-from types import ModuleType
+import subprocess
+from collections.abc import Callable
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -238,3 +240,51 @@ def test_group_names_reads_either_form(hv: ModuleType) -> None:
         hv.group_names({"pfblockernglistsv4": groups}) == hv.group_names({"pfblockernggroupsv4": groups}) == ["a", "b"]
     )
     assert hv.group_names({"pfblockernggroupsv4": ""}) == []
+
+
+# --------------------------------------------------------------------------- #
+# LogWindow: a marker that never comes fails with what the node holds (issue #6399)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_log_window_whose_marker_never_comes_shows_the_node_s_syslogd_and_log(
+    hv: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given a node whose log never holds the marker that ``logger`` wrote When the window opens Then it fails with the
+    node's answer about its ``syslogd`` and its log, for that marker, and keeps the reason."""
+
+    def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
+        asked = "" if command.startswith(("cat", "/usr/bin/logger")) else command
+        return SimpleNamespace(returncode=0, stdout=f"<asked: {asked}>" if asked else "no marker", stderr="")
+
+    def expire(predicate: Callable[[], bool], **_kw: object) -> None:
+        assert not predicate()
+        raise RuntimeError("salvage cap")
+
+    monkeypatch.setattr(hv.h, "wait_until", expire)
+    window = hv.LogWindow(SimpleNamespace(ssh=ssh))
+    with pytest.raises(RuntimeError, match="(?s)salvage cap.*<asked: .*syslogd.*system.log.*>") as failure, window:
+        pass
+    assert f"PFBHAVERSIONS-BEGIN-{window.token}" in str(failure.value)
+
+
+def test_a_log_window_keeps_the_reason_when_the_node_does_not_answer(
+    hv: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given a node that stops answering after the marker did not come When the window fails Then the message still says
+    that the marker is missing, and that there is no evidence."""
+
+    def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
+        if command == "/usr/bin/logger":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise subprocess.TimeoutExpired("ssh", 60)
+
+    def expire(_predicate: object, **_kw: object) -> None:
+        raise RuntimeError("salvage cap")
+
+    monkeypatch.setattr(hv.h, "wait_until", expire)
+    with (
+        pytest.raises(RuntimeError, match="(?s)salvage cap.*PFBHAVERSIONS-BEGIN.*no evidence.*timed out"),
+        hv.LogWindow(SimpleNamespace(ssh=ssh)),
+    ):
+        pass
