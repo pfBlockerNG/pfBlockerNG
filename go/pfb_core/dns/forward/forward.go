@@ -263,7 +263,7 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	if reply, refused := refuse(wire); refused {
 		return reply
 	}
-	wire = withoutOptions(wire)
+	wire = hopEDNS(wire)
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
 		key.clears = r.cache.clears.Load()
@@ -324,14 +324,17 @@ func optionsWhole(q *dnswire.Message) bool {
 	return true
 }
 
-// withoutOptions is wire without its EDNS options: they are between the client and pfB-DNS (RFC 6891 6.1.1). A server would learn the
-// client's subnet (RFC 7871) from them, and send its cookie (RFC 7873) back in a reply that the cache gives to every client.
-func withoutOptions(wire []byte) []byte {
+// hopEDNS is wire as a server may see it: with pfB-DNS's own UDP size and without the client's EDNS options, because both are between
+// the client and pfB-DNS (RFC 6891 1 and 6.1.1). By the client's size a server would send replies that arrive in fragments, or cut
+// (#6544). From its options a server would learn its subnet (RFC 7871), and send its cookie (RFC 7873) back in a reply that the cache
+// gives to every client.
+func hopEDNS(wire []byte) []byte {
 	if binary.BigEndian.Uint16(wire[10:12]) == 0 {
 		return wire
 	}
 	opt := skipName(wire, questionEnd(wire))
-	return append(wire[:opt+8:opt+8], 0, 0) // refuse() lets no record but the OPT through
+	out := binary.BigEndian.AppendUint16(wire[:opt+2:opt+2], dnswire.EDNS_UDP_SIZE)
+	return append(append(out, wire[opt+4:opt+8]...), 0, 0) // refuse() lets no record but the OPT through
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
