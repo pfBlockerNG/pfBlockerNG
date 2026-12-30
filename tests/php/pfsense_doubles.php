@@ -551,7 +551,8 @@ if (!function_exists('read_package_config')) {
 }
 
 if (!function_exists('install_package_xml')) {
-	// pfSense pkg-utils.inc: it records the installed version in config.xml before it runs the package's commands (not modelled).
+	// pfSense pkg-utils.inc: it records the installed version in config.xml before it runs the package's commands. Of those commands only
+	// the mark at their end is modelled, and pfb_test_install_package_xml_hook stands in for what comes before it.
 	function install_package_xml($package_name) {
 		$GLOBALS['pfb_test_install_package_xml_calls'][] = $package_name;
 		foreach (config_get_path('installedpackages/package', []) as $idx => $package) {
@@ -562,6 +563,10 @@ if (!function_exists('install_package_xml')) {
 		if (isset($GLOBALS['pfb_test_install_package_xml_throws'])) {
 			throw $GLOBALS['pfb_test_install_package_xml_throws'];
 		}
+		if (isset($GLOBALS['pfb_test_install_package_xml_hook'])) {
+			$GLOBALS['pfb_test_install_package_xml_hook']();
+		}
+		pfb_install_step_mark();
 		return true;
 	}
 }

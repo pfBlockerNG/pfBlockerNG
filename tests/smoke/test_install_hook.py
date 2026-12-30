@@ -62,17 +62,26 @@ cat > /tmp/pfb-rerun.php <<'EOF'
 <?php
 require_once "config.inc";
 require_once "pkg-utils.inc";
-$version = "installedpackages/package/" . get_package_id($argv[1]) . "/version";
+$entry = "installedpackages/package/" . get_package_id($argv[1]);
 if ($argv[2] === "skip") {
-	config_set_path($version, "previous");
+	config_set_path("{$entry}/version", "previous");
+	config_set_path("{$entry}/pfb_settings_version", "previous");
 	write_config("smoke: an install step that pfSense skipped", false);
+} elseif ($argv[2] === "resync") {
 	sync_package($argv[1]);
 } else {
-	$now = config_get_path($version);
-	echo "RERUN_VERSION=" . ($now === read_package_config($argv[1])["version"] ? "installed" : $now) . "\n";
+	$now = array_unique([config_get_path("{$entry}/version"), config_get_path("{$entry}/pfb_settings_version")]);
+	$installed = [read_package_config($argv[1])["version"]];
+	echo "RERUN_VERSION=" . ($now === $installed ? "installed" : implode(",", $now)) . "\n";
 }
 EOF
 php -f /tmp/pfb-rerun.php "$SHORT" skip
+# A resync leaves the step to a later one while a feed pass runs, and the pkg add above has asked for an Update.
+for _ in $(seq 30); do
+	php -f /tmp/pfb-rerun.php "$SHORT" resync
+	php -f /tmp/pfb-rerun.php "$SHORT" show | grep -q '=installed$' && break
+	sleep 5
+done
 php -f /tmp/pfb-rerun.php "$SHORT" show
 if [ -x "$RC" ] && grep -q pfb-outpost "$RC"; then echo "RERUN_RC=installed"; else echo "RERUN_RC=previous"; fi
 # Leave the VM clean for the repo-install module (which expects the pkg ABSENT).

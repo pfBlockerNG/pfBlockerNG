@@ -4,9 +4,10 @@ The earlier package (``prev_pkg``) stores groups of all three types with their f
 
 * the branch package is installed over it and an Update runs: every group is there with its feeds, and the pf tables and
   the DNS answers are what they were;
-* the earlier package's config.xml is restored on that box with config_restore() and an Update runs: the groups and the
-  pf tables are what they were, the feeds keep their IDs, and no feed on Hold is downloaded again, though its source has
-  other content by then;
+* the earlier package's config.xml is restored on that box with config_restore(), as Config History does, and an Update
+  runs: that Update's read of the settings starts the install step (issue #6180), which runs an Update of its own. The
+  groups, the pf tables and the DNS answers are what they were, the feeds keep their IDs, and no feed on Hold is
+  downloaded again, though its source has other content by then;
 * the installer of the branch package runs again, as it does at the boot after a restore, and an Update runs: all of
   that still holds, and the DNS answers are what they were.
 
@@ -253,6 +254,21 @@ def _observe(vm: SmokeVM, feeds: _Feeds, names: dict[str, str], expected: dict[s
     return Observed(groups, ids, former, tables, answers, sorted(set(feeds.asked)))
 
 
+def _await_revert_upgrade(vm: SmokeVM) -> None:
+    """Block until the install step that a read of reverted settings starts has ended, and then its Update."""
+    h.wait_until(
+        lambda: (
+            vm.ssh("/bin/pgrep", "-f", "pfblockerng.inc config_revert").returncode != 0
+            and php_json(vm, "pfb_install_step_due() === NULL") is True
+        ),
+        timeout=600.0,
+        interval=2.0,
+        what="the install step after the revert",
+    )
+    await_core_up(vm)
+    h.await_core_idle(vm)
+
+
 @pytest.fixture(scope="module")
 def run(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Iterator[Run]:
     vm = smoke_vm
@@ -310,10 +326,14 @@ def run(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> Iterator
         answer = php_json(vm, f"config_restore({BACKUP!r}, 'pfBlockerNG #6119 smoke')")
         assert answer is True, f"pfSense's config_restore({BACKUP}) answered {answer}"
         assert _config(vm, h.CFG_IP_V4_LISTS), "before-state: the restored configuration has the earlier groups"
+        assert _config(vm, "installedpackages/pfblockerngdns") is None, "before-state: it has no pfB-DNS settings"
+        assert php_json(vm, "pfb_install_step_due() !== NULL") is True, "before-state: no install step finished on it"
         h.await_core_idle(vm)
-        h.reload(vm, "update")
+        # This Update's read of the settings starts the install step, whose restart of Core ends the Update
+        vm.ssh(h.PHP_BIN, h.PFB_CLI, "pfb_trigger", "scope=both", "force=false", "trigger=cron", timeout=600)
+        _await_revert_upgrade(vm)
         h.apply_filter_sync(vm)
-        restored = _observe(vm, feeds, names, None)
+        restored = _observe(vm, feeds, names, before.answers)
         print(f"PFB_6119 restored: {restored}", flush=True)
 
         # And when the boot after the restore reinstalls the package and an Update runs
@@ -359,14 +379,9 @@ def test_the_tables_are_as_before(run: Run, after: str) -> None:
     assert seen.tables == run.before.tables
 
 
-@pytest.mark.parametrize("after", ["upgraded", "reinstalled"])
+@pytest.mark.parametrize("after", ["upgraded", "restored", "reinstalled"])
 def test_the_dns_answers_are_as_before(run: Run, after: str) -> None:
-    """Not checked between the restore and the reinstall.
-
-    The backup is from before DNSBL ran in pfB-DNS (issue #3770), so it does not have pfB-DNS on. The installer's
-    migration turns it on, and config_restore() alone runs no installer: pfSense reinstalls the packages at the boot
-    after a full restore (/conf/needs_package_sync).
-    """
+    """The backup is from before DNSBL ran in pfB-DNS (issue #3770): only the installer's migration turns pfB-DNS on."""
     seen: Observed = getattr(run, after)
     assert seen.answers == run.before.answers
 

@@ -29,9 +29,10 @@ final class InstallStepRerunTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		pfb_feed_pass_release();
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb']['log'] = $this->priorLog;
-		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_throws'],
+		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_throws'], $GLOBALS['pfb_test_install_package_xml_hook'],
 			$GLOBALS['pfb_test_package_info'], $GLOBALS['g']['pfblockerng_install'], $GLOBALS['pfb']['hook_lifecycle']);
 	}
 
@@ -40,7 +41,7 @@ final class InstallStepRerunTest extends TestCase
 	{
 		$packages = [['name' => 'Cron', 'version' => '0.3.8_6', 'configurationfile' => 'cron.xml']];
 		if ($registered !== NULL) {
-			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml',
+			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml', 'pfb_settings_version' => $registered,
 				'include_file' => '/usr/local/pkg/pfblockerng/pfblockerng.inc'];
 		}
 		$GLOBALS['config'] = ['installedpackages' => ['package' => $packages]];
@@ -98,6 +99,66 @@ final class InstallStepRerunTest extends TestCase
 		unset($GLOBALS['pfb_test_install_package_xml_throws']);
 		$this->assertTrue(pfb_install_step_rerun());
 		$this->assertSame(['pfBlockerNG', 'pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	/** pfSense runs the resync at the end of the install step too. Should the mark not be stored, that resync must not start the step again, without an end. */
+	public function testTheResyncOfARunningStepStartsNoOtherWhenTheMarkIsMissing(): void
+	{
+		$nested = [];
+		$GLOBALS['pfb_test_install_package_xml_hook'] = static function () use (&$nested): void {
+			if (count($nested) < 3) { // what bounds the test, and nothing on a box
+				$nested[] = NULL;
+				$nested[array_key_last($nested)] = pfb_install_step_rerun();
+			}
+		};
+		$this->assertTrue(pfb_install_step_rerun());
+		$this->assertSame([FALSE], $nested);
+		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	/** The step reads config.xml again, so the package list can have changed when it fails: the entry of another package is never overwritten. */
+	public function testAFailedStepPutsTheOldEntryWhereThePackageIsNow(): void
+	{
+		$old = config_get_path('installedpackages/package/1');
+		$other = ['name' => 'Backup', 'version' => '1', 'configurationfile' => 'backup.xml'];
+		config_set_path('installedpackages/package/2', $other);
+		$GLOBALS['pfb_test_install_package_xml_hook'] = static function (): never {
+			config_set_path('installedpackages/package', array_slice(config_get_path('installedpackages/package'), 1)); // Cron is removed meanwhile
+			throw new RuntimeException('disk full');
+		};
+		$this->assertFalse(pfb_install_step_rerun());
+		$this->assertSame([$old, $other], config_get_path('installedpackages/package'));
+	}
+
+	/**
+	 * At boot the difference comes from a pfSense upgrade: the install step then restores the settings of its family, as in any upgrade. It runs
+	 * though another process holds the feed-pass lock: it waits for that itself.
+	 */
+	public function testTheStepOfABootLeavesTheSettingsFamilyAlone(): void
+	{
+		$script = sys_get_temp_dir() . '/pfb_rerun_rc_' . bin2hex(random_bytes(8));
+		file_put_contents($script, "sleep 30 & wait\n");
+		$GLOBALS['pfb']['boot_script'] = $script;
+		$this->box('4.0.0', '4.1.0');
+		config_set_path('installedpackages/pfblockerng/config/0/settings_family', '4.0');
+		$boot = proc_open(['/bin/sh', $script], [], $pipes);
+		$this->assertIsResource($boot);
+		try {
+			for ($i = 0; $i < 100 && !pfb_resync_at_boot(); $i++) {
+				usleep(10000);
+			}
+			$this->assertTrue(pfb_resync_at_boot(), 'before-state: the box boots');
+			$pass = fopen("{$GLOBALS['pfb']['outpostdir']}/pfb_feed_pass.lock", 'c');
+			$this->assertTrue(flock($pass, LOCK_EX | LOCK_NB));
+			$this->assertTrue(pfb_install_step_rerun());
+			$this->assertSame('4.0', config_get_path('installedpackages/pfblockerng/config/0/settings_family'));
+		} finally {
+			exec('/usr/bin/pkill -KILL -P ' . proc_get_status($boot)['pid']);
+			proc_terminate($boot, SIGKILL);
+			proc_close($boot);
+			unlink($script);
+			unset($GLOBALS['pfb']['boot_script']);
+		}
 	}
 
 	/** pfSense's sync_package() evals this command; the install step has run it already, so nothing after the check may run. */
