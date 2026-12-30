@@ -44,7 +44,8 @@ except for the languages: a feed without them is for no language in particular.
 
 A feed's `+` opens the group editor with the feed added (`pfb_group_prefill()`), and nothing is stored until the user saves. At the top of the
 page, the user chooses the group: one of theirs, or a new one. At first, it is the group that is named for the category in which the user found
-the feed.
+the feed, such as `Attackers` or `Attackers_2`. A group that would allow what a blocklist lists, or block what a list says to allow, is opened
+only when the user chooses it.
 
 - `pfb_category_group_name()` makes that name from the ID of the category, so it is the same in every language: `File_sharing` for `cat.ip.file-sharing`.
 - `PFB_CATEGORY_ACTIONS` has the action of a new IP group for each category that blocks: inbound for attackers, outbound for malware. A category

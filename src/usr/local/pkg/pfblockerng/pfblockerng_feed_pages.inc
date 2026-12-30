@@ -629,7 +629,7 @@ function pfb_group_names(array $groups): array {
  *
  * @param list<mixed> $groups the stored groups
  * @param string $category the ID of the category in which the user found the feed; its first one, when it is not in that
- * @param ?string $into the name of the group to add the feed to, '' for a new one, or NULL for the one that is named for the category
+ * @param ?string $into the name of the group to add the feed to, '' for a new one, or NULL for the first one that is named for the category and does not do the opposite of what the feed is for
  * @return ?array{0: int, 1: array<string, mixed>, 2: list<array<string, string>>} the group's place, the group, and the rows to add; NULL when
  *   the catalog does not offer the feed any more
  */
@@ -647,10 +647,9 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 	$in = $feed['categories'] ?? [];
 	$category = in_array($category, $in, TRUE) ? $category : $in[0] ?? '';
 	$name = pfb_category_group_name($category);
-	$at = $into === '' ? FALSE : array_search($into ?? $name, $names, TRUE);
-	if ($into === NULL && $at !== FALSE && isset(PFB_CATEGORY_ACTIONS[$category]) && str_starts_with((string) ($groups[$at]['action'] ?? ''), 'Permit_')) {
-		$at = FALSE;	// or its rules let in what the feed lists
-	}
+	$opposite = $feed['permit'] ? '/Deny/' : '/Permit|Exempt/';	// such a group would block what the feed says to allow, or allow what it says to block
+	$at = current(array_filter(array_keys($names), static fn(int $n): bool => $into !== NULL ? $into !== '' && $names[$n] === $into
+		: preg_match("/^{$name}(_\d+)?$/D", $names[$n]) === 1 && preg_match($opposite, (string) ($groups[$n]['action'] ?? '')) !== 1));
 	$group = $at !== FALSE ? $groups[$at] : ['aliasname' => pfb_feed_free_name($name, $names), 'description' => pfb_catalog_categories($gtype)[$category]['description'] ?? '',
 		'action' => $gtype === 'dnsbl' ? 'unbound' : PFB_CATEGORY_ACTIONS[$category] ?? 'Disabled', 'logging' => 'default'];
 	$rows = [];

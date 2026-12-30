@@ -607,12 +607,8 @@ Feeds is a catalogue, split into **IPv4 / IPv6 / DNSBL** sub-tabs.
 - Check **State** and **Action**, then save. Nothing is stored before that. A
   feed that needs an account starts as Off, and a new group for a list of
   addresses to allow starts as Disabled
-- Icons (open the page legend before treating them as a v4 bug):
-  - red bug — feed temporarily unavailable
-  - red key — http/https mismatch
-  - login/bracket — subscription required
-  - angle/arrow — alternative URLs
-- Custom (your own) feeds sit in a table below the pre-defined list
+- Labels next to a feed's name say that it is an alternative, experimental, or
+  needs an account
 
 - [ ] Feeds → IPv4: **+** one IPv4 feed you already trust
 - [ ] Choose its group, check the action, save

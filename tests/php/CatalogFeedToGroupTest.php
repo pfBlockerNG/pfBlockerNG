@@ -20,6 +20,7 @@ final class CatalogFeedToGroupTest extends TestCase
 	private const CUT = '22222222-2222-4222-8222-222222222222';
 	private const DEAD = '33333333-3333-4333-8333-333333333333';
 	private const SAME = '55555555-5555-4555-8555-555555555555';
+	private const SERVERS = '77777777-7777-4777-8777-777777777777';
 	private const ALLOWED = '66666666-6666-4666-8666-666666666666';
 	private const DOMAINS = '44444444-4444-4444-8444-444444444444';
 
@@ -39,7 +40,8 @@ final class CatalogFeedToGroupTest extends TestCase
 			'ipv4' => ['PRI9' => ['description' => $text('d'), 'action' => 'block', 'cron' => '04hours', 'feeds' => [
 				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid', 'update_frequency' => 'P1D'],
 					['id' => self::SAME, 'header' => 'Same', 'url' => 'https://same.example/']]]),
-				$feed(self::DEAD, 'Dead', ['categories' => $ids, 'status' => 'discontinued'])]]],
+				$feed(self::DEAD, 'Dead', ['categories' => $ids, 'status' => 'discontinued'])]],
+				'OK9' => ['description' => $text('d'), 'action' => 'permit', 'cron' => 'Weekly', 'feeds' => [$feed(self::SERVERS, 'Servers', ['categories' => ['cat.ip.later']])]]],
 			'ipv6' => [], 'dnsbl' => ['D' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'Weekly', 'feeds' => [$feed(self::DOMAINS, 'Domains', ['categories' => ['cat.dnsbl.ads']])]],
 				'P' => ['description' => $text('d'), 'action' => 'permit', 'cron' => 'Weekly', 'feeds' => [$feed(self::ALLOWED, 'Allowed', ['categories' => ['cat.dnsbl.ads']])]]]],
 			['en' => ['d' => 'D', 'cat.dnsbl.ads.l' => 'Ads', 'cat.dnsbl.ads.d' => 'They sell.'] + array_merge(...array_map(static fn(string $id): array => ["{$id}.l" => "Label of {$id}", "{$id}.d" => "About {$id}"], $ids))],
@@ -93,12 +95,23 @@ final class CatalogFeedToGroupTest extends TestCase
 		$this->assertSame(3, $open('Gone')[0], 'a group that is gone is not another one');
 	}
 
-	public function testABlocklistIsNotOfferedToAGroupThatPermits(): void
+	/** @return array<string, array{0: string, 1: string, 2: bool}> */
+	public static function actions(): array
 	{
-		$groups = [['aliasname' => 'Attackers', 'action' => 'Permit_Inbound'], ['aliasname' => 'Later', 'action' => 'Permit_Outbound']];
-		$this->assertSame('Attackers_2', pfb_group_prefill('ipv4', 'add', self::BOTH, $groups, 'cat.ip.attackers')[1]['aliasname']);
-		$this->assertSame($groups[0], pfb_group_prefill('ipv4', 'add', self::BOTH, $groups, 'cat.ip.attackers', 'Attackers')[1], 'unless the user chooses it');
-		$this->assertSame($groups[1], pfb_group_prefill('ipv4', 'add', self::BOTH, $groups, 'cat.ip.later')[1], 'a category that may be there to allow');
+		return ['a rule that allows' => ['Permit_Inbound', self::BOTH, FALSE], 'an alias to allow' => ['Alias_Permit', self::BOTH, FALSE], 'out of all blocklists' => ['Exempt', self::BOTH, FALSE],
+			'a rule that blocks' => ['Deny_Both', self::BOTH, TRUE], 'only logged' => ['Match_Both', self::BOTH, TRUE], 'off' => ['Disabled', self::BOTH, TRUE],
+			'a list to allow, in rules that block' => ['Deny_Inbound', self::SERVERS, FALSE], 'in an alias to block' => ['Alias_Deny', self::SERVERS, FALSE], 'in rules that allow' => ['Permit_Outbound', self::SERVERS, TRUE]];
+	}
+
+	/** Otherwise a blocklist opens the firewall to what it lists, or a list to allow is blocked. */
+	#[DataProvider('actions')]
+	public function testAGroupThatDoesTheOppositeIsOpenedOnlyWhenTheUserChoosesIt(string $action, string $feed, bool $opens): void
+	{
+		$groups = [['aliasname' => 'Later', 'action' => $action]];
+		$open = static fn(array $groups, ?string $into = NULL): string => pfb_group_prefill('ipv4', 'add', $feed, $groups, 'cat.ip.later', $into)[1]['aliasname'];
+		$this->assertSame($opens ? 'Later' : 'Later_2', $open($groups));
+		$this->assertSame('Later', $open($groups, 'Later'));
+		$this->assertSame($opens ? 'Later' : 'Later_2', $open([...$groups, ['aliasname' => 'Later_2', 'action' => 'Disabled']]), 'the next feed goes where the first one went');
 	}
 
 	public function testAListOfNamesToAllowIsNotBlocked(): void
@@ -119,7 +132,7 @@ final class CatalogFeedToGroupTest extends TestCase
 			$this->assertNull(pfb_group_prefill('ipv4', 'add', $what, []), $what);
 		}
 		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'PRI9', []), 'the groups of the catalog are not offered');
-		$this->assertSame(['Both', 'Cut', 'Same'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it, stored or not');
+		$this->assertSame(['Both', 'Cut', 'Same', 'Servers'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it, stored or not');
 	}
 
 	public function testTheChoiceOfTheGroup(): void
@@ -164,7 +177,7 @@ final class CatalogFeedToGroupTest extends TestCase
 
 	public function testEachFeedOfTheCatalogHasAFrequency(): void
 	{
-		$this->assertSame([self::BOTH => '12hours', self::CUT => 'EveryDay', self::SAME => '12hours', self::DEAD => '04hours'], pfb_catalog_frequencies('ipv4'), 'an alternate can state its own');
+		$this->assertSame([self::BOTH => '12hours', self::CUT => 'EveryDay', self::SAME => '12hours', self::DEAD => '04hours', self::SERVERS => 'Weekly'], pfb_catalog_frequencies('ipv4'), 'an alternate can state its own');
 		$this->assertSame([self::DOMAINS => 'Weekly', self::ALLOWED => 'Weekly'], pfb_catalog_frequencies('dnsbl'));
 
 		[, $feeds, $errors] = pfb_group_entries(pfb_group_prefill('ipv4', 'add', self::BOTH, [])[2], 'ipv4', [], [], ['pre' => [], 'post' => []]);
