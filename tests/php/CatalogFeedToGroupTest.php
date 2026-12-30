@@ -75,9 +75,9 @@ final class CatalogFeedToGroupTest extends TestCase
 	#[DataProvider('newGroups')]
 	public function testANewGroupIsNamedForTheCategoryAndHasAFittingAction(string $gtype, string $feed, string $category, array $want): void
 	{
-		$others = [['aliasname' => 'Mine']];
+		$others = [['aliasname' => "My_{$want['aliasname']}"], ['aliasname' => "{$want['aliasname']}_mine"]];
 		[$rowid, $group, $rows] = pfb_group_prefill($gtype, 'add', $feed, $others, $category);
-		$this->assertSame(1, $rowid);
+		$this->assertSame(2, $rowid, 'a name that only looks alike is another group');
 		$this->assertEquals($want, array_intersect_key($group, $want));
 		$this->assertSame(["feed|{$feed}" => $feed === self::CUT ? 'Disabled' : 'Enabled'], array_column($rows, 'state', 'value'), 'off until this firewall has the account');
 	}
