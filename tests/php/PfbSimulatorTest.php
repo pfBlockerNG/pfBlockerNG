@@ -920,7 +920,7 @@ final class PfbSimulatorTest extends TestCase
 		$text = static fn(string $policy): array => pfb_simulator_solution(['layer' => 'dns', 'code' => 'allow_domain', 'params' => ['policy' => $policy, 'domain' => 'ads.example'], 'guardrails' => []]);
 		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in p.kids. Baseline and other policies that use the group then permit the domain too. Applies on the next Update.', $text('p.kids')['text']);
 		$this->assertSame('DNSBL Groups', $text('p.kids')['page']);
-		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
+		$this->assertSame('Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Group Policies that use the group then permit the domain too. Applies on the next Update.', $text('group-policy.dnsbl.baseline')['text']);
 	}
 
 	public static function solutionLinks(): array
@@ -1008,7 +1008,7 @@ final class PfbSimulatorTest extends TestCase
 			   - In on igb1: blocked by "Block <b>the</b> list"
 
 			What to change:
-			- Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Applies on the next Update.
+			- Add ads.example to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Group Policies that use the group then permit the domain too. Applies on the next Update.
 			  ! An IP list still blocks its address.
 
 			REPORT;

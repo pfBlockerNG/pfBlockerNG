@@ -463,7 +463,7 @@
 	"diagnostics.simulator.set.unlocked": "temporarily unlocked until {until}",
 	"diagnostics.simulator.solution.allow_client": "Allow {client} in the Resolver's access lists.",
 	"diagnostics.simulator.solution.allow_domain": "Add {domain} to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in {policy}. Baseline and other policies that use the group then permit the domain too. Applies on the next Update.",
-	"diagnostics.simulator.solution.allow_domain.baseline": "Add {domain} to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Applies on the next Update.",
+	"diagnostics.simulator.solution.allow_domain.baseline": "Add {domain} to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected in Baseline. Group Policies that use the group then permit the domain too. Applies on the next Update.",
 	"diagnostics.simulator.solution.allow_domain.no_layers": "Add {domain} to a Custom Source of the type Domains on Permit, in a DNSBL group. Applies on the next Update.",
 	"diagnostics.simulator.solution.end_crowdsec_decision": "Delete CrowdSec's decision for {entry}.",
 	"diagnostics.simulator.solution.end_lock": "End the temporary lock of {domain}.",

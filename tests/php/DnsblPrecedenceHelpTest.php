@@ -81,7 +81,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 			$this->assertStringNotContainsStringIgnoringCase('baseline', $text, $name);
 		}
 		$this->assertStringContainsString("'Zero Trust (pfB-ZTA)', 'dnsbl_zta'", self::page('pfblockerng_dnsbl.php'));
-		$this->assertStringContainsString('a <strong>Permit</strong> in a group that none of their policies uses does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group that one of them uses.', self::page('pfblockerng_dnsbl.php'));
+		$this->assertStringContainsString('it does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group of an earlier policy, and a group that none of their policies uses comes last.', self::page('pfblockerng_dnsbl.php'));
 	}
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void

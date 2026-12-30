@@ -261,9 +261,9 @@ $section = new Form_Section('DNSBL Groups');
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
-	->setHelp('The policy decides by these groups. A group must be enabled to be added.'
+	->setHelp('The policy decides by these groups. A group must be enabled to be added. Baseline uses a new group too, so what a group blocks or permits applies to other clients too.'
 		. '<div class="infoblock">To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.'
-		. ' Baseline uses a new group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, save this policy, then clear the group in <strong>Baseline</strong> before the next Update.</div>');
+		. ' If a new group is meant for policies alone, save this policy, then clear the group in <strong>Baseline</strong> before the next Update.</div>');
 $form->add($section);
 
 $section = new Form_Section('Features');
@@ -295,7 +295,7 @@ $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohLis
 	->setAttribute('size', '20')
 	->setHelp('A server also covers the servers whose names end in its name. Use CTRL-click or COMMAND-click to select several.');
 $section->addInput(new Form_Select('logging', $label('logging'), $value('logging'), pfb_dnsbl_mechanism_labels()))
-	->setHelp('How a block by a feature of this policy is answered, and whether it is logged. A DNSBL group keeps its own setting.');
+	->setHelp('How a block by a feature of this policy is answered, and whether it is logged. DoH Blocking and No AAAA always give the same answer. A DNSBL group keeps its own setting, except for the regular expressions in its feeds, which use this one.');
 $form->add($section);
 
 // issue #5744
