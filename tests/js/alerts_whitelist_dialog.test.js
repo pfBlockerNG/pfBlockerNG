@@ -35,11 +35,14 @@ function topLevelFunction(name) {
 
 const HANDLER = between("\t$('[id^=DNSBLWT]').click(", "\t$('[id^=PFBIPSUP]').click(");
 const HELPERS = topLevelFunction('add_description') + topLevelFunction('dnsbl_whitelist')
-	+ topLevelFunction('select_source') + topLevelFunction('pfb_alerts_id_operands');
+	+ topLevelFunction('select_source') + topLevelFunction('select_policy') + topLevelFunction('pfb_alerts_id_operands');
 
 const TLD_ICON = 'DNSBLWT|add|bad.example|FeedB';
 const ADD_ICON = 'DNSBLWT|add|bad.example|FeedA|DNSBL';
 const DNSBL_ADD_ICON = 'DNSBLWT|dnsbl_add|bad.example';
+// Rows that a Group Policy blocked (issue #6111): a feed did, or the user's own list, which Baseline does not lift.
+const KIDS_ICON = 'DNSBLWT|add|bad.example|FeedA||kids|everyone';
+const KIDS_OWN_ICON = 'DNSBLWT|add|bad.example|Mine||guests';
 const WHITELIST_BUTTONS = ['1. Wildcard Whitelist', '2. Whitelist', 'Cancel'];
 const BLOCK_BUTTONS = ['1. Wildcard Block', '2. Block', 'Cancel'];
 
@@ -77,7 +80,8 @@ function loadPage(texts = pageTexts(SOURCE)) {
 		confirm: () => true,
 		prompt: () => '',
 		texts,
-		source_choices: { Permit: [], Deny: { ListA: '', ListB: '' } },
+		source_choices: { Permit: [], Deny: { ListA: '', ListB: '' }, policies: {
+			kids: { name: 'Kids', choices: {} }, guests: { name: 'Guests', choices: { 'DNSBL_G:G': '(also allows it for: Kids)', 'DNSBL_G:+': '' } } } },
 		select_whitelist: (mode, list) => selectWhitelist.push({ mode, list: Array.from(list) }),
 	});
 	vm.runInContext(HELPERS, context);
@@ -208,4 +212,46 @@ test('the description of a whitelisted IP address is a Whitelist description', (
 	assert.equal(pageTexts(SOURCE).describe.ip.prompt, 'Please enter Whitelist description');
 	assert.equal(page.describe('exempt').opts.title, 'Exempt description:');
 	assert.equal(page.describe('customlist').opts.title, 'Block description:');
+});
+
+for (const [who, policy] of [['Group Policy Kids', 'kids'], ['Everyone', '']]) {
+	test('a row that a Group Policy blocked asks for whom, answered with ' + who, () => {
+		const page = loadPage();
+		const asked = page.click(KIDS_ICON);
+		assert.deepEqual(page.labels(asked), ['Group Policy Kids', 'Everyone', 'Cancel']);
+		assert.deepEqual(page.labels(page.press(who)), WHITELIST_BUTTONS, 'never the TLD Exclusion List');
+		page.press('2. Whitelist');
+		page.press('No');
+
+		assert.equal(page.submits.length, 1);
+		assert.equal(page.submits[0]['#dnsbl_policy'], policy);
+		assert.equal(page.submits[0]['#domain'], 'bad.example');
+		assert.equal(page.submits[0]['#dnsbl_exclude'], 'false');
+	});
+}
+
+test('a row that the user blocked in a Group Policy allows it for that policy, in one of its sources', () => {
+	const page = loadPage();
+	assert.deepEqual(page.labels(page.click(KIDS_OWN_ICON)), WHITELIST_BUTTONS);
+	page.press('1. Wildcard Whitelist');
+
+	assert.deepEqual(page.selectWhitelist, [{ mode: 'dnsbl', list: ['DNSBL_G:G', 'DNSBL_G:+'] }]);
+	assert.equal(page.vals['#dnsbl_policy'], 'guests');
+});
+
+test('a Group Policy never carries over to the next row', () => {
+	const page = loadPage();
+	page.click(KIDS_ICON);
+	page.click(ADD_ICON);
+	page.press('2. Whitelist');
+	page.press('No');
+	assert.equal(page.submits[0]['#dnsbl_policy'], '');
+});
+
+test('trash of a row of a Group Policy names the policy', () => {
+	const page = loadPage();
+	page.click('DNSBLWT|delete_domain|bad.example||kids');
+	page.click('DNSBLWT|delete_domain|bad.example');
+	assert.deepEqual(page.submits.map((posted) => [posted['#entry_delete'], posted['#domain'], posted['#dnsbl_policy']]),
+		[['delete_domain', 'bad.example', 'kids'], ['delete_domain', 'bad.example', '']]);
 });

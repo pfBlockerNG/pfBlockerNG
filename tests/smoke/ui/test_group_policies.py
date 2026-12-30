@@ -13,6 +13,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline selects DNSBL groups as a policy does, and exists only with Group Policies.
 * A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > DNSBL names its mode.
+* On the Alerts page, "+" allows a domain for the Group Policy that blocked it, and the trash takes that back.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
 
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +29,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import input_errors_block
+from .test_alerts import _post_action, _source_entries
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
@@ -37,6 +40,9 @@ pytestmark = pytest.mark.ui_e2e
 GROUPS = "/pfblockerng/pfblockerng_user_groups.php"
 POLICIES = "/pfblockerng/pfblockerng_group_policies.php"
 POLICY = f"{POLICIES}?act=policy"
+ALERTS = "/pfblockerng/pfblockerng_alerts.php"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
+DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
 KEY = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies"
 DNSBL_GROUPS = helpers.CFG_DNSBL_GROUPS
 SCHEDULES = "schedules/schedule"
@@ -65,7 +71,7 @@ def stored(vm: helpers.SmokeVM) -> dict[str, Any]:
 def policies_vm(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
     """The firewall without Users, User Groups and Group Policies, with a Schedule, an alias without members and an
     enabled DNSBL group."""
-    paths = (KEY, DNSBL_GROUPS, SCHEDULES, ALIASES)
+    paths = (KEY, DNSBL_GROUPS, helpers.CFG_DNSBL_FEEDS, SCHEDULES, ALIASES)
     before = {
         path: helpers._php_read_scalar(
             smoke_vm, "", f"base64_encode(json_encode(config_get_path({helpers._php_str(path)})))"
@@ -417,3 +423,74 @@ def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numb
         assert selected_options(policy, field) == names, field
     _post(webui, f"{POLICIES}?act=baseline", {"dnsblGroups[]": ["01"]})
     assert selected_options(webui.get(f"{POLICIES}?act=baseline").text, "dnsblGroups[]") == ["01"]
+
+
+@pytest.fixture
+def blocked_by_a_policy(webui: WebUI, policies_vm: helpers.SmokeVM) -> Iterator[tuple[str, str]]:
+    """A Group Policy with a DNSBL group that Baseline uses too, and a row of dnsbl.log that names the policy; yields
+    the domain and the policy's ID, and takes the row out again."""
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    group = stored(vm)["userGroups"][0]["id"]
+    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "dnsblGroups[]": ["Smoke1621"]})
+    policy = stored(vm)["policies"][0]["id"]
+    domain = helpers.unique_domain("ui6111")
+    was_on = helpers.config_get(vm, DNSBL_ENABLE)
+    helpers.set_dnsbl_enabled(vm, True)
+    helpers.ensure_core_log(vm, DNSBL_LOG)
+    # l_type,ts,domain,src_ip,agent,block_mode,group,evaluated,feed,dup,qtype,transport,listener,interface,policy
+    asked = f"DNSBL-python,2030-03-01 09:00:05,{domain},198.51.100.7,Python"
+    row = f"{asked},DNSBL,Smoke1621,{domain},Feed6111,+,A,,,,{policy}"
+    before = vm.ssh("/usr/bin/stat", "-f", "%z", DNSBL_LOG, timeout=15).stdout.strip()
+    assert before.isdecimal(), before
+    try:
+        added = vm.ssh(f"echo '{row}' >> {DNSBL_LOG}", timeout=15)
+        assert added.returncode == 0, added.stderr
+        yield domain, policy
+    finally:
+        vm.ssh("/usr/bin/truncate", "-s", before, DNSBL_LOG, timeout=15)
+        helpers.config_set(vm, DNSBL_ENABLE, was_on)
+
+
+def test_the_alerts_page_allows_a_domain_for_the_policy_that_blocked_it(
+    webui: WebUI, policies_vm: helpers.SmokeVM, blocked_by_a_policy: tuple[str, str]
+) -> None:
+    """Issue #6111. Given a row that a feed of a Group Policy blocked, "+" stores the domain on Permit in a DNSBL group
+    that only the policy uses, which pfb-core accepts. The row then has a trash can that takes it out."""
+    vm = policies_vm
+    domain, policy = blocked_by_a_policy
+
+    def icons() -> list[str]:
+        page = webui.get(ALERTS).text
+        assert not looks_like_login_page(page)
+        return re.findall(r'id="DNSBLWT\|([^"]*)"', row_containing(page, domain))
+
+    assert icons() == [f"add|{domain}|Feed6111||{policy}|everyone"]
+    said = _post_action(
+        webui,
+        {
+            "addwhitelistdom": "true",
+            "domain": domain,
+            "table": "Feed6111",
+            "dnsbl_policy": policy,
+            "dnsbl_wildcard": "true",
+            "dnsbl_exclude": "false",
+        },
+    ).text
+    assert "For the clients of the Group Policy Evening." in said, said[:1500]
+    assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == {f".{domain}"}
+    clients = stored(vm)
+    assert clients["policies"][0]["dnsblGroups"] == [{"group": "Smoke1621"}, {"group": "Allow_Evening"}]
+    assert clients["policyOnlyGroups"] == [{"group": "Allow_Evening"}], "Baseline does not use the new group"
+    refused = helpers._php_read_scalar(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');",
+        "implode(' ', pfb_policy_clients_check(pfb_core_policy_clients_settings(), "
+        "pfb_core_policy_clients_settings(), PFB_CORE_DIR)) ?: 'accepted'",
+    )
+    assert refused == "accepted", refused
+
+    assert icons() == [f"delete_domainwildcard|.{domain}||{policy}"]
+    _post_action(webui, {"entry_delete": "delete_domainwildcard", "domain": f".{domain}", "dnsbl_policy": policy})
+    assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == set()
+    assert icons() == [f"add|{domain}|Feed6111||{policy}|everyone"]
