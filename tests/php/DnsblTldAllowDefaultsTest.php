@@ -106,6 +106,25 @@ final class DnsblTldAllowDefaultsTest extends TestCase
 		$this->assertSame('arpa,lan', self::stored($shown)['tld_allow_gtld']);
 	}
 
+	/** Core stores a list as it gets it, and the resolver allows each suffix whatever its list and its case. */
+	public function testASuffixIsShownInTheListThatHasItWhateverTheListAndTheCaseItIsStoredIn(): void
+	{
+		$shown = self::shown(['tld_allow_gtld' => 'arpa,lan,UK', 'tld_allow_cctld' => ' Dev,ca']);
+
+		$this->assertSame(['tld_allow_gtld' => ['arpa', 'dev'], 'tld_allow_cctld' => ['uk', 'ca'], 'tld_allow_itld' => [], 'tld_allow_bgtld' => []], $shown);
+	}
+
+	/** A refused save shows what was posted, and the page gives '' for a list that was posted with no selection. */
+	public function testAListPostedWithNoSelectionIsShownEmpty(): void
+	{
+		$posted = ['tld_allow_gtld' => ['arpa', 'com'], 'tld_allow_cctld' => ['ca'], 'tld_allow_itld' => '', 'tld_allow_bgtld' => ''];
+		$none = array_fill_keys(array_keys(self::OPTIONS), '');
+
+		$this->assertSame(['tld_allow_gtld' => ['arpa', 'com'], 'tld_allow_cctld' => ['ca'], 'tld_allow_itld' => [], 'tld_allow_bgtld' => []],
+			pfb_dnsbl_tld_allow_shown($posted, self::OPTIONS, self::DEFAULTS));
+		$this->assertSame(array_fill_keys(array_keys(self::OPTIONS), []), pfb_dnsbl_tld_allow_shown($none, self::OPTIONS, self::DEFAULTS), 'no default: the administrator cleared the lists');
+	}
+
 	public function testASelectionIsShownWhereItIsStored(): void
 	{
 		$stored = ['tld_allow_gtld' => 'arpa,lan,dev', 'tld_allow_cctld' => 'uk', 'tld_allow_itld' => 'xn--p1ai', 'tld_allow_bgtld' => 'ovh'];

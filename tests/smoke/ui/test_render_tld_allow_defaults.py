@@ -7,12 +7,12 @@ by ``tests/php/DnsblTldAllowDefaultsTest.php``.
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING
 
 import pytest
 
 from .. import helpers
+from .webui import selected_options
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -24,16 +24,10 @@ _SETTINGS = "installedpackages/pfblockerngdnsblsettings/config/0"
 _LISTS = ("tld_allow_gtld", "tld_allow_cctld", "tld_allow_itld", "tld_allow_bgtld")
 
 
-def _selected(html: str, name: str) -> set[str]:
-    select = re.search(rf'<select[^>]*name="{name}\[\]"[^>]*>(.*?)</select>', html, re.DOTALL)
-    assert select, f"the page has no list {name}"
-    return set(re.findall(r'<option value="([^"]+)"[^>]*\bselected', select.group(1)))
-
-
 def test_the_stored_defaults_are_shown_in_the_generic_and_the_country_list(
     webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    prior = {name: helpers.config_get(smoke_vm, f"{_SETTINGS}/{name}") for name in _LISTS}
+    prior = {name: helpers.config_get_state(smoke_vm, f"{_SETTINGS}/{name}") for name in _LISTS}
     try:
         for name in _LISTS:
             stored = "arpa,lan,com,net,org,edu,ca,co,io" if name == "tld_allow_gtld" else ""
@@ -41,8 +35,8 @@ def test_the_stored_defaults_are_shown_in_the_generic_and_the_country_list(
 
         html = webui.get(_PAGE).text
 
-        assert _selected(html, "tld_allow_gtld") == {"arpa", "com", "net", "org", "edu"}
-        assert _selected(html, "tld_allow_cctld") == {"ca", "co", "io"}
+        assert sorted(selected_options(html, "tld_allow_gtld[]")) == ["arpa", "com", "edu", "net", "org"]
+        assert sorted(selected_options(html, "tld_allow_cctld[]")) == ["ca", "co", "io"]
     finally:
-        for name, value in prior.items():
-            helpers.config_set(smoke_vm, f"{_SETTINGS}/{name}", value)
+        for name, state in prior.items():
+            helpers.config_restore_state(smoke_vm, f"{_SETTINGS}/{name}", state)
