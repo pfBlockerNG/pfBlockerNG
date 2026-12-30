@@ -395,7 +395,8 @@ Authorization = property of **write**, not call site (generalises
     stored value is always the effective one. `pfblockerng.sh`'s own
     `pfb_reentry_timeout()` mirrors the window and default for the shell seam (it reads the
     key via `read_xml_tag.sh` — shell has no gateway); `ReentryTimeoutSettingTest` pins the
-    two windows against each other.
+    two windows against each other. Core, which runs the database downloads now, reads the
+    key as `extras.passTimeoutSeconds` and bounds each Extras pass with it (issue #6431).
   - **`pfb_dnsbl_parse_mode` → `PfbDnsblParseMode`** (registry adapters
     `pfb_cfg_dnsbl_parse_mode_read/write`, issue #4272): `'strict'`, `'ports'` (Allow Ports, the
     default), `'lenient'`. It replaces ADR-22's `pfb_dnsbl_lenient` checkbox (`old_name`); the read

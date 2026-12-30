@@ -27,7 +27,8 @@ import (
 // In the database's folder it is lost only with it, also when Core's database folder is on a RAM disk.
 const GeoIPUnconverted = ".geoip.unconverted"
 
-// extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras().
+// extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras(): the limit of one download.
+// ExtrasSettings.PassTimeout is the limit of a verb's whole run.
 const extrasTimeout = 600 * time.Second
 
 // Extra is one row of the Extras table (pfblockerng.php:166-256).

@@ -1167,6 +1167,7 @@ function pfb_cfg_registry(): array
 		// ASN alike, no per-subsystem override. Default '1800' = the budget issue #2016
 		// hardcoded. Normalized to [60, 7200] on read by pfb_reentry_timeout(), which
 		// resolves anything else back to 1800, so no stored value can weaken the bound.
+		// Core reads it as extras.passTimeoutSeconds, the limit of one Extras pass (issue #6431).
 		'gen/pfb_reentry_timeout' => [
 			'default'       => '1800',
 			'read_adapter'  => 'pfb_cfg_reentry_timeout_adapter',

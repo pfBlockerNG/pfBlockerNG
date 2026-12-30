@@ -5101,7 +5101,7 @@ function pfb_core_table_projections(): array {
 /**
  * Core's `extras` fields (issue #4031), a table as pfb_core_policy_ip_fields() describes one: the sources of the country data (MaxMind for an unknown one) and of the ASN data (IPinfo for one), the MaxMind account and key as pfb_global()
  * filters them (a word, not `0`), the locale the IP page offers (`en` for any other), the IPinfo, IP2Location and TOP1M tokens when they hold no control
- * character, the TOP1M source as its gateway adapter reads it. The key and the three tokens are secrets: Core's API hides them, not this read.
+ * character, the TOP1M source as its gateway adapter reads it, the Database download timeout in its range (the default for any other, issue #6431). The key and the three tokens are secrets: Core's API hides them, not this read.
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -5120,6 +5120,7 @@ function pfb_core_extras_fields(): array {
 		'ip2locationToken'   => ['ip/ip2location_token', 'value', $source_token],
 		'top1mProvider'      => ['dnsbl/top1m_source', 'adapted', $same(array_column(PfbTop1mSource::cases(), 'value'))],
 		'top1mToken'         => ['dnsbl/top1m_token', 'value', $token],
+		'passTimeoutSeconds' => ['gen/pfb_reentry_timeout', 'range', [PFB_REENTRY_TIMEOUT_MIN, PFB_REENTRY_TIMEOUT_MAX, PFB_REENTRY_TIMEOUT]],
 	];
 }
 

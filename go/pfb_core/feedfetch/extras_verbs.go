@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The Extras verbs of pfblockerng.php (:338-449): dc, dcc, bu, al, asn, asn_shell, bl and bls, each a row selection over
@@ -29,6 +30,7 @@ type ExtrasSettings struct {
 	Top1MProvider, Top1MToken  string
 	Providers                  []BlacklistProvider // schedule's categoryProviders, in their order
 	BlacklistEnabled           bool                // schedule's categoryUpdates: blacklist_enable set and not Disable
+	PassTimeout                time.Duration       // extras passTimeoutSeconds, the limit of one verb's run; zero is none
 }
 
 // BlacklistProvider is one of schedule's categoryProviders: Selected is that it is on and that a DNSBL group that is on uses a category of it.
@@ -123,6 +125,11 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 	extras := v.plan(fail)
 	if len(extras) == 0 && v.Name != "dcc" { // dcc downloads an empty table, then converts (dc always has a row)
 		return 0, ExtrasResult{OK: true}
+	}
+	if v.Settings.PassTimeout > 0 { // the downloads and the conversion end with the pass (issue #6431)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, v.Settings.PassTimeout)
+		defer cancel()
 	}
 	log("\nDownload Process Starting\n")
 	res := f.DownloadExtras(ctx, v.config(), extras)

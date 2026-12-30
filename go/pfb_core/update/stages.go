@@ -398,7 +398,8 @@ func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	x, sched := snap["extras"], snap["schedule"]
 	s := feedfetch.ExtrasSettings{CountryProvider: str(x, "countryProvider"), MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
 		ASNProvider: str(x, "asnProvider"), ASNToken: str(x, "ipinfoToken"), IP2LocationToken: str(x, "ip2locationToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
-		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
+		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates"),
+		PassTimeout: time.Duration(num(x, "passTimeoutSeconds")) * time.Second}
 	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && str(p, "top1m") == "on" })
 	used := map[string]bool{}
 	for _, l := range feedset.Read(snap, "").Lists {
