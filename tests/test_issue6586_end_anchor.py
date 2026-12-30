@@ -92,3 +92,9 @@ def test_an_exception_with_an_end_anchor_opens_the_name() -> None:
         "x.affiliate.notion.so": "block",
     }
     assert {name: _live_label(result, name) for name in want} == want
+
+
+def test_a_custom_list_exception_opens_only_its_name() -> None:
+    result = _build({"ADS": ["||taboola.com^"], "MINE": ["@@|api.taboola.com^|"]}, user_feeds=["MINE"])
+    names = ("api.taboola.com", "x.api.taboola.com", "www.api.taboola.com")
+    assert [_live_label(result, name) for name in names] == ["resolve", "block", "block"]

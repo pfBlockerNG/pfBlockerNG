@@ -5667,6 +5667,7 @@ def parse_abp(
     KEEP (-> Rule):
         ``||domain^`` (+DNS-options)                 block, domain, wildcard
         ``@@||domain^`` (+DNS-options)               allow, domain, wildcard
+        ``@@|domain^|`` (+DNS-options)               allow, domain, exact
         ``.domain^`` (+DNS-options)                  block, domain, wildcard, no apex
         ``<ip> domain`` (hosts)                      block, domain, wildcard
         plain bare ``domain``                        block, domain, wildcard
@@ -5726,7 +5727,7 @@ def parse_abp(
             wildcard=False,
         )
 
-    # ---- network rules: @@||domain^ (allow) / ||domain^ (block) ---------- #
+    # ---- network rules: @@||domain^, @@|domain^| (allow) / ||domain^ (block) #
     is_allow = s.startswith("@@|")
     is_exact = is_allow and not s.startswith("@@||")  # issue #6586: '@@|domain^|' allows domain alone
     # issue #4284: AdGuard's '.domain^' blocks the subdomains of domain, never domain itself.
@@ -7169,7 +7170,7 @@ def build(
             elif not (top1m_row and _top1m_listed(b.key, top1m)):
                 add_exact(b.key, payload, b.regex)
 
-        # Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist
+        # Domain allows (@@||domain^, @@|domain^|, reduced @@/re/) -> whiteDB. A user whitelist
         # entry (band 6) must never be downgraded by a feed allow on the SAME key, so
         # only widen when the key is absent or the existing band is lower.
         # issue #5326: ``www_band`` (only when below ``band``) is the best band among the key's
