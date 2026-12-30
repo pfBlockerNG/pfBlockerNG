@@ -2218,7 +2218,8 @@ cannot be read, a feed's list that cannot be read, or no Update of the IP lists 
 A query: its codes and details are listed there. A CNAME target is not judged, as that takes an answer. `client` is the address whose Group
 Policies apply, and `time` (Unix seconds, default now) the moment their Schedules are read at. The answer's `client` is the trace's `clients`
 step: without a client its code is `no_client`, or one that says more, such as `no_snapshot`, `dnsbl_off` or `blocking_off`, and the domains were looked up for Baseline alone. `mac_unknown` there means that the client
-may be a User whose policies are not in the answer. It is left out when no domain came as far, as when pfB-DNS refuses the client. `generation`
+may be a User whose policies are not in the answer. It is left out when no domain came as far, as when pfB-DNS refuses the client.
+Where only the address asked decides whether the client is allowed (`openListeners`), the domains are looked up as if it were. `generation`
 is that of the DNSBL snapshot that the domain was looked up in. Without pfB-DNS each `result` is
 `unknown` with the code `not_serving`.
 
@@ -2236,7 +2237,7 @@ let it through, as codes with their arguments. It changes nothing, and Core eval
 | `direction` | `egress` (default): the client is behind the firewall, and the lists judge the target. `ingress`: the connection comes in from `client`, which the lists judge instead, by their rules for that direction. Both ends are then needed, of the same IP version, and `target` is an address, as such a client does not ask pfB-DNS |
 | `time` | Unix seconds, default now: the moment the Schedules of the policies are read at. Everything else is as it is now |
 | `qtype` | a DNS record type, `TYPE<number>` for one without a name, default `A`. Only the addresses of this type are looked up in the IP lists: ask again with `AAAA` for IPv6. For a type that has no address nothing is looked up |
-| `transport`, `listener` | `UDP` (default), `TCP`, `DoT`, `DoH` or `DoQ`, and the address of pfB-DNS that is asked |
+| `transport`, `listener` | `UDP` (default), `TCP`, `DoT`, `DoH` or `DoQ`, and the address of pfB-DNS that is asked. A platform may allow more clients on some of its addresses (`openListeners`) |
 | `resolveUpstream` | default `true`: the name is resolved. The queries are real ([the DNS trace](dns-trace.md)). A name whose addresses DNSBL hides is resolved too, which a client's query would not do, to look them up in the IP lists: the servers of a blocked domain see the name, and Unbound logs the query as the client's. With `false` nothing is sent, and what rests on it is unknown |
 
 Input that is no traffic is `invalid_argument`, naming the field. An address skips the DNS steps: the parameters for them are checked, and have no effect.

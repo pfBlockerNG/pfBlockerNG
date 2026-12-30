@@ -207,14 +207,11 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	client, listener := t.q.Client.Unmap().WithZone(""), t.q.Listener.Unmap().WithZone("")
 
 	plain := slices.Contains([]string{"", transportNames[clientUDP], transportNames[clientTCP]}, t.q.Transport)
-	disp, reply, by := g.judge(client, listener, plain, false, t.wire)
-	needsListener := !listener.IsValid() && g.acl.listenerDecides(client)
-	if needsListener { // go on as on an open one
-		disp = toDecider
-		if reply, by = g.own(listener, plain, false, t.wire); reply != nil {
-			disp = replyNow
-		}
+	needsListener, judged := !listener.IsValid() && g.acl.listenerDecides(client, t.q.Transport == transportNames[clientDoH]), client
+	if needsListener {
+		judged = netip.Addr{} // go on as on an open one: without an address the ACL refuses nobody
 	}
+	disp, reply, by := g.judge(judged, listener, plain, false, t.wire)
 	switch {
 	case disp == hangUp:
 		t.add(SegmentAccess, Blocked, "denied", nil, nil)

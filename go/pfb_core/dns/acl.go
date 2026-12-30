@@ -106,14 +106,18 @@ func (a *ACL) LookupAt(client, listener netip.Addr) ACLAction {
 	return rules.lookup(client.Unmap(), listener.Unmap()) // Addr.Prefix drops any zone
 }
 
-// listenerDecides reports whether client is refused on some listeners and allowed on others.
-func (a *ACL) listenerDecides(client netip.Addr) bool {
+// listenerDecides reports whether client is refused on some of the listeners it can ask and allowed on others. It can ask those of its
+// own IP version, and through a DoH front end (proxied) those of either.
+func (a *ACL) listenerDecides(client netip.Addr, proxied bool) bool {
 	rules := a.rules.Load()
 	if !client.IsValid() || rules == nil {
 		return false
 	}
-	for open := range rules.open { // all of them do the same for one client
-		return rules.lookup(client.Unmap(), open) != rules.lookup(client.Unmap(), netip.Addr{})
+	client = client.Unmap()
+	for open := range rules.open {
+		if proxied || open.Is4() == client.Is4() { // all of them do the same for one client
+			return rules.lookup(client, open) != rules.lookup(client, netip.Addr{})
+		}
 	}
 	return false
 }

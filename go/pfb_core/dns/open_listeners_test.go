@@ -122,6 +122,7 @@ func TestATraceSaysThatAnOpenListenerDecides(t *testing.T) {
 	r.g.SetACL(documentACLs(t, `"rows":[{"netblock":"192.0.2.0/24","action":"allow"},{"netblock":"198.51.100.2/32","action":"refuse"}],
 		"openListeners":["203.0.113.1"]`))
 	unnamed, block := netip.MustParseAddr("203.0.113.5"), "layers blocked block policy="+clientpolicy.Baseline+" rule=ads.example; cname skipped not_resolved; "
+	otherVersion := netip.MustParseAddr("2001:db8:9::5")
 	for _, c := range []struct {
 		q    TraceQuery
 		want string
@@ -130,6 +131,8 @@ func TestATraceSaysThatAnOpenListenerDecides(t *testing.T) {
 		{TraceQuery{Name: "nas.example", Client: unnamed}, "access unknown listener_needed; own_answer pass answered by=local_record; answer unknown unknown because=access"},
 		{TraceQuery{Name: "ads.example", Client: unnamed, Listener: netip.MustParseAddr("203.0.113.1"), NoUpstream: true}, block + "answer blocked blocked"},
 		{TraceQuery{Name: "ads.example", Client: unnamed, Listener: netip.MustParseAddr("203.0.113.2")}, "access blocked refused; answer blocked refused"},
+		{TraceQuery{Name: "ads.example", Client: otherVersion}, "access blocked refused; answer blocked refused"}, // it can ask no IPv4 address
+		{TraceQuery{Name: "ads.example", Client: otherVersion, Transport: "DoH", NoUpstream: true}, "access unknown listener_needed; " + block + "answer unknown unknown because=access"}, // but through a trusted front end
 		{TraceQuery{Name: "ads.example", Client: netip.MustParseAddr("198.51.100.2")}, "access blocked refused; answer blocked refused"},
 		{TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther), NoUpstream: true}, block + "answer blocked blocked"},
 	} {
