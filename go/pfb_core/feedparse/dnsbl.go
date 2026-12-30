@@ -174,8 +174,10 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	line = strings.ReplaceAll(strings.ReplaceAll(line, "\t", " "), "%20", "")
 
 	if strings.HasPrefix(line, "#") {
-		out.Stop = !p.cfg.Custom && strings.Contains(line, "Append critical updates below")
-		p.revFormat = p.revFormat || strings.Contains(line, "The Spamhaus Project Ltd")
+		if !p.cfg.Custom { // there a comment is only that
+			out.Stop = strings.Contains(line, "Append critical updates below")
+			p.revFormat = p.revFormat || strings.Contains(line, "The Spamhaus Project Ltd")
+		}
 		return out
 	}
 
