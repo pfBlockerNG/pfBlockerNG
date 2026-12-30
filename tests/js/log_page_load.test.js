@@ -23,6 +23,7 @@ assert.match(PAGE_SCRIPT, LOADING);
 function loadPage() {
 	const page = { '#logFile': { val: '' } };
 	const requests = [];
+	const asked = [];
 	function $(selector) {
 		const element = page[selector] = page[selector] || {};
 		const chain = {
@@ -40,7 +41,8 @@ function loadPage() {
 		return chain;
 	}
 	$.ajax = function(options) {
-		const request = { file: options.data.file };
+		const request = {};
+		asked.push(options.data.file);
 		requests.push(function(text) {
 			request.responseText = '|0|loaded|' + Buffer.from(text).toString('base64') + '|';
 			options.complete(request);
@@ -60,6 +62,7 @@ function loadPage() {
 			context.loadFile();
 		},
 		answer: function(index, text) { requests[index](text); },
+		asked: function() { return asked; },
 		shown: function() { return { name: page['#fbTarget'].html, text: (page['#fileContent'] || {}).val }; },
 	};
 }
@@ -88,6 +91,7 @@ test('the answer for an earlier selection comes last: the later file stays', () 
 	page.select('/var/log/pfblockerng/a.log');
 	page.select('/var/log/pfblockerng/b.log');
 
+	assert.deepEqual(page.asked(), ['/var/log/pfblockerng/a.log', '/var/log/pfblockerng/b.log']);
 	page.answer(1, 'text of b');
 	page.answer(0, 'text of a');
 	assert.deepEqual(page.shown(), { name: '/var/log/pfblockerng/b.log', text: 'text of b' });

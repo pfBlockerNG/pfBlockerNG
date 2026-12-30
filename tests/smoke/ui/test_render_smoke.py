@@ -4669,6 +4669,7 @@ def test_log_settings_section_redesign_render(webui: WebUI, php_error_log_guard:
         "rolling cap",
         "trims lines older than",
         "whichever cap is more restrictive",
+        "have no time on their lines",
     ):
         assert needle in body, f"Log Settings intro wording {needle!r} missing — redesign intro not rendered"
 

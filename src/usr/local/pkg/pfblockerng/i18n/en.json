@@ -1508,7 +1508,7 @@
 	"general.logs.general": "General",
 	"general.logs.help.days": "**Max days** — trims lines older than this many days (0 = disabled); independent of Max lines — whichever cap is more restrictive wins.",
 	"general.logs.help.lines": "**Max lines** — rolling cap; the log keeps only its most recent N lines.",
-	"general.logs.help.no_time": "The **pfBlockerNG**, **Error** and **Extras** logs under **Core Log Files** have no time on their lines, so **Max days** does not trim them: only **Max lines** limits them.",
+	"general.logs.help.no_time": "The **pfBlockerNG**, **Error** and **Extras** logs under **Core Log Files** on **Logs** have no time on their lines, so **Max days** does not trim them: only **Max lines** limits them.",
 	"general.logs.match": "Match",
 	"general.logs.max_days": "Max days",
 	"general.logs.max_lines": "Max lines",

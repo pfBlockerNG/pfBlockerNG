@@ -116,7 +116,7 @@ final class LogSettingsLayoutUiTest extends TestCase
 		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.days')", $intro);
 		// issue #6437: three logs of the service have no time on their lines, so Max days cannot trim them, and the help says so
 		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.no_time')", $intro);
-		$this->assertSame('The **pfBlockerNG**, **Error** and **Extras** logs under **Core Log Files** have no time on their lines, so **Max days** does not '
+		$this->assertSame('The **pfBlockerNG**, **Error** and **Extras** logs under **Core Log Files** on **Logs** have no time on their lines, so **Max days** does not '
 			. 'trim them: only **Max lines** limits them.', pfb_text('general.logs.help.no_time'));
 		$this->assertStringNotContainsString('general.trim_margin.', $intro);
 		$this->assertStringContainsString("\$trim->setHelp(pfb_text_html('general.trim_margin.help'))", $source);

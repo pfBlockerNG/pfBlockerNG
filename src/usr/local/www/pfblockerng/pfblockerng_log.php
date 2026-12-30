@@ -609,25 +609,24 @@ function loadFile() {
 	$("#fileStatusBox").show(250);
 	$("#filePathBox").show(250);
 	$("#fbTarget").html("");
-	var file = $("#logFile").val();
 
-	// An answer is shown only while its request is the last one, and under the name it was asked for
+	// An answer is shown only while its request is the last one: the list still names its file then
 	var request = lastLoad = $.ajax({
 			url: "/pfblockerng/pfblockerng_log.php",
 			type: "post",
 			data: { ajax: "ajax",
 					action: "load",
-					file: file
+					file: $("#logFile").val()
 				},
 			complete: function(req) {
 				if (request === lastLoad) {
-					loadComplete(req, file);
+					loadComplete(req);
 				}
 			}
 	});
 }
 
-function loadComplete(req, file) {
+function loadComplete(req) {
 	$("#fileContent").show(250);
 	var values = req.responseText.split("|");
 	values.shift(); values.pop();
@@ -637,7 +636,7 @@ function loadComplete(req, file) {
 		var fileinfo = values.shift();
 		var fileContent = window.atob(values[0]);
 		$("#fileStatus").html(fileinfo);
-		$("#fbTarget").html(file);
+		$("#fbTarget").html($("#logFile").val());
 		$("#fileRefreshBtn").show();
 		$("#fileContent").prop("disabled", false);
 		$("#fileContent").val(fileContent);

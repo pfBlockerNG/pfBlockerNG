@@ -27,7 +27,7 @@ final class LogTailWindowTest extends TestCase
 		@unlink($this->file);
 	}
 
-	/** @return array<string, array{int, int, string}> lines in the file, lines shown, the first line shown */
+	/** @return array<string, array{0: int, 1: int, 2: string, 3?: bool}> lines in the file, lines shown, the first line shown, a line feed at the end */
 	public static function logs(): array
 	{
 		return [
@@ -35,19 +35,20 @@ final class LogTailWindowTest extends TestCase
 			'exactly the cap' => [10000, 10000, 'line 1'],
 			'one line over the cap' => [10001, 10000, 'line 2'],
 			'well over the cap' => [10250, 10000, 'line 251'],
+			'one line over the cap, no line feed at the end' => [10001, 10000, 'line 2', FALSE],
 		];
 	}
 
 	#[DataProvider('logs')]
-	public function testALogOverTheCapShowsItsLastTenThousandLines(int $lines, int $shown, string $first): void
+	public function testALogShowsAtMostItsLastTenThousandLines(int $lines, int $shown, string $first, bool $lineFeedAtTheEnd = TRUE): void
 	{
 		$text = '';
 		for ($i = 1; $i <= $lines; $i++) {
 			$text .= "line {$i}\n";
 		}
-		file_put_contents($this->file, $text);
+		file_put_contents($this->file, $lineFeedAtTheEnd ? $text : rtrim($text, "\n"));
 
-		$data = explode("\n", rtrim($this->loaded($lines), "\n"));
+		$data = explode("\n", rtrim($this->loaded(pfb_count_lines($this->file)), "\n"));
 
 		$this->assertCount($shown, $data);
 		$this->assertSame($first, $data[0]);
