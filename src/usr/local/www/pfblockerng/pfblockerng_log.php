@@ -398,7 +398,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 			$data = '';
 			$linecnt = 0;
 			while (($line = @fgets($fhandle)) !== FALSE) {
-				if ($validate && $skipcnt >= $linecnt) {
+				if ($validate && $skipcnt > $linecnt) {
 					$linecnt++;
 					continue;
 				}
@@ -602,25 +602,32 @@ print($form);
 <script type="text/javascript">	
 //<![CDATA[
 
+var lastLoad;
+
 function loadFile() {
 	$("#fileStatus").html(<?=pfb_js_string(pfb_text_html('logs.status.loading'))?>);
 	$("#fileStatusBox").show(250);
 	$("#filePathBox").show(250);
 	$("#fbTarget").html("");
-	var ajaxRequest
+	var file = $("#logFile").val();
 
-	ajaxRequest = $.ajax({
+	// An answer is shown only while its request is the last one, and under the name it was asked for
+	var request = lastLoad = $.ajax({
 			url: "/pfblockerng/pfblockerng_log.php",
 			type: "post",
 			data: { ajax: "ajax",
 					action: "load",
-					file: $("#logFile").val()
+					file: file
 				},
-			complete: loadComplete
+			complete: function(req) {
+				if (request === lastLoad) {
+					loadComplete(req, file);
+				}
+			}
 	});
 }
 
-function loadComplete(req) {
+function loadComplete(req, file) {
 	$("#fileContent").show(250);
 	var values = req.responseText.split("|");
 	values.shift(); values.pop();
@@ -630,7 +637,7 @@ function loadComplete(req) {
 		var fileinfo = values.shift();
 		var fileContent = window.atob(values[0]);
 		$("#fileStatus").html(fileinfo);
-		$("#fbTarget").html($("#logFile").val());
+		$("#fbTarget").html(file);
 		$("#fileRefreshBtn").show();
 		$("#fileContent").prop("disabled", false);
 		$("#fileContent").val(fileContent);
