@@ -19733,10 +19733,11 @@ function pfblockerng_sync_on_changes() {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
 					// Issues #6553, #6554: a call can wait minutes for its answer, and a caller can hold settings of before a Sync save.
-					// Off, or another scope, means that nothing more is sent.
+					// A send ends when the stored Sync settings are no longer the ones it started with (off, another scope, other
+					// targets), and when this node took a policy from a peer in that time, which it must not send on.
 					config_read_file(FALSE, TRUE);
-					if (pfb_sync_manual_scope() !== $scope) {
-						pfb_logger("\n Sync stopped: the Sync settings changed.\n", 1);
+					if (config_get_path('installedpackages/pfblockerngsync/config/0') !== $pfb_sync || pfb_sync_receive_suppressed()) {
+						pfb_logger("\n Sync stopped: the Sync settings changed, or a policy was received.\n", 1);
 						break;
 					}
 					$digest = $scope === PFB_SYNC_POLICY ? pfb_sync_policy_current_digest() : NULL;

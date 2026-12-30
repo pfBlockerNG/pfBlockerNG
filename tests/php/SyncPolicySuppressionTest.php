@@ -341,6 +341,51 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->assertSame(['192.0.2.10:443'], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'target'), 'the record has the call that was made');
 	}
 
+	/** The calls of one send go to the targets, with the settings, that the send started with: a save of a target during a call ends it. */
+	public function testASendCallsNoLaterTargetAfterASaveOfItsTargetsDuringACall(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$first = config_get_path('installedpackages/pfblockerngsync/config/0/row/0');
+		config_set_path('installedpackages/pfblockerngsync/config/0/row/1', ['varsyncipaddress' => '192.0.2.11'] + $first);
+		$GLOBALS['pfb_test_xmlrpc_connections'] = [];
+		$GLOBALS['pfb_test_config_read_hook'] = static function (): void {
+			if ($GLOBALS['pfb_test_xmlrpc_connections'] !== []) {
+				config_set_path('installedpackages/pfblockerngsync/config/0/row/1/varsyncipaddress', '192.0.2.99');
+			}
+		};
+		try {
+			pfblockerng_sync_on_changes();
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertSame(['192.0.2.10'], array_column($GLOBALS['pfb_test_xmlrpc_connections'], 'ip'));
+	}
+
+	/** A policy that this node receives during a call is not sent on to the later targets. */
+	public function testASendCallsNoLaterTargetAfterAPolicyReceiveDuringACall(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$first = config_get_path('installedpackages/pfblockerngsync/config/0/row/0');
+		config_set_path('installedpackages/pfblockerngsync/config/0/row/1', ['varsyncipaddress' => '192.0.2.11'] + $first);
+		$GLOBALS['pfb_test_xmlrpc_connections'] = [];
+		$received = FALSE;
+		$GLOBALS['pfb_test_config_read_hook'] = function () use (&$received): void {
+			if ($GLOBALS['pfb_test_xmlrpc_connections'] !== [] && !$received) {
+				$received = TRUE;
+				$this->acceptPolicyReceive();
+			}
+		};
+		try {
+			pfblockerng_sync_on_changes();
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertTrue($received, 'before-state: the receive landed during the send');
+		$this->assertSame(['192.0.2.10'], array_column($GLOBALS['pfb_test_xmlrpc_connections'], 'ip'));
+	}
+
 	/** Each call sends the settings as they are stored at its time, so its record carries the digest of that payload. */
 	public function testACallAfterAPolicySaveIsRecordedWithTheDigestOfWhatItSent(): void
 	{
@@ -361,7 +406,7 @@ final class SyncPolicySuppressionTest extends TestCase
 		}
 
 		$this->assertSame(['Deny_Inbound', 'Deny_Both'], array_map(static fn (array $call): string => $call[1]['installedpackages']['pfblockernggroupsv4']['config'][0]['action'],
-			$GLOBALS['pfb_test_xmlrpc_calls']), 'before-state: the second call sends the saved action');
+			$GLOBALS['pfb_test_xmlrpc_calls']), 'the second call sends the saved action');
 		$this->assertSame([$before, pfb_sync_policy_current_digest()], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'digest'));
 	}
 
