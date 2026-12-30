@@ -187,7 +187,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_RELCK'), $html);
-		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]", $html);
+		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]\n\nBlock for a short time: this Domain will be blocked for the Unlock duration", $html);
 
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600, 'lock' => TRUE]];
 		$html = self::render($row);

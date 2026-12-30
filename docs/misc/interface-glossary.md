@@ -94,7 +94,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Term | Meaning here | Do not mix up with | Key |
 | --- | --- | --- | --- |
 | Update | The run that downloads the feeds, builds the lists and applies saved changes. | A new version of the package, which is on **Software**. | `general.apply` |
-| Scheduled feeds, All feeds, All feeds and data | What an Update downloads again although nothing seems to have changed. The data are GeoIP, ASN and TOP1M. Until #6489, **Update** calls the setting **Force download** and the last choice **All downloadable data**. | A schedule that the user makes. | `update.download.scheduled` |
+| Scheduled feeds, All feeds, All feeds and data | What an Update downloads again although nothing seems to have changed. The data are GeoIP, ASN, TOP1M and DNSBL Category. Until #6489, **Update** calls the setting **Force download** and the last choice **All downloadable data**. | A schedule that the user makes. | `update.download.scheduled` |
 | Process again | Build the lists again from the feeds that are already downloaded. Until #6489, **Update** calls it **Force parse**. | A download. | `update.parse.help` |
 | Hold | A feed that is downloaded once and then kept. | A pause of the blocking. | `feed.state.help.hold` |
 | Flex | A feed that is also downloaded if its certificate is not valid. | A flexible schedule. | `feed.state.help.flex` |

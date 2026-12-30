@@ -288,6 +288,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 			$html,
 			"Unlocked panel IP row must keep Re-Lock, got:\n{$html}"
 		);
+		$this->assertStringContainsString('title="Block again: IP [ 192.0.2.11 ]? This ends its temporary unlock in every firewall table that lists it."', $html);
 		$this->assertStringContainsString(
 			'PFBIPSUP|add|192.0.2.11|pfB_Exact_v4',
 			$html,
@@ -412,6 +413,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 
 		$lock = implode('', pfb_alerts_unlocked_entry_actions('dnsbl', $domain, 'DNSBL', $GLOBALS['clists'], TRUE));
 		$this->assertStringContainsString('DNSBL_REULCK|' . $domain . '|DNSBL', $lock, "a lock row must offer to end the lock, got:\n{$lock}");
+		$this->assertStringContainsString("title=\"Allow again: Domain [ {$domain} ]? This ends its temporary block;", $lock);
 		$this->assertStringNotContainsString('DNSBL_LCK|', $lock, "a lock row must not offer Re-Lock, got:\n{$lock}");
 		$this->assertStringNotContainsString('DNSBLWT|add|', $lock, "a lock row must not offer the whitelist plus, got:\n{$lock}");
 	}

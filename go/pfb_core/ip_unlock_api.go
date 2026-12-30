@@ -404,7 +404,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 			held = slices.DeleteFunc(held, func(x update.IPHole) bool { return x == o })
 			return update.SetIPHoles(h.store, held)
 		}
-		const kept = "Core keeps the unlock until it ends or is locked"
+		const kept = "Core keeps the unlock until it ends or the address is blocked again"
 		// what an unlock that ends in this loop put back, no later one of its address puts back again (issue #5812). One that failed
 		// stays held, and its own end blocks every table it covers: the later ones leave those to it only when the reply names it
 		done := slices.Clone(open)

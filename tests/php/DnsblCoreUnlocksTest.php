@@ -241,7 +241,7 @@ final class DnsblCoreUnlocksTest extends TestCase
 		$error = pfb_dnsbl_unlock_toggle($call, $mode, 'a.example', 'DNSBL', 4100000300);
 
 		$this->assertIsString($error);
-		$this->assertStringContainsString('Deny Config Write', $error);
+		$this->assertStringContainsString("'Deny Config Write', so it cannot change a temporary unlock or a temporary block.", $error);
 		$this->assertSame([], $calls->getArrayCopy(), 'Core is not asked for, nor sent, its set');
 	}
 

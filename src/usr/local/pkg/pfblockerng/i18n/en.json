@@ -2822,7 +2822,7 @@
 	"reports.unlock.note.ip": "Unlocking is temporary: it ends on its own after the chosen Unlock duration.",
 	"reports.unlock.note.ip_covers": "It covers the feeds of this table and of every Deny table. GeoIP and Custom Source entries keep blocking the IP.",
 	"reports.unlock.note.ip_details": "Review Threat Source ( i ) Icons for further IP details.",
-	"reports.unlock.readonly": "Your account has 'Deny Config Write', so it cannot change a temporary unlock.",
+	"reports.unlock.readonly": "Your account has 'Deny Config Write', so it cannot change a temporary unlock or a temporary block.",
 	"reports.unlock.takes_effect": "This takes effect within about 10 seconds.",
 	"reports.unlock.title": "Temporary Unlock",
 	"reports.unlocked.domains": "Unlocked Domain(s)",

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -103,6 +104,9 @@ func TestAnUnlockATableFailedForAsksNothingWhenSentBackAsHeld(t *testing.T) {
 			}
 			if err == nil {
 				t.Fatalf("the %s did not fail", c.op)
+			}
+			if c.op == "restore" && !strings.Contains(err.Error(), "Core keeps the unlock until it ends or the address is blocked again") {
+				t.Errorf("the failed Lock says %q, want how long the unlock is kept", err)
 			}
 			if c.dropped {
 				for _, id := range []string{"ip-set/Abuse/ipv4", "ip-set/Spam/ipv4", "ip-aggregate/deny/ipv4"} {
