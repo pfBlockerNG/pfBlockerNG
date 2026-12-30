@@ -477,7 +477,7 @@ STUBEOF
     mkdir -p "${WORK}/vm" "$1"
     [ -e "${WORK}/vm/qemu-system-x86_64" ] || cp "$(readlink -f "$(command -v sh)")" "${WORK}/vm/qemu-system-x86_64"
     # In a substitution, so that it is no job of this shell, which would report the kill.
-    VM="$(cd "$1" && { "${WORK}/vm/qemu-system-x86_64" -c 'while :; do sleep 1; done' vm -drive "file=$2,if=none" </dev/null >/dev/null 2>&1 & echo "$!"; })"
+    VM="$(cd "$1" && { "${WORK}/vm/qemu-system-x86_64" -c 'while true; do sleep 1; done' vm -drive "file=$2,if=none" </dev/null >/dev/null 2>&1 & echo "$!"; })"
   }
   state_of() { case "$(ps -o stat= -p "$1")" in ''|Z*) echo gone ;; *) echo running ;; esac; }
   end_stand_ins() { kill -9 "$LEFT" "$OTHER_RUN" "$FOREIGN" 2>/dev/null || true; }
