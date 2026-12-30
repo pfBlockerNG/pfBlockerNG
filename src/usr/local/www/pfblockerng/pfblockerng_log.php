@@ -398,7 +398,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 			$data = '';
 			$linecnt = 0;
 			while (($line = @fgets($fhandle)) !== FALSE) {
-				if ($validate && $skipcnt >= $linecnt) {
+				if ($validate && $skipcnt > $linecnt) {
 					$linecnt++;
 					continue;
 				}
@@ -602,21 +602,29 @@ print($form);
 <script type="text/javascript">	
 //<![CDATA[
 
+var lastLoad;
+
 function loadFile() {
 	$("#fileStatus").html(<?=pfb_js_string(pfb_text_html('logs.status.loading'))?>);
 	$("#fileStatusBox").show(250);
 	$("#filePathBox").show(250);
 	$("#fbTarget").html("");
-	var ajaxRequest
+	// Download and Clear act on the file of the list, so the text of the file before it is not left on the page
+	$("#fileContent").val("");
 
-	ajaxRequest = $.ajax({
+	// An answer is shown only while its request is the last one: the list still names its file then
+	var request = lastLoad = $.ajax({
 			url: "/pfblockerng/pfblockerng_log.php",
 			type: "post",
 			data: { ajax: "ajax",
 					action: "load",
 					file: $("#logFile").val()
 				},
-			complete: loadComplete
+			complete: function(req) {
+				if (request === lastLoad) {
+					loadComplete(req);
+				}
+			}
 	});
 }
 

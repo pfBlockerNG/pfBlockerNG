@@ -519,6 +519,7 @@ $section->addInput(new Form_StaticText(
 	. '<ul style="margin-bottom:0">'
 	. '<li>' . pfb_text_html('general.logs.help.lines') . '</li>'
 	. '<li>' . pfb_text_html('general.logs.help.days') . '</li>'
+	. '<li>' . pfb_text_html('general.logs.help.no_time') . '</li>'
 	. '</ul>'
 ));
 

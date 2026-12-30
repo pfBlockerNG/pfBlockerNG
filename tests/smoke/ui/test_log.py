@@ -209,6 +209,25 @@ def test_load_returns_real_file_content(webui: WebUI, smoke_vm: helpers.SmokeVM)
         _rm(vm, target)
 
 
+def test_load_shows_the_last_ten_thousand_lines_of_a_longer_log(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6433: a log over the cap is shown from the line that leaves exactly 10,000, as the status says."""
+    vm = smoke_vm
+    target = _scratch_log(vm)
+    try:
+        _seed_file(vm, target, "".join(f"line {number}\n" for number in range(1, 10002)))
+        resp = _post_load(webui, _csrf(webui), target)
+        assert not looks_like_login_page(resp.text), "load POST returned the login form (session lost)"
+        code, decoded = _decode_load_body(resp.text)
+        assert code == "0", f"load did not report success: envelope={resp.text[:200]!r}"
+        assert "[ Displaying last 10000 lines only ]" in resp.text.split("|")[2], "the status does not name the cap"
+        shown = decoded.splitlines()
+        assert (len(shown), shown[0], shown[-1]) == (10000, "line 2", "line 10001"), (
+            f"the page shows {len(shown)} lines, from {shown[0]!r} to {shown[-1]!r}; expected the last 10000"
+        )
+    finally:
+        _rm(vm, target)
+
+
 def test_load_does_not_html_escape_content(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """``act=load`` preserves characters that need HTML escaping in markup."""
     vm = smoke_vm
