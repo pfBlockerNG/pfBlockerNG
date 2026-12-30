@@ -531,12 +531,12 @@ def test_a_restart_of_the_service_resolves_no_listed_name(gw: Gateway, mode: str
 def test_standalone_filters_through_core_crashes_and_in_safe_mode(
     gw: Gateway, gateway_on: State, stub_dns: _StubDnsServer
 ) -> None:
-    """Core crashes until safe mode in Standalone: silence at most, and Unbound stays stopped (#4986).
+    """Core crashes until safe mode in Standalone: silence at most, never an unfiltered answer (#4986).
 
     Given pfB-DNS serving in Standalone mode, and an on-box probe asking for a listed name all the time,
     When Core is killed until its crash budget is spent,
     Then the Outpost runs Core for pfB-DNS alone, the listed name is blocked and an allowed one resolves; the probe got
-      the VIP or no address each time, and Unbound was not started.
+      the VIP or no address each time, and Unbound is stopped after each exit and in safe mode.
     """
     vm = gw.vm
     reset = f"{PHP_BIN} -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_reset"
@@ -560,7 +560,7 @@ def test_standalone_filters_through_core_crashes_and_in_safe_mode(
             command = _sh(vm, f"ps -o command= -p $(cat {PROXY_PID_FILE})").stdout
             assert " --dns-only" in command, f"Core does not run for DNS alone: {command!r}"
             assert _answered_by_stub(gw, stub_dns), "an allowed name in safe mode is not resolved"
-            rows = probe.stop()
+            _assert_never_resolved(vm, probe.stop())
             assert not _unbound_running(vm), f"safe mode started Unbound: {_listeners(vm)}"
         finally:
             probe.abort()
@@ -568,7 +568,6 @@ def test_standalone_filters_through_core_crashes_and_in_safe_mode(
             assert ended.returncode == 0, f"core_reset failed: {ended.stdout!r} {ended.stderr!r}"
             h.wait_core_api(vm)
             _wait(lambda: _serves(gw), "pfB-DNS serves after safe mode", vm)
-        _assert_never_resolved(vm, rows)
 
 
 def test_standalone_with_a_damaged_dnsbl_blocks_with_the_previous_one_and_then_answers_servfail(
@@ -580,7 +579,7 @@ def test_standalone_with_a_damaged_dnsbl_blocks_with_the_previous_one_and_then_a
     When the current snapshot is damaged and Core starts again,
     Then the listed name is still blocked and an allowed one resolves;
     When the previous one is damaged too and Core starts again,
-    Then a client gets SERVFAIL for both, and Unbound is still stopped;
+    Then a client gets SERVFAIL for both, and Unbound is stopped;
     When an Update runs,
     Then pfB-DNS serves and filters again.
     """
@@ -604,14 +603,15 @@ def test_standalone_with_a_damaged_dnsbl_blocks_with_the_previous_one_and_then_a
         assert _startup_notices(vm, DNSBL_SNAPSHOT_NOTICE_ID) == [], "before: a notice about the snapshot"
         try:
             restart_with_damaged(DNSBL_SNAPSHOT, "previous DNSBL snapshot")
-            _wait(lambda: _serves(gw), "the previous snapshot blocks the listed name", vm)
+            answer, raw = _ask(gw.client, "udp", gw.names.ready)  # once: the notice comes when pfB-DNS serves
+            assert h.is_null_ip(answer), f"the listed name with the previous snapshot: {answer}\n{raw}"
             assert _answered_by_stub(gw, stub_dns), "an allowed name with the previous snapshot is not resolved"
 
             restart_with_damaged(f"{DNSBL_SNAPSHOT}.previous", "SERVFAIL")
             for name in (gw.names.ready, h.unique_domain("refused")):
                 answer, raw = _ask(gw.client, "udp", name)
                 assert answer.rcode == "SERVFAIL", f"{name} with no snapshot that loads: {answer}\n{raw}"
-            assert not _unbound_running(vm), f"Unbound was started: {_listeners(vm)}"
+            assert not _unbound_running(vm), f"Unbound runs: {_listeners(vm)}"
         finally:
             h.apply_update(vm)
             _wait(lambda: _serves(gw), "pfB-DNS filters again after the Update", vm)
