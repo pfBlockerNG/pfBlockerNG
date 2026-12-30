@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d2f8f0a79`  pfb-dns: tell a server the UDP size of pfB-DNS, not of the client  (#6552) — not requested (owner); Leveret triaged, Codex clean on 5f1b8b605
+- `eaf367b64`  core: a flag for the path of the platform document  (#6546) — not requested (owner); Leveret triaged, Codex clean on 0bcb42247
 - `9346fb0a1`  scripts: merge the interface text catalogs by key  (#6530) — not requested; Leveret triaged, Codex clean on 94e988484
 - `a3bad40a9`  sync: send nothing after a save that turned sync off  (#6539) — not requested; Leveret triaged, Codex clean on f57267257
 - `30db7bf4e`  www: the IP and GeoIP summary refuses an open Permit Inbound  (#6536) — not requested; Leveret and Codex clean on 81a04bda1
