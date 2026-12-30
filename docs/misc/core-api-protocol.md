@@ -140,11 +140,14 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
   logs the cause once while it repeats, and so does the Outpost for a refused address and unreadable settings.
 
 Without `--jobs-fd`, and so with `--jobs-socket` too, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
-so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
-directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone.
+so it needs the right to bind their ports. It binds the same plan, from the settings and from the platform document
+([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone.
 It asks no Outpost for the platform document.
 
-- **A missing `dns_platform.json`** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
+- **`--dns-platform-file PATH`** names the document's file, an absolute path (issue #6527). The platform writes it and Core only reads it.
+  Without the flag it is `dns_platform.json` in the state directory. A platform replaces the file by a rename, so that Core never
+  reads half of it, and then sends `PlatformChanged`.
+- **A missing platform document** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
   good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
   `{"version": 1}`.
 - **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners.

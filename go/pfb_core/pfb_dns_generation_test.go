@@ -100,7 +100,7 @@ func newGenerationRig(t *testing.T, schema settings.Schema) *generationRig {
 		dnsHost: &dnsHost{runningCore: &runningCore{t: t, stderr: &pfbLog.syncBuffer}, addr: loopbackAddr(port)}}
 	r.methods["SetTemporaryUnlocks"] = method{}
 	logger := log.New(pfbLog, "", 0)
-	r.platform = &steppedPlatform{fileDNS: fileDNS{dir: state, logger: logger}}
+	r.platform = &steppedPlatform{fileDNS: fileDNS{document: filepath.Join(state, "dns_platform.json"), logger: logger}}
 	r.dns = newPfbDNS(t.Context(), dns.Paths{StatsDir: dir, LogDir: dir}, state, r.platform,
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, store, nil, nil, nil, nil, logger)
 	t.Cleanup(func() {

@@ -1009,15 +1009,15 @@ func (outpostDNS) Pinholes(ctx context.Context, op string, c link.PinholeChange)
 	return process.Pinholes(ctx, op, c)
 }
 
-// fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its platform document, and a missing file
+// fileDNS is the file platform's DNS driver: document is the path of its platform document, and a missing file
 // is an error, as absent acls would allow every client; it has no Unbound, and its notices are log lines.
 type fileDNS struct {
-	dir    string
-	logger *log.Logger
+	document string
+	logger   *log.Logger
 }
 
 func (f fileDNS) Platform(context.Context) (json.RawMessage, error) {
-	return os.ReadFile(filepath.Join(f.dir, "dns_platform.json"))
+	return os.ReadFile(f.document)
 }
 
 func (f fileDNS) Notice(_ context.Context, _, text string) error {
