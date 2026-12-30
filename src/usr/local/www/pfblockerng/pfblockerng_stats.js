@@ -143,7 +143,7 @@
 		if (document.querySelector('.pfb-pie-zoom-dialog')) { return; }
 		const title = button.getAttribute('aria-label');
 		const modal = $('<div class="modal fade" tabindex="-1" role="dialog"><div class="modal-dialog modal-lg pfb-pie-zoom-dialog" role="document"><div class="modal-content">'
-			+ '<div class="modal-header"><button type="button" class="close" data-dismiss="modal" ><span aria-hidden="true">&times;</span></button>'
+			+ '<div class="modal-header"><button type="button" class="close" data-dismiss="modal"><span aria-hidden="true">&times;</span></button>'
 			+ '<h4 class="modal-title"></h4></div><div class="modal-body"><div class="pfb-pie-zoomed"></div></div></div></div></div>');
 		modal.find('.close').attr('aria-label', texts.close);
 		modal.attr('aria-labelledby', data.id + '_zoom_title');

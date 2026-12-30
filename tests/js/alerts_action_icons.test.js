@@ -249,6 +249,17 @@ test('PFBIPWHITE posts the plain name of a source that other groups have too', (
 	assert.equal(onlySubmit(page)['#table'], 'pfB_Q');
 });
 
+test('PFBIPWHITE names the whitelist it would create and posts its marker', () => {
+	assert.match(SOURCE, /\['options'\]\[\] = 'NEW_pfB_Whitelist_' \. substr\(\$gtype, 2\);/);
+	const page = loadPage();
+	const chooser = page.click('PFBIPWHITE|192.0.2.1|NEW_pfB_Whitelist_v4');
+	assert.deepEqual(page.labels(chooser), ['0) Create new pfB_Whitelist_v4', 'Cancel']);
+	page.press('0) Create new pfB_Whitelist_v4');
+	page.press('No');
+
+	assert.equal(onlySubmit(page)['#table'], 'NEW_pfB_Whitelist_v4');
+});
+
 // The text a dialog shows: what .text() put into it and its children (markup set through .html() is not text).
 function dialogText(el) {
 	return (el.textValue || '') + el.children.map(dialogText).join('');

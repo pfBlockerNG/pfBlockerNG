@@ -81,6 +81,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 	/** Review of #4702: the Unlocked panel says when each IP unlock ends and when Core keeps the set queued; no text says a reload ends it. */
 	public function testTheUnlockedPanelSaysWhenAnIpUnlockEndsAndWhenItIsQueued(): void
 	{
+		$this->assertSame(2, preg_match_all('/pfb_text_english\(static function \(\) use \(&\$(?:dnsbl|ip)_unlock_error/', self::$source), 'the log gets both reasons in English');
 		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call', \$ip_unlock_error, \$ip_unlock_queued, \$ip_deny_tables)", self::$source);
 		$this->assertStringContainsString('= pfb_ip_unlock_tables($ip_unlocks, $ip_deny_tables);', self::$source, 'an alert of any Deny table offers the Lock (issue #4716)');
 		$this->assertStringContainsString("array(\$ip_unlocks, pfb_text_html('reports.unlocked.ips'), pfb_text_html('reports.unlocked.table'))", self::$source, 'the panel lists Core\'s unlocks with their expiry');

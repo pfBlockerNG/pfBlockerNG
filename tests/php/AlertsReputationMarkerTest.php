@@ -177,6 +177,8 @@ final class AlertsReputationMarkerTest extends TestCase
 					$this->assertSame(!$custom, str_contains($html, 'id="IPULCK|'), "Unlock, {$feed}, in the Custom List: " . var_export($custom, TRUE));
 				}
 			}
+			$this->answer = array_replace(self::LISTED, ['listed' => FALSE]);
+			$this->assertStringNotContainsString('id="PFBIPSUP|', $this->row('A1_v4', '192.0.2.9', self::NET), 'no list has the address: nothing to Exempt it from');
 			$this->answer = NULL;
 			$this->assertStringNotContainsString('id="IPULCK|', $this->row('A_custom_v4', '192.0.2.9', self::NET), 'Core is down: the feed decides');
 		} finally {
