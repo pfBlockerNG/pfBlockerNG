@@ -39,10 +39,13 @@ PAGES = [page for page in PAGE_TABLE if page not in _GEOIP[1:]]
 
 # The index and the text of each control or heading that is cut off, and the page when it scrolls sideways. A text is
 # cut off when it is wider than its box, when its box leaves the panel, when another button covers it, and when it is a
-# hint wider than its empty field.
+# hint wider than its empty field. The notice on General, which English does not have, comes last: the other indices
+# are then those of the English page.
 _CUT_OFF = """() => {
     const names = 'button, .btn, label, .control-label, .panel-title, .nav > li > a, th, input[placeholder]';
-    const boxes = [...document.querySelectorAll(names)];
+    const all = [...document.querySelectorAll(names)];
+    const isNotice = box => box.closest('.form-group')?.querySelector('a[href$="/pfBlockerNG/issues"]');
+    const boxes = [...all.filter(box => !isNotice(box)), ...all.filter(isNotice)];
     const pen = document.createElement('canvas').getContext('2d');
     const hintIsWider = box => {
         const style = getComputedStyle(box);
@@ -58,7 +61,9 @@ _CUT_OFF = """() => {
     };
     const leavesPanel = box => {
         const [a, b] = [box, box.closest('.panel') || box].map(one => one.getBoundingClientRect());
-        return a.left < b.left - 1 || a.right > b.right + 1;
+        // The padding of a form label is outside the panel in every language
+        const inset = side => box.matches('button, .btn') ? 0 : parseFloat(getComputedStyle(box)['padding' + side]);
+        return a.left + inset('Left') < b.left - 1 || a.right - inset('Right') > b.right + 1;
     };
     const isCut = box => box.scrollWidth > box.clientWidth + 1 || leavesPanel(box)
         || (box.matches('input') ? !box.value && hintIsWider(box) : box.matches('button, .btn') && isCovered(box));
