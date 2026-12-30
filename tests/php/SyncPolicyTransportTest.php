@@ -624,13 +624,17 @@ final class SyncPolicyTransportTest extends TestCase
 
 	/**
 	 * Issue #6556: pfSense's client reads its time limit in milliseconds. The field is in seconds and at most 600; a higher
-	 * stored value counts as 600 and stays as it is stored. Nothing or 0 is the default of 150 seconds.
+	 * stored value counts as 600 and stays as it is stored. Nothing, 0 and what is no positive number are the default of 150 seconds:
+	 * 0 milliseconds would be no time limit at all.
 	 */
 	#[TestWith(['37', 37000])]
 	#[TestWith(['600', 600000])]
 	#[TestWith(['5000', 600000])]
 	#[TestWith(['', 150000])]
 	#[TestWith(['0', 150000])]
+	#[TestWith(['00', 150000])]
+	#[TestWith(['abc', 150000])]
+	#[TestWith(['-5', 150000])]
 	public function testTheStoredSecondsReachTheClientInMilliseconds(string $stored, int $sent): void
 	{
 		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');

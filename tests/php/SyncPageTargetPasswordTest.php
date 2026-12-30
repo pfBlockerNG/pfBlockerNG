@@ -399,4 +399,21 @@ final class SyncPageTargetPasswordTest extends TestCase
 
 		$this->assertEquals(600, config_get_path(self::SECTION . '/varsynctimeout'));
 	}
+
+	/** A value stored before issue #6556 can be above the field's maximum, and a browser refuses to submit such a field. */
+	public function testAStoredTimeLimitAboveTheMaximumIsShownAsTheMaximum(): void
+	{
+		config_set_path(self::SECTION . '/varsynctimeout', '5000');
+
+		$this->assertSame('600', self::fields($this->page())['varsynctimeout']);
+		$this->assertSame('5000', config_get_path(self::SECTION . '/varsynctimeout'), 'a view stores nothing');
+	}
+
+	/** Zero-padded zero is zero: the default, stored as nothing. */
+	public function testAPostedZeroInAnyFormIsStoredAsNothing(): void
+	{
+		$this->save(['varsynctimeout' => '00'] + self::form([self::A, self::B]));
+
+		$this->assertSame('', config_get_path(self::SECTION . '/varsynctimeout'));
+	}
 }

@@ -569,9 +569,10 @@ final class SyncPolicySuppressionTest extends TestCase
 
 	/**
 	 * Issue #6556: pfSense's client repeats a call that got no answer in time, up to four attempts, and the peer may have
-	 * completed the one before. A receive handed over twice leaves what one leaves.
+	 * completed the one before. A policy receive handed over twice leaves what one leaves. (In the scopes `all` and `lists` pfSense
+	 * merges the sections itself, and the same sections merged twice are the same sections.)
 	 */
-	public function testAReceiveHandedOverTwiceLeavesWhatOneLeaves(): void
+	public function testAPolicyReceiveHandedOverTwiceLeavesWhatOneLeaves(): void
 	{
 		$this->seedNode(PFB_SYNC_POLICY, 'manual');
 		$receive = function (): array {
