@@ -511,8 +511,8 @@ if (isset($savemsg)) {
 						$selectadd->setWidth(8)->setAttribute('style', 'width: auto');
 						print ($selectadd);
 						if (in_array($aliasname_raw, $unused_groups, TRUE)) {
-							print ('<span class="text-danger">' . sprintf(gettext('Not in use: select the group in %1$sBaseline%2$s or in an enabled Group Policy.'),
-								'<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline">', '</a>') . '</span>');
+							print ('<div class="text-danger" style="clear: both">' . sprintf(gettext('Not in use: select the group in %1$sBaseline%2$s or in an enabled Group Policy.'),
+								'<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline">', '</a>') . '</div>');
 						}
 					?>
 					</td>
