@@ -566,6 +566,8 @@ def test_a_catalog_feed_goes_to_the_group_of_its_category_or_to_a_new_one(
             entries = [value for name, value in form.items() if name.startswith("entry-")]
             assert entries == [f"feed|{_STEVENBLACK}", f"feed|{_EASYLIST}"]
 
+            other = add(_EASYLIST, into="Ads")
+            assert (other["rowid"], other["aliasname_loaded"]) == (str(free), "Ads")
             other = add(_EASYLIST, into="")
             assert (other["rowid"], other["aliasname"], other["aliasname_loaded"]) == (str(free + 1), "Ads_2", "")
         finally:

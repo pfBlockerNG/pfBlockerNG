@@ -418,7 +418,7 @@ function pfb_category_providers(string $language = 'EN', string $files = __DIR__
 
 /**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
- * categories. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label` that says what it is.
+ * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label` that says what it is.
  *
  * @return list<array{value: string, name: string, label: string}>
  */
@@ -427,16 +427,18 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 	$has = static fn(string ...$texts): bool => $term === '' || array_filter($texts, static fn(string $t): bool => mb_stripos($t, $term) !== FALSE) !== [];
 	$found = $stored = [];
 	$catalog = pfb_catalog_feeds($gtype);
+	$offers = array_column(pfb_catalog_offers($gtype), NULL, 'id');
+	$discontinued = array_diff_key($catalog, $offers);
 	foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
 		if (is_array($feed) && is_string($feed['id'] ?? NULL) && is_string($feed['name'] ?? NULL)) {
 			$stored[$feed['id']] = TRUE;
-			if ($has($feed['name'], isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
+			if (!isset($discontinued[$feed['id']]) && $has($feed['name'], isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
 				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'],
 					'label' => isset($feed['text']) ? pfb_text('group.entry.source', ['name' => $feed['name']]) : pfb_text('group.entry.feed', ['name' => $feed['name']])];
 			}
 		}
 	}
-	foreach (array_diff_key(array_column(pfb_catalog_offers($gtype), NULL, 'id'), $stored) as $id => $feed) {
+	foreach (array_diff_key($offers, $stored) as $id => $feed) {
 		if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
 			$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'label' => pfb_text('group.entry.catalog', ['name' => $feed['header']])];
 		}
@@ -493,30 +495,25 @@ function pfb_group_rows_posted(array $post): array {
 	return $rows;
 }
 
-/** The longest of the frequencies to choose from in which a feed that is updated every $stated (pfb_feed_updates_html()) misses no update, or '' when that is not known. */
-function pfb_catalog_feed_frequency(string $stated): string {
+/** Every how many hours each of the frequencies to choose from checks a feed. */
+const PFB_CRON_HOURS = ['01hour' => 1, '02hours' => 2, '03hours' => 3, '04hours' => 4, '06hours' => 6, '08hours' => 8, '12hours' => 12, 'EveryDay' => 24, 'Weekly' => 168];
+
+/** The frequency at which to check a feed of the catalog whose group there says $cron: a lower one when the feed is updated less often than that, as $stated (pfb_feed_updates_html()). */
+function pfb_catalog_feed_frequency(string $stated, string $cron): string {
 	preg_match('/^P(T?)(\d+)([MHDW])$/D', $stated, $part);
 	$hours = (int) ($part[2] ?? 0) * match (($part[1] ?? '') . ($part[3] ?? '')) { 'TM' => 1 / 60, 'TH' => 1, 'D' => 24, 'W' => 168, 'M' => 720, default => 0 };
-	return match (TRUE) {
-		$hours <= 0   => '',
-		$hours >= 168 => 'Weekly',
-		$hours >= 24  => 'EveryDay',
-		$hours >= 12  => '12hours',
-		$hours >= 8   => '08hours',
-		$hours >= 6   => '06hours',
-		$hours >= 4   => '04hours',
-		$hours >= 3   => '03hours',
-		$hours >= 2   => '02hours',
-		default       => '01hour',
-	};
+	$lower = array_filter(PFB_CRON_HOURS, static fn(int $every): bool => $every <= $hours && $every > (PFB_CRON_HOURS[$cron] ?? 0));
+	return array_key_last($lower) ?? $cron;
 }
 
-/** @return array<string, string> how often to check each feed of the catalog of $gtype, by ID: as often as it is updated, or when that is not known, as its group there says */
+/** @return array<string, string> how often to check each feed of the catalog of $gtype, by ID */
 function pfb_catalog_frequencies(string $gtype): array {
 	$cron = [];
 	foreach (pfb_feeds_catalog()[$gtype] ?? [] as $group) {
 		foreach ($group['feeds'] ?? [] as $feed) {
-			$cron += array_fill_keys(array_column([$feed, ...$feed['alternate'] ?? []], 'id'), pfb_catalog_feed_frequency($feed['update_frequency'] ?? '') ?: (string) ($group['cron'] ?? ''));
+			foreach ([$feed, ...$feed['alternate'] ?? []] as $one) {
+				$cron += [$one['id'] => pfb_catalog_feed_frequency($one['update_frequency'] ?? $feed['update_frequency'] ?? '', (string) ($group['cron'] ?? ''))];
+			}
 		}
 	}
 	return $cron;
@@ -638,7 +635,7 @@ function pfb_group_names(array $groups): array {
  */
 function pfb_group_prefill(string $gtype, string $action, string $what, array $groups, string $category = '', ?string $into = NULL): ?array {
 	$names = pfb_group_names($groups);
-	if (str_starts_with($what, 'Whitelist|')) {
+	if ($action === 'addgroup' && str_starts_with($what, 'Whitelist|')) {
 		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $what), 3), 3, '');	// one line, whatever the link says
 		return [count($groups), ['aliasname' => pfb_feed_free_name('Whitelist', $names), 'description' => 'pfBlockerNG Whitelist', 'action' => 'Permit_Outbound'],
 			[['value' => 'new|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => 'Whitelist_custom'] + PFB_ENTRY_ROW]];
@@ -648,7 +645,7 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 		return NULL;
 	}
 	$in = $feed['categories'] ?? [];
-	$category = in_array($category, $in, TRUE) ? $category : $in[0] ?? $feed['header'];
+	$category = in_array($category, $in, TRUE) ? $category : $in[0] ?? '';
 	$name = pfb_category_group_name($category);
 	$at = $into === '' ? FALSE : array_search($into ?? $name, $names, TRUE);
 	$group = $at !== FALSE ? $groups[$at] : ['aliasname' => pfb_feed_free_name($name, $names), 'description' => pfb_catalog_categories($gtype)[$category]['description'] ?? '',
@@ -676,8 +673,8 @@ function pfb_group_add_to_html(string $gtype, string $id, string $category, arra
 		$hidden .= "<input type=\"hidden\" name=\"{$name}\" value=\"" . htmlspecialchars($value) . '" />';
 	}
 	return "<form method=\"get\" action=\"/pfblockerng/pfblockerng_category_edit.php\" id=\"pfb_add_to\" class=\"form-inline\">{$hidden}<label for=\"into\">" . pfb_text_html('group.add_to.label', ['name' => $feed['header']])
-		. "</label> <select class=\"form-control\" name=\"into\" id=\"into\">{$options}</select> <button type=\"submit\" class=\"btn btn-sm btn-info\"><i class=\"fa-solid fa-check icon-embed-btn\" aria-hidden=\"true\"></i>"
-		. pfb_text_html('group.add_to.choose') . '</button></form>';
+		. "</label> <select class=\"form-control\" name=\"into\" id=\"into\" autocomplete=\"off\">{$options}</select> <noscript><button type=\"submit\" class=\"btn btn-sm btn-info\"><i class=\"fa-solid fa-check icon-embed-btn\" aria-hidden=\"true\"></i>"
+		. pfb_text_html('group.add_to.choose') . '</button></noscript></form>';
 }
 
 /** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */
@@ -1021,12 +1018,12 @@ function pfb_group_save(array $post, string $gtype, int $rowid): array {
 	global $pfb;
 
 	[$feeds, $groups] = [pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1)];
-	$name_of = static fn(mixed $g): string => is_array($g) && is_string($g['aliasname'] ?? NULL) ? $g['aliasname'] : '';
+	$names = pfb_group_names($groups);
 	$loaded = $post['aliasname_loaded'] ?? NULL;
-	if (!is_string($loaded) || $name_of($groups[$rowid] ?? NULL) !== $loaded && $loaded !== '') {
+	if (!is_string($loaded) || ($names[$rowid] ?? '') !== $loaded && $loaded !== '') {
 		return ['errors' => [pfb_text('group.error.changed')], 'rowid' => $rowid];
 	}
-	$at = isset($groups[$rowid]) && $name_of($groups[$rowid]) === $loaded ? $rowid : count($groups);
+	$at = isset($groups[$rowid]) && $names[$rowid] === $loaded ? $rowid : count($groups);
 	$old = is_array($groups[$at] ?? NULL) ? $groups[$at] : [];
 
 	$text = static fn(string $key): string => pfb_sanitize_text(is_scalar($post[$key] ?? NULL) ? (string) $post[$key] : '');
@@ -1043,7 +1040,7 @@ function pfb_group_save(array $post, string $gtype, int $rowid): array {
 		$new[$key] = $text($key) === 'on' ? 'on' : '';
 	}
 
-	$others = array_map($name_of, array_diff_key($groups, [$at => TRUE]));
+	$others = array_diff_key($names, [$at => TRUE]);
 	$renamed = $name !== $loaded;
 	$errors = array_values(array_filter([
 		in_array($name, ['', '0'], TRUE) ? pfb_text('group.error.name_empty') : '',	// 0: pfb_sync_policy_merge() refuses it

@@ -42,8 +42,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from .conftest import mask_page_identity, wait_for_document_ready
 from .feeds_catalog import BUNDLE
+from .test_category_edit import CFG_IPV4, _del_rowid, _free_rowid, _ipv4_payload, _post_form
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -248,23 +250,41 @@ def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, 
 
 
 def test_a_feed_is_added_to_the_group_that_the_user_chooses(
-    browser_page: Page, webui: WebUI, screenshot_dir: Path
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
 ) -> None:
-    """Issue #6106: a feed's + opens the group editor with it, where the user chooses the group. Nothing is saved."""
-    page = browser_page
-    _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
-    attackers = page.locator("#pfb_catalog details").filter(has=page.locator("a[href*='category=cat.ip.attackers']"))
-    attackers.locator("summary").click()
-    row = attackers.locator("tbody tr").first
-    feed = row.get_attribute("data-id")
-    row.locator("a.btn-success").click()
+    """Issue #6106: a feed's + opens the group editor with it, and the choice of a group opens that group instead.
 
-    into = page.locator("#pfb_add_to select")
-    expect(into).to_be_visible(timeout=JS_TIMEOUT_MS * 3)
-    into.select_option("")
-    page.locator("#pfb_add_to button").click()
-    expect(page.locator("[name=aliasname]")).to_have_value(re.compile("^Attackers"), timeout=JS_TIMEOUT_MS * 3)
-    expect(page.locator("[name=aliasname_loaded]")).to_have_value("")
-    expect(page.locator("[name=action]")).to_have_value("Deny_Inbound")
-    expect(page.locator("[name=entry-0]")).to_have_value(f"feed|{feed}")
-    _shot(page, screenshot_dir, "feed_added_to_new_group")
+    Given: a stored group whose name is not that of a category
+    When:  the user adds a feed of the category Attackers, chooses that group, and then a new one
+    Then:  the page shows each group as soon as it is chosen, with the feed as its last entry; nothing is saved
+    """
+    page = browser_page
+    rowid = _free_rowid(smoke_vm, CFG_IPV4)
+    name = f"smoke6106{rowid}"
+    try:
+        _post_form(webui, _ipv4_payload(rowid, name))
+        _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+        attackers = page.locator("#pfb_catalog details").filter(
+            has=page.locator("a[href*='category=cat.ip.attackers']")
+        )
+        attackers.locator("summary").click()
+        row = attackers.locator("tbody tr").first
+        feed = row.get_attribute("data-id")
+        row.locator("a.btn-success").click()
+
+        into = page.locator("#pfb_add_to select")
+        loaded = page.locator("[name=aliasname_loaded]")
+        entry = page.locator(f"#pfb_entries [value='feed|{feed}']")
+        expect(into).to_be_visible(timeout=JS_TIMEOUT_MS * 3)
+        into.select_option(name)
+        expect(loaded).to_have_value(name, timeout=JS_TIMEOUT_MS * 3)
+        expect(entry).to_have_count(1)
+        wait_for_document_ready(page)
+        into.select_option("")
+        expect(loaded).to_have_value("", timeout=JS_TIMEOUT_MS * 3)
+        expect(page.locator("[name=aliasname]")).to_have_value(re.compile("^Attackers"))
+        expect(page.locator("[name=action]")).to_have_value("Deny_Inbound")
+        expect(entry).to_have_count(1)
+        _shot(page, screenshot_dir, "feed_added_to_new_group")
+    finally:
+        _del_rowid(smoke_vm, CFG_IPV4, rowid)

@@ -49,7 +49,7 @@ the feed.
 - `pfb_category_group_name()` makes that name from the ID of the category, so it is the same in every language: `File_sharing` for `cat.ip.file-sharing`.
 - `PFB_CATEGORY_ACTIONS` has the action of a new IP group for each category that blocks: inbound for attackers, outbound for malware. A category
   that is not there starts as `Disabled`, such as the ones that allow addresses. A new DNSBL group is on.
-- `pfb_catalog_feed_frequency()` takes how often to check the feed from its `update_frequency`. When that is not known, the catalog's group says it.
+- `pfb_catalog_feed_frequency()` says how often to check the feed: as the catalog's group says, or less often when the feed's `update_frequency` is lower.
 
 ## What a feed serves
 

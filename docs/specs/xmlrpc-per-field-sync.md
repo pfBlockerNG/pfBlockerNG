@@ -176,7 +176,7 @@ The checkbox becomes a select stored as the registered field `sync/syncscope`
 | `pfblockerngreputation` | `config/0` map | Reputation tab | deny list |
 | `pfblockerngtopspammers`, `pfblockerngafrica`, `pfblockerngantarctica`, `pfblockerngasia`, `pfblockerngeurope`, `pfblockerngnorthamerica`, `pfblockerngoceania`, `pfblockerngsouthamerica`, `pfblockerngproxyandsatellite` | `config/0` map | GeoIP tabs | deny list |
 | `pfblockerngblacklist` | flat settings keys plus an `item` list of per-provider rows, each identified by its `xml` leaf | Blacklist tab | deny list; `item` rows matched by `xml` |
-| `pfblockerngglobal` | flat map | Feeds page (`feed_*`), dashboard widget (`widget-*`), Alerts page (`alertrefresh`) | deny list |
+| `pfblockerngglobal` | flat map | earlier versions' Feeds page (`feed_*`), dashboard widget (`widget-*`), Alerts page (`alertrefresh`) | deny list |
 | `pfblockerngsafesearch` | flat map | SafeSearch tab | deny list |
 | `pfblockerngdns` | `config/0` map | DNS > General (pfB-DNS settings) | allowlist (one `policy` key: `pfb_dns`) |
 

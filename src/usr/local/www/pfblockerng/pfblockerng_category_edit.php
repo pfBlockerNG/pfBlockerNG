@@ -437,6 +437,7 @@ events.push(function() {
 		if (event.key === 'Enter') { event.preventDefault(); }	// chooses an entry, and does not save the group
 	});
 	$(table).on('click', '.pfb-entry-remove', function() { $(this).closest('tr').remove(); });
+	$('#into').on('change', function() { this.form.submit(); });	// or a save would go to the group that is still open
 	$('#enableall').click(function() {
 		$(table).find('[name^=state-]').val('Enabled');
 		pfb_chg_state_bkgd();

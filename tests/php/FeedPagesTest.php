@@ -1408,6 +1408,19 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['2', ''], array_map(static fn(string $f): string => $page->querySelector("[name={$f}]")->getAttribute('value'), ['rowid', 'aliasname_loaded']));
 	}
 
+	/** Issue #6106: the page gives the feed to the group that the link names, and its choice of another keeps the category. */
+	public function testALinkOfACatalogFeedNamesTheGroupAndTheCategory(): void
+	{
+		self::store([], ['First' => [], 'Second' => []]);
+		$evil = '"><script>alert(1)</script>';
+		$page = self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'category' => $evil, 'into' => 'Second']);
+		$value = static fn(string $name): ?string => $page->querySelector("[name={$name}]")?->getAttribute('value');
+		$this->assertSame(['1', 'Second', $evil, 'feed|' . self::OPEN], array_map($value, ['rowid', 'aliasname_loaded', 'category', 'entry-0']));
+		$this->assertSame('Second', self::select($page, 'into')['chosen']);
+		$this->assertSame('2', self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'into' => ''])->querySelector('[name=rowid]')->getAttribute('value'));
+		$this->assertCount(0, self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'])->querySelectorAll('#pfb_add_to'), 'nothing to choose in a group that is opened by itself');
+	}
+
 	/** Issue #1777: UT1's categories have a name and a description in each language that the page offers, of the package's own file. */
 	public function testEveryCategoryOfUt1HasANameInEachLanguage(): void
 	{

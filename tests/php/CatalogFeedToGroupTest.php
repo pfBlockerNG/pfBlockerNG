@@ -37,7 +37,7 @@ final class CatalogFeedToGroupTest extends TestCase
 		file_put_contents($this->bundle, pfb_test_feeds_bundle([
 			'credentials' => ['paid' => ['label' => $text('d'), 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => $text('d'), 'secret' => TRUE]]]],
 			'ipv4' => ['PRI9' => ['description' => $text('d'), 'action' => 'block', 'cron' => '04hours', 'feeds' => [
-				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid']]]),
+				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid', 'update_frequency' => 'P1D']]]),
 				$feed(self::DEAD, 'Dead', ['categories' => $ids, 'status' => 'discontinued'])]]],
 			'ipv6' => [], 'dnsbl' => ['D' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'Weekly', 'feeds' => [$feed(self::DOMAINS, 'Domains', ['categories' => ['cat.dnsbl.ads']])]]]],
 			['en' => ['d' => 'D', 'cat.dnsbl.ads.l' => 'Ads', 'cat.dnsbl.ads.d' => 'They sell.'] + array_merge(...array_map(static fn(string $id): array => ["{$id}.l" => "Label of {$id}", "{$id}.d" => "About {$id}"], $ids))],
@@ -91,13 +91,20 @@ final class CatalogFeedToGroupTest extends TestCase
 		$this->assertSame(3, $open('Gone')[0], 'a group that is gone is not another one');
 	}
 
+	public function testAFeedWhoseAccountThisFirewallHasStartsOn(): void
+	{
+		config_set_path(PFB_SECTIONS['credentials'], [['id' => 'paid', 'item' => [['name' => 'token', 'value' => 'v']]]]);
+		$this->assertSame('Enabled', pfb_group_prefill('ipv4', 'add', self::CUT, [])[2][0]['state']);
+	}
+
 	public function testAFeedThatIsNotOnOfferIsNotAdded(): void
 	{
-		foreach ([self::DEAD, self::DOMAINS, 'PRI9', ''] as $what) {
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', [['id' => self::DEAD, 'name' => 'Dead', 'url' => 'https://dead.example/']]);
+		foreach ([self::DEAD, self::DOMAINS, 'PRI9', 'Whitelist|192.0.2.1', ''] as $what) {
 			$this->assertNull(pfb_group_prefill('ipv4', 'add', $what, []), $what);
 		}
 		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'PRI9', []), 'the groups of the catalog are not offered');
-		$this->assertSame(['Both', 'Cut'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it');
+		$this->assertSame(['Both', 'Cut'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it, stored or not');
 	}
 
 	public function testTheChoiceOfTheGroup(): void
@@ -126,42 +133,45 @@ final class CatalogFeedToGroupTest extends TestCase
 			['cat.ip.attackers', 'cat.ip.file-sharing', 'cat.ip.later']), $links);
 	}
 
-	/** @return array<string, array{0: string, 1: string}> */
+	/** @return array<string, array{0: string, 1: string, 2: string}> */
 	public static function frequencies(): array
 	{
-		return ['minutes' => ['PT5M', '01hour'], 'hours' => ['PT12H', '12hours'], 'between two choices, the more frequent' => ['PT5H', '04hours'], 'a day' => ['P1D', 'EveryDay'], 'days' => ['P3D', 'EveryDay'],
-			'a week' => ['P1W', 'Weekly'], 'a month' => ['P1M', 'Weekly'], 'irregular' => ['irregular', ''], 'unknown' => ['', '']];
+		return ['minutes' => ['PT5M', '01hour', '01hour'], 'hours' => ['PT12H', '01hour', '12hours'], 'between two choices, the more frequent' => ['PT5H', '01hour', '04hours'], 'a day' => ['P1D', '01hour', 'EveryDay'],
+			'days' => ['P3D', '01hour', 'EveryDay'], 'a week' => ['P1W', 'EveryDay', 'Weekly'], 'a month' => ['P1M', '01hour', 'Weekly'], 'never more often than the catalog says' => ['PT1H', 'EveryDay', 'EveryDay'],
+			'irregular' => ['irregular', '04hours', '04hours'], 'unknown' => ['', 'Weekly', 'Weekly']];
 	}
 
 	#[DataProvider('frequencies')]
-	public function testAFeedIsCheckedAsOftenAsItIsUpdated(string $stated, string $want): void
+	public function testAFeedIsNotCheckedMoreOftenThanItIsUpdated(string $stated, string $cron, string $want): void
 	{
-		$this->assertSame($want, pfb_catalog_feed_frequency($stated));
+		$this->assertSame($want, pfb_catalog_feed_frequency($stated, $cron));
 	}
 
-	public function testAFeedThatStatesNoFrequencyHasThatOfTheCatalogsGroup(): void
+	public function testEachFeedOfTheCatalogHasAFrequency(): void
 	{
-		$this->assertSame([self::BOTH => '12hours', self::CUT => '12hours'], array_diff_key(pfb_catalog_frequencies('ipv4'), [self::DEAD => '']));
+		$this->assertSame([self::BOTH => '12hours', self::CUT => 'EveryDay', self::DEAD => '04hours'], pfb_catalog_frequencies('ipv4'), 'an alternate can state its own');
 		$this->assertSame([self::DOMAINS => 'Weekly'], pfb_catalog_frequencies('dnsbl'));
 	}
 
-	/** Each category of the shipped catalog names a group that can be saved. */
+	/** Each category of the shipped catalog names a group that can be saved, whose action fits what is in it. */
 	public function testTheNamesForTheShippedCategoriesAreGood(): void
 	{
 		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
-		$checked = 0;
+		$in = array_fill_keys(['cat.ip.attackers', 'cat.ip.spam', 'cat.ip.scanners', 'cat.ip.anonymizers', 'cat.ip.block-by-default'], 'Deny_Inbound');
+		$out = array_fill_keys(['cat.ip.malware', 'cat.ip.bypass', 'cat.ip.file-sharing'], 'Deny_Outbound');
+		$checked = [];
 		foreach (['ipv4', 'ipv6', 'dnsbl'] as $gtype) {
 			foreach (pfb_catalog_offers($gtype) as $feed) {
 				foreach ($feed['categories'] as $category) {
 					$group = pfb_group_prefill($gtype, 'add', $feed['id'], [], $category)[1];
 					$this->assertMatchesRegularExpression('/^\w{1,22}$/D', $group['aliasname'], 'with room for a number');
 					$this->assertSame('', $gtype === 'dnsbl' ? pfb_dnsbl_group_name_reserved_error($group['aliasname']) : pfb_ip_group_name_reserved_error($group['aliasname']));
-					$this->assertArrayHasKey($group['action'], pfb_group_choices($gtype, [])['action']);
-					$this->assertSame($category === 'cat.ip.allow', $group['action'] === 'Disabled', "{$category}: only a list of addresses to allow waits for the user's choice");
-					$checked++;
+					$checked[$category] = $group['action'];
 				}
 			}
 		}
-		$this->assertGreaterThan(200, $checked);
+		$ip = array_filter($checked, static fn(string $category): bool => str_starts_with($category, 'cat.ip.'), ARRAY_FILTER_USE_KEY);
+		$this->assertEquals($in + $out + ['cat.ip.allow' => 'Disabled'], $ip, 'a list of addresses to allow waits for the choice of the user');
+		$this->assertSame(['unbound'], array_values(array_unique(array_diff_key($checked, $ip))));
 	}
 }
