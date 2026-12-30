@@ -114,9 +114,15 @@ if ($_POST) {
 			}
 		}
 
+		// A refused save shows the form as it was posted.
+		$pconfig['varsynconchanges']	= $_POST['varsynconchanges'];
+		$pconfig['varsynctimeout']	= $_POST['varsynctimeout'];
+
 		// The scope is a closed vocabulary: anything else is an input error, never normalized.
 		if (!is_string($_POST['syncscope'] ?? NULL) || !array_key_exists($_POST['syncscope'], $options_syncscope)) {
 			$input_errors[] = gettext('The Sync scope is invalid.');
+		} else {
+			$pconfig['syncscope'] = $_POST['syncscope'];
 		}
 
 		$rowhelper_exist = array();
@@ -238,7 +244,6 @@ if ($_POST) {
 		if (!$input_errors) {
 			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save XMLRPC sync settings'))) {
 				$input_errors[] = gettext('Sync: the configuration could not be written, so these settings were not saved. Save again in a moment.');
-				$pconfig = array_intersect_key($_POST, $pconfig);	// show what was typed; the rows are in $pfb['sconfig']
 			}
 		}
 
@@ -402,7 +407,7 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncipaddress-' . $r_id,
 		NULL,
 		'text',
-		htmlspecialchars($row['varsyncipaddress']),
+		$row['varsyncipaddress'],
 		[ 'placeholder' => 'Target IP/Hostname' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Target IP/Hostname' : NULL)
 	  ->setWidth(2);
