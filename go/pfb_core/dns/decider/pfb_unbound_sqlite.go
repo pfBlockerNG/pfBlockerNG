@@ -21,6 +21,7 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 const (
@@ -307,12 +308,17 @@ func (m *pfbUnbound) closeDb() {
 // dbRun runs work against the persistent connection. On a fault it closes the connection (which rolls the write back),
 // reconnects, which creates the tables again, and runs it again: four attempts, so that a dequeued write is not dropped
 // on a transient error. work holds its own transaction, committed as its last statement.
-func (m *pfbUnbound) dbRun(db int, work func(ctx context.Context, c *sql.Conn) error) bool {
+func (m *pfbUnbound) dbRun(db int, work func(ctx context.Context, c *sql.Conn) error) (done bool) {
 	m.dbMu.Lock()
 	defer m.dbMu.Unlock()
 	if m.dbClosed {
 		return false
 	}
+	defer func() {
+		if !done { // also after a panic of work, whose transaction would keep the database locked
+			m.dbCloseLocked(db)
+		}
+	}()
 	for attempt := range 4 {
 		c, err := m.dbConnLocked(db)
 		if err == nil {
@@ -789,13 +795,13 @@ func (w *dbWorker) run() {
 	}
 	// A flush that fails keeps its batch: the next one writes it, once.
 	flush := func() {
+		defer func() { lastFlush = w.now() }()
 		if resolverDelta != 0 && w.m.dbFlushResolver(resolverDelta, resolverDetails) {
 			resolverDelta, resolverDetails = 0, map[dbEvent]int64{}
 		}
 		if len(deltas) > 0 && w.m.dbFlushDnsbl(deltas, dnsblDetails) {
 			deltas, dnsblDetails = map[groupKey]int64{}, map[dbEvent]int64{}
 		}
-		lastFlush = w.now()
 	}
 	for {
 		task, ok := w.get()
@@ -815,7 +821,10 @@ func (w *dbWorker) run() {
 			accumulate(task)
 		}
 		if stop || !ok || int(resolverDelta)+len(deltas) >= dbMaxBatch || w.now().Sub(lastFlush) >= dbFlushInterval {
-			flush()
+			if !contain.Do(errf, "the DNS statistics", flush) { // what panicked once would again
+				resolverDelta, resolverDetails = 0, map[dbEvent]int64{}
+				deltas, dnsblDetails = map[groupKey]int64{}, map[dbEvent]int64{}
+			}
 		}
 		if stop {
 			return

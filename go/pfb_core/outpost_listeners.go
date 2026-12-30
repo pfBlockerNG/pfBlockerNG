@@ -10,6 +10,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
@@ -56,7 +57,8 @@ func newOutpostListeners(ctx context.Context, spoa *spoaEngine, logf func(string
 				delay = min(2*delay, maxListenersRetry)
 			}
 			ask, cancel := context.WithTimeout(ctx, listenersWait)
-			ok = o.refresh(ask)
+			ok = false
+			contain.Do(o.logf, "the SPOA listener", func() { ok = o.refresh(ask) })
 			cancel()
 		}
 	}()

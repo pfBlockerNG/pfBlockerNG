@@ -16,6 +16,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
@@ -43,7 +44,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	ended := func() {
 		for _, fn := range onDone {
 			if fn != nil {
-				fn()
+				contain.Do(logf, "what follows an Update", fn)
 			}
 		}
 	}
@@ -69,17 +70,24 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		ManifestMissing: manifestMissing(stateDir, loop, st), DownloadMissing: downloadMissing(stateDir, loop, st), Recorded: ended, Released: released, Off: packageOff(stateDir, st), ApplyOwed: applyOwed(stateDir, st),
 		NoticeApply: applyDue(stateDir, st, false)})
 	command := &update.Command{Path: path, Loop: loop}
-	gate = update.New(logPath, nil, sched.Done)
+	gate = update.New(logPath, nil, func(req update.Request, res update.Result, err error) {
+		if p, ok := err.(contain.Panic); ok { // the Update log, which has it too, is the next Update's soon
+			logf("the %s Update failed: %v", req.Trigger, p)
+		}
+		contain.Do(logf, "the scheduler", func() { sched.Done(req, res, err) })
+	})
 	gate.Admit = command.Admit
 	delay := retryApplyDelay                     // read once: an Update can end after the test that changed it
 	retryApply := time.AfterFunc(delay, func() { // issue #5868
 		if v, err := gate.View(0, 1); err == nil && v.Running {
 			return // armed as this Update started: its end arms the timer again, and answers the refusal
 		}
-		sched.RetryApply(func() {
-			if _, err := st.Reload(context.Background()); err != nil { // the old values can say that nothing is due: nothing else would log it
-				logf("the settings could not be read again for the refused apply Update, the values read last are used: %v", err)
-			}
+		contain.Do(logf, "the scheduler", func() {
+			sched.RetryApply(func() {
+				if _, err := st.Reload(context.Background()); err != nil { // the old values can say that nothing is due: nothing else would log it
+					logf("the settings could not be read again for the refused apply Update, the values read last are used: %v", err)
+				}
+			})
 		})
 	})
 	gate.Released = func() { retryApply.Reset(delay) } // one timer: a release as an Update starts must not cut the delay after its end

@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
@@ -38,7 +39,7 @@ func (l *lane) start(args ...string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	defer process.WithLink(cmd)()
 	if l.own != nil && cmd.Err == nil {
-		l.own(args)
+		contain.Do(l.logf, "the statistics", func() { l.own(args) })
 	}
 	if err := cmd.Start(); err != nil {
 		l.busy.Store(false)
@@ -92,50 +93,52 @@ func runClock(ctx context.Context, now func() time.Time, after func(time.Duratio
 			return
 		case <-after(b.Sub(n)):
 		}
-		loc := zoneOf(zone)
 		if prev.IsZero() {
 			prev = b.Add(-time.Minute)
 		}
-		due := cadencesDue(prev, b, loc)
-		var cur maintenanceSettings
-		var ok bool
-		if len(due) > 0 {
-			cur, ok = ls.reload(ctx)
-			if ctx.Err() != nil { // a stopped Core starts nothing on a read it cut short
-				return
-			}
-		} else {
-			cur, ok = ls.read()
-		}
-		if ok {
-			run := cur.Enabled && cur.MetricsExport
-			if metrics.path != "" && skipping != !run {
-				if skipping = !run; skipping {
-					metrics.logf("the metrics lane skips its runs: the package is disabled or the export is off")
-				} else {
-					metrics.logf("the metrics lane runs again: the package is enabled and the export is on")
-				}
-			}
-			if run {
-				metrics.start()
-			}
-		}
-		if verbs := counterVerbs(cur, due); ok && len(due) > 0 && (counters.path != "" || counters.own != nil) {
-			if len(verbs) == 0 {
-				counters.logf("the day changed: no counter is due to clear")
-			} else if counters.path == "" { // #5091: no program, so Core clears its own counters alone and stamps no IP clear
-				if slices.Contains(verbs, "clearip") {
-					counters.logf("the day changed: clearip is due, but the platform gives Core no program that clears the IP counters")
-				}
-				if slices.Contains(verbs, "cleardnsbl") {
-					counters.logf("the day changed: the counters lane clears cleardnsbl")
-					counters.own([]string{"cleardnsbl"})
+		contain.Do(ls.logf, "the clock", func() {
+			loc := zoneOf(zone)
+			due := cadencesDue(prev, b, loc)
+			var cur maintenanceSettings
+			var ok bool
+			if len(due) > 0 {
+				cur, ok = ls.reload(ctx)
+				if ctx.Err() != nil { // a stopped Core starts nothing on a read it cut short
+					return
 				}
 			} else {
-				counters.logf("the day changed: the counters lane clears %s", strings.Join(verbs, " "))
-				counters.start(verbs...)
+				cur, ok = ls.read()
 			}
-		}
+			if ok {
+				run := cur.Enabled && cur.MetricsExport
+				if metrics.path != "" && skipping != !run {
+					if skipping = !run; skipping {
+						metrics.logf("the metrics lane skips its runs: the package is disabled or the export is off")
+					} else {
+						metrics.logf("the metrics lane runs again: the package is enabled and the export is on")
+					}
+				}
+				if run {
+					metrics.start()
+				}
+			}
+			if verbs := counterVerbs(cur, due); ok && len(due) > 0 && (counters.path != "" || counters.own != nil) {
+				if len(verbs) == 0 {
+					counters.logf("the day changed: no counter is due to clear")
+				} else if counters.path == "" { // #5091: no program, so Core clears its own counters alone and stamps no IP clear
+					if slices.Contains(verbs, "clearip") {
+						counters.logf("the day changed: clearip is due, but the platform gives Core no program that clears the IP counters")
+					}
+					if slices.Contains(verbs, "cleardnsbl") {
+						counters.logf("the day changed: the counters lane clears cleardnsbl")
+						counters.own([]string{"cleardnsbl"})
+					}
+				} else {
+					counters.logf("the day changed: the counters lane clears %s", strings.Join(verbs, " "))
+					counters.start(verbs...)
+				}
+			}
+		})
 		prev = b
 	}
 }

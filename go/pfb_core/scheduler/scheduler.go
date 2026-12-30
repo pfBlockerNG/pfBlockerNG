@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -563,7 +564,7 @@ func (s *Scheduler) Run(ctx context.Context, after func(time.Duration) <-chan ti
 					if ctx.Err() != nil {
 						return
 					}
-					if err := s.cfg.Maintenance(ctx); err != nil {
+					if err := contain.Err(func() error { return s.cfg.Maintenance(ctx) }); err != nil {
 						s.cfg.Logf("scheduler: maintenance failed: %v", err)
 					}
 					busy.Store(false)
@@ -582,7 +583,7 @@ func (s *Scheduler) Run(ctx context.Context, after func(time.Duration) <-chan ti
 			if maintenance != nil && busy.CompareAndSwap(false, true) {
 				maintenance <- struct{}{}
 			}
-			_ = s.Tick()
+			contain.Do(s.cfg.Logf, "the scheduler", func() { _ = s.Tick() })
 		}
 	}
 }

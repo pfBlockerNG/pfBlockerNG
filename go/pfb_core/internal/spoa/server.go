@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 const (
@@ -151,7 +153,7 @@ func (s *Server) Serve(ctx context.Context) error {
 				s.activeConns.Add(-1)
 				s.wg.Done()
 			}()
-			s.handleConn(ctx, c)
+			contain.Do(s.cfg.Logf, "a SPOA connection", func() { s.handleConn(ctx, c) })
 		}(conn)
 	}
 }
@@ -389,12 +391,11 @@ func (s *Server) dispatchNotify(ctx context.Context, conn net.Conn, streamID, fr
 }
 
 func (s *Server) safeHandle(ctx context.Context, msgs []Message) (actions []Action, blocked bool, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("panic in handler: %v", r)
-		}
-	}()
-	return s.cfg.Handler(ctx, msgs)
+	err = contain.Err(func() (err error) {
+		actions, blocked, err = s.cfg.Handler(ctx, msgs)
+		return err
+	})
+	return actions, blocked, err
 }
 
 func (s *Server) sendDisconnect(conn net.Conn, code uint32, msg string) {

@@ -400,7 +400,7 @@ func TestAFloodOfAddressesIsLookedUpWithinBounds(t *testing.T) {
 func TestNamesAreKeptForATime(t *testing.T) {
 	asked := 0
 	var err error
-	n := newNames(func(context.Context, string) ([]string, error) { asked++; return nil, err })
+	n := newNames(func(context.Context, string) ([]string, error) { asked++; return nil, err }, t.Logf)
 	addr, now := netip.MustParseAddr("192.0.2.1"), time.Now()
 	ask := func(addr netip.Addr, now time.Time) bool { // whether it was looked up
 		if _, ok := n.name(t.Context(), addr, arrival{}, now); ok {

@@ -19,6 +19,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 // maxQueued bounds the events, and the rows of pfB-DNS, that wait for the writer: a flood past it loses the newest.
@@ -96,7 +97,7 @@ type dnsRow struct {
 func Start(ctx context.Context, c Config) *Log {
 	l := &Log{Config: c, security: slog.New(c.Security), named: make(chan struct{}), kick: make(chan struct{}, 1),
 		country: answers{db: geoip.Database{Path: c.CountryDB}, ask: (*geoip.Database).Country},
-		asn:     answers{db: geoip.Database{Path: c.ASNDB}, ask: (*geoip.Database).ASN}, names: newNames(c.LookupAddr),
+		asn:     answers{db: geoip.Database{Path: c.ASNDB}, ask: (*geoip.Database).ASN}, names: newNames(c.LookupAddr, c.Logf),
 		out: map[string]*strings.Builder{}, failing: map[string]string{}}
 	l.ctx, l.cancel = context.WithCancel(ctx)
 	l.known.Store(&platform.Firewall{})
@@ -170,30 +171,35 @@ func (l *Log) Hold(trim func() error) error {
 func (l *Log) write() {
 	defer l.country.close()
 	defer l.asn.close()
-	for {
-		select {
-		case <-l.ctx.Done():
-			l.take()
-			waited := l.names.giveUp()
-			if len(waited) > 0 {
-				l.look()
-			}
-			for _, a := range waited {
-				l.event(a, unknown)
-			}
-			l.flush()
-			return
-		case a := <-l.names.answers:
-			name, waited := l.names.answer(a, time.Now())
-			l.look()
-			for _, a := range waited {
-				l.event(a, name)
-			}
-		case <-l.kick:
-			l.take()
-		}
-		l.flush()
+	for ended := false; !ended; {
+		contain.Do(l.Logf, "the event log", func() { ended = l.step() })
+		contain.Do(l.Logf, "the event log", l.flush) // also the rows made before a panic: the next repeat counts for one
 	}
+}
+
+// step makes the rows of what came since the step before, and reports whether that was the last.
+func (l *Log) step() (last bool) {
+	select {
+	case <-l.ctx.Done():
+		l.take()
+		waited := l.names.giveUp()
+		if len(waited) > 0 {
+			l.look()
+		}
+		for _, a := range waited {
+			l.event(a, unknown)
+		}
+		last = true
+	case a := <-l.names.answers:
+		name, waited := l.names.answer(a, time.Now())
+		l.look()
+		for _, a := range waited {
+			l.event(a, name)
+		}
+	case <-l.kick:
+		l.take()
+	}
+	return last
 }
 
 // look has the next events use the settings and the files that are there now. It runs once for the events that came together, and after
@@ -327,6 +333,7 @@ func (l *Log) flush() {
 	l.files.Lock()
 	defer l.files.Unlock()
 	for log, lines := range l.out {
+		delete(l.out, log)
 		f, err := os.OpenFile(filepath.Join(l.LogDir, log), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err == nil {
 			_, err = f.WriteString(lines.String())
@@ -337,7 +344,6 @@ func (l *Log) flush() {
 			l.gone.Store(true)
 		}
 	}
-	clear(l.out)
 }
 
 // noDatabase is a lookup's error but for a database that is not there: the user set none up.

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 const (
@@ -169,8 +171,8 @@ func (g *Gate) Hold(fn func() error) error {
 	// The lease is taken and given back under mu, as Start takes it: a View sees the lock and the Hold together.
 	var lease *Admission
 	if g.Admit != nil {
-		var err error
-		if lease, err = g.Admit(g.logPath); err != nil {
+		err := contain.Err(func() (err error) { lease, err = g.Admit(g.logPath); return err }) // a panic would leave both locked
+		if err != nil {
 			g.admit.Unlock()
 			g.mu.Unlock()
 			return err
@@ -217,34 +219,28 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 	}
 	var lease *Admission
 	var err error
+	started := false
+	defer func() { // also after a panic, which would refuse each Update after it
+		if !started {
+			lease.Close()
+			g.admit.Unlock()
+		}
+	}()
 	if g.Admit != nil {
 		lease, err = g.Admit(g.logPath)
 		if err != nil {
-			g.admit.Unlock()
 			return err
 		}
 	}
 	if err := salvageUnfinished(g.logPath); err != nil {
-		if lease != nil {
-			lease.Close()
-		}
-		g.admit.Unlock()
 		return err
 	}
 	if receipt, readErr := readWorkerState(g.logPath + ".status"); readErr == nil && receipt.FinishedAt != nil && !receipt.Settled {
-		if lease != nil {
-			lease.Close()
-		}
-		g.admit.Unlock()
 		return ErrRecoveryRequired
 	}
 	if commit != nil {
 		snap, err := commit()
 		if err != nil {
-			if lease != nil {
-				lease.Close()
-			}
-			g.admit.Unlock()
 			return err
 		}
 		if lease != nil {
@@ -253,19 +249,11 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 	}
 	fresh, err := replaceRegular(g.logPath)
 	if err != nil {
-		if lease != nil {
-			lease.Close()
-		}
-		g.admit.Unlock()
 		return fmt.Errorf("the Update log cannot be opened: %w", err)
 	}
 	fresh.Close()
 	log, err := os.OpenFile(g.logPath, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		if lease != nil {
-			lease.Close()
-		}
-		g.admit.Unlock()
 		return fmt.Errorf("the Update log cannot be opened: %w", err)
 	}
 	if g.status != nil {
@@ -285,21 +273,25 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 	if lease != nil {
 		lease.startedAt = g.status.StartedAt
 	}
+	started = true
 	go g.execute(ctx, cancel, lease, req, log)
 	return nil
 }
 
 func (g *Gate) execute(ctx context.Context, cancel context.CancelFunc, lease *Admission, req Request, log *os.File) {
 	var res Result
-	var err error
-	if g.Launch != nil {
-		res, err = g.Launch(ctx, lease, req, log)
-	} else {
-		res, err = g.run(ctx, req, log)
+	err := contain.Err(func() (err error) {
+		if g.Launch != nil {
+			res, err = g.Launch(ctx, lease, req, log)
+		} else {
+			res, err = g.run(ctx, req, log)
+		}
+		return err
+	})
+	if p, ok := err.(contain.Panic); ok {
+		fmt.Fprintf(log, "The Update failed: %v\n", p)
 	}
-	if lease != nil {
-		lease.Close()
-	}
+	lease.Close()
 	finished := time.Now().Unix()
 	cancel()
 	_ = log.Close()

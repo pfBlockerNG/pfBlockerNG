@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -78,11 +79,17 @@ func (l *ledger) start(ctx context.Context) {
 	go func() {
 		defer l.timer.Done()
 		for retry := undoRetryMin; ; retry = min(2*retry, undoRetryMax) {
-			held, err := l.read()
-			if err == nil {
+			err := contain.Err(func() error {
+				held, err := l.read()
+				if err != nil {
+					return err
+				}
 				for _, a := range held {
 					l.arm(a)
 				}
+				return nil
+			})
+			if err == nil {
 				return
 			}
 			l.logf("the temporary actions cannot be read, read again in %v: %v", retry, err)
@@ -148,21 +155,23 @@ func (l *ledger) arm(a tempAction) {
 					continue
 				}
 			}
-			err := l.hold(func() error {
-				if undo := l.undo[a.Kind]; undo != nil {
-					if err := undo(a); err != nil {
+			err := contain.Err(func() error {
+				return l.hold(func() error {
+					if undo := l.undo[a.Kind]; undo != nil {
+						if err := undo(a); err != nil {
+							return err
+						}
+					}
+					held, err := l.read()
+					if err != nil {
 						return err
 					}
-				}
-				held, err := l.read()
-				if err != nil {
-					return err
-				}
-				if err := l.write(slices.DeleteFunc(held, func(h tempAction) bool { return h == a })); err != nil {
-					return err
-				}
-				l.armed.Delete(a) // under hold: a record of the same action after this arms it again
-				return nil
+					if err := l.write(slices.DeleteFunc(held, func(h tempAction) bool { return h == a })); err != nil {
+						return err
+					}
+					l.armed.Delete(a) // under hold: a record of the same action after this arms it again
+					return nil
+				})
 			})
 			if err == nil {
 				return

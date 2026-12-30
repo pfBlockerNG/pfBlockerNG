@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -180,13 +181,15 @@ func (h *ipHoles) run(ctx context.Context) {
 		built := h.built.Swap(false) // under mu: a Set kept after this was checked against what that Update built
 		req, ok := h.readPending()
 		h.mu.Unlock()
-		var err error
-		if !ok && built { // no Set waits: the unlocks Core holds are checked, and without one no Hold is taken
-			req.Unlocks, err = update.IPHoles(h.store)
-		}
-		if err == nil && (ok || len(req.Unlocks) > 0) {
-			err = h.flush(ctx, req, built)
-		}
+		err := contain.Err(func() (err error) {
+			if !ok && built { // no Set waits: the unlocks Core holds are checked, and without one no Hold is taken
+				req.Unlocks, err = update.IPHoles(h.store)
+			}
+			if err == nil && (ok || len(req.Unlocks) > 0) {
+				err = h.flush(ctx, req, built)
+			}
+			return err
+		})
 		retry = nil
 		switch {
 		case ipHoleLater(err), errors.Is(err, update.ErrRecoveryRequired), errors.Is(err, update.ErrRunning):
@@ -209,14 +212,24 @@ func (h *ipHoles) run(ctx context.Context) {
 		case errors.Is(err, update.ErrStopped): // Core is closing
 		default:
 			wait, told = undoRetryMin, -1
+			if err != nil {
+				h.logf("the temporary IP unlocks are not all carried out: %v", err)
+			}
+			if _, ok := err.(contain.Panic); ok {
+				err = errors.New("Core failed at a step, and its log says where") // for the page: no stack
+				_ = contain.Err(func() error {                                    // the read can be what panicked
+					held, err := update.IPHoles(h.store)
+					for _, o := range held { // which of them it had carried out is not known, and a punch done once is done
+						h.setUnpunched(o, true)
+					}
+					return err
+				})
+			}
 			h.mu.Lock()
 			if ok && h.seq == seq { // done, or failed for good: a later Set is kept
 				_ = os.Remove(h.pending)
 			}
 			h.mu.Unlock()
-			if err != nil {
-				h.logf("the temporary IP unlocks are not all carried out: %v", err)
-			}
 		}
 		round.err = err
 		close(round.done)
