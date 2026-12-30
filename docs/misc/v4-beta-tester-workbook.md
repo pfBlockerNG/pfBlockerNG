@@ -864,8 +864,8 @@ apply at the next schedule check, normally within 15 minutes, or when you
       If you use HA, save once on the primary and confirm the peer receives
       the change. If the peer gets firewall rules from **System → High
       Availability Sync** but not DNSBL settings, the Sync page shows a
-      yellow warning: the peer needs DNSBL enabled with the same DNSBL IP
-      settings, or its `pfB_DNSBLIP_v4` / `_v6` rules are skipped
+      yellow warning: the peer needs DNSBL enabled with the same settings
+      for DNSBL IPs, or its `pfB_DNSBLIP_v4` / `_v6` rules are skipped
 - [ ] Feeds: **+** one IPv4 feed and one DNSBL feed, enable those groups,
       run an update; scan for red icons and open the legend if you see one
 

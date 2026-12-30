@@ -5166,7 +5166,7 @@ function pfb_header_reserved_error(string $header): string
 	global $pfb;
 	$reserved = array_merge(['DNSBLIP'], array_values($pfb['continents']));
 	if (in_array($header, $reserved, TRUE)) {
-		return "Header field '{$header}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used.";
+		return "Header field '{$header}' is reserved by pfBlockerNG (DNSBL IPs or a GeoIP continent alias) and cannot be used.";
 	}
 	return '';
 }

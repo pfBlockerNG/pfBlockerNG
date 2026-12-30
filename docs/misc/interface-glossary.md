@@ -40,7 +40,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Lock | Block a domain again for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
 | Reputation | Blocks a whole `/24` range if the lists have many addresses in it. | A score of one address. | `reputation.help` |
-| Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists without the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |
+| Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists with an action of its own for the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |
 | Repeat offenders | Several listed addresses in the same range. | One address that attacks again. | `reputation.max.help` |
 | Placeholder IP | An address that nobody uses, written into a list that would be empty. | The grey example text in a field. | `ip.placeholder.help.purpose` |
 | CIDR Limit | The largest range that a downloaded list may block. A broader one is reduced to one address. | A limit on the number of addresses. | `ip.cidr_limit.ipv4.help` |
@@ -63,7 +63,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Null Blocking | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No blocking". | `dnsbl.mechanism.disabled` |
 | DNS reply | The answer of a DNS server. | An answer of a person, or of a web server. | `dns.reply_log.help` |
 | Wildcard Blocking | Blocks a domain together with all its subdomains. | The character `*`: it is not typed here. | `dnsbl.tld_exclusions.help` |
-| TLD Allow | Allows only the domains whose last part is selected. | A list to block. | `dnsbl.tld_allow.help` |
+| TLD Allow | Allows only the domains whose last part is selected, and those of an allowed shared-hosting suffix such as `github.io`. | A list to block. | `dnsbl.tld_allow.help` |
 | No AAAA | Leaves the IPv6 addresses out of the DNS answers for the listed domains. | Blocking a domain. | `dnsbl.noaaaa.label` |
 | TLD | The last part of a domain name, such as `com` or `uk`. | A domain such as `example.com`. | `dnsbl.tld_allow.help` |
 | Shared-hosting suffix, PSL PRIVATE | A domain under which many people have their own names, such as `github.io`. | A private network or private DNS. | `dnsbl.psl_private.include.help.apex` |

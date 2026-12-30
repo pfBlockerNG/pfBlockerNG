@@ -46,7 +46,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		$source = self::page('pfblockerng_dnsbl.php');
 		$this->assertStringContainsString('An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', $source);
 		$this->assertStringContainsString("pfb_text_html('dnsbl.tld_allow.help', ", $source);
-		$this->assertStringContainsString('This will block all TLDs that are not specifically selected. An allow of a feed does not open them; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', pfb_text_html('dnsbl.tld_allow.help', ['count' => '1']));
+		$this->assertStringContainsString('An allow of a feed does not open a blocked TLD; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', pfb_text_html('dnsbl.tld_allow.help', ['count' => '1']));
 	}
 
 	/** Issue #6096: the same holds between the Group Policies of a client and Baseline. */
