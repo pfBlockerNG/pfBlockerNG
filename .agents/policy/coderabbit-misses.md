@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `0495c1637`  tests: a restart and an upgrade resolve no listed name  (#6444) — not requested (owner); Leveret triaged, Codex clean on c7eee90a2
 - `87e6aaf77`  core: keep a panic in one part from ending the process  (#6427) — not requested (owner); Leveret triaged, Codex clean on b63e11500
 - `d3554d8fe`  core: keep the DNS sockets open when Core exits  (#6418) — not requested (owner); Leveret triaged, Codex triaged on a18c9ffe2
 - `6c02c9214`  core, www: remove the rules typed in a Group Policy  (#6323) — over its limit of 100 files; Leveret triaged, Codex clean
