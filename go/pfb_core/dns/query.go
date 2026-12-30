@@ -393,7 +393,9 @@ func (g *gateway) installRouter(c *forward.Config, notify func(string)) {
 			}
 			return g.up.exchangeUDP(ctx, header, w)
 		}
-		r = forward.New(*c, probe, notify, g.logf)
+		cfg := *c
+		cfg.Above = func(name string) bool { return g.records.Load().Above(name) }
+		r = forward.New(cfg, probe, notify, g.logf)
 	}
 	if old := g.router.Swap(r); old != nil {
 		old.Close()

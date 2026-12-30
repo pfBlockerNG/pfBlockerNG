@@ -117,8 +117,9 @@ func TestNamesThatMeanNothingOutsideAreNotForwarded(t *testing.T) {
 		{"1.0.0.0.0.a.e.f.ip6.arpa.", ptr, noName, "", false},
 		{"1.0.0.0.0.b.e.f.ip6.arpa.", ptr, noName, "", false},
 		{"1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.", ptr, noName, "", false},
-		{"printer.", a, noName, "", false},
-		{"printer.", aaaa, noName, "", false},
+		// no address, but not "no such name", which would deny every name below it too (RFC 8020 2): "com." is such a name
+		{"printer.", a, noErr, "", false},
+		{"printer.", aaaa, noErr, "", false},
 
 		// whether a zone is signed is for its parent to say (RFC 8375 4): a client that checks signatures trusts no answer below it otherwise
 		{"home.arpa.", ds, noErr, "", true},
@@ -151,6 +152,7 @@ func TestTheSystemsDomainIsForwardedUnlessItIsTheNetworksOwn(t *testing.T) {
 		// the zone above this one is pfB-DNS's to answer too, so its DS record is not asked for; the domain is there all the same
 		"lan.home.arpa": {{"lan.home.arpa.", dnsmessage.Type(43), noErr, "", false}, {"home.arpa.", dnsmessage.Type(43), noErr, "", true},
 			{"nas.lan.home.arpa.", a, noName, "", false}, {"lan.home.arpa.", a, noErr, "", false}},
+		"lan.localhost": {{"lan.localhost.", dnsmessage.Type(43), noErr, "", false}},
 	} {
 		server := newPlainServer(t, aRecord("192.0.2.10", 60))
 		r := NewWith(Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, LocalDomain: domain, Timeout: 2 * time.Second}, nil, nil, t.Logf,
@@ -177,6 +179,34 @@ func TestADomainOverrideGoesBeforePfbDNSsOwnAnswer(t *testing.T) {
 	})
 	if n := public.asked.Load(); n != 0 {
 		t.Errorf("the public server was asked %d times, want never", n)
+	}
+}
+
+// Scenario (#4357): a name without records that has a local record or a domain override below it exists (RFC 8020 3.1): "no such name"
+// would let a cache between the client and pfB-DNS deny the names below it.
+func TestANameAboveAConfiguredOneExists(t *testing.T) {
+	server := newPlainServer(t, aRecord("192.0.2.10", 60))
+	to := []Server{{Transport: UDP, Addr: server.addr}}
+	r := NewWith(Config{Servers: to, Timeout: 2 * time.Second, Domains: []DomainRoute{{Domain: "lab.attic.home.arpa", Servers: to}},
+		Above: func(name string) bool { return name == "floor.home.arpa" }}, nil, nil, t.Logf, Seams{Clock: newClock()})
+	t.Cleanup(r.Close)
+	checkOwnNames(t, r, server, []ownCase{
+		{"Floor.home.arpa.", dnsmessage.TypeA, noErr, "", false},
+		{"attic.home.arpa.", dnsmessage.TypeA, noErr, "", false},
+		{"tic.home.arpa.", dnsmessage.TypeA, noName, "", false},
+		{"cellar.home.arpa.", dnsmessage.TypeA, noName, "", false},
+	})
+}
+
+// Scenario (#4357): a name of the system's domain is not forwarded even when no reply to it can be made; no reply is a SERVFAIL.
+func TestAnOwnNameWithoutAReplyIsNotForwarded(t *testing.T) {
+	server := newPlainServer(t, aRecord("192.0.2.10", 60))
+	r := NewWith(Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, LocalDomain: "my lan", Timeout: 2 * time.Second}, nil, nil, t.Logf,
+		Seams{Clock: newClock()})
+	t.Cleanup(r.Close)
+	out := r.Exchange(t.Context(), query(t, "nas.my lan.", dnsmessage.TypeA, false, false), nil)
+	if out != nil || server.asked.Load() != 0 {
+		t.Errorf("reply %x, the server asked %d times; want no reply and no question", out, server.asked.Load())
 	}
 }
 

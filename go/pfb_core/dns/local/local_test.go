@@ -194,3 +194,17 @@ func TestNoDataForADSRecordHasNoSOARecord(t *testing.T) {
 		t.Errorf("DS: %+v, want NOERROR without a record", m)
 	}
 }
+
+// Scenario (#4357): the table knows the names above its own and above its PTR names, which exist without a record.
+func TestTheTableKnowsTheNamesAboveItsOwn(t *testing.T) {
+	tb := New([]Record{{Name: "Printer.Floor.home.arpa.", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.5")}}})
+	for name, want := range map[string]bool{"floor.home.arpa": true, "home.arpa": true, "1.168.192.in-addr.arpa": true,
+		"printer.floor.home.arpa": false, "attic.home.arpa": false, "loor.home.arpa": false, "2.168.192.in-addr.arpa": false} {
+		if got := tb.Above(name); got != want {
+			t.Errorf("%s: %t, want %t", name, got, want)
+		}
+	}
+	if (*Table)(nil).Above("home.arpa") {
+		t.Error("no table has no names")
+	}
+}

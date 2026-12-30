@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,10 +12,10 @@ import (
 )
 
 // ownZones are the zones whose names mean nothing outside the network, or have no servers at all (#4357): the ones Unbound answers
-// itself out of the box. Without localhost, which has addresses.
+// itself out of the box.
 var ownZones = func() map[string]bool {
 	zones := map[string]bool{}
-	for _, z := range []string{"test", "invalid", "onion", "home.arpa", "resolver.arpa", "service.arpa", // RFC 6761, 7686, 8375, 9462, 9665
+	for _, z := range []string{"localhost", "test", "invalid", "onion", "home.arpa", "resolver.arpa", "service.arpa", // RFC 6761, 7686, 8375, 9462, 9665
 		"0.in-addr.arpa", "10.in-addr.arpa", "127.in-addr.arpa", "254.169.in-addr.arpa", "168.192.in-addr.arpa", // RFC 6303
 		"2.0.192.in-addr.arpa", "100.51.198.in-addr.arpa", "113.0.203.in-addr.arpa", "255.255.255.255.in-addr.arpa",
 		strings.Repeat("0.", 32) + "ip6.arpa", loopback6, "d.f.ip6.arpa", "8.e.f.ip6.arpa", "9.e.f.ip6.arpa", "a.e.f.ip6.arpa", "b.e.f.ip6.arpa",
@@ -40,16 +41,16 @@ const (
 	typeDS        = 43
 )
 
-// ownAnswer is the reply to wire, which refuse let through, when no server may see it (#4357): a name in ownZones or in the system's domain does
-// not exist, but the zone itself does; localhost has the loopback addresses, and they have its name; an address asked of a name without
-// a dot (a host's short name) does not exist. nil for any other query.
-func (r *Router) ownAnswer(wire []byte) []byte {
+// ownAnswer is the reply to wire, which refuse let through, when no server may see it (own, #4357): a name in ownZones or in the system's
+// domain does not exist, but the zone itself does, and so does a name above a configured one; localhost has the loopback addresses, and
+// they have its name; a name without a dot (a host's short name) has no address.
+func (r *Router) ownAnswer(wire []byte) (reply []byte, own bool) {
 	name, qtype := questionName(wire), binary.BigEndian.Uint16(wire[questionEnd(wire)-4:])
 	from := name
-	if qtype == typeDS && (ownZones[name] || name == "localhost" || name == r.cfg.LocalDomain) {
+	if qtype == typeDS && (ownZones[name] || name == r.cfg.LocalDomain) {
 		// the parent zone's: its proof that the zone is unsigned lets a client that validates take these answers (RFC 8375 4)
 		if _, from, _ = strings.Cut(name, "."); r.ownZone(from) == "" {
-			return nil
+			return nil, false
 		}
 	}
 	zone, rcode := "", 0
@@ -73,9 +74,10 @@ func (r *Router) ownAnswer(wire []byte) []byte {
 			zone = "."
 		}
 		if zone == "" {
-			return nil
+			return nil, false
 		}
-		if zone != name && name != r.cfg.LocalDomain {
+		// "no such name" denies every name below this one too (RFC 8020 2), and com is a name without a dot
+		if zone != "." && zone != name && !r.above(name) && name != r.cfg.LocalDomain {
 			rcode = rcodeNXDomain
 		}
 	}
@@ -87,8 +89,14 @@ func (r *Router) ownAnswer(wire []byte) []byte {
 		soa, _ := dnswire.RRFromText(fmt.Sprintf("%s %d IN SOA localhost. nobody.invalid. 1 3600 1200 604800 %[2]d", zone, ownTTL))
 		m.Authority = []dnswire.RR{soa}
 	}
-	reply, _ := dnswire.Encode(m) // what was parsed encodes; no reply would be a SERVFAIL
-	return reply
+	reply, _ = dnswire.Encode(m) // no reply is a SERVFAIL
+	return reply, true
+}
+
+// above is whether a local record or a domain override is below name.
+func (r *Router) above(name string) bool {
+	return r.cfg.Above != nil && r.cfg.Above(name) ||
+		slices.ContainsFunc(r.domains, func(d *route) bool { return strings.HasSuffix(d.domain, "."+name) })
 }
 
 // ownZone is the zone of pfB-DNS's own that holds name; "" when none does.

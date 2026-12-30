@@ -72,7 +72,7 @@ type Resolver struct {
 type System struct {
 	Hostname       string      `json:"hostname"`
 	Domain         string      `json:"domain"`
-	DomainLocal    bool        `json:"domainLocal,omitempty"` // no server outside knows Domain: pfB-DNS forwards no name of it (#4357)
+	DomainLocal    bool        `json:"domainLocal,omitempty"` // no server outside knows Domain: pfB-DNS answers its unknown names itself (#4357)
 	Servers        []DNSServer `json:"servers"`               // System > General Setup
 	DynamicServers []string    `json:"dynamicServers"`        // learned from DHCP, PPP or a remote OpenVPN server
 	AllowOverride  bool        `json:"allowOverride"`         // "Allow DNS server list to be overridden by DHCP/PPP on WAN or remote OpenVPN server"

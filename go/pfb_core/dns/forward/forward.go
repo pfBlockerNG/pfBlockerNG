@@ -35,10 +35,12 @@ type Config struct {
 	// LocalDomain is the system's domain when the platform keeps it to its network: a name of it that nobody has is not forwarded (#4357).
 	// Lower case, no trailing dot; "": none
 	LocalDomain string
-	Bootstrap   []netip.AddrPort // plain DNS servers that resolve a server named by host only (its A and AAAA)
-	CacheMax    time.Duration    // a cached reply's longest lifetime; 0 caches nothing
-	CacheSize   int              // the most replies cached; 0 caches nothing
-	Timeout     time.Duration    // per upstream exchange; 0 is 5 s
+	// Above is whether a local record is below name (lower case, no trailing dot), which then exists; nil: none is. The gateway sets it.
+	Above     func(name string) bool `json:"-"`
+	Bootstrap []netip.AddrPort       // plain DNS servers that resolve a server named by host only (its A and AAAA)
+	CacheMax  time.Duration          // a cached reply's longest lifetime; 0 caches nothing
+	CacheSize int                    // the most replies cached; 0 caches nothing
+	Timeout   time.Duration          // per upstream exchange; 0 is 5 s
 }
 
 // Seams are a test's: the clock of the cache and the health, and the TLS roots. The zero value is production.
@@ -57,7 +59,8 @@ const (
 )
 
 // Router answers what the decider forwards: per-domain routes first, then the default route (Unbound, with the fallback, if any,
-// while it does not answer, or the servers), each server tried in order with health, a forwarded route's replies cached.
+// while it does not answer, or the servers), each server tried in order with health, a forwarded route's replies cached. A name that no
+// server may see it answers itself (ownAnswer).
 type Router struct {
 	cfg      Config
 	cache    *cache
@@ -267,11 +270,11 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 		return reply
 	}
 	if rt.domain == "" {
-		if own := r.ownAnswer(wire); own != nil {
+		if reply, own := r.ownAnswer(wire); own {
 			if r.hop != nil {
 				r.hop.Route = "local"
 			}
-			return own
+			return reply
 		}
 	}
 	wire = hopEDNS(wire)

@@ -99,6 +99,24 @@ func reverse(a netip.Addr) string {
 	return b.String()
 }
 
+// Above is whether t has a name, or the PTR of an address, below name (lower case, no trailing dot).
+func (t *Table) Above(name string) bool {
+	if t == nil {
+		return false
+	}
+	for n := range t.names {
+		if strings.HasSuffix(n, "."+name) {
+			return true
+		}
+	}
+	for n := range t.ptrs {
+		if strings.HasSuffix(n, "."+name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Answer is the reply to wire when it asks a local name or the PTR of a local address: its A, AAAA or PTR records, or NOERROR with
 // an SOA record alone for another type of a local name (without one for the types SOA and DS). nil when wire is not a query about one.
 func (t *Table) Answer(wire []byte) []byte {
