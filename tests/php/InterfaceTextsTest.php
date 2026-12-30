@@ -18,6 +18,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 final class InterfaceTextsTest extends TestCase
 {
 	private const SRC = __DIR__ . '/../../src';
+	private const FRONT_END = __DIR__ . '/../../webui/src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
 	/** The pages whose texts are all in en.json (#2767). */
 	private const CONVERTED = ['alerts', 'blacklist', 'category', 'category_edit', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'dnsbl', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'group_policies', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'user_groups', 'widget', 'wizard'];
@@ -122,7 +123,7 @@ final class InterfaceTextsTest extends TestCase
 
 	public function testEveryKeyInUseHasAnEnglishTextAndNoKeyIsUnused(): void
 	{
-		$used = array_unique(array_column(self::calls(), 'key'));
+		$used = array_unique(array_column([...self::calls(), ...self::frontEndCalls()], 'key'));
 		sort($used, SORT_STRING);
 		$this->assertSame($used, array_keys(self::english()));
 	}
@@ -189,6 +190,13 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertSame([$again, $again, 'Select Inbound Firewall Interface', 'Select Outbound Firewall Interface', $again, 'DNSBL Configuration', 'DNSBL Whitelist', $again, $again], $labels);
 	}
 
+	/** The new front end uses the same files. webui/test/texts.test.ts refuses a call this test would not see. */
+	public function testAKeyOfTheFrontEndIsInUse(): void
+	{
+		$code = "pfbText('a.one')\n<p>{pfbTextNodes(\n\t\"a.two\", { link })}</p> other('a.three')";
+		$this->assertSame([['function' => 'pfb_text', 'key' => 'a.one'], ['function' => 'pfb_text_html', 'key' => 'a.two']], self::keysOfTypeScript($code));
+	}
+
 	public function testACallGivesEveryValueItsTextTakes(): void
 	{
 		$english = self::english();
@@ -212,7 +220,7 @@ final class InterfaceTextsTest extends TestCase
 
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void
 	{
-		$plain = array_column(array_filter(self::calls(), static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
+		$plain = array_column(array_filter([...self::calls(), ...self::frontEndCalls()], static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
 		$files = glob(self::TEXTS . '/*.json') ?: [];
 		$this->assertNotSame([], $files);
 		foreach ($files as $file) {
@@ -308,6 +316,23 @@ final class InterfaceTextsTest extends TestCase
 	private static function english(): array
 	{
 		return self::read(self::TEXTS . '/en.json');
+	}
+
+	/** @return list<array{function: string, key: string}> every call in the TypeScript of webui/src */
+	private static function frontEndCalls(): array
+	{
+		$calls = [];
+		foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(self::FRONT_END, FilesystemIterator::SKIP_DOTS)) as $file) {
+			array_push($calls, ...self::keysOfTypeScript((string) file_get_contents($file->getPathname())));
+		}
+		return $calls;
+	}
+
+	/** @return list<array{function: string, key: string}> the calls in $code, each with the PHP function that has the same rules */
+	private static function keysOfTypeScript(string $code): array
+	{
+		preg_match_all('/\bpfbText(Nodes)?\(\s*([\'"])([^\'"]+)\2/', $code, $found, PREG_SET_ORDER);
+		return array_map(static fn(array $call): array => ['function' => $call[1] === '' ? 'pfb_text' : 'pfb_text_html', 'key' => $call[3]], $found);
 	}
 
 	/** @return list<array{function: string, key: string, strings: list<string>}> every call in src, with the string literals it holds */

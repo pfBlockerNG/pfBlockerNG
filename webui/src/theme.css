@@ -1,0 +1,19 @@
+/* A target is at least 44 px where a finger may be used: below the breakpoint `md` of theme.ts. */
+@media (max-width: 56.24em) {
+	.mantine-Button-root,
+	.mantine-ActionIcon-root,
+	.mantine-Input-input {
+		min-height: 44px;
+	}
+
+	.mantine-ActionIcon-root {
+		min-width: 44px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	* {
+		animation: none !important;
+		transition: none !important;
+	}
+}

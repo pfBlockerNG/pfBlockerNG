@@ -29,6 +29,7 @@ Step = dict[str, Any]
 _RESTORING_CACHE = ("actions/cache@", "actions/cache/restore@")
 
 _NPM_LOCK = "tools/webassets/package-lock.json"
+_WEBUI_LOCK = "webui/package-lock.json"
 # (workflow, job): every job that runs `uv sync` at job time
 _UV_JOBS = [
     ("build-pkg-linux.yml", "build"),
@@ -87,14 +88,21 @@ def test_the_npx_check_rejects_an_npx_run_and_accepts_the_baked_binary() -> None
     assert _first_running([{"run": "markdownlint-cli2"}], _NPX) is None
 
 
-def test_the_webassets_job_caches_the_npm_downloads_before_its_first_npm_step() -> None:
-    steps = _steps("test.yml", "webassets-vendor")
-    # check_webassets_vendor.py runs build-webassets.sh, which runs `npm ci`
-    first_npm = _first_running(steps, r"\bnpm\b|check_webassets_vendor\.py")
+# check_webassets_vendor.py runs build-webassets.sh, which runs `npm ci`
+@pytest.mark.parametrize(
+    ("job", "npm", "lock"),
+    [
+        ("webassets-vendor", r"\bnpm\b|check_webassets_vendor\.py", _NPM_LOCK),
+        ("webui", r"\bnpm\b", _WEBUI_LOCK),
+    ],
+)
+def test_a_job_that_installs_npm_packages_caches_the_downloads_first(job: str, npm: str, lock: str) -> None:
+    steps = _steps("test.yml", job)
+    first_npm = _first_running(steps, npm)
 
-    assert first_npm is not None, "webassets-vendor has no npm step, so the test guards nothing"
-    gaps = _cache_gaps(steps, first_npm, "~/.npm", _NPM_LOCK)
-    assert gaps == [], f"webassets-vendor must cache ~/.npm: {gaps}"
+    assert first_npm is not None, f"{job} has no npm step, so the test guards nothing"
+    gaps = _cache_gaps(steps, first_npm, "~/.npm", lock)
+    assert gaps == [], f"{job} must cache ~/.npm: {gaps}"
 
 
 def _uv_lock_read_by(sync_run: str) -> str:

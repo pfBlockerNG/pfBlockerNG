@@ -21,6 +21,7 @@ suite that parses an artifact the diff changes runs regardless of its language.
 | Shell (`*.sh`) | `sh -n` · `shellcheck` (only `src/`, `scripts/`, `.claude/hooks/` — the scope `.githooks/pre-commit` + CI use; `tests/` shellspec specs trip SC2034 false-positives) · ShellSpec (next row) |
 | Any path but Markdown and `docs/` (CI's shell-tests trigger), or Markdown a ShellSpec guard reads (set in `gates_for()`, #3425) | `shellspec --shell "$(command -v dash)"` (dash = strict-POSIX ash sibling of FreeBSD sh — bash-as-sh masks appliance divergences. Dash missing ⇒ the hand-run substitution goes empty and the runner falls back to `sh`: INSTALL dash (`brew`/`apt install dash`), never drop the pin; plain `shellspec` is a last resort, named in the PR evidence) |
 | `go/**` | Go gate in `gates_for()` |
+| `webui/**`, `i18n/*.json`, `pfblockerng_extra.inc` | Front end gate in `gates_for()` |
 | Markdown (`*.md`) | `npx markdownlint-cli2` |
 | `tests/skip-allowlist.txt` / `tests/fixtures/skip-allowlist-canary.xml` | `python3 -m pytest` — the skip-set checker, its red canary, and the tests parsing both files ride the pytest gate (issues #3166, #3174) |
 | `www/` | Reachable UI coverage exists for the change per test mandate #4 |

@@ -1242,6 +1242,29 @@ $shellspec_gate"
   End
 End
 
+Describe 'run-gates.sh front end gate selection'
+  # shellcheck disable=SC2034 # consumed by the Included script's source-only guard
+  AGENT_SOURCE_ONLY=1
+  Include scripts/agent/run-gates.sh
+
+  Parameters
+    'webui/src/main.tsx' 1
+    'webui/package-lock.json' 1
+    'src/usr/local/pkg/pfblockerng/i18n/en.json' 1
+    'src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc' 1
+    'src/usr/local/pkg/pfblockerng/pfblockerng.inc' 0
+    'tools/webassets/package.json' 0
+    'docs/webui/x.md' 0
+  End
+
+  It "counts $2 front end gate for '$1'"
+    front_end_gates() { gates_for | grep -cFx 'npm --prefix webui ci --no-audit --no-fund && npm --prefix webui run check && npm --prefix webui test && npm --prefix webui run build' || :; }
+    Data "$1"
+    When call front_end_gates
+    The output should equal "$2"
+  End
+End
+
 # issue #3513: the Go gate resolves `go` from PATH, then /usr/local/go/bin, and a missing
 # toolchain FAILS the gate -- never a SKIP, not even under --allow-missing. The stubs log
 # each call so the whole && chain is observable without a real toolchain.

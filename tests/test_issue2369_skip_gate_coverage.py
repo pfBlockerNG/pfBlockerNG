@@ -88,6 +88,15 @@ ROWS = (
         True,
     ),
     Row(
+        "test.yml",
+        "webui",
+        "Run the front end tests",
+        "npm --prefix webui test",
+        "webui",
+        "/tmp/webui-junit.xml",
+        True,
+    ),
+    Row(
         "build-pkg-linux.yml",
         "build",
         "Verify direct portable-builder parity",
@@ -171,6 +180,7 @@ def _is_test_command(argv: tuple[str, ...]) -> bool:
             ("vendor/bin/phpunit",),
             ("shellspec", "--shell"),
             ("node", "--test"),
+            ("npm", "--prefix", "webui", "test"),
             ("npm", "run", "test:grammar"),
             ("npm", "run", "test:listgrammar"),
             ("npm", "run", "test:bundle"),
@@ -247,6 +257,7 @@ def _validation_errors(texts: dict[str, str]) -> list[str]:
             "webassets-grammar": ("node", "--test"),
             "webassets-listgrammar": ("node", "--test"),
             "webassets-bundle": ("node", "--test"),
+            "webui": ("npm", "--prefix", "webui", "test"),
             "ui": ("sh", "scripts/run-smoke.sh"),
             "smoke": ("sh", "scripts/run-smoke.sh"),
         }[row.suite]
@@ -272,6 +283,7 @@ def _validation_errors(texts: dict[str, str]) -> list[str]:
             "phpunit": (("--log-junit", "/tmp/phpunit-junit.xml"),),
             "shellspec": (("-o", "junit"), ("--reportdir", "/tmp/shellspec-report")),
             "ports-parity": (("-o", "junit"), ("--reportdir", "/tmp/ports-parity-junit")),
+            "webui": (("--reporter=junit", "--outputFile.junit=/tmp/webui-junit.xml"),),
             "ui": (("set", "--", "$@", "--junitxml=/tmp/ui-junit.xml"),),
             "smoke": (("set", "--", "$@", "--junitxml=smoke-diag/pytest-junit.xml"),),
         }
@@ -331,7 +343,7 @@ def _validation_errors(texts: dict[str, str]) -> list[str]:
 
 def test_source_derived_table_covers_every_blocking_test_row_and_all_wiring_is_complete() -> None:
     texts = _workflow_texts()
-    assert sum(_discovered_rows(texts).values()) == len(ROWS) == 10
+    assert sum(_discovered_rows(texts).values()) == len(ROWS) == 11
     assert _validation_errors(texts) == []
 
 

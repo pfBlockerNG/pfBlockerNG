@@ -161,6 +161,7 @@ def main(argv: list[str]) -> int:
             "webassets-grammar",
             "webassets-listgrammar",
             "webassets-bundle",
+            "webui",
             "ports-parity",
             "ui",
             "smoke",

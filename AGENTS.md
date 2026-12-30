@@ -134,6 +134,7 @@ pfBlockerNG/
 │   ├── archive/          # Completed one-shot tooling
 │   └── benchmarks/       # Frozen benchmark harnesses
 ├── .agents/               # policy/ + context/ + repo-owned skills/
+├── webui/                # New front end (React, #6482); Node builds it in CI, not shipped yet
 ├── docs/misc/             # Dev-only notes: architecture-notes, runbooks; docs/history/ = incidents
 ├── scripts/               # Dev tooling: deploy.sh, setup-hooks.sh, policy checkers, agent/ ops
 └── stubs/                 # pfsense/ (PHPStan/IDE) + python/ (unboundmodule) — not shipped
