@@ -427,7 +427,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 
 	snap := m.snapshotOf(qstate)
 	var by decidedBy
-	noAAAA := qType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
+	noAAAA := oType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
 	if qstate != nil && qstate.snap != nil {
 		by, noAAAA = qstate.by, noAAAA && qstate.noAAAA // a layer before Baseline may have turned it off, or decided
 	}
@@ -464,6 +464,10 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	}
 
 	rAddr = isUnknown(rAddr)
+	// Determine if domain was noAAAA blocked.
+	if rAddr == "NXDOMAIN" && (noAAAA || by.action == "noaaaa") {
+		rAddr = "noAAAA"
+	}
 	if qType == "SOA" && rAddr == "NXDOMAIN" {
 		rAddr = "SOA"
 	}
@@ -472,10 +476,6 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	}
 	if qType == "NS" && qName == "Unknown" {
 		qName = "NS"
-	}
-	// Determine if domain was noAAAA blocked.
-	if rAddr == "NXDOMAIN" && noAAAA {
-		rAddr = "noAAAA"
 	}
 
 	ttl := getRepTtl(rep)
