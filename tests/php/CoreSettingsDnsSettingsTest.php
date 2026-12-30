@@ -152,19 +152,6 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 		}
 	}
 
-	public function testOneReadLogsAnUnconvertibleIdnLineOfTheNoAaaaListOnce(): void
-	{
-		// issue #4036: the noAAAA list is read once per projection (the logging left on each read is issue #4179)
-		$line = str_repeat('ü', 64) . '.example';	// its punycode label is longer than 63 characters
-		$this->store(['dnsbl/pfb_noaaaa_list' => base64_encode("{$line}\nok.example")]);
-
-		$native = pfb_core_dns_settings();
-
-		$this->assertSame([['domain' => 'ok.example']], $native['noAaaaList'], 'the unconvertible line holds no entry');
-		$log = is_file($GLOBALS['pfb']['log']) ? (string) file_get_contents($GLOBALS['pfb']['log']) : '';
-		$this->assertSame(1, substr_count($log, "Error converting IDN line '{$line}'"), "the line is logged once, in\n{$log}");
-	}
-
 	public function testNothingStoredGivesTheDefaultsCaseExactly(): void
 	{
 		$this->assertSame(self::defaults(), pfb_core_dns_settings());
@@ -275,7 +262,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 		}
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
 		foreach (['pfb_dnsvip4' => '', 'pfb_dnsvip6' => '', 'pfb_dnsport' => '8081', 'pfb_dnsport_ssl' => '8443', 'top1m_enable' => '', 'pfb_py_reply' => '', 'pfb_regex' => '',
-			'pfb_regex_list' => '', 'pfb_cname' => '', 'tld_allow' => '', 'pfb_py_nolog' => '', 'pfb_noaaaa' => '', 'pfb_noaaaa_list' => '', 'pfb_gp' => '', 'pfb_gp_bypass_list' => ''] as $leaf => $value) {
+			'pfb_regex_list' => '', 'pfb_cname' => '', 'tld_allow' => '', 'pfb_py_nolog' => '', 'pfb_gp' => '', 'pfb_gp_bypass_list' => ''] as $leaf => $value) {
 			config_set_path(self::DNSBL . "/{$leaf}", $value);
 		}
 		$GLOBALS['g']['unbound_chroot_path'] ??= '/var/unbound';

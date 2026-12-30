@@ -132,7 +132,6 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_cctld'        => 'uk,de',
 			'tld_allow_itld'         => 'xn--p1ai',
 			'tld_allow_bgtld'        => 'app,dev',
-			'pfb_noaaaa_list'        => base64_encode('example.com'),
 			'top1m_inclusion'        => 'com,net,org',
 			'tld_wildcard_exclusion' => base64_encode('example.test'),
 		];
@@ -147,7 +146,6 @@ final class DnsblFreshPconfigTest extends TestCase
 		$this->assertSame(['uk', 'de'], $pconfig['tld_allow_cctld']);
 		$this->assertSame(['xn--p1ai'], $pconfig['tld_allow_itld']);
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);
-		$this->assertSame('example.com', $pconfig['pfb_noaaaa_list']);
 		$this->assertSame(['com', 'net', 'org'], $pconfig['top1m_inclusion']);
 		$this->assertSame('example.test', $pconfig['tld_wildcard_exclusion']);
 	}
@@ -159,7 +157,6 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_cctld'        => 'mirror',
 			'tld_allow_itld'         => 'mirror',
 			'tld_allow_bgtld'        => 'mirror',
-			'pfb_noaaaa_list'        => base64_encode('mirror'),
 			'top1m_inclusion'        => 'mirror',
 			'tld_wildcard_exclusion' => base64_encode('mirror'),
 		];
@@ -167,7 +164,6 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_gtld'         => '',
 			'tld_allow_cctld'        => 'uk,de',
 			'tld_allow_bgtld'        => 'app,dev',
-			'pfb_noaaaa_list'        => '%%%',
 			'top1m_inclusion'        => '',
 			'tld_wildcard_exclusion' => base64_encode(base64_encode('once')),
 		];
@@ -181,7 +177,6 @@ final class DnsblFreshPconfigTest extends TestCase
 		$this->assertSame(['uk', 'de'], $pconfig['tld_allow_cctld']);
 		$this->assertSame([], $pconfig['tld_allow_itld'], 'a missing CSV field remains an empty list');
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);
-		$this->assertSame('', $pconfig['pfb_noaaaa_list'], 'malformed base64 keeps the current empty fallback');
 		$this->assertSame(['com', 'net', 'org', 'ca', 'co', 'io'], $pconfig['top1m_inclusion']);
 		$this->assertSame(base64_encode('once'), $pconfig['tld_wildcard_exclusion'],
 			'a gateway-backed textarea must be decoded exactly once');

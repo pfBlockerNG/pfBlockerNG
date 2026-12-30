@@ -13,13 +13,11 @@ use PHPUnit\Framework\TestCase;
  * value: PHP never refuses it, and the value Core holds is what that writer's ini carried for it. A `posted` case is the
  * DNSBL page's input: its save validation decides `valid`, and an accepted value, stored as posted, gave the ini value.
  *
- * Issue #4036: the noAAAA and Group Policy fields. The ini has no key for either switch: it writes the [noAAAA] and
- * [GP_Bypass_List] sections exactly while its switch is on, so a switch is the ini writer's own gate, and a list is what the
- * section holds with its switch turned on, as pfB-DNS reads it (decider/pfb_unbound.go): a noAAAA row is `domain,flag`, one
- * flag per domain (the last row's), the wildcard flag held as a leading dot; a bypass row is an address or CIDR, each once.
- * Not held, as documented in docs/misc/core-api-protocol.md: a noAAAA row with a '%' or a name with white space (it matches no query), and the netmask and zone forms of a bypass
- * entry the DNSBL page never saves. A case's `ini` is the raw text of the two sections that writer gave for its stored
- * values (null: no section). A `refused` row is a
+ * Issue #4036: the Group Policy fields. The ini has no key for the switch: it writes the [GP_Bypass_List] section exactly while
+ * the switch is on, so the switch is the ini writer's own gate, and the list is what the section holds with its switch turned on, as
+ * pfB-DNS reads it (decider/pfb_unbound.go): a row is an address or CIDR, each once. Not held, as documented in
+ * docs/misc/core-api-protocol.md: the netmask and zone forms of an entry, which the DNSBL page never saves. A case's `ini` is the raw
+ * text of that section that writer gave for its stored values (null: no section). A `refused` row is a
  * value of these fields the adapter's write refuses, naming the field (CoreSettingsBackendTest); Core refuses it too.
  */
 final class CoreSettingsDnsParityTest extends TestCase
@@ -47,7 +45,6 @@ final class CoreSettingsDnsParityTest extends TestCase
 
 	/** The native switch => its list and the pfb_unbound.ini section that carries the list while the switch is on (issue #4036). */
 	private const SECTIONS = [
-		'noAaaa'      => ['noAaaaList', 'noAAAA'],
 		'groupPolicy' => ['groupPolicyBypassList', 'GP_Bypass_List'],
 	];
 
@@ -99,18 +96,18 @@ final class CoreSettingsDnsParityTest extends TestCase
 		$this->assertSame('dns', $doc['projection']);
 		$defaults = array_values(array_filter($doc['cases'], static fn(array $c): bool => $c['id'] === 'defaults'));
 		$this->assertCount(1, $defaults, 'one defaults case');
-		$this->assertSame([...array_keys(self::INI_KEY), 'noAaaa', 'noAaaaList', 'groupPolicy', 'groupPolicyBypassList', 'pfbDnsEnabled'], array_keys($defaults[0]['native']),
+		$this->assertSame([...array_keys(self::INI_KEY), 'groupPolicy', 'groupPolicyBypassList', 'pfbDnsEnabled'], array_keys($defaults[0]['native']),
 			'the defaults case names every field');
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
-		$keys = ['dnsbl/pfb_noaaaa', 'dnsbl/pfb_noaaaa_list', 'dnsbl/pfb_gp', 'dnsbl/pfb_gp_bypass_list'];
+		$keys = ['dnsbl/pfb_gp', 'dnsbl/pfb_gp_bypass_list'];
 		foreach ($doc['cases'] as $case) {
-			// A regenerated fixture that drops the raw ini of a case touching the four fields of issue #4036 fails here
+			// A regenerated fixture that drops the raw ini of a case touching the fields of issue #4036 fails here
 			$touches = array_intersect(array_keys($case['values']), $keys) !== []
-				|| array_intersect(array_keys($case['native'] ?? []), ['noAaaa', 'noAaaaList', 'groupPolicy', 'groupPolicyBypassList']) !== [];
-			$this->assertTrue(!$touches || array_key_exists('ini', $case), "{$case['id']}: a case touching the noAAAA or Group Policy fields carries its ini");
+				|| array_intersect(array_keys($case['native'] ?? []), ['groupPolicy', 'groupPolicyBypassList']) !== [];
+			$this->assertTrue(!$touches || array_key_exists('ini', $case), "{$case['id']}: a case touching the Group Policy fields carries its ini");
 			if (array_key_exists('ini', $case)) {
-				$this->assertSame(array_column(self::SECTIONS, 1), array_keys($case['ini']), "{$case['id']}: both sections, present or null");
+				$this->assertSame(array_column(self::SECTIONS, 1), array_keys($case['ini']), "{$case['id']}: the section, present or null");
 			}
 		}
 	}

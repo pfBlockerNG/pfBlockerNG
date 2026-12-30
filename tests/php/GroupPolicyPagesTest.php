@@ -230,7 +230,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->group('Kids');
 		$this->assertSame([], $this->policy('Evening', ['description' => ' late ', 'schedule' => 'School', 'dnsblGroups' => ['Ads', 'UT1'],
 			'tldWildcard' => 'on', 'tldExclusions' => "Example.net\n\n.Example.org.\nbücher.example\nexample.net", 'tldAllow' => 'on', 'tldAllowList' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
-			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaa' => 'on', 'noAaaaList' => ".Example.com", 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict',
+			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaa' => 'off', 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict',
 			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras']));
 		$stored = self::stored()['policies'][0];
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $stored['id']);
@@ -240,7 +240,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'dnsblGroups' => $list('group', 'Ads', 'UT1'), 'tldWildcard' => 'on',
 			'tldExclusions' => $list('domain', 'example.net', 'example.org', 'xn--bcher-kva.example'), 'tldAllow' => 'on', 'tldAllowList' => $list('tld', 'com', 'org'), 'top1m' => 'on', 'top1mCount' => 5000,
 			'top1mInclusions' => $list('tld', 'com'), 'idnMode' => 'confusable', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE,
-			'cnameValidation' => 'fallthrough', 'noAaaa' => 'on', 'noAaaaList' => $list('domain', '.example.com'), 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => 'on',
+			'cnameValidation' => 'fallthrough', 'noAaaa' => 'off', 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => 'on',
 			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras'], $stored);
 	}
 
@@ -251,17 +251,18 @@ final class GroupPolicyPagesTest extends TestCase
 			'no name'                      => [['name' => ' '], ['Name']],
 			'a name with a tag'            => [['name' => '<b>'], ['Name']],
 			'a name that is too long'      => [['name' => str_repeat('a', 129)], ['Name']],
-			'a comment'                    => [['noAaaaList' => "example.com\nexample.org # mine"], ['No AAAA List, line 2']],
+			'a comment'                    => [['tldExclusions' => "example.com\nexample.org # mine"], ['Wildcard Blocking Exclusions, line 2']],
 			'a TLD list with a path'       => [['tldAllowList' => "com\na/b"], ['TLD Allow List, line 2', 'a/b']],
 			'a count that is no number'    => [['top1mCount' => '5k'], ['TOP1M']],
 			'a count out of range'         => [['top1mCount' => '1000001'], ['TOP1M']],
 			'a mode that does not exist'   => [['idnMode' => 'all'], ['IDN']],
 			'a setting that does not exist' => [['noAaaa' => 'none'], ['No AAAA']],
+			'No AAAA as before its action'  => [['noAaaa' => 'on'], ['No AAAA']],
 			'a Zero Trust mode there is not' => [['ztaMode' => 'block'], ['Zero Trust Mode']],
 			'an exempt alias there is not' => [['ztaExempt' => 'Printers'], ['alias "Printers" does not exist']],
 			'a Schedule that is not there' => [['schedule' => 'Holidays'], ['Schedule', 'Holidays']],
 			'a server Core does not know'  => [['safeSearchDohList' => ['dns.google', 'doh.corp.example']], ['DNS over HTTPS Servers', 'doh.corp.example']],
-			'a list where text belongs'    => [['noAaaaList' => ['x']], ['Invalid']],
+			'a list where text belongs'    => [['tldExclusions' => ['x']], ['Invalid']],
 			'text where a list belongs'    => [['dnsblGroups' => 'Ads'], ['Invalid']],
 			'a list in a list'             => [['dnsblGroups' => [['Ads']]], ['Invalid']],
 		];
@@ -285,10 +286,10 @@ final class GroupPolicyPagesTest extends TestCase
 	{
 		$this->group('Kids');
 		$id = self::stored()['userGroups'][0]['id'];
-		$this->core(1, ['policy/clients.policies[0].noAaaaList[1].domain' => 'is refused', 'policy/clients.policies[0].userGroups[0].group' => 'names no User Group',
+		$this->core(1, ['policy/clients.policies[0].tldExclusions[1].domain' => 'is refused', 'policy/clients.policies[0].userGroups[0].group' => 'names no User Group',
 			'policy/clients.policies[0].bypassAll' => 'why']);
-		$errors = $this->policy('Evening', ['noAaaaList' => "example.com\nexample.org"]);
-		$this->assertSame(['Group Policy "Evening", No AAAA List "example.org": is refused', 'Group Policy "Evening", User Groups "Kids": names no User Group',
+		$errors = $this->policy('Evening', ['tldExclusions' => "example.com\nexample.org"]);
+		$this->assertSame(['Group Policy "Evening", Wildcard Blocking Exclusions "example.org": is refused', 'Group Policy "Evening", User Groups "Kids": names no User Group',
 			'Group Policy "Evening", Bypass All: why'], $errors);
 		$this->assertSame([], self::stored()['policies']);
 		$this->assertSame([], $this->given('before')['policy/clients']['policies']);

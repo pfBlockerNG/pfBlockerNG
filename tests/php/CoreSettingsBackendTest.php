@@ -340,16 +340,13 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame(pfb_core_settings_revision(self::settings($wanted)), $reply['revision']);
 	}
 
-	public function testWriteOfTheNoAaaaAndBypassFieldsStoresThemKeepingTheListsOtherLines(): void
+	public function testWriteOfTheBypassFieldsStoresThemKeepingTheListsOtherLines(): void
 	{
 		// issue #4036: a list is merged into its text area: a comment or a line Core cannot hold stays, a dropped entry goes, a new one is appended
-		$this->arrange(['dnsbl/pfb_noaaaa_list' => base64_encode("# keep me\nold.example\n.keep.example\nspace inside.example"),
-			'dnsbl/pfb_gp_bypass_list' => base64_encode("# printers\n192.0.2.1\nfe80::1%em0")]);
+		$this->arrange(['dnsbl/pfb_gp_bypass_list' => base64_encode("# printers\n192.0.2.9\n192.0.2.1\nfe80::1%em0")]);
 		$current = pfb_core_dns_settings();
-		$this->assertSame([['domain' => 'old.example'], ['domain' => '.keep.example']], $current['noAaaaList'], 'before-state');
-		$this->assertSame([['cidr' => '192.0.2.1']], $current['groupPolicyBypassList'], 'before-state');
-		$wanted = array_merge($current, ['noAaaa' => TRUE, 'noAaaaList' => [['domain' => '.keep.example'], ['domain' => 'new.example']],
-			'groupPolicy' => TRUE, 'groupPolicyBypassList' => [['cidr' => '192.0.2.1'], ['cidr' => '10.0.0.0/8']]]);
+		$this->assertSame([['cidr' => '192.0.2.9'], ['cidr' => '192.0.2.1']], $current['groupPolicyBypassList'], 'before-state');
+		$wanted = array_merge($current, ['groupPolicy' => TRUE, 'groupPolicyBypassList' => [['cidr' => '192.0.2.1'], ['cidr' => '10.0.0.0/8']]]);
 		$before = $GLOBALS['config'];
 
 		$reply = $this->backend(self::writeRequest($current, $wanted));
@@ -357,11 +354,9 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings($wanted))], $reply);
 		$this->assertSame($wanted, pfb_core_dns_settings(), 'the projection afterwards is what was asked for');
 		$section = PFB_SECTIONS['dnsbl'];
-		$this->assertSame('on', config_get_path("{$section}/pfb_noaaaa"));
 		$this->assertSame('on', config_get_path("{$section}/pfb_gp"));
-		$this->assertSame("# keep me\n.keep.example\nspace inside.example\nnew.example", base64_decode(config_get_path("{$section}/pfb_noaaaa_list")));
 		$this->assertSame("# printers\n192.0.2.1\nfe80::1%em0\n10.0.0.0/8", base64_decode(config_get_path("{$section}/pfb_gp_bypass_list")));
-		$this->assertEqualsCanonicalizing(["{$section}/pfb_noaaaa", "{$section}/pfb_noaaaa_list", "{$section}/pfb_gp", "{$section}/pfb_gp_bypass_list"],
+		$this->assertEqualsCanonicalizing(["{$section}/pfb_gp", "{$section}/pfb_gp_bypass_list"],
 			self::changedLeaves($before, $GLOBALS['config']), 'no other config.xml key is touched');
 		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config()');
 		$this->assertFileExists("{$this->dir}/pending", 'the change applies on the next Update');
@@ -369,38 +364,23 @@ final class CoreSettingsBackendTest extends TestCase
 
 	public function testWriteOfTheSameListEntriesInAnotherOrderChangesNothing(): void
 	{
-		$this->arrange(['dnsbl/pfb_noaaaa_list' => base64_encode("a.example\n.b.example"), 'dnsbl/pfb_gp_bypass_list' => base64_encode("192.0.2.1\n10.0.0.0/8")]);
+		$this->arrange(['dnsbl/pfb_gp_bypass_list' => base64_encode("192.0.2.1\n10.0.0.0/8")]);
 		$current = pfb_core_dns_settings();
-		$wanted = array_merge($current, ['noAaaaList' => array_reverse($current['noAaaaList']), 'groupPolicyBypassList' => array_reverse($current['groupPolicyBypassList'])]);
-		$this->assertCount(2, $wanted['noAaaaList'], 'before-state');
+		$wanted = array_merge($current, ['groupPolicyBypassList' => array_reverse($current['groupPolicyBypassList'])]);
+		$this->assertCount(2, $wanted['groupPolicyBypassList'], 'before-state');
 		$before = $GLOBALS['config'];
 
 		$reply = $this->backend(self::writeRequest($current, $wanted, pfb_core_settings_revision(self::settings($current))));
 
-		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings($current))], $reply, 'a list is a set: one domain is one flag');
+		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings($current))], $reply, 'a list is a set');
 		$this->assertNothingWritten($before, 'only the order changed');
-	}
-
-	public function testWriteOfAnUnchangedListWhoseEntriesAreEqualAsNumbersWritesNothing(): void
-	{
-		// '1.0' and '1.00' are one number but two entries: a list is compared as a set of strings, so their order changes nothing
-		$this->arrange(['dnsbl/pfb_noaaaa_list' => base64_encode("1.0\n1.00")]);
-		$current = pfb_core_dns_settings();
-		$this->assertSame([['domain' => '1.0'], ['domain' => '1.00']], $current['noAaaaList'], 'before-state');
-		$wanted = array_merge($current, ['noAaaaList' => array_reverse($current['noAaaaList'])]);
-		$before = $GLOBALS['config'];
-
-		$reply = $this->backend(self::writeRequest($current, $wanted));
-
-		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings($current))], $reply);
-		$this->assertNothingWritten($before, 'only the order of the list changed');
 	}
 
 	/** @param array<string, mixed> $case */
 	#[DataProvider('storedCases')]
 	public function testAWriteOfWhatTheReadAnsweredIsAcceptedAndWritesNothing(array $case): void
 	{
-		// issue #4036: a client writes back what it read, a stored noAAAA entry the DNSBL page refuses included (lists-noaaaa-page-refused-kept)
+		// issue #4036: a client writes back what it read
 		$this->arrange($case['values']);
 		$read = $this->backend(['version' => 1, 'op' => 'read']);
 		$before = $GLOBALS['config'];
@@ -409,22 +389,6 @@ final class CoreSettingsBackendTest extends TestCase
 
 		$this->assertSame(['version' => 1, 'revision' => $read['revision']], $reply, "{$case['id']}: " . json_encode($reply));
 		$this->assertNothingWritten($before, "{$case['id']}: nothing changed");
-	}
-
-	public function testAWriteMayAddANoAaaaEntryTheDnsblPageAccepts(): void
-	{
-		// issue #4036: the page's rule takes a name once its trailing dots are off (two here, which pfb_filter() alone refuses), a leading
-		// dot (the wildcard flag) and a numeric label
-		$this->arrange(['dnsbl/pfb_noaaaa_list' => base64_encode('*.example.com')]);
-		$current = pfb_core_dns_settings();
-		$this->assertSame([['domain' => '*.example.com']], $current['noAaaaList'], 'before-state: a held entry the page refuses');
-		$added = [['domain' => '*.example.com'], ['domain' => 'example.com.'], ['domain' => '.ads.example.net'], ['domain' => '1.0'], ['domain' => 'example.org..']];
-
-		$reply = $this->backend(self::writeRequest($current, array_merge($current, ['noAaaaList' => $added])));
-
-		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
-		$this->assertSame(['*.example.com', 'example.com.', '.ads.example.net', '1.0', 'example.org..'], array_column(pfb_core_dns_settings()['noAaaaList'], 'domain'),
-			'the held entry kept and the four the page accepts added');
 	}
 
 	/** @return array<string, array{0: array<string, mixed>}> the parity fixture's `refused` rows (issue #4036) */
@@ -438,7 +402,7 @@ final class CoreSettingsBackendTest extends TestCase
 	#[DataProvider('refusedRows')]
 	public function testAWriteOfTheFixturesRefusedValueIsInvalidArgumentNamingTheFieldAndWritesNothing(array $row): void
 	{
-		// issue #4036: a hostile value, or a noAAAA entry the DNSBL page refuses, which a write may not add; Core refuses the same rows
+		// issue #4036: a hostile value; Core refuses the same rows
 		$this->arrange([]);
 		$current = pfb_core_dns_settings();
 		$before = $GLOBALS['config'];

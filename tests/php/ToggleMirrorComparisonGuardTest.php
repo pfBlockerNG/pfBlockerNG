@@ -32,7 +32,7 @@ final class ToggleMirrorComparisonGuardTest extends TestCase
 		'enable', 'keep', 'dnsbl', 'dnsbl_vip_auto', 'dnsbl_nonat',
 		'unbound_state', 'supp', 'dnsbl_top1m',
 		'dnsbl_py_reply', 'dnsbl_regex_cap',
-		'dnsbl_cname', 'dnsbl_tld_allow', 'dnsbl_py_nolog', 'dnsbl_noaaaa', 'dnsbl_gp',
+		'dnsbl_cname', 'dnsbl_tld_allow', 'dnsbl_py_nolog', 'dnsbl_gp',
 		'float', 'dup', 'agg', 'global_log', 'dnsbl_control', 'dnsbl_control_legacy',
 		'dnsbl_idn_block_malicious', 'dnsbl_idn_escalate_suspicious',
 		'dnsbl_psl_include_private', 'dnsbl_psl_allow_private', 'pfb_dns',

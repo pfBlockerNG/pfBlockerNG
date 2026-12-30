@@ -288,7 +288,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 				'scheduleLabel' => '', 'bypassAll' => FALSE, 'dnsblGroups' => [],
 				'tldWildcard' => 'fallthrough', 'tldExclusions' => [], 'tldAllow' => 'fallthrough', 'tldAllowList' => [], 'top1m' => 'fallthrough', 'top1mCount' => 1000,
 				'top1mInclusions' => [], 'idnMode' => 'fallthrough', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE, 'cnameValidation' => 'fallthrough',
-				'noAaaa' => 'fallthrough', 'noAaaaList' => [], 'safeSearch' => 'fallthrough', 'safeSearchYoutube' => 'fallthrough', 'safeSearchDoh' => 'fallthrough',
+				'noAaaa' => 'fallthrough', 'safeSearch' => 'fallthrough', 'safeSearchYoutube' => 'fallthrough', 'safeSearchDoh' => 'fallthrough',
 				'safeSearchDohList' => [], 'logging' => 'disabled_log', 'ztaMode' => 'fallthrough', 'ztaExempt' => ''];
 		}
 		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies',

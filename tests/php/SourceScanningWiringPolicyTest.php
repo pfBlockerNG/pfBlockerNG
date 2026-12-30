@@ -31,7 +31,7 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'AlertsStatHostnameCellTest.php',
 		'CategoryFeedsAliasTruncationRenderTest.php',
 		'CategoryPostdataInvalidPrefixGuardTest.php',
-		'DnsblCustomListWildcardValidationTest.php',
+		'DnsblTldExclusionValidationTest.php',
 		'DnsblFreshPconfigTest.php',
 		'FreshConfigNullGuardCloseoutTest.php',
 		'HooksSanitizeIngestionTest.php',

@@ -41,7 +41,6 @@ final class CfgGatewayTest extends TestCase
 		'dnsbl/top1m_enable' => 'top1m_enable',
 		'dnsbl/pfb_cname'    => 'pfb_cname',
 		'dnsbl/tld_allow'    => 'tld_allow',
-		'dnsbl/pfb_noaaaa'   => 'pfb_noaaaa',
 		'dnsbl/pfb_gp'       => 'pfb_gp',
 	];
 
@@ -1444,8 +1443,6 @@ final class CfgGatewayTest extends TestCase
 			'tld_allow_cctld',
 			'tld_allow_itld',
 			'tld_allow_bgtld',
-			'pfb_noaaaa',
-			'pfb_noaaaa_list',
 			'pfb_gp',
 			'pfb_gp_bypass_list',
 			'tld_wildcard_exclusion',
@@ -1640,13 +1637,13 @@ final class CfgGatewayTest extends TestCase
 
 	public function testWriteEmitsExplicitOffTokenBeforeStorage(): void
 	{
-		$path = 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa';
+		$path = 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_cname';
 
 		// Before: absent.
 		$this->assertNull(config_get_path($path));
 
 		// When: write Off enum.
-		PfbConfig::write('dnsbl/pfb_noaaaa', PfbToggle::Off);
+		PfbConfig::write('dnsbl/pfb_cname', PfbToggle::Off);
 
 		// After: stored as the empty checkbox token; PfbToggle::Off backing remains 'off'.
 		$this->assertSame('', config_get_path($path));
@@ -3021,8 +3018,8 @@ final class CfgGatewayTest extends TestCase
 		$alias_of_section = array_flip(PFB_SECTIONS);
 		$registry         = pfb_cfg_registry();
 		// issue #4272: pfb_dnsbl_lenient was renamed to dnsbl/pfb_dnsbl_parse_mode (registry old_name). #3977 retired pfb_cache_flush
-		// and pfb_reuse, #6162 the lists that are Custom Sources now.
-		$retired = ['whitelist', 'pfb_regex', 'pfb_regex_list', 'tld_wildcard_blacklist', 'pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse'];
+		// and pfb_reuse, #6162 and #6168 the lists that are Custom Sources now.
+		$retired = ['whitelist', 'pfb_regex', 'pfb_regex_list', 'tld_wildcard_blacklist', 'pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse', 'pfb_noaaaa', 'pfb_noaaaa_list'];
 		foreach ($retired as $bare) {
 			$this->assertArrayHasKey($bare, $fixture, "historical fixture must retain retired key '{$bare}'");
 		}

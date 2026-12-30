@@ -46,7 +46,7 @@ final class PfbDiagExportTest extends TestCase
 				'networks' => [['network' => '192.168.7.0/24']], 'aliases' => [['alias' => 'lan_hosts', 'label' => 'my private note']]]],
 			'policies' => [['id' => 'bed-id', 'name' => 'Bedtime', 'description' => '', 'enabled' => TRUE, 'userGroups' => [['group' => 'kids-id']],
 				'schedule' => 'Alice bedtime',
-				'dnsblGroups' => [['group' => 'ADs_Basic']], 'noAaaaList' => [['domain' => 'videos.example.org']], 'idnMode' => 'fallthrough']],
+				'dnsblGroups' => [['group' => 'ADs_Basic']], 'tldExclusions' => [['domain' => 'videos.example.org']], 'idnMode' => 'fallthrough']],
 			'policyOnlyGroups' => []];
 	}
 
@@ -105,7 +105,7 @@ final class PfbDiagExportTest extends TestCase
 			. '</config></pfblockernglistsv4>'
 			. '<pfblockerngblacklist><blacklist_enable>Enable</blacklist_enable><item>' . $x('title', 'UT1') . $x('username', $s) . $x('password', $s)
 			. '</item></pfblockerngblacklist>'
-			. '<pfblockerngdnsblsettings><config>' . $x('pfb_noaaaa_list', $list("printer.acme.example\n.nas.lan\n.example.com # my private note a483.e711.2233"))
+			. '<pfblockerngdnsblsettings><config>' . $x('v6suppression', $list("printer.acme.example\n.nas.lan\n.example.com # my private note a483.e711.2233"))
 			. $x('pfb_gp_bypass_list', $list("192.168.7.20\n10.9.8.7\n198.51.201.9")) . $x('top1m_token', $s)
 			. $x('pfb_client_policies', $list((string) json_encode($this->clients()))) . $x('tld_wildcard_exclusion', '%%% no base64')
 			. '</config></pfblockerngdnsblsettings>'
@@ -179,7 +179,7 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame('X-Api', $core['feeds/ipv4']['feeds'][1]['headers'][0]['name']);
 		$this->assertStringContainsString('dot 9.9.9.9 REDACTED', $core['pfbdns']['customServers']);
 		$this->assertStringContainsString('198.51.100.9', (string) $this->value($xml, 'v4suppression'), 'a public address of a list stays');
-		$this->assertStringContainsString('.example.com', (string) $this->value($xml, 'pfb_noaaaa_list'));
+		$this->assertStringContainsString('.example.com', (string) $this->value($xml, 'v6suppression'));
 		$this->assertSame('^ads[0-9]+\\.', $this->value($xml, 'custom', 1), 'a pattern stays');
 	}
 
@@ -241,7 +241,7 @@ final class PfbDiagExportTest extends TestCase
 		$this->assertSame($core['userGroups'][0]['id'], $core['policies'][0]['userGroups'][0]['group']);
 		$this->assertSame('02:00:00:00:00:01', $bob['identifiers'][0]['identifier']);
 		$this->assertSame('lan_hosts', $core['userGroups'][0]['aliases'][0]['alias']);
-		$this->assertSame('videos.example.org', $core['policies'][0]['noAaaaList'][0]['domain']);
+		$this->assertSame('videos.example.org', $core['policies'][0]['tldExclusions'][0]['domain']);
 		$this->assertSame('ADs_Basic', $core['policies'][0]['dnsblGroups'][0]['group']);
 
 		$ip = $alice['identifiers'][0]['identifier'];

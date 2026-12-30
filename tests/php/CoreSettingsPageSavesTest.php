@@ -577,25 +577,6 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertNull($result['settingsFailed']);
 	}
 
-	public function testADnsblSaveOfTheNoAaaaListReachesCoreThroughTheDryRunAndTheNotice(): void
-	{
-		// issue #4036: the DNSBL page saves the switch and the list; Core judges them as `settings/dns` fields, then reads them again
-		$socket = $this->core(self::accepting());
-
-		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => [
-			'pfb_noaaaa' => 'on', 'pfb_noaaaa_list' => "example.com\n.ads.example.net # wildcard",
-		]]);
-
-		$this->assertSame([], $result['inputErrors']);
-		$this->assertSame([self::DNSBL_SAVE], $result['writes']);
-		$requests = $this->requests();
-		$this->assertSame(['ValidateSettings', 'SettingsChanged'], array_column($requests, 'method'),
-		    'judged before the write, told after it; the next Update applies it (#4706)');
-		$dns = $requests[0]['body']['changes']['dns'];
-		$this->assertTrue($dns['noAaaa'] ?? NULL, 'the dry run judges the posted noAAAA switch');
-		$this->assertSame([['domain' => 'example.com'], ['domain' => '.ads.example.net']], $dns['noAaaaList'] ?? NULL, 'the dry run judges the posted noAAAA list');
-	}
-
 	/** Issue #1617: Core makes the old bypass list a Group Policy at the first Update. Until then it stays as it is, whatever the page posts. */
 	public function testADnsblSaveLeavesTheOldBypassListAlone(): void
 	{
