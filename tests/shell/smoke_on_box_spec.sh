@@ -486,7 +486,12 @@ STUBEOF
     # In a substitution, so that it is no job of this shell, which would report the kill.
     VM="$(cd "$1" && { "${WORK}/vm/qemu-system-x86_64" -c 'while true; do sleep 1; done' vm -drive "file=$2,if=none" </dev/null >/dev/null 2>&1 & echo "$!"; })"
     echo "$VM" >> "${WORK}/stand-ins"
-    until ps -o args= -p "$VM" | grep -qF "file=$2"; do kill -0 "$VM" || return 1; sleep 0.1; done
+    for _ in $(seq 100); do
+      ! ps -o args= -p "$VM" | grep -qF "file=$2" || return 0
+      sleep 0.1
+    done
+    echo "the stand-in with $2 did not start" >&2
+    return 1
   }
   state_of() { case "$(ps -o stat= -p "$1")" in ''|Z*) echo gone ;; *) echo running ;; esac; }
 
