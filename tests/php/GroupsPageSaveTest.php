@@ -247,14 +247,17 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertSame(['write'], self::eventNames($result));
 	}
 
-	/** @return array<string, array{string, array<string, mixed>, string}> the type, the case that stores the group, the section of the result */
+	/** @return array<string, array{string, array<string, mixed>, string, list<string>}> the type, the case that stores the group, its name, the texts shown */
 	public static function openInboundRules(): array
 	{
+		[$protocol, $target] = ['group.error.permit_protocol', 'group.error.permit_target'];
 		return [
-			'an IPv4 group' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound']], 'Bravo'],
-			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'aliasports_in' => 'Ports']], 'Bravo'],
-			'an IPv4 group with a protocol alone' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp']], 'Bravo'],
-			'a continent' => ['geoip', ['africa' => ['action' => 'Deny_Inbound']], 'Africa'],
+			'an IPv4 group' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound']], 'Bravo', [$protocol, $target]],
+			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$protocol]],
+			'an IPv4 group with a port and no protocol' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => '', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', [$protocol]],
+			'an IPv4 group with a port alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasports_in' => 'Ports']], 'Bravo', [$target]],
+			'an IPv4 group with a protocol alone' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp']], 'Bravo', [$target]],
+			'a continent' => ['geoip', ['africa' => ['action' => 'Deny_Inbound']], 'Africa', [$protocol, $target]],
 		];
 	}
 
@@ -266,14 +269,12 @@ final class GroupsPageSaveTest extends TestCase
 
 	/** Issue #6448: the summary refuses Permit Inbound and Permit Both for an inbound rule that the editors refuse, and stores nothing. */
 	#[DataProvider('openInboundRules')]
-	public function testTheSummaryRefusesAPermitWhoseInboundRuleWouldPassEverything(string $type, array $case, string $name): void
+	public function testTheSummaryRefusesAPermitWhoseInboundRuleWouldPassEverything(string $type, array $case, string $name, array $texts): void
 	{
 		foreach (['Permit_Inbound', 'Permit_Both'] as $action) {
 			$result = $this->worker('plain', $case + ['type' => $type, 'post' => ['act' => 'update', 'type' => $type, 'postdata' => "aliasname-1={$name}&action-1={$action}"]]);
 
-			$errors = implode("\n", $this->ajaxErrors($result));
-			$this->assertStringContainsString(pfb_text('rules.permit_wan.error.impact'), $errors);
-			$this->assertMatchesRegularExpression('/need a (protocol|port or a destination)/', $errors);
+			$this->assertSame([...array_map('pfb_text', $texts), pfb_text('rules.permit_wan.error.impact')], $this->ajaxErrors($result));
 			$this->assertSame('Deny_Inbound', self::rowOne($result['disk'], $type)['action'], 'the stored action stays');
 			$this->assertSame([], $result['writes']);
 		}
@@ -282,10 +283,10 @@ final class GroupsPageSaveTest extends TestCase
 	/** @return array<string, array{string, array<string, mixed>, string}> */
 	public static function closedInboundRules(): array
 	{
-		$closed = ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasports_in' => 'Ports'];
+		$closed = ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
 		return [
 			'an IPv4 group with a protocol and a port' => ['ipv4', ['bravo' => $closed], 'Bravo'],
-			'a continent with a protocol and a destination' => ['geoip', ['africa' => ['aliasports_in' => '', 'aliasaddr_in' => 'Hosts'] + $closed], 'Africa'],
+			'a continent with a protocol and a destination' => ['geoip', ['africa' => ['autoports_in' => '', 'aliasports_in' => '', 'autoaddr_in' => 'on', 'aliasaddr_in' => 'Hosts'] + $closed], 'Africa'],
 		];
 	}
 
