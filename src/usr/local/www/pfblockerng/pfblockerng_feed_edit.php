@@ -74,7 +74,7 @@ if ($locked) {	// what the form shows and does not post
 		+ (str_contains($catalog[$id]['url'], '_API_KEY_') ? array() : array('url' => $feed['url'])) + $shown;
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_list_type_name($gtype), $id === '' || $variant ? gettext('Add') : gettext('Edit'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_list_type_name($gtype), $id === '' || $variant ? pfb_text('common.add') : pfb_text('common.edit'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $list_url, '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -84,7 +84,7 @@ if ($input_errors) {
 }
 pfb_feeds_display_tabs($gtype);
 
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 foreach (array('type' => $gtype, 'id' => $id, 'new' => $typed ? PFB_FEED_TYPED : '') + ($variant ? array('variant' => 'on') : array()) as $key => $value) {
 	$form->addGlobal(new Form_Input($key, $key, 'hidden', $value));
 }
@@ -109,7 +109,7 @@ if ($typed) {
 		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
 		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
 		'dnsbl' => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', array(),
-			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a>'))
+			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>'))
 			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
 	};
 	$section->addInput(new Form_Textarea('text', pfb_text('feed.text.label'), $input_errors ? $shown['text'] : (string) base64_decode($shown['text'])))
@@ -182,7 +182,7 @@ if (!$typed || $gtype !== 'dnsbl') {
 		->setHelp($typed ? pfb_text_html('feed.frequency.help.typed') : pfb_text_html('feed.frequency.help'));
 	$section->addInput(new Form_Checkbox('schedule_override', pfb_text('feed.schedule.override'), pfb_text('common.enable'), $shown['schedule_override'] === 'on', 'on'))
 		->setHelp(pfb_text_html('feed.schedule.help'));
-	$weekdays = array('1' => gettext('Monday'), '2' => gettext('Tuesday'), '3' => gettext('Wednesday'), '4' => gettext('Thursday'), '5' => gettext('Friday'), '6' => gettext('Saturday'), '7' => gettext('Sunday'));
+	$weekdays = array('1' => pfb_text('common.weekday.monday'), '2' => pfb_text('common.weekday.tuesday'), '3' => pfb_text('common.weekday.wednesday'), '4' => pfb_text('common.weekday.thursday'), '5' => pfb_text('common.weekday.friday'), '6' => pfb_text('common.weekday.saturday'), '7' => pfb_text('common.weekday.sunday'));
 	$group = new Form_Group(pfb_text('feed.schedule.label'));
 	$group->add(new Form_Select('schedule_weekday', pfb_text('feed.schedule.weekday'), $shown['schedule_weekday'], $weekdays))->setHelp(pfb_text_html('feed.schedule.weekday'))->setWidth(3);
 	$group->add(new Form_Select('schedule_hour', pfb_text('feed.schedule.hour'), $shown['schedule_hour'], range(0, 23)))->setHelp(pfb_text_html('feed.schedule.hour'))->setWidth(2);

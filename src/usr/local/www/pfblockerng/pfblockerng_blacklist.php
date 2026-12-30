@@ -68,46 +68,46 @@ if (isset($_GET['saved'])) {
 	print_info_box(pfb_text_html('category.saved'), 'success');
 }
 
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 
-$section = new Form_Section('DNSBL Category Settings');
+$section = new Form_Section(pfb_text('category.section'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
 $section->addInput(new Form_Select(
 	'blacklist_enable',
-	gettext('DNSBL Category'),
+	pfb_text('category.enable.label'),
 	$pconfig['blacklist_enable'],
 	$choices['blacklist_enable']
 ))->setHelp('<p>' . pfb_text_html('category.enable.help') . '</p>'
-		. '<p>To also block subdomains of listed domains, enable <strong>Wildcard Blocking</strong> on <strong>DNS</strong> &gt; <strong>DNSBL</strong>.</p>')
+		. '<p>' . pfb_text_html('category.enable.help.subdomains') . '</p>')
   ->setAttribute('style', 'width: auto');
 
 if ($providers) {
 	$section->addInput(new Form_Select(
 		'blacklist_selected',
-		gettext('Category Providers'),
+		pfb_text('category.providers.label'),
 		$selected,
 		array_column(array_map(static fn(string $id): array => array($id, $providers[$id]['name']), array_keys($providers)), 1, 0),
 		TRUE
-	))->setHelp('Select the category providers to use.')
+	))->setHelp(pfb_text_html('category.providers.help'))
 	  ->setAttribute('size', count($providers))
 	  ->setAttribute('style', 'width: auto');
 } else {
 	$section->addInput(new Form_StaticText(
 		NULL,
-		'<span class="text-danger">No category providers are installed.</span>'
+		'<span class="text-danger">' . pfb_text_html('category.providers.none') . '</span>'
 	));
 }
 
 $section->addInput(new Form_Select(
 	'blacklist_lang',
-	gettext('Language'),
+	pfb_text('category.language.label'),
 	$pconfig['blacklist_lang'],
 	$choices['blacklist_lang']
 ))->setHelp(pfb_text_html('category.language.help'))
@@ -115,11 +115,11 @@ $section->addInput(new Form_Select(
 
 $section->addInput(new Form_Select(
 	'blacklist_freq',
-	gettext('Update Frequency'),
+	pfb_text('feed.frequency.label'),
 	$pconfig['blacklist_freq'],
 	$choices['blacklist_freq']
-))->setHelp('Default: <strong>Once a day</strong><br />
-	Select how often to check for new category databases, which are downloaded only when they changed. Uses <strong>Default Schedule</strong> on <strong>General</strong>.')
+))->setHelp(pfb_text_html('common.default', array('value' => pfb_text('feed.frequency.day'))) . '<br />'
+	. pfb_text_html('category.frequency.help'))
   ->setAttribute('style', 'width: auto');
 
 $form->add($section);
@@ -129,7 +129,7 @@ foreach ($providers as $id => $provider) {
 	$uses[$id] = pfb_category_provider_uses($id);
 	$section = new Form_Section($provider['title'], $id);
 	$link = static fn(string $url, string $text): string => '<a href="' . htmlspecialchars($url) . '" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-globe" aria-hidden="true"></i>&nbsp;' . $text . '</a>';
-	$section->addInput(new Form_StaticText(gettext('Links'), $link($provider['website'], pfb_text_html('category.link.website')) . '&emsp;'
+	$section->addInput(new Form_StaticText(pfb_text('common.links'), $link($provider['website'], pfb_text_html('category.link.website')) . '&emsp;'
 		. $link($provider['license'], $provider['login'] ? pfb_text_html('category.link.subscription') : pfb_text_html('category.link.licence'))));
 	$links = array();
 	foreach ($uses[$id] as $rowid => $name) {
@@ -137,8 +137,8 @@ foreach ($providers as $id => $provider) {
 	}
 	$section->addInput(new Form_StaticText(pfb_text('feed.groups.label'), implode(', ', $links) ?: pfb_text_html('category.groups.none')));
 	if ($provider['login']) {
-		$section->addInput(new Form_Input("blacklist_{$id}_username", gettext('Username'), 'text', $input_errors ? $_POST["blacklist_{$id}_username"] ?? '' : $logins[$id]['username'] ?? '', array('autocomplete' => 'off')));
-		$section->addPassword(new Form_Input("blacklist_{$id}_password", gettext('Password'), 'password', $logins[$id]['password'] ?? '', array('autocomplete' => 'off')));
+		$section->addInput(new Form_Input("blacklist_{$id}_username", pfb_text('common.username'), 'text', $input_errors ? $_POST["blacklist_{$id}_username"] ?? '' : $logins[$id]['username'] ?? '', array('autocomplete' => 'off')));
+		$section->addPassword(new Form_Input("blacklist_{$id}_password", pfb_text('common.password'), 'password', $logins[$id]['password'] ?? '', array('autocomplete' => 'off')));
 	}
 	$form->add($section);
 }

@@ -1594,27 +1594,27 @@ function pfb_general_schedule_validate(array $post): array
 /** Validate and canonicalize a feed's own schedule before config save: what is not posted, or not used, keeps its stored value or the General one. */
 function pfb_category_schedule_validate(array $post, array $stored, array $general, string $cadence): array {
 	$tokens = [
-		'schedule_weekday' => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 1, 7), '7'],
-		'schedule_hour'    => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 0, 23), '0'],
-		'schedule_minute'  => ['pfb_schedule_minute_token', '0'],
+		'schedule_weekday' => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 1, 7), '7', pfb_text('feed.schedule.error.weekday')],
+		'schedule_hour'    => [static fn(mixed $v): ?string => pfb_schedule_numeric_token($v, 0, 23), '0', pfb_text('feed.schedule.error.hour')],
+		'schedule_minute'  => ['pfb_schedule_minute_token', '0', pfb_text('feed.schedule.error.minute')],
 	];
 	$override = $post['schedule_override'] ?? '';
-	$errors = in_array($override, ['', 'on'], TRUE) ? [] : ['Override Default Schedule is invalid.'];
+	$errors = in_array($override, ['', 'on'], TRUE) ? [] : [pfb_text('feed.schedule.error.override')];
 	$strict = ($post['schedule_override'] ?? NULL) !== '';
 	$kept = $posted = [];
-	foreach ($tokens as $key => [$token, $default]) {
+	foreach ($tokens as $key => [$token, $default, $invalid]) {
 		$kept[$key] = $token($stored[$key] ?? NULL) ?? $token($general["pfb_{$key}"] ?? NULL) ?? $default;
 		$posted[$key] = $token($post[$key] ?? NULL);
 		if (array_key_exists($key, $post) && (is_array($post[$key]) || $strict && $posted[$key] === NULL)) {
-			$errors[] = ucfirst(str_replace('_', ' ', $key)) . ' is invalid.';
+			$errors[] = $invalid;
 		}
 	}
 	if ($override === 'on') {
 		[$required, $error] = match ($cadence) {
-			'Weekly' => [array_keys($tokens), 'Weekly schedule requires a valid weekday, hour, and minute.'],
-			'01hour' => [['schedule_minute'], 'Hourly schedule requires a valid minute.'],
+			'Weekly' => [array_keys($tokens), pfb_text('feed.schedule.error.weekly')],
+			'01hour' => [['schedule_minute'], pfb_text('feed.schedule.error.hourly')],
 			'Never'  => [[], ''],
-			default  => [['schedule_hour', 'schedule_minute'], 'Schedule requires a valid hour and minute.'],
+			default  => [['schedule_hour', 'schedule_minute'], pfb_text('feed.schedule.error.daily')],
 		};
 		$given = array_filter($posted, 'is_string');
 		if (array_diff($required, array_keys($given)) !== []) {
@@ -6589,9 +6589,9 @@ function pfb_feed_url_core_refusal(string $source, string $format): ?string {
 	    NULL, PFB_CORE_PAGE_TIMEOUT);
 	$allowed = $reply['status'] === 200 ? $reply['body']['allowed'] ?? NULL : NULL;
 	if (!is_bool($allowed)) {
-		return 'the source could not be checked because the pfBlockerNG service did not answer; save again to retry';
+		return pfb_text('feed.error.address.unchecked');
 	}
-	return $allowed ? NULL : 'the source is not allowed: ' . (string) ($reply['body']['reason'] ?? '');
+	return $allowed ? NULL : pfb_text('feed.error.address.not_allowed', ['reason' => (string) ($reply['body']['reason'] ?? '')]);
 }
 
 /** Core's url and credentials as the Groups editor stores the source: what pfb_core_feed_url_read() reads back (issue #3937). */
@@ -18463,36 +18463,36 @@ function pfb_feeds_catalog(?array &$state = NULL, bool $package = FALSE): array 
 function pfb_feeds_catalog_status(array $state): string {
 	[$version, $waiting] = [htmlspecialchars($state['version']), htmlspecialchars($state['waiting'])];
 	if (!$state['core']) {
-		return "{$version}<br />" . gettext('This is the list that came with the package: the pfBlockerNG service provides none at the moment.');
+		return "{$version}<br />" . pfb_text_html('feeds.catalog.version.package');
 	}
 	if ($waiting === '') {
 		return $version;
 	}
-	return "{$version}<br />" . sprintf(gettext('%s is ready to use.'), "<strong>{$waiting}</strong>")
+	return "{$version}<br />" . pfb_text_html('feeds.catalog.version.waiting', ['version' => $state['waiting']])
 		. " <a href=\"https://github.com/pfBlockerNG/feeds/compare/{$version}...{$waiting}\" target=\"_blank\" rel=\"noopener noreferrer\">"
-		. gettext('See what changed') . '</a><br />'
+		. pfb_text_html('feeds.catalog.version.changes') . '</a><br />'
 		. "<button type=\"submit\" class=\"btn btn-sm btn-success\" name=\"accept_catalog\" id=\"accept_catalog\" value=\"{$waiting}\">"
-		. '<i class="fa-solid fa-check icon-embed-btn"></i>' . gettext('Use This Version') . '</button>';
+		. '<i class="fa-solid fa-check icon-embed-btn"></i>' . pfb_text_html('feeds.catalog.version.accept') . '</button>';
 }
 
 /** Have Core use the feeds catalog $version, which waits for it (issue #5692). NULL, or why it does not, as plain text. */
 function pfb_feeds_catalog_accept(mixed $version): ?string {
 	if (pfb_alerts_user_config_readonly()) {
-		return gettext("Your account has 'Deny Config Write', so it cannot change the feeds catalog.");
+		return pfb_text('feeds.catalog.error.read_only');
 	}
 	$failed = pfb_update_core_failure(pfb_core_call('AcceptFeedCatalog',
 		['requestId' => bin2hex(random_bytes(16)), 'version' => is_string($version) ? $version : ''], NULL, PFB_CORE_PAGE_TIMEOUT));
-	return $failed === NULL ? NULL : sprintf(gettext('The new feeds catalog is not in use: %s'), $failed);
+	return $failed === NULL ? NULL : pfb_text('feeds.catalog.error.accept', ['reason' => $failed]);
 }
 
 /** Store what Core does with a new feeds catalog, and tell Core (issue #5692). NULL, or why it is not stored, as plain text. */
 function pfb_feeds_catalog_updates_save(mixed $updates): ?string {
 	if (pfb_cfg_feeds_catalog_updates($updates) !== $updates) {
-		return gettext('Catalog Updates: choose one of the options.');
+		return pfb_text('feeds.catalog.error.updates');
 	}
 	PfbConfig::write('gen/pfb_feeds_catalog_updates', $updates);
 	if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Feeds Catalog settings'))) {
-		return gettext('Feeds: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+		return pfb_text('feeds.catalog.error.not_written');
 	}
 	pfb_core_settings_changed(NULL, TRUE);	// a Core that does not answer is told by the next maintenance
 	return NULL;

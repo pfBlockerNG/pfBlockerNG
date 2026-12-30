@@ -374,7 +374,7 @@ function pfb_feed_delete(string $gtype, string $id): array {
 /** The interfaces that a feed can be downloaded through, by their real names. @return array<int|string, string> */
 function pfb_feed_interfaces(): array {
 	$interfaces = array_map('convert_friendly_interface_to_friendly_descr', get_configured_interface_list_by_realif());
-	return $interfaces + ['lo0' => 'Localhost'];
+	return $interfaces + ['lo0' => pfb_text('common.localhost')];
 }
 
 /**
@@ -726,12 +726,12 @@ function pfb_feeds_rows_html(string $gtype): string {
 		$frequency = $kind === PFB_FEED_TYPED && $gtype === 'dnsbl' ? '' : pfb_feed_frequencies(FALSE)[$feed['cron'] ?? ''] ?? pfb_text('feed.frequency.never');
 		$state = match ($feed['state'] ?? '') { 'Hold' => ' (' . pfb_text_html('feed.state.hold') . ')', 'Flex' => ' (' . pfb_text_html('feed.state.flex') . ')', default => '' };
 		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . '" class="btn btn-xs btn-danger" aria-label="'
-			. pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . gettext('Delete') . '</button>';
+			. pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . pfb_text_html('common.delete') . '</button>';
 		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a></td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
 			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($feed['url'] ?? ''))) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
 			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td><a class="btn btn-xs btn-info" href="'
 			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '" aria-label="' . pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')])
-			. '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . gettext('Edit') . "</a>{$delete}</td></tr>\n";
+			. '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('common.edit') . "</a>{$delete}</td></tr>\n";
 	}
 	return $html === '' ? '<tr><td colspan="6">' . pfb_text_html('feeds.none') . '</td></tr>' : $html;
 }
@@ -1307,8 +1307,9 @@ function pfb_custom_source_remove(string $gtype, int $row, array $entries, strin
 
 /** The choices of the DNSBL Category page. @return array<string, array<string, string>> */
 function pfb_category_choices(): array {
-	return ['blacklist_enable' => ['Disable' => gettext('Disable'), 'Enable' => gettext('Enable')],
-		'blacklist_lang' => ['EN' => 'English', 'DE' => 'German', 'FR' => 'French', 'IT' => 'Italian', 'NL' => 'Dutch', 'PT' => 'Portuguese', 'ES' => 'Spanish', 'RU' => 'Russian'],
+	return ['blacklist_enable' => ['Disable' => pfb_text('common.disable'), 'Enable' => pfb_text('common.enable')],
+		'blacklist_lang' => ['EN' => pfb_text('common.language.english'), 'DE' => pfb_text('common.language.german'), 'FR' => pfb_text('common.language.french'), 'IT' => pfb_text('common.language.italian'),
+			'NL' => pfb_text('common.language.dutch'), 'PT' => pfb_text('common.language.portuguese'), 'ES' => pfb_text('common.language.spanish'), 'RU' => pfb_text('common.language.russian')],
 		'blacklist_freq' => pfb_feed_frequencies(FALSE)];
 }
 

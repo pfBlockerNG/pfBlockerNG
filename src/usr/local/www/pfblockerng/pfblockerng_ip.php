@@ -102,10 +102,10 @@ $options_geoip_provider		= [	'maxmind' => pfb_text('ip.geoip_provider.maxmind'),
 
 $options_asn_provider		= [	'ipinfo' => pfb_text('ip.asn_provider.ipinfo'), 'ip2location' => pfb_text('ip.asn_provider.ip2location') ];
 
-$options_maxmind_locale		= [	'en' => pfb_text('ip.maxmind_locale.en'), 'fr' => pfb_text('ip.maxmind_locale.fr'),
-					'pt-BR' => pfb_text('ip.maxmind_locale.pt-BR'), 'de' => pfb_text('ip.maxmind_locale.de'),
+$options_maxmind_locale		= [	'en' => pfb_text('common.language.english'), 'fr' => pfb_text('common.language.french'),
+					'pt-BR' => pfb_text('ip.maxmind_locale.pt-BR'), 'de' => pfb_text('common.language.german'),
 					'ja' => pfb_text('ip.maxmind_locale.ja'), 'zh-CN' => pfb_text('ip.maxmind_locale.zh-CN'),
-					'es' => pfb_text('ip.maxmind_locale.es') ];
+					'es' => pfb_text('common.language.spanish') ];
 
 $options_inbound_interface	= $options_outbound_interface		= pfb_build_if_list(TRUE, FALSE);
 $options_inbound_deny_action	= $options_outbound_deny_action		= [ 'block' => pfb_text('ip.rule_action.block'), 'reject' => pfb_text('ip.rule_action.reject') ];
@@ -350,11 +350,11 @@ $form = new Form(pfb_text('ip.save.label'));
 
 $section = new Form_Section(pfb_text('ip.section.general'));
 $section->addInput(new Form_StaticText(
-	pfb_text('ip.links.label'),
+	pfb_text('common.links'),
 	'<small>'
-	. $external_link('/firewall_aliases.php', pfb_text('ip.links.aliases')) . '&emsp;'
-	. $external_link('/firewall_rules.php', pfb_text('ip.links.rules')) . '&emsp;'
-	. $external_link('/status_logs_filter.php', pfb_text('ip.links.logs')) . '</small>'
+	. $external_link('/firewall_aliases.php', pfb_text('common.links.aliases')) . '&emsp;'
+	. $external_link('/firewall_rules.php', pfb_text('common.links.rules')) . '&emsp;'
+	. $external_link('/status_logs_filter.php', pfb_text('common.links.logs')) . '</small>'
 ));
 
 $section->addInput(new Form_Checkbox(
