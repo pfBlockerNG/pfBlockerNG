@@ -159,6 +159,14 @@ function pfBlockerNG_fetch_new_widget_callback(callback_data) {
 }
 
 
+// The widget asks by itself: a declined question of pfSense does not stop a click, and pfSense asks nothing after a refresh of the list
+function pfBlockerNG_ackFailed() {
+	if (confirm(pfBlockerNG_ackText)) {
+		$('#pfblockerngack').val('true');
+		$('#formicons').submit();
+	}
+}
+
 function fetch_new_pfBlockerNG_failed() {
 	$.ajax({
 		url: '/widgets/widgets/pfblockerng.widget.php?getNewFailed=' + new Date().getTime(),
@@ -167,10 +175,7 @@ function fetch_new_pfBlockerNG_failed() {
 		success: function(data) {
 			pfBlockerNG_fetch_new_failed_callback(data);
 
-			$('[id^=pfblockerngackicon]').click(function(event) {
-				$('#pfblockerngack').val('true');
-				$('#formicons').submit();
-			});
+			$('[id^=pfblockerngackicon]').click(pfBlockerNG_ackFailed);
 		}
 	});
 }
@@ -240,10 +245,7 @@ if (typeof window !== 'undefined') {
 		};
 		$('body').popover({ selector: '[data-popover]', trigger: 'click hover', placement: 'right', delay: {show: 50, hide: 400}});
 
-		$('[id^=pfblockerngackicon]').click(function(event) {
-			$('#pfblockerngack').val('true');
-			$('#formicons').submit();
-		});
+		$('[id^=pfblockerngackicon]').click(pfBlockerNG_ackFailed);
 
 		$('[id^=pfblockerngclearicon]').click(function(event) {
 			$('<div></div>').appendTo('body')
@@ -257,6 +259,7 @@ if (typeof window !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		pfBlockerNG_ackFailed: pfBlockerNG_ackFailed,
 		pfBlockerNG_clearDialog: pfBlockerNG_clearDialog,
 		pfBlockerNG_escapeHtml: pfBlockerNG_escapeHtml,
 		pfBlockerNG_buildWidgetRow: pfBlockerNG_buildWidgetRow,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,7 +12,7 @@ from .render_oracle import PhpErrorLogGuard
 from .webui import looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Dialog, Page
 
     from .webui import WebUI
 
@@ -45,6 +46,24 @@ def test_widget_settings_render_only_effective_controls(webui: WebUI, smoke_vm: 
     guard.assert_no_growth()
 
 
+@pytest.mark.ui_render
+def test_widget_labels_name_their_controls_and_the_clear_icon_is_a_button(webui: WebUI) -> None:
+    """Issue #6434: each setting has a name for a screen reader, and the keyboard reaches the clear icon."""
+    response = webui.get(WIDGET_PAGE)
+    assert response.status_code == 200, f"widget GET returned {response.status_code}"
+    assert not looks_like_login_page(response.text), "widget GET returned the login form"
+    targets = re.findall(r'<label for="([^"]+)"', response.text)
+    assert {"pfb_clearip", "pfb_cleardnsbl", "pfb_maxfails", "pfb_sortcolumn", "pfb_maxheight"} <= set(targets), (
+        f"a setting lost its label: {targets}"
+    )
+    for target in targets:
+        controls = re.findall(rf'<(?:input|select)\b[^>]*\bid="{re.escape(target)}"', response.text)
+        assert len(controls) == 1, f"the label for {target} names {len(controls)} controls, expected 1"
+    assert re.search(r'<button type="button"[^>]*\bid="pfblockerngclearicon"[^>]*\baria-label="', response.text), (
+        "the icon that clears the packet counters is not a button with a name"
+    )
+
+
 @pytest.mark.ui_browser
 def test_widget_settings_browser_has_no_obsolete_control(browser_page: Page, webui: WebUI) -> None:
     """The browser receives the remaining controls, not the removed frequency row."""
@@ -59,6 +78,40 @@ def test_widget_settings_browser_has_no_obsolete_control(browser_page: Page, web
         assert form.locator(f'[name="pfb_{key}"]').count() >= 1, f"widget lost its {key} control"
     assert form.locator('[name="pfb_dnsblquery"]').count() == 0, "obsolete query-frequency control remains"
     assert form.get_by_text("Enter DNSBL Resolver Query frequency", exact=False).count() == 0
+
+
+@pytest.mark.ui_browser
+def test_widget_clear_icon_is_reached_by_mouse_and_keyboard_without_the_question_of_pfsense(
+    browser_page: Page, webui: WebUI
+) -> None:
+    """Issue #6434: pfSense asks before a click on a trash can, but a declined question does not stop the widget.
+
+    Given: the widget with the stylesheets and scripts of a pfSense page, which the dashboard loads around it
+    When:  the icon that clears the packet counters is clicked, then pressed with Enter
+    Then:  the icon is visible and pfSense asks nothing, because the widget asks in its own dialog
+    """
+    dashboard = webui.get("/index.php").text
+    styles = re.findall(r'<link[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"', dashboard)
+    scripts = re.findall(r'<script[^>]*\bsrc="([^"]*(?:jquery-[0-9][^"/]*|/pfSense)\.js[^"]*)"', dashboard)
+    assert styles and any("jquery" in src for src in scripts) and any("pfSense.js" in src for src in scripts), (
+        f"stylesheets: {styles}, scripts: {scripts}"
+    )
+    browser_page.goto(webui.url(WIDGET_PAGE), wait_until="domcontentloaded", timeout=30000)
+    for href in styles:
+        browser_page.add_style_tag(url=webui.url(href))
+    for src in scripts:
+        browser_page.add_script_tag(url=webui.url(src))
+    asked: list[str] = []
+
+    def decline(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    browser_page.on("dialog", decline)
+    icon = browser_page.locator("#pfblockerngclearicon")
+    icon.click()
+    icon.press("Enter")
+    assert asked == [], f"pfSense asked {asked}"
 
 
 @pytest.mark.ui_e2e

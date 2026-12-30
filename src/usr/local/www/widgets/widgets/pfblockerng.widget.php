@@ -57,19 +57,19 @@ $wglobal_array = array ('popup' => 'off', 'sortcolumn' => 'none', 'sortmix' => '
 
 $pfb['wglobal'] = PfbConfig::readSection('installedpackages/pfblockerngglobal');
 foreach ($wglobal_array as $type => $value) {
-	$pfb[$type] = $pfb['wglobal']['widget-' . "{$type}"] ?: $value;
+	$pfb[$type] = ($pfb['wglobal']['widget-' . "{$type}"] ?? '') ?: $value;
 }
 
 if ($_GET) {
 
 	// Called by Ajax to update failed download contents
-	if ($_GET['getNewFailed']) {
+	if (!empty($_GET['getNewFailed'])) {
 		pfBlockerNG_get_failed();
 		return;
 	}
 
 	// Called by Ajax to update widget contents
-	elseif ($_GET['getNewWidget']) {
+	elseif (!empty($_GET['getNewWidget'])) {
 		$pfb_table = pfBlockerNG_get_header('js');
 		pfb_widget_table_call($pfb_table, 'js');
 		return;
@@ -162,24 +162,21 @@ if ($_POST) {
 		exit(0);
 	}
 
-	// Clear widget IP/DNSBL Packet Counts
+	// Clear widget IP/DNSBL Packet Counts. Core holds the DNS counters: a clear it did not do is said on the dashboard, as a refused save is
 	elseif (pfb_widget_post_guard($_POST, $_SERVER, 'pfblockerngclearall')) {
-		pfb_counters_clear(TRUE, TRUE);
-		header("Location: /");
+		header('Location: ' . (pfb_counters_clear(TRUE, TRUE) === NULL ? '/' : '/index.php?pfb_widget_not_cleared=1'));
 		exit(0);
 	}
 
 	// Clear widget IP Packet Counts
 	elseif (pfb_widget_post_guard($_POST, $_SERVER, 'pfblockerngclearip')) {
-		pfb_counters_clear(TRUE, FALSE);
-		header("Location: /");
+		header('Location: ' . (pfb_counters_clear(TRUE, FALSE) === NULL ? '/' : '/index.php?pfb_widget_not_cleared=1'));
 		exit(0);
 	}
 
 	// Clear widget DNSBL Packet Counts
 	elseif (pfb_widget_post_guard($_POST, $_SERVER, 'pfblockerngcleardnsbl')) {
-		pfb_counters_clear(FALSE, TRUE);
-		header("Location: /");
+		header('Location: ' . (pfb_counters_clear(FALSE, TRUE) === NULL ? '/' : '/index.php?pfb_widget_not_cleared=1'));
 		exit(0);
 	}
 }
@@ -398,8 +395,8 @@ function pfBlockerNG_get_failed() {
 			}
 
 			if ($counter == 1 && $dismissable) {
-				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<i class=\"fa-regular fa-trash-can icon-pointer\" id=\"pfblockerngackicon\"
-						title=\"" . pfb_text_html('widget.failed.clear') . "\" ></i></li>\n";
+				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<button type=\"button\" class=\"fa-regular fa-trash-can no-confirm\" style=\"background: none; border: 0; padding: 0;\" id=\"pfblockerngackicon\"
+						title=\"" . pfb_text_html('widget.failed.clear') . "\" aria-label=\"" . pfb_text_html('widget.failed.clear') . "\"></button></li>\n";
 			} else {
 				$response .= "{$tab6}<li>{$final}</li>\n";
 			}
@@ -548,9 +545,11 @@ function pfBlockerNG_get_header($mode='') {
 			$stats[$key][$type] = 0;
 			if ($type == 'DNSBL') {
 				if (!empty($pfb['dnsbl_core_down'])) {
-					$stats[$key][$type] = '<span title="' . pfb_text_html('widget.dnsbl.no_core') . '">' . pfb_text_html('widget.unknown') . '</span>';
+					$stats[$key][$type] = pfb_text_html('widget.unknown');
+					$dnsbl_unknown = pfb_text_html('widget.dnsbl.no_core');
 				} elseif (isset($pfb['dnsbl_missing'])) {
-					$stats[$key][$type] = '<span title="*** ' . pfb_text_html('widget.dnsbl.no_database') . ' ***">' . pfb_text_html('widget.unknown') . '</span>';
+					$stats[$key][$type] = pfb_text_html('widget.unknown');
+					$dnsbl_unknown = '*** ' . pfb_text_html('widget.dnsbl.no_database') . ' ***';
 				} else {
 					$stats[$key][$type] = htmlspecialchars($pfb_table['stats']['DNSBL'] ?? '');
 				}
@@ -595,6 +594,12 @@ function pfBlockerNG_get_header($mode='') {
 		$stats[1]['Queries'] = number_format($stats[1]['Queries'], 0, '', ',' ) ?: 0;
 	}
 
+	// The cells show an unknown DNSBL count with its reason as a tooltip; the titles built from $stats below take the plain word
+	$shown = $stats;
+	if (isset($dnsbl_unknown)) {
+		$shown[1]['DNSBL'] = "<span title=\"{$dnsbl_unknown}\">{$stats[1]['DNSBL']}</span>";
+	}
+
 	if (isset($pfb_table['stats'])) {
 		unset($pfb_table['stats']);
 	}
@@ -633,7 +638,7 @@ function pfBlockerNG_get_header($mode='') {
 			print("{$cell['anchor']}||{$cell['icon']}||{$cell['title']}\n");
 		}
 
-		foreach ($stats as $key => $group) {
+		foreach ($shown as $key => $group) {
 			foreach ($group as $type => $value) {
 
 				if ($type == 'Exempt') {
@@ -658,15 +663,9 @@ function pfBlockerNG_get_header($mode='') {
 		print('Match||' . implode('_BR_', array(pfb_text('widget.match.title', array('count' => $stats[0]['Match'])),
 			pfb_text('widget.total', array('count' => $counts['Match'])), $ip_cleared)) . "||title\n");
 
-		// Don't add DNSBL title if entry is "Unknown"
-		if (!isset($pfb['dnsbl_missing'])) {
-			print('DNSBL||' . implode('_BR_', array(pfb_text('widget.dnsbl.title', array('count' => $stats[1]['DNSBL'])),
-				pfb_text('widget.total', array('count' => $counts['DNSBL'])), $dnsbl_cleared)) . "||title\n");
-			print('Queries||' . pfb_text('widget.queries.title') . "_BR_{$dnsbl_cleared}\n");
-		}
-		else {
-			print("DNSBL||{$counts['DNSBL']}\n");
-		}
+		print('DNSBL||' . implode('_BR_', array(pfb_text('widget.dnsbl.title', array('count' => isset($dnsbl_unknown) ? pfb_text('widget.unknown') : $stats[1]['DNSBL'])),
+			pfb_text('widget.total', array('count' => $counts['DNSBL'])), $dnsbl_cleared)) . "||title\n");
+		print('Queries||' . pfb_text('widget.queries.title') . "_BR_{$dnsbl_cleared}||title\n");
 	}
 	else {
 		$tab4 = "\t\t\t\t";
@@ -703,7 +702,7 @@ function pfBlockerNG_get_header($mode='') {
 			print(pfb_dns_widget_row($pfb_dns_cells));
 		}
 
-		foreach ($stats as $key => $line) {
+		foreach ($shown as $key => $line) {
 			$col = 0;
 
 			// Print IP widget statistics
@@ -849,6 +848,9 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 if (isset($_GET['pfb_widget_not_saved'])) {
 	print_info_box(pfb_text_html('widget.error.not_written'), 'danger');
 }
+if (isset($_GET['pfb_widget_not_cleared'])) {
+	print_info_box(pfb_text_html('widget.error.not_cleared'), 'danger');
+}
 ?>
 
 <style>
@@ -897,7 +899,7 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 					<th id="pfB_col1" ><?=pfb_text_html('widget.column.alias')?></th>
 					<th id="pfB_col2" title="<?=pfb_text_html('widget.column.count.title')?>"><?=pfb_text_html('widget.column.count')?></th>
 					<th id="pfB_col3" title="<?=pfb_text_html('widget.column.packets.title')?>"><?=pfb_text_html('widget.column.packets')?>
-						<i class='fa-regular fa-trash-can icon-pointer' id='pfblockerngclearicon' title="<?=pfb_text_html('widget.packets.clear')?>"></i>
+						<button type="button" class="fa-regular fa-trash-can no-confirm" style="background: none; border: 0; padding: 0;" id="pfblockerngclearicon" title="<?=pfb_text_html('widget.packets.clear')?>" aria-label="<?=pfb_text_html('widget.packets.clear')?>"></button>
 					</th>
 					<th id="pfB_col4" title="<?=pfb_text_html('widget.column.updated.title')?>"><?=pfb_text_html('widget.column.updated')?></th>
 					<th><?=$pfb['down']?>&nbsp;<?=$pfb['up']?></th>
@@ -921,23 +923,23 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 
 <form action="/widgets/widgets/pfblockerng.widget.php" method="post" class="form-horizontal">
 	<div class="form-group">
-		<label class="col-sm-8 control-label"><?=pfb_text_html('widget.popup.label')?></label>
+		<label for="pfb_popup" class="col-sm-8 control-label"><?=pfb_text_html('widget.popup.label')?></label>
 		<div class="col-sm-2 checkbox">
-			<label><input type="checkbox" name="pfb_popup" value="on"
+			<label><input type="checkbox" name="pfb_popup" id="pfb_popup" value="on"
 				<?=($pfb['popup'] == "on" ? 'checked' : '')?> /></label>
 		</div>
 	</div>
 	<div class="form-group">
 		<label for="pfb_show_agg" class="col-sm-8 control-label"><?=pfb_text_html('widget.aggregated.label')?></label>
 		<div class="col-sm-2 checkbox">
-			<label><input type="checkbox" name="pfb_show_agg" value="on"
+			<label><input type="checkbox" name="pfb_show_agg" id="pfb_show_agg" value="on"
 				<?=($pfb['show_agg'] == "on" ? 'checked' : '')?> /></label>
 		</div>
 	</div>
 	<div class="form-group">
 		<label for="pfb_clearip" class="col-sm-8 control-label"><?=pfb_text_html('widget.clear_ip.label')?></label>
 		<div class="col-sm-4">
-			<select name="pfb_clearip" class="form-control">
+			<select name="pfb_clearip" id="pfb_clearip" class="form-control">
 			<?php foreach (array('never' => pfb_text_html('widget.clear.never'), 'daily' => pfb_text_html('widget.clear.daily'), 'weekly' => pfb_text_html('widget.clear.weekly'))
 				as $clearip => $cleartype):?>
 				<option value="<?=$clearip?>" <?=($clearip == $pfb['clearip'] ? 'selected' : '')?> ><?=$cleartype?></option>
@@ -948,7 +950,7 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 	<div class="form-group">
 		<label for="pfb_cleardnsbl" class="col-sm-8 control-label"><?=pfb_text_html('widget.clear_dnsbl.label')?></label>
 		<div class="col-sm-4">
-			<select name="pfb_cleardnsbl" class="form-control">
+			<select name="pfb_cleardnsbl" id="pfb_cleardnsbl" class="form-control">
 			<?php foreach (array('never' => pfb_text_html('widget.clear.never'), 'daily' => pfb_text_html('widget.clear.daily'), 'weekly' => pfb_text_html('widget.clear.weekly'))
 				as $cleardnsbl => $cleartype):?>
 				<option value="<?=$cleardnsbl?>" <?=($cleardnsbl == $pfb['cleardnsbl'] ? 'selected' : '')?> ><?=$cleartype?></option>
@@ -959,14 +961,14 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 	<div class="form-group">
 		<label for="pfb_maxfails" class="col-sm-8 control-label"><?=pfb_text_html('widget.max_failed.label')?></label>
 		<div class="col-sm-3">
-			<input type="number" name="pfb_maxfails" value="<?=$pfb['maxfails']?>"
+			<input type="number" name="pfb_maxfails" id="pfb_maxfails" value="<?=$pfb['maxfails']?>"
 				min="1" max="20" class="form-control" />
 		</div>
 	</div>
 	<div class="form-group">
 		<label for="pfb_sortcolumn" class="col-sm-8 control-label"><?=pfb_text_html('widget.sort_column.label')?></label>
 		<div class="col-sm-4">
-			<select name="pfb_sortcolumn" class="form-control">
+			<select name="pfb_sortcolumn" id="pfb_sortcolumn" class="form-control">
 			<?php foreach (array('none' => pfb_text_html('widget.sort_column.none'), 'alias' => pfb_text_html('widget.column.alias'),
 			    'count' => pfb_text_html('widget.column.count'), 'packets' => pfb_text_html('widget.column.packets'), 'update' => pfb_text_html('widget.sort_column.update'))
 				as $sort => $sorttype):?>
@@ -978,13 +980,13 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 	<div class="form-group">
 		<label for="pfb_sortmix" class="col-sm-8 control-label"><?=pfb_text_html('widget.sort_combined.label')?></label>
 		<div class="col-sm-2 checkbox">
-			<label><input type="checkbox" name="pfb_sortmix" value="on"
+			<label><input type="checkbox" name="pfb_sortmix" id="pfb_sortmix" value="on"
 				<?=($pfb['sortmix'] == "on" ? 'checked' : '')?> /></label>
 		</div>
 	</div>
 	<div class="form-group">
-		<label for="pfb_sortdir" class="col-sm-8 control-label"><?=pfb_text_html('widget.sort_direction.label')?></label>
-		<div class="col-sm-4">
+		<label id="pfb_sortdir_label" class="col-sm-8 control-label"><?=pfb_text_html('widget.sort_direction.label')?></label>
+		<div class="col-sm-4" role="radiogroup" aria-labelledby="pfb_sortdir_label">
 			<label><input type="radio" name="pfb_sortdir" id="pfb_sortdir_asc" value="asc"
 				<?=($pfb['sortdir'] == "asc" ? 'checked' : '')?> /> <?=pfb_text_html('widget.sort_direction.ascending')?></label>
 			<label><input type="radio" name="pfb_sortdir" id="pfb_sortdir_des" value="des"
@@ -994,7 +996,7 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 	<div class="form-group">
 		<label for="pfb_maxheight" class="col-sm-8 control-label"><?=pfb_text_html('widget.max_height.label')?></label>
 		<div class="col-sm-3">
-			<input type="number" name="pfb_maxheight" value="<?=$pfb['maxheight'];?>"
+			<input type="number" name="pfb_maxheight" id="pfb_maxheight" value="<?=$pfb['maxheight'];?>"
 				min="100" max="2500" step="10" class="form-control" />
 		</div>
 	</div>
@@ -1008,6 +1010,7 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 </form>
 
 <script>
+var pfBlockerNG_ackText = <?=pfb_js_string(pfb_text('widget.failed.clear.confirm'))?>;
 var pfBlockerNG_clearTexts = <?=json_encode(array(
 	'title'		=> pfb_text('widget.clear_dialog.title'),
 	'help'		=> '<div><p>' . pfb_text_html('widget.clear_dialog.help') . '</p><p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> '

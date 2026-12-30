@@ -14923,7 +14923,7 @@ function pfb_dns_widget_status(array $status): array {
 
 /**
  * The widget header's pfB-DNS row for pfb_dns_widget_status() cells: one `<tr>` of the five status cells (each icon carries its anchor
- * class, the service label in <strong>, the rest in <small>, like the IP and DNSBL rows) and a link to the DNS General tab. Titles escaped here, once.
+ * class, the service label in <strong>, the rest in <small>, like the IP and DNSBL rows) and a link to the DNS Status tab, which shows the listeners. Titles escaped here, once.
  *
  * @param list<array{anchor:string,label:string,icon:string,title:string}> $cells
  */
@@ -14933,7 +14933,7 @@ function pfb_dns_widget_row(array $cells): string {
 		$label = $i === 0 ? "<strong>{$cell['label']}</strong>" : "<small>{$cell['label']}</small>";
 		$html .= '<td style="text-align: left;" title="' . htmlspecialchars($cell['title']) . "\"><i class=\"{$cell['anchor']} {$cell['icon']}\"></i>&nbsp;&nbsp;{$label}</td>\n";
 	}
-	return $html . "<td><a target='_blank' rel='noopener noreferrer' href='pfblockerng/pfblockerng_dns_general.php' title='" . pfb_text_html('widget.dns.open') . "'>"
+	return $html . "<td><a target='_blank' rel='noopener noreferrer' href='pfblockerng/pfblockerng_dns_status.php' title='" . pfb_text_html('widget.dns.open') . "'>"
 	    . "<i class='fa-regular fa-rectangle-list'></i></a></td>\n</tr>\n";
 }
 
