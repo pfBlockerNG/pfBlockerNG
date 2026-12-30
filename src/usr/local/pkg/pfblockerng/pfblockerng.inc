@@ -1315,7 +1315,7 @@ function pfb_validate_redirect_exclude_alias(
 		} elseif (str_starts_with($posted_alias, PFB_MANAGED_FILTER_PFX)) {
 			$errors[] = pfb_text_html('dnsbl.exception_alias.error.managed', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (pfb_alias_type($posted_alias) === NULL) {
-			$errors[] = pfb_text_html('dnsbl.exception_alias.error.missing', ['feature' => $label, 'value' => $posted_alias]);
+			$errors[] = pfb_text('dnsbl.exception_alias.error.missing', ['feature' => $label, 'value' => $posted_alias]);	// print_input_errors() escapes it
 		} elseif (!pfb_exclude_alias_exists($posted_alias)) {
 			$errors[] = pfb_text_html('dnsbl.exception_alias.error.type', ['feature' => $label, 'value' => $posted_alias]);
 		}

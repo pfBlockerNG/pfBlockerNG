@@ -267,16 +267,18 @@ function pfb_policy_form_loaded(string $kind, array $post, array $errors): strin
 /**
  * An address, a network or, with $mac, a MAC address as Core spells it; or why it is none.
  *
+ * @param string $label the name of the field and $line the number of the line, for the refusal
  * @return array{0: ?string, 1: string}
  */
-function pfb_policy_identifier(string $text, bool $mac): array {
+function pfb_policy_identifier(string $text, bool $mac, string $label, int $line): array {
 	if (preg_match('/^[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}$/Di', $text) === 1) {
-		return $mac ? [strtolower(str_replace('-', ':', $text)), ''] : [NULL, pfb_text('policy.address.error.mac')];
+		return $mac ? [strtolower(str_replace('-', ':', $text)), ''] : [NULL, pfb_text('policy.address.error.mac', ['field' => $label, 'line' => $line, 'value' => $text])];
 	}
 	[$address, $bits] = explode('/', $text, 2) + [1 => NULL];
 	$packed = str_contains($address, '%') ? FALSE : @inet_pton($address);
 	if ($packed === FALSE || ($bits !== NULL && (!ctype_digit($bits) || (int) $bits > strlen($packed) * 8))) {
-		return [NULL, $mac ? pfb_text('policy.address.error.with_mac') : pfb_text('policy.address.error.without_mac')];
+		return [NULL, $mac ? pfb_text('policy.address.error.with_mac', ['field' => $label, 'line' => $line, 'value' => $text])
+			: pfb_text('policy.address.error.without_mac', ['field' => $label, 'line' => $line, 'value' => $text])];
 	}
 	$address = (string) inet_ntop($packed);
 	if ($bits === NULL) {
@@ -288,7 +290,8 @@ function pfb_policy_identifier(string $text, bool $mac): array {
 		$network .= chr(ord($byte) & (0xff00 >> max(0, min(8, $bits - $i * 8))) & 0xff);
 	}
 	if ($network !== $packed) {
-		return [NULL, pfb_text('policy.address.error.network', ['network' => inet_ntop($network) . "/{$bits}", 'address' => $address])];
+		return [NULL, pfb_text('policy.address.error.network', ['field' => $label, 'line' => $line, 'value' => $text,
+			'network' => inet_ntop($network) . "/{$bits}", 'address' => $address])];
 	}
 	return ["{$address}/{$bits}", ''];
 }
@@ -301,9 +304,9 @@ function pfb_policy_identifier(string $text, bool $mac): array {
 function pfb_policy_identifiers_parse(string $text, string $key, string $label, bool $mac): array {
 	$values = $errors = [];
 	foreach (pfb_policy_lines($text) as $n => $line) {
-		[$value, $why] = pfb_policy_identifier($line, $mac);
+		[$value, $why] = pfb_policy_identifier($line, $mac, $label, $n);
 		if ($value === NULL) {
-			$errors[] = pfb_text('policy.error.line', ['field' => $label, 'line' => $n, 'value' => $line, 'reason' => $why]);
+			$errors[] = $why;
 		} else {
 			$values[$value] = [$key => $value];
 		}
