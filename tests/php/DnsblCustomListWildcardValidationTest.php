@@ -76,6 +76,11 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', '.example.com'));
 	}
 
+	public function testNoAaaaWildcardRowOfOneLabelAccepted(): void
+	{
+		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', '.lan'));
+	}
+
 	public function testNoAaaaPlainRowAccepted(): void
 	{
 		$this->assertSame([], $this->validateRow('pfb_noaaaa_list', 'example.com'));

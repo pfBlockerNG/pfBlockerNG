@@ -632,14 +632,14 @@ func findZoneMatch(qName string, zoneDB map[string]*blockEntry, top1mOff bool) (
 	return "", nil
 }
 
-// findNoaaaaWildcardParent walks the parents only (never qName itself, never the bare TLD); a false value is falsy.
+// findNoaaaaWildcardParent walks the parents only (never qName itself), down to the last label, as an entry can be '.lan'; a false value is falsy.
 func findNoaaaaWildcardParent(qName string, noaaaaDB map[string]bool) (string, bool) {
-	q := dropFirstLabel(qName)
-	for range strings.Count(q, ".") {
+	q := qName
+	for range strings.Count(qName, ".") {
+		q = dropFirstLabel(q)
 		if noaaaaDB[q] {
 			return q, true
 		}
-		q = dropFirstLabel(q)
 	}
 	return "", false
 }
