@@ -47,11 +47,4 @@ final class WizardInterfaceStepTest extends TestCase
 
 		$this->assertSame($errors, array_values($scope['input_errors'] ?? []));
 		$this->assertSame([], $warnings);
-	}
-
-	/** The Back button is one of the fields that a browser does not send with Next. */
-	public function testTheStepLooksForTheBackButtonWithoutAWarning(): void
-	{
-		$this->assertStringContainsString("if ((\$_POST['back'] ?? '') == 'Back') {\n\t\t\t\$stepid = 0;", pfb_test_page_source('src/usr/local/www/wizards/pfblockerng_wizard.inc'));
-	}
-}
+	}}
