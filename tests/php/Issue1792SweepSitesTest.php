@@ -72,7 +72,8 @@ final class Issue1792SweepSitesTest extends TestCase
 	public function testTheListsAreDistributedBeforeTheSaveIsHandled(): void
 	{
 		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::DNSBL_PAGE);
-		$shown = strpos($page, '$pconfig = pfb_dnsbl_tld_allow_shown(');
+		// at the start of a line: outside every branch, so it runs on each request
+		$shown = strpos($page, "\n\$pconfig = pfb_dnsbl_tld_allow_shown(");
 		$restore = strpos($page, '$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));');
 
 		$this->assertNotFalse($shown);
