@@ -21,6 +21,7 @@ import (
 	_ "github.com/ncruces/go-sqlite3/driver"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 const (
@@ -815,7 +816,10 @@ func (w *dbWorker) run() {
 			accumulate(task)
 		}
 		if stop || !ok || int(resolverDelta)+len(deltas) >= dbMaxBatch || w.now().Sub(lastFlush) >= dbFlushInterval {
-			flush()
+			if !contain.Do(errf, "the DNS statistics", flush) { // what panicked once would again
+				resolverDelta, resolverDetails = 0, map[dbEvent]int64{}
+				deltas, dnsblDetails = map[groupKey]int64{}, map[dbEvent]int64{}
+			}
 		}
 		if stop {
 			return

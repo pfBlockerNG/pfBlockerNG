@@ -605,6 +605,12 @@ it with a reset button. A reset (that button, `php -f pfblockerng.inc core_reset
 closes the notice and restarts the service. The crash file is the pfSense driver's own: Core never reads it. Pinned by
 `supervisor_*_test.go`, `crashes_test.go`, `dns_only_test.go`, `CoreSafeModeTest` and `GeneralCoreSafeModeUiTest`.
 
+**A panic in one part of Core** (#4986, `go/pfb_core/internal/contain`) does not end the process that pfB-DNS runs in. It is logged with
+its place, that step is lost, and the part goes on: the scheduler and what follows an Update, the minute clock, the event log, a SPOA
+connection and SPOA's lists, CrowdSec, the feed catalog, the temporary unlocks, and pfB-DNS's log and statistics writers. An Update whose
+start panics has failed, and its log says why. A panic of pfB-DNS's own workers still ends Core, which the Outpost starts again: they have
+state that only a start makes whole.
+
 The admin's Custom options are read the way Unbound 1.26.1 reads them, established with `unbound-checkconf -o` in the
 `pfb-dns-frontend-unbound:trixie` image rather than from the grammar: a `#` starts a comment only outside quotes and only after
 a space, a tab or the start of a line (`a#b port: 5300` and `a\ #x port: 5300` are not comments, and both move the port); `"`

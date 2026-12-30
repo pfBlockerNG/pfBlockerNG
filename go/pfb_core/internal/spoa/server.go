@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 const (
@@ -151,7 +153,7 @@ func (s *Server) Serve(ctx context.Context) error {
 				s.activeConns.Add(-1)
 				s.wg.Done()
 			}()
-			s.handleConn(ctx, c)
+			contain.Do(s.cfg.Logf, "a SPOA connection", func() { s.handleConn(ctx, c) })
 		}(conn)
 	}
 }

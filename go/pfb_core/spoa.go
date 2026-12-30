@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -91,7 +92,7 @@ func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, log
 		byAlias: map[string]*spoa.RadixTree[ipMatch]{},
 	})
 	if store != nil { // the lists follow the settings Core holds, whoever read them (#4454); a watcher must not block
-		store.Watch(func() { go e.follow() })
+		store.Watch(func() { go contain.Do(e.logf, "SPOA's lists", func() { e.follow() }) })
 	}
 	return e
 }

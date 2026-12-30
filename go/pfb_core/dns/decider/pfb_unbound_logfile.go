@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 // logQueueMaxsize is PFB_LOG_QUEUE_MAXSIZE.
@@ -69,6 +70,9 @@ func (p *logPipeline) handles(path string) bool {
 	_, ok := p.paths[path]
 	return ok
 }
+
+// errf is logErr with a format.
+func errf(format string, args ...any) { logErr("[pfBlockerNG]: " + fmt.Sprintf(format, args...)) }
 
 // emit queues a row, or drops it when the queue is full: it never blocks the DNS path.
 func (p *logPipeline) emit(path, line string) {
@@ -130,10 +134,12 @@ func (p *logPipeline) run() {
 		case rec.barrier != nil:
 			close(rec.barrier)
 		default:
-			if p.beforeWrite != nil {
-				p.beforeWrite()
-			}
-			p.write(rec.path, rec.line)
+			contain.Do(errf, "the DNS log", func() {
+				if p.beforeWrite != nil {
+					p.beforeWrite()
+				}
+				p.write(rec.path, rec.line)
+			})
 		}
 	}
 }

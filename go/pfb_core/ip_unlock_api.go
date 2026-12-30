@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -185,7 +186,7 @@ func (h *ipHoles) run(ctx context.Context) {
 			req.Unlocks, err = update.IPHoles(h.store)
 		}
 		if err == nil && (ok || len(req.Unlocks) > 0) {
-			err = h.flush(ctx, req, built)
+			err = contain.Err(func() error { return h.flush(ctx, req, built) })
 		}
 		retry = nil
 		switch {

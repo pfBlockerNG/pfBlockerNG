@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -116,7 +117,9 @@ func (h *crowdSecHost) serve() {
 			retry = time.After(h.retry)
 			continue
 		}
-		if !h.apply() {
+		ok := false
+		contain.Do(h.logf, "CrowdSec", func() { ok = h.apply() })
+		if !ok {
 			retry = time.After(h.retry)
 		}
 	}

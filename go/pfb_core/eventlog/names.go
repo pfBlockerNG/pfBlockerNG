@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 // The bounds of the addresses' names: how many are looked up at once, for how long, how many events wait for them, and how many names
@@ -59,7 +61,11 @@ func (n *names) name(ctx context.Context, addr netip.Addr, a arrival, now time.T
 	n.waiting[addr] = append(waiting, a)
 	n.events++
 	if !asked {
-		go func() { n.answers <- n.find(ctx, addr) }()
+		go func() {
+			f := found{addr, unknown, failedTTL}
+			_ = contain.Err(func() error { f = n.find(ctx, addr); return nil })
+			n.answers <- f
+		}()
 	}
 	return "", false
 }

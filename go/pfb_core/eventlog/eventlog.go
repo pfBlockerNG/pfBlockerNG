@@ -19,6 +19,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 )
 
 // maxQueued bounds the events, and the rows of pfB-DNS, that wait for the writer: a flood past it loses the newest.
@@ -170,30 +171,39 @@ func (l *Log) Hold(trim func() error) error {
 func (l *Log) write() {
 	defer l.country.close()
 	defer l.asn.close()
-	for {
-		select {
-		case <-l.ctx.Done():
-			l.take()
-			waited := l.names.giveUp()
-			if len(waited) > 0 {
-				l.look()
-			}
-			for _, a := range waited {
-				l.event(a, unknown)
-			}
-			l.flush()
-			return
-		case a := <-l.names.answers:
-			name, waited := l.names.answer(a, time.Now())
-			l.look()
-			for _, a := range waited {
-				l.event(a, name)
-			}
-		case <-l.kick:
-			l.take()
+	for ended := false; !ended; {
+		stopping := l.ctx.Err() != nil
+		if !contain.Do(l.Logf, "the event log", func() { ended = l.step() }) {
+			clear(l.out) // what panicked once would again
+			ended = stopping
 		}
-		l.flush()
 	}
+}
+
+// step writes what came since the step before, and reports whether that was the last.
+func (l *Log) step() (last bool) {
+	select {
+	case <-l.ctx.Done():
+		l.take()
+		waited := l.names.giveUp()
+		if len(waited) > 0 {
+			l.look()
+		}
+		for _, a := range waited {
+			l.event(a, unknown)
+		}
+		last = true
+	case a := <-l.names.answers:
+		name, waited := l.names.answer(a, time.Now())
+		l.look()
+		for _, a := range waited {
+			l.event(a, name)
+		}
+	case <-l.kick:
+		l.take()
+	}
+	l.flush()
+	return last
 }
 
 // look has the next events use the settings and the files that are there now. It runs once for the events that came together, and after

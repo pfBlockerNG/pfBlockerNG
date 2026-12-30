@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -81,14 +82,16 @@ func followFeeds(ctx context.Context, kept *feedbundle.Kept, lanes *laneSettings
 		case <-ctx.Done():
 			return
 		case <-changed:
-			kept.Follow(feedUpdates(lanes))
+			contain.Do(lanes.logf, "the feed catalog", func() { kept.Follow(feedUpdates(lanes)) })
 		case <-check.C:
-			s, _ := lanes.read()
-			kept.Follow(s.FeedCatalogUpdates)
-			if s.Enabled && !s.ScheduledWorkDisabled {
-				kept.Check(ctx)
-				kept.Follow(feedUpdates(lanes)) // a download takes up to a minute, and the setting may be another by now
-			}
+			contain.Do(lanes.logf, "the feed catalog", func() {
+				s, _ := lanes.read()
+				kept.Follow(s.FeedCatalogUpdates)
+				if s.Enabled && !s.ScheduledWorkDisabled {
+					kept.Check(ctx)
+					kept.Follow(feedUpdates(lanes)) // a download takes up to a minute, and the setting may be another by now
+				}
+			})
 			check.Reset(every)
 		}
 	}
