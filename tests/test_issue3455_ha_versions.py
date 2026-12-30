@@ -4,7 +4,7 @@ The live proof is ``tests/smoke/test_ha_policy_versions.py`` (two real guests, o
 assertions lean on are pure and run here: which build a marker count means, how the previous build's Sync page stores
 the legacy checkbox, what the upgrade may move, how the XMLRPC client's and the receiver's syslog lines are read, and
 what the previous receive hook merges. A live assertion built on a wrong rule would pass vacuously, so each rule is
-pinned with a case that fails when it is dropped.
+pinned with a case that fails when it is dropped. What a log window reports when its marker is lost is pinned here too.
 """
 
 from __future__ import annotations
@@ -255,8 +255,10 @@ def test_a_log_window_whose_marker_never_comes_shows_the_node_s_syslogd_and_log(
     asked: list[str] = []
 
     def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
-        if command.startswith(("cat", "/usr/bin/logger")):
-            return SimpleNamespace(returncode=0, stdout="no marker", stderr="")
+        if command == "/usr/bin/logger":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if command.startswith("cat"):
+            return SimpleNamespace(returncode=255, stdout="no marker", stderr="connection closed")
         asked.append(command)
         return SimpleNamespace(returncode=0, stdout="the node's answer", stderr="its errors")
 
@@ -265,11 +267,12 @@ def test_a_log_window_whose_marker_never_comes_shows_the_node_s_syslogd_and_log(
         raise RuntimeError("salvage cap")
 
     monkeypatch.setattr(hv.h, "wait_until", expire)
-    window = hv.LogWindow(SimpleNamespace(ssh=ssh))
+    window = hv.LogWindow(SimpleNamespace(ssh=ssh, ssh_port=2227))
     with pytest.raises(RuntimeError, match="(?s)salvage cap.*the node's answer.*its errors") as failure, window:
         pass
     tag = f"PFBHAVERSIONS-BEGIN-{window.token}"
-    assert tag in str(failure.value)
+    assert f"{tag} was not seen in the log of the node at SSH port 2227" in str(failure.value)
+    assert "rc=255 'connection closed'" in str(failure.value), "how the last read of the log ended"
     (command,) = asked
     assert "ps -ax" in command
     assert "syslogd" not in command, "the shell that runs the command would pass for a syslogd in its own ps"
@@ -281,19 +284,21 @@ def test_a_log_window_keeps_the_reason_when_the_node_does_not_answer(
     hv: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Given a node that stops answering after the marker did not come When the window fails Then the message still says
-    that the marker is missing, and that there is no evidence."""
+    that the marker is missing, and shows what the node answered before."""
 
     def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
         if command == "/usr/bin/logger":
             return SimpleNamespace(returncode=0, stdout="", stderr="")
-        raise subprocess.TimeoutExpired("ssh", 60)
+        raise subprocess.TimeoutExpired("ssh", 60, output=b"the first answers")
 
     def expire(_predicate: object, **_kw: object) -> None:
         raise RuntimeError("salvage cap")
 
     monkeypatch.setattr(hv.h, "wait_until", expire)
     with (
-        pytest.raises(RuntimeError, match="(?s)salvage cap.*PFBHAVERSIONS-BEGIN.*no evidence.*timed out"),
-        hv.LogWindow(SimpleNamespace(ssh=ssh)),
+        pytest.raises(
+            RuntimeError, match="(?s)salvage cap.*PFBHAVERSIONS-BEGIN.*no evidence.*timed out.*the first answers"
+        ),
+        hv.LogWindow(SimpleNamespace(ssh=ssh, ssh_port=2227)),
     ):
         pass
