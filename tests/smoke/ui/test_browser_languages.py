@@ -38,7 +38,8 @@ _GEOIP = [page for page in PAGE_TABLE if re.search(r"/pfblockerng_[A-Z]", page.p
 PAGES = [page for page in PAGE_TABLE if page not in _GEOIP[1:]]
 
 # The index and the text of each control or heading that is cut off, and the page when it scrolls sideways. A text is
-# cut off when it is wider than its box, when it is a hint wider than its field, and when another button covers it.
+# cut off when it is wider than its box, when its box leaves the panel, when it is a hint wider than its field, and when
+# another button covers it.
 _CUT_OFF = """() => {
     const names = 'button, .btn, label, .control-label, .panel-title, .nav > li > a, th, input[placeholder]';
     const boxes = [...document.querySelectorAll(names)];
@@ -55,7 +56,11 @@ _CUT_OFF = """() => {
         return buttons.some(([other, b]) => other !== box && a.left < b.right - 1 && b.left < a.right - 1
             && a.top < b.bottom - 1 && b.top < a.bottom - 1);
     };
-    const isCut = box => box.scrollWidth > box.clientWidth + 1
+    const leavesPanel = box => {
+        const panel = box.closest('.panel');
+        return panel && box.getBoundingClientRect().right > panel.getBoundingClientRect().right + 1;
+    };
+    const isCut = box => box.scrollWidth > box.clientWidth + 1 || leavesPanel(box)
         || (box.matches('input') ? hintIsWider(box) : box.matches('button, .btn') && isCovered(box));
     const cut = boxes.map((box, index) => [index, box.placeholder || box.innerText.trim()])
         .filter(([index]) => boxes[index].clientWidth > 0 && isCut(boxes[index]));

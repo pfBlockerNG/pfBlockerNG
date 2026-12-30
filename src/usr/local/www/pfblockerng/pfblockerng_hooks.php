@@ -393,7 +393,8 @@ foreach ($rowdata as $r_id => $row) {
 		pfb_text('common.delete'),
 		null,
 		'fa-solid fa-trash-can'
-	))->removeClass('btn-primary')->addClass('btn-warning btn-xs');
+	))->removeClass('btn-primary')->addClass('btn-warning btn-xs')
+	  ->setAttribute('style', 'margin-left: -15px');	// over the padding of the last column, which has room for "Delete" but not for a longer word
 
 	$rowcounter++;
 	$section->add($group);
