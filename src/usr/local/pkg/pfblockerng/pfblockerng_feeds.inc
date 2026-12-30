@@ -1300,9 +1300,6 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
  * @return list<array{field: string, message: string}>
  */
 function pfb_core_shared_feeds_permit_faults(string $projection, array $wanted, callable $interfaces, array $renamed = []): array {
-	if ($projection === 'feeds/dnsbl') {
-		return [];
-	}
 	$groups = pfb_shared_feeds_stored($projection, 1);
 	$now = pfb_core_shared_feeds($projection, $interfaces)['groups'];
 	$faults = [];

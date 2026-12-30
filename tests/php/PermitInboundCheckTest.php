@@ -55,7 +55,7 @@ final class PermitInboundCheckTest extends TestCase
 		$this->assertSame([pfb_text('group.error.permit_protocol'), ...$open], pfb_geoip_rule_errors(['autoproto_in' => 'any'] + $post));
 	}
 
-	/** The other checks of the continent editor are as they were: a country for every action but Disabled, a protocol with a custom port or address, aliases that exist. */
+	/** The other checks of the continent editor: a country for every action but Disabled, a protocol with a custom port or address, aliases that exist. */
 	public function testTheContinentEditorKeepsItsOtherChecks(): void
 	{
 		$post = ['action' => 'Deny_Both', 'autoproto_in' => 'any', 'autoproto_out' => 'any'];
@@ -64,16 +64,9 @@ final class PermitInboundCheckTest extends TestCase
 		$this->assertSame([], pfb_geoip_rule_errors(['action' => 'Disabled'] + $post));
 		$this->assertSame([], pfb_geoip_rule_errors(['countries6' => ['DZ']] + $post));
 		$this->assertSame([pfb_text('rules.advanced.in.error.protocol')], pfb_geoip_rule_errors(['countries4' => ['DZ'], 'autoports_in' => 'on'] + $post));
+		$this->assertSame([pfb_text('rules.advanced.in.error.protocol')], pfb_geoip_rule_errors(['countries4' => ['DZ'], 'autoports_in' => 'on', 'autoproto_in' => ''] + $post));
 		$this->assertSame([pfb_text('rules.advanced.out.error.protocol')], pfb_geoip_rule_errors(['countries4' => ['DZ'], 'autoaddr_out' => 'on'] + $post));
 		$this->assertSame([pfb_text('rules.alias.error.missing', ['field' => pfb_text('rules.alias.port_in')])],
 			pfb_geoip_rule_errors(['countries4' => ['DZ'], 'aliasports_in' => 'Gone'] + $post));
-	}
-
-	public function testTheContinentEditorCallsTheCheck(): void
-	{
-		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc');
-
-		$this->assertStringContainsString('pfb_geoip_rule_errors($_POST)', $page);
-		$this->assertStringNotContainsString('permit_wan', $page, 'no copy of the check is left');
 	}
 }

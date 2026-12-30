@@ -3685,14 +3685,12 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 	if (!in_array($action, ['Permit_Inbound', 'Permit_Both'], TRUE)) {
 		return [];
 	}
-	$open = [];
-	if (in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE)) {
-		$open[] = pfb_text('group.error.permit_protocol');
-	}
+	$any = in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE);
+	$open = $any ? [pfb_text('group.error.permit_protocol')] : [];
 	// The rule takes an alias only while its box is on
 	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
-	// Issue #6547: pfSense writes a port only for the protocols that are keys of this list. No protocol is said above.
-	$ported = $open !== [] || array_key_exists($group['autoproto_in'], get_ipprotocols('portsonly'));
+	// Issue #6547: pfSense writes a port only for the protocols that are keys of this list. A missing protocol has its own text above.
+	$ported = $any || array_key_exists($group['autoproto_in'], get_ipprotocols('portsonly'));
 	if (!($used('ports') && $ported) && !$used('addr')) {
 		$open[] = pfb_text('group.error.permit_target');
 	}
