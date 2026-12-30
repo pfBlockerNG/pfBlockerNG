@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
+
+/** Issue #6106 -- a feed of the catalog is added to a group of the user's choice, or to a new one that is named for its category. */
+#[CoversFunction('pfb_group_prefill')]
+#[CoversFunction('pfb_group_add_to_html')]
+#[CoversFunction('pfb_catalog_categories')]
+#[CoversFunction('pfb_catalog_frequencies')]
+#[CoversFunction('pfb_group_entry_search')]
+#[CoversFunction('pfb_feeds_by_category_html')]
+final class CatalogFeedToGroupTest extends TestCase
+{
+	private const SHIPPED = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle';
+	private const BOTH = '11111111-1111-4111-8111-111111111111';
+	private const CUT = '22222222-2222-4222-8222-222222222222';
+	private const DEAD = '33333333-3333-4333-8333-333333333333';
+	private const DOMAINS = '44444444-4444-4444-8444-444444444444';
+
+	private array $prior;
+	private string $bundle;
+
+	protected function setUp(): void
+	{
+		$this->prior = [$GLOBALS['config'] ?? [], $GLOBALS['pfb']];
+		$this->bundle = (string) tempnam(sys_get_temp_dir(), 'pfb_bundle');
+		$text = static fn(string $key): array => ['i18n' => $key];
+		$category = static fn(string $id): array => ['id' => $id, 'label' => $text("{$id}.l"), 'description' => $text("{$id}.d")];
+		$feed = static fn(string $id, string $header, array $more): array => ['id' => $id, 'header' => $header, 'url' => "https://{$header}.example/", 'feed' => $header] + $more;
+		$ids = ['cat.ip.attackers', 'cat.ip.file-sharing', 'cat.ip.later'];
+		file_put_contents($this->bundle, pfb_test_feeds_bundle([
+			'credentials' => ['paid' => ['label' => $text('d'), 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => $text('d'), 'secret' => TRUE]]]],
+			'ipv4' => ['PRI9' => ['description' => $text('d'), 'action' => 'block', 'cron' => '04hours', 'feeds' => [
+				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid']]]),
+				$feed(self::DEAD, 'Dead', ['categories' => $ids, 'status' => 'discontinued'])]]],
+			'ipv6' => [], 'dnsbl' => ['D' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'Weekly', 'feeds' => [$feed(self::DOMAINS, 'Domains', ['categories' => ['cat.dnsbl.ads']])]]]],
+			['en' => ['d' => 'D', 'cat.dnsbl.ads.l' => 'Ads', 'cat.dnsbl.ads.d' => 'They sell.'] + array_merge(...array_map(static fn(string $id): array => ["{$id}.l" => "Label of {$id}", "{$id}.d" => "About {$id}"], $ids))],
+			['ip' => array_map($category, $ids), 'dnsbl' => [$category('cat.dnsbl.ads')]]));
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb'] = ['feeds' => $this->bundle] + $this->prior[1];
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 0, 'body' => NULL, 'error' => 'no service'];
+	}
+
+	protected function tearDown(): void
+	{
+		[$GLOBALS['config'], $GLOBALS['pfb']] = $this->prior;
+		unset($GLOBALS['pfb_test_core_call']);
+		unlink($this->bundle);
+	}
+
+	/** @return array<string, array{0: string, 1: string, 2: string, 3: array<string, string>}> */
+	public static function newGroups(): array
+	{
+		return [
+			'the category of the link' => ['ipv4', self::BOTH, 'cat.ip.file-sharing', ['aliasname' => 'File_sharing', 'description' => 'About cat.ip.file-sharing', 'action' => 'Deny_Outbound']],
+			'attackers come in'        => ['ipv4', self::BOTH, 'cat.ip.attackers', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Deny_Inbound']],
+			'no category in the link'  => ['ipv4', self::CUT, '', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Deny_Inbound']],
+			'one of another feed'      => ['ipv4', self::BOTH, 'cat.dnsbl.ads', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Deny_Inbound']],
+			'one of a later release'   => ['ipv4', self::BOTH, 'cat.ip.later', ['aliasname' => 'Later', 'description' => 'About cat.ip.later', 'action' => 'Disabled']],
+			'DNSBL'                    => ['dnsbl', self::DOMAINS, 'cat.dnsbl.ads', ['aliasname' => 'Ads', 'description' => 'They sell.', 'action' => 'unbound']],
+		];
+	}
+
+	/** @param array<string, string> $want */
+	#[DataProvider('newGroups')]
+	public function testANewGroupIsNamedForTheCategoryAndHasAFittingAction(string $gtype, string $feed, string $category, array $want): void
+	{
+		$others = [['aliasname' => 'Mine']];
+		[$rowid, $group, $rows] = pfb_group_prefill($gtype, 'add', $feed, $others, $category);
+		$this->assertSame(1, $rowid);
+		$this->assertEquals($want, array_intersect_key($group, $want));
+		$this->assertSame(["feed|{$feed}" => $feed === self::CUT ? 'Disabled' : 'Enabled'], array_column($rows, 'state', 'value'), 'off until this firewall has the account');
+	}
+
+	public function testTheFeedGoesToTheGroupOfItsCategoryOrToTheChosenOne(): void
+	{
+		$has = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => self::BOTH];
+		$groups = [['aliasname' => 'Mine', 'action' => 'Deny_Both', 'item' => [$has]], ['aliasname' => 'Attackers', 'action' => 'Permit_Both'], ['aliasname' => 'Attackers_2']];
+		$open = static fn(?string $into): array => pfb_group_prefill('ipv4', 'add', self::BOTH, $groups, 'cat.ip.attackers', $into);
+		$this->assertSame([1, $groups[1]], array_slice($open(NULL), 0, 2), 'the settings of a stored group stay');
+		$this->assertCount(1, $open(NULL)[2]);
+		$this->assertSame([0, $groups[0], []], $open('Mine'), 'it has the feed already');
+		[$rowid, $group] = $open('');
+		$this->assertSame([3, 'Attackers_3'], [$rowid, $group['aliasname']], 'a name that no group has');
+		$this->assertSame(3, $open('Gone')[0], 'a group that is gone is not another one');
+	}
+
+	public function testAFeedThatIsNotOnOfferIsNotAdded(): void
+	{
+		foreach ([self::DEAD, self::DOMAINS, 'PRI9', ''] as $what) {
+			$this->assertNull(pfb_group_prefill('ipv4', 'add', $what, []), $what);
+		}
+		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'PRI9', []), 'the groups of the catalog are not offered');
+		$this->assertSame(['Both', 'Cut'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it');
+	}
+
+	public function testTheChoiceOfTheGroup(): void
+	{
+		$choice = static fn(int $rowid): Dom\Element => Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_group_add_to_html('ipv4', self::BOTH, 'cat.ip.file-sharing', [['aliasname' => 'Mine'], ['aliasname' => 'A<b>']], $rowid), LIBXML_NOERROR)->querySelector('form');
+		$form = $choice(1);
+		$this->assertSame('get', $form->getAttribute('method'));
+		$fields = [];
+		foreach ($form->querySelectorAll('input') as $field) {
+			$fields[$field->getAttribute('name')] = $field->getAttribute('value');
+		}
+		$this->assertSame(['type' => 'ipv4', 'act' => 'add', 'atype' => self::BOTH, 'category' => 'cat.ip.file-sharing'], $fields);
+		$options = [];
+		foreach ($form->querySelectorAll('select[name=into] option') as $option) {
+			$options[$option->getAttribute('value')] = [$option->textContent, $option->hasAttribute('selected')];
+		}
+		$this->assertSame(['' => ['A new group: File_sharing', FALSE], 'Mine' => ['Mine', FALSE], 'A<b>' => ['A<b>', TRUE]], $options);
+		$this->assertSame('', $choice(2)->querySelector('option[selected]')->getAttribute('value'));
+	}
+
+	public function testALinkOfTheFeedsPageNamesItsCategory(): void
+	{
+		$page = Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_by_category_html('ipv4'), LIBXML_NOERROR);
+		$links = array_map(static fn($a): string => $a->getAttribute('href'), iterator_to_array($page->querySelectorAll('tr[data-id="' . self::BOTH . '"] a.btn-success')));
+		$this->assertSame(array_map(static fn(string $id): string => '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::BOTH . "&category={$id}",
+			['cat.ip.attackers', 'cat.ip.file-sharing', 'cat.ip.later']), $links);
+	}
+
+	/** @return array<string, array{0: string, 1: string}> */
+	public static function frequencies(): array
+	{
+		return ['minutes' => ['PT5M', '01hour'], 'hours' => ['PT12H', '12hours'], 'between two choices, the more frequent' => ['PT5H', '04hours'], 'a day' => ['P1D', 'EveryDay'], 'days' => ['P3D', 'EveryDay'],
+			'a week' => ['P1W', 'Weekly'], 'a month' => ['P1M', 'Weekly'], 'irregular' => ['irregular', ''], 'unknown' => ['', '']];
+	}
+
+	#[DataProvider('frequencies')]
+	public function testAFeedIsCheckedAsOftenAsItIsUpdated(string $stated, string $want): void
+	{
+		$this->assertSame($want, pfb_catalog_feed_frequency($stated));
+	}
+
+	public function testAFeedThatStatesNoFrequencyHasThatOfTheCatalogsGroup(): void
+	{
+		$this->assertSame([self::BOTH => '12hours', self::CUT => '12hours'], array_diff_key(pfb_catalog_frequencies('ipv4'), [self::DEAD => '']));
+		$this->assertSame([self::DOMAINS => 'Weekly'], pfb_catalog_frequencies('dnsbl'));
+	}
+
+	/** Each category of the shipped catalog names a group that can be saved. */
+	public function testTheNamesForTheShippedCategoriesAreGood(): void
+	{
+		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
+		$checked = 0;
+		foreach (['ipv4', 'ipv6', 'dnsbl'] as $gtype) {
+			foreach (pfb_catalog_offers($gtype) as $feed) {
+				foreach ($feed['categories'] as $category) {
+					$group = pfb_group_prefill($gtype, 'add', $feed['id'], [], $category)[1];
+					$this->assertMatchesRegularExpression('/^\w{1,22}$/D', $group['aliasname'], 'with room for a number');
+					$this->assertSame('', $gtype === 'dnsbl' ? pfb_dnsbl_group_name_reserved_error($group['aliasname']) : pfb_ip_group_name_reserved_error($group['aliasname']));
+					$this->assertArrayHasKey($group['action'], pfb_group_choices($gtype, [])['action']);
+					$this->assertSame($category === 'cat.ip.allow', $group['action'] === 'Disabled', "{$category}: only a list of addresses to allow waits for the user's choice");
+					$checked++;
+				}
+			}
+		}
+		$this->assertGreaterThan(200, $checked);
+	}
+}

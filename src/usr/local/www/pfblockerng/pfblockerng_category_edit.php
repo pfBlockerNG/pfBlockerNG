@@ -60,7 +60,7 @@ if ($input_errors) {	// the form as it was posted
 	$pconfig['aliasname_loaded'] = $text('aliasname_loaded');	// not the name stored by now (issue #3955)
 	$rows = pfb_group_rows_posted($_POST);
 } elseif (in_array($text('act'), array('add', 'addgroup'), TRUE)) {
-	$prefill = pfb_group_prefill($gtype, $text('act'), $text('atype'), $groups);
+	$prefill = pfb_group_prefill($gtype, $text('act'), $text('atype'), $groups, $text('category'), is_string($_GET['into'] ?? NULL) ? $_GET['into'] : NULL);
 	if ($prefill === NULL) {	// the Feeds page may have been drawn from another catalog than the one in use now
 		$input_errors[] = pfb_text('group.error.catalog', array('name' => $text('atype')));
 		[$rowid, $stored, $rows] = array(count($groups), array(), array());
@@ -94,6 +94,10 @@ pfb_print_pending_changes_box();
 
 if (!$input_errors && isset($_GET['saved'])) {
 	print_info_box(pfb_text_html('group.saved'), 'success');
+}
+
+if (($prefill ?? NULL) !== NULL && $text('act') === 'add') {
+	echo pfb_group_add_to_html($gtype, $text('atype'), $text('category'), $groups, $rowid);
 }
 
 $form = new Form(pfb_text('group.save', array('type' => pfb_list_type_name($gtype))));

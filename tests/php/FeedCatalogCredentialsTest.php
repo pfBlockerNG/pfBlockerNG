@@ -17,7 +17,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_catalog_feed_url')]
 #[CoversFunction('pfb_credential_set_fields')]
 #[CoversFunction('pfb_core_credentials_settings')]
-#[CoversFunction('convert_feeds_json')]
 final class FeedCatalogCredentialsTest extends TestCase
 {
 	private const SETS = 'installedpackages/pfblockerngcredentials/config';
@@ -178,11 +177,10 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->assertGreaterThan(0, $checked);
 	}
 
-	/** The credential sets are no feed category, and a feed of one links to the set's registration page. */
+	/** A feed of a credential set links to the set's registration page. */
 	public function testTheCatalogsFeedsCarryTheRegistrationPageOfTheirSet(): void
 	{
 		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
-		$this->assertSame(['ipv4', 'ipv6', 'dnsbl'], array_keys(convert_feeds_json()));
 		$register = array_column(pfb_catalog_offers('dnsbl'), 'register', 'header');
 		$this->assertSame(['', 'https://www.phishtank.com/register.php'], [$register['PhishTank'], $register['PhishTank_R']]);
 	}

@@ -40,8 +40,16 @@ except for the languages: a feed without them is for no language in particular.
 - The pages use the package's own copy of the catalog while the one that Core serves has no `categories`, as that of an earlier version.
 - `pfblockerng_feeds_catalog.js` searches, sorts and filters them in the browser. The web page of pfBlockerNG/feeds has a copy of that file:
   change both.
-- The catalog's groups, such as `PRI1`, are not shown there. They stay in the catalog, because older versions of pfBlockerNG need them. For now, the group editor still
-  takes the name and description of a new group from the group of the feed that is added.
+- The catalog's groups, such as `PRI1`, are not shown there. They stay in the catalog, because older versions of pfBlockerNG need them.
+
+A feed's `+` opens the group editor with the feed added (`pfb_group_prefill()`), and nothing is stored until the user saves. At the top of the
+page, the user chooses the group: one of theirs, or a new one. At first, it is the group that is named for the category in which the user found
+the feed.
+
+- `pfb_category_group_name()` makes that name from the ID of the category, so it is the same in every language: `File_sharing` for `cat.ip.file-sharing`.
+- `PFB_CATEGORY_ACTIONS` has the action of a new IP group for each category that blocks: inbound for attackers, outbound for malware. A category
+  that is not there starts as `Disabled`, such as the ones that allow addresses. A new DNSBL group is on.
+- `pfb_catalog_feed_frequency()` takes how often to check the feed from its `update_frequency`. When that is not known, the catalog's group says it.
 
 ## What a feed serves
 

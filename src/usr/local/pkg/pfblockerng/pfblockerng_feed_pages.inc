@@ -436,7 +436,7 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 			}
 		}
 	}
-	foreach (array_diff_key($catalog, $stored) as $id => $feed) {
+	foreach (array_diff_key(array_column(pfb_catalog_offers($gtype), NULL, 'id'), $stored) as $id => $feed) {
 		if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
 			$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'label' => pfb_text('group.entry.catalog', ['name' => $feed['header']])];
 		}
@@ -493,12 +493,30 @@ function pfb_group_rows_posted(array $post): array {
 	return $rows;
 }
 
-/** @return array<string, string> how often the catalog says to check each of its feeds of $gtype, by ID */
+/** The longest of the frequencies to choose from in which a feed that is updated every $stated (pfb_feed_updates_html()) misses no update, or '' when that is not known. */
+function pfb_catalog_feed_frequency(string $stated): string {
+	preg_match('/^P(T?)(\d+)([MHDW])$/D', $stated, $part);
+	$hours = (int) ($part[2] ?? 0) * match (($part[1] ?? '') . ($part[3] ?? '')) { 'TM' => 1 / 60, 'TH' => 1, 'D' => 24, 'W' => 168, 'M' => 720, default => 0 };
+	return match (TRUE) {
+		$hours <= 0   => '',
+		$hours >= 168 => 'Weekly',
+		$hours >= 24  => 'EveryDay',
+		$hours >= 12  => '12hours',
+		$hours >= 8   => '08hours',
+		$hours >= 6   => '06hours',
+		$hours >= 4   => '04hours',
+		$hours >= 3   => '03hours',
+		$hours >= 2   => '02hours',
+		default       => '01hour',
+	};
+}
+
+/** @return array<string, string> how often to check each feed of the catalog of $gtype, by ID: as often as it is updated, or when that is not known, as its group there says */
 function pfb_catalog_frequencies(string $gtype): array {
 	$cron = [];
 	foreach (pfb_feeds_catalog()[$gtype] ?? [] as $group) {
 		foreach ($group['feeds'] ?? [] as $feed) {
-			$cron += array_fill_keys(array_column([$feed, ...$feed['alternate'] ?? []], 'id'), (string) ($group['cron'] ?? ''));
+			$cron += array_fill_keys(array_column([$feed, ...$feed['alternate'] ?? []], 'id'), pfb_catalog_feed_frequency($feed['update_frequency'] ?? '') ?: (string) ($group['cron'] ?? ''));
 		}
 	}
 	return $cron;
@@ -592,42 +610,74 @@ function pfb_group_entries(array $rows, string $gtype, array $items, array $feed
 }
 
 /**
- * What the group editor opens with for a link of another page: `add` a feed of the catalog by ID, `addgroup` a group of the catalog by the
- * name it has here, or `addgroup` with `Whitelist|<address>|<note>`. The catalog's group is the stored one of its name, or a new one.
+ * The firewall rules that a new IP group for a category starts with: attackers come in, and infected devices call out. A category that is not
+ * here starts without rules, such as one that allows addresses.
+ */
+const PFB_CATEGORY_ACTIONS = ['cat.ip.attackers' => 'Deny_Inbound', 'cat.ip.malware' => 'Deny_Outbound', 'cat.ip.spam' => 'Deny_Inbound', 'cat.ip.scanners' => 'Deny_Inbound', 'cat.ip.anonymizers' => 'Deny_Inbound',
+	'cat.ip.bypass' => 'Deny_Outbound', 'cat.ip.file-sharing' => 'Deny_Outbound', 'cat.ip.block-by-default' => 'Deny_Inbound'];
+
+/** The name of a new group for the category with this ID, such as `File_sharing` for `cat.ip.file-sharing`: the same in every language. */
+function pfb_category_group_name(string $category): string {
+	return ucfirst((string) preg_replace(['/^.*\./', '/\W/'], ['', '_'], $category));
+}
+
+/** The names of the stored $groups, by their place. @param list<mixed> $groups @return list<string> */
+function pfb_group_names(array $groups): array {
+	return array_map(static fn(mixed $g): string => is_array($g) && is_string($g['aliasname'] ?? NULL) ? $g['aliasname'] : '', $groups);
+}
+
+/**
+ * What the group editor opens with for a link of another page: `add` a feed of the catalog by ID, or `addgroup` with
+ * `Whitelist|<address>|<note>`.
  *
  * @param list<mixed> $groups the stored groups
+ * @param string $category the ID of the category in which the user found the feed; its first one, when it is not in that
+ * @param ?string $into the name of the group to add the feed to, '' for a new one, or NULL for the one that is named for the category
  * @return ?array{0: int, 1: array<string, mixed>, 2: list<array<string, string>>} the group's place, the group, and the rows to add; NULL when
- *   the catalog has no such thing any more
+ *   the catalog does not offer the feed any more
  */
-function pfb_group_prefill(string $gtype, string $action, string $what, array $groups): ?array {
+function pfb_group_prefill(string $gtype, string $action, string $what, array $groups, string $category = '', ?string $into = NULL): ?array {
+	$names = pfb_group_names($groups);
 	if (str_starts_with($what, 'Whitelist|')) {
 		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $what), 3), 3, '');	// one line, whatever the link says
-		$names = array_column(array_filter($groups, 'is_array'), 'aliasname');
 		return [count($groups), ['aliasname' => pfb_feed_free_name('Whitelist', $names), 'description' => 'pfBlockerNG Whitelist', 'action' => 'Permit_Outbound'],
 			[['value' => 'new|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => 'Whitelist_custom'] + PFB_ENTRY_ROW]];
 	}
-	$stored = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), NULL, 'id');
-	$catalog = pfb_catalog_feeds($gtype);
-	foreach (convert_feeds_json()[$gtype] ?? [] as $name => $data) {
-		$ids = array_merge(...array_map(static fn(array $f): array => array_column([$f, ...$f['alternate'] ?? []], 'id'), array_values($data['feeds'])));
-		$add = match (TRUE) {
-			$action === 'addgroup' => $what === (string) $name ? array_column($data['feeds'], 'id') : [],
-			default                => array_intersect($ids, [$what]),
-		};
-		if ($add === []) {
-			continue;
-		}
-		$at = array_search((string) $name, array_map(static fn(mixed $g): string => is_array($g) ? (string) ($g['aliasname'] ?? '') : '', $groups), TRUE);
-		$group = $at === FALSE ? ['aliasname' => (string) $name, 'description' => $data['description'] ?? '', 'logging' => 'default'] : $groups[$at];
-		$has = array_map('pfb_entry_ref', is_array($group['item'] ?? NULL) ? $group['item'] : []);
-		$rows = [];
-		foreach (array_diff($add, $has) as $id) {	// off, when it first needs a key or a credential set
-			$usable = pfb_feed_use_errors(pfb_feed_now($stored[$id] ?? pfb_feed_of_catalog($catalog[$id], '', []), $catalog)) === [];
-			$rows[] = ['value' => "feed|{$id}", 'state' => $usable ? 'Enabled' : 'Disabled', 'action' => ($data['action'] ?? '') === 'permit' ? 'Permit' : 'Deny'] + PFB_ENTRY_ROW;
-		}
-		return [$at === FALSE ? count($groups) : $at, $group, $rows];
+	$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$what] ?? NULL;
+	if ($action !== 'add' || $feed === NULL) {
+		return NULL;
 	}
-	return NULL;
+	$in = $feed['categories'] ?? [];
+	$category = in_array($category, $in, TRUE) ? $category : $in[0] ?? $feed['header'];
+	$name = pfb_category_group_name($category);
+	$at = $into === '' ? FALSE : array_search($into ?? $name, $names, TRUE);
+	$group = $at !== FALSE ? $groups[$at] : ['aliasname' => pfb_feed_free_name($name, $names), 'description' => pfb_catalog_categories($gtype)[$category]['description'] ?? '',
+		'action' => $gtype === 'dnsbl' ? 'unbound' : PFB_CATEGORY_ACTIONS[$category] ?? 'Disabled', 'logging' => 'default'];
+	$rows = [];
+	if (!in_array($what, array_map('pfb_entry_ref', is_array($group['item'] ?? NULL) ? $group['item'] : []), TRUE)) {	// off, when it first needs a key or a credential set
+		$stored = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), NULL, 'id');
+		$usable = pfb_feed_use_errors(pfb_feed_now($stored[$what] ?? pfb_feed_of_catalog($feed, '', []), pfb_catalog_feeds($gtype))) === [];
+		$rows = [['value' => "feed|{$what}", 'state' => $usable ? 'Enabled' : 'Disabled'] + PFB_ENTRY_ROW];
+	}
+	return [$at === FALSE ? count($groups) : $at, $group, $rows];
+}
+
+/** The choice of the group to add the catalog's feed $id to: a new one for $category, or one of the stored $groups. The one at $rowid is open. */
+function pfb_group_add_to_html(string $gtype, string $id, string $category, array $groups, int $rowid): string {
+	$names = pfb_group_names($groups);
+	$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$id];
+	$new = pfb_group_prefill($gtype, 'add', $id, $groups, $category, '')[1]['aliasname'];
+	$options = '<option value=""' . (isset($groups[$rowid]) ? '' : ' selected') . '>' . pfb_text_html('group.add_to.new', ['name' => $new]) . '</option>';
+	foreach (array_filter($names, static fn(string $name): bool => $name !== '') as $n => $name) {
+		$options .= '<option value="' . htmlspecialchars($name) . '"' . ($n === $rowid ? ' selected' : '') . '>' . htmlspecialchars($name) . '</option>';
+	}
+	$hidden = '';
+	foreach (['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category] as $name => $value) {
+		$hidden .= "<input type=\"hidden\" name=\"{$name}\" value=\"" . htmlspecialchars($value) . '" />';
+	}
+	return "<form method=\"get\" action=\"/pfblockerng/pfblockerng_category_edit.php\" id=\"pfb_add_to\" class=\"form-inline\">{$hidden}<label for=\"into\">" . pfb_text_html('group.add_to.label', ['name' => $feed['header']])
+		. "</label> <select class=\"form-control\" name=\"into\" id=\"into\">{$options}</select> <button type=\"submit\" class=\"btn btn-sm btn-info\"><i class=\"fa-solid fa-check icon-embed-btn\" aria-hidden=\"true\"></i>"
+		. pfb_text_html('group.add_to.choose') . '</button></form>';
 }
 
 /** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */
@@ -728,7 +778,11 @@ function pfb_feeds_rows_html(string $gtype): string {
 		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . '" class="btn btn-xs btn-danger" aria-label="'
 			. pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . pfb_text_html('common.delete') . '</button>';
 		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a></td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
-			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($feed['url'] ?? ''))) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
+			. match (TRUE) {
+				$kind === PFB_FEED_TYPED       => '',
+				($feed['credential'] ?? '') !== '' => htmlspecialchars((string) ($feed['url'] ?? '')),	// the browser would ask for it without the account
+				default                        => pfb_feed_address_html((string) ($feed['url'] ?? '')),
+			} . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
 			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td><a class="btn btn-xs btn-info" href="'
 			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '" aria-label="' . pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')])
 			. '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('common.edit') . "</a>{$delete}</td></tr>\n";
@@ -736,14 +790,20 @@ function pfb_feeds_rows_html(string $gtype): string {
 	return $html === '' ? '<tr><td colspan="6">' . pfb_text_html('feeds.none') . '</td></tr>' : $html;
 }
 
-/** The link that opens the group editor with a feed of the catalog added. */
-function pfb_feeds_add_html(string $gtype, string $id, string $label): string {
-	return '<a class="btn btn-xs btn-success" href="' . htmlspecialchars('/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => 'add', 'atype' => $id]))
+/** The link that opens the group editor with a feed of the catalog added, which the user found in $category. */
+function pfb_feeds_add_html(string $gtype, string $id, string $category, string $label): string {
+	return '<a class="btn btn-xs btn-success" href="' . htmlspecialchars('/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category]))
 		. "\" aria-label=\"{$label}\" title=\"{$label}\"><i class=\"fa-solid fa-plus\" aria-hidden=\"true\"></i></a>";
 }
 
 /** What an alternate of the catalog has from its feed, unless it has its own. */
 const PFB_FEED_FACTS = ['feed', 'website', 'info', 'categories', 'method', 'first_published', 'first_published_url', 'update_frequency', 'license', 'license_url', 'commercial_use', 'languages'];
+
+/** The catalog's categories of the feeds of $gtype, by ID. @return array<string, array<string, mixed>> */
+function pfb_catalog_categories(string $gtype): array {
+	pfb_feeds_catalog($state);
+	return array_column($state['categories'][$gtype === 'dnsbl' ? 'dnsbl' : 'ip'] ?? [], NULL, 'id');
+}
 
 /**
  * The feeds and alternates that the catalog offers for $gtype, in its order (issue #6106): each with the facts of its feed, with `alternative`,
@@ -818,7 +878,7 @@ function pfb_feed_link_html(string $url, string $html): string {
  * @param array<string, string> $names  the names of the catalog's feeds, by ID
  * @param list<mixed>           $groups the stored groups
  */
-function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $groups): string {
+function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $groups, string $category): string {
 	$name = htmlspecialchars($feed['feed'] ?? '');
 	$label = static fn(string $class, string $text): string => " <span class=\"label label-{$class}\">{$text}</span>";
 	$language = (string) config_get_path('system/language', '') ?: 'en';
@@ -846,7 +906,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_text_html('feeds.unknown'), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
 		. '</td><td>' . pfb_feed_license_html($feed) . "<br /><span class=\"small text-muted\">{$commercial}</span></td><td>"
 		. implode(', ', pfb_feed_use_links($gtype, pfb_feed_uses($feed['id'], $groups))) . '</td><td>'
-		. pfb_feeds_add_html($gtype, $feed['id'], pfb_text_html('feeds.catalog.add', ['name' => $feed['header']])) . "</td></tr>\n";
+		. pfb_feeds_add_html($gtype, $feed['id'], $category, pfb_text_html('feeds.catalog.add', ['name' => $feed['header']])) . "</td></tr>\n";
 }
 
 /**
@@ -870,53 +930,22 @@ function pfb_feeds_finder_html(): string {
 
 /** The feeds that the catalog offers for $gtype, by what they block: a feed is in each of its categories (issue #6106). */
 function pfb_feeds_by_category_html(string $gtype): string {
-	pfb_feeds_catalog($state);
 	$offers = pfb_catalog_offers($gtype);
 	$names = array_column($offers, 'header', 'id');
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	$head = implode(array_map(static fn(string $text): string => "<th>{$text}</th>", [pfb_text_html('feeds.catalog.feed'), pfb_text_html('feeds.catalog.download'), pfb_text_html('feeds.method.label'),
 		pfb_text_html('feeds.updated.label'), pfb_text_html('feeds.first_published.label'), pfb_text_html('feeds.license.label'), pfb_text_html('feed.groups.label'), pfb_text_html('common.actions')]));
 	$html = '';
-	foreach ($state['categories'][$gtype === 'dnsbl' ? 'dnsbl' : 'ip'] ?? [] as $category) {
+	foreach (pfb_catalog_categories($gtype) as $category) {
 		$feeds = array_filter($offers, static fn(array $feed): bool => in_array($category['id'], $feed['categories'] ?? [], TRUE));
 		if ($feeds === []) {
 			continue;
 		}
 		$html .= '<details><summary><strong>' . htmlspecialchars($category['label'] ?? '') . '</strong> <span class="badge pfb-count">' . count($feeds) . '</span></summary><p>'
 			. htmlspecialchars($category['description'] ?? '') . "</p><div class=\"table-responsive\"><table class=\"table table-striped table-hover table-condensed\"><thead><tr>{$head}</tr></thead><tbody>\n"
-			. implode(array_map(static fn(array $feed): string => pfb_feed_offer_html($gtype, $feed, $names, $groups), $feeds)) . "</tbody></table></div></details>\n";
+			. implode(array_map(static fn(array $feed): string => pfb_feed_offer_html($gtype, $feed, $names, $groups, $category['id']), $feeds)) . "</tbody></table></div></details>\n";
 	}
 	return $html === '' ? '<p>' . pfb_text_html('feeds.catalog.none') . '</p>' : $html;
-}
-
-/**
- * Store the posted names, `feed_<name in lower case>`, of the catalog's groups $names (their own name => the one they have here).
- *
- * @return list<string> why not, as plain texts
- */
-function pfb_feeds_group_names_save(array $post, string $gtype, array $names): array {
-	$errors = $new = [];
-	foreach (array_keys($names) as $name) {
-		$key = 'feed_' . strtolower((string) $name);
-		if (!isset($post[$key])) {
-			continue;	// issue #5692: the page was drawn from another catalog, without this group; its stored name stays
-		}
-		$value = is_string($post[$key]) ? $post[$key] : ' ';
-		if (preg_match('/\W/', $value) === 1) {
-			$errors[] = pfb_text('feeds.names.error', ['name' => (string) $name]);
-		} elseif ($gtype !== 'dnsbl' && strlen($value) > 24) {
-			$errors[] = pfb_text('feeds.names.error.length', ['name' => (string) $name]);
-		}
-		$new[$key] = $value;
-	}
-	if ($errors !== [] || $new === []) {
-		return $errors;
-	}
-	foreach ($new as $key => $value) {
-		// foreign key: pfblockerngglobal/feed_* are dynamic alias-name keys, not in registry
-		config_set_path("installedpackages/pfblockerngglobal/{$key}", $value);
-	}
-	return pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Feed settings')) ? [pfb_text('common.error.not_written')] : [];
 }
 
 /**
