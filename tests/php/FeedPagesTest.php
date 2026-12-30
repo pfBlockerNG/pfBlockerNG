@@ -1415,8 +1415,11 @@ final class FeedPagesTest extends TestCase
 		$evil = '"><script>alert(1)</script>';
 		$page = self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'category' => $evil, 'into' => 'Second']);
 		$value = static fn(string $name): ?string => $page->querySelector("[name={$name}]")?->getAttribute('value');
-		$this->assertSame(['1', 'Second', $evil, 'feed|' . self::OPEN], array_map($value, ['rowid', 'aliasname_loaded', 'category', 'entry-0']));
-		$this->assertSame('Second', self::select($page, 'into')['chosen']);
+		$this->assertSame(['1', 'Second', 'feed|' . self::OPEN], array_map($value, ['rowid', 'aliasname_loaded', 'entry-0']));
+		$chosen = $page->querySelector('#pfb_add_to [aria-current]');
+		parse_str((string) parse_url($chosen->getAttribute('href'), PHP_URL_QUERY), $query);
+		$this->assertSame(['Second', $evil], [$chosen->textContent, $query['category']]);
+		$this->assertStringNotContainsString($evil, $page->saveHtml());
 		$this->assertSame('2', self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'into' => ''])->querySelector('[name=rowid]')->getAttribute('value'));
 		$this->assertCount(0, self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'])->querySelectorAll('#pfb_add_to'), 'nothing to choose in a group that is opened by itself');
 	}

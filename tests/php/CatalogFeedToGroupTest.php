@@ -21,6 +21,7 @@ final class CatalogFeedToGroupTest extends TestCase
 	private const BOTH = '11111111-1111-4111-8111-111111111111';
 	private const CUT = '22222222-2222-4222-8222-222222222222';
 	private const DEAD = '33333333-3333-4333-8333-333333333333';
+	private const SAME = '55555555-5555-4555-8555-555555555555';
 	private const DOMAINS = '44444444-4444-4444-8444-444444444444';
 
 	private array $prior;
@@ -37,7 +38,8 @@ final class CatalogFeedToGroupTest extends TestCase
 		file_put_contents($this->bundle, pfb_test_feeds_bundle([
 			'credentials' => ['paid' => ['label' => $text('d'), 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => $text('d'), 'secret' => TRUE]]]],
 			'ipv4' => ['PRI9' => ['description' => $text('d'), 'action' => 'block', 'cron' => '04hours', 'feeds' => [
-				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid', 'update_frequency' => 'P1D']]]),
+				$feed(self::BOTH, 'Both', ['categories' => $ids, 'update_frequency' => 'PT12H', 'alternate' => [['id' => self::CUT, 'header' => 'Cut', 'url' => 'https://cut.example/', 'credential' => 'paid', 'update_frequency' => 'P1D'],
+					['id' => self::SAME, 'header' => 'Same', 'url' => 'https://same.example/']]]),
 				$feed(self::DEAD, 'Dead', ['categories' => $ids, 'status' => 'discontinued'])]]],
 			'ipv6' => [], 'dnsbl' => ['D' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'Weekly', 'feeds' => [$feed(self::DOMAINS, 'Domains', ['categories' => ['cat.dnsbl.ads']])]]]],
 			['en' => ['d' => 'D', 'cat.dnsbl.ads.l' => 'Ads', 'cat.dnsbl.ads.d' => 'They sell.'] + array_merge(...array_map(static fn(string $id): array => ["{$id}.l" => "Label of {$id}", "{$id}.d" => "About {$id}"], $ids))],
@@ -104,25 +106,22 @@ final class CatalogFeedToGroupTest extends TestCase
 			$this->assertNull(pfb_group_prefill('ipv4', 'add', $what, []), $what);
 		}
 		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'PRI9', []), 'the groups of the catalog are not offered');
-		$this->assertSame(['Both', 'Cut'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it, stored or not');
+		$this->assertSame(['Both', 'Cut', 'Same'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it, stored or not');
 	}
 
 	public function testTheChoiceOfTheGroup(): void
 	{
-		$choice = static fn(int $rowid): Dom\Element => Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_group_add_to_html('ipv4', self::BOTH, 'cat.ip.file-sharing', [['aliasname' => 'Mine'], ['aliasname' => 'A<b>']], $rowid), LIBXML_NOERROR)->querySelector('form');
-		$form = $choice(1);
-		$this->assertSame('get', $form->getAttribute('method'));
-		$fields = [];
-		foreach ($form->querySelectorAll('input') as $field) {
-			$fields[$field->getAttribute('name')] = $field->getAttribute('value');
+		$choice = static fn(int $rowid): Dom\Element => Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_group_add_to_html('ipv4', self::BOTH, 'cat.ip.file-sharing', [['aliasname' => 'Mine'], ['aliasname' => 'A<b>']], $rowid), LIBXML_NOERROR)->querySelector('#pfb_add_to');
+		$menu = $choice(1);
+		$links = [];
+		foreach ($menu->querySelectorAll('li a') as $link) {
+			parse_str((string) parse_url($link->getAttribute('href'), PHP_URL_QUERY), $query);
+			$this->assertSame(['type' => 'ipv4', 'act' => 'add', 'atype' => self::BOTH, 'category' => 'cat.ip.file-sharing'], array_diff_key($query, ['into' => '']));
+			$links[$query['into']] = [$link->textContent, $link->getAttribute('aria-current')];
 		}
-		$this->assertSame(['type' => 'ipv4', 'act' => 'add', 'atype' => self::BOTH, 'category' => 'cat.ip.file-sharing'], $fields);
-		$options = [];
-		foreach ($form->querySelectorAll('select[name=into] option') as $option) {
-			$options[$option->getAttribute('value')] = [$option->textContent, $option->hasAttribute('selected')];
-		}
-		$this->assertSame(['' => ['A new group: File_sharing', FALSE], 'Mine' => ['Mine', FALSE], 'A<b>' => ['A<b>', TRUE]], $options);
-		$this->assertSame('', $choice(2)->querySelector('option[selected]')->getAttribute('value'));
+		$this->assertSame(['' => ['A new group: File_sharing', NULL], 'Mine' => ['Mine', NULL], 'A<b>' => ['A<b>', 'true']], $links);
+		$this->assertStringContainsString('A<b>', $menu->querySelector('button')->textContent, 'the group that is open');
+		$this->assertStringContainsString('A new group: File_sharing', $choice(2)->querySelector('button')->textContent);
 	}
 
 	public function testALinkOfTheFeedsPageNamesItsCategory(): void
@@ -149,7 +148,7 @@ final class CatalogFeedToGroupTest extends TestCase
 
 	public function testEachFeedOfTheCatalogHasAFrequency(): void
 	{
-		$this->assertSame([self::BOTH => '12hours', self::CUT => 'EveryDay', self::DEAD => '04hours'], pfb_catalog_frequencies('ipv4'), 'an alternate can state its own');
+		$this->assertSame([self::BOTH => '12hours', self::CUT => 'EveryDay', self::SAME => '12hours', self::DEAD => '04hours'], pfb_catalog_frequencies('ipv4'), 'an alternate can state its own');
 		$this->assertSame([self::DOMAINS => 'Weekly'], pfb_catalog_frequencies('dnsbl'));
 
 		[, $feeds, $errors] = pfb_group_entries(pfb_group_prefill('ipv4', 'add', self::BOTH, [])[2], 'ipv4', [], [], ['pre' => [], 'post' => []]);

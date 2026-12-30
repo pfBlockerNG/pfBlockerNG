@@ -80,12 +80,10 @@ def _stored(vm: helpers.SmokeVM, path: str) -> Any:
 
 
 def _form(webui: WebUI, page: str, params: dict[str, str]) -> dict[str, str | list[str]]:
-    """What a browser sends for the form that ``page`` renders: no template, and no form that asks for a page."""
+    """What a browser sends for the form that ``page`` renders: its templates are no part of it."""
     get = webui.get(page, params=params)
     assert not looks_like_login_page(get.text), f"{page} GET returned the login form (session lost)"
-    return scrape_form_fields(
-        re.sub(r'<template\b.*?</template>|<form method="get".*?</form>', "", get.text, flags=re.DOTALL)
-    )
+    return scrape_form_fields(re.sub(r"<template\b.*?</template>", "", get.text, flags=re.DOTALL))
 
 
 def _post(webui: WebUI, page: str, data: dict[str, str | list[str]], *, expect_rejection: bool | str = False) -> None:

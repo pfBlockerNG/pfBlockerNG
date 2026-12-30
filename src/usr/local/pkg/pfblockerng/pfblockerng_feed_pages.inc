@@ -664,17 +664,18 @@ function pfb_group_add_to_html(string $gtype, string $id, string $category, arra
 	$names = pfb_group_names($groups);
 	$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$id];
 	$new = pfb_group_prefill($gtype, 'add', $id, $groups, $category, '')[1]['aliasname'];
-	$options = '<option value=""' . (isset($groups[$rowid]) ? '' : ' selected') . '>' . pfb_text_html('group.add_to.new', ['name' => $new]) . '</option>';
-	foreach (array_filter($names, static fn(string $name): bool => $name !== '') as $n => $name) {
-		$options .= '<option value="' . htmlspecialchars($name) . '"' . ($n === $rowid ? ' selected' : '') . '>' . htmlspecialchars($name) . '</option>';
+	$choices = ['' => pfb_text('group.add_to.new', ['name' => $new])];
+	foreach (array_filter($names, static fn(string $name): bool => $name !== '') as $name) {
+		$choices[$name] = $name;
 	}
-	$hidden = '';
-	foreach (['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category] as $name => $value) {
-		$hidden .= "<input type=\"hidden\" name=\"{$name}\" value=\"" . htmlspecialchars($value) . '" />';
+	$open = isset($groups[$rowid]) ? $names[$rowid] : '';
+	$html = '';
+	foreach ($choices as $into => $text) {	// links, so what the menu shows is always the group that is open
+		$url = '/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category, 'into' => $into]);
+		$html .= '<li' . ((string) $into === $open ? ' class="active"' : '') . '><a href="' . htmlspecialchars($url) . '"' . ((string) $into === $open ? ' aria-current="true"' : '') . '>' . htmlspecialchars($text) . '</a></li>';
 	}
-	return "<form method=\"get\" action=\"/pfblockerng/pfblockerng_category_edit.php\" id=\"pfb_add_to\" class=\"form-inline\">{$hidden}<label for=\"into\">" . pfb_text_html('group.add_to.label', ['name' => $feed['header']])
-		. "</label> <select class=\"form-control\" name=\"into\" id=\"into\" autocomplete=\"off\">{$options}</select> <noscript><button type=\"submit\" class=\"btn btn-sm btn-info\"><i class=\"fa-solid fa-check icon-embed-btn\" aria-hidden=\"true\"></i>"
-		. pfb_text_html('group.add_to.choose') . '</button></noscript></form>';
+	return '<div id="pfb_add_to">' . pfb_text_html('group.add_to.label', ['name' => $feed['header']]) . ' <span class="btn-group"><button type="button" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
+		. htmlspecialchars($choices[$open]) . " <span class=\"caret\"></span></button><ul class=\"dropdown-menu\">{$html}</ul></span></div>";
 }
 
 /** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */

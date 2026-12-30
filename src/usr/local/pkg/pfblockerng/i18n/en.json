@@ -1631,7 +1631,6 @@
 	"group.add.help.ip": "Type part of a name or address to find a feed, a predefined feed, a country or an AS number, and choose it to add it. AS numbers need the token of the **ASN Data Source** on **IP**.",
 	"group.add.label": "Add an Entry",
 	"group.add.placeholder": "Search",
-	"group.add_to.choose": "Choose",
 	"group.add_to.label": "Add {name} to:",
 	"group.add_to.new": "A new group: {name}",
 	"group.advanced.address.help.type": "Must be an address-type (Host, Network, URL or URL Table) alias.",

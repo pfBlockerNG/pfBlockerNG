@@ -437,7 +437,6 @@ events.push(function() {
 		if (event.key === 'Enter') { event.preventDefault(); }	// chooses an entry, and does not save the group
 	});
 	$(table).on('click', '.pfb-entry-remove', function() { $(this).closest('tr').remove(); });
-	$('#into').on('change', function() { this.form.submit(); });	// or a save would go to the group that is still open
 	$('#enableall').click(function() {
 		$(table).find('[name^=state-]').val('Enabled');
 		pfb_chg_state_bkgd();
@@ -447,6 +446,7 @@ events.push(function() {
 //]]>
 </script>
 <style>
+#pfb_add_to .dropdown-menu { max-height: 60vh; overflow-y: auto; }
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
 </style>
 <?=pfb_category_edit_js_asset_render()?>
