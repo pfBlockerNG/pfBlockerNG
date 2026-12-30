@@ -406,8 +406,9 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 // localRecords are the names pfB-DNS answers itself (#4298 section 2), in the order that decides a PTR: host overrides (and their
 // aliases), static DHCP mappings, the router's own name (on the addresses plain DNS listens on), the DHCP leases.
 func (f *dnsFacts) localRecords(plain []string, leases []platform.Lease) []local.Record {
+	trim := func(name string) string { return strings.TrimSuffix(strings.TrimSpace(name), ".") } // the table drops a name with a space
 	join := func(host, domain string) string {
-		host, domain = strings.TrimSuffix(host, "."), strings.TrimSuffix(domain, ".")
+		host, domain = trim(host), trim(domain)
 		switch {
 		case host == "":
 			return domain
@@ -444,17 +445,17 @@ func (f *dnsFacts) localRecords(plain []string, leases []platform.Lease) []local
 	// A DHCP client names a host under the system's domain only, and never one the records above hold
 	held := map[string]bool{}
 	for _, r := range out {
-		held[strings.ToLower(strings.TrimSuffix(r.Name, "."))] = true
+		held[local.ASCIILower(r.Name)] = true
 	}
-	domain := "." + strings.ToLower(strings.TrimSuffix(f.System.Domain, "."))
+	domain := "." + local.ASCIILower(trim(f.System.Domain))
 	for _, l := range leases {
-		name := strings.TrimSuffix(l.Hostname, ".")
+		name := trim(l.Hostname)
 		if !strings.Contains(name, ".") {
 			name = join(name, f.System.Domain)
-		} else if domain == "." || !strings.HasSuffix(strings.ToLower(name), domain) {
+		} else if domain == "." || !strings.HasSuffix(local.ASCIILower(name), domain) {
 			continue
 		}
-		if a, err := netip.ParseAddr(l.Address); err == nil && !held[strings.ToLower(name)] {
+		if a, err := netip.ParseAddr(l.Address); err == nil && !held[local.ASCIILower(name)] {
 			out = append(out, local.Record{Name: name, Addrs: []netip.Addr{a}})
 		}
 	}

@@ -100,7 +100,7 @@ func reverse(a netip.Addr) string {
 }
 
 // Answer is the reply to wire when it asks a local name or the PTR of a local address: its A, AAAA or PTR records, or NOERROR with
-// an SOA record alone for another type of a local name (without one for the type SOA). nil when wire is not a query about one.
+// an SOA record alone for another type of a local name (without one for the types SOA and DS). nil when wire is not a query about one.
 func (t *Table) Answer(wire []byte) []byte {
 	if t == nil || len(t.names) == 0 {
 		return nil
@@ -147,10 +147,13 @@ func (t *Table) Answer(wire []byte) []byte {
 	return pack(reply)
 }
 
+const typeDS = 43
+
 // pack is m on the wire, with an SOA record when it has no answer. The reply to a question for the SOA record itself has none: a client that
-// looks for the zone of a name, to update it there (RFC 2136), would take the name for the zone.
+// looks for the zone of a name, to update it there (RFC 2136), would take the name for the zone. Nor has the reply about DS, a record of
+// the zone above: a resolver may take the reply for one of the wrong zone.
 func pack(m dnsmessage.Message) []byte {
-	if len(m.Answers) == 0 && m.Questions[0].Type != dnsmessage.TypeSOA {
+	if qt := m.Questions[0].Type; len(m.Answers) == 0 && qt != dnsmessage.TypeSOA && qt != typeDS {
 		m.Authorities = []dnsmessage.Resource{SOA(m.Questions[0].Name, TTL)}
 	}
 	wire, err := m.Pack()

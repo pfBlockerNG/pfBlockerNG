@@ -184,3 +184,13 @@ func TestANameWithASpaceIsNotTheNameWithoutIt(t *testing.T) {
 		t.Errorf("fw.lan.: %v, want the router's address alone", got)
 	}
 }
+
+// Scenario (#6542, RFC 4035 section 3.1.4.1): the DS record of a name belongs to the zone above it. A resolver that gets an SOA record of
+// the name itself for that question may take the reply for one of the wrong zone.
+func TestNoDataForADSRecordHasNoSOARecord(t *testing.T) {
+	const typeDS = dnsmessage.Type(43)
+	tb := New([]Record{{Name: "pc.corp.example", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.5")}}})
+	if m, _ := ask(t, tb, "pc.corp.example.", typeDS); m == nil || m.RCode != dnsmessage.RCodeSuccess || len(m.Answers)+len(m.Authorities) != 0 {
+		t.Errorf("DS: %+v, want NOERROR without a record", m)
+	}
+}
