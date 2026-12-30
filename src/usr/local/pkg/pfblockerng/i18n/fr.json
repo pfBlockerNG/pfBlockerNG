@@ -3152,7 +3152,7 @@
 	"sync.targets.help.password": "Les mots de passe stockés ne sont pas affichés. Laissez un mot de passe vide pour garder celui qui est stocké pour les mêmes protocole, IP ou nom d'hôte, port et nom d'utilisateur.",
 	"sync.targets.help.user": "Il est recommandé d'utiliser sur la cible un utilisateur dédié du groupe `admins` (plutôt que le compte admin principal), afin de ne pas exposer le compte principal pour la synchronisation.",
 	"sync.targets.notes": "Notes",
-	"sync.timeout.help": "Délai d'attente de chaque requête de réplication. Par défaut : **150 secondes**. Pour utiliser cette valeur, laissez le champ vide ou saisissez `0`.",
+	"sync.timeout.help": "Délai d'attente, en secondes, de chaque tentative pour joindre une cible (**600** au maximum). Par défaut : **150**. Pour utiliser cette valeur, laissez le champ vide ou saisissez `0`. pfSense fait jusqu'à quatre tentatives. Une cible qui ne répond pas peut donc retarder un envoi d'environ quatre fois ce délai.",
 	"sync.timeout.label": "Délai d'attente XMLRPC",
 	"sync.timeout.placeholder": "Délai d'attente en secondes",
 	"sync.when": "**Synchroniser vers le serveur de secours configuré du système** envoie à chaque modification de la configuration. **Synchroniser vers le ou les hôtes définis ci-dessous** envoie après chaque mise à jour.",
