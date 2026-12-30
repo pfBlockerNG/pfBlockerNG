@@ -510,7 +510,10 @@ func TestFindNoaaaaWildcardParent(t *testing.T) {
 		{"grandparent matched", map[string]bool{"example.com": true}, "a.b.example.com", "example.com", true},
 		{"no match", map[string]bool{"other.com": true}, "sub.example.com", "", false},
 		{"wildcard False value not matched", map[string]bool{"example.com": false}, "sub.example.com", "", false},
-		{"single-label parent not checked", map[string]bool{"com": true}, "sub.com", "", false},
+		{"single-label parent matched", map[string]bool{"lan": true}, "nas.lan", "lan", true},
+		{"single-label parent matched at any depth", map[string]bool{"lan": true}, "a.nas.lan", "lan", true},
+		{"single-label exact name not matched by wildcard fn", map[string]bool{"lan": true}, "lan", "", false},
+		{"single-label wildcard False value not matched", map[string]bool{"lan": false}, "nas.lan", "", false},
 	} {
 		parent, ok := findNoaaaaWildcardParent(c.query, c.db)
 		if parent != c.parent || ok != c.ok {
@@ -565,8 +568,8 @@ func TestEvaluateNoaaaa(t *testing.T) {
 		{"unrelated.net", false, "", false},
 		{"", true, "", false},
 		{"com", false, "", false},
-		{"..", false, "", false},
-		{"a.", false, "", false},
+		{"..", true, "", true},
+		{"a.", true, "", true},
 		{".a", false, "", false},
 		{"a..example.com", true, "example.com", true},
 		{".example.com", true, "example.com", true},
