@@ -232,7 +232,7 @@ if (!$alert_summary) {
 		$pfb_source_choices[$choice] = array_replace(array_fill_keys($clists[$type]['options'], ''), pfb_custom_source_notes($gtype, $clists[$type]));
 	}
 	$clists['dnsblwhitelist'] = array('data' => pfb_whitelisted());
-	foreach (pfb_policy_names() as $policy => $name) {
+	foreach (pfb_policy_group_takers() as $policy => $name) {
 		$clists['dnsblpolicies'][$policy] = pfb_whitelisted((string) $policy);
 		$pfb_source_choices['policies'][$policy] = array('name' => $name, 'choices' => (object) pfb_policy_permit_choices((string) $policy));
 	}
@@ -840,9 +840,10 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
-		// Issue #6111: the Group Policy whose clients get the domain, '' for Baseline
-		$policy = is_string($_POST['dnsbl_policy'] ?? NULL) ? $_POST['dnsbl_policy'] : '';
-		$policy_name = $policy === '' ? '' : pfb_policy_names()[$policy] ?? NULL;
+		// Issue #6111: the Group Policy whose clients get the domain, '' for Baseline; `everyone` is Baseline for a row that a policy blocked
+		$row_policy = $_POST['dnsbl_policy'] ?? '';
+		$policy = $row_policy === 'everyone' ? '' : $row_policy;
+		$policy_name = $policy === '' ? '' : (is_string($policy) ? pfb_policy_group_takers()[$policy] ?? NULL : NULL);
 		if ($policy_name === NULL) {
 			$savemsg = pfb_text('reports.whitelist.no_policy', ['domain' => $domain]);
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -998,10 +999,10 @@ if (isset($_POST) && !empty($_POST)) {
 			// Save changes. Exact apex already listed must not skip a
 			// leading-dot wildcard write — TLD/zone children stay blocked
 			// until ".{$domain}" exists.
+			$option	= is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '';
 			$allowed	= '';
 			$wl_untaken	= array();	// CNAME targets that the Custom Source does not take
 			if ($whitelist !== '') {
-				$option = is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '';
 				$allowed = $policy === '' ? pfb_own_list_add('dnsbl', 'Permit', $option, $whitelist, $wl_untaken) : pfb_policy_permit_add($policy, $option, $whitelist, $wl_untaken);
 				if ($allowed === '') {
 					$savemsg = $wl_untaken ? pfb_text('reports.error.not_added', ['entry' => $domain, 'reason' => reset($wl_untaken)])
@@ -1036,7 +1037,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$said[] = pfb_text('reports.message.flush');
 				$said[] = pfb_text('reports.whitelist.source', ['source' => $allowed]);
 				if ($policy !== '') {
-					$said[] = pfb_text('reports.whitelist.for_policy', ['policy' => $policy_name]);
+					$said[] = trim(pfb_text('reports.whitelist.for_policy', ['policy' => $policy_name]) . ' ' . (pfb_policy_permit_choices($policy)[$option] ?? ''));
 				}
 				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom Source [ {$allowed} ]";
 			}
@@ -1046,10 +1047,10 @@ if (isset($_POST) && !empty($_POST)) {
 			// wildcarded, the entries with all subdomains) from every Custom Source that Baseline
 			// blocks with -- the stores then agree at rest, not merely via query-time band
 			// precedence (what the user allows outranks a block). A group that Baseline leaves out keeps its own, and
-			// allowing it for a policy takes it out of none: Baseline or another policy can use the list too.
+			// on a row that a Group Policy blocked nothing leaves a list (issue #6111): another policy can use it too.
 			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", '.' . strtolower($posted_domain)) : array($domain, "www.{$domain}");
 			$cl_changed = array();
-			foreach ($policy === '' ? array_keys(pfb_whitelist_groups()) : array() as $row) {
+			foreach ($row_policy === '' ? array_keys(pfb_whitelist_groups()) : array() as $row) {
 				$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $row, $variants));
 			}
 			if (!empty($cl_changed)) {
@@ -2020,9 +2021,9 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 	// A Group Policy blocked it (issue #1617): TLD Exclusion here is Baseline's, which its block does not read, and what
 	// Baseline allows lifts only what a feed or a setting of the policy blocks (issue #6096), not what the user blocks in it
 	$policy		= $fields[14] ?? '';
-	$policy_name	= $policy === '' ? '' : pfb_policy_names()[$policy] ?? NULL;
+	$policy_name	= $policy === '' ? '' : pfb_policy_group_takers()[$policy] ?? NULL;
 	if ($policy_name === NULL) {
-		return array('', '', FALSE);	// deleted since
+		return array('', '', FALSE);	// deleted since, or Bypass All
 	}
 	$own_block	= $policy !== '' && pfb_feed_blocks_below((string) strstr("{$fields[8]}#", '#', TRUE));	// a Custom Source; one of regexes has the pattern after a #
 	$isExclusion	= $isExclusion && $policy === '';
@@ -2076,10 +2077,12 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 		}
 	}
 	if ($entry !== '') {
-		$isWhitelist_found = TRUE;
+		static $audience = array();	// by policy and entry, as a page has many rows of one name
+		$also = $by === '' ? '' : $audience["{$by} {$entry}"] ??= pfb_policy_entry_audience($by, $entry);
+		$isWhitelist_found = $by === '';	// the lock icon that this changes is for every client
 		$h_line = pfb_hsc(rtrim($allowed[$entry], "\x00..\x1F"));
 		$s_txt = $note . ($by === '' ? pfb_text_html('reports.whitelist.permitted') : pfb_text_html('reports.whitelist.permitted_policy', ['policy' => $policy_name])) . "\n\n"
-			. pfb_text_html('reports.fact.whitelisted') . "&emsp;[ {$h_line} ]" . ($by === '' ? '' : ' ' . pfb_hsc(pfb_policy_entry_audience($by, $entry))) . "\n\n"
+			. pfb_text_html('reports.fact.whitelisted') . "&emsp;[ {$h_line} ]" . pfb_hsc($also === '' ? '' : " {$also}") . "\n\n"
 			. ($by === '' ? pfb_text_html('reports.whitelist.remove') : pfb_text_html('reports.whitelist.remove_policy', ['policy' => $policy_name]));
 		$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
 			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token($entry[0] === '.' ? $entry : pfb_alerts_whitelist_name($entry))
@@ -5039,35 +5042,39 @@ function select_whitelist(mode, permit_list, notes) {
 	$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 }
 
-// Asks for whom a domain that the Group Policy blocked is allowed, then calls next: the policy alone, or everyone, which is Baseline.
-function select_policy(name, domain, next) {
+// text can carry a logged name: .text(), never markup.
+function open_dialog(title, text, buttons) {
 
-	var choose = function(policy) {
-		return function() {
-			if (!policy) {
-				$('#dnsbl_policy').val('');
-			}
-			$(this).dialog('close');
-			next();
-		};
-	};
 	$('<div></div>').appendTo('body')
-	.append($('<div></div>').append($('<h6></h6>').text(texts.whitelist.for_whom.split('{domain}').join(domain))))
+	.append($('<div></div>').append($('<h6></h6>').text(text)))
 	.dialog({
 		modal: true,
 		autoOpen: true,
 		resizable: false,
 		closeOnEscape: true,
 		width: 'auto',
-		title: texts.whitelist.title,
+		title: title,
 		position: { my: 'top', at: 'top' },
-		buttons: [
-			{text: texts.whitelist.policy.split('{policy}').join(name), click: choose(true)},
-			{text: texts.whitelist.everyone, click: choose(false)},
-			{text: texts.cancel, click: function() { $(this).dialog('close'); }}
-		]
+		buttons: buttons
 	}).css({'background-color': '#ffd700', 'color': '#000000'});
 	$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
+}
+
+// Asks for whom a domain that the Group Policy blocked is allowed, then calls next: the policy alone, or everyone, which is Baseline.
+function select_policy(policy, name, domain, next) {
+
+	var choose = function(choice) {
+		return function() {
+			$('#dnsbl_policy').val(choice);
+			$(this).dialog('close');
+			next();
+		};
+	};
+	open_dialog(texts.whitelist.title, texts.whitelist.for_whom.split('{domain}').join(domain), [
+		{text: texts.whitelist.policy.split('{policy}').join(name), click: choose(policy)},
+		{text: texts.whitelist.everyone, click: choose('everyone')},
+		{text: texts.cancel, click: function() { $(this).dialog('close'); }}
+	]);
 }
 
 // Operands of an action icon id `ACTION|operand|...`: split on '|', then each field's %25 and %7C decoded
@@ -5168,7 +5175,7 @@ events.push(function() {
 				if (DNSBLWT_Type == 'dnsbl_add') {
 					select_source('dns_reply', '#dnsbl_customlist', source_choices.Deny);
 				} else {
-					select_source('dnsbl', '#dnsbl_permitlist', $('#dnsbl_policy').val() ? source_choices.policies[policy].choices : source_choices.Permit);
+					select_source('dnsbl', '#dnsbl_permitlist', policy && $('#dnsbl_policy').val() == policy ? source_choices.policies[policy].choices : source_choices.Permit);
 				}
 			};
 			var buttons = [];
@@ -5195,24 +5202,11 @@ events.push(function() {
 			}
 			buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
-			// msg carries the logged name: .text(), never markup.
 			var ask = function() {
-				$('<div></div>').appendTo('body')
-				.append($('<div></div>').append($('<h6></h6>').text(msg.split('{domain}').join(arr[2]))))
-				.dialog({
-					modal: true,
-					autoOpen: true,
-					resizable: false,
-					closeOnEscape: true,
-					width: 'auto',
-					title: say.title,
-					position: { my: 'top', at: 'top' },
-					buttons: buttons
-				}).css({'background-color': '#ffd700', 'color': '#000000'});
-				$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
+				open_dialog(say.title, msg.split('{domain}').join(arr[2]), buttons);
 			};
 			if (policy && arr[6]) {
-				select_policy(source_choices.policies[policy].name, arr[2], ask);
+				select_policy(policy, source_choices.policies[policy].name, arr[2], ask);
 			} else {
 				ask();
 			}

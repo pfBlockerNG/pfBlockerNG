@@ -2845,7 +2845,7 @@
 	"reports.whitelist.for_policy": "For the clients of the Group Policy {policy}.",
 	"reports.whitelist.listed": "Already whitelisted: [ {names} ].",
 	"reports.whitelist.next_update": "The next Update removes the blocked Domain and associated CNAMES from DNSBL.",
-	"reports.whitelist.no_policy": "Domain [ {domain} ] was not added: its Group Policy no longer exists.",
+	"reports.whitelist.no_policy": "Domain [ {domain} ] was not added: its Group Policy no longer exists or has Bypass All.",
 	"reports.whitelist.no_source": "Domain [ {domain} ] was not added: select one of the Custom Sources that allow domains.",
 	"reports.whitelist.not_deleted": "[ {entry} ] was not deleted from the DNSBL Whitelist customlist.",
 	"reports.whitelist.not_found": "Domain: [ {entry} ] was not found in a Custom Source that allows it!",

@@ -14,6 +14,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * Baseline selects DNSBL groups as a policy does, and exists only with Group Policies.
 * A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > DNSBL names its mode.
 * On the Alerts page, "+" allows a domain for the Group Policy that blocked it, and the trash takes that back.
+* In a real browser (marker ``ui_browser``), that "+" asks for whom, then which Custom Source of the policy gets it.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
 
@@ -28,11 +29,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
+from .conftest import mask_page_identity
 from .render_oracle import input_errors_block
-from .test_alerts import _post_action, _source_entries
+from .test_alerts import _post_action, _seed_source_group, _source_entries
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from playwright.sync_api import Page
+
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
@@ -494,3 +500,57 @@ def test_the_alerts_page_allows_a_domain_for_the_policy_that_blocked_it(
     _post_action(webui, {"entry_delete": "delete_domainwildcard", "domain": f".{domain}", "dnsbl_policy": policy})
     assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == set()
     assert icons() == [f"add|{domain}|Feed6111||{policy}|everyone"]
+
+
+@pytest.mark.ui_browser
+@pytest.mark.parametrize("answer", ["Group Policy Evening", "Everyone"])
+def test_the_plus_asks_for_whom_the_domain_is_allowed(
+    browser_page: Page,
+    webui: WebUI,
+    policies_vm: helpers.SmokeVM,
+    blocked_by_a_policy: tuple[str, str],
+    screenshot_dir: Path,
+    answer: str,
+) -> None:
+    """Issue #6111. The first dialog of "+" on a row that a Group Policy blocked asks for whom. The policy's answer
+    offers its list, with who else uses that, and a new one of its own, which gets the domain; "Everyone" offers
+    Baseline's alone."""
+    sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
+    expect = sync_api.expect
+    vm, page = policies_vm, browser_page
+    domain, policy = blocked_by_a_policy
+    alone = answer != "Everyone"
+    _seed_source_group(vm, "dnsbl", "Uiallow", "unbound", ["kept.example"])
+    helpers.config_set(vm, f"{DNSBL_GROUPS}/1/item/0/action", "Permit")
+    fields = {"name": "Evening", "userGroups[]": [stored(vm)["userGroups"][0]["id"]]}
+    _post(webui, f"{POLICY}&id={policy}", fields | {"dnsblGroups[]": ["Smoke1621", "Uiallow"]})
+    page.goto(webui.url(ALERTS), wait_until="domcontentloaded", timeout=30_000)
+    page.wait_for_load_state("networkidle", timeout=30_000)
+    page.on("dialog", lambda dialog: dialog.accept())
+    buttons = page.locator(".ui-dialog:visible .ui-dialog-buttonpane button")
+
+    page.locator(f'[id="DNSBLWT|add|{domain}|Feed6111||{policy}|everyone"]').click()
+
+    expect(buttons).to_have_text(["Group Policy Evening", "Everyone", "Cancel"], timeout=10_000)
+    expect(page.locator(".ui-dialog:visible h6")).to_have_text(f"For whom do you want to allow [ {domain} ]?")
+    mask_page_identity(page)
+    page.screenshot(path=str(screenshot_dir / f"alerts_policy_for_whom_{alone}.png"), full_page=True)
+    buttons.filter(has_text=answer).click()
+    buttons.filter(has_text="2. Whitelist").click()
+
+    new_list = buttons.filter(has_text="Allow_Evening")
+    shared = buttons.filter(has_text="DNSBL_Uiallow:Uiallow_typed")
+    expect(shared).to_have_count(1, timeout=10_000)
+    expect(shared.filter(has_text="Baseline")).to_have_count(1 if alone else 0)
+    expect(new_list).to_have_count(1 if alone else 0)
+    mask_page_identity(page)
+    page.screenshot(path=str(screenshot_dir / f"alerts_policy_source_{alone}.png"), full_page=True)
+    if not alone:
+        return
+    new_list.click()
+    with page.expect_navigation(timeout=60_000):
+        buttons.filter(has_text="No").click()
+
+    assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == {domain}
+    assert _source_entries(vm, "dnsbl", "Uiallow_typed") == {"kept.example"}, "Baseline's list must not change"
+    assert stored(vm)["policyOnlyGroups"] == [{"group": "Allow_Evening"}]

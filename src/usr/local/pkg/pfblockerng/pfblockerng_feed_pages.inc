@@ -1254,36 +1254,50 @@ function pfb_whitelist_groups(string $policy = ''): array {
 function pfb_policy_permit_choices(string $policy): array {
 	$lists = pfb_custom_sources('dnsbl', 'Permit', $policy);
 	$notes = pfb_custom_source_notes('dnsbl', $lists);
+	$users = pfb_permit_users($policy);
+	unset($lists['options']);
 	$choices = [];
 	foreach ($lists as $list => $of) {
-		foreach ($list === 'options' ? [] : $of['sources'] as $id => $name) {
-			$choices["{$list}:{$name}"] = trim(($notes["{$list}:{$name}"] ?? '') . ' ' . pfb_permit_audience([$id], $policy));
+		foreach ($of['sources'] as $id => $name) {
+			$choices["{$list}:{$name}"] = trim(($notes["{$list}:{$name}"] ?? '') . ' ' . pfb_permit_audience([$id], $users));
 		}
 	}
 	return $choices === [] || $choices === [array_key_first($choices) => ''] ? []
 		: $choices + ['DNSBL_' . (pfb_policy_own_groups($policy)[0] ?? pfb_policy_group_name($policy)) . ':+' => pfb_text('feed.text.new')];
 }
 
-/** Who else gets what the Custom Sources $ids allow for the Group Policy $policy, as a note: Baseline and the other policies that use one on Permit; '' for nobody. */
-function pfb_permit_audience(array $ids, string $policy): string {
-	$allows = static fn(string $of): bool => array_filter(array_keys(pfb_whitelist_groups($of)),
-		static fn(int $row): bool => array_intersect($ids, array_column(pfb_custom_sources_of('dnsbl', $row, 'Permit'), 'id')) !== []) !== [];
-	$others = array_diff_key(['' => pfb_text('policy.baseline.name')] + pfb_policy_names(), [$policy => '']);
-	$names = array_filter($others, static fn(int|string $of): bool => $allows((string) $of), ARRAY_FILTER_USE_KEY);
-	return $names === [] ? '' : pfb_text('feed.text.also_allows', ['names' => implode(', ', $names)]);
+/** The Custom Sources on Permit of Baseline, or of the Group Policy $policy. @return array<int, array<string, mixed>> by their place among the feeds */
+function pfb_permit_sources(string $policy): array {
+	return array_replace([], ...array_map(static fn(int $row): array => pfb_custom_sources_of('dnsbl', $row, 'Permit'), array_keys(pfb_whitelist_groups($policy))));
 }
 
-/** pfb_permit_audience() of the Custom Sources that have $entry, an entry of pfb_whitelisted($policy). */
-function pfb_policy_entry_audience(string $policy, string $entry): string {
-	$sources = array_merge([], ...array_map(static fn(int $row): array => pfb_custom_sources_of('dnsbl', $row, 'Permit'), array_keys(pfb_whitelist_groups($policy))));
-	return pfb_permit_audience(array_column(array_filter($sources, static fn(array $s): bool => isset(pfb_custom_source_domains($s['text'])[$entry])), 'id'), $policy);
+/** The names of Baseline and the Group Policies but $policy, by ID, '' for Baseline's. @return array<string, string> */
+function pfb_policy_others(string $policy): array {
+	return array_diff_key(['' => pfb_text('policy.baseline.name')] + pfb_policy_names(), [$policy => '']);
+}
+
+/** The IDs of the Custom Sources on Permit of Baseline and of each Group Policy but $policy. @return array<string, list<string>> by its ID, '' for Baseline */
+function pfb_permit_users(string $policy): array {
+	$others = array_keys(pfb_policy_others($policy));
+	return array_combine($others, array_map(static fn(int|string $of): array => array_column(pfb_permit_sources((string) $of), 'id'), $others));
+}
+
+/** Which of $users, a pfb_permit_users(), get what the Custom Sources $ids allow, as a note; '' for nobody. */
+function pfb_permit_audience(array $ids, array $users): string {
+	$names = array_intersect_key(['' => pfb_text('policy.baseline.name')] + pfb_policy_names(), array_filter($users, static fn(array $uses): bool => array_intersect($ids, $uses) !== []));
+	return $names === [] ? '' : pfb_text('feed.text.also_allows', ['names' => implode(', ', $names)]);
 }
 
 /** The DNSBL groups that are on and that only the Group Policy $policy uses. @return list<string> */
 function pfb_policy_own_groups(string $policy): array {
-	$clients = pfb_core_policy_clients_settings();
-	$others = array_filter($clients['policies'], static fn(array $p): bool => $p['id'] !== $policy);
-	return array_values(array_diff(pfb_whitelist_groups($policy), pfb_whitelist_groups(), array_column(array_merge(...array_values(array_column($others, 'dnsblGroups'))), 'group')));
+	return array_values(array_diff(pfb_whitelist_groups($policy), ...array_map(static fn(int|string $of): array => pfb_whitelist_groups((string) $of), array_keys(pfb_policy_others($policy)))));
+}
+
+/** pfb_permit_audience() of the Custom Sources that lose a line when the trash can takes $entry, one of pfb_whitelisted($policy), out of the policy's. */
+function pfb_policy_entry_audience(string $policy, string $entry): string {
+	$forms = array_flip(pfb_whitelist_forms($entry, $entry[0] === '.'));
+	$sources = array_filter(pfb_permit_sources($policy), static fn(array $s): bool => array_intersect_key($forms, pfb_custom_source_domains($s['text'])) !== []);
+	return pfb_permit_audience(array_column($sources, 'id'), pfb_permit_users($policy));
 }
 
 /** A free name for a DNSBL group of the Group Policy $policy alone. */
@@ -1366,6 +1380,12 @@ function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): s
 	return '';
 }
 
+/** Every form of $domain that the trash can takes out of a Custom Source on Permit, as pfb_whitelist_remove() has its arguments. @return list<string> */
+function pfb_whitelist_forms(string $domain, bool $below): array {
+	$name = str_starts_with($domain, '.') ? strtolower(substr($domain, 1)) : pfb_alerts_whitelist_name(strtolower($domain));
+	return [$name, "www.{$name}", ...($below ? [".{$name}", '.' . strtolower(ltrim($domain, '.'))] : [])];
+}
+
 /**
  * Take $domain, which can be the entry `.<domain>`, with its `www.`, and with $below what is below it too, out of every Custom Source that allows it in Baseline, or in the Group Policy $policy, and the CNAME targets that "+" added for it.
  * The caller writes the configuration.
@@ -1373,8 +1393,7 @@ function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): s
  * @return list<string> the sources that had one, as pfb_custom_source_remove() has them
  */
 function pfb_whitelist_remove(string $domain, bool $below, string $policy = ''): array {
-	$name = str_starts_with($domain, '.') ? strtolower(substr($domain, 1)) : pfb_alerts_whitelist_name(strtolower($domain));
-	$entries = [$name, "www.{$name}", ...($below ? [".{$name}", '.' . strtolower(ltrim($domain, '.'))] : [])];
+	$entries = pfb_whitelist_forms($domain, $below);
 	$changed = [];
 	if (array_intersect_key(pfb_whitelisted($policy), array_flip($entries)) === []) {	// the CNAME targets stay with an entry that stays
 		return $changed;
