@@ -358,6 +358,7 @@ final class SyncPageSaveGateTest extends TestCase
 		$scope = $this->runSaveRegion(['varsynconchanges' => $mode, 'varsyncipaddress-0' => $host] + self::REPOINT_POST);
 
 		$this->assertSame(['The Target IP Address is invalid.'], $scope['input_errors']);
+		$this->assertSame($host, $scope['pfb']['sconfig']['row'][0]['varsyncipaddress'], 'the page shows the host as it was typed, so the next Save is refused too');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is written');
 	}
 }
