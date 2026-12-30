@@ -75,7 +75,7 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 		$cases = [];
 		foreach (array_keys(self::PAGES) as $page) {
 			foreach (self::FIELDS as $field) {
-				[$right, $wrong, $type] = str_starts_with($field, 'aliasports') ? ['Ports', 'Nets', 'of the type Port.'] : ['Nets', 'Ports', 'of the type Host, Network, URL or URL Table.'];
+				[$right, $wrong, $type] = str_starts_with($field, 'aliasports') ? ['Ports', 'Nets', 'name of a port alias.'] : ['Nets', 'Ports', 'of the type Host, Network, URL or URL Table.'];
 				$name = basename($page) . ", {$field}: ";
 				$cases += [
 					"{$name}an alias"               => [$page, $field, $right, NULL],

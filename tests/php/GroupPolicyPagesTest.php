@@ -618,6 +618,15 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertCount($calls, $GLOBALS['pfb_test_write_config_calls']);
 	}
 
+	/** #6581: Core builds the groups of a policy with Baseline's Wildcard Blocking, also when another policy is next. */
+	public function testAFeatureThatAPolicyDoesNotDecideNamesWhoDoes(): void
+	{
+		$inherit = array_column(pfb_policy_features(), 'fallthrough');
+		$this->assertCount(count(self::FEATURES), $inherit);
+		$this->assertSame('As in Baseline', pfb_policy_features()['tldWildcard']['fallthrough']);
+		$this->assertSame(['As in Baseline' => 1, 'Next policy decides' => count(self::FEATURES) - 1], array_count_values($inherit));
+	}
+
 	public function testTheSummarySaysWhatAPolicyDecides(): void
 	{
 		$this->group('Kids');

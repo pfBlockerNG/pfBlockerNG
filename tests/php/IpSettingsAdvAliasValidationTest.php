@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The #676 bug was in step 2: it used is_alias(), which reads the in-memory
  * $aliastable cache — never populated on this page — so every existing alias was
- * rejected with "pfSense has no alias with this name.". pfb_alias_type() resolves existence
+ * rejected with "Must use an existing Alias". pfb_alias_type() resolves existence
  * from the configuration and, unlike pfSense's alias_get_type(), refuses reserved
  * system table names. Until #5979, step 1 cleared a name that the rules cannot use
  * before step 2 saw it; now the save is refused. The generated per-continent pages

@@ -119,8 +119,7 @@ confirmed "rejeitar" and "bloquear". For another language, look the verbs up in 
 
 - Never use one word for both block and reject on one page.
 - Where a text names an action of pfSense itself, use the label of pfSense in that language. For Pass, that is "Autoriser" and "Liberar".
-- "Refuser" and "recusar" are right for what is not a firewall rule, for example what HAProxy does with a web request
-  (`crowdsec.appsec_failure_action.deny`).
+- "Refuser" and "recusar" are right for what is not a firewall rule, for example a web request that HAProxy does not let through.
 
 ## One word with two meanings
 

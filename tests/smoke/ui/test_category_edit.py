@@ -559,7 +559,7 @@ def test_ipv4_category_edit_renders_clean_with_a_pending_system_notice(
 
         diag = body_has_php_error(body)
         assert diag is None, f"notice-bearing category-edit page reads as a PHP diagnostic: {diag!r}"
-        assert "Must be a Port-type alias." in body, "category-edit page marker missing with a notice pending"
+        assert "Must be a port alias." in body, "category-edit page marker missing with a notice pending"
     finally:
         # Scope the teardown to OUR notice id -- 'all' would also erase any genuine
         # pre-existing system notice on the shared session VM.

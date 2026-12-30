@@ -324,7 +324,7 @@ if ($gtype !== 'dnsbl') {
 			NULL,
 			$pconfig['autoproto_' . $advmode],
 			$choices['autoproto_' . $advmode]
-		))->setHelp(pfb_text_html('group.advanced.protocol.help.default') . '<br />' . $texts['protocol_help'] . '<br />'
+		))->setHelp(pfb_text_html('rules.advanced.protocol.help.default') . '<br />' . $texts['protocol_help'] . '<br />'
 				. '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . $texts['protocol_warning']);
 		$section->add($group);
 

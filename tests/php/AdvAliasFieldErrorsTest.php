@@ -178,7 +178,7 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		// Then it is rejected as the wrong type (NOT "pfSense has no alias with this name.")
 		$this->assertCount(1, $errors);
-		$this->assertStringContainsString('enter the name of an alias of the type Port.', $errors[0]);
+		$this->assertStringContainsString('enter the name of a port alias.', $errors[0]);
 		$this->assertStringNotContainsString('has no alias', $errors[0]);
 	}
 
@@ -259,7 +259,7 @@ final class AdvAliasFieldErrorsTest extends TestCase
 
 		$this->assertCount(1, $errors);
 		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[0]);
-		$this->assertStringNotContainsString('of the type Port', $errors[0]);
+		$this->assertStringNotContainsString('name of a port alias.', $errors[0]);
 	}
 
 	public function testReservedNetworkTableNameInPortOutFieldIsRejectedAsMissing(): void
@@ -320,7 +320,7 @@ final class AdvAliasFieldErrorsTest extends TestCase
 		// Then exactly the two invalid fields report, each with its own direction label
 		$this->assertCount(2, $errors);
 		$this->assertStringContainsString('Outbound Firewall Rule Settings, Custom Port:', $errors[0]);
-		$this->assertStringContainsString('enter the name of an alias of the type Port.', $errors[0]);
+		$this->assertStringContainsString('enter the name of a port alias.', $errors[0]);
 		$this->assertStringContainsString('Outbound Firewall Rule Settings, Custom Source Address:', $errors[1]);
 		$this->assertStringContainsString('pfSense has no alias with this name.', $errors[1]);
 	}

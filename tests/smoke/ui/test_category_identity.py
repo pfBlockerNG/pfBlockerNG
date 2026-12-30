@@ -254,9 +254,10 @@ def test_group_reorder_refuses_a_row_the_list_never_writes_that_way(
         names = _three_groups(vm)
         named = {f"aliasname-{i}": name for i, name in enumerate(names)}
         errors = _update(webui, named, f"ids[]=r2&ids[]={token}&ids[]=r0")
-        assert any("The new order was not saved, because " in error for error in errors), (
-            f"the reorder must refuse the row {token!r}: {errors}"
-        )
+        assert any(
+            f"The new order was not saved, because {token} does not name a row of the table" in error
+            for error in errors
+        ), f"the reorder must refuse the row {token!r}: {errors}"
         stored = [helpers.config_get(vm, f"{IPV4_LISTS}/{i}/aliasname") for i in range(3)]
         assert stored == names, f"a refused reorder must change no order: {stored}"
 

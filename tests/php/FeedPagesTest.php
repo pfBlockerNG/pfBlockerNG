@@ -822,7 +822,7 @@ final class FeedPagesTest extends TestCase
 	#[TestWith(['', NULL])]
 	#[TestWith(['my_pfB_Ports', NULL])]
 	#[TestWith(['0', 'has no alias with this name'])]
-	#[TestWith(['Nets', 'of the type Port'])]
+	#[TestWith(['Nets', 'name of a port alias.'])]
 	#[TestWith(['pfB_Ports', 'must not start with pfB_'])]
 	public function testAnAliasOfARule(string $alias, ?string $says): void
 	{
@@ -1340,7 +1340,7 @@ final class FeedPagesTest extends TestCase
 		self::store([], ['D' => []], 'dnsbl');
 		$feed = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
 		$this->assertStringContainsString('Download once downloads the feed once and keeps the list. It is only downloaded again when its download is lost, or when Force download on Update is set to All feeds or All downloadable data.', $feed);
-		$this->assertStringContainsString('Never skips the scheduled checks: the feed is only downloaded again when its download is lost, or with Force download on Update.', $feed);
+		$this->assertStringContainsString('Never skips the scheduled checks: the feed is only downloaded again when its download is lost, or when Force download on Update is set to All feeds or All downloadable data.', $feed);
 		$filter = 'With Private and Reserved Address Filter on, the private and reserved addresses of a domain name are left out';
 		$this->assertStringNotContainsString($filter, $feed);
 		$this->assertStringContainsString($filter, self::text(self::page('feed_edit', ['type' => 'ipv6', 'new' => PFB_FEED_TYPED])));

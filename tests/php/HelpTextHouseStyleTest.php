@@ -48,7 +48,17 @@ final class HelpTextHouseStyleTest extends TestCase
 	public function testTheAppSecChoiceNamesTheStatusHaproxyAnswers(): void
 	{
 		$this->assertStringContainsString('403', pfb_text('crowdsec.appsec_failure_action.deny'), 'the choice says it');
+		$this->assertStringContainsString("'deny' => pfb_text('crowdsec.appsec_failure_action.deny')", (string) file_get_contents(self::WWW . 'pfblockerng_crowdsec.php'), 'the page offers it');
 		$this->assertStringNotContainsString('503', implode("\n", self::helps('pfblockerng_crowdsec.php')));
+	}
+
+	/** #6581: the same field on three pages: which aliases it takes, and that it takes no address. */
+	#[TestWith(['pfblockerng_category_edit.php'])]
+	#[TestWith(['pfblockerng_dnsbl.php'])]
+	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
+	public function testTheCustomAddressHelpSaysWhatItTakes(string $page): void
+	{
+		$this->assertNotSame('', self::helpWith($page, 'type Host, Network, URL or URL Table. An address is not accepted'));
 	}
 
 	public function testTheSpoaHelpListsItsVariables(): void

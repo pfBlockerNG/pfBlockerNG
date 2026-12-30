@@ -98,7 +98,7 @@ def test_a_network_alias_is_refused_as_a_port(webui: WebUI, smoke_vm: helpers.Sm
     try:
         _mk_alias(vm, "smkwrongnet", "network", "192.0.2.0/24")
         payload = _ipv4_payload(rowid, "smkwrong", aliasports_in="smkwrongnet", **rules)
-        _post_form(webui, payload, expect_rejection="enter the name of an alias of the type Port.")
+        _post_form(webui, payload, expect_rejection="enter the name of a port alias.")
         assert _stored(vm, f"{CFG_IPV4}/{rowid}") is None
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)

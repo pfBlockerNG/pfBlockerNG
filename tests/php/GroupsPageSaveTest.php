@@ -448,20 +448,20 @@ final class GroupsPageSaveTest extends TestCase
 	public static function handBuiltIds(): array
 	{
 		return [
-			'a bare number' => ['ids[0]=1&ids[1]=r0'],
-			'a trailing r' => ['ids[0]=r1r&ids[1]=r0'],
-			'a doubled r' => ['ids[0]=rr1&ids[1]=r0'],
-			'an r without digits' => ['ids[0]=r&ids[1]=r0'],
-			'a negative number' => ['ids[0]=r-1&ids[1]=r0'],
-			'a trailing space' => ['ids[0]=r1%20&ids[1]=r0'],
-			'an array' => ['ids[0][]=r1&ids[1]=r0'],
-			'another letter than r' => ['ids[0]=x1&ids[1]=r0'],
-			'an upper-case R' => ['ids[0]=R1&ids[1]=r0'],
+			'a bare number' => ['ids[0]=1&ids[1]=r0', '1 does not name a row of the table'],
+			'a trailing r' => ['ids[0]=r1r&ids[1]=r0', 'r1r does not name a row of the table'],
+			'a doubled r' => ['ids[0]=rr1&ids[1]=r0', 'rr1 does not name a row of the table'],
+			'an r without digits' => ['ids[0]=r&ids[1]=r0', 'r does not name a row of the table'],
+			'a negative number' => ['ids[0]=r-1&ids[1]=r0', 'r-1 does not name a row of the table'],
+			'a trailing space' => ['ids[0]=r1%20&ids[1]=r0', 'r1  does not name a row of the table'],
+			'an array' => ['ids[0][]=r1&ids[1]=r0', 'the name of a row is not text'],
+			'another letter than r' => ['ids[0]=x1&ids[1]=r0', 'x1 does not name a row of the table'],
+			'an upper-case R' => ['ids[0]=R1&ids[1]=r0', 'R1 does not name a row of the table'],
 		];
 	}
 
 	#[DataProvider('handBuiltIds')]
-	public function testAReorderWhoseRowIsNotWrittenAsRNIsRefusedEvenWithValidNamesForTheOtherRows(string $ids): void
+	public function testAReorderWhoseRowIsNotWrittenAsRNIsRefusedEvenWithValidNamesForTheOtherRows(string $ids, string $why): void
 	{
 		// Given a reorder that swaps the two groups, whose second row is a plain r0 named correctly, and whose first row is hand-built
 		$result = $this->worker('plain', ['post' => ['act' => 'update', 'type' => 'dnsbl', 'rowid' => '0', 'ids' => $ids, 'postdata' => 'aliasname-0=Alpha&aliasname-1=Bravo']]);
@@ -469,7 +469,7 @@ final class GroupsPageSaveTest extends TestCase
 
 		// Then the AJAX error channel names the row, and the order is not written
 		$errors = $this->ajaxErrors($result);
-		$this->assertStringContainsString('The new order was not saved, because ', implode("\n", $errors), 'the update says which part of ids it refused');
+		$this->assertStringContainsString("The new order was not saved, because {$why}", implode("\n", $errors), 'the update says which part of ids it refused');
 		$this->assertSame([], $result['writes']);
 		$this->assertSame($result['before'], $result['disk'], 'nothing is saved');
 		$this->assertFalse($result['pendingMarked']);
