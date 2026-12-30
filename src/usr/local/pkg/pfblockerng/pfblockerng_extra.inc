@@ -6099,17 +6099,17 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
  * gateway's certificate file, pfB-DNS's Resolver hook (pfb_dns_resolver_hook_keep()), its Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core
  * that the settings moved, the move of 4.0's list scripts into Core when the resync could not make it
- * (pfb_list_scripts_import()), the notices of a feeds catalog that waits and of old country data, the DNSBL apply entry's reading and log
- * maintenance. It asks Core for no Update.
+ * (pfb_list_scripts_import()), the notices of a feeds catalog that waits and of old country data, the DNSBL apply entry's reading, log
+ * maintenance and the check for a new version (pfb_software_update_background()). It asks Core for no Update.
  *
  * The Resolver hook and VIP upkeep and log maintenance (pfb_log_mgmt) are skipped while an Update runs (one Core reports in GetUpdate, or a
  * pass in the process table): the Update writes config.xml too, and pfb_log_mgmt() rewrites the same logs it appends to.
  *
  * $ps_lines is injectable for hermetic off-appliance tests; NULL preserves the appliance's host process-table scan.
  * $core_settings is the test seam of the notice to Core (NULL: pfb_core_settings_changed()), $core_call that of the calls to
- * Core (NULL: pfb_core_call()).
+ * Core (NULL: pfb_core_call()), $software_check that of the version check (NULL: pfb_software_update_background()).
  */
-function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settings = NULL, ?callable $core_call = NULL): void
+function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settings = NULL, ?callable $core_call = NULL, ?callable $software_check = NULL): void
 {
 	global $pfb;
 
@@ -6148,6 +6148,9 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 		// issue #1769 B4: on the syslog surface; writing this to $pfb['log'] would grow the very file whose trim is deferred
 		pfb_syslog_emit(localize_text('Maintenance: log maintenance deferred (an update pass is running).'));
 	}
+
+	// issue #6430: the check that the New version check setting promises. Last: a repository that does not answer can hold it for minutes.
+	($software_check ?? 'pfb_software_update_background')();
 }
 
 /** Whether the Outpost holds a change that waits for an apply: the pending marker, or the ledger's pending_apply flag. */
