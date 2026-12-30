@@ -92,6 +92,21 @@ final class CoreMaintenanceTest extends TestCase
 		);
 	}
 
+	/** Issue #6430: the setting **New version check** promises a check in the background, and the maintenance is what runs in the background. */
+	public function testTheMaintenanceAsksForTheVersionCheckOnce(): void
+	{
+		$asked = 0;
+		pfblockerng_maintenance(
+			ps_lines: [],
+			core_settings: static fn (): ?string => NULL,
+			core_call: static fn (string $method, array $params = []): array => ['status' => 200, 'body' => [], 'error' => NULL],
+			software_check: static function () use (&$asked): void {
+				$asked++;
+			}
+		);
+		$this->assertSame(1, $asked);
+	}
+
 	/** Its text goes to the log too, and is filed again when it changes, so a change of the UI's language must not change it. */
 	public function testTheNoticeAboutTheCountryDataIsInEnglish(): void
 	{
