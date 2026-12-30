@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d3554d8fe`  core: keep the DNS sockets open when Core exits  (#6418) — not requested (owner); Leveret triaged, Codex triaged on a18c9ffe2
 - `6c02c9214`  core, www: remove the rules typed in a Group Policy  (#6323) — over its limit of 100 files; Leveret triaged, Codex clean
 - `c8e365437`  sync (4.0): store an added target enabled, and save without a target  (#6420) — quota refused twice; Leveret triaged on 8cdc0515c, Codex clean
 - `157042303`  sync: store an added target enabled, and save without a target  (#6406) — quota refused twice; Leveret triaged on b5b3472e4, Codex clean
