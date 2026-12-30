@@ -762,7 +762,7 @@
 	"dns.reply_log.help.privacy": "**Privacy:** the log lists the names each client looked up. Disable it where that must not be recorded.",
 	"dns.reply_log.label": "DNS Reply Logging",
 	"dns.save": "Save DNS settings",
-	"dns.saved": "The DNS settings are saved.",
+	"dns.saved": "The DNS settings are saved. {link}.",
 	"dns.saved.link": "See DNS > Status to check the servers",
 	"dns.section.advanced": "Advanced Settings",
 	"dns.section.ddr": "Discovery of Designated Resolvers (DDR)",
