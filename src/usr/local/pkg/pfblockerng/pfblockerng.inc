@@ -20851,16 +20851,17 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 		return '';
 	}
 	$e    = static fn (mixed $value): string => htmlspecialchars(is_string($value) ? $value : '', ENT_QUOTES);
-	$when = static fn (mixed $time): string => is_int($time) ? date('Y-m-d H:i:s', $time) : 'unknown time';
+	$when = static fn (mixed $time): string => is_int($time) ? date('Y-m-d H:i:s', $time) : pfb_text('sync.panel.unknown_time');
 	$ul   = static fn (array $escaped): string => '<ul><li>' . implode('</li><li>', $escaped) . '</li></ul>';
 	$strs = static fn (mixed $values): array => array_values(array_filter(is_array($values) ? $values : array(), 'is_string'));
-	$why  = static fn (mixed $reason): string => is_string($reason) && $reason !== '' ? ': ' . htmlspecialchars($reason, ENT_QUOTES) : '';
+	$why  = static fn (mixed $reason): string => is_string($reason) ? $reason : '';	// as recorded, in English like the log line
 
 	$received = match ($last['outcome'] ?? NULL) {
-		'changed'   => 'accepted with changes',
-		'unchanged' => 'accepted unchanged',
-		'refused'   => 'refused' . $why($last['reason'] ?? NULL),
-		default     => 'unknown outcome',
+		'changed'   => pfb_text_html('sync.receiver.received.changed'),
+		'unchanged' => pfb_text_html('sync.receiver.received.unchanged'),
+		'refused'   => $why($last['reason'] ?? NULL) === '' ? pfb_text_html('sync.receiver.received.refused')
+			: pfb_text_html('sync.receiver.received.refused.reason', array('reason' => $why($last['reason'] ?? NULL))),
+		default     => pfb_text_html('sync.receiver.received.unknown'),
 	};
 
 	$ignored = $strs($last['ignored'] ?? NULL);
@@ -20868,13 +20869,14 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 
 	$apply = $receive['apply'] ?? NULL;
 	if (!is_array($apply)) {
-		$applied = 'no apply record';
+		$applied = pfb_text_html('sync.receiver.apply.none');
 	} else {
 		$applied = match ($apply['outcome'] ?? NULL) {
-			'waiting' => 'waiting for its apply (opened ' . $when($apply['opened'] ?? $apply['time'] ?? NULL) . ')',
-			'failed'  => 'failed' . $why($apply['reason'] ?? NULL) . ' (' . $when($apply['time'] ?? NULL) . ')',
-			'applied' => 'applied: the update pass completed (' . $when($apply['time'] ?? NULL) . ')',
-			default   => 'unknown apply state',
+			'waiting' => pfb_text_html('sync.receiver.apply.waiting', array('time' => $when($apply['opened'] ?? $apply['time'] ?? NULL))),
+			'failed'  => $why($apply['reason'] ?? NULL) === '' ? pfb_text_html('sync.receiver.apply.failed', array('time' => $when($apply['time'] ?? NULL)))
+				: pfb_text_html('sync.receiver.apply.failed.reason', array('reason' => $why($apply['reason'] ?? NULL), 'time' => $when($apply['time'] ?? NULL))),
+			'applied' => pfb_text_html('sync.receiver.apply.applied', array('time' => $when($apply['time'] ?? NULL))),
+			default   => pfb_text_html('sync.receiver.apply.unknown'),
 		};
 	}
 
@@ -20893,21 +20895,21 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	}
 
 	$rows = array(
-		'receive'  => array('Last receive', $when($last['time'] ?? NULL) . ' — ' . $received),
-		'incoming' => array('Incoming digest', is_string($last['incoming_digest'] ?? NULL) ? $e($last['incoming_digest']) : '—'),
-		'accepted' => array('Accepted digest', is_string($last['accepted_digest'] ?? NULL) ? $e($last['accepted_digest']) : '—'),
-		'ignored'  => array('Ignored paths', $count > 0 ? "{$count} ignored path(s)" . ($ignored === array() ? '' : $ul(array_map($e, $ignored))) : 'none'),
-		'apply'    => array('Apply', $applied),
-		'drift'    => array('Drift', match ($drift) {
-			TRUE    => 'policy changed locally since the last accepted receive',
-			FALSE   => 'none',
-			NULL    => 'no accepted digest to compare',
+		'receive'  => array(pfb_text_html('sync.receiver.received.label'), htmlspecialchars($when($last['time'] ?? NULL)) . ' — ' . $received),
+		'incoming' => array(pfb_text_html('sync.receiver.incoming.label'), is_string($last['incoming_digest'] ?? NULL) ? $e($last['incoming_digest']) : '—'),
+		'accepted' => array(pfb_text_html('sync.receiver.accepted.label'), is_string($last['accepted_digest'] ?? NULL) ? $e($last['accepted_digest']) : '—'),
+		'ignored'  => array(pfb_text_html('sync.receiver.ignored.label'), $count > 0 ? pfb_text_html('sync.receiver.ignored', array('count' => $count)) . ($ignored === array() ? '' : $ul(array_map($e, $ignored))) : pfb_text_html('sync.receiver.ignored.none')),
+		'apply'    => array(pfb_text_html('sync.receiver.apply.label'), $applied),
+		'drift'    => array(pfb_text_html('sync.receiver.drift.label'), match ($drift) {
+			TRUE    => pfb_text_html('sync.receiver.drift.changed'),
+			FALSE   => pfb_text_html('sync.receiver.drift.none'),
+			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
-		'findings' => array('Effective policy', $found === array() ? 'none' : $ul(array_map($e, $found))),
-		'copied'   => array('Copied pfB objects', $objects === array() ? 'none' : $ul($objects)),
+		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map($e, $found))),
+		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 
-	$html = '<div class="panel panel-default" id="pfb-sync-receiver"><div class="panel-heading"><h2 class="panel-title">Receiver: last policy receive</h2></div><div class="panel-body"><table class="table table-condensed">';
+	$html = '<div class="panel panel-default" id="pfb-sync-receiver"><div class="panel-heading"><h2 class="panel-title">' . pfb_text_html('sync.receiver.title') . '</h2></div><div class="panel-body"><table class="table table-condensed">';
 	foreach ($rows as $key => $row) {
 		$html .= "<tr id=\"pfb-sync-receiver-{$key}\"><th>{$row[0]}</th><td>{$row[1]}</td></tr>";
 	}
@@ -20929,22 +20931,22 @@ function pfb_sync_sender_panel(array $send): string {
 		}
 		$error  = $attempt['error'] ?? NULL;
 		$result = match ($attempt['outcome'] ?? NULL) {
-			'sent'   => 'sent, acceptance unconfirmed',
-			'failed' => 'failed' . (is_string($error) && $error !== '' ? ': ' . $e($error) : ''),
-			'handed' => 'handed to pfSense HA sync',
-			default  => 'unknown result',
+			'sent'   => pfb_text_html('sync.sender.sent'),
+			'failed' => is_string($error) && $error !== '' ? pfb_text_html('sync.sender.failed.reason', array('reason' => $error)) : pfb_text_html('sync.sender.failed'),
+			'handed' => pfb_text_html('sync.sender.handed'),
+			default  => pfb_text_html('sync.sender.unknown'),
 		};
 		$digest = $attempt['digest'] ?? NULL;
 		$rows  .= '<tr><td>' . $e($attempt['target'] ?? NULL) . '</td><td>'
-		    . (is_int($attempt['time'] ?? NULL) ? date('Y-m-d H:i:s', $attempt['time']) : 'unknown time') . '</td><td>'
-		    . (is_string($digest) && $digest !== '' ? $e($digest) : 'n/a') . "</td><td>{$result}</td></tr>";
+		    . (is_int($attempt['time'] ?? NULL) ? date('Y-m-d H:i:s', $attempt['time']) : pfb_text_html('sync.panel.unknown_time')) . '</td><td>'
+		    . (is_string($digest) && $digest !== '' ? $e($digest) : pfb_text_html('sync.sender.no_digest')) . "</td><td>{$result}</td></tr>";
 	}
 	if ($rows === '') {
 		return '';
 	}
-	return '<div class="panel panel-default" id="pfb-sync-sender"><div class="panel-heading"><h2 class="panel-title">Sender: last sync attempts</h2></div><div class="panel-body">'
-	    . '<table class="table table-condensed"><thead><tr><th>Target</th><th>Time</th><th>Payload digest</th><th>Result</th></tr></thead><tbody>' . $rows . '</tbody></table>'
-	    . '<p class="help-block">A returned call does not show what the peer did with it; the receiving firewall\'s own <strong>Sync</strong> page shows its receive. A failure shows its class; the system log keeps the client\'s full message.</p></div></div>';
+	return '<div class="panel panel-default" id="pfb-sync-sender"><div class="panel-heading"><h2 class="panel-title">' . pfb_text_html('sync.sender.title') . '</h2></div><div class="panel-body">'
+	    . '<table class="table table-condensed"><thead><tr><th>' . pfb_text_html('sync.sender.target.label') . '</th><th>' . pfb_text_html('sync.sender.time.label') . '</th><th>' . pfb_text_html('sync.sender.digest.label') . '</th><th>' . pfb_text_html('sync.sender.result.label') . '</th></tr></thead><tbody>' . $rows . '</tbody></table>'
+	    . '<p class="help-block">' . pfb_text_html('sync.sender.help') . '</p></div></div>';
 }
 
 /*

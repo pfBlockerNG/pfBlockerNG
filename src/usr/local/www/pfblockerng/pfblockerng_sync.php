@@ -36,8 +36,8 @@ $pconfig['varsynctimeout']	= ($pfb['sconfig']['varsynctimeout'] ?? 150) ?: 150;
 $pconfig['syncscope']	= PfbConfig::read('sync/syncscope');
 
 // Select field options
-$options_varsynconchanges	= [ 'disabled' => 'Do not sync this package configuration', 'auto' => 'Sync to configured system backup server', 'manual' => 'Sync to host(s) defined below' ];
-$options_syncscope		= [ PFB_SYNC_POLICY => 'Policy and lists (local settings stay local)', 'all' => 'All settings (legacy)', 'lists' => 'Lists and global settings only (legacy)' ];
+$options_varsynconchanges	= [ 'disabled' => pfb_text('sync.mode.disabled'), 'auto' => pfb_text('sync.mode.auto'), 'manual' => pfb_text('sync.mode.manual') ];
+$options_syncscope		= [ PFB_SYNC_POLICY => pfb_text('sync.scope.policy'), 'all' => pfb_text('sync.scope.all'), 'lists' => pfb_text('sync.scope.lists') ];
 
 // $input_errors is read unconditionally in the render section below, so it must be
 // defined on every request path. Initialise it once.
@@ -53,7 +53,7 @@ $pfb_sync_row_origin = array();
 // Validate input fields and save
 if ($_POST) {
 	if (!$pfb_sync_may_save) {
-		$input_errors[] = gettext('Saving the Sync settings requires the System: High Availability Sync privilege.');
+		$input_errors[] = pfb_text('sync.error.privilege');
 	}
 	elseif (isset($_POST['save'])) {
 
@@ -79,7 +79,7 @@ if ($_POST) {
 
 		// The scope is a closed vocabulary: anything else is an input error, never normalized.
 		if (!is_string($_POST['syncscope'] ?? NULL) || !array_key_exists($_POST['syncscope'], $options_syncscope)) {
-			$input_errors[] = gettext('The Sync scope is invalid.');
+			$input_errors[] = pfb_text('sync.error.scope');
 		} else {
 			$pconfig['syncscope'] = $_POST['syncscope'];
 		}
@@ -103,16 +103,16 @@ if ($_POST) {
 					case 'varsyncusername':
 						// Validate Username field
 						if (preg_match("/[^a-zA-Z0-9\._-]/", $value)) {
-							$input_errors[] = gettext('The username contains invalid characters.');
+							$input_errors[] = pfb_text('sync.error.username');
 						}
 						if (strlen($value) > 16) {
-							$input_errors[] = gettext('The username is longer than 16 characters.');
+							$input_errors[] = pfb_text('sync.error.username_length');
 						}
 						break;
 					case 'varsyncpassword':
 						$value = pfb_sync_filter_password((string) $value);
 						if (preg_match('/^\P{C}*$/Du', $value) !== 1) {
-							$input_errors[] = sprintf(gettext('Target #%d: the password contains a character that cannot be stored, such as a tab.'), $k_field[1] + 1);
+							$input_errors[] = pfb_text('sync.error.password_character', array('number' => $k_field[1] + 1));
 						} elseif ($value !== '') {
 							$typed_passwords[$k_field[1]] = $value;
 						}
@@ -126,20 +126,20 @@ if ($_POST) {
 							break;	// stored blank: the row may hold another target's host, as Delete renumbers the form
 						}
 						if (empty(pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync'))) {
-							$input_errors[] = gettext('The Target IP Address is invalid.');
+							$input_errors[] = pfb_text('sync.error.host');
 							$value = $_POST[$key];	// shown as typed: a blank field would be accepted by the next save
 						}
 						break;
 					case 'varsyncprotocol':
 						// Validate Protocol
 						if (!in_array($value, array('http', 'https'))) {
-							$input_errors[] = gettext('The Protocol is invalid.');
+							$input_errors[] = pfb_text('sync.error.protocol');
 						}
 						break;
 					case 'varsyncport':
 						// Validate Port
 						if (!is_port($value)) {
-							$input_errors[] = gettext('The Port is invalid.');
+							$input_errors[] = pfb_text('sync.error.port');
 						}
 						break;
 					default:
@@ -174,7 +174,7 @@ if ($_POST) {
 
 			PfbConfig::writeSection('installedpackages/pfblockerngsync/config/0', $pfb['sconfig']);
 			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save XMLRPC sync settings'))) {
-				$input_errors[] = gettext('Sync: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				$input_errors[] = pfb_text('sync.error.not_written');
 			}
 		}
 		if (!$input_errors) {
@@ -183,8 +183,8 @@ if ($_POST) {
 			header('Location: /pfblockerng/pfblockerng_sync.php');
 			exit;
 		} elseif ($typed_passwords) {
-			$targets = implode(', ', array_map(static fn($r_idx): string => 'Target #' . ($r_idx + 1), array_keys($typed_passwords)));
-			$input_errors[] = sprintf(gettext('Type the password again for %s. This page never shows a password.'), $targets);
+			$targets = implode(', ', array_map(static fn($r_idx): string => pfb_text('sync.target', array('number' => $r_idx + 1)), array_keys($typed_passwords)));
+			$input_errors[] = pfb_text('sync.error.password_again', array('targets' => $targets));
 		}
 	}
 }
@@ -204,94 +204,92 @@ pfb_print_pending_changes_box();
 // A viewer refused core's HA Sync privilege can open this page but not save it; say so before a
 // Save is refused, and name the privilege an administrator grants to restore it.
 if (!$pfb_sync_may_save) {
-	print_info_box(gettext('<p><strong>These settings cannot be saved with your current privileges.</strong></p>'
-		. '<p>Saving the Sync page requires the <strong>WebCfg - System: High Availability Sync</strong> privilege. An administrator can grant it under <strong>System &gt; User Manager</strong>.</p>'), 'warning');
+	print_info_box('<p>' . pfb_text_html('sync.privilege.title') . '</p>'
+		. '<p>' . pfb_text_html('sync.privilege.help') . '</p>', 'warning');
 }
 
 // foreign key: hasync/synchronizerules is a pfSense core key, not in registry
 if (pfblockerng_sync_dnsblip_mismatch($pconfig['syncscope'], $pconfig['varsynconchanges'], PfbConfig::read('gen/enable_cb'),
 	PfbConfig::read('dnsbl/pfb_dnsbl'), PfbConfig::read('dnsbl/action'), config_get_path('hasync/synchronizerules'), PfbConfig::read('dns/pfb_dns'))) {
-	print_info_box(gettext('<p><strong>DNSBL IP rules may be skipped on the High Availability peer.</strong></p>'
-		. '<p><strong>System &gt; High Availability Sync</strong> copies firewall rules, but <strong>Lists and global settings only (legacy)</strong> omits the DNSBL settings needed for the <code>pfB_DNSBLIP_v4</code> and <code>pfB_DNSBLIP_v6</code> aliases.</p>'
+	print_info_box('<p>' . pfb_text_html('sync.dnsbl_ip.title') . '</p>'
+		. '<p>' . pfb_text_html('sync.dnsbl_ip.help') . '</p>'
 		. '<ul>'
-		. '<li>Enable matching DNSBL IP settings on both nodes, or choose a scope that copies those settings.</li>'
-		. '</ul>'), 'warning');
+		. '<li>' . pfb_text_html('sync.dnsbl_ip.help.fix') . '</li>'
+		. '</ul>', 'warning');
 }
 
-$form = new Form('Save XMLRPC sync settings');
+$form = new Form(pfb_text('sync.save'));
 
-$section = new Form_Section('XMLRPC Sync Settings');
+$section = new Form_Section(pfb_text('sync.section.settings'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
 $section->addInput(new Form_Select(
 	'varsynconchanges',
-	'Enable Sync',
+	pfb_text('sync.mode.label'),
 	$pconfig['varsynconchanges'],
 	$options_varsynconchanges
-))->setHelp('Push this firewall\'s pfBlockerNG configuration to other firewalls.'
+))->setHelp(pfb_text_html('sync.mode.help')
 		. '<ul>'
-		. '<li><strong>Sync to configured system backup server</strong>: use the peer under <strong>System &gt; High Availability Sync</strong>; ignore <strong>XMLRPC Replication Targets</strong> below.</li>'
-		. '<li><strong>Sync to host(s) defined below</strong>: use <strong>XMLRPC Replication Targets</strong> below.</li>'
+		. '<li>' . pfb_text_html('sync.mode.help.auto') . '</li>'
+		. '<li>' . pfb_text_html('sync.mode.help.manual') . '</li>'
 		. '</ul>'
-		. '<p><span class="text-danger"><strong>Warning:</strong></span> Replicate from A to B or C, not back to A; two-way replication creates a loop.</p>');
+		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('sync.mode.help.loop') . '</p>');
 
 $section->addInput(new Form_Input(
 	'varsynctimeout',
-	'XMLRPC Timeout',
+	pfb_text('sync.timeout.label'),
 	'number',
 	$pconfig['varsynctimeout'],
-	[ 'min' => 0, 'max' => 5000, 'step' => 50, 'placeholder' => 'Enter timeout in seconds' ]
-))->setHelp('Timeout for each replication request. Default: <strong>150 seconds</strong>; blank or <code>0</code> uses the default.');
+	[ 'min' => 0, 'max' => 5000, 'step' => 50, 'placeholder' => pfb_text('sync.timeout.placeholder') ]
+))->setHelp(pfb_text_html('sync.timeout.help'));
 
 $section->addInput(new Form_Select(
 	'syncscope',
-	'Sync Scope',
+	pfb_text('sync.scope.label'),
 	$pconfig['syncscope'],
 	$options_syncscope
-))->setHelp('Which settings are copied to the other firewalls. Default: <strong>Policy and lists (local settings stay local)</strong>.<p><span class="text-danger"><strong>Warning:</strong></span> With <strong>All settings (legacy)</strong>, set the sender\'s DoT choices first: DoT fields it does not have clear the receiver\'s.</p>'
-		. '<div class="infoblock"><p>Every scope copies:</p>'
+))->setHelp(pfb_text_html('sync.scope.help')
+		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('sync.scope.help.dot') . '</p>'
+		. '<div class="infoblock"><p>' . pfb_text_html('sync.scope.help.every') . '</p>'
 		. '<ul>'
-		. '<li>The IP lists, the DNSBL groups and the <strong>Feeds</strong> choices.</li>'
-		. '<li><strong>GeoIP</strong> and <strong>Reputation</strong>.</li>'
-		. '<li><strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong>.</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.every.lists') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.every.geoip') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.every.dnsbl') . '</li>'
 		. '</ul>'
-		. '<p>Each scope also copies:</p>'
+		. '<p>' . pfb_text_html('sync.scope.help.also') . '</p>'
 		. '<ul>'
-		. '<li><strong>Policy and lists (local settings stay local)</strong>: the filtering policy in the <strong>General</strong>, <strong>IP</strong>, <strong>DNSBL</strong> and <strong>CrowdSec</strong> settings, the <strong>pfB-DNS</strong> switch (DNSBL runs only through it) and the Resolver VIP policy, including <strong>VIP-only mode</strong>. Interfaces, transport ports, gateways, certificates and credentials stay local.</li>'
-		. '<li><strong>All settings (legacy)</strong>: what <strong>Lists and global settings only (legacy)</strong> copies, all <strong>General</strong>, <strong>IP</strong> and <strong>DNSBL</strong> settings, the hook entries without their script files, and the shared encrypted DNS and DDR settings. The <strong>pfB-DNS</strong> switch is copied only with <strong>Sync to configured system backup server</strong>, not to <strong>XMLRPC Replication Targets</strong>.</li>'
-		. '<li><strong>Lists and global settings only (legacy)</strong>: the display settings of <strong>Alerts</strong> and the dashboard widget. Over <strong>Sync to configured system backup server</strong>, each firewall keeps its own IP groups with the action <strong>Exempt</strong> and its own DNSBL groups <code>User_DNSBL_Whitelist</code>, <code>User_TLD_Blacklist</code> and <code>User_Regex_Blacklist</code>. One of these is replaced like every other group when its group or its Custom Source has another name, or when the action of its Custom Source was changed. <strong>XMLRPC Replication Targets</strong> get those of the sender instead.</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.also.policy') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.also.all') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.also.lists') . '</li>'
 		. '</ul>'
-		. '<p>These stay on each firewall in every scope:</p>'
+		. '<p>' . pfb_text_html('sync.scope.help.local') . '</p>'
 		. '<ul>'
-		. '<li><strong>DNS Name</strong> and <strong>SSL/TLS Certificate</strong>.</li>'
-		. '<li>Transport interface selections and <strong>Advertise DoH on port 443</strong>.</li>'
-		. '<li><strong>Automatic VIP interface</strong> and the <strong>Forwarding</strong> and <strong>Advanced Settings</strong> of <strong>DNS &gt; General</strong>.</li>'
-		. '<li>Hook script files and the <strong>Sync</strong> settings. Automatic HA sync copies only the Sync mode.</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.local.names') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.local.transport') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.local.dns') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.local.hooks') . '</li>'
 		. '</ul>'
-		. '<p>When the receiver applies the changes:</p>'
+		. '<p>' . pfb_text_html('sync.scope.help.when') . '</p>'
 		. '<ul>'
-		. '<li><strong>Policy and lists (local settings stay local)</strong>: <strong>pfB-DNS</strong> settings at once; DNSBL and the DNS redirect rules in the Update it then starts.</li>'
-		. '<li>The legacy scopes: <strong>pfB-DNS</strong> settings within 15 minutes; everything an Update builds at its next Update or <strong>Run Now</strong> on <strong>Update</strong>.</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.when.policy') . '</li>'
+		. '<li>' . pfb_text_html('sync.scope.help.when.legacy') . '</li>'
 		. '</ul>'
-		. '<p><strong>Note:</strong> If <strong>System &gt; High Availability Sync</strong> also copies firewall rules, enable matching <strong>DNSBL IP</strong> settings on both nodes. Otherwise the peer skips the <code>pfB_DNSBLIP_v4</code> and <code>pfB_DNSBLIP_v6</code> rules as "Unresolvable alias".</p></div>');
+		. '<p>' . pfb_text_html('sync.scope.help.note') . '</p></div>');
 $form->add($section);
 
-$section = new Form_Section('XMLRPC Replication Targets');
+$section = new Form_Section(pfb_text('sync.section.targets'));
 $section->addInput(new Form_StaticText(
-	'Notes',
+	pfb_text('sync.targets.notes'),
 	'<small>'
-	. 'For each target, match the protocol, IP/hostname and port of the remote firewall\'s '
-	. 'webConfigurator &mdash; the protocol (http or https) must match the remote, or the sync will fail.<br />'
-	. 'Using a dedicated user in the <code>admins</code> group on the target (rather than the primary admin '
-	. 'account) is recommended, so the primary account is not exposed for syncing.<br />'
-	. 'Stored passwords are not shown. Leave a password blank to keep the one stored for the same protocol, '
-	. 'IP/hostname, port and username.'
+	. pfb_text_html('sync.targets.help') . '<br />'
+	. pfb_text_html('sync.targets.help.user') . '<br />'
+	. pfb_text_html('sync.targets.help.password')
 	. '</small>'
 ));
 $rowdata = $pfb['sconfig']['row'] ?? null;
@@ -312,7 +310,7 @@ $rowcounter	= 0;
 
 foreach ($rowdata as $r_id => $row) {
 
-	$target = 'Target #' . ($r_id + 1);
+	$target = pfb_text('sync.target', array('number' => $r_id + 1));
 
 	$group = new Form_Group($target);
 	$group->addClass('repeatable');
@@ -322,7 +320,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		isset($row['varsyncdestinenable']) && pfb_cfg_toggle_read($row['varsyncdestinenable']) === PfbToggle::On,
 		'on'
-	))->setHelp(($numrows == $rowcounter) ? 'Enable' : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('common.enable') : NULL)
 	  ->setWidth(1);
 
 	$group->add(new Form_Select(
@@ -330,7 +328,7 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		$row['varsyncprotocol'],
 		[ 'http' => 'http', 'https' => 'https' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Protocol' : NULL)
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('sync.target.protocol') : NULL)
 	  ->setAttribute('size', 1)
 	  ->setAttribute('style', 'width: auto')
 	  ->setWidth(1);
@@ -340,8 +338,8 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		'text',
 		$row['varsyncipaddress'],
-		[ 'placeholder' => 'Target IP/Hostname' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Target IP/Hostname' : NULL)
+		[ 'placeholder' => pfb_text('sync.target.host') ]
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('sync.target.host') : NULL)
 	  ->setWidth(2);
 
 	$group->add(new Form_Input(
@@ -349,8 +347,8 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		'number',
 		$row['varsyncport'],
-		[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Port' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Target Port' : NULL)
+		[ 'min' => 1, 'max' => 65535, 'placeholder' => pfb_text('sync.target.port.placeholder') ]
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('sync.target.port') : NULL)
 	  ->setWidth(1);
 
 	$group->add(new Form_Input(
@@ -358,8 +356,8 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		'text',
 		htmlspecialchars($row['varsyncusername']),
-		[ 'placeholder' => 'Target username' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Target Username (admin)' : NULL)
+		[ 'placeholder' => pfb_text('sync.target.username.placeholder') ]
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('sync.target.username') : NULL)
 	  ->setWidth(2);
 
 	$group->add(new Form_Input(
@@ -367,8 +365,8 @@ foreach ($rowdata as $r_id => $row) {
 		NULL,
 		'password',
 		'',
-		[ 'placeholder' => 'Blank keeps any stored password', 'autocomplete' => 'new-password' ]
-	))->setHelp(($numrows == $rowcounter) ? 'Target Password' : NULL)
+		[ 'placeholder' => pfb_text('sync.target.password.placeholder'), 'autocomplete' => 'new-password' ]
+	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('sync.target.password') : NULL)
 	  ->setWidth(2);
 
 	// Form_Input::setWidth() refuses 0, and without a width a hidden field takes a column of the row. In a <div> of its own, as Delete
@@ -381,7 +379,7 @@ foreach ($rowdata as $r_id => $row) {
 
 	$group->add(new Form_Button(
 		'deleterow' . $rowcounter,
-		'Delete',
+		pfb_text('common.delete'),
 		null,
 		'fa-solid fa-trash-can'
 	))->removeClass('btn-primary')->addClass('btn-warning btn-xs');
@@ -392,13 +390,13 @@ foreach ($rowdata as $r_id => $row) {
 
 $btnadd = new Form_Button(
 	'addrow',
-	'Add',
+	pfb_text('common.add'),
 	NULL,
 	'fa-solid fa-plus'
 );
 $btnadd->removeClass('btn-primary')
 	->addClass('btn-success btn-xs')
-	->setAttribute('title', 'Add a replication target');
+	->setAttribute('title', pfb_text('sync.target.add'));
 
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(
@@ -411,7 +409,7 @@ $form->add($section);
 print ($form);
 print pfb_sync_receiver_panel(pfb_sync_receive_state_read($pfb['outpostdir']), pfb_sync_receive_drift($pfb['outpostdir']), pfb_sync_findings_read($pfb['outpostdir']), pfb_sync_copied_read($pfb['outpostdir']));
 print pfb_sync_sender_panel(pfb_sync_send_state_read($pfb['outpostdir']));
-print_callout('<p><strong>Sync to configured system backup server</strong> sends with configuration changes. <strong>Sync to host(s) defined below</strong> sends after each update.</p>');
+print_callout('<p>' . pfb_text_html('sync.when') . '</p>');
 
 include('foot.inc');
 ?>
