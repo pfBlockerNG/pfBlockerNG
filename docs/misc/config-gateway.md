@@ -383,9 +383,10 @@ Authorization = property of **write**, not call site (generalises
     field; stored value is decimal integer string, clamped to `[64, 4096]` at read time by
     `pfb_alias_delta_batch_clamp()`.
   - **`pfb_reentry_timeout`** (issue #2851, normalized string): the ONE
-    global budget (whole seconds) for every nested `pfblockerng.php` re-entry an update pass
-    launches — GeoIP, blacklist, TOP1M, ASN alike, no per-subsystem override. Default
-    `'1800'` = the budget issue #2016 hardcoded, so an absent key preserves an upgrader's
+    global budget (whole seconds) for each database download pass of Core — GeoIP, blacklist,
+    TOP1M, ASN alike, no per-subsystem override (Core reads the key as
+    `extras.passTimeoutSeconds`, issue #6431) — and for the nested `pfblockerng.php` re-entry
+    of `pfblockerng.sh`. Default `'1800'` = the budget issue #2016 hardcoded, so an absent key preserves an upgrader's
     wait exactly (hence `no_grandfather`). Both adapters use
     `pfb_cfg_reentry_timeout_adapter()`, which calls the shared
     `pfb_reentry_timeout()` before scalar coercion: whole seconds in `[60, 7200]` pass
@@ -395,8 +396,7 @@ Authorization = property of **write**, not call site (generalises
     stored value is always the effective one. `pfblockerng.sh`'s own
     `pfb_reentry_timeout()` mirrors the window and default for the shell seam (it reads the
     key via `read_xml_tag.sh` — shell has no gateway); `ReentryTimeoutSettingTest` pins the
-    two windows against each other. Core, which runs the database downloads now, reads the
-    key as `extras.passTimeoutSeconds` and bounds each Extras pass with it (issue #6431).
+    two windows against each other.
   - **`pfb_dnsbl_parse_mode` → `PfbDnsblParseMode`** (registry adapters
     `pfb_cfg_dnsbl_parse_mode_read/write`, issue #4272): `'strict'`, `'ports'` (Allow Ports, the
     default), `'lenient'`. It replaces ADR-22's `pfb_dnsbl_lenient` checkbox (`old_name`); the read

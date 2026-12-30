@@ -3,6 +3,7 @@ package feedfetch
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -105,6 +106,9 @@ type ExtrasVerb struct {
 	Convert func(ctx context.Context) bool
 }
 
+// errPassTimeout is why the context of a pass ended at ExtrasSettings.PassTimeout.
+var errPassTimeout = errors.New("the Database download timeout")
+
 // RunExtras runs the verb as pfblockerng.php does and returns its exit code with the run's result. A name that is not an
 // Extras verb exits 1 without a download. A dcc that changed the TOP1M list reports it in the result (Top1MChanged); the
 // caller starts the DNSBL update, which PHP's pfb_top1m_dispatch_if_changed() does for a dcc run by hand.
@@ -128,7 +132,7 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 	}
 	if v.Settings.PassTimeout > 0 { // the downloads and the conversion end with the pass (issue #6431)
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, v.Settings.PassTimeout)
+		ctx, cancel = context.WithTimeoutCause(ctx, v.Settings.PassTimeout, errPassTimeout)
 		defer cancel()
 	}
 	log("\nDownload Process Starting\n")
@@ -143,7 +147,11 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 	if v.Name == "bls" {
 		log(res.Report)
 	}
-	return v.exit(ctx, res), res
+	code := v.exit(ctx, res)
+	if context.Cause(ctx) == errPassTimeout {
+		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %s and was stopped\n", v.Name, v.Settings.PassTimeout))
+	}
+	return code, res
 }
 
 // config is the run's transfer configuration: dcc alone runs the TOP1M change detector (pfblockerng.php:577).
