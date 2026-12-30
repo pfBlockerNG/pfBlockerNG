@@ -72,7 +72,24 @@ func PadReply(query, reply []byte) []byte {
 	if o, ok := findOPT(query); !ok || o.start == 0 {
 		return reply
 	}
-	return Pad(reply, replyBlock)
+	return Pad(WithOPT(query, reply), replyBlock)
+}
+
+// WithOPT is reply with an OPT record when query has one and reply does not (RFC 6891 6.1.1): pfB-DNS's UDP size and the DO bit of query
+// (RFC 3225 3). A reply without room for the record's 11 bytes stays as it is.
+func WithOPT(query, reply []byte) []byte {
+	q, ok := findOPT(query)
+	if !ok || q.start == 0 {
+		return reply
+	}
+	r, ok := findOPT(reply)
+	if !ok || r.start != 0 || r.last > maxMessage-11 {
+		return reply
+	}
+	do := query[q.data-4] & 0x80
+	out := append(bytes.Clone(reply[:r.last]), 0, 0, byte(dnswire.TYPE_OPT), byte(dnswire.EDNS_UDP_SIZE>>8), byte(dnswire.EDNS_UDP_SIZE&0xff), 0, 0, do, 0, 0, 0)
+	binary.BigEndian.PutUint16(out[10:], binary.BigEndian.Uint16(out[10:])+1)
+	return out
 }
 
 // unpadded is an encrypted server's reply to query, as Pad sent it, for the client that asked query: without the padding, which hid the

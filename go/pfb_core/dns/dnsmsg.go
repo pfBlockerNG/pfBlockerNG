@@ -4,13 +4,15 @@ import (
 	"slices"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // optTCPKeepalive is the option code of edns-tcp-keepalive (RFC 7828), which RFC 9250 5.5.2 forbids in DoQ.
 const optTCPKeepalive = 11
 
 // hasTCPKeepalive reports whether the first OPT record of wire has the edns-tcp-keepalive option. A message carries one OPT
-// record (RFC 6891 6.1.1): the first decides, as in clientOPT, and no record after it is unpacked. A message that does not
+// record (RFC 6891 6.1.1): the first decides, and no record after it is unpacked. A message that does not
 // parse says no: the decider has its own checks for those.
 func hasTCPKeepalive(wire []byte) bool {
 	var p dnsmessage.Parser
@@ -43,7 +45,8 @@ func buildRefused(query []byte) []byte { return buildError(query, dnsmessage.RCo
 func buildServfail(query []byte) []byte { return buildError(query, dnsmessage.RCodeServerFailure) }
 
 // buildError keeps the id, opcode, RD and CD of the query, sets QR and RA, and echoes the first question; a
-// question that does not parse leaves the reply header-only. A packet without a header gets no reply (nil).
+// question that does not parse leaves the reply header-only. The reply to a query with one question that parses has an
+// OPT record when the query has one. A packet without a header gets no reply (nil).
 func buildError(query []byte, rcode dnsmessage.RCode) []byte {
 	var p dnsmessage.Parser
 	h, err := p.Start(query)
@@ -62,5 +65,5 @@ func buildError(query []byte, rcode dnsmessage.RCode) []byte {
 		msg.Questions = nil
 		out, _ = msg.Pack()
 	}
-	return out
+	return forward.WithOPT(query, out)
 }

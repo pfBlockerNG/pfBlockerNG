@@ -557,13 +557,16 @@ func requireRefused(t *testing.T, query, reply []byte) {
 	}
 	q := parseReply(t, query)
 	if !refusedSectionsMatch(q, m) {
-		t.Fatalf("want only query questions %v, got questions=%v answers=%v authorities=%v additionals=%v", q.Questions, m.Questions, m.Answers, m.Authorities, m.Additionals)
+		t.Fatalf("want only query questions %v and an OPT record if the query has one, got questions=%v answers=%v authorities=%v additionals=%v", q.Questions, m.Questions, m.Answers, m.Authorities, m.Additionals)
 	}
 }
 
+// refusedSectionsMatch: the question of the query, and an OPT record exactly when the query has one (RFC 6891, section 6.1.1).
 func refusedSectionsMatch(query, reply dnsmessage.Message) bool {
-	return slices.Equal(reply.Questions, query.Questions) && len(reply.Answers) == 0 &&
-		len(reply.Authorities) == 0 && len(reply.Additionals) == 0
+	return slices.Equal(reply.Questions, query.Questions) && len(reply.Answers) == 0 && len(reply.Authorities) == 0 &&
+		slices.EqualFunc(reply.Additionals, query.Additionals, func(r, q dnsmessage.Resource) bool {
+			return r.Header.Type == dnsmessage.TypeOPT && q.Header.Type == dnsmessage.TypeOPT
+		})
 }
 
 // G10: a refused client gets REFUSED from the gateway, never the decider's (block) answer.

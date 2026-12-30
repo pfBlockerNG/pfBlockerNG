@@ -496,27 +496,26 @@ func TestDDRApexSOAAndNSAnswersEchoTheCaseOfTheQuestion(t *testing.T) {
 	}
 }
 
-// Only class IN is designated: any other class gets NODATA and the SOA, for the designation name and the apex alike.
-func TestDDRNonINClassGetsNODATAWithTheSOA(t *testing.T) {
+// Only class IN is designated: class ANY gets NODATA and the SOA, for the designation name and the apex alike. The reply to a query of
+// another class is never sent (gateway.own).
+func TestDDRClassANYGetsNODATAWithTheSOA(t *testing.T) {
 	d := mustDDR(t, ddrTarget, ddrLoaded(t), ddrAt(ddrL4, 853), ddrAt(ddrL4, 4443), ddrAt(ddrL4, 853))
 	local := netip.MustParseAddr(ddrL4)
-	for _, class := range []dnsmessage.Class{dnsmessage.ClassCHAOS, dnsmessage.ClassANY} {
-		for _, q := range []struct {
-			name string
-			typ  dnsmessage.Type
-		}{{ddrAsk, dnsmessage.TypeSVCB}, {"resolver.arpa.", dnsmessage.TypeSOA}, {"resolver.arpa.", dnsmessage.TypeNS}} {
-			t.Run(fmt.Sprintf("%v %s %v", class, q.name, q.typ), func(t *testing.T) {
-				msg := dnsmessage.Message{
-					Header:    dnsmessage.Header{ID: 0x0DDA, RecursionDesired: true},
-					Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(q.name), Type: q.typ, Class: class}},
-				}
-				query, err := msg.Pack()
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireDDR(t, query, d.answer(query, local, true), ddrNODATA)
-			})
-		}
+	for _, q := range []struct {
+		name string
+		typ  dnsmessage.Type
+	}{{ddrAsk, dnsmessage.TypeSVCB}, {"resolver.arpa.", dnsmessage.TypeSOA}, {"resolver.arpa.", dnsmessage.TypeNS}} {
+		t.Run(fmt.Sprintf("%s %v", q.name, q.typ), func(t *testing.T) {
+			msg := dnsmessage.Message{
+				Header:    dnsmessage.Header{ID: 0x0DDA, RecursionDesired: true},
+				Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(q.name), Type: q.typ, Class: dnsmessage.ClassANY}},
+			}
+			query, err := msg.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireDDR(t, query, d.answer(query, local, true), ddrNODATA)
+		})
 	}
 }
 

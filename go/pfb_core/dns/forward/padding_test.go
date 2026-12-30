@@ -167,3 +167,22 @@ func TestUnpaddedTakesOddRepliesAsTheyCome(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6538): a reply never grows over the largest DNS message, whose length is what goes before it on TCP, DoT and DoQ.
+//
+// Given a query with an OPT record and a reply without one, when 11 bytes of room are left, then the reply gets an OPT record; when 10 are
+// left, then it stays as it is.
+func TestAReplyWithoutRoomForAnOPTRecordStaysAsItIs(t *testing.T) {
+	asked := query(t, "www.example.", dnsmessage.TypeA, true, false)
+	reply := func(size int) []byte { // one TXT record that fills the message to size bytes
+		w := query(t, "www.example.", dnsmessage.TypeTXT, false, false)
+		w[2], w[7] = w[2]|0x80, 1
+		n := size - len(w) - 11
+		return append(append(w, 0, 0, 16, 0, 1, 0, 0, 0, 5, byte(n>>8), byte(n)), make([]byte, n)...)
+	}
+	for _, c := range []struct{ size, want int }{{65524, 65535}, {65525, 65525}, {65535, 65535}} {
+		if got := len(PadReply(asked, reply(c.size))); got != c.want {
+			t.Errorf("a reply of %d bytes became %d, want %d", c.size, got, c.want)
+		}
+	}
+}

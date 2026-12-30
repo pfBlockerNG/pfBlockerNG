@@ -509,8 +509,8 @@ Its target name is the DNS name (below): there is no predefined name, and DDR wi
 | `--ddr-doh-443 ADDR` | Repeatable (issue #3694). On the address ADDR the DoH record carries no `port` parameter, whatever port DoH listens on there, so clients reach DoH on 443 (a reverse proxy in front). ADDR is a valid IP address with no zone (an IPv4-mapped one is unmapped; a duplicate is harmless). Needs `--ddr`, and a value that is not valid has no use: either way the gateway still starts, with DDR off, and lists `ddr` in `degraded` (`--ddr-doh-443 needs --ddr`, or the bad value). |
 
 With `--ddr`, after the Resolver ACL (a refused client still gets REFUSED, a denied one nothing) and before the decider, the
-gateway answers every query for a name at or under `resolver.arpa.` itself, on every transport; the decider never sees it
-and nothing is written to the reply log. Names match case-insensitively (ASCII) and the question is echoed as received.
+gateway answers every query for a name at or under `resolver.arpa.` itself, on every transport, but for the queries it leaves to the others
+(below); the decider never sees it and nothing is written to the reply log. Names match case-insensitively (ASCII) and the question is echoed as received.
 
 - `_dns.resolver.arpa. SVCB` over plain UDP or TCP, received on address L: one ServiceMode record (TTL 300) per transport
   listening on L, while a certificate is loaded: DoH priority 1 (`alpn=h2`, `dohpath=/dns-query{?dns}`), DoT priority 2
@@ -523,7 +523,10 @@ and nothing is written to the reply log. Names match case-insensitively (ASCII) 
 - Everything else at or under the zone, the SVCB query over DoT, DoH or DoQ, and a plain query on an address no
   qualifying transport listens on: NOERROR, no data, that SOA in Authority.
 - Over UDP a reply over 512 bytes (the client's OPT size, clamped to 512 to 1232, when it sent one) is replaced by
-  header, question and OPT with TC set; a reply to a query with an OPT carries an OPT advertising 1232.
+  header and question with TC set, and the OPT of a client that sent one; a reply to a query with an OPT carries an OPT advertising 1232, with the query's DO bit.
+- A query that no other name would get an answer to is not answered here: one with another opcode, another EDNS version,
+  another class than IN or ANY, TC set, records in Answer or Authority, or an Additional section that holds anything but a single OPT. It takes the
+  way of every other query, which refuses it (`dnswire.ParseQuery`). The same holds for the DNS name and the local records.
 
 L is the address a client queried, which only an explicit listener address gives. A DoT, DoH or DoQ listener bound to a
 wildcard address is never matched to L. A plain socket bound to a wildcard address gives L over TCP (the connection's own

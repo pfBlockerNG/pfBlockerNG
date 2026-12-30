@@ -6,7 +6,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// A message carries one OPT record (RFC 6891 6.1.1): hasTCPKeepalive judges the first, as clientOPT does, and never
+// A message carries one OPT record (RFC 6891 6.1.1): hasTCPKeepalive judges the first, and never
 // unpacks a record after it.
 func TestHasTCPKeepaliveJudgesTheFirstOPTRecordOnly(t *testing.T) {
 	stacked := func(codes ...uint16) []byte {
