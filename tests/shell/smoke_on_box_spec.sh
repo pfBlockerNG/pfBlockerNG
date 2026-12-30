@@ -1311,11 +1311,6 @@ STUBEOF
     SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
     SMOKE_GHCR_TOKEN=test-token
     export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
 
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 0
