@@ -238,6 +238,44 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertSame([['varsyncipaddress' => '', 'varsyncpassword' => 'typed-b']], array_map(static fn(array $row): array => array_intersect_key($row, ['varsyncipaddress' => '', 'varsyncpassword' => '']), $rows));
 	}
 
+	/** Issue #6344: pfSense's Add button blanks the value of every input it copies, so the ticked box of an added target is posted empty. An unticked box is not posted. */
+	public function testAnAddedTargetIsStoredEnabledWhenItsBoxWasTicked(): void
+	{
+		$added = ['varsyncstoredrow' => '', 'varsyncipaddress' => 'peer-c.example', 'varsyncpassword' => 'typed-c'] + self::A;
+
+		$rows = $this->save(self::form([self::BLANK_A, ['varsyncdestinenable' => ''] + $added, array_diff_key($added, ['varsyncdestinenable' => ''])]));
+
+		$this->assertSame(['on', 'on', ''], array_column($rows, 'varsyncdestinenable'));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function modesWithoutTargets(): array
+	{
+		return ['sync off' => ['disabled'], 'the system backup server' => ['auto']];
+	}
+
+	/** Issue #6345: without a target, the page shows one empty row and the browser posts it. Only the manual mode uses the rows. */
+	#[DataProvider('modesWithoutTargets')]
+	public function testTheOtherSettingsAreSavedWithoutATarget(string $mode): void
+	{
+		$this->store([]);
+		$fields = self::fields($this->page());
+		$this->assertSame('', $fields['varsyncipaddress-0'], 'the page shows an empty target');
+
+		$this->save(['save' => 'Save', 'varsynconchanges' => $mode, 'varsynctimeout' => '300', 'syncscope' => 'all'] + $fields);
+
+		$this->assertSame([$mode, '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
+	}
+
+	public function testTheManualModeNeedsAHostForItsTarget(): void
+	{
+		$this->store([]);
+
+		$html = $this->page(['save' => 'Save', 'varsynconchanges' => 'manual'] + self::fields($this->page()));
+
+		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
+	}
+
 	/** @return array<string, array{string}> */
 	public static function refusedPasswords(): array
 	{

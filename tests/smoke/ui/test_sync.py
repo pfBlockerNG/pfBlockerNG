@@ -46,7 +46,7 @@ CFG_SYNC state.
 
 This page is a plain form handler gating on the ``save`` button, but its rendered
 form ALWAYS includes a placeholder Target row whose empty ``varsyncipaddress-0``
-would itself be rejected by the hostname validator when re-submitted -- so these
+is rejected by the hostname validator in the ``manual`` mode -- so most of these
 flows do NOT use the field-scraping :meth:`WebUI.post`; they POST a fully
 controlled payload directly (GET the page, pull the fresh ``__csrf_magic`` token,
 send exactly the fields under test) so each branch is exercised in isolation.
@@ -64,7 +64,7 @@ from ..ha_policy import SYNC_POLICY
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .test_sync_dnsblip_warning import GUARD_CONFIG, WARNING_MARKER
 from .test_toggle_registry_default_render import _select_selected_values
-from .webui import WebUI, extract_csrf_token, looks_like_login_page
+from .webui import WebUI, extract_csrf_token, looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -182,6 +182,31 @@ def test_sync_timeout_scalar_round_trip(webui: WebUI, smoke_vm: helpers.SmokeVM)
 
         _post_sync(webui, {"varsynconchanges": "disabled", "varsynctimeout": "150", "syncscope": SYNC_POLICY})
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "timeout did not return to 150"
+    finally:
+        _seed_sync(vm)
+
+
+def test_sync_settings_save_without_a_target_while_sync_is_off(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given no targets and sync off,
+    When the page is submitted as it was rendered, its empty Target row included, with another timeout,
+    Then the timeout is stored; and the same form in the ``manual`` mode, which needs a host, is refused (issue #6345).
+    """
+    vm = smoke_vm
+    _seed_sync(vm)
+    try:
+        assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "150", "seeded timeout baseline not 150"
+        fields = scrape_form_fields(webui.get(SYNC_PAGE).text)
+        form = {name: str(value) for name, value in fields.items() if name != "__csrf_magic"}
+        assert (form["varsynconchanges"], form["varsyncipaddress-0"]) == ("disabled", ""), (
+            "no empty Target row rendered"
+        )
+
+        _post_sync(webui, form | {"varsynctimeout": "300"})
+        assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "300", "the timeout was not stored without a target"
+
+        body = _post_sync(webui, form | {"varsynconchanges": "manual", "varsynctimeout": "400"})
+        assert "The Target IP Address is invalid." in body, "the manual mode accepted a target without a host"
+        assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "300", "the refused Save changed the timeout"
     finally:
         _seed_sync(vm)
 
