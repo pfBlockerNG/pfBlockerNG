@@ -248,7 +248,7 @@ function step4_submitphpaction() {
 	// Resolver was, and the sweep would erase it. All of it is read from config.xml under the lock: this request's copy can
 	// predate a takeover, and a config.xml that cannot be read to check counts as still moved. issue #3558: the lock is kept
 	// through the reset's write, so a pfB-DNS enable another save makes meanwhile waits for it instead of being overwritten.
-	pfb_dns_proxy_resolver(FALSE);
+	$restored = pfb_dns_proxy_resolver(FALSE);
 	$lock = pfb_dns_config_lock();
 	$checked = ($lock !== NULL);
 	if (!$checked || pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_recovery_required()) {
@@ -392,6 +392,9 @@ ZXRnYXRlLmNvbQ0K
 	try {
 		if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
 			$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
+			if ($restored) {
+				services_unbound_configure(FALSE);	// pfB-DNS no longer serves port 53
+			}
 			$stepid = 3;
 			return;
 		}

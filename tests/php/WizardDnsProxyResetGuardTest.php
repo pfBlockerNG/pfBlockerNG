@@ -25,7 +25,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_info', 'dnsbl_resolver', 'dnsbl_supptxt', 'dnsdir',
 		'dnsorigdir', 'etdir', 'ip_cache', 'matchdir', 'nativedir', 'origdir', 'permitdir', 'snapdir', 'supptxt', 'supptxt_v6',
 	];
-	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
+	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_unbound_configure_calls', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
 		'pfb_test_write_config_result', 'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_config_read_lock_held', 'pfb_test_lock_held', 'pfb_test_try_lock_fail',
 		'pfb_test_lock_events'];
 	/** What the doubled write_config() throws: the reset that got past every guard and the sweep stops here, before it restarts services and exits the process. */
@@ -468,6 +468,21 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertSame(3, $GLOBALS['stepid']);
 		$this->assertSame($before, $GLOBALS['config'], "the package's settings and the wizard's answers are still there");
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE);
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'] ?? [], 'the Resolver was not touched');
+	}
+
+	/** issue #5148: putting the Resolver back stopped pfB-DNS, so Unbound takes over even though the reset itself is refused. */
+	public function testARefusedResetStartsTheResolverItPutBack(): void
+	{
+		$this->seedStaleCopyOfAMovedResolver();
+		$GLOBALS['config'] = $this->disk;
+		$this->configXmlOnDisk(FALSE, self::RESET_WRITE);
+
+		step4_submitphpaction();
+
+		$this->assertStringContainsString('so pfBlockerNG was not reset', (string) ($GLOBALS['input_errors'][0] ?? ''));
+		$this->assertSame('lan', $this->onDisk('unbound/active_interface'), 'before-state: the Resolver was put back');
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'] ?? [], 'Unbound serves port 53 again');
 	}
 }
 
