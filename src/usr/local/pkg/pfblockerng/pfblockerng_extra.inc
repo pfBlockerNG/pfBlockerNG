@@ -479,7 +479,7 @@ function pfb_text_html(string $key, array $values = [], array $html = []): strin
 {
 	$text = htmlspecialchars(pfb_text_find(__DIR__ . '/i18n', $key) ?? $key);
 	// Bold passes over each code, so that `**` in one is no markup.
-	$text = preg_replace(['/`([^`]+)`/', '~<code>.*?</code>(*SKIP)(*FAIL)|\*\*((?:<code>.*?</code>|(?!<code>).)+?)\*\*~'], ['<code>$1</code>', '<strong>$1</strong>'], $text);
+	$text = preg_replace(['/`([^`]+)`/', '~<code>.*?</code>(*SKIP)(*FAIL)|\*\*((?:<code>.*?</code>|(?!<code>)[^`])+?)\*\*~'], ['<code>$1</code>', '<strong>$1</strong>'], $text);
 	return pfb_text_fill($text, array_map('htmlspecialchars', $values) + $html);
 }
 

@@ -30,15 +30,15 @@ function ownLicense(text: string): string {
 }
 
 /**
- * The dependencies of the lock file, with theirs, and Vite, which adds a few lines of its own. Vite's `build.license` would leave out what
- * comes in through a CSS file or a worker, and Vite itself.
+ * The dependencies of the lock file, with theirs, and Vite and Rolldown, which add a few lines of their own. Vite's `build.license` would leave out what
+ * comes in through a CSS file or a worker, and those two.
  */
 function shippedPackages(): PackageLicense[] {
 	const lock = JSON.parse(readFileSync(`${import.meta.dirname}/package-lock.json`, 'utf8')) as {
 		packages: Record<string, { version: string; license?: string; dev?: boolean; devOptional?: boolean }>;
 	};
 	return Object.entries(lock.packages)
-		.filter(([path, entry]) => path === 'node_modules/vite' || (path !== '' && !entry.dev && !entry.devOptional))
+		.filter(([path, entry]) => ['node_modules/rolldown', 'node_modules/vite'].includes(path) || (path !== '' && !entry.dev && !entry.devOptional))
 		.map(([path, { version, license }]) => {
 			const folder = `${import.meta.dirname}/${path}`;
 			const file = existsSync(folder) ? readdirSync(folder).find((name) => /^(?:licen[cs]e|copying)/i.test(name)) : undefined;

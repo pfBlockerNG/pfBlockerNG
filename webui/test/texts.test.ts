@@ -55,6 +55,7 @@ test.each([
 	["<p>{busy && `Wait`}</p>", ['text in the code: Wait']],
 	['<input aria-label="Search" />', ['text in the code: Search']],
 	["<Button title={busy ? 'Wait' : undefined} />", ['text in the code: Wait']],
+	["<p>{kind === 'dns' && <b />}</p>", []],
 	["<p>{'Save ' + name}</p>", ['text in the code: Save ']],
 	["<p>{busy && ('Save' as string)}</p>", ['text in the code: Save']],
 	["<Select data={['All', none]} />", ['text in the code: All']],

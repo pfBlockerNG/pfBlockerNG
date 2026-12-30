@@ -2,7 +2,7 @@
 @media (max-width: 56.24em) {
 	.mantine-Button-root,
 	.mantine-ActionIcon-root,
-	.mantine-CloseButton-root,
+	.mantine-CloseButton-root:not(.mantine-Pill-remove),
 	.mantine-Input-input,
 	.mantine-NavLink-root,
 	.mantine-Tabs-tab {
@@ -10,16 +10,14 @@
 	}
 
 	.mantine-ActionIcon-root,
-	.mantine-CloseButton-root {
+	.mantine-CloseButton-root:not(.mantine-Pill-remove) {
 		min-width: 44px;
 	}
 
 	.mantine-Checkbox-label,
 	.mantine-Radio-label,
 	.mantine-Switch-label {
-		display: flex;
-		align-items: center;
-		min-height: 44px;
+		padding-block: 12px;
 	}
 
 	.mantine-Checkbox-body,

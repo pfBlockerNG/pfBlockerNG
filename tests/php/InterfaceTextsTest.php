@@ -232,6 +232,7 @@ final class InterfaceTextsTest extends TestCase
 
 	#[TestWith(['{"range": "Até {max}, de {min}: `<port>`"}', []])]
 	#[TestWith(['{"range": "De {min} (sim, {min}) a {max}"}', []])]
+	#[TestWith(['{"help": "Um **`nome`**"}', []])]
 	#[TestWith(['{"range": "De {min}"}', ['range: placeholders']])]
 	#[TestWith(['{"label": "Nome \\"label\\": x", "label" : "Nome"}', ['label: twice']])]
 	#[TestWith(['{"label": "Nome"}', ['pt-BR.json: a name that is never read'], 'pt-BR.json'])]
@@ -290,7 +291,7 @@ final class InterfaceTextsTest extends TestCase
 			if (str_contains($text, '|') && !str_contains($english[$key], '|')) {
 				$faults[] = "{$key}: a pipe";
 			}
-			if (preg_match('/\*\*|`/', (string) preg_replace(['/`[^`]+`/', '/\*\*.+?\*\*/'], '', $text)) === 1) {
+			if (preg_match('/\*\*|`/', (string) preg_replace(['/`[^`]+`/', '/\*\*.+?\*\*/'], 'x', $text)) === 1) {
 				$faults[] = "{$key}: markup that does not end";
 			} elseif (in_array($key, $plain, TRUE) && preg_match('/\*\*|`/', $text) === 1) {
 				$faults[] = "{$key}: markup in plain text";

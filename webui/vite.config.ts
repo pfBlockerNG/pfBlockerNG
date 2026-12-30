@@ -16,6 +16,8 @@ export default defineConfig({
 	},
 	test: {
 		allowOnly: false,
+		// Some tests run the whole build.
+		testTimeout: 60_000,
 		include: ['test/**/*.test.{ts,tsx}'],
 	},
 });

@@ -18,8 +18,8 @@ function strings(node: Node | null | undefined): string[] {
 		case 'Literal': return typeof node.value === 'string' ? [node.value] : [];
 		case 'TemplateLiteral': return node.quasis.map((quasi: Node) => quasi.value.cooked);
 		case 'ConditionalExpression': return [...strings(node.consequent), ...strings(node.alternate)];
-		case 'LogicalExpression':
-		case 'BinaryExpression': return [...strings(node.left), ...strings(node.right)];
+		case 'BinaryExpression': return node.operator === '+' ? [...strings(node.left), ...strings(node.right)] : [];
+		case 'LogicalExpression': return [...strings(node.left), ...strings(node.right)];
 		case 'ArrayExpression': return node.elements.flatMap(strings);
 		case 'JSXExpressionContainer':
 		case 'ParenthesizedExpression':
@@ -97,9 +97,9 @@ export function textFaults(file: string, code: string, english: Record<string, s
 
 	visit(program as unknown as Node);
 	const seen = new Set(Array.from(code.matchAll(CALL), ([, , key = '']) => key));
-	keys.difference(seen).forEach((key) => faults.add(`${key}: InterfaceTextsTest.php does not see this call`));
+	[...keys].filter((key) => !seen.has(key)).forEach((key) => faults.add(`${key}: InterfaceTextsTest.php does not see this call`));
 	if (faults.size === 0) {
-		seen.difference(keys).forEach((key) => faults.add(`${key}: InterfaceTextsTest.php takes this for a call`));
+		[...seen].filter((key) => !keys.has(key)).forEach((key) => faults.add(`${key}: InterfaceTextsTest.php takes this for a call`));
 	}
 	return [...faults];
 }

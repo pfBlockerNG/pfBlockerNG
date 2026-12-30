@@ -18,7 +18,7 @@ Node is needed here and in CI only. CI keeps `dist/` as the artifact `webui`.
 | `src/host.ts` | `Host`, the interface of the adapters. A page gets everything from `useHost()` |
 | `src/theme.ts`, `src/theme.css` | Colours, sizes and spacing. `eventColors` is for kinds of events, `stateColors` for states only |
 | `src/texts.ts` | The texts: see [interface-texts.md](../docs/misc/interface-texts.md) |
-| `licenses.ts` | The licenses that may be shipped. The build writes `dist/licenses.json` and fails on any other license, and on an import of a development package |
+| `licenses.ts` | The licenses that may be shipped. The build writes `dist/licenses.json` and fails on any other license, and on a development package in the JavaScript |
 | `test/fakeHost.ts` | The adapter of the tests |
 
 ## Rules

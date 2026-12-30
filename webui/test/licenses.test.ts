@@ -25,7 +25,7 @@ test('the build lists the license of every package it may hold', async () => {
 	const files = 'output' in result ? result.output : [];
 	const list = files.find((file) => file.fileName === LICENSES);
 	const names = (JSON.parse(String(list?.type === 'asset' && list.source)) as { name: string }[]).map(({ name }) => name);
-	expect(names).toEqual(expect.arrayContaining(['@mantine/core', 'react', 'react-dom', 'scheduler', 'vite']));
+	expect(names).toEqual(expect.arrayContaining(['@mantine/core', 'react', 'react-dom', 'rolldown', 'scheduler', 'vite']));
 	expect(names).not.toContain('vitest');
 });
 
