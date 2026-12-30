@@ -1442,17 +1442,28 @@ def test_a_query_sent_while_core_is_gone_is_answered_and_filtered(rig: Rig, prox
     """Core dies while pfB-DNS serves: its port stays with pfB-DNS, and the next Core answers what waited (#4986).
 
     Given pfB-DNS serving,
-    When Core is killed, and a client asks once for a listed name before the next Core serves,
+    When Core is killed, a client asks once for a listed name, and the Outpost, held still until that query waits in
+    the socket, starts the next Core,
     Then the Outpost still holds port 53, that one query gets the VIP, and Unbound ran moved throughout.
     """
     vm = rig.vm
     assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
-    pid = _pid_file(vm, PROXY_PID_FILE)
-    assert pid is not None, "no Core to kill"
-    held = _sh(
-        vm, f"kill -KILL {pid}; while kill -0 {pid} 2>/dev/null; do sleep 0.1; done; sockstat -46lw | grep -E '[:.]53 '"
-    )
-    answer, raw = _query(rig.client, rig.names.blocked, patience=120)
+    pid, outpost = _pid_file(vm, PROXY_PID_FILE), _pid_file(vm, OUTPOST_PID_FILE)
+    assert pid is not None and outpost is not None, f"Core {pid}, its Outpost {outpost}"
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            # a stopped Outpost reaps no Core: the dead one stays a zombie, which holds no socket
+            held = _sh(
+                vm,
+                f"kill -STOP {outpost}; kill -KILL {pid}; until ps -o stat= -p {pid} | grep -q Z; do sleep 0.1; done; "
+                "sockstat -46lw | grep -E '[:.]53 '",
+            )
+            asked = pool.submit(_query, rig.client, rig.names.blocked, patience=120)
+            waits = "netstat -an -p udp | awk '$2 > 0 && $4 ~ /[.]53$/' | grep -q ."
+            h.wait_until(lambda: _sh(vm, waits).returncode == 0, timeout=60.0, interval=0.5, what="the query to wait")
+        finally:
+            _sh(vm, f"kill -CONT {outpost}")
+        answer, raw = asked.result()
     assert held.returncode == 0 and "pfb-outpos" in held.stdout, f"port 53 right after Core's exit: {held.stdout!r}"
     assert "unbound" not in held.stdout, f"Unbound took port 53:\n{held.stdout}"
     assert h.is_null_ip(answer), f"the query sent while no Core served: {answer}\n{raw}"
