@@ -39,7 +39,8 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 	$posted = array_diff_key($_POST, array('__csrf_magic' => '', 'save' => '', 'act' => ''));
 	$input_errors = $act === 'user' ? pfb_policy_user_save($posted) : pfb_policy_user_group_save($posted);
 	if (!$input_errors) {
-		$said = sprintf($act === 'user' ? gettext('The User "%s" was saved.') : gettext('The User Group "%s" was saved.'), pfb_sanitize_text($posted['name']));
+		$name = pfb_sanitize_text($posted['name']);
+		$said = $act === 'user' ? pfb_text('policy.saved.user', ['name' => $name]) : pfb_text('policy.saved.user_group', ['name' => $name]);
 		header('Location: ' . pfb_policy_done_url(PFB_USER_GROUPS_PAGE, $said));
 		exit;
 	}
@@ -48,7 +49,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 	$act = '';
 	$refused = pfb_policy_delete($_POST['delete'], $loaded);
 	if ($refused === NULL) {
-		header('Location: ' . pfb_policy_done_url(PFB_USER_GROUPS_PAGE, $_POST['delete'] === 'users' ? gettext('The User was deleted.') : gettext('The User Group was deleted.')));
+		header('Location: ' . pfb_policy_done_url(PFB_USER_GROUPS_PAGE, $_POST['delete'] === 'users' ? pfb_text('policy.deleted.user') : pfb_text('policy.deleted.user_group')));
 		exit;
 	}
 	$input_errors[] = $refused;
@@ -60,14 +61,14 @@ if (!$input_errors && ($fault = pfb_policy_clients_fault()) !== NULL) {
 }
 $entry = array_column($clients[$kind], NULL, PFB_POLICY_KINDS[$kind][1])[$loaded] ?? NULL;
 if ($act !== '' && $posted === NULL && $loaded !== '' && $entry === NULL) {
-	$input_errors[] = sprintf(gettext('The %s does not exist.'), PFB_POLICY_KINDS[$kind][0]);
+	$input_errors[] = pfb_policy_not_found($kind);
 	$act = '';
 }
 
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.dns'), pfb_text('tab.user_groups'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', $act !== '' ? PFB_USER_GROUPS_PAGE : '@self');
 if ($act !== '') {
-	$pgtitle[] = $act === 'user' ? gettext('Edit User') : gettext('Edit User Group');
+	$pgtitle[] = $act === 'user' ? pfb_text('policy.user.edit') : pfb_text('policy.user_group.edit');
 	$pglinks[] = '@self';
 }
 $shortcut_section = 'pfblockerng';
@@ -98,15 +99,15 @@ if ($act === '') {
 	$lines = static fn(array $texts, string $none): string => $texts ? implode('<br />', array_map('htmlspecialchars', $texts)) : $none;
 ?>
 <div class="panel panel-default">
-	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Users')?></h2></div>
+	<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('policy.users.label')?></h2></div>
 	<div class="panel-body table-responsive">
 		<table class="table table-striped table-hover table-condensed" id="users">
 			<thead><tr>
-				<th><?=gettext('Name')?></th>
-				<th><?=gettext('Addresses')?></th>
-				<th><?=gettext('User Groups')?></th>
-				<th><?=gettext('Description')?></th>
-				<th><?=gettext('Actions')?></th>
+				<th><?=pfb_text_html('policy.name.label')?></th>
+				<th><?=pfb_text_html('policy.identifiers.label')?></th>
+				<th><?=pfb_text_html('policy.user_groups.label')?></th>
+				<th><?=pfb_text_html('policy.description.label')?></th>
+				<th><?=pfb_text_html('common.actions')?></th>
 			</tr></thead>
 			<tbody>
 <?php
@@ -114,8 +115,8 @@ if ($act === '') {
 ?>
 				<tr>
 					<td><?=htmlspecialchars($user['name'])?></td>
-					<td><?=$lines(array_column($user['identifiers'], 'identifier'), gettext('None'))?></td>
-					<td><?=$lines($group_names[$user['name']] ?? array(), gettext('None'))?></td>
+					<td><?=$lines(array_column($user['identifiers'], 'identifier'), pfb_text_html('policy.none'))?></td>
+					<td><?=$lines($group_names[$user['name']] ?? array(), pfb_text_html('policy.none'))?></td>
 					<td><?=htmlspecialchars($user['description'])?></td>
 					<td><?=pfb_policy_row_buttons(PFB_USER_GROUPS_PAGE, 'user', 'users', $user['name'], $user['name'])?></td>
 				</tr>
@@ -127,40 +128,40 @@ if ($act === '') {
 	</div>
 </div>
 <nav class="action-buttons">
-	<a class="btn btn-success btn-sm" id="adduser" href="<?=PFB_USER_GROUPS_PAGE?>?act=user"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=gettext('Add User')?></a>
+	<a class="btn btn-success btn-sm" id="adduser" href="<?=PFB_USER_GROUPS_PAGE?>?act=user"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('policy.user.add')?></a>
 </nav>
 <div class="panel panel-default">
-	<div class="panel-heading"><h2 class="panel-title"><?=gettext('User Groups')?></h2></div>
+	<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('tab.user_groups')?></h2></div>
 	<div class="panel-body table-responsive">
 		<table class="table table-striped table-hover table-condensed" id="usergroups">
 			<thead><tr>
-				<th><?=gettext('Name')?></th>
-				<th><?=gettext('Members')?></th>
-				<th><?=gettext('Group Policies')?></th>
-				<th><?=gettext('Description')?></th>
-				<th><?=gettext('Actions')?></th>
+				<th><?=pfb_text_html('policy.name.label')?></th>
+				<th><?=pfb_text_html('policy.members.label')?></th>
+				<th><?=pfb_text_html('tab.group_policies')?></th>
+				<th><?=pfb_text_html('policy.description.label')?></th>
+				<th><?=pfb_text_html('common.actions')?></th>
 			</tr></thead>
 			<tbody>
 <?php
 	foreach ($clients['userGroups'] as $group) {
 		$members = array();
 		foreach (array_column($group['users'], 'user') as $user) {
-			$members[] = sprintf(gettext('User %s'), htmlspecialchars($user));
+			$members[] = pfb_text_html('policy.members.user', ['name' => $user]);
 		}
 		foreach (array_column($group['networks'], 'network') as $network) {
 			$members[] = htmlspecialchars($network);
 		}
 		foreach (array_column($group['aliases'], 'alias') as $alias) {
 			$size = $alias_sizes[$alias] ?? NULL;
-			$members[] = sprintf(gettext('Alias %s'), htmlspecialchars($alias)) . ' ' . ($size ? sprintf(gettext('(entries: %d)'), $size)
-				: '<span class="text-danger">' . (!array_key_exists($alias, $alias_sizes) ? gettext('(does not exist)')
-					: ($size === NULL ? gettext('(members cannot be read)') : gettext('(no members)'))) . '</span>');
+			$members[] = pfb_text_html('policy.members.alias', ['name' => $alias]) . ' ' . ($size ? pfb_text_html('policy.members.count', ['count' => $size])
+				: '<span class="text-danger">' . (!array_key_exists($alias, $alias_sizes) ? pfb_text_html('policy.members.missing')
+					: ($size === NULL ? pfb_text_html('policy.members.unreadable') : pfb_text_html('policy.members.empty'))) . '</span>');
 		}
 ?>
 				<tr>
 					<td><?=htmlspecialchars($group['name'])?></td>
-					<td><?=$members ? implode('<br />', $members) : '<span class="text-danger">' . gettext('(no members)') . '</span>'?></td>
-					<td><?=$lines($policy_names[$group['id']] ?? array(), gettext('None'))?></td>
+					<td><?=$members ? implode('<br />', $members) : '<span class="text-danger">' . pfb_text_html('policy.members.empty') . '</span>'?></td>
+					<td><?=$lines($policy_names[$group['id']] ?? array(), pfb_text_html('policy.none'))?></td>
 					<td><?=htmlspecialchars($group['description'])?></td>
 					<td><?=pfb_policy_row_buttons(PFB_USER_GROUPS_PAGE, 'group', 'userGroups', $group['id'], $group['name'])?></td>
 				</tr>
@@ -172,15 +173,15 @@ if ($act === '') {
 	</div>
 </div>
 <nav class="action-buttons">
-	<a class="btn btn-success btn-sm" id="addgroup" href="<?=PFB_USER_GROUPS_PAGE?>?act=group"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=gettext('Add User Group')?></a>
+	<a class="btn btn-success btn-sm" id="addgroup" href="<?=PFB_USER_GROUPS_PAGE?>?act=group"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('policy.user_group.add')?></a>
 </nav>
 <div class="infoblock">
 <?php
-	print_info_box('<p>A <strong>Group Policy</strong> applies to the clients of its User Groups.</p>'
+	print_info_box('<p>' . pfb_text_html('policy.user_groups.intro') . '</p>'
 		. '<ul>'
-		. '<li>A <strong>User</strong> is a person or a device, with all of its addresses. Add one to give several addresses one name.</li>'
-		. '<li>A <strong>User Group</strong> holds Users, addresses, networks and firewall aliases. A whole network needs no User.</li>'
-		. '<li>A client that fits several Users is the one with the most specific address: a MAC address first, then an IP address, then the smallest network.</li>'
+		. '<li>' . pfb_text_html('policy.user_groups.intro.user') . '</li>'
+		. '<li>' . pfb_text_html('policy.user_groups.intro.group') . '</li>'
+		. '<li>' . pfb_text_html('policy.user_groups.intro.client') . '</li>'
 		. '</ul>', 'info', FALSE);
 ?>
 </div>
@@ -191,22 +192,22 @@ if ($act === '') {
 
 // The form: as posted after an error, else the entry as it is stored
 $text = static fn(string $field): string => is_string($posted[$field] ?? NULL) ? $posted[$field] : '';
-$form = new Form('Save');
+$form = new Form(pfb_text('common.save'));
 $form->addGlobal(new Form_Input('act', 'act', 'hidden', $act));
 $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
 $form->addGlobal(new Form_Input('seen', 'seen', 'hidden', $posted !== NULL ? (is_string($posted['seen'] ?? NULL) ? $posted['seen'] : '') : pfb_policy_seen($entry ?? array())));
-$section = new Form_Section($act === 'user' ? 'User' : 'User Group');
-$section->addInput(new Form_Input('name', '*' . gettext('Name'), 'text', $posted !== NULL ? $text('name') : $entry['name'] ?? '', array('maxlength' => '128')));
-$section->addInput(new Form_Input('description', gettext('Description'), 'text', $posted !== NULL ? $text('description') : $entry['description'] ?? ''));
+$section = new Form_Section($act === 'user' ? pfb_text('policy.user.title') : pfb_text('policy.user_group.title'));
+$section->addInput(new Form_Input('name', '*' . pfb_text('policy.name.label'), 'text', $posted !== NULL ? $text('name') : $entry['name'] ?? '', array('maxlength' => '128')));
+$section->addInput(new Form_Input('description', pfb_text('policy.description.label'), 'text', $posted !== NULL ? $text('description') : $entry['description'] ?? ''));
 
 if ($act === 'user') {
-	$section->addInput(new Form_Textarea('identifiers', '*' . gettext('Addresses'),
+	$section->addInput(new Form_Textarea('identifiers', '*' . pfb_text('policy.identifiers.label'),
 		$posted !== NULL ? $text('identifiers') : implode("\n", array_column($entry['identifiers'] ?? array(), 'identifier'))))
 		->setAttribute('wrap', 'off')
-		->setHelp('One IP address, network or MAC address per line. Each can belong to one User only.'
-			. '<div class="infoblock"><p>A MAC address follows a device when its IP address changes, and covers both IPv4 and IPv6. It does not work for:</p><ul>'
-			. '<li>a client behind another router</li>'
-			. '<li>a device that changes its MAC address, such as a phone with a private Wi-Fi address: turn that off for this network, or add the device again</li>'
+		->setHelp(pfb_text_html('policy.identifiers.help')
+			. '<div class="infoblock"><p>' . pfb_text_html('policy.identifiers.help.mac') . '</p><ul>'
+			. '<li>' . pfb_text_html('policy.identifiers.help.mac.router') . '</li>'
+			. '<li>' . pfb_text_html('policy.identifiers.help.mac.private') . '</li>'
 			. '</ul></div>');
 } else {
 	$picked = static fn(string $field, string $key): array => $posted !== NULL ? array_filter((array) ($posted[$field] ?? array()), 'is_string') : array_column($entry[$field] ?? array(), $key);
@@ -215,18 +216,18 @@ if ($act === 'user') {
 		return array_combine($names, $names);
 	};
 	$users = $picked('users', 'user');
-	$section->addInput(pfb_name_select('users', gettext('Users'), $users, $options(array_column($clients['users'], 'name'), $users)))
-		->setHelp('Use CTRL-click or COMMAND-click to select several.');
-	$section->addInput(new Form_Textarea('networks', gettext('Addresses and Networks'),
+	$section->addInput(pfb_name_select('users', pfb_text('policy.users.label'), $users, $options(array_column($clients['users'], 'name'), $users)))
+		->setHelp(pfb_text_html('policy.users.help'));
+	$section->addInput(new Form_Textarea('networks', pfb_text('policy.networks.label'),
 		$posted !== NULL ? $text('networks') : implode("\n", array_column($entry['networks'] ?? array(), 'network'))))
 		->setAttribute('wrap', 'off')
-		->setHelp('One IP address or network per line, for example <code>192.168.20.0/24</code>.');
+		->setHelp(pfb_text_html('policy.networks.help'));
 	$aliases = $picked('aliases', 'alias');
-	$section->addInput(pfb_name_select('aliases', gettext('Aliases'), $aliases, $options(pfb_policy_alias_names(), $aliases)))
-		->setHelp('Host and Network <a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>. A change of an alias takes effect here without a new save.'
-			. '<div class="infoblock">An alias that is deleted or renamed switches off every Group Policy of this User Group, and a notice says so. An alias without members matches no client.</div>');
-	$section->addInput(new Form_Checkbox('confirm_empty', gettext('Empty Aliases'), gettext('Store aliases without members'), isset($posted['confirm_empty']), 'on'))
-		->setHelp('Confirm a new alias above that has no members now. Stored aliases need no confirmation.');
+	$section->addInput(pfb_name_select('aliases', pfb_text('policy.aliases.label'), $aliases, $options(pfb_policy_alias_names(), $aliases)))
+		->setHelp(pfb_text_html('policy.aliases.help', [], ['aliases' => '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>'])
+			. '<div class="infoblock">' . pfb_text_html('policy.aliases.help.gone') . '</div>');
+	$section->addInput(new Form_Checkbox('confirm_empty', pfb_text('policy.confirm_empty.label'), pfb_text('policy.confirm_empty.option'), isset($posted['confirm_empty']), 'on'))
+		->setHelp(pfb_text_html('policy.confirm_empty.help'));
 }
 $form->add($section);
 print($form);

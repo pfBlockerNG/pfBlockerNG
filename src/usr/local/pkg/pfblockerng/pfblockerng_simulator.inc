@@ -571,7 +571,7 @@ function pfb_simulator_layer(array $layer): string {
 	}
 	foreach ($layer['off'] ?? [] as $off) {
 		$parts[] = pfb_text('diagnostics.simulator.layer.feature_off', [
-			'feature' => PFB_POLICY_LABELS[$off['feature']] ?? $off['feature'],
+			'feature' => pfb_policy_labels()[$off['feature']] ?? $off['feature'],
 			'policy' => pfb_simulator_policy($off['policy']),
 		]);
 	}
@@ -963,7 +963,7 @@ function pfb_simulator_finding(array $finding): string {
 function pfb_simulator_solution(array $solution): array {
 	$params = $solution['params'] ?? [];
 	$feature = (string) ($params['feature'] ?? '');
-	$featureLabel = PFB_POLICY_LABELS[$feature] ?? $feature;
+	$featureLabel = pfb_policy_labels()[$feature] ?? $feature;
 	$policyId = (string) ($params['policy'] ?? '');
 	$policy = in_array($policyId, ['', 'group-policy.dnsbl.baseline'], TRUE) ? '' : $policyId;
 	$policyName = pfb_simulator_policy($policyId);
