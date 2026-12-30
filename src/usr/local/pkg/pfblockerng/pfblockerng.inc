@@ -5729,7 +5729,7 @@ function pfb_dns_custom_row_errors(array $row): array {
  * issue #4410: DNS General's check of one custom server row as it is typed (transport, host, address): the save's reasons when it
  * would refuse the row, without asking Core; otherwise Core's server check of that row alone, Normal ones included, bounded as on
  * DNS > Status, in its table (pfb_dns_server_check()), or why Core refused the row, which marks it in error. The HTML is the row's
- * inline result, escaped here. ok is FALSE when Core did not answer: nothing was checked, so the page keeps the row's previous result.
+ * inline result, escaped here. ok is FALSE when Core did not answer or answered with an error: nothing was checked, so the page keeps the row's previous result.
  *
  * @param array<string, mixed> $post
  * @return array{ok: bool, errors: list<string>, html: string}

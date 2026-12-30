@@ -281,7 +281,7 @@ events.push(function() {
 		request.done(function(reply) {
 			if (!reply || typeof reply.html !== 'string') {
 				failed(null, 'error');
-			} else if (reply.ok === false) {	// Core did not answer: nothing was checked
+			} else if (reply.ok === false) {	// Core did not answer, or answered with an error: nothing was checked
 				warn(reply.html);
 			} else {
 				result.html(reply.html);

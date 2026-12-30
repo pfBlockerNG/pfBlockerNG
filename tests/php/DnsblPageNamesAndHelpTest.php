@@ -43,9 +43,9 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 	/** Each help says what the code does; the second text is what it said before, which the code does not do. */
 	#[TestWith(['dnsbl.checks.scope', 'While DNSBL blocking is off, for example during a pause by **DNSBL Control**, none of these checks blocks a name, with or without a Group Policy.', 'still run'])]
 	#[TestWith(['dnsbl.checks.exact', 'A DS or DNSKEY query for a name that only an exact entry lists goes to the resolver.', NULL])]
-	#[TestWith(['dnsbl.regex_cap.help.limits', 'A feed also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', NULL])]
+	#[TestWith(['dnsbl.regex_cap.help.limits', 'A feed that is used to block also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', NULL])]
 	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. **Deny Both**, **Deny Inbound** and **Deny Outbound** add a firewall rule that blocks them; **Alias Deny** and **Alias Native** add no rule.', 'and a firewall rule will be added'])]
-	#[TestWith(['dnsbl.idn.help.confusable', 'With **Block suspicious or malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
+	#[TestWith(['dnsbl.idn.help.confusable', 'unless **Block clearly-malicious homoglyphs** is disabled. With **Block suspicious or malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
 	#[TestWith(['group.order.help', 'With several **Primary** groups, the last one in the list is processed first.', NULL])]
 	#[TestWith(['dnsbl.ips.advanced.address.help', 'Do not manually enter Address(es).', 'Addresses(es)'])]
 	#[TestWith(['dnsbl.note.false_positives', "To debug issues with 'False Positives', the following tools can be used:", 'tools below'])]
