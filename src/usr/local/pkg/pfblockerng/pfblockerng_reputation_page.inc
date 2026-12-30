@@ -100,7 +100,7 @@ if ($_POST) {
 	if (isset($_POST['save'])) {
 
 		$_POST['et_header'] = pfb_sanitize_text(is_string($_POST['et_header'] ?? NULL) ? $_POST['et_header'] : '');	// issue #6449: a pasted name can end in a space
-		if (!empty($_POST['et_header']) && preg_match("/\W/", $_POST['et_header'])) {
+		if (preg_match("/\W/", $_POST['et_header'])) {
 			$input_errors[] = pfb_text('reputation.et.header.error');
 		}
 
