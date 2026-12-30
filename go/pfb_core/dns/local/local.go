@@ -30,7 +30,7 @@ type Table struct {
 func New(records []Record) *Table {
 	t := &Table{names: map[string][]netip.Addr{}, ptrs: map[string]string{}}
 	for _, r := range records {
-		name := normal(r.Name)
+		name := normal(strings.TrimSpace(r.Name))
 		if name == "" || strings.Contains(name, " ") {
 			continue
 		}
@@ -52,7 +52,7 @@ func New(records []Record) *Table {
 func (t *Table) Len() int { return len(t.names) }
 
 func normal(name string) string {
-	return ASCIILower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	return ASCIILower(strings.TrimSuffix(name, "."))
 }
 
 // ASCIILower folds ASCII only: strings.ToLower would fold the Kelvin sign into a "k", which a query's name never does.
@@ -147,9 +147,10 @@ func (t *Table) Answer(wire []byte) []byte {
 	return pack(reply)
 }
 
-// pack is m on the wire, with an SOA record when it has no answer.
+// pack is m on the wire, with an SOA record when it has no answer. The reply to a question for the SOA record itself has none: a client that
+// looks for the zone of a name, to update it there (RFC 2136), would take the name for the zone.
 func pack(m dnsmessage.Message) []byte {
-	if len(m.Answers) == 0 {
+	if len(m.Answers) == 0 && m.Questions[0].Type != dnsmessage.TypeSOA {
 		m.Authorities = []dnsmessage.Resource{SOA(m.Questions[0].Name, TTL)}
 	}
 	wire, err := m.Pack()

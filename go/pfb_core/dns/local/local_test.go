@@ -149,13 +149,29 @@ func TestALocalAnswerHasTheCDFlagOfTheQuery(t *testing.T) {
 }
 
 // Scenario (#6542, RFC 4343): letters match whatever their case, and only ASCII letters have one. strings.ToLower makes a "k" of the
-// Kelvin sign (U+212A).
+// Kelvin sign (U+212A). A space is a part of the name.
 func TestALocalNameMatchesInASCIICaseOnly(t *testing.T) {
 	tb := New([]Record{{Name: "kea.lan", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.5")}}})
 	if _, got := ask(t, tb, "KEA.Lan.", dnsmessage.TypeA); !slices.Equal(got, []string{"192.168.1.5"}) {
 		t.Errorf("KEA.Lan.: %v, want the address", got)
 	}
-	if m, _ := ask(t, tb, "\u212aea.lan.", dnsmessage.TypeA); m != nil {
-		t.Errorf("a name with the Kelvin sign: %+v, want no reply", m)
+	for _, other := range []string{"\u212aea.lan.", " kea.lan.", "\u00a0kea.lan."} {
+		if m, _ := ask(t, tb, other, dnsmessage.TypeA); m != nil {
+			t.Errorf("%q: %+v, want no reply", other, m)
+		}
+	}
+}
+
+// Scenario (#6542): a computer that updates its own name in the DNS (RFC 2136), as one in an Active Directory domain does,
+// looks for the zone of the name. It asks for the SOA record of the name, then of each name above, and takes the first SOA record it gets.
+//
+// Given a local name, when a client asks for its SOA record, then the reply has none in any section: the name is no zone.
+func TestALocalNameIsNotAZone(t *testing.T) {
+	tb := New([]Record{{Name: "pc.corp.example", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.5")}}})
+	for _, name := range []string{"pc.corp.example.", "5.1.168.192.in-addr.arpa."} {
+		m, _ := ask(t, tb, name, dnsmessage.TypeSOA)
+		if m == nil || m.RCode != dnsmessage.RCodeSuccess || len(m.Answers)+len(m.Authorities) != 0 {
+			t.Errorf("%s SOA: %+v, want NOERROR without a record", name, m)
+		}
 	}
 }
