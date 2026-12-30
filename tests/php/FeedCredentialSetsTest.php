@@ -57,7 +57,7 @@ final class FeedCredentialSetsTest extends TestCase
 	{
 		unset($GLOBALS['pfb']['feeds_catalog']);
 		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => $method === 'GetFeedCatalog'
-			? ['status' => 200, 'error' => NULL, 'body' => ['version' => 'v1', 'catalog' => $catalog, 'texts' => []]]
+			? ['status' => 200, 'error' => NULL, 'body' => ['version' => 'v1', 'catalog' => $catalog, 'texts' => [], 'categories' => []]]
 			: ['status' => 0, 'body' => NULL, 'error' => 'no service'];
 	}
 
