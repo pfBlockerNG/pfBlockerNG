@@ -996,6 +996,41 @@ final class FeedPagesTest extends TestCase
 		}
 	}
 
+	/** Issue #6349: Core requests the stored URL, so a "&" in it stays one. A URL that Core would refuse is still not stored. */
+	public function testTheFeedUrlOfAProviderIsStoredAsItsFileNamesIt(): void
+	{
+		$file = 'src/usr/local/pkg/pfblockerng/test_query_global_usage';
+		try {
+			foreach (["https://q.example/get?a=1&b='2'" => "https://q.example/get?a=1&b='2'", 'https://q.example/?a=1&amp;b=2' => 'https://q.example/?a=1&amp;b=2', "https://q.example/\t?a" => ''] as $url => $stored) {
+				file_put_contents($file, "XML: query\nTITLE: Query\nDESCR: d\nFEED: {$url}\nSIZE: 1\nWEBSITE: w\nLICENSE: l\nNAME: a\nNAME EN: A\n");
+				$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
+				$this->assertSame($stored, array_column(self::categories()['item'], 'feed', 'xml')['query']);
+				$this->assertSame($stored ?: NULL, array_column(pfb_core_schedule_settings()['categoryProviders'], 'feed', 'id')['query'] ?? NULL);
+			}
+		} finally {
+			unlink($file);
+		}
+	}
+
+	/** Issue #6349: the page that a save opens has ?saved=1 in its address, and its form posts back to that address. So does the group editor's. */
+	#[TestWith(['blacklist', []])]
+	#[TestWith(['category_edit', ['type' => 'ipv4', 'rowid' => '0']])]
+	public function testARefusedSaveOfThePageThatASaveOpenedShowsOnlyItsErrors(string $name, array $get): void
+	{
+		self::store([], ['A' => []]);
+		$shown = static function (array $post) use ($name, $get): array {
+			$GLOBALS['pfb_test_info_boxes'] = [];
+			try {
+				return [self::page($name, $get + ['saved' => '1'], $post)->querySelectorAll('.input-errors')->length, count(array_keys(array_column($GLOBALS['pfb_test_info_boxes'], 1), 'success', TRUE))];
+			} finally {
+				unset($GLOBALS['pfb_test_info_boxes']);
+			}
+		};
+		$GLOBALS['pfb_test_write_config_result'] = -1;
+		$this->assertSame([0, 1], $shown([]), 'errors, success boxes');
+		$this->assertSame([1, 0], $shown(['save' => 'Save'] + ($name === 'blacklist' ? self::categoryPost() : [])));
+	}
+
 	public function testARefusedWriteOfTheProviderSettingsIsSaid(): void
 	{
 		$GLOBALS['pfb_test_write_config_result'] = -1;
