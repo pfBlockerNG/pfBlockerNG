@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..timing import step_min_seconds, timed, timed_step  # issue #605 — per-step timing (PFB_TIMING)
+from ._matrix import own_variant
 from .conftest import (
     DEFAULT_BOOT_TIMEOUT,
     FIXTURES_DIR,
@@ -4367,6 +4368,28 @@ _METADATA_PROBE_CMD = (
 )
 
 
+# What Netgate's server answered on a CI runner and on a smoke box (issue #4491).
+_DEVICE_REFUSALS = ("device fingerprint not recognized", "license does not belong to device")
+
+
+def _metadata_refused(vm: SmokeVM, *, timeout: float) -> bool:
+    """Whether the refresh fails because Netgate's server refuses the guest's device ID.
+
+    No wait can produce the marker then (issue #4491). A Plus guest has a licensed device ID, so a
+    refusal there stays an error.
+    """
+    try:
+        refresh = vm.ssh("/usr/local/sbin/pfSense-upgrade", "-uf", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    print(f"PFB_BOOT_METADATA pfSense-upgrade -uf rc={refresh.returncode}\n{refresh.stdout}{refresh.stderr}")
+    return (
+        refresh.returncode != 0
+        and any(refusal in refresh.stdout + refresh.stderr for refusal in _DEVICE_REFUSALS)
+        and own_variant().variant != "Plus"
+    )
+
+
 def wait_boot_complete(
     vm: SmokeVM,
     *,
@@ -4396,6 +4419,7 @@ def wait_boot_complete(
     metadata process absent at 10:16:37Z and active 26s later), so an absent job is only
     conclusive once the job has been observed running -- and then it means the refresh
     FAILED, which raises rather than letting callers pkg-add through the ABI flip window.
+    The exception is a refresh Netgate's server refuses, see ``_metadata_refused``.
     """
     deadline = time.monotonic() + timeout
     snippet = "echo '<<BOOT>>' . (is_platform_booting() ? '1' : '0') . '<<END>>';"
@@ -4403,6 +4427,7 @@ def wait_boot_complete(
     last_metadata = "not checked"
     seen_metadata_job = False
     retried_metadata_job = False
+    checked_refusal = False
     while True:
         remaining = deadline - time.monotonic()
         if not remaining > 0:
@@ -4437,6 +4462,17 @@ def wait_boot_complete(
                 word = metadata.stdout.strip()
                 if word == "present":
                     return
+                if word == "idle" and retried_metadata_job and not checked_refusal:
+                    checked_refusal = True
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    if _metadata_refused(vm, timeout=min(30.0, remaining)):
+                        print(
+                            "PFB_BOOT_METADATA sentinel=absent: Netgate's server refuses this "
+                            "guest's device ID; continuing without the package metadata (issue #4491)"
+                        )
+                        return
                 if word == "running":
                     seen_metadata_job = True
                 elif word == "idle" and not retried_metadata_job:
