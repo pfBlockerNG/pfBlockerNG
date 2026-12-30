@@ -247,6 +247,74 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertSame(['write'], self::eventNames($result));
 	}
 
+	/** @return array<string, array{string, array<string, mixed>, string}> the type, the case that stores the group, the section of the result */
+	public static function openInboundRules(): array
+	{
+		return [
+			'an IPv4 group' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound']], 'Bravo'],
+			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'aliasports_in' => 'Ports']], 'Bravo'],
+			'an IPv4 group with a protocol alone' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp']], 'Bravo'],
+			'a continent' => ['geoip', ['africa' => ['action' => 'Deny_Inbound']], 'Africa'],
+		];
+	}
+
+	/** @return array<string, mixed> the stored group or continent at row 1 */
+	private static function rowOne(array $config, string $type): array
+	{
+		return $type === 'geoip' ? $config['installedpackages']['pfblockerngafrica']['config'][0] : self::group($config, 'Bravo', 'pfblockernggroupsv4');
+	}
+
+	/** Issue #6448: the summary refuses Permit Inbound and Permit Both for an inbound rule that the editors refuse, and stores nothing. */
+	#[DataProvider('openInboundRules')]
+	public function testTheSummaryRefusesAPermitWhoseInboundRuleWouldPassEverything(string $type, array $case, string $name): void
+	{
+		foreach (['Permit_Inbound', 'Permit_Both'] as $action) {
+			$result = $this->worker('plain', $case + ['type' => $type, 'post' => ['act' => 'update', 'type' => $type, 'postdata' => "aliasname-1={$name}&action-1={$action}"]]);
+
+			$errors = implode("\n", $this->ajaxErrors($result));
+			$this->assertStringContainsString(pfb_text('rules.permit_wan.error.impact'), $errors);
+			$this->assertMatchesRegularExpression('/need a (protocol|port or a destination)/', $errors);
+			$this->assertSame('Deny_Inbound', self::rowOne($result['disk'], $type)['action'], 'the stored action stays');
+			$this->assertSame([], $result['writes']);
+		}
+	}
+
+	/** @return array<string, array{string, array<string, mixed>, string}> */
+	public static function closedInboundRules(): array
+	{
+		$closed = ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasports_in' => 'Ports'];
+		return [
+			'an IPv4 group with a protocol and a port' => ['ipv4', ['bravo' => $closed], 'Bravo'],
+			'a continent with a protocol and a destination' => ['geoip', ['africa' => ['aliasports_in' => '', 'aliasaddr_in' => 'Hosts'] + $closed], 'Africa'],
+		];
+	}
+
+	#[DataProvider('closedInboundRules')]
+	public function testTheSummarySavesAPermitWhoseInboundRuleHasAProtocolAndATarget(string $type, array $case, string $name): void
+	{
+		$result = $this->worker('plain', $case + ['type' => $type, 'post' => ['act' => 'update', 'type' => $type, 'postdata' => "aliasname-1={$name}&action-1=Permit_Inbound"]]);
+
+		$this->assertSame('Permit_Inbound', self::rowOne($result['disk'], $type)['action']);
+	}
+
+	/** A group that already holds such a permit keeps it: the summary posts every row, and another change of the page must still save. */
+	public function testAStoredOpenPermitDoesNotRefuseAnotherChangeOfTheSummary(): void
+	{
+		$result = $this->worker('plain', ['type' => 'ipv4', 'bravo' => ['action' => 'Permit_Both'],
+			'post' => ['act' => 'update', 'type' => 'ipv4', 'postdata' => 'aliasname-0=Alpha&action-0=Deny_Both&aliasname-1=Bravo&action-1=Permit_Both']]);
+
+		$this->assertSame('Deny_Both', self::group($result['disk'], 'Alpha', 'pfblockernggroupsv4')['action']);
+		$this->assertSame('Permit_Both', self::group($result['disk'], 'Bravo', 'pfblockernggroupsv4')['action']);
+	}
+
+	/** A Permit Outbound has no inbound rule, so the summary saves it. */
+	public function testTheSummarySavesAPermitOutbound(): void
+	{
+		$result = $this->worker('plain', ['type' => 'ipv4', 'post' => ['act' => 'update', 'type' => 'ipv4', 'postdata' => 'aliasname-1=Bravo&action-1=Permit_Outbound']]);
+
+		$this->assertSame('Permit_Outbound', self::group($result['disk'], 'Bravo', 'pfblockernggroupsv4')['action']);
+	}
+
 	/** @return array<string, array{array<string, string>}> */
 	public static function updates(): array
 	{

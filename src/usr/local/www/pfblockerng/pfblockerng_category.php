@@ -269,6 +269,15 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 									} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
 									    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
 										$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
+									} elseif ($gtype !== 'dnsbl') {	// issue #6448: a change to such a permit gets the check of the editors; a stored one stays
+										$pfb_stored = $gtype === 'geoip'
+										    ? (array) config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $rowdata[$rowid]['aliasname'])) . '/config/0', [])
+										    : $rowdata[$rowid];
+										if ($value !== ($pfb_stored['action'] ?? '')) {
+											foreach (pfb_permit_inbound_errors($value, $pfb_stored) as $pfb_open) {
+												$input_errors[] = htmlspecialchars($pfb_open, ENT_NOQUOTES);
+											}
+										}
 									}
 									break;
 								case 'aliaslog':

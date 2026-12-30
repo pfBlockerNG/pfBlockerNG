@@ -362,10 +362,10 @@ def test_category_update_via_get_does_not_mutate_config(
     CSRF hole: a logged-in admin lured to a crafted link would flip real config. The
     fix makes the handler POST-only (``$_POST`` is never populated from ``$_GET``).
 
-    * GET: the full ``act=update&type=ipv4&rowid=0&postdata=action-0%3DPermit_Both``
+    * GET: the full ``act=update&type=ipv4&rowid=0&postdata=action-0%3DPermit_Outbound``
       query — the exact crafted-link shape — must leave the seeded row's action
       UNCHANGED. Pre-fix, the ``$_POST = $_REQUEST`` fold fed these params to the
-      handler and the row flipped to Permit_Both (this assert is the red→green).
+      handler and the row flipped to Permit_Outbound (this assert is the red→green).
     * CONTROL: the SAME parameters via the CSRF-token POST DO change the row —
       proving the GET was rejected for its METHOD, not for its payload.
 
@@ -381,7 +381,7 @@ def test_category_update_via_get_does_not_mutate_config(
         assert helpers.config_get(vm, cfg) == "Deny_Inbound", "seed did not land Deny_Inbound at row 0"
 
         # WHEN: the crafted-link GET (authenticated session, no CSRF token — GETs never carry one).
-        postdata = urlencode({"aliasname-0": alias, "action-0": "Permit_Both"})
+        postdata = urlencode({"aliasname-0": alias, "action-0": "Permit_Outbound"})
         query = urlencode({"act": "update", "type": "ipv4", "rowid": "0", "postdata": postdata})
         page = webui.get(f"{CATEGORY_PAGE}?{query}")
         assert not looks_like_login_page(page.text), "Category GET returned the login form (session lost)"
@@ -394,11 +394,40 @@ def test_category_update_via_get_does_not_mutate_config(
         )
 
         # CONTROL: the same parameters via the token POST DO mutate — the branch is the method.
-        _update_action(webui, 0, "Permit_Both", alias)
+        _update_action(webui, 0, "Permit_Outbound", alias)
         got = helpers.config_get(vm, cfg)
-        assert got == "Permit_Both", (
+        assert got == "Permit_Outbound", (
             f"the CSRF-token POST with identical params must still change the row action, got {got!r}"
         )
+    finally:
+        _restore_lists(vm, snap)
+
+
+def test_category_update_refuses_a_permit_inbound_that_the_editor_refuses(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """The Action list refuses Permit Inbound for a group whose inbound rule would pass everything (issue #6448).
+
+    Given a group with the action Deny Both and no inbound protocol, port or destination, the summary posts the action
+    Permit Inbound. The answer names what the rule needs, and the stored action stays Deny Both. Permit Outbound, which
+    has no inbound rule, is saved.
+    """
+    vm = smoke_vm
+    alias = "pfbcatpermit"
+    cfg = f"{IPV4_LISTS}/0/action"
+    snap = _snapshot_lists(vm)
+    try:
+        _seed_single_ipv4_row(vm, alias, "Deny_Both")
+        assert helpers.config_get(vm, cfg) == "Deny_Both", "seed did not land the action"
+
+        body = _update_action(webui, 0, "Permit_Inbound", alias)
+
+        assert "need a protocol" in body, f"the answer must say what the permit needs, got {body[:300]!r}"
+        assert helpers.config_get(vm, cfg) == "Deny_Both", "a refused action must not be stored"
+
+        _update_action(webui, 0, "Permit_Outbound", alias)
+        assert helpers.config_get(vm, cfg) == "Permit_Outbound"
     finally:
         _restore_lists(vm, snap)
 

@@ -980,12 +980,7 @@ function pfb_group_rule_errors(array $new): array {
 			$errors[] = $invert;
 		}
 	}
-	if (in_array($action, ['Permit_Inbound', 'Permit_Both'], TRUE)) {
-		$open = array_filter([$new['autoproto_in'] === 'any' ? pfb_text('group.error.permit_protocol') : '',
-			$new['aliasports_in'] === '' && $new['aliasaddr_in'] === '' ? pfb_text('group.error.permit_target') : '']);
-		$errors = [...$errors, ...array_values($open), ...($open === [] ? [] : [pfb_text('rules.permit_wan.error.impact')])];
-	}
-	return $errors;
+	return [...$errors, ...pfb_permit_inbound_errors($action, $new)];
 }
 
 /**
