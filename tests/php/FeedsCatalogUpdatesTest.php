@@ -58,7 +58,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 
 	private function catalog(?string $waiting): callable
 	{
-		return $this->core(['version' => self::OLD, 'catalog' => ['ipv4' => []], 'texts' => []] + ($waiting === NULL ? [] : ['waiting' => $waiting]));
+		return $this->core(['version' => self::OLD, 'catalog' => ['ipv4' => []], 'texts' => [], 'categories' => []] + ($waiting === NULL ? [] : ['waiting' => $waiting]));
 	}
 
 	/** @return array<string, array{0: mixed, 1: string}> */
@@ -154,7 +154,7 @@ final class FeedsCatalogUpdatesTest extends TestCase
 		$this->catalog(self::NEW);
 		$state = [];
 		pfb_feeds_catalog($state);
-		$this->assertSame(['version' => self::OLD, 'waiting' => self::NEW, 'core' => TRUE], $state);
+		$this->assertSame(['version' => self::OLD, 'waiting' => self::NEW, 'core' => TRUE, 'categories' => []], $state);
 		$again = [];
 		pfb_feeds_catalog($again);
 		$this->assertSame($state, $again, 'the second read of a request, which asks Core nothing');

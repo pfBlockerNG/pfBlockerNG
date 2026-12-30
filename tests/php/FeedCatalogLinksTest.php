@@ -71,7 +71,7 @@ final class FeedCatalogLinksTest extends TestCase
 	/** A catalog need not name its feeds: Core does not refuse one that does not. */
 	public function testACatalogWithoutIdsLinksNothing(): void
 	{
-		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['texts' => [],
+		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 200, 'error' => NULL, 'body' => ['texts' => [], 'categories' => [],
 			'catalog' => ['ipv4' => ['G' => ['feeds' => [['header' => 'A', 'url' => 'https://a.example/']]]]]]];
 		try {
 			$this->assertSame([], pfb_catalog_feeds('ipv4'));

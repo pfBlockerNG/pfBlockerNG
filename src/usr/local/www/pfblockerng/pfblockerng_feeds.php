@@ -29,9 +29,7 @@ pfb_global();
 
 $fconfig	= PfbConfig::readSection('installedpackages/pfblockerngglobal');
 
-// Load/convert Feeds (w/alternative aliasname(s), if user-configured)
-$feed_info	= convert_feeds_json();
-$feed_count	= $feed_info['count'] ?? array();
+convert_feeds_json();	// for $pfb['feeds_list']
 
 // Active sub-tab type (?type=ipv4|ipv6|dnsbl). The other pages' plain "Feeds" links have none.
 $gtype = 'ipv4';
@@ -189,28 +187,22 @@ print ($section);
 <div class="panel panel-default">
 	<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('feeds.section.catalog')?></h2></div>
 	<div class="panel-body">
-		<div style="margin: 10px 10px 10px 30px;">
-			<p><?=pfb_text_html('feeds.catalog.help', array('count' => (string) ($feed_count[$gtype] ?? 0)))?></p>
-			<p><?=pfb_text_html('common.warning')?> <?=pfb_text_html('feeds.catalog.warning')?></p>
-		</div>
-		<div class="table-responsive">
-		<table id="pfb_table" class="table table-hover table-condensed">
-			<thead>
-				<tr>
-					<th><?=pfb_text_html('feeds.catalog.feed')?></th>
-					<th><?=pfb_text_html('feeds.catalog.download')?></th>
-					<th><?=pfb_text_html('feed.groups.label')?></th>
-					<th><?=pfb_text_html('common.actions')?></th>
-				</tr>
-			</thead>
-			<tbody>
-<?=pfb_feeds_catalog_rows_html($gtype, $feed_info[$gtype] ?? array())?>
-			</tbody>
-		</table>
+		<p><?=pfb_text_html('feeds.catalog.help', array('count' => (string) count(pfb_catalog_offers($gtype))))?></p>
+		<p><?=pfb_text_html('common.warning')?> <?=pfb_text_html('feeds.catalog.warning')?></p>
+		<div id="pfb_catalog" data-locale="<?=htmlspecialchars(strtr((string) config_get_path('system/language', '') ?: 'en', '_', '-'))?>">
+<?=pfb_feeds_finder_html()?>
+<?=pfb_feeds_by_category_html($gtype)?>
 		</div>
 	</div>
 </div>
 <style>
 #pfb_feeds td.pfb-address { overflow-wrap: anywhere; }
+#pfb_catalog summary { cursor: pointer; display: list-item; padding: 6px 0; }
+#pfb_catalog .pfb-first { white-space: nowrap; }
+#pfb_catalog .pfb-notes { white-space: pre-line; }
+#pfb_catalog .pfb-finder label { margin: 0 12px 8px 0; font-weight: normal; }
 </style>
+<?=pfb_js_asset('pfblockerng_feeds_catalog.js', '/usr/local/www/pfblockerng/pfblockerng_feeds_catalog.js')?>
+
+<script>pfbFeedCatalog(document.getElementById('pfb_catalog'));</script>
 <?php include('foot.inc');?>

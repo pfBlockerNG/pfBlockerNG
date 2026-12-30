@@ -42,8 +42,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_catalog_frequencies')]
 #[CoversFunction('pfb_feed_use_links')]
 #[CoversFunction('pfb_feed_address_html')]
-#[CoversFunction('pfb_feeds_add_html')]
-#[CoversFunction('pfb_feeds_catalog_rows_html')]
 #[CoversFunction('pfb_feeds_group_names_save')]
 #[CoversFunction('pfb_feeds_rows_html')]
 #[CoversFunction('pfb_group_entries')]
@@ -572,17 +570,6 @@ final class FeedPagesTest extends TestCase
 			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
 		$this->assertNull($dom->querySelector('a[href^=javascript]'));
 		$this->assertSame(self::TYPED, $dom->querySelector('button[name=delete]')->getAttribute('value'));
-	}
-
-	/** By ID alone: a feed of the user's own with the same address is another feed. */
-	public function testTheCatalogSaysWhichGroupsHaveItsFeeds(): void
-	{
-		self::store([self::own(['id' => self::OPEN]), self::own(['url' => 'https://keyed.example/{token}'])], ['Mine' => [self::use(self::OPEN), self::use(self::OWN)]]);
-		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_catalog_rows_html('ipv4', convert_feeds_json()['ipv4']) . '</table>', LIBXML_NOERROR);
-		$rows = array_map(static fn($r): array => array_map(static fn($c): string => preg_replace('/^\s+|\s+$/u', '', $c->textContent), iterator_to_array($r->querySelectorAll('td, th'))), iterator_to_array($dom->querySelectorAll('tr')));
-		$this->assertSame([['G', '', ''], ['The Open list', 'Open', 'Mine', ''], ['The Keyed list', 'Keyed', '', ''], ['The Ask list', 'Ask', '', '']], $rows);
-		$this->assertSame(['type=ipv4&act=addgroup&atype=G', 'type=ipv4&act=add&atype=' . self::OPEN],
-			array_slice(array_map(static fn($a): string => explode('?', $a->getAttribute('href'))[1], iterator_to_array($dom->querySelectorAll('a.btn'))), 0, 2));
 	}
 
 	public function testTheNamesOfThePredefinedGroups(): void

@@ -438,18 +438,19 @@ def _feeds_table(webui: WebUI, page: str) -> str:
     """The rows of the pre-defined feeds, as rendered."""
     body = webui.get(page).text
     assert not looks_like_login_page(body), f"{page} returned the login form (session lost)"
-    table = re.search(r'<table id="pfb_table".*?</table>', body, re.DOTALL)
-    assert table is not None, f"{page} has no table of pre-defined feeds"
-    return table.group(0)
+    start = body.find('<div id="pfb_catalog"')
+    assert start != -1, f"{page} has no pre-defined feeds"
+    return body[start : body.index("<style>", start)]
 
 
 @pytest.mark.parametrize("section", ["ipv4", "ipv6", "dnsbl"])
 def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: helpers.SmokeVM, section: str) -> None:
-    """Issues #5692, #5717: every group and feed of the shipped bundle is there, with its texts, escaped.
+    """Issues #5692, #5717: every category and feed of the shipped bundle is there, with its texts, escaped.
 
     Given the bundle that the package ships, and Core running,
     When the Feeds page renders a type, and again with Core stopped,
-    Then both show the notes of every group and the name and links of every feed on offer, and no key of a text.
+    Then both show every category that has a feed, and the notes, name and links of every feed on offer,
+    and no key of a text.
     """
     english = BUNDLE["texts"]["en"]
     page = f"{FEEDS_PAGE}?type={section}"
@@ -468,17 +469,23 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
         return html.escape(text).replace("&#x27;", "&#039;")  # as PHP writes an apostrophe
 
     checked = 0
+    used: set[str] = set()
     for name, group in BUNDLE["catalog"][section].items():
         feeds = [feed for feed in group["feeds"] if feed.get("status") != "discontinued"]
         if not feeds:
             continue
-        for note in group["info"]:
-            assert escaped(english[note["i18n"]]) in served, f"{name}: a note is missing"
         for feed in feeds:
             assert f">{escaped(feed['feed'])}</a>" in served, f"{name}: {feed['feed']}"
-            assert f'href="{escaped(feed["url"])}"' in served, f"{name}: the URL of {feed['header']}"
+            linked = f'href="{escaped(feed["url"])}"' in served
+            assert linked == ("credential" not in feed), f"{name}: the URL of {feed['header']}"
+            for note in feed.get("info", ()):
+                assert escaped(english[note["i18n"]]) in served, f"{feed['header']}: a note is missing"
+            used.update(feed["categories"])
             checked += 1
     assert checked > 0, "the bundle has no feed of this type"
+    for category in BUNDLE["categories"]["dnsbl" if section == "dnsbl" else "ip"]:
+        shown = f"<summary><strong>{escaped(english[category['label']['i18n']])}</strong>" in served
+        assert shown == (category["id"] in used), f"{category['id']}: shown is {shown}"
     assert "i18n" not in served and "Array" not in served
 
     try:

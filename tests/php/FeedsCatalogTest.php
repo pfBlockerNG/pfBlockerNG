@@ -62,7 +62,7 @@ final class FeedsCatalogTest extends TestCase
 	{
 		config_set_path('system/language', 'pt_BR');
 		$this->core(['status' => 200, 'error' => NULL, 'body' => ['version' => 'v2026-12-24.1.aaaaaaa',
-			'catalog' => ['ipv4' => ['New' => ['description' => ['i18n' => 'new'], 'feeds' => []]]], 'texts' => ['new' => 'Novo']]]);
+			'catalog' => ['ipv4' => ['New' => ['description' => ['i18n' => 'new'], 'feeds' => []]]], 'texts' => ['new' => 'Novo'], 'categories' => []]]);
 		$this->assertSame(['ipv4' => ['New' => ['description' => 'Novo', 'feeds' => []]]], pfb_feeds_catalog());
 		$this->assertSame('Novo', convert_feeds_json()['ipv4']['New']['description']);
 		$this->assertSame([['GetFeedCatalog', ['locale' => 'pt_BR']]], $this->calls);
@@ -71,7 +71,7 @@ final class FeedsCatalogTest extends TestCase
 	/** During an upgrade the Core that runs may still be the former one, with the former catalog: the upgrade steps need the new package's. */
 	public function testAnInstallationReadsTheCatalogOfItsPackageAndNotOfARunningCore(): void
 	{
-		$this->core(['status' => 200, 'error' => NULL, 'body' => ['catalog' => ['ipv4' => []], 'texts' => []]]);
+		$this->core(['status' => 200, 'error' => NULL, 'body' => ['catalog' => ['ipv4' => []], 'texts' => [], 'categories' => []]]);
 		$prior = $GLOBALS['g'] ?? NULL;
 		$GLOBALS['g']['pfblockerng_install'] = TRUE;
 		try {
@@ -99,7 +99,7 @@ final class FeedsCatalogTest extends TestCase
 		$this->core($answer);
 		$group = pfb_feeds_catalog()['ipv4']['PRI1'];
 		$this->assertSame('PRI1 lists', $group['description']);
-		$this->assertSame("PRI1 lists\n\u{2003}\u{25CF}\u{2003}Many entries", $group['info']);
+		$this->assertSame("PRI1 lists\nMany entries", $group['info']);
 		$this->assertSame('Many entries', $group['feeds'][0]['info']);
 		$this->assertArrayNotHasKey('info', $group['feeds'][1]);
 		$this->assertSame('', $group['feeds'][2]['info'], 'no note is an empty text, which the page prints');
@@ -136,7 +136,7 @@ final class FeedsCatalogTest extends TestCase
 	{
 		config_set_path('installedpackages/pfblockerngglobal/feed_pri1', 'Mine');
 		$group = convert_feeds_json()['ipv4']['Mine'];
-		$this->assertSame(['Mine lists', "Mine lists\n\u{2003}\u{25CF}\u{2003}Many entries"], [$group['description'], $group['info']]);
+		$this->assertSame(['Mine lists', "PRI1 lists\nMany entries"], [$group['description'], $group['info']]);
 	}
 
 	/** Core runs the settings program and waits for it, so that program never asks Core. */

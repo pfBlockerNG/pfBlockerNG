@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -36,10 +37,11 @@ var signingKey = func() ed25519.PublicKey {
 
 // Bundle is one release.
 type Bundle struct {
-	Version string                       `json:"version"` // v<YYYY-MM-DD>.<N>.<commit>
-	Catalog jsontext.Value               `json:"catalog"`
-	Scripts map[string]string            `json:"scripts"` // by file name
-	Texts   map[string]map[string]string `json:"texts"`   // by locale, then by the key the catalog names
+	Version    string                       `json:"version"` // v<YYYY-MM-DD>.<N>.<commit>
+	Catalog    jsontext.Value               `json:"catalog"`
+	Categories jsontext.Value               `json:"categories"` // what the feeds block (#6106); nil: of a release before them
+	Scripts    map[string]string            `json:"scripts"`    // by file name
+	Texts      map[string]map[string]string `json:"texts"`      // by locale, then by the key the catalog names
 
 	date   string
 	number int
@@ -103,7 +105,13 @@ func Open(file []byte) (*Bundle, error) {
 	if err := json.Unmarshal(b.Catalog, &c); err != nil {
 		return nil, err
 	}
-	if err := b.check(c); err != nil {
+	var categories categories
+	if b.Categories != nil {
+		if err := json.Unmarshal(b.Categories, &categories); err != nil {
+			return nil, err
+		}
+	}
+	if err := b.check(c, categories); err != nil {
 		return nil, err
 	}
 	b.names.Renamed = map[string]map[string][]string{}
@@ -184,9 +192,12 @@ type catalog struct {
 	DNSBL map[string]group `json:"dnsbl"`
 }
 
+// kindDNSBL is the kind of the groups with the DNSBL categories. The other kinds share those of IP.
+const kindDNSBL = "dnsbl"
+
 // kinds is the groups of the catalog by their kind.
 func (c catalog) kinds() map[string]map[string]group {
-	return map[string]map[string]group{"ipv4": c.IPv4, "ipv6": c.IPv6, "dnsbl": c.DNSBL}
+	return map[string]map[string]group{"ipv4": c.IPv4, "ipv6": c.IPv6, kindDNSBL: c.DNSBL}
 }
 
 type group struct {
@@ -211,6 +222,29 @@ type feed struct {
 	Script     string            `json:"script"`
 	Credential string            `json:"credential"`
 	Alternate  []feed            `json:"alternate"`
+	// What the feed blocks and what is known of it (#6106), for the Feeds page.
+	Categories        []string `json:"categories"`
+	Method            string   `json:"method"`
+	FirstPublished    string   `json:"first_published"`
+	FirstPublishedURL string   `json:"first_published_url"`
+	UpdateFrequency   string   `json:"update_frequency"`
+	License           string   `json:"license"`
+	LicenseURL        string   `json:"license_url"`
+	CommercialUse     string   `json:"commercial_use"`
+	Languages         []string `json:"languages"`
+	IncludedIn        []string `json:"included_in"`
+}
+
+// categories is what the feeds of each kind block.
+type categories struct {
+	IP    []category `json:"ip"`
+	DNSBL []category `json:"dnsbl"`
+}
+
+type category struct {
+	ID          string `json:"id"`
+	Label       label  `json:"label"`
+	Description label  `json:"description"`
 }
 
 func (f feed) source() Source {
@@ -226,12 +260,13 @@ var (
 	word        = regexp.MustCompile(`^\w+$`)
 	scriptName  = regexp.MustCompile(`^\w+\.star$`)
 	shippedName = regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_pfB_`)
+	language    = regexp.MustCompile(`^[a-z]{2,3}$`)
 	adminName   = regexp.MustCompile(`^(ip|dnsbl|hook)_`)
 )
 
 // check is the first reason not to use the bundle: something that would be a wrong file name, table name or link, or a name
 // for nothing. The feeds repository checks more before it signs, and must refuse whatever is refused here.
-func (b *Bundle) check(c catalog) error {
+func (b *Bundle) check(c catalog, categories categories) error {
 	for name := range b.Scripts {
 		if !scriptName.MatchString(name) || adminName.MatchString(name) && !shippedName.MatchString(name) {
 			return fmt.Errorf("%q is not a name for a shipped script", name)
@@ -247,7 +282,14 @@ func (b *Bundle) check(c catalog) error {
 			keys = append(keys, field.Label)
 		}
 	}
+	for _, each := range slices.Concat(categories.IP, categories.DNSBL) {
+		keys = append(keys, each.Label, each.Description)
+	}
 	for section, groups := range c.kinds() {
+		known := categories.IP
+		if section == kindDNSBL {
+			known = categories.DNSBL
+		}
 		if len(groups) == 0 {
 			return fmt.Errorf("%s: no group", section)
 		}
@@ -260,6 +302,14 @@ func (b *Bundle) check(c catalog) error {
 			}
 			keys = append(append(keys, g.Description), g.Info...)
 			for _, f := range g.Feeds {
+				if b.Categories != nil && len(f.Categories) == 0 {
+					return fmt.Errorf("%s/%s: %s: no category", section, name, f.Header)
+				}
+				for _, id := range f.Categories {
+					if !slices.ContainsFunc(known, func(c category) bool { return c.ID == id }) {
+						return fmt.Errorf("%s/%s: %s: %q is not a category", section, name, f.Header, id)
+					}
+				}
 				for i, each := range append([]feed{f}, f.Alternate...) {
 					if i > 0 && len(each.Alternate) > 0 {
 						return fmt.Errorf("%s/%s: %s: an alternate has no alternates of its own", section, name, each.Header)
@@ -287,9 +337,14 @@ func (b *Bundle) checkFeed(c catalog, f feed, discontinued bool) error {
 	if !link(f.URL) || strings.HasPrefix(f.URL, "mailto:") {
 		return fmt.Errorf("%s: %q is not a web address", f.Header, f.URL)
 	}
-	for _, l := range []string{f.Website, f.Contact, f.Delist, f.Donate, f.Register} {
+	for _, l := range []string{f.Website, f.Contact, f.Delist, f.Donate, f.Register, f.FirstPublishedURL, f.LicenseURL} {
 		if l != "" && !link(l) {
 			return fmt.Errorf("%s: %q is not a link", f.Header, l)
+		}
+	}
+	for _, code := range f.Languages {
+		if !language.MatchString(code) {
+			return fmt.Errorf("%s: %q is not a language", f.Header, code)
 		}
 	}
 	if _, ok := b.Scripts[f.Script]; f.Script != "" && !ok {
