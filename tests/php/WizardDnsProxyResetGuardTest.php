@@ -25,7 +25,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_info', 'dnsbl_resolver', 'dnsbl_supptxt', 'dnsdir',
 		'dnsorigdir', 'etdir', 'ip_cache', 'matchdir', 'nativedir', 'origdir', 'permitdir', 'snapdir', 'supptxt', 'supptxt_v6',
 	];
-	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
+	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_unbound_configure_calls', 'pfb_test_unbound_configure_resolver', 'pfb_test_unbound_configure_hook', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
 		'pfb_test_write_config_result', 'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_config_read_lock_held', 'pfb_test_lock_held', 'pfb_test_try_lock_fail',
 		'pfb_test_lock_events'];
 	/** What the doubled write_config() throws: the reset that got past every guard and the sweep stops here, before it restarts services and exits the process. */
@@ -55,6 +55,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['input_errors'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
+		$GLOBALS['pfb_test_unbound_configure_calls'] = $GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description): void {
 			if ($description === self::RESET_WRITE) {
 				throw new \RuntimeException(self::RESET_WRITE);
@@ -443,6 +444,52 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertSame(['lock held' => TRUE, 'files deleted' => 0], $atWrite);
 		$this->assertSame([[WizardSweepProbeStream::SCHEME . '://db/masterfile', FALSE]], WizardSweepProbeStream::$unlinks,
 			'the first file deleted, and whether the DNS config lock was held then');
+	}
+
+	/** issue #5148: a reset whose write is refused deletes and redirects nothing, and the wizard's own step comes back. */
+	#[DataProvider('refusedWrites')]
+	public function testAResetWhoseWriteIsRefusedStopsThere(mixed $answer): void
+	{
+		$this->seedNeverMovedResolverOnDisk();
+		config_set_path('pfblockerng_wizard/step2/inbound_interface', 'wan');
+		$this->configXmlOnDisk($answer, self::RESET_WRITE);
+		$before = $GLOBALS['config'];
+		stream_wrapper_register(WizardSweepProbeStream::SCHEME, WizardSweepProbeStream::class);
+		WizardSweepProbeStream::$unlinks = [];
+		$GLOBALS['pfb']['dbdir'] = WizardSweepProbeStream::SCHEME . '://db';
+
+		try {
+			step4_submitphpaction();
+		} catch (\RuntimeException $stop) {
+			$this->fail('the refused reset went on: ' . $stop->getMessage());
+		}
+
+		$this->assertCount(1, $GLOBALS['input_errors']);
+		$this->assertStringContainsString('the configuration could not be written, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
+		$this->assertSame(3, $GLOBALS['stepid']);
+		$this->assertSame($before, $GLOBALS['config'], "the package's settings and the wizard's answers are still there");
+		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE);
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'] ?? [], 'the Resolver was not touched');
+	}
+
+	/** issue #5148: putting the Resolver back stopped pfB-DNS, so Unbound takes over even though the reset itself is refused. */
+	public function testARefusedResetStartsTheResolverItPutBack(): void
+	{
+		$this->seedStaleCopyOfAMovedResolver();
+		$GLOBALS['config'] = $this->disk;
+		$this->configXmlOnDisk(FALSE, self::RESET_WRITE);
+		$lockHeld = NULL;
+		$GLOBALS['pfb_test_unbound_configure_hook'] = static function () use (&$lockHeld): void {
+			$lockHeld = !empty($GLOBALS['pfb_test_lock_held']);
+		};
+
+		step4_submitphpaction();
+
+		$this->assertStringContainsString('so pfBlockerNG was not reset', (string) ($GLOBALS['input_errors'][0] ?? ''));
+		$this->assertSame('lan', $this->onDisk('unbound/active_interface'), 'before-state: the Resolver was put back');
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'] ?? [], 'Unbound serves port 53 again');
+		$this->assertFalse($lockHeld, 'other saves do not wait for the start of Unbound');
+		$this->assertStringContainsString('run an Update', (string) ($GLOBALS['input_errors'][1] ?? ''), 'pfB-DNS and its filtering stay off until then');
 	}
 }
 

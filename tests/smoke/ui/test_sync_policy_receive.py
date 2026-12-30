@@ -22,7 +22,7 @@ can apply a change here is the receive-triggered ``pfblockerng.php tick``.
     Given the changed payload was received and its apply is over
     When  the same payload is received
     Then  the record says ``unchanged``; nothing is pending, no tick is running, no second update pass ran and the
-          stored ``installedpackages`` is byte-identical
+          stored ``installedpackages`` is the same
 
   Scenario: a payload the receiver must refuse (a duplicate ``aliasname``)
     Given a box without the group
@@ -147,10 +147,13 @@ def _guest_json(vm: helpers.SmokeVM, php: str, *, secret: str = "", timeout: flo
     return json.loads(out[start + len(_OPEN) : end])
 
 
+# The settings in the shape pfSense persists: on 26.10 an empty section reads as array() until config.xml is
+# parsed again, then as '' (#5968).
 _STATE_PHP = _emit(
     "array("
     "'receive' => pfb_sync_receive_state_read($pfb['dbdir']), "
-    "'installedpackages_sha256' => hash('sha256', serialize(config_get_path('installedpackages'))), "
+    "'installedpackages_sha256' => "
+    "hash('sha256', serialize(pfb_sync_persisted_shape(config_get_path('installedpackages')))), "
     "'v4_aliasnames' => array_column(config_get_path('" + V4_LISTS + "', array()), 'aliasname')"
     ")"
 )
@@ -362,7 +365,7 @@ def test_identical_retry_is_a_noop(box: _Box) -> None:
 
 
 def test_refused_payload_stores_nothing_and_applies_nothing(box: _Box) -> None:
-    """A payload that fails validation leaves the stored policy byte-identical and applies nothing."""
+    """A payload that fails validation leaves the stored policy the same and applies nothing."""
     vm = box.vm
     payload = _changed_payload(box)
     rows = payload["installedpackages"]["pfblockernglistsv4"]["config"]
