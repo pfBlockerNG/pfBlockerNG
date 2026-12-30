@@ -419,7 +419,7 @@ mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core
 serves only from its applied status (Core's `GetDNSStatus`, issue #4459): the transports of the status panel list Core's listeners and refusals, and with
 no applied status the panel claims no transport.*
 
-*Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port while Unbound runs; while it does not, pfB-DNS
+*Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port; while Unbound counts as down (#6532), pfB-DNS
 forwards itself (the System > General Setup servers, then the DHCP/PPP/OpenVPN ones only when the server list may be overridden, then
 Quad9, Cloudflare and Google) and files its own notice through the adapter's `dns_notice` op, closed when Unbound answers again or pfB-DNS stops (a dismissal outlives the stop by 2 s at most, #4441).
 A platform that answers `unboundFallback` `false` (never pfSense) has neither: Unbound alone is asked (#6528).

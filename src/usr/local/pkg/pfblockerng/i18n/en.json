@@ -709,7 +709,7 @@
 	"dns.listen_vips.help": "On a selected VIP, port 443 may already be taken. On an automatically created VIP, port 443 is free.",
 	"dns.listen_vips.label": "Resolver VIPs",
 	"dns.mode.help": "Where **pfB-DNS** sends the queries it does not answer itself. Default: **Unbound**.",
-	"dns.mode.help.fallback": "When the DNS Resolver stops answering in **Unbound** mode, **pfB-DNS** raises a notice and uses these servers in order:",
+	"dns.mode.help.fallback": "When the DNS Resolver stops answering in **Unbound** mode, the first queries fail. **pfB-DNS** then raises a notice and uses these servers in order:",
 	"dns.mode.help.fallback.learned": "The servers learned from DHCP, PPP or OpenVPN, when the DNS server list may be overridden.",
 	"dns.mode.help.fallback.public": "Quad9, Cloudflare and Google.",
 	"dns.mode.help.fallback.system": "The **System > General Setup** servers.",
