@@ -47,7 +47,12 @@ def main(base_path: str, ours_path: str, theirs_path: str) -> int:
             return 1
         try:
             read(ours_path)
-        except (ValueError, RecursionError):
+        except (ValueError, RecursionError) as error:
+            # The file carries no conflict mark, so this line is all the user gets
+            print(
+                f"merge-i18n: the line merge left a file that is no catalog ({error}); repair it, then git add",
+                file=sys.stderr,
+            )
             return 1
         return 0
 

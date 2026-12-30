@@ -36,6 +36,8 @@ def _merge(tmp_path: Path, base: str, ours: str, theirs: str) -> tuple[int, str]
         text=True,
         check=False,
     )
+    assert "Traceback" not in done.stderr, done.stderr
+    (tmp_path / "said").write_text(done.stderr, encoding="utf-8")
     return done.returncode, (tmp_path / "ours").read_text(encoding="utf-8")
 
 
@@ -107,7 +109,7 @@ LONG = {f"k{n:02}": "T" for n in range(12)}
         (_catalog(LONG).replace('"k00": "T",', '"k00": "T"'), _catalog(LONG | {"k11": "changed"})),
         ('{\n\t"k": "ours",' + _catalog(LONG)[1:], _catalog(LONG)[:-3] + ',\n\t"k": "theirs"\n}\n'),
         (
-            _catalog(LONG).replace('"k00": "T"', '"k00": ' + "[" * 3000 + "]" * 3000),
+            _catalog(LONG).replace('"k00": "T"', '"k00": ' + "[" * 100000 + "]" * 100000),
             _catalog(LONG | {"k11": "changed"}),
         ),
     ],
@@ -123,6 +125,9 @@ def test_a_line_merge_that_gives_no_catalog_is_a_conflict(tmp_path: Path, ours: 
 
     assert status == 1
     assert '"k11": "changed"' in merged or '"k": "theirs"' in merged, "the line merge wrote its result"
+    assert "is no catalog" in (tmp_path / "said").read_text(encoding="utf-8"), (
+        "the file has no mark, so the driver says why"
+    )
 
 
 def _run(repo: Path, *argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
