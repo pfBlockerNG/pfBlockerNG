@@ -436,7 +436,7 @@ func (k *Keeper) refused(r *request, err error) {
 			k.logf("pfB-ZTA: the firewall does not take the pinholes, which is tried again: %v", err)
 		case tellAfter:
 			k.told = true
-			k.tell("The firewall refuses the rules of Zero Trust, so it does not work as set, and the mode Reject may reject connections that it should allow. " +
+			k.tell("The firewall refuses the rules of Zero Trust. Zero Trust does not work as set, and in Reject mode it may reject connections that should be allowed. " +
 				"The pfBlockerNG service keeps trying. The error: " + k.why)
 		}
 		k.release()
