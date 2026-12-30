@@ -311,12 +311,6 @@ PAGE_TABLE: tuple[Page, ...] = (
         "threats_host", "/pfblockerng/pfblockerng_threats.php?host=203.0.113.5", ("Threat Source IP", "Threat Lookups")
     ),
     Page("threats_port", "/pfblockerng/pfblockerng_threats.php?port=8443", ("Threat Port",)),
-    Page("software", "/pfblockerng/pfblockerng_software.php", ("New version check",)),
-    Page(
-        "software_check_failed",
-        "/pfblockerng/pfblockerng_software.php?check=failed",
-        ("could not read the pfBlockerNG",),
-    ),
     # ADR-12 Update Hooks (pre/post update-command list). Reached as the Update -> Hooks sub-tab;
     # the markers are the Form_Section titles ('Update Hooks (Pre/Post Update Scripts)' + 'Hook
     # Entries'), stable regardless of the tab restructure. The sub-tab nav itself is pinned by
@@ -4173,6 +4167,13 @@ def test_software_page_renders_when_override_forces_on(
         assert "pfb_pkg_ca_consent" not in resp.text, (
             "the retired CA-consent checkbox must not render on the Software page (issue #2691)"
         )
+        # what the page says after a Check now that could not read the catalogue
+        failed_path = f"{_SOFTWARE_PAGE}?check=failed"
+        failed = webui.get(failed_path)
+        result = evaluate_render(failed_path, failed.status_code, failed.text, ("could not read the pfBlockerNG",))
+        assert result.ok, f"Software page render after a failed check failed: {result.detail}"
+        for path, page in ((_SOFTWARE_PAGE, resp), (failed_path, failed)):
+            _assert_texts_are_shown(path, page.text)
         # The tab is injected everywhere on an enabled build — the positive of the tab-absent test.
         general = webui.get(_GENERAL_PAGE)
         assert _SOFTWARE_TAB_HREF in general.text, "the Software tab must be PRESENT when the gate is forced on"

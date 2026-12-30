@@ -32,17 +32,17 @@
  */
 
 $nocsrf = TRUE;
-$pfb_widget_include = '/usr/local/www/widgets/include/widget-pfblockerng.inc';
-if (!file_exists($pfb_widget_include)) {
-	$pfb_widget_include = dirname(__DIR__) . '/include/widget-pfblockerng.inc';
-}
-@require_once($pfb_widget_include);
 $pfb_widget_pkg_include = '/usr/local/pkg/pfblockerng/pfblockerng.inc';
 if (!file_exists($pfb_widget_pkg_include)) {
 	$pfb_widget_pkg_include = dirname(__DIR__, 3) . '/pkg/pfblockerng/pfblockerng.inc';
 }
 @require_once($pfb_widget_pkg_include);
 @require_once('guiconfig.inc');
+$pfb_widget_include = '/usr/local/www/widgets/include/widget-pfblockerng.inc';
+if (!file_exists($pfb_widget_include)) {
+	$pfb_widget_include = dirname(__DIR__) . '/include/widget-pfblockerng.inc';
+}
+@require_once($pfb_widget_include);
 
 pfb_global();
 
@@ -693,7 +693,7 @@ function pfBlockerNG_get_header($mode='') {
 						. "\n" . pfb_text_html('widget.total', array('count' => $counts['Match'])) . "\n{$ip_cleared}",
 				'Exempt'	=> pfb_text_html('widget.exempt.title')),
 			array(	'DNSBL'		=> pfb_text_html('widget.dnsbl.title', array(), array('count' => $stats[1]['DNSBL']))
-						. "\n" . pfb_text_html('widget.total', array('count' => $counts['DNSBL'])) . "\n{$dnsbl_cleared}",
+						. "\n" . pfb_text_html('widget.total', array('count' => $counts['DNSBL'] ?? '')) . "\n{$dnsbl_cleared}",
 				'Queries'	=> pfb_text_html('widget.queries.title') . "\n{$dnsbl_cleared}",
 				'Percent'	=> pfb_text_html('widget.percent.title'),
 				'Whitelist'	=> pfb_text_html('widget.whitelist.title')));

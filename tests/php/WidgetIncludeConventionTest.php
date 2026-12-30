@@ -46,4 +46,12 @@ final class WidgetIncludeConventionTest extends TestCase
 		$this->assertSame('<span title="Open &quot;Reports&quot; &gt; &quot;Unified&quot;">pfBlockerNG</span>', $pfblockerng_title);
 		$this->assertTrue(isset($pfblockerng_title_link), '$pfblockerng_title_link must still be defined');
 	}
+
+	/** The refresh of the widget opens its page directly: the include file reads a text, which needs the functions that pfSense's files bring. */
+	public function testTheWidgetLoadsPfSenseBeforeItsIncludeFile(): void
+	{
+		$src = (string) file_get_contents(__DIR__ . '/../../src/usr/local/www/widgets/widgets/pfblockerng.widget.php');
+		preg_match_all('/^@require_once\((.*?)\);$/m', $src, $m);
+		$this->assertSame(["\$pfb_widget_pkg_include", "'guiconfig.inc'", "\$pfb_widget_include"], $m[1]);
+	}
 }
