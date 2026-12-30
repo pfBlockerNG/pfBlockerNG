@@ -268,7 +268,7 @@ if [ -z "$_ROW_MATCHES" ] || [ "$_ROW_COUNT" -eq 0 ]; then
     exit 1
 fi
 if [ "$_ROW_COUNT" -gt 1 ]; then
-    printf 'smoke-on-box: FreeBSD major %s matches more than one BUILD row for runtime tuple selection (ABI %s) — refusing to silently pick one; set SMOKE_PHP_VERSION/SMOKE_PY_FLAVOR\n' \
+    printf 'smoke-on-box: FreeBSD major %s matches more than one BUILD row for runtime tuple selection (ABI %s) — refusing to silently pick one; set SMOKE_PHP_VERSION/SMOKE_PY_FLAVOR, or pass --abi for the image\n' \
         "$_freebsd_major" "$_ABI" >&2
     exit 1
 fi
