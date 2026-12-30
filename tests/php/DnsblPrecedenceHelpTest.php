@@ -53,7 +53,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	/** Issue #6096: the same holds between the Group Policies of a client and Baseline. */
 	public function testTheGroupPoliciesPageSaysThatTheStrongestRuleDecides(): void
 	{
-		$source = self::page('pfblockerng_group_policies.php');
+		$source = pfb_test_with_texts(self::page('pfblockerng_group_policies.php'));
 		$last = -1;
 		foreach (['<li>What you permit or block yourself: ', '<li>What your settings block: ', '<li>Feeds and <strong>TOP1M</strong>.</li>',
 			'Between rules of the same strength, the first policy of the client decides.', 'Your own blocks win over <strong>SafeSearch</strong> in any policy.'] as $text) {
@@ -89,7 +89,8 @@ final class DnsblPrecedenceHelpTest extends TestCase
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void
 	{
-		$this->assertStringContainsString("What you block yourself, and what <strong>' . \$label('tldAllow') . '</strong> or <strong>' . \$label('idnMode') . '</strong> blocks, stays blocked in every policy.",
-			self::page('pfblockerng_group_policies.php'));
+		$this->assertStringContainsString("pfb_text_html('policy.top1m.help', ['tld_allow' => \$label('tldAllow'), 'idn_mode' => \$label('idnMode')])", self::page('pfblockerng_group_policies.php'));
+		$this->assertStringContainsString('What you block yourself, and what <strong>TLD Allow</strong> or <strong>IDN Blocking</strong> blocks, stays blocked in every policy.',
+			pfb_text_html('policy.top1m.help', ['tld_allow' => pfb_policy_labels()['tldAllow'], 'idn_mode' => pfb_policy_labels()['idnMode']]));
 	}
 }
