@@ -251,7 +251,7 @@ Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
         REMOTE="${WORK}/remote.git"
         CLONE="${WORK}/clone"
         git_fixture init --quiet --bare "$REMOTE" >/dev/null 2>&1
-        # More commits than the 200 the fetch asks for: a shorter history cannot be cut.
+        # More commits than the depth of 200 the fetch once asked for: a shorter history cannot be cut.
         EMPTY_TREE="$(git_fixture -C "$REMOTE" mktree </dev/null)"
         REMOTE_TIP=''
         _n=0
