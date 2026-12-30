@@ -20,6 +20,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_whitelist_remove')]
 #[CoversFunction('dnsbl_whitelist_type')]
 #[CoversFunction('dnsbl_log_details')]
+#[CoversFunction('pfb_alerts_unlocked_entry_actions')]
 final class AlertsDomainListsTest extends TestCase
 {
 	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
@@ -735,6 +736,18 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['dnsbl_add|free.example'], self::replyIcons('free.example', [self::KIDS, 'noaaaa', 'free.example']), 'nothing blocked it');
 		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', []), 'a row of Baseline');
 		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009', 'permit', 'shop.example']), 'a deleted policy');
+	}
+
+	/** Issue #6531: an unlock holds for every client, so the "+" of the panel allows the domain in Baseline, and says so where a Group Policy can still block it. */
+	public function testThePlusOfAnUnlockedDomainSaysThatItIsForBaseline(): void
+	{
+		$plus = static fn(): string => pfb_alerts_unlocked_entry_actions('dnsbl', 'ads.example', 'DNSBL', [])['supp'];
+		$this->assertStringNotContainsString('Baseline', $plus(), 'no Group Policy');
+		self::policies([], [], []);
+		$this->assertStringContainsString('allows the domain in Baseline', $plus());
+		$this->assertStringContainsString('Custom Source', $plus());
+		$this->assertStringContainsString('"DNSBLWT|add|ads.example|DNSBL"', $plus());
+		$this->assertStringNotContainsString('Baseline', pfb_alerts_unlocked_entry_actions('ip', '192.0.2.1', 'pfB_A_v4', [])['supp'], 'an IP');
 	}
 
 	/** Issue #6111: Core refuses a policy with Bypass All that also has a DNSBL group, so an old row of one offers nothing and "+" from an old page saves nothing. */

@@ -2178,6 +2178,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
 		$supp_txt = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_entry]) . "\n\n"
 			. pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.whitelist.next_update') . "\n\n"
+			. (pfb_policy_group_takers() === array() ? '' : pfb_text_html('reports.unlocked.baseline') . "\n\n")
 			. pfb_text_html('reports.whitelist.options') . "\n\n"
 			. pfb_text_html('reports.whitelist.option.wildcard', [], ['domain' => $h_entry]) . "\n"
 			. pfb_text_html('reports.whitelist.option.only', [], ['domain' => $h_entry]) . "\n";
