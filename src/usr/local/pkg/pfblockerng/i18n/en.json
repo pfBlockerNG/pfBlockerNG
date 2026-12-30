@@ -2087,6 +2087,8 @@
 	"logs.error.missing": "Log file does not exist",
 	"logs.error.path": "Invalid filename/path",
 	"logs.error.read": "Failed to read log file",
+	"logs.file.feed": "{name} ({kind})",
+	"logs.file.feed_file": "{label}: {file}",
 	"logs.file.help": "Choose which log/file you want to view.",
 	"logs.file.label": "Log/File selection:",
 	"logs.file.select": "Select Log/File to load",
