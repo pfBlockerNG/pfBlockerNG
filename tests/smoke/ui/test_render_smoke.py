@@ -1196,6 +1196,21 @@ def test_hooks_page_documents_lifecycle_env_vars(webui: WebUI, php_error_log_gua
     assert "PFB_PRE_UNINSTALL" in body, "hooks page help does not document PFB_PRE_UNINSTALL"
 
 
+def test_update_view_button_keeps_its_label_whatever_label_is_posted(webui: WebUI) -> None:
+    """Issue #6393: pfSense posts the label of a button, in its own language, and prints the value as the text.
+
+    Given: the Update page, whose button offers View
+    When:  the button is pressed with a label of another language, then the button it offers next
+    Then:  the page offers End View, then View again, each with its own label
+    """
+    view = re.compile(r'<button[^>]*\bname="(log_view(?:_end)?)"[^>]*>(?:<i[^>]*>\s*</i>)?\s*([^<]*)</button>')
+    assert view.findall(webui.get(_UPDATE_PAGE).text) == [("log_view", "View")]
+    started = webui.post(_UPDATE_PAGE, {}, submit=("log_view", "Ansicht"))
+    assert view.findall(started.text) == [("log_view_end", "End View")], "a press of View did not start the log view"
+    ended = webui.post(_UPDATE_PAGE, {}, submit=("log_view_end", "Ansicht beenden"))
+    assert view.findall(ended.text) == [("log_view", "View")], "a press of End View did not end the log view"
+
+
 def test_update_log_textareas_are_readonly(webui: WebUI) -> None:
     """The Update page's two log windows are display-only — they render readonly.
 
