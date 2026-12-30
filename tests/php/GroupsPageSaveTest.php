@@ -134,6 +134,16 @@ final class GroupsPageSaveTest extends TestCase
 		$this->assertFalse($result['pendingMarked']);
 	}
 
+	/** Issue #6408: a delete of a row that is not there is a refusal too. */
+	public function testADeleteOfARowThatIsGoneIsRefused(): void
+	{
+		$result = $this->worker('plain', ['post' => ['act' => 'del', 'type' => 'dnsbl', 'rowid' => '7', 'aliasname' => 'Bravo']]);
+
+		$this->assertStringContainsString('not found', (string) $result['savemsg']);
+		$this->assertFalse($result['deleted']);
+		$this->assertSame([], $result['writes']);
+	}
+
 	/** Issue #6408: the page that a delete comes back to shows a refusal in a red box, and a delete that worked in a green one. */
 	public function testThePageShowsARefusedDeleteAsAnError(): void
 	{
