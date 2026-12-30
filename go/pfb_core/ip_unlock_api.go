@@ -212,11 +212,6 @@ func (h *ipHoles) run(ctx context.Context) {
 		case errors.Is(err, update.ErrStopped): // Core is closing
 		default:
 			wait, told = undoRetryMin, -1
-			h.mu.Lock()
-			if ok && h.seq == seq { // done, or failed for good: a later Set is kept
-				_ = os.Remove(h.pending)
-			}
-			h.mu.Unlock()
 			if err != nil {
 				h.logf("the temporary IP unlocks are not all carried out: %v", err)
 			}
@@ -230,6 +225,11 @@ func (h *ipHoles) run(ctx context.Context) {
 					return err
 				})
 			}
+			h.mu.Lock()
+			if ok && h.seq == seq { // done, or failed for good: a later Set is kept
+				_ = os.Remove(h.pending)
+			}
+			h.mu.Unlock()
 		}
 		round.err = err
 		close(round.done)

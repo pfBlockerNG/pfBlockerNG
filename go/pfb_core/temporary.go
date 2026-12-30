@@ -81,10 +81,13 @@ func (l *ledger) start(ctx context.Context) {
 		for retry := undoRetryMin; ; retry = min(2*retry, undoRetryMax) {
 			err := contain.Err(func() error {
 				held, err := l.read()
+				if err != nil {
+					return err
+				}
 				for _, a := range held {
 					l.arm(a)
 				}
-				return err
+				return nil
 			})
 			if err == nil {
 				return
