@@ -5,3 +5,7 @@
 # scripts/git-no-docs.sh — it derives its excludes from these entries.
 legacy/** linguist-documentation
 docs/** linguist-documentation
+
+# The interface text catalogs merge by key (issue #6442). scripts/setup-hooks.sh configures the driver; a clone
+# without it gets Git's own line merge.
+src/usr/local/pkg/pfblockerng/i18n/*.json merge=pfb-i18n

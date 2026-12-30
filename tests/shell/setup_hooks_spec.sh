@@ -42,4 +42,21 @@ Describe 'setup-hooks.sh contributor bootstrap'
     The value "$(git_fixture -C "$foreign" config --get core.hooksPath)" should equal '.githooks'
   End
 
+  It 'configures the merge driver of the interface text catalogs'
+    When run sh -c 'cd "$1" && exec sh "$2"' _ "$primary" "$script_abs"
+    The status should equal 0
+    The output should include 'core.hooksPath set to: .githooks'
+    The value "$(git_fixture -C "$primary" config --get merge.pfb-i18n.driver)" should equal 'python3 scripts/merge-i18n.py %O %A %B'
+  End
+
+  It 'gives the driver to a clone that was set up before it existed, at its next commit, and leaves its hooks path'
+    cp "${SHELLSPEC_PROJECT_ROOT:-$PWD}/.githooks/pre-commit" "${SHELLSPEC_PROJECT_ROOT:-$PWD}/.githooks/check-commit-identity.sh" "$primary/.githooks/" &&
+      git_fixture -C "$primary" config core.hooksPath "$primary/.githooks" || return 1
+    # The hook goes on to checks whose result depends on the host (an identity, a signing key): only what it configured counts.
+    When run sh -c 'cd "$1" && { sh .githooks/pre-commit 2>&1 || :; }' _ "$primary"
+    The output should be present
+    The value "$(git_fixture -C "$primary" config --get merge.pfb-i18n.driver)" should equal 'python3 scripts/merge-i18n.py %O %A %B'
+    The value "$(git_fixture -C "$primary" config --get core.hooksPath)" should equal "$primary/.githooks"
+  End
+
 End

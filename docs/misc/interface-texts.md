@@ -56,6 +56,20 @@ text is shown itself.
 `tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
 an unsorted `en.json`, and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
 
+## Merge two branches
+
+Git merges the files of the `i18n` folder by key, not by line (`scripts/merge-i18n.py`, named in `.gitattributes`). Two branches that
+add keys at the same place then merge and rebase without a stop, and the result is sorted. A key that both branches gave another text,
+or that one changed and the other removed, still stops the merge: Git then merges the file by line and marks the conflict as usual.
+A side that is no catalog goes to the line merge too. When the result of that merge is no catalog (a lost comma, a key twice),
+the merge stops although the file has no mark: the driver prints the reason; repair the file, then `git add` it.
+
+`sh scripts/setup-hooks.sh` configures the driver in a clone. A clone that was set up earlier gets it at its next commit, from the
+pre-commit hook. Without the driver Git merges the file by line, as it does everywhere else. The driver needs `python3`, as the hooks do.
+
+GitHub does not run the driver, so a pull request can still say that it conflicts. `git rebase origin/devel` in a clone with the
+driver resolves it.
+
 ## Add a language
 
 1. Copy `en.json` to `<locale>.json` in the same folder, with the language code pfSense uses: `fr.json`, or `pt_BR.json` for one country's
