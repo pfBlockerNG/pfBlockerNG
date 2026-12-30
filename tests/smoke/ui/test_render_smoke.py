@@ -112,8 +112,8 @@ PAGE_TABLE: tuple[Page, ...] = (
     # "Permit Firewall Rules" + "Interface(s)" are the two field labels of the #478
     # stacked layout (the toggle and the interface selector now render as separate
     # rows) -- the markers prove both fields render; the *visual* stacking is the
-    # ui_browser/maintainer tier. "no-AAAA" is the #480 label/section text (verbatim
-    # hyphenated form, guarding the #480 text against a casing/hyphen regression).
+    # ui_browser/maintainer tier. "No AAAA" is the label and section text,
+    # the same as on Group Policies (#6467).
     Page(
         "dnsbl",
         "/pfblockerng/pfblockerng_dnsbl.php",
@@ -122,12 +122,12 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Zero Trust (pfB-ZTA)",  # issue #6100: the Mode and exempt destinations of every client
             "Decision cache max entries",
             "Public-suffix handling",
-            "TLD Allow list",
+            "TLD Allow List",
             "DNS Redirect",
             "DoT/DoQ Block",
             "Permit Firewall Rules",
             "Interface(s)",
-            "no-AAAA",
+            "No AAAA",
             "pfB_DNSBLIP_v4",  # DNSBL IPs help text names the real alias (was stale 'pfB_DNSBL_IP')
             # issue #1669 slice C: the vendored CodeMirror 6 bundle include -- proves the
             # editor of the plain lists is wired on the page. Present because
@@ -137,7 +137,7 @@ PAGE_TABLE: tuple[Page, ...] = (
             # toggles render with their outcome-based labels.
             "Wildcard Blocking",
             "Recognize Shared-Hosting Suffixes (PSL PRIVATE)",
-            "Allow Only Selected Domain Suffixes",
+            "TLD Allow",
             "Allow Shared-Hosting Suffixes (PSL PRIVATE)",
             # issue #2371 Step 3: the two feed-at-suffix policy selects render with
             # their labels and (one representative) option text.

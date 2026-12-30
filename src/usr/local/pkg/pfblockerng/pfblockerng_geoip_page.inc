@@ -266,7 +266,7 @@ $section->addInput(new Form_StaticText(
 	. pfb_text_html('geoip.notes.wan') . '<br />'
 	. pfb_text_html('geoip.notes.wan.benefit') . '<br /><br />'
 	. pfb_text_html('geoip.notes.permit') . '<br /><br />'
-	. pfb_text_html('geoip.notes.source_definitions')
+	. pfb_text_html('geoip.notes.group_entry')
 	. '</div>'
 
 	. '<hr style="height: 1px; border: none; background-color: #d6d6d6;"/>'

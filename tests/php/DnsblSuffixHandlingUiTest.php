@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
- * DNSBL tab: AdBlock suffix handling and TLD Allow list rewrite.
+ * DNSBL tab: AdBlock suffix handling and TLD Allow List rewrite.
  *
  * Pins the section split, the tld_allow gating rewrite (hideMultiClass ->
  * section show/hide), the extracted picker help, and the issue #2371 rule that
@@ -38,7 +38,7 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 	{
 		$source = self::source();
 		$this->assertMatchesRegularExpression(
-			"/new Form_Section\(\s*'TLD Allow list'\s*,\s*'tld_allow_pickers'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
+			"/new Form_Section\(\s*'TLD Allow List'\s*,\s*'tld_allow_pickers'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
 			$source,
 			'TLD Allow pickers must be a Form_Section with id tld_allow_pickers'
 		);

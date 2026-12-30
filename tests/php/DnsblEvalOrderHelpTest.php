@@ -10,7 +10,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * Enable DNSBL infoblock: v4 evaluation order from evaluate_domain().
  *
  * The v3 text lived on pfb_py_block and must not be pasted: null-blocking is
- * not a stage property, and CNAME Validation / no-AAAA are not pipeline stages.
+ * not a stage property, and CNAME Validation / No AAAA are not pipeline stages.
  */
 final class DnsblEvalOrderHelpTest extends TestCase
 {
@@ -98,9 +98,9 @@ final class DnsblEvalOrderHelpTest extends TestCase
 			'evaluation-order infoblock must use an <ol> for discovery stages'
 		);
 		$this->assertStringNotContainsString('CNAME Validation', $ol[1]);
-		$this->assertStringNotContainsString('no-AAAA', $ol[1]);
+		$this->assertStringNotContainsString('No AAAA', $ol[1]);
 		$this->assertStringContainsString('CNAME Validation', $block);
-		$this->assertStringContainsString('no-AAAA', $block);
+		$this->assertStringContainsString('No AAAA', $block);
 		$this->assertStringContainsString('separate features', $block);
 	}
 

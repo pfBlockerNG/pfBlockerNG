@@ -19,7 +19,7 @@ final class DnsblPslPolicyUiTest extends TestCase
 		$source = self::source();
 		foreach ([
 			'Wildcard Blocking',
-			'Allow Only Selected Domain Suffixes',
+			'TLD Allow',
 			'Recognize Shared-Hosting Suffixes (PSL PRIVATE)',
 			'Allow Shared-Hosting Suffixes (PSL PRIVATE)',
 			'registrable',
