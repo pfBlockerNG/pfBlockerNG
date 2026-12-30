@@ -19,9 +19,9 @@ Pool is `pfb-box-1` … `pfb-box-8`, Debian 13 (trixie), x86_64.
 - `/dev/kvm` present + writable (hardware virtualisation). Everything need KVM.
 - Every tool `scripts/smoke-on-box.sh` preflights, in full: `git`, `jq`, `curl`, `uv`,
   `oras`, `python3`, `ssh`, `qemu-system-x86_64`, `qemu-img`, `dig`, `iptables`, `zstd`,
-  `tar`, `unzip`. On Debian those come from `git`, `jq`, `curl`, `qemu-system-x86` +
+  `tar`, `unzip`, `pgrep`. On Debian those come from `git`, `jq`, `curl`, `qemu-system-x86` +
   `qemu-utils`, `dnsutils` (`dig`), `iptables`, `openssh-client`, `zstd`, `tar`, `unzip`,
-  and `python3`. `rsync` is needed too, but only by `test_install_from_repo` (the host runs it in
+  `procps` (`pgrep`) and `python3`. `rsync` is needed too, but only by `test_install_from_repo` (the host runs it in
   `scripts/install-from-repo.sh`; the ci image bakes it), so `smoke-on-box.sh` does not preflight it.
   Dependency package builds use the repository's exact Python and
   packaging toolchain rather than Debian's ambient pip; prepare it with
@@ -260,7 +260,7 @@ upgrade, sync and a widget save.
      `oras` pulls pfSense and civm images into `/root/images/{pfsense,civm}`.
      The shared registry described above is the durable fleet cache when
      `PFB_LAN_REGISTRY` is set; qcow2 directories on the boxes remain workload-local.
-   - `pkill -9 -f qemu-system-x86_64`. Port floor lowered by the caller, not in-script:
+   - kill the VMs that a dead run of this checkout left behind, and no other (#6598). Port floor lowered by the caller, not in-script:
      the bootstrap `local-smoke.sh` sends runs
      `sysctl -w net.ipv4.ip_unprivileged_port_start=53` before the handoff, and `smoke-on-box.sh`
      treats the floor as a precondition, refusing to run when above 53 and naming the
@@ -417,6 +417,7 @@ command line at all (see `pfSsh.php` gotcha below).
   (e.g. blocking `/etc/rc.filter_configure_sync`) and read once, rather than polling for
   effect against fixed timeout (a rule-changing `reload()` launches the script detached,
   so apply can lag).
-- **Free ports between runs.** `pkill -9 -f qemu-system-x86_64` releases host
-  forwards (pfSense ssh 2222 / web 8080, civm ssh 2223) and LAN crossover socket.
+- **Free ports between runs.** A VM left behind holds the host forwards (pfSense ssh 2222 /
+  web 8080, civm ssh 2223) and the LAN crossover socket. `smoke-on-box.sh` kills those of its own checkout. By hand,
+  kill the pid of your own VM, never by name: a host is shared (#6598).
 - Published CE image reports `2.8.1-RELEASE` even though its tag is `2.8`.

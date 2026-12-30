@@ -103,8 +103,10 @@ while true; do
     fi
 
     # A dead qemu (bad image / KVM abort) will never answer — fail fast, even while
-    # still inside the initial grace.
-    if [ -n "$VM_PID" ] && ! kill -0 "$VM_PID" 2>/dev/null; then
+    # still inside the initial grace. The caller waits for us and has not reaped it, so a
+    # dead one can still exist, as a zombie, while another VM that holds its ports answers.
+    if [ -n "$VM_PID" ] && { ! kill -0 "$VM_PID" 2>/dev/null ||
+        case "$(ps -o stat= -p "$VM_PID" 2>/dev/null)" in Z*) true ;; *) false ;; esac; }; then
         echo "wait_ready: VM process ${VM_PID} exited after ${ELAPSED}s — boot failed, not waiting" >&2
         exit 1
     fi

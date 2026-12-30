@@ -125,10 +125,19 @@ STUBEOF
     git_fixture -C "$FAKE_ROOT" -c user.name=t -c user.email=t@example.com \
         commit --quiet --allow-empty -m seed >/dev/null 2>&1
 
+    for _killer in pkill killall; do
+        printf '#!/bin/sh\necho "%s $*" >> "%s/killed-by-name"\n' "$_killer" "$WORK" > "${WORK}/bin/${_killer}"
+        chmod +x "${WORK}/bin/${_killer}"
+    done
+    # The real pgrep, but it finds only the processes that an example started, so the script can kill no other.
+    true > "${WORK}/stand-ins"
+    _pgrep="$(command -v pgrep)"
+    printf '#!/bin/sh\n"%s" "$@" | grep -Fxf "%s/stand-ins"\n' "$_pgrep" "$WORK" > "${WORK}/bin/pgrep"
+    chmod +x "${WORK}/bin/pgrep"
+
     # Pin the port floor ABOVE 53 so the gate fires on every host. Reading the ambient
     # /proc value would make these examples host-dependent: on a host that already has the
-    # floor lowered the run sails past the gate into the real host prep, whose
-    # `pkill -9 -f qemu-system-x86_64` would kill a concurrent leg's VMs on a shared box.
+    # floor lowered the run sails past the gate into the real host prep.
     printf '1024\n' > "${WORK}/port-floor"
     PFB_ONBOX_PORT_FLOOR_FILE="${WORK}/port-floor"
 
@@ -139,7 +148,13 @@ STUBEOF
         PFB_ONBOX_PORT_FLOOR_FILE
   }
 
-  teardown() { rm -rf "$WORK"; }
+  # No example may kill by name: that reaches every VM of this user on the host (issue #6598). setup's stubs kill nothing and say so.
+  teardown() {
+    while read -r _stand_in; do kill -9 "$_stand_in" 2>/dev/null || true; done < "${WORK}/stand-ins"
+    _killed="$(cat "${WORK}/killed-by-name" 2>/dev/null || true)"
+    rm -rf "$WORK"
+    [ -z "$_killed" ] || { echo "$_killed" >&2; return 1; }
+  }
 
   BeforeEach 'setup'
   AfterEach 'teardown'
@@ -305,12 +320,6 @@ STUBEOF
     true > "${FAKE_ROOT}/out/smoke-images/pfsense/pfSense-Plus_26.03.qcow2"
     true > "${FAKE_ROOT}/out/smoke-images/civm/civm_v0.qcow2"
 
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD
     The status should equal 0
     The stderr should include 'running smoke'
@@ -349,8 +358,6 @@ STUBEOF
     mkdir -p "${FAKE_ROOT}/.venv/bin"
     printf '#!/bin/sh\nexit 0\n' > "${FAKE_ROOT}/.venv/bin/python"
     chmod +x "${FAKE_ROOT}/.venv/bin/python"
-    printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/pkill"
-    chmod +x "${WORK}/bin/pkill"
     true > "${WORK}/smoke-ssh-key"
     SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
     PFB_LAN_REGISTRY=10.0.0.111
@@ -470,6 +477,39 @@ STUBEOF
     The contents of file "$ORAS_ARGV_LOG" should not include 'pull --plain-http none'
   End
 
+  # ── only the VMs this checkout left behind are killed (issue #6598) ──────── #
+
+  # stand_in CWD DISK — a process that `pgrep -f` sees as a qemu with that disk; its pid in $VM.
+  stand_in() {
+    mkdir -p "${WORK}/vm" "$1"
+    [ -e "${WORK}/vm/qemu-system-x86_64" ] || cp "$(readlink -f "$(command -v sh)")" "${WORK}/vm/qemu-system-x86_64"
+    # In a substitution, so that it is no job of this shell, which would report the kill.
+    VM="$(cd "$1" && { "${WORK}/vm/qemu-system-x86_64" -c 'while true; do sleep 1; done' vm -drive "file=$2,if=none" </dev/null >/dev/null 2>&1 & echo "$!"; })"
+    echo "$VM" >> "${WORK}/stand-ins"
+    for _ in $(seq 100); do
+      ! ps -o args= -p "$VM" | grep -qF "file=$2" || return 0
+      sleep 0.1
+    done
+    echo "the stand-in with $2 did not start" >&2
+    return 1
+  }
+  state_of() { case "$(ps -o stat= -p "$1")" in ''|Z*) echo gone ;; *) echo running ;; esac; }
+
+  It 'kills the VM that a dead run of this checkout left behind, and no other VM'
+    Skip if 'no /proc, which tells where a process runs' [ ! -d /proc/self/cwd ]
+    geoip_seed_setup
+    stand_in "$FAKE_ROOT" "${WORK}/tmp/smoke-overlay.qcow2"; LEFT=$VM
+    stand_in "${WORK}/other-checkout" "${WORK}/tmp2/smoke-overlay.qcow2"; OTHER_RUN=$VM
+    stand_in "$FAKE_ROOT" "${WORK}/another-project/disk.qcow2"; FOREIGN=$VM
+    AfterRun look
+    look() { echo "left=$(state_of "$LEFT") other_run=$(state_of "$OTHER_RUN") foreign=$(state_of "$FOREIGN")"; }
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'running smoke'
+    The stdout should include 'left=gone other_run=running foreign=running'
+  End
+
   It 'pulls only pfSense when --no-two-vm is set'
     printf '0\n' > "${WORK}/port-floor"
     cat > "${FAKE_ROOT}/scripts/build-leg.sh" <<'STUBEOF'
@@ -500,12 +540,6 @@ STUBEOF
     SMOKE_PFSENSE_REF=ghcr.io/pfblockerng/pfsense-ce@sha256:manifest
     PFB_ONBOX_IMAGES_DIR="${FAKE_ROOT}/out/smoke-images"
     export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN SMOKE_PFSENSE_REF PFB_ONBOX_IMAGES_DIR
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 0
     The stderr should include 'running smoke'
@@ -576,12 +610,6 @@ STUBEOF
     FAKE_UV_EXIT=42
     export SMOKE_SSH_KEY FAKE_UV_EXIT
 
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 42
     The stderr should include 'provisioning test venv'
@@ -624,12 +652,6 @@ STUBEOF
     DEP_BUILDER_ARGV_LOG="${WORK}/dep-builder-argv"
     FAKE_UV_CREATE_PYTHON=1
     export SMOKE_SSH_KEY DEP_BUILDER_ARGV_LOG FAKE_UV_CREATE_PYTHON
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD --channel testing --no-two-vm
     The status should equal 0
     The stdout should include 'deps=/tmp/fake-dep.pkg'
@@ -678,12 +700,6 @@ STUBEOF
     git_fixture -C "$PREV_PORTS" sparse-checkout init --cone
     PREV_PORTS_HEAD="$(git_fixture -C "$PREV_PORTS" rev-parse HEAD)"
     SOURCE_EPOCH="$(git_fixture -C "$FAKE_ROOT" show -s --format=%ct HEAD)"
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 0
     The stdout should equal 'deps=/tmp/fake-dep.pkg'
@@ -693,10 +709,8 @@ STUBEOF
         "scripts/build-dep-pkg-portable.py --ports ${PREV_PORTS} --ports-sha ${PREV_PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 16 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
   End
 
-  # Parametrised over three entries drawn from different corners of the list: a box-only
-  # binary (iptables), the venv driver (uv), and the process reaper the teardown calls
-  # (pkill). A single-tool example proves the mechanism but not the LIST, so dropping an
-  # entry from it would otherwise go unnoticed.
+  # A single-tool example proves the mechanism but not the LIST, so dropping an entry from it
+  # would otherwise go unnoticed.
   # Parametrised over a tool the box always had and one this migration added. Not over a
   # tool that lives in /usr/bin: this example hides the tool by dropping every PATH entry
   # carrying it, and on Linux /bin symlinks to /usr/bin, so that would take `sh` with it
@@ -729,12 +743,6 @@ STUBEOF
     true > "${WORK}/smoke-ssh-key"
     SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
     export SMOKE_SSH_KEY
-
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
 
     # Drop every PATH entry that carries the tool, the stub's included: a bare
     # "$WORK/bin only" PATH would fail on a missing `sh` instead, which proves nothing.
@@ -779,12 +787,6 @@ STUBEOF
     SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
     PIP_NO_INDEX=1
     export SMOKE_SSH_KEY PIP_NO_INDEX
-
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
 
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 2
@@ -853,11 +855,6 @@ STUBEOF
     LEGACY_PKG_OUT="${WORK}/legacy dir/legacy.pkg"
     export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN SMOKE_PFSENSE_REF PREV_PKG_ARGV_LOG PREV_PKG_OUT \
       LEGACY_PKG_ARGV_LOG LEGACY_PKG_OUT
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
   }
 
   It 'builds the previous-devel package for the branch package and runs smoke with SMOKE_PREV_PKG set'
@@ -1178,7 +1175,7 @@ STUBEOF
   #
   # The config echo (config abi=... pfsense_ref=... civm_ref=...) fires BEFORE the
   # port-floor gate exits, so it is the seam these examples use to observe the
-  # rewrite without letting the run reach real host prep (pkill, venv, oras pulls).
+  # rewrite without letting the run reach real host prep (stale VMs, venv, oras pulls).
   # pfsense_ref/civm_ref are echoed AFTER their rewrite by construction (single
   # choke point right after PFSENSE_REF/CIVM_REF resolve).
 
@@ -1281,12 +1278,6 @@ STUBEOF
     SMOKE_PFSENSE_REF=ghcr.io/pfblockerng/pfsense-ce@sha256:manifest
     SMOKE_PHP_VERSION=8.5
     export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN SMOKE_PFSENSE_REF SMOKE_PHP_VERSION
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD --abi FreeBSD:16:amd64 --no-two-vm
     The status should equal 0
     The stderr should include 'php=8.5 py311'
@@ -1325,11 +1316,6 @@ STUBEOF
     SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
     SMOKE_GHCR_TOKEN=test-token
     export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
 
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 0
@@ -1372,12 +1358,6 @@ STUBEOF
     SMOKE_GHCR_TOKEN=test-token
     SMOKE_PFSENSE_REF=ghcr.io/pfblockerng/pfsense-ce@sha256:manifest
     export SMOKE_SSH_KEY SMOKE_GHCR_TOKEN SMOKE_PFSENSE_REF
-    cat > "${WORK}/bin/pkill" <<'STUBEOF'
-#!/bin/sh
-exit 0
-STUBEOF
-    chmod +x "${WORK}/bin/pkill"
-
     When run sh "$SCRIPT" --ref HEAD --abi FreeBSD:16:amd64 --no-two-vm
     The status should equal 1
     The stderr should include 'matches more than one BUILD row for runtime tuple selection'

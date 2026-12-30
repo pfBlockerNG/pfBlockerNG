@@ -90,7 +90,7 @@
 #   - checks out the requested ref
 #   - updates FreeBSD-ports (pfblockerng/use-github)
 #   - pulls pfSense + civm images into disposable per-run paths via oras
-#   - kills stale qemu (the bootstrap above lowers ip_unprivileged_port_start)
+#   - kills the VMs that a dead run left in the checkout (the bootstrap above lowers ip_unprivileged_port_start)
 #   - builds the .pkg via build-leg.sh
 #   - runs scripts/run-smoke.sh (the canonical pytest argv)
 #

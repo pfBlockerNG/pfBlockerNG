@@ -84,10 +84,19 @@ exit 0
 STUBEOF
     chmod +x "${WORK}/bin/uv"
 
-    for _absent in qemu-system-x86_64 qemu-img iptables dig ssh pkill curl zstd tar unzip; do
+    for _absent in qemu-system-x86_64 qemu-img iptables dig ssh curl zstd tar unzip; do
         printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/${_absent}"
         chmod +x "${WORK}/bin/${_absent}"
     done
+    for _killer in pkill killall; do
+        printf '#!/bin/sh\necho "%s $*" >> "%s/killed-by-name"\n' "$_killer" "$WORK" > "${WORK}/bin/${_killer}"
+        chmod +x "${WORK}/bin/${_killer}"
+    done
+    # The real pgrep, but it finds only the processes that an example started, so the script can kill no other.
+    true > "${WORK}/stand-ins"
+    _pgrep="$(command -v pgrep)"
+    printf '#!/bin/sh\n"%s" "$@" | grep -Fxf "%s/stand-ins"\n' "$_pgrep" "$WORK" > "${WORK}/bin/pgrep"
+    chmod +x "${WORK}/bin/pgrep"
     PATH="${WORK}/bin:${PATH}"
     export PATH
 
@@ -107,7 +116,13 @@ STUBEOF
         PFB_ONBOX_PORT_FLOOR_FILE
   }
 
-  teardown() { rm -rf "$WORK"; }
+  # No example may kill by name: that reaches every VM of this user on the host (issue #6598). setup's stubs kill nothing and say so.
+  teardown() {
+    while read -r _stand_in; do kill -9 "$_stand_in" 2>/dev/null || true; done < "${WORK}/stand-ins"
+    _killed="$(cat "${WORK}/killed-by-name" 2>/dev/null || true)"
+    rm -rf "$WORK"
+    [ -z "$_killed" ] || { echo "$_killed" >&2; return 1; }
+  }
 
   BeforeEach 'setup'
   AfterEach  'teardown'
