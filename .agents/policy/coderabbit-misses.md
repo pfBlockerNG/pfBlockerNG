@@ -13,11 +13,13 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `6c02c9214`  core, www: remove the rules typed in a Group Policy  (#6323) — over its limit of 100 files; Leveret triaged, Codex clean
 - `c8e365437`  sync (4.0): store an added target enabled, and save without a target  (#6420) — quota refused twice; Leveret triaged on 8cdc0515c, Codex clean
 - `157042303`  sync: store an added target enabled, and save without a target  (#6406) — quota refused twice; Leveret triaged on b5b3472e4, Codex clean
 - `6a0a6922e`  www: store a feed URL unescaped, and no success message on a refused save  (#6412) — not asked, limit in use; Leveret triaged, Codex clean
 - `9a0ed1096`  tests: replace the platform config in one step  (#6413) — not asked, limit in use; Leveret triaged, Codex clean
 - `f5bf07a8a`  core: keep the previous DNSBL snapshot, and refuse clients when none loads  (#6407) — not requested (owner); Leveret triaged, Codex clean on cd2da00ad
+- `641cb86cc`  tests: say what the node's syslogd did when an HA log marker is lost  (#6403) — not requested; Leveret triaged, Codex clean
 - `2bd5f1840`  tests: keep shell specs independent of the machine's speed  (#6394) — quota refused; Leveret triaged, Codex clean
 - `4b10ce81f`  tests: share neither Core's store nor its Outpost link with a running Core  (#6384) — quota refused; Leveret triaged, Codex clean
 - `23d3354eb`  tests: keep system.log whole for a live run  (#6381) — quota refused; Leveret triaged, Codex clean
