@@ -473,6 +473,21 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->assertFileExists("{$this->dir}/pfb_sync_findings.json");
 	}
 
+	/** A receive that died before pfSense wrote it leaves its mark; the mark counts for five minutes, a write takes seconds. */
+	public function testAReceiveThatWasNeverWrittenHoldsNoUpdateBackAfterFiveMinutes(): void
+	{
+		$this->seedNode(PFB_SYNC_POLICY, 'manual');
+		$this->receiveNotWrittenYet();
+		pfb_sync_receive_state_update($this->dir, static function (array $state): array {
+			$state['last']['time'] -= 301;
+			return $state;
+		});
+
+		pfb_sync_on_update();
+
+		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']));
+	}
+
 	/** The mark of a receive ends with the receive: a node that is set back by hand to the policy of before sends that edit. */
 	public function testAnEditBackToThePolicyOfBeforeTheReceiveIsSent(): void
 	{

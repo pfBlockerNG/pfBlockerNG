@@ -377,6 +377,7 @@ final class SyncPolicyStatusTest extends TestCase
 		$this->receive(self::injectedPayload());
 		$second = $this->last();
 		$this->assertSame('unchanged', $second['outcome']);
+		$this->assertArrayNotHasKey('from_digest', $second, 'pfSense writes nothing for it (issue #6555)');
 		foreach (['incoming_digest', 'accepted_digest', 'ignored', 'ignored_count'] as $key) {
 			$this->assertArrayHasKey($key, $second);
 			$this->assertSame($first[$key], $second[$key], $key);

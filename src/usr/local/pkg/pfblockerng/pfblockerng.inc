@@ -20946,7 +20946,8 @@ function pfb_sync_sender_panel(array $send): string {
 
 /*
  * Receive state, {$dbdir}/pfb_sync_receive.json (root-only, never a payload value): the digest of the
- * last accepted policy, the last receive outcome, once a changed receive opened one, the apply
+ * last accepted policy, the last receive outcome (with 'from_digest' until pfSense has written a
+ * changed receive, #6555), once a changed receive opened one, the apply
  * record and, from an accepted receive on, the legacy payload digests at that receive (#3674).
  * A missing or corrupt file reads as both NULL with no apply or legacy_digests key.
  *
@@ -21075,13 +21076,14 @@ function pfb_sync_receive_accepted_clear(string $dbdir, array $io = []): void {
  * Issue #6555: a changed receive is recorded before pfSense writes its paths. Until that write this node's policy is still the
  * one that the receive started from ('from_digest' of the last record), and an Update that ends then would send that policy,
  * take its legacy digests for the received one and store its findings under the received digest. The mark ends with the receive
- * (pfblockerng_plugin_xmlrpc_recv_done()), so a later edit back to that policy is an edit. An Update that read the configuration
- * just before the record was published still sends the policy of before: no order on one node prevents that.
+ * (pfblockerng_plugin_xmlrpc_recv_done()), so a later edit back to that policy is an edit. A receive that died before the write
+ * leaves its mark, so the mark counts for five minutes; the write follows the record within seconds. An Update that read the
+ * configuration just before the record was published still sends the policy of before: no order on one node prevents that.
  *
  * @param ?array<string,mixed> $last the last record of the receive state
  */
 function pfb_sync_receive_unwritten(?array $last): bool {
-	return is_string($last['from_digest'] ?? NULL) && $last['from_digest'] === pfb_sync_policy_current_digest();
+	return is_string($last['from_digest'] ?? NULL) && time() - (int) ($last['time'] ?? 0) < 300 && $last['from_digest'] === pfb_sync_policy_current_digest();
 }
 
 /*
@@ -21499,7 +21501,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 			'accepted_digest' => $accepted,
 			'ignored'         => array_slice($ignored, 0, 100),
 			'ignored_count'   => count($ignored),
-		) + ($changed === array() || $from === $accepted ? array() : array('from_digest' => $from)),
+		) + ($changed === array() ? array() : array('from_digest' => $from)),
 		$legacy
 	)) {
 		return array();
