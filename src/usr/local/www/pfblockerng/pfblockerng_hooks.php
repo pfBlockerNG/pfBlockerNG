@@ -86,6 +86,7 @@ if ($_POST) {
 			// PHP 8 TypeError and break the save. Reject non-scalars up front.
 			if (!is_scalar($value) && $field !== 'hook_credentials') {	// a list of credential set names
 				$input_errors[] = pfb_text('hooks.error.field');
+				$_POST[$key] = '';	// the refused form is built from the post
 				continue;
 			}
 
@@ -151,26 +152,25 @@ if ($_POST) {
 			}
 		}
 
-		if (!$input_errors) {
-
-			// Rebuild the hooks list from POST, preserving row order. Map each
-			// rowhelper field to the config key the runner consumes.
-			$hooks = array();
-			foreach (array_keys($rowhelper_exist) as $rowid) {
-				$hook = array(
-					'script'	=> (string) ($_POST["hook_script-{$rowid}"] ?? ''),
-					'when'		=> (string) ($_POST["hook_when-{$rowid}"] ?? 'pre'),
-					'enabled'	=> (isset($_POST["hook_enabled-{$rowid}"]) && $_POST["hook_enabled-{$rowid}"] === 'on') ? 'on' : '',
-					'description'	=> (string) ($_POST["hook_description-{$rowid}"] ?? ''),
-					'timeout'	=> (string) ($_POST["hook_timeout-{$rowid}"] ?? ''),
-				);
-				$sets = pfb_hook_credential_sets(implode(',', (array) ($_POST["hook_credentials-{$rowid}"] ?? array())));
-				if ($sets) {	// a row without sets is stored as before
-					$hook['credential_sets'] = implode(',', $sets);
-				}
-				$hooks[] = $hook;
+		// Rebuild the hooks list from POST, preserving row order. Map each
+		// rowhelper field to the config key the runner consumes.
+		$hooks = array();
+		foreach (array_keys($rowhelper_exist) as $rowid) {
+			$hook = array(
+				'script'	=> (string) ($_POST["hook_script-{$rowid}"] ?? ''),
+				'when'		=> (string) ($_POST["hook_when-{$rowid}"] ?? 'pre'),
+				'enabled'	=> (isset($_POST["hook_enabled-{$rowid}"]) && $_POST["hook_enabled-{$rowid}"] === 'on') ? 'on' : '',
+				'description'	=> (string) ($_POST["hook_description-{$rowid}"] ?? ''),
+				'timeout'	=> (string) ($_POST["hook_timeout-{$rowid}"] ?? ''),
+			);
+			$sets = pfb_hook_credential_sets(implode(',', array_filter((array) ($_POST["hook_credentials-{$rowid}"] ?? array()), 'is_string')));
+			if ($sets) {	// a row without sets is stored as before
+				$hook['credential_sets'] = implode(',', $sets);
 			}
+			$hooks[] = $hook;
+		}
 
+		if (!$input_errors) {
 			if (empty($hooks)) {
 				config_del_path('installedpackages/pfblockerng/config/0/hooks');
 			} else {
@@ -187,8 +187,8 @@ if ($_POST) {
 				exit;
 			}
 			$input_errors[] = pfb_text('hooks.error.not_written');
-			$pfb['gconfig']['hooks'] = ['row' => $hooks];	// the form as it was posted
 		}
+		$pfb['gconfig']['hooks'] = ['row' => $hooks];	// issue #6422: a refused save shows the form as it was posted
 	}
 }
 

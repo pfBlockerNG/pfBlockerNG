@@ -999,7 +999,7 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 		}
 		return [];
 	}
-	$credential = pfb_core_feed_credential_fault($feed);
+	$credential = pfb_text_english(static fn(): ?string => pfb_core_feed_credential_fault($feed));	// a fault goes to the log
 	return match (TRUE) {
 		$feed['text'] !== ''                => $fault('text', 'a feed that is downloaded has none'),
 		($feed['content'] ?? 'domains') !== 'domains' => $fault('content', 'a feed that is downloaded has none'),

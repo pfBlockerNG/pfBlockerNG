@@ -497,7 +497,7 @@ function pfb_credential_set_save(array $post): array {
 	return $refused === NULL ? [] : [$refused];
 }
 
-/** Delete the set $id, unless a feed names it: why it was not deleted, NULL when it was. */
+/** Delete the set $id, unless a feed or a hook names it or Core does not give the feeds catalog in use: why it was not deleted, NULL when it was. */
 function pfb_credential_set_delete(string $id): ?string {
 	return pfb_credential_sets_change(static function (array $sets) use ($id): array|string {
 		if (!isset($sets[$id])) {
@@ -506,6 +506,10 @@ function pfb_credential_set_delete(string $id): ?string {
 		$uses = pfb_credential_set_uses()[$id] ?? [];
 		if ($uses !== []) {
 			return pfb_text('credentials.error.in_use', ['name' => $id, 'uses' => implode(', ', $uses)]);
+		}
+		pfb_feeds_catalog($catalog);
+		if (!$catalog['core']) {	// issue #6421: only the catalog in use names every set a feed needs, and a deleted secret does not come back
+			return pfb_text('credentials.error.no_catalog', ['name' => $id]);
 		}
 		unset($sets[$id]);
 		return $sets;

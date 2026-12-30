@@ -39,11 +39,11 @@ final class HooksSanitizeIngestionTest extends TestCase
 
 		// Region A: the rowhelper validation loop -- from its $rowhelper_exist
 		// init through the foreach's closing brace, stopping before the
-		// `if (!$input_errors)` persist block.
+		// rebuild of the hooks list.
 		if (!function_exists('pfb_hooks_oracle_validate_region')) {
 			if (!preg_match(
 				'/(\t\t\$rowhelper_exist = array\(\);\n\t\tforeach \(\$_POST as \$key => \$value\) \{\n.*?\n\t\t\})' .
-				'\n\n\t\tif \(!\$input_errors\) \{/s',
+				'\n\n\t\t\/\/ Rebuild the hooks list/s',
 				$src,
 				$regionA
 			)) {
@@ -57,14 +57,14 @@ final class HooksSanitizeIngestionTest extends TestCase
 			);
 		}
 
-		// Region B: the persist block's $hooks-building loop -- from its
-		// $hooks init through the foreach's closing brace, stopping before
-		// the empty($hooks) branch (which calls config_set_path/write_config/
-		// header/exit -- out of scope here; PHPUnit only needs the built array).
+		// Region B: the $hooks-building loop -- from its $hooks init through
+		// the foreach's closing brace, stopping before the `if (!$input_errors)`
+		// persist block (which calls config_set_path/write_config/header/exit --
+		// out of scope here; PHPUnit only needs the built array).
 		if (!function_exists('pfb_hooks_oracle_persist_region')) {
 			if (!preg_match(
-				'/(\t\t\t\$hooks = array\(\);\n\t\t\tforeach \(array_keys\(\$rowhelper_exist\) as \$rowid\) \{\n.*?\n\t\t\t\})' .
-				'\n\n\t\t\tif \(empty\(\$hooks\)\)/s',
+				'/(\t\t\$hooks = array\(\);\n\t\tforeach \(array_keys\(\$rowhelper_exist\) as \$rowid\) \{\n.*?\n\t\t\})' .
+				'\n\n\t\tif \(!\$input_errors\) \{/s',
 				$src,
 				$regionB
 			)) {

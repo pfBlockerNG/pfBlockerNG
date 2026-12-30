@@ -125,6 +125,15 @@ final class CrowdsecSyncTest extends TestCase
 		yield 'pfSense HA sync' => ['auto'];
 	}
 
+	/** Issue #6425: the firewall sends its key to the engine, so the help says only what is true: the sync does not copy the key. */
+	public function testTheHelpOfTheKeySaysThatTheSyncDoesNotCopyIt(): void
+	{
+		$help = pfb_text('crowdsec.api_key.help');
+
+		$this->assertStringContainsString('Each firewall needs its own key: it is sent only to the engine, and HA sync does not copy it.', $help);
+		$this->assertStringNotContainsString('never leaves', $help);
+	}
+
 	#[DataProvider('transports')]
 	public function testPolicyScopeSendsExactlyThePolicySettingsAndNeverTheKey(string $transport): void
 	{
