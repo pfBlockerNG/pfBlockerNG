@@ -192,13 +192,26 @@ PHP;
 		$this->assertStringContainsString('_BR_Last clear: 2026-12-01 00:00:00||title', $run['stdout'], 'the IP clear stamp');
 		$this->assertStringContainsString('Number of Unbound Resolver Queries since last clearing_BR_Last clear: 2026-12-02 00:00:00', $run['stdout'], 'the DNSBL clear stamp');
 		$this->assertMatchesRegularExpression('/DNSBL_Ads/', $run['stdout']);
+		$this->assertStringContainsString("DNSBL_Off||disabled||", $run['stdout'], 'a group that is off');
+		foreach (['Pass||Number of PERMIT ' => '2026-12-01', 'Match||Number of MATCH ' => '2026-12-01', 'DNSBL||DNSBL blocks: 12_BR_' => '2026-12-02'] as $title => $day) {
+			$this->assertMatchesRegularExpression('/^' . preg_quote($title, '/') . ".*_BR_Last clear: {$day} 00:00:00\\|\\|title$/m", $run['stdout']);
+		}
+	}
+
+	public function testThePageShowsAGroupThatIsOffAndHandsTheTextsOfTheClearDialogToItsScript(): void
+	{
+		$page = $this->runWidget([], [])['stdout'];
+
+		$this->assertMatchesRegularExpression('~DNSBL_Off</small></td>\s*<td><small>disabled</small></td>~', $page);
+		$this->assertSame(1, preg_match('/pfBlockerNG_clearTexts\s*=\s*(\{.*?\});/s', $page, $m));
+		$this->assertSame(['title', 'help', 'all', 'cancel'], array_keys(json_decode($m[1], TRUE, 512, JSON_THROW_ON_ERROR)));
 	}
 
 	public function testAWidgetWithoutADnsblCountLogsNoPhpWarning(): void
 	{
 		foreach (['the page' => [], 'its refresh' => ['getNewWidget' => '1']] as $what => $get) {
 			$run = $this->runWidget($get, [], []);
-			$this->assertStringContainsString('Deny', $run['stdout'], "{$what} is shown");
+			$this->assertStringContainsString('Last clear: Unknown', $run['stdout'], "{$what} is shown");
 			$this->assertStringNotContainsString('"DNSBL"', $run['diagnostics'], $what);
 			$this->assertStringNotContainsString('Passing null', $run['diagnostics'], $what);
 		}

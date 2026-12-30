@@ -766,6 +766,8 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 
 			if (is_numeric($values['count'])) {
 				$values['count'] = number_format($values['count'], 0, '', ',' ) ?: 0;
+			} elseif ($values['count'] === 'disabled') {	// Core's word for a group that is off
+				$values['count'] = pfb_text('widget.count.disabled');
 			}
 
 			$alias_html = htmlspecialchars($pfb_alias);
@@ -828,7 +830,7 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 			else {
 				print ("<tr data-pfb-group=\"{$group}\">
 						<td><small>{$alias_html}</small></td>
-						<td><small>{$values['count']}</small></td>
+						<td><small>" . htmlspecialchars((string) $values['count']) . "</small></td>
 						<td><small>{$packets}</small></td>
 						<td><small>" . htmlspecialchars($values['update']) . "</small></td>
 						<td>{$values['img']}</td>

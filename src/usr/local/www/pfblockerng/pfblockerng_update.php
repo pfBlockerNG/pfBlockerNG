@@ -327,7 +327,7 @@ $form->add($section);
 // The output textarea always starts EMPTY on load — no prefill of the last log tail. The
 // live paths fill it dynamically: Run Now / View / an in-progress update stream into it (and
 // scroll as they write); use the View button to inspect the last log.
-$section = new Form_Section(pfb_text('update.section.log'));
+$section = new Form_Section(pfb_text('common.log'));
 $section->addInput(new Form_Textarea(
 	'pfb_status',
 	NULL,
@@ -345,8 +345,8 @@ $section->addInput(new Form_Textarea(
 $form->add($section);
 print($form);
 
-// View / End-View button: start (or stop) the client-side live-log poll. After 'End View' an
-// in-progress update still auto-tails.
+// View / End-View button: start (or stop) the client-side live-log poll. After 'End View' the next
+// visit of the page still auto-tails an in-progress update.
 if ($pfb_view_start) {
 	$pfb_poll        = TRUE;
 	$pfb_poll_status = pfb_text('update.view.on') . '    ** ' . pfb_text('update.view.on.exit') . ' ** ';

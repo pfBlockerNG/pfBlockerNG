@@ -220,7 +220,7 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp(pfb_text_html('software.check.help'));
 $form->add($section);
 
-$section = new Form_Section(pfb_text('software.section.actions'));
+$section = new Form_Section(pfb_text('common.actions'));
 
 // Check now — a local cache refresh from the pfBlockerNG repo (no network mutation), POSTed below.
 $btn_check = new Form_Button(

@@ -576,7 +576,7 @@ $section->addInput(new Form_StaticText(
 $form->add($section);
 
 
-$section = new Form_Section(pfb_text('logs.section.log'));
+$section = new Form_Section(pfb_text('common.log'));
 $section->addInput(new Form_Textarea(
 	'fileContent',
 	NULL,

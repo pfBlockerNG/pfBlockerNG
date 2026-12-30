@@ -258,7 +258,14 @@ final class UpdateViewResponseTest extends TestCase
 		$this->assertSame('keine Antwort', $this->decoded(pfb_update_view_response([], $this->core($answer)))['error']);
 		$this->assertSame('keine Antwort', pfb_update_schedule_view($this->core($answer))['error']);
 		$this->assertStringContainsString('keine Antwort', pfb_update_start('both', FALSE, 'none', $this->core($answer)));
-		$this->assertStringContainsString('keine Antwort', (string) pfb_apply_update_start($this->core($answer)));
+		$marker = (string) tempnam(sys_get_temp_dir(), 'pfb_pending');
+		$GLOBALS['pfb']['pending_marker'] = $marker;
+		try {
+			$this->assertStringContainsString('keine Antwort', (string) pfb_apply_update_start($this->core($answer)));
+		} finally {
+			unset($GLOBALS['pfb']['pending_marker']);
+			array_map(unlink(...), glob("{$marker}*"));	// and its .pages
+		}
 	}
 
 	public function testACoreThatRunsNoSchedulerIsReportedWithItsMessage(): void

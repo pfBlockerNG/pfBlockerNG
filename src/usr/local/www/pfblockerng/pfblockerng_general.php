@@ -497,7 +497,7 @@ $form->add($section);
 // label-start labels name the stacked fields.
 $section = new Form_Section(pfb_text('general.section.logs'));
 $log_types = array(
-	pfb_text('general.logs.general') => array('log' => 'pfBlockerNG', 'unilog' => pfb_text('general.logs.unified'),
+	'general' => array('log' => 'pfBlockerNG', 'unilog' => pfb_text('general.logs.unified'),
 		'errlog' => pfb_text('general.logs.error'), 'extraslog' => pfb_text('general.logs.extras')),
 	'IP' => array('ip_blocklog' => pfb_text('general.logs.block'), 'ip_permitlog' => pfb_text('general.logs.permit'),
 		'ip_matchlog' => pfb_text('general.logs.match'), 'ip_parse_err' => pfb_text('general.logs.parse_error')),
@@ -529,6 +529,9 @@ $colhdr->add(new Form_StaticText('', '<p class="form-control-static hidden-xs"><
 $section->add($colhdr);
 
 foreach ($log_types as $logdescr => $logtype) {
+	if ($logdescr === 'general') {
+		$logdescr = pfb_text('general.logs.general');
+	}
 	$section->add(pfb_form_subhdr($logdescr, 'pfb-loghdr'));
 
 	// One row per log in this category. Each control carries a label-start so the column is
@@ -541,13 +544,13 @@ foreach ($log_types as $logdescr => $logtype) {
 			'',
 			$pconfig['log_max_' . $type],
 			$options_log_types
-		))->setWidth(4)->setAttribute('label-start', pfb_text('general.logs.max_lines'));
+		))->setWidth(4)->setAttribute('label-start', pfb_text_html('general.logs.max_lines'));
 		$group->add((new Form_Input(
 			'log_max_days_' . $type,
 			'',
 			'number',
 			$pconfig['log_max_days_' . $type]
-		))->setAttribute('min', '0'))->setWidth(4)->setAttribute('label-start', pfb_text('general.logs.max_days'));
+		))->setAttribute('min', '0'))->setWidth(4)->setAttribute('label-start', pfb_text_html('general.logs.max_days'));
 		$section->add($group);
 	}
 }
