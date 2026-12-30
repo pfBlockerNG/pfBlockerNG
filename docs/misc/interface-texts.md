@@ -11,8 +11,8 @@ them. The pages are converted one after the other: a page that still calls `gett
 - pfSense shows the setup wizard from an XML file, which holds the fields. `pfb_wizard_texts()` in `pfblockerng_wizard.inc` adds the texts.
   pfSense translates the buttons **Back**, **Next**, **Skip** and **Finish**, because it makes the name of a field from their text.
 - The GeoIP and Reputation pages are written on the firewall, with the country data. A written page holds only its countries, and loads its
-  body from `pfblockerng_geoip_page.inc` or `pfblockerng_reputation_page.inc`. A page that an older version wrote stays in English until the
-  next country data.
+  body from `pfblockerng_geoip_page.inc` or `pfblockerng_reputation_page.inc`. An upgrade writes the pages again
+  from the saved country data. Without that data, the old pages stay in English until the next Update.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
