@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/netip"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -79,7 +80,7 @@ func TestAClientThatNoRowNamesIsAnsweredOnAnOpenListenerAlone(t *testing.T) {
 
 // Scenario (#6569): openListeners by address family, some of them not in their shortest form, and a deny row on an open listener.
 func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
-	g := &gateway{acl: &ACL{}}
+	g := newGateway(&ACL{}, nil, nil, time.Second, t.Logf)
 	g.acl.Set(documentACLs(t, `"rows":[{"netblock":"192.0.2.0/24","action":"deny"},{"netblock":"2001:db8:1::/48","action":"allow"}],
 		"openListeners":["198.51.100.7","::ffff:198.51.100.9","2001:0DB8:0:0::0001"]`))
 	query := buildQuery(t, 7, "name.example.", true)
