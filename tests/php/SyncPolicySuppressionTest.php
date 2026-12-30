@@ -478,13 +478,18 @@ final class SyncPolicySuppressionTest extends TestCase
 	{
 		$this->seedNode(PFB_SYNC_POLICY, 'manual');
 		$this->receiveNotWrittenYet();
-		pfb_sync_receive_state_update($this->dir, static function (array $state): array {
-			$state['last']['time'] -= 301;
-			return $state;
-		});
+		$age = function (int $seconds): void {
+			pfb_sync_receive_state_update($this->dir, static function (array $state) use ($seconds): array {
+				$state['last']['time'] -= $seconds;
+				return $state;
+			});
+			pfb_sync_on_update();
+		};
 
-		pfb_sync_on_update();
+		$age(299);
+		$this->assertFalse(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'before-state: the mark still counts');
 
+		$age(2);
 		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']));
 	}
 
