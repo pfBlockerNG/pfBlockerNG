@@ -531,6 +531,12 @@ _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_general.php", {"pfb_schedule_hour": "25"}, "Schedule hour is invalid."),
     ("/pfblockerng/pfblockerng_category_edit.php?type=ipv4", {"aliasname": ""}, "The group needs a name"),
     ("/pfblockerng/pfblockerng_sync.php", {"syncscope": "nowhere"}, "The Sync scope is invalid."),
+    ("/pfblockerng/pfblockerng_user_groups.php?act=user", {"name": "<"}, "Name must be 1 to 128 characters"),
+    (
+        "/pfblockerng/pfblockerng_group_policies.php?act=policy",
+        {"top1mCount": "0"},
+        "must be a whole number from 1 to 1000000.",
+    ),
 )
 
 
