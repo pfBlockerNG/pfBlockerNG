@@ -358,6 +358,12 @@ $section->addInput(new Form_StaticText(
 	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
 	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
+// Only a translation shows this: the reader who has checked its file takes the text out of it, and pfb_text_html() then returns the English
+$pfb_translation = static fn(): string => pfb_text_html('general.translation.help', array(), array(
+	'github' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/pfBlockerNG/pfBlockerNG/issues">GitHub</a>'));
+if ($pfb_translation() !== pfb_text_english($pfb_translation)) {
+	$section->addInput(new Form_StaticText(pfb_text('general.translation.label'), $pfb_translation()));
+}
 
 $section->addInput(new Form_Checkbox(
 	'enable_cb',

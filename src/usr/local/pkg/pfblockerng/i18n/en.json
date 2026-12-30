@@ -1582,6 +1582,8 @@
 	"general.support.x": "Follow on X formerly Twitter",
 	"general.syslog.help": "When enabled, every IP Block/Permit/Match and DNSBL block event is also emitted to syslog (tagged `pfblockerng`, in `key=value` form) at facility **local6** and severity **info**. Remote delivery: pfSense **Status > System Logs > Settings > Remote Logging → Everything**. View events locally under **Status > System Logs > Packages > pfBlockerNG**.",
 	"general.syslog.label": "Send Security Events to System Log",
+	"general.translation.help": "This translation was made automatically, and no native speaker has read it yet. Please report a wrong text on {github}.",
+	"general.translation.label": "Translation",
 	"general.trim_margin.help": "Percent tolerance above whichever cap (**Max lines** or **Max days**) is active. The log is rewritten only once it drifts past cap + margin%, then trimmed back to the exact cap. **0** (default) trims as soon as the cap is exceeded. A larger margin means fewer, larger rewrites — less flash/SSD wear.",
 	"general.trim_margin.label": "Trim Margin",
 	"geoip.action.help.alias": "**Alias Deny**, **Alias Permit**, **Alias Match** and **Alias Native** create an alias for use in your own rules. No automatic rule is added.",

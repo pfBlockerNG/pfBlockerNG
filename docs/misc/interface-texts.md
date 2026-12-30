@@ -88,9 +88,11 @@ driver resolves it.
    makes of the English "Normal".
 8. Save the file as UTF-8 without a byte order mark. Keep the keys in the order and with the indentation of `en.json`,
    and write letters and `/` as they are, not as `\u00e9` or `\/`.
-9. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
-   **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
-10. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
+9. Translate `general.translation.help` too: it says on **General** that no native speaker has read the texts. A native speaker who has
+   read the whole file removes the key from it, and the page then no longer says so.
+10. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
+    **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
+11. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
     `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
     entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
     browser test `tests/smoke/ui/test_browser_languages.py` opens the pages in every language of the folder: it fails on a page
