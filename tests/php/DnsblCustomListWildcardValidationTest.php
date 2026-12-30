@@ -102,4 +102,11 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 			$this->validateRow('pfb_noaaaa_list', '10.0.0.0/24')
 		);
 	}
+
+	/** The page prints its errors as they are, so what was posted is escaped in them. */
+	public function testARefusedLineIsEscaped(): void
+	{
+		$this->assertSame(['Customlist pfb_noaaaa_list: Invalid Domain name entry: [ bad..&lt;b&gt; ]'], $this->validateRow('pfb_noaaaa_list', 'bad..<b>'));
+		$this->assertSame(['Customlist tld_wildcard_exclusion: Invalid Hostname entry: [ bad..&lt;b&gt; ]'], $this->validateRow('tld_wildcard_exclusion', 'bad..<b>'));
+	}
 }

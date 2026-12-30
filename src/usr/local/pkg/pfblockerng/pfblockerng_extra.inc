@@ -482,31 +482,6 @@ function pfb_text_html(string $key, array $values = [], array $html = []): strin
 	return pfb_text_fill($text, array_map('htmlspecialchars', $values) + $html);
 }
 
-/** Pointer from a toggle to the list section(s) it owns, which the page's script shows with the toggle on. */
-function pfb_list_section_help_note(array $sectionTitles): string
-{
-	$names = [];
-	foreach ($sectionTitles as $title) {
-		$title = (string) $title;
-		if ($title === '') {
-			continue;
-		}
-		$names[] = '<strong>' . htmlspecialchars($title, ENT_QUOTES) . '</strong>';
-	}
-	if ($names === []) {
-		return '';
-	}
-	if (count($names) === 1) {
-		$list = $names[0] . ' section';
-		$verb = 'appears';
-	} else {
-		$last = array_pop($names);
-		$list = implode(', ', $names) . ' and ' . $last . ' sections';
-		$verb = 'appear';
-	}
-	return "Entries are managed in the {$list} below, which {$verb} when this is enabled.";
-}
-
 /**
  * Theme file head.inc will actually load. User value first (customsettings),
  * then pfSense.css. Missing files do not count: head.inc falls back to the
@@ -3754,9 +3729,9 @@ function pfb_category_update_identity_errors(array $post_data, array $post_ids, 
 	foreach (array_keys($rows) as $row) {
 		$posted = $post_data["aliasname-{$row}"] ?? NULL;
 		if (!is_string($posted)) {
-			$errors[] = "Groups: row {$row} was posted without its group name, so nothing was saved. Reload the Groups page.";
+			$errors[] = pfb_text_html('groups.error.row_unnamed', array('row' => $row));
 		} elseif (($rowdata[$row]['aliasname'] ?? NULL) !== $posted) {
-			$errors[] = "Groups: row {$row} was changed by another save, so nothing was saved. Reload the Groups page.";
+			$errors[] = pfb_text_html('groups.error.row_changed', array('row' => $row));
 		}
 	}
 	return $errors;
@@ -4832,6 +4807,35 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
 	return FALSE;
 }
 
+/** The actions of an IP list that make rules or aliases, with their names. A group can have the action Exempt too. */
+function pfb_rule_action_choices(): array {
+	return [
+		'Disabled' => pfb_text('common.disabled'),
+		'Deny_Inbound' => pfb_text('rules.action.deny_inbound'),
+		'Deny_Outbound' => pfb_text('rules.action.deny_outbound'),
+		'Deny_Both' => pfb_text('rules.action.deny_both'),
+		'Permit_Inbound' => pfb_text('rules.action.permit_inbound'),
+		'Permit_Outbound' => pfb_text('rules.action.permit_outbound'),
+		'Permit_Both' => pfb_text('rules.action.permit_both'),
+		'Match_Inbound' => pfb_text('rules.action.match_inbound'),
+		'Match_Outbound' => pfb_text('rules.action.match_outbound'),
+		'Match_Both' => pfb_text('rules.action.match_both'),
+		'Alias_Deny' => pfb_text('rules.action.alias_deny'),
+		'Alias_Permit' => pfb_text('rules.action.alias_permit'),
+		'Alias_Match' => pfb_text('rules.action.alias_match'),
+		'Alias_Native' => pfb_text('rules.action.alias_native'),
+	];
+}
+
+/** The texts that pfb_reorder_init() in pfBlockerNG.js shows. */
+function pfb_reorder_texts(): array {
+	return [
+		'select' => pfb_text('groups.order.select'),
+		'move' => pfb_text('groups.order.move'),
+		'title' => pfb_text('groups.order.title'),
+	];
+}
+
 /**
  * pfb_adv_alias_field_errors — validate the Advanced Inbound/Outbound alias
  * fields that a group, the DNSBL page or a GeoIP page posts (issue #356, #636).
@@ -5180,7 +5184,7 @@ function pfb_ip_group_name_reserved_error(string $name): string
 {
 	global $pfb;
 	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE)) {
-		return "Name '{$name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.";
+		return pfb_text('group.error.name_reserved', ['name' => $name]);
 	}
 	return '';
 }

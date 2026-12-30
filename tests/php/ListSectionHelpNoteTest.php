@@ -11,65 +11,37 @@ final class ListSectionHelpNoteTest extends TestCase
 {
 	public function testHiddenUntilEnabledUsesAppearsWhenEnabled(): void
 	{
-		$note = pfb_list_section_help_note(['Regex List']);
+		$note = pfb_text_html('dnsbl.list_section.help', ['section' => 'Regex List']);
 		$this->assertStringContainsString('<strong>Regex List</strong> section below', $note);
 		$this->assertStringContainsString('appears when this is enabled', $note);
 	}
 
-	public function testTwoSectionsUseAppearAndAnd(): void
+	/** @return array<string, array{string, string}> the control, and the title of the section that its script shows */
+	public static function toggles(): array
 	{
-		$note = pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist']);
-		$this->assertStringContainsString('<strong>TLD Exclusion List</strong>', $note);
-		$this->assertStringContainsString('and <strong>TLD Blacklist</strong> sections below', $note);
-		$this->assertStringContainsString('appear when this is enabled', $note);
+		return [
+			'no-AAAA'       => ['pfb_noaaaa', 'no-AAAA List'],
+			'TLD Allow'     => ['tld_allow', 'TLD Allow list'],
+			'TLD wildcards' => ['tld_wildcard', 'TLD Exclusion List'],
+		];
 	}
 
-	public function testDnsblTogglesNameTheSectionsTheJsShows(): void
+	#[\PHPUnit\Framework\Attributes\DataProvider('toggles')]
+	public function testDnsblTogglesNameTheSectionsTheJsShows(string $id, string $title): void
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
-		$this->assertNotFalse($source);
-		$pairs = [
-			'pfb_noaaaa' => "pfb_list_section_help_note(['no-AAAA List'])",
-			'tld_allow' => "pfb_list_section_help_note(['TLD Allow list'])",
-			'tld_wildcard' => "pfb_list_section_help_note(['TLD Exclusion List'])",
-		];
-		foreach ($pairs as $id => $call) {
-			$this->assertStringContainsString($call, $source, "{$id} must point at its list section(s)");
-		}
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		$this->assertSame(
+			1,
+			preg_match("/(?:new Form_Checkbox\(\s*'{$id}',|\\\${$id}_text = )(?:(?!new Form_).)*?pfb_text_html\('dnsbl\.list_section\.help', \['section' => pfb_text\('([^']+)'\)\]\)/s", $source, $note),
+			"{$id} must point at its list section"
+		);
+		$this->assertSame($title, pfb_text($note[1]));
+		$this->assertStringContainsString("new Form_Section(pfb_text('{$note[1]}')", $source, 'the note must name a section of the same page');
 	}
 
-	public function testEveryNotedTitleIsAFormSectionOnTheSamePage(): void
+	public function testNoOtherControlNamesASection(): void
 	{
-		$pages = [
-			dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php',
-		];
-		$titles = [];
-		foreach ($pages as $path) {
-			$source = file_get_contents($path);
-			$this->assertNotFalse($source, $path);
-			$this->assertGreaterThan(
-				0,
-				preg_match_all(
-					"/pfb_list_section_help_note\(\[(.*?)\]\)/s",
-					$source,
-					$calls
-				),
-				basename($path) . ' must call pfb_list_section_help_note'
-			);
-			foreach ($calls[1] as $inner) {
-				// a title is a literal, or the key of a text
-				preg_match_all("/pfb_text\('[^']+'\)|'[^']+'/", $inner, $named);
-				foreach ($named[0] as $title) {
-					$titles[$path][] = $title;
-					$this->assertStringContainsString(
-						"new Form_Section({$title}",
-						$source,
-						"note title {$title} must be a Form_Section on " . basename($path)
-					);
-				}
-			}
-		}
-		$flat = array_merge(...array_values($titles));
-		$this->assertCount(3, $flat, 'three toggles name three sections');
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		$this->assertSame(count(self::toggles()), substr_count($source, 'dnsbl.list_section.help'));
 	}
 }

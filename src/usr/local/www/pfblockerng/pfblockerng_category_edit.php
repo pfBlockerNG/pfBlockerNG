@@ -76,7 +76,6 @@ if (!isset($choices['action'][$pconfig['action']])) {
 	$pconfig['action'] = 'Disabled';
 }
 
-$type = array('ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL')[$gtype];
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : pfb_list_type_name($gtype));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', $gtype === 'dnsbl' ? '/pfblockerng/pfblockerng_dns_general.php' : '/pfblockerng/pfblockerng_ip.php', '@self');
 $shortcut_section = 'pfblockerng';
@@ -97,50 +96,45 @@ if (!$input_errors && isset($_GET['saved'])) {
 	print_info_box(pfb_text_html('group.saved'), 'success');
 }
 
-$form = new Form("Save {$type} Settings");
+$form = new Form(pfb_text('group.save', array('type' => pfb_list_type_name($gtype))));
 foreach (array('type' => $gtype, 'rowid' => (string) $rowid, 'aliasname_loaded' => $pconfig['aliasname_loaded']) as $key => $value) {
 	$form->addGlobal(new Form_Input($key, $key, 'hidden', $value));
 }
 
 // Build 'Shortcut Links' section
-$section = new Form_Section('Info');
+$section = new Form_Section(pfb_text('group.section.info'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('common.links'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.aliases') . '</a>&emsp;'
+	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
 
-$group = new Form_Group('Name / Description');
+$group = new Form_Group(pfb_text('group.name.group'));
 $group->add(new Form_Input(
 	'aliasname',
-	'Name (No spaces or special/Int. chars)',
+	pfb_text('group.name.label'),
 	'text',
 	$pconfig['aliasname']
 ))->setWidth(3);
 
 $group->add(new Form_Input(
 	'description',
-	'Description',
+	pfb_text('group.description.label'),
 	'text',
 	$pconfig['description']
 ))->setWidth(6);
 $section->add($group);
 
-$length_txt = '';
-if ($gtype !== 'dnsbl') {
-	$length_txt = "&nbsp;( Max 24 characters )";
-}
-
 $section->addInput(new Form_StaticText(
 	NULL,
-	"Enter Name{$length_txt} and Description."
+	($gtype === 'dnsbl' ? pfb_text_html('group.name.help') : pfb_text_html('group.name.help.length', array('count' => 24)))
 	. '<div class="infoblock alert-info clearfix">'
-	. 'Do not prefix the Alias Name with <strong>pfB_</strong> or <strong>pfb_</strong><br />'
-	. 'Do not add a <strong>_v4</strong> or <strong>_v6</strong> suffix to the Alias Name.<br />'
-	. '<strong>Names must be unique.</strong><br />'
-	. '<strong>International, special or space characters are not allowed.</strong>'
+	. pfb_text_html('group.name.help.prefix') . '<br />'
+	. pfb_text_html('group.name.help.suffix') . '<br />'
+	. pfb_text_html('group.name.help.unique') . '<br />'
+	. pfb_text_html('group.name.help.characters')
 	. '</div>'));
 
 $form->add($section);
@@ -177,30 +171,31 @@ $form->add($section);
 
 // Print Customization section
 if ($gtype !== 'dnsbl') {
-	$action_txt = "Default: <strong>Disabled</strong>
-			<br />For automatic rules, also set <strong>Firewall 'Auto' Rule Order</strong> on <strong>IP</strong>.
-			<br />Guidelines:
-			<div class=\"infoblock alert-info clearfix\">
+	$action_txt = pfb_text_html('common.default', array('value' => pfb_text('common.disabled'))) . '
+			<br />' . pfb_text_html('group.action.help.order') . '
+			<br />' . pfb_text_html('rules.guidelines') . '
+			<div class="infoblock alert-info clearfix">
 				<dl>
-					<dt><strong>Disabled</strong></dt><dd>This list is not used.</dd>
-					<dt>Automatic rules</dt><dd><strong>Deny Inbound</strong>, <strong>Deny Outbound</strong> and <strong>Deny Both</strong> create block or reject rules.
-						<strong>Permit Inbound</strong>, <strong>Permit Outbound</strong> and <strong>Permit Both</strong> create pass rules that take priority over Deny rules.
-						<strong>Match Inbound</strong>, <strong>Match Outbound</strong> and <strong>Match Both</strong> create match rules that only log the traffic.</dd>
-					<dt>Aliases only</dt><dd><strong>Alias Deny</strong>, <strong>Alias Permit</strong>, <strong>Alias Match</strong> and <strong>Alias Native</strong> create an <a href=\"/firewall_aliases.php\">alias</a> for use in your own rules.</dd>
-					<dt><strong>Exempt</strong></dt><dd>Takes the addresses of this group out of the block lists of all IP groups. It creates no rule and no alias. It does not change countries or addresses typed in a <strong>Custom Source</strong> without domain names.
-						It takes IPv4 from <code>/8</code> to <code>/32</code> and IPv6 from <code>/32</code> to <code>/128</code>.</dd>
+					<dt><strong>' . pfb_text_html('common.disabled') . '</strong></dt><dd>' . pfb_text_html('rules.action.help.disabled') . '</dd>
+					<dt>' . pfb_text_html('rules.action.help.automatic.label') . '</dt><dd>' . pfb_text_html('group.action.help.deny') . '
+						' . pfb_text_html('group.action.help.permit') . '
+						' . pfb_text_html('group.action.help.match') . '</dd>
+					<dt>' . pfb_text_html('rules.action.help.alias.label') . '</dt><dd>'
+						. pfb_text_html('group.action.help.alias', array(), array('link' => '<a href="/firewall_aliases.php">' . pfb_text_html('group.action.help.alias.link') . '</a>')) . '</dd>
+					<dt><strong>' . pfb_text_html('rules.action.exempt') . '</strong></dt><dd>' . pfb_text_html('group.action.help.exempt') . '
+						' . pfb_text_html('group.action.help.exempt.ranges') . '</dd>
 				</dl>
-				<p>Start your own rule descriptions with <code>pfb_</code> so the widget counts them. Do not use <code>pfB_</code>; pfBlockerNG removes rules with that prefix.</p>
-			</div>";
+				<p>' . pfb_text_html('rules.action.help.description') . '</p>
+			</div>';
 }
 else {
-	$action_txt = "Default: <strong>Disabled</strong><br />Select <strong>Enable</strong> to activate this DNSBL group. Each entry's <strong>Action</strong> then blocks or allows its domains.";
+	$action_txt = pfb_text_html('common.default', array('value' => pfb_text('common.disabled'))) . '<br />' . pfb_text_html('group.action.help.dnsbl');
 }
 
-$section = new Form_Section('Settings');
+$section = new Form_Section(pfb_text('group.section.settings'));
 $section->addInput(new Form_Select(
 	'action',
-	'Action',
+	pfb_text('group.action.label'),
 	$pconfig['action'],
 	$choices['action']
 ))->setHelp($action_txt)
@@ -218,76 +213,87 @@ if ($gtype !== 'dnsbl') {
 
 	$section->addInput(new Form_Select(
 		'aliaslog',
-		'Enable Logging',
+		pfb_text('rules.logging.label'),
 		$pconfig['aliaslog'],
 		$choices['aliaslog']
-	))->setHelp('Default: <strong>Enabled</strong><br />Select - Logging to Status: System Logs: FIREWALL ( Log )<br />'
-		. 'This can be overridden by <strong>Force Global IP Logging</strong> on <strong>IP</strong>.')
+	))->setHelp(pfb_text_html('common.default', array('value' => pfb_text('common.enabled'))) . '<br />' . pfb_text_html('group.logging.help') . '<br />'
+		. pfb_text_html('rules.logging.help.global'))
 	  ->setAttribute('style', 'width: auto');
 
 	$section->addInput(new Form_Select(
 		'stateremoval',
-		'States Removal',
+		pfb_text('group.states.label'),
 		$pconfig['stateremoval'],
 		$choices['stateremoval']
-	))->setHelp('With <strong>Kill States</strong> on <strong>IP</strong> enabled, you can disable states removal for this alias.');
+	))->setHelp(pfb_text_html('group.states.help'));
 
 	$form->add($section);
 
 	// Print Advanced Firewall Rule Settings (Inbound and Outbound) section
-	foreach (array( 'In' => 'Source', 'Out' => 'Destination') as $adv_mode => $adv_type) {
+	foreach (array(
+		'in' => array(
+			'title' => pfb_text('rules.advanced.in.title'),
+			'help' => pfb_text_html('group.advanced.in.help'),
+			'invert' => pfb_text('rules.advanced.in.invert.label'),
+			'invert_help' => pfb_text_html('rules.advanced.in.invert.help'),
+			'address' => pfb_text('rules.advanced.in.address.label'),
+			'address_help' => pfb_text_html('group.advanced.in.address.help.invert'),
+			'protocol_help' => pfb_text_html('group.advanced.in.protocol.help'),
+			'protocol_warning' => pfb_text_html('group.advanced.in.protocol.help.warning'),
+		),
+		'out' => array(
+			'title' => pfb_text('rules.advanced.out.title'),
+			'help' => pfb_text_html('group.advanced.out.help'),
+			'invert' => pfb_text('rules.advanced.out.invert.label'),
+			'invert_help' => pfb_text_html('rules.advanced.out.invert.help'),
+			'address' => pfb_text('rules.advanced.out.address.label'),
+			'address_help' => pfb_text_html('group.advanced.out.address.help.invert'),
+			'protocol_help' => pfb_text_html('group.advanced.out.protocol.help'),
+			'protocol_warning' => pfb_text_html('group.advanced.out.protocol.help.warning'),
+		),
+	) as $advmode => $texts) {
 
-		$advmode = strtolower($adv_mode);
-
-		$section = new Form_Section("Advanced {$adv_mode}bound Firewall Rule Settings", "adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
+		$section = new Form_Section($texts['title'], "adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
 		$section->addInput(new Form_StaticText(
 			NULL,
-			'By default, ' . strtolower($adv_mode) . 'bound automatic rules use any port, any protocol, any '
-			. (($adv_type == 'Source') ? 'destination' : 'source') . ' and any gateway. '
-			. "The settings in this section customize the {$advmode}bound automatic rules."));
+			$texts['help']));
 
 		$section->addInput(new Form_Checkbox(
 			'autoaddrnot_' . $advmode,
-			"Invert {$adv_type}",
+			$texts['invert'],
 			NULL,
 			$pconfig['autoaddrnot_' . $advmode] === 'on',
 			'on'
-		))->setHelp("Option to invert the sense of the match. ie - Not (!) {$adv_type} Address(es)");
+		))->setHelp($texts['invert_help']);
 
-		$group = new Form_Group("Custom DST Port");
+		$group = new Form_Group(pfb_text('rules.advanced.port.group'));
 		$group->add(new Form_Checkbox(
 			'autoports_' . $advmode,
-			'Custom DST Port',
+			pfb_text('rules.advanced.port.group'),
 			NULL,
 			$pconfig['autoports_' . $advmode] === 'on',
 			'on'
-		))->setHelp('Enable')
+		))->setHelp(pfb_text_html('common.enable'))
 		  ->setWidth(2);
 
 		$group->add(new Form_Input(
 			'aliasports_' . $advmode,
-			'Custom Port',
+			pfb_text('rules.advanced.port.label'),
 			'text',
 			$pconfig["aliasports_{$advmode}"]
-		))->setHelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=port">Add or edit aliases</a><br />'
-				. 'Do not enter port numbers directly.<br />Do not use <code>pfB_</code> in the port alias name.<br />Must be a Port-type alias.')
+		))->setHelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=port">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
+				. pfb_text_html('rules.advanced.port.help') . '<br />' . pfb_text_html('rules.advanced.port.help.name') . '<br />' . pfb_text_html('group.advanced.port.help.type'))
 		  ->setWidth(8);
 		$section->add($group);
 
-		if ($adv_type == 'Source') {
-			$custom_location = 'Destination';
-		} else {
-			$custom_location = 'Source';
-		}
-
-		$group = new Form_Group("Custom {$custom_location}");
+		$group = new Form_Group($texts['address']);
 		$group->add(new Form_Checkbox(
 			'autoaddr_' . $advmode,
-			"Custom {$custom_location}",
+			$texts['address'],
 			NULL,
 			$pconfig["autoaddr_{$advmode}"] === 'on',
 			'on'
-		))->setHelp('Enable')->setWidth(1);
+		))->setHelp(pfb_text_html('common.enable'))->setWidth(1);
 
 		$group->add(new Form_Checkbox(
 			'autonot_' . $advmode,
@@ -295,36 +301,36 @@ if ($gtype !== 'dnsbl') {
 			NULL,
 			$pconfig["autonot_{$advmode}"] === 'on',
 			'on'
-		))->setHelp('Invert')->setWidth(1);
+		))->setHelp(pfb_text_html('rules.advanced.invert'))->setWidth(1);
 
 		$group->add(new Form_Input(
 			'aliasaddr_' . $advmode,
-			"Custom {$custom_location}",
+			$texts['address'],
 			'text',
 			$pconfig['aliasaddr_' . $advmode]
-		))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">Add or edit aliases</a><br />'
-			. 'Do not enter addresses directly.<br />Do not use <code>pfB_</code> in the address-type (Host/Network/URL/URL Table) alias name.<br />'
-			. "Select <strong>Invert</strong> to invert the sense of the match: Not (!) {$custom_location} Address(es).<br />Must be an address-type (Host, Network, URL or URL Table) alias.")
+		))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
+			. pfb_text_html('rules.advanced.address.help') . '<br />' . pfb_text_html('rules.advanced.address.help.name') . '<br />'
+			. $texts['address_help'] . '<br />' . pfb_text_html('group.advanced.address.help.type'))
 		  ->setWidth(8);
 		$section->add($group);
 
-		$group = new Form_Group('Custom Protocol');
+		$group = new Form_Group(pfb_text('rules.advanced.protocol.label'));
 		$group->add(new Form_Select(
 			'autoproto_' . $advmode,
 			NULL,
 			$pconfig['autoproto_' . $advmode],
 			$choices['autoproto_' . $advmode]
-		))->setHelp("<strong>Default: Any</strong><br />Select the Protocol used for {$adv_mode}bound Firewall Rule(s).<br />"
-				. "<span class=\"text-danger\"><strong>Warning:</strong></span> Do not use 'Any' with <strong>Advanced {$adv_mode}bound Firewall Rule Settings</strong>; it bypasses these settings.");
+		))->setHelp(pfb_text_html('group.advanced.protocol.help.default') . '<br />' . $texts['protocol_help'] . '<br />'
+				. '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . $texts['protocol_warning']);
 		$section->add($group);
 
-		$group = new Form_Group('Custom Gateway');
+		$group = new Form_Group(pfb_text('rules.advanced.gateway.label'));
 		$group->add(pfb_name_select(
 			'agateway_' . $advmode,
 			NULL,
 			(string) $pconfig['agateway_' . $advmode],
 			$choices['agateway_' . $advmode]
-		))->setHelp('Select alternate Gateway or keep \'default\' setting.');
+		))->setHelp(pfb_text_html('group.advanced.gateway.help'));
 
 		$section->add($group);
 		$form->add($section);
@@ -335,21 +341,20 @@ if ($gtype === 'dnsbl') {
 
 	$section->addInput(new Form_Select(
 		'order',
-		'Group Order',
+		pfb_text('group.order.label'),
 		$pconfig['order'],
 		$choices['order']
-	))->setHelp('Default: <strong>Default</strong><br />'
-			. 'When set to <strong>Primary</strong>, this DNSBL group is processed before all other DNSBL groups and categories.')
+	))->setHelp(pfb_text_html('common.default', array('value' => pfb_text('common.default_choice'))) . '<br />'
+			. pfb_text_html('group.order.help'))
 	  ->setAttribute('style', 'width: auto');
 
-	$log_text = '<p><strong>Default</strong> inherits <strong>Global Logging/Blocking Mode</strong> from <strong>DNS</strong> &gt; <strong>DNSBL</strong>. New DNSBL groups start on <strong>Default</strong>. '
-			. 'When <strong>Global Application Mode</strong> is <strong>Override</strong>, the global mode applies instead and this choice is kept for later.</p>'
+	$log_text = '<p>' . pfb_text_html('group.logging.dnsbl.help') . '</p>'
 			. pfb_dnsbl_mechanism_help()
-			. '<p>Logged blocks appear on <strong>Reports</strong> &gt; <strong>Alerts</strong>; no-logging modes only count them. Changes take effect when saved changes are applied.</p>';
+			. '<p>' . pfb_text_html('group.logging.dnsbl.help.alerts') . '</p>';
 
 	$section->addInput(new Form_Select(
 		'logging',
-		'Logging/Blocking Mode',
+		pfb_text('dnsbl.logging.label'),
 		$pconfig['logging'],
 		$choices['logging']
 	))->setHelp($log_text)
@@ -357,43 +362,40 @@ if ($gtype === 'dnsbl') {
 
 	$section->addInput(new Form_Checkbox(
 		'filter_top1m',
-		'TOP1M Whitelist',
-		'Enable',
+		pfb_text('group.top1m.label'),
+		pfb_text('common.enable'),
 		$pconfig['filter_top1m'] === 'on',
 		'on'
-	))->setHelp('When <strong>TOP1M</strong> is enabled on <strong>DNS</strong> &gt; <strong>DNSBL</strong>, this group no longer blocks a name in the TOP1M list or its <code>www.</code> form; deeper subdomains stay blocked. '
-			. 'Groups without this box still block those names. The names in a <strong>Custom Source</strong> set to <strong>Deny</strong> stay blocked, and one set to <strong>Permit</strong> always takes precedence. '
-			. 'Settings saved before a package upgrade apply after the next DNSBL update.');
+	))->setHelp(pfb_text_html('group.top1m.help'));
 
 	$form->add($section);
 }
 
 if ($gtype === 'ipv4') {
-	$section = new Form_Section('Advanced Settings', 'advancedtunable', COLLAPSIBLE|SEC_CLOSED);
+	$section = new Form_Section(pfb_text('group.section.advanced'), 'advancedtunable', COLLAPSIBLE|SEC_CLOSED);
 	$section->addInput(new Form_StaticText(
 		NULL,
-		'These are \'Advanced\' settings and are typically best left at Default settings!')
+		pfb_text_html('group.section.advanced.help'))
 	);
 	$section->addInput(new Form_Select(
 		'suppression_cidr',
-		'CIDR Limit',
+		pfb_text('ip.cidr_limit.label'),
 		$pconfig['suppression_cidr'],
 		$choices['suppression_cidr']
-	))->setHelp('When <strong>Private and Reserved Address Filter</strong> is on in <strong>IP</strong>, this limits the CIDR size for this whole IPv4 alias (excluding countries, AS numbers and <strong>Custom Sources</strong>, and not with the action <strong>Exempt</strong>).<br />'
-		. 'Default: <strong>Disabled</strong> (uses <strong>CIDR Limit</strong> on <strong>IP</strong>)')
+	))->setHelp(pfb_text_html('group.cidr_limit.help') . '<br />'
+		. pfb_text_html('group.cidr_limit.help.default'))
 	  ->setAttribute('style', 'width: auto');
 	$form->add($section);
 }
 print($form);
 
+$update = '<a href="/pfblockerng/pfblockerng_update.php">' . pfb_text_html('tab.update') . '</a>';
 if ($gtype === 'dnsbl') {
-	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. '
-			. 'To apply them now, open <a href="/pfblockerng/pfblockerng_update.php">Update</a>, set <strong>Run Scope</strong> to <strong>DNSBL</strong> or <strong>Both</strong>, then use <strong>Run Now</strong>.</p>
-			<p>DNSBL groups are processed in their order on <strong>DNSBL Groups</strong>. Set <strong>Group Order</strong> to <strong>Primary</strong> to process a group first.</p>');
+	print_callout('<p>' . pfb_text_html('pending.applied') . ' ' . pfb_text_html('group.apply.dnsbl', array(), array('link' => $update)) . '</p>
+			<p>' . pfb_text_html('group.order.help.list') . '</p>');
 }
 else {
-	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. '
-			. 'To apply them now, open <a href="/pfblockerng/pfblockerng_update.php">Update</a>, set <strong>Run Scope</strong> to <strong>IP</strong> or <strong>Both</strong>, then use <strong>Run Now</strong>.</p>');
+	print_callout('<p>' . pfb_text_html('pending.applied') . ' ' . pfb_text_html('group.apply.ip', array(), array('link' => $update)) . '</p>');
 }
 
 $aliases = $gtype === 'dnsbl' ? array('ports' => array(), 'networks' => array()) : pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));	// a pfSense core section
@@ -409,7 +411,7 @@ events.push(function() {
 	const table = document.getElementById('pfb_entries');
 	function reorder() {	// gives each row that has none its controls
 <?php if ($pconfig['sort'] !== 'sort') { ?>
-		pfb_reorder_init('#pfb_entries > tbody', 'tr', null, <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true'?>);
+		pfb_reorder_init('#pfb_entries > tbody', 'tr', null, <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true'?>, <?=$json(pfb_reorder_texts())?>);
 <?php } ?>
 	}
 	$('#addentry').autocomplete({

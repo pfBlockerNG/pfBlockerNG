@@ -38,22 +38,7 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global $pfb, $continent, $continent_en, $options_countries4, $options_countries6, $options_countries4_cnt, $options_countries6_cnt;
 pfb_global();
 
-$options_action = [
-	'Disabled' => pfb_text('common.disabled'),
-	'Deny_Inbound' => pfb_text('rules.action.deny_inbound'),
-	'Deny_Outbound' => pfb_text('rules.action.deny_outbound'),
-	'Deny_Both' => pfb_text('rules.action.deny_both'),
-	'Permit_Inbound' => pfb_text('rules.action.permit_inbound'),
-	'Permit_Outbound' => pfb_text('rules.action.permit_outbound'),
-	'Permit_Both' => pfb_text('rules.action.permit_both'),
-	'Match_Inbound' => pfb_text('rules.action.match_inbound'),
-	'Match_Outbound' => pfb_text('rules.action.match_outbound'),
-	'Match_Both' => pfb_text('rules.action.match_both'),
-	'Alias_Deny' => pfb_text('rules.action.alias_deny'),
-	'Alias_Permit' => pfb_text('rules.action.alias_permit'),
-	'Alias_Match' => pfb_text('rules.action.alias_match'),
-	'Alias_Native' => pfb_text('rules.action.alias_native'),
-];
+$options_action = pfb_rule_action_choices();
 
 $options_aliaslog = ['enabled' => pfb_text('common.enabled'), 'disabled' => pfb_text('common.disabled')];
 

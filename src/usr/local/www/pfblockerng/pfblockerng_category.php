@@ -82,7 +82,7 @@ if (isset($_POST)) {
 }
 
 if (!empty($action) && !$post_type_valid) {
-	print(json_encode(array('Failed Type')));
+	print(json_encode(array(pfb_text_html('groups.error.type'))));
 	exit;
 }
 
@@ -92,7 +92,7 @@ $conf_type = '';
 
 switch ($gtype) {
 	case 'ipv4':
-		$type		= 'IPv4';
+		$type		= 'IPv4';	// in the descriptions of configuration writes
 		$conf_type	= PFB_GROUPS_SECTIONS['ipv4'];
 		break;
 	case 'ipv6':
@@ -109,6 +109,8 @@ switch ($gtype) {
 		$conf_type	= PFB_GROUPS_SECTIONS['dnsbl'];
 		break;
 }
+
+$type_name = $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : pfb_list_type_name($gtype);
 
 $pfb_groups_changed = FALSE;
 
@@ -131,7 +133,7 @@ if ($type != 'GeoIP') {
 		}
 		$continent_config[0]['aliasname']		= $continent;
 		$continent_config[0]['filename']		= str_replace(' ', '_', $continent);
-		$continent_config[0]['description']		= "GeoIP {$continent}";
+		$continent_config[0]['description']		= pfb_text('groups.geoip.description', array('name' => $continent));
 		$rowdata = array_merge($rowdata, $continent_config);
 	}
 }
@@ -154,10 +156,10 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 		case 'del':
 			$name = pfb_filter($rowdata[$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');
 			if (empty($name) || !isset($rowdata[$rowid])) {
-				$savemsg = "Could not delete [ Type: {$type}, Name: {$name} ], not found";
+				$savemsg = pfb_text('groups.delete.not_found', array('type' => $type_name, 'name' => $name));
 			} elseif (pfb_filter($_POST['aliasname'] ?? '', PFB_FILTER_WORD, 'Category') !== $name) {
 				// issue #3945: the row index alone can be another group by now (the one the page showed was deleted since)
-				$savemsg = 'The group was not deleted: it was changed by another save. Reload the page and try again.';
+				$savemsg = pfb_text('groups.delete.changed');
 			} elseif ($gtype == 'dnsbl' && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($name)) !== NULL) {	// issue #1621
 				$savemsg = $pfb_in_policy;
 			} else {
@@ -172,7 +174,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 				}
 				$pfb_written = write_config("pfBlockerNG: Removed [ {$type} | {$name} ]", FALSE);
 				if (pfb_dns_config_write_failed($pfb_written)) {
-					$savemsg = 'The group was not deleted: the configuration could not be written. Try again in a moment.';
+					$savemsg = pfb_text('groups.delete.not_written');
 				} else {
 					$pfb_groups_changed = TRUE;
 					pfb_mark_pending_changes();	// applies on the next Update, not on save
@@ -180,7 +182,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 					if (!$pfb_name_stays) {
 						pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 					}
-					$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
+					$savemsg = pfb_text('groups.delete.done', array('type' => $type_name, 'name' => $name));
 				}
 			}
 			if ($pfb_groups_changed) {
@@ -225,7 +227,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 							$k_field = explode('-', $key);
 
 							if (count($k_field) != 2) {
-								$input_errors[] = "Failed too many fields: " . htmlspecialchars($key);
+								$input_errors[] = pfb_text_html('groups.error.fields', array('field' => $key));
 							}
 
 							// Validate Variable names
@@ -234,7 +236,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 							if (in_array($k_field[0], $valid_vars)) {
 								$variable = $k_field[0];
 							} else {
-								$input_errors[] = "Failed Variable: " . htmlspecialchars($k_field[0]);
+								$input_errors[] = pfb_text_html('groups.error.variable', array('field' => $k_field[0]));
 								// issue #1496: mirrors the sibling continue below (!is_string($value))
 								// -- without it, switch ($variable) runs with $variable undefined on
 								// an invalid prefix, producing a warning plus a second garbled error.
@@ -246,21 +248,21 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 							if (!empty($temp_value) || $k_field[1] == 0) {
 								$rowid = $temp_value ?: 0;
 							} else {
-								$input_errors[] = "Failed Rowid: " . htmlspecialchars($k_field[1]);
+								$input_errors[] = pfb_text_html('groups.error.row', array('row' => $k_field[1]));
 							}
 							if (!isset($rowdata[$rowid])) {
-								$input_errors[] = "Failed Rowid: group not found: " . htmlspecialchars($k_field[1]);
+								$input_errors[] = pfb_text_html('groups.error.row_gone', array('row' => $k_field[1]));
 								continue;
 							}
 							if (!is_string($value)) {
-								$input_errors[] = 'Failed Value';
+								$input_errors[] = pfb_text_html('groups.error.value');
 								continue;
 							}
 
 							switch ($variable) {
 								case 'action':
 									if (!pfb_group_action_valid($value, $gtype)) {
-										$input_errors[] = "Failed Action: " . htmlspecialchars($value);
+										$input_errors[] = pfb_text_html('groups.error.action', array('value' => $value));
 									} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
 									    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
 										$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
@@ -268,18 +270,18 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 									break;
 								case 'aliaslog':
 									if ($gtype === 'dnsbl' || !in_array($value, $aliaslog_values)) {
-										$input_errors[] = "Failed Aliaslog: " . htmlspecialchars($value);
+										$input_errors[] = pfb_text_html('groups.error.aliaslog', array('value' => $value));
 									}
 									break;
 								case 'logging':
 									if ($gtype !== 'dnsbl' || !in_array($value, $logging_values)) {
-										$input_errors[] = "Failed Logging: " . htmlspecialchars($value);
+										$input_errors[] = pfb_text_html('groups.error.logging', array('value' => $value));
 									}
 									break;
 								case 'aliasname':
 									break;
 								default:
-									$input_errors[] = "Failed variable name: " . htmlspecialchars($variable);
+									$input_errors[] = pfb_text_html('groups.error.variable_name', array('field' => $variable));
 							}
 
 							if (!$input_errors && $variable !== 'aliasname') {
@@ -308,18 +310,18 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 						if (!empty($temp_value) || $key == 0) {
 							$key = $temp_value ?: 0;
 						} else {
-							$input_errors[] = "IDS Failed " . htmlspecialchars($key);
+							$input_errors[] = pfb_text_html('groups.error.order', array('position' => $key));
 						}
 
 						$pfb_ids_row = pfb_category_ids_row($value);	// issue #3955: the parse the identity check reads rows with
 						if ($pfb_ids_row === NULL) {
-							$input_errors[] = "IDS Failed Rowid: " . htmlspecialchars(is_string($value) ? $value : 'not a string');
+							$input_errors[] = is_string($value) ? pfb_text_html('groups.error.order_row', array('row' => $value)) : pfb_text_html('groups.error.order_type');
 							continue;
 						}
 						$rowid = $pfb_ids_row;
 
 						if (!isset($rowdata[$rowid])) {
-							$input_errors[] = "IDS Failed Rowid: group not found: " . htmlspecialchars($value);
+							$input_errors[] = pfb_text_html('groups.error.order_gone', array('row' => $value));
 						}
 						if (!$input_errors) {
 							$new_rows[$key] = $rowdata[$rowid];
@@ -350,7 +352,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 				if (!$input_errors) {
 					$pfb_written = write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE);
 					if (pfb_dns_config_write_failed($pfb_written)) {
-						$input_errors[] = 'Groups: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+						$input_errors[] = pfb_text_html('groups.error.not_written');
 					} else {
 						$pfb_groups_changed = TRUE;
 						pfb_mark_pending_changes();	// applies on the next Update, not on save
@@ -373,7 +375,7 @@ if ($gtype == 'dnsbl') {
 	$pg_url = '/pfblockerng/pfblockerng_dns_general.php';
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $gtype === 'dnsbl' ? pfb_text('tab.dnsbl_groups') : pfb_list_type_name($gtype));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', $gtype === 'dnsbl' ? pfb_text('tab.dns') : pfb_text('tab.ip'), $type_name);
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', "{$pg_url}", '@self');
 $shortcut_section = 'pfblockerng';
 
@@ -403,11 +405,11 @@ if (isset($savemsg)) {
 		<?php if ($gtype != 'geoip'):
 			$pageid = 'pfb_table'; ?>
 
-			<h2 class="panel-title"><?=gettext("{$type} Summary &emsp;&emsp;(Drag to change order)")?></h2>
+			<h2 class="panel-title"><?=pfb_text_html('groups.summary', array('type' => $type_name))?> &emsp;&emsp;<?=pfb_text_html('groups.summary.drag')?></h2>
 		<?php else:
 			$pageid = 'pfb_table_geoip'; ?>
 
-			<h2 class="panel-title"><?=gettext("{$type} Summary")?></h2>
+			<h2 class="panel-title"><?=pfb_text_html('groups.summary', array('type' => $type_name))?></h2>
 		<?php endif; ?>
 	</div>
 	<div id="<?=$pageid;?>" class="panel-body">
@@ -421,8 +423,8 @@ if (isset($savemsg)) {
 				$mmsg = pfb_country_credential_notice();
 				$country_verify = $mmsg === '';
 				if ($mmsg !== '') {
-					print_callout('<p><strong>' . $mmsg . '</strong><br />'
-						. '<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a></p>', 'warning', '');
+					print_callout('<p><strong>' . htmlspecialchars($mmsg) . '</strong><br />'
+						. '<a href="/pfblockerng/pfblockerng_ip.php">' . pfb_text_html('geoip.ip_tab') . '</a></p>', 'warning', '');
 				}
 			}
 		?>
@@ -431,13 +433,13 @@ if (isset($savemsg)) {
 		<table id="<?=$pageid;?>" class="table table-striped table-hover table-compact sortable-theme-bootstrap table-rowdblclickedit" data-sortable>
 			<thead>
 				<tr id="pfb_header">
-					<th><?=gettext('Name');?></th>
-					<th><?=gettext('Description');?></th>
-					<th><?=gettext('Action');?></th>
+					<th><?=pfb_text_html('groups.name.label')?></th>
+					<th><?=pfb_text_html('groups.description.label')?></th>
+					<th><?=pfb_text_html('group.action.label')?></th>
 					<?php if ($gtype == 'dnsbl'): ?>
-						<th><?=gettext('Logging/Blocking Mode');?></th>
+						<th><?=pfb_text_html('dnsbl.logging.label')?></th>
 					<?php else: ?>
-						<th><?=gettext('Logging');?></th>
+						<th><?=pfb_text_html('groups.logging.label')?></th>
 					<?php endif; ?>
 					<th><!----- Buttons -----></th>
 					<?php if ($gtype != 'geoip'): ?>
@@ -485,18 +487,12 @@ if (isset($savemsg)) {
 					<td>
 					<?php
 						if ($gtype == 'ipv4' || $gtype == 'ipv6' || $gtype == 'geoip') {
-							$list_array = array(	'Disabled' => 'Disabled', 'Deny_Inbound' => 'Deny Inbound',
-										'Deny_Outbound' => 'Deny Outbound', 'Deny_Both' => 'Deny Both',
-										'Permit_Inbound' => 'Permit Inbound', 'Permit_Outbound' => 'Permit Outbound',
-										'Permit_Both' => 'Permit Both', 'Match_Inbound' => 'Match Inbound',
-										'Match_Outbound' => 'Match Outbound', 'Match_Both' => 'Match Both',
-										'Alias_Deny' => 'Alias Deny', 'Alias_Permit' => 'Alias Permit',
-										'Alias_Match' => 'Alias Match', 'Alias_Native' => 'Alias Native' );
+							$list_array = pfb_rule_action_choices();
 						} else {
-							$list_array = array(	'Disabled' => 'Disabled', 'unbound' => 'Enable' );
+							$list_array = array('Disabled' => pfb_text('common.disabled'), 'unbound' => pfb_text('common.enable'));
 						}
 						if ($gtype == 'ipv4' || $gtype == 'ipv6') {
-							$list_array['Exempt'] = 'Exempt';
+							$list_array['Exempt'] = pfb_text('rules.action.exempt');
 						}
 						if (!pfb_group_action_valid($rowdata[$r_id]['action'] ?? NULL, $gtype)) {
 							$rowdata[$r_id]['action'] = 'Disabled';
@@ -504,7 +500,7 @@ if (isset($savemsg)) {
 
 						$selectadd = new Form_Select(
 								'action-' . $r_id,
-								'List Action',
+								pfb_text('rules.action.label'),
 								$rowdata[$r_id]['action'],
 								$list_array
 						);
@@ -533,25 +529,25 @@ if (isset($savemsg)) {
 
 						$log_error = '';
 						if ($gtype == 'dnsbl') {
-							$log_options = ['default' => 'Default'] + pfb_dnsbl_mechanism_labels();
+							$log_options = ['default' => pfb_text('common.default_choice')] + pfb_dnsbl_mechanism_labels();
 
 							// issue #3288: annotate the EFFECTIVE mechanism's label only --
 							// the SELECTED (and therefore submitted) $logtype above is never
 							// touched, so an unchanged bulk Save can never erase a saved choice.
 							if ($pfb['dnsbl_global_mode'] === PfbDnsblGlobalMode::Override) {
 								$active_mechanism = $pfb['dnsbl_global_log'];
-								$log_options[$active_mechanism] = "{$log_options[$active_mechanism]} (Override)";
+								$log_options[$active_mechanism] = pfb_text('groups.logging.override', ['mode' => $log_options[$active_mechanism]]);
 							} else {
-								$log_options['default'] = "Default ({$log_options[$pfb['dnsbl_global_log']]})";
+								$log_options['default'] = pfb_text('groups.logging.default', ['mode' => $log_options[$pfb['dnsbl_global_log']]]);
 							}
 						}
 						else {
-							$log_options = [ 'enabled' => 'Enabled', 'disabled' => 'Disabled' ];
+							$log_options = [ 'enabled' => pfb_text('common.enabled'), 'disabled' => pfb_text('common.disabled') ];
 						}
 
 						$selectadd = new Form_Select(
 								$field,
-								'Logging/Blocking Mode',
+								pfb_text('dnsbl.logging.label'),
 								$logtype,
 								$log_options
 						);
@@ -567,14 +563,14 @@ if (isset($savemsg)) {
 							<i class="fa-solid fa-pencil" alt="edit"></i>
 						</a>
 						<i class="fa-solid fa-trash-can icon-pointer no-confirm"
-							title="<?=gettext('Delete selected entry') . ' [ ' . $row['aliasname'] .' ] ?' ?>"
+							title="<?=pfb_text_html('groups.delete.title', array('name' => $aliasname_raw))?>"
 							onclick="$('#rowid').val('<?=$r_id?>');$('#aliasname').val(<?=htmlspecialchars(json_encode($aliasname_raw, JSON_INVALID_UTF8_SUBSTITUTE), ENT_QUOTES)?>);$('#act').val('del');pfb_rownamedelete();">
 						</i>
 
 						<?php
 							if ($gtype == 'dnsbl' && isset($row['order']) && $row['order'] == 'primary'):
 						?>
-							<i class="fa-regular fa-square-check" style="cursor: default" title="DNSBL Primary Group order defined"></i>
+							<i class="fa-regular fa-square-check" style="cursor: default" title="<?=pfb_text_html('groups.primary.title')?>"></i>
 							<?php endif; ?>
 
 					<?php elseif ($country_verify && file_exists("/usr/local/www/pfblockerng/pfblockerng_{$row['filename']}.php")): ?>
@@ -586,13 +582,19 @@ if (isset($savemsg)) {
 					</td>
 				</tr>
 					<?php endforeach; ?>
-				<?php else: $r_id = -1; $group_name = $gtype == 'dnsbl' ? 'DNSBL group' : 'IP alias'; $group_names = $gtype == 'dnsbl' ? 'DNSBL groups' : 'IP aliases'; ?>
+				<?php else: $r_id = -1; ?>
 
 				<tr>
 					<td>
-						No <?=$group_names?> are defined.
-						<br />Click <strong>Add</strong> to define a new <?=$group_name?>.
-						<br /><br /><strong>Note</strong>: Pre-defined <?=$group_names?> are available on the <strong>Feeds</strong> tab.
+						<?php if ($gtype == 'dnsbl'): ?>
+						<?=pfb_text_html('groups.none.dnsbl')?>
+						<br /><?=pfb_text_html('groups.none.dnsbl.add')?>
+						<br /><br /><?=pfb_text_html('groups.none.dnsbl.feeds')?>
+						<?php else: ?>
+						<?=pfb_text_html('groups.none.ip')?>
+						<br /><?=pfb_text_html('groups.none.ip.add')?>
+						<br /><br /><?=pfb_text_html('groups.none.ip.feeds')?>
+						<?php endif; ?>
 					</td>
 				</tr>
 				<?php endif; ?>
@@ -604,12 +606,12 @@ if (isset($savemsg)) {
 		<?php if ($gtype != 'geoip'): ?>
 		<a href="/pfblockerng/pfblockerng_category_edit.php?type=<?=$gtype?>&rowid=<?=$r_id +1?>" class="btn btn-sm btn-success">
 			<i class="fa-solid fa-plus icon-embed-btn"></i>
-			<?=gettext('Add')?>
+			<?=pfb_text_html('common.add')?>
 		</a>
 		<?php endif; ?>
-		<button class="btn btn-sm btn-primary" type="button" id="btnsave" title="Save group settings and order">
+		<button class="btn btn-sm btn-primary" type="button" id="btnsave" title="<?=pfb_text_html('groups.save.title')?>">
 			<i class="fa-solid fa-save icon-embed-btn"></i>
-			<?=gettext('Save')?>
+			<?=pfb_text_html('common.save')?>
 		</button>&emsp;
 	</nav>
 </div>
@@ -617,20 +619,19 @@ if (isset($savemsg)) {
 <?php
 if ($gtype == 'geoip') {
 	print_callout(pfb_country_credit() . '
-			<p>The GeoIP database is checked daily at <strong>Default Schedule</strong> on <strong>General</strong>.
-			The source of the country data and its credentials are configured on the
-			<a href="/pfblockerng/pfblockerng_ip.php">IP tab</a>.</p>
-			<p><strong>Note:</strong> pfSense blocks unsolicited inbound WAN traffic by default, so GeoIP rules on WAN help only when WAN ports are open.
-			Do not block every country. Permit the countries you need, and also filter outbound LAN traffic, not only open WAN ports.</p>
-			<p>A country can also be an entry of a group on <strong>IPv4</strong> or <strong>IPv6</strong>.</p>
-			<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>');
+			<p>' . pfb_text_html('groups.geoip.help.schedule') . '
+			' . pfb_text_html('geoip.notes.source', array(), array('link' => '<a href="/pfblockerng/pfblockerng_ip.php">' . pfb_text_html('geoip.ip_tab') . '</a>')) . '</p>
+			<p>' . pfb_text_html('groups.geoip.help.wan') . '
+			' . pfb_text_html('geoip.notes.permit') . '</p>
+			<p>' . pfb_text_html('groups.geoip.help.entry') . '</p>
+			<p>' . pfb_text_html('common.changes_applied') . '</p>');
 }
 elseif ($gtype == 'dnsbl') {
-	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>
-			<p>The groups are processed in this order. To process a DNSBL group first, set its <strong>Group Order</strong> to <strong>Primary</strong>.</p>');
+	print_callout('<p>' . pfb_text_html('common.changes_applied') . '</p>
+			<p>' . pfb_text_html('groups.dnsbl.help.order') . '</p>');
 }
 else {
-	print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>');
+	print_callout('<p>' . pfb_text_html('common.changes_applied') . '</p>');
 }
 ?>
 </form>
@@ -644,7 +645,7 @@ var pagetype = null;
 var pfb_drag_enabled = <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true';?>;
 
 function pfb_rownamedelete() {
-	if (confirm('Delete selected entry?')) {
+	if (confirm(<?=pfb_js_string(pfb_text('groups.delete.confirm'))?>)) {
 		$('form').submit();
 	}
 }
@@ -660,7 +661,7 @@ events.push(function() {
 		}
 		var postdata = $('#iform').serialize();
 
-		if (confirm("<?=gettext("Save settings and/or page 'Order' changes?")?>")) {
+		if (confirm(<?=pfb_js_string(pfb_text('groups.save.confirm'))?>)) {
 
 			ajaxRequest = $.ajax(
 				{
@@ -685,7 +686,7 @@ events.push(function() {
 					$('#savemsg_json').addClass("alert-danger")
 					var json = new Object;
 					json = jQuery.parseJSON(response)
-					output = 'Could not save, Errors Found:<br />';
+					output = <?=pfb_js_string(pfb_text_html('groups.save.failed') . '<br />')?>;
 					$.each(json, function(key, value) {
 						output += value + "<br />"  
 					});
@@ -699,7 +700,7 @@ events.push(function() {
 
 	// Move line (User mouse drag) + anchor-click (issue #1147); drag stays
 	// gated by pfb_drag_enabled (system/webgui/roworderdragging).
-	pfb_reorder_init('#pfb_table table tbody', 'tr.sortable', null, pfb_drag_enabled);
+	pfb_reorder_init('#pfb_table table tbody', 'tr.sortable', null, pfb_drag_enabled, <?=json_encode(pfb_reorder_texts(), JSON_HEX_TAG | JSON_HEX_AMP)?>);
 
 	$('#savemsg_json').hide();
 	$('#btnsave').click(function() {

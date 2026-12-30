@@ -44,7 +44,8 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 		$this->assertNotFalse($geoipCallout, 'GeoIP attribution callout missing');
 		$callout = substr($source, $geoipCallout, 1800);
 		$this->assertStringContainsString('href="/pfblockerng/pfblockerng_ip.php"', $callout);
-		$this->assertStringContainsString('source of the country data and its credentials', $callout);
+		$this->assertStringContainsString("pfb_text_html('geoip.notes.source'", $callout);
+		$this->assertStringContainsString('source of the country data and its credentials', pfb_text('geoip.notes.source', array('link' => '')));
 	}
 
 	public function testGeoipSummaryMissingKeyCalloutLinksToIpTab(): void
@@ -57,7 +58,7 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 		$notice = strpos($source, '$mmsg = pfb_country_credential_notice');
 		$callout = strpos($source, "print_callout('<br /><p><strong>' . \$mmsg");
 		if ($callout === FALSE) {
-			$callout = strpos($source, "print_callout('<p><strong>' . \$mmsg");
+			$callout = strpos($source, "print_callout('<p><strong>' . htmlspecialchars(\$mmsg)");
 		}
 		$this->assertNotFalse($notice);
 		$this->assertNotFalse($callout, 'missing-key print_callout missing on GeoIP summary');

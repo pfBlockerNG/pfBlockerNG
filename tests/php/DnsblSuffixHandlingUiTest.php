@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * DNSBL tab: AdBlock suffix handling and TLD Allow list rewrite.
  *
@@ -15,11 +17,7 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 {
 	private static function source(): string
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
-		if ($source === FALSE) {
-			throw new RuntimeException('failed to read DNSBL page');
-		}
-		return $source;
+		return pfb_test_with_texts((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php'));
 	}
 
 	public function testDomainSuffixHandlingSectionIsCollapsedAndNeverHideGated(): void
@@ -103,10 +101,10 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 	{
 		$source = self::source();
 		$suffixPos = strpos($source, "new Form_Section('Public-suffix handling'");
-		$privatePos = strpos($source, "gettext('Feed entries at shared-hosting suffixes (PSL PRIVATE)')");
-		$icannPos = strpos($source, "gettext('Feed entries at public suffixes (ICANN)')");
+		$privatePos = strpos($source, "'Feed entries at shared-hosting suffixes (PSL PRIVATE)'");
+		$icannPos = strpos($source, "'Feed entries at public suffixes (ICANN)'");
 		$globalLogPos = strpos($source, "'Global Logging/Blocking Mode'");
-		$wildcardPos = strpos($source, "gettext('Wildcard Blocking')");
+		$wildcardPos = strpos($source, "'Wildcard Blocking'");
 
 		$this->assertNotFalse($suffixPos, 'Public-suffix handling section missing');
 		$this->assertNotFalse($privatePos, 'PSL PRIVATE feed-policy label missing');

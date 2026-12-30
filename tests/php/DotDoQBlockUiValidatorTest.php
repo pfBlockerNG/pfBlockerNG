@@ -307,4 +307,12 @@ final class DotDoQBlockUiValidatorTest extends TestCase
 		$this->assertStringContainsString('DoT/DoQ Block', $errors[0]);
 		$this->assertStringContainsString('action', $errors[0]);
 	}
+
+	/** Issue #6367: a refusal is a text of the interface, and what was posted is escaped in it. */
+	public function testARefusedActionIsATextOfTheInterface(): void
+	{
+		$errors = pfb_validate_dot_block_post(['lan'], $this->validIfaceList, '', '<b>');
+		$this->assertSame(['DoT/DoQ Block: Invalid rule action: &lt;b&gt;'], $errors);
+		$this->assertSame([pfb_text_html('dnsbl.dot_block_action.error', ['value' => '<b>'])], $errors);
+	}
 }

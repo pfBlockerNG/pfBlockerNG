@@ -231,7 +231,7 @@ def test_dnsbl_tld_exclusion_accepts_idn_row(
     before = helpers.config_get(vm, cfg)
     resp = webui.post(DNSBL_PAGE, {"tld_wildcard_exclusion": idn_row}, timeout=SETTINGS_SAVE_TIMEOUT)
     assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
-    assert "Invalid  Hostname entry" not in resp.text, f"the IDN row was rejected as an invalid hostname: {idn_row!r}"
+    assert "Invalid Hostname entry" not in resp.text, f"the IDN row was rejected as an invalid hostname: {idn_row!r}"
 
     after = helpers.config_get(vm, cfg)
     assert after != before, (

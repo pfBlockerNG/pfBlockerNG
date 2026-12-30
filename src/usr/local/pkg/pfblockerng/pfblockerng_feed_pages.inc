@@ -817,15 +817,14 @@ function pfb_group_choices(string $gtype, array $group): array {
 	$on = ['enabled' => pfb_text('common.enabled'), 'disabled' => pfb_text('common.disabled')];
 	$sort = ['sort' => pfb_text('group.sort.auto'), 'no-sort' => pfb_text('group.sort.manual')];
 	if ($gtype === 'dnsbl') {
-		return ['action' => ['Disabled' => gettext('Disabled'), 'unbound' => gettext('Enable')], 'sort' => $sort,
-			'order' => ['default' => gettext('Default'), 'primary' => gettext('Primary')], 'logging' => ['default' => gettext('Default')] + pfb_dnsbl_mechanism_labels()];
+		return ['action' => ['Disabled' => pfb_text('common.disabled'), 'unbound' => pfb_text('common.enable')], 'sort' => $sort,
+			'order' => ['default' => pfb_text('common.default_choice'), 'primary' => pfb_text('group.order.primary')], 'logging' => ['default' => pfb_text('common.default_choice')] + pfb_dnsbl_mechanism_labels()];
 	}
-	$actions = ['Disabled', 'Deny_Inbound', 'Deny_Outbound', 'Deny_Both', 'Permit_Inbound', 'Permit_Outbound', 'Permit_Both', 'Match_Inbound', 'Match_Outbound', 'Match_Both',
-		'Alias_Deny', 'Alias_Permit', 'Alias_Match', 'Alias_Native', 'Exempt'];
+	$protocols = ['any' => pfb_text('rules.protocol.any')] + get_ipprotocols();
 	$gateways = pfb_get_gateways(...array_filter([$group['agateway_in'] ?? '', $group['agateway_out'] ?? ''], 'is_string'));
-	return ['action' => array_combine($actions, array_map(static fn(string $a): string => gettext(str_replace('_', ' ', $a)), $actions)), 'sort' => $sort, 'aliaslog' => $on, 'stateremoval' => $on,
-		'autoproto_in' => ['any' => gettext('Any')] + get_ipprotocols(), 'autoproto_out' => ['any' => gettext('Any')] + get_ipprotocols(), 'agateway_in' => $gateways, 'agateway_out' => $gateways]
-		+ ($gtype === 'ipv4' ? ['suppression_cidr' => ['Disabled' => gettext('Disabled')] + array_combine(range(1, 17), range(1, 17))] : []);
+	return ['action' => pfb_rule_action_choices() + ['Exempt' => pfb_text('rules.action.exempt')], 'sort' => $sort, 'aliaslog' => $on, 'stateremoval' => $on,
+		'autoproto_in' => $protocols, 'autoproto_out' => $protocols, 'agateway_in' => $gateways, 'agateway_out' => $gateways]
+		+ ($gtype === 'ipv4' ? ['suppression_cidr' => ['Disabled' => pfb_text('common.disabled')] + array_combine(range(1, 17), range(1, 17))] : []);
 }
 
 /** The check boxes and the names of pfSense aliases among a group's settings. @return array{0: list<string>, 1: list<string>} */
@@ -860,12 +859,13 @@ function pfb_group_settings_shown(string $gtype, array $group): array {
 function pfb_group_rule_errors(array $new): array {
 	$errors = pfb_adv_alias_field_errors($new);
 	$action = $new['action'];
-	foreach (['in' => ['Inbound', 'Source'], 'out' => ['Outbound', 'Destination']] as $dir => [$rules, $side]) {
+	foreach (['in' => [pfb_text('group.error.protocol.in'), pfb_text('group.error.invert.in')],
+		'out' => [pfb_text('group.error.protocol.out'), pfb_text('group.error.invert.out')]] as $dir => [$protocol, $invert]) {
 		if (($new["autoports_{$dir}"] !== '' || $new["autoaddr_{$dir}"] !== '') && $new["autoproto_{$dir}"] === 'any') {
-			$errors[] = pfb_text('group.error.protocol', ['rules' => $rules]);
+			$errors[] = $protocol;
 		}
 		if (!in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) && $new["autoaddrnot_{$dir}"] === 'on') {	// deduplication and reputation would change what the inverted list means
-			$errors[] = pfb_text('group.error.invert', ['side' => $side, 'rules' => $rules]);
+			$errors[] = $invert;
 		}
 	}
 	if (in_array($action, ['Permit_Inbound', 'Permit_Both'], TRUE)) {

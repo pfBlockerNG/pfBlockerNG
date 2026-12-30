@@ -27,42 +27,44 @@
 const PFB_USER_GROUPS_PAGE = '/pfblockerng/pfblockerng_user_groups.php';
 const PFB_GROUP_POLICIES_PAGE = '/pfblockerng/pfblockerng_group_policies.php';
 
-/** What the pages call each kind of entry, and the field that identifies one. */
+/** What the description of a configuration write calls each kind of entry, and the field that identifies one. */
 const PFB_POLICY_KINDS = ['users' => ['User', 'name'], 'userGroups' => ['User Group', 'id'], 'policies' => ['Group Policy', 'id']];
 
-/** What the pages call the fields of policy/clients. */
-const PFB_POLICY_LABELS = [
-	'name'                  => 'Name',
-	'identifiers'           => 'Addresses',
-	'users'                 => 'Users',
-	'networks'              => 'Addresses and Networks',
-	'aliases'               => 'Aliases',
-	'userGroups'            => 'User Groups',
-	'schedule'              => 'Schedule',
-	'enabled'               => 'Enabled',
-	'bypassAll'             => 'Bypass All',
-	'dnsblGroups'           => 'DNSBL Groups',
-	'tldWildcard'           => 'Wildcard Blocking',
-	'tldExclusions'         => 'Wildcard Blocking Exclusions',
-	'tldAllow'              => 'TLD Allow',
-	'tldAllowList'          => 'TLD Allow List',
-	'top1m'                 => 'TOP1M',
-	'top1mCount'            => 'TOP1M Domain Count',
-	'top1mInclusions'       => 'TOP1M TLDs',
-	'idnMode'               => 'IDN Blocking',
-	'idnBlockMalicious'     => 'Block Malicious IDN',
-	'idnEscalateSuspicious' => 'Block Suspicious IDN',
-	'cnameValidation'       => 'CNAME Validation',
-	'noAaaa'                => 'No AAAA',
-	'noAaaaList'            => 'No AAAA Domains',
-	'safeSearch'            => 'SafeSearch',
-	'safeSearchYoutube'     => 'YouTube Restrictions',
-	'safeSearchDoh'         => 'Block DNS over HTTPS Servers',
-	'safeSearchDohList'     => 'DNS over HTTPS Servers',
-	'logging'               => 'Block Response and Logging',
-	'ztaMode'               => 'Zero Trust Mode',
-	'ztaExempt'             => 'Zero Trust Exempt Destinations',
-];
+/** What the pages call the fields of policy/clients. @return array<string, string> */
+function pfb_policy_labels(): array {
+	return [
+		'name'                  => pfb_text('policy.name.label'),
+		'identifiers'           => pfb_text('policy.identifiers.label'),
+		'users'                 => pfb_text('policy.users.label'),
+		'networks'              => pfb_text('policy.networks.label'),
+		'aliases'               => pfb_text('policy.aliases.label'),
+		'userGroups'            => pfb_text('policy.user_groups.label'),
+		'schedule'              => pfb_text('policy.schedule.label'),
+		'enabled'               => pfb_text('policy.enabled.label'),
+		'bypassAll'             => pfb_text('policy.bypass_all.label'),
+		'dnsblGroups'           => pfb_text('policy.dnsbl_groups.label'),
+		'tldWildcard'           => pfb_text('policy.tld_wildcard.label'),
+		'tldExclusions'         => pfb_text('policy.tld_exclusions.label'),
+		'tldAllow'              => pfb_text('policy.tld_allow.label'),
+		'tldAllowList'          => pfb_text('policy.tld_allow_list.label'),
+		'top1m'                 => pfb_text('policy.top1m.label'),
+		'top1mCount'            => pfb_text('policy.top1m_count.label'),
+		'top1mInclusions'       => pfb_text('policy.top1m_inclusions.label'),
+		'idnMode'               => pfb_text('policy.idn_mode.label'),
+		'idnBlockMalicious'     => pfb_text('policy.idn_block_malicious.label'),
+		'idnEscalateSuspicious' => pfb_text('policy.idn_escalate_suspicious.label'),
+		'cnameValidation'       => pfb_text('policy.cname_validation.label'),
+		'noAaaa'                => pfb_text('policy.no_aaaa.label'),
+		'noAaaaList'            => pfb_text('policy.no_aaaa_list.label'),
+		'safeSearch'            => pfb_text('policy.safe_search.label'),
+		'safeSearchYoutube'     => pfb_text('policy.safe_search_youtube.label'),
+		'safeSearchDoh'         => pfb_text('policy.safe_search_doh.label'),
+		'safeSearchDohList'     => pfb_text('policy.safe_search_doh_list.label'),
+		'logging'               => pfb_text('policy.logging.label'),
+		'ztaMode'               => pfb_text('policy.zta_mode.label'),
+		'ztaExempt'             => pfb_text('policy.zta_exempt.label'),
+	];
+}
 
 /** The lists of a policy that are typed one entry per line. */
 const PFB_POLICY_TEXT_LISTS = ['tldExclusions', 'tldAllowList', 'top1mInclusions', 'noAaaaList'];
@@ -70,7 +72,7 @@ const PFB_POLICY_TEXT_LISTS = ['tldExclusions', 'tldAllowList', 'top1mInclusions
 /** What to tell the administrator when the stored Users, User Groups and Group Policies cannot be read; NULL when they can, or none are stored. */
 function pfb_policy_clients_fault(): ?string {
 	return array_filter(pfb_core_policy_clients_settings()) === [] && pfb_core_table_text('dnsbl/pfb_client_policies') !== ''
-		? gettext('The stored Users, User Groups and Group Policies cannot be read, so none is shown and none can be saved. Restore a configuration backup.') : NULL;
+		? pfb_text('policy.clients.error.unreadable') : NULL;
 }
 
 /**
@@ -100,7 +102,7 @@ function pfb_policy_clients_change(callable $change, string $description, string
 	}
 	PfbConfig::write('dnsbl/pfb_client_policies', pfb_core_policy_clients_stored($wanted));
 	if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
-		return [gettext('The configuration could not be written, so nothing was saved. Save again in a moment.')];
+		return [pfb_text('common.error.not_written')];
 	}
 	pfb_mark_pending_changes();
 	pfb_core_settings_changed(NULL, TRUE);
@@ -116,7 +118,7 @@ function pfb_policy_clients_change(callable $change, string $description, string
 function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): array {
 	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL) {
-		return [gettext('The change could not be checked, so nothing was saved: a pfBlockerNG program is missing. Reinstall the package.')];
+		return [pfb_text('policy.check.error.program')];
 	}
 	$groups = array_map(static fn(array $g): array => ['name' => $g['name'], 'action' => $g['action']], pfb_core_shared_feeds('feeds/dnsbl', 'pfb_core_interface_addresses')['groups']);
 	$files = [];
@@ -124,7 +126,7 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 		$file = tmpfile();
 		$json = json_encode(['feeds/dnsbl' => ['groups' => array_values($groups)], 'policy/clients' => $clients], JSON_UNESCAPED_UNICODE);
 		if ($file === FALSE || $json === FALSE || fwrite($file, $json) !== strlen($json)) {
-			return [gettext('The change could not be checked, so nothing was saved: there is no room for a temporary file.')];
+			return [pfb_text('policy.check.error.temporary_file')];
 		}
 		$files[] = $file;
 	}
@@ -135,26 +137,31 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 		return [];
 	}
 	if ($status !== 1 || !is_array($refused) || $refused === []) {
-		return [sprintf(gettext('The change could not be checked, so nothing was saved (exit status %d).'), $status)];
+		return [pfb_text('policy.check.error.status', ['status' => $status])];
 	}
 	return array_map(static fn(array $f): string => pfb_policy_error_text($f['field'], $f['message'], $wanted), $refused);
 }
 
 /** A refusal of Core with the page's names for the entry and the field of $clients it is about, and the value there. */
 function pfb_policy_error_text(string $field, string $message, array $clients): string {
+	$labels = pfb_policy_labels();
 	if (str_starts_with($field, 'policy/clients.policyOnlyGroups[')) {
-		return pfb_text('policy.baseline.name') . ', ' . PFB_POLICY_LABELS['dnsblGroups'] . ": {$message}";
+		return pfb_text('policy.refused.baseline', ['field' => $labels['dnsblGroups'], 'reason' => $message]);
 	}
 	if (preg_match('/^policy\/clients\.(users|userGroups|policies)\[(\d+)\]\.(\w+)(?:\[(\d+)\]\.(\w+))?$/D', $field, $m) !== 1 || !isset($clients[$m[1]][$m[2]])) {
 		return "{$field}: {$message}";
 	}
 	$entry = $clients[$m[1]][$m[2]];
-	$text = PFB_POLICY_KINDS[$m[1]][0] . " \"{$entry['name']}\", " . (PFB_POLICY_LABELS[$m[3]] ?? $m[3]);
+	$label = $labels[$m[3]] ?? $m[3];
 	if (isset($m[5])) {
 		$value = $entry[$m[3]][$m[4]][$m[5]] ?? '';
-		$text .= ' "' . ($m[3] === 'userGroups' ? array_column($clients['userGroups'], 'name', 'id')[$value] ?? $value : $value) . '"';
+		$label = pfb_text('policy.refused.field_value', ['field' => $label, 'value' => $m[3] === 'userGroups' ? array_column($clients['userGroups'], 'name', 'id')[$value] ?? $value : $value]);
 	}
-	return "{$text}: {$message}";
+	return match ($m[1]) {
+		'users'      => pfb_text('policy.refused.user', ['name' => $entry['name'], 'field' => $label, 'reason' => $message]),
+		'userGroups' => pfb_text('policy.refused.user_group', ['name' => $entry['name'], 'field' => $label, 'reason' => $message]),
+		'policies'   => pfb_text('policy.refused.policy', ['name' => $entry['name'], 'field' => $label, 'reason' => $message]),
+	};
 }
 
 /** The DNSBL groups a policy can name, and whether each is on. @return array<string, bool> */
@@ -172,10 +179,10 @@ function pfb_policy_posted_names(array $post): array {
 	$entry = ['name' => pfb_sanitize_text($post['name'] ?? ''), 'description' => pfb_sanitize_text($post['description'] ?? '')];
 	$errors = [];
 	if (preg_match('/^[^<>"]{1,128}$/Du', $entry['name']) !== 1) {
-		$errors[] = gettext('Name must be 1 to 128 characters, without <, > or ".');
+		$errors[] = pfb_text('policy.name.error');
 	}
 	if (preg_match('/[<>"]/', $entry['description']) === 1) {
-		$errors[] = gettext('Description must not hold <, > or ".');
+		$errors[] = pfb_text('policy.description.error');
 	}
 	return [$entry, $errors];
 }
@@ -210,22 +217,41 @@ function pfb_policy_put(array $entries, string $kind, array $post, array $entry)
 		return pfb_policy_gone_form($kind);
 	}
 	if ($loaded !== '' && isset($post['seen']) && $post['seen'] !== pfb_policy_seen($entries[$at])) {
-		return sprintf(gettext('The %s was changed by another save, so nothing was saved. Open it again to edit it.'), PFB_POLICY_KINDS[$kind][0]);
+		return match ($kind) {
+			'users'      => pfb_text('policy.error.changed.user'),
+			'userGroups' => pfb_text('policy.error.changed.user_group'),
+			'policies'   => pfb_text('policy.error.changed.policy'),
+		};
 	}
 	$entries[$at] = $entry;
 	return $entries;
 }
 
+/** The reason when the entry of $kind does not exist. */
+function pfb_policy_not_found(string $kind): string {
+	return match ($kind) {
+		'users'      => pfb_text('policy.error.missing.user'),
+		'userGroups' => pfb_text('policy.error.missing.user_group'),
+		'policies'   => pfb_text('policy.error.missing.policy'),
+	};
+}
+
 /** The reason when the entry a form was opened on is no longer there. A User is known by its name, so a renamed one is gone too. */
 function pfb_policy_gone(string $kind): string {
-	return sprintf($kind === 'users' ? gettext('The %s was removed or renamed by another save, so nothing was saved.')
-		: gettext('The %s was removed by another save, so nothing was saved.'), PFB_POLICY_KINDS[$kind][0]);
+	return match ($kind) {
+		'users'      => pfb_text('policy.error.gone.user'),
+		'userGroups' => pfb_text('policy.error.gone.user_group'),
+		'policies'   => pfb_text('policy.error.gone.policy'),
+	};
 }
 
 /** The refusal of a form whose entry is no longer there: pfb_policy_form_loaded() makes the next save do what it says. */
 function pfb_policy_gone_form(string $kind): string {
-	$renamed = $kind === 'users' ? gettext('If it was renamed, edit it under its new name.') . ' ' : '';
-	return pfb_policy_gone($kind) . " {$renamed}" . sprintf(gettext('Save again to store it as a new %s.'), PFB_POLICY_KINDS[$kind][0]);
+	return pfb_policy_gone($kind) . ' ' . match ($kind) {
+		'users'      => pfb_text('policy.error.gone.user.save_again'),
+		'userGroups' => pfb_text('policy.error.gone.user_group.save_again'),
+		'policies'   => pfb_text('policy.error.gone.policy.save_again'),
+	};
 }
 
 /**
@@ -241,16 +267,18 @@ function pfb_policy_form_loaded(string $kind, array $post, array $errors): strin
 /**
  * An address, a network or, with $mac, a MAC address as Core spells it; or why it is none.
  *
+ * @param string $label the name of the field and $line the number of the line, for the refusal
  * @return array{0: ?string, 1: string}
  */
-function pfb_policy_identifier(string $text, bool $mac): array {
+function pfb_policy_identifier(string $text, bool $mac, string $label, int $line): array {
 	if (preg_match('/^[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}$/Di', $text) === 1) {
-		return $mac ? [strtolower(str_replace('-', ':', $text)), ''] : [NULL, gettext('a MAC address can only be an address of a User')];
+		return $mac ? [strtolower(str_replace('-', ':', $text)), ''] : [NULL, pfb_text('policy.address.error.mac', ['field' => $label, 'line' => $line, 'value' => $text])];
 	}
 	[$address, $bits] = explode('/', $text, 2) + [1 => NULL];
 	$packed = str_contains($address, '%') ? FALSE : @inet_pton($address);
 	if ($packed === FALSE || ($bits !== NULL && (!ctype_digit($bits) || (int) $bits > strlen($packed) * 8))) {
-		return [NULL, $mac ? gettext('not an IP address, a network or a MAC address') : gettext('not an IP address or a network')];
+		return [NULL, $mac ? pfb_text('policy.address.error.with_mac', ['field' => $label, 'line' => $line, 'value' => $text])
+			: pfb_text('policy.address.error.without_mac', ['field' => $label, 'line' => $line, 'value' => $text])];
 	}
 	$address = (string) inet_ntop($packed);
 	if ($bits === NULL) {
@@ -262,7 +290,8 @@ function pfb_policy_identifier(string $text, bool $mac): array {
 		$network .= chr(ord($byte) & (0xff00 >> max(0, min(8, $bits - $i * 8))) & 0xff);
 	}
 	if ($network !== $packed) {
-		return [NULL, sprintf(gettext('use %1$s for the network, or %2$s for the one address'), inet_ntop($network) . "/{$bits}", $address)];
+		return [NULL, pfb_text('policy.address.error.network', ['field' => $label, 'line' => $line, 'value' => $text,
+			'network' => inet_ntop($network) . "/{$bits}", 'address' => $address])];
 	}
 	return ["{$address}/{$bits}", ''];
 }
@@ -275,9 +304,9 @@ function pfb_policy_identifier(string $text, bool $mac): array {
 function pfb_policy_identifiers_parse(string $text, string $key, string $label, bool $mac): array {
 	$values = $errors = [];
 	foreach (pfb_policy_lines($text) as $n => $line) {
-		[$value, $why] = pfb_policy_identifier($line, $mac);
+		[$value, $why] = pfb_policy_identifier($line, $mac, $label, $n);
 		if ($value === NULL) {
-			$errors[] = sprintf(gettext('%1$s, line %2$d, "%3$s": %4$s.'), $label, $n, $line, $why);
+			$errors[] = $why;
 		} else {
 			$values[$value] = [$key => $value];
 		}
@@ -299,6 +328,7 @@ function pfb_policy_lines(string $text): array {
 function pfb_policy_list_parse(string $list, string $text): array {
 	[$key, [$key => [, , $valid]]] = pfb_core_policy_content_fields()[$list][2];
 	$values = $errors = [];
+	$label = pfb_policy_labels()[$list];
 	foreach (pfb_policy_lines($text) as $n => $line) {
 		if ($list === 'noAaaaList') {
 			$value = str_contains($line, '#') ? '' : strtolower(pfb_core_noaaaa_entry($line) ?? '');
@@ -308,7 +338,7 @@ function pfb_policy_list_parse(string $list, string $text): array {
 			$name = preg_match('/^[a-z0-9_.-]+$/D', $value) === 1;
 		}
 		if (!$name || !$valid($value)) {
-			$errors[] = sprintf(gettext('%1$s, line %2$d, "%3$s": not a valid entry. Enter one per line, without comments.'), PFB_POLICY_LABELS[$list], $n, $line);
+			$errors[] = pfb_text('policy.error.line.entry', ['field' => $label, 'line' => $n, 'value' => $line]);
 		} else {
 			$values[$value] = [$key => $value];
 		}
@@ -325,11 +355,11 @@ function pfb_policy_list_parse(string $list, string $text): array {
  */
 function pfb_policy_user_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post)) {
-		return [gettext('Invalid value submitted.')];
+		return [pfb_text('policy.error.invalid')];
 	}
 	$loaded = $post['loaded'] ?? '';
 	[$user, $errors] = pfb_policy_posted_names($post);
-	[$user['identifiers'], $wrong] = pfb_policy_identifiers_parse($post['identifiers'] ?? '', 'identifier', PFB_POLICY_LABELS['identifiers'], TRUE);
+	[$user['identifiers'], $wrong] = pfb_policy_identifiers_parse($post['identifiers'] ?? '', 'identifier', pfb_policy_labels()['identifiers'], TRUE);
 	if (($errors = array_merge($errors, $wrong)) !== []) {
 		return $errors;
 	}
@@ -360,22 +390,22 @@ function pfb_policy_user_save(array $post, string $coreDir = PFB_CORE_DIR): arra
  */
 function pfb_policy_user_group_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post, ['users', 'aliases'])) {
-		return [gettext('Invalid value submitted.')];
+		return [pfb_text('policy.error.invalid')];
 	}
 	$loaded = $post['loaded'] ?? '';
 	[$names, $errors] = pfb_policy_posted_names($post);
-	[$networks, $wrong] = pfb_policy_identifiers_parse($post['networks'] ?? '', 'network', PFB_POLICY_LABELS['networks'], FALSE);
+	[$networks, $wrong] = pfb_policy_identifiers_parse($post['networks'] ?? '', 'network', pfb_policy_labels()['networks'], FALSE);
 	$errors = array_merge($errors, $wrong);
 	$aliases = array_values(array_unique($post['aliases'] ?? []));
 	$stored = array_column(pfb_core_policy_clients_settings()['userGroups'], 'aliases', 'id')[$loaded] ?? [];
 	$members = pfb_core_client_policy_aliases();
 	foreach (array_diff($aliases, array_column($stored, 'alias')) as $alias) {
 		if (!in_array($alias, pfb_policy_alias_names(), TRUE)) {
-			$errors[] = sprintf(gettext('The Host or Network alias "%s" does not exist.'), $alias);
+			$errors[] = pfb_text('policy.alias.error.missing', ['alias' => $alias]);
 		} elseif (!isset($members->{$alias})) {
-			$errors[] = sprintf(gettext('The alias "%s" cannot be read, so nothing was saved. Try again in a moment.'), $alias);
+			$errors[] = pfb_text('policy.alias.error.unreadable', ['alias' => $alias]);
 		} elseif (!isset($post['confirm_empty']) && $members->{$alias} === []) {
-			$errors[] = sprintf(gettext('The alias "%s" has no members now, so it matches no client. To store it, confirm it below the aliases.'), $alias);
+			$errors[] = pfb_text('policy.alias.error.empty', ['alias' => $alias]);
 		}
 	}
 	if ($errors !== []) {
@@ -403,9 +433,10 @@ function pfb_policy_user_group_save(array $post, string $coreDir = PFB_CORE_DIR)
 function pfb_policy_content_parse(array $post, array $stored, array $servers): array {
 	$content = ['dnsblGroups' => array_map(static fn(string $v): array => ['group' => $v], array_values(array_unique($post['dnsblGroups'] ?? [])))];
 	$errors = [];
+	$labels = pfb_policy_labels();
 	foreach (pfb_core_policy_content_fields() as $field => $spec) {
 		[$kind, $arg] = [$spec[1] ?? '', $spec[2] ?? NULL];
-		$label = PFB_POLICY_LABELS[$field];
+		$label = $labels[$field];
 		$value = $post[$field] ?? '';
 		if (in_array($field, PFB_POLICY_TEXT_LISTS, TRUE)) {
 			[$content[$field], $wrong] = pfb_policy_list_parse($field, $value);
@@ -414,24 +445,24 @@ function pfb_policy_content_parse(array $post, array $stored, array $servers): a
 			$hosts = array_values(array_unique($post[$field] ?? []));
 			$content[$field] = array_map(static fn(string $v): array => ['host' => $v], $hosts);
 			foreach (array_diff($hosts, $servers, array_column($stored[$field] ?? [], 'host')) as $host) {
-				$errors[] = sprintf(gettext('%1$s: "%2$s" is not in the list.'), $label, $host);
+				$errors[] = pfb_text('policy.safe_search_doh_list.error', ['field' => $label, 'server' => $host]);
 			}
 		} elseif ($kind === 'toggle') {
 			$content[$field] = $value !== '';
 		} elseif ($kind === 'range') {
 			$content[$field] = (int) $value;
 			if (!ctype_digit($value) || $content[$field] < $arg[0] || $content[$field] > $arg[1]) {
-				$errors[] = sprintf(gettext('%1$s must be a whole number from %2$d to %3$d.'), $label, $arg[0], $arg[1]);
+				$errors[] = pfb_text('policy.error.range', ['field' => $label, 'min' => $arg[0], 'max' => $arg[1]]);
 			}
 		} elseif ($field === 'ztaExempt') {
 			$content[$field] = $value;
 			if ($value !== '' && $value !== ($stored[$field] ?? '') && !in_array($value, pfb_policy_alias_names(), TRUE)) {
-				$errors[] = sprintf(gettext('The Host or Network alias "%s" does not exist.'), $value);
+				$errors[] = pfb_text('policy.alias.error.missing', ['alias' => $value]);
 			}
 		} else {
 			$content[$field] = $value;
 			if (!array_key_exists($value, $arg)) {
-				$errors[] = sprintf(gettext('%s: select one of the options.'), $label);
+				$errors[] = pfb_text('policy.error.option', ['field' => $label]);
 			}
 		}
 	}
@@ -447,7 +478,7 @@ function pfb_policy_content_parse(array $post, array $stored, array $servers): a
  */
 function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post, ['userGroups', 'dnsblGroups', 'safeSearchDohList'])) {
-		return [gettext('Invalid value submitted.')];
+		return [pfb_text('policy.error.invalid')];
 	}
 	$loaded = $post['loaded'] ?? '';
 	$stored = array_column(pfb_core_policy_clients_settings()['policies'], NULL, 'id')[$loaded] ?? [];
@@ -456,7 +487,7 @@ function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	$errors = array_merge($errors, $wrong);
 	$schedule = $post['schedule'] ?? '';
 	if ($schedule !== '' && $schedule !== ($stored['schedule'] ?? '') && !isset(((array) pfb_core_client_policy_schedules())[$schedule])) {
-		$errors[] = sprintf(gettext('The Schedule "%s" does not exist.'), $schedule);
+		$errors[] = pfb_text('policy.schedule.error.missing', ['schedule' => $schedule]);
 	}
 	if ($errors !== []) {
 		return $errors;
@@ -515,7 +546,7 @@ function pfb_policy_unused_dnsbl_groups(): array {
  */
 function pfb_policy_baseline_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	if (!pfb_policy_post_valid($post, ['dnsblGroups'])) {
-		return [gettext('Invalid value submitted.')];
+		return [pfb_text('policy.error.invalid')];
 	}
 	return pfb_policy_clients_change(static function (array $clients) use ($post): array|string {
 		$groups = pfb_policy_baseline_groups($clients);
@@ -525,7 +556,7 @@ function pfb_policy_baseline_save(array $post, string $coreDir = PFB_CORE_DIR): 
 		$names = [...$groups['used'], ...$groups['unused']];
 		$selected = $post['dnsblGroups'] ?? [];
 		if (array_diff($selected, $names) !== []) {
-			return gettext('Invalid value submitted.');
+			return pfb_text('policy.error.invalid');
 		}
 		return ['policyOnlyGroups' => array_map(static fn(string $g): array => ['group' => $g], array_values(array_diff($names, $selected)))] + $clients;
 	}, 'saved the DNSBL groups of Baseline', $coreDir);
@@ -534,10 +565,10 @@ function pfb_policy_baseline_save(array $post, string $coreDir = PFB_CORE_DIR): 
 /** Delete the User, User Group or Group Policy $id, unless another entry uses it: why it was not deleted, NULL when it was. */
 function pfb_policy_delete(string $kind, string $id, string $coreDir = PFB_CORE_DIR): ?string {
 	[$label, $key] = PFB_POLICY_KINDS[$kind];
-	return pfb_policy_clients_change(static function (array $clients) use ($kind, $id, $label, $key): array|string {
+	return pfb_policy_clients_change(static function (array $clients) use ($kind, $id, $key): array|string {
 		$at = array_search($id, array_column($clients[$kind], $key), TRUE);
 		if ($at === FALSE) {
-			return sprintf(gettext('The %s does not exist.'), $label);
+			return pfb_policy_not_found($kind);
 		}
 		$uses = match ($kind) {
 			'users'      => array_filter($clients['userGroups'], static fn(array $g): bool => in_array($id, array_column($g['users'], 'user'), TRUE)),
@@ -545,7 +576,8 @@ function pfb_policy_delete(string $kind, string $id, string $coreDir = PFB_CORE_
 			default      => [],
 		};
 		if ($uses !== []) {
-			return sprintf(gettext('The %1$s "%2$s" is in use and was not deleted: %3$s'), $label, $clients[$kind][$at]['name'], implode(', ', array_column($uses, 'name')));
+			[$name, $names] = [$clients[$kind][$at]['name'], implode(', ', array_column($uses, 'name'))];
+			return $kind === 'users' ? pfb_text('policy.error.in_use.user', ['name' => $name, 'uses' => $names]) : pfb_text('policy.error.in_use.user_group', ['name' => $name, 'uses' => $names]);
 		}
 		array_splice($clients[$kind], $at, 1);
 		return $clients;
@@ -569,8 +601,8 @@ function pfb_policy_move(string $id, int $by, string $coreDir = PFB_CORE_DIR): ?
 /** Why the DNSBL group or Blacklist category $group cannot be deleted or disabled: the policies that use it. NULL when none does. */
 function pfb_policy_dnsbl_group_refusal(string $group): ?string {
 	$uses = array_filter(pfb_core_policy_clients_settings()['policies'], static fn(array $p): bool => in_array($group, array_column($p['dnsblGroups'], 'group'), TRUE));
-	return $uses === [] ? NULL : sprintf(gettext('The DNSBL group "%1$s" cannot be deleted or disabled while these Group Policies use it: "%2$s".'),
-		$group, implode('", "', array_column($uses, 'name')));
+	return $uses === [] ? NULL : pfb_text('group.error.in_policy',
+		['group' => $group, 'policies' => implode('", "', array_column($uses, 'name'))]);
 }
 
 /** Give the DNSBL group $from its new name where policies name it, in this copy of config.xml: the caller, which renames the group, writes it. */
@@ -607,33 +639,35 @@ function pfb_policy_clients_put(array $now, array $wanted): void {
  * @return array<string, array<string, string>> field => setting => what the pages call it
  */
 function pfb_policy_features(): array {
-	$names = ['fallthrough' => gettext('Fall through'), 'on' => gettext('On'), 'off' => gettext('Off'), 'confusable' => gettext('Confusable names only'),
-		'Disable' => gettext('Off'), 'Moderate' => gettext('Moderate'), 'Strict' => gettext('Strict')] + pfb_zta_modes();
+	$names = ['fallthrough' => pfb_text('policy.feature.fallthrough'), 'on' => pfb_text('common.on'), 'off' => pfb_text('common.off'), 'confusable' => pfb_text('policy.idn_mode.confusable'),
+		'Disable' => pfb_text('common.off'), 'Moderate' => pfb_text('safesearch.youtube.moderate'), 'Strict' => pfb_text('safesearch.youtube.strict')] + pfb_zta_modes();
 	$features = [];
 	foreach (pfb_core_policy_content_fields() as $field => [, $kind, $settings]) {
 		if ($kind === 'enum' && isset($settings['fallthrough'])) {
 			$features[$field] = array_replace($settings, array_intersect_key($names, $settings));
 		}
 	}
-	$features['idnMode']['on'] = gettext('All IDN names');
+	$features['idnMode']['on'] = pfb_text('policy.idn_mode.all');
 	return $features;
 }
 
 /** What a stored policy decides, in a few words each. @return list<string> */
 function pfb_policy_summary(array $policy): array {
+	$labels = pfb_policy_labels();
 	if ($policy['bypassAll']) {
-		return [PFB_POLICY_LABELS['bypassAll']];
+		return [$labels['bypassAll']];
 	}
-	$parts = $policy['dnsblGroups'] === [] ? [] : [PFB_POLICY_LABELS['dnsblGroups'] . ': ' . implode(', ', array_column($policy['dnsblGroups'], 'group'))];
+	$parts = $policy['dnsblGroups'] === [] ? [] : [pfb_text('policy.summary', ['setting' => $labels['dnsblGroups'], 'value' => implode(', ', array_column($policy['dnsblGroups'], 'group'))])];
 	foreach (pfb_policy_features() as $feature => $settings) {
 		if ($policy[$feature] !== 'fallthrough') {
-			$parts[] = PFB_POLICY_LABELS[$feature] . ': ' . $settings[$policy[$feature]]
-				. ($feature === 'ztaMode' && $policy[$feature] !== 'off' && PfbConfig::read('dns/pfb_zta_interfaces') === '' ? ' ' . gettext('(no protected interface is selected)') : '');
+			$parts[] = $feature === 'ztaMode' && $policy[$feature] !== 'off' && PfbConfig::read('dns/pfb_zta_interfaces') === ''
+				? pfb_text('policy.summary.no_interface', ['setting' => $labels[$feature], 'value' => $settings[$policy[$feature]]])
+				: pfb_text('policy.summary', ['setting' => $labels[$feature], 'value' => $settings[$policy[$feature]]]);
 		}
 	}
 	if ($policy['ztaExempt'] !== '') { // the policy applies without it too, so pfb_policy_missing() does not name it
-		$parts[] = PFB_POLICY_LABELS['ztaExempt'] . ': ' . (in_array($policy['ztaExempt'], pfb_policy_alias_names(), TRUE) ? $policy['ztaExempt']
-			: sprintf(gettext('%s (does not exist)'), $policy['ztaExempt']));
+		$parts[] = pfb_text('policy.summary', ['setting' => $labels['ztaExempt'], 'value' => in_array($policy['ztaExempt'], pfb_policy_alias_names(), TRUE) ? $policy['ztaExempt']
+			: pfb_text('policy.choice.missing', ['name' => $policy['ztaExempt']])]);
 	}
 	return $parts;
 }
@@ -671,17 +705,17 @@ function pfb_policy_missing(array $policy, array $clients, array $aliases, array
 		if (in_array($group['id'], array_column($policy['userGroups'], 'group'), TRUE)) {
 			foreach (array_column($group['aliases'], 'alias') as $alias) {
 				if (!in_array($alias, $aliases, TRUE)) {
-					$missing[] = sprintf(gettext('the alias "%1$s" of the User Group "%2$s" does not exist'), $alias, $group['name']);
+					$missing[] = pfb_text('policy.missing.alias', ['alias' => $alias, 'group' => $group['name']]);
 				}
 			}
 		}
 	}
 	if ($policy['schedule'] !== '' && !isset(((array) pfb_core_client_policy_schedules())[$policy['schedule']])) {
-		$missing[] = sprintf(gettext('the Schedule "%s" does not exist'), $policy['schedule']);
+		$missing[] = pfb_text('policy.missing.schedule', ['schedule' => $policy['schedule']]);
 	}
 	foreach (array_column($policy['dnsblGroups'], 'group') as $name) {
 		if (empty($groups[$name])) {
-			$missing[] = sprintf(gettext('the DNSBL group "%s" does not exist or is disabled'), $name);
+			$missing[] = pfb_text('policy.missing.dnsbl_group', ['group' => $name]);
 		}
 	}
 	return $missing;
@@ -699,15 +733,14 @@ function pfb_policy_display_tabs(string $active): void {
  */
 function pfb_policy_row_buttons(string $page, string $act, string $kind, string $id, string $name, string $more = ''): string {
 	$edit = htmlspecialchars("{$page}?act={$act}&id=" . urlencode($id));
-	$label = static fn(string $format): string => htmlspecialchars(sprintf($format, $name));
 	return "<form action=\"{$page}\" method=\"post\"><input type=\"hidden\" name=\"id\" value=\"" . htmlspecialchars($id) . "\" />{$more}"
-		. "<a class=\"btn btn-xs btn-info\" href=\"{$edit}\" aria-label=\"" . $label(gettext('Edit %s')) . '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . gettext('Edit') . '</a> '
-		. "<button type=\"submit\" name=\"delete\" value=\"{$kind}\" class=\"btn btn-xs btn-danger\" aria-label=\"" . $label(gettext('Delete %s')) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . gettext('Delete') . '</button></form>';
+		. "<a class=\"btn btn-xs btn-info\" href=\"{$edit}\" aria-label=\"" . pfb_text_html('policy.edit.aria', ['name' => $name]) . '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('common.edit') . '</a> '
+		. "<button type=\"submit\" name=\"delete\" value=\"{$kind}\" class=\"btn btn-xs btn-danger\" aria-label=\"" . pfb_text_html('policy.delete.aria', ['name' => $name]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . pfb_text_html('common.delete') . '</button></form>';
 }
 
 /** Where a page goes once it stored a change, with what it did. */
 function pfb_policy_done_url(string $page, string $said): string {
-	return "{$page}?savemsg=" . urlencode("{$said} " . gettext('It applies with the next Update.'));
+	return "{$page}?savemsg=" . urlencode("{$said} " . pfb_text('policy.saved.next_update'));
 }
 
 /** The names of the Group Policies, by ID. @return array<string, string> */

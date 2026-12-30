@@ -137,7 +137,8 @@ function pfbFixtureOnAfterMove() {{
     pfbFixtureRefreshGutter();
 }}
 
-pfb_reorder_init('#pfb_repeat', '.form-group.repeatable', pfbFixtureOnAfterMove, {drag_js});
+pfb_reorder_init('#pfb_repeat', '.form-group.repeatable', pfbFixtureOnAfterMove, {drag_js},
+    {{select: 'Pick "it"', move: 'Put <b>it</b> here', title: 'Put it & go'}});
 
 // Delegated on the container (survives renumber()'s rewrite of #addrow's
 // siblings): re-renumber after core add_row() so a same-session add with no
@@ -322,6 +323,20 @@ def test_scenario_a_drag_reorders_rows_and_fires_on_after_move(
 # --------------------------------------------------------------------------- #
 # Scenario (b): anchor-click, single checked row, before / shift-after
 # --------------------------------------------------------------------------- #
+
+
+def test_the_controls_have_the_texts_the_page_gives(
+    browser_page: Page, webui: WebUI, reorder_fixtures: dict[str, str]
+) -> None:
+    """The texts of the page name the checkbox and the anchor of a row, as text and not as HTML (issue #6365)."""
+    page = browser_page
+    _open(page, webui, reorder_fixtures["repeat"])
+
+    checkbox = _rows(page).nth(0).locator(".pfb-reorder-chk")
+    anchor = _rows(page).nth(0).locator(".pfb-reorder-anchor")
+    assert checkbox.get_attribute("aria-label") == 'Pick "it"'
+    assert anchor.get_attribute("aria-label") == "Put <b>it</b> here"
+    assert anchor.get_attribute("title") == "Put it & go"
 
 
 def test_scenario_b_anchor_click_before_moves_checked_row_ahead_of_anchor(

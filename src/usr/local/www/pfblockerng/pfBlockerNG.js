@@ -98,7 +98,7 @@ function pfb_chg_state_bkgd() {
 // (closest()/find()), never by parsing an injected control's own id: core's
 // add_row() (pfSenseHelpers.js) only renumbers <input>/<select>/[id^=deleterow],
 // not a generic <button>, so an anchor button's own id can go briefly stale.
-function pfb_reorder_init(container, rowSelector, onAfterMove, dragEnabled) {
+function pfb_reorder_init(container, rowSelector, onAfterMove, dragEnabled, texts) {
 	var $container = $(container);
 	var anchorClass = 'pfb-reorder-anchor';
 	var chkClass = 'pfb-reorder-chk';
@@ -128,20 +128,18 @@ function pfb_reorder_init(container, rowSelector, onAfterMove, dragEnabled) {
 		if ($(this).find('.' + chkClass).length) {
 			return;
 		}
-		// aria-label: the arrow glyph alone has no accessible name.
-		var controls =
-			'<input type="checkbox" class="' + chkClass + '" id="pfb_reorder_chk-' + i + '" ' +
-			'aria-label="Select this entry to move">' +
-			'<button type="button" class="' + anchorClass + '" id="pfb_reorder_anchor-' + i + '" ' +
-			'aria-label="Move checked entries before this entry (shift-click: after)" ' +
-			'title="Move checked entries before this row (shift-click: after)">&#8645;</button>';
 		// A <tr> must carry a <td> (valid table markup + aligns under the header
 		// column); other row shapes get a <span>.
-		if (this.tagName === 'TR') {
-			$(this).append('<td class="pfb-reorder-ctl">' + controls + '</td>');
-		} else {
-			$(this).append('<span class="pfb-reorder-ctl">' + controls + '</span>');
-		}
+		var tag = this.tagName === 'TR' ? 'td' : 'span';
+		$(this).append(
+			'<' + tag + ' class="pfb-reorder-ctl">' +
+			'<input type="checkbox" class="' + chkClass + '" id="pfb_reorder_chk-' + i + '">' +
+			'<button type="button" class="' + anchorClass + '" id="pfb_reorder_anchor-' + i + '">&#8645;</button>' +
+			'</' + tag + '>'
+		);
+		$(this).find('.' + chkClass).attr('aria-label', texts.select);
+		// aria-label: the arrow glyph alone has no accessible name.
+		$(this).find('.' + anchorClass).attr({'aria-label': texts.move, title: texts.title});
 	});
 
 	// Delegated (container-level): survives renumber()'s id/name rewrite of

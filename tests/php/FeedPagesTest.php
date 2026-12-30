@@ -21,6 +21,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_custom_sources')]
 #[CoversFunction('pfb_custom_sources_of')]
 #[CoversFunction('pfb_dnsbl_group_name_reserved_error')]
+#[CoversFunction('pfb_ip_group_name_reserved_error')]
 #[CoversFunction('pfb_failed_item_link')]
 #[CoversFunction('pfb_feed_delete')]
 #[CoversFunction('pfb_feed_free_name')]
@@ -418,6 +419,9 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringContainsString('Adult site', pfb_category_providers('XX')['ut1']['categories']['adult']['info'], 'English where the language has none');
 		$this->assertStringContainsString('UT1', pfb_dnsbl_group_name_reserved_error('UT1'));
 		$this->assertSame(['', ''], [pfb_dnsbl_group_name_reserved_error('UT1_mine'), pfb_dnsbl_group_name_reserved_error('Shallalist')]);
+		$this->assertSame(pfb_text('group.error.name_reserved', ['name' => 'DNSBLIP']), pfb_ip_group_name_reserved_error('DNSBLIP'));
+		$this->assertSame(pfb_text('group.error.name_reserved', ['name' => 'Africa']), pfb_ip_group_name_reserved_error('Africa'));
+		$this->assertSame('', pfb_ip_group_name_reserved_error('DNSBLIP_mine'));
 	}
 
 	public function testTheSearchFindsEverythingThatAGroupCanHave(): void
