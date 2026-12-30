@@ -509,19 +509,14 @@ function pfb_simulator_client(array $client, bool $includePolicies = FALSE): arr
 		]);
 	}
 	foreach ($client['skipped'] ?? [] as $policy) {
-		$why = match ($policy['why'] ?? '') {
-			'disabled'         => pfb_text('diagnostics.simulator.client.skip.disabled'),
-			'missing'          => pfb_text('diagnostics.simulator.client.skip.missing'),
-			'not-in-group'     => pfb_text('diagnostics.simulator.client.skip.not_in_group'),
-			'outside-schedule' => pfb_text('diagnostics.simulator.client.skip.outside_schedule'),
-			default            => (string) ($policy['why'] ?? ''),
+		$name = pfb_simulator_policy($policy['policy']);
+		$lines[] = match ($policy['why'] ?? '') {
+			'disabled'         => pfb_text('diagnostics.simulator.client.skip.disabled', ['policy' => $name]),
+			'missing'          => pfb_text('diagnostics.simulator.client.skip.missing', ['policy' => $name, 'names' => implode(', ', array_column($policy['missing'] ?? [], 'name'))]),
+			'not-in-group'     => pfb_text('diagnostics.simulator.client.skip.not_in_group', ['policy' => $name]),
+			'outside-schedule' => pfb_text('diagnostics.simulator.client.skip.outside_schedule', ['policy' => $name]),
+			default            => pfb_text('diagnostics.simulator.client.skip.other', ['policy' => $name, 'reason' => (string) ($policy['why'] ?? '')]),
 		};
-		$missing = implode(', ', array_column($policy['missing'] ?? [], 'name'));
-		$reason = $why . ($missing === '' ? '' : ": {$missing}");
-		$lines[] = pfb_text('diagnostics.simulator.client.does_not_apply', [
-			'policy' => pfb_simulator_policy($policy['policy']),
-			'reason' => $reason,
-		]);
 	}
 	return $lines;
 }

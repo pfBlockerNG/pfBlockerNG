@@ -784,14 +784,16 @@ final class PfbSimulatorTest extends TestCase
 		$sim = $this->simulate(self::answer([
 			['id' => 'clients', 'status' => 'pass', 'code' => 'policies', 'details' => ['user' => 'Kim', 'groups' => ['g.kids'],
 				'policies' => ['p.one', 'p.two', 'group-policy.dnsbl.baseline'], 'skipped' => [['policy' => 'p.night', 'why' => 'outside-schedule'],
-				['policy' => 'p.gone', 'why' => 'missing', 'missing' => [['policy' => 'p.gone', 'kind' => 'missing-alias', 'name' => 'Laptops']]]]]],
+				['policy' => 'p.gone', 'why' => 'missing', 'missing' => [['policy' => 'p.gone', 'kind' => 'missing-alias', 'name' => 'Laptops']]],
+				['policy' => 'p.off', 'why' => 'disabled'], ['policy' => 'p.staff', 'why' => 'not-in-group'], ['policy' => 'p.new', 'why' => 'brand-new']]]],
 			['id' => 'layers', 'status' => 'blocked', 'code' => 'block', 'params' => ['policy' => 'p.two', 'rule' => 'ads.example'], 'details' => [
 				['policy' => 'p.one'],
 				['policy' => 'p.two', 'action' => 'block', 'rule' => 'ads.example', 'match' => ['entry' => '.ads.example', 'feed' => 'Ads_feed', 'group' => 'Ads'], 'blocked' => TRUE]]],
 			self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]);
 		$this->assertSame('p.one → p.two → Baseline', $this->step($sim, 'Client')['text']);
-		$this->assertSame(['User: Kim', 'User Groups: g.kids', 'Does not apply: p.night (outside its Schedule)',
-			'Does not apply: p.gone (something it refers to is missing: Laptops)'], $this->step($sim, 'Client')['details']);
+		$this->assertSame(['User: Kim', 'User Groups: g.kids', 'p.night does not apply, because the time is outside its Schedule.',
+			'p.gone does not apply, because something it refers to is missing: Laptops.', 'p.off does not apply, because it is disabled.',
+			'p.staff does not apply, because the client is not in any of its User Groups.', 'p.new does not apply: brand-new'], $this->step($sim, 'Client')['details']);
 		$this->assertSame(['p.one: no match', 'p.two: blocked; list entry .ads.example (Ads, Ads_feed)'],
 		    $this->step($sim, 'DNSBL and Group Policies')['details']);
 		$this->assertStringContainsString('p.two', $this->step($sim, 'DNSBL and Group Policies')['text']);

@@ -745,8 +745,22 @@ final class GroupPolicyPagesTest extends TestCase
 		config_set_path('aliases/alias', []);
 		config_set_path('schedules/schedule', []);
 		config_set_path('installedpackages/pfblockernggroupsdnsbl/config/0/action', 'Disabled');
-		$this->assertSame(['the alias "Tablets" of the User Group "Kids" does not exist', 'the Schedule "School" does not exist',
-			'the DNSBL group "Ads" does not exist or is disabled'], $missing());
+		$this->assertSame(['The alias "Tablets" of the User Group "Kids" does not exist.', 'The Schedule "School" does not exist.',
+			'The DNSBL group "Ads" does not exist or is disabled.'], $missing());
+	}
+
+	/** Issue #6461: each reason is a sentence and a list item of its own, so that a translation can order its words. */
+	public function testTheListNamesEachReasonWhyAPolicyDoesNotApply(): void
+	{
+		$this->dnsblGroups(['Ads' => 'unbound']);
+		config_set_path('schedules/schedule', [['name' => 'A&B']]);
+		$this->group('Kids');
+		$this->policy('Evening', ['schedule' => 'A&B', 'dnsblGroups' => ['Ads']]);
+		$this->assertStringNotContainsString('Does not apply', $this->listed());
+		config_set_path('schedules/schedule', []);
+		$this->dnsblGroups(['Ads' => 'Disabled']);
+		$this->assertStringContainsString('<div class="text-danger">Does not apply:<ul><li>The Schedule &quot;A&amp;B&quot; does not exist.</li>'
+			. '<li>The DNSBL group &quot;Ads&quot; does not exist or is disabled.</li></ul></div>', $this->listed());
 	}
 
 	public function testANameInARowsButtonsOrInTheAnswerCannotBreakOut(): void

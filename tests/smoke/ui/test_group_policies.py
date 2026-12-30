@@ -337,7 +337,7 @@ def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI,
     _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "schedule": "smoke1621", "bypassAll": "on"})
     _php(vm, f"config_set_path('{SCHEDULES}', []);")
     row = row_containing(webui.get(POLICIES).text, "<td>Evening")
-    assert "Does not apply:" in row and "the Schedule &quot;smoke1621&quot; does not exist" in row, row
+    assert "Does not apply:" in row and "<li>The Schedule &quot;smoke1621&quot; does not exist.</li>" in row, row
 
 
 @pytest.mark.ui_e2e

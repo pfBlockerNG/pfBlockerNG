@@ -112,7 +112,7 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		$this->assertSame('p.kids → Baseline', $multiStep['text']);
 		$this->assertStringNotContainsString('Policies, in order', implode("\n", $multiStep['details']));
 		$this->assertContains('User: Kim', $multiStep['details']);
-		$this->assertContains('Does not apply: p.night (outside its Schedule)', $multiStep['details']);
+		$this->assertContains('p.night does not apply, because the time is outside its Schedule.', $multiStep['details']);
 	}
 
 	public function testListedStepDistinguishesPermitRuleAndHandlesEmptyPermit(): void
