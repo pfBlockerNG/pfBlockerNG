@@ -61,21 +61,22 @@ final class BlacklistLoginSaveTest extends TestCase
 	 * Open the page with a POST of the form as a browser sends it, with $changes made to it; NULL leaves a field out.
 	 *
 	 * @param array<string, mixed> $changes
+	 * @param ?string $file a provider file that the page reads, in place of a provider that is read already
 	 * @return array{errors: list<string>, shown: array<string, mixed>, sent: list<string>}
 	 */
-	private function save(array $changes = []): array
+	private function save(array $changes = [], ?string $file = NULL): array
 	{
 		$_POST = array_filter($changes + ['enableall' => '', 'disableall' => '', 'save' => 'Save', 'blacklist_enable' => 'Enable', 'blacklist_lang' => 'EN', 'blacklist_selected' => ['login'],
 			'blacklist_freq' => 'Never', 'blacklist_logging' => 'default', 'blacklist_login' => ['cars'], 'blacklist_login_username' => 'user',
 			'blacklist_login_password' => DMYPWD, 'blacklist_login_password_confirm' => DMYPWD], static fn(mixed $value): bool => $value !== NULL);
-		$region = pfb_test_page_region(self::PAGE, "\$pfb['bconfig']\t= ", '$pgtitle = array(');
+		$region = pfb_test_page_region(self::PAGE, $file === NULL ? "\$pfb['bconfig']\t= " : '$blacklist_options = array();', '$pgtitle = array(');
 		// Without a selected category the browser leaves the field out, and the page reads it as it is.
 		set_error_handler(static fn(int $number, string $text): bool => str_starts_with($text, 'Undefined array key'), E_WARNING);
 		try {
 			$scope = pfb_test_page_eval('$sent = [];' . (string) preg_replace('/\bheader\((.*)\);$/m', '$sent[] = $1;', $region), [
 				'pfb' => $GLOBALS['pfb'],
 				'blacklist_options' => ['login' => 'Login'],
-				'blacklist_types' => ['login' => ['TITLE' => 'Login', 'XML' => 'login', 'FEED' => 'https://192.0.2.1/', 'SIZE' => '1', 'REG' => 'r', 'CATEGORIES' => ['cars', 'games']]],
+				'blacklist_types' => $file !== NULL ? [$file] : ['login' => ['TITLE' => 'Login', 'XML' => 'login', 'FEED' => 'https://192.0.2.1/', 'SIZE' => '1', 'REG' => 'r', 'CATEGORIES' => ['cars', 'games']]],
 			]);
 		} finally {
 			restore_error_handler();
@@ -205,6 +206,26 @@ final class BlacklistLoginSaveTest extends TestCase
 		foreach (['old', 'other'] as $typed) {
 			$this->assertSame(self::AGAIN, $this->save(['blacklist_login_username' => "us\ter", 'blacklist_login_password' => $typed, 'blacklist_login_password_confirm' => $typed])['errors'][1] ?? NULL);
 		}
+	}
+
+	/** @return array<string, array{list<string>, list<string>}> the lines before the categories, and after them */
+	public static function headers(): array
+	{
+		$header = ['TITLE: Login', 'DESCR: d', 'XML: login', 'FEED: https://192.0.2.1/', 'SIZE: 1', 'WEBSITE: w', 'LICENSE: l'];
+		return ['no REG line' => [$header, []], 'REG is the last header line' => [[...$header, 'REG: r'], []], 'REG is the first line' => [['REG: r', ...$header], []],
+			'REG after the categories' => [$header, ['REG: r']]];
+	}
+
+	/** Issue #6347: with a REG line among the header lines, no category of the provider was valid. */
+	#[DataProvider('headers')]
+	public function testTheCategoriesOfAProviderFileAreValidWhereverItsRegLineIs(array $before, array $after): void
+	{
+		$file = "{$this->dir}/login_global_usage";
+		file_put_contents($file, implode("\n", [...$before, "NAME:\tcars", "NAME EN:\tCars", "NAME:\tgames", "NAME EN:\tGames", ...$after]) . "\n");
+
+		$this->assertSame([], $this->save(['blacklist_login' => ['cars', 'games']], $file)['errors']);
+		$this->assertSame('cars,games', config_get_path(self::SECTION . '/item/0/selected'));
+		$this->assertSame(['[ boats ] is not a valid Selection!'], $this->save(['blacklist_login' => ['cars', 'boats']], $file)['errors']);
 	}
 
 	public function testAWriteThatFailsShowsWhatWasTypedToo(): void
