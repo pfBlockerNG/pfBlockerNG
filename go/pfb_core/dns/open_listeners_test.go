@@ -82,7 +82,7 @@ func TestAClientThatNoRowNamesIsAnsweredOnAnOpenListenerAlone(t *testing.T) {
 func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
 	g := newGateway(&ACL{}, nil, nil, time.Second, t.Logf)
 	g.acl.Set(documentACLs(t, `"rows":[{"netblock":"192.0.2.0/24","action":"deny"},{"netblock":"2001:db8:1::/48","action":"allow"}],
-		"openListeners":["198.51.100.7","::ffff:198.51.100.9","2001:0DB8:0:0::0001"]`))
+		"openListeners":["198.51.100.7","::ffff:198.51.100.9","2001:0DB8:0:0::0001","fe80::1:1"]`))
 	query := buildQuery(t, 7, "name.example.", true)
 	for _, c := range []struct {
 		client, listener string
@@ -97,6 +97,8 @@ func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
 		{"2001:db8:2::5", "2001:db8::1", toDecider},
 		{"2001:db8:2::5", "2001:db8::2", replyNow},
 		{"2001:db8:1::5", "2001:db8::2", toDecider},
+		{"fe80::5", "fe80::1:1", toDecider},
+		{"fe80::5", "fe80::1:1%em0", toDecider}, // DoH gives the interface too
 	} {
 		if got, _ := g.screen(netip.MustParseAddr(c.client), netip.MustParseAddr(c.listener), true, true, query); got != c.want {
 			t.Errorf("%s asks %s: disposition %v, want %v", c.client, c.listener, got, c.want)

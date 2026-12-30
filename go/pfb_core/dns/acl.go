@@ -46,7 +46,7 @@ type aclRules struct {
 }
 
 // ACL is who pfB-DNS answers, from the platform document's acls section (#4448): the platform's rows, beneath them Unbound's
-// localhost allows, and no row naming a client refuses it. An ACL never set forwards every client: Core sets it before the gateway
+// localhost allows, and no row naming a client refuses it, but on an open listener. An ACL never set forwards every client: Core sets it before the gateway
 // serves. Lookup is safe alongside Set.
 type ACL struct {
 	rules atomic.Pointer[aclRules]
@@ -103,7 +103,7 @@ func (a *ACL) LookupAt(client, listener netip.Addr) ACLAction {
 	if !client.IsValid() || rules == nil {
 		return ACLForward
 	}
-	return rules.lookup(client.Unmap(), listener.Unmap()) // Addr.Prefix drops any zone
+	return rules.lookup(client.Unmap(), listener.Unmap().WithZone("")) // Addr.Prefix drops any zone of client
 }
 
 // listenerDecides reports whether client is refused on some of the listeners it can ask and allowed on others. It can ask those of its

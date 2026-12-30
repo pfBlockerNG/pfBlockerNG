@@ -236,8 +236,13 @@ func Decode(raw []byte) (Document, error) {
 			return Document{}, fmt.Errorf("the platform document's %s section has the unknown state %q", s.Name, s.State)
 		}
 	}
-	if d.DNS.ACLs.State == "" && len(d.DNS.ACLs.Rows)+len(d.DNS.ACLs.OpenListeners) > 0 { // absent acls allow every client: rows meant to apply must say so
-		return Document{}, fmt.Errorf("the platform document's acls section has rows but no state")
+	if acls := &d.DNS.ACLs; len(acls.Rows)+len(acls.OpenListeners) > 0 { // absent acls allow every client: rows meant to apply must say so
+		switch acls.State {
+		case "":
+			return Document{}, fmt.Errorf("the platform document's acls section has rows but no state")
+		case Absent:
+			return Document{}, fmt.Errorf("the platform document's acls section has rows but is absent")
+		}
 	}
 	loadedOnly(&d.DNS.Interfaces)
 	loadedOnly(&d.DNS.Resolver)

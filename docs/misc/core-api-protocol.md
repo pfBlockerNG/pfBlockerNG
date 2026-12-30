@@ -1924,7 +1924,10 @@ only when a file the walk read changed; `acls` rows are distinct netblocks with 
 loaded section with neither rows nor `openListeners` refuses every client but localhost; an absent one allows every client. The section may name
 `openListeners` (issue #6569), addresses that pfB-DNS listens on: a client that no row names is allowed there, and refused on every other
 address. A row wins on every address, as Unbound's `access-control` wins over its `interface-action`. Give each address a listener of
-its own: plain UDP on a wildcard listener does not see which address the client asked, and refuses the client. An address that the box does not have yet does no harm. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
+its own: plain UDP on a wildcard listener does not see which address the client asked, and refuses the client. An address that the box does not have yet does no harm. A
+link-local address (`fe80::/10`, written without its interface) is open on every interface that has it, and for DoH through a front end the
+address asked is the one that the front end connects to. An `absent` section with rows or `openListeners` refuses the document. In Unbound mode
+pfB-DNS gives Unbound the client's own address, so Unbound's PROXY listener has to allow these clients as well. The Outpost never writes the field. A Core that could not be told is told again on the next read. Section reasons name no
 path: the Outpost logs the details.
 
 The `firewall` section (issue #4724), beside `dns`, is what the platform calls the things a [firewall event](#firewallevents) names:

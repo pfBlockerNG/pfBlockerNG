@@ -104,12 +104,14 @@ func TestACLRowsWithoutAStateRefuseTheDocument(t *testing.T) {
 // ask: a wildcard or an empty one would open listeners it does not name.
 func TestAnOpenListenerCoreCannotUseRefusesTheDocument(t *testing.T) {
 	for acls, want := range map[string]string{
-		`{"openListeners":["192.0.2.1"]}`:                            "acls section has rows but no state",
-		`{"state":"loaded","openListeners":["0.0.0.0"]}`:             "open listener",
-		`{"state":"loaded","openListeners":["::"]}`:                  "open listener",
-		`{"state":"loaded","openListeners":["::ffff:0.0.0.0"]}`:      "open listener",
-		`{"state":"loaded","openListeners":[""]}`:                    "open listener",
-		`{"state":"loaded","openListeners":["192.0.2.1", "::1%lo"]}`: "open listener",
+		`{"openListeners":["192.0.2.1"]}`:                                          "acls section has rows but no state",
+		`{"state":"absent","openListeners":["192.0.2.1"]}`:                         "acls section has rows but is absent",
+		`{"state":"absent","rows":[{"netblock":"192.0.2.0/24","action":"allow"}]}`: "acls section has rows but is absent",
+		`{"state":"loaded","openListeners":["0.0.0.0"]}`:                           "open listener",
+		`{"state":"loaded","openListeners":["::"]}`:                                "open listener",
+		`{"state":"loaded","openListeners":["::ffff:0.0.0.0"]}`:                    "open listener",
+		`{"state":"loaded","openListeners":[""]}`:                                  "open listener",
+		`{"state":"loaded","openListeners":["192.0.2.1", "::1%lo"]}`:               "open listener",
 	} {
 		if _, err := Decode([]byte(`{"version":1,"dns":{"acls":` + acls + `}}`)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("acls %s: %v, want an error with %q", acls, err, want)
