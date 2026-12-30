@@ -81,7 +81,7 @@ final class AlertsTldExclusionSuffixTest extends TestCase
 		$block = str_replace(['header(', 'exit;'], ['strlen(', 'return [$savemsg, $dnsbl_changed];'], $block);
 		$function = 'pfb_alerts_test_tld_excl_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
-			. '$dnsbl_exclude = TRUE; $descr = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
+			. '$dnsbl_exclude = TRUE; $descr = \'\'; $policy = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
 			. $block . ' return [$savemsg, $dnsbl_changed]; }');
 
 		$GLOBALS['pfb'] = [

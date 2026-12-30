@@ -98,9 +98,9 @@ final class AlertsDomainListsTest extends TestCase
 		return $this->post("elseif (isset(\$_POST['dnsbl_add'])", $post + ['dnsbl_add' => 'true', 'domain' => $domain, 'dnsbl_customlist' => '']);
 	}
 
-	private function trash(string $domain, string $action): string
+	private function trash(string $domain, string $action, array $post = []): string
 	{
-		return $this->post("elseif (isset(\$_POST['entry_delete'])", ['entry_delete' => $action, 'domain' => $domain]);
+		return $this->post("elseif (isset(\$_POST['entry_delete'])", ['entry_delete' => $action, 'domain' => $domain] + $post);
 	}
 
 	/** The user's list for each is made when it is missing, whatever feeds there are, and gets the next entry too. */
@@ -560,5 +560,130 @@ final class AlertsDomainListsTest extends TestCase
 		} else {
 			$this->assertSame([$trash], $ids);
 		}
+	}
+
+	private const KIDS = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001';
+	private const GUESTS = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002';
+
+	/** The Group Policies Kids and Guests, each with the DNSBL groups it uses, and the groups that Baseline leaves out. */
+	private static function policies(array $kids, array $guests, array $policyOnly): void
+	{
+		$groups = static fn(array $names): array => array_map(static fn(string $n): array => ['group' => $n], $names);
+		$policy = static fn(string $id, string $name, array $uses): array => ['id' => $id, 'name' => $name, 'description' => '', 'enabled' => TRUE, 'userGroups' => [], 'schedule' => '', 'scheduleLabel' => '',
+			'bypassAll' => FALSE, 'dnsblGroups' => $groups($uses), 'tldExclusions' => [], 'tldAllowList' => [], 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnBlockMalicious' => FALSE, 'idnEscalateSuspicious' => FALSE,
+			'noAaaaList' => [], 'safeSearchDohList' => [], 'logging' => 'nxdomain', 'ztaExempt' => '']
+			+ array_fill_keys(['tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'], 'fallthrough');
+		$clients = pfb_core_policy_clients_settings();
+		pfb_policy_clients_put($clients, ['policyOnlyGroups' => $groups($policyOnly), 'policies' => [$policy(self::KIDS, 'Kids & Co', $kids), $policy(self::GUESTS, 'Guests', $guests)]] + $clients);
+	}
+
+	/** @return array{used: array<string, list<string>>, only: list<string>} the DNSBL groups that each policy uses, and those that Baseline leaves out */
+	private static function uses(): array
+	{
+		$clients = pfb_core_policy_clients_settings();
+		return ['used' => array_map(static fn(array $g): array => array_column($g, 'group'), array_column($clients['policies'], 'dnsblGroups', 'name')), 'only' => array_column($clients['policyOnlyGroups'], 'group')];
+	}
+
+	/** Issue #6111: a policy without a Custom Source on Permit gets one in a new group that nobody else uses, and the next domain joins it. */
+	public function testThePlusForAPolicyMakesAListThatOnlyThePolicyUses(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']], 'User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', 'a.example', '']]]);
+		self::policies(['Ads'], ['Ads'], []);
+		$this->assertSame([], pfb_policy_permit_choices(self::KIDS), 'nothing to ask');
+
+		$this->assertStringContainsString('For the clients of the Group Policy Kids & Co', $this->allow('Shop.Example.com', ['dnsbl_policy' => self::KIDS, 'descr' => 'Bob']));
+		$this->allow('cdn.example.net', ['dnsbl_policy' => self::KIDS, 'dnsbl_wildcard' => 'true']);
+
+		$this->assertSame(['User_DNSBL_Whitelist' => ['a.example'], 'Allow_Kids_Co_custom' => ['shop.example.com # Bob', 'www.shop.example.com # Bob', '.cdn.example.net']], self::texts());
+		$this->assertSame(['used' => ['Kids & Co' => ['Ads', 'Allow_Kids_Co'], 'Guests' => ['Ads']], 'only' => ['Allow_Kids_Co']], self::uses());
+		$this->assertSame(['Permit'], array_column(pfb_shared_feeds_stored('feeds/dnsbl', 1)[2]['item'], 'action'));
+		$this->assertCount(2, $GLOBALS['pfb_test_write_config_calls'], 'one write for each');
+		$this->assertStringContainsString('Already whitelisted', $this->allow('shop.example.com', ['dnsbl_policy' => self::KIDS]));
+	}
+
+	/** Issue #6111: the new Custom Source goes to a group that only this policy uses, where there is one. */
+	public function testThePlusForAPolicyUsesItsOwnGroup(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']], 'Both' => ['Shared' => ['Deny', NULL, '']], 'Strict' => ['Stop' => ['Deny', "ads.example.org\r\nx.example", '']]]);
+		self::policies(['Ads', 'Both', 'Strict'], ['Both'], ['Both', 'Strict']);
+
+		$this->allow('ads.example.org', ['dnsbl_policy' => self::KIDS]);
+
+		$this->assertSame(['Stop' => ['ads.example.org', 'x.example'], 'Strict_custom' => ['ads.example.org', 'www.ads.example.org']], self::texts(), 'a Permit beats the Deny, which stays');
+		$this->assertSame(['Both', 'Strict'], self::uses()['only']);
+	}
+
+	/** Issue #6111: the page asks when an entry could reach others too, and says whom. */
+	public function testThePageNamesWhoElseASourceAllowsADomainFor(): void
+	{
+		$permit = static fn(string $text): array => ['Permit', $text, ''];
+		self::store(['Base' => ['Everybody' => $permit('a.example')], 'Both' => ['Shared' => $permit('b.example')], 'Mine' => ['Own' => $permit('c.example')], 'Theirs' => ['Other' => $permit('d.example')]]);
+		self::policies(['Base', 'Both', 'Mine'], ['Both', 'Theirs'], ['Both', 'Mine', 'Theirs']);
+
+		$this->assertSame(['DNSBL_Base:Everybody' => '(also allows it for: Baseline)', 'DNSBL_Both:Shared' => '(also allows it for: Guests)', 'DNSBL_Mine:Own' => '', 'DNSBL_Mine:+' => '(new Custom Source)'],
+			pfb_policy_permit_choices(self::KIDS));
+		$this->assertSame(['DNSBL_Both:Shared' => '(also allows it for: Kids & Co)', 'DNSBL_Theirs:Other' => '', 'DNSBL_Theirs:+' => '(new Custom Source)'], pfb_policy_permit_choices(self::GUESTS));
+
+		$before = self::texts();
+		foreach (['', 'DNSBL_Theirs:Other', 'DNSBL_Mine:Gone', '../etc'] as $option) {
+			$this->assertStringContainsString('not added', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => $option]), $option);
+			$this->assertSame($before, self::texts(), $option);
+		}
+		$this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Both:Shared', 'dnsbl_wildcard' => 'true']);
+		$this->allow('y.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Mine:+', 'dnsbl_wildcard' => 'true']);
+		$this->assertSame(array_replace($before, ['Shared' => ['b.example', '.x.example.com'], 'Mine_custom' => ['.y.example.com']]), self::texts());
+	}
+
+	/** Issue #6111: the one source of a policy is asked about when another policy uses it too. */
+	public function testASharedSourceIsNeverTakenUnasked(): void
+	{
+		self::store(['Both' => ['Shared' => ['Permit', 'b.example', '']]]);
+		self::policies(['Both'], ['Both'], ['Both']);
+		$this->assertSame(['DNSBL_Both:Shared' => '(also allows it for: Guests)', 'DNSBL_Allow_Kids_Co:+' => '(new Custom Source)'], pfb_policy_permit_choices(self::KIDS));
+		$this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Allow_Kids_Co:+', 'dnsbl_wildcard' => 'true']);
+		$this->assertSame(['Shared' => ['b.example'], 'Allow_Kids_Co_custom' => ['.x.example.com']], self::texts());
+	}
+
+	/** Issue #6111: the policy was deleted since the page was opened. */
+	public function testThePlusForAPolicyThatIsGoneSavesNothing(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		$this->assertStringContainsString('no longer exists', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS]));
+		$this->assertSame([[], []], [self::texts(), $GLOBALS['pfb_test_write_config_calls']]);
+	}
+
+	/** Issue #6111: "+" offers everyone too unless the user's own list blocked the name, as Baseline does not lift that. */
+	#[TestWith(['EasyList', TRUE])]
+	#[TestWith(['DNSBL_DoH', TRUE])]
+	#[TestWith(['Stop', FALSE])]
+	#[TestWith(['Rules#^ads', FALSE])]
+	public function testARowOfAPolicyOffersThePolicyAndEveryone(string $feed, bool $everyone): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']], 'Strict' => ['Stop' => ['Deny', 'shop.example', ''], 'Rules' => ['Deny', '^ads', 'regex']]]);
+		self::policies(['Ads', 'Strict'], [], ['Strict']);
+		$row = [2 => 'Ads.Shop.Example', 6 => 'Strict', 7 => 'shop.example', 8 => $feed, 14 => self::KIDS];
+
+		[$ids, $listed, $title] = self::icons($row);
+
+		$this->assertSame([[strtr("add|ads.shop.example|{$feed}||", ['%' => '%25']) . self::KIDS . ($everyone ? '|everyone' : '')], FALSE], [$ids, $listed]);
+		$this->assertStringContainsString('Kids & Co', $title);
+		$this->assertSame([[], FALSE, ''], self::icons([14 => 'aaaaaaaa-aaaa-4aaa-8aaa-000000000009'] + $row), 'a deleted policy');
+	}
+
+	/** Issue #6111: trash once the policy allows the name; it leaves the sources of this policy alone, and the page says who else had it from them. */
+	public function testTheTrashOfAPolicyTakesTheEntryOutOfItsSources(): void
+	{
+		$permit = static fn(string $text): array => ['Permit', $text, ''];
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']], 'Both' => ['Shared' => $permit(".shop.example\r\nb.example")], 'Theirs' => ['Other' => $permit('.shop.example')], 'Base' => ['Everybody' => $permit('ads.shop.example')]]);
+		self::policies(['Ads', 'Both'], ['Both', 'Theirs'], ['Both', 'Theirs']);
+		$row = [2 => 'ads.shop.example', 6 => 'Ads', 7 => 'shop.example', 8 => 'EasyList', 14 => self::KIDS];
+
+		[$ids, $listed, $title] = self::icons($row);
+		$this->assertSame([['delete_domainwildcard|.shop.example||' . self::KIDS], TRUE], [$ids, $listed]);
+		$this->assertStringContainsString('(also allows it for: Guests)', $title);
+
+		$this->assertStringContainsString('Removed [ .shop.example ]', $this->trash('.shop.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
+		$this->assertSame(['Shared' => ['b.example'], 'Other' => ['.shop.example'], 'Everybody' => ['ads.shop.example']], self::texts());
+		$this->assertSame([['delete_domain|ads.shop.example'], TRUE], array_slice(self::icons($row), 0, 2), "Baseline's lifts the block of a feed");
 	}
 }
