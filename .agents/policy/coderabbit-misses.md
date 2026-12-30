@@ -13,6 +13,10 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `2bd5f1840`  tests: keep shell specs independent of the machine's speed  (#6394) — quota refused; Leveret triaged, Codex clean
+- `4b10ce81f`  tests: share neither Core's store nor its Outpost link with a running Core  (#6384) — quota refused; Leveret triaged, Codex clean
+- `23d3354eb`  tests: keep system.log whole for a live run  (#6381) — quota refused; Leveret triaged, Codex clean
+- `3aa80c089`  tests: scan a small file in the Semgrep flag test  (#6351) — quota refused; Leveret triaged, Codex clean
 - `d4b408e2b`  www: read the texts of the IP, Feeds, DNSBL Category and Diagnostics pages from en.json  (#6404) — two quota notices; Leveret triaged and Codex clean on 3edae3a57
 - `9274748fc`  policy: land on green, with a review by CodeRabbit or Leveret  (#6400) — not requested (owner); Leveret triaged, Codex clean on 3c32d53d7
 - `70d1f5c68`  core: migrate the settings that a Config History revert brings back  (#6350) — not requested (owner); Leveret triaged, Codex clean on ff2e742c3
