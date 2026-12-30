@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `2b918ef3e`  config (4.0): a refused save changes nothing on pfSense 26.10  (#6526) — not requested (owner); Leveret triaged, Codex clean on 065bf8074
 - `c2c5ce9d8`  www: list a feed's files under the feed's name on Logs  (#6520) — quota refused; Leveret triaged, Codex clean on 00ebc5745
 - `2a574dfd5`  feeds: ship the release v2026-12-30.2.0f2d74f of the feeds catalog  (#6519) — not requested; Leveret triaged, Codex clean
 - `f772dd8fd`  tests: find a feed of the Feeds page by its ID, not by its download link  (#6503) — not requested; Leveret triaged, Codex clean on b50246aaf
