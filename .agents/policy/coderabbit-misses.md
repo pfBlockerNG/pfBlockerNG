@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `ee29b0879`  core: bound each database download pass by its timeout  (#6585) — not requested (owner); Leveret triaged, Codex clean on 1c416318e
 - `241ffd69a`  pfb-dns: names that mean nothing outside stay here  (#6574) — not requested (owner); Leveret triaged, Codex clean on fe87b1677
 - `617505abd`  sync: Update skips an unwritten received policy  (#6587) — not requested (owner); Leveret triaged, Codex clean on 9ecee450f
 - `9497ef139`  pfb-dns: a platform can allow every client on some listener addresses  (#6578) — not requested (owner); Leveret triaged, Codex clean on 2d3c22ddb
