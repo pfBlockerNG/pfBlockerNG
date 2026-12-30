@@ -420,6 +420,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringContainsString('UT1', pfb_dnsbl_group_name_reserved_error('UT1'));
 		$this->assertSame(['', ''], [pfb_dnsbl_group_name_reserved_error('UT1_mine'), pfb_dnsbl_group_name_reserved_error('Shallalist')]);
 		$this->assertSame(pfb_text('group.error.name_reserved', ['name' => 'DNSBLIP']), pfb_ip_group_name_reserved_error('DNSBLIP'));
+		$this->assertSame(pfb_text('group.error.name_reserved', ['name' => 'Africa']), pfb_ip_group_name_reserved_error('Africa'));
 		$this->assertSame('', pfb_ip_group_name_reserved_error('DNSBLIP_mine'));
 	}
 
