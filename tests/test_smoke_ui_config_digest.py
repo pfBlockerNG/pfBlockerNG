@@ -304,7 +304,7 @@ def test_a_restore_that_cannot_check_its_tables_says_so(
     """Issue #6337. Given the filter lock stays taken, or the snapshot cannot be read When the baseline is restored
     Then the restore fails with that reason, and accuses no table."""
     with pytest.raises(RuntimeError, match=f"(?s){names}.*<why it failed>") as failure:
-        _restore_that_leaves(monkeypatch, ["pfB_kept_v4"], "<name>pfB_kept_v4</name>", failing)
+        _restore_that_leaves(monkeypatch, ["pfB_old_v4", "pfB_kept_v4"], "<name>pfB_kept_v4</name>", failing)
     assert "still loaded" not in str(failure.value)
 
 
