@@ -531,10 +531,15 @@ _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
     ("/pfblockerng/pfblockerng_general.php", {"pfb_schedule_hour": "25"}, "Schedule hour is invalid."),
     ("/pfblockerng/pfblockerng_category_edit.php?type=ipv4", {"aliasname": ""}, "The group needs a name"),
     ("/pfblockerng/pfblockerng_sync.php", {"syncscope": "nowhere"}, "The Sync scope is invalid."),
-    ("/pfblockerng/pfblockerng_user_groups.php?act=user", {"name": "<"}, "Name must be 1 to 128 characters"),
+    # These two pages escape an error twice (#6385), so their refusals here hold no <, > or quotation mark.
+    (
+        "/pfblockerng/pfblockerng_user_groups.php?act=user",
+        {"name": "smoke", "loaded": "smoke-gone"},
+        "The User was removed or renamed by another save, so nothing was saved.",
+    ),
     (
         "/pfblockerng/pfblockerng_group_policies.php?act=policy",
-        {"top1mCount": "0"},
+        {"name": "smoke", "top1mCount": "0"},
         "must be a whole number from 1 to 1000000.",
     ),
     (

@@ -1158,7 +1158,7 @@
 	"dnsbl.tld_exclusions.label": "TLD Exclusion List",
 	"dnsbl.top1m.help": "TOP1M lists the most popular domain names. Only DNSBL groups with **TOP1M Whitelist** ticked allow them. To use this feature:",
 	"dnsbl.top1m.help.block": "To block a TOP1M domain, add it to a **Custom Source** of a group and clear that group's **TOP1M Whitelist** box. Group order does not matter. A **Custom Source** set to **Permit** overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override a **Custom Source** set to **Deny** in a group of an earlier policy. It does not count for a client if its group applies neither to every client nor by one of the client's policies.",
-	"dnsbl.top1m.help.cloudflare": "{provider} -- distributed under the **Creative Commons Attribution-NonCommercial (CC BY-NC) 4.0** License by: {owner}, non-commercial use, attribution required. Requires a free {token} entered below.",
+	"dnsbl.top1m.help.cloudflare": "{provider} -- distributed under the **Creative Commons Attribution-NonCommercial (CC BY-NC) 4.0** License by: {owner}, non-commercial use, attribution required. Requires a free {api_token} entered below.",
 	"dnsbl.top1m.help.cloudflare.token": "Cloudflare API Token",
 	"dnsbl.top1m.help.count": "Choose the number of allowed domains under **Domain count**.",
 	"dnsbl.top1m.help.enable": "Select **Enable** on **TOP1M**.",
