@@ -3455,7 +3455,7 @@
 	"zta.status.enforce": "Actif : rejette et journalise les connexions comptées comme refusées.",
 	"zta.status.monitor": "Actif : journalise les connexions comptées comme refusées.",
 	"zta.status.no_answer": "Le service Core de pfBlockerNG ne répond pas.",
-	"zta.status.no_answer.enforce": "Le mode « Rejeter » ne rejette aucune connexion tant que le service est arrêté, mais continue de les rejeter pendant que le service redémarre après un plantage.",
+	"zta.status.no_answer.enforce": "Le mode « Rejeter » ne rejette aucune connexion tant que le service est arrêté, mais continue d'en rejeter pendant que le service redémarre après un plantage.",
 	"zta.status.none": "Ce mode ne s'applique actuellement à aucun client.",
 	"zta.status.off": "Inactif. Il faut que **pfB-DNS** soit activé et qu'une interface protégée existe.",
 	"zta.status.pending": "Les règles sont en cours de mise en place.",

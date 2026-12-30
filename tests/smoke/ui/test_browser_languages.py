@@ -62,7 +62,7 @@ _CUT_OFF = """() => {
     const leavesPanel = box => {
         const [a, b] = [box, box.closest('.panel') || box].map(one => one.getBoundingClientRect());
         // The padding of a form label is outside the panel in every language
-        const inset = side => box.matches('button, .btn') ? 0 : parseFloat(getComputedStyle(box)['padding' + side]);
+        const inset = side => box.matches('label') ? parseFloat(getComputedStyle(box)['padding' + side]) : 0;
         return a.left + inset('Left') < b.left - 1 || a.right - inset('Right') > b.right + 1;
     };
     const isCut = box => box.scrollWidth > box.clientWidth + 1 || leavesPanel(box)
