@@ -2831,6 +2831,7 @@
 	"reports.unlock.readonly": "Sua conta tem o privilégio \"Negar escrita de configurações\" e não pode alterar um desbloqueio temporário.",
 	"reports.unlock.takes_effect": "A alteração entra em vigor em cerca de 10 segundos.",
 	"reports.unlock.title": "Desbloqueio temporário",
+	"reports.unlocked.baseline": "Isso permite o domínio na política base. Quando o desbloqueio terminar, uma fonte personalizada com a ação Negar em uma política de grupo ainda poderá bloqueá-lo para os clientes dessa política.",
 	"reports.unlocked.domains": "Domínios desbloqueados",
 	"reports.unlocked.ips": "IPs desbloqueados",
 	"reports.unlocked.locked_until": "(bloqueado até {time})",
