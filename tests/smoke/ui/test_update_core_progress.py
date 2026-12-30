@@ -160,7 +160,7 @@ def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
     started_at = first["update"]["startedAt"]
 
     page = webui.get(UPDATE_PAGE).text
-    assert "An Update is running." in page, "a plain load while an Update runs must say so in the status line"
+    assert "An update is running." in page, "a plain load while an Update runs must say so in the status line"
     assert "ajax=update" in page, "a plain load while an Update runs must wire the poller (auto-tail)"
 
     refused = _run_now(webui)

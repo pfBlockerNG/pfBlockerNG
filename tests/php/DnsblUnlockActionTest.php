@@ -23,10 +23,10 @@ final class DnsblUnlockActionTest extends TestCase
 		return [
 			// ADD branches.
 			'unlock adds'   => ['unlock',   'unlock', 'temporarily Unlocked'],
-			'relock adds a lock' => ['relock', 'relock', 'temporarily locked'],
+			'relock adds a lock' => ['relock', 'relock', 'temporarily Re-Locked'],
 			// REMOVE branches.
-			'lock removes'  => ['lock',     'lock',   're-locked into DNSBL'],
-			'reunlock removes' => ['reunlock', 'lock', 'has ended'],
+			'lock removes'  => ['lock',     'lock',   'Locked into DNSBL'],
+			'reunlock removes' => ['reunlock', 'lock', 'has been Unlocked'],
 			// No-op branches — a crafted/empty action must NOT mutate the store.
 			'unknown -> no-op' => ['bogus', '', ''],
 			'empty -> no-op'   => ['',      '', ''],
@@ -48,18 +48,18 @@ final class DnsblUnlockActionTest extends TestCase
 			$this->assertSame('', $out['msg']('x.example.com'), "unknown action must have an empty message");
 		} else {
 			$this->assertStringContainsString($msgPart, $out['msg']('x.example.com'));
-			$this->assertSame($this->message($action), $out['msg']('x.example.com'));
+			$this->assertSame('The Domain [ x.example.com ] ' . $this->tail($action), $out['msg']('x.example.com'));
 		}
 	}
 
-	/** The whole message of each action: Re-Lock ends an unlock, and a whitelisted domain is locked. */
-	private function message(string $action): string
+	/** Expected post-domain text per action (verifies that the domain lands in the right spot). */
+	private function tail(string $action): string
 	{
 		return [
-			'unlock'   => 'The Domain [ x.example.com ] has been temporarily Unlocked from DNSBL!',
-			'relock'   => 'The Domain [ x.example.com ] has been temporarily locked into DNSBL!',
-			'lock'     => 'The Domain [ x.example.com ] has been re-locked into DNSBL!',
-			'reunlock' => 'The temporary lock of Domain [ x.example.com ] has ended!',
+			'unlock'   => 'has been temporarily Unlocked from DNSBL!',
+			'relock'   => 'has been temporarily Re-Locked into DNSBL!',
+			'lock'     => 'has been Locked into DNSBL!',
+			'reunlock' => 'has been Unlocked from DNSBL!',
 		][$action];
 	}
 
