@@ -7,6 +7,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #6385: pfSense's print_input_errors() escapes each error itself. A page that escapes an error first shows the user `&gt;` and
  * `&#039;` in place of `>` and an apostrophe, so every page gives it plain text: pfb_text(), never pfb_text_html() or htmlspecialchars().
+ * This scan sees an escape only in the statement that sets `$input_errors` or prints it, in a file that prints. An escape in a
+ * function that makes the error elsewhere, or in the wizard, is for the tests of that function to catch.
  */
 final class InputErrorsPlainTextTest extends TestCase
 {

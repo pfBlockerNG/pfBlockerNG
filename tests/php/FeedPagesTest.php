@@ -1389,7 +1389,9 @@ final class FeedPagesTest extends TestCase
 
 		$want = ['the feed editor' => 'Add it under Feeds > Credentials', 'a link of the group editor' => 'has no Go&ne any more',
 			'a refused save of the group editor' => 'Keyed: The credential set paid does not exist on this firewall. Add it under Feeds > Credentials', 'the Feeds page' => 'conflict: the catalog <v3> waits now'];
-		$this->assertSame($want, array_combine(array_keys($shown), array_map(static fn(string $text, string $part): string => str_contains($text, $part) ? $part : $text, $shown, $want)));
+		foreach ($want as $page => $part) {
+			$this->assertStringContainsString($part, $shown[$page], $page);
+		}
 	}
 
 	/** Issue #5692: a link of a page drawn from another catalog says that its feed is gone, and its form replaces no group. */

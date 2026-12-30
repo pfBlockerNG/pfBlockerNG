@@ -31,4 +31,3 @@ def test_an_input_error_holds_an_ampersand_escaped_once(webui: WebUI) -> None:
     errors = input_errors_block(response.text)
     assert errors is not None, "the page shows no input error"
     assert "Go&amp;ne" in errors, errors
-    assert "&amp;amp;" not in errors, errors

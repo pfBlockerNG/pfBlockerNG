@@ -5751,8 +5751,8 @@ function pfb_dns_custom_row_check(array $post): array {
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
 		    static fn(string $s): bool => $s !== ''));
-		$why = pfb_text_html('dns.server.error.core', ['reason' => $why]);
-		return ['ok' => TRUE, 'errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
+		$why = pfb_text('dns.server.error.core', ['reason' => $why]);
+		return ['ok' => TRUE, 'errors' => [$why], 'html' => '<p class="text-danger">' . htmlspecialchars($why) . '</p>'];
 	}
 	return ['ok' => $reply['status'] === 200 && is_array($reply['body']['servers'] ?? NULL), 'errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
 }
