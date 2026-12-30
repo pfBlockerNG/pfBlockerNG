@@ -444,6 +444,31 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertSame([[WizardSweepProbeStream::SCHEME . '://db/masterfile', FALSE]], WizardSweepProbeStream::$unlinks,
 			'the first file deleted, and whether the DNS config lock was held then');
 	}
+
+	/** issue #5148: a reset whose write is refused deletes and redirects nothing, and the wizard's own step comes back. */
+	#[DataProvider('refusedWrites')]
+	public function testAResetWhoseWriteIsRefusedStopsThere(mixed $answer): void
+	{
+		$this->seedNeverMovedResolverOnDisk();
+		config_set_path('pfblockerng_wizard/step2/inbound_interface', 'wan');
+		$this->configXmlOnDisk($answer, self::RESET_WRITE);
+		$before = $GLOBALS['config'];
+		stream_wrapper_register(WizardSweepProbeStream::SCHEME, WizardSweepProbeStream::class);
+		WizardSweepProbeStream::$unlinks = [];
+		$GLOBALS['pfb']['dbdir'] = WizardSweepProbeStream::SCHEME . '://db';
+
+		try {
+			step4_submitphpaction();
+		} catch (\RuntimeException $stop) {
+			$this->fail('the refused reset went on: ' . $stop->getMessage());
+		}
+
+		$this->assertCount(1, $GLOBALS['input_errors']);
+		$this->assertStringContainsString('the configuration could not be written, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
+		$this->assertSame(3, $GLOBALS['stepid']);
+		$this->assertSame($before, $GLOBALS['config'], "the package's settings and the wizard's answers are still there");
+		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE);
+	}
 }
 
 /**

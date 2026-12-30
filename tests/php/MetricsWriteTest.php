@@ -221,7 +221,9 @@ final class MetricsWriteTest extends TestCase
 		$snapshot = pfb_metrics_collect();
 		$body = pfb_metrics_render($snapshot);
 		$this->assertStringContainsString('client_ip="198.51.100.1"', $body);
+		unset($GLOBALS['pfb_test_config_read_calls']);
 		$this->assertTrue(pfb_metrics_publish($body, "{$this->root}/node", 10.0, $snapshot['client_policy_epochs']));
+		$this->assertSame([[FALSE, FALSE]], $GLOBALS['pfb_test_config_read_calls'], 'the permission is the one config.xml holds, never an older cache');
 		$this->assertNull(pfb_metrics_client_save(PfbToggle::Off, static function (): void {
 			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
 		}, "{$this->root}/node"));

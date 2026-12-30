@@ -104,7 +104,9 @@ final class DnsMetricLifecycleTest extends TestCase
 			pfb_metrics_client_apply();
 			$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_info']);
 			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
+			unset($GLOBALS['pfb_test_config_read_calls']);
 			pfb_metrics_client_apply();
+			$this->assertSame([[FALSE, FALSE]], $GLOBALS['pfb_test_config_read_calls'], 'the permission is the one config.xml holds, never an older cache');
 			$this->assertSame(1, $this->value('SELECT client_ip FROM dns_metric_settings WHERE row=0'));
 			$this->assertSame(1, $this->value('SELECT client_ip FROM dns_metric_settings WHERE row=0', TRUE));
 			$epoch = $this->value('SELECT epoch FROM dns_metric_settings WHERE row=0');
