@@ -446,6 +446,7 @@ events.push(function() {
 //]]>
 </script>
 <style>
+#pfb_add_to { margin-bottom: 1em; }
 #pfb_add_to .dropdown-menu { max-height: 60vh; overflow-y: auto; }
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
 </style>
