@@ -2,7 +2,7 @@
 
 Scope: PR review and signed-linear landing. Load when: landing a PR or applying findings.
 
-- **Owner:** repo owner. **Last-verified:** 2026-11-17.
+- **Owner:** repo owner. **Last-verified:** 2026-12-30.
 
 See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`](review-bots.md).
 
@@ -11,6 +11,10 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 - **Landing means terminal state.** The change is on `devel`, the non-draft PR passed
   review and CI, and the PR plus linked issue are closed correctly. Commit alone is not landing.
 - **Review before landing.** Neither landing path starts until review finishes cleanly.
+- **Land on green** (owner, 2026-12-30: "land on green and clean reviews, reviewed by at least
+  CodeRabbit or Leveret"). CI green on the PR's own head, every finding fixed or answered, and
+  a finished review of the PR by CodeRabbit or Leveret. A moved `devel` holds nothing up,
+  except as in "Rebase only when needed".
 - **Two signed linear paths.** GitHub-hosted landing uses an explicit squash and produces
   one GitHub-verified commit. Maintainer-local landing rebases the reviewed signed branch
   onto live `devel` and fast-forwards those exact signed commits.
@@ -19,7 +23,7 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 - **Local fast-forward is not a bypass.** It requires the same PR, findings, exact-head
   CI, and catch-all gates; every landed commit is locally signed and verified, the base
   is rechecked immediately before push, and the update must be fast-forward.
-- **Advisory bots never gate.** Exclude their contexts; triage real findings on merit.
+- **Bot checks never gate.** Exclude their contexts; triage real findings on merit.
 - **One independent read-only adversarial review per change set, before its PR opens**
   (owner, 2026-11-17) — not per change or commit. One reviewer covers all four lenses:
   contract, correctness/hostile input, test honesty, and over-engineering.
@@ -151,18 +155,21 @@ Proceed to landing ONLY when review step finished cleanly:
 
 - Every finding from **every review received** — the adversarial review, CodeRabbit's and Codex's reviews once asked for, any other bot, any contributor comment — triaged, accepted fixes committed and pushed, nothing left needing human decision. Adversarial review mandatory — never land without its findings triaged, even when every bot came back clean.
 - **Findings ledger:** numbered list of every finding with its outcome — `fixed@<commit>` / `skipped: <evidence>` / `deferred: <issue link>` — folded into audit comment; refuse to land while any item lack outcome.
-- **No external reviewer** (CodeRabbit unavailable after the ask, nobody else reviewed): note skip in audit trail; the adversarial review carries review.
-- **Catch-all sweep — immediately before the push, never at gate time:** list ALL reviews and inline comments on PR (paginated, no login filter) and triage anything unhandled. The rebase and exact-head CI wait sit between this gate and the push, so a sweep taken before them is STALE: reviewers answer threads inside that window (seen 2026-09-05). Re-run it after the fence. Summary-only review with no findings noted in audit trail.
+- **Neither CodeRabbit nor Leveret reviewed the PR:** do not land; report it to the owner. Only one did: note the other in the audit trail.
+- **Catch-all sweep — immediately before the push, never at gate time:** list ALL reviews and inline comments on PR (paginated, no login filter) and triage anything unhandled. A rebase and the exact-head CI wait sit between this gate and the push, so a sweep taken before them is STALE: reviewers answer threads inside that window (seen 2026-09-05). Re-run it after the fence. Summary-only review with no findings noted in audit trail.
 - **CodeRabbit at landing:** the gate is where the ask happens — with every other condition met, post the one `@coderabbitai review` and wait it out per [`review-bots.md`](review-bots.md). Head SHA still without a finished review after that path → record a miss in [`.agents/policy/coderabbit-misses.md`](coderabbit-misses.md). Codex: same ask point, [`review-bots.md`](review-bots.md#codex). Owner may, in conversation, spend a slot anyway or name a substitute reviewer; agents never invent either.
 - Unresolved, contested, or user-decision findings → stop and report; do not land.
 
 ## Merge step
 
-### Rebase onto the live base
+### Rebase only when needed
 
-Base advances out of band (parallel agents). In dedicated worktree:
+Base advances out of band (parallel agents). After `git fetch origin`, rebase before landing only when the
+PR conflicts, or when `devel` has since changed a file that the PR changes too, which this lists:
+`git diff --name-only HEAD...origin/devel | grep -Fxf <(git diff --name-only origin/devel...HEAD)`.
+Otherwise go on with the CI wait. In dedicated worktree:
 
-- Fetch, then rebase head branch onto **current** remote base tip.
+- Rebase head branch onto **current** remote base tip.
 - Conflicts non-trivial or ambiguous → stop and hand back; never guess resolution just to land PR.
 - Push `--force-with-lease` (no-op rebase push nothing — fine). Force-push re-trigger CI; arm wait below with `--sha "$(git rev-parse HEAD)"` (close post-push lag).
 
@@ -170,7 +177,7 @@ Base advances out of band (parallel agents). In dedicated worktree:
 
 Poll until every **required** check complete, excluding only the advisory contexts `wait-checks.sh` already knows (its built-in list, matched case-insensitively on WHOLE name, never substring: a required check merely CONTAINING an advisory name still gates). `--exclude REGEX` override it, unanchored. Via `scripts/agent/wait-checks.sh`, single implementation (self-exiting background task, ~40-minute cap, result file's LAST line is verdict). CLI transport unavailable → client's GitHub MCP tools with wakeup-paced bounded checks.
 
-- **Early-verdict reuse:** CI wait armed at review start that already returned `PASS` may replace this wait IFF SHA it watched still equal PR head AND rebase was no-op.
+- **Early-verdict reuse:** CI wait armed at review start that already returned `PASS` may replace this wait IFF SHA it watched still equal PR head.
 - **PASS** → proceed to the landing gate.
 - **FAIL** → real check failed: do not land; report failing checks and run URLs and stop.
 - **TIMEOUT** → report and ask whether to keep waiting; never land on timeout.
@@ -184,14 +191,15 @@ Poll until every **required** check complete, excluding only the advisory contex
   `git fetch origin "pull/N/head"`; set `remote_pr_head="$(git rev-parse FETCH_HEAD)"` and
   `local_head="$(git rev-parse HEAD)"`; run `test "$remote_pr_head" = "$reviewed_sha"` and
   `test "$local_head" = "$reviewed_sha"`. Before either path run `git fetch origin`,
-  run the fence, require `origin/devel == reviewed_base`, and re-run the catch-all
+  run the fence, repeat the check of "Rebase only when needed", and re-run the catch-all
   sweep here — its gate-time run predates the CI wait. Mismatch must stop and
   restart affected review plus exact-head CI.
-- **GitHub-hosted path:** only with an atomic strict-base gate; otherwise use local. Run
+- **GitHub-hosted path:** the usual one; `devel` may have moved. Run
   `gh pr merge N --squash --match-head-commit "$reviewed_sha" --subject "<scope>: <summary>" --body "<body>"`.
   Other methods stay disabled. PR's state must read `MERGED`.
   Run `git fetch origin` after that verification and require the exact landed squash commit OID to be GitHub-signed.
-- **Maintainer-local path:** Immediately before push, run the PR head fence, verify every commit, then
+- **Maintainer-local path:** a fast-forward, so require `origin/devel == reviewed_base`; if it moved, use
+  the GitHub-hosted path. Immediately before push, run the PR head fence, verify every commit, then
   `git push origin HEAD:devel` without force. After push, fetch `origin`, run the PR head fence again,
   then run `git merge-base --is-ancestor "$reviewed_sha" origin/devel`. A non-descendant `origin/devel` stops for investigation; a descendant proves `reviewed_sha` landed.
 - **Post-push PR head fence mismatch:** After `reviewed_sha` is confirmed landed but the fetched PR head differs,

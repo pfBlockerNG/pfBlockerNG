@@ -4,7 +4,7 @@ Scope: every GitHub PR that carries a product, CI, test, or script change.
 Load when: a PR is ready to be judged, or a Fair Usage / "Review limit
 reached" notice appears.
 
-- **Owner:** repo owner. **Last-verified:** 2026-08-17.
+- **Owner:** repo owner. **Last-verified:** 2026-12-30.
 - **Why:** CodeRabbit's review is beneficial, but Fair Usage is
   per-developer and adaptive: after a burst the next slot is delayed and
   the bot posts a quota notice instead of a review. **Automatic review
@@ -28,7 +28,8 @@ Composes with [`landing.md`](landing.md) (triage, adversarial review, merge gate
   and you judge the code ready to merge. Anything short of that is not
   worth a slot.
 - CodeRabbit stays **advisory**: the `CodeRabbit` check never blocks
-  `wait-checks.sh` and never blocks merge.
+  `wait-checks.sh` and never blocks merge. A PR lands only once CodeRabbit **or**
+  Leveret has reviewed it, though ([`landing.md`](landing.md) "Land on green").
 - The adversarial review is still mandatory and still runs first, before the PR opens.
   CodeRabbit does not replace it, and it does not replace CodeRabbit.
 - A quota notice is not a review. A SHA whose only CodeRabbit engagement
@@ -78,8 +79,8 @@ Composes with [`landing.md`](landing.md) (triage, adversarial review, merge gate
      update the matcher when a real duration exists, otherwise report the
      unclassifiable notice/error and stop.
    - **NOACK / NOTPRESENT / TIMEOUT** → re-ask **once** with a fresh
-     window. Still silent → CodeRabbit is unavailable; the adversarial
-     review carries the review step. Never a second silent-nudge.
+     window. Still silent → CodeRabbit is unavailable, and
+     Leveret's review is the one the PR needs. Never a second silent-nudge.
    - **DECLINE** (the PR base is not the default branch) — post one comment
      asking for a full review (`@ coderabbitai trigger full review and tell me
      when you are finished`), then re-arm finished-only with `--since` now.
@@ -100,8 +101,8 @@ Composes with [`landing.md`](landing.md) (triage, adversarial review, merge gate
 
 5. Merge never waits on the CodeRabbit check, but it does follow this
    path before claiming CodeRabbit reviewed the head. If the path ends in
-   a recorded miss, the adversarial review may land the PR and the SHA stays on the
-   unreviewed-by-CodeRabbit list.
+   a recorded miss, the PR may land with Leveret's review and the SHA stays on the
+   unreviewed-by-CodeRabbit list. With neither, report to the owner.
 
 Every quota notice still gets one line on the PR audit saying what spent
 the slot. With automatic review off, the only spend this repo controls is
@@ -136,8 +137,8 @@ point as Codex, in a separate top-level comment containing only the mention and 
 Use `@leveret-dev review` for the shared app that serves this repository.
 No quota check is needed. Check the reviewed commit against the current head during the
 normal PR watch and triage findings per [`landing.md`](landing.md). Leveret is advisory,
-like Codex. Record a missing current-head review in the audit trail and apply the existing
-landing rules.
+like Codex, but a PR that CodeRabbit did not review lands only with Leveret's review
+([`landing.md`](landing.md) "Land on green"). Record a missing current-head review in the audit trail.
 
 ## Owner override and substitute reviewer
 

@@ -53,6 +53,16 @@ def test_codex_repository_hook_integrity_pins_match() -> None:
         assert digest in matches[0], f"stale Codex hook hash for {relative}"
 
 
+def test_landing_needs_a_bot_review_and_no_unmoved_base() -> None:
+    """The owner's rule of 2026-12-30, in both policies that a landing agent reads."""
+    landing = (ROOT / ".agents/policy/landing.md").read_text(encoding="utf-8")
+    assert "land on green and clean reviews, reviewed by at least" in landing
+    assert "**Neither CodeRabbit nor Leveret reviewed the PR:** do not land" in landing
+    bots = (ROOT / ".agents/policy/review-bots.md").read_text(encoding="utf-8")
+    assert "With neither, report to the owner." in bots
+    assert "the adversarial review may land the PR" not in bots
+
+
 def test_landing_policy_pins_both_signed_linear_paths() -> None:
     landing = (ROOT / ".agents/policy/landing.md").read_text(encoding="utf-8")
     merge = extract_between(landing, "## Merge step", "## Post-merge")
@@ -63,7 +73,7 @@ def test_landing_policy_pins_both_signed_linear_paths() -> None:
     assert head_binding < base_binding < hosted
     hosted_policy = merge[hosted:local_start]
     assert 'gh pr merge N --squash --match-head-commit "$reviewed_sha"' in hosted_policy
-    assert "only with an atomic strict-base gate; otherwise use local" in hosted_policy
+    assert "`devel` may have moved" in hosted_policy
     assert "--delete-branch" not in hosted_policy
     assert "require the exact landed squash commit OID to be GitHub-signed" in hosted_policy
 
@@ -74,7 +84,7 @@ def test_landing_policy_pins_both_signed_linear_paths() -> None:
         'local_head="$(git rev-parse HEAD)"',
         'test "$remote_pr_head" = "$reviewed_sha"',
         'test "$local_head" = "$reviewed_sha"',
-        "origin/devel == reviewed_base",
+        'repeat the check of "Rebase only when needed"',
     ):
         assert checkpoint in merge
     pr_fetch = merge.index('git fetch origin "pull/N/head"')
@@ -83,14 +93,15 @@ def test_landing_policy_pins_both_signed_linear_paths() -> None:
     local_guard = merge.index('test "$local_head" = "$reviewed_sha"')
     base_fetch = merge.index("Before either path run `git fetch origin`")
     fence_call = merge.index("run the fence", base_fetch)
-    base_guard = merge.index("origin/devel == reviewed_base")
+    overlap_guard = merge.index('repeat the check of "Rebase only when needed"')
     assert base_binding < pr_fetch < resolve < remote_guard < local_guard < base_fetch
-    assert base_fetch < fence_call < base_guard < hosted
+    assert base_fetch < fence_call < overlap_guard < hosted
 
     local = extract_between(merge, "**Maintainer-local path:**", "From OUTSIDE")
     assert 'git merge-base --is-ancestor "$reviewed_sha" origin/devel' in local
     assert "A non-descendant `origin/devel` stops" in local
     pre_push_fence = local.index("Immediately before push, run the PR head fence")
+    assert local.index("origin/devel == reviewed_base") < pre_push_fence, "a fast-forward needs an unmoved base"
     push = local.index("git push origin HEAD:devel")
     post_push_fence = local.index("After push, fetch `origin`, run the PR head fence again")
     mismatch_marker = "**Post-push PR head fence mismatch:**"
