@@ -350,7 +350,7 @@ if ($options_dns_cert) {
 } else {
 	$section->addInput(new Form_StaticText(
 		pfb_text('dns.certificate.label'),
-		pfb_text_html('dns.certificate.missing', array(), array('link' => '<a href="system_certmanager.php">' . pfb_text_html('dns.certificate.missing.link') . '</a>'))
+		pfb_text_html('dns.certificate.missing', array(), array('link' => '<a href="/system_certmanager.php">' . pfb_text_html('dns.certificate.missing.link') . '</a>'))
 	));
 }
 

@@ -1,0 +1,205 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/PageStatementLoader.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Four small defects of the pages:
+ *   - issue #6388: Threat Lookup gives pfSense its title and breadcrumb before pfSense prints them;
+ *   - issue #6391: the certificate link on DNS > General opens the Certificates page of pfSense;
+ *   - issue #6393: Back in the setup wizard and Apply Filter on Alerts work in every language of pfSense, which posts the
+ *     translated label of a button as its value (View on Update: ForcedDownloadHelpTest);
+ *   - issue #6398: the GeoIP page selects its own continent tab in every language of the MaxMind data.
+ */
+final class GeneralPageDefectsTest extends TestCase
+{
+	private const WWW = 'src/usr/local/www/pfblockerng/';
+	private const LINKS = ['', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php', '@self'];
+
+	/** @var array<string, mixed> */
+	private array $saved;
+
+	protected function setUp(): void
+	{
+		$this->saved = ['post' => $_POST, 'request' => $_REQUEST, 'config' => $GLOBALS['config'] ?? [], 'pfb_wizard' => $GLOBALS['pfb_wizard'] ?? NULL, 'stepid' => $GLOBALS['stepid'] ?? NULL,
+			'input_errors' => $GLOBALS['input_errors'] ?? NULL];
+	}
+
+	protected function tearDown(): void
+	{
+		$_POST = $this->saved['post'];
+		$_REQUEST = $this->saved['request'];
+		$GLOBALS['config'] = $this->saved['config'];
+		$GLOBALS['stepid'] = $this->saved['stepid'];
+		$GLOBALS['pfb_wizard'] = $this->saved['pfb_wizard'];
+		$GLOBALS['input_errors'] = $this->saved['input_errors'];
+		unset($GLOBALS['pfb_test_info_boxes'], $GLOBALS['pfb_test_top_tabs']);
+	}
+
+	// ----- issue #6388: Threat Lookup -----
+
+	/** @return array<string, array{array<string, string>, string}> the request, and the name of the lookup in the title */
+	public static function lookups(): array
+	{
+		return [
+			'an address' => [['host' => '203.0.113.5'], 'Threat Source IP Lookup'],
+			'a domain' => [['domain' => 'lookup.example.com'], 'Threat Domain Lookup'],
+			'a port' => [['port' => '8443'], 'Threat Port Lookup'],
+		];
+	}
+
+	/** @param array<string, string> $request */
+	#[DataProvider('lookups')]
+	public function testALookupHasItsTitleAndBreadcrumbWhenPfSensePrintsThem(array $request, string $title): void
+	{
+		$page = $this->threats($request);
+
+		$this->assertSame(['Firewall', 'pfBlockerNG', 'Alerts', $title], $page['head']['pgtitle']);
+		$this->assertSame(self::LINKS, $page['head']['pglinks']);
+		$this->assertSame('pfblockerng', $page['head']['shortcut_section']);
+		$this->assertSame([], $page['boxes'], 'a lookup that is valid has no message');
+		$this->assertFalse($page['ended'], 'and the page goes on to its links');
+	}
+
+	/** @return array<string, array{array<string, string>, string}> the request, and the message that ends the page */
+	public static function refusedLookups(): array
+	{
+		return [
+			'no address' => [['host' => 'not-an-ip'], 'Invalid IP Address, cannot proceed!'],
+			'no domain' => [['domain' => 'not a domain'], 'Invalid Domain name, cannot proceed!'],
+			'no port' => [['port' => '99999'], 'Invalid Port cannot proceed!'],
+			'nothing to look up' => [[], 'No Requests found, cannot proceed!'],
+		];
+	}
+
+	/** @param array<string, string> $request */
+	#[DataProvider('refusedLookups')]
+	public function testARefusedLookupEndsThePageWithItsMessageBelowTheHeadOfThePage(array $request, string $message): void
+	{
+		$page = $this->threats($request);
+
+		$this->assertSame(['Firewall', 'pfBlockerNG', 'Alerts'], $page['head']['pgtitle'], 'no lookup to name');
+		$this->assertSame(array_slice(self::LINKS, 0, 3), $page['head']['pglinks']);
+		$this->assertSame(0, $page['head']['boxes'], 'the message is not printed above the head of the page');
+		$this->assertSame([$message], array_column($page['boxes'], 0));
+		$this->assertTrue($page['ended']);
+	}
+
+	/**
+	 * The code of the Threat Lookup page above its markup, run for $request. `head` is what pfSense's head.inc finds when the page
+	 * includes it, `boxes` the messages printed, and `ended` whether the page ended there.
+	 *
+	 * @param array<string, string> $request
+	 * @return array{head: array<string, mixed>, boxes: list<array{0: string, 1: string}>, ended: bool}
+	 */
+	private function threats(array $request): array
+	{
+		$source = pfb_test_page_source(self::WWW . 'pfblockerng_threats.php');
+		$from = strpos($source, "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n");
+		$to = strpos($source, "?>\n\n<div");
+		$this->assertTrue($from !== FALSE && $to !== FALSE && $to > $from);
+		$code = substr($source, $from, $to - $from);
+		$code = substr($code, strpos($code, "\n") + 1);
+		$this->assertSame(1, substr_count($code, "include('head.inc');"));
+		$code = str_replace(["include('head.inc');", 'exit;'], ['$pfb_head = ["pgtitle" => $pgtitle ?? NULL, "pglinks" => $pglinks ?? NULL, '
+			. '"shortcut_section" => $shortcut_section ?? NULL, "boxes" => count($GLOBALS["pfb_test_info_boxes"])];', '$pfb_ended = TRUE; return;'], $code);
+
+		$_REQUEST = $request;
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		$scope = pfb_test_page_eval($code, []);
+		return ['head' => $scope['pfb_head'], 'boxes' => $GLOBALS['pfb_test_info_boxes'], 'ended' => $scope['pfb_ended'] ?? FALSE];
+	}
+
+	// ----- issue #6391: the certificate link -----
+
+	public function testTheCertificateLinkOpensTheCertificatesPageOfPfSense(): void
+	{
+		$source = pfb_test_page_source(self::WWW . 'pfblockerng_dns_general.php');
+
+		$this->assertSame(1, preg_match('/<a href="([^"]*system_certmanager\.php)">/', $source, $link));
+		$this->assertSame('/system_certmanager.php', $link[1], 'from the root: the page itself is in /pfblockerng/');
+	}
+
+	// ----- issue #6393: buttons whose label pfSense translates -----
+
+	/** @return array<string, array{array<string, string>, bool}> what the form posts, and whether the list is filtered */
+	public static function filterPosts(): array
+	{
+		return [
+			'Apply Filter in English' => [['filterlogentries_submit' => 'Apply Filter'], TRUE],
+			'Apply Filter in German' => [['filterlogentries_submit' => 'Filter anwenden'], TRUE],
+			'another button' => [['filterlogentries_clear' => 'Clear Filter'], FALSE],
+		];
+	}
+
+	/** @param array<string, string> $post */
+	#[DataProvider('filterPosts')]
+	public function testApplyFilterFiltersTheAlertsWhateverItsLabel(array $post, bool $filtered): void
+	{
+		$source = pfb_test_page_source(self::WWW . 'pfblockerng_alerts.php');
+		$this->assertSame(1, preg_match('/^\tif \((isset\(\$_POST\[\'filterlogentries_submit\'\]\) && .*!empty\(\$filter_type\))\) \{$/m', $source, $condition));
+
+		$_POST = $post;
+		$scope = pfb_test_page_eval('$applies = ' . $condition[1] . ';', ['filter_type' => ['srcip' => '192.0.2.1']]);
+
+		$this->assertSame($filtered, $scope['applies']);
+	}
+
+	/** @return array<string, array{string, array<string, string>, bool}> the step, what the form posts, and whether the wizard goes back */
+	public static function wizardPosts(): array
+	{
+		$cases = [];
+		foreach (['step2_submitphpaction' => 'IP settings', 'step3_submitphpaction' => 'DNSBL settings'] as $step => $name) {
+			$cases["{$name}: Back in English"] = [$step, ['back' => 'Back'], TRUE];
+			$cases["{$name}: Back in German"] = [$step, ['back' => 'Zurück'], TRUE];
+		}
+		$cases['DNSBL settings: Next'] = ['step3_submitphpaction', ['next' => 'Next'], FALSE];
+		return $cases;
+	}
+
+	/** @param array<string, string> $post */
+	#[DataProvider('wizardPosts')]
+	public function testBackInTheWizardGoesBackWhateverItsLabel(string $step, array $post, bool $back): void
+	{
+		$GLOBALS['config'] = [];
+		$GLOBALS['stepid'] = 7;
+		$GLOBALS['pfb_wizard'] = ['interface_list' => ['lan' => 'LAN'], 'interface_list_cnt' => 1];
+		$GLOBALS['input_errors'] = [];
+		$_POST = $post;
+
+		$step();
+
+		$this->assertSame($back ? 0 : 7, $GLOBALS['stepid'], 'wizard.php adds one to the step that the action leaves');
+		$this->assertSame([], $GLOBALS['input_errors']);
+		$this->assertNull(config_get_path('pfblockerng_wizard/step2'), 'a step that goes back saves nothing');
+	}
+
+	// ----- issue #6398: the GeoIP continent tabs -----
+
+	/** @return array<string, array{string, string, string}> the name in the page's address, the name in the MaxMind data, the address of the tab */
+	public static function continents(): array
+	{
+		return [
+			'English data' => ['Africa', 'Africa', '/pfblockerng/pfblockerng_Africa.php'],
+			'French data' => ['Africa', 'Afrique', '/pfblockerng/pfblockerng_Africa.php'],
+			'French data, a name of two words' => ['North_America', 'Amérique_du_Nord', '/pfblockerng/pfblockerng_North_America.php'],
+			'Top Spammers' => ['Top_Spammers', 'Top_Spammers', '/pfblockerng/pfblockerng_Top_Spammers.php'],
+			'Proxy and Satellite' => ['Proxy_and_Satellite', 'Proxy_and_Satellite', '/pfblockerng/pfblockerng_Proxy_and_Satellite.php'],
+		];
+	}
+
+	#[DataProvider('continents')]
+	public function testTheGeoipPageSelectsItsOwnTab(string $english, string $localized, string $address): void
+	{
+		$code = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc', '$tab_array = [', 'display_top_tabs($tab_array, TRUE);');
+
+		$tabs = pfb_test_page_eval($code, ['continent' => $localized, 'continent_en' => $english, 'continent_display' => str_replace('_', ' ', $localized)])['tab_array'];
+
+		$this->assertCount(10, $tabs);
+		$this->assertSame([$address], array_column(array_filter($tabs, static fn (array $tab): bool => $tab[1]), 2));
+	}
+}

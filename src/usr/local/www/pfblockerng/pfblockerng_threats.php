@@ -22,55 +22,53 @@
 
 require('guiconfig.inc');
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
-$shortcut_section = 'pfblockerng';
-include('head.inc');
-
+// head.inc prints the browser title and the breadcrumb, so the request is read first; a refused one ends the page below it
 $title = $heading = $host = $domain = $port = '';
-if (isset($_REQUEST)) {
-	if (isset($_REQUEST['host'])) {
-		if (!is_ipaddr($_REQUEST['host'])) {
-			print_info_box(pfb_text_html('threats.error.ip'));
-			exit;
-		}
+$pfb_threat_error = NULL;
+if (isset($_REQUEST['host'])) {
+	if (!is_ipaddr($_REQUEST['host'])) {
+		$pfb_threat_error = pfb_text_html('threats.error.ip');
+	} else {
 		$title	= pfb_text('threats.title.ip');
 		$heading = pfb_text_html('threats.heading.ip');
 		$host	= htmlspecialchars($_REQUEST['host']);
 	}
-	elseif (isset($_REQUEST['domain'])) {
-		if (!filter_var($_REQUEST['domain'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
-			print_info_box(pfb_text_html('threats.error.domain'));
-			exit;
-		}
+}
+elseif (isset($_REQUEST['domain'])) {
+	if (!filter_var($_REQUEST['domain'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+		$pfb_threat_error = pfb_text_html('threats.error.domain');
+	} else {
 		$title	= pfb_text('threats.title.domain');
 		$heading = pfb_text_html('threats.heading.domain');
 		$domain	= htmlspecialchars($_REQUEST['domain']);
 	}
-	elseif (isset($_REQUEST['port'])) {
-		if (!is_port($_REQUEST['port'])) {
-			print_info_box(pfb_text_html('threats.error.port'));
-			exit;
-		}
+}
+elseif (isset($_REQUEST['port'])) {
+	if (!is_port($_REQUEST['port'])) {
+		$pfb_threat_error = pfb_text_html('threats.error.port');
+	} else {
 		$title	= pfb_text('threats.title.port');
 		$heading = pfb_text_html('threats.heading.port');
 		$port	= htmlspecialchars($_REQUEST['port']);
 	}
-	else {
-		print_info_box(pfb_text_html('threats.error.none'));
-		exit;
-	}
 }
-else {
-	print_info_box(pfb_text_html('threats.error.none'));
-	exit;
+if ($pfb_threat_error === NULL && empty($host) && empty($domain) && empty($port)) {
+	$pfb_threat_error = pfb_text_html('threats.error.none');
 }
 
-if (empty($host) && empty($domain) && empty($port)) {
-	print_info_box(pfb_text_html('threats.error.none'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('threats.title.alerts'));
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php');
+if ($pfb_threat_error === NULL) {
+	$pgtitle[] = $title;
+	$pglinks[] = '@self';
+}
+$shortcut_section = 'pfblockerng';
+include('head.inc');
+
+if ($pfb_threat_error !== NULL) {
+	print_info_box($pfb_threat_error);
 	exit;
 }
-
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('threats.title.alerts'), $title);
-$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php', '@self');
 ?>
 
 <div class="panel panel-default">

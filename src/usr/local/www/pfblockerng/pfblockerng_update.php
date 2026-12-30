@@ -284,8 +284,8 @@ $btn_run = new Form_Button(
 // space them with a margin on Run instead.
 $btn_run->removeClass('btn-primary')->addClass('btn-primary btn-xs')->setAttribute('style', 'margin-right: 0.5em;');
 
-// The button toggles the log view: it posts its label, so 'View' was pressed when that label comes back
-$pfb_view_start = ($pconfig['log_view'] ?? '') === pfb_text('update.view.start');
+// The button toggles the log view. pfSense posts the translated label of a button, so this one has a value of its own
+$pfb_view_start = ($pconfig['log_view'] ?? '') === 'start';
 
 $btn_logview = new Form_Button(
 	'log_view',
@@ -293,7 +293,7 @@ $btn_logview = new Form_Button(
 	NULL,
 	'fa-regular fa-circle-play'
 );
-$btn_logview->removeClass('btn-primary')->addClass('btn-primary btn-xs')
+$btn_logview->removeClass('btn-primary')->addClass('btn-primary btn-xs')->setAttribute('value', $pfb_view_start ? 'end' : 'start')
 	    ->setAttribute('title', $pfb_view_start ? pfb_text('update.view.end.title') : pfb_text('update.view.start.title'));
 $group->add(new Form_StaticText(
 		NULL,

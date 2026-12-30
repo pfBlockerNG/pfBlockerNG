@@ -184,7 +184,7 @@ function step2_submitphpaction() {
 	pfb_wizard_skip_check();
 
 	if ($_POST) {
-		if ($_POST['back'] == 'Back') {
+		if (!empty($_POST['back'])) {	// pfSense posts the translated label of the button
 			$stepid = 0;
 			return;
 		}
@@ -251,7 +251,7 @@ function step3_submitphpaction() {
 	pfb_wizard_skip_check();
 
 	if ($_POST) {
-		if ($_POST['back'] == 'Back') {
+		if (!empty($_POST['back'])) {	// pfSense posts the translated label of the button
 			$stepid = 0;
 			return;
 		}

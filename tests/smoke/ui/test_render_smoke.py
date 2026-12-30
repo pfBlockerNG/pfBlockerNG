@@ -4051,8 +4051,8 @@ _THREATS_LOOKUP_TITLES = ("Threat Domain Lookup", "Threat Source IP Lookup", "Th
 def test_threats_rejects_malformed_lookup(name: str, query: str, message: str, webui: WebUI) -> None:
     """A malformed/absent threats lookup renders its info-box, NOT the lookup page.
 
-    HTTP 200 (head.inc is included before the dispatch, so the page still renders
-    its header) with the exact info-box message present and the "Threat ... Lookup"
+    HTTP 200 (the page still renders its header, above the message) with the exact
+    info-box message present and the "Threat ... Lookup"
     chrome absent -- proving the validator rejected and exit()ed rather than
     rendering the lookup view. The before-state (a valid param DOES render that
     chrome) is the positive threats_{domain,host,port} entries in PAGE_TABLE.
@@ -4064,6 +4064,22 @@ def test_threats_rejects_malformed_lookup(name: str, query: str, message: str, w
     assert message in body, f"{name}: expected info-box {message!r} not present in {path} body"
     present = [title for title in _THREATS_LOOKUP_TITLES if title in body]
     assert not present, f"{name}: reject path unexpectedly rendered lookup chrome {present}"
+
+
+@pytest.mark.parametrize(
+    ("query", "title"),
+    (("host=203.0.113.5", "Threat Source IP Lookup"), ("port=8443", "Threat Port Lookup")),
+    ids=["host", "port"],
+)
+def test_threats_lookup_has_its_title_and_breadcrumb(query: str, title: str, webui: WebUI) -> None:
+    """Issue #6388: pfSense prints the browser title and the breadcrumb of a lookup, each with the lookup's name."""
+    resp = webui.get(f"{THREATS_PAGE}?{query}")
+    assert resp.status_code == 200, f"GET {THREATS_PAGE}?{query} -> HTTP {resp.status_code} (expected 200)"
+    browser_title = re.search(r"<title>(.*?)</title>", resp.text, re.DOTALL)
+    assert browser_title is not None and title in browser_title.group(1), f"the browser title is {browser_title}"
+    breadcrumb = re.search(r'<ol class="breadcrumb">(.*?)</ol>', resp.text, re.DOTALL)
+    assert breadcrumb is not None and title in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
+    assert "/pfblockerng/pfblockerng_alerts.php" in breadcrumb.group(1), "the breadcrumb does not lead back to Alerts"
 
 
 def test_threats_domain_dead_alexa_siteinfo_link_removed(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:

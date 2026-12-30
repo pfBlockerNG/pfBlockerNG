@@ -227,17 +227,18 @@ if ($input_errors) {
 
 pfb_display_top_tabs('ip');
 
+// Selected by the English name in the page's address: Core writes $continent in the language of the MaxMind data
 $tab_array = [
 	[pfb_text('tab.geoip'), FALSE, '/pfblockerng/pfblockerng_category.php?type=geoip'],
-	[pfb_text('tab.geoip.top_spammers'), $continent_display === 'Top Spammers', '/pfblockerng/pfblockerng_Top_Spammers.php'],
-	[pfb_text('tab.geoip.africa'), $continent_display === 'Africa', '/pfblockerng/pfblockerng_Africa.php'],
-	[pfb_text('tab.geoip.antarctica'), $continent_display === 'Antarctica', '/pfblockerng/pfblockerng_Antarctica.php'],
-	[pfb_text('tab.geoip.asia'), $continent_display === 'Asia', '/pfblockerng/pfblockerng_Asia.php'],
-	[pfb_text('tab.geoip.europe'), $continent_display === 'Europe', '/pfblockerng/pfblockerng_Europe.php'],
-	[pfb_text('tab.geoip.north_america'), $continent_display === 'North America', '/pfblockerng/pfblockerng_North_America.php'],
-	[pfb_text('tab.geoip.oceania'), $continent_display === 'Oceania', '/pfblockerng/pfblockerng_Oceania.php'],
-	[pfb_text('tab.geoip.south_america'), $continent_display === 'South America', '/pfblockerng/pfblockerng_South_America.php'],
-	[pfb_text('tab.geoip.proxy_and_satellite'), $continent_display === 'Proxy and Satellite', '/pfblockerng/pfblockerng_Proxy_and_Satellite.php'],
+	[pfb_text('tab.geoip.top_spammers'), $continent_en === 'Top_Spammers', '/pfblockerng/pfblockerng_Top_Spammers.php'],
+	[pfb_text('tab.geoip.africa'), $continent_en === 'Africa', '/pfblockerng/pfblockerng_Africa.php'],
+	[pfb_text('tab.geoip.antarctica'), $continent_en === 'Antarctica', '/pfblockerng/pfblockerng_Antarctica.php'],
+	[pfb_text('tab.geoip.asia'), $continent_en === 'Asia', '/pfblockerng/pfblockerng_Asia.php'],
+	[pfb_text('tab.geoip.europe'), $continent_en === 'Europe', '/pfblockerng/pfblockerng_Europe.php'],
+	[pfb_text('tab.geoip.north_america'), $continent_en === 'North_America', '/pfblockerng/pfblockerng_North_America.php'],
+	[pfb_text('tab.geoip.oceania'), $continent_en === 'Oceania', '/pfblockerng/pfblockerng_Oceania.php'],
+	[pfb_text('tab.geoip.south_america'), $continent_en === 'South_America', '/pfblockerng/pfblockerng_South_America.php'],
+	[pfb_text('tab.geoip.proxy_and_satellite'), $continent_en === 'Proxy_and_Satellite', '/pfblockerng/pfblockerng_Proxy_and_Satellite.php'],
 ];
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
