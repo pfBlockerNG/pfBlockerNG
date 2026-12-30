@@ -296,7 +296,7 @@ func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte)
 
 // judge is screen before its reply is made ready, and what of pfB-DNS made the reply; "" for a refusal. Traces use it too.
 func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) (disp disposition, reply []byte, by string) {
-	action := g.acl.Lookup(client)
+	action := g.acl.LookupAt(client, local)
 	if action == ACLDrop {
 		return hangUp, nil, ""
 	}

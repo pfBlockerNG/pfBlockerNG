@@ -115,11 +115,12 @@ type Overrides struct {
 	Domains []dnslisten.DomainOverride `json:"domains,omitempty"`
 }
 
-// ACLs is who pfB-DNS answers: loaded, the rows (no row naming a client refuses it); absent, every client (the platform has no
-// client ACL). Netblocks are distinct.
+// ACLs is who pfB-DNS answers: loaded, the rows (no row naming a client refuses it, but on an open listener); absent, every client (the
+// platform has no client ACL). Netblocks are distinct.
 type ACLs struct {
 	Section
-	Rows []ACLRow `json:"rows,omitempty"`
+	Rows          []ACLRow     `json:"rows,omitempty"`
+	OpenListeners []netip.Addr `json:"openListeners,omitempty"` // the addresses on which a client that no row names is allowed (#6569)
 }
 
 // ACLRow is one netblock and its action.
@@ -235,7 +236,7 @@ func Decode(raw []byte) (Document, error) {
 			return Document{}, fmt.Errorf("the platform document's %s section has the unknown state %q", s.Name, s.State)
 		}
 	}
-	if d.DNS.ACLs.State == "" && len(d.DNS.ACLs.Rows) > 0 { // absent acls allow every client: rows meant to apply must say so
+	if d.DNS.ACLs.State == "" && len(d.DNS.ACLs.Rows)+len(d.DNS.ACLs.OpenListeners) > 0 { // absent acls allow every client: rows meant to apply must say so
 		return Document{}, fmt.Errorf("the platform document's acls section has rows but no state")
 	}
 	loadedOnly(&d.DNS.Interfaces)
@@ -257,6 +258,11 @@ func Decode(raw []byte) (Document, error) {
 		case Allow, Refuse, Deny:
 		default:
 			return Document{}, fmt.Errorf("the platform document's acls row %s has the unknown action %q", r.Netblock, r.Action)
+		}
+	}
+	for _, a := range d.DNS.ACLs.OpenListeners {
+		if !a.IsValid() || a.IsUnspecified() || a.Zone() != "" {
+			return Document{}, fmt.Errorf("the platform document's acls section has the open listener %q, which is no address that a client asks", a)
 		}
 	}
 	return d, nil
