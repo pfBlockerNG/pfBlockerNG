@@ -5209,7 +5209,7 @@ function pfb_ip_group_name_reserved_error(string $name): string
 {
 	global $pfb;
 	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE)) {
-		return "Name '{$name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.";
+		return pfb_text('group.error.name_reserved', ['name' => $name]);
 	}
 	return '';
 }
