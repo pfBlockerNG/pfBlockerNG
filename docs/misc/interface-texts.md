@@ -60,14 +60,15 @@ an unsorted `en.json`, and in any language file a key that stands twice, the usu
 
 1. Copy `en.json` to `<locale>.json` in the same folder, with the language code pfSense uses: `fr.json`, or `pt_BR.json` for one country's
    variant.
-2. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order,
+2. Read the [glossary](interface-glossary.md): it says what the terms mean here, and which words stay in English.
+3. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order,
    and one may be used again.
-3. Leave out what is not translated yet: it is shown in English.
-4. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
-5. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
-6. Save the file as UTF-8 without a byte order mark.
-7. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
+4. Leave out what is not translated yet: it is shown in English.
+5. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
+6. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
+7. Save the file as UTF-8 without a byte order mark.
+8. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
    **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
-8. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
+9. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
    `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
    entities, and markup that does not end or stands in a label. The file needs no other test.
