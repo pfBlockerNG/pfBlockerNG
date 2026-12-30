@@ -293,7 +293,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	{
 		// Given a problem of each kind, and a language that counts how often a text asks for it
 		$this->box(self::DOT_ON + ['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'no build']]);
+		$this->degrade([['part' => 'statistics', 'reason' => 'no file']]);
 		$this->loseTheBackend('dead');
 		$language = new class {
 			public int $asked = 0;
@@ -311,7 +311,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		pfb_dns_proxy_startup_check(TRUE);
 
 		$this->assertStringContainsString('the DNS Resolver backend does not answer', $this->startupTexts()[0] ?? '');
-		$this->assertStringContainsString('DNSBL is not blocking', $this->startupTexts()[0]);
+		$this->assertStringContainsString('DNSBL statistics are not recorded', $this->startupTexts()[0]);
 		$this->assertSame(1, $language->asked, 'no text of the notice does');
 	}
 
