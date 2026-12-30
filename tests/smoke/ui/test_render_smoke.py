@@ -304,7 +304,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         ("Adblock rule per line", "regular expression per line", "top-level domain per line"),
     ),
     # threats.php REQUIRES a host/domain/port param -- with none it print_info_box()es and exit()s
-    # before rendering $pgtitle. A syntactically-valid param renders the lookup page chrome; the
+    # without the name of a lookup in $pgtitle. A syntactically-valid param renders the lookup page chrome; the
     # threat links it draws are <a href> only (no server-side network call), so it stays hermetic.
     # All THREE positive views ($title is 'Source IP'/'Domain'/'Port' -> the "Threat <title> Lookup"
     # breadcrumb + "Threat <title>:" panel) are probed (CLAUDE.md branch coverage); the reject /
@@ -4046,7 +4046,7 @@ def test_general_wizard_disable_get_is_state_free(
 
 
 # threats.php's NEGATIVE branches: each malformed/absent param print_info_box()es
-# a specific message and exit()s BEFORE the "$pgtitle" lookup-page chrome. These
+# a specific message and exit()s BEFORE the lookup-page chrome, with no lookup named in "$pgtitle". These
 # pair with the positive threats_{domain,host,port} entries above (CLAUDE.md
 # branch coverage: prove the validators REJECT, not only that valid input renders).
 THREATS_PAGE = "/pfblockerng/pfblockerng_threats.php"
@@ -4058,7 +4058,7 @@ THREATS_REJECTS: tuple[tuple[str, str, str], ...] = (
     ("no_request", "", "No Requests found, cannot proceed!"),
 )
 # The lookup-page chrome titles ("Threat <title> Lookup") that MUST be absent on a
-# reject (the handler exit()s before rendering $pgtitle).
+# reject (the handler names no lookup in $pgtitle and exit()s below the head).
 _THREATS_LOOKUP_TITLES = ("Threat Domain Lookup", "Threat Source IP Lookup", "Threat Port Lookup")
 
 
@@ -4095,6 +4095,7 @@ def test_threats_lookup_has_its_title_and_breadcrumb(query: str, title: str, web
     breadcrumb = re.search(r'<ol class="breadcrumb">(.*?)</ol>', resp.text, re.DOTALL)
     assert breadcrumb is not None and title in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
     assert ">Reports<" in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
+    assert query.split("=")[1] in resp.text, "the page does not show what was looked up"
     assert "/pfblockerng/pfblockerng_alerts.php" in breadcrumb.group(1), "the breadcrumb does not lead back to Reports"
 
 

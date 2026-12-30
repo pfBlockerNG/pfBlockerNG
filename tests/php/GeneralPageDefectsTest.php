@@ -89,6 +89,14 @@ final class GeneralPageDefectsTest extends TestCase
 		$this->assertTrue($page['ended']);
 	}
 
+	/** The breadcrumb opens Reports as the Reports tab does: on the view that the administrator chose to see first. */
+	public function testTheReportsBreadcrumbOpensTheViewThatReportsOpensFirst(): void
+	{
+		$GLOBALS['config']['installedpackages']['pfblockerngglobal']['pfbpageload'] = 'reply';
+
+		$this->assertSame('/pfblockerng/pfblockerng_alerts.php?view=reply', $this->threats(['host' => '203.0.113.5'])['head']['pglinks'][2]);
+	}
+
 	/**
 	 * The code of the Threat Lookup page above its markup, run for $request. `head` is what pfSense's head.inc finds when the page
 	 * includes it, `boxes` the messages printed, and `ended` whether the page ended there.
@@ -108,6 +116,10 @@ final class GeneralPageDefectsTest extends TestCase
 		$code = str_replace(["include('head.inc');", 'exit;'], ['$pfb_head = ["pgtitle" => $pgtitle ?? NULL, "pglinks" => $pglinks ?? NULL, '
 			. '"shortcut_section" => $shortcut_section ?? NULL, "boxes" => count($GLOBALS["pfb_test_info_boxes"])];', '$pfb_ended = TRUE; return;'], $code);
 
+		// The settings that pfb_global() reads without a default
+		$GLOBALS['config']['installedpackages']['pfblockerngglobal']['pfbextdns'] ??= '8.8.8.8';
+		$GLOBALS['config']['installedpackages']['pfblockerng']['config'][0]['skipfeed'] ??= '0';
+		$GLOBALS['g']['unbound_chroot_path'] ??= '/var/unbound';
 		$_REQUEST = $request;
 		$GLOBALS['pfb_test_info_boxes'] = [];
 		$scope = pfb_test_page_eval($code, []);

@@ -57,7 +57,8 @@ else {
 }
 
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.reports'));
-$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php');
+pfb_global();
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php' . pfb_alerts_default_page());
 if ($pfb_threat_error === NULL) {
 	$pgtitle[] = $title;
 	$pglinks[] = '@self';
