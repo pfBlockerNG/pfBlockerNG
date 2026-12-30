@@ -157,6 +157,36 @@ func TestWithoutTheOutpostThePlatformDocumentIsTheFileWhateverTheSettingsBackend
 	}
 }
 
+// Scenario (#6527): given --dns-platform-file, when Core hosts pfB-DNS, then that file is its platform document and the one in the state
+// directory is not read; when the platform replaces the file and says so, then pfB-DNS serves by the new one.
+func TestThePlatformDocumentIsTheFileTheFlagNames(t *testing.T) {
+	dir := scratchDir(t)
+	state, run := filepath.Join(dir, "state"), filepath.Join(dir, "run")
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
+	storeOwnSettings(t, state, 1, nil)
+	upstream := fakeResolver(t)
+	ports := distinctPorts(t, 3)
+	storeOwnPlatform(t, state, ports[0], upstream)
+	storeOwnPlatform(t, run, ports[1], upstream)
+	h := &dnsHost{dir: dir, addr: loopbackAddr(ports[1]),
+		runningCore: startCore(t, dir, append(dnsPaths(t, dir), "--dns-platform-file", filepath.Join(run, "dns_platform.json"))...)}
+	waitFor(t, h.ready)
+	if got := lastListener(t, h.runningCore); got != h.addr || !h.forwarded("free.example") {
+		t.Fatalf("pfB-DNS serves on %s, want %s, the port the flag's file names", got, h.addr)
+	}
+
+	storeOwnPlatform(t, run, ports[2], upstream)
+	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
+	h.addr = loopbackAddr(ports[2])
+	waitFor(t, func() bool { return lastListener(t, h.runningCore) == h.addr })
+	if !h.forwarded("free.example") {
+		t.Errorf("pfB-DNS does not serve on %s, the port the replaced file names", h.addr)
+	}
+}
+
 // Scenario (#4740): given nothing configured, when the gateway asks, then it is handed nothing, and no certificate is missed.
 func TestOwnListenersHandNothingWithoutAPlan(t *testing.T) {
 	o := &ownListeners{logf: t.Logf, held: map[string]*os.File{}}

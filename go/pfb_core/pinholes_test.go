@@ -299,7 +299,7 @@ func (p replaces) Pinholes(_ context.Context, op string, c link.PinholeChange) (
 func TestNothingIsTurnedOffBeforeTheFirstConfiguration(t *testing.T) {
 	asked := make(chan string, 8)
 	logger := log.New(io.Discard, "", 0)
-	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked}},
+	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{document: filepath.Join(t.TempDir(), "dns_platform.json"), logger: logger}, asked}},
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
 	t.Cleanup(h.stop)
 	for range 2 {
@@ -355,7 +355,7 @@ func TestABypassedClientStaysExemptWhilePfbDNSDoesNotServe(t *testing.T) {
 
 	logger := log.New(&r.log, "", 0)
 	again := func(b dns.Binder) chan link.PinholeChange {
-		p := replaces{clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, nil, nil}, make(chan link.PinholeChange, 8)}
+		p := replaces{clientsPlatform{fileDNS{document: filepath.Join(r.state, "dns_platform.json"), logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, nil, nil}, make(chan link.PinholeChange, 8)}
 		r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p, b, r.store, nil, nil, nil, r.location, logger)
 		t.Cleanup(r.h.stop)
 		return p.asked
@@ -459,7 +459,7 @@ func TestTheProtectedInterfacesReachTheFirewallWhilePfbDNSServes(t *testing.T) {
 			}
 			logger := log.New(io.Discard, "", 0)
 			asked := make(chan string, 8)
-			h := newPfbDNS(t.Context(), dns.Paths{StatsDir: dir, LogDir: dir}, state, pinholePlatform{fileDNS{dir: state, logger: logger}, asked},
+			h := newPfbDNS(t.Context(), dns.Paths{StatsDir: dir, LogDir: dir}, state, pinholePlatform{fileDNS{document: filepath.Join(state, "dns_platform.json"), logger: logger}, asked},
 				&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, store, nil, nil, nil, nil, logger)
 			t.Cleanup(h.stop)
 			next := func(want string) {
@@ -487,7 +487,7 @@ func TestPinholesOpenUntilTheGatewayStops(t *testing.T) {
 	asked := make(chan string, 8)
 	ctx, cancel := context.WithCancel(t.Context())
 	logger := log.New(io.Discard, "", 0)
-	h := newPfbDNS(ctx, dns.Paths{}, t.TempDir(), pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked},
+	h := newPfbDNS(ctx, dns.Paths{}, t.TempDir(), pinholePlatform{fileDNS{document: filepath.Join(t.TempDir(), "dns_platform.json"), logger: logger}, asked},
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
 	t.Cleanup(h.stop)
 	cancel()
@@ -534,7 +534,7 @@ func (p devicePlatform) Pinholes(_ context.Context, op string, c link.PinholeCha
 func TestADeniedConnectionHasItsAddressJoinItsDevice(t *testing.T) {
 	asked := make(chan string, 8)
 	logger := log.New(io.Discard, "", 0)
-	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{dir: t.TempDir(), logger: logger}, asked}},
+	h := newPfbDNS(t.Context(), dns.Paths{}, t.TempDir(), devicePlatform{pinholePlatform{fileDNS{document: filepath.Join(t.TempDir(), "dns_platform.json"), logger: logger}, asked}},
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, nil, nil, nil, nil, nil, logger)
 	t.Cleanup(h.stop)
 	h.pinholes.Protect(pinhole.Protection{Interfaces: []string{"em1"}, Monitor: link.Everyone()})

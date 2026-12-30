@@ -162,7 +162,7 @@ func newClientsRigOf(t *testing.T, a platform.Aliases, s platform.Schedules, own
 		t.Fatal(err)
 	}
 	logger := log.New(&r.log, "", 0)
-	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, &r.read, &r.replaced}
+	p := clientsPlatform{fileDNS{document: filepath.Join(r.state, "dns_platform.json"), logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, &r.read, &r.replaced}
 	r.zone.Store(time.UTC)
 	t.Cleanup(func() {
 		if t.Failed() {

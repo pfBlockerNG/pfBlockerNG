@@ -135,10 +135,13 @@
 //	                    --socket-group for --spoa-socket: the group (name or number) whose members may connect, the socket then
 //	                    0660 and its folder 0750. The group is all that decides who is answered
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
-//	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
+//	                    --dns-platform-file's), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
 //	                    sockets itself (#4740), and leaves the platform's own resolver alone. Needs --log-dir or
 //	                    --dns-journal, for its rows. Without it Core never serves DNS
+//	--dns-platform-file PATH
+//	                    the platform document, which the platform writes and Core only reads (#6527; default: dns_platform.json in
+//	                    the state directory). With the Outpost's settings adapter the Outpost answers the document, and it is ignored
 //	--dns-tls-pem PATH
 //	                    the certificate DoT, DoH and DoQ serve on the sockets Core binds itself: a PEM file, the chain, then
 //	                    the key, read again whenever pfB-DNS asks for its listeners. With --jobs-fd it is ignored
@@ -282,7 +285,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var firewallJournal, dnsJournal string
 	fl.Func("firewall-journal", "the native socket of the journal that takes the firewall events instead of their logs (an absolute path)", absolutePath(&firewallJournal))
 	fl.Func("dns-journal", "the native socket of the journal that takes pfB-DNS's blocks and replies instead of their logs (an absolute path)", absolutePath(&dnsJournal))
-	var dnsPEM, statsFrom string
+	var platformFile, dnsPEM, statsFrom string
+	fl.Func("dns-platform-file", "read the platform document from this file, which the platform writes (an absolute path; default: dns_platform.json in --state-dir)", absolutePath(&platformFile))
 	fl.Func("dns-tls-pem", "the certificate of the DNS listeners Core binds itself (an absolute path)", absolutePath(&dnsPEM))
 	fl.Func("dns-maxmind-db", "pfB-DNS's GeoIP database (an absolute path)", absolutePath(&dnsPaths.MaxmindDB))
 	fl.Func("dns-stats-from", "the folder an earlier install kept the DNS statistics in (an absolute path)", absolutePath(&statsFrom))
@@ -643,7 +647,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			rows = eventlog.DNSJournal(journal, time.Now)
 		}
 		dnsPaths.LogDir, dnsPaths.StatsDir = logDir, dbDir
-		var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
+		var dnsDriver dnsPlatform = fileDNS{document: cmp.Or(platformFile, filepath.Join(*stateDir, "dns_platform.json")), logger: logger}
 		var binder dns.Binder = &ownListeners{pem: dnsPEM, logf: logger.Printf, held: map[string]*os.File{}}
 		if outpost != nil { // a nil *outpostListeners in binder would be no nil Binder
 			binder = outpost
