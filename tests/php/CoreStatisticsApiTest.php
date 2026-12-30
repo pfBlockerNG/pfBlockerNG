@@ -388,8 +388,8 @@ PHP;
 		$stats = $scope['alert_stats']['dnsbl_stat'];
 
 		$this->assertSame(['GetDNSBLStats'], $asked);
-		$this->assertSame(['DNSBL_Ads' => 120, 'Upstream' => 0, 'DNSBL_Off&emsp;(Disabled)' => 0], array_map('intval', $stats['dnsblgptotal']));
-		$this->assertSame(['DNSBL_Ads' => 7, 'Upstream' => 4, 'DNSBL_Off&emsp;(Disabled)' => 1], array_map('intval', $stats['dnsblgpblock']));
+		$this->assertSame(['DNSBL_Ads' => 120, 'Upstream' => 0, 'DNSBL_Off' => 0], array_map('intval', $stats['dnsblgptotal']));
+		$this->assertSame(['DNSBL_Ads' => 7, 'Upstream' => 4, 'DNSBL_Off' => 1], array_map('intval', $stats['dnsblgpblock']));
 	}
 
 	/** Metrics, run in this process: DNSBL running, the export and client-IP reporting on, the publication folder ready. */

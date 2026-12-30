@@ -13,6 +13,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard
+from .webui import scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -59,11 +60,16 @@ def test_alerts_save_stores_canonical_integer(
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
     try:
-        webui.post(ALERTS_PAGE, {"pfbunicnt": "000000500"}, submit=("save", "Save alert"))
+        # Issue #6441: the button reads "Save"; the view that the save comes back to has its own field.
+        page = webui.get(f"{ALERTS_PAGE}?view=dnsbl_stat").text
+        assert scrape_form_fields(page).get("pageview") == "dnsbl_stat", "the form does not carry its view"
+        assert "Save dnsbl_stat" not in page, "the Save button shows the internal name of the view"
+
+        webui.post(ALERTS_PAGE, {"pfbunicnt": "000000500"}, submit=("save", "Save"))
         stored = helpers.config_get(smoke_vm, UNICNT_PATH)
         assert stored == "500", f"padded input stored as {stored!r} (expected '500')"
 
-        webui.post(ALERTS_PAGE, {"pfbunicnt": "0"}, submit=("save", "Save alert"))
+        webui.post(ALERTS_PAGE, {"pfbunicnt": "0"}, submit=("save", "Save"))
         stored = helpers.config_get(smoke_vm, UNICNT_PATH)
         assert stored == "0", f"zero (disable) stored as {stored!r} (expected '0')"
         guard.assert_no_growth()

@@ -2414,7 +2414,7 @@
 	"reports.event.ip_permit": "IP Permit Event",
 	"reports.event.upstream": "Upstream Block Event",
 	"reports.exclusion.added": "Added Domain [ {domain} ] to the TLD Exclusion customlist.",
-	"reports.exclusion.added.names": "Added Domain|CNAME(s) | {names} ] to the TLD Exclusion customlist.",
+	"reports.exclusion.added.names": "Added Domain|CNAME(s) [ {names} ] to the TLD Exclusion customlist.",
 	"reports.exclusion.deleted": "The Domain [ {domain} ] has been deleted from the TLD Exclusion customlist!",
 	"reports.exclusion.entry": "TLD Exclusion:",
 	"reports.exclusion.listed": "The following Domain is in the TLD Exclusion customlist:",
