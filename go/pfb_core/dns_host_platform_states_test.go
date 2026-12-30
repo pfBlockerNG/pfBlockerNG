@@ -137,8 +137,8 @@ func (p *sayingPlatform) Platform(context.Context) (json.RawMessage, error) {
 
 // Scenario (#6559): a platform document that cannot be read may stay so, as on a box without a DNS service, and must not fill the log.
 //
-// Given a document that cannot be read, when Core reads it again and again, then the log has one line for each reason, however many reads
-// failed for it, and one more when a read fails after one that worked.
+// Given a document that cannot be read, when Core reads it again and again, then the log has one line for each run of the same reason,
+// however many reads failed for it, and one more when a read fails after one that worked.
 func TestAnUnreadablePlatformDocumentIsLoggedOncePerReason(t *testing.T) {
 	defer func(d time.Duration) { dnsPlatformRetry = d }(dnsPlatformRetry)
 	dnsPlatformRetry = time.Millisecond
