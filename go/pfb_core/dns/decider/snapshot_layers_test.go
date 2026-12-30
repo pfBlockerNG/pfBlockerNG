@@ -43,8 +43,8 @@ func TestTheSnapshotFileHoldsALayerForEachPolicy(t *testing.T) {
 	dns, policy := coretest.Settings()
 	kids := layerOf("p.kids", []string{"ads.example", "games.example", "cdn7.example"}, func(dns, policy map[string]any) {
 		dns["tldWildcard"] = true
-		dns["noAaaa"], dns["noAaaaList"] = true, []any{map[string]any{"domain": "v4.example"}, map[string]any{"domain": ".v4all.example"}}
 	})
+	kids.noAAAA("v4.example", ".v4all.example")
 	kids.permits("games.example", ".school.example")
 	kids.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "search.example", A: "192.0.2.1"}}
 	kids.denies("one.example", ".all.example", "x.school.example")

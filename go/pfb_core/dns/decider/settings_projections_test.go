@@ -1,7 +1,6 @@
 package decider
 
 import (
-	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -88,7 +87,6 @@ func TestTheProjectionsValuesReachTheirSettings(t *testing.T) {
 		}},
 		{"TLD Allow with no TLD selected is off", func(_, policy map[string]any) { policy["tldAllow"] = true }, func(*pfbSettings) {}},
 		{"TLDs selected with TLD Allow off", func(_, policy map[string]any) { policy["tldAllowGtld"] = items("tld", "com") }, func(*pfbSettings) {}},
-		{"noAAAA with an empty list is off", func(dns, _ map[string]any) { dns["noAaaa"] = true }, func(*pfbSettings) {}},
 	} {
 		want, _ := readProjections(t, func(_, _ map[string]any) {})
 		c.want(want)
@@ -101,20 +99,16 @@ func TestTheProjectionsValuesReachTheirSettings(t *testing.T) {
 func TestTheProjectionsListsFillTheirTablesWhileTheirSwitchIsOn(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		set, tables := readProjections(t, func(dns, policy map[string]any) {
-			dns["noAaaa"], dns["noAaaaList"] = on, items("domain", "exact.example.", ".wild.example", "wild.example.")
 			dns["groupPolicy"], dns["groupPolicyBypassList"] = on, items("cidr", "192.0.2.7", "198.51.100.0/24", "2001:db8::/32")
 		})
 		if !on {
-			if set.noAAAADB || set.gpListDB || len(tables.noAAAADB)+len(tables.gpListDB)+len(tables.gpNetDB) != 0 {
+			if set.gpListDB || len(tables.gpListDB)+len(tables.gpNetDB) != 0 {
 				t.Errorf("off: settings %+v, tables %+v; want nothing loaded", set, tables)
 			}
 			continue
 		}
-		if !set.noAAAADB || !set.gpListDB {
-			t.Errorf("(noAAAA, Group Policy) = (%v, %v), want both on", set.noAAAADB, set.gpListDB)
-		}
-		if want := map[string]bool{"exact.example": false, "wild.example": true}; !maps.Equal(tables.noAAAADB, want) {
-			t.Errorf("noAAAA = %v, want %v", tables.noAAAADB, want)
+		if !set.gpListDB {
+			t.Error("Group Policy is off, want it on")
 		}
 		if _, host := tables.gpListDB["192.0.2.7"]; !host || len(tables.gpListDB) != 1 {
 			t.Errorf("the bypassed addresses = %v, want 192.0.2.7", tables.gpListDB)
@@ -131,7 +125,6 @@ func TestProjectionsThatDoNotReadNameTheField(t *testing.T) {
 		"dns.idnMode":               func(dns, _ map[string]any) { delete(dns, "idnMode") },
 		"dns.replyLogging":          func(dns, _ map[string]any) { dns["replyLogging"] = "on" },
 		"dns.decisionCacheMax":      func(dns, _ map[string]any) { dns["decisionCacheMax"] = 1.5 },
-		"dns.noAaaaList":            func(dns, _ map[string]any) { dns["noAaaaList"] = "a.example" },
 		"policy/dnsbl.tldAllowGtld": func(_, policy map[string]any) { policy["tldAllowGtld"] = items("tld", "a\nb") },
 		"dns.groupPolicyBypassList": func(dns, _ map[string]any) { dns["groupPolicyBypassList"] = items("address", "192.0.2.7") },
 		"policy/dnsbl.tldAllow":     func(_, policy map[string]any) { delete(policy, "tldAllow") },

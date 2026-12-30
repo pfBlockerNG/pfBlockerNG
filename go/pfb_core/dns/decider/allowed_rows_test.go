@@ -168,7 +168,7 @@ func TestTheRowNamesNoOutrankedBlockWhereNoAllowIsWhyTheNameResolves(t *testing.
 		l.DNS["cnameValidation"] = true
 		l.permits("v4.example", "own.example", "toys.example", "tracker.example")
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "own.example", A: "192.0.2.90", List: "safesearch"}}
-		l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "v4.example")
+		l.noAAAA("v4.example")
 	}))
 	f := b.open(t)
 	check := func(name string, qtype uint16, end string) {

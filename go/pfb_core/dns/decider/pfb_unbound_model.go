@@ -211,7 +211,7 @@ var snapshotGen atomic.Int64
 // atomic.Pointer[snapshot] and a query Loads it once; nothing in it is written after the Store, so a swap can never
 // show a query a torn mix of two generations.
 //
-// noAAAADB, safeSearchDB, gpListDB, gpNetDB and settings are the owner's 2026-11-09 snapshot rule: Python keeps
+// safeSearchDB, gpListDB, gpNetDB and settings are the owner's 2026-11-09 snapshot rule: Python keeps
 // them as module globals, here they swap with the snapshot. settings is an immutable copy of the config a decision
 // reads.
 type snapshot struct {
@@ -266,7 +266,7 @@ type snapshot struct {
 	gpConfigured    map[string]int // the settings' own gpListDB, which control commands leave as it is (Held)
 	settings        *pfbSettings
 
-	// carryRuntime marks a snapshot a reload built from the files: noAAAADB, safeSearchDB, gpListDB and gpNetDB are runtime
+	// carryRuntime marks a snapshot a reload built from the files: safeSearchDB, gpListDB and gpNetDB are runtime
 	// state in Python (module globals a swap never touches), so rebuildAndSwap gives it the live snapshot's tables when it
 	// stores it. A builder that fills them itself (init, a test) leaves it false.
 	carryRuntime bool

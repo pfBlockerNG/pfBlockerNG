@@ -69,7 +69,7 @@ func (f *fields) list(name, key string) []string {
 	return out
 }
 
-// settingsFromProjections is the settings and the settings' tables (noAAAA, Group Policy bypass) the dns and
+// settingsFromProjections is the settings and the settings' tables (Group Policy bypass) the dns and
 // policy/dnsbl projections give, with the statistics databases in statsDir. Core's settings store has validated the values; a
 // value read that is missing or of another type is an error.
 func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDir string) (*pfbSettings, *snapshot, error) {
@@ -103,14 +103,6 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 		set.tldAllow = true
 		for _, tld := range tlds {
 			set.tldAllowList = append(set.tldAllowList, pysem.Lower(tld)) // issue #720
-		}
-	}
-	if domains := d.list("noAaaaList", "domain"); d.flag("noAaaa") && len(domains) > 0 {
-		set.noAAAADB = true
-		for _, domain := range domains {
-			name, wildcard := strings.CutPrefix(domain, ".")
-			name = strings.TrimRight(name, ".") // a domain with and without its dot can both be there: the wildcard covers either
-			tables.noAAAADB[name] = wildcard || tables.noAAAADB[name]
 		}
 	}
 	bypass := d.list("groupPolicyBypassList", "cidr")

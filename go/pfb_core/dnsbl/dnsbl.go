@@ -47,13 +47,16 @@ const (
 // maxStagedLine bounds a staged NDJSON line: a member's 1 MiB, escaped at most twice over, plus the row's other fields.
 const maxStagedLine = 2*resources.MaxMemberLength + 4096
 
+// NoAAAA is the Mode of a Custom Source whose names have no IPv6 address (issue #6168). It blocks and allows nothing.
+const NoAAAA = "noaaaa"
+
 // Feed is one feed, in the order the build reads the feeds: the order decides which feed a domain listed twice belongs to.
 type Feed struct {
 	Name       string // the feed header: letters, digits and underscores (PFB_FILTER_WORD)
 	Group      string
 	LogFlag    string
 	Provenance string   // "user" for a Custom_List; anything else is "feed"
-	Mode       string   // "permit" for a permit feed; anything else is "deny"
+	Mode       string   // "permit" for a permit feed, NoAAAA; anything else is "deny"
 	Top1m      bool     // the group's "TOP1M Whitelist" box
 	Content    string   // of a Custom Source: "regex" or "tlds"; "" for domains and rules
 	Rows       []string // domains and ABP rules, in any order; Publish filters and sorts them in place
@@ -418,8 +421,8 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 	}
 	for i, f := range feeds {
 		mode, provenance := "deny", "feed"
-		if f.Mode == "permit" {
-			mode = "permit"
+		if f.Mode == "permit" || f.Mode == NoAAAA {
+			mode = f.Mode
 		}
 		if f.Provenance == "user" {
 			provenance = "user"

@@ -115,6 +115,15 @@ func permitsOf(names ...string) dnsbl.Feed {
 
 func (l *Layer) permits(names ...string) { l.own("Permits", "", "permit", names...) }
 
+// noAAAA has the layer's own source give no IPv6 address for the names (issue #6168).
+func (l *Layer) noAAAA(names ...string) { l.own("NoAAAA", "", dnsbl.NoAAAA, names...) }
+
+func (b *layered) noAAAA(names ...string) {
+	var l Layer
+	l.noAAAA(names...)
+	b.set.Feeds = append(b.set.Feeds, l.Set.Feeds...)
+}
+
 func (l *Layer) denies(names ...string) { l.own("Denies", "", "", names...) }
 
 // asks is what a client gets for a name: "block", "nodata", "nxdomain", or the addresses and aliases of the answer.
@@ -198,8 +207,8 @@ const (
 func TestTheOrderWithinALayer(t *testing.T) {
 	edit := func(dns, policy map[string]any, set *dnsbl.Set) {
 		set.SafeSearch = search
-		set.Feeds = append(set.Feeds, permitsOf("both.example", "search.example", "redirect.example", "v4.example", "doh.example"), dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"mine.example", "both.example"}})
-		dns["noAaaa"], dns["noAaaaList"] = true, listOf("domain", "v4.example", "v4ads.example")
+		set.Feeds = append(set.Feeds, permitsOf("both.example", "search.example", "redirect.example", "v4.example", "doh.example"), dnsbl.Feed{Name: "Custom", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Rows: []string{"mine.example", "both.example"}},
+			dnsbl.Feed{Name: "NoAAAA", Group: "DNSBL_Custom", LogFlag: "1", Provenance: "user", Mode: dnsbl.NoAAAA, Rows: []string{"v4.example", "v4ads.example"}})
 	}
 	rows := []string{"ads.example", "both.example", "video.example", "v4ads.example", "@@||fine.example^", "||fine.example^", "||must.example^$important", "@@||must.example^"}
 	inBaseline := baseline(rows...)
@@ -245,7 +254,7 @@ func TestTheFirstOfEqualRulesDecides(t *testing.T) {
 	b := baseline("ads.example", "games.example", "shared.example", "video.example")
 	b.set.SafeSearch = search
 	b.permits("denied.example")
-	b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
+	b.noAAAA("v4.example")
 	b.with(kid, layer("p.first", []string{"shared.example"}, func(l *Layer) {
 		l.permits("games.example", "search.example", "redirect.example", "v4.example", ".sub.example")
 		l.denies("denied.example", ".sub.example", "later.example")
@@ -378,7 +387,8 @@ func TestTOP1MOfAPolicyYieldsToItsSettings(t *testing.T) {
 func TestBypass(t *testing.T) {
 	b := baseline("ads.example")
 	b.set.SafeSearch = search
-	b.dns["noAaaa"], b.dns["noAaaaList"], b.dns["control"] = true, listOf("domain", "v4.example"), true
+	b.dns["control"] = true
+	b.noAAAA("v4.example")
 	b.with(kid, layer("p.first", []string{"games.example"}, nil)).with(kid, Layer{ID: "p.bypass", Bypass: true}).with(kid, layer("p.last", []string{"late.example"}, nil))
 	b.of[parent] = []string{"p.first"}
 	f := b.open(t)
@@ -420,10 +430,10 @@ func TestAFeatureAPolicyTurnsOff(t *testing.T) {
 	b.set.SafeSearch = search
 	b.set.Top1mEnabled, b.set.Top1m = true, []string{"top.example", "topexact.example"}
 	b.set.Feeds[0].Top1m = true
-	b.dns["noAaaa"], b.dns["noAaaaList"] = true, listOf("domain", "v4.example")
+	b.noAAAA("v4.example")
 	b.dns["idnMode"], b.dns["cnameValidation"] = "on", true
 	b.policy["tldAllow"], b.policy["tldAllowGtld"] = true, listOf("tld", "example")
-	middle := func(l *Layer) { l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "mid4.example") }
+	middle := func(l *Layer) { l.noAAAA("mid4.example") }
 	cases := []struct {
 		off     Features
 		name    string
@@ -710,7 +720,7 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 		l.permits("fine.example", ".wide.example")
 		l.own("Patterns", "regex", "permit", `000001 ^cdn[0-9]\.example$`)
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "own.example", A: "192.0.2.90", List: "safesearch"}}
-		l.DNS["noAaaa"], l.DNS["noAaaaList"] = true, listOf("domain", "v4.example")
+		l.noAAAA("v4.example")
 		l.Set.Feeds[0].LogFlag = "1"
 	}))
 	b.with(kid, Layer{ID: "p.bypass", Bypass: true})
