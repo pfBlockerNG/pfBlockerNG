@@ -134,10 +134,9 @@ PAGE_TABLE: tuple[Page, ...] = (
             # the gating pfb_syntax_highlight toggle defaults on for a fresh box.
             "vendor/codemirror/cm-regex.min.js",
             # issue #1541: the renamed PSL-era controls and both PRIVATE-policy
-            # toggles render with their outcome-based labels.
+            # toggles render. DnsblPslPolicyUiTest pins the label TLD Allow, which TLD Allow List above holds.
             "Wildcard Blocking",
             "Recognize Shared-Hosting Suffixes (PSL PRIVATE)",
-            "TLD Allow",
             "Allow Shared-Hosting Suffixes (PSL PRIVATE)",
             # issue #2371 Step 3: the two feed-at-suffix policy selects render with
             # their labels and (one representative) option text.
