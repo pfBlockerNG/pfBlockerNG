@@ -1295,6 +1295,7 @@ STUBEOF
   End
 
   It 'names the runtime tuple of the default image, so a run with no overrides is not ambiguous (issue #6591)'
+    unset PFB_LAN_REGISTRY   # the image ref below is the one without a LAN registry
     printf '0\n' > "${WORK}/port-floor"
     BUILD_LEG_ARGV_LOG="${WORK}/build-leg-argv"
     export BUILD_LEG_ARGV_LOG

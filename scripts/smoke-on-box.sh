@@ -143,10 +143,10 @@ IMAGES_DIR="${PFB_ONBOX_IMAGES_DIR:-/root/images}"
 # devel supports (issue #6591). FreeBSD 16 holds more than one tuple, so the default image
 # names its own; another image gets no default tuple and the selection below refuses to guess.
 if [ -z "${SMOKE_PFSENSE_REF:-}" ]; then
-    : "${SMOKE_PHP_VERSION:=8.5}" "${SMOKE_PY_FLAVOR:=py311}"
+    : "${SMOKE_PHP_VERSION:=8.5}" "${SMOKE_PY_FLAVOR:=py311}"  # version-literal-ok: the tuple of the default image below
     export SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
 fi
-PFSENSE_REF="${SMOKE_PFSENSE_REF:-ghcr.io/pfblockerng/pfsense-ce:2.9}"
+PFSENSE_REF="${SMOKE_PFSENSE_REF:-ghcr.io/pfblockerng/pfsense-ce:2.9}"  # version-literal-ok: local-dev default image
 CIVM_REF="${CIVM_REF:-ghcr.io/pfblockerng/civm:v1}"
 
 # ── LAN registry override (issue #2247) ─────────────────────────────────────── #

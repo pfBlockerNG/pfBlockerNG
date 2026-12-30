@@ -102,13 +102,15 @@ FAKEEOF
     End
   End
 
-  # ── issue #6591: the default ABI is one devel supports ────────────────────── #
-  # devel dropped pfSense 2.8 (FreeBSD 15). smoke-on-box.sh defaults to the pfSense CE 2.9
-  # image, so the ABI this launcher forwards by default has to be that image's ABI.
-  It 'forwards the FreeBSD 16 ABI when no --abi is given'
+  # ── issue #6591: the default ABI belongs to the ref under test ────────────── #
+  # smoke-on-box.sh of the checked-out ref knows which pfSense that ref supports and has the
+  # default image, ABI and runtime tuple together. A default forwarded from here would give
+  # an older ref (a 4.0 branch, on pfSense 2.8) the ABI of another image.
+  It 'forwards no ABI when no --abi is given'
     When call run_and_diag --ref dummy --shards 1
     The line 1 of output should equal 'exit=0'
-    The output should include "--abi 'FreeBSD:16:amd64'"
+    The output should include "--ref 'dummy'"
+    The output should not include '--abi'
   End
 
   It 'forwards an explicit --abi unchanged'
