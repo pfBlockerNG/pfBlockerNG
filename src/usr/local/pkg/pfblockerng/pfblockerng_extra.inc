@@ -1162,11 +1162,12 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => '#1109 hysteresis margin; new 4.0 field, \'0\' = exact trim = prior behaviour',
 		],
 
-		// issue #2851: the ONE global nested-pass timeout (seconds as string) for every
-		// pfblockerng.php re-entry an update pass launches -- GeoIP, blacklist, TOP1M and
-		// ASN alike, no per-subsystem override. Default '1800' = the budget issue #2016
+		// issue #2851: the ONE global timeout (seconds as string) of a database download
+		// pass -- GeoIP, blacklist, TOP1M and ASN alike, no per-subsystem override -- and of
+		// the nested pfblockerng.php re-entry of pfblockerng.sh. Default '1800' = the budget issue #2016
 		// hardcoded. Normalized to [60, 7200] on read by pfb_reentry_timeout(), which
 		// resolves anything else back to 1800, so no stored value can weaken the bound.
+		// Core reads it as extras.passTimeoutSeconds, the limit of the downloads of one Extras run (issue #6431).
 		'gen/pfb_reentry_timeout' => [
 			'default'       => '1800',
 			'read_adapter'  => 'pfb_cfg_reentry_timeout_adapter',

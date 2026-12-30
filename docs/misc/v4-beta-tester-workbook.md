@@ -797,11 +797,12 @@ apply at the next schedule check, normally within 15 minutes, or when you
 - [ ] **General → Advanced Text Editor** — line numbers and highlighting on
       list and script fields; regex and hook scripts can show errors in the
       gutter before you save
-- [ ] **General → Advanced Settings → Nested pass timeout** — how long one
-      child download may run. On expiry that download tree is killed, the
-      log names it, and the **rest of the pass continues**. The download
-      retries on the next update. On a slow link, look for that line before
-      raising the value
+- [ ] **General → Advanced Settings → Database download timeout** — how long
+      one download pass may run (country data, TOP1M and ASN together, or the
+      DNSBL categories). On expiry its remaining downloads stop, the log says
+      `TIMED OUT`, and the **rest of the update continues**. The downloads are
+      tried again the next time they are due. On a slow link, look for that
+      line before raising the value
 - [ ] **General** log settings — max **lines** and max **days**, plus trim
       margin if you use it
 - [ ] **Status → System Logs** — System, PHP errors / crash reporter if

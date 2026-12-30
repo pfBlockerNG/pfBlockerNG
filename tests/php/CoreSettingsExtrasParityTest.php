@@ -122,7 +122,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		$doc = self::fixture();
 		$this->assertSame(1, $doc['schema']);
 		$this->assertSame('extras', $doc['projection']);
-		$this->assertSame(['countryProvider', 'asnProvider', 'maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'ip2locationToken', 'top1mProvider', 'top1mToken'],
+		$this->assertSame(['countryProvider', 'asnProvider', 'maxmindAccount', 'maxmindKey', 'maxmindLocale', 'ipinfoToken', 'ip2locationToken', 'top1mProvider', 'top1mToken', 'passTimeoutSeconds'],
 			array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
@@ -130,13 +130,14 @@ final class CoreSettingsExtrasParityTest extends TestCase
 			'locale-en', 'locale-fr', 'locale-pt-BR', 'locale-de', 'locale-ja', 'locale-zh-CN', 'locale-es', 'locale-upper-case', 'locale-unknown', 'locale-path',
 			'locale-array', 'csv-disabled-on', 'ipinfo-token', 'ipinfo-token-symbols', 'ipinfo-token-crlf',
 			'ipinfo-token-nul', 'ipinfo-token-array', 'ip2location-token', 'ip2location-token-zero', 'ip2location-token-crlf', 'ip2location-token-array', 'provider-tranco', 'provider-cisco', 'provider-openpagerank', 'provider-majestic', 'provider-cloudflare',
-			'provider-legacy-alexa', 'provider-legacy-domcop', 'provider-capitalized', 'provider-array', 'top1m-token', 'top1m-token-crlf', 'top1m-token-array'] as $id) {
+			'provider-legacy-alexa', 'provider-legacy-domcop', 'provider-capitalized', 'provider-array', 'top1m-token', 'top1m-token-crlf', 'top1m-token-array',
+			'pass-timeout-lowest', 'pass-timeout-highest', 'pass-timeout-below', 'pass-timeout-above', 'pass-timeout-blank', 'pass-timeout-not-a-number', 'pass-timeout-array'] as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
 		foreach (['account-dash', 'key-space', 'country-unknown', 'asn-provider-unknown', 'locale-unknown', 'ip2location-token-line-break', 'ipinfo-token-line-break', 'ipinfo-token-nul', 'provider-legacy',
-			'top1m-token-carriage-return'] as $id) {
+			'top1m-token-carriage-return', 'pass-timeout-below', 'pass-timeout-above', 'pass-timeout-text'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 	}
@@ -162,6 +163,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 			'ip2location' => static fn(): string => $pfb['ip2location_token'],
 			'provider'    => static fn(): string => $pfb['dnsbl_top1m_type']->value,
 			'top1mToken'  => static fn(): string => (string) PfbConfig::read('dnsbl/top1m_token'),
+			'passTimeout' => static fn(): int => (int) PfbConfig::read('gen/pfb_reentry_timeout'),
 		];
 		foreach ($case['php'] as $key => $expected) {
 			$this->assertSame($expected, $seen[$key](), "{$case['id']}: today's PHP reading of {$key}");
@@ -223,6 +225,7 @@ final class CoreSettingsExtrasParityTest extends TestCase
 			'the provider'           => ['top1mProvider', 'cloudflare', self::DNSBL . '/top1m_source', 'cloudflare'],
 			'the TOP1M token'        => ['top1mToken', 'cf-token.2', self::DNSBL . '/top1m_token', 'cf-token.2'],
 			'the TOP1M token cleared' => ['top1mToken', '', self::DNSBL . '/top1m_token', ''],
+			'the pass timeout'       => ['passTimeoutSeconds', 900, PFB_SECTIONS['gen'] . '/pfb_reentry_timeout', '900'],
 		];
 	}
 

@@ -129,7 +129,7 @@ func TestTheExtrasProjectionIsWritableWithTheFixturesFieldsInOrderAndFourSecrets
 			secrets = append(secrets, f.Name)
 		}
 	}
-	if want := []string{"countryProvider", "asnProvider", "maxmindAccount", "maxmindKey", "maxmindLocale", "ipinfoToken", "ip2locationToken", "top1mProvider", "top1mToken"}; !slices.Equal(names, want) {
+	if want := []string{"countryProvider", "asnProvider", "maxmindAccount", "maxmindKey", "maxmindLocale", "ipinfoToken", "ip2locationToken", "top1mProvider", "top1mToken", "passTimeoutSeconds"}; !slices.Equal(names, want) {
 		t.Errorf("extras fields = %v, want %v", names, want)
 	}
 	if want := []string{"maxmindKey", "ipinfoToken", "ip2locationToken", "top1mToken"}; !slices.Equal(secrets, want) {

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "projection": "extras",
-  "defaults": {"countryProvider": "maxmind", "asnProvider": "ipinfo", "maxmindAccount": "", "maxmindKey": "", "maxmindLocale": "en", "ipinfoToken": "", "ip2locationToken": "", "top1mProvider": "tranco", "top1mToken": ""},
+  "defaults": {"countryProvider": "maxmind", "asnProvider": "ipinfo", "maxmindAccount": "", "maxmindKey": "", "maxmindLocale": "en", "ipinfoToken": "", "ip2locationToken": "", "top1mProvider": "tranco", "top1mToken": "", "passTimeoutSeconds": 1800},
   "cases": [
     {"id":"defaults","description":"Nothing stored: MaxMind for the country data, IPinfo for the ASN data, no MaxMind credentials, locale en, no token of IPinfo or IP2Location, Tranco without a token.","config":{},"extras":{},"php":{"countryProvider":"maxmind","asnProvider":"ipinfo","account":"","key":"","locale":"en","ipinfo":"","ip2location":"","provider":"tranco","top1mToken":""}},
     {"id":"country-maxmind","description":"MaxMind chosen for the country data.","config":{"ip":{"geoip_provider":"maxmind"}},"extras":{},"php":{"countryProvider":"maxmind"}},
@@ -56,6 +56,13 @@
     {"id":"top1m-token-crlf","description":"A token with a line break: PHP strips CR and LF when it builds the header; Core reads none.","config":{"dnsbl":{"top1m_token":"tok\r\nX: y"}},"extras":{},"php":{"top1mToken":"tok\r\nX: y"}},
     {"id":"top1m-token-zero","description":"A stored 0 is a token for today's PHP (no zero rule on this key) and for Core.","config":{"dnsbl":{"top1m_token":"0"}},"extras":{"top1mToken":"0"},"php":{"top1mToken":"0"}},
     {"id":"top1m-token-array","description":"An array where the token is stored: none, no warning.","config":{"dnsbl":{"top1m_token":["x"]}},"extras":{},"php":{}},
+    {"id":"pass-timeout-lowest","description":"The Database download timeout at its lowest, 60 seconds.","config":{"gen":{"pfb_reentry_timeout":"60"}},"extras":{"passTimeoutSeconds":60},"php":{"passTimeout":60}},
+    {"id":"pass-timeout-highest","description":"The Database download timeout at its highest, 7200 seconds.","config":{"gen":{"pfb_reentry_timeout":"7200"}},"extras":{"passTimeoutSeconds":7200},"php":{"passTimeout":7200}},
+    {"id":"pass-timeout-below","description":"A timeout below the range falls back to 1800 seconds.","config":{"gen":{"pfb_reentry_timeout":"59"}},"extras":{},"php":{"passTimeout":1800}},
+    {"id":"pass-timeout-above","description":"A timeout above the range falls back to 1800 seconds.","config":{"gen":{"pfb_reentry_timeout":"7201"}},"extras":{},"php":{"passTimeout":1800}},
+    {"id":"pass-timeout-blank","description":"A blank timeout falls back to 1800 seconds.","config":{"gen":{"pfb_reentry_timeout":""}},"extras":{},"php":{"passTimeout":1800}},
+    {"id":"pass-timeout-not-a-number","description":"A timeout that is no number falls back to 1800 seconds.","config":{"gen":{"pfb_reentry_timeout":"90s"}},"extras":{},"php":{"passTimeout":1800}},
+    {"id":"pass-timeout-array","description":"An array where the timeout is stored: 1800 seconds, no warning.","config":{"gen":{"pfb_reentry_timeout":["60"]}},"extras":{},"php":{}},
     {"id":"all-set","description":"Every field set.","config":{"ip":{"geoip_provider":"ipinfo","maxmind_account":"987","maxmind_key":"KEY_1","maxmind_locale":"de","asn_token":"ipi"},"dnsbl":{"top1m_source":"majestic","top1m_token":"t1m"}},"extras":{"countryProvider":"ipinfo","maxmindAccount":"987","maxmindKey":"KEY_1","maxmindLocale":"de","ipinfoToken":"ipi","top1mProvider":"majestic","top1mToken":"t1m"},"php":{"account":"987","key":"KEY_1","locale":"de","ipinfo":"ipi","provider":"majestic","top1mToken":"t1m"}}
   ],
   "refused": [
@@ -76,6 +83,9 @@
     {"id":"ipinfo-token-nul","description":"ipinfoToken holds no NUL.","extras":{"ipinfoToken":"a\u0000b"},"field":"ipinfoToken"},
     {"id":"provider-legacy","description":"top1mProvider is one of the five current sources.","extras":{"top1mProvider":"alexa"},"field":"top1mProvider"},
     {"id":"top1m-token-carriage-return","description":"top1mToken holds no control character.","extras":{"top1mToken":"a\rb"},"field":"top1mToken"},
-    {"id":"top1m-token-bool","description":"top1mToken is a string.","extras":{"top1mToken":true},"field":"top1mToken"}
+    {"id":"top1m-token-bool","description":"top1mToken is a string.","extras":{"top1mToken":true},"field":"top1mToken"},
+    {"id":"pass-timeout-below","description":"passTimeoutSeconds is 60 or more.","extras":{"passTimeoutSeconds":59},"field":"passTimeoutSeconds"},
+    {"id":"pass-timeout-above","description":"passTimeoutSeconds is 7200 or less.","extras":{"passTimeoutSeconds":7201},"field":"passTimeoutSeconds"},
+    {"id":"pass-timeout-text","description":"passTimeoutSeconds is an integer, not its text.","extras":{"passTimeoutSeconds":"60"},"field":"passTimeoutSeconds"}
   ]
 }

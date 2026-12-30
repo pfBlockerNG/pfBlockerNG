@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -316,5 +317,13 @@ func TestAnUpdateReadsTheStoredPolicies(t *testing.T) {
 	}
 	if got := rows(u.snap["policy/clients"]["policies"]); len(got) != 1 || settingText(got[0], "id") != "p.kids" {
 		t.Errorf("the Update reads the policies %v, want p.kids", got)
+	}
+}
+
+// The Database download timeout of the settings is the limit of an Extras pass (issue #6431).
+func TestTheExtrasPassLimitIsTheSettingsTimeout(t *testing.T) {
+	t.Parallel()
+	if got := extrasSettings(map[string]map[string]any{"extras": {"passTimeoutSeconds": int64(90)}}).PassTimeout; got != 90*time.Second {
+		t.Errorf("the pass limit of a 90 s setting is %s", got)
 	}
 }

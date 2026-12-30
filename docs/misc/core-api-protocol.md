@@ -1248,13 +1248,20 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
 | `ip2locationToken` | secret string without control characters, `""` | ip `ip2location_token` (`$pfb['ip2location_token']`; a stored `0` is none), for the country and the ASN data |
 | `top1mProvider` | enum `tranco` `cisco` `openpagerank` `majestic` `cloudflare`, `tranco` | DNSBL `top1m_source`, as its gateway adapter reads it (`alexa` is Tranco, `domcop` Open PageRank) |
 | `top1mToken` | secret string without control characters, `""` | DNSBL `top1m_token` |
+| `passTimeoutSeconds` | integer 60 to 7200, `1800` | general `pfb_reentry_timeout`, the Database download timeout (issue #6431): whole seconds in the range, else `1800`, as `pfb_reentry_timeout()` reads it |
 
 - **Where Core and today's PHP differ.** A locale the page never stores (`EN`, `xx`, a path in a hand-edited config.xml) is used as
   typed in a file name by PHP and reads as `en`. A token holding a control character (a line break, a NUL) or bytes that are not
   UTF-8 is URL-encoded or header-stripped by PHP and reads as `""`: Core's tokens go into a URL or an HTTP header as they are.
 - **Writes.** Only a changed field is stored, in its registered key; `""` clears a secret (no page can). An unchanged write, its
   secrets in clear, writes nothing. A secret takes part in the revision, which is keyed.
-- **Core refuses what it reads.** An account or key outside `[A-Za-z0-9_]`, a country provider, ASN provider, locale or TOP1M provider outside its tokens, a token with a
+- **The pass limit.** `passTimeoutSeconds` bounds the downloads of one run of an Extras verb (`dc`, `dcc`, `bu`, `al`, `asn`, `bl`, ...): at the
+  limit the rest of them stop, as does the extraction or the ASN table of one under way, and the log says so. The country conversion of `dc` and
+  `dcc` is local work after them and has no limit. A stopped download is a failed one: the next Update that runs the Extras tries again when the
+  country data, TOP1M or a category folder is missing, else the next occurrence of the Extra does. Each download keeps its own limit of 600
+  seconds for each of up to three attempts, so one source that stalls can use up the default pass. Version 4.0 bounded the nested
+  `pfblockerng.php` pass the same way (issue #2851).
+- **Core refuses what it reads.** A `passTimeoutSeconds` that is no integer from 60 to 7200, an account or key outside `[A-Za-z0-9_]`, a country provider, ASN provider, locale or TOP1M provider outside its tokens, a token with a
   control character, and `0` as the account, the key, the IPinfo token or the IP2Location token (the Outpost reads a stored `0` as none).
 
 Parity fixture: `tests/core/fixtures/settings_extras_parity.json`. `CoreSettingsExtrasParityTest` (PHPUnit) freezes it against

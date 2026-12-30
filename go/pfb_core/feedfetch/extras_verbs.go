@@ -3,6 +3,7 @@ package feedfetch
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The Extras verbs of pfblockerng.php (:338-449): dc, dcc, bu, al, asn, asn_shell, bl and bls, each a row selection over
@@ -29,6 +31,7 @@ type ExtrasSettings struct {
 	Top1MProvider, Top1MToken  string
 	Providers                  []BlacklistProvider // schedule's categoryProviders, in their order
 	BlacklistEnabled           bool                // schedule's categoryUpdates: blacklist_enable set and not Disable
+	PassTimeout                time.Duration       // extras passTimeoutSeconds, the limit of the downloads of one verb's run; zero is none
 }
 
 // BlacklistProvider is one of schedule's categoryProviders: Selected is that it is on and that a DNSBL group that is on uses a category of it.
@@ -103,6 +106,9 @@ type ExtrasVerb struct {
 	Convert func(ctx context.Context) bool
 }
 
+// errPassTimeout is why the context of a pass ended at ExtrasSettings.PassTimeout.
+var errPassTimeout = errors.New("the pass reached the Database download timeout")
+
 // RunExtras runs the verb as pfblockerng.php does and returns its exit code with the run's result. A name that is not an
 // Extras verb exits 1 without a download. A dcc that changed the TOP1M list reports it in the result (Top1MChanged); the
 // caller starts the DNSBL update, which PHP's pfb_top1m_dispatch_if_changed() does for a dcc run by hand.
@@ -124,13 +130,22 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 	if len(extras) == 0 && v.Name != "dcc" { // dcc downloads an empty table, then converts (dc always has a row)
 		return 0, ExtrasResult{OK: true}
 	}
+	pass := ctx
+	if v.Settings.PassTimeout > 0 { // the downloads alone: the conversion of what they brought is local work (issue #6431)
+		var cancel context.CancelFunc
+		pass, cancel = context.WithTimeoutCause(ctx, v.Settings.PassTimeout, errPassTimeout)
+		defer cancel()
+	}
 	log("\nDownload Process Starting\n")
-	res := f.DownloadExtras(ctx, v.config(), extras)
+	res := f.DownloadExtras(pass, v.config(), extras)
 	for i, r := range res.Rows {
 		if !r.OK {
 			fail(fmt.Sprintf("\nFailed to Download %s [ stage=%s reason=%s detected=%s ]\n",
 				cmp.Or(extras[i].File, extras[i].Download), r.Stage, r.Reason, r.Detected))
 		}
+	}
+	if context.Cause(pass) == errPassTimeout && slices.ContainsFunc(res.Rows, func(r ExtrasRow) bool { return r.Stage == "aborted" }) {
+		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %gs and was stopped\n", v.Name, v.Settings.PassTimeout.Seconds()))
 	}
 	log("Download Process Ended\n\n")
 	if v.Name == "bls" {

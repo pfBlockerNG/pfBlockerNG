@@ -383,11 +383,12 @@ Authorization = property of **write**, not call site (generalises
     field; stored value is decimal integer string, clamped to `[64, 4096]` at read time by
     `pfb_alias_delta_batch_clamp()`.
   - **`pfb_reentry_timeout`** (issue #2851, normalized string): the ONE
-    global budget (whole seconds) for every nested `pfblockerng.php` re-entry an update pass
-    launches — GeoIP, blacklist, TOP1M, ASN alike, no per-subsystem override. Default
-    `'1800'` = the budget issue #2016 hardcoded, so an absent key preserves an upgrader's
-    wait exactly (hence `no_grandfather`). Both adapters use
-    `pfb_cfg_reentry_timeout_adapter()`, which calls the shared
+    global budget (whole seconds) for each database download pass of Core — GeoIP, blacklist,
+    TOP1M, ASN alike, no per-subsystem override (Core reads the key as
+    `extras.passTimeoutSeconds`, issue #6431) — and for the nested `pfblockerng.php` re-entry
+    of `pfblockerng.sh`. Default `'1800'` = the budget issue #2016 hardcoded, so an
+    absent key preserves an upgrader's wait exactly (hence `no_grandfather`). Both
+    adapters use `pfb_cfg_reentry_timeout_adapter()`, which calls the shared
     `pfb_reentry_timeout()` before scalar coercion: whole seconds in `[60, 7200]` pass
     through, everything else — absent, `''`, non-integral, signed, padded, zero, negative,
     out-of-range, 64-bit-overflowing, non-scalar — resolves to `1800`, never to no timeout.
