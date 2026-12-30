@@ -73,7 +73,7 @@ func (s *Store) bypassChange() (uint64, map[string]map[string]json.RawMessage, e
 		}
 	}
 	groups := append(slices.Clone(clients["userGroups"].([]any)), map[string]any{"id": migratedGroup, "name": freeName(clients["userGroups"], "Migrated DNSBL Bypass"), "networks": networks})
-	policies := slices.Insert(slices.Clone(clients["policies"].([]any)), 0, any(map[string]any{"id": MigratedBypass, "name": freeName(clients["policies"], "DNSBL: Bypass all"),
+	policies := slices.Insert(slices.Clone(clients["policies"].([]any)), 0, any(map[string]any{"id": MigratedBypass, "name": freeName(clients["policies"], "DNSBL: Bypass All"),
 		"description": "Made from the bypass list of the DNSBL page. SafeSearch and No AAAA no longer apply to these clients either.",
 		"enabled":     dns["groupPolicy"], "userGroups": []any{map[string]any{"group": migratedGroup}}, "bypassAll": true}))
 	change := map[string]map[string]json.RawMessage{"dns": {}, "policy/clients": {}}

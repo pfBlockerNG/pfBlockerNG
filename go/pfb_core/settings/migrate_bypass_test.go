@@ -52,7 +52,7 @@ func TestTheBypassListBecomesAPolicy(t *testing.T) {
 			`["192.0.2.0/24","198.51.100.7","2001:db8::1","2001:db8::/64","203.0.113.9"]` {
 			t.Errorf("the group %v", g)
 		}
-		if p["name"] != "DNSBL: Bypass all" || p["bypassAll"] != true || p["enabled"] != (on == "true") || p["schedule"] != "" ||
+		if p["name"] != "DNSBL: Bypass All" || p["bypassAll"] != true || p["enabled"] != (on == "true") || p["schedule"] != "" ||
 			jsonOf(t, texts(p, "userGroups", "group")) != jsonOf(t, []any{g["id"]}) {
 			t.Errorf("with the switch %s the policy is %v", on, p)
 		}
@@ -113,7 +113,7 @@ func TestAMigrationTakesFreeNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	clients := held(t, st, "policy/clients")
-	if g, p := items(clients, "userGroups")[2], items(clients, "policies")[0]; g["name"] != "Migrated DNSBL Bypass 3" || p["name"] != "DNSBL: Bypass all 2" {
+	if g, p := items(clients, "userGroups")[2], items(clients, "policies")[0]; g["name"] != "Migrated DNSBL Bypass 3" || p["name"] != "DNSBL: Bypass All 2" {
 		t.Errorf("the group %q, the policy %q", g["name"], p["name"])
 	}
 }

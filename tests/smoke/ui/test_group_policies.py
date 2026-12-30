@@ -245,7 +245,7 @@ def test_a_refused_save_keeps_the_confirmation(webui: WebUI, policies_vm: helper
 
     _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "safeSearch": "on"})
     policy = stored(vm)["policies"][0]
-    page = _post(webui, f"{POLICY}&id={policy['id']}", {"noAaaaList": "a # b"}, "No AAAA Domains, line 1")
+    page = _post(webui, f"{POLICY}&id={policy['id']}", {"noAaaaList": "a # b"}, "No AAAA List, line 1")
     assert scrape_form_fields(page)["loaded"] == policy["id"], "the form stays on its policy"
 
 

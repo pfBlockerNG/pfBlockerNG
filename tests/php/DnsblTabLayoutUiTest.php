@@ -24,10 +24,10 @@ final class DnsblTabLayoutUiTest extends TestCase
 		$titles = [
 			'DNSBL',
 			'Public-suffix handling',
-			'TLD Allow list',
+			'TLD Allow List',
 			'DNSBL Control',
 			'DNS Bypass Prevention',
-			'no-AAAA List',
+			'No AAAA List',
 			'TOP1M Whitelist',
 			'TLD Exclusion List',
 			'DNSBL IPs',
@@ -125,7 +125,7 @@ final class DnsblTabLayoutUiTest extends TestCase
 		$suffixPos = strpos($source, "new Form_Section('Public-suffix handling'");
 		$includePos = strpos($source, "new Form_Checkbox(\n\t'pfb_psl_include_private'");
 		$allowPos = strpos($source, "new Form_Checkbox(\n\t'pfb_psl_allow_private'");
-		$pickersPos = strpos($source, "new Form_Section('TLD Allow list'");
+		$pickersPos = strpos($source, "new Form_Section('TLD Allow List'");
 		$this->assertNotFalse($suffixPos);
 		$this->assertNotFalse($includePos);
 		$this->assertNotFalse($allowPos);

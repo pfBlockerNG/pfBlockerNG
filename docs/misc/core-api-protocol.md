@@ -681,7 +681,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `baseline_id` | | `is the ID of Baseline` |
 | `basic_field_name` | | `a Basic credential names a credential field` |
 | `below_minimum` | `min` (number) | `must be at least {min}` |
-| `bypass_all_alone` | | `Bypass all permits every domain: the policy can hold nothing else that decides` |
+| `bypass_all_alone` | | `Bypass All permits every domain: the policy can hold nothing else that decides` |
 | `continents_incomplete` | `count` (number) | `must hold each of the {count} continents once` |
 | `credential_field_in_host` | | `a credential field can stand only after the URL's host` |
 | `credential_fields_missing` | `set` (string), `fields` (list of strings) | `the credential set "{set}" has no usable value for {fields}` |
@@ -736,7 +736,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `platform_refused` | `detail` (string) | `{detail}` |
 | `platform_without_aliases` | | `this platform has no aliases` |
 | `platform_without_schedules` | | `this platform has no Schedules` |
-| `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass all` |
+| `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass All` |
 | `read_only_projection` | | `is read-only: Core reads it from the platform and does not change it` |
 | `repeated_header` | `header` (string) | `the header {header} is given twice` |
 | `required` | | `required` |

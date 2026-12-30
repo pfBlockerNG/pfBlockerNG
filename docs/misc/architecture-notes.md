@@ -374,7 +374,7 @@ the client of a query, in order, from the text of the same snapshot; Baseline is
 say by strength first and by order second (issue #6096): what the user permits or blocks, then the blocks of settings, then feeds and
 TOP1M; of equal rules the first layer's decides. No AAAA and SafeSearch, with the DNS over HTTPS list, change the answer: the first layer
 that has one for the name applies it, unless what the earlier layers say together blocks the name (for SafeSearch also the same layer, and the user in any
-layer) or the user permits it in an earlier layer. `Bypass all` ends the layers
+layer) or the user permits it in an earlier layer. `Bypass All` ends the layers
 with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A client without policies asks Baseline alone. A layer's answer is
 remembered per name and policies asked so far. A name of a CNAME chain is merged the same way. Only the layers with CNAME Validation on block it, but
@@ -386,7 +386,7 @@ layer. `dnsbl.log` and `dns_reply.log` name the policy that decided ([alerts-rep
 `evaluate` only says what is decided; `act` answers, logs and counts. A trace (issue #4299, [dns-trace.md](dns-trace.md)) resolves a
 query with the same code in a module of its own, which keeps the verdict of each layer and leaves nothing behind.
 
-The bypass list that versions before this had on the DNSBL page becomes a User Group and a first policy with `Bypass all`
+The bypass list that versions before this had on the DNSBL page becomes a User Group and a first policy with `Bypass All`
 (`settings.MigrateBypass`): the Update builds the policy into its snapshot, and Core stores it and empties the list once it serves that
 snapshot, so its clients never lose their bypass. When the policy cannot be stored, the Update reports `bypass_migration_refused` and
 the list stays in force.
@@ -458,13 +458,13 @@ and `enforce` rejects and logs them. A change of these settings takes effect wit
 - *Which clients. A client of pfB-DNS gets pinholes and waits for them unless the neighbour table has it on an interface that is not protected. A client without
   an entry there gets them, as a router can stand between them. So does one on a bridge or a member of one: pf sees its connections on
   the member, and the neighbour table has it on the bridge.*
-- *Group Policies. `pfbDNS.perClient()` works out the mode of each client: that of its first policy that sets one (`ztaMode`), else `dns/pfb_zta_mode`; Bypass all is `off` at
+- *Group Policies. `pfbDNS.perClient()` works out the mode of each client: that of its first policy that sets one (`ztaMode`), else `dns/pfb_zta_mode`; Bypass All is `off` at
   its place in the order. The firewall gets networks, not policies: those of the clients that are off (`exemptFrom`), of Monitor and of Enforce (`clientpolicy.Generation.Covered()`), and for each
   policy with exempt destinations (`ztaExempt`) its clients with them (`exempt`). The interfaces are the same for all policies. A policy counts from the Update that brings it, and only
   while DNSBL is on. When an exempt alias does not exist, the policy exempts nothing and the notice about Group Policies names it.
   A new address of a device whose User has a MAC address has the mode that its network gives it, else that of Baseline, until Core reads the neighbour table, a minute at most. Clients that are off get pinholes too, so that they have them when that ends.*
 - *Exempt. These are tagged `pfb_zta_allowed` without a lookup: connections to the networks of each interface without a gateway (`internal` in the platform document; pf
-  follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, to the members of a policy's `ztaExempt` from its clients, and from the clients that a Group Policy with the mode off or Bypass all, a temporary
+  follows the networks itself, and the nftables Outpost looks them up), to the members of the alias `dns/pfb_zta_exempt`, to the members of a policy's `ztaExempt` from its clients, and from the clients that a Group Policy with the mode off or Bypass All, a temporary
   bypass or the bypass list covers (`Gateway.Bypass()`). `pfbDNS.protect()` puts them together, and any change of them is a `replace`: after a settings or platform change, an Update, a
   change of the bypasses or of a MAC address's addresses, and each minute while a Schedule decides one. While a policy sets a mode or an exempt alias, or exempts its clients, and some User has a MAC address, Core reads the neighbour table each minute: an exempt device may never ask pfB-DNS, and one that took its address is never denied. With DNSBL off, no policy and no bypass applies, so no client is exempt. While pfB-DNS does not serve, the policies it served last stay in force, and a temporary bypass that begins or ends then counts within a minute. After a restart of Core whose pfB-DNS cannot start, no policy applies: each client has the mode of DNS > General. A Core that starts
   leaves the firewall as it is until pfB-DNS serves, or fails to start: before that it does not know who is bypassed.*
@@ -481,7 +481,7 @@ and `enforce` rejects and logs them. A change of these settings takes effect wit
   The package's removal flushes the anchors (`pfb_zta_teardown()`), as pfSense would go on evaluating them.*
 - *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied` from the clients in the table `pfb_zta_monitor`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as
-  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass all` are exempt, so they are not logged.*
+  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass All` are exempt, so they are not logged.*
 - *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied` from the clients in its table `pfb_zta_enforce`, before
   any rule of the administrator. It logs what Monitor logs, with a tracker of its own (`link.ZTAEnforceRule`), and Core writes the events to
   `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last; while pf refuses the pinholes of a client, it only takes clients off an Enforce that is on already, all of them if none stays, and puts none on it, and one that turns Enforce off empties it before

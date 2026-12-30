@@ -79,7 +79,7 @@ A DNS Reply row of a name that DNSBL would block, but an allow or a temporary un
 
 The entry is that of the name asked or, with CNAME Validation, of a CNAME target of the answer. When several layers list the name, it is the
 strongest block, and the first of equals. The columns 13 to 15 are of the allow that beat that block, which can be in an earlier layer than a
-`Bypass all`. Reports and Unified show it all below the domain (`pfb_allowed_log_note()`). The values are those of the decision, also of a cached one: nothing is looked up for the log.
+`Bypass All`. Reports and Unified show it all below the domain (`pfb_allowed_log_note()`). The values are those of the decision, also of a cached one: nothing is looked up for the log.
 
 A row names only a block that the evaluation came across. A Permit of the administrator in a Group Policy ends that of the name before the
 later layers are asked. Baseline's TOP1M takes its names out of the lists of the groups that use it when they are built.

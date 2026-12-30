@@ -112,8 +112,8 @@ PAGE_TABLE: tuple[Page, ...] = (
     # "Permit Firewall Rules" + "Interface(s)" are the two field labels of the #478
     # stacked layout (the toggle and the interface selector now render as separate
     # rows) -- the markers prove both fields render; the *visual* stacking is the
-    # ui_browser/maintainer tier. "no-AAAA" is the #480 label/section text (verbatim
-    # hyphenated form, guarding the #480 text against a casing/hyphen regression).
+    # ui_browser/maintainer tier. "No AAAA" is the label and section text,
+    # the same as on Group Policies (#6467).
     Page(
         "dnsbl",
         "/pfblockerng/pfblockerng_dnsbl.php",
@@ -122,22 +122,21 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Zero Trust (pfB-ZTA)",  # issue #6100: the Mode and exempt destinations of every client
             "Decision cache max entries",
             "Public-suffix handling",
-            "TLD Allow list",
+            "TLD Allow List",
             "DNS Redirect",
             "DoT/DoQ Block",
             "Permit Firewall Rules",
             "Interface(s)",
-            "no-AAAA",
+            "No AAAA",
             "pfB_DNSBLIP_v4",  # DNSBL IPs help text names the real alias (was stale 'pfB_DNSBL_IP')
             # issue #1669 slice C: the vendored CodeMirror 6 bundle include -- proves the
             # editor of the plain lists is wired on the page. Present because
             # the gating pfb_syntax_highlight toggle defaults on for a fresh box.
             "vendor/codemirror/cm-regex.min.js",
             # issue #1541: the renamed PSL-era controls and both PRIVATE-policy
-            # toggles render with their outcome-based labels.
+            # toggles render. DnsblPslPolicyUiTest pins the label TLD Allow, which TLD Allow List above holds.
             "Wildcard Blocking",
             "Recognize Shared-Hosting Suffixes (PSL PRIVATE)",
-            "Allow Only Selected Domain Suffixes",
             "Allow Shared-Hosting Suffixes (PSL PRIVATE)",
             # issue #2371 Step 3: the two feed-at-suffix policy selects render with
             # their labels and (one representative) option text.
@@ -769,7 +768,7 @@ def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> Non
         (
             _IP_PAGE,
             "when an earlier one keeps it and blocks at least the same directions. The order is the continents, "
-            "the groups as on the IPv4 and IPv6 pages, then DNSBLIP.",
+            "the groups as on the IPv4 and IPv6 pages, then DNSBL IPs.",
         ),
         ("/pfblockerng/pfblockerng_reputation.php", "in every direction the replaced addresses were blocked in"),
     ):
@@ -2027,11 +2026,11 @@ def test_dnsbl_page_renders_tld_pickers(webui: WebUI, php_error_log_guard: PhpEr
         f"{name}(value={value!r})" for name, value in _TLD_STABLE_OPTIONS.items() if f'value="{value}"' not in body
     ]
     assert not missing_options, f"DNSBL page TLD-Allow select(s) missing a stable option: {missing_options}"
-    # The "N TLDs available" count is computed from the arrays (number_format($tld_total)),
+    # The "N available" count is computed from the arrays (number_format($tld_total)),
     # not the old hardcoded "1,546". Assert it rendered a plausible, non-stale total -- this
     # also catches a silently-blanked $tld_list (the count would collapse to a tiny number).
-    count_match = re.search(r"\(([\d,]+) TLDs available\)", body)
-    assert count_match, "DNSBL page is missing the '(N TLDs available)' help text"
+    count_match = re.search(r"\(([\d,]+) available\)", body)
+    assert count_match, "DNSBL page is missing the '(N available)' help text"
     tld_count = int(count_match.group(1).replace(",", ""))
     assert tld_count >= 1000, f"TLD-Allow count {tld_count} is implausibly low (arrays blanked?)"
     assert count_match.group(1) != "1,546", "TLD-Allow count is still the stale hardcoded 1,546"
