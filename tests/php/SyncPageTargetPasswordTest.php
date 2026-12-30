@@ -11,9 +11,11 @@ use PHPUnit\Framework\TestCase;
  * typed. A password left blank keeps the one stored for the same protocol, host, port and user name, wherever that target is in the
  * list, and any other target with a blank password gets none. A refused save shows the rest of the form as it was posted, and says
  * which target needs its password typed again.
+ * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target
+ * unless the mode is manual (#6345).
  *
  * The page is run whole for what it prints. A save that is accepted ends in exit, so its handler is run alone (PageStatementLoader.php).
- * The live legs are tests/smoke/ui/test_sync_stored_password.py and test_browser_sync_rows.py.
+ * The live legs are tests/smoke/ui/test_sync_stored_password.py, test_browser_sync_rows.py and test_sync.py.
  */
 #[CoversFunction('pfb_sync_kept_password')]
 final class SyncPageTargetPasswordTest extends TestCase
@@ -238,6 +240,44 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertSame([['varsyncipaddress' => '', 'varsyncpassword' => 'typed-b']], array_map(static fn(array $row): array => array_intersect_key($row, ['varsyncipaddress' => '', 'varsyncpassword' => '']), $rows));
 	}
 
+	/** Issue #6344: pfSense's Add button blanks the value of every input it copies, so the ticked box of an added target is posted empty. An unticked box is not posted. */
+	public function testAnAddedTargetIsStoredEnabledWhenItsBoxWasTicked(): void
+	{
+		$added = ['varsyncstoredrow' => '', 'varsyncipaddress' => 'peer-c.example', 'varsyncpassword' => 'typed-c'] + self::A;
+
+		$rows = $this->save(self::form([self::BLANK_A, ['varsyncdestinenable' => ''] + $added, array_diff_key($added, ['varsyncdestinenable' => ''])]));
+
+		$this->assertSame(['on', 'on', ''], array_column($rows, 'varsyncdestinenable'));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function modesWithoutTargets(): array
+	{
+		return ['sync off' => ['disabled'], 'the system backup server' => ['auto']];
+	}
+
+	/** Issue #6345: without a target, the page shows one empty row and the browser posts it. Only the manual mode uses the rows. */
+	#[DataProvider('modesWithoutTargets')]
+	public function testTheOtherSettingsAreSavedWithoutATarget(string $mode): void
+	{
+		$this->store([]);
+		$fields = self::fields($this->page());
+		$this->assertSame('', $fields['varsyncipaddress-0'], 'the page shows an empty target');
+
+		$this->save(['save' => 'Save', 'varsynconchanges' => $mode, 'varsynctimeout' => '300', 'syncscope' => 'all'] + $fields);
+
+		$this->assertSame([$mode, '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
+	}
+
+	public function testTheManualModeNeedsAHostForItsTarget(): void
+	{
+		$this->store([]);
+
+		$html = $this->page(['save' => 'Save', 'varsynconchanges' => 'manual'] + self::fields($this->page()));
+
+		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
+	}
+
 	/** @return array<string, array{string}> */
 	public static function refusedPasswords(): array
 	{
@@ -285,16 +325,25 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertSame(['auto', '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
 	}
 
+	/** @return array<string, array{string, string}> */
+	public static function refusedHosts(): array
+	{
+		return [
+			'sync off'                                 => ['disabled', 'peer a"&<b>'],
+			'the system backup server'                 => ['auto', 'peer a"&<b>'],
+			'only an invisible character, sync off'    => ['disabled', "\u{200B}"],
+		];
+	}
+
 	/**
 	 * Given  a stored target
-	 * When   a save in the automatic mode, where a blank host is accepted, has an invalid host for it, and the page that comes back is saved as it is
+	 * When   a save in a mode where a blank host is accepted has an invalid host for it, and the page that comes back is saved as it is
 	 * Then   both saves are refused, the host is shown as it was typed, and the stored host and password stay
 	 */
-	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(): void
+	#[DataProvider('refusedHosts')]
+	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(string $mode, string $typed): void
 	{
-		$typed = 'peer a"&<b>';
-
-		$html = $this->page(['varsynconchanges' => 'auto'] + self::form([['varsyncipaddress' => $typed] + self::BLANK_A]));
+		$html = $this->page(['varsynconchanges' => $mode] + self::form([['varsyncipaddress' => $typed] + self::BLANK_A]));
 
 		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
 		$this->assertSame($typed, self::fields($html)['varsyncipaddress-0']);
