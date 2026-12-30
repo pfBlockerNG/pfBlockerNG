@@ -320,13 +320,13 @@ def test_deletes_empties_renames_and_reorders_mirror_on_b(
     )
     scalars: dict[str, Any] = {
         f"{DNSBL}/top1m_inclusion": None,
-        f"{DNSBL}/pfb_gp_bypass_list": "",
+        f"{DNSBL}/tld_allow_gtld": "",
         f"{DNSBL}/tld_wildcard_exclusion": [],
     }
     set_leaves(a, scalars, "pfBlockerNG smoke: HA scalars deleted and emptied")
     expected = {
         f"{DNSBL}/top1m_inclusion": None,
-        f"{DNSBL}/pfb_gp_bypass_list": "",
+        f"{DNSBL}/tld_allow_gtld": "",
         f"{DNSBL}/tld_wildcard_exclusion": "",
     }
     assert read_leaves(a, expected) == expected, (
