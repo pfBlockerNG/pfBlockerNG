@@ -361,7 +361,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$_POST = $post + ['alert_view' => ''];
 		$list = static fn (string ...$names): array => array_combine($names, array_map(static fn (string $name): string => "{$name}\r\n", $names));
 		$this->pfbMarkers();
-		$scope = $this->pageCode(pfb_test_page_block_from(self::WWW . '/pfblockerng_alerts.php', $start), $vars + ['clists' => [
+		$scope = $this->pageCode(pfb_test_page_block_from(self::WWW . '/pfblockerng_alerts.php', $start), $vars + ['policy' => '', 'row_policy' => '', 'clists' => [
 			'dnsblwhitelist' => ['data' => pfb_whitelisted()],
 			'tld_wildcard_exclusion' => ['data' => $list('excluded.example')],
 			'dnsbl' => pfb_own_lists('dnsbl', 'Deny'),
