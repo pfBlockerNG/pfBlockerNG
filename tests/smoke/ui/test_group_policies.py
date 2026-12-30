@@ -101,6 +101,8 @@ def policies_vm(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
             for path, value in before.items()
         )
         _php(smoke_vm, restore)
+        # or Core judges the next save of a DNSBL group by the policies that are gone
+        helpers.tell_core_the_settings_changed(smoke_vm)
 
 
 def _post(webui: WebUI, path: str, fields: dict[str, Any], *refused: str, submit: tuple[str, str] | None = None) -> str:
