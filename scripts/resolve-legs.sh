@@ -25,6 +25,9 @@
 #                 Legs but NO blocking leg left is a hard ::error:: + exit 3 —
 #                 a fan-out nothing can act on is not verification.
 #                 Without RELEASE_GATE_INPUT every row stays blocking.
+#                 In impacted scope without PYTEST_FILTER_INPUT it fetches the base
+#                 branch (PFB_BASE_REF, default origin/devel) to list the changed
+#                 test modules, unless PFB_IMPACTED_CHANGED_FILES already lists them.
 #                 Prints the filtered legs JSON to stdout.
 #                 Writes scope= / ci_matrix= / leg_matrix= / pytest_filter= to
 #                 $GITHUB_OUTPUT. leg_matrix is the UNSHARDED per-leg set (one
