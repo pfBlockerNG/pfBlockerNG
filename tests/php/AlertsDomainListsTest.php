@@ -700,6 +700,43 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame([['delete_domain|ads.shop.example'], TRUE], array_slice(self::icons($row), 0, 2), "Baseline's lifts the block of a feed");
 	}
 
+	/** The operands of the icons of a dns_reply.log row, decoded. @param list<string> $said its columns after the listener's */
+	private static function replyIcons(string $domain, array $said): array
+	{
+		$globals = ['local_hosts' => ['192.0.2.5' => ''], 'filterfieldsarray' => [], 'counter' => ['DNS' => 0, 'Unified' => 0], 'pfbentries' => 10, 'skipcount' => 0, 'dnsfilterlimit' => FALSE, 'dnsfilterlimitentries' => 0,
+			'clists' => ['dnsbl' => ['options' => []], 'dnsblwhitelist' => ['data' => pfb_whitelisted()], 'dnsblpolicies' => array_map(pfb_whitelisted(...), array_combine($ids = array_keys(pfb_policy_group_takers()), $ids)),
+				'tld_wildcard_exclusion' => ['data' => []]]];
+		$prior = array_intersect_key($GLOBALS, $globals);
+		foreach ($globals as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+		$GLOBALS['pfb']['filterlogentries'] = FALSE;
+		ob_start();
+		try {
+			convert_dns_reply_log('Reports', ['DNS-reply', '2026-01-01 00:00:00', 'reply', 'A', 'A', '300', $domain, '192.0.2.5', '198.51.100.9', 'US', 'UDP', '192.0.2.1', 'em0', ...$said]);
+		} finally {
+			$html = (string) ob_get_clean();
+			foreach (array_keys($globals) as $name) {
+				$GLOBALS[$name] = $prior[$name] ?? NULL;
+			}
+		}
+		return preg_match_all('/id="DNSBLWT\|([^"]*)"/', $html, $m) ? $m[1] : [];
+	}
+
+	/** Issue #6531: a DNS Reply row knows its policy, as a DNSBL row does: a name that only the policy allows has the trash for it, and a name that no list allows has the "+" that blocks. */
+	public function testAReplyRowOfAPolicyHasTheTrashOfThePolicy(): void
+	{
+		self::store(['Both' => ['Shared' => ['Permit', "shop.example\r\n.wide.example", '']], 'Base' => ['Everybody' => ['Permit', 'all.example', '']]]);
+		self::policies(['Both'], [], ['Both']);
+
+		$this->assertSame(['delete_domain|shop.example||' . self::KIDS], self::replyIcons('Shop.example', [self::KIDS, 'permit', 'shop.example', 'EasyList', 'DNSBL_Ads', 'shop.example']));
+		$this->assertSame(['dnsbl_add|a.wide.example'], self::replyIcons('a.wide.example', [self::KIDS, 'permit', '.wide.example']), "only a name's own entry counts, as for Baseline");
+		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', [self::KIDS, 'safesearch', 'all.example']), "Baseline's");
+		$this->assertSame(['dnsbl_add|free.example'], self::replyIcons('free.example', [self::KIDS, 'noaaaa', 'free.example']), 'nothing blocked it');
+		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', []), 'a row of Baseline');
+		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009', 'permit', 'shop.example']), 'a deleted policy');
+	}
+
 	/** Issue #6111: Core refuses a policy with Bypass All that also has a DNSBL group, so an old row of one offers nothing and "+" from an old page saves nothing. */
 	public function testAPolicyWithBypassAllGetsNoGroup(): void
 	{
