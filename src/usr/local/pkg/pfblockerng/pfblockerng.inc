@@ -19706,9 +19706,13 @@ function pfb_remove_config_settings() {
  * the record is read first and the settings again after it, so that no send follows a save that turned sync off.
  */
 function pfb_sync_on_update(): void {
+	global $pfb;
+
 	if (!pfb_sync_receive_suppressed()) {
 		config_read_file(FALSE, TRUE);
-		pfblockerng_sync_on_changes();
+		if (!pfb_sync_receive_unwritten(pfb_sync_receive_state_read($pfb['outpostdir'])['last'])) {
+			pfblockerng_sync_on_changes();
+		}
 	}
 }
 
@@ -20942,7 +20946,8 @@ function pfb_sync_sender_panel(array $send): string {
 
 /*
  * Receive state, {$dbdir}/pfb_sync_receive.json (root-only, never a payload value): the digest of the
- * last accepted policy, the last receive outcome, once a changed receive opened one, the apply
+ * last accepted policy, the last receive outcome (with 'from_digest' until pfSense has written a
+ * changed receive, #6555), once a changed receive opened one, the apply
  * record and, from an accepted receive on, the legacy payload digests at that receive (#3674).
  * A missing or corrupt file reads as both NULL with no apply or legacy_digests key.
  *
@@ -21068,13 +21073,27 @@ function pfb_sync_receive_accepted_clear(string $dbdir, array $io = []): void {
 }
 
 /*
+ * Issue #6555: a changed receive is recorded before pfSense writes its paths. Until that write this node's policy is still the
+ * one that the receive started from ('from_digest' of the last record), and an Update that ends then would send that policy,
+ * take its legacy digests for the received one and store its findings under the received digest. The mark ends with the receive
+ * (pfblockerng_plugin_xmlrpc_recv_done()), so a later edit back to that policy is an edit. A receive that died before the write
+ * leaves its mark, so the mark counts for five minutes; the write follows the record within seconds. An Update that read the
+ * configuration just before the record was published still sends the policy of before: no order on one node prevents that.
+ *
+ * @param ?array<string,mixed> $last the last record of the receive state
+ */
+function pfb_sync_receive_unwritten(?array $last): bool {
+	return is_string($last['from_digest'] ?? NULL) && time() - (int) ($last['time'] ?? 0) < 300 && $last['from_digest'] === pfb_sync_policy_current_digest();
+}
+
+/*
  * The apply of a received policy writes into synced sections too (DNSBL auto-VIP, name cleanup, one-shot flags). A pass
  * that started suppressed records its result as the accepted legacy payload, so its own writes never read as an edit (#3674).
  * shortcut: an operator save landing during that pass is absorbed as well; record per writer if that is ever reported.
  */
 function pfb_sync_receive_legacy_absorb(string $dbdir): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state): ?array {
-		if ($state['accepted_digest'] === NULL) {
+		if ($state['accepted_digest'] === NULL || pfb_sync_receive_unwritten($state['last'])) {
 			return NULL;
 		}
 		$state['legacy_digests'] = pfb_sync_legacy_digests(array('all', 'lists'));
@@ -21466,6 +21485,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	}
 	$accepted = pfb_sync_policy_digest(pfb_sync_policy_projection($settled));
+	$from     = pfb_sync_policy_current_digest();
 	// What this node's legacy scopes send once the merge is written: merged sections as settled, the rest as stored.
 	$legacy = pfb_sync_legacy_digests(array('all', 'lists'), $settled + pfb_sync_stored_sections(pfb_sync_legacy_sections(TRUE)));
 
@@ -21481,7 +21501,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 			'accepted_digest' => $accepted,
 			'ignored'         => array_slice($ignored, 0, 100),
 			'ignored_count'   => count($ignored),
-		),
+		) + ($changed === array() ? array() : array('from_digest' => $from)),
 		$legacy
 	)) {
 		return array();
@@ -21517,6 +21537,15 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 // Core calls this after a receive wrote its paths and reloaded the filter, in the same request.
 function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	global $pfb;
+
+	// Issue #6555: pfSense has written the paths of the receive
+	pfb_sync_receive_state_update($pfb['outpostdir'], static function (array $state): ?array {
+		if (!isset($state['last']['from_digest'])) {
+			return NULL;
+		}
+		unset($state['last']['from_digest']);
+		return $state;
+	});
 
 	// issue #4139: the bouncer follows a received master enable or CrowdSec setting here, in the receive itself; the pass never applies it
 	if (pfb_crowdsec_received()) {
