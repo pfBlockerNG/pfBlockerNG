@@ -293,7 +293,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 	}
 
 	isAllow := strings.HasPrefix(s, "@@|")
-	isExact := isAllow && !strings.HasPrefix(s, "@@||") // issue #6586: '@@|domain^|' allows domain alone
+	isExact := isAllow && !strings.HasPrefix(s, "@@||") // issue #6586: '@@|domain^|' allows domain, and of its subdomains www. alone, as every exact entry
 	// issue #4284: AdGuard's '.domain^' blocks the subdomains of domain, never domain itself.
 	isSubdomains := dnsblSubdomainMaskRE.MatchString(s)
 	isBlock := strings.HasPrefix(s, "||") || isSubdomains
