@@ -267,7 +267,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	 * @param list<string> $errors
 	 */
 	#[DataProvider('refusedSelections')]
-	public function testAnEntryThatIsNoOptionIsAnInputErrorThatNamesItEscapedAndRaisesNoPhpWarning(array $posted, array $errors): void
+	public function testAnEntryThatIsNoOptionIsAnInputErrorThatNamesItAsItIsAndRaisesNoPhpWarning(array $posted, array $errors): void
 	{
 		// Given a VIP the package created, so that the automatic VIP is an id that exists and still is no option
 		$this->vips([4 => ['auto', self::AUTO4]]);
