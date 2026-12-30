@@ -306,7 +306,7 @@ function pfb_feeds_write(string $gtype, array $feeds, array $groups, string $don
 
 /**
  * Save the posted feed editor. `id` names a stored feed; without one it is a new feed of the kind `new`, which joins the groups named in
- * `groups`. With `variant`, it becomes the user's own version of the feed `id`, which the groups in `groups` use from then on instead.
+ * `groups`: in a DNSBL group with the action that all its entries have, if it can have that, else on Deny. With `variant`, it becomes the user's own version of the feed `id`, which the groups in `groups` use from then on instead.
  *
  * @param array<mixed> $post
  * @return array{errors: list<string>, id: string, feed: array<string, mixed>} plain texts; the feed as posted, for the page to show again
@@ -332,7 +332,9 @@ function pfb_feed_save(array $post, string $gtype): array {
 		}
 		$items = is_array($group['item'] ?? NULL) ? $group['item'] : [];
 		if (!$variant) {
-			$items[] = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $stored['id']] + ($gtype === 'dnsbl' ? ['action' => 'Deny'] : []);
+			$actions = array_unique(array_map('pfb_entry_action', $items));	// issue #6571: a feed in a group that only allows must not block
+			$action = count($actions) === 1 && ($actions[0] !== 'NoAAAA' || pfb_feed_takes_no_aaaa(['content' => $post['contentkind'] ?? ''] + $stored)) ? $actions[0] : 'Deny';
+			$items[] = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => $stored['id']] + ($gtype === 'dnsbl' ? ['action' => $action] : []);
 		}
 		$groups[$n]['item'] = array_map(static fn(mixed $i): mixed => $variant && is_array($i) && ($i['feed'] ?? '') === $id ? array_merge($i, ['feed' => $stored['id']]) : $i, $items);
 	}
