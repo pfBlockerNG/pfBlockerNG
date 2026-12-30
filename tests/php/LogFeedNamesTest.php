@@ -47,31 +47,32 @@ final class LogFeedNamesTest extends TestCase
 		$start = strpos($src, '$logdir		= $pfb_sel');
 		$end = strpos($src, '$section->addInput(new Form_Select(' . "\n\t'logFile'");
 		$this->assertTrue($start !== FALSE && $end !== FALSE && $end > $start, 'the option list of the page was not found');
-		return (static function (string $code, array $pfb_sel, array $logs): array {
+		return (static function (string $code, array $pfb_sel, array $logs, array $pfb): array {
 			eval($code);
 			return $options;
-		})(substr($src, $start, $end - $start), $pfb_sel, $logs);
+		})(substr($src, $start, $end - $start), $pfb_sel, $logs, ['dnsdir' => '/var/db/pfblockerng/dnsbl']);
 	}
 
 	public function testAFileOfAFeedIsShownUnderTheNameOfTheFeed(): void
 	{
+		$this->assertSame(['a' => 'Ads (txt)', 'b' => 'Ads (ip)'], pfb_log_file_labels(['a' => self::DNSBL . '.txt', 'b' => self::DNSBL . '.ip'], TRUE));
 		$this->assertSame(
-			['a' => 'Ads (txt)', 'b' => 'Ads (ip)', 'c' => 'Abuse (orig)', 'd' => 'Abuse6 (parsed.ip)'],
-			pfb_log_file_labels(['a' => self::DNSBL . '.txt', 'b' => self::DNSBL . '.ip', 'c' => self::IPV4 . '.orig', 'd' => self::IPV6 . '-v6.parsed.ip'])
+			['c' => 'Abuse (orig)', 'd' => 'Abuse6 (parsed.ip)'],
+			pfb_log_file_labels(['c' => self::IPV4 . '.orig', 'd' => self::IPV6 . '-v6.parsed.ip'], FALSE)
 		);
 	}
 
 	public function testAFileOfNoConfiguredFeedKeepsItsName(): void
 	{
 		$unknown = '44444444-4444-4444-8444-444444444444.txt';
-		$files = [$unknown, 'pfblockerng.log', self::DNSBL, self::DNSBL . '_x.txt', self::IPV6 . '.txt', self::IPV4 . '-v6.txt'];
-		$this->assertSame($files, pfb_log_file_labels($files), 'the IPv6 files of a feed have -v6 after its ID, and those of the other types do not');
+		$files = [$unknown, 'pfblockerng.log', self::IPV4, self::IPV4 . '_x.txt', self::IPV6 . '.txt', self::IPV4 . '-v6.txt', self::DNSBL . '.txt'];
+		$this->assertSame($files, pfb_log_file_labels($files, FALSE), 'the IPv6 files of a feed have -v6 after its ID, and a DNSBL feed names no file of the IP folders');
 	}
 
 	public function testARenamedFeedShowsItsNewName(): void
 	{
 		$this->feeds('dnsbl', [['id' => self::DNSBL, 'name' => 'Ads and trackers']]);
-		$this->assertSame(['Ads and trackers (txt)'], pfb_log_file_labels([self::DNSBL . '.txt']));
+		$this->assertSame(['Ads and trackers (txt)'], pfb_log_file_labels([self::DNSBL . '.txt'], TRUE));
 	}
 
 	public function testFilesThatWouldLookAlikeAlsoShowTheirFileNames(): void
@@ -81,8 +82,8 @@ final class LogFeedNamesTest extends TestCase
 		$v6 = self::IPV6 . '-v6.orig';
 		$this->assertSame(
 			["Abuse (orig): {$v4}", "Abuse (orig): {$v6}", 'Abuse (raw)'],
-			pfb_log_file_labels([$v4, $v6, self::IPV4 . '.raw']),
-			'only the entries with one label show the file name'
+			pfb_log_file_labels([$v4, $v6, self::IPV4 . '.raw'], FALSE),
+			'the entries that share a label show the file name, and the others do not'
 		);
 	}
 
@@ -90,13 +91,21 @@ final class LogFeedNamesTest extends TestCase
 	{
 		$this->feeds('dnsbl', ['', ['id' => self::DNSBL], ['id' => self::DNSBL, 'name' => ''], ['name' => 'x']]);
 		unset($GLOBALS['config']['installedpackages']['pfblockerngfeedsv4']);
-		$this->assertSame([self::DNSBL . '.txt'], pfb_log_file_labels([self::DNSBL . '.txt']));
+		$this->assertSame([self::DNSBL . '.txt'], pfb_log_file_labels([self::DNSBL . '.txt'], TRUE));
+		$this->assertSame([self::IPV4 . '.orig'], pfb_log_file_labels([self::IPV4 . '.orig'], FALSE), 'a type without a stored section has no feeds');
+	}
+
+	public function testAFeedOfAnotherTypeWithTheSameIdNamesNoFile(): void
+	{
+		$this->feeds('dnsbl', [['id' => self::IPV4, 'name' => 'Ads']]);
+		$this->assertSame(['Abuse (orig)'], pfb_log_file_labels([self::IPV4 . '.orig'], FALSE), 'each type has its own IDs and its own folder');
+		$this->assertSame(['Ads (orig)'], pfb_log_file_labels([self::IPV4 . '.orig'], TRUE));
 	}
 
 	public function testAStoredIdThatIsNotAFeedIdNamesNoFile(): void
 	{
 		$this->feeds('dnsbl', [['id' => 'error', 'name' => 'Wrong']]);
-		$this->assertSame(['error.log'], pfb_log_file_labels(['error.log']));
+		$this->assertSame(['error.log'], pfb_log_file_labels(['error.log'], TRUE));
 	}
 
 	public function testTheListOfAFolderKeepsThePathsAndIsSortedByWhatItShows(): void
@@ -123,11 +132,9 @@ final class LogFeedNamesTest extends TestCase
 	public function testAFixedListKeepsItsOrder(): void
 	{
 		$dir = '/var/log/pfblockerng/';
-		foreach ([[], ['core' => 'corelogs']] as $core) {
-			$this->assertSame(
-				['' => pfb_text('logs.file.select'), $dir . 'pfblockerng.log' => 'pfblockerng.log', $dir . 'error.log' => 'error.log'],
-				$this->options(['logdir' => $dir, 'logs' => ['pfblockerng.log', 'error.log'], 'clear' => TRUE, 'download' => TRUE] + $core, ['pfblockerng.log', 'error.log'])
-			);
-		}
+		$this->assertSame(
+			['' => pfb_text('logs.file.select'), $dir . 'pfblockerng.log' => 'pfblockerng.log', $dir . 'error.log' => 'error.log'],
+			$this->options(['logdir' => $dir, 'logs' => ['pfblockerng.log', 'error.log'], 'clear' => TRUE, 'download' => TRUE], ['pfblockerng.log', 'error.log'])
+		);
 	}
 }

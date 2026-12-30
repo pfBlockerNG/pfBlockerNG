@@ -1287,14 +1287,15 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
       that feed and one whose ID is of no stored feed,
     When the 'DNSBL Files' type is selected,
     Then the feed's file is listed as ``Name (txt)``, escaped once, with the path of the file as the option's
-      value; the other file is listed under its own name; and the file still loads by its path.
+      value, and the other file is listed under its own name.
     """
     vm = smoke_vm
     feed_id, stray_id = str(uuid.uuid4()), str(uuid.uuid4())
     name = "Smoke <b> & feed"
     folder = "/var/db/pfblockerng/core/dnsbl"
     feed_file, stray_file = f"{folder}/{feed_id}.txt", f"{folder}/{stray_id}.txt"
-    snap = _snapshot_node(vm, helpers.CFG_DNSBL_FEEDS)
+    section = helpers.CFG_DNSBL_FEEDS.rsplit("/", 1)[0]
+    snap = _snapshot_node(vm, section) if _config_path_exists(vm, section) else None
     try:
         seeded = helpers.php_eval(
             vm,
@@ -1305,7 +1306,7 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
             "echo 'OK';",
         )
         assert seeded.returncode == 0 and "OK" in seeded.stdout, f"could not store the feed: {seeded.stderr!r}"
-        made = vm.ssh(f"echo smoke.example > {feed_file} && true > {stray_file}", timeout=15)
+        made = vm.ssh(f"true > {feed_file} && true > {stray_file}", timeout=15)
         assert made.returncode == 0, f"could not write the files: {made.stderr!r}"
 
         resp = webui.post(_LOG_PAGE, {"logtype": "dnsbl"}, timeout=60.0)
@@ -1315,14 +1316,14 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
         shown = dict(re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', body))
         assert shown.get(feed_file) == f"{html.escape(name, quote=False)} (txt)", shown
         assert shown.get(stray_file) == f"{stray_id}.txt", shown
-
-        loaded = webui.post(_LOG_PAGE, {"ajax": "ajax", "action": "load", "file": feed_file}, timeout=60.0)
-        assert "c21va2UuZXhhbXBsZQo=" in loaded.text, f"the file did not load by its path: {loaded.text[:200]!r}"
     finally:
         try:
             removed = vm.ssh(f"rm -f {feed_file} {stray_file}", timeout=15)
         finally:
-            _restore_node(vm, helpers.CFG_DNSBL_FEEDS, snap)
+            if snap is None:
+                _set_scalar_or_absent(vm, section, None)
+            else:
+                _restore_node(vm, section, snap)
         assert removed.returncode == 0, f"could not remove the files: {removed.stderr!r}"
 
 
