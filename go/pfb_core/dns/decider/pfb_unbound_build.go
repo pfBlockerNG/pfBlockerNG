@@ -711,7 +711,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 
-		// Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. Allows of the same key
+		// Domain allows (@@||domain^, @@|domain^| and reduced @@/re/) -> whiteDB. Allows of the same key
 		// merge: none lowers the band of another, and an exact one (reduced @@/^d$/) takes no names below it from a wildcard one (@@||d^).
 		for _, a := range result.allowDomains {
 			if a.provenance == RULE_PROV_FEED {
