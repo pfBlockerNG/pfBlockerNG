@@ -69,6 +69,7 @@ final class CatalogFeedToGroupTest extends TestCase
 			'one of a later release'   => ['ipv4', self::BOTH, 'cat.ip.later', ['aliasname' => 'Later', 'description' => 'About cat.ip.later', 'action' => 'Disabled']],
 			'a list to allow'          => ['ipv4', self::SERVERS, 'cat.ip.attackers', ['aliasname' => 'Attackers', 'description' => 'About cat.ip.attackers', 'action' => 'Disabled']],
 			'DNSBL'                    => ['dnsbl', self::DOMAINS, 'cat.dnsbl.ads', ['aliasname' => 'Ads', 'description' => 'They sell.', 'action' => 'unbound']],
+			'names to allow'           => ['dnsbl', self::ALLOWED, 'cat.dnsbl.ads', ['aliasname' => 'Ads', 'description' => 'They sell.', 'action' => 'unbound']],
 		];
 	}
 

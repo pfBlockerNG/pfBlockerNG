@@ -629,7 +629,7 @@ function pfb_group_names(array $groups): array {
  *
  * @param list<mixed> $groups the stored groups
  * @param string $category the ID of the category in which the user found the feed; its first one, when it is not in that
- * @param ?string $into the name of the group to add the feed to, '' for a new one, or NULL for the first one that is named for the category and cannot do the opposite of what the feed is for
+ * @param ?string $into the name of the group to add the feed to, '' for a new one, or NULL for the first one that is named for the category and whose action is not the opposite of what the feed is for
  * @return ?array{0: int, 1: array<string, mixed>, 2: list<array<string, string>>} the group's place, the group, and the rows to add; NULL when
  *   the catalog does not offer the feed any more
  */
