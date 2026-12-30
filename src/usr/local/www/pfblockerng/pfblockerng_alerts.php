@@ -70,12 +70,12 @@ $pfbreplyrec	= pfb_csv_list($pfb['aglobal']['pfbreplyrec'] ?? NULL);
 // was added after the rest -- an existing config predating it lacks the key, so a plain
 // `?:` would warn on the missing offset; the other keys have always been present.
 $uni_defaults = array(
-	'block'    => array('light_default' => '#FFF9C4', 'dark_default' => '#665E17', 'light_help' => pfb_text('reports.color.ip_block'),       'dark_help' => pfb_text('reports.color.ip_block'),       'gated' => FALSE, 'safe_read' => FALSE),
-	'permit'   => array('light_default' => '#80CBC4', 'dark_default' => '#2D6560', 'light_help' => pfb_text('reports.color.ip_permit'),      'dark_help' => pfb_text('reports.color.ip_permit'),      'gated' => FALSE, 'safe_read' => FALSE),
-	'match'    => array('light_default' => '#B3E5FC', 'dark_default' => '#336279', 'light_help' => pfb_text('reports.color.ip_match'),       'dark_help' => pfb_text('reports.color.ip_match'),       'gated' => FALSE, 'safe_read' => FALSE),
-	'dnsbl'    => array('light_default' => '#EF9A9A', 'dark_default' => '#B81717', 'light_help' => pfb_text('reports.color.dnsbl_block'),    'dark_help' => pfb_text('reports.color.dnsbl_block'),    'gated' => TRUE,  'safe_read' => FALSE),
-	'upstream' => array('light_default' => '#CE93D8', 'dark_default' => '#9C27B0', 'light_help' => pfb_text('reports.color.upstream_block'), 'dark_help' => pfb_text('reports.color.upstream_block'), 'gated' => TRUE,  'safe_read' => TRUE),
-	'reply'    => array('light_default' => '#E8E8E8', 'dark_default' => '#54585E', 'light_help' => pfb_text('reports.color.dns_reply_resolver'), 'dark_help' => pfb_text('reports.color.dns_reply'), 'gated' => TRUE, 'safe_read' => FALSE),
+	'block'    => array('light_default' => '#FFF9C4', 'dark_default' => '#665E17', 'light_help' => pfb_text_html('reports.color.ip_block'),       'dark_help' => pfb_text_html('reports.color.ip_block'),       'gated' => FALSE, 'safe_read' => FALSE),
+	'permit'   => array('light_default' => '#80CBC4', 'dark_default' => '#2D6560', 'light_help' => pfb_text_html('reports.color.ip_permit'),      'dark_help' => pfb_text_html('reports.color.ip_permit'),      'gated' => FALSE, 'safe_read' => FALSE),
+	'match'    => array('light_default' => '#B3E5FC', 'dark_default' => '#336279', 'light_help' => pfb_text_html('reports.color.ip_match'),       'dark_help' => pfb_text_html('reports.color.ip_match'),       'gated' => FALSE, 'safe_read' => FALSE),
+	'dnsbl'    => array('light_default' => '#EF9A9A', 'dark_default' => '#B81717', 'light_help' => pfb_text_html('reports.color.dnsbl_block'),    'dark_help' => pfb_text_html('reports.color.dnsbl_block'),    'gated' => TRUE,  'safe_read' => FALSE),
+	'upstream' => array('light_default' => '#CE93D8', 'dark_default' => '#9C27B0', 'light_help' => pfb_text_html('reports.color.upstream_block'), 'dark_help' => pfb_text_html('reports.color.upstream_block'), 'gated' => TRUE,  'safe_read' => TRUE),
+	'reply'    => array('light_default' => '#E8E8E8', 'dark_default' => '#54585E', 'light_help' => pfb_text_html('reports.color.dns_reply_resolver'), 'dark_help' => pfb_text_html('reports.color.dns_reply'), 'gated' => TRUE, 'safe_read' => FALSE),
 );
 
 foreach ($uni_defaults as $u_type => $u_cfg) {
@@ -3384,7 +3384,7 @@ $group->add(new Form_Input(
 	'number',
 	$pfbunicnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp(pfb_text('reports.log.unified'))
+))->setHelp(pfb_text_html('reports.log.unified'))
   ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.unified')]));
 
 $group->add(new Form_Input(
@@ -3393,7 +3393,7 @@ $group->add(new Form_Input(
 	'number',
 	$pfbdenycnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp(pfb_text('reports.log.ip_deny'))
+))->setHelp(pfb_text_html('reports.log.ip_deny'))
   ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.deny')]));
 
 $group->add(new Form_Input(
@@ -3402,7 +3402,7 @@ $group->add(new Form_Input(
 	'number',
 	$pfbdnscnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp(pfb_text('reports.log.dnsbl'))
+))->setHelp(pfb_text_html('reports.log.dnsbl'))
   ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.dnsbl')]));
 
 $group->add(new Form_Input(
@@ -3411,7 +3411,7 @@ $group->add(new Form_Input(
 	'number',
 	$pfbdnsreplycnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp(pfb_text('reports.log.dns_reply'))
+))->setHelp(pfb_text_html('reports.log.dns_reply'))
   ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.dns_reply')]));
 
 $group->add(new Form_Input(
@@ -3420,7 +3420,7 @@ $group->add(new Form_Input(
 	'number',
 	$pfbpermitcnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp(pfb_text('reports.log.ip_permit'))
+))->setHelp(pfb_text_html('reports.log.ip_permit'))
   ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.permit')]));
 
 $group->add(new Form_Input(
@@ -3429,7 +3429,7 @@ $group->add(new Form_Input(
 	'number',
 	$pfbmatchcnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp(pfb_text('reports.log.ip_match'))
+))->setHelp(pfb_text_html('reports.log.ip_match'))
   ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.match')]));
 
 $group->add(new Form_Checkbox(
@@ -3438,7 +3438,7 @@ $group->add(new Form_Checkbox(
 	NULL,
 	$alertrefresh === PfbToggle::On,
 	'on'
-))->setHelp(pfb_text('reports.settings.auto_refresh'))->setAttribute('title', pfb_text('reports.settings.auto_refresh.title'));
+))->setHelp(pfb_text_html('reports.settings.auto_refresh'))->setAttribute('title', pfb_text('reports.settings.auto_refresh.title'));
 
 // Remove 'Save' button when Alert Filtering is enabled to avoid saving incorrect filter entries
 if (!$pfb['filterlogentries']) {
@@ -3462,14 +3462,14 @@ $group->add(new Form_Select(
 	pfb_text('reports.settings.default_page'),
 	$pfbpageload,
 	$options_pfbpageload
-))->setHelp(pfb_text('reports.settings.default_page.help'))->setAttribute('style', 'width: auto');
+))->setHelp(pfb_text_html('reports.settings.default_page.help'))->setAttribute('style', 'width: auto');
 
 $group->add(new Form_Select(
 	'pfbmaxtable',
 	'',
 	$pfbmaxtable,
 	$options_pfbmaxtable
-))->setHelp(pfb_text('reports.settings.max_rows.help'));
+))->setHelp(pfb_text_html('reports.settings.max_rows.help'));
 
 if ($pfb['dnsbl'] === PfbToggle::On) {
 	$group->add(new Form_Select(
@@ -3477,7 +3477,7 @@ if ($pfb['dnsbl'] === PfbToggle::On) {
 		pfb_text('reports.settings.dns_lookup'),
 		$pfb['extdns'],
 		$options_pfbextdns
-	))->setHelp(pfb_text('reports.settings.dns_lookup.help'))
+	))->setHelp(pfb_text_html('reports.settings.dns_lookup.help'))
 	  ->setAttribute('style', 'width: auto');
 }
 $section->add($group);
@@ -3489,7 +3489,7 @@ $group->add(new Form_Input(
 	'number',
 	$ipfilterlimitentries,
 	['min' => 0, 'max' => 2000]
-))->setHelp(pfb_text('reports.settings.filter_limit.ip.help'))
+))->setHelp(pfb_text_html('reports.settings.filter_limit.ip.help'))
   ->setAttribute('title', pfb_text('reports.settings.filter_limit.title', ['name' => pfb_text('reports.settings.filter_limit.name')]));
 
 if ($pfb['dnsbl'] === PfbToggle::On) {
@@ -3499,7 +3499,7 @@ if ($pfb['dnsbl'] === PfbToggle::On) {
 		'number',
 		$dnsblfilterlimitentries,
 		['min' => 0, 'max' => 2000]
-	))->setHelp(pfb_text('reports.settings.filter_limit.dnsbl.help'))
+	))->setHelp(pfb_text_html('reports.settings.filter_limit.dnsbl.help'))
 	  ->setAttribute('title', pfb_text('reports.settings.filter_limit.title', ['name' => pfb_text('reports.settings.filter_limit.dnsbl.help')]));
 }
 
@@ -3510,7 +3510,7 @@ if (pfb_dns_reply_log_active()) {
 		'number',
 		$dnsfilterlimitentries,
 		['min' => 0, 'max' => 2000]
-	))->setHelp(pfb_text('reports.settings.filter_limit.dns_reply.help'))
+	))->setHelp(pfb_text_html('reports.settings.filter_limit.dns_reply.help'))
 	  ->setAttribute('title', pfb_text('reports.settings.filter_limit.title', ['name' => pfb_text('reports.settings.filter_limit.dns_reply.help')]));
 }
 $section->add($group);
@@ -3561,7 +3561,7 @@ if (pfb_dns_reply_log_active()) {
 		$pfbreplytypes,
 		$options_pfbreplytypes,
 		TRUE
-	))->setHelp(pfb_text('reports.settings.reply.types'))
+	))->setHelp(pfb_text_html('reports.settings.reply.types'))
 	  ->setAttribute('title', pfb_text('reports.settings.reply.types.title'))
 	  ->setWidth(2)
 	  ->setAttribute('size', 6);
@@ -3572,7 +3572,7 @@ if (pfb_dns_reply_log_active()) {
 		$pfbreplyrec,
 		$options_pfbreplyrec,
 		TRUE
-	))->setHelp(pfb_text('reports.settings.reply.records'))
+	))->setHelp(pfb_text_html('reports.settings.reply.records'))
 	  ->setWidth(2)
 	  ->setAttribute('title', pfb_text('reports.settings.reply.records.title'))
 	  ->setAttribute('size', 16);
@@ -3596,7 +3596,7 @@ $group->add(new Form_Select(
 	'',
 	$pfbchartstyle,
 	$options_pfbchartstyle
-))->setHelp(pfb_text('reports.settings.chart_style'))
+))->setHelp(pfb_text_html('reports.settings.chart_style'))
   ->setAttribute('title', pfb_text('reports.settings.chart_style.title'))
   ->setWidth(2)
   ->setAttribute('size', 3);
@@ -4022,7 +4022,7 @@ if (!$alert_summary) {
 		pfb_text('reports.unlock.duration'),
 		(string) PFB_UNLOCK_DURATION_DEFAULT,
 		pfb_unlock_durations()
-	))->setHelp(pfb_text('reports.unlock.duration.help'));
+	))->setHelp(pfb_text_html('reports.unlock.duration.help'));
 	$form->add($section);
 
 	$form->addGlobal(new Form_Input('domain', 'domain', 'hidden', ''));
@@ -4712,6 +4712,7 @@ $stats_config = [
 		'failed'	=> pfb_text('reports.stats.failed'),
 		'loaded'	=> pfb_text('reports.stats.loaded'),
 		'loading'	=> pfb_text('reports.stats.loading'),
+		'no_data'	=> pfb_text('reports.stats.no_data'),
 		'no_events'	=> pfb_text('reports.stats.no_events'),
 		'no_log'	=> pfb_text('reports.stats.no_log'),
 		'timeline_x'	=> pfb_text('reports.stats.timeline.x', ['count' => '{count}']),
@@ -4749,7 +4750,7 @@ $stats_range_select->setAttribute('id', 'Alert_Stats_Range')
 	->setAttribute('aria-label', pfb_text('reports.stats.range'))
 	->setAttribute('autocomplete', 'off')
 	->setWidth(4)
-	->setHelp(pfb_text('reports.stats.range.help'));
+	->setHelp(pfb_text_html('reports.stats.range.help'));
 $stats_range_group->add($stats_range_select);
 print($stats_range_group);
 $stats_window_text = $stats_window === NULL ? pfb_text_html('reports.stats.no_dates')
@@ -4931,17 +4932,17 @@ function add_description(mode) {
 			dnsbl_customlist();
 		}
 	};
-	var buttons = {};
-	buttons[texts.yes] = function() {
+	var buttons = [];
+	buttons.push({text: texts.yes, click: function() {
 		$('#descr').val(prompt(say.prompt));
 		$(this).dialog('close');
 		finish();
-	};
-	buttons[texts.no] = function() {
+	}});
+	buttons.push({text: texts.no, click: function() {
 		$(this).dialog('close');
 		finish();
-	};
-	buttons[texts.cancel] = function() { $(this).dialog('close'); };
+	}});
+	buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
 	$('<div></div>').appendTo('body')
 	.append($('<div></div>').append($('<h6></h6>').text(texts.describe.question)))
@@ -4962,9 +4963,9 @@ function add_description(mode) {
 function select_whitelist(mode, permit_list, notes) {
 
 	notes = notes || <?=json_encode((object) $pfb_source_notes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
-	var buttons = {};
+	var buttons = [];
 	$.each(permit_list, function(index, val) {
-		buttons[index + ') ' + (/^NEW_pfB_Whitelist_v[46]$/.test(val) ? texts.create_new.split('{name}').join(val.slice(4)) : val.replace(/:\+$/, '')) + (notes[val] ? ' ' + notes[val] : '')] = function() {
+		buttons.push({text: index + ') ' + (/^NEW_pfB_Whitelist_v[46]$/.test(val) ? texts.create_new.split('{name}').join(val.slice(4)) : val.replace(/:\+$/, '')) + (notes[val] ? ' ' + notes[val] : ''), click: function() {
 								if (mode == 'ip') {
 									$('#table').val(val);
 								} else if (mode == 'exempt') {
@@ -4976,9 +4977,9 @@ function select_whitelist(mode, permit_list, notes) {
 								}
 								$(this).dialog('close');
 								add_description(mode);
-							};
+							}});
 	});
-	buttons[texts.cancel] = function() { $(this).dialog('close'); };
+	buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
 	var say = texts.select[mode];
 	$('<div></div>').appendTo('body')
@@ -5096,29 +5097,29 @@ events.push(function() {
 					select_source('dnsbl', '#dnsbl_permitlist', source_choices.Permit);
 				}
 			};
-			var buttons = {};
-			buttons[say.wildcard] = function() {
+			var buttons = [];
+			buttons.push({text: say.wildcard, click: function() {
 					$('#dnsbl_wildcard').val('true');
 					$(this).dialog('close');
 					add();
-				};
+				}});
 
 			if (blocktype != 'TLD') {
 				msg = say.question;
-				buttons[say.only] = function() {
+				buttons.push({text: say.only, click: function() {
 							$(this).dialog('close');
 							add();
-						};
+						}});
 			}
 			else {
 				msg = say.question_tld;
-				buttons[say.exclude] = function() {
+				buttons.push({text: say.exclude, click: function() {
 							$('#dnsbl_exclude').val('true');
 							$(this).dialog('close');
 							add_description('dnsbl');
-						};
+						}});
 			}
-			buttons[texts.cancel] = function() { $(this).dialog('close'); };
+			buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
 			// msg carries the logged name: .text(), never markup.
 			$('<div></div>').appendTo('body')
@@ -5145,16 +5146,16 @@ events.push(function() {
 			$('#table').val(arr[3]);
 
 			var permit_list = arr.splice(4);
-			var buttons = {};
-			buttons[texts.ip.exempt] = function() {
+			var buttons = [];
+			buttons.push({text: texts.ip.exempt, click: function() {
 				$(this).dialog('close');
 				select_source('exempt', '#exempt_list', source_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4]);
-			};
-			buttons[texts.ip.whitelist] = function() {
+			}});
+			buttons.push({text: texts.ip.whitelist, click: function() {
 				$(this).dialog('close');
 				select_whitelist('ip', permit_list);
-			};
-			buttons[texts.cancel] = function() { $(this).dialog('close'); };
+			}});
+			buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
 			$('<div></div>').appendTo('body')
 			.append($('<div></div>').append($('<h6></h6>').text(texts.ip.question)))

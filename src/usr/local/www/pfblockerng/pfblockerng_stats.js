@@ -72,7 +72,7 @@
 			.margin({top: 5, left: 65, right: 25, bottom: 60})
 			.x(function (point) { return point.edate; })
 			.y(function (point) { return point.ecount; })
-			.showYAxis(true).showXAxis(true);
+			.showYAxis(true).showXAxis(true).noData(texts.no_data);
 		chart.xAxis.tickPadding(10).axisLabel(texts.timeline_x.split('{count}').join(count));
 		chart.yAxis.tickFormat(d3.format('.0f')).tickPadding(10).axisLabel(texts.timeline_y);
 		const colors = config.style === 'multi' ? [

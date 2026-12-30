@@ -2152,6 +2152,7 @@
 	"reports.stats.limit.title": "Table limit reached! Change the limit in 'Alert Settings' on 'Reports'; a higher limit slows page refresh.",
 	"reports.stats.loaded": "Statistics loaded.",
 	"reports.stats.loading": "Loading statistics…",
+	"reports.stats.no_data": "No Data Available.",
 	"reports.stats.no_dates": "No dated records",
 	"reports.stats.no_events": "No events found.",
 	"reports.stats.no_log": "No log statistics selected.",

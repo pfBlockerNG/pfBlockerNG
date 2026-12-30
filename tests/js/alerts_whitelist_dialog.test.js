@@ -43,7 +43,7 @@ const DNSBL_ADD_ICON = 'DNSBLWT|dnsbl_add|bad.example';
 const WHITELIST_BUTTONS = ['1. Wildcard Whitelist', '2. Whitelist', 'Cancel'];
 const BLOCK_BUTTONS = ['1. Wildcard Block', '2. Block', 'Cancel'];
 
-function loadPage() {
+function loadPage(texts = pageTexts(SOURCE)) {
 	const vals = {};
 	const dialogs = [];
 	const submits = [];
@@ -74,7 +74,7 @@ function loadPage() {
 		$, domain: {}, table: {},
 		confirm: () => true,
 		prompt: () => '',
-		texts: pageTexts(SOURCE),
+		texts,
 		source_choices: { Permit: [], Deny: { ListA: '', ListB: '' } },
 		select_whitelist: (mode, list) => selectWhitelist.push({ mode, list: Array.from(list) }),
 	});
@@ -90,12 +90,12 @@ function loadPage() {
 			return newest();
 		},
 		press(label) {
-			const button = newest().opts.buttons[label];
-			assert.ok(button, 'no button ' + label + ' in ' + Object.keys(newest().opts.buttons));
-			button.call({});
+			const button = newest().opts.buttons.find((candidate) => candidate.text === label);
+			assert.ok(button, 'no button ' + label + ' in ' + newest().opts.buttons.map((candidate) => candidate.text));
+			button.click.call({});
 			return newest();
 		},
-		labels: (dialog) => Object.keys(dialog.opts.buttons),
+		labels: (dialog) => Array.from(dialog.opts.buttons, (button) => button.text),
 		vals,
 	};
 }
@@ -171,3 +171,13 @@ for (const [name, icon, title] of [
 		assert.equal(tld.opts.title, 'Domain Whitelisting:');
 	});
 }
+
+test('a dialog keeps every button when a language has the same word for two of them', () => {
+	const texts = pageTexts(SOURCE);
+	texts.no = texts.cancel;
+	texts.whitelist.only = texts.whitelist.wildcard;
+	const page = loadPage(texts);
+
+	assert.deepEqual(page.labels(page.click(ADD_ICON)), ['1. Wildcard Whitelist', '1. Wildcard Whitelist', 'Cancel']);
+	assert.deepEqual(page.labels(page.press('1. Wildcard Whitelist')), ['Yes', 'Cancel', 'Cancel']);
+});

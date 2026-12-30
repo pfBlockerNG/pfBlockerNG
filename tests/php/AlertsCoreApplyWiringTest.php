@@ -87,7 +87,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString("array(\$ip_unlocks, pfb_text_html('reports.unlocked.ips'), pfb_text_html('reports.unlocked.table'))", self::$source, 'the panel lists Core\'s unlocks with their expiry');
 		$this->assertStringContainsString("\$ip_unlock_queued ? ' ' . pfb_text('reports.unlocked.queued') : ''", self::$source);
 		$this->assertStringNotContainsString('next IP table reload locks the IP again', self::$source);
-		$this->assertStringContainsString("pfb_text('reports.unlock.duration.help')", self::$source);
+		$this->assertStringContainsString("pfb_text_html('reports.unlock.duration.help')", self::$source);
 		$this->assertStringStartsWith('How long a Domain or IP Unlock lasts', pfb_text('reports.unlock.duration.help'));
 	}
 

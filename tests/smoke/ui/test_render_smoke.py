@@ -229,16 +229,20 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("alerts", "/pfblockerng/pfblockerng_alerts.php", ("Alert Settings",)),
     # The Reports sub-tabs are the same page under ?view=; the stats views (IP Block
     # Stats + DNSBL Block Stats, issue #387) traverse the view switch + the per-stat-type
-    # two-column render path. The sub-tab nav label is rendered on every view
-    # (data-independent), so it is the marker. The pie panels themselves are alert-data
+    # two-column render path. The heading of the view is the marker: it does
+    # not depend on data, and no other view has it. The pie panels themselves are alert-data
     # gated, and the responsive-layout + print-stylesheet *visual* correctness added for
     # #387 is an ADR-14 out-of-CI item (ui_browser tier + maintainer), not asserted here;
     # these entries guard the stats view-handler paths against a PHP render regression.
-    Page("alerts_ip_block_stat", "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat", ("IP Block Stats",)),
-    Page("alerts_dnsbl_stat", "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat", ("DNSBL Block Stats",)),
-    Page("alerts_dnsbl_reply_stat", "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_reply_stat", ("DNS Reply Stats",)),
-    Page("alerts_unified", "/pfblockerng/pfblockerng_alerts.php?view=unified", ("Unified",)),
-    Page("alerts_reply", "/pfblockerng/pfblockerng_alerts.php?view=reply", ("DNS Reply",)),
+    Page("alerts_ip_block_stat", "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat", ("IP Block Statistics",)),
+    Page("alerts_dnsbl_stat", "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat", ("DNSBL Block Statistics",)),
+    Page(
+        "alerts_dnsbl_reply_stat",
+        "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_reply_stat",
+        ("DNS Reply Statistics",),
+    ),
+    Page("alerts_unified", "/pfblockerng/pfblockerng_alerts.php?view=unified", ("Unified<small>",)),
+    Page("alerts_reply", "/pfblockerng/pfblockerng_alerts.php?view=reply", ("DNS Reply<small>",)),
     Page("log", "/pfblockerng/pfblockerng_log.php", ("Log/File Browser selections",)),
     # issue #1485: the sanitized export of the settings; issue #4301: the traffic simulator
     Page(

@@ -94,12 +94,12 @@ function loadPage(domains = false) {
 		press(label) {
 			const dialog = newest();
 			assert.ok(dialog, 'no dialog is open to press ' + label);
-			const button = dialog.opts.buttons[label];
-			assert.ok(button, 'no button ' + label + ' in ' + Object.keys(dialog.opts.buttons));
-			button.call({});
+			const button = dialog.opts.buttons.find((candidate) => candidate.text === label);
+			assert.ok(button, 'no button ' + label + ' in ' + dialog.opts.buttons.map((candidate) => candidate.text));
+			button.click.call({});
 			return newest();
 		},
-		labels: (dialog) => Object.keys(dialog.opts.buttons),
+		labels: (dialog) => Array.from(dialog.opts.buttons, (button) => button.text),
 	};
 }
 
