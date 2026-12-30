@@ -11,10 +11,11 @@ use PHPUnit\Framework\TestCase;
  * typed. A password left blank keeps the one stored for the same protocol, host, port and user name, wherever that target is in the
  * list, and any other target with a blank password gets none. A refused save shows the rest of the form as it was posted, and says
  * which target needs its password typed again.
- * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target (#6345).
+ * Also here: an added target is stored enabled when its box was ticked (#6344), and the page saves without a target
+ * unless the mode is manual (#6345).
  *
  * The page is run whole for what it prints. A save that is accepted ends in exit, so its handler is run alone (PageStatementLoader.php).
- * The live legs are tests/smoke/ui/test_sync_stored_password.py and test_browser_sync_rows.py.
+ * The live legs are tests/smoke/ui/test_sync_stored_password.py, test_browser_sync_rows.py and test_sync.py.
  */
 #[CoversFunction('pfb_sync_kept_password')]
 final class SyncPageTargetPasswordTest extends TestCase
@@ -266,6 +267,15 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->save(['save' => 'Save', 'varsynconchanges' => $mode, 'varsynctimeout' => '300', 'syncscope' => 'all'] + $fields);
 
 		$this->assertSame([$mode, '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
+	}
+
+	/** A pasted zero-width space is not a cleared field: stored as a blank host, it would also drop the target's password. */
+	#[DataProvider('modesWithoutTargets')]
+	public function testAHostOfInvisibleCharactersOnlyIsRefused(string $mode): void
+	{
+		$html = $this->page(['varsynconchanges' => $mode] + self::form([['varsyncipaddress' => "\u{200B}"] + self::BLANK_A]));
+
+		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
 	}
 
 	public function testTheManualModeNeedsAHostForItsTarget(): void
