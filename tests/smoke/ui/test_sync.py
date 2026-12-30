@@ -20,9 +20,9 @@ below depend on these; they are not guessed):
   ``varsyncpassword`` / ``varsyncdestinenable``).
 * ROWHELPER NAMING (the ``.addClass('repeatable')`` rowhelper): every per-row
   control is named ``<field>-<index>`` (e.g. ``varsyncipaddress-0``). The handler
-  finds rows by scanning every POST key containing ``-`` and splitting on it, so a
-  row is POSTed by sending its ``<field>-<index>`` inputs; an index that appears in
-  ANY ``<field>-<index>`` key is recorded as "present".
+  takes a POST key only when it is one known field name, ``-`` and a decimal row
+  number, so a row is POSTed by sending its ``<field>-<index>`` inputs; an index that
+  appears in ANY such key is recorded as "present".
 * UNDEFINED-ROW PRUNE: after the field loop, every ``row`` index in config that
   was NOT present in the POST is ``config_del_path``'d -- so omitting a row's
   fields from the POST deletes that row.
@@ -410,9 +410,8 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
     assert the row is gone -- both the add and the remove direction.
 
     Field naming assumption (read from the PHP rowhelper): per-row controls are
-    ``varsync<field>-<index>``; the handler splits on the LAST?... it uses
-    ``explode('-', $key)`` taking element [0]=field, [1]=index, so the index must
-    be an integer with no extra ``-`` in the field name (true for these names).
+    ``varsync<field>-<index>``; the handler takes a key only when it is one known
+    field name, ``-`` and a decimal row number.
     The hostname must pass ``is_hostname`` and the port ``is_port``, so a plain
     label host and a 1..65535 port are used. ``varsynconchanges='manual'`` so the
     target row is the configured-target mode (not strictly required for the row
@@ -522,7 +521,9 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
                 "varsyncdestinenable-0": "on",
             },
         )
-        assert "The password contains a control character" in body, "the refused save did not report an input error"
+        assert "Target #1: the password contains a character that cannot be stored" in body, (
+            "the refused save did not report an input error"
+        )
         assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == "P@ss&word<>'"
     finally:
         _seed_sync(vm)
@@ -709,7 +710,7 @@ def test_sync_save_needs_the_ha_sync_privilege(
     webgui_protocol: str,
     webui: WebUI,
 ) -> None:
-    """Only a user who also holds core's HA Sync privilege can repoint a target or read its password.
+    """Only a user who also holds core's HA Sync privilege can repoint a target; nobody reads its password.
 
     Given an administrator's stored target:
 
@@ -754,9 +755,9 @@ def test_sync_save_needs_the_ha_sync_privilege(
                 "varsyncdestinenable": "on",
             },
         )
-        # Before: the administrator's render carries the stored value, so its absence below is not vacuous.
         admin_page = webui.get(SYNC_PAGE).text
-        assert secret in admin_page, "setup: the admin render of the seeded target lacks its password"
+        assert 'name="varsyncpassword-0"' in admin_page, "setup: the admin render lacks the target's password field"
+        assert secret not in admin_page, "the admin render must not carry the stored target password"
         assert SYNC_SAVE_NOTICE not in admin_page, "the admin render must not carry the save-privilege notice"
 
         # Recorded before the call: a half-made user (config written, OS account not) is still removed.

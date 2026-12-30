@@ -47,6 +47,9 @@ $input_errors = array();
 // sync targets. isAllowedPage() honours admin and page-all (see pfblockerng_software.php).
 $pfb_sync_may_save = isAllowedPage('system_hasync.php');
 
+// The stored row that each posted row was shown from: Delete renumbers the rows of the form.
+$pfb_sync_row_origin = array();
+
 // Validate input fields and save
 if ($_POST) {
 	if (!$pfb_sync_may_save) {
@@ -70,17 +73,25 @@ if ($_POST) {
 			}
 		}
 
+		// A refused save shows the form as it was posted.
+		$pconfig['varsynconchanges']	= $_POST['varsynconchanges'];
+		$pconfig['varsynctimeout']	= $_POST['varsynctimeout'];
+
 		// The scope is a closed vocabulary: anything else is an input error, never normalized.
 		if (!is_string($_POST['syncscope'] ?? NULL) || !array_key_exists($_POST['syncscope'], $options_syncscope)) {
 			$input_errors[] = gettext('The Sync scope is invalid.');
+		} else {
+			$pconfig['syncscope'] = $_POST['syncscope'];
 		}
 
+		$stored_rows = ($pfb['sconfig']['row'] ?? '') ?: array();
+		$typed_passwords = array();
 		$rowhelper_exist = array();
 		foreach ($_POST as $key => $value) {
 
-			// Parse 'rowhelper' fields and save new values
-			if (strpos($key, '-') !== FALSE) {
-				$k_field = explode('-', $key);
+			// Parse 'rowhelper' fields and save new values. The row number becomes part of a config path.
+			if (preg_match('/^(varsync(?:destinenable|protocol|ipaddress|port|username|password|storedrow))-(0|[1-9][0-9]*)$/D', (string) $key, $k_match) === 1) {
+				$k_field = array($k_match[1], $k_match[2]);
 				if (in_array($k_field[0], array('varsyncipaddress', 'varsyncusername'), TRUE)) {
 					$value = pfb_sanitize_text((string) $value);
 				}
@@ -101,16 +112,20 @@ if ($_POST) {
 					case 'varsyncpassword':
 						$value = pfb_sync_filter_password((string) $value);
 						if (preg_match('/^\P{C}*$/Du', $value) !== 1) {
-							$input_errors[] = gettext('The password contains a control character, such as a tab, or another character that cannot be shown.');
+							$input_errors[] = sprintf(gettext('Target #%d: the password contains a character that cannot be stored, such as a tab.'), $k_field[1] + 1);
+						} elseif ($value !== '') {
+							$typed_passwords[$k_field[1]] = $value;
 						}
-						break;
+						continue 2;
+					case 'varsyncstoredrow':
+						$pfb_sync_row_origin[$k_field[1]] = (string) $value;
+						continue 2;
 					case 'varsyncipaddress':
 						// Validate IP Address/Hostname
 						if (($_POST['varsynconchanges'] == 'auto') && (mb_strlen(strval($value)) < 1)) {
-							continue 2;
+							break;	// stored blank: the row may hold another target's host, as Delete renumbers the form
 						}
-						$value = pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync');
-						if (empty($value)) {
+						if (empty(pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync'))) {
 							$input_errors[] = gettext('The Target IP Address is invalid.');
 						}
 						break;
@@ -141,6 +156,9 @@ if ($_POST) {
 		foreach (array_keys($rowhelper_exist) as $r_idx) {
 			$enabled = ((($_POST["varsyncdestinenable-{$r_idx}"] ?? '') == 'on') ? 'on' : '');
 			$pfb['sconfig']['row'][$r_idx]['varsyncdestinenable'] = $enabled;
+			// Also after the loop: a blank password is kept by the row's posted protocol, host, port and user name.
+			$pfb['sconfig']['row'][$r_idx]['varsyncpassword'] = $typed_passwords[$r_idx]
+				?? pfb_sync_kept_password($pfb['sconfig']['row'][$r_idx], $stored_rows, $pfb_sync_row_origin[$r_idx] ?? (string) $r_idx);
 		}
 
 		// Remove all undefined rowhelpers
@@ -160,7 +178,6 @@ if ($_POST) {
 			PfbConfig::writeSection('installedpackages/pfblockerngsync/config/0', $pfb['sconfig']);
 			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save XMLRPC sync settings'))) {
 				$input_errors[] = gettext('Sync: the configuration could not be written, so these settings were not saved. Save again in a moment.');
-				$pconfig = array_intersect_key($pfb['sconfig'], $pconfig);	// the form as it was posted
 			}
 		}
 		if (!$input_errors) {
@@ -168,6 +185,9 @@ if ($_POST) {
 			pfb_sync_receive_accepted_clear($pfb['outpostdir']);
 			header('Location: /pfblockerng/pfblockerng_sync.php');
 			exit;
+		} elseif ($typed_passwords) {
+			$targets = implode(', ', array_map(static fn($r_idx): string => 'Target #' . ($r_idx + 1), array_keys($typed_passwords)));
+			$input_errors[] = sprintf(gettext('Type the password again for %s. This page never shows a password.'), $targets);
 		}
 	}
 }
@@ -286,7 +306,9 @@ $section->addInput(new Form_StaticText(
 	. 'For each target, match the protocol, IP/hostname and port of the remote firewall\'s '
 	. 'webConfigurator &mdash; the protocol (http or https) must match the remote, or the sync will fail.<br />'
 	. 'Using a dedicated user in the <code>admins</code> group on the target (rather than the primary admin '
-	. 'account) is recommended, so the primary account is not exposed for syncing.'
+	. 'account) is recommended, so the primary account is not exposed for syncing.<br />'
+	. 'Stored passwords are not shown. Leave a password blank to keep the one stored for the same protocol, '
+	. 'IP/hostname, port and username.'
 	. '</small>'
 ));
 $rowdata = $pfb['sconfig']['row'] ?? null;
@@ -334,7 +356,7 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncipaddress-' . $r_id,
 		NULL,
 		'text',
-		htmlspecialchars($row['varsyncipaddress']),
+		$row['varsyncipaddress'],
 		[ 'placeholder' => 'Target IP/Hostname' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Target IP/Hostname' : NULL)
 	  ->setWidth(2);
@@ -361,10 +383,18 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncpassword-' . $r_id,
 		NULL,
 		'password',
-		$pfb_sync_may_save ? $row['varsyncpassword'] : '',
-		[ 'placeholder' => 'Target password' ]
+		'',
+		[ 'placeholder' => 'Blank keeps any stored password', 'autocomplete' => 'new-password' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Target Password' : NULL)
 	  ->setWidth(2);
+
+	// Form_Input::setWidth() refuses 0, and without a width a hidden field takes a column of the row. In a <div> of its own, as Delete
+	// looks for a field's help text in the <div> around it.
+	$group->add(new class('varsyncstoredrow-' . $r_id, NULL, 'hidden', $pfb_sync_row_origin[$r_id] ?? (string) $r_id) extends Form_Input {
+		public function getWidth() {
+			return 0;
+		}
+	})->column->addClass('hidden');
 
 	$group->add(new Form_Button(
 		'deleterow' . $rowcounter,

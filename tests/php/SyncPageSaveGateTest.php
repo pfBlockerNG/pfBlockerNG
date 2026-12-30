@@ -10,10 +10,10 @@ use PHPUnit\Framework\TestCase;
  * Saving the page therefore needs core's System: High Availability Sync privilege, as pfSense
  * requires for its own XMLRPC sync targets.
  * A user holding only the pfBlockerNG page privilege may open the page, but may not save
- * it and is not shown the stored target passwords.
+ * it.
  *
  * The page cannot be require()d off-appliance, so its own Save region (from the select
- * options through the end of the POST handler) and its password-field statement are
+ * options through the end of the POST handler) is
  * extracted from the shipped source and evaluated (PageStatementLoader.php). The privilege
  * check is the real isAllowedPage() call, steered by its double. The redirect's exit is
  * the only line rewritten, so a successful save ends the evaluation instead of the run.
@@ -115,28 +115,6 @@ final class SyncPageSaveGateTest extends TestCase
 	}
 
 	/**
-	 * Render target 0's password field with the variables the page's top half left behind.
-	 *
-	 * @param array<string, mixed> $scope
-	 */
-	private function renderedPassword(array $scope): mixed
-	{
-		$statement = pfb_test_page_statement(self::PAGE, "/\\\$group->add\\(new Form_Input\\(\\s*'varsyncpassword-'/");
-		$group = new class {
-			public ?Form_Input $added = NULL;
-
-			public function add(Form_Input $input): Form_Input
-			{
-				$this->added = $input;
-				return $input;
-			}
-		};
-		pfb_test_page_eval($statement, $scope + ['group' => $group, 'row' => self::STORED_ROW, 'r_id' => 0, 'numrows' => 0, 'rowcounter' => 0]);
-		$this->assertNotNull($group->added, 'the password statement adds its input to the row group');
-		return $group->added->value;
-	}
-
-	/**
 	 * Run the page's notice region (from the pending-changes box through the start of the form) for
 	 * the viewer the privilege double describes, and return the info boxes it printed.
 	 *
@@ -201,30 +179,6 @@ final class SyncPageSaveGateTest extends TestCase
 		$this->assertSame('other.example', config_get_path(self::SECTION . '/row/0/varsyncipaddress'));
 		$this->assertSame('all', config_get_path(self::SECTION . '/syncscope'));
 		$this->assertNull(pfb_sync_receive_state_read($this->dbdir)['accepted_digest'], 'an allowed Save is the role flip that stops accepting the peer\'s policy');
-	}
-
-	/**
-	 * Given  a stored target password
-	 * When   the page is rendered for a user refused core's HA Sync page
-	 * Then   the password field is empty, so the page never carries the stored secret
-	 */
-	public function testAUserRefusedHaSyncIsNotShownTheStoredPassword(): void
-	{
-		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => FALSE];
-
-		$this->assertSame('', $this->renderedPassword($this->runSaveRegion([])));
-	}
-
-	/**
-	 * Given  a stored target password
-	 * When   the page is rendered for a user allowed core's HA Sync page
-	 * Then   the password field still carries the stored value
-	 */
-	public function testAUserAllowedHaSyncStillGetsTheStoredPasswordField(): void
-	{
-		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
-
-		$this->assertSame('stored-secret', $this->renderedPassword($this->runSaveRegion([])));
 	}
 
 	/**
@@ -315,7 +269,7 @@ final class SyncPageSaveGateTest extends TestCase
 
 		$scope = $this->runSaveRegion(['varsyncpassword-0' => $typed] + self::REPOINT_POST);
 
-		$this->assertSame($stored === NULL ? ['The password contains a control character, such as a tab, or another character that cannot be shown.'] : [], $scope['input_errors']);
+		$this->assertSame($stored === NULL ? ['Target #1: the password contains a character that cannot be stored, such as a tab.'] : [], $scope['input_errors']);
 		$this->assertSame($stored ?? 'stored-secret', config_get_path(self::SECTION . '/row/0/varsyncpassword'));
 	}
 }

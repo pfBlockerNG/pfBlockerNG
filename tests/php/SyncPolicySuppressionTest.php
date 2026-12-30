@@ -312,7 +312,7 @@ final class SyncPolicySuppressionTest extends TestCase
 		[$saved, $errors] = $this->submitSyncPage(self::validPost('bogus'));
 
 		$this->assertFalse($saved);
-		$this->assertSame(['The Sync scope is invalid.'], $errors);
+		$this->assertSame(['The Sync scope is invalid.', 'Type the password again for Target #1. This page never shows a password.'], $errors);
 		$this->assertSame($digest, $this->state()['accepted_digest']);
 	}
 }
