@@ -175,3 +175,12 @@ func TestALocalNameIsNotAZone(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6542, #4303): a DHCP client that names itself " fw" does not give the router's name one more address.
+func TestANameWithASpaceIsNotTheNameWithoutIt(t *testing.T) {
+	tb := New([]Record{{Name: "fw.lan", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.1")}},
+		{Name: " fw.lan", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.66")}}})
+	if _, got := ask(t, tb, "fw.lan.", dnsmessage.TypeA); !slices.Equal(got, []string{"192.168.1.1"}) {
+		t.Errorf("fw.lan.: %v, want the router's address alone", got)
+	}
+}

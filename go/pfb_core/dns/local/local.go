@@ -30,7 +30,7 @@ type Table struct {
 func New(records []Record) *Table {
 	t := &Table{names: map[string][]netip.Addr{}, ptrs: map[string]string{}}
 	for _, r := range records {
-		name := normal(strings.TrimSpace(r.Name))
+		name := normal(r.Name)
 		if name == "" || strings.Contains(name, " ") {
 			continue
 		}
@@ -100,7 +100,7 @@ func reverse(a netip.Addr) string {
 }
 
 // Answer is the reply to wire when it asks a local name or the PTR of a local address: its A, AAAA or PTR records, or NOERROR with
-// an SOA record alone for another type of a local name. nil when wire is not a query about one.
+// an SOA record alone for another type of a local name (without one for the type SOA). nil when wire is not a query about one.
 func (t *Table) Answer(wire []byte) []byte {
 	if t == nil || len(t.names) == 0 {
 		return nil
