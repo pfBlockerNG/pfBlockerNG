@@ -199,13 +199,7 @@ type outpost struct {
 
 func start(t *testing.T, coreArgs ...string) *outpost {
 	t.Helper()
-	return startDelayed(t, 50*time.Millisecond, coreArgs...)
-}
-
-// startDelayed runs the Outpost with Core restarted delay after it exits (set before the Outpost reads it).
-func startDelayed(t *testing.T, delay time.Duration, coreArgs ...string) *outpost {
-	t.Helper()
-	return startWith(t, delay, nil, coreArgs...)
+	return startWith(t, 50*time.Millisecond, nil, coreArgs...)
 }
 
 // exitedBefore are the flags of an Outpost whose Core exited a moment ago already, so its next exit waits out the delay.
@@ -218,7 +212,7 @@ func exitedBefore(t *testing.T) []string {
 	return []string{"--crash-file", path}
 }
 
-// startWith is startDelayed with flags of the Outpost's own.
+// startWith runs the Outpost with flags of its own, and with delay as the wait before a further restart of Core (set before the Outpost reads it).
 func startWith(t *testing.T, delay time.Duration, flags []string, coreArgs ...string) *outpost {
 	t.Helper()
 	o := newOutpost(t)

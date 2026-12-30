@@ -277,7 +277,7 @@ func TestPHPsSettingsAndPlatformNoticesReachCoreOnceTheFactsAreRead(t *testing.T
 	defer cancel()
 	go src.run(ctx)
 	<-src.ready
-	h := (&supervisor{platform: src, logf: t.Logf}).proxy()
+	h := (&supervisor{platform: src, logf: t.Logf, listeners: newTestListeners(t, &fakePlatform{off: "pfbDns"})}).proxy()
 	for _, c := range []struct {
 		method    string
 		refreshes bool
@@ -286,7 +286,11 @@ func TestPHPsSettingsAndPlatformNoticesReachCoreOnceTheFactsAreRead(t *testing.T
 		forwarded := make(chan struct{})
 		go func() {
 			defer close(forwarded)
-			defer func() { _ = recover() }() // Core is down: the proxy aborts the request once it forwards it
+			defer func() { // Core is down: the proxy aborts the request once it forwards it
+				if p := recover(); p != nil && p != http.ErrAbortHandler {
+					t.Errorf("%s panicked: %v", c.method, p)
+				}
+			}()
 			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/"+c.method, strings.NewReader("{}")))
 		}()
 		if c.refreshes {

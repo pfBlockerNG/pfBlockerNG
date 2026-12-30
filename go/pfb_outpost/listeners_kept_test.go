@@ -108,7 +108,7 @@ func TestTheSocketsKeptForTheNextCoreGoOncePfbDNSNoLongerServes(t *testing.T) {
 		{"pfB-DNS off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.off = "pfbDns" }); l.reconcile() }, true},
 		{"pfBlockerNG off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.off = "enabled" }); l.reconcile() }, true},
 		{"the Resolver off", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.back = true }); l.reconcile() }, true},
-		{"the next Core does not serve", func(l *listeners, _ *fakePlatform) { askHeld(t, l, link.ListenersDown) }, true},
+		{"the next Core does not serve", func(l *listeners, _ *fakePlatform) { _, files := l.ask(link.ListenersDown); closeAll(files) }, true},
 		{"the Outpost stops", func(l *listeners, _ *fakePlatform) { l.stop() }, true},
 		{"settings unreadable", func(l *listeners, p *fakePlatform) { p.set(func(p *fakePlatform) { p.fail = true }); l.reconcile() }, false},
 		{"the next Core exits too", func(l *listeners, _ *fakePlatform) { l.coreGone() }, false},
@@ -165,6 +165,39 @@ func TestAnUnboundRegeneratedWhileCoreIsGoneIsTakenAsideAgain(t *testing.T) {
 	l.recheck()
 	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "move:bound"}) {
 		t.Errorf("Unbound calls %v, want one more move with plain DNS still bound", got)
+	}
+}
+
+// Scenario (#4986): Core exits after the Outpost saw such an unbound.conf and before it moved Unbound: the move is still made, as the file
+// is judged once.
+func TestAMoveThatWaitsWhenCoreExitsIsMade(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
+	l := newTestListeners(t, p)
+	askHeld(t, l, link.ListenersUp)
+	l.mu.Lock()
+	l.up = true // as recheck leaves it for the reconcile
+	l.mu.Unlock()
+	l.coreGone()
+	l.reconcile()
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "move:bound"}) {
+		t.Errorf("Unbound calls %v, want the move that waited, with plain DNS still bound", got)
+	}
+}
+
+// Scenario (#4986): pfB-DNS is off and PHP, which reached no Core, regenerated Unbound while the sockets were still kept. The Outpost
+// closes them as it sees the new unbound.conf, and starts Unbound again.
+func TestAnUnboundThatPHPGaveBackWhileCoreIsGoneGetsThePort(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
+	l := servedThenGone(t, p)
+	conf := filepath.Join(t.TempDir(), "unbound.conf")
+	if err := replaceFile(conf, []byte("server:\n")); err != nil {
+		t.Fatal(err)
+	}
+	p.set(func(p *fakePlatform) { p.off = "pfbDns" })
+	l.follow(conf)
+	l.recheck()
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free"}) || !portFree(t, p.port) {
+		t.Errorf("Unbound calls %v, want a start with the port free", got)
 	}
 }
 

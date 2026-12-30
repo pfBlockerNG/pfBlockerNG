@@ -29,10 +29,10 @@ import (
 // reconcile runs at a time; every request that comes meanwhile waits for one shared run after it, so a burst costs at most two.
 //
 // DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown), and only an Up decides
-// them. A Core that exits while it serves leaves them open for the next one (kept, #4986): queries wait on them, and only a
+// them. A Core that exits while it serves leaves them open for the next one (kept, #4986): queries wait on them, as many as their buffers hold, and only a
 // ListenersDown, or settings that ask for no DNS listener, closes them. The gateway restarts for a change it serves, and its Up comes
 // after. At that Up, once it bound plain DNS, the Outpost stops Unbound (Standalone) or has it run on loopback (Unbound mode, at
-// runtime: config.xml keeps it on its port). A Resolver that cannot be moved keeps its port: the DNS listeners are refused with the reason. Once Core no longer serves, the Outpost asks for Unbound's
+// runtime: config.xml keeps it on its port). A Resolver that cannot be moved keeps its port: the DNS listeners are refused with the reason. Once pfB-DNS no longer serves, the Outpost asks for Unbound's
 // return, which needs no settings: the settings job gives it port 53 back once pfB-DNS is off, and until then keeps it aside (#4672), so
 // that no client gets an unfiltered answer; the Outpost then still has Unbound, and asks again at every reconcile. What moves Unbound is
 // the package's Resolver hook (pfb_core_include.inc), at every regeneration from boot on; pfSense runs it once per PHP process, so the
@@ -246,7 +246,7 @@ func (l *listeners) coreGone() {
 	l.mu.Lock()
 	l.kept = l.kept || l.serving
 	release := !l.kept && l.tookOver
-	l.serving, l.up = false, false
+	l.serving = false
 	l.mu.Unlock()
 	if release {
 		l.reconcile()
@@ -289,7 +289,7 @@ func (l *listeners) loop() {
 	}
 }
 
-// run is one reconcile. With Core's gateway stopped, the DNS listeners go and Unbound's return is asked first: that needs no settings.
+// run is one reconcile. With Core's gateway stopped and no socket kept, the DNS listeners go and Unbound's return is asked first: that needs no settings.
 // An Up decides the DNS listeners; any other run keeps them as they are and follows the SPOA address. Sockets kept for the next Core go
 // once the settings ask for none.
 func (l *listeners) run() {

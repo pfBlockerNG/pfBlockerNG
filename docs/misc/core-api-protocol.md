@@ -118,17 +118,19 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
   restarts for a change it serves, and asks again; `listeners` follows the SPOA address and keeps pfB-DNS's as they are. A bind
   that fails is refused with the system's reason, which Core logs and pfB-DNS's status lists. Requests that arrive while a
   reconcile runs share one more run. Settings that cannot be read keep what is held (`err`).
-- **Unbound:** at `listeners-up`, before it binds 53, the Outpost stops Unbound (Standalone) or moves the Resolver to loopback
-  at runtime (Unbound mode, issue #4303: config.xml keeps it on its port), through the settings job's `unbound` op. A move the op
+- **Unbound:** at `listeners-up`, the Outpost binds what plain DNS it can, stops Unbound (Standalone) or moves the Resolver to loopback
+  at runtime (Unbound mode, issue #4303: config.xml keeps it on its port), through the settings job's `unbound` op, and binds the
+  rest. A move the op
   refuses keeps Unbound on its port, and every DNS listener is refused with the op's reason. Once pfB-DNS no longer serves (at
   `listeners-down`, and when the Outpost stops) it asks for Unbound's return (`start`), which needs no listener settings.
   While pfB-DNS is on the op keeps Unbound off port 53 and answers `held` (issue #4672): nothing answers there until pfB-DNS serves
   again. A start that fails, or that answers `held`, is asked again at the next request, so turning pfB-DNS off gives Unbound port 53 back.
   `unbound.taken` beside the API socket, or the hook's clause in `unbound.conf`, tells an Outpost that starts that Unbound is aside. A
-  `listeners-up` whose answer Core never received stands: a Core that gave up waiting sends `listeners-down`.
+  `listeners-up` whose answer Core never received stands: a Core whose gateway then does not start sends `listeners-down`.
 - **A Core that exits while pfB-DNS serves** (issue #4986) leaves pfB-DNS's sockets open in the Outpost and Unbound aside: queries wait
-  on them, and the next Core's `listeners-up` gets the same ones. They close at its `listeners-down`, when the Outpost stops, or once a
-  reconcile reads that pfB-DNS is off.
+  on them, as many as their buffers hold, and the next Core's `listeners-up` gets the same ones, but for a listener that the settings or
+  the interfaces no longer give. They all close at its `listeners-down`, when the Outpost stops, or once a reconcile reads settings with
+  which pfB-DNS does not serve (off, or Unbound mode with the Resolver disabled).
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
   Outpost hands it other sockets than its start was handed. When the Outpost is refused the address Core's SPOA listener
   serves, because Core itself still holds it, Core keeps that listener and logs nothing (issue #4804); the
