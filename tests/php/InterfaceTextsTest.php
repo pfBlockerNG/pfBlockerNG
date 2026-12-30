@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #2767 -- the texts of the interface in pkg/pfblockerng/i18n/<locale>.json: how a key becomes text, and that the files and the
  * keys the code uses fit each other.
@@ -159,7 +161,8 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertSame([], array_map('strval', $xml->xpath('//title | //displayname | //step//description')));
 		$this->assertSame(['Skip', 'Next', 'Back', 'Finish'], array_values(array_unique(array_map('strval', $xml->xpath('//field[type="submit"]/name')))));
 
-		$steps = pfb_wizard_texts(json_decode((string) json_encode(iterator_to_array($xml->step, FALSE)), TRUE));
+		$include = pfb_test_page_statement('src/usr/local/www/wizards/pfblockerng_wizard.inc', "/^\\\$pkg\\['step'\\] = /m");
+		$steps = pfb_test_page_eval($include, ['pkg' => json_decode((string) json_encode($xml), TRUE)])['pkg']['step'];
 		$this->assertSame(['pfBlockerNG Setup', 'pfBlockerNG Components', 'IP settings', 'DNSBL settings', 'pfBlockerNG Finalize'], array_column($steps, 'title'));
 		$labels = [];
 		foreach ($steps as $step) {
