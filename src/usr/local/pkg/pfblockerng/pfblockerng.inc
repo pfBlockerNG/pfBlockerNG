@@ -16534,20 +16534,21 @@ function pfb_dnsbl_blacklist_frequency(array $blconfig): string {
 /**
  * issue #3539: the DNSBL policy fields of a settings POST in their STORED form -- the one mapping the save
  * persists with and its VIP-demand check judges. global_log/global_log_mode are already select-validated.
- * No selection in any of the four TLD lists stores $default_tlds (issue #6463); otherwise the gTLD selection is prefixed with ARPA and the local TLD.
+ * No selection in any of the four TLD lists stores $default_tlds (issue #6463); otherwise the gTLD selection follows ARPA and the local TLD.
+ * ARPA is no selection: the page shows it selected after every such save.
  */
 function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $default_tlds): array {
 	$on_off = static fn(string $key): string => pfb_filter($post[$key] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
 	$csv    = static fn(string $key): string => implode(',', (array) ($post[$key] ?? array()));
-	$lists  = array('tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld');
-	$chosen = implode('', array_map($csv, $lists)) !== '';
+	$gtld   = array_diff((array) ($post['tld_allow_gtld'] ?? array()), array('arpa'));
+	$chosen = implode('', array(...$gtld, ...array_map($csv, array('tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld')))) !== '';
 	return array(
 		'global_log'		=> $post['global_log'] ?? '',
 		'global_log_mode'	=> $post['global_log_mode'] ?? '',
 		'pfb_idn'		=> pfb_cfg_idn_mode_write(pfb_filter($post['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl')),
 		'tld_allow'		=> $on_off('tld_allow'),
 		'tld_wildcard'		=> $on_off('tld_wildcard'),
-		'tld_allow_gtld'	=> $chosen ? rtrim("arpa,{$local_tld}," . $csv('tld_allow_gtld'), ',') : implode(',', $default_tlds),
+		'tld_allow_gtld'	=> $chosen ? implode(',', array_unique(array_filter(array('arpa', $local_tld, ...$gtld)))) : implode(',', $default_tlds),
 		'tld_allow_cctld'	=> $csv('tld_allow_cctld'),
 		'tld_allow_itld'	=> $csv('tld_allow_itld'),
 		'tld_allow_bgtld'	=> $csv('tld_allow_bgtld'),

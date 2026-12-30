@@ -27,15 +27,32 @@ final class DnsblTldAllowDefaultsTest extends TestCase
 			self::stored([]));
 	}
 
-	#[TestWith(['tld_allow_cctld'])]
-	#[TestWith(['tld_allow_itld'])]
-	#[TestWith(['tld_allow_bgtld'])]
-	public function testASelectionInAnotherListAloneAddsNoDefaultSuffix(string $list): void
+	/** The page shows ARPA selected after every save with a selection, so ARPA alone is no selection: the user never chose it. */
+	public function testArpaAloneIsNoSelection(): void
+	{
+		$this->assertSame('arpa,lan,com,net,org,edu,ca,co,io', self::stored(['tld_allow_gtld' => ['arpa']])['tld_allow_gtld']);
+	}
+
+	#[TestWith(['tld_allow_cctld', ['uk', 'de']])]
+	#[TestWith(['tld_allow_itld', ['xn--11b4c3d']])]
+	#[TestWith(['tld_allow_bgtld', ['ovh']])]
+	public function testASelectionInAnotherListAloneAddsNoDefaultSuffix(string $list, array $selected): void
 	{
 		$expected = ['tld_allow_gtld' => 'arpa,lan', 'tld_allow_cctld' => '', 'tld_allow_itld' => '', 'tld_allow_bgtld' => ''];
-		$expected[$list] = 'uk,de';
+		$expected[$list] = implode(',', $selected);
 
-		$this->assertSame($expected, self::stored([$list => ['uk', 'de']]));
+		$this->assertSame($expected, self::stored([$list => $selected]));
+		$this->assertSame($expected, self::stored([$list => $selected, 'tld_allow_gtld' => ['arpa']]), 'the same page saved again, with the ARPA it shows selected');
+	}
+
+	public function testAGenericSelectionAloneIsStored(): void
+	{
+		$this->assertSame('arpa,lan,dev', self::stored(['tld_allow_gtld' => ['dev']])['tld_allow_gtld']);
+	}
+
+	public function testASavedGenericSelectionIsStoredTheSameWhenThePageIsSavedAgain(): void
+	{
+		$this->assertSame('arpa,lan,com', self::stored(['tld_allow_gtld' => ['arpa', 'com']])['tld_allow_gtld']);
 	}
 
 	public function testAGenericSelectionIsStoredAfterArpaAndTheLocalTld(): void
