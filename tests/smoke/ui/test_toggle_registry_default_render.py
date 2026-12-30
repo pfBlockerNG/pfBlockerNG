@@ -315,7 +315,6 @@ _SWEPT_DNSBL_TOGGLES = {
     "top1m_enable": "installedpackages/pfblockerngdnsblsettings/config/0/top1m_enable",
     "pfb_cname": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_cname",
     "tld_allow": "installedpackages/pfblockerngdnsblsettings/config/0/tld_allow",
-    "pfb_noaaaa": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa",
 }
 CFG_ENABLE_CB = "installedpackages/pfblockerng/config/0/enable_cb"
 
@@ -431,10 +430,10 @@ def test_absent_aliaslog_renders_enabled(
     ("path", "page", "title", "field", "stored", "expected"),
     [
         (
-            f"{_CFG_DNSBL}/pfb_noaaaa_list",
+            f"{_CFG_DNSBL}/tld_wildcard_exclusion",
             _DNSBL_SETTINGS_PAGE,
             "Clients That Bypass DNSBL",
-            "pfb_noaaaa_list",
+            "tld_wildcard_exclusion",
             "MA==",
             "0",
         ),

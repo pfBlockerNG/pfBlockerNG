@@ -365,7 +365,7 @@ and CNAME Validation are read at query time, so the file carries the values the 
 restart too, whatever the settings say meanwhile (issues #4806, #4828). A file an earlier version wrote can lack them: the
 settings' values are served for what it lacks until the next Update, as that version did. While no file has loaded (none yet, or
 a damaged one), TLD Allow and IDN Blocking block nothing.
-What the snapshot file leaves to Core's settings (Baseline's noAAAA, the old bypass list until it is a Group Policy: `snapshot_file.go`)
+What the snapshot file leaves to Core's settings (the old bypass list until it is a Group Policy: `snapshot_file.go`)
 is served as the last Update had it (issue #6100, "What waits for an Update" below). The decision cache cap (`snapshot_host.go`) takes
 effect when Core is told.
 
@@ -374,7 +374,8 @@ the client of a query, in order, from the text of the same snapshot; Baseline is
 say by strength first and by order second (issue #6096): what the user permits or blocks, then the blocks of settings, then feeds and
 TOP1M; of equal rules the first layer's decides. No AAAA and SafeSearch, with the DNS over HTTPS list, change the answer: the first layer
 that has one for the name applies it, unless what the earlier layers say together blocks the name (for SafeSearch also the same layer, and the user in any
-layer) or the user permits it in an earlier layer. `Bypass All` ends the layers
+layer) or the user permits it in an earlier layer. The names of No AAAA are those of the Custom Sources with this action in the DNSBL groups of the layer
+(issue #6168); they block and permit nothing, and `noAaaa` `off` of a policy turns off those of the later layers. `Bypass All` ends the layers
 with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A client without policies asks Baseline alone. A layer's answer is
 remembered per name and policies asked so far. A name of a CNAME chain is merged the same way. Only the layers with CNAME Validation on block it, but
@@ -2496,7 +2497,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 The switches of pfBlockerNG and of pfB-DNS start an Update when saved, which applies every other waiting change too. The message about
 waiting changes names the pages they are from: `pfb_mark_pending_changes()` writes the page beside each mark, in `<marker>.pages`.
 
-Core holds what only it reads: an Update writes No AAAA, the old bypass list, the DNSBL switch and pfB-ZTA's Mode, interfaces and exempt
+Core holds what only it reads: an Update writes the old bypass list, the DNSBL switch and pfB-ZTA's Mode, interfaces and exempt
 alias to `dns.applied.json` in its state folder, and pfB-DNS serves them from there (`go/pfb_core/update/dns_applied.go`). Without
 that file, at a first start or after an upgrade, the saved ones count, so a first start serves without an Update. pfSense holds pfB-DNS's Mode and
 DNS Interfaces, which PHP reads too (the Resolver's move, the DNS redirect's IPv6 target): `<marker>.dns`, beside the pending

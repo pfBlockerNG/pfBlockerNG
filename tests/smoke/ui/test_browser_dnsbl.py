@@ -14,9 +14,6 @@ reference (no ``src/`` change); the exact selectors/behaviours are taken from th
 page's inline script — referenced symbolically (handler / checkbox / section id)
 so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
 
-* ``enable_python_noaaaa()`` (bound to ``#pfb_noaaaa`` click and run once on
-  load): when ``#pfb_noaaaa`` is CHECKED it ``.show()``s the
-  ``Python_noaaaa_list`` section, UNCHECKED it ``.hide()``s it.
 * ``enable_tld()``: ``#tld_wildcard`` gates the ``TLD_Exclusion`` section.
 * ``enable_tld_allow()``: ``#tld_allow`` ``.show()``/``.hide()``s the
   ``tld_allow_pickers`` section and ``disableInput()``s ``pfb_psl_allow_private``.
@@ -24,8 +21,8 @@ so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
   select being non-``Disabled`` ``.show()``s BOTH the ``advinboundsettings`` and
   ``advoutboundsettings`` sections; ``Disabled`` ``.hide()``s them.
 
-All four gating controls default OFF on a fresh box (``pfb_noaaaa``/
-``tld_wildcard``/``tld_allow`` default ``''`` -> unchecked; ``action`` defaults
+All three gating controls default OFF on a fresh box (``tld_wildcard``/``tld_allow``
+default ``''`` -> unchecked; ``action`` defaults
 ``Disabled``), so the on-load handler pass leaves every dependent section HIDDEN
 -- the BEFORE state each test asserts before flipping the control, then asserts
 the AFTER (shown), then flips back to re-hide (both branches, per CLAUDE.md
@@ -39,7 +36,7 @@ Per-state full-page screenshots are written to ``screenshot_dir`` for human
 review (ADR §2 "Screenshots (A1)" -- artifacts, NOT asserted pixel baselines).
 
 ``enable_tld_allow()`` gates the ``tld_allow_pickers`` section (same
-``.show()``/``.hide()`` pattern as no-AAAA / Group Policy) plus the
+``.show()``/``.hide()`` pattern as Group Policy) plus the
 ``pfb_psl_allow_private`` row via ``disableInput()`` (stays visible, greys out,
 still POSTs). The two PSL *feed-policy* selects live in ``dnsbl_suffix`` and
 must stay visible regardless of ``#tld_allow`` / ``#tld_wildcard`` (issue #2371).
@@ -165,21 +162,6 @@ def _assert_checkbox_gates_section(
     expect(section).to_be_hidden(timeout=JS_TIMEOUT_MS)
 
 
-def test_noaaaa_checkbox_toggles_noaaaa_list_section(
-    browser_page: Page,
-    webui: WebUI,
-    screenshot_dir: Path,
-) -> None:
-    """`#pfb_noaaaa` gates the `Python_noaaaa_list` section's visibility.
-
-    ``enable_python_noaaaa()`` (pfblockerng_dnsbl.php:3107-3113): CHECKED ->
-    ``.show()``, UNCHECKED -> ``.hide()``. Both directions, before-state asserted.
-    """
-    page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    _assert_checkbox_gates_section(page, "pfb_noaaaa", "Python_noaaaa_list", screenshot_dir, "dnsbl_noaaaa")
-
-
 def test_tld_checkbox_toggles_the_tld_exclusion(
     browser_page: Page,
     webui: WebUI,
@@ -282,8 +264,8 @@ def test_tld_allow_checkbox_toggles_tld_allow_pickers_section(
     """`#tld_allow` gates the `tld_allow_pickers` section's visibility.
 
     ``enable_tld_allow()`` (pfblockerng_dnsbl.php) CHECKED -> ``.show()`` the
-    picker section, UNCHECKED -> ``.hide()`` it. Same sibling pattern as Regex /
-    no-AAAA / Group Policy. Before-state asserted, both directions.
+    picker section, UNCHECKED -> ``.hide()`` it. Same sibling pattern as
+    Group Policy. Before-state asserted, both directions.
     """
     page = browser_page
     _open(page, webui, DNSBL_PAGE)

@@ -18,7 +18,7 @@ asserted per field, never one alone (a half-mounted editor sitting next to a sti
 textarea is exactly the kind of defect a source-only pin would miss).
 
 Some of the fields are gated behind a checkbox that ``.hide()``/``.show()``s their whole
-section (``pfb_noaaaa`` / ``tld_wildcard`` -- both default OFF on a fresh box), on
+section (``tld_wildcard`` -- default OFF on a fresh box), on
 top of the ``COLLAPSIBLE|SEC_CLOSED`` panel-body collapse every field's section also
 carries; ``_gate`` and ``_expand`` drive those two independent layers.
 """
@@ -102,11 +102,6 @@ def _prep_noop(_page: Page) -> None:
     """No gating -- the field's section is always rendered and expanded."""
 
 
-def _prep_noaaaa(page: Page) -> None:
-    _gate(page, "pfb_noaaaa")
-    _expand(page, "Python_noaaaa_list")
-
-
 def _prep_tld_exclusion(page: Page) -> None:
     _gate(page, "tld_wildcard")
     _expand(page, "TLD_Exclusion")
@@ -114,7 +109,6 @@ def _prep_tld_exclusion(page: Page) -> None:
 
 # (page label, path, field id, prep callback) -- the fields wired by #1875 step 2b.
 FIELDS: list[tuple[str, str, str, "Callable[[Page], None]"]] = [
-    ("dnsbl", DNSBL_PAGE, "pfb_noaaaa_list", _prep_noaaaa),
     ("dnsbl", DNSBL_PAGE, "tld_wildcard_exclusion", _prep_tld_exclusion),
     ("dnsbl_source", SOURCE_PAGE, "text", _prep_noop),
     ("general", GENERAL_PAGE, "pfb_feed_internal_allowlist", _prep_noop),
