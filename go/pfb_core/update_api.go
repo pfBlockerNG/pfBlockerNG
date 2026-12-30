@@ -111,7 +111,7 @@ func manifestMissing(stateDir string, loop *update.Loop, st *settings.Store) fun
 	if loop == nil || loop.ResourceDir == "" {
 		return nil
 	}
-	store := resources.Open(loop.ResourceDir)
+	unbuilt := dnsblUnbuilt(resources.Open(loop.ResourceDir), filepath.Join(stateDir, "dnsbl.snapshot"), time.Now)
 	return func() bool {
 		snap, err := st.Get([]string{"policy/dnsbl", "dns"})
 		if err != nil || !snap.Initialized {
@@ -126,11 +126,32 @@ func manifestMissing(stateDir string, loop *update.Loop, st *settings.Store) fun
 				pfbDNSOn, _ = p.Value["pfbDnsEnabled"].(bool)
 			}
 		}
-		if !dnsblOn || !pfbDNSOn {
+		return dnsblOn && pfbDNSOn && unbuilt()
+	}
+}
+
+// dnsblUnbuilt says whether store holds no manifest, or the snapshot at path does not load. It says the latter once a day until the snapshot
+// is good again: an Update that cannot write it (no disk space, too little memory for the lists) ends without an error, and is no use at
+// each quarter hour.
+func dnsblUnbuilt(store *resources.Store, path string, now func() time.Time) func() bool {
+	var mu sync.Mutex
+	var told time.Time
+	return func() bool {
+		if _, err := store.Get(dnsbl.ManifestID, nil); errors.Is(err, resources.ErrNotFound) {
+			return true
+		}
+		bad := decider.CheckSnapshot(path) != nil
+		mu.Lock()
+		defer mu.Unlock()
+		if !bad {
+			told = time.Time{}
 			return false
 		}
-		_, err = store.Get(dnsbl.ManifestID, nil)
-		return errors.Is(err, resources.ErrNotFound) || decider.CheckSnapshot(filepath.Join(stateDir, "dnsbl.snapshot")) != nil
+		if now().Sub(told) < 24*time.Hour {
+			return false
+		}
+		told = now()
+		return true
 	}
 }
 

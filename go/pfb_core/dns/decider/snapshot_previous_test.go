@@ -152,6 +152,21 @@ func TestAReloadWhileClientsAreRefusedTakesThePreviousSnapshot(t *testing.T) {
 	}
 }
 
+// Clients that are refused are not answered unfiltered because the damaged files are gone.
+func TestClientsStayRefusedWhenTheDamagedSnapshotsAreGone(t *testing.T) {
+	path := twoGenerations(t)
+	damage(t, path)
+	damage(t, path+previousSuffix)
+	f := openSnapshot(t, path)
+	if err := RemoveSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Reload(nil)
+	if rcode, asked := rcodeFor(t, f, "192.0.2.7", "other.example"); rcode != dnsmessage.RCodeServerFailure || asked {
+		t.Errorf("a client gets %v, upstream asked %t; want SERVFAIL and no upstream query", rcode, asked)
+	}
+}
+
 // Without its settings the decider cannot know that DNSBL is off, so it answers no client unfiltered.
 func TestSettingsThatDoNotReadHaveClientsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")

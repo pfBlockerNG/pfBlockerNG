@@ -88,3 +88,36 @@ func TestAQuarterHourStartsARetryUpdateWhileDNSBLIsOnAndTheStoreHoldsNoManifest(
 		})
 	}
 }
+
+// Scenario (#4986): an Update that cannot write the snapshot (no disk space, too little memory for the lists) does not run at each quarter hour.
+// Given a damaged snapshot, When the scheduler asks again and again, Then it is told once a day; after a good snapshot the next damage is told
+// at once.
+func TestASnapshotThatStaysDamagedIsBuiltAgainOnceADay(t *testing.T) {
+	dir := scratchDir(t)
+	storeDir := filepath.Join(dir, "store")
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := resources.Open(storeDir)
+	if _, err := dnsbl.Publish(store, blockingSet("old.example")); err != nil {
+		t.Fatal(err)
+	}
+	path, now := filepath.Join(dir, "dnsbl.snapshot"), time.Unix(1_800_000_000, 0)
+	unbuilt := dnsblUnbuilt(store, path, func() time.Time { return now })
+	expect := func(when string, want bool) {
+		t.Helper()
+		if got := unbuilt(); got != want {
+			t.Errorf("%s: %t, want %t", when, got, want)
+		}
+	}
+	replaceFile(t, path, "damaged", 0o600)
+	expect("damaged", true)
+	now = now.Add(15 * time.Minute)
+	expect("a quarter hour later", false)
+	now = now.Add(24 * time.Hour)
+	expect("a day later", true)
+	writeSnapshot(t, path, blockingSet("old.example"))
+	expect("built", false)
+	replaceFile(t, path, "damaged", 0o600)
+	expect("damaged again", true)
+}
