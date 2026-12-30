@@ -45,10 +45,9 @@ final class HelpTextHouseStyleTest extends TestCase
 		}
 	}
 
-	public function testTheAppSecHelpNamesTheStatusHaproxyAnswers(): void
+	public function testTheAppSecChoiceNamesTheStatusHaproxyAnswers(): void
 	{
-		$help = self::helpWith('pfblockerng_crowdsec.php', 'AppSec does not answer');
-		$this->assertStringContainsString('<code>403</code>', $help);
+		$this->assertStringContainsString('403', pfb_text('crowdsec.appsec_failure_action.deny'), 'the choice says it');
 		$this->assertStringNotContainsString('503', implode("\n", self::helps('pfblockerng_crowdsec.php')));
 	}
 
