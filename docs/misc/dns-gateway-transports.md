@@ -358,6 +358,8 @@ The length of an encrypted message can tell which name it is about, so DNS messa
   happens when the client's query has an OPT record, whether or not the client padded it: RFC 9250 5.4 asks for it on DoQ,
   and RFC 7830 section 4 allows it on the others. (Unbound's `pad-responses` pads only for a query with the Padding option.) A client without EDNS gets the reply as it is, and so does any client when a record follows the
   reply's OPT record; Unbound and pfB-DNS put it last.
+- A DoQ reply to a query without EDNS is not padded, although RFC 9250 5.4 requires it: RFC 6891 section 7 forbids an OPT record in that
+  reply, and quic-go (checked at v0.66.0) has no option to pad the QUIC packets instead (issue #6543).
 - A query that pfB-DNS sends itself (Standalone, a domain override, the fallback) to a DoT, DoH or DoQ server is always padded, to a
   multiple of 128 bytes. A query without an OPT record gets one for it. The padding of the server's reply is taken out before the reply is
   cached or sent on, and so is the OPT record when the client's query had none.
