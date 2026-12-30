@@ -190,7 +190,7 @@ final class FeedCredentialSetsTest extends TestCase
 		unset($GLOBALS['pfb']['feeds_catalog']);
 		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 0, 'body' => NULL, 'error' => 'no service'];
 
-		$this->assertSame('The credential set other was not deleted: the pfBlockerNG service did not answer, so the feeds that use the set are not known. Try again in a moment.',
+		$this->assertSame('The credential set other was not deleted: the pfBlockerNG service did not give its feeds catalog, so the feeds that use the set are not known.',
 			pfb_credential_set_delete('other'));
 		$this->assertArrayHasKey('other', self::stored());
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);

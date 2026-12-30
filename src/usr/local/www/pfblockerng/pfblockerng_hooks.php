@@ -121,7 +121,8 @@ if ($_POST) {
 					// or out of range too -- otherwise a crafted POST that OMITS
 					// hook_when-N (its own validator case never fires) would slip an
 					// unvetted script past this gate.
-					$row_when = (string) ($_POST["hook_when-{$rowid}"] ?? '');
+					$row_when = $_POST["hook_when-{$rowid}"] ?? '';
+					$row_when = is_scalar($row_when) ? (string) $row_when : '';	// a crafted one may come after this field
 					if (!array_key_exists($row_when, $options_when)) {
 						$input_errors[] = pfb_text('hooks.when.error.missing');
 					} elseif (!pfb_hook_script_valid($value, $row_when)) {
@@ -144,7 +145,8 @@ if ($_POST) {
 					break;
 				case 'hook_credentials':
 					// issue #5490: a Starlark hook's credential sets, refused where Core would not run them
-					$input_errors = array_merge($input_errors, pfb_hook_credential_errors((string) ($_POST["hook_script-{$rowid}"] ?? ''),
+					$row_script = $_POST["hook_script-{$rowid}"] ?? '';
+					$input_errors = array_merge($input_errors, pfb_hook_credential_errors(is_scalar($row_script) ? (string) $row_script : '',
 						($_POST["hook_enabled-{$rowid}"] ?? '') === 'on', $value));
 					break;
 				default:
