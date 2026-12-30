@@ -72,6 +72,20 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		$this->assertStringContainsString('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.', $source);
 	}
 
+	/** Issue #6454: the order of the steps matters, as an Update after a wrong one applies the group to every client. */
+	public function testTheStepsForAGroupOfPoliciesAloneAreAnOrderedList(): void
+	{
+		$source = self::page('pfblockerng_group_policies.php');
+		$at = strpos($source, 'While you have no policy yet, there is no Baseline to clear it in.');
+		$this->assertNotFalse($at);
+		foreach (['<ol>', '<li>Enable the group without feeds.</li>', '<li>Select it here and save this policy.</li>', '<li>Clear the group in <strong>Baseline</strong>.</li>',
+			'<li>Add its feeds.</li>', '</ol>', 'No Update in between then applies the group to other clients.'] as $text) {
+			$next = strpos($source, $text, $at);
+			$this->assertNotFalse($next, "missing or out of order: {$text}");
+			$at = $next;
+		}
+	}
+
 	/** Issue #6300: these pages are for users without Group Policies too, for whom there is no Baseline. */
 	public function testThePagesForEveryUserDoNotNameBaseline(): void
 	{

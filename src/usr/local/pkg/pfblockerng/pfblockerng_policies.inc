@@ -695,7 +695,7 @@ function pfb_policy_doh_servers(string $coreDir = PFB_CORE_DIR): array {
 }
 
 /**
- * What an enabled or disabled policy points at that is not there, so that it does not apply: aliases, its Schedule and DNSBL groups.
+ * What an enabled or disabled policy points at that is not there, so that it does not apply: aliases, its Schedule and DNSBL groups. A sentence for each.
  *
  * @param array<string, mixed> $clients the stored Users, User Groups and Group Policies
  * @param list<string> $aliases pfb_policy_alias_names()

@@ -121,7 +121,7 @@ if ($act === '') {
 ?>
 				<tr>
 					<td><?=$i + 1?></td>
-					<td><?=$policy['enabled'] ? pfb_text_html('common.enabled') : pfb_text_html('common.disabled')?><?=$missing ? '<br /><span class="text-danger">' . pfb_text_html('policy.state.not_applied', ['reasons' => implode('; ', $missing)]) . '</span>' : ''?></td>
+					<td><?=$policy['enabled'] ? pfb_text_html('common.enabled') : pfb_text_html('common.disabled')?><?=$missing ? '<div class="text-danger">' . pfb_text_html('policy.state.not_applied') . '<ul><li>' . implode('</li><li>', array_map('htmlspecialchars', $missing)) . '</li></ul></div>' : ''?></td>
 					<td><?=htmlspecialchars($policy['name'])?><?=$policy['description'] === '' ? '' : '<br /><small>' . htmlspecialchars($policy['description']) . '</small>'?></td>
 					<td><?=implode('<br />', array_map(static fn(array $g): string => htmlspecialchars($group_names[$g['group']] ?? $g['group']), $policy['userGroups']))?></td>
 					<td><?=$policy['schedule'] === '' ? pfb_text_html('policy.schedule.always') : htmlspecialchars($policy['schedule'])?></td>
@@ -265,7 +265,15 @@ $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
 	->setHelp(pfb_text_html('policy.groups.help') . '<div class="infoblock">' . pfb_text_html('policy.groups.help.own', array(), array(
 		'groups' => '<a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">' . pfb_text_html('tab.dnsbl_groups') . '</a>'
-	)) . '<br />' . pfb_text_html('policy.groups.help.policies_alone') . '</div>');
+	)) . '<br />' . pfb_text_html('policy.groups.help.policies_alone')
+		. '<p>' . pfb_text_html('policy.groups.help.first_policy') . '</p>'
+		. '<ol>'
+		. '<li>' . pfb_text_html('policy.groups.help.first_policy.enable') . '</li>'
+		. '<li>' . pfb_text_html('policy.groups.help.first_policy.select') . '</li>'
+		. '<li>' . pfb_text_html('policy.groups.help.first_policy.clear') . '</li>'
+		. '<li>' . pfb_text_html('policy.groups.help.first_policy.feeds') . '</li>'
+		. '</ol>'
+		. '<p>' . pfb_text_html('policy.groups.help.first_policy.reason') . '</p></div>');
 $form->add($section);
 
 $section = new Form_Section(pfb_text('policy.features.title'));
