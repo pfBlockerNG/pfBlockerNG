@@ -640,8 +640,8 @@ P is the constant 5353 (`pfb_dns_proxy_backend_port()`; since #4303 nothing in c
 Core forwards to (`dnsConfigOf()`) and the ports `pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on
 P or P+1 refuses the move (above). Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
-(`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running pfB-DNS forwards to the fallback servers itself (#4298, Core's own
-notice), and the Service line and the startup notice say `the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
+(`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). Once Unbound counts as down (three queries in a row and a probe without an answer) pfB-DNS forwards to the fallback servers itself (#4298,
+Core's own notice). A query it leaves unanswered before that gets `SERVFAIL` (#6532). When Unbound is not running, the Service line and the startup notice say `the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
 and `DnsProxyReadinessTest`.
 
 A Resolver the admin disables in Services > DNS Resolver ends Unbound mode: Core's plan needs the Resolver enabled, so the gateway

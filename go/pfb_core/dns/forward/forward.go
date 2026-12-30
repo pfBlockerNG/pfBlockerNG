@@ -28,9 +28,9 @@ type DomainRoute struct {
 // Config is what pfB-DNS forwards to, as Core derives it from the settings and the platform. The zero value forwards nothing
 // itself: every query goes to Unbound.
 type Config struct {
-	Unbound  bool     // the default route is Unbound (Unbound mode): Fallback, if any, serves while it does not answer
+	Unbound  bool     // the default route is Unbound (Unbound mode): Fallback, if any, serves while it counts as down
 	Servers  []Server // Standalone: the default route's servers, tried in order
-	Fallback []Server // Unbound mode: what serves while Unbound does not answer, in order
+	Fallback []Server // Unbound mode: what serves while Unbound counts as down, in order
 	Domains  []DomainRoute
 	// LocalDomain is the system's domain when the platform keeps it to its network: a name of it that nobody has is not forwarded (#4357).
 	// Lower case, no trailing dot; "": none
@@ -59,7 +59,7 @@ const (
 )
 
 // Router answers what the decider forwards: per-domain routes first, then the default route (Unbound, with the fallback, if any,
-// while it does not answer, or the servers), each server tried in order with health, a forwarded route's replies cached. A name that no
+// while it counts as down, or the servers), each server tried in order with health, a forwarded route's replies cached. A name that no
 // server may see it answers itself (ownAnswer).
 type Router struct {
 	cfg      Config
@@ -191,6 +191,9 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 		}
 		if r.unboundMisses.Add(1) >= unboundDownAfter && !r.probeAnswers(ctx) && ctx.Err() == nil {
 			r.fallBack()
+		}
+		if !r.down.Load() {
+			return nil // slow names are not told to the fallback's servers (#6532)
 		}
 	}
 	return r.ask(ctx, r.fallback, wire)

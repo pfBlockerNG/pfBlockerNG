@@ -272,8 +272,8 @@ func silentSocket(t *testing.T, path string) string {
 	return path
 }
 
-// Scenario (#4298 comment 7303607216): in Unbound mode, while Unbound does not answer, pfB-DNS forwards to the System servers and
-// files its notice through the notifications driver.
+// Scenario (#4298 comment 7303607216, #6532): in Unbound mode, once Unbound counts as down, pfB-DNS forwards to the System servers and
+// files its notice through the notifications driver. The two queries before that fail.
 func TestUnboundModeFallsBackToTheSystemServersAndNotifies(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
@@ -287,6 +287,11 @@ func TestUnboundModeFallsBackToTheSystemServersAndNotifies(t *testing.T) {
 	})
 	h.addr = lastListener(t, h.runningCore)
 
+	for i := range 2 {
+		if rcode, got := h.askRCode("e"+string(rune('a'+i))+".example", dnsmessage.TypeA); rcode != dnsmessage.RCodeServerFailure || len(got) != 0 {
+			t.Fatalf("query %d Unbound did not answer = %v %v, want SERVFAIL", i, rcode, got)
+		}
+	}
 	for i := range 4 {
 		if got := h.ask("f"+string(rune('a'+i))+".example", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.0.2.99" {
 			t.Fatalf("query %d with Unbound down = %v, want the System server's 192.0.2.99", i, got)

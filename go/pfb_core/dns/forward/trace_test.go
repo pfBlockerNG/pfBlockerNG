@@ -60,8 +60,8 @@ func TestATraceAsksAsTheRouterDoesAndLeavesNoMark(t *testing.T) {
 	}
 }
 
-// Scenario (#4299): Unbound does not answer. The trace names the fallback server that does, starts no fallback and tells nobody, however
-// often it is asked; and once the router fell back, the trace does not ask Unbound.
+// Scenario (#4299, #6532): Unbound does not answer. The trace says so, asks no fallback server, starts no fallback and tells nobody, however
+// often it is asked; and once the router fell back, the trace names the fallback server and does not ask Unbound.
 func TestATraceNamesTheFallbackAndStartsNone(t *testing.T) {
 	up := newPlainServer(t, aRecord("192.0.2.3", 300))
 	server := Server{Transport: UDP, Addr: up.addr}
@@ -72,9 +72,9 @@ func TestATraceNamesTheFallbackAndStartsNone(t *testing.T) {
 	fallback := Asked{Server: server.String(), Transport: UDP, Rcode: "NOERROR"}
 	for range unboundDownAfter + 1 {
 		got, hop := traced(t, r, "a.example.", nil)
-		want := Hop{Route: "fallback", Servers: []Asked{{Server: "unbound", Error: "no answer"}, fallback}}
-		if got != "192.0.2.3" || !reflect.DeepEqual(hop, want) {
-			t.Fatalf("%s by %+v, want 192.0.2.3 by %+v", got, hop, want)
+		want := Hop{Route: "unbound", Servers: []Asked{{Server: "unbound", Error: "no answer"}}}
+		if got != "" || !reflect.DeepEqual(hop, want) {
+			t.Fatalf("%q by %+v, want no answer by %+v", got, hop, want)
 		}
 	}
 	if len(told) != 0 || r.State().FallbackActive || r.unboundMisses.Load() != 0 {
@@ -84,14 +84,14 @@ func TestATraceNamesTheFallbackAndStartsNone(t *testing.T) {
 	if got, hop := traced(t, r, "a.example.", answer); got != "192.0.2.4" || !reflect.DeepEqual(hop, Hop{Route: "unbound", Servers: []Asked{{Server: "unbound", Rcode: "NOERROR"}}}) {
 		t.Errorf("Unbound answers: %s by %+v", got, hop)
 	}
-	for range unboundDownAfter {
-		ask(t, r, query(t, "a.example.", dnsmessage.TypeA, false, false)) // clients' queries make the router fall back
+	for range unboundDownAfter { // clients' queries make the router fall back
+		r.Exchange(t.Context(), query(t, "a.example.", dnsmessage.TypeA, false, false), func(context.Context, []byte) []byte { return nil })
 	}
 	if !r.State().FallbackActive {
 		t.Fatal("the router did not fall back")
 	}
-	if _, hop := traced(t, r, "a.example.", answer); !reflect.DeepEqual(hop, Hop{Route: "fallback", Servers: []Asked{fallback}}) {
-		t.Errorf("fallen back: %+v", hop)
+	if got, hop := traced(t, r, "a.example.", answer); got != "192.0.2.3" || !reflect.DeepEqual(hop, Hop{Route: "fallback", Servers: []Asked{fallback}}) {
+		t.Errorf("fallen back: %s by %+v", got, hop)
 	}
 }
 
