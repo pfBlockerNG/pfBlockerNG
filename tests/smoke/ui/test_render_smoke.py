@@ -187,6 +187,10 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_feeds.php?type=dnsbl",
         ("Predefined Feeds", "Names of Predefined Groups"),
     ),
+    # the messages that the feed editor's redirects ask for (issue #6354)
+    Page("feeds_saved", "/pfblockerng/pfblockerng_feeds.php?type=ipv4&saved=1", ("The feed was saved.",)),
+    Page("feeds_deleted", "/pfblockerng/pfblockerng_feeds.php?type=ipv6&deleted=1", ("The feed was deleted.",)),
+    Page("feeds_gone", "/pfblockerng/pfblockerng_feeds.php?type=dnsbl&gone=1", ("This feed does not exist any more.",)),
     # issue #4983: the credential sets of feeds, and the editor of a new one
     Page(
         "credentials",
@@ -239,6 +243,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_blacklist.php",
         ("DNSBL Category Settings", "Category Providers"),
     ),
+    Page("blacklist_saved", "/pfblockerng/pfblockerng_blacklist.php?saved=1", ("The settings are saved.",)),
     # category.php: default IP view (?type=ipv4) AND the DNSBL view (?type=dnsbl).
     Page("category_ip", "/pfblockerng/pfblockerng_category.php?type=ipv4", ("Summary", "pfBlockerNG")),
     Page("category_dnsbl", "/pfblockerng/pfblockerng_category.php?type=dnsbl", ("Summary", "DNSBL")),
@@ -483,6 +488,22 @@ def test_page_renders_clean(page: Page, webui: WebUI, php_error_log_guard: PhpEr
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, page.markers)
     assert result.ok, f"render oracle failed for {page.name} ({path}): {result.detail}"
+    _assert_texts_are_shown(path, resp.text)
+
+
+# A save that each page refuses, with one text of the refusal: a plain GET never shows the errors (#2767).
+_REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
+    ("/pfblockerng/pfblockerng_feed_edit.php?type=ipv4", {"name": ""}, "Name must not be empty."),
+    ("/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed", {"name": ""}, "Name must not be empty."),
+)
+
+
+@pytest.mark.parametrize(("path", "fields", "error"), _REFUSED_SAVES, ids=[p for p, _, _ in _REFUSED_SAVES])
+def test_a_refused_save_shows_its_errors(webui: WebUI, path: str, fields: dict[str, str], error: str) -> None:
+    """A refused save shows the page again with the reason, and no text key, placeholder or markup."""
+    resp = webui.post(path, fields)
+    result = evaluate_render(path, resp.status_code, resp.text, (error,))
+    assert result.ok, f"the refused save of {path} did not render: {result.detail}"
     _assert_texts_are_shown(path, resp.text)
 
 
