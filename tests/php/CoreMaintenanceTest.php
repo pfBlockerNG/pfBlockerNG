@@ -92,7 +92,7 @@ final class CoreMaintenanceTest extends TestCase
 		);
 	}
 
-	/** Issue #6430: the setting **New version check** promises a check in the background, and the maintenance is what runs in the background. */
+	/** Issue #6430: the setting New version check promises a check in the background, and the maintenance is what runs in the background. */
 	public function testTheMaintenanceAsksForTheVersionCheckOnce(): void
 	{
 		$asked = 0;

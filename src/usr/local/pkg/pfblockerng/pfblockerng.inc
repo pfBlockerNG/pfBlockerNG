@@ -11046,14 +11046,15 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
  * The version check of the quarter-hour maintenance (issue #6430). Until issue #4327 the scheduled Update pass of PHP made the check; Core
  * schedules the Updates now, so the maintenance asks for it. A read refreshes the catalogue over the network, so the repository is read at
  * most once an hour, whether the last read succeeded or failed. A check that read nothing (the package manager was busy, no DNS, the
- * setting is off) leaves no time, and the next run asks again.
+ * setting is off) leaves no time, and the next run asks again. So does a time after now, which a clock that was set back leaves.
  *
  * $check and $now are the test seams (NULL: pfb_software_update_check() and time()).
  */
 function pfb_software_update_background(?callable $check = NULL, ?int $now = NULL): void {
 	$cache = pfb_software_read_cache();
-	$last = max((int) ($cache['last_checked'] ?? 0), (int) ($cache['last_failed'] ?? 0));
-	if (($now ?? time()) - $last >= 3600) {
+	$now ??= time();
+	$read = static fn (string $key): bool => is_numeric($cache[$key] ?? NULL) && $cache[$key] <= $now && $now - $cache[$key] < 3600;
+	if (!$read('last_checked') && !$read('last_failed')) {
 		($check ?? 'pfb_software_update_check')();
 	}
 }

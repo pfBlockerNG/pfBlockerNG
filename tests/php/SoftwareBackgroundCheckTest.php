@@ -41,6 +41,9 @@ final class SoftwareBackgroundCheckTest extends TestCase
 			'failed less than an hour ago, after an older read' => [['last_checked' => self::NOW - 90000, 'last_failed' => self::NOW - 60], FALSE],
 			'failed an hour ago' => [['last_checked' => self::NOW - 90000, 'last_failed' => self::NOW - 3600], TRUE],
 			'a time that is not one' => [['last_checked' => 'soon'], TRUE],
+			'a time after now (the clock was set back)' => [['last_checked' => self::NOW + 7200], TRUE],
+			'a failure after now' => [['last_checked' => self::NOW - 90000, 'last_failed' => self::NOW + 1], TRUE],
+			'a time beyond any clock' => [['last_checked' => 1e30], TRUE],
 		];
 	}
 

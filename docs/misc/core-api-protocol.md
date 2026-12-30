@@ -3527,8 +3527,9 @@ The quarter-hour maintenance (`pfblockerng_maintenance()`, the `core_maintenance
 `tick`, `cron-tick` and `ss_refresh` verbs) keeps the Outpost's own duties and asks Core for no Update: the gateway's
 certificate file, pfB-DNS's Resolver VIPs and advertisements unless an Update runs (issue #4798), the unforced settings notice, the
 move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the notice for country data that
-`GetUpdateFailures` lists as old (`pfb_country_data_notice()`, issue #5907), the DNSBL apply entry's reading, and log
-maintenance unless Core reports an Update running or a pass runs. Core's scheduler
+`GetUpdateFailures` lists as old (`pfb_country_data_notice()`, issue #5907), the DNSBL apply entry's reading, log
+maintenance unless Core reports an Update running or a pass runs, and the check for a new version, which reads the repository at
+most once an hour (`pfb_software_update_background()`, issue #6430). Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`; with something due, the `scheduled` Update applies it), and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
 feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), or for [a missing download](#a-missing-download). The apply comes before any
