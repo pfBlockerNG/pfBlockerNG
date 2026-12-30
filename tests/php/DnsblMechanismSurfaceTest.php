@@ -113,7 +113,7 @@ final class DnsblMechanismSurfaceTest extends TestCase
 		require_once __DIR__ . '/AlertsPageLoader.php';
 		require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
 		pfb_test_load_alerts_page_functions();
-		$panel = pfb_stats_panel('dnsblagent', ['', 'Found', 'Type(s)', FALSE, ''], ['Unknown' => 1], 'max', []);
+		$panel = pfb_stats_panel('dnsblagent', ['', 'Found [ {count} ] Type(s)', FALSE, ''], ['Unknown' => 1], 'max', []);
 		$this->assertStringContainsString('>Unknown</td>', $panel['html']);
 	}
 }

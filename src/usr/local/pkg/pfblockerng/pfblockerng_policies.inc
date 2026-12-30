@@ -730,9 +730,16 @@ function pfb_policy_log_note(array $said): string {
 	if ($name !== NULL) {
 		$policy = '<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=policy&amp;id=' . rawurlencode($said[0]) . "\">{$policy}</a>";
 	}
-	$did = ['permit' => gettext('Permitted'), 'unlock' => gettext('Temporarily unlocked'), 'safesearch' => gettext('SafeSearch'), 'noaaaa' => gettext('No AAAA'), 'bypass' => gettext('Bypass All')][$said[1] ?? ''] ?? '';
+	$did = match ($said[1] ?? '') {
+		'permit'	=> pfb_text('reports.policy.permitted'),
+		'unlock'	=> pfb_text('reports.policy.unlocked'),
+		'safesearch'	=> pfb_text('reports.policy.safesearch'),
+		'noaaaa'	=> pfb_text('reports.policy.no_aaaa'),
+		'bypass'	=> pfb_text('reports.policy.bypass'),
+		default		=> '',
+	};
 	$title = $did === '' || ($said[2] ?? '') === '' ? '' : ' title="' . htmlspecialchars("{$did}: {$said[2]}") . '"';
-	return "<br /><small{$title}>" . gettext('Policy') . ": {$policy}" . ($did === '' ? '' : " ({$did})") . '</small>';
+	return "<br /><small{$title}>" . pfb_text_html('reports.policy', [], ['policy' => $policy]) . ($did === '' ? '' : ' (' . htmlspecialchars($did) . ')') . '</small>';
 }
 
 /**
@@ -746,7 +753,7 @@ function pfb_allowed_log_note(array $said): string {
 		return '';
 	}
 	[, $did, $rule, $feed, $group, $entry] = $said;
-	$allowed = sprintf($did === 'unlock' ? gettext('Temporary unlock of %s.') : gettext('Permitted by %s.'), $rule);
-	$blocked = sprintf(gettext('Otherwise blocked by %s'), $feed === '' ? $group : $feed);
+	$allowed = $did === 'unlock' ? pfb_text('reports.policy.unlock_of', ['rule' => $rule]) : pfb_text('reports.policy.permitted_by', ['rule' => $rule]);
+	$blocked = pfb_text('reports.policy.otherwise', ['feed' => $feed === '' ? $group : $feed]);
 	return '<br /><small title="' . htmlspecialchars("{$group}: {$entry}") . '">' . htmlspecialchars("{$allowed} {$blocked}") . '</small>';
 }

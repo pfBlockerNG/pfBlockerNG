@@ -120,13 +120,13 @@ function pfb_core_log(string $path, ?string &$error = NULL): string {
 	if (!isset($copies[$path])) {
 		$file = pfb_request_file('pfb-log-');
 		$to = $file === FALSE ? FALSE : @fopen($file, 'wb');
-		$code = $to === FALSE ? 'no temporary file' : pfb_core_send_body('ReadLog',
+		$code = $to === FALSE ? pfb_text('reports.error.no_temporary_file') : pfb_core_send_body('ReadLog',
 			['type' => 'corelogs', 'name' => basename($path), 'tail' => 0], static function (): void {}, to: $to);
 		if ($code !== NULL && $file !== FALSE) {
 			unlink($file);
 		}
 		$copies[$path] = $code === NULL ? [$file, NULL]
-			: ['', $code === 'not_found' ? NULL : "This log could not be read ({$code})"];
+			: ['', $code === 'not_found' ? NULL : pfb_text('reports.error.log_read', ['reason' => $code])];
 	}
 	[$file, $error] = $copies[$path];
 	return $file;
@@ -206,57 +206,63 @@ function pfb_stats_window(string $range, int $now, string $log, int $date_index)
 	return $from === NULL ? NULL : [$from, date('Y-m-d H:i:s', $now)];
 }
 
+/**
+ * The panels of a Stats page, by ID: the title, how many values were found ({count} is still in it), whether the table has a column
+ * with the type or the GeoIP of a value, and what the Threats page looks a value up as.
+ *
+ * @return array<string, array{string, string, bool, string}>
+ */
 function pfb_stats_definitions(string $alert_view, string $range): array {
-$window = $range === 'max' ? 'All time' : "Last {$range} hours";
+$n = '{count}';
+$window = '&emsp;<small>(' . ($range === 'max' ? pfb_text_html('reports.range.all') : pfb_text_html('reports.range.last', ['count' => $range])) . ')</small>';
 if ($alert_view == 'dnsbl_stat') {
-$stats = array( 'dnsblchart'	=> array("DNSBL Event Timeline&emsp;<small>({$window})</small>",'','', FALSE, ''),
-		'dnsbldomain'	=> array('Top Blocked Domain',			'Found', 'Blocked Domain(s)',	TRUE, 'domain'),
-		'dnsblevald'	=> array('Top Blocked Evaluated Domain (TLD)',	'Found', 'Blocked Domain(s)',	TRUE, 'domain'),
-		'dnsblgptotal'	=> array('Top Group Count',			'Found', 'DNSBL Group(s)',	FALSE, ''),
-		'dnsblgpblock'	=> array('Top Blocked Group',			'Found', 'DNSBL Group(s)',	FALSE, ''),
-		'dnsblfeed'	=> array('Top Feed',				'Found', 'Feed(s)',		FALSE, ''),
-		'dnsblip'	=> array('Top Source IP',			'Found', 'Source IP(s)',	FALSE, ''),
-		'dnsblagent'	=> array('Blocking Type', 'Found',
-					'Type(s)',		FALSE, ''),
-		'dnsbltld'	=> array('Top TLD',				'Found', 'TLD(s)',		FALSE, ''),
-		'dnsblwebtype'	=> array('Top Blocked Webpage Types',		'Found', 'Blocked Webpage Type(s)',	FALSE, ''),
-		'dnsblmode'	=> array('Top DNSBL Modes',			'Found', 'Blocked DNSBL Mode(s)',	FALSE, ''),
-		'dnsbldatehr'	=> array('Top Date/Hr',				'Found', 'Date/Hr segment(s)',		FALSE, ''),
-		'dnsbldatehrmin'=> array('Top Date/Hr/Min',			'Found', 'Date/Hr/Min segment(s)',	FALSE, ''),
-		'dnsbldate'	=> array('Top Date',				'Found', 'day(s) of logs',		FALSE, '') );
+$stats = array( 'dnsblchart'	=> array(pfb_text_html('reports.panel.dnsbl_timeline') . $window, '', FALSE, ''),
+		'dnsbldomain'	=> array(pfb_text_html('reports.panel.blocked_domain'), pfb_text_html('reports.found.blocked_domains', ['count' => $n]), TRUE, 'domain'),
+		'dnsblevald'	=> array(pfb_text_html('reports.panel.blocked_evaluated'), pfb_text_html('reports.found.blocked_domains', ['count' => $n]), TRUE, 'domain'),
+		'dnsblgptotal'	=> array(pfb_text_html('reports.panel.group_count'), pfb_text_html('reports.found.dnsbl_groups', ['count' => $n]), FALSE, ''),
+		'dnsblgpblock'	=> array(pfb_text_html('reports.panel.blocked_group'), pfb_text_html('reports.found.dnsbl_groups', ['count' => $n]), FALSE, ''),
+		'dnsblfeed'	=> array(pfb_text_html('reports.panel.feed'), pfb_text_html('reports.found.feeds', ['count' => $n]), FALSE, ''),
+		'dnsblip'	=> array(pfb_text_html('reports.panel.source_ip'), pfb_text_html('reports.found.source_ips', ['count' => $n]), FALSE, ''),
+		'dnsblagent'	=> array(pfb_text_html('reports.panel.blocking_type'), pfb_text_html('reports.found.types', ['count' => $n]), FALSE, ''),
+		'dnsbltld'	=> array(pfb_text_html('reports.panel.tld'), pfb_text_html('reports.found.tlds', ['count' => $n]), FALSE, ''),
+		'dnsblwebtype'	=> array(pfb_text_html('reports.panel.webpage_types'), pfb_text_html('reports.found.blocked_webpage_types', ['count' => $n]), FALSE, ''),
+		'dnsblmode'	=> array(pfb_text_html('reports.panel.dnsbl_modes'), pfb_text_html('reports.found.blocked_dnsbl_modes', ['count' => $n]), FALSE, ''),
+		'dnsbldatehr'	=> array(pfb_text_html('reports.panel.date_hour'), pfb_text_html('reports.found.date_hr_segments', ['count' => $n]), FALSE, ''),
+		'dnsbldatehrmin'=> array(pfb_text_html('reports.panel.date_hour_minute'), pfb_text_html('reports.found.date_hr_min_segments', ['count' => $n]), FALSE, ''),
+		'dnsbldate'	=> array(pfb_text_html('reports.panel.date'), pfb_text_html('reports.found.days_of_logs', ['count' => $n]), FALSE, '') );
 }
 elseif ($alert_view == 'dnsbl_reply_stat') {
-$stats = array( 'replychart'	=> array("Reply Event Timeline&emsp;<small>({$window})</small>",'','', FALSE, ''),
-			'replydomain'	=> array('Top Reply Domain',			'Found', 'Reply Domain(s)',	FALSE, 'domain'),
-			'replytld'	=> array('Top Reply TLD',			'Found', 'Reply TLD(s)',	FALSE, ''),
-			'replytld2'	=> array('Top Reply TLD 2nd level',		'Found', 'Reply TLD(s)',	FALSE, ''),
-			'replytld3'	=> array('Top Reply TLD 3rd level',		'Found', 'Reply TLD(s)',	FALSE, ''),
-			'replysrcip'	=> array('Top Reply SRC IP',			'Found', 'SRC IP(s)',		FALSE, ''),
-			'replydstip'	=> array('Top Reply DST IP',			'Found', 'IP(s)',		FALSE, 'host'),
-			'replysrcipd'	=> array('Top Reply SRC IP/Domain',		'Found', 'Domain/IP(s)',	FALSE, 'domain'),
-			'replytype'	=> array('Top Reply Type',			'Found', 'Reply Type(s)',	FALSE, ''),
-			'replyorec'	=> array('Top Reply Orig Record',		'Found', 'Reply Record(s)',	FALSE, ''),
-			'replyrec'	=> array('Top Reply Record',			'Found', 'Reply Record(s)',	FALSE, ''),
-			'replyttl'	=> array('Top Reply TTL',			'Found', 'Reply TTL(s)',	FALSE, ''),
-			'replygeoip'	=> array('Top Reply GeoIP',			'Found', 'Reply GeoIP(s)',	FALSE, ''),
-			'replydate'	=> array('Top Date',				'Found', 'day(s) of logs',	FALSE, ''));
+$stats = array( 'replychart'	=> array(pfb_text_html('reports.panel.reply_timeline') . $window, '', FALSE, ''),
+			'replydomain'	=> array(pfb_text_html('reports.panel.reply_domain'), pfb_text_html('reports.found.reply_domains', ['count' => $n]), FALSE, 'domain'),
+			'replytld'	=> array(pfb_text_html('reports.panel.reply_tld'), pfb_text_html('reports.found.reply_tlds', ['count' => $n]), FALSE, ''),
+			'replytld2'	=> array(pfb_text_html('reports.panel.reply_tld_2'), pfb_text_html('reports.found.reply_tlds', ['count' => $n]), FALSE, ''),
+			'replytld3'	=> array(pfb_text_html('reports.panel.reply_tld_3'), pfb_text_html('reports.found.reply_tlds', ['count' => $n]), FALSE, ''),
+			'replysrcip'	=> array(pfb_text_html('reports.panel.reply_src_ip'), pfb_text_html('reports.found.src_ips', ['count' => $n]), FALSE, ''),
+			'replydstip'	=> array(pfb_text_html('reports.panel.reply_dst_ip'), pfb_text_html('reports.found.ips', ['count' => $n]), FALSE, 'host'),
+			'replysrcipd'	=> array(pfb_text_html('reports.panel.reply_src_ip_domain'), pfb_text_html('reports.found.domain_ips', ['count' => $n]), FALSE, 'domain'),
+			'replytype'	=> array(pfb_text_html('reports.panel.reply_type'), pfb_text_html('reports.found.reply_types', ['count' => $n]), FALSE, ''),
+			'replyorec'	=> array(pfb_text_html('reports.panel.reply_original_record'), pfb_text_html('reports.found.reply_records', ['count' => $n]), FALSE, ''),
+			'replyrec'	=> array(pfb_text_html('reports.panel.reply_record'), pfb_text_html('reports.found.reply_records', ['count' => $n]), FALSE, ''),
+			'replyttl'	=> array(pfb_text_html('reports.panel.reply_ttl'), pfb_text_html('reports.found.reply_ttls', ['count' => $n]), FALSE, ''),
+			'replygeoip'	=> array(pfb_text_html('reports.panel.reply_geoip'), pfb_text_html('reports.found.reply_geoips', ['count' => $n]), FALSE, ''),
+			'replydate'	=> array(pfb_text_html('reports.panel.date'), pfb_text_html('reports.found.days_of_logs', ['count' => $n]), FALSE, ''));
 }
 else {
-	$stats = array(	'ipchart'	=> array("IP Event Timeline&emsp;<small>({$window})</small>",'','', FALSE, ''),
-			'ipsrcipin'	=> array("Top SRC IP Inbound (by GeoIP)",	'Found', 'SRC IP(s)',		TRUE, 'host'),
-			'ipsrcipout'	=> array("Top SRC IP Outbound (by GeoIP)",	'Found', 'SRC IP(s)',		TRUE, 'host'),
-			'ipdstipin'	=> array("Top DST IP Inbound (by GeoIP)",	'Found', 'DST IP(s)',		TRUE, 'host'),
-			'ipdstipout'	=> array("Top DST IP Outbound (by GeoIP)",	'Found', 'DST IP(s)',		TRUE, 'host'),
-			'ipsrcport'	=> array("Top SRC Port (1-1024 only)",		'Found', 'SRC Port(s)',		FALSE, ''),
-			'ipdstport'	=> array("Top DST Port",			'Found', 'DST Port(s)',		FALSE, ''),
-			'ipgeoip'	=> array("Top GeoIP",				'Found', 'GeoIP(s)',		FALSE, ''),
-			'ipasn'		=> array("Top ASN",				'Found', 'ASN(s)',		FALSE, ''),
-			'ipaliasname'	=> array("Top Aliasname",			'Found', 'Aliasname(s)',	FALSE, ''),
-			'ipfeed'	=> array("Top Feed",				'Found', 'Feed(s)',		FALSE, ''),
-			'ipinterface'	=> array("Top Interface",			'Found', 'Interface(s)',	FALSE, ''),
-			'ipprotocol'	=> array("Top Protocol",			'Found', 'Protocol(s)',		FALSE, ''),
-			'ipdirection'	=> array("Top Direction",			'Found', 'Direction(s)',	FALSE, ''),
-			'ipdate'	=> array("Top Date",				'Found', 'day(s) of logs',	FALSE, ''));
+	$stats = array(	'ipchart'	=> array(pfb_text_html('reports.panel.ip_timeline') . $window, '', FALSE, ''),
+			'ipsrcipin'	=> array(pfb_text_html('reports.panel.src_ip_in'), pfb_text_html('reports.found.src_ips', ['count' => $n]), TRUE, 'host'),
+			'ipsrcipout'	=> array(pfb_text_html('reports.panel.src_ip_out'), pfb_text_html('reports.found.src_ips', ['count' => $n]), TRUE, 'host'),
+			'ipdstipin'	=> array(pfb_text_html('reports.panel.dst_ip_in'), pfb_text_html('reports.found.dst_ips', ['count' => $n]), TRUE, 'host'),
+			'ipdstipout'	=> array(pfb_text_html('reports.panel.dst_ip_out'), pfb_text_html('reports.found.dst_ips', ['count' => $n]), TRUE, 'host'),
+			'ipsrcport'	=> array(pfb_text_html('reports.panel.src_port'), pfb_text_html('reports.found.src_ports', ['count' => $n]), FALSE, ''),
+			'ipdstport'	=> array(pfb_text_html('reports.panel.dst_port'), pfb_text_html('reports.found.dst_ports', ['count' => $n]), FALSE, ''),
+			'ipgeoip'	=> array(pfb_text_html('reports.panel.geoip'), pfb_text_html('reports.found.geoips', ['count' => $n]), FALSE, ''),
+			'ipasn'		=> array(pfb_text_html('reports.panel.asn'), pfb_text_html('reports.found.asns', ['count' => $n]), FALSE, ''),
+			'ipaliasname'	=> array(pfb_text_html('reports.panel.aliasname'), pfb_text_html('reports.found.aliasnames', ['count' => $n]), FALSE, ''),
+			'ipfeed'	=> array(pfb_text_html('reports.panel.feed'), pfb_text_html('reports.found.feeds', ['count' => $n]), FALSE, ''),
+			'ipinterface'	=> array(pfb_text_html('reports.panel.interface'), pfb_text_html('reports.found.interfaces', ['count' => $n]), FALSE, ''),
+			'ipprotocol'	=> array(pfb_text_html('reports.panel.protocol'), pfb_text_html('reports.found.protocols', ['count' => $n]), FALSE, ''),
+			'ipdirection'	=> array(pfb_text_html('reports.panel.direction'), pfb_text_html('reports.found.directions', ['count' => $n]), FALSE, ''),
+			'ipdate'	=> array(pfb_text_html('reports.panel.date'), pfb_text_html('reports.found.days_of_logs', ['count' => $n]), FALSE, ''));
 }
 	return $stats;
 }
@@ -277,7 +283,7 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 	}
 	$balance = $topcount - count($content);
 	if ($balance > 0) {
-		$content[] = ['label' => 'Other', 'value' => $balance, 'color' => $colors[9]];
+		$content[] = ['label' => pfb_text('reports.stats.other'), 'value' => $balance, 'color' => $colors[9]];
 	}
 	return ['id' => 'pieChart_' . $stat_type, 'content' => $content];
 }
@@ -297,22 +303,22 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 				<thead>
 					<tr>
 						<th style="width: 10%;"><!--  Action buttons --></th>
-						<th style="width: 10%; text-align: center;"><?=gettext("Count")?></th>
+						<th style="width: 10%; text-align: center;"><?=pfb_text_html('reports.column.count')?></th>
 
-						<?php if ($stype[3]): ?>
+						<?php if ($stype[2]): ?>
 						<th style="width: 2%; text-align: center;">
 							<?php
-							$column_title = 'GeoIP';
+							$column_title = pfb_text_html('reports.column.geoip');
 							if ($stat_type == 'dnsbldomain' || $stat_type == 'dnsblevald') {
-								$column_title = 'Type';
+								$column_title = pfb_text_html('reports.column.type');
 							} elseif ($stat_type == 'replysrcipd') {
-								$column_title = 'SRC IP';
+								$column_title = pfb_text_html('reports.column.src_ip');
 							}
 							?>
-							<?=gettext($column_title);?></th>
+							<?=$column_title?></th>
 						<?php endif; ?>
 
-						<th><small><?=$stype[1] . "&emsp;[ {$topcount} ]&emsp;" . $stype[2]?></th>
+						<th><small><?=str_replace('{count}', (string) $topcount, $stype[1])?></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -387,12 +393,12 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								$btnsubmit = '<button type="submit" class="fa-solid fa-filter button-icon"'
 										. " name=\"filterlogentries_submit_{$stat_type}\""
 										. " id=\"filterlogentries_submit_{$stat_type}\""
-										. " value=\"" . pfb_hsc($filter_value) . "\" title=\"Filter Alerts for [ "
-										. pfb_hsc($data) . " ]\"></button>";
+										. " value=\"" . pfb_hsc($filter_value) . "\" title=\""
+										. pfb_text_html('reports.stats.filter', [], ['value' => pfb_hsc($data)]) . "\"></button>";
 							}
 
 							// Collect GeoIP or DNSBL Type classification
-							if ($stype[3]) {
+							if ($stype[2]) {
 								if (empty($subdata)) {
 									$subdata = explode(',', $data);
 								}
@@ -407,8 +413,8 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								// issue #1069: $data rides a URL query segment -- rawurlencode,
 								// not HTML-encode.
 								$alert_event = '<a class="fa-solid fa-info icon-pointer"'
-										. ' title="Click for Threat Lookup." target="_blank" rel="noopener noreferrer"'
-										. ' href="/pfblockerng/pfblockerng_threats.php?' . $stype[4] . '=' . rawurlencode($data) . '"></a>';
+										. ' title="' . pfb_text_html('reports.icon.lookup_value') . '" target="_blank" rel="noopener noreferrer"'
+										. ' href="/pfblockerng/pfblockerng_threats.php?' . $stype[3] . '=' . rawurlencode($data) . '"></a>';
 							}
 
 							if ($stat_type == 'dnsbldatehr' || $stat_type == 'dnsbldatehrmin') {
@@ -439,14 +445,14 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								// issue #1069: href segment rawurlencode'd; title HTML-encoded.
 								$query_port = '&nbsp;<a class="fa-solid fa-search icon-pointer" target="_blank" rel="noopener noreferrer"'
 										. ' href="/pfblockerng/pfblockerng_threats.php?port=' . rawurlencode($data)
-										. '" title="Click for Threat Port Lookup [ ' . pfb_hsc($data) . ' ]"></a>';
+										. '" title="' . pfb_text_html('reports.icon.lookup_port', [], ['port' => pfb_hsc($data)]) . '"></a>';
 							}
 
 							elseif ($stat_type == 'ipdirection') {
 								if ($data == 'in') {
-									$data = 'Inbound packets';
+									$data = pfb_text_html('reports.stats.inbound');
 								} else {
-									$data = 'Outbound packets';
+									$data = pfb_text_html('reports.stats.outbound');
 								}
 								$data_disp = $data;	// literal, trusted
 							}
@@ -457,7 +463,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							}
 
 							$td_type = '';
-							if ($stype[3]) {
+							if ($stype[2]) {
 								$td_type = "<td style=\"text-align: center;\">" . pfb_hsc($subdata[1]) . "</td>";
 							}
 
@@ -491,16 +497,16 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 			<div>
 				&emsp;
 				<span class="text-warning" style="font-size:12px; background-color: #424242;"
-					title="Table limit reached! Change the limit in 'Alert Settings' on 'Reports'; a higher limit slows page refresh.">
-					<small>Displaying [ <?= $pfbmaxtable; ?> ] entries.</small>
+					title="<?=pfb_text_html('reports.stats.limit.title')?>">
+					<small><?=pfb_text_html('reports.stats.limit', ['count' => (string) $pfbmaxtable])?></small>
 				</span>
 			</div>
 			<?php elseif ($kept < $topcount): ?>
 			<div>
 				&emsp;
 				<span class="text-warning" style="font-size:12px; background-color: #424242;"
-					title="This table keeps its most frequent values only, whatever the 'Max table entries' limit.">
-					<small>Displaying the [ <?= $kept; ?> ] most frequent of [ <?= $topcount; ?> ] entries.</small>
+					title="<?=pfb_text_html('reports.stats.kept.title')?>">
+					<small><?=pfb_text_html('reports.stats.kept', ['kept' => (string) $kept, 'count' => (string) $topcount])?></small>
 				</span>
 			</div>
 			<?php endif; ?>

@@ -1028,11 +1028,6 @@ foreach (array('existing', 'actual') as $pftype) {
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
-/**
- * How long a temporary Unlock lasts, seconds => label (issue #1508, owner 2026-12-14): these presets alone, 5 minutes by
- * default, 24 hours at most.
- */
-const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
 const PFB_UNLOCK_DURATION_DEFAULT = 300;
 
 // What Core's logs name as the list of pfB-ZTA's rule (link.ZTAList, issue #5744)
@@ -14210,7 +14205,7 @@ function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''):
  */
 function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 	$answer = $call('GetTemporaryUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
-	if (($error = pfb_update_core_failure($answer)) !== NULL) {
+	if (($error = pfb_core_failure_text($answer)) !== NULL) {
 		return [];
 	}
 	$set = [];
@@ -14240,16 +14235,30 @@ function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
 	foreach ($set as $domain => $u) {
 		$unlocks[] = ['domain' => (string) $domain] + $u;
 	}
-	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
+	return pfb_core_failure_text($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
 		NULL, PFB_CORE_PAGE_TIMEOUT));
 }
 
 /**
- * The posted Unlock duration in seconds when it is one of PFB_UNLOCK_DURATIONS, otherwise the default.
+ * How long a temporary Unlock lasts, seconds => text (issue #1508, owner 2026-12-14): these presets alone, 5 minutes by
+ * default, 24 hours at most.
+ */
+function pfb_unlock_durations(): array {
+	return [
+		60 => pfb_text('reports.unlock.duration.60'),
+		300 => pfb_text('reports.unlock.duration.300'),
+		900 => pfb_text('reports.unlock.duration.900'),
+		3600 => pfb_text('reports.unlock.duration.3600'),
+		86400 => pfb_text('reports.unlock.duration.86400'),
+	];
+}
+
+/**
+ * The posted Unlock duration in seconds when it is one of pfb_unlock_durations(), otherwise the default.
  */
 function pfb_unlock_duration(mixed $posted): int {
 	$seconds = is_string($posted) && ctype_digit($posted) ? (int) $posted : 0;
-	return isset(PFB_UNLOCK_DURATIONS[$seconds]) ? $seconds : PFB_UNLOCK_DURATION_DEFAULT;
+	return isset(pfb_unlock_durations()[$seconds]) ? $seconds : PFB_UNLOCK_DURATION_DEFAULT;
 }
 
 /**
@@ -14262,7 +14271,7 @@ function pfb_unlock_duration(mixed $posted): int {
  */
 function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, string $type, int $expires = 0): ?string {
 	if (pfb_alerts_user_config_readonly()) {	// no config.xml write refuses it: Core is not asked
-		return PFB_ALERTS_CONFIG_READONLY;
+		return pfb_text('reports.unlock.readonly');
 	}
 	$error = NULL;
 	$set = pfb_dnsbl_unlocks($call, $error);
@@ -14287,20 +14296,20 @@ function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, s
 // temporary-unlock STORE operation + status message: unlock ADDS an unlock ('unlock'), relock of a
 // whitelisted domain ADDS a temporary lock ('relock', issue #1508), lock/reunlock REMOVE the entry ('lock').
 // An UNKNOWN action returns an empty mode so the handler does NOTHING — a crafted POST cannot
-// mutate the store. 'msg' carries a single %s for the domain (sprintf in the handler); empty
-// for an unknown action so the redirect shows no status.
+// mutate the store. 'msg' makes the message for the domain; '' for an unknown
+// action so the redirect shows no status.
 function pfb_dnsbl_unlock_action($action) {
 	switch ($action) {
 		case 'unlock':
-			return array('mode' => 'unlock', 'msg' => 'The Domain [ %s ] has been temporarily Unlocked from DNSBL!');
+			return array('mode' => 'unlock', 'msg' => static fn(string $domain): string => pfb_text('reports.unlock.domain.unlocked', ['domain' => $domain]));
 		case 'lock':
-			return array('mode' => 'lock',   'msg' => 'The Domain [ %s ] has been Locked into DNSBL!');
+			return array('mode' => 'lock',   'msg' => static fn(string $domain): string => pfb_text('reports.unlock.domain.locked', ['domain' => $domain]));
 		case 'relock':
-			return array('mode' => 'relock', 'msg' => 'The Domain [ %s ] has been temporarily Re-Locked into DNSBL!');
+			return array('mode' => 'relock', 'msg' => static fn(string $domain): string => pfb_text('reports.unlock.domain.relocked', ['domain' => $domain]));
 		case 'reunlock':
-			return array('mode' => 'lock',   'msg' => 'The Domain [ %s ] has been Unlocked from DNSBL!');
+			return array('mode' => 'lock',   'msg' => static fn(string $domain): string => pfb_text('reports.unlock.domain.lock_ended', ['domain' => $domain]));
 		default:
-			return array('mode' => '', 'msg' => '');
+			return array('mode' => '', 'msg' => static fn(string $domain): string => '');
 	}
 }
 
@@ -16186,12 +16195,12 @@ function pfb_ip_render_attribution(array $fields): array {
 
 	$rq = pfb_ip_render_query($fields);
 	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
-		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '', 'custom' => NULL);
+		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '', 'custom' => NULL, 'unlisted' => FALSE);
 	$row['reputation'] = $row['reputation_new'] = pfb_ip_reputation_network($fields[21] ?? NULL);	// a Unified row's duplicate mark else
 	if (!pfb_ip_row_of_a_list($fields)) {
 		$row['pfb_geoip'] = FALSE;
 		if ($fields[13] === PFB_ZTA_LIST) {
-			$row['pfb_matchtitle'] = gettext('pfB-DNS did not give this device this address');
+			$row['pfb_matchtitle'] = pfb_text_html('reports.ip.zta');
 		}
 		return $row;
 	}
@@ -16206,8 +16215,9 @@ function pfb_ip_render_attribution(array $fields): array {
 	if ($now === NULL || $now['listed']) {
 		$row['mask'] = $mask($fields[14]);
 	} elseif ($now['feed'] === '') {
-		$row['feed_new'] = $row['eval_new'] = 'Not listed!';
-		$row['pfb_matchtitle'] = 'This IP is not currently listed!';
+		$row['unlisted'] = TRUE;
+		$row['feed_new'] = $row['eval_new'] = pfb_text('reports.ip.unlisted');
+		$row['pfb_matchtitle'] = pfb_text_html('reports.ip.unlisted.title');
 	} else {
 		$row['feed_new'] = $now['feed'];
 		$row['eval_new'] = $now['entry'];
@@ -18791,7 +18801,7 @@ function pfb_ip_unlocks(callable $call, ?string &$error = NULL, ?bool &$queued =
 	$queued = FALSE;
 	$deny = [];
 	$answer = $call('GetTemporaryIPUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
-	if (($error = pfb_update_core_failure($answer)) !== NULL) {
+	if (($error = pfb_core_failure_text($answer)) !== NULL) {
 		return [];
 	}
 	$queued = ($answer['body']['queued'] ?? FALSE) === TRUE;
@@ -18869,7 +18879,7 @@ function pfb_ip_unlock_toggle(callable $call, string $mode, string $ip, string $
 		$params['exempt'] = [$ip];
 	}
 	$answer = $call('SetTemporaryIPUnlocks', $params, NULL, PFB_CORE_PAGE_TIMEOUT);
-	$error = pfb_update_core_failure($answer);
+	$error = pfb_core_failure_text($answer);
 	return ['error' => $error, 'sent' => TRUE, 'queued' => $error === NULL && ($answer['body']['queued'] ?? FALSE) === TRUE];
 }
 

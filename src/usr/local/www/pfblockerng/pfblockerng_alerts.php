@@ -70,12 +70,12 @@ $pfbreplyrec	= pfb_csv_list($pfb['aglobal']['pfbreplyrec'] ?? NULL);
 // was added after the rest -- an existing config predating it lacks the key, so a plain
 // `?:` would warn on the missing offset; the other keys have always been present.
 $uni_defaults = array(
-	'block'    => array('light_default' => '#FFF9C4', 'dark_default' => '#665E17', 'light_help' => 'IP Block Event color',       'dark_help' => 'IP Block Event color',       'gated' => FALSE, 'safe_read' => FALSE),
-	'permit'   => array('light_default' => '#80CBC4', 'dark_default' => '#2D6560', 'light_help' => 'IP Permit Event color',      'dark_help' => 'IP Permit Event color',      'gated' => FALSE, 'safe_read' => FALSE),
-	'match'    => array('light_default' => '#B3E5FC', 'dark_default' => '#336279', 'light_help' => 'IP Match Event color',       'dark_help' => 'IP Match Event color',       'gated' => FALSE, 'safe_read' => FALSE),
-	'dnsbl'    => array('light_default' => '#EF9A9A', 'dark_default' => '#B81717', 'light_help' => 'DNSBL Block Event color',    'dark_help' => 'DNSBL Block Event color',    'gated' => TRUE,  'safe_read' => FALSE),
-	'upstream' => array('light_default' => '#CE93D8', 'dark_default' => '#9C27B0', 'light_help' => 'Upstream Block Event color', 'dark_help' => 'Upstream Block Event color', 'gated' => TRUE,  'safe_read' => TRUE),
-	'reply'    => array('light_default' => '#E8E8E8', 'dark_default' => '#54585E', 'light_help' => 'DNS Reply Event color (Resolver only)', 'dark_help' => 'DNS Reply Event color', 'gated' => TRUE, 'safe_read' => FALSE),
+	'block'    => array('light_default' => '#FFF9C4', 'dark_default' => '#665E17', 'light_help' => pfb_text_html('reports.color.ip_block'),       'dark_help' => pfb_text_html('reports.color.ip_block'),       'gated' => FALSE, 'safe_read' => FALSE),
+	'permit'   => array('light_default' => '#80CBC4', 'dark_default' => '#2D6560', 'light_help' => pfb_text_html('reports.color.ip_permit'),      'dark_help' => pfb_text_html('reports.color.ip_permit'),      'gated' => FALSE, 'safe_read' => FALSE),
+	'match'    => array('light_default' => '#B3E5FC', 'dark_default' => '#336279', 'light_help' => pfb_text_html('reports.color.ip_match'),       'dark_help' => pfb_text_html('reports.color.ip_match'),       'gated' => FALSE, 'safe_read' => FALSE),
+	'dnsbl'    => array('light_default' => '#EF9A9A', 'dark_default' => '#B81717', 'light_help' => pfb_text_html('reports.color.dnsbl_block'),    'dark_help' => pfb_text_html('reports.color.dnsbl_block'),    'gated' => TRUE,  'safe_read' => FALSE),
+	'upstream' => array('light_default' => '#CE93D8', 'dark_default' => '#9C27B0', 'light_help' => pfb_text_html('reports.color.upstream_block'), 'dark_help' => pfb_text_html('reports.color.upstream_block'), 'gated' => TRUE,  'safe_read' => TRUE),
+	'reply'    => array('light_default' => '#E8E8E8', 'dark_default' => '#54585E', 'light_help' => pfb_text_html('reports.color.dns_reply_resolver'), 'dark_help' => pfb_text_html('reports.color.dns_reply'), 'gated' => TRUE, 'safe_read' => FALSE),
 );
 
 foreach ($uni_defaults as $u_type => $u_cfg) {
@@ -123,7 +123,7 @@ $dnsblfilterlimitentries = $pfb['aglobal']['dnsblfilterlimitentries'] != '' ? $p
 $dnsfilterlimitentries   = $pfb['aglobal']['dnsfilterlimitentries']   != '' ? $pfb['aglobal']['dnsfilterlimitentries']   : $aglobal_array['dnsfilterlimitentries'];
 
 $alert_view	= 'alert';
-$alert_title	= '';
+$alert_filters	= '';	// whose filter fields the page shows: 'reply', 'unified' or, as '', those of IP and DNSBL
 $alert_summary	= FALSE;
 // The 'Collect Alert Statistics' block below (reached only when $alert_summary
 // is TRUE) always assigns this fresh; the stats-render section far below reads
@@ -160,49 +160,44 @@ if (isset($_GET) && isset($_GET['view']) || isset($_REQUEST) && isset($_REQUEST[
 		case 'dnsbl_stat':
 			$alert_view	= 'dnsbl_stat';
 			$alert_log	= $pfb['dnslog'];
-			$alert_title	= 'DNSBL Block';
 			$active		= array('dnsbl' => TRUE);
 			break;
 		case 'dnsbl_reply_stat':
 			$alert_view	= 'dnsbl_reply_stat';
 			$alert_log	= $pfb['dnsreplylog'];
-			$alert_title	= 'DNS Reply';
 			$active		= array('dnsbl_reply_stat' => TRUE);
 			break;
 		case 'ip_block_stat':
 			$alert_view	= 'ip_block_stat';
 			$alert_log	= $pfb['ip_blocklog'];
-			$alert_title	= 'IP Block';
 			$active		= array('ip_block' => TRUE);
 			break;
 		case 'ip_permit_stat':
 			$alert_view	= 'ip_permit_stat';
 			$alert_log	= $pfb['ip_permitlog'];
-			$alert_title	= 'IP Permit';
 			$active		= array('ip_permit' => TRUE);
 			break;
 		case 'ip_match_stat':
 			$alert_view	= 'ip_match_stat';
 			$alert_log	= $pfb['ip_matchlog'];
-			$alert_title	= 'IP Match';
 			$active		= array('ip_match' => TRUE);
 			break;
 		case 'reply':
 			$alert_view	= 'reply';
 			$alert_log	= $pfb['dnsreplylog'];
-			$alert_title	= 'DNS Reply';
+			$alert_filters	= 'reply';
 			$active		= array('reply' => TRUE);
 			break;
 		case 'unified':
 			$alert_view	= 'unified';
 			$alert_log	= $pfb['unilog'];
-			$alert_title	= 'Unified Logs';
+			$alert_filters	= 'unified';
 			$active		= array('unified' => TRUE);
 			break;
 		default:
 			$alert_view	= 'alert';
 			$alert_log	= '';
-			$alert_title	= '';
+			$alert_filters	= '';
 			$active		= array('alerts' => TRUE, 'unified' => FALSE, 'ip_block' => FALSE, 'ip_permit' => FALSE, 'ip_match' => FALSE,
 						'dnsbl' => FALSE, 'reply' => FALSE, 'dnsbl_reply_stat' => FALSE);
 			break;
@@ -228,7 +223,7 @@ if (!$alert_summary) {
 
 		// Add Default pfBlockerNG IP Whitelist
 		if (empty($clists[$type]['options'])) {
-			$clists[$type]['options'][] = 'Create new pfB_Whitelist_' . substr($gtype, 2);
+			$clists[$type]['options'][] = 'NEW_pfB_Whitelist_' . substr($gtype, 2);
 		}
 	}
 
@@ -255,14 +250,16 @@ if (!$alert_summary) {
 
 // Collect all existing unlocked Domains: Core's set is the source of truth (#3977)
 $dnsbl_unlock_error = NULL;
-$dnsbl_unlock	= pfb_dnsbl_unlocks('pfb_core_call', $dnsbl_unlock_error);
+$dnsbl_unlock	= pfb_text_english(static function () use (&$dnsbl_unlock_error): array { return pfb_dnsbl_unlocks('pfb_core_call', $dnsbl_unlock_error); });
 if ($dnsbl_unlock_error !== NULL) {
 	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary DNSBL unlocks: {$dnsbl_unlock_error}\n", 1);
 }
 
 // Collect all existing unlocked IPs, and the tables each is unlocked in: Core holds them (issues #1508, #4716)
 $ip_unlock_error = $ip_unlock_queued = $ip_deny_tables = NULL;
-$ip_unlocks	= pfb_ip_unlocks('pfb_core_call', $ip_unlock_error, $ip_unlock_queued, $ip_deny_tables);
+$ip_unlocks	= pfb_text_english(static function () use (&$ip_unlock_error, &$ip_unlock_queued, &$ip_deny_tables): array {
+	return pfb_ip_unlocks('pfb_core_call', $ip_unlock_error, $ip_unlock_queued, $ip_deny_tables);
+});
 $ip_unlock	= pfb_ip_unlock_tables($ip_unlocks, $ip_deny_tables);
 if ($ip_unlock_error !== NULL) {
 	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary IP unlocks: {$ip_unlock_error}\n", 1);
@@ -307,14 +304,14 @@ if (!$stats_data && isset($_REQUEST)) {
 
 // Select field options
 
-$options_pfbpageload	= [	'unified'		=> 'Unified Log',
-				'default'		=> 'Alerts Tab',
-				'ip_block_stat'		=> 'IP Block Stats',
-				'ip_permit_stat'	=> 'IP Permit Stats',
-				'ip_match_stat'		=> 'IP Match Stats',
-				'reply'			=> 'DNS Reply',
-				'dnsbl_reply_stat'	=> 'DNS Reply Stats',
-				'dnsbl_stat'		=> 'DNSBL Block Stats'
+$options_pfbpageload	= [	'unified'		=> pfb_text('reports.page.unified'),
+				'default'		=> pfb_text('reports.page.alerts'),
+				'ip_block_stat'		=> pfb_text('tab.reports.ip_block_stats'),
+				'ip_permit_stat'	=> pfb_text('tab.reports.ip_permit_stats'),
+				'ip_match_stat'		=> pfb_text('tab.reports.ip_match_stats'),
+				'reply'			=> pfb_text('tab.reports.dns_reply'),
+				'dnsbl_reply_stat'	=> pfb_text('tab.reports.dns_reply_stats'),
+				'dnsbl_stat'		=> pfb_text('tab.reports.dnsbl_block_stats')
 				];
 
 $options_pfbmaxtable	= [	'100'	=> '100',
@@ -328,7 +325,7 @@ $options_pfbmaxtable	= [	'100'	=> '100',
 				'8000'	=> '8,000',
 				'9000'	=> '9,000',
 				'10000'	=> '10,000',
-				'max'	=> 'No limit'
+				'max'	=> pfb_text('reports.settings.max_rows.no_limit')
 				];
 
 $options_pfbextdns	= [	'8.8.4.4'		=> 'Google 8.8.4.4',
@@ -375,74 +372,74 @@ $options_pfbreplyrec	= [	'A'		=> 'A',
 				'Unknown'	=> 'Unknown'
 				];
 
-$options_pfbchartcnt	= [	'24'	=> '24 Hrs (~1 Day)',
-				'48'	=> '48 Hrs (~2 Days)',
-				'72'	=> '72 Hrs (~3 Days)',
-				'96'	=> '96 Hrs (~4 Days)',
-				'120'	=> '120 Hrs (~5 Days)',
-				'144'	=> '144 Hrs (~6 Days)',
-				'168'	=> '168 Hrs (~1 week)',
-				'336'	=> '336 Hrs (~2 weeks)',
-				'672'	=> '672 Hrs (~1 Month)',
-				'1344'	=> '1344 Hrs (~2 Months)',
-				'2016'	=> '2016 Hrs (~3 Months)',
-				'2688'	=> '2688 Hrs (~4 Months)',
-				'4032'	=> '4032 Hrs (~6 Months)',
-				'8064'	=> '8064 Hrs (~1 Year)',
-				'max'	=> 'All time'
+$options_pfbchartcnt	= [	'24'	=> pfb_text('reports.range.24'),
+				'48'	=> pfb_text('reports.range.48'),
+				'72'	=> pfb_text('reports.range.72'),
+				'96'	=> pfb_text('reports.range.96'),
+				'120'	=> pfb_text('reports.range.120'),
+				'144'	=> pfb_text('reports.range.144'),
+				'168'	=> pfb_text('reports.range.168'),
+				'336'	=> pfb_text('reports.range.336'),
+				'672'	=> pfb_text('reports.range.672'),
+				'1344'	=> pfb_text('reports.range.1344'),
+				'2016'	=> pfb_text('reports.range.2016'),
+				'2688'	=> pfb_text('reports.range.2688'),
+				'4032'	=> pfb_text('reports.range.4032'),
+				'8064'	=> pfb_text('reports.range.8064'),
+				'max'	=> pfb_text('reports.range.all')
 				];
 
-$options_pfbchartstyle	= [	'twotone'	=> 'Two-Tone',
-				'greyscale'	=> 'Grey-Scale',
-				'multi'		=> 'Multi-Color'
+$options_pfbchartstyle	= [	'twotone'	=> pfb_text('reports.chart.style.twotone'),
+				'greyscale'	=> pfb_text('reports.chart.style.greyscale'),
+				'multi'		=> pfb_text('reports.chart.style.multi')
 				];
 
-$options_ip_stats	= [	'ipchart'	=> 'IP Event Timeline',
-				'srcipin'	=> 'Top SRC IP Inbound',
-				'srcipout'	=> 'Top SRC IP Outbound',
-				'dstipin'	=> 'Top DST IP Inbound',
-				'dstipout'	=> 'Top DST IP Outbound',
-				'srcport'	=> 'Top SRC Port',
-				'dstport'	=> 'Top DST Port',
-				'geoip'		=> 'Top GeoIP',
-				'asn'		=> 'Top ASN',
-				'aliasname'	=> 'Top Aliasname',
-				'feed'		=> 'Top Feed',
-				'interface'	=> 'Top Interface',
-				'protocol'	=> 'Top Protocol',
-				'direction'	=> 'Top Direction',
-				'date'		=> 'Historical Summary'
+$options_ip_stats	= [	'ipchart'	=> pfb_text('reports.panel.ip_timeline'),
+				'srcipin'	=> pfb_text('reports.hide.src_ip_in'),
+				'srcipout'	=> pfb_text('reports.hide.src_ip_out'),
+				'dstipin'	=> pfb_text('reports.hide.dst_ip_in'),
+				'dstipout'	=> pfb_text('reports.hide.dst_ip_out'),
+				'srcport'	=> pfb_text('reports.hide.src_port'),
+				'dstport'	=> pfb_text('reports.panel.dst_port'),
+				'geoip'		=> pfb_text('reports.panel.geoip'),
+				'asn'		=> pfb_text('reports.panel.asn'),
+				'aliasname'	=> pfb_text('reports.panel.aliasname'),
+				'feed'		=> pfb_text('reports.panel.feed'),
+				'interface'	=> pfb_text('reports.panel.interface'),
+				'protocol'	=> pfb_text('reports.panel.protocol'),
+				'direction'	=> pfb_text('reports.panel.direction'),
+				'date'		=> pfb_text('reports.hide.ip_date')
 				];
 
-$options_pfbdnsblstat	= [	'dnsblchart'	=> 'DNSBL Event Timeline',
-				'dnsbldomain'	=> 'Top Blocked Domain',
-				'dnsblevald'	=> 'Top Blocked Eval\'d',
-				'dnsblgptotal'	=> 'Top Group Count',
-				'dnsblgpblock'	=> 'Top Blocked Group',
-				'dnsblfeed'	=> 'Top Blocked Feed',
-				'dnsblip'	=> 'Top Source IP',
-				'dnsblagent'	=> 'Top Blocking mode',
-				'dnsbltld'	=> 'Top TLD',
-				'dnsblwebtype'	=> 'Top Webpage Types',
-				'dnsblmode'	=> 'Top DNSBL Modes',
-				'dnsbldatehr'	=> 'Top Date/Hr',
-				'dnsbldatehrmin'=> 'Top Date/Hr/Min',
-				'dnsbldate'	=> 'Top Date'
+$options_pfbdnsblstat	= [	'dnsblchart'	=> pfb_text('reports.panel.dnsbl_timeline'),
+				'dnsbldomain'	=> pfb_text('reports.panel.blocked_domain'),
+				'dnsblevald'	=> pfb_text('reports.hide.blocked_evaluated'),
+				'dnsblgptotal'	=> pfb_text('reports.panel.group_count'),
+				'dnsblgpblock'	=> pfb_text('reports.panel.blocked_group'),
+				'dnsblfeed'	=> pfb_text('reports.hide.blocked_feed'),
+				'dnsblip'	=> pfb_text('reports.panel.source_ip'),
+				'dnsblagent'	=> pfb_text('reports.hide.blocking_mode'),
+				'dnsbltld'	=> pfb_text('reports.panel.tld'),
+				'dnsblwebtype'	=> pfb_text('reports.hide.webpage_types'),
+				'dnsblmode'	=> pfb_text('reports.panel.dnsbl_modes'),
+				'dnsbldatehr'	=> pfb_text('reports.panel.date_hour'),
+				'dnsbldatehrmin'=> pfb_text('reports.panel.date_hour_minute'),
+				'dnsbldate'	=> pfb_text('reports.panel.date')
 				];
 
-$options_pfbdnsblreplystat = [	'replychart'    => 'Reply Event Timeline',
-				'replytype'	=> 'Top Reply Type',
-				'replyorec'	=> 'Top Reply Orig Record',
-				'replyrec'	=> 'Top Reply Record',
-				'replyttl'	=> 'Top TTL',
-				'replydomain'	=> 'Top Reply Domain',
-				'replytld'	=> 'Top Reply TLD',
-				'replytld2'	=> 'Top Reply TLD 2nd level',
-				'replytld3'	=> 'Top Reply TLD 3rd level',
-				'replysrcip'	=> 'Top Reply SRC IP',
-				'replydstip'	=> 'Top Reply DST IP',
-				'replysrcipd'	=> 'Top Reply SRC IP/Domain',
-				'replydate'	=> 'Top Date'
+$options_pfbdnsblreplystat = [	'replychart'    => pfb_text('reports.panel.reply_timeline'),
+				'replytype'	=> pfb_text('reports.panel.reply_type'),
+				'replyorec'	=> pfb_text('reports.panel.reply_original_record'),
+				'replyrec'	=> pfb_text('reports.panel.reply_record'),
+				'replyttl'	=> pfb_text('reports.hide.ttl'),
+				'replydomain'	=> pfb_text('reports.panel.reply_domain'),
+				'replytld'	=> pfb_text('reports.panel.reply_tld'),
+				'replytld2'	=> pfb_text('reports.panel.reply_tld_2'),
+				'replytld3'	=> pfb_text('reports.panel.reply_tld_3'),
+				'replysrcip'	=> pfb_text('reports.panel.reply_src_ip'),
+				'replydstip'	=> pfb_text('reports.panel.reply_dst_ip'),
+				'replysrcipd'	=> pfb_text('reports.panel.reply_src_ip_domain'),
+				'replydate'	=> pfb_text('reports.panel.date')
 				];
 
 if (isset($_POST) && !empty($_POST)) {
@@ -564,14 +561,14 @@ if (isset($_POST) && !empty($_POST)) {
 			unset($pfb['aglobal']['hostlookup']);
 		}
 
-		$pageview = htmlspecialchars(trim(strstr($_POST['save'], ' ', FALSE)));
+		$pageview = htmlspecialchars(trim(strrchr($_POST['save'], ' ')));
 		if (!in_array($pageview, array('', 'dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'))) {
 			$pageview = 'alert';
 		}
 
 		PfbConfig::writeSection('installedpackages/pfblockerngglobal', $pfb['aglobal']);
 		$not_saved = pfb_dns_config_write_failed(write_config('pfBlockerNG: Update ALERT tab settings.', FALSE));
-		header("Location: /pfblockerng/pfblockerng_alerts.php?view={$pageview}" . ($not_saved ? '&savemsg=' . urlencode(trim(PFB_ALERTS_NOT_SAVED)) : ''));
+		header("Location: /pfblockerng/pfblockerng_alerts.php?view={$pageview}" . ($not_saved ? '&savemsg=' . urlencode(pfb_text('reports.error.not_saved')) : ''));
 		exit;
 	}
 
@@ -641,14 +638,14 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 
 					// Apply POST setting
-					$_POST['filterlogentries_submit'] = 'Apply Filter';
+					$_POST['filterlogentries_submit'] = pfb_text('reports.filter.apply');
 				}
 			}
 		}
 	}
 
 	// Filter Alerts based on user defined 'filter settings'
-	if (isset($_POST['filterlogentries_submit']) && $_POST['filterlogentries_submit'] == 'Apply Filter' && !empty($filter_type)) {
+	if (isset($_POST['filterlogentries_submit']) && $_POST['filterlogentries_submit'] == pfb_text('reports.filter.apply') && !empty($filter_type)) {
 
 		$pfb['filterlogentries'] = TRUE;
 
@@ -743,7 +740,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// If IP is not valid or Table not valid, exit.
 		if (empty($ip) || empty($table)) {
-			$savemsg = gettext('Cannot Exempt: IP address not valid or Table not valid');
+			$savemsg = pfb_text('reports.error.exempt_operands');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -766,7 +763,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// If Domain field is empty, exit.
 		if (empty($domain)) {
-			$savemsg = gettext('Cannot add the domain to a DNSBL Group - Domain name missing');
+			$savemsg = pfb_text('reports.error.dnsbl_add_operands');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -785,17 +782,18 @@ if (isset($_POST) && !empty($_POST)) {
 		$refused = array();
 		if (array_intersect_key($clists['dnsbl'][$list]['data'] ?? array(), array_flip(array_map('pfb_custom_source_domain', array($entry, ".{$domain}"))))) {
 			$added = $list;
-			$savemsg = "Domain [ {$entry} ] already exists in DNSBL Group [ {$list} ]";
+			$savemsg = pfb_text('reports.dnsbl_add.exists', ['entry' => $entry, 'group' => $list]);
 		} else {
 			$added = pfb_own_list_add('dnsbl', 'Deny', $option, empty($descr) ? $entry : "{$entry} # {$descr}", $refused);
 			if ($added === '') {
-				$savemsg = "Domain [ {$entry} ] was not added: " . ($refused ? reset($refused) . ' Use Wildcard, or another Custom Source.' : 'select one of the Custom Sources of the DNSBL Groups.');
+				$savemsg = $refused ? pfb_text('reports.error.not_added', ['entry' => $entry, 'reason' => reset($refused)])
+				    : pfb_text('reports.dnsbl_add.no_source', ['entry' => $entry]);
 			} else {
-				$savemsg = "Added domain [ {$entry} ] to the DNSBL Custom Source [ {$added} ]. You may need to flush your OS/Browser DNS Cache!";
+				$savemsg = pfb_text('reports.dnsbl_add.added', ['entry' => $entry, 'source' => $added]) . ' ' . pfb_text('reports.message.flush');
 				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
 			}
 			if ($suffix) {
-				$savemsg .= " Its subdomains are not blocked: [ {$domain} ] is in the Public Suffix List.";
+				$savemsg .= ' ' . pfb_text('reports.dnsbl_add.suffix', ['domain' => $domain]);
 			}
 		}
 
@@ -803,16 +801,16 @@ if (isset($_POST) && !empty($_POST)) {
 		$allowed = $added === '' ? array() : pfb_whitelist_remove($domain, $_POST['dnsbl_wildcard'] == 'true');
 		if ($allowed) {
 			$history[] = "Removed [ {$domain} ] from the Custom Sources that allow it";
-			$savemsg .= " Removed [ {$domain} ] from the Custom Source(s) that allow it: " . implode(', ', $allowed) . '.';
+			$savemsg .= ' ' . pfb_text('reports.whitelist.removed', ['entry' => $domain, 'sources' => implode(', ', $allowed)]);
 		}
 		$savemsg .= $added === '' ? '' : pfb_whitelist_still($domain);
 
 		// Issue #4706: the Custom Sources are settings; as their page's save does, the next Update applies them.
 		if ($history && pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE))) {
-			$savemsg = "Domain [ {$domain} ]:" . PFB_ALERTS_NOT_SAVED;
+			$savemsg = pfb_text('reports.error.domain_not_saved', ['domain' => $domain]);
 		} elseif ($history) {
 			pfb_alerts_setting_saved('pfb_core_call');
-			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
+			$savemsg .= ' ' . pfb_text('reports.message.next_update');
 		}
 
 		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
@@ -833,7 +831,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// If Domain or Table field is empty, exit.
 		if (empty($domain) || empty($table)) {
-			$savemsg = pfb_alerts_domain_error('Whitelist', $_POST['domain'] ?? '', (string) $domain, gettext('Cannot Whitelist - Domain name or DNSBL Table value missing'));
+			$savemsg = pfb_alerts_domain_error('Whitelist', $_POST['domain'] ?? '', (string) $domain, pfb_text('reports.error.whitelist_operands'));
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -989,35 +987,37 @@ if (isset($_POST) && !empty($_POST)) {
 			if ($whitelist !== '') {
 				$allowed = pfb_own_list_add('dnsbl', 'Permit', is_string($_POST['dnsbl_permitlist'] ?? NULL) ? $_POST['dnsbl_permitlist'] : '', $whitelist, $wl_untaken);
 				if ($allowed === '') {
-					$savemsg = "Domain [ {$domain} ] was not added: " . ($wl_untaken ? reset($wl_untaken) . ' Use Wildcard, or another Custom Source.' : 'select one of the Custom Sources that allow domains.');
+					$savemsg = $wl_untaken ? pfb_text('reports.error.not_added', ['entry' => $domain, 'reason' => reset($wl_untaken)])
+					    : pfb_text('reports.whitelist.no_source', ['domain' => $domain]);
 					header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 					exit;
 				}
 				$wl_added = array_diff($wl_added, array_keys($wl_untaken));
 			}
 
-			$savemsg = '';
+			$said = array();
 			if (!empty($wl_added)) {
-				$savemsg = gettext('Whitelisted: [ ') . implode(' | ', $wl_added) . ' ].';
+				$said[] = pfb_text('reports.whitelist.added', ['names' => implode(' | ', $wl_added)]);
 			}
 			if (!empty($wl_listed)) {
-				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Already whitelisted: [ ') . implode(' | ', $wl_listed) . ' ].';
+				$said[] = pfb_text('reports.whitelist.listed', ['names' => implode(' | ', $wl_listed)]);
 			}
 			if (!empty($wl_refused)) {
-				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, a whole public suffix: [ ') . implode(' | ', $wl_refused) . ' ].';
+				$said[] = pfb_text('reports.whitelist.suffix', ['names' => implode(' | ', $wl_refused)]);
 			}
 			if (!empty($wl_unchecked)) {
-				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, the Public Suffix List cannot be read: [ ')
-					. implode(' | ', $wl_unchecked) . ' ].';
+				$said[] = pfb_text('reports.whitelist.unchecked', ['names' => implode(' | ', $wl_unchecked)]);
 			}
 			if (!empty($wl_unusable)) {
-				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, not a usable name: [ ') . implode(' | ', $wl_unusable) . ' ].';
+				$said[] = pfb_text('reports.whitelist.unusable', ['names' => implode(' | ', $wl_unusable)]);
 			}
 			if (!empty($wl_untaken)) {
-				$savemsg .= ' Not whitelisted: [ ' . implode(' | ', array_keys($wl_untaken)) . ' ]: ' . reset($wl_untaken) . " It can still block [ {$domain} ].";
+				$said[] = pfb_text('reports.whitelist.untaken', [
+				    'names' => implode(' | ', array_keys($wl_untaken)), 'reason' => reset($wl_untaken), 'domain' => $domain]);
 			}
 			if (!empty($wl_added)) {
-				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!') . " Custom Source: [ {$allowed} ].";
+				$said[] = pfb_text('reports.message.flush');
+				$said[] = pfb_text('reports.whitelist.source', ['source' => $allowed]);
 				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom Source [ {$allowed} ]";
 			}
 
@@ -1033,8 +1033,9 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 			if (!empty($cl_changed)) {
 				$history[] = "Removed [ {$domain} ] from Custom Source [ " . implode(' ], [ ', $cl_changed) . ' ] (whitelisted)';
-				$savemsg .= gettext(' Also removed from Custom Source(s): ') . implode(', ', $cl_changed) . '.';
+				$said[] = pfb_text('reports.whitelist.also_removed', ['sources' => implode(', ', $cl_changed)]);
 			}
+			$savemsg = implode(' ', $said);
 		}
 
 		// Save Domain/CNAME(s) to the TLD Exclusion customlist
@@ -1087,20 +1088,19 @@ if (isset($_POST) && !empty($_POST)) {
 			$exclude_string = implode("\r\n", $exclude_lines);
 
 			if (count($exclude_lines) > 1) {
-				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$excluded} ]";
+				$savemsg = pfb_text('reports.exclusion.added.names', ['names' => $excluded]);
 			}
 			else {
-				$savemsg = gettext('Added Domain [ ') . "{$domain} ]";
+				$savemsg = pfb_text('reports.exclusion.added', ['domain' => $domain]);
 			}
-			$savemsg .= gettext(" to the TLD Exclusion customlist.");
 			if (!empty($ex_refused)) {
-				$savemsg .= ' ' . gettext('Not excluded, a whole public suffix: [ ') . implode(' | ', $ex_refused) . ' ].';
+				$savemsg .= ' ' . pfb_text('reports.exclusion.suffix', ['names' => implode(' | ', $ex_refused)]);
 			}
 			if (!empty($ex_unchecked)) {
-				$savemsg .= ' ' . gettext('Not excluded, the Public Suffix List cannot be read: [ ') . implode(' | ', $ex_unchecked) . ' ].';
+				$savemsg .= ' ' . pfb_text('reports.exclusion.unchecked', ['names' => implode(' | ', $ex_unchecked)]);
 			}
 			if (!empty($ex_unusable)) {
-				$savemsg .= ' ' . gettext('Not excluded, not a usable name: [ ') . implode(' | ', $ex_unusable) . ' ].';
+				$savemsg .= ' ' . pfb_text('reports.exclusion.unusable', ['names' => implode(' | ', $ex_unusable)]);
 			}
 
 			if (!isset($clists['tld_wildcard_exclusion']['data'][$domain])) {
@@ -1117,7 +1117,7 @@ if (isset($_POST) && !empty($_POST)) {
 		if ($history) {
 			$dnsbl_changed = !pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE));
 			if (!$dnsbl_changed) {
-				$savemsg = "Domain [ {$domain} ]:" . PFB_ALERTS_NOT_SAVED;
+				$savemsg = pfb_text('reports.error.domain_not_saved', ['domain' => $domain]);
 			}
 		}
 
@@ -1126,7 +1126,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// temporary lock above the domain keeps the unlock in force.
 		if ($dnsbl_changed) {
 			pfb_alerts_setting_saved('pfb_core_call');
-			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
+			$savemsg .= ' ' . pfb_text('reports.message.next_update');
 		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 		exit;
@@ -1148,7 +1148,7 @@ if (isset($_POST) && !empty($_POST)) {
 		if ($entry = pfb_filter($_POST['domain'], PFB_FILTER_IP, 'alerts entry_delete', '', TRUE)) {
 			$table = pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts entry_delete', '', TRUE);
 			if (empty($entry) || empty($table)) {
-				$savemsg = "IP: [ {$entry} ] Table name is not valid and IP cannot be removed !";
+				$savemsg = pfb_text('reports.error.delete_table', ['ip' => $entry]);
 				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 				exit;
 			}
@@ -1159,7 +1159,7 @@ if (isset($_POST) && !empty($_POST)) {
 			// Domain
 		}
 		else {
-			$savemsg = gettext('Cannot Delete this entry, value missing or invalid.');
+			$savemsg = pfb_text('reports.error.delete_value');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -1174,12 +1174,12 @@ if (isset($_POST) && !empty($_POST)) {
 				$type	= 'DNSBL Whitelist';
 				$changed = pfb_whitelist_remove($entry, $_POST['entry_delete'] == 'delete_domainwildcard');
 				$pfb_found = $dnsbl_py_changes = $changed !== array();
-				$savemsg = $pfb_found ? "Removed [ {$entry} ] from the Custom Source(s) that allow it: " . implode(', ', $changed) . '.' . pfb_whitelist_still($entry)
-					: "Domain: [ {$entry} ] was not found in a Custom Source that allows it!";
+				$savemsg = $pfb_found ? pfb_text('reports.whitelist.removed', ['entry' => $entry, 'sources' => implode(', ', $changed)]) . pfb_whitelist_still($entry)
+					: pfb_text('reports.whitelist.not_found', ['entry' => $entry]);
 				break;
 			case 'delete_exclusion':
 				$type = 'TLD Exclusion';
-				$savemsg = "The Domain [ {$entry} ] has been deleted from the {$type} customlist!";
+				$savemsg = pfb_text('reports.exclusion.deleted', ['domain' => $entry]);
 				if (isset($clists['tld_wildcard_exclusion']['data'][$entry])) {
 					unset($clists['tld_wildcard_exclusion']['data'][$entry]);
 					$dnsbl_py_changes = TRUE;
@@ -1205,16 +1205,17 @@ if (isset($_POST) && !empty($_POST)) {
 				if ($changed !== array()) {
 					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$match[0]} ] from the {$type}", FALSE))) {
 						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
-						$savemsg = "[ {$match[1]} ] was not removed from the {$type}." . PFB_ALERTS_NOT_SAVED;
+						$savemsg = pfb_text('reports.exempt.not_removed', ['entry' => $match[1], 'version' => (string) $vtype]) . ' ' . pfb_text('reports.error.not_saved');
 						break;
 					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
-					$savemsg = "Removed [ {$match[1]} ] from the {$type}, Custom Source(s): " . implode(', ', $changed) . '.' . PFB_ALERTS_NEXT_UPDATE;
+					$savemsg = pfb_text('reports.exempt.removed', ['entry' => $match[1], 'version' => (string) $vtype, 'sources' => implode(', ', $changed)])
+					    . ' ' . pfb_text('reports.message.next_update');
 				}
 				else {
 					$pfb_found = FALSE;
-					$savemsg = "IP: [ {$entry} ] was not found in the {$type}!";
+					$savemsg = pfb_text('reports.exempt.not_found', ['ip' => $entry, 'version' => (string) $vtype]);
 				}
 				break;
 			case 'delete_ipwhitelist':
@@ -1232,31 +1233,33 @@ if (isset($_POST) && !empty($_POST)) {
 				if ($changed !== array()) {
 					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type}", FALSE))) {
 						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
-						$savemsg = "The IP [ {$entry} ] was not deleted from the [ {$table} ] Permit Alias." . PFB_ALERTS_NOT_SAVED;
+						$savemsg = pfb_text('reports.permit.not_removed', ['ip' => $entry, 'alias' => $table]) . ' ' . pfb_text('reports.error.not_saved');
 						break;
 					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
-					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias, Custom Source(s): " . implode(', ', $changed) . '.' . PFB_ALERTS_NEXT_UPDATE;
+					$savemsg = pfb_text('reports.permit.removed', ['ip' => $entry, 'alias' => $table, 'sources' => implode(', ', $changed)])
+					    . ' ' . pfb_text('reports.message.next_update');
 				}
 				else {
 					$pfb_found = FALSE;
-					$savemsg = "IP: [ {$entry} ] was not found in {$type}!";
+					$savemsg = pfb_text('reports.permit.not_found', ['ip' => $entry, 'version' => (string) $vtype, 'alias' => $table_2]);
 				}
 				break;
 			default:
 				$pfb_found = FALSE;
-				$savemsg = gettext('Cannot Delete this entry, invalid delete action.');
+				$savemsg = pfb_text('reports.error.delete_action');
 				break;
 		}
 
 		if ($pfb_found && !$config_flushed) {
 			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
-				$savemsg = "[ {$entry} ] was not deleted from the {$type} customlist." . PFB_ALERTS_NOT_SAVED;
+				$savemsg = ($type === 'TLD Exclusion' ? pfb_text('reports.exclusion.not_deleted', ['entry' => $entry])
+				    : pfb_text('reports.whitelist.not_deleted', ['entry' => $entry])) . ' ' . pfb_text('reports.error.not_saved');
 			} elseif ($dnsbl_py_changes) {
 				// Issue #4706: a DNSBL settings change, applied by the next Update as its page's save would be
 				pfb_alerts_setting_saved('pfb_core_call');
-				$savemsg .= PFB_ALERTS_NEXT_UPDATE;
+				$savemsg .= ' ' . pfb_text('reports.message.next_update');
 			}
 		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -1277,7 +1280,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// If Domain or DNSBL type field is empty, exit.
 		if (empty($domain) || empty($dnsbl_type)) {
-			$savemsg = pfb_alerts_domain_error('Lock/Unlock', $_POST['domain'] ?? '', (string) $domain, gettext('Cannot Lock/Unlock - Domain name or DNSBL Type value missing'));
+			$savemsg = pfb_alerts_domain_error('Lock/Unlock', $_POST['domain'] ?? '', (string) $domain, pfb_text('reports.error.lock_domain_operands'));
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -1288,15 +1291,13 @@ if (isset($_POST) && !empty($_POST)) {
 			$unlock_error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], $domain, $dnsbl_type, time() + $unlock_duration);
 		}
 
-		// sprintf with the (domain-filtered, so '%'-free) name; an unknown action's
-		// empty 'msg' yields an empty savemsg.
-		$savemsg = sprintf($ua['msg'], $domain);
+		$savemsg = $ua['msg']($domain);	// '' for an unknown action
 		if ($ua['mode'] === 'unlock' || $ua['mode'] === 'relock') {
-			$savemsg .= sprintf(gettext(' It ends on its own after %s.'), PFB_UNLOCK_DURATIONS[$unlock_duration]);
+			$savemsg .= ' ' . pfb_text('reports.unlock.ends', ['duration' => pfb_unlock_durations()[$unlock_duration]]);
 		}
 		if ($ua['mode'] !== '') {
-			$savemsg = $unlock_error === NULL ? $savemsg . gettext(' It takes effect within about 10 seconds.')
-			    : sprintf(gettext('The Domain [ %s ] was not changed: '), $domain) . $unlock_error;
+			$savemsg = $unlock_error === NULL ? $savemsg . ' ' . pfb_text('reports.unlock.takes_effect')
+			    : pfb_text('reports.unlock.not_changed', ['domain' => $domain, 'reason' => $unlock_error]);
 		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 		exit;
@@ -1314,7 +1315,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// If IP or table field is empty, exit.
 		if (empty($ip) || empty($table)) {
-			$savemsg = gettext('Cannot Lock/Unlock - IP Invalid or table missing');
+			$savemsg = pfb_text('reports.error.lock_ip_operands');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -1345,7 +1346,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// If IP or table field is empty, exit.
 		if (empty($ip) || empty($table)) {
-			$savemsg = gettext('Cannot Whitelist - IP address or Whitelist missing');
+			$savemsg = pfb_text('reports.error.whitelist_ip_operands');
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -1402,7 +1403,7 @@ if ($pfb['filterlogentries']) {
 		unset($filter_unified[3], $filter_unified[4]);
 
 		$alert_view	= 'unified';
-		$alert_title	= 'Unified Logs';
+		$alert_filters	= 'unified';
 		$active		= array('unified' => TRUE);
 	}
 
@@ -1412,7 +1413,7 @@ if ($pfb['filterlogentries']) {
 		unset($filter_unified[0], $filter_unified[1], $filter_unified[2]);
 
 		$alert_view	= 'unified';
-		$alert_title	= 'Unified Logs';
+		$alert_filters	= 'unified';
 		$active		= array('unified' => TRUE);
 	}
 
@@ -1445,7 +1446,7 @@ if ($pfb['filterlogentries']) {
 		unset($filter_unified[0], $filter_unified[1], $filter_unified[2], $filter_unified[3], $filter_unified[4]);
 
 		$alert_view	= 'reply';
-		$alert_title	= 'DNS Reply';
+		$alert_filters	= 'reply';
 		$active		= array('reply' => TRUE);
 	}
 
@@ -1621,7 +1622,7 @@ if ($alert_summary) {
 			$window_log = pfb_stats_window_log($stats_log, $stats_since);
 			if ($window_log === NULL) {
 				pfb_logger("\npfblockerng_alerts: Stats time-window copy of [ {$alert_log} ] FAILED; this view shows no events\n", 2);
-				$log_error = gettext('The selected time range of this log could not be copied, so no events are shown');
+				$log_error = pfb_text('reports.error.window');
 			}
 			$stats_log = $window_log ?? '';
 		}
@@ -1753,7 +1754,7 @@ if ($alert_summary) {
 					if ($res['entries'] == 'disabled') {
 						$res['entries']		= 0;
 						$disabled_groups[$res['groupname']] = TRUE;
-						$res['groupname']	= "{$res['groupname']}&emsp;(Disabled)";
+						$res['groupname']	= "{$res['groupname']}&emsp;(" . pfb_text('common.disabled') . ")";
 					}
 
 					$alert_stats[$alert_view]['dnsblgptotal'][$res['groupname']] = pfb_filter($res['entries'], PFB_FILTER_NUM, 'alerts widget stat', '0');
@@ -1785,7 +1786,7 @@ if ($alert_summary) {
 					continue;
 				}
 				if (isset($disabled_groups[$group])) {
-					$group = "{$group}&emsp;(Disabled)";
+					$group = "{$group}&emsp;(" . pfb_text('common.disabled') . ")";
 				}
 				$group_blocks[$group] = ($group_blocks[$group] ?? 0) + $count;
 			}
@@ -1848,7 +1849,8 @@ function pfb_hsc($value) {
 function pfb_alerts_domain_error(string $verb, mixed $posted, string $domain, string $missing): string {
 	if ($domain === '' && is_string($posted) && trim($posted) !== '') {
 		$shown = mb_strlen($posted, 'UTF-8') > 255 ? pfb_truncate($posted, 255) . '...' : $posted;
-		return sprintf(gettext('Cannot %1$s [ %2$s ]: not a single host name'), $verb, $shown);
+		return $verb === 'Whitelist' ? pfb_text('reports.error.whitelist_name', ['name' => $shown])
+		    : pfb_text('reports.error.lock_name', ['name' => $shown]);
 	}
 	return $missing;
 }
@@ -1961,7 +1963,7 @@ function dnsbl_log_details($fields) {
 	}
 	if (strpos($fields[5], '_CNAME') !== FALSE) {
 		$isCNAME	= TRUE;
-		$pfb_python	= "&nbsp;<i class=\"fa-solid fa-bolt\" title=\"CNAME Validation\"></i>";
+		$pfb_python	= "&nbsp;<i class=\"fa-solid fa-bolt\" title=\"" . pfb_text_html('reports.icon.cname') . "\"></i>";
 	}
 	if (strpos($fields[5], 'Python') !== FALSE) {
 		$isPython	= TRUE;
@@ -2008,31 +2010,30 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 	$h_f7		= pfb_hsc($fields[7]);
 	$h_f8		= pfb_hsc($fields[8]);
 
+	$note = pfb_text_html('reports.note') . '&emsp;';
 	$ex_dom = $s_txt = '';
 	if ($isExclusion) {
 		$wt_line = rtrim(array_get_path($clists, "tld_wildcard_exclusion/data/{$fields[7]}", ''), "\x00..\x1F");
 		$h_wt_line = pfb_hsc($wt_line);
-		$s_txt  = "Note:&emsp;The following Domain is in the TLD Exclusion customlist:\n\n"
-			. "TLD Exclusion:&emsp;[ {$h_wt_line} ]\n\n"
-			. "&#8226; A Domain newly added to TLD Exclusion takes effect at the next DNSBL update: use 'Run Now' on 'Update' with 'Run Scope' set to 'DNSBL' or 'Both'.\n"
-			. "&#8226; To remove this Domain from the TLD Exclusion customlist, Click 'OK'";
+		$s_txt  = $note . pfb_text_html('reports.exclusion.listed') . "\n\n"
+			. pfb_text_html('reports.exclusion.entry') . "&emsp;[ {$h_wt_line} ]\n\n"
+			. '&#8226; ' . pfb_text_html('reports.exclusion.when') . "\n"
+			. '&#8226; ' . pfb_text_html('reports.exclusion.remove');
 
 		$ex_dom = '&nbsp;<i class="fa-regular fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
 			. 'delete_exclusion|' . pfb_alerts_id_token($fields[7]) . '" title="' . $s_txt . '"></i>';
 	}
 
-	$options = "Whitelist [ {$h_f2} ]\n\n"
-		. "Note:&emsp;The next Update removes the blocked Domain\n"
-		. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
-		. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
-		. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
-		. "Whitelisting Options:\n\n"
-		. "1) Wildcard whitelist [ .{$h_f2} ]\n"
-		. "2) Whitelist only [ {$h_f2} ]\n";
-	$blocked = "Blocked Domain:&emsp;&emsp;[ {$h_f2} ]\n"
-		. "Evaluated Domain:&emsp;&nbsp;[ {$h_f7} ]\n\n"
-		. "DNSBL Groupname:&emsp;[ {$h_f6} ]\n"
-		. "DNSBL Feedname:&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
+	$options = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_f2]) . "\n\n"
+		. $note . pfb_text_html('reports.whitelist.next_update') . "\n"
+		. '&emsp;&emsp;&emsp;&nbsp;' . pfb_text_html('reports.whitelist.cnames') . "\n\n"
+		. pfb_text_html('reports.whitelist.options') . "\n\n"
+		. pfb_text_html('reports.whitelist.option.wildcard', [], ['domain' => $h_f2]) . "\n"
+		. pfb_text_html('reports.whitelist.option.only', [], ['domain' => $h_f2]) . "\n";
+	$blocked = pfb_text_html('reports.fact.blocked_domain') . "&emsp;&emsp;[ {$h_f2} ]\n"
+		. pfb_text_html('reports.fact.evaluated_domain') . "&emsp;&nbsp;[ {$h_f7} ]\n\n"
+		. pfb_text_html('reports.fact.dnsbl_group') . "&emsp;[ {$h_f6} ]\n"
+		. pfb_text_html('reports.fact.dnsbl_feed') . "&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
 
 	// Issue #6162: what the user allows, by the name that was asked for. A DNS Reply row has no evaluated domain: there only its own entry counts.
 	$supp_dom = '';
@@ -2045,21 +2046,21 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 	if ($entry !== '') {
 		$isWhitelist_found = TRUE;
 		$h_line = pfb_hsc(rtrim($clists['dnsblwhitelist']['data'][$entry], "\x00..\x1F"));
-		$s_txt = "Note:&emsp;A Custom Source on Permit allows the following Domain:\n\n"
-			. "Whitelisted:&emsp;[ {$h_line} ]\n\n"
-			. "To remove this entry from every such Custom Source, press 'OK'";
+		$s_txt = $note . pfb_text_html('reports.whitelist.permitted') . "\n\n"
+			. pfb_text_html('reports.fact.whitelisted') . "&emsp;[ {$h_line} ]\n\n"
+			. pfb_text_html('reports.whitelist.remove');
 		$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
 			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token($entry[0] === '.' ? $entry : pfb_alerts_whitelist_name($entry))
 			. '" title="' . $s_txt . '"></i>';
 	}
 	elseif ($isTLD && pfb_row_blocked_below($fields)) {
-		$s_txt = "Note:&emsp;The following Domain was blocked by a list that blocks the Evaluated Domain with all its subdomains.\n\n{$blocked}{$options}";
+		$s_txt = $note . pfb_text_html('reports.blocked.by_list') . "\n\n{$blocked}{$options}";
 		$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="DNSBLWT|' . 'add|'
 			. pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
 	}
 	// Root Domain blocking all Sub-Domains and is not in TLD Exclusion
 	elseif ($isTLD) {
-		$s_txt = "Note:&emsp;The following Domain was blocked by Wildcard Blocking.\n\n{$blocked}{$options}";
+		$s_txt = $note . pfb_text_html('reports.blocked.by_wildcard') . "\n\n{$blocked}{$options}";
 		$supp_dom = '<i class="fa-solid ' . ($isExclusion ? 'fa-plus' : 'fa-plus-circle') . ' icon-pointer" id="DNSBLWT|' . 'add|'
 			. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . ($isExclusion ? '' : '|' . pfb_alerts_id_token($fields[5]))
 			. '" title="' . $s_txt . '"></i>';
@@ -2107,40 +2108,39 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 
 	if ($kind === 'ip') {
 		$unlock = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . $id_ops
-			. '" title="Re-Lock IP: [ ' . $h_entry . ' ] back into every table that lists it? "></i>';
+			. '" title="' . pfb_text_html('reports.icon.relock_ip', [], ['ip' => $h_entry]) . '"></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?host='
-			. $h_entry . '" title="Click for Threat source IP Lookup for [ ' . $h_entry . ' ]"></a>';
+			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_ip', [], ['ip' => $h_entry]) . '"></a>';
 		$vtype = (strpos($entry, ':') !== FALSE) ? '6' : '4';
 		$permit_option = pfb_alerts_permit_option_suffix($clists['ipwhitelist' . $vtype] ?? NULL);
-		$supp_txt = "Note:&emsp;The following IPv{$vtype} is temporarily unlocked:\n\n"
-			. "IP:&emsp;[ {$h_entry} ]\n"
-			. "IP Aliasname:&emsp;[ {$h_type} ]\n\n"
-			. "Whitelisting Options:\n\n"
-			. "1) Exempt the IP. The next Update takes the IP out of the block lists.\n"
-			. "2) Whitelist the IP to an existing 'Permit' Alias.\n\n"
-			. "Click 'OK' to continue";
+		$supp_txt = pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.ip.unlocked', [], ['version' => $vtype]) . "\n\n"
+			. pfb_text_html('reports.fact.ip') . "&emsp;[ {$h_entry} ]\n"
+			. pfb_text_html('reports.fact.ip_alias') . "&emsp;[ {$h_type} ]\n\n"
+			. pfb_text_html('reports.whitelist.options') . "\n\n"
+			. pfb_text_html('reports.ip.option.exempt_short') . "\n"
+			. pfb_text_html('reports.ip.option.permit_short') . "\n\n"
+			. pfb_text_html('reports.confirm.ok');
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $id_ops . $permit_option
 			. '" title="' . $supp_txt . '"></i>';
 	} elseif ($lock) {
 		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $id_ops
-			. '" title="End the temporary lock of Domain: [ ' . $h_entry . ' ]? A Custom Source on Permit allows it again."></i>';
+			. '" title="' . pfb_text_html('reports.icon.end_lock', [], ['domain' => $h_entry]) . '"></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
-			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
+			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
 		$supp = '';
 	} else {
 		$unlock = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|' . $id_ops
-			. '" title="Re-Lock Domain: [ ' . $h_entry . ' ] back into DNSBL? "></i>';
+			. '" title="' . pfb_text_html('reports.icon.relock_domain', [], ['domain' => $h_entry]) . '"></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
-			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
-		$supp_txt = "Whitelist [ {$h_entry} ]\n\n"
-			. "Note:&emsp;The next Update removes the blocked Domain\n"
-			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n\n"
-			. "Whitelisting Options:\n\n"
-			. "1) Wildcard whitelist [ .{$h_entry} ]\n"
-			. "2) Whitelist only [ {$h_entry} ]\n";
+			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
+		$supp_txt = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_entry]) . "\n\n"
+			. pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.whitelist.next_update') . "\n\n"
+			. pfb_text_html('reports.whitelist.options') . "\n\n"
+			. pfb_text_html('reports.whitelist.option.wildcard', [], ['domain' => $h_entry]) . "\n"
+			. pfb_text_html('reports.whitelist.option.only', [], ['domain' => $h_entry]) . "\n";
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
 			. $id_ops . '" title="' . $supp_txt . '"></i>';
 	}
@@ -2236,7 +2236,7 @@ function convert_dnsbl_log($mode, $fields) {
 
 	// Upstream block: override icon to cloud (uses raw fields[7]/[8] before truncation below).
 	if ($isUpstream) {
-		$pfb_python = "&nbsp;<i class=\"fa-solid fa-cloud\" title=\"Upstream Block: " . pfb_hsc($fields[7]) . " [ " . pfb_hsc($fields[8]) . " ]\"></i>";
+		$pfb_python = "&nbsp;<i class=\"fa-solid fa-cloud\" title=\"" . pfb_text_html('reports.icon.upstream', [], ['name' => pfb_hsc($fields[7]), 'server' => pfb_hsc($fields[8])]) . "\"></i>";
 	}
 
 	// Filter Field array
@@ -2294,7 +2294,7 @@ function convert_dnsbl_log($mode, $fields) {
 		} else {
 			$f7		= pfb_hsc($f7);
 		}
-		$pfbalertdnsbl[8]	= "Domain: {$f2}<br />CNAME: {$f7}";
+		$pfbalertdnsbl[8]	= pfb_text_html('reports.row.domain', [], ['domain' => $f2]) . '<br />' . pfb_text_html('reports.row.cname', [], ['domain' => $f7]);
 	} else {
 		$pfbalertdnsbl[8]	= "{$f2}";
 	}
@@ -2304,20 +2304,20 @@ function convert_dnsbl_log($mode, $fields) {
 	// Add Title - Header line to Feed/Group
 	if ($fields[6] == 'Unknown') {
 		if ($isTLD) {
-			$f_g_title = "The domain: [ " . pfb_hsc($fields[7]) . " ] is not currently listed in DNSBL as a TLD wildcard blocked domain.";
+			$f_g_title = pfb_text_html('reports.feed.none.tld', [], ['domain' => pfb_hsc($fields[7])]);
 		} else {
-			$f_g_title = 'The domain is not currently listed in DNSBL!';
+			$f_g_title = pfb_text_html('reports.feed.none');
 		}
 	}
 	else {
-		$f_g_title = "The Feed and Group that blocked the indicated Domain:";
+		$f_g_title = pfb_text_html('reports.feed.title');
 	}
 
 	if (!empty($fields[8])) {
-		$f_g_title .= "&#013;Feed: " . pfb_hsc($fields[8]);
+		$f_g_title .= '&#013;' . pfb_text_html('reports.feed.name', [], ['feed' => pfb_hsc($fields[8])]);
 	}
 	if (!empty($fields[6])) {
-		$f_g_title .= "&#013;Group: " . pfb_hsc($fields[6]);
+		$f_g_title .= '&#013;' . pfb_text_html('reports.feed.group', [], ['group' => pfb_hsc($fields[6])]);
 	}
 
 	$pfbalertdnsbl[13]	= pfb_hsc($fields[6]);
@@ -2380,9 +2380,10 @@ function convert_dnsbl_log($mode, $fields) {
 	$unlock_dom = '&nbsp;&nbsp;&nbsp;';
 
 
-	$tnote = "\n\nNote:&emsp;&#8226; Unlocking is temporary; it ends on its own after the Unlock duration.\n"
-		. "&emsp;&emsp;&emsp;&nbsp;&#8226; Review Threat Source ( i ) Icon for Domain details.\n"
-		. "&emsp;&emsp;&emsp;&nbsp;&#8226; Clear your Browser and OS cache after each Lock/Unlock!";
+	$note = "\n\n" . pfb_text_html('reports.note') . '&emsp;';
+	$tnote = $note . '&#8226; ' . pfb_text_html('reports.unlock.note.domain') . "\n"
+		. '&emsp;&emsp;&emsp;&nbsp;&#8226; ' . pfb_text_html('reports.unlock.note.domain_details') . "\n"
+		. '&emsp;&emsp;&emsp;&nbsp;&#8226; ' . pfb_text_html('reports.unlock.note.cache');
 
 	if ($isPython) {
 		$unlock_type = 'python';
@@ -2395,13 +2396,12 @@ function convert_dnsbl_log($mode, $fields) {
 	$h_asked	= pfb_hsc($asked);
 	$id_ops		= pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($unlock_type);
 
-	$allowed	= $isWhitelist_found ? "\n\nNote:&emsp;A Custom Source on Permit allows the following Domain:\n\n" : '';
+	$allowed	= $isWhitelist_found ? $note . pfb_text_html('reports.whitelist.permitted') . "\n\n" : '';
 
 	if (!isset($dnsbl_unlock[$asked])) {
 		if ($isWhitelist_found) {
-			$s_txt = "{$allowed}Domain:&emsp;[ {$h_asked} ]\n\n"
-				. "This Domain can be temporarily Relocked into DNSBL\n"
-				. "for the Unlock duration by selecting the Unlock Icon!";
+			$s_txt = $allowed . pfb_text_html('reports.fact.domain') . "&emsp;[ {$h_asked} ]\n\n"
+				. pfb_text_html('reports.icon.relock_whitelisted');
 
 			$unlock_dom = '<i class="fa-solid fa-unlock text-warning" id="DNSBL_RELCK|'
 					. $id_ops . '" title="' . $s_txt . '"></i>';
@@ -2409,39 +2409,39 @@ function convert_dnsbl_log($mode, $fields) {
 		else {
 			$unlock_dom = '<i class="fa-solid fa-lock text-danger" id="DNSBL_ULCK|'
 					. $id_ops
-					. '" title="Unlock Domain: [ ' . $h_asked . '] from DNSBL?' . $tnote . '" ></i>';
+					. '" title="' . pfb_text_html('reports.icon.unlock_domain', [], ['domain' => $h_asked]) . $tnote . '" ></i>';
 		}
 	} else {
 		if (isset($dnsbl_unlock[$asked]['lock'])) {
-			$s_txt = "{$allowed}Domain:&emsp;[ {$h_asked} ]\n\n"
-				. "End its temporary lock by selecting the Lock Icon!";
+			$s_txt = $allowed . pfb_text_html('reports.fact.domain') . "&emsp;[ {$h_asked} ]\n\n"
+				. pfb_text_html('reports.icon.end_lock_whitelisted');
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'
 				. $id_ops . '" title="' . $s_txt . '"></i>';
 		}
 		else {
 			$unlock_dom = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|'
-				. $id_ops . '" title="Re-Lock Domain: ['
-				. $h_asked . ' ] back into DNSBL?' . $tnote . '" ></i>';
+				. $id_ops . '" title="'
+				. pfb_text_html('reports.icon.relock_domain', [], ['domain' => $h_asked]) . $tnote . '" ></i>';
 		}
 	}
 
 	// Add 'https' icon to Domains as required.
 	$pfb_https = '';
 	if ($fields[0] == 'DNSBL-HTTPS') {
-		$pfb_https = "&nbsp;<i class=\"fa-solid fa-key icon-pointer\" title=\"Note: HTTPS - URL/URI/UA are not collected at this time!\"></i>";
+		$pfb_https = "&nbsp;<i class=\"fa-solid fa-key icon-pointer\" title=\"" . pfb_text_html('reports.icon.https') . "\"></i>";
 	}
 
 	// Threat Lookup Icon
 	$alert_dom = '';
 	if ($fields[6] != 'Unknown') {
-		$alert_dom = '<a class="fa-solid fa-info icon-pointer" title="Click for Threat Domain Lookup." target="_blank" rel="noopener noreferrer" ' .
+		$alert_dom = '<a class="fa-solid fa-info icon-pointer" title="' . pfb_text_html('reports.icon.lookup') . '" target="_blank" rel="noopener noreferrer" ' .
 				'href="/pfblockerng/pfblockerng_threats.php?domain=' . pfb_hsc($qdomain) . '"></a>';
 	}
 
 	$dup_cnt = '';
 	if ($dup['DNSBL'] != 0) {
-		$dup_cnt = "<span title=\"Total additional duplicate event count(s) [ {$dup['DNSBL']} ]\"> [{$dup['DNSBL']}]</span>";
+		$dup_cnt = "<span title=\"" . pfb_text_html('reports.row.duplicates', [], ['count' => $dup['DNSBL']]) . "\"> [{$dup['DNSBL']}]</span>";
 		$dup['DNSBL'] = 0;
 	}
 
@@ -2479,7 +2479,7 @@ function convert_dnsbl_log($mode, $fields) {
 		if ($bg == 'none') {
 			$bg = '';
 		}
-		$tr_title = $isUpstream ? 'Upstream Block Event' : 'DNSBL Event';
+		$tr_title = $isUpstream ? pfb_text_html('reports.event.upstream') : pfb_text_html('reports.event.dnsbl');
 
 		print ("<tr title=\"{$tr_title}\" style=\"background-color:{$bg}\">
 			<td style=\"white-space: nowrap;\">{$pfbalertdnsbl[99]}{$dup_cnt}</td>
@@ -2574,7 +2574,7 @@ function convert_dns_reply_log($mode, $fields) {
 		if (strpos($fields[8], 'not authorized') !== FALSE) {
 			$cc_color = 'red';
 		}
-		$icons = "<i class=\"fa-solid fa-cog\" title=\"Python_control command\" style=\"color: {$cc_color}\"></i>";
+		$icons = "<i class=\"fa-solid fa-cog\" title=\"" . pfb_text_html('reports.icon.control') . "\" style=\"color: {$cc_color}\"></i>";
 	}
 
 	// Determine Whitelist type
@@ -2585,7 +2585,7 @@ function convert_dns_reply_log($mode, $fields) {
 		list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($dns_fields, $clists, $isExclusion, FALSE);
 
 		// Threat Lookup Icon
-		$icons = '<a class="fa-solid fa-info icon-pointer" title="Click for Threat Domain Lookup." target="_blank" rel="noopener noreferrer" ' .
+		$icons = '<a class="fa-solid fa-info icon-pointer" title="' . pfb_text_html('reports.icon.lookup') . '" target="_blank" rel="noopener noreferrer" ' .
 				'href="/pfblockerng/pfblockerng_threats.php?domain=' . pfb_hsc($fields[6]) . '"></a>';
 
 		if (!empty($supp_dom)) {
@@ -2597,7 +2597,7 @@ function convert_dns_reply_log($mode, $fields) {
 			$h_f6 = pfb_hsc($fields[6]);
 			$icons .= '&nbsp;<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'dnsbl_add|'
 				. pfb_alerts_id_token($fields[6]) . '" title="'
-				. "Add Domain [ {$h_f6} ] to DNSBL" . '"></i>';
+				. pfb_text_html('reports.icon.dnsbl_add', [], ['domain' => $h_f6]) . '"></i>';
 		}
 
 		if (!empty($ex_dom)) {
@@ -2660,14 +2660,14 @@ function convert_dns_reply_log($mode, $fields) {
 	}
 	else {
 		$style_bg = '';
-		$title = 'DNS Reply Event';
+		$title = pfb_text_html('reports.event.dns_reply');
 		if ($fields[7] == '127.0.0.1') {
 			// foreign key: system/webgui/webguicss is a pfSense core key, not in registry
 			$bg = $pfb_webgui_dark ? $pfb['unireply2'] : $pfb['unireply'];
 			if ($bg != 'none') {
 				$style_bg = "style=\"background-color:{$bg}\"";
 			}
-			$title = 'DNS Reply (Resolver) Event';
+			$title = pfb_text_html('reports.event.dns_reply_resolver');
 		}
 
 		print ("<tr title=\"{$title}\" {$style_bg}>
@@ -2768,12 +2768,12 @@ function pfb_whitelist_trash_icon(array $wlists, string $host, int $vtype, strin
 		}
 
 		$w_line = rtrim($permit_list['data'][$host], "\x00..\x1F");
-		$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} address is in a Permit Alias:\n\n"
-				. "Permitted IP:&emsp;[ " . pfb_hsc($w_line) . " ]\n"
-				. "Evaluated IP:&emsp;[ {$h_eval_ip} ]\n"
-				. "IP Aliasname:&emsp;[ " . pfb_hsc($atype) . " ]\n\n"
+		$supp_ip_txt = pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.ip.permitted', [], ['version' => (string) $vtype]) . "\n\n"
+				. pfb_text_html('reports.fact.permitted_ip') . '&emsp;[ ' . pfb_hsc($w_line) . " ]\n"
+				. pfb_text_html('reports.fact.evaluated_ip') . "&emsp;[ {$h_eval_ip} ]\n"
+				. pfb_text_html('reports.fact.ip_alias') . '&emsp;[ ' . pfb_hsc($atype) . " ]\n\n"
 
-				. "To remove this IP from the Whitelist, press 'OK'";
+				. pfb_text_html('reports.ip.permitted.remove');
 
 		return '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ipwhitelist|' . pfb_alerts_id_token($host)
 				. '|' . pfb_alerts_id_token($atype) . '" title="' . $supp_ip_txt . '"></i>';
@@ -2792,13 +2792,14 @@ function pfb_ip_reputation_marker(string $network, string $feed, string $rtype):
 		return '';
 	}
 	if ($feed === PFB_REPUTATION_FEED) {
-		$text	= $rtype === 'Block' ? gettext('Blocked by Reputation') : gettext('Listed by Reputation');
-		$title	= gettext('None of the group\'s feeds lists the address itself. The Deny feeds have so many entries in its /24 that Reputation blocks the whole /24.');
+		$text	= $rtype === 'Block' ? pfb_text_html('reports.reputation.blocked') : pfb_text_html('reports.reputation.listed');
+		$title	= pfb_text_html('reports.reputation.blocked.title');
 	} else {
-		$text	= ($rtype === 'Block' ? gettext('Blocked by feed and Reputation') : gettext('Listed by feed and Reputation')) . ': ' . pfb_hsc($network);
-		$title	= gettext('The feed lists the address itself. The Deny feeds have so many entries in its /24 that Reputation blocks the whole /24.');
+		$text	= $rtype === 'Block' ? pfb_text_html('reports.reputation.blocked_with_feed', [], ['network' => pfb_hsc($network)])
+		    : pfb_text_html('reports.reputation.listed_with_feed', [], ['network' => pfb_hsc($network)]);
+		$title	= pfb_text_html('reports.reputation.blocked_with_feed.title');
 	}
-	return '<span title="' . pfb_hsc($title) . "\">{$text}</span>";
+	return "<span title=\"{$title}\">{$text}</span>";
 }
 
 
@@ -2923,7 +2924,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	if ($pfb['asn_reporting'] != 'disabled' && !empty($fields[18]) && $fields[18] != 'Unknown' && $fields[18] != 'null') {
 		$asn_domain = $fields[19] ?? '';
 		$asn_name   = $fields[20] ?? '';
-		$asn_title  = "domain:  {$asn_domain} | name:  {$asn_name}";
+		$asn_title  = pfb_text('reports.row.asn', ['domain' => $asn_domain, 'name' => $asn_name]);
 		$fields[18] = "<span title=\"" . pfb_hsc($asn_title) . "\">" . pfb_hsc($fields[18]) . "</span>";
 	}
 	else {
@@ -2963,7 +2964,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	$h_table	= pfb_hsc($table);
 
 	$alert_ip = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_threats.php?host=' .
-			$h_host . '" title="Click for Threat source IP Lookup for [ ' . $h_host . ' ]"></a>';
+			$h_host . '" title="' . pfb_text_html('reports.icon.lookup_ip', [], ['ip' => $h_host]) . '"></a>';
 
 	// Exempt Icon -- any family, any mask (ADR-53 follow-up, issue #422).
 	// GeoIP rows stay excluded (maintainer constraint). A Custom Source row offers
@@ -2971,7 +2972,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	$supp_ip = $unlock_ip = '&nbsp;&nbsp;&nbsp;';
 	if ($crowdsec) {
 		$supp_ip = '<a class="fa-solid fa-shield-halved icon-pointer" target="_blank" rel="noopener noreferrer" href="'
-				. PFB_CROWDSEC_STATUS_PAGE . '?lookup=' . $h_host . '" title="Click for CrowdSec decision lookup for [ ' . $h_host . ' ]"></a>';
+				. PFB_CROWDSEC_STATUS_PAGE . '?lookup=' . $h_host . '" title="' . pfb_text_html('reports.icon.crowdsec', [], ['ip' => $h_host]) . '"></a>';
 	}
 	elseif ($of_a_list && $rtype == 'Block' && !$pfb_geoip) {
 
@@ -2992,21 +2993,19 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			if ($supp_ip_wl === NULL && !$custom_list) {
 				$permit_option = pfb_alerts_permit_option_suffix($clists['ipwhitelist' . $vtype] ?? NULL);
 
-				$supp_ip_txt  = "Note:&emsp;The following IPv{$vtype} was blocked:\n\n"
-						. "Blocked IP:&emsp;&emsp;[ {$h_host} ]\n"
-						. "Evaluated IP:&emsp;&nbsp;[ {$h_eval_ip} ]\n\n"
-						. "IP Aliasname:&emsp;[ {$h_table} ]\n"
-						. "IP Feedname:&emsp;&nbsp;[ "
+				$supp_ip_txt  = pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.ip.blocked', [], ['version' => (string) $vtype]) . "\n\n"
+						. pfb_text_html('reports.fact.blocked_ip') . "&emsp;&emsp;[ {$h_host} ]\n"
+						. pfb_text_html('reports.fact.evaluated_ip') . "&emsp;&nbsp;[ {$h_eval_ip} ]\n\n"
+						. pfb_text_html('reports.fact.ip_alias') . "&emsp;[ {$h_table} ]\n"
+						. pfb_text_html('reports.fact.ip_feed') . '&emsp;&nbsp;[ '
 						. pfb_hsc(!empty($feed_new) ? $feed_new : $fields[15]) . " ]\n\n"
 
-						. "Whitelisting Options:\n\n"
-						. "1) Exempt the IP. The next Update takes the IP out of the block lists,\n"
-						. "&emsp;and it stays out until you remove it from its Custom Source\n\n"
-						. "2) Whitelist the IP to an existing 'Permit' Alias, which the next Update applies. Ensure that this\n"
-						. "&emsp;Permit Alias/Rule is above the Block/Reject rules (Rule Order option)\n\n"
-						. "&emsp;If no 'Whitelist' is found, a default 'Whitelist' will be created.\n"
-						. "&emsp;A forced IP reload is required to add the associated Firewall Permit Rule: use 'Run Now' on 'Update' with 'Run Scope' set to 'IP' and 'Force parse' enabled.\n\n"
-						. "Click 'OK' to continue";
+						. pfb_text_html('reports.whitelist.options') . "\n\n"
+						. pfb_text_html('reports.ip.option.exempt') . "\n\n"
+						. pfb_text_html('reports.ip.option.permit') . "\n\n"
+						. '&emsp;' . pfb_text_html('reports.ip.default_whitelist') . "\n"
+						. '&emsp;' . pfb_text_html('reports.ip.reload') . "\n\n"
+						. pfb_text_html('reports.confirm.ok');
 
 				$supp_ip = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . pfb_alerts_id_token($host)
 						. '|' . pfb_alerts_id_token($table) . $permit_option
@@ -3014,11 +3013,11 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			}
 		}
 		else {
-			$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} address is in an Exempt group:\n\n"
-					. "Exempt IP:&emsp;[ " . pfb_hsc($exempt_entry[1]) . " ]\n"
-					. "Evaluated IP:&emsp;[ {$h_eval_ip} ]\n\n"
+			$supp_ip_txt = pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.exempt.listed', [], ['version' => (string) $vtype]) . "\n\n"
+					. pfb_text_html('reports.fact.exempt_ip') . '&emsp;[ ' . pfb_hsc($exempt_entry[1]) . " ]\n"
+					. pfb_text_html('reports.fact.evaluated_ip') . "&emsp;[ {$h_eval_ip} ]\n\n"
 
-					. "To remove this entry from the Exempt groups, press 'OK'";
+					. pfb_text_html('reports.exempt.remove');
 
 			$supp_ip = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ip|' . pfb_alerts_id_token($host)
 					. '|' . pfb_alerts_id_token($table) . '" title="' . $supp_ip_txt . '"></i>&emsp;';
@@ -3035,17 +3034,18 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// #4716): a host unlocked from another Native table alone still shows the
 	// Unlock icon here. A Custom Source row has none (issue #4718).
 	if ($rtype == 'Block' && !$pfb_geoip && $of_a_list && !$custom_list) {
-		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
-			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom Source entries keep blocking the IP.\n"
-			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
+		$tnote = "\n\n" . pfb_text_html('reports.note') . "\n"
+			. '&emsp;&emsp;&#8226; ' . pfb_text_html('reports.unlock.note.ip') . "\n"
+			. '&emsp;&emsp;&#8226; ' . pfb_text_html('reports.unlock.note.ip_covers') . "\n"
+			. '&emsp;&emsp;&#8226; ' . pfb_text_html('reports.unlock.note.ip_details');
 
 		if (!in_array($table, $ip_unlock[$host] ?? [], TRUE)) {
 			$unlock_ip = '<i class="fa-solid fa-lock text-danger" id="IPULCK|' . pfb_alerts_id_token($host) . '|' . pfb_alerts_id_token($table)
-					. '" title="Unlock IP: [ ' . $h_host . ' ] from Aliastable [ ' . $h_table . ' ]?'
+					. '" title="' . pfb_text_html('reports.icon.unlock_ip', [], ['ip' => $h_host, 'table' => $h_table])
 					. $tnote . '" ></i>';
 		} else {
 			$unlock_ip = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . pfb_alerts_id_token($host) . '|' . pfb_alerts_id_token($table)
-					. '" title="Re-Lock IP: [ ' . $h_host . ' ] back into every table that lists it?'
+					. '" title="' . pfb_text_html('reports.icon.relock_ip', [], ['ip' => $h_host])
 					. $tnote . '" ></i>';
 		}
 	}
@@ -3063,21 +3063,19 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 				$supp_ip = $supp_ip_wl;
 			}
 			else {
-				$supp_ip_txt  = "Note:&emsp;The following IPv{$vtype} was blocked:\n\n"
-						. "Blocked IP:&emsp;&emsp;[ {$h_host} ]\n"
-						. "Evaluated IP:&emsp;&nbsp;[ {$h_eval_ip} ]\n\n"
-						. "IP Aliasname:&emsp;[ {$h_table} ]\n"
-						. "IP Feedname:&emsp;&nbsp;[ "
+				$supp_ip_txt  = pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.ip.blocked', [], ['version' => (string) $vtype]) . "\n\n"
+						. pfb_text_html('reports.fact.blocked_ip') . "&emsp;&emsp;[ {$h_host} ]\n"
+						. pfb_text_html('reports.fact.evaluated_ip') . "&emsp;&nbsp;[ {$h_eval_ip} ]\n\n"
+						. pfb_text_html('reports.fact.ip_alias') . "&emsp;[ {$h_table} ]\n"
+						. pfb_text_html('reports.fact.ip_feed') . '&emsp;&nbsp;[ '
 						. pfb_hsc(!empty($feed_new) ? $feed_new : $fields[15]) . " ]\n\n"
 
-						. "Whitelisting details:\n\n"
-						. "&#8226; To permit access to this Blocked IP, you can add it to any\n"
-						. "&emsp;existing 'Permit' Alias.\n\n"
-						. "&emsp;If no 'Whitelist' is found, a default 'Whitelist' will be created.\n"
-						. "&emsp;A forced IP reload is required to add the associated Firewall Permit Rule: use 'Run Now' on 'Update' with 'Run Scope' set to 'IP' and 'Force parse' enabled.\n\n"
-						. "&#8226; Ensure that this Permit Alias/Rule is above the "
-						. "Block/Reject rules\n&emsp;(Rule Order option)\n\n"
-						. "Click 'OK' to continue";
+						. pfb_text_html('reports.ip.whitelist.details') . "\n\n"
+						. '&#8226; ' . pfb_text_html('reports.ip.whitelist.add') . "\n\n"
+						. '&emsp;' . pfb_text_html('reports.ip.default_whitelist') . "\n"
+						. '&emsp;' . pfb_text_html('reports.ip.reload') . "\n\n"
+						. '&#8226; ' . pfb_text_html('reports.ip.whitelist.order') . "\n\n"
+						. pfb_text_html('reports.confirm.ok');
 
 				$supp_ip = '<i class="fa-solid fa-plus-circle icon-pointer" id="PFBIPWHITE|' . pfb_alerts_id_token($host)
 						. pfb_alerts_permit_option_suffix($clists['ipwhitelist' . $vtype] ?? NULL)
@@ -3087,7 +3085,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// Remove Exempt Icon for 'Not Listed' events
-	if ($eval_new == 'Not listed!') {
+	if ($attribution['unlisted']) {
 		$supp_ip = '';
 	}
 
@@ -3097,7 +3095,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$h_dstport_q = pfb_hsc($fields[10]);
 		$query_port = '<a class="fa-solid fa-search icon-pointer" target="_blank" rel="noopener noreferrer" '
 				. 'href="/pfblockerng/pfblockerng_threats.php?port=' . $h_dstport_q
-				. '" title="Click for Threat Port Lookup [ ' . $h_dstport_q . ' ]"></a>';
+				. '" title="' . pfb_text_html('reports.icon.lookup_port', [], ['port' => $h_dstport_q]) . '"></a>';
 	}
 
 	// Inbound event
@@ -3140,7 +3138,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		if (!empty($pfb_matchtitle)) {
 			$pfb_matchtitle .= '&#013;';
 		}
-		$pfb_matchtitle .= "Feed: " . pfb_hsc($fields[15]);
+		$pfb_matchtitle .= pfb_text_html('reports.feed.name', [], ['feed' => pfb_hsc($fields[15])]);
 		$fields[15]	= pfb_hsc(pfb_truncate($fields[15], 16)) . "<small>...</small>";
 	} else {
 		$fields[15]	= pfb_hsc($fields[15]);
@@ -3149,7 +3147,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		if (!empty($pfb_matchtitle)) {
 			$pfb_matchtitle .= '&#013;';
 		}
-		$pfb_matchtitle .= "Feed new: " . pfb_hsc($feed_new);
+		$pfb_matchtitle .= pfb_text_html('reports.feed.new', [], ['feed' => pfb_hsc($feed_new)]);
 		$feed_new	= pfb_hsc(pfb_truncate($feed_new, 16)) . "<small>...</small>";
 	} else {
 		$feed_new	= pfb_hsc($feed_new);
@@ -3194,7 +3192,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 
 	$dup_cnt = '';
 	if ($dup[$rtype] != 0) {
-		$dup_cnt = "<span title=\"Total additional duplicate event count(s) [ {$dup[$rtype]} ]\"> [{$dup[$rtype]}]</span>";
+		$dup_cnt = "<span title=\"" . pfb_text_html('reports.row.duplicates', [], ['count' => $dup[$rtype]]) . "\"> [{$dup[$rtype]}]</span>";
 		$dup[$rtype] = 0;
 	}
 
@@ -3233,7 +3231,12 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			$bg = '';
 		}
 
-		print ("<tr title=\"IP {$rtype} Event\" style=\"background-color:{$bg}\">
+		$tr_title = match ($rtype) {
+			'Block'		=> pfb_text_html('reports.event.ip_block'),
+			'Permit'	=> pfb_text_html('reports.event.ip_permit'),
+			default		=> pfb_text_html('reports.event.ip_match'),
+		};
+		print ("<tr title=\"{$tr_title}\" style=\"background-color:{$bg}\">
 			<td style=\"white-space: nowrap;\">{$fields[99]}{$dup_cnt}</td>
 			<td style=\"white-space: nowrap; text-align: center;\"\>{$src_icons}</td>
 			<td>{$fields[97]}{$srcport}<br /><small>{$hostname['src']}</small></td>
@@ -3256,7 +3259,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 }
 
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', gettext('Alerts'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.reports.alerts'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
@@ -3341,15 +3344,15 @@ if ($log_error !== NULL) {
 pfb_display_top_tabs('reports');
 
 $tab_array   = array();
-$tab_array[] = array(gettext('Unified'),		$active['unified'],	'/pfblockerng/pfblockerng_alerts.php?view=unified');
-$tab_array[] = array(gettext('Alerts'),			$active['alerts'],	'/pfblockerng/pfblockerng_alerts.php');
-$tab_array[] = array(gettext('IP Block Stats'),		$active['ip_block'],	'/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat');
-$tab_array[] = array(gettext('IP Permit Stats'),	$active['ip_permit'],	'/pfblockerng/pfblockerng_alerts.php?view=ip_permit_stat');
-$tab_array[] = array(gettext('IP Match Stats'),		$active['ip_match'],	'/pfblockerng/pfblockerng_alerts.php?view=ip_match_stat');
+$tab_array[] = array(pfb_text('tab.reports.unified'),		$active['unified'],	'/pfblockerng/pfblockerng_alerts.php?view=unified');
+$tab_array[] = array(pfb_text('tab.reports.alerts'),			$active['alerts'],	'/pfblockerng/pfblockerng_alerts.php');
+$tab_array[] = array(pfb_text('tab.reports.ip_block_stats'),		$active['ip_block'],	'/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat');
+$tab_array[] = array(pfb_text('tab.reports.ip_permit_stats'),	$active['ip_permit'],	'/pfblockerng/pfblockerng_alerts.php?view=ip_permit_stat');
+$tab_array[] = array(pfb_text('tab.reports.ip_match_stats'),		$active['ip_match'],	'/pfblockerng/pfblockerng_alerts.php?view=ip_match_stat');
 
-$tab_array[] = array(gettext('DNS Reply'),		$active['reply'],		'/pfblockerng/pfblockerng_alerts.php?view=reply');
-$tab_array[] = array(gettext('DNS Reply Stats'),	$active['dnsbl_reply_stat'],	'/pfblockerng/pfblockerng_alerts.php?view=dnsbl_reply_stat');
-$tab_array[] = array(gettext('DNSBL Block Stats'),	$active['dnsbl'],	'/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat');
+$tab_array[] = array(pfb_text('tab.reports.dns_reply'),		$active['reply'],		'/pfblockerng/pfblockerng_alerts.php?view=reply');
+$tab_array[] = array(pfb_text('tab.reports.dns_reply_stats'),	$active['dnsbl_reply_stat'],	'/pfblockerng/pfblockerng_alerts.php?view=dnsbl_reply_stat');
+$tab_array[] = array(pfb_text('tab.reports.dnsbl_block_stats'),	$active['dnsbl'],	'/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat');
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
@@ -3361,81 +3364,87 @@ if ($alert_summary && strpos($alert_view, 'ip_') !== FALSE) {
 	// Build 'Shortcut Links' section
 	$section = new Form_Section(NULL);
 	$section->addInput(new Form_StaticText(
-		'Links',
+		pfb_text('common.links'),
 		'<small>'
-		. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Alias</a>&emsp;'
-		. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-		. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+		. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.alias') . '</a>&emsp;'
+		. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
+		. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 	));
 	$form->add($section);
 }
 
-$section = new Form_Section('Alert Settings', 'alertsettings', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('reports.settings.title'), 'alertsettings', COLLAPSIBLE|SEC_CLOSED);
 $form->add($section);
 
 // Build 'Alert Settings' group section
-$group = new Form_Group('Settings');
+$group = new Form_Group(pfb_text('reports.settings.group'));
 $group->add(new Form_Input(
 	'pfbunicnt',
-	'Unified',
+	pfb_text('reports.log.unified'),
 	'number',
 	$pfbunicnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp('Unified')->setAttribute('title', 'Enter number of \'Unified\' log entries to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.log.unified'))
+  ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.unified')]));
 
 $group->add(new Form_Input(
 	'pfbdenycnt',
-	'Deny',
+	pfb_text('reports.log.deny'),
 	'number',
 	$pfbdenycnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp('IP Deny')->setAttribute('title', 'Enter number of \'Deny\' log entries to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.log.ip_deny'))
+  ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.deny')]));
 
 $group->add(new Form_Input(
 	'pfbdnscnt',
-	'DNSBL',
+	pfb_text('reports.log.dnsbl'),
 	'number',
 	$pfbdnscnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp('DNSBL')->setAttribute('title', 'Enter number of \'DNSBL\' log entries to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.log.dnsbl'))
+  ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.dnsbl')]));
 
 $group->add(new Form_Input(
 	'pfbdnsreplycnt',
-	'DNS Reply',
+	pfb_text('reports.log.dns_reply'),
 	'number',
 	$pfbdnsreplycnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp('DNS Reply')->setAttribute('title', 'Enter number of \'DNS Reply\' log entries to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.log.dns_reply'))
+  ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.dns_reply')]));
 
 $group->add(new Form_Input(
 	'pfbpermitcnt',
-	'Permit',
+	pfb_text('reports.log.permit'),
 	'number',
 	$pfbpermitcnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp('IP Permit')->setAttribute('title', 'Enter number of \'Permit\' log entries to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.log.ip_permit'))
+  ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.permit')]));
 
 $group->add(new Form_Input(
 	'pfbmatchcnt',
-	'Match',
+	pfb_text('reports.log.match'),
 	'number',
 	$pfbmatchcnt,
 	['min' => 0, 'max' => 5000]
-))->setHelp('IP Match')->setAttribute('title', 'Enter number of \'Match\' log entries to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.log.ip_match'))
+  ->setAttribute('title', pfb_text('reports.settings.entries.title', ['log' => pfb_text('reports.log.match')]));
 
 $group->add(new Form_Checkbox(
 	'alertrefresh',
-	'Auto-Refresh',
+	pfb_text('reports.settings.auto_refresh'),
 	NULL,
 	$alertrefresh === PfbToggle::On,
 	'on'
-))->setHelp('Auto-Refresh')->setAttribute('title', 'Select to \'Auto-Refresh\' Alerts page every 60 seconds.');
+))->setHelp(pfb_text_html('reports.settings.auto_refresh'))->setAttribute('title', pfb_text('reports.settings.auto_refresh.title'));
 
 // Remove 'Save' button when Alert Filtering is enabled to avoid saving incorrect filter entries
 if (!$pfb['filterlogentries']) {
 	$btn_save = new Form_Button(
 		'save',
-		'Save ' . $alert_view,
+		pfb_text('common.save') . ' ' . $alert_view,
 		null,
 		'fa-solid fa-save'
 	);
@@ -3450,25 +3459,25 @@ $section->add($group);
 $group = new Form_Group(NULL);
 $group->add(new Form_Select(
 	'pfbpageload',
-	'Default page',
+	pfb_text('reports.settings.default_page'),
 	$pfbpageload,
 	$options_pfbpageload
-))->setHelp('Select the initial page to load')->setAttribute('style', 'width: auto');
+))->setHelp(pfb_text_html('reports.settings.default_page.help'))->setAttribute('style', 'width: auto');
 
 $group->add(new Form_Select(
 	'pfbmaxtable',
 	'',
 	$pfbmaxtable,
 	$options_pfbmaxtable
-))->setHelp('Select the maximum Stat Table entries to display');
+))->setHelp(pfb_text_html('reports.settings.max_rows.help'));
 
 if ($pfb['dnsbl'] === PfbToggle::On) {
 	$group->add(new Form_Select(
 		'pfbextdns',
-		'DNS lookup',
+		pfb_text('reports.settings.dns_lookup'),
 		$pfb['extdns'],
 		$options_pfbextdns
-	))->setHelp('Select the DNS server that looks up the CNAMEs of a domain that you whitelist')
+	))->setHelp(pfb_text_html('reports.settings.dns_lookup.help'))
 	  ->setAttribute('style', 'width: auto');
 }
 $section->add($group);
@@ -3476,39 +3485,39 @@ $section->add($group);
 $group = new Form_Group(NULL);
 $group->add(new Form_Input(
 	'ipfilterlimitentries',
-	'IP Filter Limit',
+	pfb_text('reports.settings.filter_limit.ip'),
 	'number',
 	$ipfilterlimitentries,
 	['min' => 0, 'max' => 2000]
-))->setHelp('IP Filter Limit Entries')
-  ->setAttribute('title', 'Enter number of \'Filter Limit Entries\' to view. Set to \'0\' to disable');
+))->setHelp(pfb_text_html('reports.settings.filter_limit.ip.help'))
+  ->setAttribute('title', pfb_text('reports.settings.filter_limit.title', ['name' => pfb_text('reports.settings.filter_limit.name')]));
 
 if ($pfb['dnsbl'] === PfbToggle::On) {
 	$group->add(new Form_Input(
 		'dnsblfilterlimitentries',
-		'DNSBL Filter Limit',
+		pfb_text('reports.settings.filter_limit.dnsbl'),
 		'number',
 		$dnsblfilterlimitentries,
 		['min' => 0, 'max' => 2000]
-	))->setHelp('DNSBL Filter Limit Entries')
-	  ->setAttribute('title', 'Enter number of \'DNSBL Filter Limit Entries\' to view. Set to \'0\' to disable');
+	))->setHelp(pfb_text_html('reports.settings.filter_limit.dnsbl.help'))
+	  ->setAttribute('title', pfb_text('reports.settings.filter_limit.title', ['name' => pfb_text('reports.settings.filter_limit.dnsbl.help')]));
 }
 
 if (pfb_dns_reply_log_active()) {
 	$group->add(new Form_Input(
 		'dnsfilterlimitentries',
-		'DNS Reply Filter Limit',
+		pfb_text('reports.settings.filter_limit.dns_reply'),
 		'number',
 		$dnsfilterlimitentries,
 		['min' => 0, 'max' => 2000]
-	))->setHelp('DNS Reply Filter Limit Entries')
-	  ->setAttribute('title', 'Enter number of \'DNS Reply Filter Limit Entries\' to view. Set to \'0\' to disable');
+	))->setHelp(pfb_text_html('reports.settings.filter_limit.dns_reply.help'))
+	  ->setAttribute('title', pfb_text('reports.settings.filter_limit.title', ['name' => pfb_text('reports.settings.filter_limit.dns_reply.help')]));
 }
 $section->add($group);
 
 $uni_dnsbl_on = $pfb['dnsbl'] === PfbToggle::On;
 
-$group = new Form_Group('Unified Log: Light Background Theme. Enter \'none\' to disable.');
+$group = new Form_Group(pfb_text('reports.settings.colors.light'));
 foreach ($uni_defaults as $u_type => $u_cfg) {
 	if ($u_cfg['gated'] && !$uni_dnsbl_on) {
 		continue;
@@ -3526,7 +3535,7 @@ foreach ($uni_defaults as $u_type => $u_cfg) {
 }
 $section->add($group);
 
-$group = new Form_Group('Unified Log: Dark Background Theme. Enter \'none\' to disable.');
+$group = new Form_Group(pfb_text('reports.settings.colors.dark'));
 foreach ($uni_defaults as $u_type => $u_cfg) {
 	if ($u_cfg['gated'] && !$uni_dnsbl_on) {
 		continue;
@@ -3545,15 +3554,15 @@ foreach ($uni_defaults as $u_type => $u_cfg) {
 $section->add($group);
 
 if (pfb_dns_reply_log_active()) {
-	$group = new Form_Group('DNS Reply Log Options');
+	$group = new Form_Group(pfb_text('reports.settings.reply'));
 	$group->add(new Form_Select(
 		'pfbreplytypes',
 		'',
 		$pfbreplytypes,
 		$options_pfbreplytypes,
 		TRUE
-	))->setHelp('DNS Reply Type Suppress')
-	  ->setAttribute('title', 'Select the DNS Types to suppress from the DNS Reply Log')
+	))->setHelp(pfb_text_html('reports.settings.reply.types'))
+	  ->setAttribute('title', pfb_text('reports.settings.reply.types.title'))
 	  ->setWidth(2)
 	  ->setAttribute('size', 6);
 
@@ -3563,23 +3572,23 @@ if (pfb_dns_reply_log_active()) {
 		$pfbreplyrec,
 		$options_pfbreplyrec,
 		TRUE
-	))->setHelp('DNS Reply Record Suppress')
+	))->setHelp(pfb_text_html('reports.settings.reply.records'))
 	  ->setWidth(2)
-	  ->setAttribute('title', 'Select the DNS Record Types to suppress from the DNS Reply Log')
+	  ->setAttribute('title', pfb_text('reports.settings.reply.records.title'))
 	  ->setAttribute('size', 16);
 
 	$section->add($group);
 }
 
-$group = new Form_Group('Event Timeline Options');
+$group = new Form_Group(pfb_text('reports.settings.timeline'));
 $group->add(new Form_Select(
 	'pfbchartcnt',
 	'',
 	$pfbchartcnt,
 	$options_pfbchartcnt
-))->setHelp('Statistics - Default Time range (logged hours) for every Statistics panel and Event Timeline; each Statistics page can change it with <strong>Time range</strong>')
+))->setHelp(pfb_text_html('reports.settings.range.help'))
   ->setWidth(4)
-  ->setAttribute('title', 'Select the default Time range (logged hours) for Statistics')
+  ->setAttribute('title', pfb_text('reports.settings.range.title'))
   ->setAttribute('size', 15);
 
 $group->add(new Form_Select(
@@ -3587,8 +3596,8 @@ $group->add(new Form_Select(
 	'',
 	$pfbchartstyle,
 	$options_pfbchartstyle
-))->setHelp('Chart Color Style')
-  ->setAttribute('title', 'Select the Event Timeline Chart color style')
+))->setHelp(pfb_text_html('reports.settings.chart_style'))
+  ->setAttribute('title', pfb_text('reports.settings.chart_style.title'))
   ->setWidth(2)
   ->setAttribute('size', 3);
 
@@ -3598,7 +3607,7 @@ $group->add(new Form_Input(
 	'text',
 	$pfbchart1,
 	['placeholder' => '#0C6197']
-))->setHelp('<strong>Two-Tone</strong>: midnight bar color')
+))->setHelp(pfb_text_html('reports.settings.chart_color1.help'))
   ->setAttribute('style', "background: {$pfbchart1}; color: white;")
   ->setWidth(2);
 
@@ -3608,50 +3617,50 @@ $group->add(new Form_Input(
 	'text',
 	$pfbchart2,
 	['placeholder' => '#7A7A7A']
-))->setHelp('<strong>Two-Tone</strong>: other-hour bar color')
+))->setHelp(pfb_text_html('reports.settings.chart_color2.help'))
   ->setAttribute('style', "background: {$pfbchart2}; color: white;")
   ->setWidth(2);
 $section->add($group);
 
-$group = new Form_Group('Statistics Options');
+$group = new Form_Group(pfb_text('reports.settings.statistics'));
 $group->add(new Form_Select(
 	'pfbblockstat',
-	'Disabled IP Block Stats',
+	pfb_text('reports.settings.hide.ip_block'),
 	$pfbblockstat,
 	$options_ip_stats,
 	TRUE
-))->setHelp("Select the <strong>IP Block</strong> Stat table(s) to hide")
+))->setHelp(pfb_text_html('reports.settings.hide.ip_block.help'))
   ->setAttribute('style', 'width: auto; overflow: hidden;')
   ->setAttribute('size', 15);
 
 $group->add(new Form_Select(
 	'pfbpermitstat',
-	'Disabled IP Permit Stats',
+	pfb_text('reports.settings.hide.ip_permit'),
 	$pfbpermitstat,
 	$options_ip_stats,
 	TRUE
-))->setHelp("Select the <strong>IP Permit</strong> Stat table(s) to hide")
+))->setHelp(pfb_text_html('reports.settings.hide.ip_permit.help'))
   ->setAttribute('style', 'width: auto; overflow: hidden;')
   ->setAttribute('size', 15);
 
 $group->add(new Form_Select(
 	'pfbmatchstat',
-	'Disabled IP Match Stats',
+	pfb_text('reports.settings.hide.ip_match'),
 	$pfbmatchstat,
 	$options_ip_stats,
 	TRUE
-))->setHelp("Select the <strong>Match Stat</strong> table(s) to hide")
+))->setHelp(pfb_text_html('reports.settings.hide.ip_match.help'))
   ->setAttribute('style', 'width: auto; overflow: hidden;')
   ->setAttribute('size', 15);
 
 if ($pfb['dnsbl'] === PfbToggle::On) {
 	$group->add(new Form_Select(
 		'pfbdnsblstat',
-		'Disabled DNSBL Stats',
+		pfb_text('reports.settings.hide.dnsbl'),
 		$pfbdnsblstat,
 		$options_pfbdnsblstat,
 		TRUE
-	))->setHelp("Select the <strong>DNSBL Stat</strong> table(s) to hide")
+	))->setHelp(pfb_text_html('reports.settings.hide.dnsbl.help'))
 	  ->setAttribute('style', 'width: auto; overflow: hidden;')
 	  ->setAttribute('size', 14);
 }
@@ -3659,11 +3668,11 @@ if ($pfb['dnsbl'] === PfbToggle::On) {
 if (pfb_dns_reply_log_active()) {
 	$group->add(new Form_Select(
 		'pfbdnsblreplystat',
-		'Disabled DNS Reply Stats',
+		pfb_text('reports.settings.hide.dns_reply'),
 		$pfbdnsblreplystat,
 		$options_pfbdnsblreplystat,
 		TRUE
-	))->setHelp("Select the <strong>DNS Reply Stat</strong> table(s) to hide")
+	))->setHelp(pfb_text_html('reports.settings.hide.dns_reply.help'))
 	  ->setAttribute('style', 'width: auto; overflow: hidden;')
 	  ->setAttribute('size', 13);
 }
@@ -3676,291 +3685,291 @@ if (!$alert_summary) {
 	if ($pfb['filterlogentries']) {
 		$filterstatus = SEC_OPEN;
 	}
-	$section = new Form_Section('Alert Filter', 'alertfilter', COLLAPSIBLE|$filterstatus);
+	$section = new Form_Section(pfb_text('reports.filter.title'), 'alertfilter', COLLAPSIBLE|$filterstatus);
 	$form->add($section);
 }
 
-if (!$alert_summary && ($alert_title != 'DNS Reply')) {
+if (!$alert_summary && $alert_filters !== 'reply') {
 
-	$group = new Form_Group('IP');
+	$group = new Form_Group(pfb_text('reports.filter.ip'));
 	$group->add(new Form_Input(
 		'filterlogentries_ipdate',
-		'IP - Date',
+		pfb_text('reports.filter.ip.date'),
 		'text',
 		$filterfieldsarray[0][99]
-	))->setAttribute('title', 'Enter filter \'Date\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.date')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipint',
-		'IP - Interface',
+		pfb_text('reports.filter.ip.interface'),
 		'text',
 		$filterfieldsarray[0][2]
-	))->setAttribute('title', 'Enter filter \'Interface\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.interface')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_iprule',
-		'IP - Rule Number Only',
+		pfb_text('reports.filter.ip.rule_number_only'),
 		'text',
 		$filterfieldsarray[0][0]
-	))->setAttribute('title', 'Enter filter \'Rule Number\' only.');
+	))->setAttribute('title', pfb_text('reports.filter.enter_only', ['name' => pfb_text('reports.filter.name.rule_number')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipproto',
-		'IP - Protocol',
+		pfb_text('reports.filter.ip.protocol'),
 		'text',
 		$filterfieldsarray[0][6]
-	))->setAttribute('title', 'Enter filter \'Protocol\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.protocol')]));
 	$section->add($group);
 
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrcip',
-		'IP - Source Address',
+		pfb_text('reports.filter.ip.source_address'),
 		'text',
 		$filterfieldsarray[0][7]
-	))->setAttribute('title', 'Enter filter \'Source IP Address\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_ip_address')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrchostname',
-		'IP - Source Hostname',
+		pfb_text('reports.filter.ip.source_hostname'),
 		'text',
 		$filterfieldsarray[0][17]
-	))->setAttribute('title', 'Enter filter \'Source Hostname\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_hostname')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrcport',
-		'IP - Source:Port',
+		pfb_text('reports.filter.ip.source_port'),
 		'text',
 		$filterfieldsarray[0][9]
-	))->setAttribute('title', 'Enter filter \'Source:Port\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_port')]));
 	$section->add($group);
 
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input(
 		'filterlogentries_ipdstip',
-		'IP - Destination Address',
+		pfb_text('reports.filter.ip.destination_address'),
 		'text',
 		$filterfieldsarray[0][8]
-	))->setAttribute('title', 'Enter filter \'Destination IP Address\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.destination_ip_address')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipdsthostname',
-		'IP - Destination Hostname',
+		pfb_text('reports.filter.ip.destination_hostname'),
 		'text',
 		$filterfieldsarray[0][16]
-	))->setAttribute('title', 'Enter filter \'Destination Hostname\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.destination_hostname')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipdstport',
-		'IP - Destination:Port',
+		pfb_text('reports.filter.ip.destination_port'),
 		'text',
 		$filterfieldsarray[0][10]
-	))->setAttribute('title', 'Enter filter \'Destination:Port\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.destination_port')]));
 	$section->add($group);
 
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input(
 		'filterlogentries_ipfeed',
-		'IP - Feed',
+		pfb_text('reports.filter.ip.feed'),
 		'text',
 		$filterfieldsarray[0][15]
-	))->setAttribute('title', 'Enter filter \'Feed name\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.feed_name')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipalias',
-		'IP - Alias',
+		pfb_text('reports.filter.ip.alias'),
 		'text',
 		$filterfieldsarray[0][13]
-	))->setAttribute('title', 'Enter filter \'Aliasname\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.aliasname')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipgeoip',
-		'IP - GeoIP',
+		pfb_text('reports.filter.ip.geoip'),
 		'text',
 		$filterfieldsarray[0][12]
-	))->setAttribute('title', 'Enter filter \'GeoIP\'.')
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.geoip')]))
 	  ->setwidth(2);
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipasn',
-		'IP - ASN',
+		pfb_text('reports.filter.ip.asn'),
 		'text',
 		$filterfieldsarray[0][18]
-	))->setAttribute('title', 'Enter filter \'ASN\'.')
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.asn')]))
 	  ->setwidth(2);
 	$section->add($group);
 
 	if ($pfb['dnsbl'] === PfbToggle::On) {
-		$group = new Form_Group('DNSBL');
+		$group = new Form_Group(pfb_text('reports.log.dnsbl'));
 		$group->add(new Form_Input(
 			'filterlogentries_dnsbldate',
-			'DNSBL - Date',
+			pfb_text('reports.filter.dnsbl.date'),
 			'text',
 			$filterfieldsarray[1][99]
-		))->setAttribute('title', 'Enter filter \'Date\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.date')]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblint',
-			'DNSBL - Interface',
+			pfb_text('reports.filter.dnsbl.interface'),
 			'text',
 			$filterfieldsarray[1][2]
-		))->setAttribute('title', 'Enter filter \'Interface\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.interface')]));
 		$section->add($group);
 
 		$group = new Form_Group(NULL);
 		$group->add(new Form_Input(
 			'filterlogentries_dnsbldomain',
-			'DNSBL - Domain',
+			pfb_text('reports.filter.dnsbl.domain'),
 			'text',
 			$filterfieldsarray[1][8]
-		))->setAttribute('title', 'Filter by domain');
+		))->setAttribute('title', pfb_text('reports.filter.by_domain'));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblsrcip',
-			'DNSBL - Source Address',
+			pfb_text('reports.filter.dnsbl.source_address'),
 			'text',
 			$filterfieldsarray[1][7]
-		))->setAttribute('title', 'Enter filter \'Source IP Address\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_ip_address')]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblsrchostname',
-			'DNSBL - Source Hostname',
+			pfb_text('reports.filter.dnsbl.source_hostname'),
 			'text',
 			$filterfieldsarray[1][17]
-		))->setAttribute('title', 'Enter filter \'Source Hostname\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_hostname')]));
 		$section->add($group);
 
 		$group = new Form_Group(NULL);
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblfeed',
-			'DNSBL - Feed',
+			pfb_text('reports.filter.dnsbl.feed'),
 			'text',
 			$filterfieldsarray[1][15]
-		))->setAttribute('title', 'Enter filter \'Feed name\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.feed_name')]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblgroup',
-			'DNSBL - Group',
+			pfb_text('reports.filter.dnsbl.group'),
 			'text',
 			$filterfieldsarray[1][13]
-		))->setAttribute('title', 'Enter filter \'Group name\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.group_name')]));
 		$section->add($group);
 
-		$f19_title = (gettext("DNSBL: Blocking Type"));
+		$f19_title = pfb_text('reports.filter.dnsbl.blocking_type');
 		$group = new Form_Group(NULL);
 		$group->add(new Form_Input(
 			'filterlogentries_dnsbltype',
 			$f19_title,
 			'text',
 			$filterfieldsarray[1][19]
-		))->setAttribute('title', "Enter filter '{$f19_title}'.");
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => $f19_title]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblmode',
-			'DNSBL - Blocking Mode',
+			pfb_text('reports.filter.dnsbl.blocking_mode'),
 			'text',
 			$filterfieldsarray[1][20]
-		))->setAttribute('title', 'Enter filter \'DNSBL Blocking Mode (ie: DNSBL/TLD)\'.');
+		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dnsbl_blocking_mode')]));
 		$group->add(new Form_Input(
 			'filterlogentries_dnsbltransport',
-			'DNSBL - Transport',
+			pfb_text('reports.filter.dnsbl.transport'),
 			'text',
 			$filterfieldsarray[1][21]
-		))->setAttribute('title', 'Filter TCP, UDP, DoT, DoH, DoQ or —.');
+		))->setAttribute('title', pfb_text('reports.filter.by_transport'));
 		$section->add($group);
 		$group = new Form_Group(NULL);
-		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', 'DNSBL - Receiving IP', 'text', $filterfieldsarray[1][22]))
-			->setAttribute('title', 'Filter the pfB-DNS address that received the query, or —.');
-		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', 'DNSBL - Receiving interface', 'text', $filterfieldsarray[1][23]))
-			->setAttribute('title', 'Filter the interface of the address that received the query, or —.');
+		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', pfb_text('reports.filter.dnsbl.receiving_ip'), 'text', $filterfieldsarray[1][22]))
+			->setAttribute('title', pfb_text('reports.filter.by_receiving_ip'));
+		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', pfb_text('reports.filter.dnsbl.receiving_interface'), 'text', $filterfieldsarray[1][23]))
+			->setAttribute('title', pfb_text('reports.filter.by_receiving_interface'));
 		$section->add($group);
 	}
 }
 
-if (!$alert_summary && ($alert_title == 'DNS Reply' || $alert_title == 'Unified Logs')) {
+if (!$alert_summary && $alert_filters !== '') {
 
-	$group = new Form_Group('DNS Reply');
+	$group = new Form_Group(pfb_text('reports.log.dns_reply'));
 	$group->add(new Form_Input(
 		'filterlogentries_replydate',
-		'Reply - Date',
+		pfb_text('reports.filter.reply.date'),
 		'text',
 		$filterfieldsarray[2][89]
-	))->setAttribute('title', 'Enter filter \'DNS Reply Date\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_date')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replydomain',
-		'Reply - Domain',
+		pfb_text('reports.filter.reply.domain'),
 		'text',
 		$filterfieldsarray[2][85]
-	))->setAttribute('title', 'Enter filter \'DNS Reply Domain\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_domain')]));
 	$section->add($group);
 
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input(
 		'filterlogentries_replysrcip',
-		'Reply - Source IP',
+		pfb_text('reports.filter.reply.source_ip'),
 		'text',
 		$filterfieldsarray[2][86]
-	))->setAttribute('title', 'Enter filter \'DNS Reply SRC IP\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_src_ip')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replydstip',
-		'Reply - Resolved IP',
+		pfb_text('reports.filter.reply.resolved_ip'),
 		'text',
 		$filterfieldsarray[2][87]
-	))->setAttribute('title', 'Enter filter \'DNS Resolved IP\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_resolved_ip')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replygeoip',
-		'Reply - GeoIP',
+		pfb_text('reports.filter.reply.geoip'),
 		'text',
 		$filterfieldsarray[2][88]
-	))->setAttribute('title', 'Enter filter \'DNS Reply GeoIP\'.')
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_geoip')]))
 	  ->setwidth(2);
 	$section->add($group);
 
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input(
 		'filterlogentries_replytype',
-		'Reply - Type',
+		pfb_text('reports.filter.reply.type'),
 		'text',
 		$filterfieldsarray[2][81]
-	))->setAttribute('title', 'Enter filter \'DNS Reply Type\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_type')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyorec',
-		'Reply - Original Record',
+		pfb_text('reports.filter.reply.original_record'),
 		'text',
 		$filterfieldsarray[2][82]
-	))->setAttribute('title', 'Enter filter \'DNS Reply Orig Record\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_orig_record')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyrec',
-		'Reply - DNS Record',
+		pfb_text('reports.filter.reply.dns_record'),
 		'text',
 		$filterfieldsarray[2][83]
-	))->setAttribute('title', 'Enter filter \'DNS Reply Record\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_record')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyttl',
-		'Reply - TTL',
+		pfb_text('reports.filter.reply.ttl'),
 		'text',
 		$filterfieldsarray[2][84]
-	))->setAttribute('title', 'Enter filter \'DNS Reply TTL\'.');
+	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_ttl')]));
 	$section->add($group);
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input(
 		'filterlogentries_replytransport',
-		'Reply - Transport',
+		pfb_text('reports.filter.reply.transport'),
 		'text',
 		$filterfieldsarray[2][90]
-	))->setAttribute('title', 'Filter TCP, UDP, DoT, DoH, DoQ or —.');
+	))->setAttribute('title', pfb_text('reports.filter.by_transport'));
 	$section->add($group);
 	$group = new Form_Group(NULL);
-	$group->add(new Form_Input('filterlogentries_replylistenerip', 'Reply - Receiving IP', 'text', $filterfieldsarray[2][91]))
-		->setAttribute('title', 'Filter the pfB-DNS address that received the query, or —.');
-	$group->add(new Form_Input('filterlogentries_replylistenerinterface', 'Reply - Receiving interface', 'text', $filterfieldsarray[2][92]))
-		->setAttribute('title', 'Filter the interface of the address that received the query, or —.');
+	$group->add(new Form_Input('filterlogentries_replylistenerip', pfb_text('reports.filter.reply.receiving_ip'), 'text', $filterfieldsarray[2][91]))
+		->setAttribute('title', pfb_text('reports.filter.by_receiving_ip'));
+	$group->add(new Form_Input('filterlogentries_replylistenerinterface', pfb_text('reports.filter.reply.receiving_interface'), 'text', $filterfieldsarray[2][92]))
+		->setAttribute('title', pfb_text('reports.filter.by_receiving_interface'));
 	$section->add($group);
 }
 
@@ -3968,7 +3977,7 @@ if (!$alert_summary) {
 	$group = new Form_Group(NULL);
 	$btnsubmit = new Form_Button(
 		'filterlogentries_submit',
-		'Apply Filter',
+		pfb_text('reports.filter.apply'),
 		NULL,
 		'fa-solid fa-filter'
 	);
@@ -3976,7 +3985,7 @@ if (!$alert_summary) {
 
 	$btnclear = new Form_Button(
 		'filterlogentries_clear',
-		gettext('Clear Filter'),
+		pfb_text('reports.filter.clear'),
 		NULL,
 		'fa-filter fa-solid fa-rotate-180'
 	);
@@ -3996,23 +4005,24 @@ if (!$alert_summary) {
 	$group = new Form_Group(NULL);
 	$group->add(new Form_StaticText(
 		'',
-		'Saving is disabled while <strong>Apply Filter</strong> is active.'
+		pfb_text_html('reports.filter.no_save')
 		. '&emsp;<div class="infoblock">'
-		. '<p>Filters use regular expressions (<a href="https://regexr.com/" target="_blank" rel="noopener noreferrer">regular expression help</a>). '
-		. 'Do not wrap a filter in backslashes. Prefix it with <code>!</code> to exclude matches.</p>'
-		. '<dl><dt><code>^80$</code></dt><dd>Match port 80.</dd><dt><code>^80$|^8080$</code></dt><dd>Match port 80 or 8080.</dd></dl>'
+		. '<p>' . pfb_text_html('reports.filter.help', [], [
+			'link' => '<a href="https://regexr.com/" target="_blank" rel="noopener noreferrer">' . pfb_text_html('reports.filter.help.link') . '</a>']) . '</p>'
+		. '<dl><dt><code>^80$</code></dt><dd>' . pfb_text_html('reports.filter.help.port') . '</dd>'
+		. '<dt><code>^80$|^8080$</code></dt><dd>' . pfb_text_html('reports.filter.help.ports') . '</dd></dl>'
 		. '</div>'
 	));
 	$section->add($group);
 
 	// issue #1508: how long a Domain or IP Unlock lasts
-	$section = new Form_Section('Temporary Unlock');
+	$section = new Form_Section(pfb_text('reports.unlock.title'));
 	$section->addInput(new Form_Select(
 		'unlock_duration',
-		'Unlock duration',
+		pfb_text('reports.unlock.duration'),
 		(string) PFB_UNLOCK_DURATION_DEFAULT,
-		PFB_UNLOCK_DURATIONS
-	))->setHelp('How long a Domain or IP Unlock lasts. It ends on its own; Re-Lock ends it earlier.');
+		pfb_unlock_durations()
+	))->setHelp(pfb_text_html('reports.unlock.duration.help'));
 	$form->add($section);
 
 	$form->addGlobal(new Form_Input('domain', 'domain', 'hidden', ''));
@@ -4043,13 +4053,13 @@ if (!$alert_summary):
 
 <div class="panel panel-default" style="display: inline-block; width: 100%;">
 	<div class="panel-heading">
-		<h2 class="panel-title">&nbsp;<?=gettext('Unlocked IP(s) & Domain(s)')?></h2>
+		<h2 class="panel-title">&nbsp;<?=pfb_text_html('reports.unlocked.title')?></h2>
 	</div>
 
 	<?php
 		$height = min( max( array( max(count($ip_unlocks), 1), max(count($dnsbl_unlock), 1))) * 63, 200);
-		foreach (array( array($ip_unlocks, 'IP', 'Table'),
-				array($dnsbl_unlock, 'Domain', 'Type')) as $key => $data):
+		foreach (array( array($ip_unlocks, pfb_text_html('reports.unlocked.ips'), pfb_text_html('reports.unlocked.table')),
+				array($dnsbl_unlock, pfb_text_html('reports.unlocked.domains'), pfb_text_html('reports.column.type'))) as $key => $data):
 
 			$float = $key %2 ? 'right' : 'left';
 	?>
@@ -4059,22 +4069,22 @@ if (!$alert_summary):
 			<table class="table table-striped table-hover table-compact sortable-theme-bootstrap" data-sortable>
 			<thead>
 				<tr>
-					<th><?=gettext("Unlocked " . htmlspecialchars($data[1]) . "(s)")?></th>
-					<th><?=gettext(htmlspecialchars($data[2]))?></th>
+					<th><?=$data[1]?></th>
+					<th><?=$data[2]?></th>
 				</tr>
 			</thead>
 			<tbody>
 	<?php
 			foreach ($data[0] as $entry => $type) {
 				$kind = ($key == 0) ? 'ip' : 'dnsbl';
-				$until = '';
 				$lock = FALSE;
+				$time = date('Y-m-d H:i', $type['expires']);
 				if ($kind === 'dnsbl') { // issue #1508: each domain unlock or temporary lock shows when it ends
 					$lock = !empty($type['lock']);
-					$until = ($lock ? ' (locked until ' : ' (until ') . date('Y-m-d H:i', $type['expires']) . ')';
+					$until = ' ' . ($lock ? pfb_text('reports.unlocked.locked_until', ['time' => $time]) : pfb_text('reports.unlocked.until', ['time' => $time]));
 					$type = $type['type'];
 				} else { // issue #1508: each IP unlock shows when it ends, and whether Core keeps the set queued behind an Update
-					$until = ' (until ' . date('Y-m-d H:i', $type['expires']) . ')' . ($ip_unlock_queued ? ' (queued)' : '');
+					$until = ' ' . pfb_text('reports.unlocked.until', ['time' => $time]) . ($ip_unlock_queued ? ' ' . pfb_text('reports.unlocked.queued') : '');
 					$entry = $type['address'];
 					$type = $type['table'];
 				}
@@ -4116,6 +4126,12 @@ if (!$alert_summary):
 		unset($pfbreplyrec);
 	}
 
+	$log_names	= array(	'Block'		=> pfb_text_html('reports.log.block'),
+				'DNSBL'		=> pfb_text_html('reports.log.dnsbl'),
+				'DNS Reply'	=> pfb_text_html('reports.log.dns_reply'),
+				'Permit'	=> pfb_text_html('reports.log.permit'),
+				'Match'		=> pfb_text_html('reports.log.match'),
+				'Unified'	=> pfb_text_html('reports.log.unified'));
 	foreach (array (	'Block'		=> "{$pfb['ip_blocklog']}",
 				'DNSBL Block'	=> "{$pfb['dnslog']}",
 				'DNSBL'		=> "{$pfb['dnslog']}",
@@ -4201,7 +4217,7 @@ if (!$alert_summary):
 
 		$pfb_log = pfb_core_log($pfb_log, $log_error);
 		if ($log_error !== NULL) {
-			print_info_box(pfb_hsc("{$logtype}: {$log_error}"), 'danger');
+			print_info_box($log_names[$logtype] . ': ' . pfb_hsc($log_error), 'danger');
 			continue;
 		}
 
@@ -4212,9 +4228,9 @@ if (!$alert_summary):
 	<div class="panel-heading">
 		<h2 class="panel-title">
 			<? if ($alertrefresh === PfbToggle::On): ?>
-			<i class="fa-solid fa-pause-circle" id="PauseRefresh" " title="Pause Alerts Refresh"></i>&nbsp;
+			<i class="fa-solid fa-pause-circle" id="PauseRefresh" " title="<?=pfb_text_html('reports.refresh.pause')?>"></i>&nbsp;
 			<? endif; ?>
-			<?=gettext($logtype)?><small>-&nbsp;<?=gettext('Last')?>&nbsp;<?=$pfbentries?>&nbsp;<?=gettext('Alert Entries')?></small>
+			<?=$log_names[$logtype]?><small>-&nbsp;<?=pfb_text_html('reports.log.last', ['count' => (string) $pfbentries])?></small>
 		</h2>
 	</div>
 	<div class="panel-body">
@@ -4229,18 +4245,18 @@ if (!$alert_summary):
 	?>
 			<thead>
 				<tr>
-					<th style="max-width:5%;"><?=gettext("Date")?></th>
+					<th style="max-width:5%;"><?=pfb_text_html('reports.column.date')?></th>
 					<th style="max-width:1%;"><!----- Buttons -----></th>
-					<th style="max-width:10%;"><?=gettext("SRC")?></th>
-					<th style="max-width:3%;"><?=gettext("Rule|Mode/Type")?></th>
-					<th style="max-width:20%;"><?=gettext("IF/TTL")?></th>
+					<th style="max-width:10%;"><?=pfb_text_html('reports.column.src')?></th>
+					<th style="max-width:3%;"><?=pfb_text_html('reports.column.rule_or_mode')?></th>
+					<th style="max-width:20%;"><?=pfb_text_html('reports.column.interface_or_ttl')?></th>
 					<th style="max-width:1%;"><!----- Buttons -----></th>
-					<th style="max-width:20%;"><?=gettext("Destination")?></th>
-					<th style="max-width:20%;"><?=gettext("Resolved/Feed")?></th>
-					<th style="max-width:20%;"><?=gettext("GeoIP")?></th>
-					<th><?=gettext("Transport")?></th>
-					<th><?=gettext("Receiving IP")?></th>
-					<th title="Interface of the address that received the query, not necessarily the one it arrived on"><?=gettext("Receiving interface")?></th>
+					<th style="max-width:20%;"><?=pfb_text_html('reports.column.destination')?></th>
+					<th style="max-width:20%;"><?=pfb_text_html('reports.column.resolved_or_feed')?></th>
+					<th style="max-width:20%;"><?=pfb_text_html('reports.column.geoip')?></th>
+					<th><?=pfb_text_html('reports.column.transport')?></th>
+					<th><?=pfb_text_html('reports.column.receiving_ip')?></th>
+					<th title="<?=pfb_text_html('reports.column.receiving_interface.title')?>"><?=pfb_text_html('reports.column.receiving_interface')?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -4311,15 +4327,15 @@ if (!$alert_summary):
 	?>
 			<thead>
 				<tr>
-					<th><?=gettext("Date")?></th>
-					<th><?=gettext("IF")?></th>
-					<th><?=gettext("Source")?></th>
+					<th><?=pfb_text_html('reports.column.date')?></th>
+					<th><?=pfb_text_html('reports.column.interface')?></th>
+					<th><?=pfb_text_html('reports.column.source')?></th>
 					<th style="width: 5.3%;"><!----- Buttons -----></th>
-					<th><?=$logtype == 'DNSBL' ? gettext("Domain/Block mode") : gettext("Domain/Referer|URI|Agent")?></th>
-					<th><?=gettext("Feed/Group")?></th>
-					<th><?=gettext("Transport")?></th>
-					<th><?=gettext("Receiving IP")?></th>
-					<th title="Interface of the address that received the query, not necessarily the one it arrived on"><?=gettext("Receiving interface")?></th>
+					<th><?=$logtype == 'DNSBL' ? pfb_text_html('reports.column.domain_block_mode') : pfb_text_html('reports.column.domain_referer')?></th>
+					<th><?=pfb_text_html('reports.column.feed_group')?></th>
+					<th><?=pfb_text_html('reports.column.transport')?></th>
+					<th><?=pfb_text_html('reports.column.receiving_ip')?></th>
+					<th title="<?=pfb_text_html('reports.column.receiving_interface.title')?>"><?=pfb_text_html('reports.column.receiving_interface')?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -4350,19 +4366,19 @@ if (!$alert_summary):
 	?>
 			<thead>
 				<tr>
-					<th style="width:10%"><?=gettext("Date")?></th>
-					<th style="width:10%"><?=gettext("Source")?></th>
-					<th style="width:3%"><?=gettext("Reply Type")?></th>
-					<th style="width:3%"><?=gettext("Orig Record")?></th>
-					<th style="width:3%"><?=gettext("DNS Record")?></th>
+					<th style="width:10%"><?=pfb_text_html('reports.column.date')?></th>
+					<th style="width:10%"><?=pfb_text_html('reports.column.source')?></th>
+					<th style="width:3%"><?=pfb_text_html('reports.column.reply_type')?></th>
+					<th style="width:3%"><?=pfb_text_html('reports.column.original_record')?></th>
+					<th style="width:3%"><?=pfb_text_html('reports.column.dns_record')?></th>
 					<th style="width:1%"><!----- Buttons -----></th>
-					<th style="width:15%"><?=gettext("Domain")?></th>
-					<th style="width:4%" title="TTL remaining"><?=gettext("TTL")?></th>
-					<th style="width:15%"><?=gettext("Resolved")?></th>
-					<th style="width:3%"><?=gettext("GeoIP")?></th>
-					<th><?=gettext("Transport")?></th>
-					<th><?=gettext("Receiving IP")?></th>
-					<th title="Interface of the address that received the query, not necessarily the one it arrived on"><?=gettext("Receiving interface")?></th>
+					<th style="width:15%"><?=pfb_text_html('reports.column.domain')?></th>
+					<th style="width:4%" title="<?=pfb_text_html('reports.column.ttl.title')?>"><?=pfb_text_html('reports.column.ttl')?></th>
+					<th style="width:15%"><?=pfb_text_html('reports.column.resolved')?></th>
+					<th style="width:3%"><?=pfb_text_html('reports.column.geoip')?></th>
+					<th><?=pfb_text_html('reports.column.transport')?></th>
+					<th><?=pfb_text_html('reports.column.receiving_ip')?></th>
+					<th title="<?=pfb_text_html('reports.column.receiving_interface.title')?>"><?=pfb_text_html('reports.column.receiving_interface')?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -4396,16 +4412,16 @@ if (!$alert_summary):
 	?>
 		<thead>
 			<tr>
-				<th><?=gettext("Date")?></th>
-				<th><?=gettext("IF")?></th>
-				<th><?=gettext("Rule")?></th>
-				<th><?=gettext("Proto")?></th>
+				<th><?=pfb_text_html('reports.column.date')?></th>
+				<th><?=pfb_text_html('reports.column.interface')?></th>
+				<th><?=pfb_text_html('reports.column.rule')?></th>
+				<th><?=pfb_text_html('reports.column.protocol')?></th>
 				<th><!----- Buttons -----></th>
-				<th><?=gettext("Source")?></th>
+				<th><?=pfb_text_html('reports.column.source')?></th>
 				<th><!----- Buttons -----></th>
-				<th><?=gettext("Destination")?></th>
-				<th><?=$pfb['asn_reporting'] != 'disabled' ? gettext("GeoIP/ASN") : gettext("GeoIP")?></th>
-				<th><?=gettext("Feed")?></th>
+				<th><?=pfb_text_html('reports.column.destination')?></th>
+				<th><?=$pfb['asn_reporting'] != 'disabled' ? pfb_text_html('reports.column.geoip_asn') : pfb_text_html('reports.column.geoip')?></th>
+				<th><?=pfb_text_html('reports.column.feed')?></th>
 			</tr>
 		</thead>
 		<tbody>
@@ -4619,16 +4635,16 @@ if (!$alert_summary):
 		// Print final table info
 		$msg = '';
 		if ($pfbfilterlimit) {
-			$msg = " - Filter Limit setting reached.";
+			$msg = ' - ' . pfb_text_html('reports.log.limit_reached');
 		} elseif (!$pfb['filterlogentries'] && $pfbentries != $fcounter) {
-			$msg = ' - Insufficient Alerts found.';
+			$msg = ' - ' . pfb_text_html('reports.log.insufficient');
 		}
 
-		if ($logtype == 'Unified') {
-			$fcounter = "{$fcounter} (IP/DNSBL/DNS Reply)";
-		}
+		$found = $logtype == 'Unified'
+			? pfb_text_html('reports.log.found_unified', ['count' => (string) $fcounter])
+			: pfb_text_html('reports.log.found', ['count' => (string) $fcounter]);
 
-		print ("			<td {$colspan} style='font-size:10px; color: red; background-color: rgba(128, 128, 128, 0.2);' >Found {$fcounter} Alert Entries{$msg}</td>");
+		print ("			<td {$colspan} style='font-size:10px; color: red; background-color: rgba(128, 128, 128, 0.2);' >{$found}{$msg}</td>");
 		$fcounter = 0; $msg = '';
 	?>
 
@@ -4645,24 +4661,24 @@ if (!$alert_summary):
 <div class="infoblock">
 <div class="alert alert-info clearfix" role="alert">
 	<dl class="dl-horizontal responsive">
-		<dt><?=gettext('Icon')?></dt>
-			<dd><?=gettext('Legend')?></dd>
+		<dt><?=pfb_text_html('reports.legend.icon')?></dt>
+			<dd><?=pfb_text_html('reports.legend.title')?></dd>
 		<dt><i class="fa-solid fa-info">&nbsp;</i></dt>
-			<dd><?=gettext('Links to Threat Source lookups');?></dd>
+			<dd><?=pfb_text_html('reports.legend.lookup')?></dd>
 		<dt><i class="fa-solid fa-route"></i></dt>
-			<dd><?=gettext('Opens the <strong>Traffic Simulator</strong> with the values of the row');?></dd>
+			<dd><?=pfb_text_html('reports.legend.simulator')?></dd>
 		<dt><i class="fa-solid fa-plus"></i></dt>
-			<dd><?=gettext('Whitelist an IP/Domain');?></dd>
+			<dd><?=pfb_text_html('reports.legend.whitelist')?></dd>
 		<dt><i class="fa-solid fa-plus-circle"></i></dt>
-			<dd><?=gettext('Whitelist a GeoIP-blocked IP in a Permit list, or a domain blocked by <strong>Wildcard Blocking</strong>');?></dd>
+			<dd><?=pfb_text_html('reports.legend.whitelist_geoip')?></dd>
 		<dt><i class="fa-solid fa-trash-can"></i></dt>
-			<dd><?=gettext('IP/Domain is already Whitelisted');?></dd>
+			<dd><?=pfb_text_html('reports.legend.whitelisted')?></dd>
 		<dt><i class="fa-regular fa-trash-can"></i></dt>
-			<dd><?=gettext('Domain is in the <strong>TLD Exclusion List</strong>');?></dd>
+			<dd><?=pfb_text_html('reports.legend.excluded')?></dd>
 		<dt><i class="fa-solid fa-lock text-danger"></i></dt>
-			<dd><?=gettext('IP/Domain is locked');?></dd>
+			<dd><?=pfb_text_html('reports.legend.locked')?></dd>
 		<dt><i class="fa-solid fa-unlock"></i></dt>
-			<dd><?=gettext('IP/Domain is unlocked');?></dd>
+			<dd><?=pfb_text_html('reports.legend.unlocked')?></dd>
 	</dl>
 </div>
 </div>
@@ -4682,7 +4698,28 @@ $stats_payload = $stats_progressive ? NULL : [
 	'timeline' => $stats_timeline,
 	'panels' => pfb_stats_panels($stats, $alert_stats[$alert_view], $stat_hidden, $pfbmaxtable, $local_hosts),
 ];
+$stats_title = match ($alert_view) {
+	'dnsbl_stat'		=> pfb_text_html('reports.stats.title.dnsbl'),
+	'dnsbl_reply_stat'	=> pfb_text_html('reports.stats.title.dns_reply'),
+	'ip_permit_stat'	=> pfb_text_html('reports.stats.title.ip_permit'),
+	'ip_match_stat'		=> pfb_text_html('reports.stats.title.ip_match'),
+	default			=> pfb_text_html('reports.stats.title.ip_block'),
+};
 $stats_config = [
+	'texts' => [
+		'close'		=> pfb_text('common.close'),
+		'expired'	=> pfb_text('reports.stats.expired'),
+		'failed'	=> pfb_text('reports.stats.failed'),
+		'loaded'	=> pfb_text('reports.stats.loaded'),
+		'loading'	=> pfb_text('reports.stats.loading'),
+		'no_data'	=> pfb_text('reports.stats.no_data'),
+		'no_events'	=> pfb_text('reports.stats.no_events'),
+		'no_log'	=> pfb_text('reports.stats.no_log'),
+		'timeline_x'	=> pfb_text('reports.stats.timeline.x', ['count' => '{count}']),
+		'timeline_y'	=> pfb_text('reports.stats.timeline.y'),
+		'zoom'		=> pfb_text('reports.stats.zoom', ['name' => '{name}']),
+		'zoom_chart'	=> pfb_text('reports.stats.zoom_chart'),
+	],
 	'url' => $stats_progressive ? '/pfblockerng/pfblockerng_alerts.php?view=' . $alert_view . '&stats_data=1&range=' . $stats_range : NULL,
 	'payload' => $stats_payload,
 	'style' => $pfbchartstyle, 'color1' => $pfbchart1, 'color2' => $pfbchart2,
@@ -4700,26 +4737,28 @@ foreach ($stats_payload['panels'] ?? [] as $index => $panel) {
 <link href="vendor/charts/nv.d3.min.css" media="screen, projection" rel="stylesheet" type="text/css">
 <div class="panel panel-default">
 	<div class="panel-heading">
-		<h2 class="panel-title"><?=$alert_title;?> Statistics&emsp;<small>Total event(s):
+		<h2 class="panel-title"><?=$stats_title?>&emsp;<small><?=pfb_text_html('reports.stats.total')?>
 			&emsp;[ <span id="Alert_Stats_Total"><?=$stats_progressive ? '…' : ($stats_payload['total'] ?? '—')?></span> ]</small>
 		</h2>
 	</div>
 	<?php $stats_window = pfb_stats_window($stats_range, $stats_now, $stats_range === 'max' ? pfb_core_log($alert_log) : '', $stats_progressive ? 1 : 0); ?>
 	<div class="panel-body">
 <?php
-$stats_range_group = new Form_Group('Time range');
+$stats_range_group = new Form_Group(pfb_text('reports.stats.range'));
 $stats_range_select = new Form_Select('range', NULL, $stats_range, $options_pfbchartcnt);
 $stats_range_select->setAttribute('id', 'Alert_Stats_Range')
-	->setAttribute('aria-label', gettext('Time range'))
+	->setAttribute('aria-label', pfb_text('reports.stats.range'))
 	->setAttribute('autocomplete', 'off')
 	->setWidth(4)
-	->setHelp('Applies to every panel on this page.');
+	->setHelp(pfb_text_html('reports.stats.range.help'));
 $stats_range_group->add($stats_range_select);
 print($stats_range_group);
-$stats_window_text = $stats_window === NULL ? gettext('No dated records')
-	: '<time datetime="' . pfb_hsc(str_replace(' ', 'T', $stats_window[0])) . '">' . pfb_hsc(substr($stats_window[0], 0, 16)) . '</time> '
-	. gettext('to') . ' <time datetime="' . pfb_hsc(str_replace(' ', 'T', $stats_window[1])) . '">' . pfb_hsc(substr($stats_window[1], 0, 16)) . '</time>';
-$stats_window_group = new Form_Group('Showing');
+$stats_window_text = $stats_window === NULL ? pfb_text_html('reports.stats.no_dates')
+	: pfb_text_html('reports.stats.window', [], [
+		'from' => '<time datetime="' . pfb_hsc(str_replace(' ', 'T', $stats_window[0])) . '">' . pfb_hsc(substr($stats_window[0], 0, 16)) . '</time>',
+		'to' => '<time datetime="' . pfb_hsc(str_replace(' ', 'T', $stats_window[1])) . '">' . pfb_hsc(substr($stats_window[1], 0, 16)) . '</time>',
+	]);
+$stats_window_group = new Form_Group(pfb_text('reports.stats.showing'));
 $stats_window_group->add(new Form_StaticText(NULL, '<span id="Alert_Stats_Window">' . $stats_window_text . '</span>'));
 print($stats_window_group);
 ?>
@@ -4727,8 +4766,8 @@ print($stats_window_group);
 </div>
 <?php if ($stats_progressive): ?>
 <div id="Alert_Stats_Loading" aria-busy="true">
-	<p id="Alert_Stats_Status" role="status">Loading statistics…</p>
-	<button type="button" id="Alert_Stats_Retry" class="btn btn-default" hidden>Retry</button>
+	<p id="Alert_Stats_Status" role="status"><?=pfb_text_html('reports.stats.loading')?></p>
+	<button type="button" id="Alert_Stats_Retry" class="btn btn-default" hidden><?=pfb_text_html('reports.stats.retry')?></button>
 </div>
 <?php endif; ?>
 <div class="panel-body">
@@ -4741,7 +4780,7 @@ print($stats_window_group);
 	<div class="panel-heading">
 		<h2 class="panel-title">
 			<?php if ($alertrefresh === PfbToggle::On): ?>
-			<i class="fa-solid fa-pause-circle" id="PauseRefresh" title="Pause Alerts Refresh"></i>&nbsp;
+			<i class="fa-solid fa-pause-circle" id="PauseRefresh" title="<?=pfb_text_html('reports.refresh.pause')?>"></i>&nbsp;
 			<?php endif; ?>
 			<?=$stype[0]?>
 			<span class="widget-heading-icon pull-right">
@@ -4791,6 +4830,48 @@ if ($alertrefresh === PfbToggle::On) {
 <script type="text/javascript">
 //<![CDATA[
 
+// The texts of the dialogs, in the language of the page.
+var texts = <?=json_encode([
+	'cancel'	=> pfb_text('common.cancel'),
+	'yes'		=> pfb_text('common.yes'),
+	'no'		=> pfb_text('common.no'),
+	'pause'		=> pfb_text('reports.refresh.pause'),
+	'resume'	=> pfb_text('reports.refresh.resume'),
+	'create_new'	=> pfb_text('reports.dialog.create_new', ['name' => '{name}']),
+	'describe'	=> [
+		'question'	=> pfb_text('reports.dialog.describe'),
+		'dnsbl'		=> ['title' => pfb_text('reports.dialog.describe.whitelist.title'), 'prompt' => pfb_text('reports.dialog.describe.whitelist.prompt')],
+		'exempt'	=> ['title' => pfb_text('reports.dialog.describe.exempt.title'), 'prompt' => pfb_text('reports.dialog.describe.exempt.prompt')],
+		'block'		=> ['title' => pfb_text('reports.dialog.describe.block.title'), 'prompt' => pfb_text('reports.dialog.describe.block.prompt')],
+	],
+	'select'	=> [
+		'ip'		=> ['title' => pfb_text('reports.dialog.select.ip.title'), 'label' => pfb_text('reports.dialog.select.ip.label')],
+		'exempt'	=> ['title' => pfb_text('reports.dialog.select.exempt.title'), 'label' => pfb_text('reports.dialog.select.exempt.label')],
+		'dnsbl'		=> ['title' => pfb_text('reports.dialog.select.permit.title'), 'label' => pfb_text('reports.dialog.select.dnsbl.label')],
+		'dns_reply'	=> ['title' => pfb_text('reports.dialog.select.deny.title'), 'label' => pfb_text('reports.dialog.select.dnsbl.label')],
+	],
+	'whitelist'	=> [
+		'title'		=> pfb_text('reports.dialog.whitelist.title'),
+		'question'	=> pfb_text('reports.dialog.whitelist.question', ['domain' => '{domain}']),
+		'wildcard'	=> pfb_text('reports.dialog.whitelist.wildcard'),
+		'only'		=> pfb_text('reports.dialog.whitelist.only'),
+		'question_tld'	=> pfb_text('reports.dialog.whitelist.question_tld', ['domain' => '{domain}']),
+		'exclude'	=> pfb_text('reports.dialog.whitelist.exclude'),
+	],
+	'block'		=> [
+		'title'		=> pfb_text('reports.dialog.block.title'),
+		'question'	=> pfb_text('reports.dialog.block.question', ['domain' => '{domain}']),
+		'wildcard'	=> pfb_text('reports.dialog.block.wildcard'),
+		'only'		=> pfb_text('reports.dialog.block.only'),
+	],
+	'ip'		=> [
+		'title'		=> pfb_text('reports.dialog.ip.title'),
+		'question'	=> pfb_text('reports.dialog.ip.question'),
+		'exempt'	=> pfb_text('reports.dialog.ip.exempt'),
+		'whitelist'	=> pfb_text('reports.dialog.ip.whitelist'),
+	],
+], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
+
 function dnsbl_whitelist() {
 
 	if (domain && table) {
@@ -4839,55 +4920,41 @@ function select_source(mode, field, choices) {
 
 function add_description(mode) {
 
-	if (mode == 'dnsbl') {
-		title_text = 'Whitelist';
-	} else if (mode == 'exempt') {
-		title_text = 'Exempt';
-	} else {
-		title_text = 'Block';
-	}
+	var say = mode == 'dnsbl' || mode == 'exempt' ? texts.describe[mode] : texts.describe.block;
+	var finish = function() {
+		if (mode == 'dnsbl') {
+			dnsbl_whitelist();
+		} else if (mode == 'ip') {
+			ip_whitelist();
+		} else if (mode == 'exempt') {
+			ip_exempt();
+		} else {
+			dnsbl_customlist();
+		}
+	};
+	var buttons = [];
+	buttons.push({text: texts.yes, click: function() {
+		$('#descr').val(prompt(say.prompt));
+		$(this).dialog('close');
+		finish();
+	}});
+	buttons.push({text: texts.no, click: function() {
+		$(this).dialog('close');
+		finish();
+	}});
+	buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
-	$('<div></Div>').appendTo('body')
-	.html('<div><h6>Do you want to add a description?</h6></div>')
+	$('<div></div>').appendTo('body')
+	.append($('<div></div>').append($('<h6></h6>').text(texts.describe.question)))
 	.dialog({
 		modal: true,
 		autoOpen: true,
 		resizable: false,
 		closeOnEscape: true,
 		width: 'auto',
-		title: title_text + ' description:',
+		title: say.title,
 		position: { my: 'top', at: 'top' },
-		buttons: {
-			Yes: function () {
-				var description = prompt('Please enter ' + title_text + ' description');
-				$('#descr').val(description);
-				$(this).dialog('close');
-				if (mode == 'dnsbl') {
-					dnsbl_whitelist();
-				} else if (mode == 'ip') {
-					ip_whitelist();
-				} else if (mode == 'exempt') {
-					ip_exempt();
-				} else {
-					dnsbl_customlist();
-				}
-			},
-			No: function () {
-				$(this).dialog('close');
-				if (mode == 'dnsbl') {
-					dnsbl_whitelist();
-				} else if (mode == 'ip') {
-					ip_whitelist();
-				} else if (mode == 'exempt') {
-					ip_exempt();
-				} else {
-					dnsbl_customlist();
-				}
-			},
-			'Cancel': function (event, ui) {
-				$(this).dialog('close');
-			}
-		}
+		buttons: buttons
 	}).css({'background-color': '#ffd700', 'color': '#000000'});
 	$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 }
@@ -4896,13 +4963,9 @@ function add_description(mode) {
 function select_whitelist(mode, permit_list, notes) {
 
 	notes = notes || <?=json_encode((object) $pfb_source_notes, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE)?>;
-	var buttons = {};
+	var buttons = [];
 	$.each(permit_list, function(index, val) {
-		buttons[index + ') ' + val.replace(/:\+$/, '') + (notes[val] ? ' ' + notes[val] : '')] = function() {
-								// Rename 'Create new IP Whitelist'
-								if (val.indexOf("Create new") >= 0) {
-									val = val.replace('Create new ', 'NEW_');
-								}
+		buttons.push({text: index + ') ' + (/^NEW_pfB_Whitelist_v[46]$/.test(val) ? texts.create_new.split('{name}').join(val.slice(4)) : val.replace(/:\+$/, '')) + (notes[val] ? ' ' + notes[val] : ''), click: function() {
 								if (mode == 'ip') {
 									$('#table').val(val);
 								} else if (mode == 'exempt') {
@@ -4914,33 +4977,20 @@ function select_whitelist(mode, permit_list, notes) {
 								}
 								$(this).dialog('close');
 								add_description(mode);
-							};
+							}});
 	});
-	buttons['Cancel'] = function() { $(this).dialog('close'); };
+	buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
-	if (mode == 'ip') {
-		s_title = 'Whitelist';
-		d_title = 'Select a Permit IP alias:';
-	} else if (mode == 'exempt') {
-		s_title = 'Exempt group';
-		d_title = 'Select the Exempt group whose Custom Source receives this IP:';
-	} else if (mode == 'dnsbl') {
-		s_title = 'DNSBL group';
-		d_title = 'Select the DNSBL group whose Custom Source on Permit receives this domain:';
-	} else {
-		s_title = 'DNSBL group';
-		d_title = 'Select the DNSBL group whose Custom Source receives this domain:';
-	}
-
+	var say = texts.select[mode];
 	$('<div></div>').appendTo('body')
-	.html('<div><h6>Select ' + s_title + ':</h6></div>')
+	.append($('<div></div>').append($('<h6></h6>').text(say.label)))
 	.dialog({
 		modal: true,
 		autoOpen: true,
 		resizable: false,
 		closeOnEscape: true,
 		width: 'auto',
-		title: d_title,
+		title: say.title,
 		position: { my: 'top', at: 'top' },
 		width: 750,
 		buttons: buttons
@@ -4984,11 +5034,11 @@ events.push(function() {
 
 		if (metaId.attr('http-equiv') == 'refresh') {
 			metaId.removeAttr('http-equiv');
-			pr.removeClass('fa-solid fa-pause-circle').addClass('fa-solid fa-undo').attr('title', 'Resume Alerts Refresh');
+			pr.removeClass('fa-solid fa-pause-circle').addClass('fa-solid fa-undo').attr('title', texts.resume);
 			window.stop();
 		} else {
 			metaId.attr('http-equiv', 'refresh');
-			pr.removeClass('fa-solid fa-undo').addClass('fa-solid fa-pause-circle').attr('title', 'Pause Alerts Refresh');
+			pr.removeClass('fa-solid fa-undo').addClass('fa-solid fa-pause-circle').attr('title', texts.pause);
 		}
 	})
 
@@ -5010,13 +5060,12 @@ events.push(function() {
 				return;
 			}
 			var blocktype = '';		// Types (DNSBL/TLD/DNSBL TLD)
-			var button_text = '';	// Local: never inherit the previous dialog's value
+			var say = texts.whitelist;
 
 			switch (DNSBLWT_Type) {
 				case 'add':
 					$('#table').val(arr[3]);	// Feed Name
 					var blocktype = arr[4];
-					button_text = 'Whitelist';
 					break;
 				case 'delete_domain':
 				case 'delete_domainwildcard':
@@ -5030,7 +5079,7 @@ events.push(function() {
 					$('form').submit();
 					return;
 				case 'dnsbl_add':
-					button_text = 'Block';
+					say = texts.block;
 					blocktype = 'dnsbl';
 					break;
 				default:
@@ -5048,40 +5097,40 @@ events.push(function() {
 					select_source('dnsbl', '#dnsbl_permitlist', source_choices.Permit);
 				}
 			};
-			var buttons = {};
-			buttons['1. Wildcard ' + button_text] = function() {
+			var buttons = [];
+			buttons.push({text: say.wildcard, click: function() {
 					$('#dnsbl_wildcard').val('true');
 					$(this).dialog('close');
 					add();
-				};
+				}});
 
 			if (blocktype != 'TLD') {
-				msg = 'Do you wish to Wildcard ' + button_text + ' [ .' + arr[2] + ' ] or only ' + button_text + ' [ ' + arr[2] + ' ]?';
-				buttons['2. ' + button_text] = function() {
+				msg = say.question;
+				buttons.push({text: say.only, click: function() {
 							$(this).dialog('close');
 							add();
-						};
+						}});
 			}
 			else {
-				msg = 'Do you wish to Wildcard Whitelist [ .' + arr[2] + ' ] or add it to the TLD Exclusion customlist?';
-				buttons['2. Exclude'] = function() {
+				msg = say.question_tld;
+				buttons.push({text: say.exclude, click: function() {
 							$('#dnsbl_exclude').val('true');
 							$(this).dialog('close');
 							add_description('dnsbl');
-						};
+						}});
 			}
-			buttons['Cancel'] = function() { $(this).dialog('close'); };
+			buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
 			// msg carries the logged name: .text(), never markup.
 			$('<div></div>').appendTo('body')
-			.append($('<div></div>').append($('<h6></h6>').text(msg)))
+			.append($('<div></div>').append($('<h6></h6>').text(msg.split('{domain}').join(arr[2]))))
 			.dialog({
 				modal: true,
 				autoOpen: true,
 				resizable: false,
 				closeOnEscape: true,
 				width: 'auto',
-				title: 'Domain ' + button_text + 'ing:',
+				title: say.title,
 				position: { my: 'top', at: 'top' },
 				buttons: buttons
 			}).css({'background-color': '#ffd700', 'color': '#000000'});
@@ -5097,30 +5146,28 @@ events.push(function() {
 			$('#table').val(arr[3]);
 
 			var permit_list = arr.splice(4);
+			var buttons = [];
+			buttons.push({text: texts.ip.exempt, click: function() {
+				$(this).dialog('close');
+				select_source('exempt', '#exempt_list', source_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4]);
+			}});
+			buttons.push({text: texts.ip.whitelist, click: function() {
+				$(this).dialog('close');
+				select_whitelist('ip', permit_list);
+			}});
+			buttons.push({text: texts.cancel, click: function() { $(this).dialog('close'); }});
 
-			$('<div></Div>').appendTo('body')
-			.html('<div><h6>Do you want to Exempt the IP or Add it to a Permit Whitelist Alias?</h6></div>')
+			$('<div></div>').appendTo('body')
+			.append($('<div></div>').append($('<h6></h6>').text(texts.ip.question)))
 			.dialog({
 				modal: true,
 				autoOpen: true,
 				resizable: false,
 				closeOnEscape: true,
 				width: 'auto',
-				title: 'Whitelist Description:',
+				title: texts.ip.title,
 				position: { my: 'top', at: 'top' },
-				buttons: {
-					'1) Exempt': function () {
-							$(this).dialog('close');
-							select_source('exempt', '#exempt_list', source_choices[$('#ip').val().indexOf(':') >= 0 ? 6 : 4]);
-					},
-					'2) Whitelist': function () {
-							$(this).dialog('close');
-							select_whitelist('ip', permit_list);
-					},
-					'Cancel': function (event, ui) {
-						$(this).dialog('close');
-					}
-				}
+				buttons: buttons
 			}).css({'background-color': '#ffd700', 'color': '#000000'});
 			$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 		}

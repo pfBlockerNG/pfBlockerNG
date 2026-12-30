@@ -2944,7 +2944,7 @@ def _unlocked_panel_html(page_html: str) -> str:
     The panel is the page-template print() this PR changed; helper-only PHPUnit
     does not execute it. Missing heading means the panel did not render.
     """
-    marker = "Unlocked IP(s) & Domain(s)"
+    marker = "Unlocked IP(s) &amp; Domain(s)"
     idx = page_html.find(marker)
     assert idx != -1, "Unlocked panel heading missing from Alerts GET"
     return page_html[idx : idx + 8000]

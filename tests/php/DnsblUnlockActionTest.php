@@ -45,15 +45,14 @@ final class DnsblUnlockActionTest extends TestCase
 	{
 		$out = pfb_dnsbl_unlock_action($action);
 		if ($msgPart === '') {
-			$this->assertSame('', $out['msg'], "unknown action must have an empty message");
+			$this->assertSame('', $out['msg']('x.example.com'), "unknown action must have an empty message");
 		} else {
-			$this->assertStringContainsString($msgPart, $out['msg']);
-			// The message is a sprintf template carrying exactly one %s for the domain.
-			$this->assertSame('The Domain [ x.example.com ] ' . $this->tail($action), sprintf($out['msg'], 'x.example.com'));
+			$this->assertStringContainsString($msgPart, $out['msg']('x.example.com'));
+			$this->assertSame('The Domain [ x.example.com ] ' . $this->tail($action), $out['msg']('x.example.com'));
 		}
 	}
 
-	/** Expected post-domain text per action (verifies the %s lands in the right spot). */
+	/** Expected post-domain text per action (verifies that the domain lands in the right spot). */
 	private function tail(string $action): string
 	{
 		return [
@@ -66,10 +65,10 @@ final class DnsblUnlockActionTest extends TestCase
 
 	public function testUnknownActionIsNoOpShape(): void
 	{
-		// Both keys present and empty so the handler's `mode !== ''` gate + sprintf('')
-		// path are well-defined for any unexpected POST value.
+		// Both keys present so the handler's `mode !== ''` gate and its message are well-defined for any
+		// unexpected POST value.
 		$out = pfb_dnsbl_unlock_action('definitely-not-an-action');
-		$this->assertSame(['mode' => '', 'msg' => ''], $out);
-		$this->assertSame('', sprintf($out['msg'], 'x.example.com'));
+		$this->assertSame('', $out['mode']);
+		$this->assertSame('', $out['msg']('x.example.com'));
 	}
 }

@@ -33,7 +33,7 @@ final class DnsStatsReviewTest extends TestCase
 		$rows = [['DNSBL', '2030-01-15 09:00:00', $domain, '192.0.2.1', 'Python', 'TLD', 'group', $domain, 'feed', '+', 'A']];
 		[$all] = DnsStatsAggregationTest::aggregate('dnsbl_stat', DnsStatsAggregationTest::csv($rows));
 		foreach (['dnsbldomain', 'dnsblevald'] as $stat_type) {
-			$panel = pfb_stats_panel($stat_type, ['', '', '', TRUE, 'domain'], $all['dnsbl_stat'][$stat_type], 'max', []);
+			$panel = pfb_stats_panel($stat_type, ['', '', TRUE, 'domain'], $all['dnsbl_stat'][$stat_type], 'max', []);
 			$html = $panel['html'];
 			$this->assertStringContainsString('>' . $domain . '</td>', $html, $stat_type);
 			$this->assertStringContainsString('>TLD</td>', $html, $stat_type);

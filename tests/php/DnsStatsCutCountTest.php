@@ -72,9 +72,9 @@ final class DnsStatsCutCountTest extends TestCase
 	{
 		$summary = ['a.test' => 9, 'b.test' => 7, 'c.test' => 5, 'd.test' => 3, 'e.test' => 2];
 
-		$panel = pfb_stats_panel('replydomain', ['', 'Domain', 'Names', FALSE, ''], $summary, 'max', [], 17472);
+		$panel = pfb_stats_panel('replydomain', ['', 'Domain [ {count} ] Names', FALSE, ''], $summary, 'max', [], 17472);
 
-		$this->assertStringContainsString('&emsp;[ 17472 ]&emsp;', $panel['html']);
+		$this->assertStringContainsString('Domain [ 17472 ] Names', $panel['html']);
 		$this->assertStringContainsString('Displaying the [ 5 ] most frequent of [ 17472 ] entries.', $panel['html']);
 		$this->assertSame(['label' => 'Other', 'value' => 17467, 'color' => '#6ada6a'], end($panel['pie']['content']));
 	}
@@ -85,9 +85,9 @@ final class DnsStatsCutCountTest extends TestCase
 	{
 		$summary = ['a.test' => 9, 'b.test' => 7, 'c.test' => 5, 'd.test' => 3, 'e.test' => 2];
 
-		$html = pfb_stats_panel('replydomain', ['', 'Domain', 'Names', FALSE, ''], $summary, '2', [], 17472)['html'];
+		$html = pfb_stats_panel('replydomain', ['', 'Domain [ {count} ] Names', FALSE, ''], $summary, '2', [], 17472)['html'];
 
-		$this->assertStringContainsString('&emsp;[ 17472 ]&emsp;', $html);
+		$this->assertStringContainsString('Domain [ 17472 ] Names', $html);
 		$this->assertStringContainsString('Displaying [ 2 ] entries.', $html);
 		$this->assertStringNotContainsString('most frequent of', $html);
 	}
@@ -95,13 +95,13 @@ final class DnsStatsCutCountTest extends TestCase
 	// Scenario: the panel set hands each panel its own distinct count, and a table that was not cut keeps its own.
 	public function testThePanelSetHandsEachPanelItsDistinctCount(): void
 	{
-		$definitions = ['replydomain' => ['', 'Domain', 'Names', FALSE, ''], 'replytype' => ['', 'Type', 'Types', FALSE, '']];
+		$definitions = ['replydomain' => ['', 'Domain [ {count} ] Names', FALSE, ''], 'replytype' => ['', 'Type [ {count} ] Types', FALSE, '']];
 		$summaries = ['replydomain' => ['a.test' => 2], 'replytype' => ['NXDOMAIN' => 2]];
 
 		$panels = pfb_stats_panels($definitions, $summaries, [], 'max', [], ['replydomain' => 10005]);
 
-		$this->assertStringContainsString('&emsp;[ 10005 ]&emsp;', $panels[0]['html']);
-		$this->assertStringContainsString('&emsp;[ 1 ]&emsp;', $panels[1]['html']);
+		$this->assertStringContainsString('Domain [ 10005 ] Names', $panels[0]['html']);
+		$this->assertStringContainsString('Type [ 1 ] Types', $panels[1]['html']);
 		$this->assertStringNotContainsString('most frequent of', $panels[1]['html']);
 	}
 

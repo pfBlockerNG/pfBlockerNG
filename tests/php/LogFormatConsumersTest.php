@@ -370,7 +370,7 @@ EOT;
 				return true;
 			});
 			try {
-				$panel = pfb_stats_panel('dnsbldatehr', ['', 'Found', 'hours', FALSE, ''], [$data => 1], 'max', []);
+				$panel = pfb_stats_panel('dnsbldatehr', ['', 'Found [ {count} ] hours', FALSE, ''], [$data => 1], 'max', []);
 			} finally {
 				restore_error_handler();
 			}

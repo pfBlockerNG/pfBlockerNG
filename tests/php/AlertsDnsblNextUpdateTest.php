@@ -21,7 +21,8 @@ final class AlertsDnsblNextUpdateTest extends TestCase
 	public function testTheWhitelistPromptsSayTheNextUpdateRemovesTheDomain(): void
 	{
 		$this->assertSame(0, substr_count(self::$source, 'This will immediately remove the blocked Domain'), 'a whitelist add waits for the next Update');
-		$this->assertSame(2, substr_count(self::$source, 'The next Update removes the blocked Domain'), 'each Whitelist prompt says when it acts');
+		$this->assertSame(2, substr_count(self::$source, "pfb_text_html('reports.whitelist.next_update')"), 'each Whitelist prompt says when it acts');
+		$this->assertStringStartsWith('The next Update removes the blocked Domain', pfb_text('reports.whitelist.next_update'));
 	}
 
 	public function testADnsblRemovalTakesTheSavePathInItsOwnBranch(): void
@@ -30,6 +31,6 @@ final class AlertsDnsblNextUpdateTest extends TestCase
 		$this->assertNotFalse($start, 'the DNSBL removal branch of entry_delete');
 		$branch = substr(self::$source, $start, strpos(self::$source, '}', $start) - $start);
 		$this->assertStringContainsString("pfb_alerts_setting_saved('pfb_core_call');", $branch);
-		$this->assertStringContainsString('$savemsg .= PFB_ALERTS_NEXT_UPDATE;', $branch);
+		$this->assertStringContainsString("\$savemsg .= ' ' . pfb_text('reports.message.next_update');", $branch);
 	}
 }

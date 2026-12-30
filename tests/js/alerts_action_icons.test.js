@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { TEXTS, pageTexts } = require('./page_texts.js');
 
 const SOURCE = fs.readFileSync(
 	path.join(__dirname, '../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php'),
@@ -29,7 +30,7 @@ assert.match(PAGE_SCRIPT, NOTES);
 // The Custom Sources that the page asks about: none for IPv4 and for a domain, two to Exempt an IPv6 address, and for a domain two of each when asked.
 const CHOICES = /<\?=json_encode\(\$pfb_source_choices,.*?\?>/;
 assert.match(PAGE_SCRIPT, CHOICES);
-const script = (domains) => PAGE_SCRIPT.replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
+const script = (domains) => PAGE_SCRIPT.replace(TEXTS, () => 'var texts = ' + JSON.stringify(pageTexts(SOURCE)) + ';').replace(NOTES, () => '{"pfB_Q": "(also changes Other)", "pfB_Q:+": "(new Custom Source)"}')
 	.replace(CHOICES, () => '{"4": [], "6": {"Mine:Typed": "(also changes Other)", "Mine:+": "(new Custom Source)"}, ' + (domains
 		? '"Permit": {"DNSBL_W:W": "", "DNSBL_W:+": "(new Custom Source)"}, "Deny": {"DNSBL_B:+": "(new Custom Source)", "DNSBL_G:G": "(also changes Other)"}}'
 		: '"Permit": [], "Deny": []}'));
@@ -93,12 +94,12 @@ function loadPage(domains = false) {
 		press(label) {
 			const dialog = newest();
 			assert.ok(dialog, 'no dialog is open to press ' + label);
-			const button = dialog.opts.buttons[label];
-			assert.ok(button, 'no button ' + label + ' in ' + Object.keys(dialog.opts.buttons));
-			button.call({});
+			const button = dialog.opts.buttons.find((candidate) => candidate.text === label);
+			assert.ok(button, 'no button ' + label + ' in ' + dialog.opts.buttons.map((candidate) => candidate.text));
+			button.click.call({});
 			return newest();
 		},
-		labels: (dialog) => Object.keys(dialog.opts.buttons),
+		labels: (dialog) => Array.from(dialog.opts.buttons, (button) => button.text),
 	};
 }
 
@@ -246,6 +247,17 @@ test('PFBIPWHITE posts the plain name of a source that other groups have too', (
 	page.press('No');
 
 	assert.equal(onlySubmit(page)['#table'], 'pfB_Q');
+});
+
+test('PFBIPWHITE names the whitelist it would create and posts its marker', () => {
+	assert.match(SOURCE, /\['options'\]\[\] = 'NEW_pfB_Whitelist_' \. substr\(\$gtype, 2\);/);
+	const page = loadPage();
+	const chooser = page.click('PFBIPWHITE|192.0.2.1|NEW_pfB_Whitelist_v4');
+	assert.deepEqual(page.labels(chooser), ['0) Create new pfB_Whitelist_v4', 'Cancel']);
+	page.press('0) Create new pfB_Whitelist_v4');
+	page.press('No');
+
+	assert.equal(onlySubmit(page)['#table'], 'NEW_pfB_Whitelist_v4');
 });
 
 // The text a dialog shows: what .text() put into it and its children (markup set through .html() is not text).

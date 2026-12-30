@@ -45,7 +45,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		foreach ([['dnsbl_add', 'addwhitelistdom'], ['addwhitelistdom', 'entry_delete'], ['entry_delete', 'dnsbl_remove']] as [$post, $next]) {
 			$region = $this->handler($post, $next);
 			$this->assertStringContainsString("pfb_alerts_setting_saved('pfb_core_call')", $region, $post);
-			$this->assertStringContainsString('PFB_ALERTS_NEXT_UPDATE', $region, $post);
+			$this->assertStringContainsString("pfb_text('reports.message.next_update')", $region, $post);
 		}
 	}
 
@@ -81,12 +81,14 @@ final class AlertsCoreApplyWiringTest extends TestCase
 	/** Review of #4702: the Unlocked panel says when each IP unlock ends and when Core keeps the set queued; no text says a reload ends it. */
 	public function testTheUnlockedPanelSaysWhenAnIpUnlockEndsAndWhenItIsQueued(): void
 	{
+		$this->assertSame(2, preg_match_all('/pfb_text_english\(static function \(\) use \(&\$(?:dnsbl|ip)_unlock_error/', self::$source), 'the log gets both reasons in English');
 		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call', \$ip_unlock_error, \$ip_unlock_queued, \$ip_deny_tables)", self::$source);
 		$this->assertStringContainsString('= pfb_ip_unlock_tables($ip_unlocks, $ip_deny_tables);', self::$source, 'an alert of any Deny table offers the Lock (issue #4716)');
-		$this->assertStringContainsString("array(\$ip_unlocks, 'IP', 'Table')", self::$source, 'the panel lists Core\'s unlocks with their expiry');
-		$this->assertStringContainsString("\$ip_unlock_queued ? ' (queued)' : ''", self::$source);
+		$this->assertStringContainsString("array(\$ip_unlocks, pfb_text_html('reports.unlocked.ips'), pfb_text_html('reports.unlocked.table'))", self::$source, 'the panel lists Core\'s unlocks with their expiry');
+		$this->assertStringContainsString("\$ip_unlock_queued ? ' ' . pfb_text('reports.unlocked.queued') : ''", self::$source);
 		$this->assertStringNotContainsString('next IP table reload locks the IP again', self::$source);
-		$this->assertStringContainsString('How long a Domain or IP Unlock lasts', self::$source);
+		$this->assertStringContainsString("pfb_text_html('reports.unlock.duration.help')", self::$source);
+		$this->assertStringStartsWith('How long a Domain or IP Unlock lasts', pfb_text('reports.unlock.duration.help'));
 	}
 
 	/** Issue #4706: a TLD Exclusion add takes the same save path a whitelist add does, once, after its write. */

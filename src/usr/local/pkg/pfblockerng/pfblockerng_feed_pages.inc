@@ -1197,7 +1197,7 @@ function pfb_whitelist_remove(string $domain, bool $below): array {
 function pfb_whitelist_still(string $domain): string {
 	$name = strtolower(ltrim($domain, '.'));
 	$entry = pfb_whitelist_entry($name, pfb_whitelisted());
-	return $entry === '' ? '' : " [ {$name} ] is still allowed: a Custom Source on Permit has [ {$entry} ].";
+	return $entry === '' ? '' : ' ' . pfb_text('reports.whitelist.still', ['domain' => $name, 'entry' => $entry]);
 }
 
 /** Whether the DNSBL feed $name blocks what is below a domain by itself, whatever Wildcard Blocking says: a Custom Source. */
@@ -1267,7 +1267,7 @@ function pfb_custom_source_add(string $gtype, int $row, string $source, string $
 				$taken[] = $new;
 				continue;
 			}
-			$refused[$name] = "the Custom Source [ {$sources[$at]} ] is a list of Adblock rules, which does not take this name without its subdomains.";
+			$refused[$name] = pfb_text('reports.error.adblock_name', ['source' => $sources[$at]]);
 			if (!str_contains($new, ' # CNAME for (')) {
 				return '';
 			}

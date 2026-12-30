@@ -340,7 +340,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 			'options' => ['wrong-family-v4-sentinel'],
 		];
 		$GLOBALS['clists']['ipwhitelist6'] = [
-			'options' => ['Create new pfB_Whitelist_v6', 'pfB_Permit_v6'],
+			'options' => ['NEW_pfB_Whitelist_v6', 'pfB_Permit_v6'],
 		];
 		$host = '2001:db8::5';
 		$html = implode('', pfb_alerts_unlocked_entry_actions(
@@ -356,7 +356,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 			"Unlocked panel v6 row must keep Re-Lock, got:\n{$html}"
 		);
 		$this->assertStringContainsString(
-			'PFBIPSUP|add|' . $host . '|pfB_Deny_v6|Create new pfB_Whitelist_v6|pfB_Permit_v6',
+			'PFBIPSUP|add|' . $host . '|pfB_Deny_v6|NEW_pfB_Whitelist_v6|pfB_Permit_v6',
 			$html,
 			"v6 panel '+' must read ipwhitelist6 options (the live never-empty branch), got:\n{$html}"
 		);
@@ -370,7 +370,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 	public function testUnlockedIpv4PanelRowIncludesLivePermitOptions(): void
 	{
 		$GLOBALS['clists']['ipwhitelist4'] = [
-			'options' => ['Create new pfB_Whitelist_v4', 'pfB_Permit_v4'],
+			'options' => ['NEW_pfB_Whitelist_v4', 'pfB_Permit_v4'],
 		];
 		$html = implode('', pfb_alerts_unlocked_entry_actions(
 			'ip',
@@ -380,7 +380,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		));
 
 		$this->assertStringContainsString(
-			'PFBIPSUP|add|192.0.2.11|pfB_Exact_v4|Create new pfB_Whitelist_v4|pfB_Permit_v4',
+			'PFBIPSUP|add|192.0.2.11|pfB_Exact_v4|NEW_pfB_Whitelist_v4|pfB_Permit_v4',
 			$html,
 			"v4 panel '+' must carry the live permit-options suffix, got:\n{$html}"
 		);
