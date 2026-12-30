@@ -13,6 +13,9 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f713350c3`  www: fix the widget's warnings, unconfirmed clears, labels, buttons and tooltips  (#6477) — quota refused; Leveret triaged, Codex clean on 6f7b519c0
+- `671177449`  www: fix Threat Lookup's title, the certificate link, buttons and the GeoIP tab  (#6474) — quota refused; Leveret triaged, Codex clean
+- `d60d225fd`  www: show a log under its own name and its last 10,000 lines  (#6473) — quota refused; Leveret triaged, Codex clean on 0a09c64b
 - `b625ccbf6`  outpost: pass on the whole reply when Core answers early  (#6475) — not requested (owner); Leveret triaged, Codex clean on 6246d181c
 - `66673c14f`  www: a refused edit of a Group Policy stays an edit  (#6471) — quota refused; Leveret triaged, Codex clean on 39386f95e
 - `aaa51f6a0`  www: show the predefined feeds by what they block  (#6468) — quota refused; Leveret triaged, Codex triaged on 956c5796a
