@@ -502,7 +502,7 @@ final class AlertsDomainListsTest extends TestCase
 	private static function icons(array $cells): array
 	{
 		$fields = $cells + [0 => 'DNSBL-python', 1 => '', 3 => '192.0.2.5', 4 => '', 5 => 'TLD', 6 => 'DNSBL_Mine', 8 => 'Mine', 9 => '+'];
-		$GLOBALS['clists'] = ['dnsblwhitelist' => ['data' => pfb_whitelisted()], 'tld_wildcard_exclusion' => ['data' => ['shop.example' => "shop.example\r\n", 'co.uk' => "co.uk\r\n"]]];
+		$GLOBALS['clists'] = ['dnsblwhitelist' => ['data' => pfb_whitelisted()], 'dnsblpolicies' => array_map(pfb_whitelisted(...), array_combine($ids = array_keys(pfb_policy_group_takers()), $ids)), 'tld_wildcard_exclusion' => ['data' => ['shop.example' => "shop.example\r\n", 'co.uk' => "co.uk\r\n"]]];
 		[$isTLD, , , $isExclusion, , $qdomain] = dnsbl_log_details($fields);
 		[$plus, $exclusion, $listed] = dnsbl_whitelist_type($fields, $GLOBALS['clists'], $isExclusion, $isTLD, $qdomain);
 		$ids = preg_match_all('/id="DNSBLWT\|([^"]*)"/', $plus . $exclusion, $m) ? $m[1] : [];
@@ -566,7 +566,7 @@ final class AlertsDomainListsTest extends TestCase
 	private const GUESTS = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002';
 
 	/** The Group Policies Kids and Guests, each with the DNSBL groups it uses, and the groups that Baseline leaves out. */
-	private static function policies(array $kids, array $guests, array $policyOnly): void
+	private static function policies(array $kids, array $guests, array $policyOnly, bool $bypass = FALSE): void
 	{
 		$groups = static fn(array $names): array => array_map(static fn(string $n): array => ['group' => $n], $names);
 		$policy = static fn(string $id, string $name, array $uses): array => ['id' => $id, 'name' => $name, 'description' => '', 'enabled' => TRUE, 'userGroups' => [], 'schedule' => '', 'scheduleLabel' => '',
@@ -574,7 +574,7 @@ final class AlertsDomainListsTest extends TestCase
 			'noAaaaList' => [], 'safeSearchDohList' => [], 'logging' => 'nxdomain', 'ztaExempt' => '']
 			+ array_fill_keys(['tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'], 'fallthrough');
 		$clients = pfb_core_policy_clients_settings();
-		pfb_policy_clients_put($clients, ['policyOnlyGroups' => $groups($policyOnly), 'policies' => [$policy(self::KIDS, 'Kids & Co', $kids), $policy(self::GUESTS, 'Guests', $guests)]] + $clients);
+		pfb_policy_clients_put($clients, ['policyOnlyGroups' => $groups($policyOnly), 'policies' => [['bypassAll' => $bypass] + $policy(self::KIDS, 'Kids & Co', $kids), $policy(self::GUESTS, 'Guests', $guests)]] + $clients);
 	}
 
 	/** @return array{used: array<string, list<string>>, only: list<string>} the DNSBL groups that each policy uses, and those that Baseline leaves out */
@@ -629,7 +629,7 @@ final class AlertsDomainListsTest extends TestCase
 			$this->assertStringContainsString('not added', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => $option]), $option);
 			$this->assertSame($before, self::texts(), $option);
 		}
-		$this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Both:Shared', 'dnsbl_wildcard' => 'true']);
+		$this->assertStringContainsString('Kids & Co. (also allows it for: Guests)', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Both:Shared', 'dnsbl_wildcard' => 'true']));
 		$this->allow('y.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Mine:+', 'dnsbl_wildcard' => 'true']);
 		$this->assertSame(array_replace($before, ['Shared' => ['b.example', '.x.example.com'], 'Mine_custom' => ['.y.example.com']]), self::texts());
 	}
@@ -648,7 +648,9 @@ final class AlertsDomainListsTest extends TestCase
 	public function testThePlusForAPolicyThatIsGoneSavesNothing(): void
 	{
 		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']]]);
-		$this->assertStringContainsString('no longer exists', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS]));
+		foreach ([self::KIDS, [self::KIDS]] as $policy) {
+			$this->assertStringContainsString('no longer exists', $this->allow('x.example.com', ['dnsbl_policy' => $policy]));
+		}
 		$this->assertSame([[], []], [self::texts(), $GLOBALS['pfb_test_write_config_calls']]);
 	}
 
@@ -679,11 +681,64 @@ final class AlertsDomainListsTest extends TestCase
 		$row = [2 => 'ads.shop.example', 6 => 'Ads', 7 => 'shop.example', 8 => 'EasyList', 14 => self::KIDS];
 
 		[$ids, $listed, $title] = self::icons($row);
-		$this->assertSame([['delete_domainwildcard|.shop.example||' . self::KIDS], TRUE], [$ids, $listed]);
+		$this->assertSame([['delete_domainwildcard|.shop.example||' . self::KIDS], FALSE], [$ids, $listed], 'its lock icon is for every client, so it stays as for a blocked name');
 		$this->assertStringContainsString('(also allows it for: Guests)', $title);
 
 		$this->assertStringContainsString('Removed [ .shop.example ]', $this->trash('.shop.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
 		$this->assertSame(['Shared' => ['b.example'], 'Other' => ['.shop.example'], 'Everybody' => ['ads.shop.example']], self::texts());
 		$this->assertSame([['delete_domain|ads.shop.example'], TRUE], array_slice(self::icons($row), 0, 2), "Baseline's lifts the block of a feed");
+	}
+
+	/** Issue #6111: Core refuses a policy with Bypass All that also has a DNSBL group, so an old row of one offers nothing and "+" from an old page saves nothing. */
+	public function testAPolicyWithBypassAllGetsNoGroup(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		self::policies([], [], [], TRUE);
+		$this->assertSame([[], FALSE, ''], self::icons([2 => 'ads.shop.example', 6 => 'Ads', 7 => 'shop.example', 8 => 'EasyList', 14 => self::KIDS]));
+		$this->assertStringContainsString('not added', $this->allow('x.example.com', ['dnsbl_policy' => self::KIDS]));
+		$this->assertSame([[], []], [self::texts(), $GLOBALS['pfb_test_write_config_calls']]);
+	}
+
+	/** Issue #6111: everyone gets the domain by Baseline, and no list that blocks it loses it: another policy can use that list. */
+	public function testAPolicysRowAllowsEveryoneAndKeepsEveryBlock(): void
+	{
+		self::store(['Both' => ['Stop' => ['Deny', 'www.shop.example.com', '']], 'Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		self::policies(['Ads'], ['Both'], []);
+		$this->allow('shop.example.com', ['dnsbl_policy' => 'everyone']);
+		$this->assertSame(['Stop' => ['www.shop.example.com'], 'User_DNSBL_Whitelist' => ['shop.example.com', 'www.shop.example.com']], self::texts());
+		$this->assertSame(['Kids & Co' => ['Ads'], 'Guests' => ['Both']], self::uses()['used']);
+	}
+
+	/** Issue #6111: the TLD Exclusion List is Baseline's, so a request for a policy never writes it. */
+	public function testAPolicyNeverWritesTheTldExclusionList(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		self::policies(['Ads'], [], []);
+		$this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_exclude' => 'true']);
+		$this->assertSame('', (string) PfbConfig::read('dnsbl/tld_wildcard_exclusion'));
+		$this->assertSame(['Allow_Kids_Co_custom'], array_keys(self::texts()));
+	}
+
+	/** Issue #6111: what Baseline allows hides no "+" on a row that the user's own list blocked in the policy; the policy's own entry for a CNAME target counts. */
+	public function testWhichEntriesCountForARowOfAPolicy(): void
+	{
+		self::store(['Strict' => ['Stop' => ['Deny', 'shop.example', '']], 'Base' => ['Everybody' => ['Permit', '.shop.example', '']], 'Mine' => ['Own' => ['Permit', '.tracker.example', '']]]);
+		self::policies(['Strict', 'Mine'], [], ['Strict', 'Mine']);
+		$row = [2 => 'ads.shop.example', 6 => 'Strict', 7 => 'shop.example', 8 => 'Stop', 14 => self::KIDS];
+		$this->assertSame(['add|ads.shop.example|Stop||' . self::KIDS], self::icons($row)[0]);
+		$this->assertSame(['delete_domainwildcard|.tracker.example||' . self::KIDS], self::icons([5 => 'TLD_CNAME', 7 => 'tracker.example'] + $row)[0]);
+	}
+
+	/** Issue #6111: trash also takes out the other forms of the name, so its title names who had one of those, and the answer says what the policy still allows. */
+	public function testTheTrashOfAPolicyNamesEveryoneWhoLosesAForm(): void
+	{
+		self::store(['Mine' => ['Own' => ['Permit', '.shop.example', '']], 'Both' => ['Shared' => ['Permit', "www.shop.example\r\n.example", '']], 'Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		self::policies(['Mine', 'Both', 'Ads'], ['Both'], ['Mine', 'Both']);
+		[$ids, , $title] = self::icons([2 => 'ads.shop.example', 6 => 'Ads', 7 => 'shop.example', 8 => 'EasyList', 14 => self::KIDS]);
+		$this->assertSame(['delete_domainwildcard|.shop.example||' . self::KIDS], $ids);
+		$this->assertStringContainsString('(also allows it for: Guests)', $title);
+
+		$this->assertStringContainsString('still allowed: a Custom Source on Permit has [ .example ]', $this->trash('.shop.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
+		$this->assertSame(['Own' => [], 'Shared' => ['.example']], self::texts());
 	}
 }

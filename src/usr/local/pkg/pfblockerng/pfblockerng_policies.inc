@@ -752,6 +752,12 @@ function pfb_policy_names(): array {
 	return $names[pfb_core_table_text('dnsbl/pfb_client_policies')] ??= array_column(pfb_core_policy_clients_settings()['policies'], 'name', 'id');
 }
 
+/** The names of the Group Policies that can use a DNSBL group, by ID: with Bypass All a policy holds nothing else that decides. @return array<string, string> */
+function pfb_policy_group_takers(): array {
+	static $names = [];
+	return $names[pfb_core_table_text('dnsbl/pfb_client_policies')] ??= array_column(array_filter(pfb_core_policy_clients_settings()['policies'], static fn(array $p): bool => !$p['bypassAll']), 'name', 'id');
+}
+
 /**
  * What a row of the Alerts and Reports pages says of the Group Policy that decided it (issue #1617); '' for Baseline's, which names none.
  *

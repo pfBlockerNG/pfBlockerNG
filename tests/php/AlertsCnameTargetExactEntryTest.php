@@ -65,7 +65,7 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 		$reconcile = $this->cut($source, "\t\t\t\$variants = \$wildcard", "\n\t\t}\n\n\t\t// Save Domain/CNAME(s) to the TLD Exclusion customlist");
 		$function = 'pfb_alerts_test_cname_exact_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): string { global \$pfb, \$g; "
-			. '$dnsbl_exclude = FALSE; $policy = $descr = $savemsg = \'\'; $said = []; $dnsbl_changed = FALSE; '
+			. '$dnsbl_exclude = FALSE; $row_policy = $policy = $descr = $savemsg = \'\'; $said = []; $dnsbl_changed = FALSE; '
 			. $lookup . $reconcile . ' } return $whitelist; }');
 
 		$GLOBALS['pfb'] = [
