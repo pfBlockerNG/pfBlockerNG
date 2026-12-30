@@ -103,6 +103,16 @@ def test_a_failed_read_does_not_let_an_old_answer_end_the_stop(
     assert dns._answered(rows[-1].partition(" ")[2], h.NULL_IP4), rows
 
 
+def test_a_log_that_cannot_be_read_at_the_end_is_a_failure(
+    guest: tuple[_Clock, _Guest, dns._Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No row says nothing about the answers: the stop must not hand out an empty log."""
+    _clock, guest_, probe = guest
+    monkeypatch.setattr(dns, "_cat", lambda _vm, _path: guest_.log() if guest_.killed is None else None)
+    with pytest.raises(AssertionError, match="could not be read"):
+        probe.stop()
+
+
 def test_the_cleanup_stop_kills_at_once(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
     """The `finally` of a failed test stops the probe without waiting; a second stop returns the first read."""
     clock, _guest, probe = guest

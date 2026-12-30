@@ -66,6 +66,7 @@ from .test_smoke_dns_proxy import (
     _assert_never_resolved,
     _client_alias,
     _dns_gap,
+    _firewall_lookup,
     _listeners,
     _php_ok,
     _pid_file,
@@ -551,20 +552,20 @@ def test_standalone_filters_through_core_crashes_and_in_safe_mode(
                 killed = _pid_file(vm, PROXY_PID_FILE)
                 assert killed is not None and _sh(vm, f"kill -KILL {killed}").returncode == 0, f"exit {exits}: {killed}"
 
-                def another_core(before: int = killed) -> bool:
-                    return _pid_file(vm, PROXY_PID_FILE) not in (None, before)
+                # serving, not only started: two kills during the load of a snapshot make Core skip it
+                def another_core_serves(before: int = killed) -> bool:
+                    return _pid_file(vm, PROXY_PID_FILE) not in (None, before) and _serves(gw)
 
-                _wait(another_core, f"Core started again after exit {exits}", vm)
+                _wait(another_core_serves, f"another Core serves after exit {exits}", vm)
                 assert not _unbound_running(vm), f"exit {exits} started Unbound: {_listeners(vm)}"
-            _wait(lambda: _serves(gw), "pfB-DNS serves in safe mode", vm)
             command = _sh(vm, f"ps -o command= -p $(cat {PROXY_PID_FILE})").stdout
             assert " --dns-only" in command, f"Core does not run for DNS alone: {command!r}"
             assert _answered_by_stub(gw, stub_dns), "an allowed name in safe mode is not resolved"
             _assert_never_resolved(vm, probe.stop())
             assert not _unbound_running(vm), f"safe mode started Unbound: {_listeners(vm)}"
         finally:
+            ended = _sh(vm, reset, timeout=180.0)  # first: no failure of the probe may leave the box in safe mode
             probe.abort()
-            ended = _sh(vm, reset, timeout=180.0)
             assert ended.returncode == 0, f"core_reset failed: {ended.stdout!r} {ended.stderr!r}"
             h.wait_core_api(vm)
             _wait(lambda: _serves(gw), "pfB-DNS serves after safe mode", vm)
@@ -579,7 +580,7 @@ def test_standalone_with_a_damaged_dnsbl_blocks_with_the_previous_one_and_then_a
     When the current snapshot is damaged and Core starts again,
     Then the listed name is still blocked and an allowed one resolves;
     When the previous one is damaged too and Core starts again,
-    Then a client gets SERVFAIL for both, and Unbound is stopped;
+    Then a client gets SERVFAIL for both, the firewall itself still resolves, and Unbound is stopped;
     When an Update runs,
     Then pfB-DNS serves and filters again.
     """
@@ -611,6 +612,8 @@ def test_standalone_with_a_damaged_dnsbl_blocks_with_the_previous_one_and_then_a
             for name in (gw.names.ready, h.unique_domain("refused")):
                 answer, raw = _ask(gw.client, "udp", name)
                 assert answer.rcode == "SERVFAIL", f"{name} with no snapshot that loads: {answer}\n{raw}"
+            own = _firewall_lookup(vm, h.unique_domain("firewall-refused"))
+            assert own == STUB_DNS_A, f"the firewall's own lookup with no snapshot that loads: {own}"
             assert not _unbound_running(vm), f"Unbound runs: {_listeners(vm)}"
         finally:
             h.apply_update(vm)
