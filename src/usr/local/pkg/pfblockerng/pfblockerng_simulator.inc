@@ -411,6 +411,7 @@ function pfb_simulator_step(array $segment): array {
 		'layers' => pfb_simulator_verdict_code($code, $policy, $rule) ?? pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		'resolution' => match ($code) {
 			'answered'    => pfb_text('diagnostics.simulator.step.resolution.answered'),
+			'local'       => pfb_text('diagnostics.simulator.step.resolution.local'),
 			'not_needed'  => pfb_text('diagnostics.simulator.step.resolution.not_needed'),
 			'resolve_off' => pfb_text('diagnostics.simulator.step.resolution.resolve_off'),
 			'no_answer'   => pfb_text('diagnostics.simulator.step.resolution.no_answer'),

@@ -35,13 +35,19 @@ var loopback6 = "1." + strings.Repeat("0.", 31) + "ip6.arpa"
 // ownTTL is the TTL of these answers, in seconds: a client that asks for a name before its host is there asks again soon.
 const ownTTL = 60
 
-const rcodeNXDomain = 3
+const (
+	rcodeNXDomain = 3
+	typeDS        = 43
+)
 
 // ownAnswer is the reply to wire, which refuse let through, when no server may see it (#4357): a name in ownZones or in the system's domain does
 // not exist, but the zone itself does; localhost has the loopback addresses, and they have its name; an address asked of a name without
 // a dot (a host's short name) does not exist. nil for any other query.
 func (r *Router) ownAnswer(wire []byte) []byte {
 	name, qtype := questionName(wire), binary.BigEndian.Uint16(wire[questionEnd(wire)-4:])
+	if qtype == typeDS && (ownZones[name] || name == "localhost" || name == r.cfg.LocalDomain) {
+		return nil // the parent zone's: its proof that the zone is unsigned lets a client that validates take these answers (RFC 8375 4)
+	}
 	zone, rcode := "", 0
 	var data []byte
 	switch {

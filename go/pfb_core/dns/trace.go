@@ -465,6 +465,8 @@ func (t *tracer) resolution(res *Resolution, asked, late bool) (chainEnd string)
 		status, code, params = Failed, "no_answer", nil
 	case !resolved(*res):
 		status, code = Failed, "rcode"
+	case last.Route == "local": // no server was asked (#4357)
+		code = "local"
 	}
 	t.add(SegmentResolution, status, code, params, *res)
 	return chainEnd

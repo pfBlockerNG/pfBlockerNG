@@ -351,6 +351,17 @@ func TestATraceSaysWhatIsUnknown(t *testing.T) {
 	}
 }
 
+// Scenario (#4357): the trace of a name that pfB-DNS answers itself, in place of the servers it forwards to, says so.
+func TestATraceOfANameThatIsNotForwardedSaysSo(t *testing.T) {
+	r := newTraceRig(t, func(r *traceRig) {
+		r.config.Forward = forward.Config{Servers: []forward.Server{{Transport: forward.UDP, Addr: ap(r.up.addr)}}}
+	})
+	q := TraceQuery{Name: "5.1.168.192.in-addr.arpa", Type: 12, Client: netip.MustParseAddr(tracedOther)}
+	if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), "resolution pass local rcode=NXDOMAIN route=local; answer pass nxdomain"; got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}
+
 // Scenario (#4299): with DNSBL off its steps are skipped; with DNSBL on and no snapshot loaded they are unknown.
 func TestATraceWithoutDNSBL(t *testing.T) {
 	free := TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther)}

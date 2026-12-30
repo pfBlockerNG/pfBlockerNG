@@ -62,7 +62,9 @@ func checkOwnNames(t *testing.T, r *Router, server *plainServer, cases []ownCase
 			}
 		}
 		for _, a := range m.Answers {
-			owner = a.Header.Name.String()
+			if owner = a.Header.Name.String(); a.Header.TTL > 60 {
+				t.Errorf("%s %v: TTL %d, want a minute at most", c.name, c.qtype, a.Header.TTL)
+			}
 		}
 		if owner != c.name || !m.Response || m.ID != 0x4298 || m.RCode != c.rcode || data != c.data {
 			t.Errorf("%s %v: %v %q, want %v %q", owner, c.qtype, m.RCode, data, c.rcode, c.data)
@@ -80,6 +82,7 @@ func TestNamesThatMeanNothingOutsideAreNotForwarded(t *testing.T) {
 	r := NewWith(Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, Timeout: 2 * time.Second}, nil, nil, t.Logf, Seams{Clock: newClock()})
 	t.Cleanup(r.Close)
 	a, aaaa, ptr, mx, soa := dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypePTR, dnsmessage.TypeMX, dnsmessage.TypeSOA
+	const ds = dnsmessage.Type(43)
 	checkOwnNames(t, r, server, []ownCase{
 		{"localhost.", a, noErr, "127.0.0.1", false},
 		{"LocalHost.", aaaa, noErr, "::1", false},
@@ -103,9 +106,26 @@ func TestNamesThatMeanNothingOutsideAreNotForwarded(t *testing.T) {
 		{"5.0.254.169.in-addr.arpa.", ptr, noName, "", false},
 		{"1.0.0.0.d.f.ip6.arpa.", ptr, noName, "", false},
 		{"1.0.0.0.0.8.e.f.ip6.arpa.", ptr, noName, "", false},
+		{"x.service.arpa.", a, noName, "", false},
+		{"5.0.0.0.in-addr.arpa.", ptr, noName, "", false},
+		{"5.2.0.192.in-addr.arpa.", ptr, noName, "", false},
+		{"5.100.51.198.in-addr.arpa.", ptr, noName, "", false},
+		{"5.113.0.203.in-addr.arpa.", ptr, noName, "", false},
+		{"255.255.255.255.in-addr.arpa.", ptr, noErr, "", false},
+		{strings.Repeat("0.", 32) + "ip6.arpa.", ptr, noErr, "", false},
+		{"1.0.0.0.0.9.e.f.ip6.arpa.", ptr, noName, "", false},
+		{"1.0.0.0.0.a.e.f.ip6.arpa.", ptr, noName, "", false},
+		{"1.0.0.0.0.b.e.f.ip6.arpa.", ptr, noName, "", false},
+		{"1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.", ptr, noName, "", false},
 		{"printer.", a, noName, "", false},
 		{"printer.", aaaa, noName, "", false},
 
+		// whether a zone is signed is for its parent to say (RFC 8375 4): a client that checks signatures trusts no answer below it otherwise
+		{"home.arpa.", ds, noErr, "", true},
+		{"168.192.in-addr.arpa.", ds, noErr, "", true},
+		{"localhost.", ds, noErr, "", true},
+		{"nas.home.arpa.", ds, noName, "", false},
+		{".", a, noErr, "", true},
 		{"example.com.", a, noErr, "", true},
 		{"notlocalhost.example.", a, noErr, "", true},
 		{"invalid.example.", a, noErr, "", true},
@@ -126,7 +146,7 @@ func TestTheSystemsDomainIsForwardedUnlessItIsTheNetworksOwn(t *testing.T) {
 	a := dnsmessage.TypeA
 	for domain, cases := range map[string][]ownCase{
 		"": {{"nobody.corp.example.", a, noErr, "", true}, {"corp.example.", a, noErr, "", true}},
-		"corp.example": {{"nobody.Corp.Example.", a, noName, "", false}, {"corp.example.", a, noErr, "", false},
+		"corp.example": {{"nobody.Corp.Example.", a, noName, "", false}, {"corp.example.", a, noErr, "", false}, {"corp.example.", dnsmessage.Type(43), noErr, "", true},
 			{"nobody.example.", a, noErr, "", true}, {"notcorp.example.", a, noErr, "", true}},
 	} {
 		server := newPlainServer(t, aRecord("192.0.2.10", 60))

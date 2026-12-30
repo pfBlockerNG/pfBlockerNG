@@ -476,7 +476,7 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
 - `dns` answers the platform data raw as pfSense holds it (`pfb_core_dns_platform()`): what each interface-list token resolves to
   (its state and addresses), the interfaces and VIPs with their descriptions and devices, the Resolver VIPs, the Resolver (whether it is enabled,
   its port and Unbound's PROXYv2 backend port), the System > General Setup servers and the learned ones (only
-  when the list may be overridden), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
+  when the list may be overridden), whether the system's domain is the network's own (`domainLocal`, issue #4357), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
   owns every rule it applies to them (`dnsConfigOf()`).
 - `unbound` stops Unbound (`stop`) for Standalone mode; moves the Resolver to loopback in Unbound mode (`move`: regenerates Unbound
   from the moved section built in memory, never written to config.xml; not repeated while the same move is in place; refused with
