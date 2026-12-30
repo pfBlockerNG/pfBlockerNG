@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #5943: what the user defines, allow or block, outranks every feed, and the pages say so.
  * tests/smoke/ui/test_render_dnsbl_precedence_help.py reads the same words on the rendered pages.
