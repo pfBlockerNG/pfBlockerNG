@@ -90,6 +90,7 @@ func TestNamesThatMeanNothingOutsideAreNotForwarded(t *testing.T) {
 		{"localhost.", mx, noErr, "", false},
 		{"1.0.0.127.in-addr.arpa.", ptr, noErr, "localhost.", false},
 		{loop6, ptr, noErr, "localhost.", false},
+		{"0.0.127.in-addr.arpa.", ptr, noErr, "", false}, // above localhost's
 		{"2.0.0.127.in-addr.arpa.", ptr, noName, "", false},
 		{"x.invalid.", a, noName, "", false},
 		{"expyuzz4wqqyqhjn.Onion.", a, noName, "", false},
@@ -188,7 +189,7 @@ func TestANameAboveAConfiguredOneExists(t *testing.T) {
 	server := newPlainServer(t, aRecord("192.0.2.10", 60))
 	to := []Server{{Transport: UDP, Addr: server.addr}}
 	r := NewWith(Config{Servers: to, Timeout: 2 * time.Second, Domains: []DomainRoute{{Domain: "lab.attic.home.arpa", Servers: to}},
-		Above: func(name string) bool { return name == "floor.home.arpa" }}, nil, nil, t.Logf, Seams{Clock: newClock()})
+		Has: func(name string) bool { return name == "floor.home.arpa" }}, nil, nil, t.Logf, Seams{Clock: newClock()})
 	t.Cleanup(r.Close)
 	checkOwnNames(t, r, server, []ownCase{
 		{"Floor.home.arpa.", dnsmessage.TypeA, noErr, "", false},

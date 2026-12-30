@@ -35,8 +35,8 @@ type Config struct {
 	// LocalDomain is the system's domain when the platform keeps it to its network: a name of it that nobody has is not forwarded (#4357).
 	// Lower case, no trailing dot; "": none
 	LocalDomain string
-	// Above is whether a local record is below name (lower case, no trailing dot), which then exists; nil: none is. The gateway sets it.
-	Above     func(name string) bool `json:"-"`
+	// Has is whether the gateway itself answers name (lower case, no trailing dot) or one below it, so name exists; nil: it answers none.
+	Has       func(name string) bool `json:"-"`
 	Bootstrap []netip.AddrPort       // plain DNS servers that resolve a server named by host only (its A and AAAA)
 	CacheMax  time.Duration          // a cached reply's longest lifetime; 0 caches nothing
 	CacheSize int                    // the most replies cached; 0 caches nothing

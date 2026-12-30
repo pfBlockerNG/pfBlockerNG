@@ -77,7 +77,7 @@ func (r *Router) ownAnswer(wire []byte) (reply []byte, own bool) {
 			return nil, false
 		}
 		// "no such name" denies every name below this one too (RFC 8020 2), and com is a name without a dot
-		if zone != "." && zone != name && !r.above(name) && name != r.cfg.LocalDomain {
+		if zone != "." && zone != name && !r.has(name) && name != r.cfg.LocalDomain {
 			rcode = rcodeNXDomain
 		}
 	}
@@ -93,9 +93,9 @@ func (r *Router) ownAnswer(wire []byte) (reply []byte, own bool) {
 	return reply, true
 }
 
-// above is whether a local record or a domain override is below name.
-func (r *Router) above(name string) bool {
-	return r.cfg.Above != nil && r.cfg.Above(name) ||
+// has is whether name exists although no reply has it: the gateway answers it for some types, or a configured or built-in name is below it.
+func (r *Router) has(name string) bool {
+	return r.cfg.Has != nil && r.cfg.Has(name) || strings.HasSuffix("1.0.0.127.in-addr.arpa", "."+name) ||
 		slices.ContainsFunc(r.domains, func(d *route) bool { return strings.HasSuffix(d.domain, "."+name) })
 }
 

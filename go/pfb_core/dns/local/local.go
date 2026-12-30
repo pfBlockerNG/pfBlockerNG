@@ -104,13 +104,14 @@ func (t *Table) Above(name string) bool {
 	if t == nil {
 		return false
 	}
+	below := "." + name
 	for n := range t.names {
-		if strings.HasSuffix(n, "."+name) {
+		if strings.HasSuffix(n, below) {
 			return true
 		}
 	}
 	for n := range t.ptrs {
-		if strings.HasSuffix(n, "."+name) {
+		if strings.HasSuffix(n, below) {
 			return true
 		}
 	}

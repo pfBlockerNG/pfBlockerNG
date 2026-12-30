@@ -355,6 +355,7 @@ func TestATraceSaysWhatIsUnknown(t *testing.T) {
 func TestATraceOfANameThatIsNotForwardedSaysSo(t *testing.T) {
 	r := newTraceRig(t, func(r *traceRig) {
 		r.config.Forward = forward.Config{Servers: []forward.Server{{Transport: forward.UDP, Addr: ap(r.up.addr)}}}
+		r.config.DNSName = "dns.pfb.home.arpa"
 	})
 	q := TraceQuery{Name: "5.1.168.192.in-addr.arpa", Type: 12, Client: netip.MustParseAddr(tracedOther)}
 	if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), "resolution pass local rcode=NXDOMAIN route=local; answer pass nxdomain"; got != want {
@@ -366,6 +367,14 @@ func TestATraceOfANameThatIsNotForwardedSaysSo(t *testing.T) {
 	q = TraceQuery{Name: "floor.home.arpa", Client: q.Client}
 	if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), "resolution pass local rcode=NOERROR route=local; answer pass nodata"; got != want {
 		t.Errorf("above a local record: got %s\nwant %s", got, want)
+	}
+
+	// so do the DNS Name, whose addresses alone the gateway answers, and the names above it
+	for name, qtype := range map[string]uint16{"DNS.pfb.home.arpa": 65, "pfb.home.arpa": 1} {
+		q = TraceQuery{Name: name, Type: qtype, Client: q.Client}
+		if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), "resolution pass local rcode=NOERROR route=local; answer pass nodata"; got != want {
+			t.Errorf("%s: got %s\nwant %s", name, got, want)
+		}
 	}
 }
 
