@@ -35,7 +35,7 @@ final class HookCredentialSetsTest extends TestCase
 	{
 		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_hooks.php');
 		if (!function_exists('pfb_hook_credentials_validate_region')) {
-			if (preg_match('/(\t\t\$rowhelper_exist = array\(\);\n\t\tforeach \(\$_POST as \$key => \$value\) \{\n.*?\n\t\t\})\n\n\t\t\/\/ Rebuild the hooks list/s',
+			if (preg_match('/(\t\t\$rowhelper_exist = array\(\);\n\t\tforeach \(\$_POST as \$key => \$value\) \{\n.*?\n\t\t\})\n\n(?:\t\t\/\/[^\n]*\n)*\t\t\$hooks = array\(\);/s',
 				$src, $m) !== 1) {
 				throw new RuntimeException('test bootstrap: the Hooks page\'s save loop was not found');
 			}

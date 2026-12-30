@@ -130,7 +130,7 @@ final class CrowdsecSyncTest extends TestCase
 	{
 		$help = pfb_text('crowdsec.api_key.help');
 
-		$this->assertStringContainsString('Each firewall needs its own key: it is sent only to the engine, and HA sync does not copy it.', $help);
+		$this->assertStringContainsString('It goes only to the engine. HA sync does not copy it.', $help);
 		$this->assertStringNotContainsString('never leaves', $help);
 	}
 

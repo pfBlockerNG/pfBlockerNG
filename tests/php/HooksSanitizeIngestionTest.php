@@ -43,7 +43,7 @@ final class HooksSanitizeIngestionTest extends TestCase
 		if (!function_exists('pfb_hooks_oracle_validate_region')) {
 			if (!preg_match(
 				'/(\t\t\$rowhelper_exist = array\(\);\n\t\tforeach \(\$_POST as \$key => \$value\) \{\n.*?\n\t\t\})' .
-				'\n\n\t\t\/\/ Rebuild the hooks list/s',
+				'\n\n(?:\t\t\/\/[^\n]*\n)*\t\t\$hooks = array\(\);/s',
 				$src,
 				$regionA
 			)) {
