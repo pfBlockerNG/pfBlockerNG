@@ -4032,15 +4032,11 @@ if (!$alert_summary) {
 	);
 	$btnclear->removeClass('btn-primary')->addClass('btn-danger btn-xs');
 
+	// In one column: in two of their own, a longer translation runs under the next button
 	$group->add(new Form_StaticText(
 		'',
-		$btnsubmit
-	))->setwidth(1);
-
-	$group->add(new Form_StaticText(
-		'',
-		$btnclear
-	))->setwidth(1);
+		$btnsubmit . ' ' . $btnclear
+	));
 	$section->add($group);
 
 	$group = new Form_Group(NULL);
