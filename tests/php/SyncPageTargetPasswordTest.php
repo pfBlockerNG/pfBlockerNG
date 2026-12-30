@@ -416,4 +416,14 @@ final class SyncPageTargetPasswordTest extends TestCase
 
 		$this->assertSame('', config_get_path(self::SECTION . '/varsynctimeout'));
 	}
+
+	/** What is no number is stored as the default. */
+	public function testAPostedBlankOrTextIsStoredAsTheDefault(): void
+	{
+		foreach (['', 'abc'] as $posted) {
+			$this->save(['varsynctimeout' => $posted] + self::form([self::A, self::B]));
+
+			$this->assertSame('150', config_get_path(self::SECTION . '/varsynctimeout'), $posted);
+		}
+	}
 }
