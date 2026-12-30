@@ -3095,7 +3095,7 @@ $top1m_text = '<p><span class="text-danger">' . pfb_text_html('common.warning') 
 		. '<li>' . pfb_text_html('dnsbl.top1m.help.cloudflare', [], [
 			'provider' => '<a target="_blank" rel="noopener noreferrer" href="https://radar.cloudflare.com/domains">' . pfb_text_html('dnsbl.top1m_source.cloudflare') . '</a>',
 			'owner' => '<a target="_blank" rel="noopener noreferrer" href="https://www.cloudflare.com">Cloudflare</a>',
-			'api_token' => '<a target="_blank" rel="noopener noreferrer" href="https://developers.cloudflare.com/fundamentals/api/get-started/create-token/">' . pfb_text_html('dnsbl.top1m.help.cloudflare.token') . '</a>'
+			'link' => '<a target="_blank" rel="noopener noreferrer" href="https://developers.cloudflare.com/fundamentals/api/get-started/create-token/">' . pfb_text_html('dnsbl.top1m.help.cloudflare.token') . '</a>'
 		]) . '</li>'
 		. '</ul>'
 		. '<div class="infoblock">'
