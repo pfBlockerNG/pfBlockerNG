@@ -36,8 +36,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Exempt (action of a group) | Takes the addresses of the group out of the block lists of all IP groups. Creates no rule. | **Permit**, which creates a rule that allows. | `ip.reserved_filter.help.exempt` |
 | Exempt (Zero Trust) | A connection that Zero Trust does not look at. | The action **Exempt**. | `dnsbl.zta_mode.help.exempt` |
 | Whitelist | To put a domain or address where it is allowed, usually in a Custom Source set to **Permit**. | A separate list: there is none with this name. | `reports.whitelist.confirm` |
-| Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end an unlock early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
-| Lock | Block a domain for a short time although a Custom Source allows it. | **Re-Lock**, which ends an unlock. | `reports.icon.end_lock` |
+| Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end that early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
+| Lock | Block a domain again for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
 | Reputation | Blocks a whole `/24` range if the lists have many addresses in it. | A score of one address. | `reputation.help` |
 | Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists without the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |

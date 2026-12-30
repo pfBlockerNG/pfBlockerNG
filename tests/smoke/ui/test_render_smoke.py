@@ -769,7 +769,7 @@ def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> Non
         (
             _IP_PAGE,
             "when an earlier one keeps it and blocks at least the same directions. The order is the continents, "
-            "the groups as on the IPv4 and IPv6 pages, then DNSBLIP.",
+            "the groups as on the IPv4 and IPv6 pages, then DNSBL IPs.",
         ),
         ("/pfblockerng/pfblockerng_reputation.php", "in every direction the replaced addresses were blocked in"),
     ):
