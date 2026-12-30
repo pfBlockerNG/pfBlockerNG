@@ -58,7 +58,7 @@ final class GeneralPageDefectsTest extends TestCase
 	{
 		$page = $this->threats($request);
 
-		$this->assertSame(['Firewall', 'pfBlockerNG', 'Alerts', $title], $page['head']['pgtitle']);
+		$this->assertSame(['Firewall', 'pfBlockerNG', 'Reports', $title], $page['head']['pgtitle']);
 		$this->assertSame(self::LINKS, $page['head']['pglinks']);
 		$this->assertSame('pfblockerng', $page['head']['shortcut_section']);
 		$this->assertSame([], $page['boxes'], 'a lookup that is valid has no message');
@@ -82,7 +82,7 @@ final class GeneralPageDefectsTest extends TestCase
 	{
 		$page = $this->threats($request);
 
-		$this->assertSame(['Firewall', 'pfBlockerNG', 'Alerts'], $page['head']['pgtitle'], 'no lookup to name');
+		$this->assertSame(['Firewall', 'pfBlockerNG', 'Reports'], $page['head']['pgtitle'], 'no lookup to name');
 		$this->assertSame(array_slice(self::LINKS, 0, 3), $page['head']['pglinks']);
 		$this->assertSame(0, $page['head']['boxes'], 'the message is not printed above the head of the page');
 		$this->assertSame([$message], array_column($page['boxes'], 0));
@@ -183,13 +183,12 @@ final class GeneralPageDefectsTest extends TestCase
 	/** @return array<string, array{string, string, string}> the name in the page's address, the name in the MaxMind data, the address of the tab */
 	public static function continents(): array
 	{
-		return [
-			'English data' => ['Africa', 'Africa', '/pfblockerng/pfblockerng_Africa.php'],
-			'French data' => ['Africa', 'Afrique', '/pfblockerng/pfblockerng_Africa.php'],
-			'French data, a name of two words' => ['North_America', 'Amérique_du_Nord', '/pfblockerng/pfblockerng_North_America.php'],
-			'Top Spammers' => ['Top_Spammers', 'Top_Spammers', '/pfblockerng/pfblockerng_Top_Spammers.php'],
-			'Proxy and Satellite' => ['Proxy_and_Satellite', 'Proxy_and_Satellite', '/pfblockerng/pfblockerng_Proxy_and_Satellite.php'],
-		];
+		$cases = [];
+		foreach (['Top_Spammers', 'Africa', 'Antarctica', 'Asia', 'Europe', 'North_America', 'Oceania', 'South_America', 'Proxy_and_Satellite'] as $english) {
+			$cases["{$english}, English data"] = [$english, $english, "/pfblockerng/pfblockerng_{$english}.php"];
+			$cases["{$english}, data of another language"] = [$english, "Autre_{$english}", "/pfblockerng/pfblockerng_{$english}.php"];
+		}
+		return $cases;
 	}
 
 	#[DataProvider('continents')]

@@ -4079,7 +4079,8 @@ def test_threats_lookup_has_its_title_and_breadcrumb(query: str, title: str, web
     assert browser_title is not None and title in browser_title.group(1), f"the browser title is {browser_title}"
     breadcrumb = re.search(r'<ol class="breadcrumb">(.*?)</ol>', resp.text, re.DOTALL)
     assert breadcrumb is not None and title in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
-    assert "/pfblockerng/pfblockerng_alerts.php" in breadcrumb.group(1), "the breadcrumb does not lead back to Alerts"
+    assert ">Reports<" in breadcrumb.group(1), f"the breadcrumb is {breadcrumb}"
+    assert "/pfblockerng/pfblockerng_alerts.php" in breadcrumb.group(1), "the breadcrumb does not lead back to Reports"
 
 
 def test_threats_domain_dead_alexa_siteinfo_link_removed(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:

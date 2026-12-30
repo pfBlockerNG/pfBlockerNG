@@ -52,11 +52,11 @@ elseif (isset($_REQUEST['port'])) {
 		$port	= htmlspecialchars($_REQUEST['port']);
 	}
 }
-if ($pfb_threat_error === NULL && empty($host) && empty($domain) && empty($port)) {
+else {
 	$pfb_threat_error = pfb_text_html('threats.error.none');
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('threats.title.alerts'));
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.reports'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_alerts.php');
 if ($pfb_threat_error === NULL) {
 	$pgtitle[] = $title;
