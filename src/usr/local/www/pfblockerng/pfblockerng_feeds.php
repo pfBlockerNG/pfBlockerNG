@@ -157,7 +157,7 @@ print ($section);
 #pfb_feeds td.pfb-address { overflow-wrap: anywhere; }
 #pfb_catalog summary { cursor: pointer; display: list-item; padding: 6px 0; }
 #pfb_catalog .pfb-first { white-space: nowrap; }
-#pfb_catalog .pfb-notes { white-space: pre-line; }
+#pfb_catalog .pfb-notes { max-width: 75vw; white-space: pre-line; }
 #pfb_catalog .pfb-finder label { margin: 0 12px 8px 0; font-weight: normal; }
 </style>
 <?=pfb_js_asset('pfblockerng_feeds_catalog.js', '/usr/local/www/pfblockerng/pfblockerng_feeds_catalog.js')?>
