@@ -2406,6 +2406,43 @@ def _dns_gap(rows: list[str], address: str) -> int | None:
     return None if missed or last is None else gap
 
 
+def _assert_never_resolved(rows: list[str], diagnostics: str) -> None:
+    """Each answer the probe got for the listed name is the VIP or holds no address: nothing resolved it unfiltered."""
+    resolved = [row for row in rows if row.rpartition(":")[2] not in ("-", h.NULL_IP4)]
+    assert not resolved, "the listed name was resolved:\n" + "\n".join(resolved[:20]) + f"\n{diagnostics}"
+
+
+@pytest.mark.timeout(600)
+def test_a_restart_of_the_service_resolves_no_listed_name(rig: Rig, proxy_on: State) -> None:
+    """The service is restarted from Status > Services: silence at most, never an unfiltered answer (#4986).
+
+    Given pfB-DNS serving, and an on-box probe asking for a listed name every 0.2 s,
+    When the pfb_core service is restarted from Status > Services,
+    Then the probe got the VIP or no answer each time, and the VIP again within UPGRADE_DNS_GAP_MAX s; Core is another
+      process, and no notice says that pfB-DNS is stopped.
+    """
+    vm = rig.vm
+    before = _settled_pids(vm)
+    probe = _Probe(vm, rig.names.blocked)
+    try:
+        probe.start()
+        _php_ok(
+            vm,
+            "require_once('service-utils.inc'); require_once('services.inc'); service_control_restart('pfb_core', []);",
+            "restart pfb_core",
+        )
+        _wait_proxy_serves(rig)
+        after = _settled_pids(vm)
+        assert after.gateway != before.gateway, f"premise: the service did not restart: {before} -> {after}"
+        rows = probe.stop()
+    finally:
+        probe.abort()
+    _assert_never_resolved(rows, _diagnostics(vm))
+    gap = _dns_gap(rows, h.NULL_IP4)
+    assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, f"gap {gap}:\n" + "\n".join(rows[-40:])
+    assert _startup_notices(vm, STOPPED_NOTICE_ID) == [], "the notice about the stop outlived the restart"
+
+
 @pytest.mark.timeout(900)  # a pkg upgrade with its install hooks, an update pass, then the branch build put back
 def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: State, tmp_path: Path) -> None:
     """A package upgrade with pfB-DNS on leaves it on and serving (issue #3562).
@@ -2421,7 +2458,8 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
     When the branch package, re-versioned higher, comes in by `pkg upgrade` from a file:// repo,
     Then the toggle is still on, the Resolver still moved, the proxy running, a listed name still gets the VIP, and
       the probe got the VIP again within UPGRADE_DNS_GAP_MAX s of its last answer before the upgrade's restart: Core
-      hosts pfB-DNS (#4303) and an upgrade restarts Core on the new binary, so pfB-DNS has a short, bounded gap;
+      hosts pfB-DNS (#4303) and an upgrade restarts Core on the new binary, so pfB-DNS has a short, bounded gap, in
+      which nothing resolves the listed name (#4986);
     When the next update pass runs,
     Then the two pids are the ones the upgrade left (the update restarts nothing) and no restart is pending.
     """
@@ -2472,6 +2510,7 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
             + "\n".join(rows[-40:])
             + f"\n{diagnostics}"
         )
+        _assert_never_resolved(rows, diagnostics)
         h.reload(vm, "update")  # the next update
         later = _settled_pids(vm)
         assert later == during, (
