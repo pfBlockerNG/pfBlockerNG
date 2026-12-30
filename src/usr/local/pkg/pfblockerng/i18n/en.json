@@ -3152,7 +3152,7 @@
 	"sync.targets.help.password": "Stored passwords are not shown. Leave a password blank to keep the one stored for the same protocol, IP/hostname, port and username.",
 	"sync.targets.help.user": "Using a dedicated user in the `admins` group on the target (rather than the primary admin account) is recommended, so the primary account is not exposed for syncing.",
 	"sync.targets.notes": "Notes",
-	"sync.timeout.help": "Time limit in seconds for each attempt to reach a target, at most **600**. Default: **150**; blank or `0` uses the default. pfSense makes up to four attempts, so a target that does not answer can hold the end of an Update for up to four times this value.",
+	"sync.timeout.help": "Time limit in seconds for each attempt to reach a target, at most **600**. Default: **150**; blank or `0` uses the default. pfSense makes up to four attempts, so a target that does not answer can hold a send for about four times this value.",
 	"sync.timeout.label": "XMLRPC Timeout",
 	"sync.timeout.placeholder": "Enter timeout in seconds",
 	"sync.when": "**Sync to configured system backup server** sends with configuration changes. **Sync to host(s) defined below** sends after each update.",

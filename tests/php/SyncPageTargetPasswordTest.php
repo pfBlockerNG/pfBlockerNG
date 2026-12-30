@@ -397,7 +397,7 @@ final class SyncPageTargetPasswordTest extends TestCase
 	{
 		$this->save(['varsynctimeout' => '99999'] + self::form([self::A, self::B]));
 
-		$this->assertEquals(600, config_get_path(self::SECTION . '/varsynctimeout'));
+		$this->assertSame('600', config_get_path(self::SECTION . '/varsynctimeout'));
 	}
 
 	/** A value stored before issue #6556 can be above the field's maximum, and a browser refuses to submit such a field. */

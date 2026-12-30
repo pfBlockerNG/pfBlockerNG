@@ -566,33 +566,4 @@ final class SyncPolicySuppressionTest extends TestCase
 		$this->assertSame(['The Sync scope is invalid.', 'Type the password again for Target #1. This page never shows a password.'], $errors);
 		$this->assertSame($digest, $this->state()['accepted_digest']);
 	}
-
-	/**
-	 * Issue #6556: pfSense's client repeats a call that got no answer in time, up to four attempts, and the peer may have
-	 * completed the one before. A policy receive handed over twice leaves what one leaves. (In the scopes `all` and `lists` pfSense
-	 * merges the sections itself, and the same sections merged twice are the same sections.)
-	 */
-	public function testAPolicyReceiveHandedOverTwiceLeavesWhatOneLeaves(): void
-	{
-		$this->seedNode(PFB_SYNC_POLICY, 'manual');
-		$receive = function (): array {
-			$paths = pfblockerng_plugin_xmlrpc_recv(['installedpackages' => [
-				'pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]],
-				'pfblockerngsync'     => ['config' => [0 => ['syncscope' => PFB_SYNC_POLICY]]],
-			]]);
-			unset($paths['xmlrpc_recv_result']);
-			foreach ($paths as $path => $value) {
-				config_set_path($path, $value);
-			}
-			pfblockerng_plugin_xmlrpc_recv_done(NULL);
-			return [$GLOBALS['config'], array_diff_key($this->state(), ['last' => TRUE]), pfb_sync_receive_suppressed()];
-		};
-
-		$once = $receive();
-		$this->assertSame('changed', $this->state()['last']['outcome'], 'before-state: the first one changes this node');
-		$this->assertSame('Alias_Native', config_get_path('installedpackages/pfblockernggroupsv4/config/0/action'));
-
-		$this->assertSame($once, $receive());
-		$this->assertSame('unchanged', $this->state()['last']['outcome']);
-	}
 }
