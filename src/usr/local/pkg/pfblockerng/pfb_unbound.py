@@ -5233,9 +5233,10 @@ class Rule:
                         ``parse_abp`` plumbs whatever it is given through unchanged).
         signature       the ``$badfilter`` match key:
                         ``(key_or_pattern, tuple(sorted DNS-options)) MINUS $badfilter``,
-                        with a REGEX key written ``/pattern/`` and a ``.domain^`` rule
-                        marked, so a regex, an anchor and a ``.domain^`` never share one
-                        (#4284, #4286); reconcile() also matches on ``kind``.
+                        with a REGEX key written ``/pattern/`` and a ``.domain^`` or
+                        ``@@|domain^|`` rule marked, so none of these shares one with
+                        another or with an anchor (#4284, #4286, #6586); reconcile()
+                        also matches on ``kind``.
                         Two rules of the same kind with the same signature are the same
                         target+options (a feed ``$badfilter`` prunes a feed rule with a
                         matching kind and signature during reconcile()).
@@ -5666,6 +5667,7 @@ def parse_abp(
     KEEP (-> Rule):
         ``||domain^`` (+DNS-options)                 block, domain, wildcard
         ``@@||domain^`` (+DNS-options)               allow, domain, wildcard
+        ``@@|domain^|`` (+DNS-options)               allow, domain, exact
         ``.domain^`` (+DNS-options)                  block, domain, wildcard, no apex
         ``<ip> domain`` (hosts)                      block, domain, wildcard
         plain bare ``domain``                        block, domain, wildcard
@@ -5725,19 +5727,25 @@ def parse_abp(
             wildcard=False,
         )
 
-    # ---- network rules: @@||domain^ (allow) / ||domain^ (block) ---------- #
-    is_allow = s.startswith("@@||")
+    # ---- network rules: @@||domain^, @@|domain^| (allow) / ||domain^ (block) #
+    is_allow = s.startswith("@@|")
+    is_exact = is_allow and not s.startswith("@@||")  # issue #6586: '@@|domain^|' allows domain alone
     # issue #4284: AdGuard's '.domain^' blocks the subdomains of domain, never domain itself.
     is_subdomains = _DNSBL_SUBDOMAIN_MASK_RE.fullmatch(s) is not None
     is_block = s.startswith("||") or is_subdomains
     if is_allow or is_block:
         if is_allow:
-            rest = s[4:]
+            rest = s[3:].removeprefix("|")
         elif is_subdomains:
             rest = s[1:]
         else:
             rest = s[2:]
         anchor, _, opts_str = rest.partition("$")
+        # issue #6586: a '|' at the end stands for the end of the name, where '||domain^' ends anyway.
+        if anchor.endswith("|"):
+            anchor = anchor[:-1]
+        elif is_exact:
+            return None  # the start of a URL ('@@|data:text^')
         # split the anchor at the ABP separator ``^``; reject any path token
         host = _ABP_ROOT_DOT_MARKS.sub(".", anchor.split("^", 1)[0])
         tail = anchor.split("^", 1)[1] if "^" in anchor else ""
@@ -5767,10 +5775,13 @@ def parse_abp(
             feed=feed,
             group=group,
             log=log,
-            # A marker no option token can spell keeps '.domain^' apart from '||domain^' and
-            # from a '/domain/' regex in $badfilter pruning.
-            signature=(dom, ("<subdomains>", *dns_opts) if is_subdomains else dns_opts),
-            wildcard=True,  # ||domain^ / @@||domain^ cover the domain + subdomains
+            # A marker no option token can spell keeps '.domain^' and '@@|domain^|' apart from
+            # '||domain^' and from a '/domain/' regex in $badfilter pruning.
+            signature=(
+                dom,
+                ("<subdomains>", *dns_opts) if is_subdomains else ("<exact>", *dns_opts) if is_exact else dns_opts,
+            ),
+            wildcard=not is_exact,  # ||domain^ / @@||domain^ cover the domain + subdomains
             apex=not is_subdomains,
         )
 
@@ -6300,7 +6311,7 @@ def reconcile(
             result.reduced += 1
         elif r.target == RULE_TARGET_DOMAIN:
             wildcard, domain = r.wildcard, r.key_or_pattern
-            covers_www = True
+            covers_www = wildcard
         else:  # pragma: no cover - defensive; parse_abp only emits domain/regex
             continue
 
@@ -7159,7 +7170,7 @@ def build(
             elif not (top1m_row and _top1m_listed(b.key, top1m)):
                 add_exact(b.key, payload, b.regex)
 
-        # Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist
+        # Domain allows (@@||domain^, @@|domain^|, reduced @@/re/) -> whiteDB. A user whitelist
         # entry (band 6) must never be downgraded by a feed allow on the SAME key, so
         # only widen when the key is absent or the existing band is lower.
         # issue #5326: ``www_band`` (only when below ``band``) is the best band among the key's
