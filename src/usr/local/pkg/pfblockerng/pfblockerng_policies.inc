@@ -523,7 +523,7 @@ function pfb_policy_baseline_save(array $post, string $coreDir = PFB_CORE_DIR): 
 	return pfb_policy_clients_change(static function (array $clients) use ($post): array|string {
 		$groups = pfb_policy_baseline_groups($clients);
 		if (isset($post['seen']) && $post['seen'] !== pfb_policy_seen($groups)) {
-			return gettext('Baseline or a DNSBL group was changed by another save, so nothing was saved. Open Baseline again to edit it.');
+			return pfb_text('policy.baseline.error.changed');
 		}
 		$on = [...$groups['used'], ...$groups['unused']];
 		$selected = $post['dnsblGroups'] ?? [];

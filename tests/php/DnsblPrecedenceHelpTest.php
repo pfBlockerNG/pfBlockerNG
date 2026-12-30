@@ -70,7 +70,8 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		$source = self::page('pfblockerng_group_policies.php');
 		$this->assertStringContainsString('Baseline uses a new group too, so what a group blocks or permits applies to other clients too.', $source);
 		$this->assertStringContainsString('save this policy, then clear the group in <strong>Baseline</strong> before the next Update.', $source);
-		$this->assertStringContainsString('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.', $source);
+		$this->assertStringContainsString("pfb_text_html('policy.enabled.help')", $source);
+		$this->assertSame('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.', pfb_text_html('policy.enabled.help'));
 	}
 
 	/** Issue #6300: these pages are for users without Group Policies too, for whom there is no Baseline. */
