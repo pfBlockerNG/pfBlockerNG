@@ -116,6 +116,9 @@ func FuzzForwardReply(f *testing.F) {
 		f.Add(query, fuzzMessage(f, r, "a.example.", padding, a))
 		f.Add(query, fuzzMessage(f, r, "b.example.", nil, a))
 	}
+	upper := a
+	upper.Header.Name = dnsmessage.MustNewName("A.example.")
+	f.Add(fuzzMessage(f, h, "a.example.", nil), fuzzMessage(f, r, "A.example.", nil, upper)) // the record's name points into the question
 	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"), []byte("\x00\x07\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"))
 	clock := newClock()
 	c := newCache(16, time.Hour, clock)
@@ -161,12 +164,15 @@ func FuzzForwardReply(f *testing.F) {
 			if len(hit) != len(reply) || !matches(query, hit) || !bytes.Equal(hit[12:questionEnd(query)], query[12:questionEnd(query)]) {
 				t.Fatalf("the cached reply %x answers %x with %x", reply, query, hit)
 			}
-			if served, errHit := dnswire.Parse(hit); err == nil {
-				if errHit != nil || !sameRecords(whole, served, false) {
+			spelled := bytes.Clone(reply)
+			copy(spelled[12:questionEnd(query)], query[12:]) // the client's own capitals, which a name that points into the question takes too
+			if stored, err := dnswire.Parse(spelled); err == nil {
+				served, errHit := dnswire.Parse(hit)
+				if errHit != nil || !sameRecords(stored, served, false) {
 					t.Fatalf("the cached reply %x has other records: %x (%v)", reply, hit, errHit)
 				}
 				least := ^uint32(0)
-				for _, rr := range fuzzRecords(whole) {
+				for _, rr := range fuzzRecords(stored) {
 					least = min(least, rr.TTL)
 				}
 				for _, rr := range fuzzRecords(served) {
