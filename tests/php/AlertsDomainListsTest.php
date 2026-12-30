@@ -601,6 +601,17 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertStringContainsString('Already whitelisted', $this->allow('shop.example.com', ['dnsbl_policy' => self::KIDS]));
 	}
 
+	/** Issue #6111: the new group has no name that a policy or Baseline's list still has of a group that is gone, or that policy would allow the domain too. */
+	public function testTheNewGroupTakesNoNameThatIsStillReferredTo(): void
+	{
+		self::store(['Ads' => ['EasyList' => ['Deny', NULL, '']]]);
+		self::policies(['Ads'], ['Ads', 'Allow_Kids_Co'], ['Allow_Kids_Co_2']);
+
+		$this->allow('shop.example.com', ['dnsbl_policy' => self::KIDS]);
+
+		$this->assertSame(['used' => ['Kids & Co' => ['Ads', 'Allow_Kids_Co_3'], 'Guests' => ['Ads', 'Allow_Kids_Co']], 'only' => ['Allow_Kids_Co_2', 'Allow_Kids_Co_3']], self::uses());
+	}
+
 	/** Issue #6111: the new Custom Source goes to a group that only this policy uses, where there is one. */
 	public function testThePlusForAPolicyUsesItsOwnGroup(): void
 	{

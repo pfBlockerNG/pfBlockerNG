@@ -1295,10 +1295,12 @@ function pfb_policy_entry_audience(string $policy, string $entry): string {
 	return pfb_permit_audience(array_column($sources, 'id'), pfb_permit_users($policy));
 }
 
-/** A free name for a DNSBL group of the Group Policy $policy alone. */
+/** A name for a DNSBL group of the Group Policy $policy alone: no group has it, and no policy still refers to one that had it. */
 function pfb_policy_group_name(string $policy): string {
 	$name = rtrim('Allow_' . trim((string) preg_replace('/\W+/', '_', pfb_policy_names()[$policy] ?? ''), '_'), '_');
-	return pfb_feed_free_name(substr($name, 0, PFB_FEED_NAME_MAX - 7), array_column(pfb_shared_feeds_stored('feeds/dnsbl', 1), 'aliasname'));
+	$clients = pfb_core_policy_clients_settings();
+	$referred = array_column(array_merge($clients['policyOnlyGroups'], ...array_column($clients['policies'], 'dnsblGroups')), 'group');
+	return pfb_feed_free_name(substr($name, 0, PFB_FEED_NAME_MAX - 7), [...array_column(pfb_shared_feeds_stored('feeds/dnsbl', 1), 'aliasname'), ...$referred]);
 }
 
 /**

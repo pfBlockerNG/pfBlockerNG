@@ -32,6 +32,7 @@ from .. import helpers
 from .conftest import mask_page_identity
 from .render_oracle import input_errors_block
 from .test_alerts import _post_action, _seed_source_group, _source_entries
+from .test_alerts_cname_whitelist import CFG_EXTDNS
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import Page
 
+    from ..conftest import _StubDnsServer
     from .webui import WebUI
 
 GROUPS = "/pfblockerng/pfblockerng_user_groups.php"
@@ -443,9 +445,11 @@ def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numb
 
 
 @pytest.fixture
-def blocked_by_a_policy(webui: WebUI, policies_vm: helpers.SmokeVM) -> Iterator[tuple[str, str]]:
+def blocked_by_a_policy(
+    webui: WebUI, policies_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
+) -> Iterator[tuple[str, str]]:
     """A Group Policy with a DNSBL group that Baseline uses too, and a row of dnsbl.log that names the policy; yields
-    the domain and the policy's ID, and takes the row out again."""
+    the domain and the policy's ID, and takes the row out again. "+" looks the domain up, so the stub answers."""
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     group = stored(vm)["userGroups"][0]["id"]
@@ -453,6 +457,7 @@ def blocked_by_a_policy(webui: WebUI, policies_vm: helpers.SmokeVM) -> Iterator[
     policy = stored(vm)["policies"][0]["id"]
     domain = helpers.unique_domain("ui6111")
     was_on = helpers.config_get(vm, DNSBL_ENABLE)
+    asked_before = helpers.config_get_state(vm, CFG_EXTDNS)
     helpers.set_dnsbl_enabled(vm, True)
     helpers.ensure_core_log(vm, DNSBL_LOG)
     # l_type,ts,domain,src_ip,agent,block_mode,group,evaluated,feed,dup,qtype,transport,listener,interface,policy
@@ -461,11 +466,14 @@ def blocked_by_a_policy(webui: WebUI, policies_vm: helpers.SmokeVM) -> Iterator[
     before = vm.ssh("/usr/bin/stat", "-f", "%z", DNSBL_LOG, timeout=15).stdout.strip()
     assert before.isdecimal(), before
     try:
+        helpers.use_system_dns_upstream(vm)
+        helpers.config_set(vm, CFG_EXTDNS, "127.0.0.1")
         added = vm.ssh(f"echo '{row}' >> {DNSBL_LOG}", timeout=15)
         assert added.returncode == 0, added.stderr
         yield domain, policy
     finally:
         vm.ssh("/usr/bin/truncate", "-s", before, DNSBL_LOG, timeout=15)
+        helpers.config_set(vm, CFG_EXTDNS, asked_before[1] if asked_before[0] else "8.8.8.8")
         helpers.config_set(vm, DNSBL_ENABLE, was_on)
 
 
