@@ -37,24 +37,16 @@ func portFree(t *testing.T, port int) bool {
 // Scenario (#4303): Core's gateway stops while the settings cannot be read (config.xml locked). Giving port 53 back needs no
 // settings: the Outpost closes pfB-DNS's sockets and starts Unbound again all the same.
 func TestPort53GoesBackToUnboundWhileTheSettingsCannotBeRead(t *testing.T) {
-	for _, end := range []string{"down", "core exit"} {
-		t.Run(end, func(t *testing.T) {
-			p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
-			l := newTestListeners(t, p)
-			askHeld(t, l, link.ListenersUp)
-			p.set(func(p *fakePlatform) { p.fail = true })
-			if end == "down" {
-				askHeld(t, l, link.ListenersDown)
-			} else {
-				l.coreGone()
-			}
-			if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
-				t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", got)
-			}
-			if !portFree(t, p.port) {
-				t.Errorf("plain DNS port %d is still held after Core stopped serving", p.port)
-			}
-		})
+	p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
+	l := newTestListeners(t, p)
+	askHeld(t, l, link.ListenersUp)
+	p.set(func(p *fakePlatform) { p.fail = true })
+	askHeld(t, l, link.ListenersDown)
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
+		t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", got)
+	}
+	if !portFree(t, p.port) {
+		t.Errorf("plain DNS port %d is still held after Core stopped serving", p.port)
 	}
 }
 

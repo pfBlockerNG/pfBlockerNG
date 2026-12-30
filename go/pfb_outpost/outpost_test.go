@@ -208,6 +208,16 @@ func startDelayed(t *testing.T, delay time.Duration, coreArgs ...string) *outpos
 	return startWith(t, delay, nil, coreArgs...)
 }
 
+// exitedBefore are the flags of an Outpost whose Core exited a moment ago already, so its next exit waits out the delay.
+func exitedBefore(t *testing.T) []string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "crashes")
+	if err := (crashes{Exits: []int64{time.Now().Unix()}}).save(path); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"--crash-file", path}
+}
+
 // startWith is startDelayed with flags of the Outpost's own.
 func startWith(t *testing.T, delay time.Duration, flags []string, coreArgs ...string) *outpost {
 	t.Helper()
@@ -450,7 +460,7 @@ func TestADeadCoreIsRestartedAndServesAgain(t *testing.T) {
 
 // PHP reads a call that gets no answer as Core unreachable (status 0), as when the socket was missing.
 func TestACallWhileCoreIsDownGetsNoAnswer(t *testing.T) {
-	o := startDelayed(t, time.Hour)
+	o := startWith(t, time.Hour, exitedBefore(t))
 	pid := o.corePID(t)
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)

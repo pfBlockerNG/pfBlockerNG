@@ -609,9 +609,10 @@ def _query(
     dot: bool = False,
     source: str | None = None,
     server: str = PFSENSE_LAN_IP,
+    patience: int = 5,
 ) -> tuple[h.DnsAnswer, str]:
     """dig from the LAN client at pfSense's LAN IP; returns the parsed answer and dig's full output."""
-    args = ["dig", "+tries=1", "+time=5"]
+    args = ["dig", "+tries=1", f"+time={patience}"]
     if source:
         args += ["-b", source]
     if tcp:
@@ -620,7 +621,7 @@ def _query(
         # +tls-ca makes dig verify the server against the Resolver's own certificate, not just talk TLS.
         args += ["+tls", f"+tls-ca={CERT_CLIENT}", f"+tls-hostname={CERT_NAME}"]
     args += ["A", name, f"@{server}"]
-    result = client.ssh(shlex.join(args) + " 2>&1", timeout=40.0)
+    result = client.ssh(shlex.join(args) + " 2>&1", timeout=35.0 + patience)
     return h._parse_dig(result.stdout, "A"), result.stdout
 
 
@@ -1434,6 +1435,28 @@ def test_with_the_outpost_dead_a_restarted_unbound_stays_on_loopback(rig: Rig, p
         _assert_port_53_is_silent(rig, proxy_on, "with the Outpost dead")
     finally:
         _start_core_again(rig, proxy_on)
+
+
+@pytest.mark.timeout(600)
+def test_a_query_sent_while_core_is_gone_is_answered_and_filtered(rig: Rig, proxy_on: State) -> None:
+    """Core dies while pfB-DNS serves: its port stays with pfB-DNS, and the next Core answers what waited (#4986).
+
+    Given pfB-DNS serving,
+    When Core is killed, and a client asks once for a listed name before the next Core serves,
+    Then the Outpost still holds port 53, that one query gets the VIP, and Unbound ran moved throughout.
+    """
+    vm = rig.vm
+    assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
+    pid = _pid_file(vm, PROXY_PID_FILE)
+    assert pid is not None, "no Core to kill"
+    held = _sh(vm, f"kill -KILL {pid} && sockstat -46lw | grep -E '[:.]53 '")
+    answer, raw = _query(rig.client, rig.names.blocked, patience=120)
+    assert held.returncode == 0 and "pfb-outpos" in held.stdout, f"port 53 right after Core's exit: {held.stdout!r}"
+    assert "unbound" not in held.stdout, f"Unbound took port 53:\n{held.stdout}"
+    assert h.is_null_ip(answer), f"the query sent while no Core served: {answer}\n{raw}"
+    after = _capture(vm)
+    assert after.moved and after.proxy_pid != pid, f"after Core's exit: {after}"
+    _wait_proxy_serves(rig)
 
 
 SAFE_MODE_NOTICE_ID = "pfBlockerNG Core safe mode"

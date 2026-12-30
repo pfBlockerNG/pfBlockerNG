@@ -223,7 +223,7 @@ func (s *supervisor) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(restartDelay):
+		case <-time.After(c.delay()):
 		}
 	}
 	s.safe(ctx, c)
@@ -277,7 +277,7 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(restartDelay):
+		case <-time.After(again.delay()):
 		}
 	}
 }
@@ -458,6 +458,12 @@ func (s *supervisor) proxy() http.Handler {
 		if r.URL.Path == "/v1/SettingsChanged" || r.URL.Path == "/v1/PlatformChanged" {
 			ctx, cancel := context.WithTimeout(r.Context(), refreshWait)
 			s.platform.refresh(ctx) // Core reads the platform document on this notice: it holds what PHP just changed
+			if s.link.Load() == nil && r.URL.Path == "/v1/SettingsChanged" {
+				select { // with no Core, PHP gives Unbound its port back itself once pfB-DNS is off: the kept sockets go first
+				case <-s.listeners.join():
+				case <-ctx.Done():
+				}
+			}
 			cancel()
 		}
 		if r.URL.Path == "/v1/SimulateFirewall" {

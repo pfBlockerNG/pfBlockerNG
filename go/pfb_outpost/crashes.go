@@ -35,6 +35,14 @@ func (c *crashes) exited(now time.Time, why string) bool {
 	return c.Safe != 0
 }
 
+// delay is how long Core stays down after its last exit: not at all after the only one within the window (#4986).
+func (c crashes) delay() time.Duration {
+	if len(c.Exits) > 1 {
+		return restartDelay
+	}
+	return 0
+}
+
 // loadCrashes reads the crash file path: none ("", or no file) counts no exit, and neither does one that cannot be read.
 func loadCrashes(path string) (crashes, error) {
 	var c crashes

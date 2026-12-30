@@ -183,9 +183,9 @@ func TestAnUnchangedReconcileKeepsTheSameSockets(t *testing.T) {
 }
 
 // Scenario: Standalone takes port 53 over from Unbound and never leaves it unanswered. When Core says it serves, the Outpost binds
-// plain DNS before it stops Unbound; when Core no longer serves (or exits), it closes plain DNS before it starts Unbound again.
+// plain DNS before it stops Unbound; when Core no longer serves, it closes plain DNS before it starts Unbound again.
 func TestStandaloneBindsBeforeItStopsUnboundAndGivesItBackAfterItCloses(t *testing.T) {
-	for _, end := range []string{"down", "core exit", "outpost stop"} {
+	for _, end := range []string{"down", "outpost stop"} {
 		t.Run(end, func(t *testing.T) {
 			p := &fakePlatform{mode: "standalone", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
@@ -199,8 +199,6 @@ func TestStandaloneBindsBeforeItStopsUnboundAndGivesItBackAfterItCloses(t *testi
 			switch end {
 			case "down":
 				askHeld(t, l, link.ListenersDown)
-			case "core exit":
-				l.coreGone()
 			case "outpost stop":
 				l.stop()
 			}
@@ -212,10 +210,10 @@ func TestStandaloneBindsBeforeItStopsUnboundAndGivesItBackAfterItCloses(t *testi
 }
 
 // Scenario (#4303): Unbound mode takes port 53 over at runtime, never leaves it unanswered, and config.xml never records it. When
-// Core says it serves, the Outpost binds plain DNS before it moves the Resolver off its port; when Core no longer serves (or exits,
-// or the Outpost stops), it closes plain DNS before it gives Unbound back as config.xml has it.
+// Core says it serves, the Outpost binds plain DNS before it moves the Resolver off its port; when Core no longer serves (or the
+// Outpost stops), it closes plain DNS before it gives Unbound back as config.xml has it.
 func TestUnboundModeBindsBeforeItMovesTheResolverAndGivesItBackAfterItCloses(t *testing.T) {
-	for _, end := range []string{"down", "core exit", "outpost stop"} {
+	for _, end := range []string{"down", "outpost stop"} {
 		t.Run(end, func(t *testing.T) {
 			p := &fakePlatform{mode: "unbound", port: freeport.Get(t)}
 			l := newTestListeners(t, p)
@@ -231,8 +229,6 @@ func TestUnboundModeBindsBeforeItMovesTheResolverAndGivesItBackAfterItCloses(t *
 			switch end {
 			case "down":
 				askHeld(t, l, link.ListenersDown)
-			case "core exit":
-				l.coreGone()
 			case "outpost stop":
 				l.stop()
 			}

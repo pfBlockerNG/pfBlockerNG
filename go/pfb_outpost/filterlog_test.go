@@ -374,7 +374,7 @@ func TestTheOutpostSendsTheFilterLogsEventsToCore(t *testing.T) {
 	pf.run = func(context.Context, ...string) ([]byte, error) { return []byte(recordedRules), nil }
 	filterEvery = 10 * time.Millisecond
 	t.Cleanup(func() { pf.run, filterEvery = oldRun, oldEvery })
-	o := startWith(t, time.Second, []string{"--filter-log", log})
+	o := startWith(t, time.Second, append(exitedBefore(t), "--filter-log", log))
 	write := func(port string) {
 		f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
