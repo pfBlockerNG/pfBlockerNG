@@ -20464,7 +20464,8 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 	}
 
 	// Issue #6556: the setting is in seconds, at most 600, and pfSense's client reads milliseconds as the time limit of one attempt
-	// (it makes up to four). The client also hands the number to the peer, which takes it as the socket default of its request.
+	// (it makes up to four). The client also hands the number to the peer, whose handler
+	// reads it as seconds for the socket default of its request (150000 for 150 seconds), so that default no longer limits the peer.
 	// What is no positive number is the default: 0 milliseconds would be no time limit.
 	$synctimeout = min(600, max(0, intval($synctimeout)) ?: 150) * 1000;
 	$rpc_client = new pfsense_xmlrpc_client();
