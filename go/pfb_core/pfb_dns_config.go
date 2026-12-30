@@ -406,7 +406,7 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 // localRecords are the names pfB-DNS answers itself (#4298 section 2), in the order that decides a PTR: host overrides (and their
 // aliases), static DHCP mappings, the router's own name (on the addresses plain DNS listens on), the DHCP leases.
 func (f *dnsFacts) localRecords(plain []string, leases []platform.Lease) []local.Record {
-	trim := func(name string) string { return strings.TrimSuffix(strings.TrimSpace(name), ".") } // the table drops a name with a space
+	trim := func(name string) string { return strings.TrimRight(strings.TrimSpace(name), ".") } // the table drops a name with a space
 	join := func(host, domain string) string {
 		host, domain = trim(host), trim(domain)
 		switch {
@@ -450,6 +450,9 @@ func (f *dnsFacts) localRecords(plain []string, leases []platform.Lease) []local
 	domain := "." + local.ASCIILower(trim(f.System.Domain))
 	for _, l := range leases {
 		name := trim(l.Hostname)
+		if name == "" {
+			continue
+		}
 		if !strings.Contains(name, ".") {
 			name = join(name, f.System.Domain)
 		} else if domain == "." || !strings.HasSuffix(local.ASCIILower(name), domain) {

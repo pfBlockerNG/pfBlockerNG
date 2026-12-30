@@ -185,8 +185,8 @@ func TestANameWithASpaceIsNotTheNameWithoutIt(t *testing.T) {
 	}
 }
 
-// Scenario (#6542, RFC 4035 section 3.1.4.1): the DS record of a name belongs to the zone above it. A resolver that gets an SOA record of
-// the name itself for that question may take the reply for one of the wrong zone.
+// Scenario (#6542): BIND takes "no data" for a DS record with an SOA record of the name itself for the reply of the wrong zone, and looks
+// for the servers of the zone above instead of using it.
 func TestNoDataForADSRecordHasNoSOARecord(t *testing.T) {
 	const typeDS = dnsmessage.Type(43)
 	tb := New([]Record{{Name: "pc.corp.example", Addrs: []netip.Addr{netip.MustParseAddr("192.168.1.5")}}})

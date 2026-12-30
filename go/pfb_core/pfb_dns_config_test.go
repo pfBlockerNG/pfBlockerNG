@@ -203,7 +203,7 @@ func TestALeaseNamesOnlyAFreeHostUnderTheSystemDomain(t *testing.T) {
 
 // Scenario (#6542, #4303): the check that keeps a lease off a configured name reads both as the table of the local records does: without the
 // spaces around a name, which an edited config.xml or a lease can have, and with only the ASCII letters in either case (RFC 4343; the
-// first letter of "\u212aiosk" is the Kelvin sign).
+// first letter of "\u212aiosk" is the Kelvin sign). A lease without a name does not get the domain's own.
 func TestALeaseIsComparedWithTheConfiguredNamesAsTheTableReadsThem(t *testing.T) {
 	f := factsOf(t, `{"system":{"hostname":"fw","domain":"home.arpa "},
 	 "hostOverrides":[{"host":" nas","domain":"home.arpa","addresses":["192.168.1.10"]},{"host":"\u212aiosk","domain":"home.arpa","addresses":["192.168.1.11"]}],
@@ -211,11 +211,12 @@ func TestALeaseIsComparedWithTheConfiguredNamesAsTheTableReadsThem(t *testing.T)
 	lease := func(name, addr string) platform.Lease { return platform.Lease{Hostname: name, Address: addr} }
 	var got []string
 	for _, r := range f.localRecords([]string{"192.168.1.1"}, []platform.Lease{lease("nas", "192.168.1.66"), lease(" fw", "192.168.1.67"),
-		lease("printer", "192.168.1.68"), lease(" pc", "192.168.1.50"), lease("kiosk", "192.168.1.51")}) {
+		lease("printer", "192.168.1.68"), lease(" pc", "192.168.1.50"), lease("kiosk", "192.168.1.51"),
+		lease(" tv.home.arpa", "192.168.1.52"), lease(" ", "192.168.1.69"), lease(".", "192.168.1.70")}) {
 		got = append(got, r.Name+"="+r.Addrs[0].String())
 	}
 	want := []string{"nas.home.arpa=192.168.1.10", "\u212aiosk.home.arpa=192.168.1.11", "printer.home.arpa=192.168.1.20", "fw.home.arpa=192.168.1.1",
-		"pc.home.arpa=192.168.1.50", "kiosk.home.arpa=192.168.1.51"}
+		"pc.home.arpa=192.168.1.50", "kiosk.home.arpa=192.168.1.51", "tv.home.arpa=192.168.1.52"}
 	if !slices.Equal(got, want) {
 		t.Errorf("records %q, want %q", got, want)
 	}
