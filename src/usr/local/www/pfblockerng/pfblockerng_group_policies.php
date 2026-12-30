@@ -263,9 +263,10 @@ $section = new Form_Section(pfb_text('policy.dnsbl_groups.label'));
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
-	->setHelp(pfb_text_html('policy.groups.help') . '<div class="infoblock">' . pfb_text_html('policy.groups.help.own', array(), array(
+	->setHelp(pfb_text_html('policy.groups.help') . '<div class="infoblock"><p>' . pfb_text_html('policy.groups.help.own', array(), array(
 		'groups' => '<a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">' . pfb_text_html('tab.dnsbl_groups') . '</a>'
-	)) . '<br />' . pfb_text_html('policy.groups.help.policies_alone')
+	)) . '</p>'
+		. '<p>' . pfb_text_html('policy.groups.help.policies_alone') . '</p>'
 		. '<p>' . pfb_text_html('policy.groups.help.first_policy') . '</p>'
 		. '<ol>'
 		. '<li>' . pfb_text_html('policy.groups.help.first_policy.enable') . '</li>'

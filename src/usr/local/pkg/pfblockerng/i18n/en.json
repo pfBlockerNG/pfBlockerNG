@@ -275,7 +275,7 @@
 	"diagnostics.simulator.client.skip.missing": "{policy} does not apply, because something it refers to is missing: {names}.",
 	"diagnostics.simulator.client.skip.not_in_group": "{policy} does not apply, because the client is not in any of its User Groups.",
 	"diagnostics.simulator.client.skip.other": "{policy} does not apply: {reason}",
-	"diagnostics.simulator.client.skip.outside_schedule": "{policy} does not apply outside its Schedule.",
+	"diagnostics.simulator.client.skip.outside_schedule": "{policy} does not apply, because the time is outside its Schedule.",
 	"diagnostics.simulator.client.user": "User: {user}",
 	"diagnostics.simulator.direction.in": "Incoming",
 	"diagnostics.simulator.direction.out": "Outgoing",

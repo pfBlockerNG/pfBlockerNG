@@ -791,7 +791,7 @@ final class PfbSimulatorTest extends TestCase
 				['policy' => 'p.two', 'action' => 'block', 'rule' => 'ads.example', 'match' => ['entry' => '.ads.example', 'feed' => 'Ads_feed', 'group' => 'Ads'], 'blocked' => TRUE]]],
 			self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]);
 		$this->assertSame('p.one → p.two → Baseline', $this->step($sim, 'Client')['text']);
-		$this->assertSame(['User: Kim', 'User Groups: g.kids', 'p.night does not apply outside its Schedule.',
+		$this->assertSame(['User: Kim', 'User Groups: g.kids', 'p.night does not apply, because the time is outside its Schedule.',
 			'p.gone does not apply, because something it refers to is missing: Laptops.', 'p.off does not apply, because it is disabled.',
 			'p.staff does not apply, because the client is not in any of its User Groups.', 'p.new does not apply: brand-new'], $this->step($sim, 'Client')['details']);
 		$this->assertSame(['p.one: no match', 'p.two: blocked; list entry .ads.example (Ads, Ads_feed)'],
