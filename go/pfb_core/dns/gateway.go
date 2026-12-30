@@ -327,9 +327,7 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 	stale := g.gen != gen
 	if err == nil && !stale {
 		g.srv, g.served = srv, want
-		if g.local != nil {
-			srv.g.records.Store(g.local)
-		}
+		srv.g.records.Store(g.local) // they may have changed since the start took them
 	}
 	g.mu.Unlock()
 	if err != nil {
@@ -429,7 +427,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
 	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	g.mu.Lock()
-	cfg.pinholes = g.holes
+	cfg.pinholes, cfg.records = g.holes, g.local
 	g.mu.Unlock()
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward

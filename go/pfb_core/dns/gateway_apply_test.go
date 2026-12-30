@@ -2,16 +2,22 @@ package dns
 
 import (
 	"errors"
+	"fmt"
+	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 )
 
 // Durations the tests' gateway asks its timer for, each its own: the timer seam tells them apart by them.
@@ -348,5 +354,66 @@ func TestAStandaloneRestartGivesUnboundBackWhileTheNextDeciderBoots(t *testing.T
 	})
 	if got := strings.Join(steps, ","); got != "open,up,closed,down,open,up" {
 		t.Errorf("events %v: want the old decider closed, Unbound started, then the next open and Unbound stopped again", r.seen())
+	}
+}
+
+// Scenario (#6561): given local records, when a server starts, then it answers by them from its first query, and by records that
+// come while it starts from then on. The start logs a listener once it serves and before it is over: the test asks at that line.
+func TestAServerAnswersByTheLocalRecordsFromItsFirstQuery(t *testing.T) {
+	const listening = "listening udp+tcp "
+	records := func(address string) *local.Table {
+		return local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{netip.MustParseAddr(address)}}})
+	}
+	r := newApplyRig(t)
+	r.g.SetACL(aclRows(t, "access-control: 127.0.0.1/32 allow"))
+	r.g.SetLocal(records("192.0.2.77"))
+	var listener string
+	query := buildQuery(t, 7, "nas.example.", true)
+	ask := func() string { // the first one runs in the gateway's goroutine, which must not end the test
+		c, err := net.Dial("udp", listener)
+		if err != nil {
+			return err.Error()
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(watchdog))
+		if _, err := c.Write(query); err != nil {
+			return err.Error()
+		}
+		buf := make([]byte, 512)
+		n, err := c.Read(buf)
+		if err != nil {
+			return err.Error()
+		}
+		var reply dnsmessage.Message
+		if err := reply.Unpack(buf[:n]); err != nil {
+			return err.Error()
+		}
+		if len(reply.Answers) != 1 {
+			return fmt.Sprintf("%d answer records", len(reply.Answers))
+		}
+		a, _ := reply.Answers[0].Body.(*dnsmessage.AResource)
+		if a == nil {
+			return "no A record"
+		}
+		return netip.AddrFrom4(a.A).String()
+	}
+	first := make(chan string, 1)
+	r.g.logf = func(format string, args ...any) {
+		if line := fmt.Sprintf(format, args...); strings.HasPrefix(line, listening) {
+			listener = strings.TrimPrefix(line, listening)
+			first <- ask()
+			r.g.SetLocal(records("192.0.2.78"))
+		}
+		r.logs.logf(format, args...)
+	}
+
+	r.g.Apply(testConfig("127.0.0.1:5308"))
+
+	if got := <-first; got != "192.0.2.77" {
+		t.Errorf("the first query for nas.example: %s, want the local record's 192.0.2.77", got)
+	}
+	within(t, "the end of the start", func() bool { return slices.Contains(r.seen(), "booted") })
+	if got := ask(); got != "192.0.2.78" {
+		t.Errorf("after the records changed during the start, nas.example: %s, want 192.0.2.78", got)
 	}
 }

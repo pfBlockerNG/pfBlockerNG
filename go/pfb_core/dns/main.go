@@ -27,6 +27,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 )
 
 const (
@@ -42,6 +43,7 @@ type config struct {
 	timeout            time.Duration
 	acl                *ACL // who the gateway answers; nil: every client
 	pinholes           Pinholes
+	records            *local.Table // Gateway.SetLocal; nil: none
 	dotPort            int
 	dotListen          []string
 	dotListen853       []string
@@ -259,6 +261,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	g := newGateway(acl, fe.Resolve, newUpstream(cfg.upstream, cfg.timeout), cfg.timeout, logf)
 	g.setLimits(cfg.limits)
 	g.pinholes = cfg.pinholes
+	g.records.Store(cfg.records) // before a listener serves (#6561)
 	g.ddr, g.names = ddrAnswers, names
 	if cfg.forward != nil {
 		g.installRouter(cfg.forward, cfg.notify)
