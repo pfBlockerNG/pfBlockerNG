@@ -269,15 +269,6 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertSame([$mode, '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
 	}
 
-	/** A pasted zero-width space is not a cleared field: stored as a blank host, it would also drop the target's password. */
-	#[DataProvider('modesWithoutTargets')]
-	public function testAHostOfInvisibleCharactersOnlyIsRefused(string $mode): void
-	{
-		$html = $this->page(['varsynconchanges' => $mode] + self::form([['varsyncipaddress' => "\u{200B}"] + self::BLANK_A]));
-
-		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));
-	}
-
 	public function testTheManualModeNeedsAHostForItsTarget(): void
 	{
 		$this->store([]);
@@ -334,16 +325,24 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertSame(['auto', '300', 'all'], [config_get_path(self::SECTION . '/varsynconchanges'), config_get_path(self::SECTION . '/varsynctimeout'), config_get_path(self::SECTION . '/syncscope')]);
 	}
 
+	/** @return array<string, array{string, string}> */
+	public static function refusedHosts(): array
+	{
+		return [
+			'sync off'                                 => ['disabled', 'peer a"&<b>'],
+			'the system backup server'                 => ['auto', 'peer a"&<b>'],
+			'only an invisible character, sync off'    => ['disabled', "\u{200B}"],
+		];
+	}
+
 	/**
 	 * Given  a stored target
 	 * When   a save in a mode where a blank host is accepted has an invalid host for it, and the page that comes back is saved as it is
 	 * Then   both saves are refused, the host is shown as it was typed, and the stored host and password stay
 	 */
-	#[DataProvider('modesWithoutTargets')]
-	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(string $mode): void
+	#[DataProvider('refusedHosts')]
+	public function testARefusedHostIsShownAsTypedAndNeverStoredAsBlank(string $mode, string $typed): void
 	{
-		$typed = 'peer a"&<b>';
-
 		$html = $this->page(['varsynconchanges' => $mode] + self::form([['varsyncipaddress' => $typed] + self::BLANK_A]));
 
 		$this->assertSame(['The Target IP Address is invalid.'], self::errors($html));

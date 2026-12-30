@@ -127,6 +127,7 @@ if ($_POST) {
 						}
 						if (empty(pfb_filter($value, PFB_FILTER_HOSTNAME, 'Sync'))) {
 							$input_errors[] = gettext('The Target IP Address is invalid.');
+							$value = $_POST[$key];	// shown as typed: a blank field would be accepted by the next save
 						}
 						break;
 					case 'varsyncprotocol':
