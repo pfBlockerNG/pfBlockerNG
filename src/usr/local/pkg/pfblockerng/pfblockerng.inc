@@ -20752,7 +20752,7 @@ function pfb_sync_json_read(string $path): ?array {
 /*
  * Findings state, {$dbdir}/pfb_sync_findings.json (root-only, finding strings only). Kept apart from the
  * receive state, whose writer rebuilds that file from its own keys. A missing or corrupt file reads as no
- * findings; non-string entries are dropped. 'digest' names the accepted policy the findings were computed for (issue #6450).
+ * findings; non-string entries are dropped. 'digest' names the policy that was accepted when an Update stored the findings (issue #6450).
  *
  * @return array{time: ?int, findings: list<string>, digest?: string}
  */
