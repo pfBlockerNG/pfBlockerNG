@@ -241,23 +241,3 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 		t.Errorf("open failures = %+v, want the MaxMind download", open)
 	}
 }
-
-// Scenario: GIVEN a forced download that brought new country data WHEN its pass ends at its limit before it converts the lists (issue #6431)
-// THEN they are converted from that data in the same Update, though no Extra is due.
-func TestANewCountryDatabaseIsConvertedWhenItsPassWasStopped(t *testing.T) {
-	t.Parallel()
-	x := extrasBox(t)
-	x.Redownload = "both"
-	x.RunVerb = func(_ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
-		if v.Name != "dcc" {
-			return 0, feedfetch.ExtrasResult{OK: true}
-		}
-		touchFile(t, x.geoIPUpdate())
-		touchFile(t, x.unconverted())
-		return 3, feedfetch.ExtrasResult{Rows: []feedfetch.ExtrasRow{{Kind: "geoip", Result: feedfetch.Result{OK: true}}, {Kind: "top1m"}}}
-	}
-	x.Convert = func(context.Context) bool { return true }
-	if out := x.Stage(context.Background(), nil); !out.GeoIPChanged {
-		t.Error("the country lists stay those of the former data")
-	}
-}

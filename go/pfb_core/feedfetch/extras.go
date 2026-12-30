@@ -28,7 +28,7 @@ import (
 const GeoIPUnconverted = ".geoip.unconverted"
 
 // extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras(): the limit of one attempt of a download, of three.
-// ExtrasSettings.PassTimeout is the limit of a verb's whole run.
+// ExtrasSettings.PassTimeout is the limit of all downloads of a verb's run.
 const extrasTimeout = 600 * time.Second
 
 // Extra is one row of the Extras table (pfblockerng.php:166-256).

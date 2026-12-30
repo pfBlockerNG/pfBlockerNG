@@ -3152,8 +3152,8 @@ if (!defined('PFB_LIST_SCRIPT_TIMEOUT')) {
 	define('PFB_LIST_SCRIPT_TIMEOUT', 300);
 }
 
-// Ceiling (seconds) for a nested `pfblockerng.php` re-entry launched from inside an
-// update pass (issue #2016). Generous on purpose: it must exceed a full MaxMind +
+// Ceiling (seconds) for a database download pass of Core (issue #6431) and for a nested
+// `pfblockerng.php` re-entry (issue #2016). Generous on purpose: it must exceed a full MaxMind +
 // blacklist download pass on a slow link, and its only job is to stop a stalled child
 // from holding the pass -- and pfblockerng_maintenance()'s log-maintenance gate -- open forever.
 // Since issue #2851 it is also the ABSENT/INVALID value of the configurable budget

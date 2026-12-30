@@ -34,7 +34,7 @@ func slowBlacklistRun(t *testing.T, ctx context.Context, wait, limit time.Durati
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.11")}, nil
 	}
 	var out strings.Builder
-	code, res = f.RunExtras(ctx, ExtrasVerb{Name: "bl", Args: []string{"ex"}, GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Log: &out,
+	code, res = f.RunExtras(ctx, ExtrasVerb{Name: "bl", Args: []string{"ex"}, GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Errors: &out,
 		Settings: ExtrasSettings{PassTimeout: limit, BlacklistEnabled: true, Providers: []BlacklistProvider{
 			{ID: "ex", Title: "Example", Feed: "http://lists.example:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + "/cat/ex.tar.gz", Selected: true}}}})
 	srv.Close() // waits for the handler
@@ -66,35 +66,39 @@ func TestAPassWithinItsLimitIsNotStopped(t *testing.T) {
 	}
 }
 
-// The limit is the pass's, not the downloads': the country conversion of dc and dcc ends with it too.
-func TestThePassLimitCoversTheConversion(t *testing.T) {
-	f := &Fetcher{RetryDelay: 1}
-	ended := false
+// The country conversion is local work: a pass whose downloads used up the limit still converts the new data, without a limit.
+func TestThePassLimitLeavesTheConversionAlone(t *testing.T) {
+	converted := false
 	var out strings.Builder
-	code, _ := f.RunExtras(t.Context(), ExtrasVerb{Name: "dcc", GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Errors: &out,
-		Settings: ExtrasSettings{Top1MProvider: "tranco", PassTimeout: 500 * time.Millisecond},
+	code, _ := (&Fetcher{}).RunExtras(t.Context(), ExtrasVerb{Name: "dcc", GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Errors: &out,
+		Settings: ExtrasSettings{Top1MProvider: "tranco", PassTimeout: time.Nanosecond},
 		Convert: func(ctx context.Context) bool {
-			select {
-			case <-ctx.Done():
-				ended = true
-			case <-time.After(10 * time.Second):
-			}
+			_, limited := ctx.Deadline()
+			converted = !limited && ctx.Err() == nil
 			return true
 		}})
-	if !ended || code == 0 || !strings.Contains(out.String(), "Database download pass [ dcc ] "+passTimedOut+"0.5s and was stopped") {
-		t.Errorf("(conversion ended, exit) = (%v, %d), want the conversion stopped at the limit, a failed pass and a line in the log:\n%s", ended, code, out.String())
+	if !converted || code != 0 || out.Len() != 0 {
+		t.Errorf("(converted without a limit, exit) = (%v, %d), errors:\n%s", converted, code, out.String())
 	}
 }
 
-// A pass that did its work is not reported as stopped, also when its limit passes during the last step.
-func TestAPassThatSucceededIsNotReportedAsStopped(t *testing.T) {
+// A pass whose limit stopped no download is not reported as stopped: here one provider has no archive, and the limit passes while the other's
+// goes live.
+func TestAPassThatEndedLateIsNotReportedAsStopped(t *testing.T) {
 	const limit = time.Second
 	var archive bytes.Buffer
 	tw := tar.NewWriter(&archive)
-	tw.WriteHeader(&tar.Header{Name: "bl/adult/domains", Mode: 0o644, Size: 14})
-	tw.Write([]byte("adult.example\n"))
+	const domains = "adult.example\n"
+	tw.WriteHeader(&tar.Header{Name: "bl/adult/domains", Mode: 0o644, Size: int64(len(domains))})
+	tw.Write([]byte(domains))
 	tw.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(archive.Bytes()) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gone.tar" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(archive.Bytes())
+	}))
 	t.Cleanup(srv.Close)
 	real, late := rename, false
 	rename = func(from, to string) error {
@@ -110,10 +114,11 @@ func TestAPassThatSucceededIsNotReportedAsStopped(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.11")}, nil
 	}
 	var out strings.Builder
-	code, res := f.RunExtras(t.Context(), ExtrasVerb{Name: "bl", Args: []string{"ex"}, GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Log: &out,
+	host := "http://lists.example:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	_, res := f.RunExtras(t.Context(), ExtrasVerb{Name: "bl", Args: []string{"gone,ex"}, GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Errors: &out,
 		Settings: ExtrasSettings{PassTimeout: limit, BlacklistEnabled: true, Providers: []BlacklistProvider{
-			{ID: "ex", Title: "Example", Feed: "http://lists.example:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + "/ex.tar", Selected: true}}}})
-	if code != 0 || !res.OK || !late || strings.Contains(out.String(), passTimedOut) {
-		t.Errorf("(exit, result, late) = (%d, %+v, %v), want a pass that succeeded late and is not reported; log:\n%s", code, res, late, out.String())
+			{ID: "gone", Title: "Gone", Feed: host + "/gone.tar", Selected: true}, {ID: "ex", Title: "Example", Feed: host + "/ex.tar", Selected: true}}}})
+	if len(res.Rows) != 2 || res.Rows[0].OK || !res.Rows[1].OK || !late || strings.Contains(out.String(), passTimedOut) {
+		t.Errorf("(result, late) = (%+v, %v), want one failed and one late download, and no stopped pass; errors:\n%s", res, late, out.String())
 	}
 }

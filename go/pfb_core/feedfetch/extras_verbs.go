@@ -31,7 +31,7 @@ type ExtrasSettings struct {
 	Top1MProvider, Top1MToken  string
 	Providers                  []BlacklistProvider // schedule's categoryProviders, in their order
 	BlacklistEnabled           bool                // schedule's categoryUpdates: blacklist_enable set and not Disable
-	PassTimeout                time.Duration       // extras passTimeoutSeconds, the limit of one verb's run; zero is none
+	PassTimeout                time.Duration       // extras passTimeoutSeconds, the limit of the downloads of one verb's run; zero is none
 }
 
 // BlacklistProvider is one of schedule's categoryProviders: Selected is that it is on and that a DNSBL group that is on uses a category of it.
@@ -130,28 +130,28 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 	if len(extras) == 0 && v.Name != "dcc" { // dcc downloads an empty table, then converts (dc always has a row)
 		return 0, ExtrasResult{OK: true}
 	}
-	if v.Settings.PassTimeout > 0 { // the downloads and the conversion end with the pass (issue #6431)
+	pass := ctx
+	if v.Settings.PassTimeout > 0 { // the downloads alone: the conversion of what they brought is local work (issue #6431)
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(ctx, v.Settings.PassTimeout, errPassTimeout)
+		pass, cancel = context.WithTimeoutCause(ctx, v.Settings.PassTimeout, errPassTimeout)
 		defer cancel()
 	}
 	log("\nDownload Process Starting\n")
-	res := f.DownloadExtras(ctx, v.config(), extras)
+	res := f.DownloadExtras(pass, v.config(), extras)
 	for i, r := range res.Rows {
 		if !r.OK {
 			fail(fmt.Sprintf("\nFailed to Download %s [ stage=%s reason=%s detected=%s ]\n",
 				cmp.Or(extras[i].File, extras[i].Download), r.Stage, r.Reason, r.Detected))
 		}
 	}
+	if slices.ContainsFunc(res.Rows, func(r ExtrasRow) bool { return r.Reason == errPassTimeout.Error() }) {
+		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %gs and was stopped\n", v.Name, v.Settings.PassTimeout.Seconds()))
+	}
 	log("Download Process Ended\n\n")
 	if v.Name == "bls" {
 		log(res.Report)
 	}
-	code := v.exit(ctx, res)
-	if (code != 0 || !res.OK) && context.Cause(ctx) == errPassTimeout {
-		fail(fmt.Sprintf("\nDatabase download pass [ %s ] TIMED OUT after %gs and was stopped\n", v.Name, v.Settings.PassTimeout.Seconds()))
-	}
-	return code, res
+	return v.exit(ctx, res), res
 }
 
 // config is the run's transfer configuration: dcc alone runs the TOP1M change detector (pfblockerng.php:577).

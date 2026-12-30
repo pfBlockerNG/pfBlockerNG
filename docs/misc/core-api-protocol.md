@@ -1255,10 +1255,10 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
   UTF-8 is URL-encoded or header-stripped by PHP and reads as `""`: Core's tokens go into a URL or an HTTP header as they are.
 - **Writes.** Only a changed field is stored, in its registered key; `""` clears a secret (no page can). An unchanged write, its
   secrets in clear, writes nothing. A secret takes part in the revision, which is keyed.
-- **The pass limit.** `passTimeoutSeconds` bounds one run of an Extras verb (`dc`, `dcc`, `bu`, `al`, `asn`, `bl`, ...): its downloads and, for
-  `dc` and `dcc`, the country conversion end with it, and the log says so. A stopped download is a failed one: the next Update tries again when
-  the country data, TOP1M or a category folder is missing, else the next occurrence of the Extra does. New country data whose conversion did not
-  start before the limit is converted after the pass, in the same Update. Each download keeps its own limit of 600 seconds for each of up to
+- **The pass limit.** `passTimeoutSeconds` bounds the downloads of one run of an Extras verb (`dc`, `dcc`, `bu`, `al`, `asn`, `bl`, ...): at the
+  limit the rest of them stop, and the log says so. The country conversion of `dc` and `dcc` is local work after them and has no limit. A stopped
+  download is a failed one: the next Update that runs the Extras tries again when the country data, TOP1M or a category folder is missing, else
+  the next occurrence of the Extra does. Each download keeps its own limit of 600 seconds for each of up to
   three attempts, so one source that stalls can use up the default pass. Version 4.0 bounded the nested `pfblockerng.php` pass the same way
   (issue #2851).
 - **Core refuses what it reads.** A `passTimeoutSeconds` that is no integer from 60 to 7200, an account or key outside `[A-Za-z0-9_]`, a country provider, ASN provider, locale or TOP1M provider outside its tokens, a token with a
