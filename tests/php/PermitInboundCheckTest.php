@@ -43,6 +43,15 @@ final class PermitInboundCheckTest extends TestCase
 		$this->assertSame($refused ? [pfb_text('group.error.permit_target'), pfb_text('rules.permit_wan.error.impact')] : [], $errors);
 	}
 
+	/** A missing protocol has its own text, so a port alias in use is no second fault. */
+	public function testAPortAliasWithoutAProtocolGetsTheProtocolTextAlone(): void
+	{
+		foreach (['', 'any'] as $protocol) {
+			$this->assertSame([pfb_text('group.error.permit_protocol'), pfb_text('rules.permit_wan.error.impact')],
+				pfb_permit_inbound_errors('Permit_Inbound', ['autoproto_in' => $protocol, 'autoports_in' => 'on', 'aliasports_in' => 'Ports']));
+		}
+	}
+
 	/** Issue #6534: the continent editor makes the check of the group editor, with its texts, and counts an alias only while its box is on. */
 	public function testTheContinentEditorRefusesAnOpenInboundPermitWithTheSharedCheck(): void
 	{

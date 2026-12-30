@@ -449,6 +449,27 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		}
 	}
 
+	/** Issue #6548: the check of a changed action reads the stored group that the merge changes, in every list of IP groups. */
+	public function testAStoredOpenPermitOfAGroupThatCoreCleanedTheNameOfStaysAndANewOneIsRefused(): void
+	{
+		$stored = self::stored();
+		$stored['installedpackages/pfblockernggroupsv6/config'][] = ['aliasname' => 'C D', 'action' => 'Permit_Both'];
+		$this->arrange($stored);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$settings['feeds/ipv6']['groups'][1]['name'] = 'CD';
+		$settings['feeds/ipv6']['feeds'][0]['hour'] = 5;	// a change, so that the write stores something
+		$request = ['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'renamed' => ['feeds/ipv6' => ['name' => ['C D' => 'CD']]]];
+
+		$open = $settings;
+		$open['feeds/ipv6']['groups'][0]['action'] = 'Permit_Inbound';
+		$reply = $this->backend($request + ['settings' => $open]);
+		$this->assertSame(['invalid_argument', 'feeds/ipv6.groups[0].action'], [$reply['error']['code'] ?? NULL, $reply['error']['fieldErrors'][0]['field'] ?? NULL], json_encode($reply));
+
+		$this->assertWritten($this->backend($request + ['settings' => $settings]));
+		$this->assertSame(['CD', 'Permit_Both'], [config_get_path('installedpackages/pfblockernggroupsv6/config/1/aliasname'), config_get_path('installedpackages/pfblockernggroupsv6/config/1/action')]);
+	}
+
 	/** @return array<string, array{mixed}> renamed members the adapter refuses */
 	public static function invalidRenamed(): array
 	{

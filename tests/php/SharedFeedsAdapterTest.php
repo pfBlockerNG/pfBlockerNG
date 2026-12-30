@@ -474,9 +474,11 @@ final class SharedFeedsAdapterTest extends TestCase
 
 	public function testADnsblGroupGetsNoPermitCheck(): void
 	{
-		self::store('dnsbl', [self::feed(self::A, 'A')], [self::group('G', [self::ref(self::A)], ['action' => 'unbound'])]);
+		self::store('dnsbl', [self::feed(self::A, 'A')], [self::group('G', [self::ref(self::A)], ['action' => 'Disabled'])]);
+		$wanted = self::wire(self::read('dnsbl'));
+		$wanted['groups'][0]['action'] = 'unbound';
 
-		$this->assertSame([], pfb_core_shared_feeds_permit_faults('feeds/dnsbl', self::wire(self::read('dnsbl')), self::interfaces()));
+		$this->assertSame([], pfb_core_shared_feeds_permit_faults('feeds/dnsbl', $wanted, self::interfaces()), 'a changed action');
 	}
 
 	/** Core names each group whose name it cleaned, with '' for one it left out: that one stays as it is, and so do its cells. */
