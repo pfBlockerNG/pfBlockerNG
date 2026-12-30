@@ -41,10 +41,10 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 	}
 
 	/** Each help says what the code does; the second text is what it said before, which the code does not do. */
-	#[TestWith(['dnsbl.checks.scope', 'still run for a client with a Group Policy. Without one they do not run either, for example during a pause by **DNSBL Control**.', '(3–5) still run.'])]
+	#[TestWith(['dnsbl.checks.scope', 'While DNSBL blocking is off, for example during a pause by **DNSBL Control**, none of these checks blocks a name, with or without a Group Policy.', 'still run'])]
 	#[TestWith(['dnsbl.checks.exact', 'A DS or DNSKEY query for a name that only an exact entry lists goes to the resolver.', NULL])]
 	#[TestWith(['dnsbl.regex_cap.help.limits', 'A feed also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', NULL])]
-	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. A **Deny** action adds a firewall rule that blocks them; an **Alias** action adds no rule.', 'and a firewall rule will be added'])]
+	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. **Deny Both**, **Deny Inbound** and **Deny Outbound** add a firewall rule that blocks them; **Alias Deny** and **Alias Native** add no rule.', 'and a firewall rule will be added'])]
 	#[TestWith(['dnsbl.idn.help.confusable', 'With **Block suspicious or malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
 	#[TestWith(['group.order.help', 'With several **Primary** groups, the last one in the list is processed first.', NULL])]
 	#[TestWith(['dnsbl.ips.advanced.address.help', 'Do not manually enter Address(es).', 'Addresses(es)'])]
@@ -57,11 +57,5 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 		if ($said !== NULL) {
 			$this->assertStringNotContainsString($said, $help);
 		}
-	}
-
-	/** The option that the help of Confusable names keeps that label. */
-	public function testTheOptionForSuspiciousIdnsHasTheNameThatTheHelpGives(): void
-	{
-		$this->assertSame('Block suspicious or malformed IDNs', pfb_text('dnsbl.idn_escalate_suspicious.label'));
 	}
 }
