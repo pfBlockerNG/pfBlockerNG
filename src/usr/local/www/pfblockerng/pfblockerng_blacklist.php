@@ -66,14 +66,14 @@ if (!empty($blacklist_types)) {
 					continue;
 				}
 
+				// Collect Categories for Save validation
+				if (strpos($data, 'NAME:') !== FALSE) {
+					$list['CATEGORIES'][] = trim(strstr($data, '	', FALSE));
+				}
+
 				foreach (array('TITLE', 'DESCR', 'XML', 'FEED', 'SIZE', 'WEBSITE', 'LICENSE', 'REG') as $setting) {
 					if (isset($list[$setting])) {
 						continue;
-					}
-
-					// Collect Categories for Save validation
-					if (strpos($data, 'NAME:') !== FALSE) {
-						$list['CATEGORIES'][] = trim(strstr($data, '	', FALSE));
 					}
 
 					if (strpos($data, "{$setting}:") !== FALSE) {

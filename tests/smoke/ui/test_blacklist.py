@@ -484,7 +484,9 @@ def test_blacklist_login_survives_an_ordinary_save(webui: WebUI, smoke_vm: helpe
             "blacklist_smokelogin_password": "c&d",
             "blacklist_smokelogin_password_confirm": "c&d",
         }
-        _direct_post(webui, _save_payload(**login))
+        # The REG line comes before the categories, which are valid all the same (issue #6347).
+        resp = _direct_post(webui, _save_payload(**login, **{"blacklist_smokelogin[]": "cars"}))
+        assert input_errors_block(resp.text) is None
         assert stored() == "a&b|c&d"
         shown = scrape_form_fields(webui.get(BLACKLIST_PAGE).text)
         login = {field: shown[field] for field in login}
