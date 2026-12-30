@@ -31,10 +31,11 @@ final class WidgetIncludeConventionTest extends TestCase
 		$src = file_get_contents(self::WIDGET_INC);
 		$this->assertNotFalse($src, 'failed to read widget-pfblockerng.inc');
 
-		if (!preg_match('/<\?php\n(.*?)\nfunction pfb_widget_post_allowed/s', $src, $m)) {
+		// not its require_once: the bootstrap has loaded that file, from another tree when SourceScanningWiringPolicyTest runs this test in a copy
+		if (!preg_match('/pfblockerng_extra\.inc\x27\);\n(.*?)\nfunction pfb_widget_post_allowed/s', $src, $m)) {
 			$this->fail('could not locate the variable-assignment prologue before pfb_widget_post_allowed()');
 		}
-		eval(str_replace('__DIR__', var_export(dirname(self::WIDGET_INC), TRUE), $m[1]));
+		eval($m[1]);
 
 		$this->assertTrue(isset($pfblockerng_allow_multiple_widget_copies), '$pfblockerng_allow_multiple_widget_copies must be defined');
 		$this->assertFalse($pfblockerng_allow_multiple_widget_copies, 'the widget is a singleton (fixed POST action URL, one config block) -- must be FALSE');
