@@ -5378,6 +5378,7 @@ function pfb_global() {
 	}
 
 	// Reload config.xml to get any recent changes
+	pfb_config_own_copy();
 	config_read_file(FALSE, TRUE);
 
 	// General variables — registered sections read through the gateway (ADR-29).
@@ -13743,7 +13744,7 @@ function pfb_metrics_client_apply(): void {
 		return;
 	}
 	try {
-		if (config_read_file(FALSE, FALSE) !== TRUE || PfbConfig::read('gen/pfb_metrics_client_ip') !== PfbToggle::On) {
+		if (config_read_file(FALSE, pfb_config_own_copy()) !== TRUE || PfbConfig::read('gen/pfb_metrics_client_ip') !== PfbToggle::On) {
 			return;
 		}
 		foreach (array(1 => 'dnsbl_info', 3 => 'dnsbl_resolver') as $table => $key) {
@@ -13814,7 +13815,7 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 	try {
 		$policy_refused = FALSE;
 		if (preg_match('/[{,]client_ip="/', $body) === 1) {
-			$valid = config_read_file(FALSE, FALSE) === TRUE
+			$valid = config_read_file(FALSE, pfb_config_own_copy()) === TRUE
 			    && PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On
 			    && $client_policy_epochs !== array();
 			foreach ($client_policy_epochs as $path => $epoch) {
@@ -21242,8 +21243,27 @@ function pfb_dns_proxy_refuse(string $why): bool {
 }
 
 /**
- * Take the config lock the DNSBL settings page's section save and pfb_dns_proxy_resolver() hold from a fresh read of
- * config.xml through write_config(). Both read-modify-write the same section, and write_config() writes the whole
+ * Keep what this process sets in its own copy of the configuration until write_config() stores it. Before pfSense 26.10 that is how
+ * every process works. Since 26.10 a value that is set is live for every process at once, and no read takes it back (issue #5148),
+ * unless the process asks for this. Call it before the first set. It is never undone: that would make what is set and not written live.
+ *
+ * The answer is config_read_file()'s $use_cache for a read of what is stored now: config_read_file(FALSE, pfb_config_own_copy()).
+ * Before 26.10 that is a read of config.xml, as the cache may be older. On 26.10 the cache is what every process reads: a read of
+ * config.xml would put that back too, and with it a change another process, such as a pfSense page, has set and is about to write.
+ *
+ * @return bool TRUE iff this is pfSense 26.10 or later
+ */
+function pfb_config_own_copy(): bool {
+	if (!function_exists('config_provider_force_local')) {
+		return FALSE;
+	}
+	config_provider_force_local(TRUE);
+	return TRUE;
+}
+
+/**
+ * Take the config lock the DNSBL settings page's section save and pfb_dns_proxy_resolver() hold from a new read of
+ * what is stored (pfb_config_own_copy()) through write_config(). Both read-modify-write the same section, and write_config() writes the whole
  * copy of config.xml its process read at start, so the later writer would erase what the earlier one wrote. The lock
  * is the package's own bounded file lock in the run folder that only root can open: it gives up after
  * PFB_DNS_CONFIG_LOCK_WAIT seconds (never an unbounded wait) and is per open handle, so a holder must not take it
@@ -21272,7 +21292,7 @@ function pfb_dns_config_lock() {
 			return NULL;
 		}
 	}
-	if (config_read_file(FALSE, FALSE) !== TRUE) {
+	if (config_read_file(FALSE, pfb_config_own_copy()) !== TRUE) {
 		unlock($lock);
 		return NULL;
 	}
@@ -21299,9 +21319,8 @@ function pfb_dns_config_refresh(): bool {
 /**
  * Did config.xml fail to take the write the caller just made (under pfb_dns_config_lock() for the Resolver and the toggle)?
  * pfSense's write_config() answers FALSE when a rule forbids the write and -1 when config.xml could not be written. Either way
- * what this process changed in its copy of config.xml is not what the file holds, so the copy is read again from the file:
- * nothing written next puts that half
- * state into config.xml, and nothing that reads the copy (the ownership predicates, the restore's callers) takes the change
+ * what this process changed in its copy is not what is stored, so the copy is read again (pfb_config_own_copy()): nothing
+ * written next puts that half state into config.xml, and nothing that reads the copy (the ownership predicates, the restore's callers) takes the change
  * for made.
  *
  * @param mixed $written write_config()'s answer
@@ -21312,7 +21331,7 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 		return FALSE;
 	}
 	// shortcut: a re-read that fails leaves the unwritten change in this copy; the caller's own read just succeeded, so it is a second fault
-	config_read_file(FALSE, FALSE);
+	config_read_file(FALSE, pfb_config_own_copy());
 	return TRUE;
 }
 
@@ -30298,8 +30317,8 @@ function pfb_filterlog_refresh_config(string $path = '/conf/config.xml', ?int $n
 	// $now precedes the read: any write stamped with an mtime before $now landed before it.
 	$GLOBALS['pfb_daemon_config_seen'] = array('mtime' => $mtime, 'ino' => $ino, 'hash' => $hash, 'settled' => $now > $mtime);
 	if ($seen !== NULL && $hash !== $seen['hash']) {
-		// Read config.xml itself so the reload never depends on config.cache freshness.
-		config_read_file(FALSE, FALSE);
+		// Read what is stored now (pfb_config_own_copy()), so before 26.10 the reload never depends on config.cache freshness.
+		config_read_file(FALSE, pfb_config_own_copy());
 	}
 }
 
