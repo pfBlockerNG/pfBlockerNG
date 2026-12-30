@@ -203,7 +203,7 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     catalog.locator("[data-sort]").select_option("first")
     expect(rows.first).to_be_visible()
     dates = [
-        int(re.search(r"\d{4}", date)[0])
+        int(re.findall(r"\d{4}", date)[0])
         for date in rows.evaluate_all("rows => rows.map(r => r.dataset.first)")
         if date
     ]
