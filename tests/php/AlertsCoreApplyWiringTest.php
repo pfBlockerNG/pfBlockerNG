@@ -88,7 +88,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString("\$ip_unlock_queued ? ' ' . pfb_text('reports.unlocked.queued') : ''", self::$source);
 		$this->assertStringNotContainsString('next IP table reload locks the IP again', self::$source);
 		$this->assertStringContainsString("pfb_text_html('reports.unlock.duration.help')", self::$source);
-		$this->assertStringStartsWith('How long a Domain or IP Unlock lasts', pfb_text('reports.unlock.duration.help'));
+		$this->assertStringStartsWith('How long an unlock of a Domain or IP lasts', pfb_text('reports.unlock.duration.help'));
 	}
 
 	/** Issue #4706: a TLD Exclusion add takes the same save path a whitelist add does, once, after its write. */

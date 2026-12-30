@@ -733,7 +733,7 @@ final class PfbSimulatorTest extends TestCase
 			['policy' => 'p.two', 'temporary' => 'lock', 'lock' => 'example', 'match' => ['entry' => 'a.example', 'group' => 'G', 'feed' => 'F']],
 			['policy' => '', 'alert' => ['entry' => 'ex\u{e4}mple.com (example.com)', 'group' => 'IDN', 'feed' => 'IDN_feed']]]], self::lists([], 'unknown', 'not_resolved')]));
 		$this->assertSame(['p.one: no match',
-			'p.two: did not decide; list entry a.example (G, F); temporarily locked: example',
+			'p.two: did not decide; list entry a.example (G, F); temporarily blocked: example',
 			'Baseline: looks like another name: ex\u{e4}mple.com (example.com) (IDN, IDN_feed)'], $this->step($sim, 'DNSBL and Group Policies')['details']);
 		$last = $this->simulate(self::answer([['id' => 'layers', 'status' => 'pass', 'code' => 'no_match', 'details' => [['policy' => '']]], self::lists([], 'unknown', 'not_resolved')]));
 		$this->assertSame(['Baseline: no match'], $this->step($last, 'DNSBL and Group Policies')['details']);

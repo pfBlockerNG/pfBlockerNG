@@ -141,7 +141,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [self::NAME => ['type' => 'python', 'expires' => time() + 600]];
 		$html = self::renderDnsblRow(self::NAME);
 		$this->assertSame([[self::NAME, 'python']], self::iconOperands($html, 'DNSBL_LCK'), $html);
-		$this->assertStringNotContainsString('End its temporary lock', $html);
+		$this->assertStringNotContainsString('Allow again', $html);
 	}
 
 	/**
@@ -180,7 +180,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_LCK'), $html);
-		$this->assertStringContainsString("title=\"Re-Lock Domain: [ {$asked} ]", $html);
+		$this->assertStringContainsString("title=\"Block again: Domain [ {$asked} ]?", $html);
 		$this->assertSame([], self::iconOperands($html, 'DNSBL_ULCK'), $html);
 
 		$GLOBALS['clists']['dnsblwhitelist']['data'] = [$asked => "{$asked}\r\n"];
@@ -192,7 +192,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600, 'lock' => TRUE]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_REULCK'), $html);
-		$ends = "Domain:&emsp;[ {$asked} ]\n\nEnd its temporary lock";
+		$ends = "Domain:&emsp;[ {$asked} ]\n\nAllow again: this ends the temporary block of this Domain.";
 		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\n{$ends}", $html);
 
 		// a Group Policy's row: no whitelist of Baseline is told, the lock alone is

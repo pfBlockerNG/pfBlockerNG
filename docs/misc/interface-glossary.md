@@ -36,8 +36,11 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Exempt (action of a group) | Takes the addresses of the group out of the block lists of all IP groups. Creates no rule. | **Permit**, which creates a rule that allows. | `ip.reserved_filter.help.exempt` |
 | Exempt (Zero Trust) | A connection that Zero Trust does not look at. | The action **Exempt**. | `dnsbl.zta_mode.help.exempt` |
 | Whitelist | To put a domain or address where it is allowed, usually in a Custom Source set to **Permit**. | A separate list: there is none with this name. | `reports.whitelist.confirm` |
-| Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end that early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
-| Lock | Block a domain again for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
+| Unlock | Allow a blocked domain or address for a short time. | Access to an account or a file. | `reports.unlock.title` |
+| Block again | A button, so a verb: end an unlock early. The domain or address is blocked again. | **Block for a short time**. | `reports.icon.relock_domain` |
+| Block for a short time, temporary block | A button (a verb) and the noun for what it does: block a domain for the **Unlock duration** although a Custom Source set to **Permit** allows it. | A range of addresses, or **Block again**, which ends an unlock. | `reports.unlock.duration.help` |
+| Allow again | A button, so a verb: end a temporary block early. | **Unlock**, which starts something. | `reports.icon.end_lock` |
+| Table | A list of addresses in the firewall. | A table on a page. | `reports.lock.ip.locked` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
 | Reputation | Blocks a whole `/24` range if the lists have many addresses in it. | A score of one address. | `reputation.help` |
 | Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists without the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |
@@ -91,7 +94,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Term | Meaning here | Do not mix up with | Key |
 | --- | --- | --- | --- |
 | Update | The run that downloads the feeds, builds the lists and applies saved changes. | A new version of the package, which is on **Software**. | `general.apply` |
-| Force download, Force parse | Download again, or process again, although nothing seems to have changed. | Using force against an error. | `update.download.help.fails` |
+| Scheduled feeds, All feeds, All feeds and data | What an Update downloads again although nothing seems to have changed. The data are GeoIP, ASN and TOP1M. Until #6489, **Update** calls the setting **Force download** and the last choice **All downloadable data**. | A schedule that the user makes. | `update.download.scheduled` |
+| Process again | Build the lists again from the feeds that are already downloaded. Until #6489, **Update** calls it **Force parse**. | A download. | `update.parse.help` |
 | Hold | A feed that is downloaded once and then kept. | A pause of the blocking. | `feed.state.help.hold` |
 | Flex | A feed that is also downloaded if its certificate is not valid. | A flexible schedule. | `feed.state.help.flex` |
 | Event | One entry of a report: a block, a permit, a match or a DNS reply. | An appointment. | `reports.event.ip_block` |

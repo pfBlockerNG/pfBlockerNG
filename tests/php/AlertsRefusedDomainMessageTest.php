@@ -32,7 +32,7 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 		return [
 			'leading hyphen'         => ['Whitelist', '-x.example.com', 'Cannot Whitelist [ -x.example.com ]: not a single host name'],
 			'leading dot'            => ['Whitelist', '.example.com', 'Cannot Whitelist [ .example.com ]: not a single host name'],
-			'unlock leading hyphen'  => ['Lock/Unlock', '-x.example.com', 'Cannot Lock/Unlock [ -x.example.com ]: not a single host name'],
+			'unlock leading hyphen'  => ['Lock/Unlock', '-x.example.com', 'Cannot block or allow [ -x.example.com ]: not a single host name'],
 			'value as posted'        => ['Whitelist', '<b>&.example', 'Cannot Whitelist [ <b>&.example ]: not a single host name'],
 			'value not trimmed'      => ['Whitelist', ' -x.example ', 'Cannot Whitelist [  -x.example  ]: not a single host name'],
 			'empty post'             => ['Whitelist', '', self::MISSING],
@@ -41,7 +41,7 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 			'array post'             => ['Whitelist', ['x.example.com'], self::MISSING],
 			'255 characters kept'    => ['Whitelist', str_repeat('b', 255), 'Cannot Whitelist [ ' . str_repeat('b', 255) . ' ]: not a single host name'],
 			'longer value cut'       => ['Whitelist', str_repeat('a', 100000), 'Cannot Whitelist [ ' . str_repeat('a', 255) . '... ]: not a single host name'],
-			'cut by characters'      => ['Lock/Unlock', str_repeat('é', 300), 'Cannot Lock/Unlock [ ' . str_repeat('é', 255) . '... ]: not a single host name'],
+			'cut by characters'      => ['Lock/Unlock', str_repeat('é', 300), 'Cannot block or allow [ ' . str_repeat('é', 255) . '... ]: not a single host name'],
 		];
 	}
 

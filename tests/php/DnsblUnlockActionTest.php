@@ -23,10 +23,10 @@ final class DnsblUnlockActionTest extends TestCase
 		return [
 			// ADD branches.
 			'unlock adds'   => ['unlock',   'unlock', 'temporarily Unlocked'],
-			'relock adds a lock' => ['relock', 'relock', 'temporarily Re-Locked'],
+			'relock adds a lock' => ['relock', 'relock', 'blocked for a short time'],
 			// REMOVE branches.
-			'lock removes'  => ['lock',     'lock',   'Locked into DNSBL'],
-			'reunlock removes' => ['reunlock', 'lock', 'has been Unlocked'],
+			'lock removes'  => ['lock',     'lock',   'blocked again'],
+			'reunlock removes' => ['reunlock', 'lock', 'allowed again'],
 			// No-op branches — a crafted/empty action must NOT mutate the store.
 			'unknown -> no-op' => ['bogus', '', ''],
 			'empty -> no-op'   => ['',      '', ''],
@@ -57,9 +57,9 @@ final class DnsblUnlockActionTest extends TestCase
 	{
 		return [
 			'unlock'   => 'has been temporarily Unlocked from DNSBL!',
-			'relock'   => 'has been temporarily Re-Locked into DNSBL!',
-			'lock'     => 'has been Locked into DNSBL!',
-			'reunlock' => 'has been Unlocked from DNSBL!',
+			'relock'   => 'is blocked for a short time.',
+			'lock'     => 'is blocked again.',
+			'reunlock' => 'is allowed again.',
 		][$action];
 	}
 

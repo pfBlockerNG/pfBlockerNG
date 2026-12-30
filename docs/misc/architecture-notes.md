@@ -3023,7 +3023,7 @@ rebuilds the canonical set, which blocks that coverage again unless another stor
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts Exempt
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
 unlock-icon eligibility is deliberately unchanged. A row that names a Custom Source offers neither "+" nor
-Unlock/Re-Lock (issue #4718): no unlock covers its entries, and an Exempt group covers them only when the source has a
+Unlock/Block again (issue #4718): no unlock covers its entries, and an Exempt group covers them only when the source has a
 domain name, which the row does not tell; the trash-can stays.
 
 **Tests.** Off-appliance: Core's ipset corpus (the `suppress` rows), `tests/php/V6CidrSubtractTest.php` (the live
