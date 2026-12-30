@@ -44,7 +44,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 		header('Location: ' . pfb_policy_done_url(PFB_USER_GROUPS_PAGE, $said));
 		exit;
 	}
-	$loaded = pfb_policy_form_loaded($kind, $posted, $input_errors);
+	$loaded = pfb_policy_form_loaded($posted, $input_errors);
 } elseif ($_POST && in_array($_POST['delete'] ?? '', array('users', 'userGroups'), TRUE)) {
 	$act = '';
 	$refused = pfb_policy_delete($_POST['delete'], $loaded);

@@ -45,7 +45,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 	if (!$input_errors) {
 		$done = $act === 'policy' ? pfb_text('policy.saved.policy', ['name' => pfb_sanitize_text($posted['name'])]) : pfb_text('policy.baseline.saved');
 	}
-	$loaded = pfb_policy_form_loaded('policies', $posted, $input_errors);
+	$loaded = pfb_policy_form_loaded($posted, $input_errors);
 } elseif ($_POST && (isset($_POST['delete']) || isset($_POST['move']))) {
 	$act = '';
 	$refused = isset($_POST['delete']) ? pfb_policy_delete('policies', $loaded) : pfb_policy_move($loaded, $_POST['move'] === 'up' ? -1 : 1);

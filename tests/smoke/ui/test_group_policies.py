@@ -169,13 +169,15 @@ def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, poli
 
 
 def test_a_form_opened_before_another_save_is_refused(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
-    """Given the editor of a User is open while another save changes it, its own save stores nothing and says why."""
+    """Given the editor of a User is open while another save changes it, its own save stores nothing and says why. The
+    refused form stays on that User, so that a later save does not add a second one (issue #6460)."""
     vm = policies_vm
     _post(webui, f"{GROUPS}?act=user", {"name": "Alice", "identifiers": "198.51.100.7"})
     edit = f"{GROUPS}?act=user&id=Alice"
     opened = scrape_form_fields(webui.get(edit).text)["seen"]
     _post(webui, edit, {"identifiers": "198.51.100.8"})
-    _post(webui, edit, {"seen": opened, "identifiers": "198.51.100.9"}, "changed by another save")
+    page = _post(webui, edit, {"seen": opened, "identifiers": "198.51.100.9"}, "changed by another save")
+    assert scrape_form_fields(page)["loaded"] == "Alice"
     assert stored(vm)["users"][0]["identifiers"] == [{"identifier": "198.51.100.8"}]
 
 
