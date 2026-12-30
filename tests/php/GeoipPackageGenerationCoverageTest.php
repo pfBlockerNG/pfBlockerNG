@@ -73,7 +73,7 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 	/**
 	 * install.inc performs destructive migrations/config writes and cannot be
 	 * included off-appliance; pin its two executable generator dispatches without
-	 * source comments, then verify the generated page emits the shared helper call.
+	 * source comments, then verify the generated page loads the body the package ships.
 	 * Comments/docblocks cannot define this dispatch boundary.
 	 */
 	public function testInstallerDispatchesCountryAndReputationGenerators(): void
@@ -99,7 +99,7 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 			$this->writeContinent($continent, $slug, '6', []);
 		}
 		$this->generateWithoutWarnings();
-		$this->assertStringContainsString('pfb_geoip_doc_link()', $this->page('Africa'));
+		$this->assertStringContainsString("require('/usr/local/pkg/pfblockerng/pfblockerng_geoip_page.inc');", $this->page('Africa'));
 	}
 
 	public function testInstallerReportsBothGeneratorFailures(): void
