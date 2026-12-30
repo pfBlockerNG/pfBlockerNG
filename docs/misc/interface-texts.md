@@ -74,8 +74,9 @@ driver resolves it.
 
 ## Add a language
 
-1. Copy `en.json` to `<locale>.json` in the same folder, with the language code pfSense uses: `fr.json`, or `pt_BR.json` for one country's
-   variant.
+1. Copy `en.json` to `<locale>.json` in the same folder, named for the language alone: `fr.json`, or `pt_BR.json` for one country's
+   variant. For a file named for the language alone, add pfSense's own code, such as `fr_FR`, to `PFSENSE_LANGUAGE`
+   in `tests/smoke/ui/test_browser_languages.py`.
 2. Read the [glossary](interface-glossary.md): it says what the terms mean here, and which words stay in English.
 3. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order,
    and one may be used again.

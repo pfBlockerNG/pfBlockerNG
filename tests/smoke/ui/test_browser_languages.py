@@ -57,8 +57,8 @@ _CUT_OFF = """() => {
             && a.top < b.bottom - 1 && b.top < a.bottom - 1);
     };
     const leavesPanel = box => {
-        const panel = box.closest('.panel');
-        return panel && box.getBoundingClientRect().right > panel.getBoundingClientRect().right + 1;
+        const [a, b] = [box, box.closest('.panel') || box].map(one => one.getBoundingClientRect());
+        return a.left < b.left - 1 || a.right > b.right + 1;
     };
     const isCut = box => box.scrollWidth > box.clientWidth + 1 || leavesPanel(box)
         || (box.matches('input') ? hintIsWider(box) : box.matches('button, .btn') && isCovered(box));
@@ -118,7 +118,7 @@ def test_every_page_shows_the_language_and_fits(
         if len(text) > 12 and text != ENGLISH[key] and not re.search(r"[*`{]", text)
     }
     own -= {text for key, text in texts.items() if key.startswith("tab.")}
-    helpers.config_set(smoke_vm, "system/language", PFSENSE_LANGUAGE.get(language, language))
+    helpers.config_set(smoke_vm, "system/language", language if "_" in language else PFSENSE_LANGUAGE[language])
 
     faults = []
     for name, (shown, cut) in _sweep(browser_page, webui, screenshot_dir, language).items():
