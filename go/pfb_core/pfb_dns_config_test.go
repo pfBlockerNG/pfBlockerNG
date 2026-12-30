@@ -165,6 +165,18 @@ func TestUnboundModeWithoutItsFallbackHasNoServerButTheDomainOverrides(t *testin
 	}
 }
 
+// Scenario (#4357): the system's domain is the network's own when the platform says so, in either mode.
+func TestTheSystemsDomainIsTheNetworksOwnOnlyWhenThePlatformSaysSo(t *testing.T) {
+	for facts, want := range map[string]string{lanFacts: "", strings.Replace(lanFacts, `"domain":"home.arpa"`, `"domain":"Corp.Example.","domainLocal":true`, 1): "corp.example"} {
+		for _, mode := range []string{"unbound", "standalone"} {
+			c, _ := dnsConfigOf(dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "mode": mode}), pfbDNS: true, enabled: true}, factsOf(t, facts))
+			if c.Forward.LocalDomain != want {
+				t.Errorf("%s mode: the domain answered here is %q, want %q", mode, c.Forward.LocalDomain, want)
+			}
+		}
+	}
+}
+
 // Scenario (#4298 section 2): the local records are the host overrides and their aliases, the static mappings, the router's own
 // name on the addresses plain DNS listens on, and the leases, a bare lease name under the system's domain.
 func TestTheLocalRecordsComeFromTheOverridesMappingsRouterAndLeases(t *testing.T) {

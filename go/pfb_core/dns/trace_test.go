@@ -351,6 +351,41 @@ func TestATraceSaysWhatIsUnknown(t *testing.T) {
 	}
 }
 
+// Scenario (#4357): the trace of a name that pfB-DNS answers itself, in place of the servers it forwards to, says so.
+func TestATraceOfANameThatIsNotForwardedSaysSo(t *testing.T) {
+	r := newTraceRig(t, func(r *traceRig) {
+		r.config.Forward = forward.Config{Servers: []forward.Server{{Transport: forward.UDP, Addr: ap(r.up.addr)}}}
+		r.config.DNSName = "" // the default
+	})
+	q := TraceQuery{Name: "5.1.168.192.in-addr.arpa", Type: 12, Client: netip.MustParseAddr(tracedOther)}
+	if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), "resolution pass local rcode=NXDOMAIN route=local; answer pass nxdomain"; got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+
+	// a zone with a local record in it exists: "no such name" for it could hide the record from a client that asks through a cache
+	r.g.SetLocal(local.New([]local.Record{{Name: "nas.floor.home.arpa", Addrs: []netip.Addr{netip.MustParseAddr("192.0.2.77")}}}))
+	q = TraceQuery{Name: "floor.home.arpa", Client: q.Client}
+	if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), "resolution pass local rcode=NOERROR route=local; answer pass nodata"; got != want {
+		t.Errorf("above a local record: got %s\nwant %s", got, want)
+	}
+
+	r = newTraceRig(t, func(r *traceRig) {
+		r.config.Forward = forward.Config{Servers: []forward.Server{{Transport: forward.UDP, Addr: ap(r.up.addr)}}}
+		r.config.DNSName = "dns.pfb.home.arpa"
+	})
+	// so do the DNS Name, whose addresses alone the gateway answers, and the names above it
+	const exists, not = "resolution pass local rcode=NOERROR route=local; answer pass nodata", "resolution pass local rcode=NXDOMAIN route=local; answer pass nxdomain"
+	for name, c := range map[string]struct {
+		qtype uint16
+		want  string
+	}{"DNS.pfb.home.arpa": {65, exists}, "pfb.home.arpa": {1, exists}, "fb.home.arpa": {1, not}} {
+		q = TraceQuery{Name: name, Type: c.qtype, Client: q.Client}
+		if got, want := steps(r.trace(q), "allowed", "none", "policies", "no_cname", "no_match"), c.want; got != want {
+			t.Errorf("%s: got %s\nwant %s", name, got, want)
+		}
+	}
+}
+
 // Scenario (#4299): with DNSBL off its steps are skipped; with DNSBL on and no snapshot loaded they are unknown.
 func TestATraceWithoutDNSBL(t *testing.T) {
 	free := TraceQuery{Name: "ads.example", Client: netip.MustParseAddr(tracedOther)}

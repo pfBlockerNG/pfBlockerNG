@@ -538,6 +538,7 @@
 	"diagnostics.simulator.step.own_answer.none": "Aucune réponse DNS locale de pfB-DNS.",
 	"diagnostics.simulator.step.own_answer.title": "Réponses DNS locales",
 	"diagnostics.simulator.step.resolution.answered": "Résolu en amont.",
+	"diagnostics.simulator.step.resolution.local": "pfB-DNS a répondu lui-même à la requête pour ce nom.",
 	"diagnostics.simulator.step.resolution.no_answer": "Aucun serveur en amont n'a répondu.",
 	"diagnostics.simulator.step.resolution.not_needed": "Une étape précédente a déjà déterminé la réponse. Aucune requête en amont n'est nécessaire.",
 	"diagnostics.simulator.step.resolution.rcode": "Le serveur en amont a renvoyé {rcode}.",

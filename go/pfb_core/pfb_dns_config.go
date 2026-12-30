@@ -343,6 +343,9 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 		return out
 	}
 	c := forward.Config{CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize"))}
+	if f.System.DomainLocal {
+		c.LocalDomain = strings.ToLower(strings.TrimSuffix(f.System.Domain, "."))
+	}
 	if p.Standalone {
 		if p.Custom {
 			for _, line := range strings.Split(s.text("customServers"), "\n") { // a row: its transport, then its server
