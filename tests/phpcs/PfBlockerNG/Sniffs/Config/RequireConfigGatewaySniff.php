@@ -193,8 +193,6 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngdnsblsettings/config/0/tld_allow_cctld',
 		'installedpackages/pfblockerngdnsblsettings/config/0/tld_allow_itld',
 		'installedpackages/pfblockerngdnsblsettings/config/0/tld_allow_bgtld',
-		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa',
-		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa_list',
 		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_gp',
 		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_gp_bypass_list',
 		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies',

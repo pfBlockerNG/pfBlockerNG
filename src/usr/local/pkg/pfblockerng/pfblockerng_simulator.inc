@@ -982,6 +982,7 @@ function pfb_simulator_solution(array $solution): array {
 		'allow_client'          => pfb_text('diagnostics.simulator.solution.allow_client', ['client' => $client]),
 		'exempt_address'        => pfb_text('diagnostics.simulator.solution.exempt_address', ['address' => $address]),
 		'remove_custom_entry'   => pfb_text('diagnostics.simulator.solution.remove_custom_entry', ['entry' => $entry, 'table' => $table]),
+		'remove_no_aaaa_entry'  => pfb_text('diagnostics.simulator.solution.remove_no_aaaa_entry', ['entry' => $entry]),
 		'permit_address'        => pfb_text('diagnostics.simulator.solution.permit_address', ['address' => $address]),
 		'end_crowdsec_decision' => pfb_text('diagnostics.simulator.solution.end_crowdsec_decision', ['entry' => $entry]),
 		default                 => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
@@ -995,7 +996,7 @@ function pfb_simulator_solution(array $solution): array {
 		$solution['layer'] === 'ip' => ["/pfblockerng/pfblockerng_category.php?{$family}", $family === 'type=ipv6'
 			? pfb_text('diagnostics.simulator.page.ipv6_groups')
 			: pfb_text('diagnostics.simulator.page.ipv4_groups')],
-		$code === 'allow_domain' => ['/pfblockerng/pfblockerng_category.php?type=dnsbl', pfb_text('diagnostics.simulator.page.dnsbl_groups')],
+		in_array($code, ['allow_domain', 'remove_no_aaaa_entry'], TRUE) => ['/pfblockerng/pfblockerng_category.php?type=dnsbl', pfb_text('diagnostics.simulator.page.dnsbl_groups')],
 		$policy !== '' => [PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_text('diagnostics.simulator.page.group_policy')],
 		in_array($feature, ['safeSearch', 'safeSearchYoutube'], TRUE) => ['/pfblockerng/pfblockerng_safesearch.php', pfb_text('diagnostics.simulator.page.safesearch')],
 		default => ['/pfblockerng/pfblockerng_dnsbl.php', pfb_text('diagnostics.simulator.page.dnsbl')],

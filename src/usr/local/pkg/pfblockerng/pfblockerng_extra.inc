@@ -680,7 +680,7 @@ function pfb_dnsbl_editor_render(bool $enabled): array
 {
 	return [
 		'asset' => pfb_editor_asset('cm-regex.min.js', $enabled),
-		'lists' => pfb_editor_mount_lists(['pfb_noaaaa_list', 'tld_wildcard_exclusion'], $enabled),
+		'lists' => pfb_editor_mount_lists(['tld_wildcard_exclusion'], $enabled),
 	];
 }
 
@@ -1578,24 +1578,6 @@ function pfb_cfg_registry(): array
 			'sync'           => 'policy',
 			'old_name'       => 'pfb_pytlds_bgtld',
 			'no_grandfather' => '3.2-era field; v3.2.16 absent fallback equals default; registered for old_name parity (#1921)',
-		],
-
-		// No AAAA blocking: 'on' | ''. Default ''.
-		'dnsbl/pfb_noaaaa' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'policy',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
-		],
-
-		// No AAAA list (textarea). Default ''.
-		'dnsbl/pfb_noaaaa_list' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'policy',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
 		],
 
 		// DNSBL bypass enable: 'on' | ''. Default ''.

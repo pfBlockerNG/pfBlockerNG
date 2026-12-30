@@ -167,7 +167,7 @@ $buttons = '<button type="button" class="btn btn-xs btn-primary" id="enableall">
 	. pfb_text_html('feeds.add_source') . '</a>';
 $section->addInput(new Form_Input('addentry', pfb_text('group.add.label'), 'search', '', array('autocomplete' => 'off', 'placeholder' => pfb_text('group.add.placeholder'))))
 	->setHelp(($gtype === 'dnsbl' ? pfb_text_html('group.add.help.dnsbl') : pfb_text_html('group.add.help.ip')) . '<br />' . $buttons);
-$help = $gtype === 'dnsbl' ? '<p>' . pfb_text_html('group.help.permit') . '</p>'
+$help = $gtype === 'dnsbl' ? '<p>' . pfb_text_html('group.help.permit') . '</p><p>' . pfb_text_html('group.help.no_aaaa') . '</p>'
 	: '<p>' . pfb_text_html('group.help.alias') . '</p><ul><li>' . pfb_text_html('group.help.alias.inbound') . '</li><li>' . pfb_text_html('group.help.alias.outbound') . '</li><li>'
 		. pfb_text_html('group.help.alias.both') . '</li></ul>' . ($scripts_shown ? '<dl class="dl-horizontal">' . pfb_category_script_help('ip')['guide'] . '</dl>' : '');
 $section->addInput(new Form_StaticText(NULL, '<div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div>'));

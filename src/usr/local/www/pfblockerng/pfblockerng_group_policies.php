@@ -296,7 +296,6 @@ $section->addInput($check('idnBlockMalicious', pfb_text('policy.idn_block_malici
 $section->addInput($check('idnEscalateSuspicious', pfb_text('policy.idn_escalate_suspicious.option')));
 $section->addInput($feature('cnameValidation'))->setHelp(pfb_text_html('policy.cname_validation.help'));
 $section->addInput($feature('noAaaa'))->setHelp(pfb_text_html('policy.no_aaaa.help'));
-$section->addInput($lines('noAaaaList'))->setHelp(pfb_text_html('policy.no_aaaa_list.help'));
 $section->addInput($feature('safeSearch'))->setHelp(pfb_text_html('policy.safe_search.help'));
 $section->addInput($feature('safeSearchYoutube'));
 $section->addInput($feature('safeSearchDoh'))->setHelp(pfb_text_html('policy.safe_search_doh.help'));

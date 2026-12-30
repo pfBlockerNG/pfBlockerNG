@@ -277,6 +277,8 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 			'typed_other_family' => pfb_text('feed.error.line_family', ['line' => $param('line'), 'value' => $param('value')]),
 			'typed_exempt_size'  => pfb_text('feed.error.line_exempt_size', ['line' => $param('line'), 'value' => $param('value'), 'min' => $param('min'), 'max' => $param('max')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
+			'no_aaaa_source'     => pfb_text('group.error.no_aaaa_source'),
+			'no_aaaa_line'       => pfb_text('feed.error.line_no_aaaa', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_country_data'    => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
 			'unknown_country'    => pfb_text('group.error.country', ['country' => $param('country')]),
 			default              => (string) ($fault['message'] ?? ''),
@@ -418,9 +420,10 @@ function pfb_category_providers(string $language = 'EN', string $files = __DIR__
 
 /**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
- * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label` that says what it is.
+ * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
+ * that says what it is; a stored feed also `noaaaa`, whether it can have the action No AAAA.
  *
- * @return list<array{value: string, name: string, label: string}>
+ * @return list<array{value: string, name: string, label: string, noaaaa?: bool}>
  */
 function pfb_group_entry_search(string $gtype, string $term): array {
 	$term = trim($term);
@@ -433,7 +436,7 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 		if (is_array($feed) && is_string($feed['id'] ?? NULL) && is_string($feed['name'] ?? NULL)) {
 			$stored[$feed['id']] = TRUE;
 			if (!isset($discontinued[$feed['id']]) && $has($feed['name'], isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
-				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'],
+				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'noaaaa' => pfb_feed_takes_no_aaaa($feed),
 					'label' => isset($feed['text']) ? pfb_text('group.entry.source', ['name' => $feed['name']]) : pfb_text('group.entry.feed', ['name' => $feed['name']])];
 			}
 		}
@@ -488,7 +491,7 @@ function pfb_group_rows_posted(array $post): array {
 	foreach (array_keys($post) as $key) {
 		if (preg_match('/^entry-(\d+)$/D', (string) $key, $m) === 1) {
 			$text = static fn(string $field): string => pfb_sanitize_text(is_string($post["{$field}-{$m[1]}"] ?? NULL) ? $post["{$field}-{$m[1]}"] : '');
-			$rows[(int) $m[1]] = ['value' => $text('entry'), 'state' => $text('state') === 'Disabled' ? 'Disabled' : 'Enabled', 'action' => $text('action') === 'Permit' ? 'Permit' : 'Deny',
+			$rows[(int) $m[1]] = ['value' => $text('entry'), 'state' => $text('state') === 'Disabled' ? 'Disabled' : 'Enabled', 'action' => pfb_entry_action(['action' => $text('action')]),
 				'name' => $text('name'), 'script_pre' => $text('script_pre'), 'script_post' => $text('script_post')];
 		}
 	}
@@ -735,7 +738,8 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 	}
 	return "<tr class=\"pfb-entry\"><td>{$shown}<input type=\"hidden\" name=\"entry-{$n}\" value=\"" . htmlspecialchars($row['value']) . "\" /></td><td class=\"pfb-entry-kind\">{$what}</td><td>"
 		. $select('state', pfb_text_html('group.state.label'), $row['state'], ['Enabled' => pfb_text('common.on'), 'Disabled' => pfb_text('common.off')]) . '</td>'
-		. ($gtype === 'dnsbl' ? '<td>' . $select('action', pfb_text_html('group.action.label'), $row['action'], ['Deny' => pfb_text('group.action.deny'), 'Permit' => pfb_text('group.action.permit')]) . '</td>' : $scripts)
+		. ($gtype === 'dnsbl' ? '<td>' . $select('action', pfb_text_html('group.action.label'), $row['action'], ['Deny' => pfb_text('group.action.deny'), 'Permit' => pfb_text('group.action.permit')]
+			+ ($row['value'] === '' || $row['action'] === 'NoAAAA' || $kind === 'new' || $feed !== NULL && pfb_feed_takes_no_aaaa($feed) ? ['NoAAAA' => pfb_text('group.action.no_aaaa')] : [])) . '</td>' : $scripts)
 		. '<td><button type="button" class="btn btn-warning btn-xs pfb-entry-remove"><i class="fa-solid fa-trash-can icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.remove') . '</button></td></tr>';
 }
 
@@ -1130,7 +1134,7 @@ function pfb_failed_item_link(string $item): ?array {
 function pfb_custom_sources_of(string $gtype, int $row, string $use = 'Deny'): array {
 	$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[$row] ?? NULL;
 	$on = array_column(array_filter(is_array($group) && is_array($group['item'] ?? NULL) ? $group['item'] : [], static fn(mixed $i): bool => is_array($i)
-		&& ($i['kind'] ?? '') === 'feed' && ($i['state'] ?? '') !== 'Disabled' && ($gtype !== 'dnsbl' || (($i['action'] ?? '') === 'Permit') === ($use === 'Permit'))), 'feed');
+		&& ($i['kind'] ?? '') === 'feed' && ($i['state'] ?? '') !== 'Disabled' && ($gtype !== 'dnsbl' || pfb_entry_action($i) === $use)), 'feed');
 	return array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && isset($f['text'])
 		&& !in_array($f['content'] ?? '', PFB_FEED_CONTENTS, TRUE) && in_array($f['id'] ?? '', $on, TRUE));
 }
@@ -1148,7 +1152,7 @@ function pfb_custom_source_lists(string $gtype): array {
 
 /**
  * What the Alerts page can add an entry to: each group of an IP $gtype with an action of the kind $use, or each DNSBL group that Baseline, or the Group Policy $policy, uses, with its
- * sources for $use: to Permit, one that has any or that is the user's own; to Deny, one that does not only allow. `options` has
+ * sources for $use: to Permit, one that has any or that is the user's own; to Deny, one that is empty or that blocks something. `options` has
  * `<list>:<source>` for each source of a group and `<list>:+` for a new one, `data` each line of the group's sources by the entry as the logs have it.
  *
  * @return array<string, array<mixed>> array{group: int, sources: array<string, string>, data: array<string, string>} by the list's name, and options
@@ -1165,9 +1169,9 @@ function pfb_custom_sources(string $gtype, ?string $use = NULL, string $policy =
 		$list = $use === 'Exempt' ? "Exempt_{$group['aliasname']}" : ($gtype === 'dnsbl' ? "DNSBL_{$group['aliasname']}" : "pfB_{$group['aliasname']}_" . substr($gtype, 2));
 		$sources = pfb_custom_sources_of($gtype, $row, $use);
 		if ($gtype === 'dnsbl' && $sources === []) {
-			$items = array_filter(is_array($group['item'] ?? NULL) ? $group['item'] : [], 'is_array');
-			$allows = $items !== [] && array_filter($items, static fn(array $i): bool => ($i['action'] ?? '') !== 'Permit') === [];
-			if ($use === 'Permit' ? !$allows || preg_match('/^' . pfb_own_list_name($gtype, $use) . '(_\d+)?$/D', $group['aliasname']) !== 1 : $allows) {
+			$actions = array_unique(array_map('pfb_entry_action', array_filter(is_array($group['item'] ?? NULL) ? $group['item'] : [], 'is_array')));
+			if ($use === 'Permit' ? $actions !== ['Permit'] || preg_match('/^' . pfb_own_list_name($gtype, $use) . '(_\d+)?$/D', $group['aliasname']) !== 1
+				: $actions !== [] && !in_array('Deny', $actions, TRUE)) {
 				continue;
 			}
 		}
