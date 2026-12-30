@@ -80,3 +80,12 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     _shot(page, screenshot_dir, "user_group_edit")
     _open(page, webui, f"{POLICIES}?act=baseline")
     _shot(page, screenshot_dir, "baseline_edit")
+    page.locator("select[name='dnsblGroups[]']").select_option([])
+    page.locator("#save").click()
+    expect(page.locator("#baseline")).to_contain_text("DNSBL Groups: None")
+    _open(page, webui, "/pfblockerng/pfblockerng_category.php?type=dnsbl")
+    marker = page.locator("#pfb_r0 .text-danger", has_text="Not in use")
+    expect(marker).to_be_visible()
+    action, text = page.locator("#pfb_r0 [name^=action-]").bounding_box(), marker.bounding_box()
+    assert action and text and text["y"] >= action["y"] + action["height"], f"{text} is not below the list {action}"
+    _shot(page, screenshot_dir, "dnsbl_group_not_in_use")

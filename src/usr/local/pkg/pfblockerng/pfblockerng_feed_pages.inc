@@ -1123,7 +1123,7 @@ function pfb_own_list_add(string $gtype, string $use, string $option, string $li
 	return $made['name'];
 }
 
-/** @return array<int, string> the DNSBL groups that Baseline uses, by their place: those that are on and not for policies only */
+/** @return array<int, string> the DNSBL groups that Baseline uses, by their place: those that are on and that it does not leave out */
 function pfb_whitelist_groups(): array {
 	$groups = array_filter(pfb_shared_feeds_stored('feeds/dnsbl', 1), static fn(mixed $g): bool => is_array($g) && ($g['action'] ?? '') === 'unbound');
 	return array_diff(array_map(static fn(array $g): string => $g['aliasname'] ?? '', $groups), array_column(pfb_core_policy_clients_settings()['policyOnlyGroups'], 'group'));

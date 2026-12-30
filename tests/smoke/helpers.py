@@ -1306,9 +1306,18 @@ def replace_groups_php(groups: dict[str, str]) -> str:
 _FEEDS_OF = {"dnsbl": CFG_DNSBL_FEEDS, "v4": CFG_IP_V4_FEEDS, "v6": CFG_IP_V6_FEEDS}
 
 
+def baseline_without_group_php(group: str) -> str:
+    """PHP that clears the enabled DNSBL group ``group`` in Baseline as its page does. Refusals go to ``$no``."""
+    return (
+        "$used = pfb_policy_baseline_groups(pfb_core_policy_clients_settings())['used'];\n"
+        "$no = array_merge($no, pfb_policy_baseline_save(['dnsblGroups' => "
+        f"array_values(array_diff($used, [{_php_str(group)}]))]));"
+    )
+
+
 def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
-    """PHP that adds the DNSBL group ``name``, the only one for Group Policies only, with a Custom Source of domains per
-    item of ``sources``.
+    """PHP that adds the DNSBL group ``name``, which Baseline does not use, with a Custom Source of domains per item of
+    ``sources``.
 
     An item is the action (``Deny`` or ``Permit``) and the lines. The snippet has loaded pfblockerng.inc as the page's
     administrator, and collects refusals in ``$no``.
@@ -1324,7 +1333,7 @@ def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
         f"config_set_path({feeds_path}, [...config_get_path({feeds_path}, []), {', '.join(feeds)}]);\n"
         f"config_set_path({groups_path}, [...config_get_path({groups_path}, []), "
         f"{_php_kv_array(group)} + ['item' => [{', '.join(items)}]]]);\n"
-        f"$no = array_merge($no, pfb_policy_only_groups_save(['policyOnlyGroups' => [{_php_str(name)}]]));\n"
+        f"{baseline_without_group_php(name)}\n"
     )
 
 

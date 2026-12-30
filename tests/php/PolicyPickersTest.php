@@ -60,6 +60,14 @@ final class PolicyPickersTest extends TestCase
 		$this->assertPicker('dnsblGroups[]', $stored, $html);
 	}
 
+	/** A stored group that is gone stays selected, and is not taken for one that is off. */
+	public function testAGroupPolicySaysWhichOfItsGroupsAreGoneOrOff(): void
+	{
+		$html = $this->policy(['dnsblGroups' => self::rows('group', ['Gone', 'Off'])], ['Off' => FALSE]);
+		$this->assertStringContainsString('Gone (does not exist)', $html);
+		$this->assertStringContainsString('Off (disabled)', $html);
+	}
+
 	/** A browser posts the last selected option of this picker, so a second one would move the policy to another Schedule. */
 	#[DataProvider('choices')]
 	public function testAGroupPolicySelectsItsScheduleAlone(array $stored): void
@@ -69,12 +77,24 @@ final class PolicyPickersTest extends TestCase
 	}
 
 	#[DataProvider('choices')]
-	public function testBaselineSelectsTheGroupsForPoliciesOnlyAlone(array $stored): void
+	public function testBaselineSelectsTheGroupsItDoesNotLeaveOutAlone(array $stored): void
 	{
-		$html = $this->html($this->helpers() . pfb_test_page_region(self::POLICIES, "\$selected = \$picked('policyOnlyGroups'", '$section = new Form_Section(')
-			. pfb_test_page_statement(self::POLICIES, '/\$section->addInput\([^;]*?\'policyOnlyGroups\'/'),
-			['posted' => NULL, 'clients' => ['policyOnlyGroups' => self::rows('group', $stored)], 'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
-		$this->assertPicker('policyOnlyGroups[]', $stored, $html);
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', array_map(static fn(string $n): array => ['aliasname' => $n, 'action' => 'unbound'], self::NAMES));
+		$html = $this->html($this->helpers() . pfb_test_page_region(self::POLICIES, "\$selected = \$posted !== NULL", '$section = new Form_Section(')
+			. pfb_test_page_statement(self::POLICIES, '/\$section->addInput\(pfb_name_select\(\'dnsblGroups\', PFB_POLICY_LABELS/'),
+			['posted' => NULL, 'baseline' => pfb_policy_baseline_groups(['policyOnlyGroups' => self::rows('group', $stored)]), 'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
+		$this->assertPicker('dnsblGroups[]', array_values(array_diff(self::NAMES, $stored)), $html);
+	}
+
+	/** Issue #6300: Baseline can leave out a group before it is enabled, so its picker has those that are off too and says so. */
+	public function testBaselineOffersTheDisabledGroups(): void
+	{
+		config_set_path('installedpackages/pfblockernggroupsdnsbl/config', [['aliasname' => 'bob', 'action' => 'unbound'], ['aliasname' => 'Later', 'action' => 'Disabled'], ['aliasname' => 'Off', 'action' => 'Disabled']]);
+		$html = $this->html($this->helpers() . pfb_test_page_region(self::POLICIES, "\$selected = \$posted !== NULL", '$section = new Form_Section(')
+			. pfb_test_page_statement(self::POLICIES, '/\$section->addInput\(pfb_name_select\(\'dnsblGroups\', PFB_POLICY_LABELS/'),
+			['posted' => NULL, 'baseline' => pfb_policy_baseline_groups(['policyOnlyGroups' => self::rows('group', ['Later'])]), 'dnsbl_groups' => pfb_policy_dnsbl_groups()]);
+		$this->assertPicker('dnsblGroups[]', ['bob', 'Off'], $html, ['bob', 'Later', 'Off']);
+		$this->assertStringContainsString('Later (disabled)', $html);
 	}
 
 	/** @return list<array<string, string>> */
@@ -89,7 +109,7 @@ final class PolicyPickersTest extends TestCase
 	}
 
 	/** The pickers of the page for the stored policy $entry. */
-	private function policy(array $entry): string
+	private function policy(array $entry, array $groups = []): string
 	{
 		return $this->html($this->helpers()
 			. pfb_test_page_region(self::POLICIES, '$stored = $entry ??', '$on = static fn(')
@@ -97,22 +117,23 @@ final class PolicyPickersTest extends TestCase
 			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('userGroups'", "\$section->addInput(\$check('bypassAll'")
 			. pfb_test_page_region(self::POLICIES, "\$selected = \$picked('dnsblGroups'", '$form->add($section);'),
 			['posted' => NULL, 'entry' => $entry, 'features' => [], 'group_names' => array_combine(self::NAMES, self::NAMES),
-				'dnsbl_groups' => array_fill_keys(self::NAMES, TRUE)]);
+				'dnsbl_groups' => $groups ?: array_fill_keys(self::NAMES, TRUE)]);
 	}
 
 	/** What the page's own code $code adds to its form, as HTML. */
 	private function html(string $code, array $vars): string
 	{
 		$section = new class {
-			public string $html = '';
+			/** @var list<Form_Input> */
+			public array $inputs = [];
 			public function addInput(Form_Input $input): Form_Input
 			{
-				$this->html .= $input;
+				$this->inputs[] = $input;
 				return $input;
 			}
 		};
 		pfb_test_page_eval($code, $vars + ['section' => $section]);
-		return $section->html;
+		return implode(array_map(static fn(Form_Input $i): string => "{$i}{$i->help}", $section->inputs));
 	}
 
 	/** The picker $name of $html offers every name as it is, and selects $want alone. */

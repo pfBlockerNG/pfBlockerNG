@@ -364,7 +364,7 @@ def _store_policy_of_group(vm: SmokeVM, group: str) -> None:
         # As the page's administrator: PfbConfig::write() refuses a caller without a web session
         "if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }\n"
         "$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '192.0.2.0/24']);\n"
-        f"$no = array_merge($no, pfb_policy_only_groups_save(['policyOnlyGroups' => ['{group}']]));\n"
+        f"{h.baseline_without_group_php(group)}\n"
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
         f"    'logging' => 'disabled_log', 'dnsblGroups' => ['{group}']]\n"

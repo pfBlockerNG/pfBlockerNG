@@ -53,4 +53,22 @@ final class GroupsListNameFieldsTest extends TestCase
 		$this->assertSame('aliasname-4', $fields->item(0)->getAttribute('name'), 'it is named for the row index the selects are named for');
 		$this->assertSame($name, $fields->item(0)->getAttribute('value'), 'it holds the stored name, whole and as it is');
 	}
+
+	/** Issue #6300: an enabled group that neither Baseline nor an enabled Group Policy uses blocks nothing, and its row says so. */
+	public function testARowSaysThatNothingUsesItsGroup(): void
+	{
+		$region = pfb_test_page_region(self::PAGE, 'if (in_array($aliasname_raw, $unused_groups, TRUE)) {', '?>');
+		$said = static function (string $name) use ($region): string {
+			ob_start();
+			try {
+				pfb_test_page_eval($region, ['aliasname_raw' => $name, 'unused_groups' => ['01']]);
+			} finally {
+				$html = (string) ob_get_clean();
+			}
+			return $html;
+		};
+		$this->assertStringContainsString('Not in use', $said('01'));
+		$this->assertStringContainsString('?act=baseline"', $said('01'));
+		$this->assertSame('', $said('1'));
+	}
 }

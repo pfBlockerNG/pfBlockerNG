@@ -440,7 +440,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	public function testProtectedInterfacesTheModeNeedsOrThePageDoesNotOfferAreRefused(): void
 	{
 		foreach ([
-			'none with a Mode'              => ['monitor', NULL, 'select at least one protected interface'],
+			'none with a Mode'              => ['monitor', NULL, 'select at least one protected interface, or set the Mode to Disabled in DNS > DNSBL first'],
 			'an unknown interface'          => ['off', ['lan', 'opt9'], 'select interfaces from the list'],
 			'an interface that is no text'  => ['off', [['lan']], 'select interfaces from the list'],
 			'interfaces that are no list'   => ['off', 'lan', 'select interfaces from the list'],

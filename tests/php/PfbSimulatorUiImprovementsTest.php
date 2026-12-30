@@ -24,6 +24,9 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 	{
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$GLOBALS['config'] = [];
+		// Baseline leaves a group out, so there are layers (pfb_policy_layers()) and the texts name Baseline
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies',
+			base64_encode('{"users":[],"userGroups":[],"policies":[],"policyOnlyGroups":[{"group":"Ads"}]}'));
 	}
 
 	protected function tearDown(): void

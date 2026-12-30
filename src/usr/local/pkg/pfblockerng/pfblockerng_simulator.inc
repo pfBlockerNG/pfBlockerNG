@@ -324,9 +324,12 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	];
 }
 
-/** What a policy is called: its name, Baseline, or its ID when it is gone. */
+/** What a policy is called: its name, Baseline (DNSBL while there are no layers), or its ID when it is gone. */
 function pfb_simulator_policy(string $id): string {
-	return in_array($id, ['', 'group-policy.dnsbl.baseline'], TRUE) ? pfb_text('diagnostics.simulator.policy.baseline') : pfb_policy_names()[$id] ?? $id;
+	if (!in_array($id, ['', 'group-policy.dnsbl.baseline'], TRUE)) {
+		return pfb_policy_names()[$id] ?? $id;
+	}
+	return pfb_policy_layers() ? pfb_text('policy.baseline.name') : pfb_text('diagnostics.simulator.policy.no_layers');
 }
 
 /** What the page calls a step. */
@@ -972,8 +975,11 @@ function pfb_simulator_solution(array $solution): array {
 	$code = (string) ($solution['code'] ?? '');
 
 	$text = match ($code) {
-		'allow_domain'          => $policy === '' ? pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain])
-			: pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
+		'allow_domain'          => match (TRUE) {
+			!pfb_policy_layers() => pfb_text('diagnostics.simulator.solution.allow_domain.no_layers', ['domain' => $domain]),	// also for a policy that is deleted: the Update that applies this ends it
+			$policy === ''       => pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain]),
+			default              => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
+		},
 		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
 		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
 		'allow_client'          => pfb_text('diagnostics.simulator.solution.allow_client', ['client' => $client]),

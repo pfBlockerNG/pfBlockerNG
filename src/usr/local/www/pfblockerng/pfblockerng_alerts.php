@@ -1025,7 +1025,7 @@ if (isset($_POST) && !empty($_POST)) {
 			// user's "stop blocking this" intent, so also strip it (its www. and, when
 			// wildcarded, the entries with all subdomains) from every Custom Source that Baseline
 			// blocks with -- the stores then agree at rest, not merely via query-time band
-			// precedence (what the user allows outranks a block). A group for policies only keeps its own.
+			// precedence (what the user allows outranks a block). A group that Baseline leaves out keeps its own.
 			$variants = $wildcard ? array($domain, "www.{$domain}", ".{$domain}", '.' . strtolower($posted_domain)) : array($domain, "www.{$domain}");
 			$cl_changed = array();
 			foreach (array_keys(pfb_whitelist_groups()) as $row) {

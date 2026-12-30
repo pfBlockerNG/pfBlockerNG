@@ -34,12 +34,16 @@ $act = in_array($_REQUEST['act'] ?? '', array('policy', 'baseline'), TRUE) ? $_R
 $loaded = is_string($_REQUEST['id'] ?? NULL) ? $_REQUEST['id'] : '';
 $posted = NULL;
 $done = NULL;
+if ($act === 'baseline' && !pfb_policy_layers()) {
+	$input_errors[] = pfb_policy_clients_fault() ?? pfb_text('policy.baseline.error.no_policy');
+	$act = '';
+}
 
 if ($_POST && isset($_POST['save']) && $act !== '') {
 	$posted = array_diff_key($_POST, array('__csrf_magic' => '', 'save' => '', 'act' => ''));
-	$input_errors = $act === 'policy' ? pfb_policy_save($posted) : pfb_policy_only_groups_save($posted);
+	$input_errors = $act === 'policy' ? pfb_policy_save($posted) : pfb_policy_baseline_save($posted);
 	if (!$input_errors) {
-		$done = $act === 'policy' ? sprintf(gettext('The Group Policy "%s" was saved.'), pfb_sanitize_text($posted['name'])) : gettext('Baseline was saved.');
+		$done = $act === 'policy' ? sprintf(gettext('The Group Policy "%s" was saved.'), pfb_sanitize_text($posted['name'])) : pfb_text('policy.baseline.saved');
 	}
 	$loaded = pfb_policy_form_loaded('policies', $posted, $input_errors);
 } elseif ($_POST && (isset($_POST['delete']) || isset($_POST['move']))) {
@@ -85,10 +89,12 @@ if (is_string($_GET['savemsg'] ?? NULL) && !$input_errors) {
 
 $group_names = array_column($clients['userGroups'], 'name', 'id');
 $dnsbl_groups = pfb_policy_dnsbl_groups();
+$baseline = pfb_policy_baseline_groups($clients);
 
 if ($act === '') {
 	$alias_names = pfb_policy_alias_names();
 	$last = count($clients['policies']) - 1;
+	$layers = pfb_policy_layers();
 ?>
 <div class="panel panel-default">
 	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Group Policies')?></h2></div>
@@ -124,6 +130,7 @@ if ($act === '') {
 				</tr>
 <?php
 	}
+	if ($layers) {
 ?>
 				<tr id="baseline">
 					<td><?=gettext('Last')?></td>
@@ -131,9 +138,16 @@ if ($act === '') {
 					<td><strong><?=gettext('Baseline')?></strong></td>
 					<td><?=gettext('All clients')?></td>
 					<td><?=gettext('Always')?></td>
-					<td><?=gettext('The DNSBL settings')?></td>
+					<td><?=htmlspecialchars(PFB_POLICY_LABELS['dnsblGroups'] . ': ' . (($used = array_filter($baseline['used'], static fn(string $g): bool => $dnsbl_groups[$g])) === array() ? gettext('None') : implode(', ', $used)))?><br /><?=gettext('The DNSBL settings')?></td>
 					<td><a class="btn btn-xs btn-info" href="<?=PFB_GROUP_POLICIES_PAGE?>?act=baseline" aria-label="<?=gettext('Edit Baseline')?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=gettext('Edit')?></a></td>
 				</tr>
+<?php
+	} elseif (pfb_policy_clients_fault() === NULL) {
+?>
+				<tr><td colspan="7"><?=pfb_text_html('policy.list.empty')?></td></tr>
+<?php
+	}
+?>
 			</tbody>
 		</table>
 	</div>
@@ -163,8 +177,8 @@ if ($act === '') {
 		. '<li>Between rules of the same strength, the first policy of the client decides.</li>'
 		. '<li><strong>SafeSearch</strong> and <strong>No AAAA</strong> apply unless an earlier policy blocks the domain and no other rule lifts that block, or you permit the domain in an earlier policy. Your own blocks win over <strong>SafeSearch</strong> in any policy.</li>'
 		. '<li>Within one policy, a block wins over SafeSearch, and SafeSearch wins over a permit.</li>'
-		. '<li><strong>Baseline</strong> is always last and applies to every client. It is what the <strong>DNSBL</strong>, <strong>DNSBL Groups</strong>, <strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong> pages say.</li>'
-		. '<li>The first policy of a client that sets a <strong>Zero Trust Mode</strong> decides it. <strong>Bypass all</strong> counts as <strong>Off</strong>. Without one, that of <strong>Baseline</strong> applies, on the <strong>DNSBL</strong> page.</li>'
+		. ($layers ? '<li>' . pfb_text_html('policy.order.baseline') . '</li>' : '')
+		. '<li>' . pfb_text_html('policy.order.zero_trust') . '</li>'
 		. '<li><strong>DNSBLIP</strong> and the other firewall rules of pfBlockerNG apply to the whole firewall, whatever a policy says.</li>'
 		. '</ul>', 'info', FALSE);
 ?>
@@ -182,22 +196,24 @@ $group_options = static function (array $selected, bool $all = FALSE) use ($dnsb
 	$options = array();
 	foreach ($dnsbl_groups + array_fill_keys($selected, FALSE) as $name => $on) {
 		if ($on || $all || in_array((string) $name, $selected, TRUE)) {
-			$options[$name] = $on ? (string) $name : sprintf(gettext('%s (does not exist or is disabled)'), $name);
+			$options[$name] = $on ? (string) $name : (isset($dnsbl_groups[$name]) ? pfb_text('policy.groups.option.disabled', array('group' => (string) $name)) : sprintf(gettext('%s (does not exist)'), $name));
 		}
 	}
 	return $options;
 };
 
 // which version of the stored settings this form was opened on
-$form->addGlobal(new Form_Input('seen', 'seen', 'hidden', $posted !== NULL ? (is_string($posted['seen'] ?? NULL) ? $posted['seen'] : '') : pfb_policy_seen($act === 'baseline' ? $clients['policyOnlyGroups'] : $entry ?? array())));
+$form->addGlobal(new Form_Input('seen', 'seen', 'hidden', $posted !== NULL ? (is_string($posted['seen'] ?? NULL) ? $posted['seen'] : '') : pfb_policy_seen($act === 'baseline' ? $baseline : $entry ?? array())));
 if ($act === 'baseline') {
-	$selected = $picked('policyOnlyGroups', $clients['policyOnlyGroups']);
+	$selected = $posted !== NULL ? $picked('dnsblGroups', array()) : $baseline['used'];
 	$section = new Form_Section('Baseline');
-	$section->addInput(new Form_StaticText(gettext('Settings'), 'Baseline blocks by every enabled DNSBL group and by the settings of these pages:'
-		. '<ul><li><a href="/pfblockerng/pfblockerng_dnsbl.php">DNSBL</a></li><li><a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL Groups</a></li>'
+	$section->addInput(new Form_StaticText(gettext('Settings'), pfb_text_html('policy.baseline.settings')
+		. '<ul><li><a href="/pfblockerng/pfblockerng_dnsbl.php">DNSBL</a></li>'
 		. '<li><a href="/pfblockerng/pfblockerng_blacklist.php">DNSBL Category</a></li><li><a href="/pfblockerng/pfblockerng_safesearch.php">DNSBL SafeSearch</a></li></ul>'));
-	$section->addInput(pfb_name_select('policyOnlyGroups', gettext('DNSBL Groups for Policies Only'), $selected, $group_options($selected, TRUE)))
-		->setHelp('Baseline does not block by the selected groups: only the Group Policies that name them do. Use CTRL-click or COMMAND-click to select or clear several.');
+	$section->addInput(pfb_name_select('dnsblGroups', PFB_POLICY_LABELS['dnsblGroups'], $selected, $group_options($selected, TRUE)))
+		->setHelp(pfb_text_html('policy.baseline.groups.help', array(), array(
+			'groups' => '<a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">' . pfb_text_html('tab.dnsbl_groups') . '</a>'
+		)) . '<div class="infoblock">' . pfb_text_html('policy.baseline.groups.help.select') . '</div>');
 	$form->add($section);
 	print($form);
 	include('foot.inc');
@@ -219,7 +235,8 @@ $lines = static function (string $field) use ($posted, $stored, $value, $label):
 $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
 
 $section = new Form_Section('Group Policy');
-$section->addInput($check('enabled', gettext('Enable this Group Policy')));
+$section->addInput($check('enabled', gettext('Enable this Group Policy')))
+	->setHelp(pfb_text_html('policy.enabled.help'));
 $section->addInput(new Form_Input('name', '*' . $label('name'), 'text', $value('name'), array('maxlength' => '128')));
 $section->addInput(new Form_Input('description', gettext('Description'), 'text', $value('description')));
 $selected = $picked('userGroups', $stored['userGroups'] ?? array());
@@ -245,9 +262,9 @@ $section = new Form_Section('DNSBL Groups');
 $section->addClass('decides');
 $selected = $picked('dnsblGroups', $stored['dnsblGroups'] ?? array());
 $section->addInput(pfb_name_select('dnsblGroups', $label('dnsblGroups'), $selected, $group_options($selected)))
-	->setHelp('The policy decides by these groups. A group must be enabled to be added.'
-		. '<div class="infoblock">To permit or block names of your own, add them to a <strong>Custom Source</strong> in a <a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">DNSBL group</a>, and select that group here.'
-		. ' Baseline uses every enabled group too, so what a group blocks or permits applies to other clients too. If it is meant for policies alone, select it under <strong>' . PFB_POLICY_LABELS['policyOnlyGroups'] . '</strong> in <a href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline">Baseline</a> before you enable it.</div>');
+	->setHelp(pfb_text_html('policy.groups.help') . '<div class="infoblock">' . pfb_text_html('policy.groups.help.own', array(), array(
+		'groups' => '<a href="/pfblockerng/pfblockerng_category.php?type=dnsbl">' . pfb_text_html('tab.dnsbl_groups') . '</a>'
+	)) . '<br />' . pfb_text_html('policy.groups.help.policies_alone') . '</div>');
 $form->add($section);
 
 $section = new Form_Section('Features');
@@ -279,7 +296,7 @@ $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohLis
 	->setAttribute('size', '20')
 	->setHelp('A server also covers the servers whose names end in its name. Use CTRL-click or COMMAND-click to select several.');
 $section->addInput(new Form_Select('logging', $label('logging'), $value('logging'), pfb_dnsbl_mechanism_labels()))
-	->setHelp('How a block by a feature of this policy is answered, and whether it is logged. A DNSBL group keeps its own setting.');
+	->setHelp(pfb_text_html('policy.logging.help') . '<div class="infoblock">' . pfb_text_html('policy.logging.help.exceptions') . '</div>');
 $form->add($section);
 
 // issue #5744

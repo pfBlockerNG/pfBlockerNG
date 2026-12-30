@@ -3017,14 +3017,14 @@ $section->addInput(new Form_Select(
 
 $form->add($section);
 
-$section = new Form_Section('Baseline Zero Trust (pfB-ZTA)', 'dnsbl_zta', COLLAPSIBLE | ($pfb_zta_stored_mode === 'off' ? SEC_CLOSED : SEC_OPEN));	// open shows its Status
+$section = new Form_Section('Zero Trust (pfB-ZTA)', 'dnsbl_zta', COLLAPSIBLE | ($pfb_zta_stored_mode === 'off' ? SEC_CLOSED : SEC_OPEN));	// open shows its Status
 $section->addInput(new Form_Select(
 	'pfb_zta_mode',
 	gettext('Mode'),
 	$pconfig['pfb_zta_mode'],
 	pfb_zta_modes()
 ))->setAttribute('aria-label', gettext('pfB-ZTA Mode'))
-  ->setHelp(gettext('Baseline\'s mode, for every client without a <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policy</a> that sets one. Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Works while <strong>DNSBL</strong> is off too, on the <strong>Protected interfaces</strong> of <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>. Default: <strong>Disabled</strong>.')
+  ->setHelp(gettext('The mode for every client without a <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policy</a> that sets one. Finds new connections to addresses that <strong>pfB-DNS</strong> did not give the device. <strong>Enforce</strong> blocks them, so use <strong>Monitor</strong> first. Works while <strong>DNSBL</strong> is off too, on the <strong>Protected interfaces</strong> of <a href="/pfblockerng/pfblockerng_dns_general.php">DNS General</a>. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('<strong>Tag only</strong>: tags every new connection.') . '</li>'
 		. '<li>' . gettext('<strong>Monitor</strong>: also logs those to other addresses, as <strong>Match</strong> entries of the feed <code>pfB-ZTA</code> under <strong>Reports</strong>. Blocks nothing.') . '</li>'
@@ -3106,7 +3106,7 @@ $top1m_text = '<p><span class="text-danger"><strong>Warning:</strong></span> Pop
 		. '</ul>'
 		. '<div class="infoblock">'
 		. '<p><strong>Group scope:</strong> TOP1M is checked only for groups with <strong>TOP1M Whitelist</strong> ticked. Clear the box on groups that carry advertising feeds, such as yoyo or Adaway. Other groups and Category feeds still block TOP1M domains.</p>'
-		. '<p>To block a TOP1M domain, add it to a <strong>Custom Source</strong> of a group and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. A <strong>Custom Source</strong> set to <strong>Permit</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, a <strong>Permit</strong> of Baseline does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group that the policy uses.</p>'
+		. '<p>To block a TOP1M domain, add it to a <strong>Custom Source</strong> of a group and clear that group\'s <strong>TOP1M Whitelist</strong> box. Group order does not matter. A <strong>Custom Source</strong> set to <strong>Permit</strong> overrides every block on this page and in the groups. For the clients of a Group Policy, it does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group of an earlier policy. It does not count for a client if its group applies neither to every client nor by one of the client\'s policies.</p>'
 		. '<p>For a name in the TOP1M list, a ticked group no longer blocks the name or its <code>www.</code> form as a domain entry; deeper subdomains stay blocked. Regex rules are not filtered, so a regex from a ticked group can still block a listed name.</p>'
 		. '<p>When enabled, the list is checked for updates daily at the <strong>Default Schedule</strong> time. After an upgrade, run a DNSBL update to apply saved group settings.</p>'
 		. '</div>';

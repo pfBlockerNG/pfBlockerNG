@@ -11,7 +11,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * The values of an entry that another save removed are stored as a new one by the next save.
 * A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
-* Baseline stores the DNSBL groups that only Group Policies use.
+* Baseline selects DNSBL groups as a policy does, and exists only with Group Policies.
 * A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > DNSBL names its mode.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
@@ -343,23 +343,48 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
             helpers.config_restore_state(vm, path, state)
 
 
-def test_baseline_leaves_a_dnsbl_group_to_the_policies(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
-    vm = policies_vm
-    edit = f"{POLICIES}?act=baseline"
-    _post(webui, edit, {"policyOnlyGroups[]": ["Smoke1621"]})
-    assert stored(vm)["policyOnlyGroups"] == [{"group": "Smoke1621"}]
-    assert selected_options(webui.get(edit).text, "policyOnlyGroups[]") == ["Smoke1621"]
-    _post(webui, edit, {"policyOnlyGroups[]": []})
-    assert stored(vm)["policyOnlyGroups"] == []
+def test_baseline_chooses_its_dnsbl_groups_and_exists_only_with_policies(
+    webui: WebUI, policies_vm: helpers.SmokeVM
+) -> None:
+    """Issue #6300: Baseline selects DNSBL groups as a policy does, and a user without Group Policies does not see it.
 
-    _php(vm, f"config_set_path('{DNSBL_GROUPS}/0/action', 'Disabled');")
-    _post(webui, edit, {"policyOnlyGroups[]": ["Smoke1621"]})
-    assert stored(vm)["policyOnlyGroups"] == [{"group": "Smoke1621"}], "a group can be left out before it is enabled"
+    Given no policy, Then no page names Baseline. Given one, When its group is cleared in Baseline, Then the group is
+    left to the policy, also after the policy is deleted: the group's row then says that nothing uses it. When it is
+    selected again, Then Baseline is gone.
+    """
+    vm = policies_vm
+    edit, groups = f"{POLICIES}?act=baseline", "/pfblockerng/pfblockerng_category.php?type=dnsbl"
+    others = ("dnsbl", "dns_general", "diagnostics")
+    pages = [POLICIES, groups, *(f"/pfblockerng/pfblockerng_{name}.php" for name in others)]
+    naming = [path for path in pages if "Baseline" in webui.get(path).text]
+    assert naming == [], f"Baseline is named without a Group Policy: {naming}"
+    refused = webui.get(edit).text
+    assert "There is no Group Policy" in (input_errors_block(refused) or "") and "dnsblGroups[]" not in refused
+
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    group = stored(vm)["userGroups"][0]["id"]
+    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "dnsblGroups[]": ["Smoke1621"]})
+    assert selected_options(webui.get(edit).text, "dnsblGroups[]") == ["Smoke1621"], "a group is selected by itself"
+    assert "DNSBL Groups: Smoke1621" in row_containing(webui.get(POLICIES).text, "<strong>Baseline</strong>")
+
+    _post(webui, edit, {"dnsblGroups[]": []})
+    assert stored(vm)["policyOnlyGroups"] == [{"group": "Smoke1621"}]
+    assert selected_options(webui.get(edit).text, "dnsblGroups[]") == []
+    assert "Not in use" not in webui.get(groups).text, "the policy uses the group"
+
+    page = _post(webui, POLICIES, {"id": stored(vm)["policies"][0]["id"]}, submit=("delete", "policies"))
+    assert '<tr id="baseline">' in page, "Baseline stays while it leaves a group out"
+    assert stored(vm)["policyOnlyGroups"] == [{"group": "Smoke1621"}], "deleting a policy changes no selection"
+    assert "Not in use" in row_containing(webui.get(groups).text, 'value="Smoke1621"')
+
+    page = _post(webui, edit, {"dnsblGroups[]": ["Smoke1621"]})
+    assert stored(vm)["policyOnlyGroups"] == [] and "Baseline" not in page
+    assert "Not in use" not in webui.get(groups).text
 
 
 def test_the_pages_say_that_the_stored_policies_cannot_be_read(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     _php(policies_vm, f"config_set_path('{KEY}', 'bm90IGpzb24=');")
-    for page in (GROUPS, POLICIES):
+    for page in (GROUPS, POLICIES, f"{POLICIES}?act=baseline"):
         assert "cannot be read" in (input_errors_block(webui.get(page).text) or ""), page
 
 
@@ -388,5 +413,5 @@ def test_the_pickers_select_the_stored_names_alone_when_two_names_are_equal_numb
     policy = webui.get(f"{POLICY}&id={policy_id}").text
     for field, names in chosen.items():
         assert selected_options(policy, field) == names, field
-    _post(webui, f"{POLICIES}?act=baseline", {"policyOnlyGroups[]": ["01"]})
-    assert selected_options(webui.get(f"{POLICIES}?act=baseline").text, "policyOnlyGroups[]") == ["01"]
+    _post(webui, f"{POLICIES}?act=baseline", {"dnsblGroups[]": ["01"]})
+    assert selected_options(webui.get(f"{POLICIES}?act=baseline").text, "dnsblGroups[]") == ["01"]
