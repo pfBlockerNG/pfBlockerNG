@@ -10,7 +10,7 @@ asserts, per type:
   anchors, pointing at ``pfblockerng_feeds.php?type=...``), and
 * the requested type's sub-tab is the ACTIVE one (its ``<li>`` carries pfSense's
   ``active`` class — emitted by ``display_top_tabs`` for the highlighted tab), and
-* the page lists ONLY that type's catalog: a name field for each of its groups, and
+* the page lists ONLY that type's catalog, and
 
 a per-tab full-page screenshot is written to the ``screenshot_dir`` artifact tree
 (the visual record for review — an artifact, not an asserted baseline).
@@ -130,7 +130,7 @@ def test_feeds_subtab_row_active_and_type_scoped(
       ``active`` class ``display_top_tabs`` puts on the highlighted tab) while the
       other two are NOT active -- so the highlight tracks ``?type`` (a real branch,
       not an always-active tab),
-    And the names of predefined groups on the page are those of ``<gtype>`` alone.
+    And the predefined feeds on the page are those of ``<gtype>`` alone.
     A per-tab screenshot is written for the visual record (the manual-smoke replacement).
     """
     page = browser_page
@@ -155,9 +155,16 @@ def test_feeds_subtab_row_active_and_type_scoped(
         other_li = _subtab_anchor(nav, other).locator("xpath=ancestor::li[1]")
         expect(other_li).not_to_have_class(re.compile(r"\bactive\b"), timeout=JS_TIMEOUT_MS)
 
-    # The body lists ONLY this type's catalog: a name field for each of its groups, and for no group of another type.
-    fields = page.locator("input[name^='feed_']").evaluate_all("inputs => inputs.map(i => i.name)")
-    assert sorted(fields) == sorted(f"feed_{name.lower()}" for name in BUNDLE["catalog"][gtype])
+    # The body lists ONLY this type's catalog: each feed on offer, and none of another type.
+    shown = page.locator("#pfb_catalog tbody tr").evaluate_all("rows => rows.map(r => r.dataset.id)")
+    assert set(shown) == {
+        offer["id"]
+        for group in BUNDLE["catalog"][gtype].values()
+        for feed in group["feeds"]
+        if feed.get("status") != "discontinued"
+        for offer in (feed, *feed.get("alternate", ()))
+        if offer.get("status") != "discontinued"
+    }
 
     _shot(page, screenshot_dir, f"feeds_subtab_{gtype}")
 
@@ -238,3 +245,26 @@ def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, 
     with pytest.raises(sync_api.Error, match="jQuery is not defined"):
         _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
     assert blocked, "no jQuery script request was blocked, so the page never lost jQuery"
+
+
+def test_a_feed_is_added_to_the_group_that_the_user_chooses(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """Issue #6106: a feed's + opens the group editor with it, where the user chooses the group. Nothing is saved."""
+    page = browser_page
+    _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+    attackers = page.locator("#pfb_catalog details").filter(has=page.locator("a[href*='category=cat.ip.attackers']"))
+    attackers.locator("summary").click()
+    row = attackers.locator("tbody tr").first
+    feed = row.get_attribute("data-id")
+    row.locator("a.btn-success").click()
+
+    into = page.locator("#pfb_add_to select")
+    expect(into).to_be_visible(timeout=JS_TIMEOUT_MS * 3)
+    into.select_option("")
+    page.locator("#pfb_add_to button").click()
+    expect(page.locator("[name=aliasname]")).to_have_value(re.compile("^Attackers"), timeout=JS_TIMEOUT_MS * 3)
+    expect(page.locator("[name=aliasname_loaded]")).to_have_value("")
+    expect(page.locator("[name=action]")).to_have_value("Deny_Inbound")
+    expect(page.locator("[name=entry-0]")).to_have_value(f"feed|{feed}")
+    _shot(page, screenshot_dir, "feed_added_to_new_group")
