@@ -351,16 +351,44 @@ class LogWindow:
         self.vm = vm
         self.token = secrets.token_hex(4)
         self.text = ""
+        self.last_read = "none"
 
     def _log(self) -> str:
-        return self.vm.ssh(f"cat {SYSLOG}.0 {SYSLOG} 2>/dev/null").stdout
+        read = self.vm.ssh(f"cat {SYSLOG}.0 {SYSLOG} 2>/dev/null")
+        # 255: SSH itself failed; 1 is also normal, without a rotated log.
+        self.last_read = f"rc={read.returncode} {read.stderr!r}"
+        return read.stdout
 
     def _mark(self, edge: str) -> str:
         tag = f"PFBHAVERSIONS-{edge}-{self.token}"
         result = self.vm.ssh("/usr/bin/logger", tag)
         assert result.returncode == 0, f"logger failed: rc={result.returncode} {result.stderr!r}"
-        h.wait_until(lambda: tag in self._log(), timeout=60.0, interval=0.5)
+        try:
+            h.wait_until(lambda: tag in self._log(), timeout=60.0, interval=0.5)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"{exc}: {tag} was not seen in the log of the node at SSH port {self.vm.ssh_port}, "
+                f"last read: {self.last_read}\n{self._evidence(tag)}"
+            ) from exc
         return tag
+
+    def _evidence(self, tag: str) -> str:
+        """What tells apart a syslogd that stopped, one that read its configuration again and a log that cannot be read
+        (issue #6399)."""
+        try:
+            ran = self.vm.ssh(
+                # The headers do not name the daemon: ps lists the shell that runs this, with its arguments.
+                "date; echo '--- the daemon:'; ps -axwwo pid,ppid,lstart,command | grep '[s]yslogd'; "
+                "ls -lT /var/run/syslog.pid; ls -lT /etc/syslog.conf /var/etc/syslog.d; "
+                f"echo '--- the logs:'; ls -lT {SYSLOG}*; "
+                f"echo '--- lines with the marker now:'; grep -ac {tag} {SYSLOG}.0 {SYSLOG}; "
+                f"echo '--- the end of the log:'; grep -av sshd {SYSLOG} | tail -n 60"
+            )
+            return f"{ran.stdout}\n{ran.stderr}"
+        except subprocess.TimeoutExpired as exc:
+            return f"no evidence: {exc}, after {exc.stdout!r}"
+        except UnicodeDecodeError as exc:
+            return f"no evidence: {exc}"
 
     def __enter__(self) -> Self:
         self._mark("BEGIN")

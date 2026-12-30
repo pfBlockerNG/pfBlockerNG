@@ -4,13 +4,15 @@ The live proof is ``tests/smoke/test_ha_policy_versions.py`` (two real guests, o
 assertions lean on are pure and run here: which build a marker count means, how the previous build's Sync page stores
 the legacy checkbox, what the upgrade may move, how the XMLRPC client's and the receiver's syslog lines are read, and
 what the previous receive hook merges. A live assertion built on a wrong rule would pass vacuously, so each rule is
-pinned with a case that fails when it is dropped.
+pinned with a case that fails when it is dropped. What a log window reports when its marker is lost is pinned here too.
 """
 
 from __future__ import annotations
 
 import importlib
-from types import ModuleType
+import subprocess
+from collections.abc import Callable
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -238,3 +240,65 @@ def test_group_names_reads_either_form(hv: ModuleType) -> None:
         hv.group_names({"pfblockernglistsv4": groups}) == hv.group_names({"pfblockernggroupsv4": groups}) == ["a", "b"]
     )
     assert hv.group_names({"pfblockernggroupsv4": ""}) == []
+
+
+# --------------------------------------------------------------------------- #
+# LogWindow: a marker that never comes fails with what the node holds (issue #6399)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_log_window_whose_marker_never_comes_shows_the_node_s_syslogd_and_log(
+    hv: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given a node whose log never holds the marker that ``logger`` wrote When the window opens Then it fails with the
+    node's answer about its ``syslogd`` and its log, for that marker, and keeps the reason."""
+    asked: list[str] = []
+
+    def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
+        if command == "/usr/bin/logger":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if command.startswith("cat"):
+            return SimpleNamespace(returncode=255, stdout="no marker", stderr="connection closed")
+        asked.append(command)
+        return SimpleNamespace(returncode=0, stdout="the node's answer", stderr="its errors")
+
+    def expire(predicate: Callable[[], bool], **_kw: object) -> None:
+        assert not predicate()
+        raise RuntimeError("salvage cap")
+
+    monkeypatch.setattr(hv.h, "wait_until", expire)
+    window = hv.LogWindow(SimpleNamespace(ssh=ssh, ssh_port=2227))
+    with pytest.raises(RuntimeError, match="(?s)salvage cap.*the node's answer.*its errors") as failure, window:
+        pass
+    tag = f"PFBHAVERSIONS-BEGIN-{window.token}"
+    assert f"{tag} was not seen in the log of the node at SSH port 2227" in str(failure.value)
+    assert "rc=255 'connection closed'" in str(failure.value), "how the last read of the log ended"
+    (command,) = asked
+    assert "ps -ax" in command
+    assert "syslogd" not in command, "the shell that runs the command would pass for a syslogd in its own ps"
+    assert f"grep -ac {tag} {hv.SYSLOG}.0 {hv.SYSLOG};" in command
+    assert f"grep -av sshd {hv.SYSLOG} | tail" in command
+
+
+def test_a_log_window_keeps_the_reason_when_the_node_does_not_answer(
+    hv: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given a node that stops answering after the marker did not come When the window fails Then the message still says
+    that the marker is missing, and shows what the node answered before."""
+
+    def ssh(command: str, *args: str, **_kw: object) -> SimpleNamespace:
+        if command == "/usr/bin/logger":
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise subprocess.TimeoutExpired("ssh", 60, output=b"the first answers")
+
+    def expire(_predicate: object, **_kw: object) -> None:
+        raise RuntimeError("salvage cap")
+
+    monkeypatch.setattr(hv.h, "wait_until", expire)
+    with (
+        pytest.raises(
+            RuntimeError, match="(?s)salvage cap.*PFBHAVERSIONS-BEGIN.*no evidence.*timed out.*the first answers"
+        ),
+        hv.LogWindow(SimpleNamespace(ssh=ssh, ssh_port=2227)),
+    ):
+        pass
