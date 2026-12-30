@@ -62,6 +62,7 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 	private function arrange(): void
 	{
 		$closed = ['autoproto_in' => 'tcp', 'autoaddr_in' => 'on', 'aliasaddr_in' => 'Hosts'];	// what an inbound permit needs
+		config_set_path('aliases/alias', [['name' => 'Hosts', 'type' => 'host', 'address' => '192.0.2.1']]);
 		config_set_path(self::AFRICA, ['action' => 'Deny_Both', 'countries4' => 'US,DE', 'countries6' => 'GB', 'description' => 'kept'] + $closed);
 		config_set_path(self::EUROPE, ['action' => 'Deny_Both', 'countries4' => 'FR', 'autoaddrnot_in' => 'on'] + $closed);
 		config_set_path('installedpackages/pfblockernggroupsv4/config/0', ['aliasname' => 'G', 'action' => 'Permit_Both', 'autoaddrnot_out' => 'on', 'cron' => 'Never']);
@@ -163,7 +164,6 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 			'IPv4 countries emptied'          => ['pfB_Africa', 'countriesV4', [], [$africa . 'countries4' => ['US,DE', '']]],
 			'IPv4 countries reordered'        => ['pfB_Africa', 'countriesV4', [['code' => 'DE'], ['code' => 'US']], [$africa . 'countries4' => ['US,DE', 'DE,US']]],
 			'an IPv6 country replaced'        => ['pfB_Africa', 'countriesV6', [['code' => 'FR']], [$africa . 'countries6' => ['GB', 'FR']]],
-			'a never saved continent: action' => ['pfB_Oceania', 'action', 'Match_Both', [$oceania . 'action' => [NULL, 'Match_Both']]],
 			'a never saved continent: IPv6'   => ['pfB_Oceania', 'countriesV6', [['code' => 'AU']], [$oceania . 'countries6' => [NULL, 'AU']]],
 		];
 	}
@@ -235,10 +235,10 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$before = $GLOBALS['config'];
 		$this->assertSame('Disabled', $this->group('pfB_Asia')['action'], 'before-state: a string where the entry belongs projects the defaults');
 
-		$this->writeGroup('pfB_Asia', static fn(array $group): array => ['action' => 'Alias_Native'] + $group);
+		$this->writeGroup('pfB_Asia', static fn(array $group): array => ['action' => 'Alias_Native', 'countriesV4' => [['code' => 'CN']]] + $group);
 
 		$expected = $before['installedpackages'];
-		$expected['pfblockerngasia']['config'][0] = ['action' => 'Alias_Native'];
+		$expected['pfblockerngasia']['config'][0] = ['action' => 'Alias_Native', 'countries4' => 'CN'];
 		$this->assertSame($expected, $GLOBALS['config']['installedpackages'],
 			'only entry 0 of the continent Core changed is replaced: its other entries and every other section are as stored');
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'one write_config()');
@@ -275,6 +275,23 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
 		$this->assertContains(['field' => "feeds/geoip.groups[{$at}].action", 'message' => pfb_text('group.error.permit_target')], $reply['error']['fieldErrors'] ?? [], json_encode($reply));
 		$this->assertNothingWritten($before, 'an open inbound permit');
+	}
+
+	/** A continent needs a country for every action but Disabled, in the write as in its editor; the countries of the same write count. */
+	public function testAChangeOfActionOfAContinentWithoutACountryIsRefusedAndOneWithTheCountriesOfTheWriteIsTaken(): void
+	{
+		$before = $GLOBALS['config'];
+		$at = array_search('pfB_Oceania', array_column($this->read()['settings']['feeds/geoip']['groups'], 'name'), TRUE);
+
+		$reply = $this->writeGroup('pfB_Oceania', static fn(array $group): array => ['action' => 'Deny_Both', 'listClass' => 'deny'] + $group);
+
+		$this->assertContains(['field' => "feeds/geoip.groups[{$at}].action", 'message' => pfb_text('geoip.error.no_countries')], $reply['error']['fieldErrors'] ?? [], json_encode($reply));
+		$this->assertNothingWritten($before, 'a continent without a country');
+
+		$reply = $this->writeGroup('pfB_Oceania', static fn(array $group): array => ['action' => 'Deny_Both', 'listClass' => 'deny', 'countriesV6' => [['code' => 'AU']]] + $group);
+
+		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
+		$this->assertSame('Deny_Both', config_get_path(self::OCEANIA . '/action'));
 	}
 
 	/** A continent that already holds an open permit keeps it when Core changes another of its fields, and an IP group does too. */
@@ -336,9 +353,9 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'a list class alone on an IP group');
 		$revision = $this->read()['revision'];
 
-		$reply = $write(['action' => 'Match_Both', 'listClass' => 'match']);
+		$reply = $write(['action' => 'Alias_Native', 'listClass' => 'native']);	// the one action that its editor takes with an inversion
 
-		$this->assertWrittenOnly([$section . '/action' => ['Permit_Both', 'Match_Both']], $before, $reply, $revision);
+		$this->assertWrittenOnly([$section . '/action' => ['Permit_Both', 'Alias_Native']], $before, $reply, $revision);
 		$this->assertSame('on', config_get_path($section . '/autoaddrnot_out'), 'the inversion is as it was');
 		$this->assertSame('native', $this->read()['settings']['feeds/ipv4']['groups'][0]['listClass'], 'the read derives the class again');
 	}

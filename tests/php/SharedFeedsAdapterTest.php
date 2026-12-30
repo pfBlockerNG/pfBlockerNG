@@ -419,6 +419,7 @@ final class SharedFeedsAdapterTest extends TestCase
 	/** Issue #6548: a write that changes a group's action to an inbound permit gets the check of the pages, on the stored advanced settings. */
 	public function testAChangeToAnInboundPermitThatThePagesRefuseIsAFaultOfTheAction(): void
 	{
+		$GLOBALS['config']['aliases']['alias'] = [['name' => 'Ports', 'type' => 'port']];
 		$closed = ['autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
 		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('Open', [self::ref(self::A)]), self::group('Closed', [self::ref(self::A)], $closed),
 			self::group('Stored', [self::ref(self::A)], ['action' => 'Permit_Both'])]);
@@ -452,6 +453,23 @@ final class SharedFeedsAdapterTest extends TestCase
 		$open = ['groups' => [['action' => 'Permit_Both'] + $wanted['groups'][0], $wanted['groups'][1]]] + $wanted;
 		$this->assertSame(['feeds/ipv4.groups[0].action'], array_values(array_unique(array_column(pfb_core_shared_feeds_permit_faults('feeds/ipv4', $open, self::interfaces()), 'field'))),
 			'the first group has no advanced settings');
+	}
+
+	/** The write gets every check that the summary makes of a change of action (issue #6549): Invert Source, and an alias that pfSense no longer has. */
+	public function testAChangeOfActionThatTheEditorOfTheGroupRefusesIsAFault(): void
+	{
+		$GLOBALS['config']['aliases']['alias'] = [['name' => 'Ports', 'type' => 'port']];
+		$closed = ['action' => 'Alias_Native', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
+		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('Invert', [self::ref(self::A)], ['autoaddrnot_in' => 'on'] + $closed),
+			self::group('Gone', [self::ref(self::A)], ['aliasports_in' => 'Missing'] + $closed), self::group('Fine', [self::ref(self::A)], $closed)]);
+		$wanted = self::wire(self::read('ipv4'));
+		$messages = static fn(int $at, string $action): array => array_column(pfb_core_shared_feeds_permit_faults('feeds/ipv4',
+			['groups' => array_replace($wanted['groups'], [$at => ['action' => $action] + $wanted['groups'][$at]])] + $wanted, self::interfaces()), 'message');
+
+		$this->assertSame([pfb_text('group.error.invert.in')], $messages(0, 'Permit_Inbound'));
+		$this->assertSame([pfb_text('rules.alias.error.missing', ['field' => pfb_text('rules.alias.port_in')])], $messages(1, 'Deny_Both'));
+		$this->assertSame([], $messages(2, 'Permit_Inbound'));
+		$this->assertSame([], $messages(0, 'Disabled'), 'a group can always be turned off');
 	}
 
 	public function testADnsblGroupGetsNoPermitCheck(): void

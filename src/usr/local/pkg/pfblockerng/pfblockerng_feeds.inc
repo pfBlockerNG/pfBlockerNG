@@ -1291,8 +1291,8 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 }
 
 /**
- * Issue #6548: a fault for each IP group whose action $wanted changes to an inbound permit that the pages refuse (pfb_permit_inbound_errors()).
- * The stored group of each is the one that the merge gives it (pfb_core_merge_keyed()); a stored permit stays.
+ * Issue #6548: a fault for each IP group whose action $wanted changes to one that the summary refuses for its stored settings
+ * (pfb_group_action_errors()). The stored group of each is the one that the merge gives it (pfb_core_merge_keyed()); a stored action stays.
  *
  * @param array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>} $wanted a value pfb_core_shared_feeds_faults() accepts
  * @param callable(): array<string, array{string, string}> $interfaces
@@ -1309,7 +1309,7 @@ function pfb_core_shared_feeds_permit_faults(string $projection, array $wanted, 
 	$i = 0;
 	pfb_core_merge_keyed($groups, $now, $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now, $projection, &$faults, &$i): array {
 		if ($group['action'] !== ($n === NULL ? NULL : $now[$n]['action'])) {
-			foreach (pfb_permit_inbound_errors($group['action'], $n === NULL ? [] : $groups[$n]) as $open) {
+			foreach (pfb_group_action_errors(substr($projection, 6), $group['action'], $n === NULL ? [] : $groups[$n]) as $open) {
 				$faults[] = ['field' => "{$projection}.groups[{$i}].action", 'message' => $open];
 			}
 		}

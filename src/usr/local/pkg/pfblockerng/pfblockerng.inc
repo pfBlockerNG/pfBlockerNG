@@ -5467,8 +5467,9 @@ function pfb_core_geoip_faults(mixed $value): array {
 		$stored = config_get_path('installedpackages/' . ($sections[$name] ?? '') . '/config/0', []);
 		$stored = is_array($stored) ? $stored : [];
 		$action = is_array($group) && is_string($group['action'] ?? NULL) ? $group['action'] : '';
-		if ($action !== ($stored['action'] ?? 'Disabled')) {	// issue #6548: a stored permit stays
-			foreach (pfb_permit_inbound_errors($action, $stored) as $open) {
+		if ($action !== ($stored['action'] ?? 'Disabled')) {	// issue #6548: the summary's check of a change of action, with the countries of this write
+			$codes = static fn(string $field): string => is_array($group[$field] ?? NULL) ? implode(',', array_filter(array_column($group[$field], 'code'), 'is_string')) : '';
+			foreach (pfb_group_action_errors('geoip', $action, ['countries4' => $codes('countriesV4'), 'countries6' => $codes('countriesV6')] + $stored) as $open) {
 				$faults[] = ['field' => "feeds/geoip.groups[{$i}].action", 'message' => $open];
 			}
 		}
