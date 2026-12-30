@@ -36,10 +36,11 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Exempt (action of a group) | Takes the addresses of the group out of the block lists of all IP groups. Creates no rule. | **Permit**, which creates a rule that allows. | `ip.reserved_filter.help.exempt` |
 | Exempt (Zero Trust) | A connection that Zero Trust does not look at. | The action **Exempt**. | `dnsbl.zta_mode.help.exempt` |
 | Whitelist | To put a domain or address where it is allowed, usually in a Custom Source set to **Permit**. | A separate list: there is none with this name. | `reports.whitelist.confirm` |
-| Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end that early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
-| Lock | Block a domain again for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
+| Unlock, Re-Lock | Unlock: stop blocking a domain or address for a short time. Re-Lock: end an unlock early, so it is blocked again. | Access to an account or a file. | `reports.unlock.duration.help` |
+| Lock | Block a domain for a short time although a Custom Source allows it. | **Re-Lock**, which ends an unlock. | `reports.icon.end_lock` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
 | Reputation | Blocks a whole `/24` range if the lists have many addresses in it. | A score of one address. | `reputation.help` |
+| Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists without the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |
 | Repeat offenders | Several listed addresses in the same range. | One address that attacks again. | `reputation.max.help` |
 | Placeholder IP | An address that nobody uses, written into a list that would be empty. | The grey example text in a field. | `ip.placeholder.help.purpose` |
 | CIDR Limit | The largest range that a downloaded list may block. A broader one is reduced to one address. | A limit on the number of addresses. | `ip.cidr_limit.ipv4.help` |
@@ -52,7 +53,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Term | Meaning here | Do not mix up with | Key |
 | --- | --- | --- | --- |
 | DNSBL | Blocking by domain name: a blocked name gets no usable answer. | Mail block lists, for which the word is also used. | `dnsbl.global_logging.help` |
-| DNSBL IPs, DNSBLIP | The IP addresses found in domain feeds. The firewall blocks them. | The IP groups. | `policy.order.firewall_rules` |
+| DNSBL IPs | The IP addresses found in domain feeds. The firewall can block them. | The IP groups. | `policy.order.firewall_rules` |
 | pfB-DNS | The DNS server of pfBlockerNG. The name is not translated. | The DNS Resolver of pfSense. | `dns.mode.help` |
 | DNS Resolver, Unbound | The DNS server of pfSense. | pfB-DNS. | `dns.mode.help.unbound` |
 | Upstream | The servers that pfB-DNS asks when it does not know the answer itself. | An upload. | `dns.upstreams.none` |
@@ -62,6 +63,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Null Blocking | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No blocking". | `dnsbl.mechanism.disabled` |
 | DNS reply | The answer of a DNS server. | An answer of a person, or of a web server. | `dns.reply_log.help` |
 | Wildcard Blocking | Blocks a domain together with all its subdomains. | The character `*`: it is not typed here. | `dnsbl.tld_exclusions.help` |
+| TLD Allow | Allows only the domains whose last part is selected. | A list to block. | `dnsbl.tld_allow.help` |
+| No AAAA | Leaves the IPv6 addresses out of the DNS answers for the listed domains. | Blocking a domain. | `dnsbl.noaaaa.label` |
 | TLD | The last part of a domain name, such as `com` or `uk`. | A domain such as `example.com`. | `dnsbl.tld_allow.help` |
 | Shared-hosting suffix, PSL PRIVATE | A domain under which many people have their own names, such as `github.io`. | A private network or private DNS. | `dnsbl.psl_private.include.help.apex` |
 | Confusable | A name with letters of several scripts that look alike, made to deceive. | "Unclear". | `dnsbl.idn.help.confusable` |
@@ -106,9 +109,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 
 | Word | Meanings | Keys |
 | --- | --- | --- |
-| block | To refuse. In the help of Reputation also a range of addresses. | `policy.order.one_policy`, `reputation.help.example` |
 | source | Where a feed comes from. In firewall rules and reports, the address that starts the connection. | `feed.error.address.not_allowed`, `reports.column.source` |
-| bypass | To pass the DNS filter: on purpose (**Bypass All**) or not wanted (**DNS Bypass Prevention**). In the help of the protocol, to ignore the other settings. | `policy.bypass_all.label`, `rules.advanced.in.protocol.help.warning` |
+| bypass | To pass the DNS filter: on purpose (**Bypass All**) or not wanted (**DNS Bypass Prevention**). | `policy.bypass_all.label`, `dnsbl.bypass_prevention.section` |
 | state | A connection in the firewall, or the condition of a service. | `group.states.help`, `dns.status.state` |
 | exempt | An action of a group, or a connection that Zero Trust leaves alone. | `rules.action.exempt`, `policy.zta_exempt.label` |
 | decision | An order of CrowdSec, or a result that DNSBL keeps. | `crowdsec.lookup.help`, `dnsbl.decision_cache.help` |
@@ -119,9 +121,6 @@ Use one word for both.
 
 | Names | Keys |
 | --- | --- |
-| **Allow Only Selected Domain Suffixes** and **TLD Allow** | `dnsbl.tld_allow.label`, `policy.tld_allow.label` |
-| **no-AAAA** and **No AAAA** | `dnsbl.noaaaa.label`, `policy.no_aaaa.label` |
-| **pMAX** and **pMax**, **dMAX** and **dMax** | `reputation.pmax.label`, `reputation.pmax_setting.label` |
 | **Zero Trust** and **pfB-ZTA** | `policy.zta.title`, `dnsbl.zta_mode.aria` |
 
 ## Words that stay as they are

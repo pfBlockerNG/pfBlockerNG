@@ -24,7 +24,7 @@ _LEVELS = (
     "Your allows: a temporary unlock on the Alerts tab, and a Custom Source: its domains where it is "
     "set to Permit, its @@ lines where it is set to Deny.",
     "Your blocks: Custom Source set to Deny.",
-    "Blocks from your settings: Allow Only Selected Domain Suffixes and IDN Blocking.",
+    "Blocks from your settings: TLD Allow and IDN Blocking.",
     "Allows of a feed: @@ lines, and the domains of a feed set to Permit.",
     "Blocks of a feed.",
 )
@@ -47,7 +47,7 @@ def _text(webui: WebUI, path: str, marker: str) -> str:
 
 
 def test_the_dnsbl_page_shows_which_rule_wins(webui: WebUI) -> None:
-    text = _text(webui, _DNSBL, "TLD Allow list")
+    text = _text(webui, _DNSBL, "TLD Allow List")
     last = -1
     for level in _LEVELS:
         pos = text.find(level)

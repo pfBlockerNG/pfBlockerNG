@@ -27,7 +27,7 @@ _HELP = (
 
 def test_tld_allow_help_says_every_name_is_judged_by_its_tld(webui: WebUI) -> None:
     resp = webui.get(_PAGE)
-    result = evaluate_render(_PAGE, resp.status_code, resp.text, ("TLD Allow list",))
+    result = evaluate_render(_PAGE, resp.status_code, resp.text, ("TLD Allow List",))
     assert result.ok, f"Tier-A render oracle failed for {_PAGE}: {result.detail}"
     text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
     assert _HELP in text, f"the TLD Allow help does not read {_HELP!r}"

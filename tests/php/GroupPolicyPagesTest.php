@@ -251,7 +251,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'no name'                      => [['name' => ' '], ['Name']],
 			'a name with a tag'            => [['name' => '<b>'], ['Name']],
 			'a name that is too long'      => [['name' => str_repeat('a', 129)], ['Name']],
-			'a comment'                    => [['noAaaaList' => "example.com\nexample.org # mine"], ['No AAAA Domains, line 2']],
+			'a comment'                    => [['noAaaaList' => "example.com\nexample.org # mine"], ['No AAAA List, line 2']],
 			'a TLD list with a path'       => [['tldAllowList' => "com\na/b"], ['TLD Allow List, line 2', 'a/b']],
 			'a count that is no number'    => [['top1mCount' => '5k'], ['TOP1M']],
 			'a count out of range'         => [['top1mCount' => '1000001'], ['TOP1M']],
@@ -288,7 +288,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->core(1, ['policy/clients.policies[0].noAaaaList[1].domain' => 'is refused', 'policy/clients.policies[0].userGroups[0].group' => 'names no User Group',
 			'policy/clients.policies[0].bypassAll' => 'why']);
 		$errors = $this->policy('Evening', ['noAaaaList' => "example.com\nexample.org"]);
-		$this->assertSame(['Group Policy "Evening", No AAAA Domains "example.org": is refused', 'Group Policy "Evening", User Groups "Kids": names no User Group',
+		$this->assertSame(['Group Policy "Evening", No AAAA List "example.org": is refused', 'Group Policy "Evening", User Groups "Kids": names no User Group',
 			'Group Policy "Evening", Bypass All: why'], $errors);
 		$this->assertSame([], self::stored()['policies']);
 		$this->assertSame([], $this->given('before')['policy/clients']['policies']);

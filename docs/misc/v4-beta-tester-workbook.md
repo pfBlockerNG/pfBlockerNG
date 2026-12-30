@@ -248,7 +248,7 @@ may open the wizard itself until you finish or skip it.
 | Set the cron interval on General | Default time is **General → Scheduling**. Each feed *group* can override that on its edit page (**Update Frequency** / **Override Default Schedule**). On **Update → Run**, the **Schedule** *section* (not a tab) is status only |
 | Picked DNSBL Mode (Unbound vs Python) | There is no mode switch on DNSBL settings. DNSBL is Python-only. Reports may still show a “DNSBL Modes” column — that is a report view, not a setting |
 | Looked at “Python Group Policy / Regex / no AAAA” | Same ideas, without the word “Python” in the title |
-| Had TLD blacklist and whitelist together | **TLD Allow list**, and the Custom Source `User_TLD_Blacklist` on **DNSBL** |
+| Had TLD blacklist and whitelist together | **TLD Allow List**, and the Custom Source `User_TLD_Blacklist` on **DNSBL** |
 | Had a DNSBL Whitelist or a Regex List | They are the Custom Sources `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, then set it enabled on the group edit page |
 | Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force parse** and **Force download** are separate (see below) |
@@ -525,8 +525,8 @@ and “suspicious mixed-script” names are blocked or only alerted.
 
 ### TLD Allow (allow-list of suffixes)
 
-**Allow Only Selected Domain Suffixes** blocks every suffix you did *not*
-tick in **TLD Allow list**. This is easy to get wrong on a home network
+**TLD Allow** blocks every suffix you did *not*
+tick in **TLD Allow List**. This is easy to get wrong on a home network
 (you will break sites on suffixes you forgot).
 
 - [ ] Leave it **off** unless you are deliberately testing a tight allow

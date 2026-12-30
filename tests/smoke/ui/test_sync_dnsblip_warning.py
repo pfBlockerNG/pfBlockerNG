@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 SYNC_PAGE = "/pfblockerng/pfblockerng_sync.php"
-WARNING_MARKER = "DNSBL IP rules may be skipped on the High Availability peer"
-WARNING_HINT = "Enable matching DNSBL IP settings on both nodes"  # the recovery step
+WARNING_MARKER = "The firewall rules for DNSBL IPs may be skipped on the High Availability peer"
+WARNING_HINT = "Use the same settings for <strong>DNSBL IPs</strong> on both nodes"  # the recovery step
 
 # Every stored condition of the warning except the Sync scope and mode, so a Tier-B flow can
 # drive those two through the Sync page's own save.

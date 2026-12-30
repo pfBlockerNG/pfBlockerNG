@@ -20,8 +20,8 @@ final class ListSectionHelpNoteTest extends TestCase
 	public static function toggles(): array
 	{
 		return [
-			'no-AAAA'       => ['pfb_noaaaa', 'no-AAAA List'],
-			'TLD Allow'     => ['tld_allow', 'TLD Allow list'],
+			'No AAAA'       => ['pfb_noaaaa', 'No AAAA List'],
+			'TLD Allow'     => ['tld_allow', 'TLD Allow List'],
 			'TLD wildcards' => ['tld_wildcard', 'TLD Exclusion List'],
 		];
 	}

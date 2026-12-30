@@ -210,6 +210,13 @@ final class InterfaceTextsTest extends TestCase
 		}
 	}
 
+	/** Issue #6467: a translator cannot see that two names mean one thing. */
+	public function testARetiredNameDoesNotComeBack(): void
+	{
+		$retired = '/no-AAAA|No AAAA Domains|Only Selected Domain Suffixes|TLD Allow list|Bypass all|\b[pd]MAX\b|DNSBL IP\b|\bDNSBLIP\b|END VIEW|\bRelock|Source Definitions|Header\/Label/';
+		$this->assertSame([], preg_grep($retired, self::english()));
+	}
+
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void
 	{
 		$plain = array_column(array_filter(self::calls(), static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
