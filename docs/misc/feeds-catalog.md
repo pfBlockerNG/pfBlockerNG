@@ -32,15 +32,16 @@ former file. A pull request that only does this has no new test: give it the `no
 The Feeds page shows the feeds by what they block (issue #6106). The bundle's `categories` lists the categories of IP feeds (`ip`, for IPv4 and
 IPv6) and of DNSBL feeds (`dnsbl`), each with an `id`, a `label` and a `description`. Each feed names the IDs of its `categories`, and the page shows
 it in every one of them. A feed also has the facts that the
-[README of pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds#facts-about-a-feed) describes. The page shows a missing one as unknown.
+[README of pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds#facts-about-a-feed) describes. The page shows a missing one as unknown,
+except for the languages: a feed without them is for no language in particular.
 
 - `pfb_catalog_offers()` returns the feeds on offer, without the discontinued ones. An alternate has the categories and facts of its feed, and its
-  notes unless it has its own.
-- The page uses the package's own copy of the catalog while the one that Core serves has no `categories`, as that of an earlier version.
+  notes unless it has its own. Whether it needs an account, it says itself.
+- The pages use the package's own copy of the catalog while the one that Core serves has no `categories`, as that of an earlier version.
 - `pfblockerng_feeds_catalog.js` searches, sorts and filters them in the browser. The web page of pfBlockerNG/feeds has a copy of that file:
   change both.
-- The catalog's groups, such as `PRI1`, are not shown. They stay in the catalog, because older versions of pfBlockerNG need them. For now, the group editor still
-  takes the name, action and description of a new group from the group of the feed that is added.
+- The catalog's groups, such as `PRI1`, are not shown there. They stay in the catalog, because older versions of pfBlockerNG need them. For now, the group editor still
+  takes the name and description of a new group from the group of the feed that is added.
 
 ## What a feed serves
 
@@ -161,8 +162,8 @@ A changed `url` in the catalog therefore also decides which stored feeds an upgr
 
 ## Texts
 
-A text of the catalog is `{"i18n": "key"}`: a label of a credential set, a group's `description`, or an entry of the `info` list of a
-group or feed. The bundle's `texts` map each key to plain text by locale. Core and `pfb_feeds_catalog()` take the text of the language of
+A text of the catalog is `{"i18n": "key"}`: a label of a credential set, a group's `description`, the `label` and `description` of a category, or an entry of
+the `info` list of a group or feed. The bundle's `texts` map each key to plain text by locale. Core and `pfb_feeds_catalog()` take the text of the language of
 the pfSense interface (`pt_BR`), then of its base language (`pt`), then the English one. The page that shows it escapes it, and shows
 each entry of `info` on a line of its own.
 

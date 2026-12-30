@@ -192,9 +192,12 @@ type catalog struct {
 	DNSBL map[string]group `json:"dnsbl"`
 }
 
+// kindDNSBL is the kind of the groups with the DNSBL categories. The other kinds share those of IP.
+const kindDNSBL = "dnsbl"
+
 // kinds is the groups of the catalog by their kind.
 func (c catalog) kinds() map[string]map[string]group {
-	return map[string]map[string]group{"ipv4": c.IPv4, "ipv6": c.IPv6, "dnsbl": c.DNSBL}
+	return map[string]map[string]group{"ipv4": c.IPv4, "ipv6": c.IPv6, kindDNSBL: c.DNSBL}
 }
 
 type group struct {
@@ -284,7 +287,7 @@ func (b *Bundle) check(c catalog, categories categories) error {
 	}
 	for section, groups := range c.kinds() {
 		known := categories.IP
-		if section == "dnsbl" {
+		if section == kindDNSBL {
 			known = categories.DNSBL
 		}
 		if len(groups) == 0 {

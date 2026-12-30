@@ -101,6 +101,7 @@ final class FeedsByCategoryTest extends TestCase
 		$this->assertSame(['https://full.example/', 'https://full.example/l', 'https://full.example/since', 'https://full.example/terms?a&b', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::FULL],
 			$links($full));
 		$this->assertContains('https://paid.example/', $links($other), 'where to get the account');
+		$this->assertNotContains('https://full.example/30', $links($other), 'the browser would ask for it without the account');
 	}
 
 	public function testAFactThatIsNotKnownSaysSo(): void
@@ -127,11 +128,11 @@ final class FeedsByCategoryTest extends TestCase
 		$this->assertSame(['MIT', 'Unknown', 'Unknown'], array_map('pfb_feed_license_html', [['license' => 'MIT'], ['license' => 'unknown'], []]));
 	}
 
-	public function testTheCategoriesAreInTheLanguageOfTheInterface(): void
+	public function testTheCategoriesAreInTheLanguageOfTheInterfaceAndATypeCanHaveNone(): void
 	{
+		$this->assertStringContainsString('no feeds of this type', pfb_feeds_by_category_html('dnsbl'));
 		config_set_path('system/language', 'fr');
 		$this->assertSame('Attaquants', self::page()->querySelector('summary strong')->textContent);
-		$this->assertStringContainsString('no feeds of this type', pfb_feeds_by_category_html('dnsbl'));
 	}
 
 	public function testCoreServesTheCategories(): void

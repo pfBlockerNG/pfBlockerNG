@@ -842,7 +842,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. ($languages === [] ? '' : $label('default', htmlspecialchars(implode(', ', $languages))))
 		. (isset($feed['donate']) ? ' ' . pfb_feed_link_html($feed['donate'], '<i class="fa-solid fa-cart-plus" role="img" aria-label="' . pfb_text_html('feeds.catalog.donate') . '" title="' . pfb_text_html('feeds.catalog.donate') . '"></i>') : '')
 		. ($notes === [] ? '' : '<div class="small text-muted pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
-		. '</td><td>' . pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header'])) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')
+		. '</td><td>' . (isset($feed['credential']) ? htmlspecialchars($feed['header']) : pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header']))) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')
 		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_text_html('feeds.unknown'), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
 		. '</td><td>' . pfb_feed_license_html($feed) . "<br /><span class=\"small text-muted\">{$commercial}</span></td><td>"
 		. implode(', ', pfb_feed_use_links($gtype, pfb_feed_uses($feed['id'], $groups))) . '</td><td>'
