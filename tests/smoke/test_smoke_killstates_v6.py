@@ -268,3 +268,24 @@ def test_killstates_v6_on_spares_permit_customlist_state(ip6_block_vm: SmokeVM, 
             f"killstates must SPARE the Permit-customlist {PERMIT_VICTIM}'s state, but it was killed.\n"
             f"  before: {before_permit!r}\n  after: {after_permit!r}\n{_state_diag(vm, table=ALIAS_TABLE)}"
         )
+
+
+def test_pinned_route_is_used_after_its_gateway_did_not_answer(ip6_block_vm: SmokeVM, client_vm: SmokeVM) -> None:
+    """The setup of the tests above: civm connects from the pinned source although pfSense was unreachable before.
+
+    Given: civm asked for pfSense's LAN IPv6 while another test had replaced it, so its neighbor entry is FAILED.
+    When:  a victim's route is pinned.
+    Then:  the kernel takes that route with its source, not the default route with any other address (#6429).
+    """
+    lan6 = h.get_lan_ipv6(ip6_block_vm)
+    nic, _ = h._client_lan_nic_ipv6(client_vm, lan6)
+    failed = client_vm.ssh(f"ip -6 neigh replace {lan6} dev {nic} nud failed && ip -6 neigh show {lan6}")
+    assert "FAILED" in failed.stdout, f"could not mark {lan6} as unreachable: {failed.stdout!r} {failed.stderr!r}"
+
+    src = h.pin_client_route6(client_vm, VICTIM, lan6)
+    try:
+        route = client_vm.ssh("ip", "-6", "route", "get", VICTIM).stdout
+    finally:
+        h.unpin_client_route6(client_vm, VICTIM)
+
+    assert f"via {lan6} dev {nic} src {src} " in route, f"civm does not use the pinned route: {route!r}"
