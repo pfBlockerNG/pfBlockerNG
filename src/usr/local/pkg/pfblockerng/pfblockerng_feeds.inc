@@ -723,7 +723,7 @@ function pfb_user_list_text(string $stored, string $name): array {
 	$off = array_filter($lines, static fn(string $line): bool => !$used($line));
 	$last = [];
 	foreach ($name === 'User_No_AAAA' ? array_diff_key($lines, $off) : [] as $n => $line) {	// of two lines for one domain, only the last one counted
-		$domain = trim(pfb_domain_former_entry($line), '.');
+		$domain = ltrim(pfb_domain_former_entry($line), '.');	// one with a dot behind it was an entry of its own
 		if ($domain !== '' && isset($last[$domain])) {
 			$off[$last[$domain]] = $lines[$last[$domain]];
 		}

@@ -818,19 +818,17 @@ its switch is off.
   its family. Host bits under the prefix and a prefix length with leading zeros are allowed, as pfB-DNS's decider reads them. The
   entry is lower case, as the Outpost stores it. Each entry is listed once. Entries are compared as written, so one network
   under two spellings (`10.0.0.1`, `10.0.0.1/32`, `10.0.0.1/032`) is two entries.
-- The Outpost does not project an entry of a row that names no domain or address (a row of three fields, for one). Three more kinds of entry
-  are not held. A noAAAA row holding `%`: no domain the DNSBL page saves has one. A noAAAA name with white space: it matches
-  no query. A bypass entry in netmask form (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`): the DNSBL page
-  never saves either.
-- On a write, the Outpost merges each list into its text area: a line whose entry stays is kept, a line holding no entry
+- The Outpost does not project an entry of a row that names no address (a row of three fields, for one). An entry in netmask
+  form (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`) is not held either: the DNSBL page never saves one.
+- On a write, the Outpost merges the list into its text area: a line whose entry stays is kept, a line holding no entry
   Core can hold (a comment, an entry of a kind above) is kept, a line whose entry went is dropped, and a new entry is appended.
-  A list is compared as a set, so a write that only reorders it changes nothing.
+  The list is compared as a set, so a write that only reorders it changes nothing.
 
 Parity fixture: `tests/core/fixtures/settings_dns_parity.json`. `CoreSettingsDnsParityTest` (PHPUnit) freezes it against
 today's PHP. `go/pfb_core/settings/parity_test.go` runs Core against it: a posted case is saved, and a stored case is loaded
 as the adapter's read brings it in, then written back. Its `refused` rows are values of the Group Policy fields
 that both the Outpost's write and Core refuse, naming the field. A case of those fields also holds, under `ini`, the raw
-text of the `[noAAAA]` and `[GP_Bypass_List]` sections for its stored values (null: no section), as
+text of the `[GP_Bypass_List]` section for its stored values (null: no section), as
 the retired ini writer gave it; pfB-DNS no longer reads that form (issue #4356).
 
 ### Projections `feeds/ipv4`, `feeds/ipv6`, `feeds/dnsbl`

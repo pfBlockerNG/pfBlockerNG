@@ -38,7 +38,7 @@ type simulatorRig struct {
 var simulatedHosts = map[string]string{
 	"free.example": "203.0.113.200", "blocked.example": "203.0.113.200", "both.example": "192.0.2.9", "listed.example": "192.0.2.9",
 	"partly.example": "192.0.2.9 203.0.113.200", "alias.example": "tracker.example", "tracker.example": "192.0.2.9", "kids.example": "203.0.113.200",
-	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200 3fff::1", "dual.example": "203.0.113.200 3fff::1", "doh.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
+	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200 3fff::1", "dual.example": "203.0.113.200 3fff::1", "a.dual6.example": "203.0.113.200 3fff::1", "doh.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
 	"mapped.example": "::ffff:192.0.2.9", "duck.example": "203.0.113.200 3fff::1", "safe.duck.example": "203.0.113.200", "wpad": "203.0.113.200", "far.example": "near.example", "near.example": "tracker.example", "zip": "203.0.113.200",
 }
 
@@ -81,7 +81,7 @@ func (r *simulatorRig) build(base, kids []string, deny ...string) {
 	set.Feeds = append(set.Feeds, ownRules("permit", kids...), ownRules("", deny...))
 	r.layers = []decider.Layer{{ID: "p.kids", DNS: dnsValues, Policy: policy, Set: set}}
 	r.set = blockingSet("blocked.example", "both.example", "tracker.example", "kids.example", "vanished.example")
-	r.set.Feeds = append(r.set.Feeds, ownRules("permit", base...), ownRules(dnsbl.NoAAAA, "v4.example", "dual.example"))
+	r.set.Feeds = append(r.set.Feeds, ownRules("permit", base...), ownRules(dnsbl.NoAAAA, "v4.example", "dual.example", ".dual6.example"))
 	r.set.SafeSearch = []dnsbl.SafeSearch{{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}, {Host: "bing.example", A: "203.0.113.210", List: "safesearch"}, {Host: "duck.example", A: "cname", AAAA: "safe.duck.example", List: "safesearch"}}
 }
 
@@ -250,6 +250,7 @@ func TestSimulateTrafficNamesTheLayersThatBlockAndTheirSolutions(t *testing.T) {
 		{plain("broken.example"), "dns resolution_failed rcode=SERVFAIL; ip not_resolved > "},
 		{plain("doh.example"), "dns safesearch policy=" + base + " rule=doh.example > dns turn_off feature=safeSearchDoh policy=" + base},
 		{`{"target": "dual.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=dual.example > dns remove_no_aaaa_entry entry=dual.example policy=" + base},
+		{`{"target": "a.dual6.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=.dual6.example > dns remove_no_aaaa_entry entry=.dual6.example policy=" + base},
 		{`{"target": "v4.example", "qtype": "AAAA"}`, "dns no_aaaa policy=" + base + " rule=v4.example; dns no_record > "}, // it has no IPv6 to turn anything off for
 		{plain("vanished.example"), "dns blocked policy=" + base + " rule=vanished.example; dns no_record > "},
 		{`{"target": "blocked.example", "qtype": "TXT"}`, "dns blocked policy=" + base + " rule=blocked.example > dns allow_domain domain=blocked.example policy=" + base},

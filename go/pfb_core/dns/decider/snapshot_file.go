@@ -197,7 +197,6 @@ func caught(err *error) {
 type gatedBuild struct {
 	Layer
 	settings *pfbSettings
-	tables   *snapshot
 }
 
 // gatedBuilds are the builds of a snapshot, Baseline's first, once the RAM gate passes them all together; layers has a nil for each policy
@@ -237,7 +236,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 	var retained uint64
 	for i := range builds {
 		l := &builds[i]
-		if l.settings, l.tables, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
+		if l.settings, _, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
 			return nil, nil, nil, l.fault(err)
 		}
 		// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.

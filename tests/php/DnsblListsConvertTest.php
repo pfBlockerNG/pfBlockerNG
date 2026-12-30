@@ -317,9 +317,9 @@ final class DnsblListsConvertTest extends TestCase
 	/** Of two lines for one domain, the last one said whether what is below it counts; in a source both would count. */
 	public function testOnlyTheLastNoAaaaLineOfADomainStaysOn(): void
 	{
-		config_set_path(self::DNSBL, self::dnsbl([self::V4 => ".A.example\nb.example # b\na.example\n.b.example\n.c.example\n.c.example # c\n"]));
+		config_set_path(self::DNSBL, self::dnsbl([self::V4 => ".A.example\nb.example # b\na.example\n.b.example\n.c.example\n.c.example # c\n.d.example.\nd.example\n"]));
 		$this->assertTrue(pfb_feeds_convert_stored());
-		$this->assertSame("# .A.example\n# b.example # b\na.example\n.b.example\n# .c.example\n.c.example # c\n", self::stored()[self::V4][1]);
+		$this->assertSame("# .A.example\n# b.example # b\na.example\n.b.example\n# .c.example\n.c.example # c\n.d.example.\nd.example\n", self::stored()[self::V4][1], 'with and without a dot behind it, both lines counted, and the wider one won');
 	}
 
 	/** A backup of before the upgrade, restored: the same names and the same IDs. */

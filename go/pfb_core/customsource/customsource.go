@@ -78,6 +78,9 @@ var dnsblConfig = feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: 
 // OneDomain reports whether l, a Rule of a DNSBL source, says no more than one domain, with or without the dot that takes in what is below it.
 func (l Line) OneDomain() bool {
 	read := feedparse.NewDNSBLParser(dnsblConfig).Line(l.Value + "\n")
+	if said, _, _ := strings.Cut(l.Value, "#"); len(read.Rows) > 0 && len(strings.Fields(said)) > 1 {
+		return false // the parser takes one name of a line of a hosts file
+	}
 	return !read.Address && !slices.ContainsFunc(read.Rows, func(r feedparse.DNSBLRow) bool { return r.ABP })
 }
 

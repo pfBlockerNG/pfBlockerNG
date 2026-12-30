@@ -37,6 +37,17 @@ func TestASourceOnNoAAAAHidesIPv6AddressesAlone(t *testing.T) {
 	}
 }
 
+// GIVEN a name with a leading dot in one source on No AAAA and without it in the next WHEN a name under it is asked THEN the wider entry counts.
+func TestTheWiderOfTwoNoAAAAEntriesCounts(t *testing.T) {
+	b := baseline()
+	second := contentOf("", "noaaaa", "2", "v4.example")
+	second.Name = "Second"
+	b.set.Feeds = append(b.set.Feeds, contentOf("", "noaaaa", "1", ".v4.example"), second)
+	if got := asks(t, b.open(t), other, "a.v4.example", RR_TYPE_AAAA); got != "nodata" {
+		t.Errorf("AAAA of a.v4.example = %s, want nodata", got)
+	}
+}
+
 // GIVEN one source that a group has on No AAAA WHEN another group has it on Deny or on Permit THEN each use does its own.
 func TestASourceOnNoAAAACanAlsoDenyOrPermit(t *testing.T) {
 	uses := func(mode string) *layered {
