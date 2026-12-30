@@ -50,9 +50,9 @@ def _sweep(page: Page, webui: WebUI, shots: Path, language: str) -> dict[str, tu
     """The visible text of each page, and what is too wide on it."""
     seen = {}
     for entry in PAGES:
-        page.goto(webui.url(entry.path), wait_until="load", timeout=30_000)
+        page.goto(webui.url(entry.path.format(domain="example.com")), wait_until="load", timeout=30_000)
         assert page.locator("#usernamefld").count() == 0, f"{entry.path} shows the login form"
-        wait_for_document_ready(page, require_jquery="/widgets/" not in entry.path)
+        wait_for_document_ready(page, require_jquery=False)  # the widget and the Threat Source page load none
         seen[entry.name] = (page.locator("body").inner_text(), dict(page.evaluate(_TOO_WIDE)))
         mask_page_identity(page)
         page.screenshot(path=str(shots / f"language-{language}-{entry.name}.png"), full_page=True)
