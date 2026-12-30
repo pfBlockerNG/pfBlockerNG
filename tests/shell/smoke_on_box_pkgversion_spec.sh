@@ -92,6 +92,11 @@ STUBEOF
         printf '#!/bin/sh\necho "%s $*" >> "%s/killed-by-name"\n' "$_killer" "$WORK" > "${WORK}/bin/${_killer}"
         chmod +x "${WORK}/bin/${_killer}"
     done
+    # The real pgrep, but it finds only the processes that an example started, so the script can kill no other.
+    true > "${WORK}/stand-ins"
+    _pgrep="$(command -v pgrep)"
+    printf '#!/bin/sh\n"%s" "$@" | grep -Fxf "%s/stand-ins"\n' "$_pgrep" "$WORK" > "${WORK}/bin/pgrep"
+    chmod +x "${WORK}/bin/pgrep"
     PATH="${WORK}/bin:${PATH}"
     export PATH
 
@@ -111,14 +116,16 @@ STUBEOF
         PFB_ONBOX_PORT_FLOOR_FILE
   }
 
-  teardown() { rm -rf "$WORK"; }
-
-  # No example may kill by name: that reaches the VMs of everybody on the host (issue #6598). setup's stubs kill nothing and say so.
-  killed_by_name() { [ ! -e "${WORK}/killed-by-name" ] || { cat "${WORK}/killed-by-name" >&2; return 1; }; }
+  # No example may kill by name: that reaches every VM of this user on the host (issue #6598). setup's stubs kill nothing and say so.
+  teardown() {
+    while read -r _stand_in; do kill -9 "$_stand_in" 2>/dev/null || true; done < "${WORK}/stand-ins"
+    _killed="$(cat "${WORK}/killed-by-name" 2>/dev/null || true)"
+    rm -rf "$WORK"
+    [ -z "$_killed" ] || { echo "$_killed" >&2; return 1; }
+  }
 
   BeforeEach 'setup'
   AfterEach  'teardown'
-  AfterEach  'killed_by_name'
 
   run_to_build() {
     sh "$SCRIPT" --no-two-vm "$@" >/dev/null 2>&1 || true

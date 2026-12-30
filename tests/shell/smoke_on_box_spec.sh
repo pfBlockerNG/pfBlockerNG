@@ -129,6 +129,11 @@ STUBEOF
         printf '#!/bin/sh\necho "%s $*" >> "%s/killed-by-name"\n' "$_killer" "$WORK" > "${WORK}/bin/${_killer}"
         chmod +x "${WORK}/bin/${_killer}"
     done
+    # The real pgrep, but it finds only the processes that an example started, so the script can kill no other.
+    true > "${WORK}/stand-ins"
+    _pgrep="$(command -v pgrep)"
+    printf '#!/bin/sh\n"%s" "$@" | grep -Fxf "%s/stand-ins"\n' "$_pgrep" "$WORK" > "${WORK}/bin/pgrep"
+    chmod +x "${WORK}/bin/pgrep"
 
     # Pin the port floor ABOVE 53 so the gate fires on every host. Reading the ambient
     # /proc value would make these examples host-dependent: on a host that already has the
@@ -143,14 +148,16 @@ STUBEOF
         PFB_ONBOX_PORT_FLOOR_FILE
   }
 
-  teardown() { rm -rf "$WORK"; }
-
-  # No example may kill by name: that reaches the VMs of everybody on the host (issue #6598). setup's stubs kill nothing and say so.
-  killed_by_name() { [ ! -e "${WORK}/killed-by-name" ] || { cat "${WORK}/killed-by-name" >&2; return 1; }; }
+  # No example may kill by name: that reaches every VM of this user on the host (issue #6598). setup's stubs kill nothing and say so.
+  teardown() {
+    while read -r _stand_in; do kill -9 "$_stand_in" 2>/dev/null || true; done < "${WORK}/stand-ins"
+    _killed="$(cat "${WORK}/killed-by-name" 2>/dev/null || true)"
+    rm -rf "$WORK"
+    [ -z "$_killed" ] || { echo "$_killed" >&2; return 1; }
+  }
 
   BeforeEach 'setup'
   AfterEach 'teardown'
-  AfterEach 'killed_by_name'
 
   # ── the port-floor precondition ──────────────────────────────────────────── #
 
@@ -478,20 +485,19 @@ STUBEOF
     [ -e "${WORK}/vm/qemu-system-x86_64" ] || cp "$(readlink -f "$(command -v sh)")" "${WORK}/vm/qemu-system-x86_64"
     # In a substitution, so that it is no job of this shell, which would report the kill.
     VM="$(cd "$1" && { "${WORK}/vm/qemu-system-x86_64" -c 'while true; do sleep 1; done' vm -drive "file=$2,if=none" </dev/null >/dev/null 2>&1 & echo "$!"; })"
+    echo "$VM" >> "${WORK}/stand-ins"
+    until ps -o args= -p "$VM" | grep -qF "file=$2"; do kill -0 "$VM" || return 1; sleep 0.1; done
   }
   state_of() { case "$(ps -o stat= -p "$1")" in ''|Z*) echo gone ;; *) echo running ;; esac; }
-  end_stand_ins() { kill -9 "$LEFT" "$OTHER_RUN" "$FOREIGN" 2>/dev/null || true; }
 
   It 'kills the VM that a dead run of this checkout left behind, and no other VM'
+    Skip if 'no /proc, which tells where a process runs' [ ! -d /proc/self/cwd ]
     geoip_seed_setup
     stand_in "$FAKE_ROOT" "${WORK}/tmp/smoke-overlay.qcow2"; LEFT=$VM
     stand_in "${WORK}/other-checkout" "${WORK}/tmp2/smoke-overlay.qcow2"; OTHER_RUN=$VM
     stand_in "$FAKE_ROOT" "${WORK}/another-project/disk.qcow2"; FOREIGN=$VM
-    AfterRun end_stand_ins_after_look
-    end_stand_ins_after_look() {
-      echo "left=$(state_of "$LEFT") other_run=$(state_of "$OTHER_RUN") foreign=$(state_of "$FOREIGN")"
-      end_stand_ins
-    }
+    AfterRun look
+    look() { echo "left=$(state_of "$LEFT") other_run=$(state_of "$OTHER_RUN") foreign=$(state_of "$FOREIGN")"; }
 
     When run sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 0

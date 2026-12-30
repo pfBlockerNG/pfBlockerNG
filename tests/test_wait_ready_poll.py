@@ -15,13 +15,17 @@ The new shape:
 * a **per-role gate**: pfSense gates on the **web** server (admin panel; nginx+PHP
   come up after sshd, so a live panel implies SSH), civm on **SSH** (no web server).
 
-These read wait_ready.sh as text (no VM) and pin that cadence + gate, so a regression
+Most of these read wait_ready.sh as text (no VM) and pin that cadence + gate, so a regression
 back to the slow exponential backoff or the SSH-and-web gate fails here. The real
 boot-time win is proven by the live-VM smoke (boot-to-ready timing).
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 _WAIT_READY_SH = Path(__file__).resolve().parent.parent / "tests" / "smoke" / "wait_ready.sh"
@@ -131,3 +135,34 @@ def test_pfsense_gates_on_web_and_civm_on_ssh() -> None:
     # The old AND-gate is gone.
     assert "SSH_READY" not in text
     assert "WEB_READY" not in text
+
+
+def test_a_dead_qemu_is_no_ready_box_though_another_vm_answers_on_its_ports(tmp_path: Path) -> None:
+    """A boot whose qemu died fails, whoever answers on the ports.
+
+    The VM of another checkout can hold the ports: the new qemu then exits at once. pytest waits for this script
+    and has not reaped it, so the process still exists, and the other VM answers the probes in its place.
+    """
+    key = tmp_path / "key"
+    key.touch()
+    ssh = tmp_path / "ssh"  # for a host that has none
+    ssh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    ssh.chmod(0o755)
+    with (
+        ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as other_vm,
+        subprocess.Popen(["true"]) as qemu,
+    ):
+        threading.Thread(target=other_vm.serve_forever, daemon=True).start()
+        os.waitid(os.P_PID, qemu.pid, os.WEXITED | os.WNOWAIT)
+        ports = ["1", "30", str(qemu.pid), str(other_vm.server_port)]
+        result = subprocess.run(
+            ["sh", str(_WAIT_READY_SH), str(key), "127.0.0.1", *ports],
+            env={**os.environ, "PATH": f"{os.environ['PATH']}:{tmp_path}"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        other_vm.shutdown()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "boot failed" in result.stderr
