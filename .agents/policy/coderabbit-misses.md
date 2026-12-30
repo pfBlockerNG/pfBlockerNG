@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `617505abd`  sync: Update skips an unwritten received policy  (#6587) — not requested (owner); Leveret triaged, Codex clean on 9ecee450f
 - `9497ef139`  pfb-dns: a platform can allow every client on some listener addresses  (#6578) — not requested (owner); Leveret triaged, Codex clean on 2d3c22ddb
 - `ee27f6fec`  sync: end a send when its Sync settings were saved during a call  (#6579) — not requested (owner); Leveret triaged, Codex clean on e6cfd1122
 - `c1abcc6de`  www: show each stored TLD suffix in the list that has it  (#6573) — not requested (owner); Leveret triaged, Codex clean on cee667841
