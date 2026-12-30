@@ -3676,7 +3676,7 @@ function pfb_group_action_valid(mixed $action, string $gtype): bool {
 
 /**
  * Issue #6448: why Permit Inbound or Permit Both is refused for an IP group or a continent with these stored settings, or [] when it is not.
- * Such a rule on WAN without a protocol, or with neither a port nor a destination that is not inverted, would let the listed addresses reach everything.
+ * Such a rule on WAN without a protocol, or with neither a port nor a destination (an inverted destination does not count), would let the listed addresses reach everything.
  *
  * @param array<string, mixed> $group
  * @return list<string>
