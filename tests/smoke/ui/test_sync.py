@@ -188,6 +188,7 @@ def test_sync_settings_save_without_a_target_while_sync_is_off(webui: WebUI, smo
     """Given no targets and sync off,
     When the page is submitted as it was rendered, its empty Target row included, with another timeout,
     Then the timeout is stored; and the same form in the ``manual`` mode, which needs a host, is refused (issue #6345).
+    A refused form comes back as it was posted, so that saving it again is refused too.
     """
     vm = smoke_vm
     _seed_sync(vm)
@@ -204,6 +205,12 @@ def test_sync_settings_save_without_a_target_while_sync_is_off(webui: WebUI, smo
 
         body = _post_sync(webui, form | {"varsynconchanges": "manual", "varsynctimeout": "400"})
         assert "The Target IP Address is invalid." in body, "the manual mode accepted a target without a host"
+        shown = scrape_form_fields(body)
+        assert (shown["varsynconchanges"], shown["varsynctimeout"]) == ("manual", "400"), "not shown as posted"
+
+        body = _post_sync(webui, form | {"varsyncipaddress-0": "peer&name"})
+        assert "The Target IP Address is invalid." in body, "an invalid host was accepted with sync off"
+        assert scrape_form_fields(body)["varsyncipaddress-0"] == "peer&name", "the refused host is not shown as typed"
         assert helpers.config_get(vm, CFG_SYNC_TIMEOUT) == "300", "the refused Save changed the timeout"
     finally:
         _seed_sync(vm)

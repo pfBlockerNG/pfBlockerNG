@@ -116,18 +116,20 @@ final class SyncPageSaveGateTest extends TestCase
 		$_POST = $post;
 		return pfb_test_page_eval($region, [
 			'pfb' => ['sconfig' => PfbConfig::readSection(self::SECTION), 'dbdir' => $this->dbdir],
+			'pconfig' => ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy'],	// as stored
 			'pfb_test_redirected' => FALSE,
 		]);
 	}
 
 	/**
-	 * Render target 0's password field with the variables the page's top half left behind.
+	 * Render one field of target 0 with the variables the page's top half left behind.
 	 *
 	 * @param array<string, mixed> $scope
+	 * @param array<string, string> $row
 	 */
-	private function renderedPassword(array $scope): mixed
+	private function renderedInput(string $field, array $scope, array $row = self::STORED_ROW): mixed
 	{
-		$statement = pfb_test_page_statement(self::PAGE, "/\\\$group->add\\(new Form_Input\\(\\s*'varsyncpassword-'/");
+		$statement = pfb_test_page_statement(self::PAGE, "/\\\$group->add\\(new Form_Input\\(\\s*'{$field}-'/");
 		$group = new class {
 			public ?Form_Input $added = NULL;
 
@@ -137,8 +139,8 @@ final class SyncPageSaveGateTest extends TestCase
 				return $input;
 			}
 		};
-		pfb_test_page_eval($statement, $scope + ['group' => $group, 'row' => self::STORED_ROW, 'r_id' => 0, 'numrows' => 0, 'rowcounter' => 0]);
-		$this->assertNotNull($group->added, 'the password statement adds its input to the row group');
+		pfb_test_page_eval($statement, $scope + ['group' => $group, 'row' => $row, 'r_id' => 0, 'numrows' => 0, 'rowcounter' => 0]);
+		$this->assertNotNull($group->added, 'the statement adds its input to the row group');
 		return $group->added->value;
 	}
 
@@ -218,7 +220,7 @@ final class SyncPageSaveGateTest extends TestCase
 	{
 		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => FALSE];
 
-		$this->assertSame('', $this->renderedPassword($this->runSaveRegion([])));
+		$this->assertSame('', $this->renderedInput('varsyncpassword', $this->runSaveRegion([])));
 	}
 
 	/**
@@ -345,20 +347,33 @@ final class SyncPageSaveGateTest extends TestCase
 		return [
 			'no host in the manual mode'                 => ['manual', ''],
 			'an invalid host with sync off'              => ['disabled', 'peer a'],
-			'an invalid host, the system backup server' => ['auto', 'peer a'],
+			'an invalid host, the system backup server' => ['auto', 'peer&name'],
 			'only an invisible character with sync off'  => ['disabled', "\u{200B}"],
 		];
 	}
 
+	/** The form comes back as it was posted, so the next Save is refused too, and with the same mode. */
 	#[DataProvider('refusedHosts')]
-	public function testAHostIsRefused(string $mode, string $host): void
+	public function testARefusedHostIsShownWithTheRestOfTheFormAsPosted(string $mode, string $host): void
 	{
 		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
 
-		$scope = $this->runSaveRegion(['varsynconchanges' => $mode, 'varsyncipaddress-0' => $host] + self::REPOINT_POST);
+		$scope = $this->runSaveRegion(['varsynconchanges' => $mode, 'varsynctimeout' => '300', 'varsyncipaddress-0' => $host] + self::REPOINT_POST);
 
 		$this->assertSame(['The Target IP Address is invalid.'], $scope['input_errors']);
-		$this->assertSame($host, $scope['pfb']['sconfig']['row'][0]['varsyncipaddress'], 'the page shows the host as it was typed, so the next Save is refused too');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is written');
+		$this->assertSame($host, $this->renderedInput('varsyncipaddress', $scope, $scope['pfb']['sconfig']['row'][0]));
+		$this->assertEquals(['varsynconchanges' => $mode, 'varsynctimeout' => '300', 'syncscope' => 'all'], $scope['pconfig']);
+	}
+
+	/** There is no option to show for an invalid scope: the stored one stays chosen. */
+	public function testAnInvalidScopeLeavesTheStoredOneChosen(): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+
+		$scope = $this->runSaveRegion(['syncscope' => 'bogus'] + self::REPOINT_POST);
+
+		$this->assertSame(['The Sync scope is invalid.'], $scope['input_errors']);
+		$this->assertSame('policy', $scope['pconfig']['syncscope']);
 	}
 }

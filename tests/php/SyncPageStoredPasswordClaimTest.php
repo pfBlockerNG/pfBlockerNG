@@ -81,6 +81,9 @@ final class SyncPageStoredPasswordClaimTest extends TestCase
 		foreach ($row as $field => $value) {
 			$post["{$field}-{$index}"] = $value;
 		}
+		if ($row['varsyncdestinenable'] === '') {
+			unset($post["varsyncdestinenable-{$index}"]);	// an unticked box is not posted
+		}
 		return $post;
 	}
 
@@ -141,6 +144,7 @@ final class SyncPageStoredPasswordClaimTest extends TestCase
 		$rows = $this->storedRows();
 		$this->assertSame('secret-a', $rows[0]['varsyncpassword']);
 		$this->assertSame('secret-new', $rows[1]['varsyncpassword']);
+		$this->assertSame(['on', ''], array_column($rows, 'varsyncdestinenable'));
 	}
 
 	/**
