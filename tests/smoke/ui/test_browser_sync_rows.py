@@ -106,3 +106,39 @@ def test_sync_rows_keep_their_passwords_through_delete_and_add(
         _shot(page, screenshot_dir, "sync_rows_after_add")
     finally:
         _seed_sync(smoke_vm)
+
+
+def test_sync_added_target_is_stored_enabled(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """Given one stored target and sync off,
+    When two targets are added with the Add button, only the first one's Enable box is ticked, and the page is saved,
+    Then the ticked target is stored enabled and the other one disabled (issue #6344).
+    """
+    page = browser_page
+    _seed_sync(smoke_vm)
+    try:
+        _seed_row(smoke_vm, 0, _peer("pfbsmoke-first"))
+
+        _open(page, webui)
+        for index in (1, 2):
+            page.locator("#addrow").click()
+            page.locator(f'input[name="varsyncipaddress-{index}"]').fill(f"peer{index}.example")
+            page.locator(f'input[name="varsyncport-{index}"]').fill("443")
+            page.locator(f'input[name="varsyncusername-{index}"]').fill("syncer")
+            page.locator(f'input[name="varsyncpassword-{index}"]').fill("pfbsmoke-added")
+        page.locator('input[name="varsyncdestinenable-1"]').check()
+        expect(page.locator('input[name="varsyncdestinenable-2"]')).not_to_be_checked()
+        _shot(page, screenshot_dir, "sync_rows_added_enabled")
+        page.locator('button[name="save"]').click()
+        page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 6)
+
+        stored = {
+            helpers.config_get(smoke_vm, _row_path(index, "varsyncipaddress")): helpers.config_get(
+                smoke_vm, _row_path(index, "varsyncdestinenable")
+            )
+            for index in (1, 2)
+        }
+        assert stored == {"peer1.example": "on", "peer2.example": ""}, f"stored Enable of the added targets: {stored!r}"
+    finally:
+        _seed_sync(smoke_vm)
